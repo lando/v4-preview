@@ -224,12 +224,12 @@ pub fn service_reference(config: ServiceConfig) -> str {
     match config.r#type {
         .Some(reference) => reference.clone(),
         .None => {
-            let .Some(image) = config.image.clone() else { return "lando".clone() }
-            if inferred_reference(image.clone(), "postgres") { return "postgres".clone() }
-            if inferred_reference(image.clone(), "mysql") { return "mysql".clone() }
-            if inferred_reference(image.clone(), "mariadb") { return "mariadb".clone() }
-            if inferred_reference(image.clone(), "redis") { return "redis".clone() }
-            "lando".clone()
+            let .Some(image) = config.image.clone() else { return "lando" }
+            if inferred_reference(image.clone(), "postgres") { return "postgres" }
+            if inferred_reference(image.clone(), "mysql") { return "mysql" }
+            if inferred_reference(image.clone(), "mariadb") { return "mariadb" }
+            if inferred_reference(image.clone(), "redis") { return "redis" }
+            "lando"
         },
     }
 }

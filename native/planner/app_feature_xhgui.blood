@@ -1,7 +1,7 @@
 namespace planner
 
 fn xhgui_profiled(draft: ServiceDraft) -> bool {
-    if !draft_has_feature(draft.clone(), "service-lando.php".clone()) { return false }
+    if !draft_has_feature(draft.clone(), "service-lando.php") { return false }
     match draft.config.xhprof.clone() {
         .Some(.Bool { value: true }) => true,
         .Some(.Str { value }) => value == "trigger",
@@ -17,25 +17,25 @@ fn apply_xhgui_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.R
     if profiled.len() == 0 { return .Ok(()) }
     let servers = Vec.new<ServiceDraft>()
     for draft in drafts.clone() {
-        if draft.plan_type == "xhgui" || draft_has_feature(draft.clone(), "service-lando.xhgui".clone()) {
+        if draft.plan_type == "xhgui" || draft_has_feature(draft.clone(), "service-lando.xhgui") {
             servers.push(draft.clone())
         }
     }
     if servers.len() != 1 {
         let message = if servers.len() == 0 {
-            "xhprof: needs an XHGui service to send profiles to, and this app has none.".clone()
+            "xhprof: needs an XHGui service to send profiles to, and this app has none."
         } else {
             let names = Vec.new<str>()
             for server in servers.clone() { names.push(server.name.clone()) }
             "xhprof: cannot choose between this app's XHGui services: ${std.text.join(names, ", ")}.".clone()
         }
         let remediation = if servers.len() == 0 {
-            "Add one under services: in your Landofile, with any name:\n  xhgui:\n    type: xhgui".clone()
+            "Add one under services: in your Landofile, with any name:\n  xhgui:\n    type: xhgui"
         } else {
-            "Keep one of them. One XHGui service shows the profiles of every PHP service in the app.".clone()
+            "Keep one of them. One XHGui service shows the profiles of every PHP service in the app."
         }
         return .Err(validation_issue(
-            ["services".clone(), profiled[0].clone(), "xhprof".clone()],
+            ["services", profiled[0].clone(), "xhprof"],
             message, remediation))
     }
     let server = servers[0].clone()
@@ -56,7 +56,7 @@ fn apply_xhgui_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.R
 
 pub fn xhgui_wire_feature() -> AppFeature {
     AppFeature {
-        id: "service-lando.xhgui.wire".clone(),
+        id: "service-lando.xhgui.wire",
         declare_endpoints: noop_app_declare_endpoints,
         apply: apply_xhgui_wire,
     }

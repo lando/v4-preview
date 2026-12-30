@@ -24,9 +24,9 @@ fn adminer_app_mount_target(config: ServiceConfig) -> Option<str> {
                     }
                 }
             }
-            .Some("/app".clone())
+            .Some("/app")
         },
-        _ => .Some("/app".clone()),
+        _ => .Some("/app"),
     }
 }
 
@@ -44,8 +44,8 @@ fn adminer_sqlite_target(draft: ServiceDraft) -> Option<AdminerTarget> {
                 let database = "${mount}/${path}".clone()
                 let label = "${draft.name} (SQLite: ${database})".clone()
                 return .Some(AdminerTarget {
-                    name: draft.name.clone(), driver: "sqlite".clone(), label,
-                    host: "".clone(), user: "".clone(), database: database.clone(),
+                    name: draft.name.clone(), driver: "sqlite", label,
+                    host: "", user: "", database: database.clone(),
                     password: .None, mount: .Some(mount.clone()),
                 })
             }
@@ -57,16 +57,16 @@ fn adminer_sqlite_target(draft: ServiceDraft) -> Option<AdminerTarget> {
 fn adminer_connection_target(draft: ServiceDraft) -> Option<AdminerTarget> {
     let .Some(.Connection { value }) = draft.database.clone() else { return .None }
     let driver = match value.family {
-        .Postgres => "pgsql".clone(),
-        .Mysql => "server".clone(),
-        .Mariadb => "server".clone(),
+        .Postgres => "pgsql",
+        .Mysql => "server",
+        .Mariadb => "server",
         .Mongodb => return .None,
         .Mssql => return .None,
     }
     let engine = match value.family {
-        .Postgres => "PostgreSQL".clone(),
-        .Mysql => "MySQL".clone(),
-        .Mariadb => "MariaDB".clone(),
+        .Postgres => "PostgreSQL",
+        .Mysql => "MySQL",
+        .Mariadb => "MariaDB",
         .Mongodb => return .None,
         .Mssql => return .None,
     }
@@ -90,7 +90,7 @@ fn adminer_target_sort(left: AdminerTarget, right: AdminerTarget) -> std.Orderin
 }
 
 fn adminer_servers_json(targets: Vec<AdminerTarget>) -> str {
-    let out = "{".clone()
+    let out = "{"
     for i in 0..targets.len() {
         let target = targets[i].clone()
         if i > 0 { out = "${out},".clone() }
@@ -115,9 +115,9 @@ fn apply_adminer_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std
     }
     targets.sort_by { left, right => adminer_target_sort(left, right) }
     if targets.len() == 0 {
-        return .Err(validation_issue(["services".clone()],
-            "Adminer found no browsable database in this app.".clone(),
-            "Add a postgres, mysql, or mariadb service, or declare sqlite.path on an app service.".clone()))
+        return .Err(validation_issue(["services"],
+            "Adminer found no browsable database in this app.",
+            "Add a postgres, mysql, or mariadb service, or declare sqlite.path on an app service."))
     }
     let servers = adminer_servers_json(targets.clone())
     let mounts = Vec.new<str>()
@@ -144,7 +144,7 @@ fn apply_adminer_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std
         if mounts.len() > 0 {
             let first = mounts[0].clone()
             draft.app_mount = .Some(AppMountSpec {
-                source: ctx.app_root.clone(), target: first.clone(),
+                source: ctx.app_root.clone(), target: first,
                 read_only: false, excludes: [], includes: [],
             })
             for k in 1..mounts.len() {
@@ -161,7 +161,7 @@ fn apply_adminer_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std
 
 pub fn adminer_wire_feature() -> AppFeature {
     AppFeature {
-        id: "service-lando.adminer.wire".clone(),
+        id: "service-lando.adminer.wire",
         declare_endpoints: noop_app_declare_endpoints,
         apply: apply_adminer_wire,
     }

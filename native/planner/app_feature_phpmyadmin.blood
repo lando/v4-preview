@@ -44,13 +44,13 @@ fn phpmyadmin_siblings(drafts: Vec<ServiceDraft>) -> Vec<ServiceDraft> {
 }
 
 fn phpmyadmin_hosts_creds_error() -> Issue {
-    validation_issue(["services".clone()],
-        "App feature service-lando.phpmyadmin.wire requires matching canonical credentials for all selected hosts".clone(),
-        "Use matching database credentials, separate phpMyAdmin services, or explicit creds: for external hosts.".clone())
+    validation_issue(["services"],
+        "App feature service-lando.phpmyadmin.wire requires matching canonical credentials for all selected hosts",
+        "Use matching database credentials, separate phpMyAdmin services, or explicit creds: for external hosts.")
 }
 
 fn phpmyadmin_missing_member(member: str) -> Issue {
-    validation_issue(["services".clone()],
+    validation_issue(["services"],
         "App feature service-lando.phpmyadmin.wire cannot determine the phpMyAdmin ${member} for every selected host".clone(),
         "Set creds.${member} on the phpmyadmin service, or select hosts whose ${member} agrees.".clone())
 }
@@ -86,11 +86,9 @@ fn phpmyadmin_resolve_hosts(feature: str, draft: ServiceDraft, siblings: Vec<Ser
     let agreed_user: Option<str> = if matched.len() == hosts.len() && matched.len() > 0 {
         let first = phpmyadmin_connection(matched[0].clone()) ?? return .Err(phpmyadmin_hosts_creds_error())
         let agrees = true
-        let password_agrees = true
         for sibling in matched.clone() {
             let connection = phpmyadmin_connection(sibling) ?? return .Err(phpmyadmin_hosts_creds_error())
             if connection.creds.user != first.creds.user { agrees = false }
-            if !tool_env_values_agree(connection.creds.password.clone(), first.creds.password.clone()) { password_agrees = false }
         }
         if agrees { .Some(first.creds.user.clone()) } else { .None }
     } else { .None }
@@ -126,8 +124,8 @@ fn phpmyadmin_resolve_hosts(feature: str, draft: ServiceDraft, siblings: Vec<Ser
         .Some(value) => .Some(value),
         .None => agreed_password,
     }
-    let .Some(user) = user else { return .Err(phpmyadmin_missing_member("user".clone())) }
-    let .Some(password) = password else { return .Err(phpmyadmin_missing_member("password".clone())) }
+    let .Some(user) = user else { return .Err(phpmyadmin_missing_member("user")) }
+    let .Some(password) = password else { return .Err(phpmyadmin_missing_member("password")) }
     let _ = feature
     .Ok(PmaWire { hosts: hosts.clone(), ports, user, password, matched: matched_names })
 }
@@ -151,9 +149,9 @@ fn apply_phpmyadmin_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> 
     }
     if !any_pma { return .Ok(()) }
     if needs_discovery && siblings.len() == 0 {
-        return .Err(validation_issue(["services".clone()],
-            "App feature service-lando.phpmyadmin.wire found no mysql/mariadb siblings and no hosts: override".clone(),
-            "Add a mysql or mariadb service, or author hosts: on the phpmyadmin service.".clone()))
+        return .Err(validation_issue(["services"],
+            "App feature service-lando.phpmyadmin.wire found no mysql/mariadb siblings and no hosts: override",
+            "Add a mysql or mariadb service, or author hosts: on the phpmyadmin service."))
     }
     for i in 0..drafts.len() {
         if drafts[i].plan_type != "phpmyadmin" { continue }
@@ -166,7 +164,7 @@ fn apply_phpmyadmin_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> 
                 names
             },
         }
-        let wire = match phpmyadmin_resolve_hosts("service-lando.phpmyadmin.wire".clone(), draft.clone(), siblings.clone(), hosts) {
+        let wire = match phpmyadmin_resolve_hosts("service-lando.phpmyadmin.wire", draft.clone(), siblings.clone(), hosts) {
             .Ok(value) => value,
             .Err(issue) => return .Err(issue),
         }
@@ -198,7 +196,7 @@ fn apply_phpmyadmin_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> 
 
 pub fn phpmyadmin_wire_feature() -> AppFeature {
     AppFeature {
-        id: "service-lando.phpmyadmin.wire".clone(),
+        id: "service-lando.phpmyadmin.wire",
         declare_endpoints: noop_app_declare_endpoints,
         apply: apply_phpmyadmin_wire,
     }

@@ -151,9 +151,9 @@ fn static_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
     let reference = service_reference(draft.config.clone())
     if reference != "static" && reference != "static:nginx" {
         return .Err(Issue {
-            tag: "Unsupported".clone(), path: ["services".clone(), draft.name.clone(), "type".clone()],
+            tag: "Unsupported", path: ["services", draft.name.clone(), "type"],
             message: "Unsupported static service type ${reference}.".clone(),
-            remediation: "Only type: static and static:nginx are supported.".clone(),
+            remediation: "Only type: static and static:nginx are supported.",
         })
     }
     draft.plan_type = "static:nginx"

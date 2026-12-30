@@ -1,6 +1,6 @@
 namespace planner
 
-fn php_db_client_families() -> Vec<str> { ["mariadb".clone(), "mongodb".clone(), "mysql".clone(), "postgres".clone()] }
+fn php_db_client_families() -> Vec<str> { ["mariadb", "mongodb", "mysql", "postgres"] }
 const PHP_DB_CLIENT_DEFAULTS_MARIADB: str = "11.4"
 const PHP_DB_CLIENT_DEFAULTS_MYSQL: str = "8.0"
 const PHP_DB_CLIENT_DEFAULTS_MONGODB: str = "7"
@@ -40,10 +40,10 @@ fn php_db_client_compare_versions(left: str, right: str) -> std.Ordering {
 fn php_db_client_step(family: str, version: str) -> Option<BuildStepSpec> {
     let step_json = php_db_client_step_json(family.clone(), version.clone())
     if step_json is .Null { return .None }
-    let .Some(.Str { value: command }) = json_field(step_json.clone(), "command".clone()) else { return .None }
-    let id = match json_field(step_json.clone(), "id".clone()) { .Some(.Str { value }) => value, _ => "service-lando.php:db-client:${family}".clone() }
+    let .Some(.Str { value: command }) = json_field(step_json.clone(), "command") else { return .None }
+    let id = match json_field(step_json.clone(), "id") { .Some(.Str { value }) => value, _ => "service-lando.php:db-client:${family}".clone() }
     let depends_on = Vec.new<str>()
-    match json_field(step_json.clone(), "dependsOn".clone()) {
+    match json_field(step_json.clone(), "dependsOn") {
         .Some(.List { items }) => for item in items.view_of() {
             match item {
                 .Str { value } => depends_on.push(value.clone()),
@@ -53,7 +53,7 @@ fn php_db_client_step(family: str, version: str) -> Option<BuildStepSpec> {
         _ => {},
     }
     let inputs = Map.new<str, std.json.Value>()
-    match json_field(step_json, "buildKeyInputs".clone()) {
+    match json_field(step_json, "buildKeyInputs") {
         .Some(raw) => {
             let converted = tool_json_object_map(raw)
             for key in converted.keys_view() {
@@ -64,15 +64,15 @@ fn php_db_client_step(family: str, version: str) -> Option<BuildStepSpec> {
         _ => {},
     }
     .Some(BuildStepSpec {
-        id, phase: "build".clone(), command: .Shell { value: command },
-        user: .Some("root".clone()), depends_on, build_key_inputs: .Some(inputs),
+        id, phase: "build", command: .Shell { value: command },
+        user: .Some("root"), depends_on, build_key_inputs: .Some(inputs),
     })
 }
 
 fn php_db_client_is_stock(draft: ServiceDraft) -> bool {
     let .Some(provenance) = draft.provenance.clone() else { return true }
-    let .Some(policy) = provenance.lookup("@lando/service-lando/php-runtime-policy".clone()) else { return true }
-    match json_field(policy, "artifactSource".clone()) {
+    let .Some(policy) = provenance.lookup("@lando/service-lando/php-runtime-policy") else { return true }
+    match json_field(policy, "artifactSource") {
         .Some(.Str { value }) => value == "stock",
         _ => true,
     }
@@ -80,30 +80,30 @@ fn php_db_client_is_stock(draft: ServiceDraft) -> bool {
 
 fn php_db_client_selection(name: str, config: ServiceConfig) -> std.Result<str, Issue> {
     match config.db_client.clone() {
-        .None => .Ok("auto".clone()),
-        .Some(.Bool { value: false }) => .Ok("disabled".clone()),
+        .None => .Ok("auto"),
+        .Some(.Bool { value: false }) => .Ok("disabled"),
         .Some(.Str { value }) => {
-            if value == "auto" { return .Ok("auto".clone()) }
+            if value == "auto" { return .Ok("auto") }
             let colon = value.find(":") ?? 999999u64
             if colon > 0 && colon + 1 < value.len() {
                 return .Ok(value.clone())
             }
             .Err(validation_issue(
-                ["services".clone(), name.clone(), "dbClient".clone()],
+                ["services", name.clone(), "dbClient"],
                 "Unsupported database client \"${value}\".".clone(),
-                "Set dbClient: auto, dbClient: false, or a supported explicit client such as dbClient: \"mariadb:11.4\".".clone()))
+                "Set dbClient: auto, dbClient: false, or a supported explicit client such as dbClient: \"mariadb:11.4\"."))
         },
         _ => .Err(validation_issue(
-            ["services".clone(), name.clone(), "dbClient".clone()],
-            "Unsupported database client.".clone(),
-            "Set dbClient: auto, dbClient: false, or a supported explicit client such as dbClient: \"mariadb:11.4\".".clone())),
+            ["services", name.clone(), "dbClient"],
+            "Unsupported database client.",
+            "Set dbClient: auto, dbClient: false, or a supported explicit client such as dbClient: \"mariadb:11.4\".")),
     }
 }
 
 fn apply_php_db_client_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
     let php_indices = Vec.new<u64>()
     for i in 0..drafts.len() {
-        if draft_has_feature(drafts[i].clone(), "service-lando.php".clone()) && php_db_client_is_stock(drafts[i].clone()) {
+        if draft_has_feature(drafts[i].clone(), "service-lando.php") && php_db_client_is_stock(drafts[i].clone()) {
             php_indices.push(i)
         }
     }
@@ -127,7 +127,7 @@ fn apply_php_db_client_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) 
             let mut_version = php_db_client_version_from_artifact(draft.clone())
             let version = match mut_version {
                 .Some(value) => value,
-                .None => php_db_client_default_version(family.clone(), "18".clone()),
+                .None => php_db_client_default_version(family.clone(), "18"),
             }
             match detected.lookup(family.clone()) {
                 .Some(existing) => {
@@ -141,7 +141,7 @@ fn apply_php_db_client_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) 
     }
     for index in php_indices.clone() {
         let draft = drafts[index].clone()
-        let selection = selections.get(draft.name.clone()) ?? "auto".clone()
+        let selection = selections.get(draft.name.clone()) ?? "auto"
         let installs = Vec.new<(str, str)>()
         if selection == "disabled" {
             let _ = installs
@@ -167,9 +167,9 @@ fn apply_php_db_client_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) 
             match php_db_client_step(install.0.clone(), install.1.clone()) {
                 .Some(step) => add_late_build_step(mut updated, step),
                 .None => return .Err(validation_issue(
-                    ["services".clone(), updated.name.clone(), "dbClient".clone()],
+                    ["services", updated.name.clone(), "dbClient"],
                     "Unsupported database client \"${install.0}:${install.1}\".".clone(),
-                    "Set dbClient: auto, dbClient: false, or a supported explicit client such as dbClient: \"mariadb:11.4\".".clone())),
+                    "Set dbClient: auto, dbClient: false, or a supported explicit client such as dbClient: \"mariadb:11.4\".")),
             }
         }
         drafts[index] = updated
@@ -180,7 +180,7 @@ fn apply_php_db_client_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) 
 
 pub fn php_db_client_feature() -> AppFeature {
     AppFeature {
-        id: "service-lando.php.db-client".clone(),
+        id: "service-lando.php.db-client",
         declare_endpoints: noop_app_declare_endpoints,
         apply: apply_php_db_client_wire,
     }

@@ -3,7 +3,6 @@ namespace planner
 fn literal_segments(name: str) -> Vec<str> {
     let out = Vec.new<str>()
     let raw = Vec.new<u8>()
-    let flush = false
     for i in 0..name.len() {
         let b = name.byte(i)
         let boundary = i > 0 && ((b >= 65 && b <= 90) &&
@@ -47,7 +46,7 @@ fn literal_secret_value(value: std.json.Value) -> Option<str> {
     match value {
         .Str { value } => if value.contains("{{") || value.contains("$${") { .None } else { .Some(value.clone()) },
         .Number { value } => .Some(value.text.clone()),
-        .Bool { value } => .Some(if value { "true".clone() } else { "false".clone() }),
+        .Bool { value } => .Some(if value { "true" } else { "false" }),
         _ => .None,
     }
 }

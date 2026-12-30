@@ -408,7 +408,7 @@ pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
                                 return .Err(validation_issue(
                                     owned,
                                     "Expected a value between 1 and 65535",
-                                    "Fix each listed value.".clone(),
+                                    "Fix each listed value.",
                                 ))
                             }
                         },

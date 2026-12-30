@@ -34,7 +34,7 @@ fn mail_bind(config: ServiceConfig, name: str, key: str, fallback: str) -> std.R
     let suggestion = "Use :port, 0.0.0.0:port, or [::]:port for app-network reachability, or manage the listener explicitly with a Compose service."
     match config.environment.lookup(key.clone()) {
         .None => {
-            let port = match require_named_port(["services".clone(), name.clone(), "environment".clone()], (tool_parse_bind_port(fallback.clone()) ?? 1u64).to_i64()) {
+            let port = match require_named_port(["services", name.clone(), "environment"], (tool_parse_bind_port(fallback.clone()) ?? 1u64).to_i64()) {
                 .Ok(value) => value,
                 .Err(issue) => return .Err(issue),
             }
@@ -42,7 +42,7 @@ fn mail_bind(config: ServiceConfig, name: str, key: str, fallback: str) -> std.R
         },
         .Some(.Str { value }) => {
             match tool_parse_bind_port(value.clone()) {
-                .Some(port) => match require_named_port(["services".clone(), name.clone(), "environment".clone()], port.to_i64()) {
+                .Some(port) => match require_named_port(["services", name.clone(), "environment"], port.to_i64()) {
                     .Ok(parsed) => .Ok((value, parsed)),
                     .Err(issue) => .Err(issue),
                 },
@@ -78,24 +78,24 @@ fn mail_listeners(config: ServiceConfig, name: str, kind: str, planned: plan.Por
     let api = if kind == "mailpit" {
         ui.clone()
     } else {
-        match mail_bind(config.clone(), name.clone(), "MH_API_BIND_ADDR".clone(), "0.0.0.0:${MAILPIT_WEB_PORT}".clone()) {
+        match mail_bind(config.clone(), name.clone(), "MH_API_BIND_ADDR", "0.0.0.0:${MAILPIT_WEB_PORT}".clone()) {
             .Ok(value) => value,
             .Err(issue) => return .Err(issue),
         }
     }
     if kind == "mailhog" && ui.0 != api.0 && ui.1 == api.1 {
-        return .Err(tool_env_issue(name, "MH_API_BIND_ADDR".clone(),
+        return .Err(tool_env_issue(name, "MH_API_BIND_ADDR",
             "MailHog opens separate HTTP sockets when UI and API bind addresses differ, but their ports collide.",
             "Use identical MH_UI_BIND_ADDR and MH_API_BIND_ADDR strings to share one listener, or use distinct ports."))
     }
     if planned == ui.1 {
         let daemon = if kind == "mailpit" { "mailpit" } else { "mailhog" }
-        return .Err(tool_field_issue(name, "port".clone(),
+        return .Err(tool_field_issue(name, "port",
             "${daemon} listens on port ${port_number(planned)}, which ${daemon} reserves for its HTTP UI listener.",
             "Set port: to another TCP port number."))
     }
     if kind == "mailhog" && planned == api.1 {
-        return .Err(tool_field_issue(name, "port".clone(),
+        return .Err(tool_field_issue(name, "port",
             "mailhog listens on port ${port_number(planned)}, which mailhog reserves for its HTTP API listener.",
             "Set port: to another TCP port number."))
     }
@@ -108,29 +108,29 @@ fn mail_listeners(config: ServiceConfig, name: str, kind: str, planned: plan.Por
 
 fn mail_add_endpoints(mut draft: ServiceDraft, kind: str, listeners: MailListeners) {
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "tcp".clone(), port: listeners.smtp_port, name: "smtp".clone(), primary: true,
+        protocol: "tcp", port: listeners.smtp_port, name: "smtp", primary: true,
     })
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "http".clone(), port: listeners.ui_port, name: "ui".clone(), primary: false,
+        protocol: "http", port: listeners.ui_port, name: "ui", primary: false,
     })
     if kind == "mailhog" && listeners.ui_address != listeners.api_address {
         add_endpoint(mut draft, EndpointSpec {
-            protocol: "http".clone(), port: listeners.api_port, name: "api".clone(), primary: false,
-            scan_path: .Some("/api/v2/messages".clone()),
+            protocol: "http", port: listeners.api_port, name: "api", primary: false,
+            scan_path: .Some("/api/v2/messages"),
         })
     }
 }
 
 fn apply_mailpit_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
     let planned = match draft.planned_port { .Some(port) => port, .None => return }
-    let listeners = match mail_listeners(draft.config.clone(), draft.name.clone(), "mailpit".clone(), planned) {
+    let listeners = match mail_listeners(draft.config.clone(), draft.name.clone(), "mailpit", planned) {
         .Ok(value) => value,
         .Err(_) => return,
     }
     let image = draft.config.image.clone() ?? MAILPIT_IMAGE
     draft.artifact = .Some(ref_artifact(image))
     env_text(mut draft, "MP_SMTP_BIND_ADDR", listeners.smtp_address)
-    draft.healthcheck = .Some(tool_command_healthcheck(["/mailpit".clone(), "readyz".clone()], 15.0))
+    draft.healthcheck = .Some(tool_command_healthcheck(["/mailpit", "readyz"], 15.0))
     if draft.authored_command is .Some(command) { draft.command = .Some(command.clone()) }
     if draft.authored_entrypoint is .Some(entrypoint) { draft.entrypoint = .Some(entrypoint.clone()) }
     if draft.config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
@@ -139,7 +139,7 @@ fn apply_mailpit_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
 
 fn apply_mailhog_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
     let planned = match draft.planned_port { .Some(port) => port, .None => return }
-    let listeners = match mail_listeners(draft.config.clone(), draft.name.clone(), "mailhog".clone(), planned) {
+    let listeners = match mail_listeners(draft.config.clone(), draft.name.clone(), "mailhog", planned) {
         .Ok(value) => value,
         .Err(_) => return,
     }
@@ -154,21 +154,21 @@ fn apply_mailhog_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
 
 fn mailpit_claims() -> Vec<str> {
     let claims = tools_common_claims()
-    claims.push("mailFrom".clone())
+    claims.push("mailFrom")
     claims
 }
 
 fn mailhog_identity() -> ImageIdentity {
     let homes = Map.new<str, str>()
-    homes.insert("root".clone(), "/root".clone())
-    homes.insert("mailhog".clone(), "/home/mailhog".clone())
-    ImageIdentity { default_user: "mailhog".clone(), homes }
+    homes.insert("root", "/root")
+    homes.insert("mailhog", "/home/mailhog")
+    ImageIdentity { default_user: "mailhog", homes }
 }
 
 fn mail_root_identity() -> ImageIdentity {
     let homes = Map.new<str, str>()
-    homes.insert("root".clone(), "/root".clone())
-    ImageIdentity { default_user: "root".clone(), homes }
+    homes.insert("root", "/root")
+    ImageIdentity { default_user: "root", homes }
 }
 
 fn mail_types(kind: str) -> Vec<TypeDef> {
@@ -185,17 +185,17 @@ fn mailpit_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
     let reference = service_reference(draft.config.clone())
     if reference != "mailpit" {
         return .Err(Issue {
-            tag: "Unsupported".clone(), path: ["services".clone(), draft.name.clone(), "type".clone()],
+            tag: "Unsupported", path: ["services", draft.name.clone(), "type"],
             message: "Unsupported Mailpit service type ${reference}.".clone(),
-            remediation: "Use type: mailpit.".clone(),
+            remediation: "Use type: mailpit.",
         })
     }
     if !mail_valid_name(draft.name.clone()) {
-        return .Err(tool_field_issue(draft.name.clone(), "type".clone(),
+        return .Err(tool_field_issue(draft.name.clone(), "type",
             "Mailpit service names must start with a letter, digit, or underscore and contain only letters, digits, underscores, dots, or hyphens.",
             "Rename the mailpit service so it starts with a letter, digit, or underscore and uses only letters, digits, underscores, dots, or hyphens."))
     }
-    match tool_reject_extra_args(draft.name.clone(), "mailpit".clone(), draft.config.clone(),
+    match tool_reject_extra_args(draft.name.clone(), "mailpit", draft.config.clone(),
         "This service starts from the image default and is configured through Mailpit environment. Put flags in command:, or remove extraArgs.") {
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),
@@ -205,18 +205,18 @@ fn mailpit_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
         .Ok(value) => value,
         .Err(issue) => return .Err(issue),
     }
-    let listeners = match mail_listeners(draft.config.clone(), draft.name.clone(), "mailpit".clone(), planned) {
+    let listeners = match mail_listeners(draft.config.clone(), draft.name.clone(), "mailpit", planned) {
         .Ok(value) => value,
         .Err(issue) => return .Err(issue),
     }
-    draft.plan_type = "mailpit".clone()
-    draft.service_type_id = "mailpit".clone()
-    draft.base = "lando".clone()
+    draft.plan_type = "mailpit"
+    draft.service_type_id = "mailpit"
+    draft.base = "lando"
     draft.planned_port = .Some(planned)
     draft.image_identity = mail_root_identity()
     draft.custom_image = tool_custom_image(draft.config.clone(), MAILPIT_IMAGE.clone())
     tool_disable_app_mount(mut draft)
-    mail_add_endpoints(mut draft, "mailpit".clone(), listeners)
+    mail_add_endpoints(mut draft, "mailpit", listeners)
     prepare_authored_process(port_number(planned), mut draft)
     draft.features.push(feature_spec(MAILPIT_FEATURE_ID.clone(), 600, apply_mailpit_feature))
     let _ = ctx
@@ -227,12 +227,12 @@ fn mailhog_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
     let reference = service_reference(draft.config.clone())
     if reference != "mailhog" {
         return .Err(Issue {
-            tag: "Unsupported".clone(), path: ["services".clone(), draft.name.clone(), "type".clone()],
+            tag: "Unsupported", path: ["services", draft.name.clone(), "type"],
             message: "Unsupported MailHog service type ${reference}.".clone(),
-            remediation: "Use type: mailhog or type: mailpit.".clone(),
+            remediation: "Use type: mailhog or type: mailpit.",
         })
     }
-    match tool_reject_extra_args(draft.name.clone(), "mailhog".clone(), draft.config.clone(),
+    match tool_reject_extra_args(draft.name.clone(), "mailhog", draft.config.clone(),
         "This service starts from the image default and is configured through MailHog environment. Put flags in command:, or remove extraArgs.") {
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),
@@ -242,18 +242,18 @@ fn mailhog_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
         .Ok(value) => value,
         .Err(issue) => return .Err(issue),
     }
-    let listeners = match mail_listeners(draft.config.clone(), draft.name.clone(), "mailhog".clone(), planned) {
+    let listeners = match mail_listeners(draft.config.clone(), draft.name.clone(), "mailhog", planned) {
         .Ok(value) => value,
         .Err(issue) => return .Err(issue),
     }
-    draft.plan_type = "mailhog".clone()
-    draft.service_type_id = "mailhog".clone()
-    draft.base = "lando".clone()
+    draft.plan_type = "mailhog"
+    draft.service_type_id = "mailhog"
+    draft.base = "lando"
     draft.planned_port = .Some(planned)
     draft.image_identity = mailhog_identity()
     draft.custom_image = tool_custom_image(draft.config.clone(), MAILHOG_IMAGE.clone())
     tool_disable_app_mount(mut draft)
-    mail_add_endpoints(mut draft, "mailhog".clone(), listeners)
+    mail_add_endpoints(mut draft, "mailhog", listeners)
     prepare_authored_process(port_number(planned), mut draft)
     draft.features.push(feature_spec(MAILHOG_FEATURE_ID.clone(), 600, apply_mailhog_feature))
     let _ = ctx
@@ -261,13 +261,13 @@ fn mailhog_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
 }
 
 pub fn mailpit_family() -> Family {
-    Family { id: "mailpit".clone(), types: mailpit_types, claims: mailpit_claims, resolve: mailpit_family_resolve }
+    Family { id: "mailpit", types: mailpit_types, claims: mailpit_claims, resolve: mailpit_family_resolve }
 }
 
 pub fn mailhog_family() -> Family {
-    Family { id: "mailhog".clone(), types: mailhog_types, claims: mailhog_claims, resolve: mailhog_family_resolve }
+    Family { id: "mailhog", types: mailhog_types, claims: mailhog_claims, resolve: mailhog_family_resolve }
 }
 
-fn mailpit_types() -> Vec<TypeDef> { mail_types("mailpit".clone()) }
-fn mailhog_types() -> Vec<TypeDef> { mail_types("mailhog".clone()) }
+fn mailpit_types() -> Vec<TypeDef> { mail_types("mailpit") }
+fn mailhog_types() -> Vec<TypeDef> { mail_types("mailhog") }
 fn mailhog_claims() -> Vec<str> { tools_common_claims() }
