@@ -1,0 +1,9 @@
+namespace helper_payload
+
+pub const X64_DIGEST: str = "dac60b4f9ac597b71b02be778cd95b739594b5c3e7c9dd82674be6ac5b7cbf22"
+pub const X64_SIZE: u64 = 7045272
+pub const X64_COMPRESSED: u64 = 2908654
+
+pub const ARM64_DIGEST: str = "8eb8e7c78543295d7582b7cea319cde18f8d3608a7771647773569967c3204d6"
+pub const ARM64_SIZE: u64 = 6815896
+pub const ARM64_COMPRESSED: u64 = 2679859

@@ -1,16 +1,116 @@
 namespace ops
 
-test "unported lifecycle functions refuse by command id" {
-    let err = try start(Target {}, StartOptions { dry_run: true })
-    assert err is .Err(NotPorted { command: "app:start", .. })
-    let listed = try list()
-    assert listed is .Err(NotPorted { command: "apps:list", .. })
-    let intent = plan_destroy(Target { id: "site" }, DestroyOptions { volumes: true })
-    assert intent.app == "site" && intent.volumes
-    assert (try preview_destroy(intent)) is .Err(NotPorted { command: "app:destroy", .. })
-    assert (try destroy(intent, Approval { yes: true })) is .Err(NotPorted { command: "app:destroy", .. })
+const DATABASE_APP: str = "name: shop
+primary: web
+services:
+  web:
+    type: node:lts
+  db:
+    type: postgres:17
+"
+
+/// Plan a Landofile in a throwaway directory, as every command does.
+fn planned(name: str, landofile: str) -> (state.Paths, plan.AppPlan)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    let root = "/tmp/opencode/platform/ops-$name"
+    let _ = try std.sys.Fs.remove_tree(root)
+    std.sys.Fs.make_dir_all("$root/app")?
+    std.sys.write_text("$root/app/.lando.yml", landofile)?
+    let paths = state.paths_for(state.Roots {
+        user_conf_root: "$root/conf", user_cache_root: "$root/cache",
+        user_data_root: "$root/data", system_plugin_root: "$root/system",
+    }, .Linux)
+    let desired = plan_app("app:start", "$root/app", paths)?
+    (paths, desired)
 }
 
-test "cancel never layer is idle" {
-    provide { Never } { assert !Cancel.requested() && Cancel.name().is_empty() }
+test "exec takes the service from the flag, from the first word, or from the primary service" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test } {
+        let (_, desired) = planned("exec-words", DATABASE_APP)?
+        assert split_words(desired, ExecRequest { service: .Some("db"), words: ["psql", "-l"], separator_at: .Some(0) })? == ("db", ["psql", "-l"])
+        assert split_words(desired, ExecRequest { words: ["db", "psql", "-l"], separator_at: .Some(1) })? == ("db", ["psql", "-l"])
+        assert split_words(desired, ExecRequest { words: ["node", "-v"], separator_at: .Some(0) })? == ("web", ["node", "-v"])
+        // A command named like a service is still a command after `--`.
+        assert split_words(desired, ExecRequest { words: ["db", "status"], separator_at: .Some(0) })? == ("web", ["db", "status"])
+    }
+}
+
+test "exec refuses words it cannot place" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test } {
+        let (_, desired) = planned("exec-refuse", DATABASE_APP)?
+        for asked in [
+            ExecRequest { words: [] },
+            ExecRequest { service: .Some("cache"), words: ["ls"], separator_at: .Some(0) },
+            ExecRequest { words: ["db", "-l"] },
+        ] {
+            let outcome = try split_words(desired, asked)
+            assert outcome is .Err(.Tooling { .. })
+        }
+    }
+}
+
+test "a record survives the disk and is found by its app root" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, state.StateHost } {
+        let (paths, desired) = planned("records", DATABASE_APP)?
+        assert applied_at("app:start", paths, desired)?.is_none()
+        let record = plan.applied_record(desired.clone(), .Some(plan.EngineIdentity { fingerprint: "engine-1", endpoint: "/run/engine.sock" }))
+        save_record(paths, record)?
+        let found = applied_at("app:start", paths, desired)? ?? record.clone()
+        assert plan.encode_applied(found) == plan.encode_applied(record)
+        assert found.engine_identity is .Some(identity) && identity.fingerprint == "engine-1"
+
+        let moved = desired.clone()
+        moved.id = "renamed"
+        assert (try applied_at("app:start", paths, moved)) is .Err(.NotPorted { .. })
+
+        remove_record(paths, record.id)?
+        assert applied_at("app:start", paths, desired)?.is_none()
+    }
+}
+
+test "start refuses to change what a database already holds" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test } {
+        let (_, desired) = planned("changes", DATABASE_APP)?
+        let record = plan.applied_record(desired.clone(), .None)
+        assert (try refuse_unported_changes("app:start", record, desired)).is_ok()
+
+        let (_, upgraded) = planned("changes", DATABASE_APP.replace("postgres:17", "postgres:18"))?
+        assert (try refuse_unported_changes("app:start", record, upgraded)) is .Err(.NotPorted { .. })
+        let (_, removed) = planned("changes", "name: shop\nprimary: web\nservices:\n  web:\n    type: node:lts\n")?
+        assert (try refuse_unported_changes("app:start", record, removed)) is .Err(.NotPorted { .. })
+    }
+}
+
+test "an address leaves out the port its protocol implies" {
+    assert url("https", "shop.lndo.site", 443, "/admin") == "https://shop.lndo.site/admin"
+    assert url("https", "shop.lndo.site", 18443, "") == "https://shop.lndo.site:18443"
+    assert url("http", "::1", 8080, "") == "http://[::1]:8080"
+}
+
+test "a stop signal or a clean exit is not a failure" {
+    let row = ServiceInfo { app: "shop", service: "web", r#type: "node:lts", provider: "lando", primary: true, status: "stopped" }
+    row.exit_code = .Some(0)
+    assert !exited_by_failure(row)
+    row.exit_code = .Some(1)
+    assert exited_by_failure(row)
+    row.exit_code = .Some(143)
+    assert !exited_by_failure(row)
+    row.exit_code = .Some(131)
+    assert exited_by_failure(row)
+    row.stop = .Some(StopSettings { signal: .Some("SIGQUIT") })
+    assert !exited_by_failure(row)
+    row.exit_code = .Some(137)
+    assert !exited_by_failure(row)
+    row.oom_killed = .Some(true)
+    assert exited_by_failure(row)
+}
+
+test "signals are named one way however the engine spells them" {
+    for raw in ["3", "QUIT", "SIGQUIT", "sigquit"] { assert signal_name(raw) == "SIGQUIT" }
+    assert signal_name("RTMIN+3") == "RTMIN+3"
+}
+
+test "engine timestamps become UTC milliseconds and the zero time means never" {
+    assert iso_millis(.Some("2026-12-30T05:05:07.747512345-06:00")) == .Some("2026-12-30T11:05:07.747Z")
+    assert iso_millis(.Some("0001-01-01T00:00:00Z")).is_none()
 }

@@ -35,6 +35,8 @@ pub struct TaggedError {
     pub exit_code: Option<i64> = .None,
     pub command_token: Option<str> = .None,
     pub suggestions: Option<Vec<str>> = .None,
+    // Fields one command family adds, already in their public JSON form.
+    pub extra: Vec<(str, std.json.Value)> = [],
 }
 
 // Accept only the redacted selection. Never attach the original argv or environment.
@@ -178,6 +180,7 @@ priv fn error_fields(mut out: std.json.Writer, err: TaggedError) {
     out.field_opt("reason", err.reason)
     out.field_opt("issues", err.issues)
     out.field_opt("duplicateKey", err.duplicate_key)
+    for item in err.extra { out.field(item.0, item.1) }
 }
 
 priv fn command_fields(mut out: std.json.Writer, err: TaggedError) {

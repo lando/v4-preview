@@ -3,6 +3,8 @@ import json
 import os
 import re
 import runpy
+import subprocess
+import sys
 from pathlib import Path
 
 
@@ -178,6 +180,7 @@ with open("cli/catalog.blood", "w") as out:
 RESERVED = {
     "meta:version", "help", "meta:completion", "__internal:complete", "experimental:config:fold",
     "app:config", "app:config:validate", "app:config:lint", "meta:recipes:list", "meta:recipes:describe", "meta:templates:describe", "apps:create", "apps:init",
+    "app:start", "app:stop", "app:restart", "app:destroy", "app:info", "app:exec", "apps:list",
 }
 
 
@@ -224,7 +227,6 @@ def write_handlers():
         return .Some(finish(inv, static_cache_refresh()))
     }
     if destroy_preview_args(inv) { return .Some(destroy_preview()) }
-    if app_info_args(inv) is .Some(services) { return .Some(app_info(services)) }
     if doctor_invocation(inv) { return .Some(doctor_request(inv) ?? unsupported(inv)) }
     if start_preview_invocation(inv) is .Some(request) { return .Some(start_preview(request)) }
     if canonical(inv.command) == "meta:plugin:inspect" { return plugin_inspect(inv) }
@@ -256,6 +258,22 @@ def write_routes(owners):
         print('    .None\n}', file=out)
 
 
+def embed_helper_payload():
+    helper = Path("../core/container-helper/dist")
+    if (helper / "linux-x64/lando-container-helper").is_file():
+        subprocess.run([sys.executable, "-B", "helper-payload/embed.py", "--dist", str(helper)], check=True)
+        return
+    stub_c = Path("helper-payload/payload.c")
+    if not stub_c.is_file():
+        stub_c.write_text(
+            "#include <stddef.h>\n"
+            "unsigned long long lando_router_helper_payload_len(unsigned int arch) { (void)arch; return 0; }\n"
+            "unsigned long long lando_router_helper_payload_copy(unsigned int arch, unsigned char *out, size_t out_len) {"
+            " (void)arch; (void)out; (void)out_len; return 0; }\n"
+        )
+
+
 if __name__ == "__main__":
+    embed_helper_payload()
     write_handlers()
     write_routes(())

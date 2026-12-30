@@ -1,0 +1,29 @@
+namespace ops
+
+/// Every app Lando started on this host, with whether any of it runs.
+pub fn list(request: Request) -> ListResult
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, state.StateHost }
+    fails { Failure } {
+    require_supported_host("apps:list", false)?
+    let paths = installation()?
+    let records = all_records(paths)?
+    let apps = Vec.new<ListedApp>()
+    if records.is_empty() { return ListResult { apps } }
+    let engine = open_engine(paths, .None, .None, request.cancel)?
+    for record in records {
+        let root = record_root(record)
+        let runs = observe_app(engine, record.id, root, request.cancel)?
+        let active = false
+        for name in runs.keys_view() {
+            if runs.lookup(name) is .Some(run) && run.status == "running" { active = true }
+        }
+        let services = Vec.new<str>()
+        for name in record.services.keys_view() { services.push(name.clone()) }
+        services.sort_by { a, b => std.text.cmp(a, b) }
+        apps.push(ListedApp {
+            app_id: record.id.clone(), app_name: record.name.clone(), provider_id: record.provider.clone(), app_root: root,
+            services, status: if active { "active" } else { "stopped" },
+        })
+    }
+    ListResult { apps }
+}

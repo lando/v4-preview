@@ -1,0 +1,473 @@
+namespace ops
+
+const HELPER_TARGET: str = "/run/lando/helper"
+const PUBLIC_CREDENTIALS: [str; 3] = ["lando", "landolando", "Landolando1"]
+const REDACTED: str = "[redacted]"
+
+/// The app as it runs now. `services` limits the rows; empty means all.
+pub fn info(request: Request, services: Vec<str>) -> InfoResult
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix,
+        router.RouteProof, state.StateHost }
+    fails { Failure } {
+    let session = open_session(request, "app:info", false)?
+    let record = session.record()
+    let engine = session.engine(.None)?
+    let runs = observe_app(engine, record.id, record_root(record), session.cancel)?
+    let traefik = !record.routes.is_empty() && running_global_services(engine, session.paths, session.cancel)?.contains(TRAEFIK)
+    let view = view_router(session.paths, record_owner(record), traefik)?
+    let subject = Subject { record: record.clone(), desired: session.desired.clone(), document: plan_json(plan.encode_applied(record)), view }
+
+    let names = Vec.new<str>()
+    for name in session.desired.services.keys_view() { if !record.services.contains(name) { names.push(name.clone()) } }
+    for name in record.services.keys_view() { names.push(name.clone()) }
+    let known = names.clone()
+    for name in runs.keys_view() { if !known.contains(name) { names.push(name.clone()) } }
+    for wanted in services {
+        if !names.contains(wanted) {
+            fail .ServiceNotFound { app: record.name.clone(), service: wanted.clone(), available: known }
+        }
+    }
+    let rows = Vec.new<ServiceInfo>()
+    for name in names {
+        if !services.is_empty() && !services.contains(name) { continue }
+        let run = runs.lookup(name)
+        if record.services.lookup(name) is .Some(service) {
+            // A service the Landofile dropped is only worth a row while its container remains.
+            if !session.desired.services.contains(name) && run.is_none() { continue }
+            rows.push(subject.row(service, run))
+        } else if session.desired.services.lookup(name) is .Some(service) {
+            rows.push(subject.planned_row(service))
+        } else if run is .Some(found) { rows.push(leftover_row(record, found)) }
+    }
+    let shown = Vec.new<str>()
+    for row in rows { shown.push(row.service.clone()) }
+    let planned = files_policy("app:info", session.desired.services, session.desired.file_sync_policy, shown)?
+    let applied: Option<FilesPolicy> = match session.applied {
+        .Some(found) => .Some(files_policy("app:info", found.services, found.file_sync_policy, shown)?),
+        .None => .None,
+    }
+    let pending = applied is .Some(now) && std.json.encode(now) != std.json.encode(planned)
+    let data_name: Option<str> = match record.identity { .Some(identity) => identity.data_name.clone(), .None => .None }
+    InfoResult {
+        app: session.desired.name.clone(), services: rows,
+        data_name: if data_name is .Some(name) && name != session.desired.name { Option.Some(name.clone()) } else { Option.None },
+        file_sync: ProjectFiles { planned: .Some(planned), applied, pending_change: pending },
+    }
+}
+
+struct Subject {
+    record: plan.AppliedAppPlan,
+    desired: plan.AppPlan,
+    /// The record in its stored JSON form, the source of the plan's own objects.
+    document: std.json.Value,
+    view: RouterView,
+}
+
+fn plan_json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
+
+fn json_at(value: std.json.Value, key: str) -> Option<std.json.Value> {
+    match value.get_view(key) { .Some(found) => .Some(found.to_owned()), .None => .None }
+}
+
+fn service_json(document: std.json.Value, name: str) -> std.json.Value {
+    match json_at(document, "services") { .Some(all) => json_at(all, name) ?? std.json.Value.Null, .None => std.json.Value.Null }
+}
+
+/// What the plan says about a service, before anything is observed.
+fn Subject.described(subject: Subject, service: plan.ServicePlan, document: std.json.Value) -> ServiceInfo {
+    let hostnames = Vec.new<str>()
+    for attached in provider_runtime.service_attachments(subject.record.topology(), service.name) {
+        for alias in attached.aliases { if !hostnames.contains(alias) { hostnames.push(alias.clone()) } }
+    }
+    ServiceInfo {
+        app: subject.record.id.clone(), service: service.name.clone(), r#type: service.r#type.clone(),
+        provider: service.provider.clone(), primary: subject.desired.primary_service == .Some(service.name.clone()),
+        status: "stopped",
+        listener_authority: json_at(document, "listenerAuthority"),
+        artifact: planned_artifact(service),
+        user: service.user.clone(),
+        process_user: json_at(document, "processUser"),
+        project_user: json_at(document, "projectUser"),
+        project_user_explanation: json_at(document, "projectUserExplanation"),
+        working_directory: service.working_directory.clone(),
+        hostnames: .Some(hostnames),
+        certs: certs_state(service),
+        secret_files: secret_files(service),
+        health: .Some(Health { check: probe_check(document, service, "healthcheck"), state: "unknown" }),
+        readiness: .Some(readiness_of(service, document)),
+        app_mount: app_mount(document),
+        home: json_at(document, "home"),
+        log_sources: log_sources(service),
+        creds: displayed_creds(service),
+    }
+}
+
+fn Subject.row(subject: Subject, service: plan.ServicePlan, run: Option<provider_runtime.ServiceObservation>) -> ServiceInfo {
+    let row = subject.described(service, service_json(subject.document, service.name))
+    let state = service_state(run, completes(subject.record.services, service.name))
+    row.status = state.clone()
+    if !subject.desired.services.contains(service.name) { row.removed_from_landofile = .Some(true) }
+    row.connections = project_connections(subject.record, service, state, run)
+    row.routes = project_routes(subject.record, service, state, subject.view)
+    row.url = primary_url(subject.record, service.name, row.routes)
+    row.mounts = .Some(service_mounts(service, run))
+    if service.healthcheck is .Some(check) && check.kind is .None {
+        row.health = .Some(Health { check: probe_check(subject.service_document(service.name), service, "healthcheck"), state: "not-monitored" })
+    }
+    let .Some(found) = run else { return row }
+    if built_image(found) is .Some(image) {
+        row.artifact = .Some(ArtifactName { kind: "ref", r#ref: .Some(image) })
+    }
+    if row.health is .Some(health) && health.state == "unknown" && found.running && found.health is .Some(verdict) {
+        if verdict == "starting" || verdict == "healthy" || verdict == "unhealthy" {
+            row.health = .Some(Health { check: health.check.clone(), state: verdict.clone(), checked_at: iso_millis(found.health_checked_at) })
+        }
+    }
+    with_run_facts(row, found)
+}
+
+fn Subject.service_document(subject: Subject, name: str) -> std.json.Value { service_json(subject.document, name) }
+
+/// A service only the Landofile names: nothing of it runs yet.
+fn Subject.planned_row(subject: Subject, service: plan.ServicePlan) -> ServiceInfo {
+    subject.described(service, service_json(plan_json(plan.encode(subject.desired)), service.name))
+}
+
+/// A container of this app that no plan describes.
+fn leftover_row(record: plan.AppliedAppPlan, run: provider_runtime.ServiceObservation) -> ServiceInfo {
+    with_run_facts(ServiceInfo {
+        app: record.id.clone(), service: run.service.clone(), r#type: "unknown", provider: PROVIDER_ID.clone(), primary: false,
+        status: service_state(.Some(run.clone()), false), removed_from_landofile: .Some(true),
+        artifact: .Some(ArtifactName { kind: "ref", r#ref: .Some(run.image.clone()) }),
+    }, run)
+}
+
+fn with_run_facts(move row: ServiceInfo, run: provider_runtime.ServiceObservation) -> ServiceInfo {
+    let grace: Option<i64> = match run.stop_timeout {
+        .Some(seconds) => if seconds < 0 { Option.None } else { Option.Some(seconds) },
+        .None => Option.None,
+    }
+    let signal: Option<str> = match run.stop_signal { .Some(raw) => .Some(signal_name(raw)), .None => .None }
+    if signal.is_some() || grace.is_some() { row.stop = .Some(StopSettings { signal, grace_period_seconds: grace }) }
+    if run.status == "exited" {
+        row.exit_code = run.exit_code
+        if run.oom_killed { row.oom_killed = .Some(true) }
+    }
+    row.restart_count = run.restart_count
+    row.started_at = iso_millis(run.started_at)
+    row
+}
+
+const SIGNAL_NAMES: [str; 31] = [
+    "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM", "TERM", "STKFLT",
+    "CHLD", "CONT", "STOP", "TSTP", "TTIN", "TTOU", "URG", "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "IO", "PWR", "SYS",
+]
+
+/// "SIGTERM" for 15, TERM or SIGTERM. An unknown spelling stays as it is.
+pub fn signal_name(raw: str) -> str {
+    let text = std.text.ascii_upper_str(raw.trim())
+    let number = std.num.parse_u64(text) ?? 0
+    if number >= 1 && number <= SIGNAL_NAMES.len() { return "SIG${SIGNAL_NAMES[number - 1]}" }
+    let bare = if text.starts_with("SIG") { text[3..].clone() } else { text }
+    if one_of(SIGNAL_NAMES, bare) { "SIG$bare" } else { raw.clone() }
+}
+
+/// Whether an exit code means failure rather than an ordinary stop.
+pub fn exited_by_failure(row: ServiceInfo) -> bool {
+    let code = row.exit_code ?? return false
+    if code == 0 { return false }
+    if code == 137 { return row.oom_killed == .Some(true) }
+    if code == 143 { return false }
+    if row.stop is .Some(settings) && settings.signal is .Some(signal) {
+        for i in 0..SIGNAL_NAMES.len() {
+            if signal == "SIG${SIGNAL_NAMES[i]}" && code == i.to_i64() + 129 { return false }
+        }
+    }
+    true
+}
+
+/// The engine's timestamp in UTC with milliseconds. The zero time means never.
+fn iso_millis(text: Option<str>) -> Option<str> {
+    let raw = text ?? return .None
+    if raw.starts_with("0001-01-01") { return .None }
+    let instant = std.time.parse_rfc3339(raw) ?? return .None
+    let millis = instant.ns / 1000000
+    let whole = std.time.format_rfc3339(std.time.Timestamp { ns: millis / 1000 * 1000000000 })
+    if !whole.ends_with("Z") { return .Some(whole) }
+    let fraction = "${1000 + millis % 1000}"
+    .Some("${whole[..whole.len() - 1]}.${fraction[1..]}Z")
+}
+
+fn planned_artifact(service: plan.ServicePlan) -> Option<ArtifactName> {
+    match service.artifact {
+        .Some(.Ref(value)) => .Some(ArtifactName { kind: "ref", r#ref: .Some(value.r#ref.clone()), digest: value.digest.clone() }),
+        .Some(.Build(value)) => .Some(ArtifactName { kind: "build", content_hash: value.content_hash.clone() }),
+        .Some(.InlineBuild(value)) => .Some(ArtifactName { kind: "build", content_hash: value.content_hash.clone() }),
+        .None => .None,
+    }
+}
+
+fn certs_state(service: plan.ServicePlan) -> Option<CertsState> {
+    if service.certs.is_some() { return .Some(CertsState { state: "generated" }) }
+    match service.extensions.lookup("@lando/core/certs") {
+        .Some(.Str(state)) => if state == "none" || state == "custom" { Option.Some(CertsState { state: state.clone() }) } else { Option.None },
+        _ => .None,
+    }
+}
+
+fn secret_files(service: plan.ServicePlan) -> Option<Vec<SecretFile>> {
+    let files = service.secret_files ?? return .None
+    if files.is_empty() { return .None }
+    let out = Vec.new<SecretFile>()
+    for file in files {
+        out.push(SecretFile {
+            target: file.target.clone(), name: file.name.clone(),
+            source: match file.source { .Value(_) => "content", .File(_) => "file", .Environment(_) => "environment" },
+        })
+    }
+    .Some(out)
+}
+
+fn log_sources(service: plan.ServicePlan) -> Option<Vec<LogSource>> {
+    let sources = service.log_sources ?? return .None
+    if sources.is_empty() { return .None }
+    let out = Vec.new<LogSource>()
+    for source in sources {
+        out.push(match source {
+            .Console(value) => LogSource {
+                id: value.id.clone(), strategy: "console", availability: "available",
+                stream: .Some(match value.stream { .Stdout => "stdout", .Stderr => "stderr" }),
+            },
+            .File(value) => match value.strategy {
+                .Redirect => LogSource { id: value.id.clone(), path: .Some(value.path.clone()), strategy: "redirect", availability: "redirected-to-console" },
+                .Follow => LogSource { id: value.id.clone(), path: .Some(value.path.clone()), strategy: "follow", availability: "available" },
+            },
+        })
+    }
+    .Some(out)
+}
+
+fn displayed_secret(value: plan.EnvironmentValue) -> std.json.Value {
+    match value {
+        .String(text) => text_value(if one_of(PUBLIC_CREDENTIALS, text) { text.clone() } else { REDACTED.clone() }),
+        _ => text_value(REDACTED),
+    }
+}
+
+/// Credentials with every password hidden except Lando's published defaults.
+fn displayed_creds(service: plan.ServicePlan) -> Option<std.json.Value> {
+    let database = service.database ?? return .None
+    let out = std.json.object()
+    let creds = match database {
+        .Sqlite(value) => {
+            out.push("engine", text_value("sqlite"))
+            out.push("path", text_value(value.path))
+            return .Some(out.finish())
+        },
+        .Connection(value) => value.creds,
+        .NonSqlCreds(value) => value,
+    }
+    out.push("user", text_value(creds.user))
+    out.push("password", displayed_secret(creds.password))
+    out.push("database", text_value(creds.database))
+    if creds.root_password is .Some(secret) { out.push("rootPassword", displayed_secret(secret)) }
+    .Some(out.finish())
+}
+
+fn readiness_of(service: plan.ServicePlan, document: std.json.Value) -> Readiness {
+    if service.readiness is .Some(probe) {
+        return Readiness {
+            check: probe_check(document, service, "readiness"),
+            state: if probe.kind is .None { "disabled" } else { "not-observed" },
+            source: match service.readiness_source { .Some(.Authored) => "authored", .Some(.Contributed) => "contributed", .None => "unknown" },
+        }
+    }
+    let probe = service.healthcheck ?? return Readiness { state: "not-configured", source: "none" }
+    Readiness {
+        check: probe_check(document, service, "healthcheck"),
+        state: if probe.kind is .None { "disabled" } else { "not-observed" }, source: "healthcheck",
+    }
+}
+
+/// Who runs a check, how often, and which setting configures it.
+fn probe_check(document: std.json.Value, service: plan.ServicePlan, field: str) -> Option<std.json.Value> {
+    let planned = json_at(document, field) ?? return .None
+    let probe = (if field == "readiness" { service.readiness } else { service.healthcheck }) ?? return .None
+    let out = std.json.object()
+    for key in ["kind", "intervalSeconds", "timeoutSeconds", "retries", "startPeriodSeconds"] {
+        if json_at(planned, key) is .Some(value) { out.push(key, value) }
+    }
+    if probe.execution_target is .Some(.Host) {
+        out.push("target", text_value("host"))
+        out.push("userSource", text_value("cli"))
+    } else {
+        out.push("target", text_value("service"))
+        if probe.user is .Some(user) {
+            out.push("userSource", text_value("probe"))
+            out.push("user", text_value(user))
+        } else {
+            match service.process_user {
+                .ProjectUser(value) => {
+                    out.push("userSource", text_value("service"))
+                    out.push("user", text_value(value.user))
+                },
+                .User(value) => {
+                    out.push("userSource", text_value("service"))
+                    out.push("user", text_value(value.user))
+                },
+                .Image(_) => out.push("userSource", text_value("image")),
+            }
+        }
+    }
+    if json_at(planned, "target") is .Some(listener) { out.push("listener", listener) }
+    out.push("commandConfigured", std.json.Value.Bool(!(probe.kind is .None) && json_at(planned, "command").is_some()))
+    out.push("configPath", list_value(["services", service.name.clone(), field.clone()]))
+    .Some(out.finish())
+}
+
+fn app_mount(document: std.json.Value) -> Option<std.json.Value> {
+    let mounts = json_at(document, "mounts") ?? return .None
+    for i in 0..mounts.len() {
+        let mount = mounts.at_view(i) ?? continue
+        if json_at(mount, "type") is .Some(.Str(kind)) && kind == "bind" && json_at(mount, "role").is_some() { return .Some(mount.to_owned()) }
+    }
+    .None
+}
+
+fn origin_name(origin: Option<plan.MountOrigin>) -> Option<str> {
+    match origin {
+        .Some(.Authored) => .Some("authored"),
+        .Some(.Service) => .Some("service"),
+        .Some(.Derived) => .Some("derived"),
+        .Some(.Integration) => .Some("integration"),
+        .None => .None,
+    }
+}
+
+/// The planned mounts with what the container really has, then any mount only
+/// the container knows. Lando's own helper files are left out.
+fn service_mounts(service: plan.ServicePlan, run: Option<provider_runtime.ServiceObservation>) -> Vec<ServiceMount> {
+    let observed: Vec<provider_runtime.ObservedMount> = match run { .Some(found) => found.mounts.clone(), .None => [] }
+    let used = Vec.new<u64>()
+    let internal = Vec.new<str>()
+    let rows = Vec.new<ServiceMount>()
+    for planned in service.mounts {
+        // A copied file is bound from a private path, so only its target can be compared.
+        let (kind, target, read_only, source, compared, origin): (str, str, bool, Option<str>, bool, Option<plan.MountOrigin>) = match planned {
+            .Bind(value) => ("bind", value.target.clone(), value.read_only, .Some(value.source.clone()), value.file_mode.is_none(), value.origin),
+            .Volume(value) => ("volume", value.target.clone(), value.read_only, .Some(value.store.clone()), true, value.origin),
+            .Tmpfs(value) => ("tmpfs", value.target.clone(), value.read_only, .None, false, value.origin),
+            .Inline(value) => ("bind", value.target.clone(), true, .None, false, value.origin),
+        }
+        if origin is .Some(.Integration) {
+            internal.push(target)
+            continue
+        }
+        let actual: Option<u64> = .None
+        let unclear = false
+        for i in 0..observed.len() {
+            let mount = observed[i]
+            if mount.target != target { continue }
+            if mount.kind == "unknown" { unclear = true }
+            if mount.kind == kind && (!compared || mount.source == source) && !used.contains(i) && actual.is_none() { actual = .Some(i) }
+        }
+        if actual is .Some(i) {
+            used.push(i)
+            read_only = observed[i].read_only ?? read_only
+        }
+        rows.push(ServiceMount {
+            r#type: kind.clone(), target, source, read_only: .Some(read_only), origin: "planned",
+            observation: if actual.is_some() { "present" } else if unclear { "unknown" } else { "missing" },
+            lifetime: if kind == "tmpfs" { "container" } else { "retained" }, provenance: origin_name(origin),
+        })
+    }
+    let helper: Option<str> = .None
+    for mount in observed { if mount.target == HELPER_TARGET { helper = mount.source.clone() } }
+    for i in 0..observed.len() {
+        let mount = observed[i]
+        if used.contains(i) || internal.contains(mount.target) { continue }
+        if helper is .Some(root) && mount.source is .Some(source) && (source == root || source.starts_with("$root/")) { continue }
+        rows.push(ServiceMount {
+            r#type: mount.kind.clone(), target: mount.target.clone(), source: mount.source.clone(), read_only: mount.read_only,
+            origin: "runtime", observation: "present",
+            lifetime: match mount.kind { "bind" => "retained", "tmpfs" => "container", _ => "unknown" },
+        })
+    }
+    rows
+}
+
+fn files_reason(reason: plan.FileSyncServicePolicyReason) -> str {
+    match reason {
+        .ExplicitEngine => "explicit-engine", .DefaultEngine => "default-engine", .SoleEngine => "sole-engine",
+        .NativeProvider => "native-provider", .GlobalPassthrough => "global-passthrough", .NoCompatibleEngine => "no-compatible-engine",
+        .ScratchApp => "scratch-app", .AbsentAppMount => "absent-app-mount", .ServiceOptOut => "service-opt-out",
+        .GeneratedJob => "generated-job", .Unknown => "unknown",
+    }
+}
+
+fn files_policy_reason(reason: plan.FileSyncPolicyReason) -> str {
+    match reason {
+        .ExplicitEngine => "explicit-engine", .DefaultEngine => "default-engine", .SoleEngine => "sole-engine",
+        .NativeProvider => "native-provider", .GlobalPassthrough => "global-passthrough", .NoCompatibleEngine => "no-compatible-engine",
+        .ScratchApp => "scratch-app", .AbsentAppMount => "absent-app-mount", .ServiceOptOut => "service-opt-out",
+        .GeneratedJob => "generated-job", .Unknown => "unknown",
+    }
+}
+
+/// How the project's files reach each service.
+fn files_policy(command: str, services: Map<str, plan.ServicePlan>, policy: Option<plan.FileSyncPolicy>, shown: Vec<str>) -> FilesPolicy
+    fails { Failure } {
+    let rows = Vec.new<ServiceFiles>()
+    for name in services.keys_view() {
+        let service = services.lookup(name) ?? continue
+        if !shown.contains(name) { continue }
+        let mount: Option<plan.BindMountPlan> = .None
+        for planned in service.mounts { if planned is .Bind(value) && value.role.is_some() && mount.is_none() { mount = .Some(value.clone()) } }
+        let reason = match policy {
+            .Some(recorded) => match recorded.services.lookup(name) { .Some(facts) => files_reason(facts.reason), .None => "unknown" },
+            .None => "unknown",
+        }
+        let app = mount ?? {
+            rows.push(ServiceFiles { service: name.clone(), mode: "absent", reason, exclusions: Exclusions { kind: "none", overlays: [] }, host_backed_includes: [] })
+            continue
+        }
+        if app.realization is .Accelerated { fail .NotPorted { command: command.clone(), feature: "Accelerated file sync" } }
+        let overlays = Vec.new<str>()
+        for planned in service.mounts {
+            if planned is .Volume(value) && value.origin is .Some(.Derived) && value.target.starts_with("${app.target}/") { overlays.push(value.target.clone()) }
+        }
+        rows.push(ServiceFiles {
+            service: name.clone(), mode: "ordinary", reason, exclusions: Exclusions { kind: "directory-overlays", overlays },
+            host_backed_includes: included_paths(service, app),
+        })
+    }
+    FilesPolicy {
+        mode: "ordinary", services: rows,
+        reason: match policy { .Some(recorded) => files_policy_reason(recorded.reason), .None => "unknown" },
+    }
+}
+
+/// Included paths that a bind mount, not a volume, provides in the container.
+fn included_paths(service: plan.ServicePlan, app: plan.BindMountPlan) -> Vec<IncludedPath> {
+    let out = Vec.new<IncludedPath>()
+    for include in app.includes ?? [] {
+        let source = std.path.join(app.source, include)
+        let target = std.path.join(app.target, include)
+        let deepest = 0u64
+        let provided: Option<str> = .None
+        for planned in service.mounts {
+            let (at, from): (str, Option<str>) = match planned {
+                .Bind(value) => (value.target.clone(), .Some(value.source.clone())),
+                .Volume(value) => (value.target.clone(), .None),
+                .Tmpfs(value) => (value.target.clone(), .None),
+                .Inline(value) => (value.target.clone(), .None),
+            }
+            if (target == at || target.starts_with("$at/")) && at.len() > deepest {
+                deepest = at.len()
+                provided = match from { .Some(root) => .Some("$root${target[at.len()..]}"), .None => .None }
+            }
+        }
+        if provided == .Some(source.clone()) { out.push(IncludedPath { source, target }) }
+    }
+    out
+}

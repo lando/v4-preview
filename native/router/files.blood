@@ -1,0 +1,92 @@
+namespace router
+
+@derive(Eq, Show)
+pub struct FileError {
+    pub path: str
+    pub message: str
+}
+
+fn io_file_error(path: str, error: std.sys.IoError) -> FileError {
+    FileError { path: path.clone(), message: "${path}: ${error}" }
+}
+
+/// Present text, absent when the path does not exist, or an error when it exists and cannot be read.
+pub fn read_text_optional(path: str) -> Result<Option<str>, FileError> needs { std.sys.Fs } {
+    let stat = match try std.sys.Fs.stat(path.clone()) {
+        .Ok(v) => v,
+        .Err(e) => match e.kind {
+            .NotFound => return .Ok(Option.None),
+            _ => return .Err(io_file_error(path, e)),
+        },
+    }
+    let _ = stat
+    let text = try { std.sys.Fs.read_text(path.clone())? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .Ok(Option.None),
+        std.sys.IoError { .. } => return .Err(FileError { path: path.clone(), message: "Unable to read ${path}." }),
+        std.Malformed { .. } => return .Err(FileError { path: path.clone(), message: "${path} is not valid UTF-8 text." }),
+    }
+    .Ok(Option.Some(text))
+}
+
+pub fn read_bytes_optional(path: str) -> Result<Option<Vec<u8>>, FileError> needs { std.sys.Fs } {
+    let stat = match try std.sys.Fs.stat(path.clone()) {
+        .Ok(v) => v,
+        .Err(e) => match e.kind {
+            .NotFound => return .Ok(Option.None),
+            _ => return .Err(io_file_error(path, e)),
+        },
+    }
+    let _ = stat
+    let bytes = try { std.sys.Fs.read(path.clone())? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .Ok(Option.None),
+        std.sys.IoError { .. } => return .Err(FileError { path: path.clone(), message: "Unable to read ${path}." }),
+    }
+    .Ok(Option.Some(bytes))
+}
+
+pub fn path_exists(path: str) -> Result<bool, FileError> needs { std.sys.Fs } {
+    match try std.sys.Fs.stat(path.clone()) {
+        .Ok(_) => .Ok(true),
+        .Err(e) => match e.kind {
+            .NotFound => .Ok(false),
+            _ => .Err(io_file_error(path, e)),
+        },
+    }
+}
+
+/// Remove a path; absent is already satisfied, any other failure fails.
+pub fn remove_if_present(path: str) -> Result<(), FileError> needs { std.sys.Fs } {
+    match try std.sys.Fs.remove(path.clone()) {
+        .Ok(_) => .Ok(()),
+        .Err(e) => match e.kind {
+            .NotFound => .Ok(()),
+            _ => .Err(io_file_error(path, e)),
+        },
+    }
+}
+
+pub fn remove_tree_if_present(path: str) -> Result<(), FileError> needs { std.sys.Fs } {
+    match try std.sys.Fs.remove_tree(path.clone()) {
+        .Ok(_) => .Ok(()),
+        .Err(e) => match e.kind {
+            .NotFound => .Ok(()),
+            _ => .Err(io_file_error(path, e)),
+        },
+    }
+}
+
+/// Replace a directory tree atomically enough for rebuildable content: remove what is there,
+/// create it, then copy the entries from source.
+pub fn list_directory(path: str) -> Result<Vec<str>, FileError> needs { std.sys.Fs } {
+    match try std.sys.Fs.list(path.clone()) {
+        .Ok(entries) => {
+            let names = Vec.new<str>()
+            for entry in entries { names.push(entry.name.clone()) }
+            .Ok(names)
+        },
+        .Err(e) => match e.kind {
+            .NotFound => .Ok(Vec.new<str>()),
+            _ => .Err(io_file_error(path, e)),
+        },
+    }
+}

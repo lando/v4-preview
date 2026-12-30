@@ -1,0 +1,363 @@
+namespace ops
+
+/// What the shared router says about one app's routes.
+struct RouterView {
+    ports: Option<router.AdvertisedPorts> = .None,
+    /// Traefik runs and holds this app's route file.
+    serving: bool = false,
+}
+
+/// The app's containers by service, from one engine listing.
+fn observe_app(engine: provider_runtime.CheckedEngine, id: str, root: str, cancel: provider_runtime.CancelToken) -> Map<str, provider_runtime.ServiceObservation>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
+    let runs = Map.new<str, provider_runtime.ServiceObservation>()
+    let target = provider_runtime.ObserveTarget { app: id.clone(), app_root: .Some(root.clone()) }
+    match try provider_runtime.observe(engine, target, cancel) {
+        .Ok(rows) => for row in rows { runs.insert(row.service.clone(), row.clone()) },
+        .Err(error) => fail provider_failure(error, "inspect"),
+    }
+    runs
+}
+
+/// Services another service waits on to finish, so exiting cleanly is success.
+fn completes(services: Map<str, plan.ServicePlan>, name: str) -> bool {
+    for key in services.keys_view() {
+        let service = services.lookup(key) ?? continue
+        for dependency in service.depends_on {
+            if dependency.service == name && dependency.required && dependency.condition is .ServiceCompletedSuccessfully {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn service_state(run: Option<provider_runtime.ServiceObservation>, completes: bool) -> str {
+    let .Some(found) = run else { return "stopped" }
+    match found.status {
+        "running" | "paused" | "restarting" => found.status.clone(),
+        "exited" | "stopped" => if completes && found.exit_code == .Some(0) { "completed" } else { "stopped" },
+        "created" | "initialized" | "configured" | "dead" | "removing" => "stopped",
+        _ => "unknown",
+    }
+}
+
+fn activity(state: str) -> str {
+    match state {
+        "running" | "healthy" | "ready" | "unhealthy" => "active",
+        "stopped" | "completed" | "paused" | "error" => "inactive",
+        _ => "unknown",
+    }
+}
+
+struct Listener { endpoint: Endpoint, protocols: Vec<str> }
+
+/// Endpoints that share one port and transport, in declaration order.
+fn listeners(service: plan.ServicePlan) -> Vec<Listener> {
+    let out = Vec.new<Listener>()
+    for planned in service.endpoints {
+        let facts = endpoint_facts(planned) ?? continue
+        let at: Option<u64> = .None
+        for i in 0..out.len() {
+            if out[i].endpoint.port == facts.port && out[i].endpoint.transport == facts.transport { at = .Some(i) }
+        }
+        let index = match at {
+            .Some(i) => i,
+            .None => {
+                out.push(Listener {
+                    endpoint: Endpoint { port: facts.port, transport: facts.transport.clone(), names: [], primary: false },
+                    protocols: [],
+                })
+                out.len() - 1
+            },
+        }
+        if facts.primary { out[index].endpoint.primary = true }
+        if facts.name is .Some(name) && !out[index].endpoint.names.contains(name) { out[index].endpoint.names.push(name.clone()) }
+        if !out[index].protocols.contains(facts.protocol) { out[index].protocols.push(facts.protocol.clone()) }
+    }
+    for i in 0..out.len() { out[i].endpoint.names.sort_by { a, b => std.text.cmp(a, b) } }
+    out
+}
+
+struct EndpointFacts {
+    port: u64, transport: str, protocol: str, name: Option<str>, primary: bool,
+    publication: Option<plan.EndpointPlanPublishedPublication> = .None,
+}
+
+fn endpoint_facts(planned: plan.EndpointPlan) -> Option<EndpointFacts> {
+    match planned {
+        .Unix(_) => .None,
+        .Internal(value) => {
+            let protocol = match value.protocol { .Http => "http", .Https => "https", .Tcp => "tcp", .Udp => "udp" }
+            .Some(EndpointFacts {
+                port: value.port.number().to_u64(), transport: if protocol == "udp" { "udp" } else { "tcp" }, protocol,
+                name: value.name.clone(), primary: value.primary.is_some(),
+            })
+        },
+        .Published(value) => {
+            let protocol = match value.protocol { .Http => "http", .Https => "https", .Tcp => "tcp", .Udp => "udp" }
+            .Some(EndpointFacts {
+                port: value.port.number().to_u64(), transport: if protocol == "udp" { "udp" } else { "tcp" }, protocol,
+                name: value.name.clone(), primary: value.primary.is_some(), publication: .Some(value.publication.clone()),
+            })
+        },
+    }
+}
+
+fn bare_address(address: str) -> str {
+    let lower = std.text.ascii_lower_str(address)
+    if lower.starts_with("[") && lower.ends_with("]") { lower[1..lower.len() - 1].clone() } else { lower }
+}
+
+fn display_host(address: str) -> str {
+    match bare_address(address) {
+        "0.0.0.0" | "127.0.0.1" => "localhost",
+        "::" => "::1",
+        host => host.clone(),
+    }
+}
+
+/// `host[:port][prefix]`, with the port left out where the protocol implies it.
+pub fn authority(protocol: str, host: str, port: u64, path_prefix: str) -> str {
+    let bare = bare_address(host)
+    let name = if bare.contains(":") { "[$bare]" } else { bare }
+    let implied = protocol == "http" && port == 80 || protocol == "https" && port == 443
+    if implied { "$name$path_prefix" } else { "$name:$port$path_prefix" }
+}
+
+fn url(protocol: str, host: str, port: u64, path_prefix: str) -> str {
+    "$protocol://${authority(protocol, host, port, path_prefix)}"
+}
+
+/// Fill in how a client reaches an address: one URL, or a user and a database
+/// where a URL parser would not read the same names back.
+fn addressed(move row: Connection, service: plan.ServicePlan, port: u64) -> Connection {
+    row.port = .Some(port)
+    row.alternate_urls = .Some([])
+    let tcp = row.protocol == "tcp" && row.endpoint.transport == "tcp"
+    if tcp && service.database is .Some(.Connection(connection)) && connection.family is .Postgres
+        && connection.port.number().to_u64() == row.endpoint.port {
+        let creds = connection.creds
+        if creds.database == "." || creds.database == ".." {
+            row.alternate_urls = .None
+            row.user = .Some(creds.user.clone())
+            row.database = .Some(creds.database.clone())
+            return row
+        }
+        let user = ""
+        std.url.encode_component(mut user, creds.user)
+        let database = ""
+        std.url.encode_component(mut database, creds.database)
+        row.url = .Some("postgresql://$user@${authority("postgresql", row.host, port, "")}/$database")
+        return row
+    }
+    if tcp && names_family(row.endpoint, service) {
+        let kind = service.r#type.split(":")[0]
+        if kind == "memcached" {
+            row.url = .Some(url("memcached", row.host, port, ""))
+            return row
+        }
+        if kind == "valkey" {
+            row.url = .Some(url("valkey", row.host, port, ""))
+            row.alternate_urls = .Some([url("redis", row.host, port, "")])
+            return row
+        }
+    }
+    row.url = .Some(url(row.protocol, row.host, port, ""))
+    row
+}
+
+// A cache URL belongs to the service's one main TCP port.
+fn names_family(endpoint: Endpoint, service: plan.ServicePlan) -> bool {
+    let ports = Vec.new<u64>()
+    let marked = false
+    for planned in service.endpoints {
+        let facts = endpoint_facts(planned) ?? continue
+        if facts.primary { marked = true }
+        if facts.protocol == "tcp" && !ports.contains(facts.port) { ports.push(facts.port) }
+    }
+    ports.contains(endpoint.port) && (endpoint.primary || !marked && ports.len() == 1)
+}
+
+/// The name other containers use, unless a host alias points it elsewhere.
+fn network_host(record: plan.AppliedAppPlan, service: plan.ServicePlan) -> Option<str> {
+    let attached = provider_runtime.service_attachments(record.topology(), service.name)
+    if attached.is_empty() || attached[0].aliases.is_empty() { return .None }
+    let host = attached[0].aliases[0].clone()
+    let lower = std.text.ascii_lower_str(host)
+    if lower == "localhost" || lower.starts_with("localhost.") || is_numeric_host(lower) { return .None }
+    for alias in service.host_aliases {
+        if std.text.ascii_lower_str(alias.hostname) == lower { return .None }
+    }
+    .Some(host)
+}
+
+fn is_numeric_host(host: str) -> bool {
+    for part in host.split(".") {
+        if part.is_empty() { return false }
+        for i in 0..part.len() { if !std.text.is_ascii_digit(part.byte(i)) { return false } }
+    }
+    true
+}
+
+fn project_connections(record: plan.AppliedAppPlan, service: plan.ServicePlan, state: str,
+    run: Option<provider_runtime.ServiceObservation>) -> Vec<Connection> {
+    let active = activity(state)
+    let bindings: Vec<provider_runtime.ObservedPublication> = match run { .Some(found) => found.publications.clone(), .None => [] }
+    let used = Vec.new<u64>()
+    let rows = Vec.new<Connection>()
+    for listener in listeners(service) {
+        let endpoint = listener.endpoint
+        let protocol = if listener.protocols.len() == 1 { listener.protocols[0].clone() } else { endpoint.transport.clone() }
+        if network_host(record, service) is .Some(host) {
+            push_connection(mut rows, addressed(Connection {
+                scope: "app", source: "listener", binding: "assigned", protocol: protocol.clone(), endpoint: endpoint.clone(),
+                host, state: active.clone(),
+            }, service, endpoint.port))
+        }
+        for planned in service.endpoints {
+            let facts = endpoint_facts(planned) ?? continue
+            let publication = facts.publication ?? continue
+            if facts.port != endpoint.port || facts.transport != endpoint.transport { continue }
+            let address = publication.bind_address ?? "127.0.0.1"
+            let row = Connection {
+                scope: "host", source: "publication", binding: "assigned", protocol: protocol.clone(),
+                endpoint: endpoint.clone(), host: display_host(address), state: active.clone(),
+            }
+            let matched = false
+            for i in 0..bindings.len() {
+                let binding = bindings[i]
+                if binding.port != facts.port || binding.transport != facts.transport { continue }
+                if bare_address(binding.bind_address) != bare_address(address) { continue }
+                match publication.host_port {
+                    .Some(port) => if port.number().to_u64() != binding.host_port { continue },
+                    .None => if claimed_by_fixed_port(service, binding) { continue },
+                }
+                matched = true
+                used.push(i)
+                push_connection(mut rows, addressed(row.clone(), service, binding.host_port))
+            }
+            if matched { continue }
+            row.state = "inactive"
+            match publication.host_port {
+                .Some(port) => push_connection(mut rows, addressed(row, service, port.number().to_u64())),
+                .None => {
+                    row.binding = "pending"
+                    push_connection(mut rows, row)
+                },
+            }
+        }
+    }
+    for i in 0..bindings.len() {
+        if used.contains(i) { continue }
+        push_connection(mut rows, published_connection(bindings[i], active))
+    }
+    rows
+}
+
+/// A published port no plan describes.
+fn published_connection(binding: provider_runtime.ObservedPublication, active: str) -> Connection {
+    let host = display_host(binding.bind_address)
+    Connection {
+        scope: "host", source: "publication", binding: "assigned", protocol: binding.transport.clone(),
+        endpoint: Endpoint { port: binding.port, transport: binding.transport.clone(), names: [], primary: false },
+        port: .Some(binding.host_port), state: active.clone(),
+        url: .Some(url(binding.transport, host, binding.host_port, "")), alternate_urls: .Some([]), host,
+    }
+}
+
+fn claimed_by_fixed_port(service: plan.ServicePlan, binding: provider_runtime.ObservedPublication) -> bool {
+    for planned in service.endpoints {
+        let facts = endpoint_facts(planned) ?? continue
+        let publication = facts.publication ?? continue
+        let port = publication.host_port ?? continue
+        if facts.port == binding.port && facts.transport == binding.transport && port.number().to_u64() == binding.host_port
+            && bare_address(publication.bind_address ?? "127.0.0.1") == bare_address(binding.bind_address) { return true }
+    }
+    false
+}
+
+fn push_connection(mut rows: Vec<Connection>, move row: Connection) {
+    for i in 0..rows.len() {
+        let other = rows[i]
+        if other.scope == row.scope && other.source == row.source && other.protocol == row.protocol && other.host == row.host
+            && other.port == row.port && other.endpoint.port == row.endpoint.port && other.endpoint.transport == row.endpoint.transport {
+            rows[i] = row
+            return
+        }
+    }
+    rows.push(row)
+}
+
+fn is_wildcard(hostname: str) -> bool { hostname.contains("*") }
+
+fn project_routes(record: plan.AppliedAppPlan, service: plan.ServicePlan, state: str, view: RouterView) -> Vec<Route> {
+    let rows = Vec.new<Route>()
+    let known = listeners(service)
+    for planned in record.routes {
+        if planned.service != service.name { continue }
+        let port = planned.backend.port.number().to_u64()
+        let endpoint = Endpoint { port, transport: "tcp", names: [], primary: false }
+        for listener in known {
+            if listener.endpoint.port == port && listener.endpoint.transport == "tcp" { endpoint = listener.endpoint.clone() }
+        }
+        for protocol in route_protocols(planned) {
+            let host = std.text.ascii_lower_str(planned.hostname)
+            let prefix = (planned.path_prefix ?? "").clone()
+            let pattern = is_wildcard(host)
+            let public_port: Option<u64> = match view.ports {
+                .Some(ports) => .Some(if protocol == "http" { ports.http } else { ports.https }),
+                .None => .None,
+            }
+            let row = Route {
+                protocol: protocol.clone(), path_prefix: prefix, host_match: if pattern { "pattern" } else { "exact" },
+                url: match public_port {
+                    .Some(number) => if pattern { Option.None } else { Option.Some(url(protocol, host, number, prefix)) },
+                    .None => Option.None,
+                },
+                port: public_port, endpoint: endpoint.clone(),
+                binding: if public_port.is_some() { "assigned" } else { "pending" },
+                state: if view.serving && public_port.is_some() { activity(state) } else { "inactive" }, host,
+            }
+            let repeated = false
+            for other in rows {
+                if other.protocol == row.protocol && other.host == row.host && other.path_prefix == row.path_prefix
+                    && other.endpoint.port == row.endpoint.port { repeated = true }
+            }
+            if !repeated { rows.push(row) }
+        }
+    }
+    rows
+}
+
+fn route_protocols(planned: plan.RoutePlan) -> Vec<str> {
+    match planned.scheme { .Http => ["http"], .Https => ["https"], .Both => ["http", "https"] }
+}
+
+/// The URL the service is known by: its first exact HTTPS route, else its first exact route.
+fn primary_url(record: plan.AppliedAppPlan, service: str, rows: Vec<Route>) -> Option<str> {
+    let chosen: Option<plan.RoutePlan> = .None
+    for planned in record.routes {
+        if planned.service != service || is_wildcard(planned.hostname) { continue }
+        if !(planned.scheme is .Http) {
+            chosen = .Some(planned.clone())
+            break
+        }
+        if chosen is .None { chosen = .Some(planned.clone()) }
+    }
+    let planned = chosen ?? return .None
+    let protocol = if planned.scheme is .Http { "http" } else { "https" }
+    for row in rows {
+        if row.protocol == protocol && row.host == std.text.ascii_lower_str(planned.hostname)
+            && row.path_prefix == ((planned.path_prefix ?? "").clone()) { return row.url.clone() }
+    }
+    .None
+}
+
+/// The image Lando built for a service, as Lando tags it. The engine names it
+/// with its registry and tag spelled out.
+fn built_image(run: provider_runtime.ServiceObservation) -> Option<str> {
+    let name = std.text.strip_prefix(run.image, "docker.io/library/") ?? run.image
+    if !name.starts_with("lando-build-") { return .None }
+    .Some((std.text.strip_suffix(name, ":latest") ?? name).clone())
+}
