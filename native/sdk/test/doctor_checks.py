@@ -17,13 +17,14 @@ def shadow(cli: Shell) -> None:
     broken.mkdir()
     (broken / "plugin.json").write_text(json.dumps({
         "api": 3, "name": "broken", "version": "1.0.0", "capabilities": [],
-        "entry": "index.js", "doctorChecks": ["doctor-self", "bad-reply"],
+        "entry": "index.js", "doctorChecks": ["doctor-self", "bad-reply", "conflict"],
     }))
     (broken / "index.js").write_text(
         '({kind,check,executable}) => {'
         'if (kind !== "doctor" || Object.keys(executable).some(k => '
         '!["runningAsLando","candidate","same"].includes(k))) throw Error();'
         'if (check === "doctor-self") return {status:"warn",runtimeStatus:"notice",advice:"password=private-canary"};'
+        'if (check === "conflict") return {status:"fail",runtimeStatus:"incompatible"};'
         'return {status:"pass",runtimeStatus:"ok",exec:{service:"web",argv:["true"]}};}'
     )
     cli.install(broken)
@@ -62,6 +63,11 @@ def shadow(cli: Shell) -> None:
     assert warning["solutions"][0]["kind"] == "manual"
     assert warnings["summary"]["warned"] == len(warnings["checks"])
     assert all(row.get("contributor") != "@outside/lando3" for row in warnings["checks"])
+    failures = json.loads(cli.run(*command, "--status=fail", status=1))["result"]
+    conflict, = [row for row in failures["checks"] if row.get("contributor") == "broken"]
+    assert conflict["id"] == "provider/broken:conflict" and conflict["severity"] == "error"
+    assert failures["summary"]["failed"] == len(failures["checks"])
     cli.run("plugin:trust", "revoke", "@outside/lando3")
     checks = json.loads(cli.run(*command, status=1))["result"]["checks"]
     assert all(row.get("contributor") != "@outside/lando3" for row in checks)
+    assert any(row["id"] == "provider/broken:conflict" for row in checks)
