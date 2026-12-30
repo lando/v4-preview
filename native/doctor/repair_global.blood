@@ -1,0 +1,108 @@
+namespace doctor
+
+fn global_warning(warning: globalapp.GlobalWarning) -> ui.CommandWarning {
+    let remediation: Option<str> = if warning.remediation.is_empty() { .None } else { .Some(warning.remediation.clone()) }
+    ui.CommandWarning { code: warning.code.clone(), message: warning.message.clone(), remediation }
+}
+
+/// Start Traefik through the global app, after offering the helper that serves
+/// ports 80 and 443 when this host needs it. Returns why it could not.
+fn set_up_router(paths: state.Paths, config: state.Json, env: state.Env, options: DoctorOptions, version: str, mut warnings: Vec<ui.CommandWarning>)
+    -> Option<str> needs {acquire.Sources, 
+    std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random,
+    engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+    let ctx = globalapp.runtime_ensure_context(paths, env, version)
+    match setup.plan_router(paths, config.get("router") ?? .Null) {
+        .Ok(.Some(offer)) => match setup.offer_router(offer, options.terminal) {
+            .NotOffered => {},
+            .Declined { summary, reason, manual } =>
+                warnings.push(skipped_change("proxy-traefik:install-socket-helper", summary, reason, manual)),
+            .Refused(error) => return .Some(error.message()),
+            .Failed(error) => warnings.push(ui.CommandWarning {
+                code: "LANDO_ROUTER_HELPER_UNAVAILABLE", message: error.message(),
+                remediation: .Some("Review the helper with `lando doctor`, then rerun `lando setup`. Lando keeps its fallback ports."),
+            }),
+            .Installed { http, https } => match try globalapp.adopt_port_helper(ctx, http, https) {
+                .Ok(_) => {},
+                .Err(error) => return .Some(error.message.clone()),
+            },
+        },
+        .Ok(.None) => {},
+        .Err(error) => return .Some(error.message()),
+    }
+    match try globalapp.ensure_global_services(ctx, ["traefik"]) {
+        .Ok(done) => { for warning in done.warnings { warnings.push(global_warning(warning)) }; .None },
+        .Err(error) => .Some(match error.tag {
+            "AppPlacementError" | "ProxySetupError" | "RouterPortsExhausted" | "RouterPortPinMismatch" | "RouterWatcherError" => error.message.clone(),
+            _ => "Traefik ingress setup failed.",
+        }),
+    }
+}
+
+fn observe_router(paths: state.Paths, config: state.Json, version: str, ends: u64) -> Observation<RouterFacts>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.os.Libc, state.StateHost, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    let port_helper = config_bool(config, ["router", "portHelper"].to_vec()) ?? true
+    let running = match router_runtime_state(paths, managed_runtime(paths, ends), version, ends) {
+        .Observed(value) => value.clone(),
+        .Absent => "stopped",
+        .NotPorted(reason) => return .NotPorted(reason.clone()),
+    }
+    let cleanup = !port_helper && classify_socket_proxy(observe_socket_proxy(paths, state.current_host(), config, state.Env.from_process())).kind == "owned"
+    .Observed(RouterFacts { state: .Some(running), port_helper, selection: router_selection(paths), cleanup })
+}
+
+fn repair_router(paths: state.Paths, config: state.Json, env: state.Env, options: DoctorOptions, version: str, mut warnings: Vec<ui.CommandWarning>)
+    -> Finding needs {acquire.Sources, 
+    std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random,
+    engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+    let budget = doctor_budget(env).section_ms
+    let before = seen_router(observe_router(paths, config, version, ends_in(budget))) ?? RouterFacts {}
+    let error = set_up_router(paths, config, env, options, version, mut warnings)
+    let after = seen_router(observe_router(paths, config, version, ends_in(budget))) ?? RouterFacts { selection: router_selection(paths) }
+    repaired_router_check(before, after, error)
+}
+
+fn seen_router(observation: Observation<RouterFacts>) -> Option<RouterFacts> {
+    match observation { .Observed(value) => .Some(value.clone()), .Absent | .NotPorted(_) => .None }
+}
+
+const SSH_WAIT_ATTEMPTS: u64 = 60
+
+/// Start the SSH sidecar and wait until it answers.
+fn repair_ssh(paths: state.Paths, env: state.Env, version: str) -> SshFacts needs {acquire.Sources, 
+    std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random,
+    engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+    let ready = provide_private_ssh_folder(join_path(paths.roots.user_data_root, "ssh"))
+    let failure = if ready is .Some(error) { error } else {
+        match try globalapp.ensure_global_services(globalapp.runtime_ensure_context(paths, env, version), ["ssh-agent"]) {
+            .Ok(_) => "",
+            .Err(error) => error.message.clone(),
+        }
+    }
+    let ends = ends_in(30_000)
+    let facts = SshFacts { fix: true, delivery: "none" }
+    for _ in 0..SSH_WAIT_ATTEMPTS {
+        let look = std.num.min(ends, ends_in(5_000))
+        match managed_ssh_facts(paths, managed_runtime(paths, look), true, version, look) {
+            .Observed(found) => facts = found.clone(),
+            .Absent => facts.detail = "No applied global app plan for the SSH agent sidecar.",
+            .NotPorted(reason) => facts.detail = reason.clone(),
+        }
+        if facts.upstream_reachable || !failure.is_empty() || std.sys.Clock.now() >= ends { break }
+        std.sys.Clock.sleep(std.time.millis(500))
+    }
+    facts.repaired = .Some(SshRepair { error: if !failure.is_empty() { "SSH agent sidecar could not start: $failure" }
+        else if facts.upstream_reachable { "" }
+        else { "SSH agent forwarding remains degraded after setup.${if facts.detail.is_empty() { "" } else { " Last probe failure: ${facts.detail}" }}" } })
+    facts
+}
+
+/// The folder is for the user alone. A tighter one stays as it is.
+fn provide_private_ssh_folder(path: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    if lstat_host(path) is .Some(found) && found.kind == "dir" && found.mode & 0o077 == 0 { return .None }
+    if (try std.sys.Fs.create_dir_mode(path, 0o700)) is .Err(_) && lstat_host(path).is_none() { return .Some("$path could not be created.") }
+    let .Ok(fd) = try std.os.DirFd.open_dir_nofollow(path) else { return .Some("$path could not be opened.") }
+    defer std.os.DirFd.close_quiet(move fd)
+    if (try std.os.fchmod(fd.raw_fd(), 0o700)).is_err() { return .Some("$path could not be made private.") }
+    .None
+}

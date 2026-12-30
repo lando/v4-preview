@@ -33,10 +33,11 @@ pub service ProviderChecks {
     fn inspect(facts: ExecutableLocationFacts) -> SectionResult;
 }
 
-pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
+pub fn inspect(move version: str, options: DoctorOptions) -> Inspection needs {acquire.Sources, 
     fetch.Native, ProviderChecks,
-    std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc,
-    engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost } {
+    std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.os.Libc, std.sys.Random,
+    engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost,
+    provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto } {
     let started = std.sys.Clock.now()
     let host = state.current_host()
     let env = state.Env.from_process()
@@ -57,6 +58,7 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
     let config_finding = at("global-config", global_config_check(mut_failure.clone()))
     let findings: Vec<Finding> = [config_finding]
     let skipped: Vec<Skip> = []
+    let repairs = Vec.new<Repair>()
     let provider_result: Option<Provider> = .None
     let section_times: Vec<(str, u64)> = [("global-config", (std.sys.Clock.now() - started) / 1_000_000)]
     let budget = doctor_budget(env)
@@ -99,7 +101,7 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
             let facts = observe_network_trust(sources.tree, env)
             findings.push(at("network-trust", network_trust_check(facts)))
         } else if section == "subsystems" {
-            let result = observe_subsystems(sources.tree, paths_value, host, env, options, version)
+            let result = observe_subsystems(sources.tree, paths_value, host, env, options, version, mut repairs)
             for finding in result.findings { findings.push(finding.clone()) }
             for skip in result.skipped { skipped.push(skip.clone()) }
         } else if section == "global-app" {
@@ -112,14 +114,18 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
             let checks = accelerated_start_checks(facts)
             for finding in checks { findings.push(at("accelerated-starts", finding.clone())) }
         } else if section == "lando-roots" {
-            let roots = root_ownership_checks(repair_ownership(paths_value, options))
-            for finding in roots { findings.push(at("lando-roots", finding.clone())) }
+            let (ownership, targets) = plan_ownership(paths_value)
+            for finding in root_ownership_checks(ownership) { findings.push(at("lando-roots", finding.clone())) }
+            if options.fix && !targets.is_empty() { repairs.push(.RootOwnership) }
             let git_facts = observe_git_ignore(env, paths_value)
             if git_global_ignore_check(git_facts.clone()) is .Some(finding) {
                 findings.push(at("lando-roots", finding))
             }
-            for finding in root_privacy_findings(paths_value, state.platform_defaults(host, env), options) {
-                findings.push(at("lando-roots", finding.clone()))
+            let kinds: [Repair; 2] = [.SeedRoot, .WebReport]
+            for kind in kinds {
+                let (finding, target) = inspect_privacy(kind, paths_value, state.platform_defaults(host, env))
+                findings.push(at("lando-roots", finding))
+                if options.fix && target.is_some() { repairs.push(kind) }
             }
         } else if section == "state-compatibility" {
             let facts = observe_state_compatibility(paths_value.clone())
@@ -183,5 +189,5 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
     let report = make_report(version, provider_result, findings, skipped)
     report.section_times = section_times
     report.elapsed_ms = (std.sys.Clock.now() - started) / 1_000_000
-    report
+    Inspection { report, repairs, paths, config: sources.tree.clone() }
 }

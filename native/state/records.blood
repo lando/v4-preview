@@ -116,6 +116,33 @@ pub fn read_app_data_identity(paths: Paths, owner_key: str) -> Result<Option<Jso
     read_unlocked(app_data_identity_bucket(paths, owner_key))
 }
 
+/// The work an earlier global command left unfinished.
+pub fn read_global_reconciliation(paths: Paths) -> Result<Option<Json>, StoreError>
+    needs { std.sys.Fs, std.sys.Clock, StateHost } {
+    read_unlocked(global_reconciliation_bucket(paths))
+}
+
+/// Edit that work. `edit` is not called, and nothing is written, when no command left any.
+pub fn edit_global_reconciliation(paths: Paths, edit: (Json) -> Json) -> Result<(), StoreError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } {
+    let bucket = global_reconciliation_bucket(paths)
+    match bucket_value_exists(bucket) { .Ok(found) => if !found { return .Ok(()) }, .Err(error) => return .Err(error.clone()) }
+    let stored = bucket.mutate { current => match current { .Some(value) => .Set(edit(value)), .None => .Keep } }
+    match stored {
+        .Ok(_) => .Ok(()),
+        .Err(error) => .Err(error),
+    }
+}
+
+fn global_reconciliation_bucket(paths: Paths) -> Bucket {
+    let key = ".lando.reconciliation.json"
+    make_bucket(join_for(.Linux, [paths.global_app_root.clone(), key.clone()]), key, 1, .Json, .Some(0o600), true, .Fail, .Fail, false)
+}
+
+fn bucket_value_exists(bucket: Bucket) -> Result<bool, StoreError> needs { std.sys.Fs, std.sys.Clock, StateHost } {
+    match read_unlocked(bucket) { .Ok(found) => .Ok(found.is_some()), .Err(error) => .Err(error) }
+}
+
 pub fn volume_initialization_bucket(paths: Paths, coordination_key: str) -> Bucket {
     let digest = sha256_hex(std.bytes.of_str(coordination_key))
     let path = join_for(.Linux, [paths.roots.user_data_root.clone(), "volume-initialization", "${digest}.json"])
@@ -454,15 +481,40 @@ pub fn acquire_in_use(paths: Paths, mode: InUseMode) -> Result<LockHandle, LockE
     lock_acquire_simple(LockLocation.Sentinel { path: sentinel }, owner, options)
 }
 
+/// Runs `use` while uninstall is kept away. A shared lock only waits for an
+/// uninstall: where none can be opened, such as a read-only data root, a
+/// command that reads still works, and one that writes fails on its own lock.
 pub fn with_in_use<R>(paths: Paths, mode: InUseMode, use: () -> R) -> Result<R, LockError>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } {
     let handle = match acquire_in_use(paths, mode) {
         .Ok(handle) => handle,
-        .Err(error) => return .Err(error),
+        .Err(error) => {
+            if mode is .Shared && (error is .Unsafe { .. } || error is .Io { .. }) { return .Ok(use()) }
+            return .Err(error)
+        },
     }
     let result = use()
     handle.release()
     .Ok(result)
+}
+
+test "an unusable data root stops an exclusive hold but not a shared one" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, StateHost } {
+        let dir = std.test.TempDir.new_in("/tmp/opencode", "state-in-use")?
+        defer { dir.close_quiet() }
+        std.sys.write_text(dir.join("data")?, "")?
+        let paths = paths_for(Roots {
+            user_conf_root: dir.join("conf")?, user_cache_root: dir.join("cache")?,
+            user_data_root: dir.join("data")?, system_plugin_root: dir.join("system")?,
+        }, .Linux)
+        assert with_in_use(paths, .Shared, { => 1u64 })? == 1
+        assert with_in_use(paths, .Exclusive, { => 1u64 }) is .Err(.Io { .. })
+        let usable = paths.clone()
+        usable.roots.user_data_root = dir.join("usable")?
+        let uninstall = acquire_in_use(usable, .Exclusive)?
+        assert with_in_use(usable, .Shared, { => 1u64 }) is .Err(.Timeout { .. })
+        uninstall.release()
+    }
 }
 
 test "app mutation locks exclude each other by canonical root" {

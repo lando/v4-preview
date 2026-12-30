@@ -54,7 +54,7 @@ pub fn purge_runtime<T>(paths: state.Paths, live: bool, check: () -> Option<T>, 
     match state.with_provider_launch_lock(paths, { =>
         let .Some(snapshot) = check() else { return false }
         let approved = if live {
-            match shutdown_locked(paths) {
+            match shutdown_locked(paths, true) {
                 .Ok(result) => result.state == "stopped" && result.quiescent && result.warning.is_none(),
                 .Err(_) => false,
             }

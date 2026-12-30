@@ -2,15 +2,15 @@ namespace ops
 
 /// What the shared router says about one app's routes.
 enum RouterView {
-    /// Read from the router's files. `serving`: Traefik runs and holds this app's route file.
-    Files { ports: Option<router.AdvertisedPorts>, serving: bool },
+    /// Asked of the running Traefik. `served` is None when it did not answer.
+    Observed { ports: Option<router.AdvertisedPorts>, served: Option<Vec<router.ServedRoute>> },
     /// What the router confirmed when this command published the routes.
     Receipt { served: router.ServedRoutes },
 }
 
 fn RouterView.port(view: RouterView, protocol: str, host: str) -> Option<u64> {
     match view {
-        .Files { ports, .. } => {
+        .Observed { ports, .. } => {
             let known = ports ?? return .None
             .Some(if protocol == "http" { known.http } else { known.https })
         },
@@ -23,8 +23,18 @@ fn RouterView.port(view: RouterView, protocol: str, host: str) -> Option<u64> {
     }
 }
 
-fn RouterView.serves(view: RouterView, protocol: str, host: str) -> bool {
-    match view { .Files { serving, .. } => serving, .Receipt { .. } => view.port(protocol, host).is_some() }
+/// What a route of a service in `state` does now. `index` is its place in the app's routes.
+fn RouterView.route_state(view: RouterView, index: u64, protocol: str, host: str, state: str) -> str {
+    let active = activity(state)
+    if active == "inactive" { return active }
+    let served = match view {
+        .Observed { served, .. } => {
+            let found = served ?? return "unknown"
+            found.any { route => route.index == index && route.scheme == protocol }
+        },
+        .Receipt { .. } => view.port(protocol, host).is_some(),
+    }
+    if served { active } else { "inactive" }
 }
 
 /// The app's containers by service, from one engine listing.
@@ -258,7 +268,7 @@ fn project_connections(record: plan.AppliedAppPlan, service: plan.ServicePlan, s
                 push_connection(mut rows, addressed(row.clone(), service, binding.host_port))
             }
             if matched { continue }
-            row.state = "inactive"
+            row.state = if active == "unknown" { "unknown" } else { "inactive" }
             match publication.host_port {
                 .Some(port) => push_connection(mut rows, addressed(row, service, port.number().to_u64())),
                 .None => {
@@ -314,7 +324,8 @@ fn is_wildcard(hostname: str) -> bool { hostname.contains("*") }
 fn project_routes(record: plan.AppliedAppPlan, service: plan.ServicePlan, state: str, view: RouterView) -> Vec<Route> {
     let rows = Vec.new<Route>()
     let known = listeners(service)
-    for planned in record.routes {
+    for index in 0..record.routes.len() {
+        let planned = record.routes[index]
         if planned.service != service.name { continue }
         let port = planned.backend.port.number().to_u64()
         let endpoint = Endpoint { port, transport: "tcp", names: [], primary: false }
@@ -334,7 +345,7 @@ fn project_routes(record: plan.AppliedAppPlan, service: plan.ServicePlan, state:
                 },
                 port: public_port, endpoint: endpoint.clone(),
                 binding: if public_port.is_some() { "assigned" } else { "pending" },
-                state: if view.serves(protocol, planned.hostname) && public_port.is_some() { activity(state) } else { "inactive" }, host,
+                state: view.route_state(index, protocol, planned.hostname, state), host,
             }
             let repeated = false
             for other in rows {

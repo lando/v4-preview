@@ -48,7 +48,7 @@ priv fn legacy_php_review(site: LegacyTypeAt, version: str) -> Option<TranslateD
     }
     if version == "8.6" && unavailable.contains("imap") { steps.push("IMAP was also absent from the Lando 3 image for this version.") }
     .Some(TranslateDiagnostic {
-        kind: "needs-review", sourceId: site.file.clone(), keyPath: ["services", site.service.clone(), "type"], span: site.span,
+        kind: "needs-review", sourceId: site.file.clone(), keyPath: [.Key("services"), .Key(site.service.clone()), .Key("type")], span: .Some(site.span),
         message: "${site.service} (PHP $version): review PHP extensions after conversion.", remediation: std.text.join(steps, " "),
         compatibility: .Some(LegacyPhpCompatibility {
             service: site.service.clone(), phpVersion: version.clone(), configured: [], missing, uncertain: [], unavailable, appendSelector,
@@ -113,7 +113,7 @@ fn legacy_php_review_text(entries: Vec<TranslateDiagnostic>) -> str {
     for entry in entries {
         let .Some(other) = entry.compatibility else { continue }
         if !services.contains(other.service) { services.push(other.service.clone()) }
-        let location = "${entry.sourceId}:${std.text.join(entry.keyPath, ".")}"
+        let location = "${entry.sourceId}:${legacy_diagnostic_path(entry)}"
         if !locations.contains(location) { locations.push(location) }
         if example.is_empty() { continue }
         if other.appendSelector is .Some(selector) && php_append_selector(other.service) == .Some(selector.clone()) {

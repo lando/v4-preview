@@ -103,10 +103,10 @@ fn Subject.row(subject: Subject, service: plan.ServicePlan, run: Option<provider
 fn Subject.service_document(subject: Subject, name: str) -> std.json.Value { service_json(subject.document, name) }
 
 /// A container of this app that no plan describes.
-fn leftover_row(record: plan.AppliedAppPlan, run: provider_runtime.ServiceObservation) -> ServiceInfo {
+fn leftover_row(record: plan.AppliedAppPlan, run: provider_runtime.ServiceObservation, removed: bool) -> ServiceInfo {
     with_run_facts(ServiceInfo {
         app: record.id.clone(), service: run.service.clone(), r#type: "unknown", provider: record.provider.clone(), primary: false,
-        status: service_state(.Some(run.clone()), false), removed_from_landofile: .Some(true),
+        status: service_state(.Some(run.clone()), false), removed_from_landofile: if removed { Option.Some(true) } else { Option.None },
         artifact: .Some(ArtifactName { kind: "ref", r#ref: .Some(run.image.clone()) }),
     }, run)
 }

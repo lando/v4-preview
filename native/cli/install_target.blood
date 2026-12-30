@@ -1,0 +1,119 @@
+namespace lando
+
+enum ReplacementFailure {
+    Ownership(OwnershipFailure), Record(InstallProblem), Permission, Protected(str), UnsafePath(str),
+    NoPrevious(str), Probe, Restore, Downgrade, Minimum,
+    Unverified(str), Download(fetch.Failure), InvalidRelease, LegacyPlugins,
+    Replay { channel: str, cached: str, manifest: str }
+    Freshness(state.StoreError)
+}
+
+struct BuildFile { path: str, build: InstalledBuild, stat: std.sys.Stat }
+
+struct InstallTarget {
+    record_file: str
+    record: Option<RecordedInstall>
+    path: str
+    directory: str
+    workspace: str
+    live: Option<BuildFile>
+    previous: Option<BuildFile>
+}
+
+// The SDK registry is separate. Never assume that packages registered by
+// the TypeScript host are compatible with the executable replacing it.
+priv fn require_native_plugins(paths: state.Paths) needs { std.sys.Fs } fails { ReplacementFailure } {
+    let file = std.path.join(paths.plugins_dir, "registry.json")
+    if (install_stat(file) ?? fail .LegacyPlugins).is_none() { return }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(file, 4_194_304) ?? fail .LegacyPlugins
+    let .Object { keys, .. } = std.json.Value.parse_bytes(bytes.view_of()) ?? fail .LegacyPlugins else { fail .LegacyPlugins }
+    if keys.len() != 0 { fail .LegacyPlugins }
+}
+
+// Check the deepest existing prefix before mkdir: resolving afterwards
+// would already have created directories through an untrusted symlink.
+fn install_directory(path: str, create: bool, mode: u32)
+    needs { std.sys.Fs, std.sys.Process, std.os.Libc, state.StateHost } fails { ReplacementFailure } {
+    if !std.path.is_abs(path) || std.path.normalize(path) != path || path == "/" ||
+        path.contains("\0") || path.contains("\n") || path.contains("\r") || path.contains(":") { fail .Permission }
+    let parent = path.clone()
+    while (install_stat(parent) ?? fail .Permission).is_none() {
+        parent = std.path.parent(parent) ?? fail .Permission
+    }
+    if !safe_install_ancestry(std.path.join(parent, "lando")) { fail .Permission }
+    if parent != path {
+        if !create { return }
+        if state.ensure_owned_dir(path, mode) is .Err(_) { fail .Permission }
+    }
+    if (std.sys.Fs.resolve(path) ?? fail .Permission) != path || state.own_dir(path) is .Err(_) ||
+        !safe_install_ancestry(path) { fail .Permission }
+}
+
+fn install_workspace(dir: str, create: bool)
+    needs { std.sys.Fs, std.sys.Process, std.os.Libc, state.StateHost } fails { ReplacementFailure } {
+    install_directory(dir, create, 0o700)?
+    if (install_stat(dir) ?? fail .Permission) is .Some(info) && info.mode & 0o7777 != 0o700 { fail .Permission }
+}
+
+priv fn previous_build(dir: str, builds: Vec<InstalledBuild>, live: Option<BuildFile>) -> Option<BuildFile>
+    needs { std.sys.Fs, fetch.Native } fails { ReplacementFailure } {
+    if (install_stat(dir) ?? fail .Permission).is_none() { return .None }
+    let entries = std.sys.Fs.list(dir) ?? fail .Permission
+    for build in builds {
+        if live is .Some(current) && current.build.sha256 == build.sha256 { continue }
+        for entry in entries {
+            if entry.name.contains(".stage-") || workspace_digest(entry.name) != .Some(build.sha256.clone()) { continue }
+            let path = std.path.join(dir, entry.name)
+            let info = std.sys.Fs.lstat(path) ?? continue
+            if info.mode & 0o7022 != 0 || info.mode & 0o100 == 0 { continue }
+            if (try verify_install_file(path, info, [build.clone()])).is_ok() {
+                return .Some(BuildFile { path, build: build.clone(), stat: info })
+            }
+        }
+    }
+    .None
+}
+
+fn install_target(paths: state.Paths, requested: Option<str>, install: bool) -> InstallTarget
+    needs { std.sys.Fs, std.sys.Process, std.os.Libc, state.StateHost, fetch.Native } fails { ReplacementFailure } {
+    let file = paths.install_record_file
+    let record = read_install(file) catch { problem => fail .Record(problem) }
+    let directory = if requested is .Some(raw) {
+        if std.path.is_abs(raw) { std.path.normalize(raw) }
+        else { std.path.normalize(std.path.join(std.sys.Fs.resolve(".") ?? fail .Permission, raw)) }
+    } else if record is .Some(found) {
+        std.path.parent(found.data.executable.path) ?? fail .Record(.Schema)
+    } else if install { paths.bin_dir.clone() } else { fail .Ownership(.Missing) }
+    if directory.contains(":") || directory.contains("\n") || directory.contains("\r") { fail .UnsafePath(directory) }
+    for root in [paths.roots.user_data_root.clone(), paths.roots.user_cache_root.clone(), paths.roots.user_conf_root.clone()] {
+        let .Ok(base) = state.canonical_missing_app_root(root) else { fail .Permission }
+        if directory != paths.bin_dir && (directory == base || directory.starts_with("$base/")) { fail .Protected(directory) }
+    }
+    install_directory(directory, false, 0o755)?
+    let path = std.path.join(directory, "lando")
+    let workspace = std.path.join(directory, ".lando-install")
+    install_workspace(workspace, false)?
+    let builds = Vec.new<InstalledBuild>()
+    if record is .Some(found) {
+        let exe = found.data.executable
+        if exe.path == path { builds = exe.builds.clone() }
+        else if !install || (install_stat(exe.path) ?? fail .Permission).is_some() {
+            fail .Ownership(.Relocated { recorded: exe.path.clone(), destination: path })
+        }
+    }
+    let live: Option<BuildFile> = .None
+    if (install_stat(path) ?? fail .Permission) is .Some(info) {
+        if builds.is_empty() { fail .Ownership(.Foreign(path)) }
+        if info.kind != .File { fail .Ownership(.Invalid { path, problem: .NotRegular }) }
+        let digest = verify_install_file(path, info, builds) catch {
+            problem => fail .Ownership(.Invalid { path, problem }),
+        }
+        if info.mode & 0o7022 != 0 || info.mode & 0o100 == 0 { fail .Ownership(.Invalid { path, problem: .Invalid }) }
+        for build in builds {
+            if build.sha256 == digest { live = .Some(BuildFile { path: path.clone(), build: build.clone(), stat: info }) }
+        }
+    }
+    require_native_plugins(paths)?
+    let previous = previous_build(workspace, builds, live)?
+    InstallTarget { record_file: file.clone(), record, path, directory, workspace, live, previous }
+}
