@@ -3,12 +3,94 @@ namespace engineapi
 @derive(Eq, Show)
 pub enum DuplexRead { Data(Vec<u8>), Idle, Eof }
 
-linear struct Stream {
+pub linear struct Stream {
     conn: Connection,
     status: u64,
     headers: Map<str, str>,
     dec: Decoder,
     eof: bool,
+}
+
+fn read_head_after_write(mut conn: Connection, failure: Failure)
+    -> Head needs { std.sys.Net, std.sys.Poll } fails { Failure } {
+    if failure is .Closed {
+        match try read_head(mut conn) {
+            .Ok(head) => return head,
+            .Err(_) => fail failure,
+        }
+    }
+    fail failure
+}
+
+fn hex_size(value: u64) -> str {
+    if value == 0 { return "0" }
+    let digits = "0123456789abcdef"
+    let out = std.bytes.Bytes.new()
+    let n = value
+    let reversed = Vec.new<u8>()
+    while n > 0 {
+        reversed.push_byte(digits.byte(n % 16))
+        n = n / 16
+    }
+    while !reversed.is_empty() {
+        let last = reversed.len() - 1
+        out.push_byte(reversed[last])
+        reversed.pop() ?? 0
+    }
+    out.to_str() ?? "0"
+}
+
+// Sends a chunked or length-delimited body pulled from `next`, then reads the
+// response head. If the engine answers early and closes, that response wins.
+fn send_upload(mut conn: Connection, req: Request, next: u64 -> Option<Vec<u8>>,
+    length: Option<u64>) -> Head needs { std.sys.Net, std.sys.Poll } fails { Failure } {
+    let chunked = length is .None
+    let length_value = length ?? 0
+    let head = head_bytes(req, length_value, chunked, length is .Some(_))
+    match try conn.write_all(head, 0) {
+        .Ok(_) => {},
+        .Err(failure) => fail failure,
+    }
+    let index = 0u64
+    let sent = 0u64
+    loop {
+        let chunk = match next(index) {
+            .Some(value) => value,
+            .None => break,
+        }
+        index += 1
+        if chunk.is_empty() { continue }
+        match length {
+            .Some(total) => if sent + chunk.len() > total { fail .InvalidRequest },
+            .None => {},
+        }
+        let frame = std.bytes.Bytes.new()
+        if chunked {
+            frame.push_str(hex_size(chunk.len()))
+            frame.push_str("\r\n")
+            frame.push_bytes(chunk.view_of())
+            frame.push_str("\r\n")
+        } else {
+            frame.push_bytes(chunk.view_of())
+        }
+        match try conn.write_all(frame, 0) {
+            .Ok(_) => {},
+            .Err(failure) => return read_head_after_write(mut conn, failure)?,
+        }
+        sent += chunk.len()
+    }
+    if !chunked {
+        let total = length ?? 0
+        if sent != total { fail .InvalidRequest }
+    } else {
+        let terminator = std.bytes.Bytes.new()
+        terminator.push_str("0\r\n\r\n")
+        match try conn.write_all(terminator, 0) {
+            .Ok(_) => {},
+            .Err(failure) => return read_head_after_write(mut conn, failure)?,
+        }
+    }
+    read_head(mut conn)?
 }
 
 fn begin(endpoint: Endpoint, req: Request)
@@ -32,15 +114,57 @@ fn begin(endpoint: Endpoint, req: Request)
 
 pub fn open_stream(endpoint: Endpoint, req: Request)
     -> Stream needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    validate_request(req)?
     let (conn, head) = begin(endpoint, req)?
-    let mode = body_mode(req.method, head)
+    let mode = match try body_mode(req.method, head) {
+        .Ok(value) => value,
+        .Err(failure) => { conn.close(); fail failure },
+    }
     Stream {
         conn, status: head.status, headers: head.headers,
         dec: Decoder { mode }, eof: false,
     }
 }
 
+pub fn open_stream_upload(endpoint: Endpoint, req: Request,
+    next: u64 -> Option<Vec<u8>>, length: Option<u64>)
+    -> Stream needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    validate_request(req)?
+    let conn = open(endpoint, req.control)?
+    let head = match try send_upload(mut conn, req, next, length) {
+        .Ok(value) => value,
+        .Err(failure) => {
+            conn.close()
+            fail failure
+        },
+    }
+    let mode = match try body_mode(req.method, head) {
+        .Ok(value) => value,
+        .Err(failure) => {
+            conn.close()
+            fail failure
+        },
+    }
+    Stream {
+        conn, status: head.status, headers: head.headers,
+        dec: Decoder { mode }, eof: false,
+    }
+}
 
+pub fn request_upload(endpoint: Endpoint, req: Request,
+    next: u64 -> Option<Vec<u8>>, length: Option<u64>)
+    -> Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    validate_request(req)?
+    let conn = open(endpoint, req.control)?
+    let head = match try send_upload(mut conn, req, next, length) {
+        .Ok(value) => value,
+        .Err(failure) => {
+            conn.close()
+            fail failure
+        },
+    }
+    read_all(move conn, move head, req.method)?
+}
 
 pub fn Stream.header(s: Stream, name: str) -> Option<str> {
     s.headers.lookup(name)
@@ -55,7 +179,11 @@ pub fn Stream.next(mut s: Stream) -> Option<Vec<u8>>
         if s.dec.done { return .None }
         if s.eof { fail .Protocol }
         let n = s.conn.recv_once()?
-        if n == 0 { s.eof = true }
+        if n == 0 {
+            s.eof = true
+        } else if n < 0 {
+            let _ = s.conn.await(.Readable)?
+        }
     }
 }
 
@@ -64,7 +192,7 @@ pub fn Stream.close(move s: Stream) needs { std.sys.Net, std.sys.Poll } {
     conn.close()
 }
 
-linear struct Duplex {
+pub linear struct Duplex {
     conn: Connection,
     status: u64,
     headers: Map<str, str>,
@@ -74,15 +202,17 @@ linear struct Duplex {
 
 pub fn open_duplex(endpoint: Endpoint, req: Request)
     -> Duplex needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    validate_request(req)?
     let (conn, head) = begin(endpoint, req)?
-    let mode = body_mode(.Post, head)
+    let mode = match try body_mode(.Post, head) {
+        .Ok(value) => value,
+        .Err(failure) => { conn.close(); fail failure },
+    }
     Duplex {
         conn, status: head.status, headers: head.headers,
         dec: Decoder { mode }, eof: false,
     }
 }
-
-
 
 pub fn Duplex.header(d: Duplex, name: str) -> Option<str> {
     d.headers.lookup(name)
