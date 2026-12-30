@@ -71,7 +71,7 @@ fn solr_stop_port(name: str, config: ServiceConfig, port: u64) -> std.Result<u64
 }
 
 fn apply_solr_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
-    let port = match draft.planned_port { .Some(value) => port_number(value), .None => SOLR_DEFAULT_PORT }
+    let port = draft_port_number(draft, SOLR_DEFAULT_PORT)
     let config = draft.config.clone()
     let cores = config.cores.clone()
     let config_dir: Option<str> = match config.config_files.clone() { .Some(files) => files.dir, .None => .None }
@@ -79,7 +79,7 @@ fn apply_solr_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     if config.command is .Some(_) {
         draft.command = draft.authored_command.clone()
         draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-            daemon: "Solr", port: take_port(draft), setting: "-p ${port}".clone(),
+            daemon: "Solr", port: port_value(port), setting: "-p ${port}".clone(),
         } })
     } else if cores.len() == 0 {
         draft.command = .Some(.Argv { value: ["solr-foreground", "-p", "${port}".clone()] })
@@ -90,13 +90,16 @@ fn apply_solr_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
         for core in cores { argv.push(core.clone()) }
         draft.command = .Some(.Argv { value: argv })
     }
-    add_service_volume(mut draft, ctx.data_slug.clone(), "solr-data", SOLR_DATA.clone())
+    add_store(mut draft, StoreSpec {
+        name: service_store_name(ctx.data_slug.clone(), draft.name.clone(), "solr-data"),
+        target: SOLR_DATA.clone(), scope: .Service, kind: .Data, origin: plan.MountOrigin.Service,
+    })
     add_data_tree(mut draft, DataTreeSpec {
         target: SOLR_DATA.clone(), owner: "planned-user",
         seeded_owners: .Some(["solr", "8983"]),
     })
     if has_config_dir {
-        add_config_file_mount(ctx.clone(), mut draft, "dir", SOLR_CONFIG_TARGET.clone())
+        let _ = add_config_file_mount(mut draft, "dir", SOLR_CONFIG_TARGET)
     }
     draft.healthcheck = .Some(command_healthcheck([
         "bash", "-c", "curl -sf http://localhost:${port}/solr/admin/info/system".clone(),
@@ -113,14 +116,8 @@ fn solr_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     match validate_data_environment(name.clone(), draft.config.environment.clone()) {
         .Some(issue) => return .Err(issue), .None => {},
     }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { config_files: true, cores: true }) {
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { cores: true }) {
         .Some(issue) => return .Err(issue), .None => {},
-    }
-    match draft.config.config_files.clone() {
-        .Some(files) => if files.server is .Some(_) || files.php is .Some(_) {
-            return .Err(data_refuse(name.clone(), "configFiles"))
-        },
-        .None => {},
     }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
     match solr_cores_issue(name.clone(), draft.config.cores.clone()) {
@@ -138,33 +135,26 @@ fn solr_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     draft.plan_type = "solr"
     draft.service_type_id = reference_type.type_id.clone()
     draft.base = "lando"
-    match require_port(draft.name.clone(), port.to_i64()) {
-        .Ok(checked) => draft.planned_port = .Some(checked),
-        .Err(issue) => return .Err(issue),
+    let planned = match require_port(name.clone(), port.to_i64()) {
+        .Ok(value) => value, .Err(issue) => return .Err(issue),
     }
+    draft.planned_port = .Some(planned)
     draft.app_mount_target = .None
-    draft.image_identity = data_identity_prepared("solr", [("solr", "/home/solr")], ["solr"])
     let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
         return .Err(validation_issue(["services", name.clone(), "type"],
             "Solr has no artifact for this reference.", "Choose a supported Solr version."))
     }
     draft.artifact = .Some(ref_artifact(ref_value))
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "http", port: take_port(draft), name: name.clone(), primary: true,
+        protocol: "http", port: planned, name: name.clone(), primary: true,
     })
-    prepare_authored_process(port, mut draft)
+    prepare_authored_process(port, mut draft)?
     register_data_features(mut draft, SOLR_FEATURE_ID.clone(), apply_solr_feature)
     let _ = ctx
     .Ok(())
 }
 
+fn solr_claims() -> Vec<str> { ["cores", "healthcheck", "readiness", "home"] }
 pub fn solr_family() -> Family {
-    Family { id: "solr", types: solr_types, claims: solr_claims, resolve: solr_family_resolve }
+    Family { id: "solr", base: "lando", claims: solr_claims, resolve: solr_family_resolve }
 }
-
-
-fn solr_types() -> Vec<TypeDef> {
-    [TypeDef { id: "solr", family: "solr", base: "lando" }]
-}
-
-fn solr_claims() -> Vec<str> { [] }

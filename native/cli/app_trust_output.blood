@@ -9,7 +9,7 @@ fn trust_text(key: str, text: str) -> state.Field {
     state.Field { key: key.clone(), value: .Str(text.clone()) }
 }
 
-priv fn item_list(items: Vec<trust.ApprovalItem>) -> state.Json {
+fn item_list(items: Vec<trust.ApprovalItem>) -> state.Json {
     let rows: Vec<state.Json> = []
     for item in items {
         let fields: Vec<state.Field> = [trust_text("kind", item.kind), trust_text("file", item.file),
@@ -41,12 +41,16 @@ priv fn quote_project(text: str) -> str {
     ui.escape_diagnostic(std.json.encode(text).replace("`", "\\u0060"))
 }
 
-priv fn human_item(item: trust.ApprovalItem, root: str) -> str {
+fn human_item(item: trust.ApprovalItem, root: str) -> str { item_text(item, root, { text => ui.redactor([]).text(text) }) }
+
+/// One item for a reader: what it does, then where the project asks for it.
+/// `mask` hides what this reader must not see.
+fn item_text(item: trust.ApprovalItem, root: str, mask: (str) -> str) -> str {
     let lines: Vec<str> = []
-    let redactor = ui.redactor([])
     for line in item.detail {
-        lines.push(if line.is_empty() { "" } else { "  ${ui.escape_diagnostic(redactor.text(line))}" })
+        lines.push(if line.is_empty() { "" } else { "  ${ui.escape_diagnostic(mask(line))}" })
     }
+    if item.changed { lines.push("    This changed since you approved it.") }
     let prefix = "$root/"
     let location = if item.file.starts_with(prefix) { item.file[prefix.len()..].clone() } else { item.file.clone() }
     let path = ""
@@ -60,9 +64,17 @@ priv fn human_item(item: trust.ApprovalItem, root: str) -> str {
             .Null | .Bool(_) | .Obj(_) | .List(_) => {},
         }
     }
-    let file = quote_project(redactor.text(location))
-    lines.push(if path.is_empty() { "    from $file" } else { "    from $file, ${ui.escape_diagnostic(redactor.text(path))}" })
+    let file = quote_project(mask(location))
+    lines.push(if path.is_empty() { "    from $file" } else { "    from $file, ${ui.escape_diagnostic(mask(path))}" })
     std.text.join(lines, "\n")
+}
+
+/// What an approval of these items leaves out, when one of them runs a command.
+fn approval_limits(items: Vec<trust.ApprovalItem>) -> Option<str> {
+    if items.any({ item => item.kind == "event-command" || item.kind == "tooling-command" ||
+        item.kind == "tooling-var" || item.kind == "readiness-command" }) {
+        .Some("Lando asks again if a command here changes, but not if a file it runs changes.")
+    } else { .None }
 }
 
 priv fn success_payload(value: state.Json, prose: str, inv: Invocation) -> support.Response {
@@ -87,10 +99,7 @@ fn render_trust_result(result: TrustResult, inv: Invocation) -> support.Response
                 else {
                     let blocks: Vec<str> = ["Approved for $safe_root:"]
                     for item in items { blocks.push(human_item(item, root)) }
-                    if items.any({ item => item.kind == "event-command" || item.kind == "tooling-command" ||
-                        item.kind == "tooling-var" || item.kind == "readiness-command" }) {
-                        blocks.push("Lando asks again if a command here changes, but not if a file it runs changes.")
-                    }
+                    if approval_limits(items) is .Some(limits) { blocks.push(limits) }
                     std.text.join(blocks, "\n\n")
                 }
             success_payload(.Obj([trust_text("appRoot", root),

@@ -50,8 +50,32 @@ priv fn into_node(mut doc: config.Document, origin: config.Node, value: std.json
     doc.add(move node)
 }
 
-priv fn origin_of(node: config.Node, path: Vec<PathPart>) -> Origin {
-    Origin {
+// What a file holds for one value. Folds, variants and includes move the value
+// to another path in the app.
+priv struct Written {
+    path: Vec<PathPart>,
+    text: str,
+    rendered: bool,
+}
+
+priv fn written_values(doc: config.Document) -> Map<u64, Written> {
+    let written = Map.new<u64, Written>()
+    for file in doc.parsed { record_written(doc, file.root, [], file.rendered, mut written) }
+    written
+}
+
+priv fn record_written(doc: config.Document, id: u64, path: Vec<PathPart>, rendered: bool, mut written: Map<u64, Written>) {
+    let node = doc.nodes[id]
+    for i in 0..node.children.len() {
+        let next = path.clone()
+        next.push(if node.kind == .Object { .Key(node.keys[i].clone()) } else { .Index(i) })
+        record_written(doc, node.children[i], next, rendered, mut written)
+    }
+    written.insert(node.written ?? id, Written { path: path.clone(), text: node.text.clone(), rendered })
+}
+
+priv fn origin_of(node: config.Node, path: Vec<PathPart>, written: Map<u64, Written>) -> Origin {
+    let origin = Origin {
         source_id: node.file.clone(),
         layer: Layer.from_name(node.layer),
         file: node.file.clone(),
@@ -59,6 +83,13 @@ priv fn origin_of(node: config.Node, path: Vec<PathPart>) -> Origin {
         line: node.line,
         column: node.column,
     }
+    if node.written is .Some(id) && written.get_view(id) is .Some(source) {
+        origin.authored_path = source.path.clone()
+        // An assignment list holds the name and the value in one text.
+        let pair = if path.is_empty() { "" } else { "${path_key_at(path, path.len() - 1)}=${node.text}" }
+        origin.literal = !source.rendered && !has_opener(source.text) && (source.text == node.text || source.text == pair)
+    }
+    origin
 }
 
 priv fn locate(err: Error, node: config.Node, path: Vec<PathPart>) -> Error {
@@ -123,7 +154,7 @@ priv fn shell_error(node: config.Node, path: Vec<PathPart>, name: str, operator:
     }
 }
 
-priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<PathPart>, mut pending: Vec<Site>, mut issues: Vec<Error>, mut files: FileEvaluation) -> u64
+priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<PathPart>, written: Map<u64, Written>, mut pending: Vec<Site>, mut issues: Vec<Error>, mut files: FileEvaluation) -> u64
     needs { std.sys.Fs } fails { Error } {
     let node = doc.nodes[id].clone()
     if !has_opener(node.text) { return id }
@@ -207,7 +238,7 @@ priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<P
     }
     pending.push(Site {
         id: format_path(path),
-        origin: origin_of(node, path.clone()),
+        origin: origin_of(node, path, written),
         destination: path.clone(),
         template: tpl,
         phase: template_phase(tpl),
@@ -215,17 +246,17 @@ priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<P
     id
 }
 
-priv fn eval_sites(mut doc: config.Document, id: u64, scope: Scope, path: Vec<PathPart>, mut pending: Vec<Site>, mut issues: Vec<Error>, mut files: FileEvaluation) -> u64
+priv fn eval_sites(mut doc: config.Document, id: u64, scope: Scope, path: Vec<PathPart>, written: Map<u64, Written>, mut pending: Vec<Site>, mut issues: Vec<Error>, mut files: FileEvaluation) -> u64
     needs { std.sys.Fs } fails { Error } {
     let node = doc.nodes[id].clone()
-    if node.kind == .String { return eval_string(mut doc, id, scope, path, mut pending, mut issues, mut files)? }
+    if node.kind == .String { return eval_string(mut doc, id, scope, path, written, mut pending, mut issues, mut files)? }
     if node.kind != .Object && node.kind != .Array { return id }
     let changed = false
     for i in 0..node.children.len() {
         let next_path = path.clone()
         if node.kind == .Object { next_path.push(.Key(node.keys[i].clone())) }
         else { next_path.push(.Index(i)) }
-        let child = eval_sites(mut doc, node.children[i], scope, next_path, mut pending, mut issues, mut files)?
+        let child = eval_sites(mut doc, node.children[i], scope, next_path, written, mut pending, mut issues, mut files)?
         if child != node.children[i] {
             node.children[i] = child
             changed = true
@@ -246,21 +277,21 @@ priv fn collect_env_node(doc: config.Document, id: u64, mut names: Vec<str>) {
     }
 }
 
-priv fn collect_origins(doc: config.Document, id: u64, path: Vec<PathPart>, mut origins: Origins) {
+priv fn collect_origins(doc: config.Document, id: u64, path: Vec<PathPart>, written: Map<u64, Written>, mut origins: Origins) {
     let node = doc.nodes[id]
-    let origin = origin_of(node.clone(), path.clone())
+    let origin = origin_of(node.clone(), path, written)
     origins.entries.push(OriginEntry { path: path.clone(), value: origin.clone(), key: origin.clone() })
     if node.kind == .Object {
         for i in 0..node.keys.len() {
             let next = path.clone()
             next.push(.Key(node.keys[i].clone()))
-            collect_origins(doc, node.children[i], next, mut origins)
+            collect_origins(doc, node.children[i], next, written, mut origins)
         }
     } else if node.kind == .Array {
         for i in 0..node.children.len() {
             let next = path.clone()
             next.push(.Index(i))
-            collect_origins(doc, node.children[i], next, mut origins)
+            collect_origins(doc, node.children[i], next, written, mut origins)
         }
     }
 }

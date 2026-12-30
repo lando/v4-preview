@@ -1,0 +1,65 @@
+namespace planner
+
+const VARNISH_VCL: str = "/etc/varnish/default.vcl"
+const VARNISH_GENERATED_VCL: str = "/tmp/lando-backend.vcl"
+
+fn varnish_owns_launcher(config: ServiceConfig) -> bool { config.command is .None && config.entrypoint is .None }
+
+fn has_source(entry: std.json.Value) -> bool { if entry is .Str { value } { value.contains(":") } else { object_str(entry, "source") is .Some(_) } }
+
+// A mount that puts a file at the VCL path. `mounts` and `storage` replace `volumes` there.
+fn supplies_vcl(config: ServiceConfig) -> bool {
+    for entry in config.mounts {
+        if volume_target(entry) == .Some(VARNISH_VCL) { return object_str(entry, "type") == .Some("inline") || has_source(entry) }
+    }
+    for entry in config.storage { if (raw_string(entry) ?? object_str(entry, "target") ?? "") == VARNISH_VCL { return false } }
+    config.volumes.any { entry => volume_target(entry) == .Some(VARNISH_VCL) && has_source(entry) }
+}
+
+fn varnishd_command(vcl: str, port: u64) -> str {
+    "exec varnishd -F -f ${vcl} -a :${port} -T localhost:6082 -s malloc,$${VARNISH_SIZE:-64m} -j none"
+}
+
+fn apply_varnish_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
+    let .Some(port) = draft.planned_port else { return }
+    let backend = draft.config.backend ?? ""
+    env_text(mut draft, "VARNISH_BACKEND_HOST", backend)
+    env_default(mut draft, "VARNISH_BACKEND_PORT", "80")
+    draft.healthcheck = .Some(lang_tcp_probe(port, 5.0))
+    add_dependency(mut draft, backend, .ServiceHealthy, true)
+    // Binding port 80 under rootless Podman takes root and no jail.
+    draft.user = .Some("root")
+    apply_tool_process(mut draft, if draft.service_type_id == "varnish:6" { "varnish:6" } else { "varnish:7" })
+    if !varnish_owns_launcher(draft.config) {
+        draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher { daemon: "Varnish", port, setting: "-a :${port_number(port)}" } })
+        return
+    }
+    draft.entrypoint = .Some(argv_command(["/bin/sh", "-c"]))
+    if supplies_vcl(draft.config) {
+        draft.command = .Some(argv_command([varnishd_command(VARNISH_VCL, port_number(port))]))
+        return
+    }
+    env_text(mut draft, "VARNISH_VCL_FILE", VARNISH_GENERATED_VCL)
+    draft.command = .Some(argv_command([
+        "printf 'vcl 4.0;\\nbackend default { .host = \"%s\"; .port = \"%s\"; }\\n' \"$$VARNISH_BACKEND_HOST\" \"$$VARNISH_BACKEND_PORT\" > ${VARNISH_GENERATED_VCL} && ${varnishd_command(VARNISH_GENERATED_VCL, port_number(port))}",
+    ]))
+}
+
+fn resolve_varnish(_ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let backend = (config.backend ?? "").trim()
+    if backend.is_empty() {
+        return .Err(validation_issue(["services", draft.name.clone(), "backend"], "A backend naming an app service to cache is required.",
+            "Add backend: pointing at an existing service in this Landofile."))
+    }
+    draft.config.backend = .Some(backend)
+    let port = resolve_tool(mut draft, 80)?
+    if varnish_owns_launcher(config) { refuse(assert_port_reservation(draft.name, port_number(port), "Varnish", [(6082, "management interface")]))? }
+    default_certificate(mut draft)
+    add_http_endpoint(mut draft, port)
+    draft.features.push(feature_spec("service-lando.varnish", 600, apply_varnish_feature))
+    .Ok(())
+}
+
+fn varnish_claims() -> Vec<str> { ["backend"] }
+
+pub fn varnish_family() -> Family { Family { id: "varnish", base: "lando", claims: varnish_claims, resolve: resolve_varnish } }

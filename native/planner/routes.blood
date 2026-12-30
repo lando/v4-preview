@@ -1,0 +1,161 @@
+namespace planner
+
+// The public routes of an app: which listener each one reaches, and the one
+// route table all services share.
+
+// One port with every endpoint a service declares on it.
+struct HttpListener {
+    port: plan.Port,
+    protocol: str,
+    names: Vec<str>,
+    primary: bool,
+}
+
+fn http_listeners(endpoints: Vec<EndpointSpec>) -> Vec<HttpListener> {
+    let out: Vec<HttpListener> = []
+    for endpoint in endpoints {
+        if endpoint.protocol != "http" && endpoint.protocol != "https" { continue }
+        let known = false
+        for listener in mut out {
+            if port_number(listener.port) != port_number(endpoint.port) { continue }
+            known = true
+            listener.primary = listener.primary || endpoint.primary
+            if !endpoint.name.is_empty() && !listener.names.contains(endpoint.name) { listener.names.push(endpoint.name.clone()); listener.names.sort() }
+        }
+        if known { continue }
+        out.push(HttpListener {
+            port: endpoint.port, protocol: endpoint.protocol.clone(), primary: endpoint.primary,
+            names: if endpoint.name.is_empty() { [] } else { [endpoint.name.clone()] },
+        })
+    }
+    out
+}
+
+fn has_generated_certificate(draft: ServiceDraft) -> bool {
+    draft.config.tls is .Some(tls) && json_field(tls, "cert") == .Some(.Bool { value: true })
+}
+
+fn is_selected(listener: HttpListener, selector: std.json.Value) -> bool {
+    match selector {
+        .Str { value } => listener.names.contains(value),
+        .Number { value } => value.text == "${port_number(listener.port)}",
+        _ => false,
+    }
+}
+
+// An HTTP route prefers an HTTP listener. An HTTPS route prefers an HTTPS one
+// only when the router can verify its certificate. No order breaks a tie, and a
+// route that selects its listener gets no other one.
+fn select_listener(draft: ServiceDraft, scheme: str, selector: Option<std.json.Value>) -> std.Result<HttpListener, Issue> {
+    let path: Vec<str> = ["services", draft.name.clone(), "routes"]
+    let all = http_listeners(draft.endpoints)
+    let wanted = if scheme == "http" { "http" } else if has_generated_certificate(draft) { "https" } else { "" }
+    let pool = all.filter { listener => wanted.is_empty() || listener.protocol == wanted }
+    if pool.is_empty() { pool = all.clone() }
+    let primary = pool.filter { listener => listener.primary }
+    if !primary.is_empty() { pool = primary }
+    if selector is .Some(selected) { pool = all.filter { listener => is_selected(listener, selected) } }
+    if pool.is_empty() {
+        return .Err(validation_issue(path, "Route for service ${draft.name} does not resolve to an HTTP endpoint.",
+            "Declare an HTTP endpoint for service ${draft.name} using protocol: http or https; publishing a TCP port does not declare HTTP."))
+    }
+    if pool.len() > 1 {
+        return .Err(validation_issue(path, "Route for service ${draft.name} is ambiguous between HTTP listeners.",
+            "Mark one HTTP listener of service ${draft.name} primary: true."))
+    }
+    .Ok(pool[0].clone())
+}
+
+fn evaluate_route_template(template: str, ctx: PlannerContext) -> str {
+    let value = template.replace("{{ app.name }}", ctx.app_name.clone())
+    value.replace("{{ router.defaultDomain }}", "lndo.site")
+}
+
+fn route_priority(hostname: str, path_prefix: Option<str>) -> i64 {
+    let base: i64 = if hostname.starts_with("*.") { 2 } else { 65539 }
+    let weight = if path_prefix is .Some(prefix) { prefix.len() } else { 1u64 }
+    base + (if weight > 65536 { 65536u64 } else { weight }).to_i64()
+}
+
+fn planned_route(ctx: PlannerContext, draft: ServiceDraft, hostname: str, scheme: str, path_prefix: Option<str>, listener: HttpListener) -> plan.RoutePlan {
+    let secured = listener.protocol == "https" && has_generated_certificate(draft)
+    let alias = "${draft.name}.${ctx.slug}.internal"
+    plan.RoutePlan {
+        priority: .Some(route_priority(hostname, path_prefix)), hostname: std.text.ascii_lower_str(hostname),
+        scheme: if scheme == "http" { .Http } else { .Https },
+        service: draft.name.clone(), path_prefix: path_prefix.clone(),
+        backend: plan.RouteBackend {
+            service: draft.name.clone(), port: listener.port,
+            protocol: if listener.protocol == "https" { .Https } else { .Http },
+            host: if secured { .Some(alias.clone()) } else { .None },
+            tls: if secured { .Some(plan.RouteBackendTls { ca_id: "mkcert", server_name: alias.clone() }) } else { .None },
+        },
+    }
+}
+
+fn same_backend(a: plan.RouteBackend, b: plan.RouteBackend) -> bool {
+    a.service == b.service && port_number(a.port) == port_number(b.port) && a.protocol == b.protocol && a.host == b.host
+}
+
+// The router owns one listener per scheme, so two routes for the same address
+// have to reach the same backend.
+fn add_route(mut routes: Vec<plan.RoutePlan>, move route: plan.RoutePlan, path: Vec<str>) -> std.Result<(), Issue> {
+    let prefix = route.path_prefix ?? "/"
+    for i in 0..routes.len() {
+        let known = routes[i]
+        if known.scheme != route.scheme || known.hostname != route.hostname || (known.path_prefix ?? "/") != prefix { continue }
+        if same_backend(known.backend, route.backend) { return .Ok(()) }
+        let scheme = if route.scheme is .Http { "http" } else { "https" }
+        return .Err(Issue {
+            tag: "RouteInputError", path: path.clone(),
+            message: "Route ${std.text.join(path, ".")} conflicts with a route of service ${known.service} for ${scheme}://${route.hostname}${prefix}: backend or ordered filters differ.",
+            remediation: "Use distinct hosts, schemes or path prefixes, or make the backend and ordered filters equivalent. The shorthand port selects the backend endpoint, not a listener.",
+        })
+    }
+    routes.push(route)
+    .Ok(())
+}
+
+fn public_hostname(routes: Vec<plan.RoutePlan>, service: str) -> Option<str> {
+    let fallback: Option<str> = .None
+    for route in routes {
+        if route.service != service || route.hostname.starts_with("*.") { continue }
+        if !(route.scheme is .Http) { return .Some(route.hostname.clone()) }
+        if fallback is .None { fallback = .Some(route.hostname.clone()) }
+    }
+    fallback
+}
+
+fn planned_selector(selector: std.json.Value) -> Option<plan.RouteEndpoint> {
+    match selector {
+        .Str { value } => .Some(.String { value: value.clone() }),
+        .Number { value } => .Some(.Number { value: (std.num.parse_u64(value.text) ?? 0u64).to_f64() }),
+        _ => .None,
+    }
+}
+
+fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> std.Result<Vec<plan.RoutePlan>, Issue> {
+    let planned: Vec<plan.RoutePlan> = []
+    for draft in drafts {
+        let routes = draft.config.routes ?? []
+        for i in 0..routes.len() {
+            let authored = routes[i]
+            let hostname = evaluate_route_template(authored.hostname.clone(), ctx)
+            let prefix: Option<str> = if authored.path_prefix.is_empty() { .None } else { .Some(authored.path_prefix.clone()) }
+            let schemes: Vec<str> = if authored.scheme == "both" { ["http", "https"] } else if authored.scheme == "http" { ["http"] } else { ["https"] }
+            for scheme in schemes {
+                let route = planned_route(ctx, draft, hostname, scheme, prefix, select_listener(draft, scheme, authored.endpoint)?)
+                if authored.endpoint is .Some(selector) { route.endpoint = planned_selector(selector) }
+                add_route(mut planned, route, ["services", draft.name.clone(), "routes", "${i}"])?
+            }
+        }
+        if draft.config.routes is .None && !http_listeners(draft.endpoints).is_empty() {
+            let hostname = default_route_hostname(draft.name.clone(), ctx.slug, "lndo.site")
+            let listener = select_listener(draft, "https", .None)?
+            let route = planned_route(ctx, draft, hostname, "https", .None, listener)
+            route.endpoint = .Some(if listener.names.is_empty() { .Number { value: port_number(listener.port).to_f64() } } else { .String { value: listener.names[0].clone() } })
+            add_route(mut planned, route, ["services", draft.name.clone()])?
+        }
+    }
+    .Ok(planned)
+}

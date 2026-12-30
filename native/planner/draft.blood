@@ -25,7 +25,7 @@ pub struct FeatureSpec {
 
 pub struct Family {
     pub id: str,
-    pub types: fn() -> Vec<TypeDef>,
+    pub base: str,
     pub claims: fn() -> Vec<str>,
     pub resolve: fn(PlannerContext, ServiceConfig, mut ServiceDraft) -> std.Result<(), Issue>,
 }
@@ -49,7 +49,6 @@ pub struct StoreSpec {
     pub kind: StoreKind,
     pub key: Option<str> = .None,
     pub origin: plan.MountOrigin,
-    pub initialization: Option<plan.VolumeRootInitialization> = .None,
 }
 
 pub struct DataTreeSpec {
@@ -72,7 +71,7 @@ pub struct BuildStepSpec {
     pub advisory: Option<AdvisorySpec> = .None,
     pub nested_command: bool = false,
     pub build_key_inputs: Option<Map<str, std.json.Value>> = .None,
-    pub acquisitions: Vec<plan.ServiceBuildAcquisition> = [],
+    pub acquisitions: Option<Vec<plan.ServiceBuildAcquisition>> = .None,
     pub depends_on: Vec<str> = [],
 }
 
@@ -100,6 +99,22 @@ pub struct ToolingTaskSpec {
 pub struct LauncherSpec {
     pub name: str,
     pub argv: Vec<str>,
+}
+
+pub struct DependencyEnvCache {
+    pub name: str,
+    pub target: str,
+    pub variable: str,
+}
+
+pub struct DependencyEnvIntent {
+    pub kind: str,
+    pub target: str,
+    pub identity: std.json.Value,
+    pub prepare: Vec<str>,
+    pub activation: Vec<(str, str)>,
+    pub cache: Option<DependencyEnvCache> = .None,
+    pub inputs: Option<str> = .None,
 }
 
 pub struct ServiceDraft {
@@ -134,7 +149,7 @@ pub struct ServiceDraft {
     pub resolved_webroot: Option<str> = .None,
     pub resolved_document_root: Option<str> = .None,
     pub planned_port: Option<plan.Port> = .None,
-    pub generated_certificate_port: Option<u64> = .None,
+    pub generated_certificate_port: Option<plan.Port> = .None,
     pub certs: Option<plan.CertificatePlan> = .None,
     pub app_mount_target: Option<str> = .None,
     pub app_mount_read_only: Option<bool> = .None,
@@ -152,9 +167,20 @@ pub struct ServiceDraft {
     pub data_version: Option<plan.ServiceDataVersion> = .None,
     pub key_value_endpoint: Option<plan.KeyValueEndpoint> = .None,
     pub log_sources: Vec<plan.LogSource> = [],
+    pub dependency_environments: Vec<DependencyEnvIntent> = [],
     pub init: bool = true,
+    pub dotenv: Option<plan.ServiceDotenvPlan> = .None,
     pub used_fields: Vec<str> = [],
     pub custom_image: bool = false,
+    // Edges a feature needs, after the ones the Landofile writes.
+    pub depends_on: Vec<plan.DependencyPlan> = [],
+    // Set on a service that copies another one's container setup.
+    pub clone_of: Option<CloneOf> = .None,
+    // Lando's own launcher keeps the image's service account able to run it.
+    pub launcher_project_user: bool = false,
+    pub config_sources: Vec<ConfigSource> = [],
+    // Where the CA trust step goes: after the service's own steps, before app features add theirs.
+    pub trust_step_index: u64 = 0,
 }
 
 pub fn json_env_value(raw: std.json.Value) -> Option<plan.EnvironmentValue> {
@@ -255,9 +281,11 @@ pub fn mark_core_consumed_fields(mut draft: ServiceDraft) {
         "type", "image", "command", "entrypoint", "port", "appMount", "routes",
         "depends_on", "build", "user", "working_dir", "projectUser", "mounts",
         "ports", "environment", "storage", "volumes", "home", "tls",
+        "dotenv", "endpoints", "scanner", "readiness", "healthcheck", "from", "schedule", "sqlite", "extraArgs", "configFiles",
     ] {
         use_field(mut draft, field)
     }
+    for knob in compose_knobs() { use_field(mut draft, knob) }
 }
 
 pub fn env_text(mut draft: ServiceDraft, key: str, value: str) {
@@ -266,10 +294,6 @@ pub fn env_text(mut draft: ServiceDraft, key: str, value: str) {
 
 pub fn env_set(mut draft: ServiceDraft, key: str, value: plan.EnvironmentValue) {
     draft.environment.insert(key.clone(), value.clone())
-}
-
-pub fn env_get(draft: ServiceDraft, key: str) -> Option<plan.EnvironmentValue> {
-    draft.environment.lookup(key)
 }
 
 pub fn extension_set(mut draft: ServiceDraft, key: str, value: std.json.Value) {
@@ -292,7 +316,9 @@ pub fn add_build_step(mut draft: ServiceDraft, step: BuildStepSpec) {
     draft.build_steps.push(step.clone())
 }
 
+// Authored `endpoints` replace every endpoint a type or feature contributes.
 pub fn add_endpoint(mut draft: ServiceDraft, endpoint: EndpointSpec) {
+    if draft.config.endpoints is .Some(_) { return }
     draft.endpoints.push(endpoint.clone())
 }
 
@@ -327,21 +353,15 @@ pub fn passthrough_bind(source: str, target: str, read_only: bool) -> plan.Mount
     } }
 }
 
-pub fn context_from_request(move req: PlanRequest, slug: str, data_slug: str) -> PlannerContext {
-    let data_name = if req.data_name.is_empty() { req.document.name.clone() } else { req.data_name.clone() }
+pub fn planner_context(app_name: str, loaded: landofile.LoadScoped, move host: HostFacts, move config: PlanConfig) -> PlannerContext {
+    let data_name = if config.data_name.is_empty() { app_name.clone() } else { config.data_name.clone() }
     PlannerContext {
-        host: req.host, app_root: req.app_root, data_root: req.data_root,
-        app_name: req.document.name.clone(), slug: slug.clone(), data_name,
-        data_slug: data_slug.clone(),
-        repo_group_key: req.repo_group_key.clone(), source: req.source, resolved_at: req.resolved_at, files: req.files,
-        capabilities: req.capabilities,
+        host, app_root: loaded.root.clone(), data_root: config.data_root,
+        app_name: app_name.clone(), slug: normalize_app_slug(app_name.clone(), loaded.root.clone()),
+        data_slug: normalize_app_slug(data_name.clone(), loaded.root.clone()), data_name,
+        repo_group_key: config.repo_group_key, source: loaded.entry_file.clone(), resolved_at: config.resolved_at,
+        files: config.files, capabilities: config.capabilities,
     }
-}
-
-pub fn sorted_env_keys(keys: Vec<str>) -> Vec<str> {
-    let out = keys.clone()
-    out.sort()
-    out
 }
 
 pub fn command_from_value(value: Option<std.json.Value>, port: u64) -> Option<plan.CommandSpec> {
@@ -362,21 +382,39 @@ pub fn command_from_value(value: Option<std.json.Value>, port: u64) -> Option<pl
     }
 }
 
-fn lower_launcher(command: plan.CommandSpec, launchers: Vec<LauncherSpec>) -> plan.CommandSpec {
-    if command is .Argv { value: argv } {
-        if argv.len() > 0 {
-            let first = argv[0].clone()
-            for launcher in launchers {
-                if launcher.name == first {
-                    let out = Vec.new<str>()
-                    for part in launcher.argv { out.push(part.clone()) }
-                    for i in 1..argv.len() { out.push(argv[i].clone()) }
-                    return .Argv { value: out }
-                }
-            }
+// `:node-local` and the like: a colon, then lowercase words joined by hyphens.
+fn is_launcher_marker(text: str) -> bool {
+    if !text.starts_with(":") { return false }
+    for word in text[1..].clone().split("-") {
+        if word.is_empty() { return false }
+        for i in 0..word.len() { if !std.text.is_ascii_lower(word.byte(i)) && !std.text.is_ascii_digit(word.byte(i)) { return false } }
+    }
+    std.text.is_ascii_lower(text.byte(1))
+}
+
+// A command that starts with a launcher marker runs through the argv its
+// service declares for that marker.
+fn lower_launcher(draft: ServiceDraft, command: plan.CommandSpec) -> std.Result<plan.CommandSpec, Issue> {
+    let .Argv { value: argv } = command else { return .Ok(command.clone()) }
+    if argv.is_empty() || !is_launcher_marker(argv[0]) { return .Ok(command.clone()) }
+    let marker = argv[0].clone()
+    let problem = "is not declared"
+    if argv.len() < 2 || argv[1].is_empty() { problem = "requires a command" }
+    else if is_launcher_marker(argv[1]) { problem = "cannot be followed by another launcher marker" }
+    else {
+        for launcher in draft.launchers {
+            if launcher.name != marker { continue }
+            let lowered = launcher.argv.clone()
+            for part in argv[1..] { lowered.push(part.clone()) }
+            return .Ok(.Argv { value: lowered })
         }
     }
-    command.clone()
+    let declared = draft.launchers.map { launcher => launcher.name.clone() }
+    declared.sort()
+    let known = if declared.is_empty() { "none" } else { std.text.join(declared, ", ") }
+    .Err(validation_issue(["services", draft.name.clone(), "command"],
+        "Launcher ${marker} ${problem} for service ${draft.name} (${draft.service_type_id}). Declared launchers: ${known}.",
+        "Use a launcher declared by the target service followed by a command, or use a literal executable (./:name for a colon-prefixed filename)."))
 }
 
 pub fn port_number(port: plan.Port) -> u64 {
@@ -413,9 +451,10 @@ pub fn require_named_port(path: Vec<str>, value: i64) -> std.Result<plan.Port, I
     })
 }
 
-pub fn prepare_authored_process(port: u64, mut draft: ServiceDraft) {
-    let command = command_from_value(draft.config.command.clone(), port)
-    let entrypoint = command_from_value(draft.config.entrypoint.clone(), port)
-    if command is .Some(cmd) { draft.authored_command = .Some(lower_launcher(cmd, draft.launchers.clone())) }
-    if entrypoint is .Some(cmd) { draft.authored_entrypoint = .Some(lower_launcher(cmd, draft.launchers.clone())) }
+pub fn prepare_authored_process(port: u64, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    if command_from_value(draft.config.command, port) is .Some(command) {
+        draft.authored_command = .Some(lower_launcher(draft, command)?)
+    }
+    draft.authored_entrypoint = command_from_value(draft.config.entrypoint, port)
+    .Ok(())
 }

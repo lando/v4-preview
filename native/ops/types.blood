@@ -6,6 +6,7 @@ pub struct Request {
     pub version: str,
     pub cwd: str,
     pub cancel: provider_runtime.CancelToken = provider_runtime.CancelToken.none(),
+    pub consent: Consent = .Unavailable,
 }
 
 /// A finished command and the things the user should still know about it.

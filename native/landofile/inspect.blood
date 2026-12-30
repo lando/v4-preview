@@ -42,7 +42,7 @@ pub fn authored_namespace(root: str, fold: bool) -> Vec<AuthoredLayer>
             let pending: Vec<Site> = []
             let problems: Vec<Error> = []
             let files = FileEvaluation { root: .Some(root.clone()) }
-            let _ = eval_sites(mut doc, overlay, Scope { root: root.clone() }, [], mut pending, mut problems, mut files)?
+            let _ = eval_sites(mut doc, overlay, Scope { root: root.clone() }, [], Map.new<u64, Written>(), mut pending, mut problems, mut files)?
             for error in problems {
                 if error.remediation.starts_with("Write {{ env.") { fail error.clone() }
             }

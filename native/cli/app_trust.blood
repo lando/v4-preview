@@ -11,7 +11,7 @@ priv fn trust_action(args: Vec<str>) -> Option<TrustAction> {
 }
 
 priv fn review_input(paths: state.Paths, root: trust.ProjectRoot) -> Result<trust.ProjectInput, trust.HostApprovalRequired>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
     let path = root.path()
     let file = std.path.join(path, ".lando.yml")
     let refusal = trust.HostApprovalRequired {
@@ -21,33 +21,20 @@ priv fn review_input(paths: state.Paths, root: trust.ProjectRoot) -> Result<trus
     }
     let outcome = landofile.load(.OnDisk { root: path.clone() }).outcome
     let .Ready(document) = outcome else { return .Err(refusal) }
-    let .Ok(decoded) = try std.json.decode<planner.Document>(document.document.encode()) else { return .Err(refusal) }
-    let uid = std.os.current_euid() ?? return .Err(refusal)
-    let gid = std.os.current_egid() ?? return .Err(refusal)
-    let os = match std.os.target() {
-        .Linux => "linux", .MacOs => "darwin", .Windows => "win32",
-        .Wasm => return .Err(refusal),
+    let .Ok(decoded) = planner.typed_document(document) else { return .Err(refusal) }
+    let .Ok(facts) = try ops.host_facts() else { return .Err(refusal) }
+    let config = planner.PlanConfig {
+        data_root: paths.roots.user_data_root.clone(), data_name: decoded.name.clone(),
+        resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()), files: ops.project_files(path, decoded),
     }
-    let env = state.Env.from_process()
-    let request = planner.PlanRequest {
-        document: decoded, source: document.entry_file.clone(),
-        raw_document: .Some(document.document.clone()),
-        app_root: path.clone(), data_root: paths.roots.user_data_root.clone(),
-        resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()),
-        host: planner.HostFacts {
-            os, uid: std.text.show(uid), gid: std.text.show(gid),
-            user: env.get("USER") ?? (env.get("LOGNAME") ?? ""),
-            home: state.resolve_host_home(env),
-        },
-    }
-    match planner.resolve_plan(request) {
+    match planner.resolve_plan(document, facts, config) {
         .Ok(admitted) => .Ok(trust.ProjectInput { document, plan: admitted.desired().to_owned() }),
         .Err(_) => .Err(refusal),
     }
 }
 
 priv fn review_request(paths: state.Paths, root: trust.ProjectRoot, operation: trust.Operation, mode: trust.ProjectMode) -> Result<trust.ProjectRequest, trust.Refusal>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
     let input = match review_input(paths, root) {
         .Ok(input) => input,
         .Err(error) => return .Err(.Project(error)),
@@ -73,33 +60,6 @@ priv fn review_host(paths: state.Paths, root: trust.ProjectRoot, inv: Invocation
         },
         .Refused(refusal) => render_trust_refusal(refusal, inv),
         .Allowed | .Needs(.Plugin(_)) => render_trust_refusal(.WrongRecordKind, inv),
-    }
-}
-
-/// What stops a command that starts this project's containers, if anything:
-/// something it asks of this computer that nobody has approved. A directory
-/// without a project is not for this check to report.
-fn unapproved_project(inv: Invocation) -> Option<support.Response>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
-    let host = state.current_host()
-    let roots = match state.roots_from_env(host, state.Env.from_process()) {
-        .Ok(roots) => roots,
-        .Err(error) => return .Some(trust_error("ConfigError", error.message, "Correct the Lando installation roots and retry.", [], inv)),
-    }
-    let paths = state.paths_for(roots, host)
-    let directory = (discovery.find_app(std.sys.Fs.resolve(".") ?? ".", paths.roots.user_data_root) ?? .None) ?? return .None
-    let root = match trust.observe_project_root(directory) {
-        .Ok(root) => root,
-        .Err(refusal) => return .Some(render_trust_refusal(refusal, inv)),
-    }
-    let request = match review_request(paths, root, .Activation { events: [] }, .NonInteractive) {
-        .Ok(request) => request,
-        .Err(refusal) => return .Some(render_trust_refusal(refusal, inv)),
-    }
-    match trust.check_project(paths, request) {
-        .Allowed => .None,
-        .Refused(refusal) => .Some(render_trust_refusal(refusal, inv)),
-        .Needs(_) => .Some(render_trust_refusal(.WrongRecordKind, inv)),
     }
 }
 
