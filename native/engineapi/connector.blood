@@ -1,0 +1,59 @@
+namespace engineapi
+
+pub service UnixConnector {
+    fn connect(path: str) -> std.os.Fd fails { std.os.Errno }
+    fn peer(fd: std.os.Fd) -> Peer fails { Failure }
+}
+
+pub layer UnixConnector.Live: UnixConnector needs { std.os.Libc, std.sys.Unix } {
+    fn connect(path: str) -> std.os.Fd fails { std.os.Errno } {
+        std.os.unix_connect_nonblocking(path)?
+    }
+    fn peer(fd: std.os.Fd) -> Peer fails { Failure } {
+        let credentials = std.sys.Unix.peer(fd) ?? fail .PeerChanged
+        let pid = credentials.pid() ?? fail .PeerChanged
+        if pid <= 0 { fail .PeerChanged }
+        Peer { pid, uid: credentials.uid() }
+    }
+}
+
+fn connect_failure(error: std.os.Errno) -> Failure {
+    match error.code {
+        code if code == std.os.ENOENT => .SocketMissing,
+        code if code == std.os.EACCES || code == std.os.EPERM => .SocketAccessDenied,
+        code if code == std.os.ECONNREFUSED => .ConnectionRefused,
+        _ => .Io,
+    }
+}
+
+fn open_unix(path: str, cancel_fd: i32, deadline_ns: u64) -> std.os.Fd
+    needs { UnixConnector, std.sys.Poll } fails { Failure } {
+    if cancel_fd < 0 {
+        match try UnixConnector.connect(path) {
+            .Ok(fd) => return move fd,
+            .Err(error) => if error.code != std.os.EAGAIN && error.code != std.os.EINTR { fail connect_failure(error) },
+        }
+    }
+    let poll = std.sys.Poll.open() ?? fail .Io
+    defer { std.sys.Poll.close(mut poll) ?? () }
+    let events = Vec.new<std.sys.PollEvent>()
+    if cancel_fd >= 0 {
+        std.sys.Poll.register(mut poll, cancel_fd, std.sys.Token { raw: 1 },
+            std.sys.Interest.of(.Readable)) ?? fail .InvalidRequest
+    }
+    let wait_ns = 0u64
+    loop {
+        let ready = std.sys.Poll.wait(mut poll, mut events, .Some(wait_ns)) ?? fail .Io
+        if ready > 0 { fail .Cancelled }
+        let now = std.perf.now_ns()
+        if deadline_ns != 0 && now >= deadline_ns { fail .Timeout }
+        match try UnixConnector.connect(path) {
+            .Ok(fd) => return move fd,
+            .Err(error) => if error.code != std.os.EAGAIN && error.code != std.os.EINTR { fail connect_failure(error) },
+        }
+        // A full Linux AF_UNIX backlog returns EAGAIN without a pending
+        // connection. Wait on cancellation before opening a fresh socket.
+        let slice = 10_000_000u64
+        wait_ns = if deadline_ns == 0 { slice } else { std.num.min(slice, deadline_ns - now) }
+    }
+}

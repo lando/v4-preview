@@ -14,7 +14,18 @@ fn private_copy_path(plan: plan.AppPlanBase, provider: str, container: str, cont
             message: "Private file mounts require a plan with a data root.",
         },
     }
-    "${root}/private-mounts/${owner_key(plan)}/${provider}/${container}/${digest[0..32]}-${to_octal(mode.to_u64())}"
+    let readable = Vec.new<u8>()
+    // The reference replaces and truncates UTF-16 code units, not UTF-8 bytes.
+    // Full lowercase expands dotted capital I; simple lowercase drops the combining dot.
+    let lower = std.text.lower(container.replace("İ", "i\u{307}"))
+    for unit in std.utf16.utf8_to_utf16(lower) {
+        if readable.len() == 16 { break }
+        let safe = (unit >= 97 && unit <= 122) || (unit >= 48 && unit <= 57) || unit == 45 || unit == 95
+        readable.push(if safe { unit.to_u8() } else { 45u8 })
+    }
+    let prefix = std.bytes.Bytes.from_vec(move readable).to_str() ?? ""
+    let hash = sha256_hex(container)
+    "${root}/private-mounts/${owner_key(plan)}/${provider}/${prefix}-${hash[0..16]}/${digest[0..32]}-${to_octal(mode.to_u64())}"
 }
 
 fn publish_private_copy(path: str, content: [u8], mode: i64) -> str needs { std.sys.Fs } fails { Failure } {
@@ -277,9 +288,9 @@ fn supervision_stop(service: plan.ServicePlan, compose: Compose) -> Option<Super
     .Some(SupervisionStop { signal, number, timeout })
 }
 
-fn build_container_request(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, image: str,
-    identity: CreateIdentity, control: engineapi.Control)
-    -> ContainerRequest needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+fn build_container_request(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, image: RealizedImage,
+    identity: CreateIdentity)
+    -> ContainerRequest needs { std.sys.Fs } fails { Failure } {
     let name = container_name(plan, service.name)
     let env_pairs = env_of_service(service)
     // Compose knobs this provider refuses rather than silently dropping.
@@ -292,24 +303,9 @@ fn build_container_request(client: Client, plan: plan.AppPlanBase, service: plan
     let env_json = json_array(env_items)
 
     // Process argv and supervision.
-    let image_inspect = inspect_image(client, image, control)?
-    let image_entrypoint = Vec.new<str>()
-    let image_user = ""
-    match image_inspect {
-        .Some(found) => match found.Config {
-            .Some(config) => {
-                match config.Entrypoint {
-                    .Some(entry) => for part in entry { image_entrypoint.push(part.clone()) },
-                    .None => {},
-                }
-                match config.User {
-                    .Some(user) => image_user = user,
-                    .None => {},
-                }
-            },
-            .None => {},
-        },
-        .None => {},
+    let (image_entrypoint, image_user) = match image.config {
+        .Some(config) => (config.Entrypoint.clone() ?? [], config.User.clone() ?? ""),
+        .None => (Vec.new<str>(), ""),
     }
     let authored_entrypoint = entrypoint_argv(service.entrypoint)
     let cmd = command_argv_opt(service.command)
@@ -486,7 +482,7 @@ fn build_container_request(client: Client, plan: plan.AppPlanBase, service: plan
     // Body.
     let parts = Vec.new<(str, str)>()
     parts.push(("name", q(name)))
-    parts.push(("Image", q(image)))
+    parts.push(("Image", q(image.reference)))
     parts.push(("Hostname", q(name)))
     parts.push(("Env", env_json))
     if !cmd_json.is_empty() { parts.push(("Cmd", cmd_json)) }

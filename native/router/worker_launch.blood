@@ -1,7 +1,7 @@
 namespace router
 
 priv fn prepare_worker(mut child: std.sys.IoChild, site: WorkerSite, input: WorkerInput)
-    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Poll, std.sys.Unix,
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Poll, engineapi.UnixConnector,
         std.sys.Net, std.os.Libc } fails { WorkerError } {
     child.write_all(std.json.encode(input)) ?? fail .Launch
     child.close_stdin()
@@ -26,7 +26,7 @@ priv fn prepare_worker(mut child: std.sys.IoChild, site: WorkerSite, input: Work
 }
 
 priv fn spawn_worker(site: WorkerSite, input: WorkerInput, exe: str)
-    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Poll, std.sys.Unix,
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Poll, engineapi.UnixConnector,
         std.sys.Net, std.os.Libc } fails { WorkerError } {
     let cmd = std.sys.command(exe)
     cmd.args = [if site.feature == .Proxy { PROXY_COMMAND } else { RELAY_COMMAND }, "--app-id", input.app.clone()]
@@ -70,7 +70,7 @@ priv fn install_shim(site: WorkerSite, helper: ContainerHelperArtifact)
 }
 
 priv fn start_one(site: WorkerSite, spec: WorkerStart) -> Option<str>
-    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Poll, std.sys.Unix,
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Poll, engineapi.UnixConnector,
         std.sys.Net, std.os.Libc, state.StateHost } fails { WorkerError } {
     let lock = site.claim()?
     defer lock.release()

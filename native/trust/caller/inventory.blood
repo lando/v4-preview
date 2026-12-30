@@ -14,7 +14,7 @@ fn observe_operation(directory: str, oracle: str, conf: str, operation: trust.Op
     }
 }
 
-fn inventory(directory: str, oracle: str) -> state.Json needs { std.sys.Fs, std.sys.Env } {
+fn inventory(directory: str, oracle: str) -> state.Json needs { std.sys.Fs, std.sys.Env, state.StateHost } {
     let .Ok(root) = trust.observe_project_root(directory) else { return .Null }
     let report = landofile.load(.OnDisk { root: root.path() })
     let .Ready(document) = report.outcome else {

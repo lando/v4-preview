@@ -132,8 +132,19 @@ fn trust_error(tag: str, message: str, remediation: str, fields: Vec<state.Field
 fn render_trust_refusal(refusal: trust.Refusal, inv: Invocation) -> support.Response
     needs { std.sys.Fs, std.sys.Env } {
     match refusal {
-        .Project(error) => trust_error("HostApprovalRequiredError", error.message, error.remediation,
-            [trust_text("appRoot", error.app_root), state.Field { key: "items", value: item_list(error.items) }], inv),
+        .Project(error) => {
+            if inv.format == "" || inv.format == "text" {
+                let redactor = ui.redactor([])
+                let lines: Vec<str> = [ui.escape_diagnostic(redactor.text(error.message))]
+                for item in error.items {
+                    if !item.detail.is_empty() { lines.push(human_item(item, error.app_root)) }
+                }
+                lines.push(ui.escape_diagnostic(redactor.text(error.remediation)))
+                return support.failure(std.text.join(lines, "\n"), 1)
+            }
+            trust_error("HostApprovalRequiredError", error.message, error.remediation,
+                [trust_text("appRoot", error.app_root), state.Field { key: "items", value: item_list(error.items) }], inv)
+        },
         .PluginStore(_) | .WrongRecordKind | .ChangedPlugin => unsupported(inv),
     }
 }

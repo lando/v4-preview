@@ -291,6 +291,7 @@ fn build_request(req: Request) -> std.bytes.Bytes {
 
 struct Decoder {
     mode: BodyMode,
+    budget: Option<u64> = .None,
     done: bool = false,
     remaining: u64 = 0,
     chunk_left: u64 = 0,
@@ -338,6 +339,10 @@ fn pull_chunked(mut dec: Decoder, mut buf: std.bytes.Bytes, eof: bool) -> Option
                 }
                 let text = buf.to_str_range(0, line) ?? fail .Protocol
                 let size = parse_hex_sizes(text)?
+                if dec.budget is .Some(remaining) {
+                    if size > remaining { fail .TooLarge }
+                    dec.budget = .Some(remaining - size)
+                }
                 buf.consume(line + 2)
                 if size == 0 {
                     dec.phase = 3
@@ -379,7 +384,10 @@ fn pull_chunked(mut dec: Decoder, mut buf: std.bytes.Bytes, eof: bool) -> Option
                     return .None
                 }
                 buf.consume(line + 2)
-                if line == 0 { dec.done = true }
+                if line == 0 {
+                    if !buf.is_empty() { fail .Protocol }
+                    dec.done = true
+                }
                 return .None
             },
             _ => fail .Protocol,
@@ -388,18 +396,24 @@ fn pull_chunked(mut dec: Decoder, mut buf: std.bytes.Bytes, eof: bool) -> Option
 }
 
 fn pull(mut dec: Decoder, mut buf: std.bytes.Bytes, eof: bool) -> Option<Vec<u8>> fails { Failure } {
-    if dec.done { return .None }
+    if dec.done {
+        if !buf.is_empty() { fail .Protocol }
+        return .None
+    }
     match dec.mode {
         .None => {
+            if !buf.is_empty() { fail .Protocol }
             dec.done = true
             .None
         },
         .Length(total) => {
             if dec.phase == 0 {
+                if dec.budget is .Some(limit) && total > limit { fail .TooLarge }
                 dec.remaining = total
                 dec.phase = 1
             }
             if dec.remaining == 0 {
+                if !buf.is_empty() { fail .Protocol }
                 dec.done = true
                 return .None
             }
@@ -411,8 +425,12 @@ fn pull(mut dec: Decoder, mut buf: std.bytes.Bytes, eof: bool) -> Option<Vec<u8>
             let count = if avail < dec.remaining { avail } else { dec.remaining }
             let n = if count > PIECE_LIMIT { PIECE_LIMIT } else { count }
             dec.remaining -= n
-            if dec.remaining == 0 { dec.done = true }
-            .Some(take_piece(mut buf, n))
+            let piece = take_piece(mut buf, n)
+            if dec.remaining == 0 {
+                if !buf.is_empty() { fail .Protocol }
+                dec.done = true
+            }
+            .Some(piece)
         },
         .Close => {
             let avail = buf.len()
@@ -421,6 +439,10 @@ fn pull(mut dec: Decoder, mut buf: std.bytes.Bytes, eof: bool) -> Option<Vec<u8>
                 return .None
             }
             let n = if avail > PIECE_LIMIT { PIECE_LIMIT } else { avail }
+            if dec.budget is .Some(remaining) {
+                if n > remaining { fail .TooLarge }
+                dec.budget = .Some(remaining - n)
+            }
             .Some(take_piece(mut buf, n))
         },
         .Chunked => pull_chunked(mut dec, mut buf, eof)?,
@@ -428,7 +450,7 @@ fn pull(mut dec: Decoder, mut buf: std.bytes.Bytes, eof: bool) -> Option<Vec<u8>
 }
 
 pub fn request(endpoint: Endpoint, req: Request)
-    -> Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> Response needs { UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     validate_request(req)?
     let conn = open(endpoint, req.control)?
     let payload = build_request(req)

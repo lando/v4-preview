@@ -1,0 +1,206 @@
+namespace state
+
+@derive(Copy, Eq)
+enum ManagedPhase { Staging, Committing }
+
+@derive(Eq)
+struct FileVersion { digest: str, mode: u64 }
+
+struct PriorFile { version: FileVersion, backup: Option<str> = .None }
+
+enum StagedBytes { Hashed(str), Secret }
+
+struct StagedFile { name: str, data: StagedBytes, mode: u64 }
+
+enum ManagedChange {
+    Create(StagedFile),
+    Write(Option<PriorFile>, StagedFile),
+    Remove(PriorFile),
+}
+
+struct ManagedEntry { path: str, change: ManagedChange }
+
+pub struct ManagedCondition { pub path: str, pub digest: Option<str> }
+
+struct ManagedJournal {
+    id: str,
+    phase: ManagedPhase,
+    staging_dir: str,
+    conditions: Vec<ManagedCondition>,
+    directories: Vec<str>,
+    entries: Vec<ManagedEntry>,
+}
+
+fn managed_relative(path: str) -> bool {
+    for part in path.split("/") {
+        if !safe_name(part) || part.contains(":") { return false }
+    }
+    !path.is_empty()
+}
+
+fn journal_text(doc: Json, key: str) -> Option<str> {
+    Json.as_str_value(doc.get(key) ?? return .None)
+}
+
+fn journal_digest(doc: Json, key: str) -> Option<str> {
+    let digest = journal_text(doc, key) ?? return .None
+    if digest.len() != 64 { return .None }
+    for c in digest.chars() {
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return .None }
+    }
+    .Some(digest)
+}
+
+fn journal_mode(doc: Json) -> Option<u64> {
+    let mode = Json.as_u64(doc.get("mode") ?? return .None) ?? return .None
+    if mode > 0o7777 { return .None }
+    .Some(mode)
+}
+
+fn decode_entry(doc: Json) -> Option<ManagedEntry> {
+    let path = journal_text(doc, "path") ?? return .None
+    if !managed_relative(path) { return .None }
+    let before = doc.get("before") ?? return .None
+    let prior: Option<PriorFile> = match before.get("present") {
+        .Some(.Bool(false)) => .None,
+        .Some(.Bool(true)) => {
+            let digest = journal_digest(before, "digest") ?? return .None
+            let mode = journal_mode(before) ?? return .None
+            let backup = journal_text(before, "backup")
+            .Some(PriorFile { version: FileVersion { digest, mode }, backup })
+        },
+        _ => return .None,
+    }
+    let kind = journal_text(doc, "kind") ?? return .None
+    let after = doc.get("after") ?? return .None
+    let change = if kind == "remove" {
+        if after.get("present") != .Some(.Bool(false)) { return .None }
+        ManagedChange.Remove(prior ?? return .None)
+    } else {
+        if after.get("present") != .Some(.Bool(true)) { return .None }
+        let stage_name = journal_text(doc, "stageFile") ?? return .None
+        if !safe_name(stage_name) || !stage_name.ends_with(".stage") { return .None }
+        let mode = journal_mode(after) ?? return .None
+        let secret = doc.get("secret") == .Some(.Bool(true))
+        let data = if secret && kind == "create" {
+            if mode > 0o700 || (mode & 0o077) != 0 || after.get("digest").is_some() { return .None }
+            StagedBytes.Secret
+        } else { StagedBytes.Hashed(journal_digest(after, "digest") ?? return .None) }
+        let stage = StagedFile { name: stage_name, data, mode }
+        if kind == "write" { ManagedChange.Write(prior, stage) }
+        else if kind == "create" && prior.is_none() { ManagedChange.Create(stage) }
+        else { return .None }
+    }
+    .Some(ManagedEntry { path, change })
+}
+
+fn decode_managed_journal(text: str, location: ManagedLocation) -> Option<ManagedJournal> {
+    let envelope = parse_json(text) ?? return .None
+    if !distinct_members(envelope) || envelope.get("version") != .Some(.Num("3")) { return .None }
+    let doc = envelope.get("data") ?? return .None
+    if journal_text(doc, "root") != .Some(location.root.clone()) { return .None }
+    let id = journal_text(doc, "id") ?? return .None
+    if (std.Uuid.parse(id) ?? return .None).text() != id { return .None }
+    let phase = match journal_text(doc, "state") {
+        .Some("staging") => ManagedPhase.Staging,
+        .Some("committing") => ManagedPhase.Committing,
+        _ => return .None,
+    }
+    let staging_dir = std.path.join(location.dir, "staging/$id")
+    if journal_text(doc, "stagingDir") != .Some(staging_dir.clone()) { return .None }
+    let .Some(.List(raw_conditions)) = doc.get("readConditions") else { return .None }
+    let conditions: Vec<ManagedCondition> = []
+    for raw in raw_conditions {
+        let path = journal_text(raw, "path") ?? return .None
+        if !managed_relative(path) { return .None }
+        let expected = raw.get("expectedBefore") ?? return .None
+        let digest: Option<str> = match expected.get("present") {
+            .Some(.Bool(false)) => .None,
+            .Some(.Bool(true)) => .Some(journal_digest(expected, "digest") ?? return .None),
+            _ => return .None,
+        }
+        conditions.push(ManagedCondition { path, digest })
+    }
+    let .Some(.List(raw_dirs)) = doc.get("directoryPolicy") else { return .None }
+    let directories: Vec<str> = []
+    for raw in raw_dirs {
+        let path = journal_text(raw, "path") ?? return .None
+        if !managed_relative(path) || journal_text(raw, "action") != .Some("create-if-absent") { return .None }
+        directories.push(path)
+    }
+    let .Some(.List(raw_entries)) = doc.get("entries") else { return .None }
+    let entries: Vec<ManagedEntry> = []
+    let seen = Set.new<str>()
+    for raw in raw_entries {
+        let entry = decode_entry(raw) ?? return .None
+        if seen.contains(entry.path.clone()) { return .None }
+        seen.insert(entry.path.clone())
+        entries.push(entry)
+    }
+    .Some(ManagedJournal { id, phase, staging_dir, conditions, directories, entries })
+}
+
+fn encode_version(digest: Option<str>, mode: Option<u64>, backup: Option<str>) -> Json {
+    let fields: Vec<Field> = [Field { key: "present", value: .Bool(digest.is_some() || mode.is_some()) }]
+    if digest is .Some(hash) { fields.push(Field { key: "digest", value: .Str(hash.clone()) }) }
+    if mode is .Some(number) { fields.push(Field { key: "mode", value: .Num("$number") }) }
+    if backup is .Some(path) { fields.push(Field { key: "backup", value: .Str(path.clone()) }) }
+    .Obj(fields)
+}
+
+fn encode_prior(file: Option<PriorFile>) -> Json {
+    match file {
+        .None => encode_version(.None, .None, .None),
+        .Some(file) => encode_version(.Some(file.version.digest.clone()), .Some(file.version.mode), file.backup.clone()),
+    }
+}
+
+fn encode_entry(entry: ManagedEntry) -> Json {
+    let (kind, before, stage): (str, Option<PriorFile>, Option<StagedFile>) = match entry.change {
+        .Create(stage) => ("create", .None, .Some(stage.clone())),
+        .Write(before, stage) => ("write", before.clone(), .Some(stage.clone())),
+        .Remove(before) => ("remove", .Some(before.clone()), .None),
+    }
+    let fields: Vec<Field> = [Field { key: "path", value: .Str(entry.path.clone()) }]
+    if stage is .Some(file) { fields.push(Field { key: "stageFile", value: .Str(file.name.clone()) }) }
+    fields.push(Field { key: "kind", value: .Str(kind) })
+    fields.push(Field { key: "before", value: encode_prior(before) })
+    let after = match stage {
+        .None => encode_version(.None, .None, .None),
+        .Some(file) => {
+            let digest: Option<str> = match file.data {
+                .Hashed(hash) => .Some(hash),
+                .Secret => {
+                    fields.push(Field { key: "secret", value: .Bool(true) })
+                    .None
+                },
+            }
+            encode_version(digest, .Some(file.mode), .None)
+        },
+    }
+    fields.push(Field { key: "after", value: after })
+    .Obj(fields)
+}
+
+fn encode_managed_journal(location: ManagedLocation, journal: ManagedJournal) -> str {
+    let doc = Json.Obj([
+        Field { key: "id", value: .Str(journal.id.clone()) },
+        Field { key: "root", value: .Str(location.root.clone()) },
+        Field { key: "state", value: .Str(if journal.phase == .Staging { "staging" } else { "committing" }) },
+        Field { key: "stagingDir", value: .Str(journal.staging_dir.clone()) },
+        Field { key: "readConditions", value: .List([Json.Obj([
+            Field { key: "path", value: .Str(condition.path.clone()) },
+            Field { key: "expectedBefore", value: encode_version(condition.digest.clone(), .None, .None) },
+        ]) for condition in journal.conditions]) },
+        Field { key: "directoryPolicy", value: .List([Json.Obj([
+            Field { key: "path", value: .Str(path.clone()) },
+            Field { key: "action", value: .Str("create-if-absent") },
+        ]) for path in journal.directories]) },
+        Field { key: "entries", value: .List([encode_entry(entry) for entry in journal.entries]) },
+    ])
+    "${encode_json_pretty(.Obj([
+        Field { key: "version", value: .Num("3") },
+        Field { key: "writtenBy", value: .Str("4.0.0-dev+native") },
+        Field { key: "data", value: doc },
+    ]))}\n"
+}

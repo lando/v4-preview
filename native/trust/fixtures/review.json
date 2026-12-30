@@ -1,0 +1,1577 @@
+{
+  "script-and-tool": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "script",
+              "file": "$ROOT/apps/project/.lando/scripts/demo.bun.sh",
+              "path": [],
+              "detail": [
+                "Run this script when you use `lando demo`",
+                "  A change to it asks again."
+              ]
+            },
+            {
+              "kind": "tooling-command",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "tooling",
+                "hosty",
+                "cmd"
+              ],
+              "detail": [
+                "Run when you use `lando hosty`",
+                "    echo hi",
+                "  in the folder you run Lando from"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Run this script when you use `lando demo`\n    A change to it asks again.\n    from .lando/scripts/demo.bun.sh\n\n  Run when you use `lando hosty`\n      echo hi\n    in the folder you run Lando from\n    from .lando.yml, tooling.hosty.cmd\n\nLando asks again if a command here changes, but not if a file it runs changes.\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "script",
+              "file": "$ROOT/apps/project/.lando/scripts/demo.bun.sh",
+              "path": [],
+              "detail": [
+                "Run this script when you use `lando demo`",
+                "  A change to it asks again."
+              ]
+            },
+            {
+              "kind": "tooling-command",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "tooling",
+                "hosty",
+                "cmd"
+              ],
+              "detail": [
+                "Run when you use `lando hosty`",
+                "    echo hi",
+                "  in the folder you run Lando from"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Run this script when you use `lando demo`\n    A change to it asks again.\n    from .lando/scripts/demo.bun.sh\n\n  Run when you use `lando hosty`\n      echo hi\n    in the folder you run Lando from\n    from .lando.yml, tooling.hosty.cmd\n\nLando asks again if a command here changes, but not if a file it runs changes.\n",
+        "stderr": ""
+      }
+    }
+  },
+  "host-event": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "event-command",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "events",
+                "post-start",
+                0
+              ],
+              "detail": [
+                "Run after the app starts",
+                "    echo hi",
+                "  in the folder you run Lando from"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Run after the app starts\n      echo hi\n    in the folder you run Lando from\n    from .lando.yml, events.post-start[0]\n\nLando asks again if a command here changes, but not if a file it runs changes.\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 1,
+        "stderr": "",
+        "error": {
+          "_tag": "HostApprovalRequiredError",
+          "message": "Native Lando does not support `events.post-start.0.cmd` yet, so it approved nothing.",
+          "remediation": "Use the reference Lando CLI to review this setting.",
+          "appRoot": "$ROOT/apps/project",
+          "items": [
+            {
+              "kind": "plan-exposure",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "events",
+                "post-start",
+                "0",
+                "cmd"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "Native Lando does not support `events.post-start.0.cmd` yet, so it approved nothing.\nUse the reference Lando CLI to review this setting.\n"
+      }
+    }
+  },
+  "tooling-var": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "tooling-var",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "tooling",
+                "hosty",
+                "vars",
+                "answer",
+                "sh"
+              ],
+              "detail": [
+                "Run when you use `lando hosty`, to set vars.answer",
+                "    echo ready",
+                "  in the folder you run Lando from"
+              ]
+            },
+            {
+              "kind": "tooling-command",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "tooling",
+                "hosty",
+                "cmd"
+              ],
+              "detail": [
+                "Run when you use `lando hosty`",
+                "    echo hi",
+                "  in the folder you run Lando from"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Run when you use `lando hosty`, to set vars.answer\n      echo ready\n    in the folder you run Lando from\n    from .lando.yml, tooling.hosty.vars.answer.sh\n\n  Run when you use `lando hosty`\n      echo hi\n    in the folder you run Lando from\n    from .lando.yml, tooling.hosty.cmd\n\nLando asks again if a command here changes, but not if a file it runs changes.\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 1,
+        "stderr": "",
+        "error": {
+          "_tag": "HostApprovalRequiredError",
+          "message": "Native Lando does not support `tooling.hosty.vars` yet, so it approved nothing.",
+          "remediation": "Use the reference Lando CLI to review this setting.",
+          "appRoot": "$ROOT/apps/project",
+          "items": [
+            {
+              "kind": "plan-exposure",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "tooling",
+                "hosty",
+                "vars"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "Native Lando does not support `tooling.hosty.vars` yet, so it approved nothing.\nUse the reference Lando CLI to review this setting.\n"
+      }
+    }
+  },
+  "unshown-tooling": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "tooling-command",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "tooling",
+                "hosty",
+                "cmd"
+              ],
+              "detail": [
+                "Run when you use `lando hosty`",
+                "    echo hi",
+                "  in the folder you run Lando from",
+                "  with BASH_ENV=./prep.sh"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Run when you use `lando hosty`\n      echo hi\n    in the folder you run Lando from\n    with BASH_ENV=./prep.sh\n    from .lando.yml, tooling.hosty.cmd\n\nLando asks again if a command here changes, but not if a file it runs changes.\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 1,
+        "stderr": "",
+        "error": {
+          "_tag": "HostApprovalRequiredError",
+          "message": "Native Lando can't approve the listed host access.",
+          "remediation": "Use the reference Lando CLI to review these settings.",
+          "appRoot": "$ROOT/apps/project",
+          "items": [
+            {
+              "kind": "tooling-command",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "tooling",
+                "hosty",
+                "cmd"
+              ],
+              "detail": [
+                "Native Lando cannot show what this would do yet, so it cannot ask you to approve it."
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "Native Lando can't approve the listed host access.\n  Native Lando cannot show what this would do yet, so it cannot ask you to approve it.\n    from .lando.yml, tooling.hosty.cmd\nUse the reference Lando CLI to review these settings.\n"
+      }
+    }
+  },
+  "long-mount": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "bind-mount",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "mounts",
+                0
+              ],
+              "detail": [
+                "Let service web read and change $ROOT/outside",
+                "  The service sees it as /out."
+              ],
+              "outside": [
+                {
+                  "path": "$ROOT/outside",
+                  "leadsTo": {
+                    "kind": "path",
+                    "target": "$ROOT/outside"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let service web read and change $ROOT/outside\n    The service sees it as /out.\n    from .lando.yml, services.web.mounts[0]\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "bind-mount",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "mounts",
+                0
+              ],
+              "detail": [
+                "Let service web read and change $ROOT/outside",
+                "  The service sees it as /out."
+              ],
+              "outside": [
+                {
+                  "path": "$ROOT/outside",
+                  "leadsTo": {
+                    "kind": "path",
+                    "target": "$ROOT/outside"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let service web read and change $ROOT/outside\n    The service sees it as /out.\n    from .lando.yml, services.web.mounts[0]\n",
+        "stderr": ""
+      }
+    }
+  },
+  "absolute-parent-mount": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "bind-mount",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "volumes",
+                0
+              ],
+              "detail": [
+                "Let service web read and change $ROOT/apps",
+                "  The service sees it as /out."
+              ],
+              "outside": [
+                {
+                  "path": "$ROOT/apps",
+                  "leadsTo": {
+                    "kind": "path",
+                    "target": "$ROOT/apps"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let service web read and change $ROOT/apps\n    The service sees it as /out.\n    from .lando.yml, services.web.volumes[0]\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "bind-mount",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "volumes",
+                0
+              ],
+              "detail": [
+                "Let service web read and change $ROOT/apps",
+                "  The service sees it as /out."
+              ],
+              "outside": [
+                {
+                  "path": "$ROOT/apps",
+                  "leadsTo": {
+                    "kind": "path",
+                    "target": "$ROOT/apps"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let service web read and change $ROOT/apps\n    The service sees it as /out.\n    from .lando.yml, services.web.volumes[0]\n",
+        "stderr": ""
+      }
+    }
+  },
+  "parent-mount": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "bind-mount",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "volumes",
+                0
+              ],
+              "detail": [
+                "Let service web read and change $ROOT/outside",
+                "  The service sees it as /out."
+              ],
+              "outside": [
+                {
+                  "path": "$ROOT/outside",
+                  "leadsTo": {
+                    "kind": "path",
+                    "target": "$ROOT/outside"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let service web read and change $ROOT/outside\n    The service sees it as /out.\n    from .lando.yml, services.web.volumes[0]\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "bind-mount",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "volumes",
+                0
+              ],
+              "detail": [
+                "Let service web read and change $ROOT/outside",
+                "  The service sees it as /out."
+              ],
+              "outside": [
+                {
+                  "path": "$ROOT/outside",
+                  "leadsTo": {
+                    "kind": "path",
+                    "target": "$ROOT/outside"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let service web read and change $ROOT/outside\n    The service sees it as /out.\n    from .lando.yml, services.web.volumes[0]\n",
+        "stderr": ""
+      }
+    }
+  },
+  "link-mount": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "bind-mount",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "volumes",
+                0
+              ],
+              "detail": [
+                "Let service web read and change $ROOT/outside",
+                "  The service sees it as /out.",
+                "  The project calls it ln, which leads there."
+              ],
+              "outside": [
+                {
+                  "path": "ln",
+                  "leadsTo": {
+                    "kind": "path",
+                    "target": "$ROOT/outside"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let service web read and change $ROOT/outside\n    The service sees it as /out.\n    The project calls it ln, which leads there.\n    from .lando.yml, services.web.volumes[0]\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "bind-mount",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "volumes",
+                0
+              ],
+              "detail": [
+                "Let service web read and change $ROOT/outside",
+                "  The service sees it as /out.",
+                "  The project calls it ln, which leads there."
+              ],
+              "outside": [
+                {
+                  "path": "ln",
+                  "leadsTo": {
+                    "kind": "path",
+                    "target": "$ROOT/outside"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let service web read and change $ROOT/outside\n    The service sees it as /out.\n    The project calls it ln, which leads there.\n    from .lando.yml, services.web.volumes[0]\n",
+        "stderr": ""
+      }
+    }
+  },
+  "unmounted-link": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": []
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "No project host access to approve in $ROOT/apps/project.\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": []
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "No project host access to approve in $ROOT/apps/project.\n",
+        "stderr": ""
+      }
+    }
+  },
+  "runtime-dir-mount": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "bind-mount",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "volumes",
+                0
+              ],
+              "detail": [
+                "Let service web read and change $ROOT/outside",
+                "  The service sees it as /rt."
+              ],
+              "outside": [
+                {
+                  "path": "$ROOT/outside",
+                  "leadsTo": {
+                    "kind": "path",
+                    "target": "$ROOT/outside"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let service web read and change $ROOT/outside\n    The service sees it as /rt.\n    from .lando.yml, services.web.volumes[0]\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "bind-mount",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "volumes",
+                0
+              ],
+              "detail": [
+                "Let service web read and change $ROOT/outside",
+                "  The service sees it as /rt."
+              ],
+              "outside": [
+                {
+                  "path": "$ROOT/outside",
+                  "leadsTo": {
+                    "kind": "path",
+                    "target": "$ROOT/outside"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let service web read and change $ROOT/outside\n    The service sees it as /rt.\n    from .lando.yml, services.web.volumes[0]\n",
+        "stderr": ""
+      }
+    }
+  },
+  "host-ip": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": []
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "No project host access to approve in $ROOT/apps/project.\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": []
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "No project host access to approve in $ROOT/apps/project.\n",
+        "stderr": ""
+      }
+    }
+  },
+  "host-home-env": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": []
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "No project host access to approve in $ROOT/apps/project.\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": []
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "No project host access to approve in $ROOT/apps/project.\n",
+        "stderr": ""
+      }
+    }
+  },
+  "home-override": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": []
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "No project host access to approve in $ROOT/apps/project.\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": []
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "No project host access to approve in $ROOT/apps/project.\n",
+        "stderr": ""
+      }
+    }
+  },
+  "script-and-build": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "script",
+              "file": "$ROOT/apps/project/.lando/scripts/demo.bun.sh",
+              "path": [],
+              "detail": [
+                "Run this script when you use `lando demo`",
+                "  A change to it asks again."
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Run this script when you use `lando demo`\n    A change to it asks again.\n    from .lando/scripts/demo.bun.sh\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "script",
+              "file": "$ROOT/apps/project/.lando/scripts/demo.bun.sh",
+              "path": [],
+              "detail": [
+                "Run this script when you use `lando demo`",
+                "  A change to it asks again."
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Run this script when you use `lando demo`\n    A change to it asks again.\n    from .lando/scripts/demo.bun.sh\n",
+        "stderr": ""
+      }
+    }
+  },
+  "privileged": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "container-security",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "privileged"
+              ],
+              "detail": [
+                "Give service web almost full control of this computer",
+                "    privileged: true"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Give service web almost full control of this computer\n      privileged: true\n    from .lando.yml, services.web.privileged\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 1,
+        "stderr": "",
+        "error": {
+          "_tag": "HostApprovalRequiredError",
+          "message": "Native Lando can't approve the listed host access.",
+          "remediation": "Use the reference Lando CLI to review these settings.",
+          "appRoot": "$ROOT/apps/project",
+          "items": [
+            {
+              "kind": "container-security",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "privileged"
+              ],
+              "detail": [
+                "Give service web almost full control of this computer",
+                "    privileged: true",
+                "Native Lando does not support `privileged` yet."
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "Native Lando can't approve the listed host access.\n  Give service web almost full control of this computer\n      privileged: true\n  Native Lando does not support `privileged` yet.\n    from .lando.yml, services.web.privileged\nUse the reference Lando CLI to review these settings.\n"
+      }
+    }
+  },
+  "capability": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "container-security",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "cap_add"
+              ],
+              "detail": [
+                "Give service web extra system powers on this computer",
+                "    cap_add: [\"SYS_ADMIN\"]"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Give service web extra system powers on this computer\n      cap_add: [\"SYS_ADMIN\"]\n    from .lando.yml, services.web.cap_add\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 1,
+        "stderr": "",
+        "error": {
+          "_tag": "HostApprovalRequiredError",
+          "message": "Native Lando can't approve the listed host access.",
+          "remediation": "Use the reference Lando CLI to review these settings.",
+          "appRoot": "$ROOT/apps/project",
+          "items": [
+            {
+              "kind": "container-security",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "cap_add"
+              ],
+              "detail": [
+                "Give service web extra system powers on this computer",
+                "    cap_add: [\"SYS_ADMIN\"]",
+                "Native Lando does not support `cap_add` yet."
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "Native Lando can't approve the listed host access.\n  Give service web extra system powers on this computer\n      cap_add: [\"SYS_ADMIN\"]\n  Native Lando does not support `cap_add` yet.\n    from .lando.yml, services.web.cap_add\nUse the reference Lando CLI to review these settings.\n"
+      }
+    }
+  },
+  "outside-env-file": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "env-file",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "env_file",
+                0
+              ],
+              "detail": [
+                "Let service web read $ROOT/outside/settings.env",
+                "  Its values become environment variables in the container."
+              ],
+              "outside": [
+                {
+                  "path": "$ROOT/outside/settings.env",
+                  "leadsTo": {
+                    "kind": "path",
+                    "target": "$ROOT/outside/settings.env"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let service web read $ROOT/outside/settings.env\n    Its values become environment variables in the container.\n    from .lando.yml, services.web.env_file[0]\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 1,
+        "stderr": "",
+        "error": {
+          "_tag": "HostApprovalRequiredError",
+          "message": "Native Lando does not support `services.web.env_file` yet, so it approved nothing.",
+          "remediation": "Use the reference Lando CLI to review this setting.",
+          "appRoot": "$ROOT/apps/project",
+          "items": [
+            {
+              "kind": "plan-exposure",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "env_file"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "Native Lando does not support `services.web.env_file` yet, so it approved nothing.\nUse the reference Lando CLI to review this setting.\n"
+      }
+    }
+  },
+  "build-context": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "build-context",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "build",
+                "context"
+              ],
+              "detail": [
+                "Build the image of service web from $ROOT/outside",
+                "  The image can get every file in that folder."
+              ],
+              "outside": [
+                {
+                  "path": "$ROOT/outside",
+                  "leadsTo": {
+                    "kind": "path",
+                    "target": "$ROOT/outside"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Build the image of service web from $ROOT/outside\n    The image can get every file in that folder.\n    from .lando.yml, services.web.build.context\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 1,
+        "stderr": "",
+        "error": {
+          "_tag": "HostApprovalRequiredError",
+          "message": "Native Lando does not support `services.web.build.context` yet, so it approved nothing.",
+          "remediation": "Use the reference Lando CLI to review this setting.",
+          "appRoot": "$ROOT/apps/project",
+          "items": [
+            {
+              "kind": "plan-exposure",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "build",
+                "context"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "Native Lando does not support `services.web.build.context` yet, so it approved nothing.\nUse the reference Lando CLI to review this setting.\n"
+      }
+    }
+  },
+  "secret-file": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "secret-file",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "secrets",
+                "demo",
+                "file"
+              ],
+              "detail": [
+                "Let service web read $ROOT/outside/settings.env",
+                "  The service sees it as /run/secrets/demo."
+              ],
+              "outside": [
+                {
+                  "path": "$ROOT/outside/settings.env",
+                  "leadsTo": {
+                    "kind": "path",
+                    "target": "$ROOT/outside/settings.env"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let service web read $ROOT/outside/settings.env\n    The service sees it as /run/secrets/demo.\n    from .lando.yml, secrets.demo.file\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 1,
+        "stderr": "",
+        "error": {
+          "_tag": "HostApprovalRequiredError",
+          "message": "Native Lando does not support `secrets` yet, so it approved nothing.",
+          "remediation": "Use the reference Lando CLI to review this setting.",
+          "appRoot": "$ROOT/apps/project",
+          "items": [
+            {
+              "kind": "plan-exposure",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "secrets"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "Native Lando does not support `secrets` yet, so it approved nothing.\nUse the reference Lando CLI to review this setting.\n"
+      }
+    }
+  },
+  "secret-reference": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "secret-reference",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "environment",
+                "TOKEN"
+              ],
+              "detail": [
+                "Read the secret reference-proof"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Read the secret reference-proof\n    from .lando.yml, services.web.environment.TOKEN\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 1,
+        "stderr": "",
+        "error": {
+          "_tag": "HostApprovalRequiredError",
+          "message": "Native Lando does not support `services.web.environment.TOKEN` yet, so it approved nothing.",
+          "remediation": "Use the reference Lando CLI to review this setting.",
+          "appRoot": "$ROOT/apps/project",
+          "items": [
+            {
+              "kind": "plan-exposure",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "environment",
+                "TOKEN"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "Native Lando does not support `services.web.environment.TOKEN` yet, so it approved nothing.\nUse the reference Lando CLI to review this setting.\n"
+      }
+    }
+  },
+  "environment": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "environment",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "environment",
+                "A"
+              ],
+              "detail": [
+                "Read TRUST_PROOF_ENV from your environment"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Read TRUST_PROOF_ENV from your environment\n    from .lando.yml, services.web.environment.A\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 1,
+        "stderr": "",
+        "error": {
+          "_tag": "HostApprovalRequiredError",
+          "message": "Native Lando can't approve the listed host access.",
+          "remediation": "Use the reference Lando CLI to review these settings.",
+          "appRoot": "$ROOT/apps/project",
+          "items": [
+            {
+              "kind": "environment",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [],
+              "detail": [
+                "Read TRUST_PROOF_ENV from your environment",
+                "The loader did not retain the site of the environment read."
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "Native Lando can't approve the listed host access.\n  Read TRUST_PROOF_ENV from your environment\n  The loader did not retain the site of the environment read.\n    from .lando.yml\nUse the reference Lando CLI to review these settings.\n"
+      }
+    }
+  },
+  "readiness": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "readiness-command",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "readiness",
+                "command"
+              ],
+              "detail": [
+                "Run while service web starts, again and again, to see when it is ready",
+                "    echo ok",
+                "  in the app's folder"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Run while service web starts, again and again, to see when it is ready\n      echo ok\n    in the app's folder\n    from .lando.yml, services.web.readiness.command\n\nLando asks again if a command here changes, but not if a file it runs changes.\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 1,
+        "stderr": "",
+        "error": {
+          "_tag": "HostApprovalRequiredError",
+          "message": "Native Lando can't approve the listed host access.",
+          "remediation": "Use the reference Lando CLI to review these settings.",
+          "appRoot": "$ROOT/apps/project",
+          "items": [
+            {
+              "kind": "readiness-command",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "services",
+                "web",
+                "readiness",
+                "command"
+              ],
+              "detail": [
+                "Native Lando cannot show what this would do yet, so it cannot ask you to approve it."
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "Native Lando can't approve the listed host access.\n  Native Lando cannot show what this would do yet, so it cannot ask you to approve it.\n    from .lando.yml, services.web.readiness.command\nUse the reference Lando CLI to review these settings.\n"
+      }
+    }
+  },
+  "agent": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "agent-forwarding",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "sshAgent",
+                "mode"
+              ],
+              "detail": [
+                "Let the app's services sign in with your SSH keys",
+                "  They can sign in as you, but can't copy the keys."
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let the app's services sign in with your SSH keys\n    They can sign in as you, but can't copy the keys.\n    from .lando.yml, sshAgent.mode\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 1,
+        "stderr": "",
+        "error": {
+          "_tag": "HostApprovalRequiredError",
+          "message": "Native Lando does not support `sshAgent` yet, so it approved nothing.",
+          "remediation": "Use the reference Lando CLI to review this setting.",
+          "appRoot": "$ROOT/apps/project",
+          "items": [
+            {
+              "kind": "plan-exposure",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "sshAgent"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "Native Lando does not support `sshAgent` yet, so it approved nothing.\nUse the reference Lando CLI to review this setting.\n"
+      }
+    }
+  },
+  "typescript": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "typescript",
+              "file": "$ROOT/apps/project/.lando.ts",
+              "path": [],
+              "detail": [
+                "Run this TypeScript Landofile whenever Lando reads the app",
+                "  A change to it, or to a file it imports, asks again."
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Run this TypeScript Landofile whenever Lando reads the app\n    A change to it, or to a file it imports, asks again.\n    from .lando.ts\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 1,
+        "stderr": "",
+        "error": {
+          "_tag": "HostApprovalRequiredError",
+          "message": "Native Lando could not verify the executable TypeScript Landofile, so it approved nothing.",
+          "remediation": "Use the reference Lando CLI to review executable TypeScript.",
+          "appRoot": "$ROOT/apps/project",
+          "items": [
+            {
+              "kind": "typescript",
+              "file": "$ROOT/apps/project/.lando.ts",
+              "path": [],
+              "detail": [
+                "TypeScript Landofiles cannot run without a JavaScript runtime."
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "Native Lando could not verify the executable TypeScript Landofile, so it approved nothing.\n  TypeScript Landofiles cannot run without a JavaScript runtime.\n    from .lando.ts\nUse the reference Lando CLI to review executable TypeScript.\n"
+      }
+    }
+  },
+  "git": {
+    "reference": {
+      "json": {
+        "status": 1,
+        "stderr": "",
+        "error": {
+          "_tag": "HostApprovalRequiredError",
+          "message": "This project needs your approval to use your computer.",
+          "remediation": "Review the listed items, then run `lando app:trust`, or pass `--trust-project` to a command that asks for approval, such as `lando start`.",
+          "appRoot": "$ROOT/apps/project",
+          "items": [
+            {
+              "kind": "git-credentials",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "includes",
+                0
+              ],
+              "detail": [
+                "Use your SSH keys to download this repository",
+                "    ssh://git@example.test/team/assets.git"
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "This project needs your approval to use your computer.\n\n  Use your SSH keys to download this repository\n      ssh://git@example.test/team/assets.git\n    from .lando.yml, includes[0]\n\n  ↳ Review the listed items, then run `lando app:trust`, or pass `--trust-project` to a command that asks for approval, such as `lando start`.\ncode: HostApprovalRequiredError\ncommandId: app:start\nappRoot: $ROOT/apps/project\nlogsDir: $ROOT/home-text/.cache/lando/logs\ncacheDir: $ROOT/home-text/.cache/lando\n⚠ Start did not complete. No app resources changed.\n"
+      }
+    },
+    "native": {
+      "json": {
+        "status": 1,
+        "stderr": "",
+        "error": {
+          "_tag": "LandofileRemoteIncludeUnsupportedError",
+          "message": "Remote include git+ssh://git@example.test/team/assets.git is a typed refusal in this slice.",
+          "remediation": "Use a local include path, or wait for source-acquisition wiring.",
+          "file": "$ROOT/apps/project/.lando.yml"
+        }
+      },
+      "text": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "Remote include git+ssh://git@example.test/team/assets.git is a typed refusal in this slice.\n  ↳ Use a local include path, or wait for source-acquisition wiring.\ncode: LandofileRemoteIncludeUnsupportedError\ncommandId: app:start\nfile: $ROOT/apps/project/.lando.yml\nlogsDir: $ROOT/home-text/.cache/lando/logs\ncacheDir: $ROOT/home-text/.cache/lando\n⚠ Start did not complete. No app resources changed. Fix the reported error, then run `lando start`.\n"
+      }
+    }
+  }
+}

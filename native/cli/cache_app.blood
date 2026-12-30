@@ -6,7 +6,7 @@ struct CacheApp {
     snapshot: landofile.InputSnapshot,
 }
 
-fn loaded_cache_app(start: str, paths: state.Paths) -> landofile.LoadReport needs { std.sys.Fs, std.sys.Env } {
+fn loaded_cache_app(start: str, paths: state.Paths) -> landofile.LoadReport needs { std.sys.Fs, std.sys.Env, state.StateHost } {
     landofile.load(.FromDirectory { start: start.clone(),
         excluded: [paths.global_app_root.clone(), paths.scratch_dir.clone()] })
 }

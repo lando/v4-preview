@@ -100,6 +100,12 @@ with open("cli/catalog.blood", "w") as out:
     for handler, module in [("recipes", "recipe_catalog.py"), ("recipes", "recipe_defaults.py"), ("templates", "template_catalog.py")]:
         if Path(f"cli/{handler}.blood").is_file():
             runpy.run_path(str(Path(module).resolve()))["emit"](out)
+    if Path("cli/init_skills.blood").is_file():
+        pack = Path("../engine/src/operations/agent-skills-pack.ts").read_text(encoding="utf-8")
+        body = re.search(r"export const AGENT_SKILLS_SKILL_BODY = `((?:\\`|[^`\\])*)`;", pack)
+        if body is None or "${" in body[1]:
+            raise SystemExit("Review changed bundled agent skill pack literal")
+        print("fn bundled_agent_skill() -> str { " + literal(body[1].replace(r"\`", "`")) + " }\n", file=out)
     print("fn aliases() -> str { " + literal(commands) + " }\n", file=out)
     print("fn page_data(topic: str) -> str {", file=out)
     pages = {**catalog["pages"], **catalog["builtins"]}
@@ -199,6 +205,7 @@ def write_handlers():
         ("app:config:unset", "app_config_mutation(id, inv)"),
         ("app:config:edit", "app_config_mutation(id, inv)"),
         ("app:config:explain", "app_config_explain(id, inv)"),
+        ("app:config:migrate", "app_config_migrate(id, inv)"),
         ("app:config:validate", "app_config_validate(id, inv)"),
         ("app:config:lint", "lint(inv)"),
         ("app:trust", "app_trust(inv)"),
@@ -208,7 +215,7 @@ def write_handlers():
         print("namespace lando\n", file=out)
         print("""fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs {
     EnvironmentNames, CompletionSymbols, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
-    std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, acquire.Sources, state.StateHost, fetch.CertificateCrypto } {""", file=out)
+    engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, std.sys.Stdio, acquire.Sources, state.StateHost, fetch.CertificateCrypto } {""", file=out)
         for command_id, call in rows:
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
         print("    .None\n}\n", file=out)

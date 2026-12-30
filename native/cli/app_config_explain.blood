@@ -1,7 +1,7 @@
 namespace lando
 
 fn app_config_explain(id: str, inv: Invocation) -> support.Response
-    needs { std.sys.Env, std.sys.Fs } {
+    needs { std.sys.Env, std.sys.Fs, state.StateHost } {
     let paths = match installation_paths(["userDataRoot"]) {
         .Ok(paths) => paths,
         .Err(error) => return installation_root_failure(id, inv, error),

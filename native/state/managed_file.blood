@@ -1,0 +1,225 @@
+namespace state
+
+pub struct ManagedFile {
+    pub bytes: Vec<u8>,
+    pub digest: str,
+    pub mode: u64,
+    priv stat: std.sys.Stat,
+}
+
+pub enum ManagedFileError {
+    Unsafe(str),
+    Changed(str),
+    Io(str),
+    Permission(str),
+    Journal(str),
+    Locked(str),
+    Pending(str),
+    Backup { source: str, backup: str },
+}
+
+pub struct ManagedLocation { priv root: str, priv dir: str, priv boundary: str }
+
+pub fn managed_location(root: str, data_root: str) -> ManagedLocation
+    needs { std.sys.Fs } fails { ManagedFileError } {
+    let root = std.sys.Fs.resolve(root) ?? fail .Io(root.clone())
+    let boundary = managed_resolve_data(data_root)?
+    let basename = std.path.file_name(root) ?? ""
+    let slug = ""
+    for c in basename.chars() {
+        if c < 128 && (std.text.is_ascii_alnum(c.to_u8()) || "-_.".contains(std.text.from_scalar(c))) {
+            slug.push_scalar(c)
+        } else { slug.push("-") }
+    }
+    let key = "$slug-${managed_digest(std.bytes.of_str(root))}"
+    ManagedLocation { root, dir: std.path.join(std.path.join(boundary, "managed-files"), key), boundary }
+}
+
+fn managed_resolve_data(path: str) -> str needs { std.sys.Fs } fails { ManagedFileError } {
+    match try std.sys.Fs.resolve(path) {
+        .Ok(physical) => physical,
+        .Err(err) => {
+            if !(err.kind is .NotFound) { fail .Io(path.clone()) }
+            if managed_stat(path)?.is_some() { fail .Unsafe(path.clone()) }
+            let parent = std.path.parent(path) ?? fail .Io(path.clone())
+            let name = std.path.file_name(path) ?? fail .Io(path.clone())
+            std.path.join(managed_resolve_data(parent)?, name)
+        },
+    }
+}
+
+fn managed_stat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { ManagedFileError } {
+    try { .Some(std.sys.Fs.lstat(path)?) } catch {
+        error => if error.kind is .NotFound { .None } else { fail .Io(path.clone()) },
+    }
+}
+
+fn managed_io(path: str, error: std.sys.IoError) -> ManagedFileError {
+    if error.kind is .Denied || error.kind is .NotPermitted { .Permission(path.clone()) }
+    else { .Io(path.clone()) }
+}
+
+// A missing directory is allowed during preflight; a symlink is never a directory.
+fn check_managed_dir(path: str) -> bool needs { std.sys.Fs } fails { ManagedFileError } {
+    let .Some(stat) = managed_stat(path)? else { return false }
+    if !(stat.kind is .Dir) { fail .Unsafe(path.clone()) }
+    true
+}
+
+fn managed_path(root: str, name: str) -> str needs { std.sys.Fs } fails { ManagedFileError } {
+    if !managed_relative(name) { fail .Unsafe(name.clone()) }
+    let physical = std.sys.Fs.resolve(root) ?? fail .Io(root.clone())
+    if physical != root { fail .Unsafe(root.clone()) }
+    let parts = name.split("/")
+    let dir = root.clone()
+    for i in 0..parts.len() - 1 {
+        dir = std.path.join(dir, parts[i])
+        let _ = check_managed_dir(dir)?
+    }
+    std.path.join(dir, parts[parts.len() - 1])
+}
+
+fn managed_digest(bytes: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(bytes)) }
+
+pub fn read_managed_file(root: str, name: str) -> Option<ManagedFile>
+    needs { std.sys.Fs, StateHost } fails { ManagedFileError } {
+    managed_read(root, name, false)?
+}
+
+pub fn managed_target_exists(root: str, name: str) -> bool needs { std.sys.Fs } fails { ManagedFileError } {
+    managed_stat(managed_path(root, name)?)?.is_some()
+}
+
+fn managed_read(root: str, name: str, private: bool) -> Option<ManagedFile>
+    needs { std.sys.Fs, StateHost } fails { ManagedFileError } {
+    let path = managed_path(root, name)?
+    let .Some(info) = managed_stat(path)? else { return .None }
+    if !(info.kind is .File) { fail .Unsafe(path.clone()) }
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail .Changed(path.clone())
+    defer std.sys.Fs.close_quiet(move fd)
+    let opened = std.sys.Fs.stat_fd(fd) ?? fail .Io(path.clone())
+    if opened != info { fail .Changed(path.clone()) }
+    if private && ((opened.mode & 0o7777) != 0o600 ||
+        opened.nlink != 1 || StateHost.fd_owner(std.os.Fd.borrow(fd).raw_fd()) != 0) {
+        fail .Unsafe(path.clone())
+    }
+    if opened.len > 16_777_216 { fail .Io(path.clone()) }
+    let bytes = std.sys.Fs.read_exact_at(fd, 0, opened.len) ?? fail .Io(path.clone())
+    if (std.sys.Fs.stat_fd(fd) ?? fail .Io(path.clone())) != opened ||
+        (std.sys.Fs.lstat(path) ?? fail .Changed(path.clone())) != opened {
+        fail .Changed(path.clone())
+    }
+    let digest = managed_digest(bytes)
+    .Some(ManagedFile { bytes, digest, mode: (info.mode & 0o7777).to_u64(), stat: info })
+}
+
+fn managed_sync(dir: str) needs { std.sys.Fs } fails { ManagedFileError } {
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir)) ?? fail .Io(dir.clone())
+}
+
+fn managed_write(root: str, name: str, bytes: Vec<u8>, mode: u64, exclusive: bool)
+    needs { std.sys.Fs, StateHost } fails { ManagedFileError } {
+    if mode > 0o7777 { fail .Unsafe(name.clone()) }
+    let path = managed_path(root, name)?
+    let file = std.sys.AtomicFile.create(path, mode.to_u32()) ?? fail .Io(path.clone())
+    if StateHost.managed_mode(file.borrow_fd().raw_fd(), mode.to_u32()) != 0 {
+        file.abort()
+        fail .Io(path.clone())
+    }
+    if !exclusive {
+        if finish_atomic_bytes(move file, path, bytes).is_err() { fail .Io(path.clone()) }
+        return
+    }
+    if (try file.write_all(bytes)).is_err() {
+        file.abort()
+        fail .Io(path.clone())
+    }
+    let (temp, fd) = file.into_parts()
+    defer std.sys.Fs.close_quiet(move fd)
+    let result = try {
+        std.sys.Fs.sync(fd, .Ordered)?
+        std.sys.Fs.link_os(temp, std.path.OsPath.from_str(path))?
+    }
+    std.sys.Fs.remove_os(temp) ?? fail .Io(path.clone())
+    match result {
+        .Ok(_) => managed_sync(std.path.parent(path) ?? fail .Io(path.clone()))?,
+        .Err(error) => if error.kind is .Exists { fail .Changed(path.clone()) } else { fail .Io(path.clone()) },
+    }
+}
+
+fn managed_state_present(location: ManagedLocation) -> bool needs { std.sys.Fs } fails { ManagedFileError } {
+    let parent = std.path.join(location.boundary, "managed-files")
+    check_managed_dir(parent)? && check_managed_dir(location.dir)?
+}
+
+fn read_managed_journal(location: ManagedLocation) -> Option<ManagedJournal>
+    needs { std.sys.Fs, StateHost } fails { ManagedFileError } {
+    if !managed_state_present(location)? { return .None }
+    let legacy = std.path.join(location.dir, "native-init.plan")
+    if managed_stat(legacy)?.is_some() { fail .Journal(legacy) }
+    let .Some(raw) = managed_read(location.dir, "transaction.json", true)? else { return .None }
+    let path = std.path.join(location.dir, "transaction.json")
+    let text = std.bytes.to_str(raw.bytes) ?? fail .Journal(path.clone())
+    .Some(decode_managed_journal(text, location) ?? fail .Journal(path))
+}
+
+fn write_managed_journal(location: ManagedLocation, journal: ManagedJournal)
+    needs { std.sys.Fs, StateHost } fails { ManagedFileError } {
+    managed_write(location.dir, "transaction.json", std.bytes.of_str(encode_managed_journal(location, journal)), 0o600, false)?
+}
+
+fn lock_managed(location: ManagedLocation) -> LockHandle
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } fails { ManagedFileError } {
+    let path = std.path.join(location.dir, "transaction.lck")
+    let owner = LockOwner { token: "transaction-${std.sys.Process.pid()}-${now_ms()}", resource: "managed project files" }
+    match lock_acquire_simple(.Sentinel { path: path.clone() }, owner, LockOptions { wait: .Operation }) {
+        .Ok(held) => held,
+        .Err(_) => fail .Locked(path),
+    }
+}
+
+fn clear_managed(location: ManagedLocation, journal: ManagedJournal)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } fails { ManagedFileError } {
+    let token = managed_token(journal.id)
+    managed_write(location.dir, "generation", std.bytes.of_str("$token\n"), 0o600, false)?
+    forget_managed(location, journal)?
+}
+
+fn forget_managed(location: ManagedLocation, journal: ManagedJournal) needs { std.sys.Fs } fails { ManagedFileError } {
+    let staging = std.path.join(location.dir, "staging")
+    let workspace_present = check_managed_dir(staging)? && check_managed_dir(journal.staging_dir)?
+    if workspace_present { std.sys.Fs.remove_tree(journal.staging_dir) ?? fail .Io(journal.staging_dir.clone()) }
+    let path = std.path.join(location.dir, "transaction.json")
+    std.sys.Fs.remove(path) ?? fail .Io(path.clone())
+    managed_sync(location.dir)?
+}
+
+fn managed_token(seed: str) -> str needs { std.sys.Clock, std.sys.Process } {
+    let hash = managed_digest(std.bytes.of_str("$seed:${std.sys.Process.pid()}:${now_ms()}:${std.sys.Clock.now()}"))
+    "${hash[0..8]}-${hash[8..12]}-4${hash[13..16]}-8${hash[17..20]}-${hash[20..32]}"
+}
+
+pub struct ManagedRead { priv generation: Option<str> }
+
+fn read_managed_generation(location: ManagedLocation) -> Option<str> needs { std.sys.Fs } fails { ManagedFileError } {
+    if !managed_state_present(location)? { return .None }
+    let path = std.path.join(location.dir, "generation")
+    try { .Some(std.bytes.to_str(std.sys.Fs.read_regular_bounded_nofollow(path, 64)?.view_of()) ?? fail .Journal(path.clone())) } catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound { .None } else { fail .Io(path.clone()) },
+        _ => ?,
+    }
+}
+
+pub fn begin_managed_read(location: ManagedLocation) -> ManagedRead
+    needs { std.sys.Fs, StateHost } fails { ManagedFileError } {
+    if read_managed_journal(location)? is .Some(journal) && journal.phase == .Committing {
+        fail .Pending(location.root.clone())
+    }
+    ManagedRead { generation: read_managed_generation(location)? }
+}
+
+pub fn end_managed_read(location: ManagedLocation, token: ManagedRead) -> bool
+    needs { std.sys.Fs, StateHost } fails { ManagedFileError } {
+    let end = begin_managed_read(location)?
+    token.generation == end.generation
+}

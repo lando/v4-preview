@@ -1,6 +1,9 @@
 Package {
     name: "cache"
-    caps: [.Fs, .Env]
+    caps: [.Fs, .Env, .Clock, .Process]
     test_caps: [.Fs]
-    deps: [Dep { name: "landofile", caps: [.Fs, .Env] }]
+    deps: [
+        Dep { name: "landofile", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
+        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
+    ]
 }

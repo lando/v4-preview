@@ -131,6 +131,9 @@ fn app_config_read(id: str, inv: Invocation) -> support.Response
         .Ok(root) => root,
         .Err(error) => return error,
     }
+    try { landofile.recover_project(root, paths.roots.user_data_root)? } catch {
+        error => return app_load_failure(id, inv, root, error),
+    }
     let folder = std.path.file_name(root) ?? root.clone()
     if source != "resolved" {
         let layers = try { landofile.authored_namespace(root, source == "merged")? } catch {
@@ -158,7 +161,7 @@ fn app_config_read(id: str, inv: Invocation) -> support.Response
 }
 
 fn app_config_validate(id: str, inv: Invocation) -> support.Response
-    needs { std.sys.Env, std.sys.Fs } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
     let paths = match installation_paths(["userDataRoot"]) {
         .Ok(paths) => paths,
         .Err(error) => return installation_root_failure(id, inv, error),
@@ -167,8 +170,11 @@ fn app_config_validate(id: str, inv: Invocation) -> support.Response
         .Ok(root) => root,
         .Err(error) => return error,
     }
-    let report = landofile.load(.OnDisk { root: root.clone() })
     let command = if inv.owner.is_empty() { id.clone() } else { inv.owner.clone() }
+    try { landofile.recover_project(root, paths.roots.user_data_root)? } catch {
+        error => return app_load_failure(command, inv, root, error),
+    }
+    let report = landofile.load(.OnDisk { root: root.clone() })
     match report.outcome {
         .Ready(doc) => {
             if (doc.dependencies.any { item => item is .Include }) && !prepare_include_session(paths) {

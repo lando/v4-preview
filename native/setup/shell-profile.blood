@@ -85,6 +85,13 @@ fn block_assignment(body: str) -> Option<(str, ProfileSyntax)> {
 @derive(Copy, Eq)
 pub enum ProfileOutcome { Appended, Refreshed, Present, Malformed, Unrecognized, Foreign, OtherSyntax }
 
+pub struct ProfileReceipt { pub path: str, pub digest: str }
+
+pub struct ProfileInstall {
+    pub outcome: ProfileOutcome,
+    pub receipt: Option<ProfileReceipt>,
+}
+
 enum ProfileEdit {
     Append,
     Replace(str),
@@ -202,7 +209,7 @@ fn replace_profile(path: str, expected: str, next: str) -> Result<ProfileOutcome
     .Ok(.Refreshed)
 }
 
-pub fn install_shell_profile(profile: ShellProfile, body: str, data_root: str) -> Result<ProfileOutcome, Failure>
+pub fn install_shell_profile(profile: ShellProfile, body: str, data_root: str) -> Result<ProfileInstall, Failure>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, state.StateHost } {
     let path = absolute_profile_path(profile.path)?
     let lock = match state.lock_acquire_simple(.Target { path: path.clone() },
@@ -211,10 +218,14 @@ pub fn install_shell_profile(profile: ShellProfile, body: str, data_root: str) -
         .Ok(handle) => handle,
         .Err(_) => return .Err(profile_failure(path)),
     }
+    defer lock.release()
     let block = "${PROFILE_BEGIN}\n$body\n${PROFILE_END}"
-    let result = install_profile_locked(path, block, profile.syntax, data_root)
-    lock.release()
-    result
+    let outcome = install_profile_locked(path, block, profile.syntax, data_root)?
+    let receipt: Option<ProfileReceipt> = match outcome {
+        .Appended | .Refreshed | .Present => .Some(ProfileReceipt { path: path.clone(), digest: sha256_hex(std.bytes.of_str(block)) }),
+        .Malformed | .Unrecognized | .Foreign | .OtherSyntax => .None,
+    }
+    .Ok(ProfileInstall { outcome, receipt })
 }
 
 fn install_profile_locked(path: str, block: str, syntax: ProfileSyntax, data_root: str)

@@ -78,3 +78,51 @@ apply "$custom"
 [[ $(oracle "$fish_expected") == malformed ]]
 compare "$custom" "$fish_expected"
 printf 'LANDO_SHELL_PROFILE: fish syntax and an unmatched marker matched the reference.\n'
+
+record="$data/install/record.json"
+[[ ! -e $record ]]
+mkdir -p "$data/install" "$home/installed"
+cp "$native" "$home/installed/lando"
+python3 - "$record" "$home/installed/lando" "$custom" <<'PY'
+from hashlib import sha256
+import json
+from pathlib import Path
+import sys
+
+record, executable, prior = map(Path, sys.argv[1:])
+contents = executable.read_bytes()
+record.write_text(json.dumps({
+    "version": 1,
+    "data": {
+        "executable": {
+            "path": str(executable),
+            "builds": [{"version": "4.0.0", "sha256": sha256(contents).hexdigest(), "size": len(contents)}],
+        },
+        "shellProfiles": [{"path": str(prior), "blockSha256": "a" * 64}],
+    },
+}))
+PY
+chmod 0600 "$record"
+apply
+initial=$(stat -c '%i:%Y' "$record")
+apply
+[[ $(stat -c '%i:%Y' "$record") == "$initial" ]]
+apply "$custom"
+python3 - "$record" "$profile" "$custom" <<'PY'
+from hashlib import sha256
+import json
+from pathlib import Path
+import sys
+
+record, profile, malformed = map(Path, sys.argv[1:])
+contents = profile.read_bytes()
+start = contents.index(b"# >>> LANDO4 shellenv >>>")
+end_marker = b"# <<< LANDO4 shellenv <<<"
+end = contents.index(end_marker, start) + len(end_marker)
+stored = json.loads(record.read_text())
+assert stored["data"]["shellProfiles"] == [
+    {"path": str(malformed), "blockSha256": "a" * 64},
+    {"path": str(profile), "blockSha256": sha256(contents[start:end]).hexdigest()},
+]
+print("Install record tracks the published block, leaves foreign or malformed entries alone, and stays unchanged on repeats.")
+PY

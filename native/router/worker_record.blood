@@ -104,9 +104,9 @@ fn WorkerRecord.encode(record: WorkerRecord, site: WorkerSite) -> str needs { st
     "$body,\"providerId\":${json_quote(w.provider)},\"controlPort\":${record.port},\"socketName\":${json_quote(site.socket_name())},\"mount\":{\"_tag\":\"bind-directory\",\"directory\":${json_quote(site.bound())}}}"
 }
 
-fn WorkerSite.read_record(site: WorkerSite) -> Option<WorkerRecord>
+fn read_worker_json(directory: str) -> Option<std.json.Value>
     needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
-    let path = "${site.directory()}/worker.json"
+    let path = "$directory/worker.json"
     let stat = match try std.sys.Fs.lstat(path) {
         .Err(std.sys.IoError { kind: .NotFound, .. }) => return .None,
         .Err(_) => fail .UnsafeState,
@@ -114,7 +114,12 @@ fn WorkerSite.read_record(site: WorkerSite) -> Option<WorkerRecord>
     }
     if stat.nlink != 1 || owned_mode(path) != .Some(0x8000 | 0o600) { fail .UnsafeState }
     let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 65536) ?? fail .UnsafeState
-    let obj = std.json.Value.parse(bytes.to_str() ?? fail .UnsafeState) ?? fail .UnsafeState
+    .Some(std.json.Value.parse(bytes.to_str() ?? fail .UnsafeState) ?? fail .UnsafeState)
+}
+
+fn WorkerSite.read_record(site: WorkerSite) -> Option<WorkerRecord>
+    needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
+    let obj = read_worker_json(site.directory())? ?? return .None
     let pid = (obj.get_view("pid") ?? fail .UnsafeState).as_u64() ?? fail .UnsafeState
     let version = (obj.get_view("protocolVersion") ?? fail .UnsafeState).as_u64() ?? fail .UnsafeState
     if pid < 2 || pid > 2147483647 || json_string(obj, "appId") != .Some(site.app.id.clone()) ||

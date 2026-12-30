@@ -6,7 +6,6 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <sys/file.h>
 #include <sys/random.h>
 #include <sys/stat.h>
 #elif defined(__APPLE__)
@@ -21,7 +20,7 @@
 #include <strings.h>
 #include <unistd.h>
 
-enum { OK, TARGET, PLAN, IO, PUBLISHED_UNSYNCED, EXISTS_YAML, EXISTS_TS };
+enum { OK, TARGET, PLAN, IO, PUBLISHED_UNSYNCED };
 enum { MAX_FILES = 16, DIR_FLAGS = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC };
 
 static bool safe_ascii(const char *s, size_t n, bool allow_del) {
@@ -270,40 +269,6 @@ done:
     return result;
 }
 
-static bool matches_leaf(int dir, const struct file *file) {
-    struct stat before, opened, current;
-    if (fstatat(dir, file->name, &before, AT_SYMLINK_NOFOLLOW) || !S_ISREG(before.st_mode)) return false;
-    int fd = openat(dir, file->name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0) return false;
-    bool ok = !fstat(fd, &opened) && S_ISREG(opened.st_mode) &&
-        before.st_dev == opened.st_dev && before.st_ino == opened.st_ino &&
-        opened.st_uid == geteuid() && opened.st_nlink == 1 &&
-        (opened.st_mode & 07777) == 0644 && (uint64_t)opened.st_size == file->len;
-    size_t offset = 0;
-    uint8_t chunk[1024];
-    while (ok && offset < file->len) {
-        size_t left = file->len - offset;
-        ssize_t got = read(fd, chunk, left < sizeof chunk ? left : sizeof chunk);
-        if (got < 0 && errno == EINTR) continue;
-        ok = got > 0 && !memcmp(chunk, file->data + offset, (size_t)got);
-        if (ok) offset += (size_t)got;
-    }
-    ok = ok && !fstatat(dir, file->name, &current, AT_SYMLINK_NOFOLLOW) &&
-        current.st_dev == opened.st_dev && current.st_ino == opened.st_ino &&
-        current.st_ctim.tv_sec == opened.st_ctim.tv_sec &&
-        current.st_ctim.tv_nsec == opened.st_ctim.tv_nsec;
-    close(fd);
-    return ok;
-}
-
-static uint64_t marker(int parent) {
-    struct stat st;
-    if (!fstatat(parent, ".lando.yml", &st, AT_SYMLINK_NOFOLLOW)) return EXISTS_YAML;
-    if (errno != ENOENT) return IO;
-    if (!fstatat(parent, ".lando.ts", &st, AT_SYMLINK_NOFOLLOW)) return EXISTS_TS;
-    return errno == ENOENT ? OK : IO;
-}
-
 static bool random_uuid(uint8_t *out) {
     uint8_t bytes[16];
     if (getrandom(bytes, sizeof bytes, 0) != sizeof bytes) return false;
@@ -415,13 +380,7 @@ uint64_t lando_template_publish_owned_v1(const uint8_t *destination, size_t size
 }
 
 #if defined(__linux__)
-enum {
-    INIT_PACKET_LIMIT = 1048576, INIT_SKIPPED = 16, INIT_OTHER_JOURNAL = 17,
-    INIT_PERMISSION = 18, INIT_INVALID_PATH = 19,
-};
-static const char init_journal[] = "native-init.plan";
-
-static int open_init_directory(const char *path, mode_t mode) {
+static int open_skill_root(const char *path) {
     if (path[0] != '/' || !path[1]) return -1;
     int fd = open("/", DIR_FLAGS);
     for (const char *part = path + 1; fd >= 0 && *part;) {
@@ -435,79 +394,12 @@ static int open_init_directory(const char *path, mode_t mode) {
         char name[NAME_MAX + 1] = {0};
         memcpy(name, part, size);
         int next = openat(fd, name, DIR_FLAGS);
-        if (next < 0 && errno == ENOENT && mode != 0) {
-            if (!mkdirat(fd, name, mode) || errno == EEXIST) next = openat(fd, name, DIR_FLAGS);
-        }
         close(fd);
         fd = next;
         part += size;
         if (*part) part++;
     }
     return fd;
-}
-
-static bool init_directory_current(const char *path, int fd) {
-    int current = open_init_directory(path, 0);
-    if (current < 0) return false;
-    struct stat a, b;
-    bool same = !fstat(fd, &a) && !fstat(current, &b) &&
-        a.st_dev == b.st_dev && a.st_ino == b.st_ino;
-    close(current);
-    return same;
-}
-
-static int init_file_parent(int root, const struct file *file, bool create) {
-    if (!*file->dir) return root;
-    int fd = openat(root, file->dir, DIR_FLAGS);
-    if (fd < 0 && errno == ENOENT && create) {
-        if (!mkdirat(root, file->dir, 0755) || errno == EEXIST) fd = openat(root, file->dir, DIR_FLAGS);
-    }
-    return fd;
-}
-
-static bool scaffold_present(int root, struct file *files, size_t count, bool *present) {
-    struct stat st;
-    for (size_t i = 0; i + 1 < count; i++) {
-        int fd = init_file_parent(root, &files[i], false);
-        if (fd < 0) {
-            if (errno == ENOENT) continue;
-            return false;
-        }
-        int status = fstatat(fd, files[i].name, &st, AT_SYMLINK_NOFOLLOW);
-        int error = errno;
-        if (fd != root) close(fd);
-        if (!status) *present = true;
-        else if (error != ENOENT) return false;
-    }
-    return true;
-}
-
-static bool apply_init_packet(int root, const char *path, struct file *files, size_t count,
-                              bool recovering, bool *published) {
-    struct stat st;
-    for (size_t i = 0; i < count; i++) {
-        if (!init_directory_current(path, root) || !fstatat(root, ".lando.ts", &st, AT_SYMLINK_NOFOLLOW) ||
-            errno != ENOENT) return false;
-        int dir = init_file_parent(root, &files[i], true);
-        if (dir < 0) return false;
-        bool ok = false;
-        if (!fstatat(dir, files[i].name, &st, AT_SYMLINK_NOFOLLOW)) {
-            ok = recovering && matches_leaf(dir, &files[i]);
-        } else if (errno == ENOENT) {
-            int fd = openat(dir, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600);
-            if (fd >= 0) {
-                ok = write_data(fd, files[i].data, files[i].len) && init_directory_current(path, root) &&
-                    (dir == root || same_directory(root, files[i].dir, dir)) &&
-                    !linkat(fd, "", dir, files[i].name, AT_EMPTY_PATH);
-                if (ok) *published = true;
-                close(fd);
-            }
-        }
-        if (ok) ok = !fsync(dir);
-        if (dir != root) close(dir);
-        if (!ok) return false;
-    }
-    return !fsync(root);
 }
 
 static bool exact_bytes(int fd, uint8_t *out, size_t size) {
@@ -521,131 +413,130 @@ static bool exact_bytes(int fd, uint8_t *out, size_t size) {
     return true;
 }
 
-struct init_anchor { uint64_t version, device, inode; };
+enum { SKILL_ABSENT, SKILL_IO, SKILL_PATH, SKILL_STALE, SKILL_PRESENT };
+static const char skill_name[] = "SKILL.md";
+static const char *const skill_parts[] = {".agents", "skills", "lando"};
 
-static bool clear_init_journal(int state, int journal) {
-    return same_directory(state, init_journal, journal) &&
-        !unlinkat(state, init_journal, 0) && !fsync(state);
+static int skill_parent(const char *root, bool create) {
+    int dir = open_skill_root(root);
+    for (size_t i = 0; dir >= 0 && i < sizeof skill_parts / sizeof *skill_parts; i++) {
+        int next = openat(dir, skill_parts[i], DIR_FLAGS);
+        if (next < 0 && errno == ENOENT && create) {
+            struct stat st;
+            if (!fstat(dir, &st) && (!mkdirat(dir, skill_parts[i], st.st_mode & 0777) || errno == EEXIST))
+                next = openat(dir, skill_parts[i], DIR_FLAGS);
+        }
+        close(dir);
+        dir = next;
+    }
+    return dir;
 }
 
-static bool init_generation(int state) {
-    uint8_t token[37];
-    if (!random_uuid(token)) return false;
-    token[36] = '\n';
-    char pending[sizeof "generation." + 36];
-    snprintf(pending, sizeof pending, "generation.%.*s", 36, (const char *)token);
-    int fd = openat(state, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600);
-    if (fd < 0) return false;
-    bool linked = write_mode(fd, token, sizeof token, 0600) &&
-        !linkat(fd, "", state, pending, AT_EMPTY_PATH);
-    close(fd);
-    if (!linked) return false;
-    if (!renameat(state, pending, state, "generation")) return true;
-    unlinkat(state, pending, 0);
-    return false;
+static uint64_t skill_parent_error(void) {
+    if (errno == ENOENT) return SKILL_ABSENT;
+    if (errno == ENOTDIR || errno == ELOOP) return SKILL_PATH;
+    return SKILL_IO;
 }
 
-static bool recover_init(int root, const char *path, int state, int journal, struct init_anchor expected) {
-    struct stat st;
-    struct init_anchor anchor;
-    if (fstat(journal, &st) || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
-        (st.st_mode & 07777) != 0600 || st.st_nlink != 1 ||
-        st.st_size <= (off_t)sizeof anchor || st.st_size > INIT_PACKET_LIMIT ||
-        !exact_bytes(journal, (uint8_t *)&anchor, sizeof anchor) ||
-        anchor.version != expected.version || anchor.device != expected.device || anchor.inode != expected.inode) return false;
-    size_t length = (size_t)st.st_size - sizeof anchor;
-    uint8_t *packet = malloc(length);
-    if (!packet) return false;
-    struct file files[MAX_FILES] = {0};
-    size_t count = exact_bytes(journal, packet, length) ? parse(packet, length, files, true) : 0;
-    bool published = false;
-    bool ok = count && !*files[count - 1].dir && !strcmp(files[count - 1].name, ".lando.yml") &&
-        apply_init_packet(root, path, files, count, true, &published) &&
-        init_generation(state) && clear_init_journal(state, journal);
-    free(packet);
-    return ok;
+static int skill_leaf(int dir) {
+    return openat(dir, skill_name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+}
+
+static bool skill_parent_current(const char *path, int dir) {
+    int current = skill_parent(path, false);
+    if (current < 0) return false;
+    struct stat a, b;
+    bool same = !fstat(dir, &a) && !fstat(current, &b) &&
+        a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+    close(current);
+    return same;
 }
 #endif
 
-uint64_t lando_template_init_batch_v1(const uint8_t *target, size_t target_len,
-    const uint8_t *store, size_t store_len, const uint8_t *packet, size_t length) {
+uint64_t lando_template_skill_read_v1(const uint8_t *root, size_t root_len, uint8_t *out, size_t capacity) {
 #if defined(__linux__)
-    char path[PATH_MAX] = {0}, state_path[PATH_MAX] = {0};
-    struct file files[MAX_FILES] = {0};
-    if (!target_len || target_len >= sizeof path || !store_len || store_len >= sizeof state_path ||
-        !length || length > INIT_PACKET_LIMIT - sizeof(struct init_anchor)) return TARGET;
-    size_t count = parse(packet, length, files, true);
-    if (!count || *files[count - 1].dir || strcmp(files[count - 1].name, ".lando.yml")) return PLAN;
-    memcpy(path, target, target_len);
-    memcpy(state_path, store, store_len);
-    if (memchr(target, 0, target_len) || memchr(store, 0, store_len)) return TARGET;
-    int root = open_init_directory(path, 0755);
-    if (root < 0) return errno == ENAMETOOLONG ? INIT_INVALID_PATH : TARGET;
-    uint64_t result = TARGET;
-    int state = -1, journal = -1;
-    struct stat st;
-    if (flock(root, LOCK_EX) || !init_directory_current(path, root) || fstat(root, &st)) goto done;
-    struct init_anchor anchor = { 1, st.st_dev, st.st_ino };
-    state = open_init_directory(state_path, 0);
-    if (state >= 0) {
-        if (!init_directory_current(state_path, state) || fstat(state, &st) ||
-            st.st_uid != geteuid() || (st.st_mode & 0077)) goto done;
-        result = INIT_OTHER_JOURNAL;
-        if (!fstatat(state, "transaction.json", &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT) goto done;
-        journal = openat(state, init_journal, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-        if (journal >= 0) {
-            if (!recover_init(root, path, state, journal, anchor)) goto done;
-            close(journal);
-            journal = -1;
-        } else if (errno != ENOENT) goto done;
-    } else if (errno != ENOENT) {
-        if (errno == ENAMETOOLONG) result = INIT_INVALID_PATH;
-        goto done;
+    char path[PATH_MAX] = {0};
+    if (root_len >= sizeof path || memchr(root, 0, root_len)) return SKILL_PATH;
+    memcpy(path, root, root_len);
+    int dir = skill_parent(path, false);
+    if (dir < 0) return skill_parent_error();
+    int fd = skill_leaf(dir);
+    uint64_t result = SKILL_IO;
+    if (fd < 0) {
+        result = errno == ENOENT ? SKILL_ABSENT : errno == ELOOP ? SKILL_STALE : SKILL_IO;
+    } else {
+        struct stat st;
+        uint8_t extra;
+        if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size >= 0) {
+            size_t size = (size_t)st.st_size;
+            result = SKILL_STALE;
+            if (!capacity || (size == capacity && exact_bytes(fd, out, size) &&
+                read(fd, &extra, 1) == 0 && skill_parent_current(path, dir) && same_directory(dir, skill_name, fd)))
+                result = SKILL_PRESENT + size;
+        }
+        close(fd);
     }
-    result = marker(root);
-    if (result != OK) goto done;
-    bool skipped = false;
-    result = PLAN;
-    if (!scaffold_present(root, files, count, &skipped)) goto done;
-    result = IO;
-    if (state < 0) state = open_init_directory(state_path, 0700);
-    if (state < 0 || !init_directory_current(state_path, state) || fstat(state, &st) ||
-        st.st_uid != geteuid() || (st.st_mode & 0077)) goto done;
-    if (mkdirat(state, "staging", 0700) && errno != EEXIST) goto done;
-    if (fstatat(state, "staging", &st, AT_SYMLINK_NOFOLLOW) || !S_ISDIR(st.st_mode) ||
-        st.st_uid != geteuid() || (st.st_mode & 0077)) goto done;
-    if (skipped) {
-        packet = (const uint8_t *)files[count - 1].name;
-        length = strlen(files[count - 1].name) + files[count - 1].len + 2;
-    }
-    size_t bytes = sizeof anchor + length;
-    uint8_t *staged = malloc(bytes);
-    result = IO;
-    if (!staged) goto done;
-    memcpy(staged, &anchor, sizeof anchor);
-    memcpy(staged + sizeof anchor, packet, length);
-    journal = openat(state, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600);
-    // The journal becomes reachable only as a complete inode. Recovery trusts
-    // the committed intent, never an unflushed or partially written plan.
-    bool prepared = journal >= 0 && write_mode(journal, staged, bytes, 0600) && init_directory_current(state_path, state) &&
-        !linkat(journal, "", state, init_journal, AT_EMPTY_PATH) && !fsync(state);
-    free(staged);
-    if (!prepared) goto done;
-    bool published = false;
-    if (!apply_init_packet(root, path, skipped ? &files[count - 1] : files, skipped ? 1 : count, false, &published)) {
-        if (errno == EACCES || errno == EPERM) result = INIT_PERMISSION;
-        if (!published && !clear_init_journal(state, journal)) result = INIT_OTHER_JOURNAL;
-        goto done;
-    }
-    if (!init_generation(state) || !clear_init_journal(state, journal)) goto done;
-    result = skipped ? INIT_SKIPPED : OK;
-done:
-    if (journal >= 0) close(journal);
-    if (state >= 0) close(state);
-    close(root);
+    close(dir);
     return result;
 #else
-    (void)target; (void)target_len; (void)store; (void)store_len; (void)packet; (void)length;
+    (void)root; (void)root_len; (void)out; (void)capacity;
+    return 1;
+#endif
+}
+
+uint64_t lando_template_skill_write_v1(const uint8_t *root, size_t root_len,
+    const uint8_t *before, size_t before_len, const uint8_t *after, size_t after_len, uint64_t replace) {
+#if defined(__linux__)
+    char path[PATH_MAX] = {0};
+    if (root_len >= sizeof path || memchr(root, 0, root_len)) return SKILL_PATH;
+    memcpy(path, root, root_len);
+    int dir = skill_parent(path, true);
+    if (dir < 0) return skill_parent_error();
+    int current = -1, staged = -1;
+    uint64_t result = SKILL_IO;
+    mode_t mode = 0644;
+    if (replace) {
+        current = skill_leaf(dir);
+        struct stat st;
+        if (current < 0 || fstat(current, &st) || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+            (uint64_t)st.st_size != before_len) {
+            result = SKILL_STALE;
+            goto done;
+        }
+        mode = st.st_mode & 0777;
+    }
+    staged = openat(dir, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600);
+    if (staged < 0 || !write_mode(staged, after, after_len, mode)) goto done;
+    if (!skill_parent_current(path, dir)) { result = SKILL_PATH; goto done; }
+    if (replace) {
+        uint8_t token[36], buffer[4096];
+        char pending[sizeof ".lando-skill." + sizeof token];
+        if (!random_uuid(token)) goto done;
+        snprintf(pending, sizeof pending, ".lando-skill.%.*s", (int)sizeof token, (const char *)token);
+        if (linkat(staged, "", dir, pending, AT_EMPTY_PATH)) goto done;
+        size_t checked = 0;
+        for (; checked < before_len;) {
+            size_t size = before_len - checked;
+            if (size > sizeof buffer) size = sizeof buffer;
+            if (!exact_bytes(current, buffer, size) || memcmp(buffer, before + checked, size)) break;
+            checked += size;
+        }
+        if (checked != before_len || read(current, buffer, 1) != 0 ||
+            !same_directory(dir, skill_name, current) || !skill_parent_current(path, dir)) result = SKILL_STALE;
+        else if (!renameat(dir, pending, dir, skill_name) && !fsync(dir)) result = SKILL_PRESENT;
+        if (same_directory(dir, pending, staged)) unlinkat(dir, pending, 0);
+    } else if (!linkat(staged, "", dir, skill_name, AT_EMPTY_PATH)) {
+        if (!fsync(dir)) result = SKILL_PRESENT;
+    } else if (errno == EEXIST) {
+        result = SKILL_STALE;
+    }
+done:
+    if (staged >= 0) close(staged);
+    if (current >= 0) close(current);
+    close(dir);
+    return result;
+#else
+    (void)root; (void)root_len; (void)before; (void)before_len; (void)after; (void)after_len; (void)replace;
     return 1;
 #endif
 }

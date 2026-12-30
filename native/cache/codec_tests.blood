@@ -40,7 +40,7 @@ test "decode refuses a truncated or foreign header" {
 }
 
 test "publishing writes the same command index to both slots" {
-    provide { std.sys.MemFs, std.sys.Env.Empty, TestCacheDirectories } {
+    provide { std.sys.MemFs, std.sys.Env.Empty, TestCacheDirectories, state.StateHost } {
         std.sys.Fs.make_dir_all("/app")?
         std.sys.Fs.write("/app/.lando.yml", b"name: demo\n")?
         let report = landofile.load(.OnDisk { root: "/app" })
@@ -60,7 +60,7 @@ layer TestCacheDirectories: CacheDirectories needs { std.sys.Fs } {
 }
 
 test "publishing refuses changed include bytes without creating either cache" {
-    provide { std.sys.MemFs, std.sys.Env.Empty, TestCacheDirectories } {
+    provide { std.sys.MemFs, std.sys.Env.Empty, TestCacheDirectories, state.StateHost } {
         std.sys.Fs.make_dir_all("/app")?
         std.sys.Fs.write("/app/.lando.yml", b"name: demo\nincludes: [fragment.yml]\n")?
         std.sys.Fs.write("/app/fragment.yml", b"services:\n  web: {type: 'node:22'}\n")?

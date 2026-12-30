@@ -35,7 +35,7 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
 
 fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs {
     WorktreeGit, EnvironmentNames, CompletionSymbols, HostSignals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
-    std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
+    std.sys.Clock, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
     helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof,
     fetch.Native, fetch.CertificateCrypto, acquire.Sources } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
@@ -127,7 +127,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     let inv = parse(args, host)
     let id = canonical(inv.command)
     provide { templates.Publication, state.StateHost, EnvironmentNames, ConfigEditFiles, InstalledRegistry,
-        CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, SdkEvaluator, HostSignals, WorktreeGit,
+        CompletionSymbols, DoctorHost, StartStateSymbols, SdkEvaluator, HostSignals, WorktreeGit,
+        engineapi.UnixConnector.Live, NativeObservation,
         std.sys.TlsRoots.Live, std.sys.Dns.Live, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live,
         helper_payload.EmbeddedPayload, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, router.TraefikProof } {
         if command_needs_in_use(id, inv) {
@@ -172,6 +173,7 @@ fn execute_invocation(args: Vec<str>, host: ui.Host, inv: Invocation) -> u8 need
     std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
     EnvironmentNames, HostSignals, WorktreeGit, CompletionSymbols, DoctorHost, StartStateSymbols,
     ConfigEditFiles, InstalledRegistry, SdkEvaluator, provider.Transport, templates.Publication,
+    engineapi.UnixConnector,
     state.StateHost, helper_payload.HelperPayload, fetch.Native, fetch.CertificateCrypto, acquire.Sources,
     router.CertificateCrypto, router.RouteProof,
 } {
@@ -183,7 +185,18 @@ fn execute_invocation(args: Vec<str>, host: ui.Host, inv: Invocation) -> u8 need
             else { present(.Keys(schema_keys(id)), inv) }
         return ui.committer().commit([ui.line(if response.stderr { .Stderr } else { .Stdout }, response.text)], response.status)
     }
-    if run_bundled_init(inv) is .Some(status) { return status }
+    if run_bundled_init(inv) is .Some(status) {
+        let caught = HostSignals.take()
+        if caught == 0 { return status }
+        let response = interrupted(signal_name(caught), inv)
+        if response.silent {
+            let _ = init_failure(inv, InitDiagnostic { tag: "CommandInterruptedError",
+                message: "Command interrupted.", remediation: "Run the command again when ready.",
+                fields: [("signal", signal_name(caught))] })
+            return response.status
+        }
+        return ui.committer().commit([ui.line(.Stdout, response.text)], response.status)
+    }
     let bundled_create: Option<templates.OwnedCreate> = if inv.json_list { .None } else { templates.owned_bundled_create(args) }
     if bundled_create is .Some(request) {
         if bundled_create_environment() {

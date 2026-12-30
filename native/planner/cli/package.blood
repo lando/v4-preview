@@ -1,10 +1,11 @@
 Package {
     name: "planner_cli"
     entry: "planner_cli.main"
-    caps: [.Fs, .Stdio, .Env]
+    caps: [.Fs, .Stdio, .Env, .Clock, .Process]
     deps: [
-        Dep { name: "planner", caps: [.Fs, .Env] }
-        Dep { name: "landofile", caps: [.Fs, .Env] }
+        Dep { name: "planner", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
+        Dep { name: "landofile", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
+        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
         Dep { name: "plan", caps: [] }
     ]
 }

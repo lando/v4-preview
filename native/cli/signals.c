@@ -41,7 +41,15 @@ uint32_t lando_take_signal(void) {
                                        &available, NULL) || !available) return 0;
     return _read(cancel_r, &byte, 1) == 1 ? byte : 0;
 }
+
+int32_t lando_prompt_input_v1(void) {
+    unsigned char byte;
+    int count = _read(0, &byte, 1);
+    if (lando_take_signal()) return -3;
+    return count == 1 ? byte : count == 0 ? -1 : -2;
+}
 #else
+#include <poll.h>
 #include <unistd.h>
 
 static volatile sig_atomic_t armed;
@@ -93,6 +101,21 @@ uint32_t lando_take_signal(void) {
     ssize_t n = read(cancel_r, &byte, 1);
     if (n == 1) return byte;
     return 0;
+}
+
+int32_t lando_prompt_input_v1(void) {
+    struct pollfd fds[] = {{STDIN_FILENO, POLLIN, 0}, {cancel_r, POLLIN, 0}};
+    for (;;) {
+        if (poll(fds, 2, -1) < 0) {
+            if (errno == EINTR) continue;
+            return -2;
+        }
+        if (fds[1].revents & POLLIN) return -3;
+        uint8_t byte;
+        ssize_t count = read(STDIN_FILENO, &byte, 1);
+        if (count < 0 && errno == EINTR) continue;
+        return count == 1 ? byte : count == 0 ? -1 : -2;
+    }
 }
 #endif
 

@@ -114,12 +114,61 @@ pub struct Layers {
     pub contents: Vec<str>,
 }
 
-priv fn read_layers(root: str) -> Layers needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let snapshot = InputSnapshot {}
-    read_layer_inputs(root, mut snapshot)?
+pub fn managed_load_error(root: str, problem: state.ManagedFileError) -> Error {
+    let (message, remediation) = match problem {
+        .Pending(_) => ("A pending managed-file transaction must finish recovery before this read.",
+            "An interrupted multi-file update is pending recovery. Run a mutating command such as `lando app:config` or `lando start` to complete recovery, then retry."),
+        .Backup { source, backup } => ("Lando cannot remove $source because its backup $backup failed verification.",
+            "Restore the backup with its original bytes and private permissions, then retry."),
+        .Changed(path) => ("A file changed outside Lando while a multi-file update was in progress: $path.",
+            "Compare conflicting files against the listed backups, resolve them, then retry."),
+        .Unsafe(path) | .Io(path) | .Permission(path) | .Journal(path) | .Locked(path) => ("Lando could not use the managed-file transaction at $path.",
+            "Leave the journal in place, check its version and permissions, then retry."),
+    }
+    Error { tag: "ManagedFileTransactionError", file: std.path.join(root, ".lando.yml"), layer: "canonical", message, remediation }
 }
 
-priv fn read_layer_inputs(root: str, mut snapshot: InputSnapshot) -> Layers needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+pub fn recover_project(root: str, data_root: str)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Error } {
+    try {
+        state.recover_managed(state.managed_location(root, data_root)?)?
+    } catch { problem => fail managed_load_error(root, problem) }
+}
+
+priv fn managed_layer_read<A>(root: str, read: () -> A fails E) -> A
+    needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { Error, E } {
+    let data = match state.roots_from_env(state.current_host(), state.Env.from_process()) {
+        .Ok(roots) => roots.user_data_root.clone(),
+        .Err(_) => fail managed_load_error(root, .Journal(root.clone())),
+    }
+    let location = try { state.managed_location(root, data)? } catch {
+        problem => fail managed_load_error(root, problem),
+    }
+    for i in 0..3 {
+        let token = try { state.begin_managed_read(location)? } catch {
+            problem => fail managed_load_error(root, problem),
+        }
+        let result = read()?
+        let consistent = try { state.end_managed_read(location, token)? } catch {
+            problem => fail managed_load_error(root, problem),
+        }
+        if consistent { return result }
+    }
+    fail managed_load_error(root, .Pending(root.clone()))
+}
+
+pub fn read_checked_canonical_text(root: str) -> str needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { Error, std.sys.IoError } {
+    managed_layer_read(root, { => read_landofile_text(std.path.join(root, ".lando.yml"))? })?
+}
+
+priv fn read_layers(root: str) -> Layers needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { Error, std.sys.IoError } {
+    managed_layer_read(root, { =>
+        let snapshot = InputSnapshot {}
+        capture_layers(root, mut snapshot)?
+    })?
+}
+
+priv fn capture_layers(root: str, mut snapshot: InputSnapshot) -> Layers needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let entries = std.sys.Fs.list(root)?
     snapshot.directories.push((root.clone(), landofile_markers(entries)))
     let files: Vec<str> = []
@@ -155,7 +204,7 @@ priv fn read_layer_inputs(root: str, mut snapshot: InputSnapshot) -> Layers need
 }
 
 priv fn load_directory(root: str, mut snapshot: InputSnapshot) -> Document needs { std.sys.Fs, std.sys.Env } fails { Error, std.sys.IoError } {
-    let layers = read_layer_inputs(root, mut snapshot)?
+    let layers = capture_layers(root, mut snapshot)?
     let parts = root.split("/")
     let name = if parts.is_empty() { root.clone() } else { parts[parts.len() - 1].clone() }
     let loaded = compile_inputs(layers.files, layers.names, layers.contents, name, mut snapshot)?
@@ -163,16 +212,16 @@ priv fn load_directory(root: str, mut snapshot: InputSnapshot) -> Document needs
     loaded
 }
 
-pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env } {
+pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env, state.StateHost } {
     match input {
         .OnDisk { root } => {
             let snapshot = InputSnapshot {}
-            load_report(root, mut snapshot)
+            load_report(root, snapshot)
         },
         .FromDirectory { start, excluded } => {
             let snapshot = InputSnapshot {}
             match try search_inputs(start, excluded, mut snapshot) {
-                .Ok(.Found(root)) => load_report(root, mut snapshot),
+                .Ok(.Found(root)) => load_report(root, snapshot),
                 .Ok(.Stopped { directory, .. }) => LoadReport { outcome: .Blocked {
                     gaps: [.Unreadable { path: directory, kind: .NotFound }],
                 } },
@@ -198,9 +247,13 @@ pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env }
     }
 }
 
-priv fn load_report(root: str, mut snapshot: InputSnapshot) -> LoadReport needs { std.sys.Fs, std.sys.Env } {
+priv fn load_report(root: str, searched: InputSnapshot) -> LoadReport needs { std.sys.Fs, std.sys.Env, state.StateHost } {
     try {
-        let doc = load_directory(root, mut snapshot)?
+        let (doc, snapshot) = managed_layer_read(root, { =>
+            let inputs = searched.clone()
+            let doc = load_directory(root, mut inputs)?
+            (doc, inputs)
+        })?
         let sources = doc.sources.clone()
         if doc.issues.len() > 0 {
             let issues: Vec<Issue> = []

@@ -1,3 +1,4 @@
+// Capture reference labels for the scoped observer tests.
 import assert from "node:assert/strict";
 import { serviceCreateLabels } from "./container-runtime/src/service-create-labels.ts";
 import { serviceContainerOwnershipLabels } from "./container-runtime/src/service-container-ownership.ts";

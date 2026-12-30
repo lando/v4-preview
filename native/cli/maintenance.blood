@@ -11,7 +11,7 @@ fn maintenance_failure(inv: Invocation, tag: str, message: str, remedy: str) -> 
 
 fn maintenance(id: str, inv: Invocation) -> support.Response
     needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, state.StateHost,
-        std.sys.Unix, std.sys.Net, std.sys.Poll, std.os.Libc, HostSignals } {
+        engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc, HostSignals } {
     let spec = load_spec(id) ?? return unsupported(inv)
     let input = parse_command(spec, inv.rest)
     if !input.error.is_empty() { return command_flags(id, inv) ?? unsupported(inv) }
