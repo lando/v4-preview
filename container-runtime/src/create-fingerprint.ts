@@ -274,7 +274,7 @@ const isUserMount = (service: ServicePlan) => {
 };
 
 const ENVIRONMENT_SETTINGS_EXTENSION_KEY = "@lando/core/environment-settings";
-const EnvironmentSettings = Schema.Struct({ keys: Schema.Array(Schema.String) });
+export const EnvironmentSettings = Schema.Struct({ keys: Schema.Array(Schema.String) });
 
 /** Records in a service plan which variables `environment` and `env_file` gave the service. */
 export const environmentSettingsExtension = (keys: ReadonlyArray<string>): ServicePlan["extensions"] =>

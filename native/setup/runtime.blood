@@ -1,0 +1,765 @@
+namespace setup
+
+pub struct Outcome {
+    pub ok: bool,
+    pub text: str,
+}
+
+// Typed setup failure. Variants map to the reference provider error tags.
+pub enum Failure {
+    Unavailable { message: str, remediation: str }
+    BundleChecksum { message: str, remediation: str }
+    RuntimeExtract { message: str, remediation: str }
+    RuntimeLaunch { message: str, remediation: str }
+    SocketUnreachable { message: str, remediation: str }
+    PodmanVersion { message: str, remediation: str }
+    Configuration { message: str, remediation: str }
+}
+
+pub fn Failure.tag(failure: Failure) -> str {
+    match failure {
+        .Unavailable { .. } => "ProviderUnavailableError"
+        .BundleChecksum { .. } => "ProviderBundleChecksumError"
+        .RuntimeExtract { .. } => "ProviderRuntimeExtractError"
+        .RuntimeLaunch { .. } => "RuntimeLaunchError"
+        .SocketUnreachable { .. } => "PodmanSocketUnreachableError"
+        .PodmanVersion { .. } => "PodmanVersionUnsupportedError"
+        .Configuration { .. } => "ProviderUnavailableError"
+    }
+}
+
+pub fn Failure.message(failure: Failure) -> str {
+    match failure {
+        .Unavailable { message, .. } | .BundleChecksum { message, .. } |
+        .RuntimeExtract { message, .. } | .RuntimeLaunch { message, .. } |
+        .SocketUnreachable { message, .. } | .PodmanVersion { message, .. } |
+        .Configuration { message, .. } => message.clone(),
+    }
+}
+
+pub fn Failure.remediation(failure: Failure) -> str {
+    match failure {
+        .Unavailable { remediation, .. } | .BundleChecksum { remediation, .. } |
+        .RuntimeExtract { remediation, .. } | .RuntimeLaunch { remediation, .. } |
+        .SocketUnreachable { remediation, .. } | .PodmanVersion { remediation, .. } |
+        .Configuration { remediation, .. } => remediation.clone(),
+    }
+}
+
+fn unavailable(message: str, remediation: str) -> Failure {
+    Failure.Unavailable { message: message.clone(), remediation: remediation.clone() }
+}
+
+fn bundle_checksum(message: str, remediation: str) -> Failure {
+    Failure.BundleChecksum { message: message.clone(), remediation: remediation.clone() }
+}
+
+fn extract_failure(message: str, remediation: str) -> Failure {
+    Failure.RuntimeExtract { message: message.clone(), remediation: remediation.clone() }
+}
+
+fn launch_failure(message: str, remediation: str) -> Failure {
+    Failure.RuntimeLaunch { message: message.clone(), remediation: remediation.clone() }
+}
+
+fn socket_failure(message: str, remediation: str) -> Failure {
+    Failure.SocketUnreachable { message: message.clone(), remediation: remediation.clone() }
+}
+
+fn config_failure(message: str, remediation: str) -> Failure {
+    Failure.Configuration { message: message.clone(), remediation: remediation.clone() }
+}
+
+pub struct BundlePin {
+    pub platform: str,
+    pub url: str,
+    pub sha256: str,
+    pub filename: str,
+    pub size_bytes: u64,
+}
+
+pub const RUNTIME_VERSION: str = "0.1.9"
+const BUNDLE_BASE: str = "https://github.com/lando/v4-preview/releases/download/runtime-v0.1.9"
+
+pub fn bundle_pin(arch: str) -> Option<BundlePin> {
+    if arch == "x64" {
+        return .Some(BundlePin {
+            platform: "linux-x64",
+            url: "${BUNDLE_BASE}/lando-runtime-linux-x64.tar.gz",
+            sha256: "8751ab7c984c40c2b067b76493a0f645ad87787ace8b5c8d906f252a9ed5dc9e",
+            filename: "lando-runtime-linux-x64.tar.gz",
+            size_bytes: 47393736,
+        })
+    }
+    if arch == "arm64" {
+        return .Some(BundlePin {
+            platform: "linux-arm64",
+            url: "${BUNDLE_BASE}/lando-runtime-linux-arm64.tar.gz",
+            sha256: "428387f19beb481a30c75b397e4d50c47168200b929ee8c8af40462b49a68430",
+            filename: "lando-runtime-linux-arm64.tar.gz",
+            size_bytes: 43556103,
+        })
+    }
+    .None
+}
+
+pub fn arch_name() -> str {
+    match std.os.host_arch_raw() {
+        .Some(.X86_64) => "x64",
+        .Some(.Aarch64) => "arm64",
+        .None => "unknown",
+    }
+}
+
+fn exists(path: str) -> bool needs { std.sys.Fs } {
+    let found: Option<bool> = try { .Some(std.sys.Fs.exists(path.clone())?) } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    found ?? false
+}
+
+fn remove_quiet(path: str) needs { std.sys.Fs } {
+    let removed: Option<()> = try { std.sys.Fs.remove(path.clone())?; .Some(()) } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    let _ = removed
+}
+
+fn remove_tree_quiet(path: str) needs { std.sys.Fs } {
+    let removed: Option<()> = try { std.sys.Fs.remove_tree(path.clone())?; .Some(()) } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    let _ = removed
+}
+
+fn mkdir_all(path: str) -> bool needs { std.sys.Fs } {
+    let made: Option<bool> = try { std.sys.Fs.make_dir_all(path.clone())?; .Some(true) } catch {
+        std.sys.IoError { .. } => .Some(false),
+    }
+    made ?? false
+}
+
+fn program(name: str) -> str needs { std.sys.Fs } {
+    if name == "curl" {
+        if exists("/usr/bin/curl") { return "/usr/bin/curl" }
+        if exists("/bin/curl") { return "/bin/curl" }
+        return "/usr/bin/curl"
+    }
+    if name == "tar" {
+        if exists("/usr/bin/tar") { return "/usr/bin/tar" }
+        if exists("/bin/tar") { return "/bin/tar" }
+        return "/usr/bin/tar"
+    }
+    if name == "systemd-run" {
+        if exists("/usr/bin/systemd-run") { return "/usr/bin/systemd-run" }
+        if exists("/bin/systemd-run") { return "/bin/systemd-run" }
+        return "/usr/bin/systemd-run"
+    }
+    if name == "sh" {
+        if exists("/bin/sh") { return "/bin/sh" }
+        return "/usr/bin/sh"
+    }
+    name.clone()
+}
+
+fn host_environment() -> Vec<str> needs { std.sys.Env } {
+    let out = Vec.new<str>()
+    for pair in state.Env.from_process().vars() { out.push("${pair.0}=${pair.1}") }
+    out
+}
+
+fn host_value(name: str) -> str needs { std.sys.Env } {
+    state.Env.from_process().get(name) ?? ""
+}
+
+pub fn sha256_hex(bytes: Vec<u8>) -> str {
+    std.enc.hex_32(std.crypto.sha256(bytes.view_of()))
+}
+
+fn hash_file(path: str) -> Option<str> needs { std.sys.Fs } {
+    match try std.sys.Fs.read(path) {
+        .Ok(bytes) => .Some(sha256_hex(bytes)),
+        .Err(_) => .None,
+    }
+}
+
+fn read_proc(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text: Option<str> = try { .Some(std.sys.Fs.read_text(path.clone())?) } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+    text
+}
+
+fn run_capture(program: str, args: Vec<str>, timeout_ns: u64) -> Option<std.sys.Output> needs { std.sys.Process, std.sys.Env } {
+    let output: Option<std.sys.Output> = try { .Some(platform.capture(program, args, "/", host_environment(), timeout_ns)?) } catch {
+        std.sys.IoError { .. } => .None,
+        platform.CaptureOverflow.Stdout => .None,
+        platform.CaptureOverflow.Stderr => .None,
+        platform.CaptureOverflow.Unknown => .None,
+    }
+    output
+}
+
+fn current_uid() -> u64 needs { std.sys.Fs } {
+    let status = read_proc("/proc/self/status") ?? ""
+
+    for line in status.lines() {
+        if line.starts_with("Uid:") {
+            let parts = line.split(" ")
+            for part in parts {
+                if part.is_empty() { continue }
+                let parsed: Option<u64> = try { .Some(std.num.parse_u64(part.trim())?) } catch {
+                    std.Malformed { .. } => .None,
+                    std.Overflow { .. } => .None,
+                }
+                let .Some(uid) = parsed else { continue }
+                return uid
+            }
+        }
+    }
+    1000
+}
+
+fn boot_id() -> str needs { std.sys.Fs } {
+    (read_proc("/proc/sys/kernel/random/boot_id") ?? "").trim().clone()
+}
+
+fn pid_namespace() -> str needs { std.sys.Fs } {
+    match try std.sys.Fs.read_link("/proc/self/ns/pid") {
+        .Ok(value) => value,
+        .Err(_) => "",
+    }
+}
+
+fn make_private_dir(base: str) -> Result<str, Failure> needs { std.sys.Fs } {
+    let .Ok(info) = try std.sys.Fs.lstat(base.clone()) else {
+        return .Err(launch_failure("Runtime directory base ${base.clone()} does not exist.", "Enable a usable user runtime directory and retry."))
+    }
+    if !(info.kind is .Dir) { return .Err(launch_failure("Runtime directory base ${base.clone()} is not a directory.", "Use a writable user runtime directory.")) }
+    .Ok(base.clone())
+}
+
+fn ensure_private_dir(base: str, runtime_dir: str) -> Result<str, Failure> needs { std.sys.Fs } {
+    let canonical = match try std.sys.Fs.resolve(runtime_dir.clone()) {
+        .Ok(path) => path,
+        .Err(_) => runtime_dir.clone(),
+    }
+    let hash = sha256_hex(std.bytes.of_str(canonical))
+    let name = "lando-${hash[..16]}"
+    let path = state.join_for(.Linux, [base.clone(), name])
+    match try std.sys.Fs.lstat(path.clone()) {
+        .Ok(info) => {
+            if info.kind is .Symlink { return .Err(launch_failure("Private runtime directory ${path.clone()} is a symbolic link.", "Remove the unsafe directory and retry `lando setup`.")) }
+            if !(info.kind is .Dir) { return .Err(launch_failure("Private runtime directory ${path.clone()} is not a directory.", "Remove the unsafe directory and retry `lando setup`.")) }
+            if (info.mode & 511u16) != 448u16 { return .Err(launch_failure("Private runtime directory ${path.clone()} is not owner-only (0700).", "Fix permissions on the private runtime directory or remove it and retry.")) }
+        },
+        .Err(error) => {
+            if !(error.kind is .NotFound) { return .Err(launch_failure("Could not inspect private runtime directory ${path.clone()}.", "Check permissions on the user runtime directory and retry.")) }
+            match try std.sys.Fs.create_dir_mode(path.clone(), 448) {
+                .Ok(_) => {},
+                .Err(_) => return .Err(launch_failure("Could not create private runtime directory ${path.clone()}.", "Check permissions on the user runtime directory and retry.")),
+            }
+        },
+    }
+    .Ok(path)
+}
+
+fn allowed_host_env() -> Vec<(str, str)> needs { std.sys.Env } {
+    let out = Vec.new<(str, str)>()
+    for pair in state.Env.from_process().vars() {
+        let key = pair.0.clone()
+        let keep = key == "HOME" || key == "USER" || key == "LOGNAME" || key == "LANG" ||
+            key == "LANGUAGE" || key == "TZ" || key == "TMPDIR" || key == "HTTP_PROXY" ||
+            key == "HTTPS_PROXY" || key == "NO_PROXY" || key == "ALL_PROXY" || key == "http_proxy" ||
+            key == "https_proxy" || key == "no_proxy" || key == "all_proxy" ||
+            key == "SSL_CERT_FILE" || key == "SSL_CERT_DIR" || key == "REGISTRY_AUTH_FILE" ||
+            key == "DOCKER_CONFIG" || key.starts_with("LC_")
+        if keep { out.push((key, pair.1.clone())) }
+    }
+    out
+}
+
+fn same_keys(left: Vec<(str, str)>, right: Vec<(str, str)>) -> bool {
+    if left.len() != right.len() { return false }
+    for pair in left {
+        let found = false
+        for other in right { if other.0 == pair.0 && other.1 == pair.1 { found = true } }
+        if !found { return false }
+    }
+    true
+}
+
+fn runtime_is_running(paths: state.Paths) -> Option<u32> needs { std.sys.Fs } {
+    let pid_text: Option<str> = try { .Some(std.sys.Fs.read_text(paths.provider_pid_path.clone())?) } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+    let .Some(pid_text) = pid_text else { return .None }
+    let pid_text = pid_text.trim().clone()
+    let parsed_pid: Option<u64> = try { .Some(std.num.parse_u64(pid_text)?) } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+    let .Some(pid) = parsed_pid else { return .None }
+    let alive = exists("/proc/$pid")
+    let cmdline = read_proc("/proc/$pid/cmdline") ?? ""
+    if !alive || !cmdline.contains(paths.runtime_bin_dir.clone()) { return .None }
+    .Some(pid.to_u32())
+}
+
+pub fn stop_runtime(paths: state.Paths) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let pid = runtime_is_running(paths.clone())
+    if pid is .Some(number) {
+        let _ = try std.sys.Process.kill(number.to_u64(), 15)
+        let waited = 0u64
+        while waited < 15000 {
+            if !exists("/proc/${number.to_u64()}") { break }
+            std.sys.Clock.sleep(std.time.millis(100))
+            waited += 100
+        }
+    }
+    remove_quiet(paths.provider_pid_path.clone())
+    remove_quiet("${paths.provider_pid_path}.launch.json".clone())
+    remove_quiet(paths.provider_socket_path.clone())
+    match pid { .Some(_) => true, .None => false }
+}
+
+fn overlay_env(paths: state.Paths, private_dir: str, host_path: str) -> Vec<(str, str)> {
+    let out = Vec.new<(str, str)>()
+    out.push(("CONTAINERS_CONF", "${paths.runtime_config_dir}/containers.conf".clone()))
+    out.push(("CONTAINERS_REGISTRIES_CONF", "${paths.runtime_config_dir}/registries.conf".clone()))
+    out.push(("XDG_CONFIG_HOME", paths.runtime_config_dir.clone()))
+    out.push(("DISABLE_HC_SYSTEMD", "true"))
+    out.push(("LANDO_MANAGED_CONFIG_REVISION", "2-native-init"))
+    out.push(("PODMAN_SERVICE_HEALTHCHECKS", "1"))
+    out.push(("XDG_RUNTIME_DIR", private_dir.clone()))
+    out.push(("PATH", if host_path.is_empty() { paths.runtime_bin_dir.clone() }
+        else { "${paths.runtime_bin_dir}:$host_path".clone() }))
+    out
+}
+
+fn write_containers_conf(paths: state.Paths) -> Result<(), Failure> needs { std.sys.Fs, std.sys.Env } {
+    for dir in [paths.runtime_config_dir.clone(), "${paths.runtime_config_dir}/containers".clone(), paths.runtime_bin_dir.clone()] {
+        let _ = mkdir_all(dir.clone())
+    }
+    let bin = paths.runtime_bin_dir.clone()
+    let body = "[containers]\n"
+    body.push("init_path = \"$bin/catatonit\"\n")
+    body.push("cgroups = \"no-conmon\"\n")
+    body.push("log_driver = \"k8s-file\"\n")
+    body.push("[engine]\n")
+    body.push("cgroup_manager = \"cgroupfs\"\n")
+    body.push("events_logger = \"file\"\n")
+    body.push("healthcheck_events = false\n")
+    body.push("helper_binaries_dir = [\"$bin\"]\n")
+    body.push("conmon_path = [\"$bin/conmon\"]\n")
+    body.push("runtime = \"crun\"\n")
+    body.push("[engine.runtimes]\n")
+    body.push("crun = [\"$bin/crun\"]\n")
+    body.push("[network]\n")
+    body.push("default_host_ips = [\"127.0.0.1\", \"::1\"]\n")
+    if state.write_atomic("${paths.runtime_config_dir}/containers.conf".clone(), body, .Some(384)) is .Err { return .Err(unavailable("Could not write containers.conf.", "Verify the Lando runtime directory is writable, then retry.")) }
+    let policy = "{\n  \"default\": [\n    {\n      \"type\": \"insecureAcceptAnything\"\n    }\n  ],\n  \"transports\": {\n    \"docker-daemon\": {\n      \"\": [\n        {\n          \"type\": \"insecureAcceptAnything\"\n        }\n      ]\n    }\n  }\n}\n"
+    if state.write_atomic("${paths.runtime_config_dir}/containers/policy.json".clone(), policy, .Some(384)) is .Err { return .Err(unavailable("Could not write policy.json.", "Verify the Lando runtime directory is writable, then retry.")) }
+    if state.write_atomic("${paths.runtime_config_dir}/registries.conf".clone(),
+        "unqualified-search-registries = [\"docker.io\"]\n", .Some(384)) is .Err {
+        return .Err(unavailable("Could not write registries.conf.", "Verify the Lando runtime directory is writable, then retry."))
+    }
+    let shim = "#!/bin/sh\nwhile [ \"$#\" -gt 0 ]; do\n  case \"$1\" in\n    --)\n      shift\n      break\n      ;;\n    --scope|--user|--system|--quiet|-q|--collect|--wait|--remain-after-exit|--no-block|--pipe|--pty|--same-dir)\n      shift\n      ;;\n    --unit|--slice|--uid|--gid|--description|--property|-p|--service-type|--working-directory|--setenv)\n      shift\n      if [ \"$#\" -gt 0 ]; then\n        shift\n      fi\n      ;;\n    --unit=*|--slice=*|--uid=*|--gid=*|--description=*|--property=*|--service-type=*|--working-directory=*|--setenv=*)\n      shift\n      ;;\n    -*)\n      shift\n      ;;\n    *)\n      break\n      ;;\n  esac\ndone\nexec \"$@\"\n"
+    if state.write_atomic("${paths.runtime_bin_dir}/systemd-run".clone(), shim, .Some(493)) is .Err {
+        return .Err(unavailable("Could not write the systemd-run shim.", "Verify the Lando runtime directory is writable, then retry."))
+    }
+    .Ok(())
+}
+
+fn download_bundle(pin: BundlePin, paths: state.Paths) -> Result<str, Failure> needs { std.sys.Fs, Fetcher } {
+    let cache_dir = "${paths.roots.user_data_root}/providers/provider-lando/runtime-bundle".clone()
+    if state.write_atomic("${cache_dir}/.keep".clone(), "", .Some(420)) is .Err {
+        return .Err(unavailable("Could not create the runtime bundle cache.", "Verify the Lando data root is writable, then retry."))
+    }
+    remove_quiet("${cache_dir}/.keep".clone())
+    let archive = "${cache_dir}/${pin.filename}".clone()
+    if exists(archive.clone()) {
+        match hash_file(archive.clone()) {
+            .Some(digest) => if digest == pin.sha256 { return .Ok(archive) },
+            .None => {},
+        }
+    }
+    let request = FetchRequest {
+        url: pin.url.clone(),
+        expected_sha256: pin.sha256.clone(),
+        destination: archive.clone(),
+        size_bytes: pin.size_bytes,
+        deadline_ms: 180000,
+        cancel_fd: -1,
+    }
+    let fetched = match try Fetcher.fetch(request) {
+        .Ok(fetched) => fetched,
+        .Err(error) => match error {
+            .DigestMismatch { observed, expected } => return .Err(bundle_checksum(
+                "Runtime bundle SHA-256 mismatch: got $observed, expected $expected.",
+                "Retry `lando setup`; if it fails again, report the release artifact URL and observed checksum.",
+            )),
+            .SizeMismatch { observed, expected } => return .Err(bundle_checksum(
+                "Runtime bundle size mismatch: got $observed bytes, expected $expected.",
+                "Retry `lando setup`; if it fails again, report the release artifact URL and observed size.",
+            )),
+            .Cancelled => return .Err(unavailable(
+                "The runtime bundle download was cancelled.",
+                "Retry `lando setup`.",
+            )),
+            .Status { code } => return .Err(unavailable(
+                "Could not download the Lando runtime bundle from ${pin.url} (curl exit $code).",
+                "Check network access and the release artifact, then rerun `lando setup`.",
+            )),
+            .Network { message } => return .Err(unavailable(
+                "Could not download the Lando runtime bundle: $message",
+                "Check network access and the release artifact, then rerun `lando setup`.",
+            )),
+            .Destination { message } => return .Err(unavailable(
+                "Could not store the runtime bundle: $message",
+                "Verify the Lando data root is writable, then rerun `lando setup`.",
+            )),
+            .InvalidRequest { message } => return .Err(unavailable(
+                "Invalid runtime bundle download request: $message",
+                "Report this setup failure.",
+            )),
+        },
+    }
+    if fetched.digest != pin.sha256 {
+        return .Err(bundle_checksum(
+            "Runtime bundle SHA-256 mismatch: got ${fetched.digest}, expected ${pin.sha256}.",
+            "Retry `lando setup`; if it fails again, report the release artifact URL and observed checksum.",
+        ))
+    }
+    .Ok(archive)
+}
+
+fn archive_entries(archive: str) -> Result<Vec<str>, Failure> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let args = Vec.new<str>()
+    args.push("-tzf")
+    args.push(archive.clone())
+    let .Some(output) = run_capture(program("tar"), args, 60_000_000_000) else {
+        return .Err(extract_failure("Could not inspect the runtime bundle archive.", "Retry `lando setup`; if it fails again, report the runtime bundle artifact."))
+    }
+    let ok = match output.status { .Code { code } => code == 0, _ => false }
+    if !ok { return .Err(extract_failure("Could not inspect the runtime bundle archive.", "Retry `lando setup`; if it fails again, report the runtime bundle artifact.")) }
+    let entries = Vec.new<str>()
+    for row in output.stdout.lines() {
+        if row.is_empty() || row == "." || row == "./" { continue }
+        if row.starts_with("/") || row.contains("\\") { return .Err(extract_failure("Runtime bundle archive entry uses an unsafe path: $row", "The runtime bundle appears corrupt or unsafe.")) }
+        for part in row.split("/") {
+            if part == ".." { return .Err(extract_failure("Runtime bundle archive entry escapes the extraction directory: $row", "The runtime bundle appears corrupt or unsafe.")) }
+        }
+        entries.push(row.trim().clone())
+    }
+    .Ok(entries)
+}
+
+fn reject_archive_links(archive: str) -> Result<(), Failure> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
+    let args = Vec.new<str>()
+    args.push("-tvzf")
+    args.push(archive.clone())
+    let .Some(output) = run_capture(program("tar"), args, 60_000_000_000) else {
+        return .Err(extract_failure("Could not inspect the runtime bundle archive.", "Retry `lando setup`; if it fails again, report the runtime bundle artifact."))
+    }
+    let ok = match output.status { .Code { code } => code == 0, _ => false }
+    if !ok { return .Err(extract_failure("Could not inspect the runtime bundle archive.", "Retry `lando setup`; if it fails again, report the runtime bundle artifact.")) }
+    for line in output.stdout.lines() {
+        let trimmed = line.trim().clone()
+        if trimmed.is_empty() { continue }
+        let first = trimmed.byte(0)
+        if first == 'l' || first == 'h' { return .Err(extract_failure("Runtime bundle archive contains a forbidden link entry.", "The runtime bundle appears corrupt or unsafe.")) }
+        if trimmed.contains(" -> ") || trimmed.contains(" link to ") {
+            return .Err(extract_failure("Runtime bundle archive contains a forbidden link entry.", "The runtime bundle appears corrupt or unsafe."))
+        }
+    }
+    .Ok(())
+}
+
+fn install_bundle(archive: str, paths: state.Paths) -> Result<(), Failure> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
+    match reject_archive_links(archive.clone()) {
+        .Ok(_) => {},
+        .Err(failure) => return .Err(failure),
+    }
+    match archive_entries(archive.clone()) {
+        .Ok(_) => {},
+        .Err(failure) => return .Err(failure),
+    }
+    let staging = "${paths.runtime_dir}/bin.tmp-${std.sys.Process.pid()}".clone()
+    remove_tree_quiet(staging.clone())
+    if !mkdir_all(staging.clone()) { return .Err(extract_failure("Could not stage the runtime bundle extraction.", "Verify the Lando runtime directory is writable, then retry.")) }
+    let args = Vec.new<str>()
+    args.push("-xzf")
+    args.push(archive.clone())
+    args.push("-C")
+    args.push(staging.clone())
+    args.push("--no-same-owner")
+    let output = try { platform.capture(program("tar"), args, "/", host_environment(), 180_000_000_000)? } catch {
+        _ => {
+            remove_tree_quiet(staging.clone())
+            return .Err(extract_failure("Could not extract the runtime bundle archive.", "Retry `lando setup`; if it fails again, report the runtime bundle artifact."))
+        },
+    }
+    let ok = match output.status { .Code { code } => code == 0, _ => false }
+    if !ok {
+        remove_tree_quiet(staging.clone())
+        return .Err(extract_failure("Could not extract the runtime bundle archive.", "Retry `lando setup`; if it fails again, report the runtime bundle artifact."))
+    }
+    let bin_dir = "${staging}/bin".clone()
+    let podman = "${bin_dir}/podman".clone()
+    let present = exists(podman)
+    if !present {
+        remove_tree_quiet(staging.clone())
+        return .Err(extract_failure("Runtime bundle archive is missing the podman entrypoint.", "Retry `lando setup` with the pinned artifact."))
+    }
+    if exists(paths.runtime_bin_dir.clone()) {
+        remove_tree_quiet(paths.runtime_bin_dir.clone())
+    }
+    match try std.sys.Fs.rename(bin_dir.clone(), paths.runtime_bin_dir.clone()) {
+        .Ok(_) => {},
+        .Err(_) => {
+            remove_tree_quiet(staging.clone())
+            return .Err(extract_failure("Could not install the runtime bundle into ${paths.runtime_bin_dir}.", "Verify the Lando runtime directory is writable, then retry."))
+        },
+    }
+    remove_tree_quiet(staging.clone())
+    if state.write_atomic("${paths.runtime_bin_dir}/.runtime-installed-version".clone(), RUNTIME_VERSION.clone(), .Some(420)) is .Err {
+        return .Err(extract_failure("Could not record the installed runtime version.", "Verify the Lando runtime directory is writable, then retry."))
+    }
+    .Ok(())
+}
+
+fn systemd_version(systemd_run: str) -> u64 needs { std.sys.Process, std.sys.Env } {
+    let args = Vec.new<str>()
+    args.push("--version")
+    match run_capture(systemd_run, args, 5_000_000_000) {
+        .Some(output) => {
+            for line in output.stdout.lines() {
+                if line.starts_with("systemd ") {
+                    let rest = line[8..line.len()].trim().clone()
+                    let digits = ""
+                    for b in std.bytes.of_str(rest) {
+                        if b >= 48u8 && b <= 57u8 { digits.push_char(std.text.Char(b.to_u32())) } else { break }
+                    }
+                    let parsed: Option<u64> = try { .Some(std.num.parse_u64(digits)?) } catch {
+                        std.Malformed { .. } => .None,
+                        std.Overflow { .. } => .None,
+                    }
+                    let .Some(version) = parsed else { return 0 }
+                    return version
+                }
+            }
+            0
+        },
+        .None => 0,
+    }
+}
+
+fn build_launch_env(paths: state.Paths, private_dir: str, host_path: str, user_runtime: str) -> Vec<str> needs { std.sys.Env } {
+    let out = Vec.new<str>()
+    for pair in allowed_host_env() {
+        if pair.0 == "XDG_RUNTIME_DIR" { continue }
+        out.push("${pair.0}=${pair.1}")
+    }
+    for pair in overlay_env(paths.clone(), private_dir.clone(), host_path.clone()) {
+        if pair.0 == "XDG_RUNTIME_DIR" { continue }
+        out.push("${pair.0}=${pair.1}")
+    }
+    out.push("XDG_RUNTIME_DIR=$user_runtime".clone())
+    out
+}
+
+fn record_launch(paths: state.Paths, pid: u32, private_dir: str, host_path: str, cgroups: str) -> Result<(), Failure> needs { std.sys.Fs } {
+    let json = std.json.Writer.new()
+    json.begin_object()
+    json.field_u64("pid", pid.to_u64())
+    json.key("env")
+    json.begin_object()
+    for pair in overlay_env(paths.clone(), private_dir.clone(), host_path.clone()) {
+        json.field_str(pair.0.clone(), pair.1.clone())
+    }
+    json.end_object()
+    json.field_str("runtimeBundleVersion", RUNTIME_VERSION.clone())
+    json.field_str("containerCgroups", cgroups.clone())
+    json.end_object()
+    let text = json.finish()
+    if state.write_atomic("${paths.provider_pid_path}.launch.json".clone(), text, .Some(384)) is .Err {
+        return .Err(unavailable("Failed to write the Lando runtime service launch state.", "Verify the Lando runtime directory is writable, then rerun the command."))
+    }
+    if state.write_atomic(paths.provider_pid_path.clone(), std.text.show(pid.to_u64()), .Some(384)) is .Err {
+        return .Err(unavailable("Failed to write the Lando runtime service PID file.", "Verify the Lando runtime directory is writable, then rerun the command."))
+    }
+    .Ok(())
+}
+
+fn ping_socket(socket: str) -> bool needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let endpoint = engineapi.Endpoint.Unix { path: socket.clone() }
+    let request = engineapi.Request { method: .Get, path: "/v4.0.0/libpod/_ping" }
+    match try engineapi.request(endpoint, request) {
+        .Ok(response) => response.status == 200,
+        .Err(_) => false,
+    }
+}
+
+fn launch_runtime(paths: state.Paths, private_base: str, host_path: str, user_runtime: str) -> Result<u32, Failure> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let podman_bin = "${paths.runtime_bin_dir}/podman".clone()
+    let socket = paths.provider_socket_path.clone()
+    let systemd_run = program("systemd-run")
+    if !exists(systemd_run.clone()) {
+        return .Err(launch_failure("Lando starts its runtime in a delegated systemd user scope, and systemd-run is not installed.", "Install systemd and a POSIX shell at /bin/sh, then retry."))
+    }
+    let private_dir = match ensure_private_dir(private_base, paths.runtime_dir.clone()) {
+        .Ok(dir) => dir,
+        .Err(failure) => return .Err(failure),
+    }
+    remove_quiet(socket.clone())
+    remove_quiet(paths.provider_pid_path.clone())
+    remove_quiet("${paths.provider_pid_path}.launch.json".clone())
+    let args = Vec.new<str>()
+    args.push("--user")
+    args.push("--scope")
+    args.push("--quiet")
+    args.push("--collect")
+    args.push("-p")
+    args.push("Delegate=yes")
+    if systemd_version(systemd_run.clone()) >= 254 { args.push("--expand-environment=no") }
+    args.push("--description=Lando managed Podman runtime")
+    args.push("--")
+    args.push("/bin/sh")
+    args.push("-c")
+    args.push("export XDG_RUNTIME_DIR=\"$1\"; shift; exec \"$@\"")
+    args.push("lando-podman-scope")
+    args.push(private_dir.clone())
+    args.push(podman_bin)
+    args.push("--root")
+    args.push(paths.runtime_storage_dir.clone())
+    args.push("--runroot")
+    args.push(paths.runtime_run_dir.clone())
+    args.push("--config")
+    args.push(paths.runtime_config_dir.clone())
+    args.push("--storage-opt")
+    args.push("overlay.mount_program=${paths.runtime_bin_dir}/fuse-overlayfs".clone())
+    args.push("system")
+    args.push("service")
+    args.push("--time=0")
+    args.push("unix://$socket".clone())
+    let log_path = "${paths.runtime_run_dir}/service.log".clone()
+    let cmd = std.sys.command(systemd_run)
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    std.sys.in_dir(mut cmd, paths.runtime_dir.clone())
+    cmd.env = .Some(build_launch_env(paths.clone(), private_dir.clone(), host_path.clone(), user_runtime.clone()))
+    let options = std.sys.SpawnOptions {
+        stdin: .Null,
+        stdout: .File { path: log_path.clone(), append: false },
+        stderr: .File { path: log_path.clone(), append: true },
+        own_group: true,
+        reset_sigpipe: true,
+        detached: true,
+    }
+    let child = match try std.sys.spawn_io(cmd, options) {
+        .Ok(child) => child,
+        .Err(_) => return .Err(launch_failure("Failed to launch the Lando runtime service.", "Run `lando doctor` to inspect the runtime, then rerun the command.")),
+    }
+    let pid = match child.detach() {
+        .Ok(pid) => pid,
+        .Err(detach_error) => {
+            let std.sys.IoDetachError { child: failed_child, error: _ } = detach_error
+            failed_child.abort()
+            return .Err(launch_failure("Failed to detach the Lando runtime service.", "Run `lando doctor` to inspect the runtime, then rerun the command."))
+        },
+    }
+    match record_launch(paths.clone(), pid, private_dir.clone(), host_path.clone(), "delegated") {
+        .Ok(_) => {},
+        .Err(failure) => {
+            let _ = try std.sys.Process.kill(pid.to_u64(), 15)
+            return .Err(failure)
+        },
+    }
+    let waited = 0u64
+    while waited < 20000 {
+        if ping_socket(socket) { return .Ok(pid) }
+        if !exists("/proc/${pid.to_u64()}") {
+            return .Err(socket_failure("The managed Podman service exited before becoming ready. Inspect $log_path.", "Inspect the runtime service log and rerun `lando setup`."))
+        }
+        std.sys.Clock.sleep(std.time.millis(100))
+        waited += 100
+    }
+    let _ = try std.sys.Process.kill(pid.to_u64(), 15)
+    .Err(socket_failure("The Lando runtime service did not become reachable at $socket. Inspect $log_path.", "Inspect the runtime service log and rerun `lando setup`."))
+}
+
+fn write_generation_markers(paths: state.Paths) -> Result<(), Failure> needs { std.sys.Fs } {
+    let dir = "${paths.roots.user_data_root}/plugin-state/@lando/provider-lando".clone()
+    let _ = mkdir_all(dir.clone())
+    let generation = "${boot_id()}\n${pid_namespace()}".clone()
+    let envelope = state.encode_envelope(1, state.Json.Str(generation), "lando-native")
+    if state.write_atomic("${dir}/runtime-generation.json".clone(), envelope, .Some(420)) is .Err {
+        return .Err(unavailable("Failed to record the Lando runtime generation marker.", "Verify the Lando data root is writable, then retry."))
+    }
+    let shutdown = std.json.Writer.new()
+    shutdown.begin_object()
+    shutdown.field_u64("version", 1)
+    shutdown.field_str("writtenBy", "lando-native")
+    shutdown.key("data")
+    shutdown.begin_object()
+    shutdown.field_str("generation", "native-${boot_id()}".clone())
+    shutdown.field_str("bootId", boot_id())
+    shutdown.field_str("state", "admitted")
+    shutdown.end_object()
+    shutdown.end_object()
+    let text = shutdown.finish()
+    let _ = state.write_atomic("${dir}/runtime-shutdown.json".clone(), "${text}\n".clone(), .Some(420))
+    .Ok(())
+}
+
+fn write_setup_state(paths: state.Paths, pin: BundlePin, socket: str) -> Result<(), Failure> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let podman_version = ""
+    let args = Vec.new<str>()
+    args.push("--version")
+    match run_capture("${paths.runtime_bin_dir}/podman".clone(), args, 10_000_000_000) {
+        .Some(output) => {
+            let line = output.stdout.trim().clone()
+            let parts = line.split(" ")
+            if parts.len() >= 3 { podman_version = parts[2].clone() }
+        },
+        .None => {},
+    }
+    let json = std.json.Writer.new()
+    json.begin_object()
+    json.field_str("podmanVersion", podman_version)
+    json.field_str("runtimeBundleVersion", RUNTIME_VERSION.clone())
+    json.field_str("runtimeBundleSha256", pin.sha256.clone())
+    json.field_str("runtimeBinDir", paths.runtime_bin_dir.clone())
+    json.field_str("socketPath", socket)
+    json.end_object()
+    let text = json.finish()
+    match state.write_atomic(state.setup_state_path(paths.clone()), "${text}\n".clone(), .Some(384)) {
+        .Ok(_) => .Ok(()),
+        .Err(_) => .Err(unavailable("Unable to write provider-lando setup state.", "Check permissions for the provider setup state and rerun `lando setup`.")),
+    }
+}
+
+fn write_readiness(paths: state.Paths, socket: str, pid: u32) -> Result<(), Failure> needs { std.sys.Fs } {
+    let json = std.json.Writer.new()
+    json.begin_object()
+    json.field_str("status", "ready")
+    json.field_str("providerId", "lando")
+    json.key("steps")
+    json.begin_array()
+    json.end_array()
+    json.key("runtimeService")
+    json.begin_object()
+    json.field_bool("running", true)
+    json.field_str("socketPath", socket)
+    json.field_u64("pid", pid.to_u64())
+    json.end_object()
+    json.end_object()
+    let text = json.finish()
+    let _ = mkdir_all("${paths.roots.user_data_root}/setup".clone())
+    match state.write_atomic("${paths.roots.user_data_root}/setup/readiness.json".clone(), "${text}\n".clone(), .Some(420)) {
+        .Ok(_) => .Ok(()),
+        .Err(_) => .Err(unavailable("Could not write readiness state.", "Verify the Lando data root is writable, then retry.")),
+    }
+}

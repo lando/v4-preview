@@ -1,0 +1,21 @@
+{
+  "CurrentExecutableAppPlan.services: environment.equals-in-name": "admission.blood: check service environment names without revealing the values.",
+  "CurrentExecutableAppPlan.services{value}.logSources[].id: A log source id must not be empty.": "constraints.blood: LogId.",
+  "CurrentExecutableAppPlan.services{value}.logSources[].id: `console` is a reserved log source id and cannot be declared.": "constraints.blood: LogId.",
+  "CurrentExecutableAppPlan.services{value}.mounts[].content: Inline mount content must be well-formed UTF-8 text": "constraints.blood: InlineContent rejects unpaired surrogate escapes instead of replacing them.",
+  "CurrentExecutableAppPlan.services{value}.mounts[].content: Inline mount content must not exceed 64 KiB of UTF-8 text": "constraints.blood: InlineContent counts bytes.",
+  "CurrentExecutableAppPlan.services{value}.mounts[].mode: Inline mount mode must be owner-readable permission bits with no write bits (0400-0555)": "constraints.blood: check_inline_mode tests the allowed bitmask, not an interval.",
+  "EnvironmentValue: Environment value exceeds the 1048576-byte expression output budget.": "constraints.blood: check_environment_budget checks compact JSON bytes.",
+  "SecretFileSource.value: Secret file text needs at least one secret reference.": "constraints.blood: check_secret_parts.",
+  "SecretReference: Expected a valid bare secret id or store URI.": "text_constraints.blood: secret_reference.",
+  "SqliteTargetConfig.path: (unlabelled)": "text_constraints.blood: sqlite_path.",
+  "root.AppPlan.services{value}.logSources[].id: A log source id must not be empty.": "constraints.blood: LogId.",
+  "root.AppPlan.services{value}.logSources[].id: `console` is a reserved log source id and cannot be declared.": "constraints.blood: LogId.",
+  "root.AppPlan.services{value}.mounts[].content: Inline mount content must be well-formed UTF-8 text": "constraints.blood: InlineContent rejects unpaired surrogate escapes instead of replacing them.",
+  "root.AppPlan.services{value}.mounts[].content: Inline mount content must not exceed 64 KiB of UTF-8 text": "constraints.blood: InlineContent counts bytes.",
+  "root.AppPlan.services{value}.mounts[].mode: Inline mount mode must be owner-readable permission bits with no write bits (0400-0555)": "constraints.blood: check_inline_mode tests the allowed bitmask, not an interval.",
+  "root.EffectiveTooling: provenance for every effective tooling task": "extensions.blood: check_tooling_provenance verifies every current task has an entry.",
+  "root.ServiceFeatures.buildSteps[].acquisitions[].url: build.git-credentials": "Deferred for this opaque extension to source acquisition, which owns Git locator and credential policy before fetch. The wire record retains the string and does not authorize a fetch.",
+  "root.ServiceFeatures.buildSteps[].acquisitions[].url: build.git-locator": "Deferred to the source-acquisition Git locator parser; maintaining a second credential-sensitive locator grammar in plan would split the policy.",
+  "root.ServiceFeatures.buildSteps[].acquisitions[].url: build.git-relative-path": "Deferred to source acquisition; resolving an authored host source is not plan decoding."
+}

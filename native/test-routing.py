@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
                  "recipe_defaults.py", "recipe_defaults.json",
                  "template_catalog.py", "template_metadata.json"]:
         shutil.copy(ROOT / file, workspace)
-    for package in ["cli", "support", "ui", "sdk", "cache", "discovery", "config", "app", "templates"]:
+    for package in ["cli", "support", "ops", "plan", "ui", "sdk", "cache", "discovery", "config", "app", "templates", "state"]:
         shutil.copytree(ROOT / package, workspace / package,
                         ignore=shutil.ignore_patterns(".local", "dist", "__pycache__"))
 
@@ -34,7 +34,7 @@ pub fn run(args: Vec<str>) -> support.Response {
 ''')
     # Grant only this temporary consumer access to the test handler.
     (workspace / "workspace.blood").write_text(
-        'Workspace { toolchain: "0.0.26", members: ["cli", "support", "ui", "sdk", "cache", ".local/discovery", ".local/config", ".local/configcli", ".local/app", ".local/provider", ".local/selection", ".local/identity", ".local/doctorread", ".local/templates", "fixture"] }')
+        'Workspace { toolchain: "0.0.26", members: ["cli", "support", "ops", "plan", "ui", "sdk", "cache", ".local/discovery", ".local/config", ".local/configcli", ".local/app", ".local/provider", ".local/selection", ".local/identity", ".local/doctorread", ".local/templates", "fixture", "state"] }')
     package = workspace / "cli/package.blood"
     package.write_text(package.read_text().replace(
         "deps: [", 'deps: [Dep { name: "fixture", caps: [] }'))

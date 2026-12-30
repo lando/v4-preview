@@ -25,12 +25,14 @@ priv struct Diagnostic {
     key: str,
     detail: str,
     source: str = "flag",
+    issue: str = "",
     suggestions: Vec<str> = [],
 }
 
 priv fn Diagnostic.json(d: Diagnostic) -> str {
     let body = "{\"_tag\":${std.json.encode(d.tag)},\"message\":${std.json.encode(d.message)},\"remediation\":${std.json.encode(d.remedy)},\"${d.key}\":${std.json.encode(d.detail)}"
     if d.key == "value" { body.push(",\"source\":${std.json.encode(d.source)}") }
+    if !d.issue.is_empty() { body.push(",\"issue\":${std.json.encode(d.issue)}") }
     if d.key == "commandToken" { body.push(",\"suggestions\":${std.json.encode(d.suggestions)}") }
     body.push("}")
     support.envelope(d.command, false, body)
@@ -52,6 +54,7 @@ priv fn Diagnostic.yaml(d: Diagnostic) -> str {
     let text = "apiVersion: v4\ncommand: ${d.command}\nok: false\nerror:\n  _tag: ${d.tag}\n  message: ${yaml_string(d.message)}\n  remediation: ${yaml_string(d.remedy)}"
     text.push("\n  ${d.key}: ${yaml_scalar(d.detail)}")
     if d.key == "value" { text.push("\n  source: ${d.source}") }
+    if !d.issue.is_empty() { text.push("\n  issue: ${yaml_scalar(d.issue)}") }
     if d.key == "commandToken" {
         text.push("\n  suggestions:")
         if d.suggestions.is_empty() { text.push(" []") }
@@ -107,6 +110,7 @@ priv fn Diagnostic.emit(d: Diagnostic, inv: Invocation) -> support.Response {
     let extra: Vec<ui.Detail> = []
     if d.key != "commandId" { extra.push(ui.Detail { key: d.key.clone(), value: d.detail.clone() }) }
     if d.key == "value" { extra.push(ui.Detail { key: "source", value: d.source.clone() }) }
+    if !d.issue.is_empty() { extra.push(ui.Detail { key: "issue", value: d.issue.clone() }) }
     if !d.suggestions.is_empty() {
         extra.push(ui.Detail { key: "suggestions", value: std.text.join(d.suggestions, ", ") })
     }
@@ -199,6 +203,33 @@ fn flag_error(command: str, flag: str, inv: Invocation) -> support.Response {
         message: "Nonexistent flag: $flag",
         remedy: "Remove the unknown flag or run the command with --help to inspect supported flags.",
         key: "flag", detail: flag.clone(),
+    }.emit(inv)
+}
+
+fn malformed_flag(command: str, flag: str, issue: str, inv: Invocation) -> support.Response {
+    let option = "--$flag"
+    let remedy = if issue == "unexpected" { "Do not supply a value for $option." }
+        else if issue == "repeated" { "Supply $option only once." }
+        else if issue == "invalid_integer" { "Supply $option with a whole integer." }
+        else if issue == "invalid_option" { "Supply $option with one of its declared values." }
+        else { "Supply a non-empty value for $option." }
+    Diagnostic {
+        command: command.clone(), tag: "MalformedCliFlagValueError",
+        message: "$option has a malformed value.",
+        remedy, key: "flag", detail: flag.clone(), issue: issue.clone(),
+    }.emit(inv)
+}
+
+fn not_implemented(id: str, inv: Invocation) -> support.Response {
+    let plan: Option<UnavailableNotice> = Option.None
+    if load_spec(id) is .Some(spec) { plan = spec.unavailable }
+    let message = if plan is .Some(row) { "Command $id is not implemented. ${row.summary}" }
+        else { "Command $id is not implemented." }
+    let remedy = if plan is .Some(row) { row.remediation.clone() }
+        else { "This command is not available. Run `lando --help` to see available commands." }
+    Diagnostic {
+        command: id.clone(), tag: "NotImplementedError", message, remedy,
+        key: "commandId", detail: id.clone(),
     }.emit(inv)
 }
 
