@@ -77,7 +77,7 @@ fn AppSession.attempt(move session: AppSession, how: Activation, consent: Consen
     fails { Failure } {
     let command = session.command(how)
     ActivationHooks.before_apply(session.desired)?
-    session.require_approval(command, consent, ask)?
+    session.allowed = session.require_approval(command, consent, ask)?
     let _ = session.selection(how)?
     session.refresh = how == .Rebuild
     session.require_own_name()?

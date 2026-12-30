@@ -37,6 +37,8 @@ fn read_project_as(root: trust.ProjectRoot, paths: state.Paths, shape: Option<Sc
     let report = landofile.load(.OnDisk { root: root.path() })
     let document = match report.outcome { .Ready(value) => value.clone(), _ => fail .Unread(report.clone()) }
     let authored = planner.object_str(document.document, "name")
+    // The user reviews the Landofile as it is written, whatever name the app runs under.
+    let written = document.clone()
     if shape is .Some(scratch) {
         document.document = named_document(document.document, scratch.id)
         document.pending = document.pending.filter { site => !(site.destination.len() > 0 && site.destination[0] is .Key("name")) }
@@ -68,7 +70,7 @@ fn read_project_as(root: trust.ProjectRoot, paths: state.Paths, shape: Option<Sc
     }
     // The planner reads event steps, but no command runs them yet.
     if first_event_step(settings) is .Some(path) { fail .Unplanned { document, issue: planner.unsupported_setting(path) } }
-    trust.ProjectInput { document, plan: planned, agents }
+    trust.ProjectInput { document: written, plan: planned, agents }
 }
 
 pub fn first_event_step(settings: planner.Document) -> Option<Vec<str>> {

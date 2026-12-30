@@ -191,7 +191,7 @@ test "a folder outside the project is refused, asked about once, and refused aga
 test "what the project does later does not stop a start" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
         let (paths, desired) = planned("later", "$DATABASE_APP\ntooling:\n  build:\n    service: :host\n    cmd: make\n")?
-        session_of(paths, desired.root)?.require_approval("app:start", .Unavailable, { _, _ => .No })?
+        let _ = session_of(paths, desired.root)?.require_approval("app:start", .Unavailable, { _, _ => .No })?
     }
 }
 

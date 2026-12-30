@@ -52,7 +52,11 @@ pub enum Failure {
     /// Another app already uses this app's name.
     NameTaken { taken: NameTaken },
     /// A scratch app command failed at `operation`. `scratch` names the app only while it still exists.
-    Scratch { operation: str, scratch: Option<str> = .None, message: str, remediation: str, cause: Option<std.json.Value> = .None },
+    /// `approval` is set when the cause is what the app may not do yet, so that a caller can list it.
+    Scratch {
+        operation: str, scratch: Option<str> = .None, message: str, remediation: str, cause: Option<std.json.Value> = .None,
+        approval: Option<trust.HostApprovalRequired> = .None, declined: bool = false,
+    },
     ScratchNotFound { reference: str, suggestions: Vec<str>, message: str, remediation: str },
     ScratchIdInvalid { id: str },
     /// Neither a fork nor a recipe could be read as the source of a new scratch app.

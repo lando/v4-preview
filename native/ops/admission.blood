@@ -41,19 +41,23 @@ fn approval_request(pin: trust.ProjectRoot, input: trust.ProjectInput, mode: tru
 
 /// Refuse the command unless the user has allowed, or now allows, everything
 /// the project asks for. `ask` gets the project's folder and what it wants.
-fn AppSession.require_approval(session: AppSession, command: str, consent: Consent, ask: (str, Vec<trust.ApprovalItem>) -> Answer)
+/// Returns what is allowed for this command alone.
+fn AppSession.require_approval(session: AppSession, command: str, consent: Consent, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Vec<trust.ProjectRecord>
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
-    let mode: trust.ProjectMode = if consent == .Unavailable { .NonInteractive } else { .Ask }
+    // A scratch app always gets the list of what is missing: its refusal is its own.
+    let mode: trust.ProjectMode = if consent == .Unavailable && session.scratch.is_none() { .NonInteractive } else { .Ask }
     let request = match try approval_request(session.pin, session.project, mode) {
         .Ok(value) => value,
-        .Err(refusal) => fail trust_failure(refusal),
+        .Err(refusal) => fail session.refused(refusal),
     }
+    if session.scratch is .Some(shape) { request.temporary = session.source_approvals(shape) }
     let intent = match trust.check_project(session.paths, request) {
-        .Allowed => return,
-        .Refused(refusal) => fail trust_failure(refusal),
+        .Allowed => return request.temporary,
+        .Refused(refusal) => fail session.refused(refusal),
         .Needs(.Plugin(_)) => fail trust_failure(.WrongRecordKind),
         .Needs(.Project(value)) => value,
     }
+    if session.scratch is .Some(shape) { return session.approve_scratch(shape, request.temporary, intent, consent, ask)? }
     if consent != .Given {
         match ask(session.root, intent.items) {
             .Yes => {},
@@ -76,6 +80,7 @@ fn AppSession.require_approval(session: AppSession, command: str, consent: Conse
         }
     })
     if saved is .Err(refusal) { fail trust_failure(refusal) }
+    []
 }
 
 /// Refuse a preview of a project the user has not allowed yet. A preview never asks.
@@ -105,9 +110,9 @@ fn AppSession.recheck_approval(session: AppSession)
         } }
     }
     match trust.check_operation(session.paths, trust.OperationCheck {
-        root: session.pin.clone(), input: session.project.clone(), operation: activation_reach(),
+        root: session.pin.clone(), input: session.project.clone(), operation: activation_reach(), temporary: session.allowed.clone(),
     }) {
         .Allowed | .Script(_) => {},
-        .Refused(refusal) => fail trust_failure(refusal),
+        .Refused(refusal) => fail session.refused(refusal),
     }
 }
