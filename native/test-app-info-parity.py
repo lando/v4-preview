@@ -9,7 +9,7 @@ import tempfile
 import threading
 
 
-def invoke(binary, kind, provider, mixed):
+def invoke(binary, kind, provider, state):
     with tempfile.TemporaryDirectory(prefix="info-compare-") as tmp:
         root = Path(tmp)
         app, data, runtime = (root / name for name in ("app", "data", "runtime"))
@@ -22,7 +22,7 @@ def invoke(binary, kind, provider, mixed):
         trace = []
         labels = {"dev.lando.app": "oracle", "dev.lando.app-root": str(app),
                   "dev.lando.data-root": str(data), "dev.lando.service": "web"}
-        row = {"Id": "a" * 64, "State": "running", "Names": ["/lando-oracle--web"], "Labels": labels}
+        row = {"Id": "a" * 64, "State": state, "Names": ["/lando-oracle--web"], "Labels": labels}
         info = {"ID": "EngineCanary", "ServerVersion": "28.1.2", "OSType": "linux",
                 "Architecture": "x86_64", "OperatingSystem": "Synthetic", "NCPU": 2, "MemTotal": 2147483648,
                 "SecurityOptions": ["name=rootless"]}
@@ -44,15 +44,17 @@ def invoke(binary, kind, provider, mixed):
                 elif route.endswith("/info"):
                     value = info
                 elif route.endswith("/containers/json"):
-                    value = [row] if mixed else []
+                    value = [row] if state is not None else []
                 elif route.endswith("/volumes"):
                     value = {"Volumes": [], "Warnings": []}
                 elif route.endswith("/version"):
                     value = {"ApiVersion": "1.44", "MinAPIVersion": "1.41", "Version": "28.1.2",
                              "Os": "linux", "Arch": "amd64"}
-                elif mixed and route.endswith("/containers/lando-oracle--web/json"):
+                elif state is not None and route.endswith("/containers/lando-oracle--web/json"):
                     value = {"Id": row["Id"], "Config": {"Labels": labels},
-                             "State": {"Running": True, "Status": "running"},
+                             "State": {"Running": state in {"running", "paused", "restarting"},
+                                       "Paused": state == "paused", "Restarting": state == "restarting",
+                                       "Dead": state == "dead", "Status": state},
                              "NetworkSettings": {"Ports": {}}, "Mounts": []}
                 elif route.endswith("/_ping"):
                     value = "OK"
@@ -100,15 +102,29 @@ def invoke(binary, kind, provider, mixed):
             assert (app / ".lando.yml").read_bytes() == authored
             assert b"EngineCanary" not in result.stdout and b"a" * 64 not in result.stdout
             assert str(root).encode() not in result.stdout
+            assert b"opaque-status-canary" not in result.stdout
         return value, trace
 
 
 def check(native, reference):
     fields = ("app", "service", "api", "type", "provider", "primary")
+    # Native uses the filtered list; TypeScript also inspects the canonical name.
+    # Each fixture supplies the same status in both responses.
+    cases = (
+        (None, "stopped", "unknown"),
+        ("running", "running", "running"),
+        ("created", "stopped", "stopped"),
+        ("exited", "stopped", "stopped"),
+        ("paused", "paused", "paused"),
+        ("restarting", "restarting", "restarting"),
+        ("dead", "stopped", "stopped"),
+        ("removing", "stopped", "stopped"),
+        ("opaque-status-canary", "unknown", "unknown"),
+    )
     for provider in ("docker", "podman"):
-        for mixed in (False, True):
-            truth, trace = invoke(reference, "ts", provider, mixed)
-            result, _ = invoke(native, "native", provider, mixed)
+        for state, ts_status, native_status in cases:
+            truth, trace = invoke(reference, "ts", provider, state)
+            result, _ = invoke(native, "native", provider, state)
             assert truth["app"] == result["app"] == "oracle"
             assert result["observationSource"] == "selected-endpoint"
             a = [{k: row[k] for k in fields} for row in truth["services"]]
@@ -118,13 +134,13 @@ def check(native, reference):
             for name in ("web", "worker"):
                 assert any(url.endswith(f"/containers/lando-oracle--{name}/json") for url in trace)
             for upstream, row in zip(truth["services"], result["services"], strict=True):
-                listed = mixed and row["service"] == "web"
+                listed = state is not None and row["service"] == "web"
                 assert row["runtimeObserved"] == listed
-                assert upstream["status"] == ("running" if listed else "stopped"), upstream["status"]
-                assert row["status"] == ("running" if listed else "unknown")
+                assert upstream["status"] == (ts_status if listed else "stopped"), (provider, state, upstream["status"])
+                assert row["status"] == (native_status if listed else "unknown"), (provider, state, row["status"])
                 assert not {"connections", "routes", "mounts", "fileSync"} & row.keys()
             assert not {"fileSync", "hostProxy", "appliedStateIssue"} & result.keys()
-    print("Four compiled Docker/Podman pairs matched app and service metadata and observed running status.")
+    print(f"{2 * len(cases)} compiled Docker/Podman pairs verified app and service metadata and status mappings.")
     print("Unlisted services stayed unknown; TypeScript inspected them and reported stopped. Native wrote no fixture files.")
 
 

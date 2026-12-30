@@ -51,6 +51,10 @@ Run `python3 -B native/test-app-info-parity.py <native> <reference>`.
 The reference is a compile-only CLI without release helper packaging.
 The test opts only the TypeScript invocations into its test socket
 overrides. Native uses the canonical private Docker or Podman endpoint.
-It compares metadata and observed running status and checks the
-intentional unknown-versus-stopped distinction. Native does not emit
-TypeScript's planned connections, routes, mounts or file sync fields.
+It compares metadata and listed states for both providers. Created, exited,
+dead and removing map to stopped. Running, paused and restarting retain
+their names. An opaque listed state maps to unknown with runtime evidence.
+An unlisted service remains unknown without runtime evidence. The
+TypeScript fixture returns a 404 for its per-service inspection, which
+produces stopped there. Native does not emit TypeScript's planned
+connections, routes, mounts or file sync fields.
