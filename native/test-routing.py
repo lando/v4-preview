@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
     workspace.mkdir()
     shutil.copy(ROOT.parent / ".bun-version", tmp)
     for file in ["catalog.json", "configure.py", "doctor_source.py", "package.lock", "recipe_catalog.py", "recipe_catalog.json",
-                 "recipe_defaults.py", "recipe_defaults.json",
+                 "recipe_defaults.py", "recipe_defaults.json", "recipe_init_manifest.json",
                  "template_catalog.py", "template_metadata.json"]:
         shutil.copy(ROOT / file, workspace)
     for package in ["cli", "support", "ops", "plan", "ui", "sdk", "discovery", "config", "planner", "templates", "http1", "state", "cache", "landofile", "trust", "fetch", "acquire"]:

@@ -37,7 +37,18 @@ pub fn init_plain_name(name: str) -> bool {
 
 pub fn init_recipe(recipe: str, landofile: str, scaffold: Vec<str>, messages: Vec<str>, destination: str, requested: str) -> u8 needs { Publication, std.sys.Stdio } {
     let fmt = Format { json: true, command: "apps:init" }
-    let .Some(target) = stock_init_target(recipe) else { return target_error(fmt) }
+    let .Some(target) = stock_init_target(recipe) else {
+        if scaffold.is_empty() {
+            let target = InitTarget.EmptyDirectory
+            return init_in_cwd(recipe, landofile, scaffold, messages, destination, requested, target)
+        }
+        return target_error(fmt)
+    }
+    init_in_cwd(recipe, landofile, scaffold, messages, destination, requested, target)
+}
+
+fn init_in_cwd(recipe: str, landofile: str, scaffold: Vec<str>, messages: Vec<str>, destination: str, requested: str, target: InitTarget) -> u8 needs { Publication, std.sys.Stdio } {
+    let fmt = Format { json: true, command: "apps:init" }
     let empty = target is .EmptyDirectory
     if empty && (destination != "." || !scaffold.is_empty()) {
         return init_target_error(fmt, recipe, empty)

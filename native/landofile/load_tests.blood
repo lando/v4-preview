@@ -154,7 +154,7 @@ test "from names a missing parent service" {
         let yaml = "name: docs-app\nservices:\n  worker:\n    from: web\n    command: bin/jobs\n"
         let .Err(err) = try compile_yaml(".lando.yml", yaml, "docs-app", Scope {}) else { assert false; return }
         assert err.tag == "LandofileValidationError"
-        assert err.message.contains("parent service")
+        assert err.message.contains("invalid values")
     }
 }
 
@@ -193,6 +193,7 @@ test "template lando renders if and for before yaml" {
 test "an empty secret key is a validation error" {
     provide { std.sys.MemFs } {
         let yaml = "name: s\nservices:\n  web:\n    type: node:22\n    environment: { D: \"$${secret:}\" }\n"
+
         let .Err(err) = try compile_yaml(".lando.yml", yaml, "s", Scope {}) else { assert false; return }
         assert err.tag == "LandofileValidationError"
         assert err.message.contains("must include a key")

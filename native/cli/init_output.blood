@@ -1,0 +1,44 @@
+namespace lando
+
+struct InitPublished { name: str, directory: str, answers: std.json.Value, rendered: RenderedInit, id: str }
+
+@derive(std.Json)
+priv struct InitPreviewFile { destination: str, mode: u64, digest: str, bytes: u64 }
+
+@derive(std.Json)
+priv struct InitCreated { path: str, digest: str, mode: u64 }
+
+fn render_init_output(inv: Invocation, p: InitPublished, elapsed: u64) -> u8 needs { std.sys.Stdio } {
+    let rendered = p.rendered
+    if inv.format == "text" {
+        let count = rendered.files.len()
+        let files = if count == 1 { "file" } else { "files" }
+        std.sys.Stdio.eprintln("▼ Initialize ${p.name} (1 step)\n[render] start: Render recipe files ($count)\n[render] ✓ complete: Rendered $count $files (${elapsed}ms)\n▶ Initialized ${p.name} (1 ✓ · 0 ✗) (${elapsed}ms)")
+        let out = "Created ${p.name} at ${p.directory}\n"
+        for note in rendered.messages { out.push("$note\n") }
+        return if (try std.sys.Stdio.write_out(out)).is_ok() { 0 } else { 1 }
+    }
+    let outputs: Vec<InitPreviewFile> = []
+    let written: Vec<str> = []
+    for file in rendered.files {
+        let digest = std.enc.hex_str(std.crypto.sha256(file.content))
+        outputs.push(InitPreviewFile { destination: file.path.clone(), mode: 420, digest: "sha256:$digest", bytes: file.content.len() })
+        written.push(file.path.clone())
+    }
+    written.sort()
+    let created: Vec<InitCreated> = []
+    for path in written {
+        for item in outputs {
+            if item.destination == path {
+                created.push(InitCreated { path: path.clone(), digest: item.digest[7..].clone(), mode: item.mode })
+            }
+        }
+    }
+    let notes = std.json.encode(rendered.messages)
+    let preview = "{\"landofile\":${std.json.encode(rendered.landofile)},\"outputs\":${std.json.encode(outputs)},\"messages\":$notes,\"conflicts\":[],\"skippedScaffold\":[]}"
+    let receipt = "{\"id\":\"${p.id}\",\"written\":${std.json.encode(written)},\"removed\":[],\"backups\":[],\"created\":${std.json.encode(created)}}"
+    let .Ok(answers) = try ui.redactor([]).value(p.answers) else { return 1 }
+    let result = "{\"appName\":${std.json.encode(p.name)},\"directory\":${std.json.encode(p.directory)},\"answers\":${answers.encode()},\"messages\":$notes,\"skippedScaffold\":[],\"preview\":$preview,\"receipt\":$receipt}"
+    let text = support.envelope("apps:init", true, result)
+    if (try std.sys.Stdio.write_out("$text\n")).is_ok() { 0 } else { 1 }
+}

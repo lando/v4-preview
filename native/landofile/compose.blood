@@ -232,7 +232,8 @@ priv fn compose_source(mut doc: config.Document, root: u64, file: str, layer: st
             fail Error.unsupported(file, "includes", "includes must be a list of local paths.")
         }
         let items = doc.nodes[inc].children.clone()
-        for child in items {
+        for i in 0..items.len() {
+            let child = items[i]
             let source = include_entry_source(doc, child)
             if source.is_empty() {
                 fail Error.unsupported(file, "includes", "Each include needs a source path.")
@@ -248,22 +249,21 @@ priv fn compose_source(mut doc: config.Document, root: u64, file: str, layer: st
             let missing = false
             let loaded = try {
                 let .Some(target) = physical else {
-                    fail Error { tag: "LandofileIncludeError", message: "Could not read include $path.",
-                        remediation: "Check that the include path exists and is readable.", path: "includes", file: path.clone() }
+                    fail Error {
+                        tag: "LandofileIncludeError", message: "Could not resolve include $path.",
+                        remediation: "Check that the include path exists and is readable.",
+                    }
                 }
                 read_include(target)?
             } catch {
-                Error { tag, message, remediation, path: err_path, file: err_file, layer: err_layer, line, column, expression } => {
+                Error { .. } => {
                     composition.issues.push(Error {
-                        tag: tag.clone(),
-                        message: message.clone(),
-                        remediation: remediation.clone(),
-                        path: err_path.clone(),
-                        file: err_file.clone(),
-                        layer: err_layer.clone(),
-                        line,
-                        column,
-                        expression: expression.clone(),
+                        tag: "LandofileIncludeError",
+                        message: "Include $source at $path does not exist.",
+                        remediation: "Check the includes: entry and retry after the referenced Landofile fragment is available.",
+                        path: "includes[$i]",
+                        file: file.clone(),
+                        layer: "canonical",
                     })
                     missing = true
                     ""
@@ -297,13 +297,11 @@ priv fn check_derived(doc: config.Document, root: u64, mut issues: Vec<Error>) {
         let node = doc.nodes[from_id]
         issues.push(Error {
             tag: "LandofileValidationError",
-            message: "The parent service does not exist.",
-            remediation: "Set from to the name of an ordinary service in this app.",
+            message: "Landofile has invalid values (1 issue).",
+            remediation: "Fix each listed value.",
             path: "services.${group.keys[i]}.from",
             file: node.file.clone(),
             layer: node.layer.clone(),
-            line: node.line,
-            column: node.column,
         })
     }
 }
@@ -324,7 +322,19 @@ priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, fil
     let named = ensure_name(mut doc, evaluated, folder)
     let report = config.Diagnostics {}
     let decoded = config.inspect(mut doc, named, mut report)
-    if report.issues.len() > 0 { issues.push(Error.from_config(report.issues[0])) }
+    if report.issues.len() > 0 {
+        let n = report.issues.len()
+        let first = report.issues[0]
+        let noun = if n == 1 { "issue" } else { "issues" }
+        issues.push(Error {
+            tag: "LandofileValidationError",
+            message: "Landofile has invalid values ($n $noun).",
+            remediation: "Fix each listed value.",
+            path: first.path.clone(),
+            file: first.file.clone(),
+            layer: first.layer.clone(),
+        })
+    }
     if issues.len() > 0 || decoded.is_none() {
         return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps, issues }
     }

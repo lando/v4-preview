@@ -356,13 +356,13 @@
   "files": {
    ".lando.yml": "name: docs-app\nservices:\n  appserver:\n    tls:\n      ca:\n        certs:\n          - \"{{ load('./certs/corporate-root.pem') }}\"\n          - \"{{ import('./certs/team-root.pem') }}\"\n"
   },
-  "answer": "LandofileLoadError"
+  "answer": "{\"_tag\": \"LandofileLoadError\", \"message\": \"Landofile loading failed with 2 problems.\", \"file\": \"<root>/.lando.yml\", \"remediation\": \"Fix each listed failure, then rerun the command.\", \"failures\": [{\"_tag\": \"LandofileParseError\", \"message\": \"Landofile load could not read ./certs/corporate-root.pem.\", \"file\": \"<root>/.lando.yml\", \"remediation\": \"Point load/import at a readable local file.\"}, {\"_tag\": \"LandofileParseError\", \"message\": \"Landofile load could not read ./certs/team-root.pem.\", \"file\": \"<root>/.lando.yml\", \"remediation\": \"Point load/import at a readable local file.\"}]}"
  },
  "docs/config-networks-0": {
   "files": {
    ".lando.yml": "name: networks-include\nincludes:\n  - source: ./mailstack/compose.yaml\n    kind: compose\nservices:\n  web:\n    type: compose\n    image: traefik/whoami:v1.10\n"
   },
-  "answer": "LandofileIncludeError"
+  "answer": "{\"_tag\": \"LandofileIncludeError\", \"message\": \"Include ./mailstack/compose.yaml at <root>/mailstack/compose.yaml does not exist.\", \"file\": \"<root>/.lando.yml\", \"path\": [\"includes\", 0], \"remediation\": \"Check the includes: entry and retry after the referenced Landofile fragment is available.\"}"
  },
  "docs/config-networks-1": {
   "files": {
@@ -488,7 +488,7 @@
   "files": {
    ".lando.yml": "# Lando 3 .lando.yml\n# The orchard shop\nname: orchard\n\nservices:\n  # Same version as production\n  worker:\n    type: php:8.3\n    # build_as_root:\n    #   - apt-get install -y git\n    build:\n      - composer install # also runs in CI\n\ntooling:\n  refresh:\n    service: worker\n    cmd: |\n      composer install\n      vendor/bin/drush cache:rebuild\n"
   },
-  "answer": "LandofileValidationError"
+  "answer": "{\"_tag\": \"LandofileValidationError\", \"message\": \"Landofile has invalid values (1 issue).\", \"file\": \"<root>/.lando.yml\", \"path\": [\"services\", \"worker\", \"build\"], \"remediation\": \"Fix each listed value.\"}"
  },
  "docs/landofile-convert-from-lando-3-1": {
   "files": {
@@ -500,31 +500,31 @@
   "files": {
    ".lando.yml": "# Lando 3 .lando.yml\nname: my-site\nrecipe: drupal11\nconfig:\n  via: nginx\n  webroot: web\nservices:\n  database:\n    portforward: 3307\ntooling:\n  reload:\n    service: appserver_nginx\n    cmd: nginx -s reload\n    user: root\n"
   },
-  "answer": "Lando3LandofileDetected"
+  "answer": "{\"_tag\": \"Lando3LandofileDetected\", \"message\": \"<root>/.lando.yml is written for Lando 3. Convert it before using this app with Lando 4.\", \"file\": \"<root>/.lando.yml\", \"remediation\": \"Run `lando app:config:translate --from lando3 --write`. Leave out --write to preview the result first.\"}"
  },
  "docs/landofile-convert-from-lando-3-3": {
   "files": {
    ".lando.yml": "name: docs-app\n# Converted .lando.yml\nrecipe:\n  id: drupal\n  options:\n    webserver: nginx # apache or nginx\n    webroot: web\n    database: mysql:8.0\nservices:\n  database:\n    type: \"{{ recipe.database }}\"\n    ports: [3307:3306]\nvariants:\n  - when: '{{ eq(recipe.webserver, \"nginx\") }}'\n    config:\n      tooling:\n        reload:\n          service: edge\n          cmd: \"nginx -s reload\"\n          user: root\n          wrapper: true\n"
   },
-  "answer": "LandofileValidationError"
+  "answer": "{\"_tag\": \"LandofileValidationError\", \"message\": \"Landofile has invalid values (2 issues).\", \"file\": \"<root>/.lando.yml\", \"path\": [\"recipe\", \"version\"], \"remediation\": \"Fix each listed value.\"}"
  },
  "docs/landofile-convert-from-lando-3-4": {
   "files": {
    ".lando.yml": "name: docs-app\n# .lando.local.yml after conversion\nrecipe:\n  options:\n    php: \"8.3\" # \"8.1\", \"8.2\", \"8.3\", \"8.4\", \"8.5\" or \"8.6\"\nservices:\n  cache:\n    ports: !reset\n"
   },
-  "answer": "LandofileValidationError"
+  "answer": "{\"_tag\": \"LandofileValidationError\", \"message\": \"Landofile has invalid values (3 issues).\", \"file\": \"<root>/.lando.yml\", \"path\": [\"recipe\", \"id\"], \"remediation\": \"Fix each listed value.\"}"
  },
  "docs/landofile-convert-from-lando-3-5": {
   "files": {
    ".lando.yml": "# Lando 3 .lando.yml\nname: old-laravel\nrecipe: laravel\nconfig: {php: \"8.3\", cache: redis}\nservices:\n  jobs:\n    type: php:8.3\n    via: cli\n"
   },
-  "answer": "Lando3LandofileDetected"
+  "answer": "{\"_tag\": \"Lando3LandofileDetected\", \"message\": \"<root>/.lando.yml is written for Lando 3. Convert it before using this app with Lando 4.\", \"file\": \"<root>/.lando.yml\", \"remediation\": \"Run `lando app:config:translate --from lando3 --write`. Leave out --write to preview the result first.\"}"
  },
  "docs/landofile-convert-from-lando-3-8": {
   "files": {
    ".lando.yml": "name: docs-app\n# Lando 3 .lando.yml\nservices:\n  database:\n    type: postgres:16\n    portforward: true\n    environment:\n      PGPORT: \"5433\"\n"
   },
-  "answer": "Lando3LandofileDetected"
+  "answer": "{\"_tag\": \"Lando3LandofileDetected\", \"message\": \"<root>/.lando.yml is written for Lando 3. Convert it before using this app with Lando 4.\", \"file\": \"<root>/.lando.yml\", \"remediation\": \"Run `lando app:config:translate --from lando3 --write`. Leave out --write to preview the result first.\"}"
  },
  "docs/landofile-convert-from-lando-3-9": {
   "files": {
@@ -554,7 +554,7 @@
   "files": {
    ".lando.yml": "name: docs-app\nservices:\n  web:\n    type: node:lts\n    environment:\n      NAME: \"{{ env.NAME }}\"\n"
   },
-  "answer": "ConfigExpressionError"
+  "answer": "{\"_tag\": \"ConfigExpressionError\", \"message\": \"env.NAME is not set.\", \"file\": \"<root>/.lando.yml\", \"path\": [\"services\", \"web\", \"environment\", \"NAME\"], \"remediation\": \"Set NAME, or give a default, such as default(env.NAME, '0').\"}"
  },
  "docs/landofile-events-0": {
   "files": {
@@ -650,7 +650,7 @@
   "files": {
    ".lando.yml": "name: typed-spelling\nprimary: app\nservices:\n  app:\n    type: \"node:22\"\n    packageCache: True\n"
   },
-  "answer": "LandofileParseError"
+  "answer": "{\"_tag\": \"LandofileParseError\", \"message\": \"YAML reads this unquoted value as a boolean.\", \"file\": \"<root>/.lando.yml\", \"line\": 6, \"column\": 19, \"remediation\": \"Write true or false for a boolean, or quote the value to keep it as text.\"}"
  },
  "docs/landofile-your-landofile-4": {
   "files": {
@@ -854,7 +854,7 @@
   "files": {
    ".lando.yml": "name: docs-app\nservices:\n  worker:\n    from: web\n    command: bin/jobs\n    restart: unless-stopped\n"
   },
-  "answer": "LandofileValidationError"
+  "answer": "{\"_tag\": \"LandofileValidationError\", \"message\": \"Landofile has invalid values (1 issue).\", \"file\": \"<root>/.lando.yml\", \"path\": [\"services\", \"worker\", \"from\"], \"remediation\": \"Fix each listed value.\"}"
  },
  "docs/recipes-symfony-messenger-1": {
   "files": {
@@ -1604,7 +1604,7 @@
   "files": {
    ".lando.yml": "name: docs-app\nservices:\n  storybook:\n    type: \"node:{{ recipe.node }}\"\n    port: 6006\n    command: [\":node-install-run\", \"storybook\", \"--host\", \"0.0.0.0\", \"--ci\"]\n    readiness:\n      kind: http\n      url: http://localhost:6006/index.json\n      intervalSeconds: 2\n      retries: 60\n"
   },
-  "answer": "ConfigExpressionError"
+  "answer": "{\"_tag\": \"ConfigExpressionError\", \"message\": \"The Landofile records no recipe options.\", \"file\": \"<root>/.lando.yml\", \"path\": [\"services\", \"storybook\", \"type\"], \"remediation\": \"Record recipe options before using recipe expressions.\"}"
  },
  "docs/services-node-tanstack-start-0": {
   "files": {
@@ -2216,7 +2216,7 @@
   "files": {
    ".lando.yml": "name: docs-app\nservices:\n  appserver:\n    schedule:\n      - name: report\n        every: \"@hourly\"\n"
   },
-  "answer": "LandofileValidationError"
+  "answer": "{\"_tag\": \"LandofileValidationError\", \"message\": \"Landofile has invalid values (1 issue).\", \"file\": \"<root>/.lando.yml\", \"path\": [\"services\", \"appserver\", \"schedule\", 0, \"run\"], \"remediation\": \"Fix each listed value.\"}"
  },
  "docs/services-schedule-6": {
   "files": {
@@ -2732,7 +2732,7 @@
   "files": {
    ".lando.yml": "name: tooling-includes-demo\nincludes:\n  - source: ./docs/.lando.tasks.yml\n    kind: tooling\n    namespace: docs\n    aliases: [documentation]\n    excludes: [publish]\n    vars:\n      DOCS_PORT: 4321\n  - source: ./api/.lando.tasks.yml\n    kind: tooling\n    namespace: api\n    internal: true\nprimary: web\nservices:\n  web:\n    type: node\ntooling:\n  build:\n    service: web\n    cmd: bun run build\n"
   },
-  "answer": "LandofileLoadError"
+  "answer": "{\"_tag\": \"LandofileLoadError\", \"message\": \"Landofile loading failed with 2 problems.\", \"file\": \"<root>/.lando.yml\", \"remediation\": \"Fix each listed failure, then rerun the command.\", \"failures\": [{\"_tag\": \"LandofileIncludeError\", \"message\": \"Include ./docs/.lando.tasks.yml at <root>/docs/.lando.tasks.yml does not exist.\", \"file\": \"<root>/.lando.yml\", \"path\": [\"includes\", 0], \"remediation\": \"Check the includes: entry and retry after the referenced Landofile fragment is available.\"}, {\"_tag\": \"LandofileIncludeError\", \"message\": \"Include ./api/.lando.tasks.yml at <root>/api/.lando.tasks.yml does not exist.\", \"file\": \"<root>/.lando.yml\", \"path\": [\"includes\", 1], \"remediation\": \"Check the includes: entry and retry after the referenced Landofile fragment is available.\"}]}"
  },
  "docs/tooling-vscode-0": {
   "files": {

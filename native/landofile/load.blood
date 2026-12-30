@@ -106,7 +106,7 @@ pub struct Layers {
     pub contents: Vec<str>,
 }
 
-pub fn read_layers(root: str) -> Layers needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+priv fn read_layers(root: str) -> Layers needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let entries = std.sys.Fs.list(root)?
     let files: Vec<str> = []
     let layers: Vec<str> = []
@@ -138,20 +138,13 @@ pub fn read_layers(root: str) -> Layers needs { std.sys.Fs } fails { Error, std.
     Layers { files, names: layers, contents }
 }
 
-pub fn load_directory(root: str) -> Document needs { std.sys.Fs, std.sys.Env } fails { Error, std.sys.IoError } {
+priv fn load_directory(root: str) -> Document needs { std.sys.Fs, std.sys.Env } fails { Error, std.sys.IoError } {
     let layers = read_layers(root)?
     let parts = root.split("/")
     let name = if parts.is_empty() { root.clone() } else { parts[parts.len() - 1].clone() }
     let loaded = compile_contents(layers.files, layers.names, layers.contents, name)?
     loaded.root = root.clone()
     loaded
-}
-
-pub fn load_from(start: str) -> Document needs { std.sys.Fs, std.sys.Env } fails { Error, std.sys.IoError } {
-    let .Some(root) = discover(start)? else {
-        fail Error.syntax(start, "Could not find a Landofile from $start.", "Run this command from an app directory.")
-    }
-    load_directory(root)?
 }
 
 pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env } {
