@@ -25,10 +25,9 @@ pub fn with_applied(request: Request, use: (AppliedSession) -> ())
     if record.provider != PROVIDER_ID || record_root(record) != root {
         fail .NotPorted { command: "app:exec", feature: "A different provider or app root" }
     }
-    let session = AppSession { root, paths, desired: executable(record.topology()),
-        applied: .Some(record), cancel: request.cancel, version: request.version.clone() }
-    let engine = session.engine(.None)?
-    session.mutate({ lock => use(AppliedSession { engine: engine.clone(), lock: lock.clone(), cancel: session.cancel }) })?
+    let engine = open_engine(paths, request.version, .None, expected_engine(record), request.cancel)?
+    let app = state.AppRef { id: record.id.clone(), root, kind: "user", name: record.name.clone() }
+    mutate_app(paths, app, { lock => use(AppliedSession { engine: engine.clone(), lock: lock.clone(), cancel: request.cancel }) })?
 }
 
 pub struct AppliedCommand {

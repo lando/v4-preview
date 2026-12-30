@@ -166,14 +166,18 @@ fn project_files(root: str) -> Map<str, planner.FileFact> needs { std.sys.Fs } {
 /// Connect to the engine that holds this app, and refuse a different one.
 fn AppSession.engine(session: AppSession, helper: Option<str>) -> provider_runtime.CheckedEngine
     needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
-    let expected: Option<provider_runtime.EngineIdentity> = match session.applied {
-        .Some(record) => match record.engine_identity {
-            .Some(id) => .Some(provider_runtime.EngineIdentity { fingerprint: id.fingerprint.clone(), endpoint: id.endpoint.clone() }),
-            .None => .None,
-        },
+    let identity: Option<provider_runtime.EngineIdentity> = match session.applied {
+        .Some(record) => expected_engine(record),
         .None => .None,
     }
-    open_engine(session.paths, session.version, helper, expected, session.cancel)?
+    open_engine(session.paths, session.version, helper, identity, session.cancel)?
+}
+
+fn expected_engine(record: plan.AppliedAppPlan) -> Option<provider_runtime.EngineIdentity> {
+    match record.engine_identity {
+        .Some(id) => .Some(provider_runtime.EngineIdentity { fingerprint: id.fingerprint.clone(), endpoint: id.endpoint.clone() }),
+        .None => .None,
+    }
 }
 
 fn open_engine(paths: state.Paths, version: str, helper: Option<str>, expected: Option<provider_runtime.EngineIdentity>,
@@ -193,7 +197,12 @@ fn open_engine(paths: state.Paths, version: str, helper: Option<str>, expected: 
 fn AppSession.mutate(session: AppSession, act: (state.AppMutation) -> ())
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
     let app = state.AppRef { id: session.desired.id.clone(), root: session.root.clone(), kind: "user", name: session.desired.name.clone() }
-    match state.with_in_use(session.paths, .Shared, { => state.with_app_mutation(session.paths, app, act) }) {
+    mutate_app(session.paths, app, act)?
+}
+
+fn mutate_app(paths: state.Paths, app: state.AppRef, act: (state.AppMutation) -> ())
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    match state.with_in_use(paths, .Shared, { => state.with_app_mutation(paths, app, act) }) {
         .Ok(.Ok(_)) => {},
         .Ok(.Err(error)) => fail lock_failure(error),
         .Err(error) => fail lock_failure(error),
