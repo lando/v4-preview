@@ -7,25 +7,9 @@ pub const SERVICE_LEAF_CERTIFICATE_DIR: str = "/etc/lando/certs/leaf"
 pub const ROOT_FILE: str = "rootCA.pem"
 pub const ROOT_KEY_FILE: str = "rootCA-key.pem"
 
-@derive(Eq, Show)
-pub struct CaError {
-    pub message: str
-    pub remediation: str
-}
-
-pub struct CertificateMaterial {
-    pub certificate: str
-    pub private_key: str
-}
-
 pub struct RootCertificate {
     pub caroot: str
     pub certificate: str
-}
-
-pub struct CertificateSpec {
-    pub cn: str
-    pub sans: Vec<str>
 }
 
 pub struct CertificateRequest {
@@ -81,63 +65,35 @@ pub fn mkcert_ca_root(platform: str, env_caroot: Option<str>, env_xdg: Option<st
 fn root_path(caroot: str) -> str { "${caroot}/${ROOT_FILE}" }
 fn root_key_path(caroot: str) -> str { "${caroot}/${ROOT_KEY_FILE}" }
 
-pub fn read_root(caroot: str) -> Option<str> needs { std.sys.Fs } {
+pub fn read_root(caroot: str) -> Result<Option<str>, CaError> needs { std.sys.Fs } {
     let path = root_path(caroot)
-    if !(std.sys.Fs.exists(path) ?? false) { return Option.None }
-    let text = std.sys.Fs.read_text(path) ?? ""
-    if text.is_empty() { return Option.None }
-    Option.Some(text)
+    let stat = match try std.sys.Fs.stat(path) {
+        .Ok(v) => v,
+        .Err(e) => match e.kind {
+            .NotFound => return .Ok(Option.None),
+            _ => return .Err(ca_error("Failed to read the mkcert local CA at ${path}: ${e}.", SETUP_REMEDIATION)),
+        },
+    }
+    let _ = stat
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => return .Err(ca_error("Failed to read the mkcert local CA at ${path}.", SETUP_REMEDIATION)),
+        std.Malformed { .. } => return .Err(ca_error("The mkcert local CA at ${path} is not valid text.", SETUP_REMEDIATION)),
+    }
+    if text.is_empty() { return .Err(ca_error("The mkcert local CA at ${path} is empty.", SETUP_REMEDIATION)) }
+    .Ok(Option.Some(text))
 }
 
 /// The root and its directory; fails when setup has not created the root yet. Never creates one.
 pub fn current_root(caroot: str) -> Result<RootCertificate, CaError> needs { std.sys.Fs } {
-    match read_root(caroot) {
+    match read_root(caroot)? {
         .Some(certificate) => .Ok(RootCertificate { caroot: caroot.clone(), certificate: certificate }),
         .None => .Err(ca_error("mkcert has no local CA in ${caroot}.", SETUP_REMEDIATION)),
     }
 }
 
 // ---------------------------------------------------------------------------
-// System OpenSSL process service
+// Filesystem and temporary files
 // ---------------------------------------------------------------------------
-
-fn host_env() -> Vec<str> needs { std.sys.Env } {
-    let path = std.sys.Env.var("PATH") ?? "/usr/bin:/bin:/usr/local/bin"
-    let env = Vec.new<str>()
-    env.push("PATH=$path")
-    if std.sys.Env.var("HOME") is .Some(home) { env.push("HOME=$home") }
-    if std.sys.Env.var("TMPDIR") is .Some(tmp) { env.push("TMPDIR=$tmp") }
-    env
-}
-
-fn openssl_bin() -> Result<str, CaError> needs { std.sys.Env, std.sys.Fs } {
-    match std.sys.which("openssl", .BinaryOnly) {
-        .Some(path) => .Ok(path),
-        .None => .Err(ca_error("OpenSSL is not installed or not on PATH.", "Install OpenSSL 3 so Lando can issue local certificates, then retry.")),
-    }
-}
-
-struct RunResult { ok: bool, stdout: str, stderr: str }
-
-fn run_program(program: str, args: Vec<str>, cwd: str) -> RunResult needs { std.sys.Env, std.sys.Process } {
-    let cmd = std.sys.command(program)
-    for arg in args { std.sys.arg(mut cmd, arg) }
-    if !cwd.is_empty() { std.sys.in_dir(mut cmd, cwd) }
-    cmd.env = .Some(host_env())
-    let out = match try std.sys.Process.run_status(cmd) {
-        .Ok(v) => v,
-        .Err(_) => return RunResult { ok: false, stdout: "", stderr: "spawn failed" },
-    }
-    let ok = match out.status {
-        .Code { code } => code == 0,
-        _ => false,
-    }
-    RunResult { ok: ok, stdout: out.stdout.clone(), stderr: out.stderr.clone() }
-}
-
-fn run_openssl(program: str, args: Vec<str>, cwd: str) -> RunResult needs { std.sys.Env, std.sys.Process } {
-    run_program(program, args, cwd)
-}
 
 pub struct TempDirectory { pub path: str }
 
@@ -148,8 +104,8 @@ fn temp_base() -> str needs { std.sys.Env } {
 pub fn create_temp_dir(prefix: str) -> Result<TempDirectory, CaError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
     let pid = std.sys.Process.pid()
     let base = temp_base()
-    let mut_ns = std.sys.Clock.wall().ns
-    let stamp = if mut_ns < 0 { 0 } else { mut_ns.to_u64() }
+    let wall_ns = std.sys.Clock.wall().ns
+    let stamp = if wall_ns < 0 { 0 } else { wall_ns.to_u64() }
     let i = 0u64
     while i < 100 {
         let path = "${base}/${prefix}${pid}-${stamp}-${i}"
@@ -157,9 +113,7 @@ pub fn create_temp_dir(prefix: str) -> Result<TempDirectory, CaError> needs { st
             .Ok(_) => true,
             .Err(_) => false,
         }
-        if made {
-            return .Ok(TempDirectory { path: path })
-        }
+        if made { return .Ok(TempDirectory { path: path }) }
         i += 1
     }
     .Err(ca_error("Unable to create a private temporary directory for certificate issuance.", "Ensure TMPDIR is writable, then retry."))
@@ -181,7 +135,7 @@ fn remove_quiet(path: str) -> () needs { std.sys.Fs } {
 
 pub fn write_secret_file(path: str, content: str, mode: u32) -> Result<(), CaError> needs { std.sys.Fs, std.os.Libc } {
     let os_path = std.path.OsPath.from_str(path)
-    let fd = match try std.sys.Fs.open_mode_os(os_path, .ReadWriteCreate, mode) {
+    let fd = match try std.sys.Fs.open_mode_os(os_path, .ReadWriteCreateTrunc, mode) {
         .Ok(v) => v,
         .Err(_) => return .Err(ca_error("Unable to write ${path}.", "Make sure the directory is writable by the current user, then retry.")),
     }
@@ -227,12 +181,10 @@ pub fn ensure_directory(path: str, mode: u32) -> Result<(), CaError> needs { std
 }
 
 // ---------------------------------------------------------------------------
-// Number / date helpers
+// Calendar arithmetic and validity windows
 // ---------------------------------------------------------------------------
 
-fn is_leap_year(y: i64) -> bool {
-    y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
-}
+fn is_leap_year(y: i64) -> bool { y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) }
 
 fn days_in_month(y: i64, m: i64) -> i64 {
     if m == 2 { return if is_leap_year(y) { 29 } else { 28 } }
@@ -252,72 +204,17 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 
 fn civil_to_ms(y: i64, m: i64, d: i64, h: i64, mi: i64, s: i64) -> i64 {
     let days = days_from_civil(y, m, d)
-    ((days * 86400 + h * 3600 + mi * 60 + s) * 1000)
+    (days * 86400 + h * 3600 + mi * 60 + s) * 1000
 }
 
-fn month_number(name: str) -> Option<i64> {
-    if name == "Jan" { return Option.Some(1) }
-    if name == "Feb" { return Option.Some(2) }
-    if name == "Mar" { return Option.Some(3) }
-    if name == "Apr" { return Option.Some(4) }
-    if name == "May" { return Option.Some(5) }
-    if name == "Jun" { return Option.Some(6) }
-    if name == "Jul" { return Option.Some(7) }
-    if name == "Aug" { return Option.Some(8) }
-    if name == "Sep" { return Option.Some(9) }
-    if name == "Oct" { return Option.Some(10) }
-    if name == "Nov" { return Option.Some(11) }
-    if name == "Dec" { return Option.Some(12) }
-    Option.None
+fn floor_second(ms: i64) -> i64 {
+    if ms >= 0 { (ms / 1000) * 1000 } else { ((ms - 999) / 1000) * 1000 }
 }
 
-/// Parse mkcert/OpenSSL `Dec 30 08:52:44 2026 GMT` into epoch milliseconds.
-fn parse_i64_option(text: str) -> Option<i64> {
-    let parsed = try { std.num.parse_i64(text)? } catch {
-        std.Malformed { .. } => return Option.None,
-        std.Overflow { .. } => return Option.None,
-    }
-    Option.Some(parsed)
-}
-
-pub fn parse_openssl_date(text: str) -> Option<i64> {
-    let s = text.trim()
-    let parts = Vec.new<str>()
-    for p in s.split(" ") {
-        if !p.is_empty() { parts.push(p.clone()) }
-    }
-    if parts.len() < 4 { return Option.None }
-    let month = month_number(parts[0]) ?? return Option.None
-    let day = parse_i64_option(parts[1]) ?? return Option.None
-    let time_parts = parts[2].split(":")
-    if time_parts.len() != 3 { return Option.None }
-    let h = parse_i64_option(time_parts[0]) ?? return Option.None
-    let mi = parse_i64_option(time_parts[1]) ?? return Option.None
-    let sec = parse_i64_option(time_parts[2]) ?? return Option.None
-    let year = parse_i64_option(parts[3]) ?? return Option.None
-    Option.Some(civil_to_ms(year, month, day, h, mi, sec))
-}
-
-fn pad2(mut out: str, n: i64) {
-    if n < 10 { out.push("0") }
-    std.text.push_i64(mut out, n)
-}
-
-fn openssl_time(y: i64, m: i64, d: i64, h: i64, mi: i64, s: i64) -> str {
-    let out = ""
-    pad2(mut out, y % 100)
-    pad2(mut out, m)
-    pad2(mut out, d)
-    pad2(mut out, h)
-    pad2(mut out, mi)
-    pad2(mut out, s)
-    out.push("Z")
-    out
-}
-
-/// Reference leaf lifetime: starts now and expires two years and three months later, one hour earlier.
-fn leaf_validity_dates(now_ms: i64) -> (str, str) {
-    let ts = std.time.Timestamp { ns: now_ms * 1000000 }
+/// Add calendar years/months and hours like Go's AddDate, normalizing an overflowing day.
+pub fn add_calendar(start_ms: i64, years: i64, months: i64, hours: i64) -> i64 {
+    let base = floor_second(start_ms)
+    let ts = std.time.Timestamp { ns: base * 1000000 }
     let dt = std.time.utc(ts)
     let y = dt.date.year.to_i64()
     let m = dt.date.month.to_i64()
@@ -325,113 +222,61 @@ fn leaf_validity_dates(now_ms: i64) -> (str, str) {
     let h = dt.time.hour.to_i64()
     let mi = dt.time.minute.to_i64()
     let s = dt.time.second.to_i64()
-    let start = openssl_time(y, m, d, h, mi, s)
-    let ty = y + 2
-    let tm = m + 3
-    let ey = ty + (tm - 1) / 12
-    let em = (tm - 1) % 12 + 1
-    let ed = d
-    // Go AddDate normalizes an overflowing day into the next month.
-    let mut_ed = ed
-    let mut_em = em
-    let mut_ey = ey
-    let maxd = days_in_month(mut_ey, mut_em)
-    if mut_ed > maxd {
-        mut_ed -= maxd
-        mut_em += 1
-        if mut_em > 12 {
-            mut_em = 1
-            mut_ey += 1
+    let total_months = (m - 1) + months
+    let ey = y + years + (if total_months >= 0 { total_months / 12 } else { -((11 - total_months) / 12) })
+    let em = total_months - ((total_months / 12) * 12)
+    let norm_month = if em < 0 { em + 12 } else { em } + 1
+    let norm_year = if em < 0 { ey - 1 } else { ey }
+    let end_day = d
+    let end_month = norm_month
+    let end_year = norm_year
+    let max_day = days_in_month(end_year, end_month)
+    if end_day > max_day {
+        end_day -= max_day
+        end_month += 1
+        if end_month > 12 {
+            end_month = 1
+            end_year += 1
         }
     }
-    // Subtract one hour from the end time, borrowing across days when needed.
-    let mut_eh = h - 1
-    let mut_emi = mi
-    let mut_es = s
-    let mut_ed2 = mut_ed
-    let mut_em2 = mut_em
-    let mut_ey2 = mut_ey
-    if mut_eh < 0 {
-        mut_eh += 24
-        mut_ed2 -= 1
-        if mut_ed2 < 1 {
-            mut_em2 -= 1
-            if mut_em2 < 1 {
-                mut_em2 = 12
-                mut_ey2 -= 1
+    let end_hour = h + hours
+    while end_hour < 0 {
+        end_hour += 24
+        end_day -= 1
+        if end_day < 1 {
+            end_month -= 1
+            if end_month < 1 {
+                end_month = 12
+                end_year -= 1
             }
-            mut_ed2 = days_in_month(mut_ey2, mut_em2)
+            end_day = days_in_month(end_year, end_month)
         }
     }
-    let end = openssl_time(mut_ey2, mut_em2, mut_ed2, mut_eh, mut_emi, mut_es)
+    while end_hour >= 24 {
+        end_hour -= 24
+        end_day += 1
+        if end_day > days_in_month(end_year, end_month) {
+            end_day = 1
+            end_month += 1
+            if end_month > 12 {
+                end_month = 1
+                end_year += 1
+            }
+        }
+    }
+    civil_to_ms(end_year, end_month, end_day, end_hour, mi, s)
+}
+
+/// Reference leaf lifetime starts now and ends 2 years 3 months later, one hour earlier.
+pub fn leaf_validity_window(now_ms: i64) -> (i64, i64) {
+    let start = floor_second(now_ms)
+    let end = add_calendar(start, 2, 3, -1)
     (start, end)
 }
 
 // ---------------------------------------------------------------------------
-// Certificate inspection with OpenSSL
+// Certificate currency policy
 // ---------------------------------------------------------------------------
-
-struct CertInspection {
-    not_before_ms: i64
-    not_after_ms: i64
-    san_dns: Vec<str>
-    san_ip: Vec<str>
-    subject_cn: str
-}
-
-fn parse_san_line(line: str, mut dns: Vec<str>, mut ips: Vec<str>) {
-    for part in line.split(",") {
-        let entry = part.trim()
-        if entry.starts_with("DNS:") {
-            dns.push(entry[4..].clone())
-        } else if entry.starts_with("IP Address:") {
-            ips.push(entry[11..].clone())
-        }
-    }
-}
-
-fn inspect_certificate(program: str, dir: str, cert: str) -> Option<CertInspection> needs { std.sys.Env, std.sys.Process } {
-    let dates = run_openssl(program, ["x509", "-in", cert.clone(), "-noout", "-startdate", "-enddate"], dir)
-    if !dates.ok { return Option.None }
-    let mut_nb: Option<i64> = Option.None
-    let mut_na: Option<i64> = Option.None
-    for line in dates.stdout.lines() {
-        if line.starts_with("notBefore=") {
-            mut_nb = parse_openssl_date(line[10..])
-        } else if line.starts_with("notAfter=") {
-            mut_na = parse_openssl_date(line[9..])
-        }
-    }
-    if mut_nb is .None || mut_na is .None { return Option.None }
-    let san = run_openssl(program, ["x509", "-in", cert.clone(), "-noout", "-ext", "subjectAltName"], dir)
-    if !san.ok { return Option.None }
-    let dns = Vec.new<str>()
-    let ips = Vec.new<str>()
-    for line in san.stdout.lines() {
-        if line.contains("Subject Alternative Name") || line.trim().is_empty() { continue }
-        parse_san_line(line, mut dns, mut ips)
-    }
-    let subject = run_openssl(program, ["x509", "-in", cert.clone(), "-noout", "-subject"], dir)
-    let mut_cn = ""
-    if subject.ok {
-        for line in subject.stdout.lines() {
-            for part in line.split(",") {
-                let entry = part.trim()
-                if entry.starts_with("CN=") || entry.starts_with("CN = ") {
-                    let value = if entry.starts_with("CN= ") { entry[4..] } else { entry[3..] }
-                    mut_cn = value.trim().clone()
-                }
-            }
-        }
-    }
-    Option.Some(CertInspection {
-        not_before_ms: mut_nb ?? 0,
-        not_after_ms: mut_na ?? 0,
-        san_dns: dns,
-        san_ip: ips,
-        subject_cn: mut_cn,
-    })
-}
 
 fn dns_name_matches(cert_name: str, requested: str) -> bool {
     let san = lower_ascii(cert_name)
@@ -449,16 +294,14 @@ fn dns_name_matches(cert_name: str, requested: str) -> bool {
     false
 }
 
-fn covers_name(insp: CertInspection, requested: str) -> bool {
+fn covers_name(insp: CertInfo, requested: str) -> bool {
     if is_ipv4_literal(requested) || is_ipv6_literal(requested) {
         let req = lower_ascii(requested)
         for ip in insp.san_ip { if lower_ascii(ip) == req { return true } }
         return false
     }
     if requested.starts_with("*.") {
-        for dns in insp.san_dns {
-            if lower_ascii(dns) == lower_ascii(requested) { return true }
-        }
+        for dns in insp.san_dns { if lower_ascii(dns) == lower_ascii(requested) { return true } }
         return false
     }
     for dns in insp.san_dns {
@@ -484,16 +327,12 @@ pub fn requested_names(spec: CertificateSpec) -> Vec<str> {
 }
 
 /// Whether a pair covers the requested names, matches its key, sits in its validity window and is signed by root.
-pub fn certificate_pair_is_current(pair: CertificateMaterial, names: Vec<str>, now_ms: i64, renewal_margin_ms: i64, root: Option<str>) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
+pub fn certificate_pair_is_current(pair: CertificateMaterial, names: Vec<str>, now_ms: i64, renewal_margin_ms: i64, root: Option<str>) -> bool needs { CertificateCrypto } {
     if renewal_margin_ms < 0 || now_ms <= 0 { return false }
-    let program = match openssl_bin() { .Ok(p) => p, .Err(_) => return false }
-    let temp = match create_temp_dir("lando-cert-check-") { .Ok(t) => t, .Err(_) => return false }
-    defer remove_temp_dir(temp)
-    let cert_path = "${temp.path}/cert.pem"
-    let key_path = "${temp.path}/key.pem"
-    if write_secret_file(cert_path, pair.certificate.clone(), 384).is_err() { return false }
-    if write_secret_file(key_path, pair.private_key.clone(), 384).is_err() { return false }
-    let insp = inspect_certificate(program, temp.path, "cert.pem") ?? return false
+    let insp = match CertificateCrypto.inspect(pair.certificate.clone()) {
+        .Ok(v) => v,
+        .Err(_) => return false,
+    }
     let valid_from = insp.not_before_ms
     let valid_to = insp.not_after_ms
     let lifetime = valid_to - valid_from
@@ -502,122 +341,59 @@ pub fn certificate_pair_is_current(pair: CertificateMaterial, names: Vec<str>, n
     for name in names {
         if !covers_name(insp, name) { return false }
     }
-    if root is .Some(root_pem) {
-        let root_path = "${temp.path}/root.pem"
-        if write_secret_file(root_path, root_pem.clone(), 420).is_err() { return false }
-        let verify = run_openssl(program, ["verify", "-CAfile", "root.pem", "-no-CApath", "-no-CAstore", "-no_check_time", "cert.pem"], temp.path)
-        if !verify.ok { return false }
-    }
-    let cert_pub = run_openssl(program, ["x509", "-in", "cert.pem", "-noout", "-pubkey"], temp.path)
-    if !cert_pub.ok { return false }
-    let key_pub = run_openssl(program, ["pkey", "-in", "key.pem", "-pubout"], temp.path)
-    if !key_pub.ok { return false }
-    cert_pub.stdout.trim() == key_pub.stdout.trim()
+    if root is .Some(root_pem) && !CertificateCrypto.verify(pair.certificate, root_pem) { return false }
+    CertificateCrypto.key_matches(pair.certificate, pair.private_key)
 }
 
 // ---------------------------------------------------------------------------
-// Leaf issuance
+// Leaf issuance and reuse
 // ---------------------------------------------------------------------------
-
-fn san_config(names: Vec<str>) -> str {
-    let out = ""
-    let dns = 0u64
-    let ip = 0u64
-    for name in names {
-        if is_ipv4_literal(name) || is_ipv6_literal(name) {
-            ip += 1
-            out.push("IP.${ip} = ${name}\n")
-        } else {
-            dns += 1
-            out.push("DNS.${dns} = ${name}\n")
-        }
-    }
-    out
-}
-
-fn openssl_ca_config(caroot: str, dir: str, names: Vec<str>) -> str {
-    let root = "${caroot}/${ROOT_FILE}"
-    let key = "${caroot}/${ROOT_KEY_FILE}"
-    let sans = san_config(names)
-    let out = "[ ca ]\n"
-    out.push("default_ca = CA_default\n")
-    out.push("[ CA_default ]\n")
-    out.push("dir = ${dir}\n")
-    out.push("database = ${dir}/index.txt\n")
-    out.push("new_certs_dir = ${dir}/newcerts\n")
-    out.push("certificate = ${root}\n")
-    out.push("private_key = ${key}\n")
-    out.push("serial = ${dir}/serial\n")
-    out.push("default_md = sha256\n")
-    out.push("policy = policy_any\n")
-    out.push("unique_subject = no\n")
-    out.push("[ policy_any ]\n")
-    out.push("organizationName = optional\n")
-    out.push("organizationalUnitName = optional\n")
-    out.push("commonName = optional\n")
-    out.push("[ leaf_ext ]\n")
-    out.push("keyUsage = critical,digitalSignature,keyEncipherment\n")
-    out.push("extendedKeyUsage = serverAuth\n")
-    out.push("authorityKeyIdentifier = keyid:always\n")
-    out.push("subjectKeyIdentifier = none\n")
-    out.push("subjectAltName = @alt_names\n")
-    out.push("[ alt_names ]\n")
-    out.push(sans)
-    out
-}
 
 fn default_ou() -> str needs { std.sys.Env, std.sys.Fs } {
     let user = std.sys.Env.var("USER") ?? std.sys.Env.var("USERNAME") ?? "user"
     let host = std.sys.Env.var("HOSTNAME") ?? ""
     if host.is_empty() {
-        let from_file = std.sys.Fs.read_text("/etc/hostname") ?? ""
-        let trimmed = from_file.trim()
+        let text = std.sys.Fs.read_text("/etc/hostname") ?? ""
+        let trimmed = text.trim()
         if !trimmed.is_empty() { return "${user}@${trimmed}" }
     }
     if host.is_empty() { "${user}@host" } else { "${user}@${host}" }
 }
 
-/// Issue a fresh leaf under the shared mkcert root using system OpenSSL.
-pub fn issue_leaf(caroot: str, spec: CertificateSpec, now_ms: i64) -> Result<(CertificateMaterial, str), CaError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
+fn read_root_key(caroot: str) -> Result<str, CaError> needs { std.sys.Fs } {
+    let path = root_key_path(caroot)
+    let stat = match try std.sys.Fs.stat(path.clone()) {
+        .Ok(v) => v,
+        .Err(e) => match e.kind {
+            .NotFound => return .Err(ca_error("mkcert has no local CA key in ${caroot}.", SETUP_REMEDIATION)),
+            _ => return .Err(ca_error("Failed to read the mkcert local CA key at ${path}: ${e}.", SETUP_REMEDIATION)),
+        },
+    }
+    let _ = stat
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => return .Err(ca_error("Failed to read the mkcert local CA key in ${caroot}.", SETUP_REMEDIATION)),
+        std.Malformed { .. } => return .Err(ca_error("The mkcert local CA key in ${caroot} is not valid text.", SETUP_REMEDIATION)),
+    }
+    .Ok(text)
+}
+
+/// Issue a fresh leaf under the shared mkcert root through the certificate crypto layer.
+pub fn issue_leaf(caroot: str, spec: CertificateSpec, now_ms: i64) -> Result<(CertificateMaterial, str), CaError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, CertificateCrypto } {
     let root = current_root(caroot)?
-    let program = openssl_bin()?
-    let names = requested_names(spec)
-    let temp = create_temp_dir("lando-cert-issue-")?
-    defer remove_temp_dir(temp)
-    let dir = temp.path
-    let _ = ensure_directory("${dir}/newcerts", 448)?
-    let index_ok = match try std.sys.write_text("${dir}/index.txt", "") {
-        .Ok(_) => true,
-        .Err(_) => false,
-    }
-    if !index_ok { return .Err(ca_error("Unable to prepare certificate issuance in ${dir}.", "Ensure TMPDIR is writable, then retry.")) }
-    let _ = write_secret_file("${dir}/serial", "01\n", 384)?
+    let root_key = read_root_key(caroot)?
+    let window = leaf_validity_window(now_ms)
     let ou = default_ou()
-    let config = openssl_ca_config(caroot, dir, names)
-    let _ = write_secret_file("${dir}/ca.cnf", config, 384)?
-    let req = run_openssl(program, ["req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", "key.pem", "-out", "csr.pem", "-subj", "/O=mkcert development certificate/OU=${ou}"], dir)
-    if !req.ok { return .Err(ca_error("OpenSSL could not create a certificate request: ${req.stderr.trim()}", "Ensure OpenSSL is working, then retry.")) }
-    let dates = leaf_validity_dates(now_ms)
-    let sign = run_openssl(program, ["ca", "-batch", "-notext", "-config", "ca.cnf", "-startdate", dates.0, "-enddate", dates.1, "-extensions", "leaf_ext", "-in", "csr.pem", "-out", "cert.pem"], dir)
-    if !sign.ok { return .Err(ca_error("OpenSSL could not sign the leaf certificate: ${sign.stderr.trim()}", "Ensure the mkcert root key is readable, then retry.")) }
-    let certificate = try { std.sys.Fs.read_text("${dir}/cert.pem")? } catch {
-        std.sys.IoError { .. } => return .Err(ca_error("Unable to read the issued certificate.", "Ensure TMPDIR is readable, then retry.")),
-        std.Malformed { .. } => return .Err(ca_error("Unable to read the issued certificate.", "Ensure TMPDIR is readable, then retry.")),
-    }
-    let private_key = try { std.sys.Fs.read_text("${dir}/key.pem")? } catch {
-        std.sys.IoError { .. } => return .Err(ca_error("Unable to read the issued private key.", "Ensure TMPDIR is readable, then retry.")),
-        std.Malformed { .. } => return .Err(ca_error("Unable to read the issued private key.", "Ensure TMPDIR is readable, then retry.")),
-    }
-    .Ok((CertificateMaterial { certificate: certificate, private_key: private_key }, root.certificate))
+    let material = CertificateCrypto.issue_leaf(root.certificate.clone(), root_key, spec, ou, window.0, window.1)?
+    .Ok((material, root.certificate))
 }
 
 /// The stored pair when it still serves the request. Reads and issues nothing.
-pub fn current_certificate_pair(request: CertificateRequest) -> Option<PreparedCertificatePair> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
+pub fn current_certificate_pair(request: CertificateRequest) -> Option<PreparedCertificatePair> needs { std.sys.Clock, CertificateCrypto } {
     let existing = match request.existing {
         .Some(material) => material,
         .None => return Option.None,
     }
-    let names = requested_names(request.spec)
+    let names = requested_names(request.spec.clone())
     let now = if request.now_ms > 0 { request.now_ms } else { std.sys.Clock.wall().ns / 1000000 }
     if certificate_pair_is_current(existing.clone(), names, now, request.renewal_margin_ms, .Some(request.root.clone())) {
         return Option.Some(PreparedCertificatePair {
@@ -631,13 +407,13 @@ pub fn current_certificate_pair(request: CertificateRequest) -> Option<PreparedC
 }
 
 /// Reuse a current pair or issue a fresh one and verify it covers the request before returning it.
-pub fn prepare_certificate_pair(request: CertificateRequest) -> Result<PreparedCertificatePair, CaError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
+pub fn prepare_certificate_pair(request: CertificateRequest) -> Result<PreparedCertificatePair, CaError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, CertificateCrypto } {
     if current_certificate_pair(request.clone()) is .Some(current) { return .Ok(current) }
     let now = if request.now_ms > 0 { request.now_ms } else { std.sys.Clock.wall().ns / 1000000 }
     let issued = issue_leaf(request.caroot.clone(), request.spec.clone(), now)?
     let material = issued.0
     let root_pem = issued.1
-    let names = requested_names(request.spec)
+    let names = requested_names(request.spec.clone())
     if !certificate_pair_is_current(material.clone(), names, now, request.renewal_margin_ms, .Some(root_pem.clone())) {
         return .Err(ca_error(
             "Certificate authority ${CA_ID} issued a certificate for ${request.subject} that Lando cannot use: it does not cover the requested names, does not match its private key, is outside its validity window, or is not signed by the root the authority reports.",
@@ -656,50 +432,32 @@ pub fn prepare_certificate_pair(request: CertificateRequest) -> Result<PreparedC
 // ---------------------------------------------------------------------------
 
 /// Create the shared root when CAROOT has none. Only `lando setup` calls this; an existing root is never replaced.
-pub fn ensure_root(caroot: str, user: str, host: str) -> Result<str, CaError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
+pub fn ensure_root(caroot: str, user: str, host: str) -> Result<str, CaError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, CertificateCrypto, std.os.Libc } {
     ensure_directory(caroot, 448)?
-    if read_root(caroot) is .Some(existing) { return .Ok(existing) }
-    let program = openssl_bin()?
+    if read_root(caroot)? is .Some(existing) { return .Ok(existing) }
     let lock_path = "${caroot}/.lando-root.lock"
-    let locked = match try std.sys.Fs.open(lock_path, .CreateNew) {
+    let locked = match try std.sys.Fs.open(lock_path.clone(), .CreateNew) {
         .Ok(v) => v,
         .Err(_) => return .Err(ca_error("Failed to lock the mkcert CA directory ${caroot}.", "${SETUP_REMEDIATION} Then run `lando setup` again.")),
     }
     let lock_raw = std.os.into_raw(locked)
     defer std.os.close_quiet(std.os.from_raw(lock_raw))
     defer remove_quiet(lock_path)
-    if read_root(caroot) is .Some(existing) { return .Ok(existing) }
-    let temp = create_temp_dir("lando-ca-root-")?
-    defer remove_temp_dir(temp)
-    let dir = temp.path
-    let subj = "/O=mkcert development CA/OU=${user}@${host}/CN=mkcert ${user}@${host}"
-    let gen = run_openssl(program, [
-        "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-        "-keyout", "rootCA-key.pem", "-out", "rootCA.pem",
-        "-days", "3650", "-sha256", "-subj", subj,
-        "-addext", "keyUsage=critical,keyCertSign",
-        "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
-        "-addext", "subjectKeyIdentifier=hash",
-    ], dir)
-    if !gen.ok { return .Err(ca_error("OpenSSL could not create the local CA root: ${gen.stderr.trim()}", "Ensure OpenSSL is working, then retry.")) }
-    let cert = try { std.sys.Fs.read_text("${dir}/rootCA.pem")? } catch {
-        std.sys.IoError { .. } => return .Err(ca_error("Unable to read the created CA root.", "Retry `lando setup`.")),
-        std.Malformed { .. } => return .Err(ca_error("Unable to read the created CA root.", "Retry `lando setup`.")),
-    }
-    let key = try { std.sys.Fs.read_text("${dir}/rootCA-key.pem")? } catch {
-        std.sys.IoError { .. } => return .Err(ca_error("Unable to read the created CA root key.", "Retry `lando setup`.")),
-        std.Malformed { .. } => return .Err(ca_error("Unable to read the created CA root key.", "Retry `lando setup`.")),
-    }
-    let _ = write_secret_file("${caroot}/${ROOT_KEY_FILE}", key, 256)?
-    let _ = write_secret_file("${caroot}/${ROOT_FILE}", cert.clone(), 420)?
-    .Ok(cert)
+    if read_root(caroot)? is .Some(existing) { return .Ok(existing) }
+    let now = std.sys.Clock.wall().ns / 1000000
+    let start = floor_second(now)
+    let end = add_calendar(start, 10, 0, 0)
+    let subject = RootSubject { common_name: "mkcert ${user}@${host}", organizational_unit: "${user}@${host}" }
+    let material = CertificateCrypto.create_root(subject, start, end)?
+    let _ = write_secret_file("${caroot}/${ROOT_KEY_FILE}", material.private_key.clone(), 256)?
+    let _ = write_secret_file("${caroot}/${ROOT_FILE}", material.certificate.clone(), 420)?
+    .Ok(material.certificate)
 }
 
 // ---------------------------------------------------------------------------
 // Service leaf paths and local CA copies
 // ---------------------------------------------------------------------------
 
-/// Lando-owned service leaf paths, keyed by app owner and service name.
 pub fn service_certificates_owner_dir(certs_dir: str, owner_key: str) -> str {
     "${certs_dir}/services/${owner_key}"
 }
