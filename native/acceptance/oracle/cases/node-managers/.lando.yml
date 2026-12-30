@@ -1,0 +1,60 @@
+name: node-managers
+services:
+  npm:
+    type: node:22
+    packageRoot: apps/npm
+  npm-range:
+    type: node:22
+    packageRoot: apps/npm-range
+  npm-hash:
+    type: node:22
+    packageRoot: apps/npm-hash
+  pnpm:
+    type: node:22
+    packageRoot: apps/pnpm
+  pnpm-hash:
+    type: node:22
+    packageRoot: apps/pnpm-hash
+  pnpm-eleven:
+    type: node:22
+    packageRoot: apps/pnpm-eleven
+  yarn:
+    type: node:22
+    packageRoot: apps/yarn
+  yarn-hash:
+    type: node:22
+    packageRoot: apps/yarn-hash
+  berry:
+    type: node:22
+    packageRoot: apps/berry
+  berry-hash:
+    type: node:22
+    packageRoot: apps/berry-hash
+  berry-modules:
+    type: node:22
+    packageRoot: apps/berry-modules
+  berry-pnp:
+    type: node:22
+    packageRoot: apps/berry-pnp
+  bun:
+    type: node:22
+    packageRoot: apps/bun
+  engines:
+    type: node:22
+    packageRoot: apps/engines
+  both:
+    type: node:22
+    packageRoot: apps/both
+  warned:
+    type: node:22
+    packageRoot: apps/warned
+  workspace:
+    type: node:22
+    packageRoot: apps/workspace
+  globals:
+    type: node:22
+    packageRoot: apps/globals
+    globals: {yarn: "1.22.22", "@angular/cli": latest}
+  repeated:
+    type: node:22
+    packageRoot: apps/repeated
