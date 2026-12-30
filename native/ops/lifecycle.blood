@@ -1,0 +1,65 @@
+namespace ops
+
+pub fn preview_start(_target: Target, _options: StartOptions) -> StartPreview fails { NotPorted } {
+    fail not_ported("app:start")
+}
+
+pub fn start(_target: Target, _options: StartOptions) -> StartResult fails { NotPorted } {
+    fail not_ported("app:start")
+}
+
+pub fn stop(_target: Target, _options: StopOptions) -> StopResult fails { NotPorted } {
+    fail not_ported("app:stop")
+}
+
+pub fn restart(_target: Target, _options: RestartOptions) -> StartResult fails { NotPorted } {
+    fail not_ported("app:restart")
+}
+
+pub fn rebuild(_target: Target, _options: RebuildOptions) -> StartResult fails { NotPorted } {
+    fail not_ported("app:rebuild")
+}
+
+pub fn plan_destroy(target: Target, options: DestroyOptions) -> DestroyIntent {
+    DestroyIntent { app: target.id.clone(), volumes: options.volumes }
+}
+
+pub fn preview_destroy(_intent: DestroyIntent) -> DestroyPreview fails { NotPorted } {
+    fail not_ported("app:destroy")
+}
+
+pub fn destroy(_intent: DestroyIntent, _approval: Approval) -> DestroyResult fails { NotPorted } {
+    fail not_ported("app:destroy")
+}
+
+pub fn info(_target: Target, _options: InfoOptions) -> InfoResult fails { NotPorted } {
+    fail not_ported("app:info")
+}
+
+pub fn exec(_target: Target, _options: ExecOptions) -> ExecResult fails { NotPorted } {
+    fail not_ported("app:exec")
+}
+
+pub fn ssh(_target: Target, _options: ExecOptions) -> ExecResult fails { NotPorted } {
+    fail not_ported("app:ssh")
+}
+
+pub fn shell(_target: Target, _options: ExecOptions) -> ExecResult fails { NotPorted } {
+    fail not_ported("app:shell")
+}
+
+pub fn logs(_target: Target, _options: LogsOptions) -> LogsResult fails { NotPorted } {
+    fail not_ported("app:logs")
+}
+
+pub fn list() -> ListResult fails { NotPorted } {
+    fail not_ported("apps:list")
+}
+
+pub fn poweroff() -> PoweroffResult fails { NotPorted } {
+    fail not_ported("meta:poweroff")
+}
+
+pub fn setup(_options: SetupOptions) -> SetupResult fails { NotPorted } {
+    fail not_ported("meta:setup")
+}

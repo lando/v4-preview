@@ -202,6 +202,30 @@ fn flag_error(command: str, flag: str, inv: Invocation) -> support.Response {
     }.emit(inv)
 }
 
+fn malformed_flag(command: str, flag: str, issue: str, inv: Invocation) -> support.Response {
+    let remedy = if issue == "missing" { "Supply a non-empty value for --$flag." }
+        else if issue == "unexpected" { "Do not supply a value for --$flag." }
+        else { "Remove the unknown flag or run the command with --help to inspect supported flags." }
+    Diagnostic {
+        command: command.clone(), tag: "MalformedCliFlagValueError",
+        message: "--$flag has a malformed value.",
+        remedy, key: "flag", detail: flag.clone(),
+    }.emit(inv)
+}
+
+fn not_implemented(id: str, inv: Invocation) -> support.Response {
+    let plan: Option<UnavailableNotice> = Option.None
+    if load_spec(id) is .Some(spec) { plan = spec.unavailable }
+    let message = if plan is .Some(row) { "Command $id is not implemented. ${row.summary}" }
+        else { "Command $id is not implemented." }
+    let remedy = if plan is .Some(row) { row.remediation.clone() }
+        else { "This command is not available. Run `lando --help` to see available commands." }
+    Diagnostic {
+        command: id.clone(), tag: "NotImplementedError", message, remedy,
+        key: "commandId", detail: id.clone(),
+    }.emit(inv)
+}
+
 fn argument_error(command: str, usage: str, token: str, inv: Invocation) -> support.Response {
     for arg in inv.rest {
         if arg == "--" { break }

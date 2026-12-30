@@ -253,20 +253,25 @@ priv fn view_keys() -> Vec<str> {
         "affectedPaths", "changed", "effective", "merged", "valid", "issues"]
 }
 
+priv fn envelope_id(id: str) -> str {
+    if id == "app:config:validate" { return "app:config" }
+    id.clone()
+}
+
 priv fn view_result(id: str, inv: Invocation, payload: str, text: str) -> support.Response {
     if inv.json_list { return support.line(std.json.encode(view_keys())) }
     let .Ok(value) = try std.json.Value.parse(payload) else { return unsupported(inv) }
     if !inv.fields.is_empty() {
         if inv.format != "json" && inv.format != "yaml" {
-            return command_projection_error(id, inv, [], "format_conflict")
+            return command_projection_error(envelope_id(id), inv, [], "format_conflict")
         }
         let keys = view_keys()
         let seen: Vec<str> = []
         let projected = std.json.Writer.new()
         projected.begin_object()
         for key in inv.fields {
-            if seen.contains(key) { return command_projection_error(id, inv, keys, "duplicate_key") }
-            if !keys.contains(key) { return command_projection_error(id, inv, keys, "unknown_key") }
+            if seen.contains(key) { return command_projection_error(envelope_id(id), inv, keys, "duplicate_key") }
+            if !keys.contains(key) { return command_projection_error(envelope_id(id), inv, keys, "unknown_key") }
             seen.push(key.clone())
             if (try value.get(key)).ok() is .Some(field) { projected.field(key, field) }
         }
@@ -274,7 +279,7 @@ priv fn view_result(id: str, inv: Invocation, payload: str, text: str) -> suppor
         let .Ok(parsed) = try std.json.Value.parse(projected.finish()) else { return unsupported(inv) }
         value = parsed
     }
-    let .Ok(envelope) = try ui.redactor([]).success(id, value) else { return unsupported(inv) }
+    let .Ok(envelope) = try ui.redactor([]).success(envelope_id(id), value) else { return unsupported(inv) }
     if inv.format == "json" { return support.line(ui.json_envelope(envelope)) }
     if inv.format == "yaml" {
         let document: Option<str> = try ui.yaml_envelope(envelope)
@@ -521,7 +526,7 @@ fn authored(id: str, inv: Invocation) -> support.Response needs { std.sys.Fs, st
 // Only reconstruct diagnostics whose public coordinates can be established.
 priv fn view_error(id: str, inv: Invocation, error: str, message: str) -> support.Response {
     if inv.format == "text" || inv.format == "table" { return support.failure(message, 1) }
-    let result = support.envelope(id, false, error)
+    let result = support.envelope(envelope_id(id), false, error)
     if inv.format == "json" { return support.Response { text: result, status: 1 } }
     let .Ok(value) = try std.json.Value.parse(result) else { return unsupported(inv) }
     let .Ok(yaml) = try ui.yaml_document(value) else { return unsupported(inv) }
@@ -606,6 +611,11 @@ priv fn validate_view(id: str, inv: Invocation, mut doc: config.Document, root: 
     let remedy = "Fix the reported issue(s), then retry the write. The file was left unchanged."
     let error = "{\"_tag\":\"LandofileWriteValidationError\",\"message\":${std.json.encode(message)},\"remediation\":${std.json.encode(remedy)},\"issues\":[${std.text.join(issues, ",")}],\"file\":${std.json.encode(file)}}"
     view_error(id, inv, error, message)
+}
+
+test "validate envelopes name the app:config entry" {
+    assert envelope_id("app:config:validate") == "app:config"
+    assert envelope_id("app:config") == "app:config"
 }
 
 test "authored selectors isolate keys, quoted segments and array indices" {

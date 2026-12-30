@@ -16,11 +16,21 @@ fn unsupported(inv: Invocation) -> support.Response {
 }
 
 fn canonical(token: str) -> str {
-    for row in aliases().lines() {
-        let names = row.split(" ")
-        if names.contains(token) { return names[0].clone() }
-    }
-    ""
+    spelling_owner(token)
+}
+
+fn finish(inv: Invocation, move response: support.Response) -> support.Response {
+    if inv.json_list && inv.has_jq { return version_conflict(inv) }
+    response
+}
+
+fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
+    let .Some(spec) = load_spec(id) else { return .None }
+    if inv.rest.is_empty() { return .None }
+    let input = parse_command(spec, inv.rest)
+    if input.issue == "unknown" { return .Some(flag_error(id, input.flag, inv)) }
+    if !input.error.is_empty() { return .Some(malformed_flag(id, input.flag, input.issue, inv)) }
+    .None
 }
 
 fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs { WorktreeGit, RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll } {
@@ -37,11 +47,12 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
         return worktree(inv.command, inv)
     }
     if !inv.error.is_empty() {
-        // Selection errors precede conflicts and can contain an unreviewed
-        // flag or environment value. Never serialize it with a projection.
         if !inv.value.is_empty() && (inv.flag == "--json" || inv.has_jq ||
             inv.json_list || !inv.fields.is_empty()) { return unsupported(inv) }
         return selection_error(inv)
+    }
+    if inv.json_list && !inv.help && !inv.has_jq && (inv.version || canonical(inv.command) == "meta:version") {
+        return present(.Keys(["core", "bun", "platform"]), inv)
     }
     if inv.command == "help" && inv.version {
         for arg in args {
@@ -49,31 +60,23 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
             if arg == "-v" || arg == "-V" || arg == "--version" { return flag_error("cli:help", arg, inv) }
         }
     }
-    if inv.has_jq {
-        if canonical(inv.command) != "meta:version" || inv.help || inv.version || !inv.rest.is_empty() {
-            return unsupported(inv)
-        }
-        return version_conflict(inv)
-    }
     if metadata_help(args, inv, host, observation) is .Some(answer) { return answer }
-    if inv.command == "experimental:config:fold" { return fold(inv) }
-    if inv.help && inv.rest.is_empty() && !inv.command.is_empty() && inv.command != "help" &&
-        inv.format == "text" {
+    if inv.help && !inv.command.is_empty() && inv.command != "help" && inv.format == "text" {
         return help(inv.command, inv, host)
+    }
+    if inv.help && !inv.command.is_empty() && inv.command != "help" &&
+        (inv.format == "json" || inv.format == "yaml") {
+        return machine_help(inv.command, inv)
     }
     let id = canonical(inv.command)
     if id == "meta:version" || inv.version && !inv.help && (inv.command.is_empty() || !id.is_empty()) {
-        return print_version(inv, host)
+        return finish(inv, print_version(inv, host))
     }
-    if id == "meta:shellenv" { return shellenv(inv) }
     if id == "app:logs" && inv.format == "ndjson" && !inv.help && inv.rest.len() == 1 {
         let flag = inv.rest[0]
         if unknown_log_flag(flag) { return flag_error(id, flag, inv) }
     }
-    if id == "meta:completion" {
-        if inv.help && inv.format == "text" { return help(inv.command, inv, host) }
-        return completion_script(inv)
-    }
+    if run_registered(id, inv, host) is .Some(response) { return finish(inv, response) }
     if inv.command == "help" || inv.command.is_empty() && (inv.help || inv.rest.is_empty()) {
         if inv.rest.is_empty() && (inv.format == "ndjson" || inv.format == "table") {
             return unsupported_format("cli:help", inv)
@@ -92,34 +95,19 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
     }
     if id == "meta:config" {
         if raw_missing_request(args, inv) { return raw_installation(inv, .MissingView) }
-        return describe_installation(args, inv)
+        return finish(inv, describe_installation(args, inv))
     }
-    if id == "app:config:lint" { return lint(inv) }
-    if id == "app:config" || id == "app:config:validate" { return authored(id, inv) }
-    if id == "meta:templates:describe" { return describe_template(inv, host) }
-    if id == "meta:recipes:list" || id == "meta:recipes:describe" { return recipes(id, inv) }
     if route(key, args) is .Some(status) { return status }
-    if !id.is_empty() { return unsupported(inv) }
+    if !id.is_empty() {
+        if command_flags(id, inv) is .Some(error) { return error }
+        return not_implemented(id, inv)
+    }
     unknown(token, inv)
-}
-
-// These exact cold paths in core/bin/lando.ts ignore renderer configuration.
-priv fn cold(args: Vec<str>, host: ui.Host) -> bool {
-    if args.is_empty() || (host.settings.log_level != "" && host.settings.log_level != "none") { return false }
-    let color = host.settings.color
-    if color != "" && color != "always" && color != "auto" && color != "never" { return false }
-    if args[0] == "completion" || args[0] == "meta:completion" {
-        return args.len() == 1 || args.len() == 2 && !args[1].starts_with("-")
-    }
-    if args.len() != 1 { return false }
-    match args[0] {
-        "version" | "meta:version" | "--version" | "-V" | "-v" | "-h" | "--help" => true,
-        _ => false,
-    }
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll } {
     let args = std.os.args()
+    provide { HostSignals } { HostSignals.install() }
     if args == ["__internal:sdk-worker-v1"] {
         return provide { SdkEvaluator } { SdkEvaluator.worker().to_u8() }
     }
@@ -148,7 +136,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
         let terminal = ui.committer()
         return terminal.commit([ui.line(.Stdout, reply.text)], reply.status)
     }
-    // Discovery owns the protocol stream. Never parse the words being completed.
     if !args.is_empty() && args[0] == "__internal:complete" {
         let installed = provide { EnvironmentNames, InstalledRegistry } { installed_first_word(args) }
         if installed is .Some(reply) {
@@ -156,51 +143,45 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
         }
         return provide { CompletionSymbols, CompletionHost } { discovery.invocation_completion(args, version()) }
     }
-    if args == ["app:cache:refresh", "--format=json"] {
-        return provide { CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost } {
-            static_cache_refresh()
-        }
+    let host = ui.host()
+    let inv = parse(args, host)
+    let installed: Option<support.Response> = provide { EnvironmentNames, InstalledRegistry } {
+        if inv.command == "help" && inv.rest == ["--all"] && inv.format == "text" && inv.error.is_empty() {
+            installed_catalog(inv, host)
+        } else { Option.None }
     }
-    // The selected raw route checks environment names before using any
-    // admitted values. Keep renderer selection from reading ambient settings.
-    let worktree_route = if args.contains("app:worktree:create") || args.contains("app:worktree:list") {
-        let command = parse(args, ui.Host {}).command
-        command == "app:worktree:create" || command == "app:worktree:list"
-    } else { false }
-    let start_preview_route = start_preview_invocation(args)
-    let info_request = app_info_args(args)
-    let host = if !info_request.is_none() || doctor_args(args) || destroy_preview_args(args) || start_preview_route.is_some() || worktree_route || !raw_selection_request(args).is_none() { ui.Host {} } else { ui.host() }
-    if cold(args, host) {
-        host.settings.renderer = ""
-        // Bare help in core/bin/lando.ts uses only the physical stdout width.
-        if args[0] == "-h" || args[0] == "--help" { host.columns = "" }
-    }
-    let installed: Option<support.Response> = if args == ["help", "--all"] || args == ["help", "--all", "--format=text"] {
-        provide { EnvironmentNames, InstalledRegistry } {
-            let inv = parse(args, host)
-            if inv.error.is_empty() { installed_catalog(inv, host) } else { Option.None }
-        }
-    } else { .None }
     let declared = provide { EnvironmentNames, InstalledRegistry } { installed_declaration_help(args, host) }
-    // An unavailable observation leaves ordinary help resolution in charge.
-    let response = if destroy_preview_args(args) {
-        provide { CompletionSymbols } { destroy_preview() }
-    } else if info_request is .Some(services) {
-        provide { CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport } { app_info(services) }
-    } else if doctor_args(args) {
-        provide { EnvironmentNames, DoctorHost, provider.Transport } {
-            doctor_request(args) ?? unsupported(Invocation { format: "json" })
-        }
-    } else if start_preview_route is .Some(request) {
-        provide { EnvironmentNames, CompletionSymbols, StartStateSymbols } { start_preview(request) }
-    } else if (args.len() == 3 || args.len() == 4 && args[2].starts_with("--input=")) && (args[0] == "plugin:inspect" || args[0] == "meta:plugin:inspect") && args[args.len()-1] == "--format=json" {
-        let input: Option<str> = if args.len() == 4 { .Some(args[2].clone()) } else { .None }
-        provide { EnvironmentNames, InstalledRegistry, SdkEvaluator } { inspect_installed_cli(args[1], input) }
-    } else if (args.len() == 4 || args.len() == 5 && args[3].starts_with("--input=")) && (args[0] == "plugin:run" || args[0] == "meta:plugin:run") && args[args.len()-1] == "--format=json" {
-        let input: Option<str> = if args.len() == 5 { .Some(args[3].clone()) } else { .None }
-        provide { EnvironmentNames, InstalledRegistry, SdkEvaluator } { run_installed_cli(args[1], args[2], input) }
-    } else {
-        installed ?? declared ?? provide { EnvironmentNames, RawObservation, WorktreeGit } { dispatch(args, host, .None) }
+    let special: Option<support.Response> = if canonical(inv.command) == "app:cache:refresh" && inv.format == "json" && inv.rest.is_empty() {
+        .Some(finish(inv, provide { CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost } {
+            static_cache_refresh()
+        }))
+    } else if destroy_preview_args(inv) {
+        .Some(provide { CompletionSymbols } { destroy_preview() })
+    } else if app_info_args(inv) is .Some(services) {
+        .Some(provide { CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport } { app_info(services) })
+    } else if doctor_invocation(inv) {
+        .Some(provide { EnvironmentNames, DoctorHost, provider.Transport } {
+            doctor_request(inv) ?? unsupported(inv)
+        })
+    } else if start_preview_invocation(inv) is .Some(request) {
+        .Some(provide { EnvironmentNames, CompletionSymbols, StartStateSymbols } { start_preview(request) })
+    } else if canonical(inv.command) == "meta:plugin:inspect" && inv.format == "json" && !inv.rest.is_empty() && inv.rest.len() <= 2 {
+        let input: Option<str> = if inv.rest.len() == 2 { .Some(inv.rest[1].clone()) } else { .None }
+        .Some(provide { EnvironmentNames, InstalledRegistry, SdkEvaluator } {
+            inspect_installed_cli(inv.rest[0], input)
+        })
+    } else if canonical(inv.command) == "meta:plugin:run" && inv.format == "json" && inv.rest.len() >= 2 && inv.rest.len() <= 3 {
+        let input: Option<str> = if inv.rest.len() == 3 { .Some(inv.rest[2].clone()) } else { .None }
+        .Some(provide { EnvironmentNames, InstalledRegistry, SdkEvaluator } {
+            run_installed_cli(inv.rest[0], inv.rest[1], input)
+        })
+    } else { .None }
+    let response = special ?? installed ?? declared ?? provide { EnvironmentNames, RawObservation, WorktreeGit } {
+        dispatch(args, host, .None)
+    }
+    let caught = provide { HostSignals } { HostSignals.take() }
+    if caught != 0 {
+        response = interrupted(signal_name(caught), inv)
     }
     let terminal = ui.committer()
     if response.silent { return terminal.commit([], response.status) }

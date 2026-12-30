@@ -1,0 +1,251 @@
+namespace lando
+
+@derive(std.Json)
+pub struct FlagSpec {
+    pub name: str,
+    pub kind: str,
+    pub value_type: str = "string",
+    pub char: str = "",
+    pub aliases: Vec<str> = [],
+    pub multiple: bool = false,
+    pub required: bool = false,
+    pub options: Vec<str> = [],
+    pub has_default: bool = false,
+    pub default_text: str = "",
+    pub description: str = "",
+    pub attached: bool = false,
+    pub allow_empty: bool = false,
+    pub min: u64 = 0,
+    pub has_min: bool = false,
+    pub sensitive: bool = false,
+}
+
+@derive(std.Json)
+pub struct ArgSpec {
+    pub name: str,
+    pub required: bool = false,
+    pub multiple: bool = false,
+    pub options: Vec<str> = [],
+    pub description: str = "",
+    pub stdio: str = "",
+    pub ignore_stdin: bool = false,
+    pub sensitive: bool = false,
+}
+
+@derive(std.Json)
+pub struct DeprecationNotice {
+    pub since: str = "",
+    pub severity: str = "warn",
+    pub note: str = "",
+    pub replacement: str = "",
+}
+
+@derive(std.Json)
+pub struct UnavailableNotice {
+    pub summary: str = "",
+    pub remediation: str = "",
+}
+
+@derive(std.Json)
+pub struct CommandSpec {
+    pub id: str,
+    pub spellings: Vec<str> = [],
+    pub summary: str = "",
+    pub hidden: bool = false,
+    pub usage: str = "",
+    pub examples: Vec<str> = [],
+    pub flags: Vec<FlagSpec> = [],
+    pub args: Vec<ArgSpec> = [],
+    pub formats: Vec<str> = [],
+    pub streaming: bool = false,
+    pub tail: str = "none",
+    pub strict: bool = true,
+    pub positional_service: bool = false,
+    pub cold: bool = false,
+    pub result_keys: Vec<str> = [],
+    pub destructive: bool = false,
+    pub deprecation: Option<DeprecationNotice> = .None,
+    pub unavailable: Option<UnavailableNotice> = .None,
+}
+
+pub fn load_spec(id: str) -> Option<CommandSpec> {
+    let data = command_spec(id)
+    if data.is_empty() { return .None }
+    match try std.json.decode<CommandSpec>(data) {
+        .Ok(spec) => .Some(spec),
+        .Err(_) => .None,
+    }
+}
+
+pub fn advertised_formats(spec: CommandSpec) -> Vec<str> {
+    if spec.formats.is_empty() { return ["text", "json", "yaml"] }
+    spec.formats.clone()
+}
+
+pub fn format_allowed(spec: CommandSpec, format: str) -> bool {
+    advertised_formats(spec).contains(format)
+}
+
+priv fn flag_token(spec: FlagSpec, token: str) -> bool {
+    if token == "--${spec.name}" { return true }
+    if !spec.char.is_empty() && token == "-${spec.char}" { return true }
+    for alias in spec.aliases {
+        if token == "--$alias" { return true }
+    }
+    false
+}
+
+priv fn find_flag(spec: CommandSpec, token: str) -> Option<u64> {
+    for i in 0..spec.flags.len() {
+        if flag_token(spec.flags[i], token) { return .Some(i) }
+    }
+    .None
+}
+
+pub struct FlagValue {
+    pub name: str,
+    pub values: Vec<str> = [],
+}
+
+pub struct CommandInput {
+    pub positionals: Vec<str> = [],
+    pub flags: Vec<FlagValue> = [],
+    pub error: str = "",
+    pub flag: str = "",
+    pub issue: str = "",
+}
+
+priv fn CommandInput.set(mut input: CommandInput, name: str, value: str, multiple: bool) {
+    for i in 0..input.flags.len() {
+        if input.flags[i].name == name {
+            if multiple { input.flags[i].values.push(value.clone()) }
+            else { input.flags[i].values = [value.clone()] }
+            return
+        }
+    }
+    input.flags.push(FlagValue { name: name.clone(), values: [value.clone()] })
+}
+
+fn CommandInput.values(input: CommandInput, name: str) -> Vec<str> {
+    for flag in input.flags {
+        if flag.name == name { return flag.values.clone() }
+    }
+    []
+}
+
+pub fn parse_command(spec: CommandSpec, rest: Vec<str>) -> CommandInput {
+    let input = CommandInput {}
+    let i = 0u64
+    while i < rest.len() {
+        let token = rest[i]
+        if token == "--" {
+            for n in i+1..rest.len() { input.positionals.push(rest[n].clone()) }
+            break
+        }
+        i += 1
+        if token == "-" || !token.starts_with("-") {
+            input.positionals.push(token.clone())
+            if spec.tail == "all" || spec.tail == "command" {
+                for n in i..rest.len() { input.positionals.push(rest[n].clone()) }
+                break
+            }
+            continue
+        }
+        let eq = token.find("=") ?? token.len()
+        let name = token[..eq].clone()
+        if name.starts_with("--no-") {
+            let positive = "--${name[5..]}"
+            if find_flag(spec, positive) is .Some(index) && spec.flags[index].kind == "boolean" {
+                input.set(spec.flags[index].name, "false", false)
+                continue
+            }
+        }
+        let .Some(index) = find_flag(spec, name) else {
+            if spec.strict {
+                input.error = "Nonexistent flag: $name"
+                input.flag = name
+                input.issue = "unknown"
+            } else {
+                input.positionals.push(token.clone())
+            }
+            continue
+        }
+        if spec.flags[index].kind == "boolean" {
+            if eq < token.len() {
+                input.error = "--${spec.flags[index].name} has a malformed value."
+                input.flag = spec.flags[index].name.clone()
+                input.issue = "unexpected"
+            } else {
+                input.set(spec.flags[index].name, "true", false)
+            }
+            continue
+        }
+        let attached = eq < token.len()
+        let value = if attached { token[eq+1..].clone() }
+            else if i < rest.len() && !rest[i].starts_with("-") { rest[i].clone() }
+            else { "" }
+        if !attached && !value.is_empty() { i += 1 }
+        if value.is_empty() && !spec.flags[index].allow_empty {
+            input.error = "--${spec.flags[index].name} has a malformed value."
+            input.flag = spec.flags[index].name.clone()
+            input.issue = "missing"
+            continue
+        }
+        if !spec.flags[index].options.is_empty() && !spec.flags[index].options.contains(value) {
+            input.error = "--${spec.flags[index].name} has a malformed value."
+            input.flag = spec.flags[index].name.clone()
+            input.issue = "invalid_option"
+            continue
+        }
+        input.set(spec.flags[index].name, value, spec.flags[index].multiple)
+    }
+    input
+}
+
+fn absorb_subcommands(mut inv: Invocation) {
+    if inv.command.is_empty() { return }
+    let token = inv.command.clone()
+    let taken = 0u64
+    let best = ""
+    for i in 0..inv.rest.len() {
+        if inv.rest[i].starts_with("-") || inv.rest[i] == "-" { break }
+        token = "$token:${inv.rest[i]}"
+        if !canonical(token).is_empty() {
+            taken = i + 1
+            best = token.clone()
+        }
+    }
+    if taken == 0 { return }
+    inv.command = best
+    let rest: Vec<str> = []
+    for i in taken..inv.rest.len() { rest.push(inv.rest[i].clone()) }
+    inv.rest = rest
+}
+
+test "generated specs cover the static catalog" {
+    let rows = aliases().lines()
+    assert rows.len() >= 119
+    let start = load_spec("app:start") ?? CommandSpec { id: "" }
+    assert start.id == "app:start" && start.spellings.contains("start")
+    assert start.formats.contains("ndjson") && !start.formats.contains("table")
+    assert !parse_command(start, ["--dry-run", "--service", "web", "--service=db"]).values("dry-run").is_empty()
+    assert parse_command(start, ["--service", "web", "--service=db"]).values("service") == ["web", "db"]
+    let missing = parse_command(start, ["--service"])
+    assert missing.issue == "missing" && missing.flag == "service"
+    let unknown = parse_command(start, ["--no-service"])
+    assert unknown.issue == "unknown" && unknown.flag == "--no-service"
+    let unexpected = parse_command(start, ["--dry-run=1"])
+    assert unexpected.issue == "unexpected"
+}
+
+test "multiword heads join to the longest catalogued command" {
+    let inv = parse(["app", "config", "describe", "--format=json"], ui.Host {})
+    absorb_subcommands(mut inv)
+    assert canonical(inv.command) == "app:config:describe" && inv.format == "json"
+    let recipes = parse(["recipes", "list", "--format=table"], ui.Host {})
+    absorb_subcommands(mut recipes)
+    assert canonical(recipes.command) == "meta:recipes:list" && recipes.format == "table"
+    let exec = parse(["exec", "echo", "hi"], ui.Host {})
+    absorb_subcommands(mut exec)
+    assert canonical(exec.command) == "app:exec" && exec.rest == ["echo", "hi"]
+}
