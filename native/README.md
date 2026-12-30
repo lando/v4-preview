@@ -480,3 +480,21 @@ the empty inventory before linking and the singleton Landofile inventory
 at settlement. Its lock coordinates native initializers. An uncertain
 post-link result leaves the visible file for inspection. The route has no
 managed-file journal and does not run a provider or recipe code.
+
+The same one-file initialization is available for `toolbox`, `fastapi`,
+`jekyll`, and `node-ts`. Use an empty, owned current directory, `--yes`,
+and JSON output. The CLI writes the pinned bundled Landofile with its
+original expressions and service declarations. Initialization leaves service
+startup and project-specific application files to subsequent steps.
+
+`lando create drupal-module my-module --yes --format=json` publishes one
+bundled `.info.yml` file in a new child directory of an owned parent. Add
+`--dry-run` to preview it. The default machine name is `my_module`. Override
+it with `--project=custom_machine`. This Linux publisher requires a missing
+child directory, including for preview, and existing-project `--add` is
+unavailable.
+
+`python3 -B native/test-stock-publication.py --native` runs the Linux fixture
+tests after the release build. Its optional compiled comparison runs in the
+private template oracle supervisor with the pinned executable and compares
+stdout, receipts, file bytes and modes at the same synthetic paths.

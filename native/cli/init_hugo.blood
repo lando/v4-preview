@@ -31,8 +31,12 @@ fn bundled_init_request(args: Vec<str>) -> Option<BundledInit> {
         } else { return .None }
     }
     // Without a positional destination, --name would also select a path.
-    if yes && json && (recipe == "hugo" && positional ||
-        recipe == "empty" && destination == "." && (positional || name.is_empty())) {
+    let allowed = match templates.stock_init_target(recipe) {
+        .Some(.GeneratedHugo) => positional,
+        .Some(.EmptyDirectory) => destination == "." && (positional || name.is_empty()),
+        .None => false,
+    }
+    if yes && json && allowed {
         return .Some(BundledInit { recipe, destination, name })
     }
     .None

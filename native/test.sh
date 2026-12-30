@@ -11,7 +11,8 @@ python3 test-recipes.py "$@"
 if [[ $(uname -s) == Linux ]]; then
     python3 -B test-create-hugo.py
     python3 -B test-init-empty.py
+    python3 -B test-stock-publication.py --native
 else
-    printf "%s\n" "Skipped Hugo and empty init publication fixtures on non-Linux host (Linux publisher required)."
+    printf "%s\n" "Skipped native template publication fixtures on non-Linux host (Linux publisher required)."
 fi
 python3 test-routing.py

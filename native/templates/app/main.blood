@@ -205,15 +205,20 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     provide { Publication } { return run(std.os.args()) }
 }
 
-// Closed bundled route. Format and confirmation may appear in any order
-// after the destination. The starter and destination positions stay explicit.
-pub fn owned_hugo_create(args: Vec<str>) -> Option<bool> {
-    if args.len() < 5 || args.len() > 7 { return .None }
-    if (args[0] != "create" && args[0] != "apps:create") || args[1] != "hugo" ||
+pub struct OwnedCreate { request: Request }
+
+// Only bundled declarations that render ordinary files without a Landofile.
+// The explicit missing child destination never falls back to existing-project apply.
+pub fn owned_bundled_create(args: Vec<str>) -> Option<OwnedCreate> {
+    if args.len() < 5 || args.len() > 9 { return .None }
+    let id = args[1]
+    if (args[0] != "create" && args[0] != "apps:create") ||
+        (id != "hugo" && id != "drupal-module") ||
         !valid_instance(args[2]) || args[2].len() > 63 { return .None }
     let yes = false
     let json = false
     let dry = false
+    let project = ""
     let i = 3u64
     while i < args.len() {
         let arg = args[i]
@@ -222,15 +227,28 @@ pub fn owned_hugo_create(args: Vec<str>) -> Option<bool> {
         else if !dry && arg == "--dry-run" { dry = true }
         else if !json && (arg == "--format=json" || arg == "-j") { json = true }
         else if !json && arg == "--format" && i < args.len() && args[i] == "json" { json = true; i += 1 }
+        else if id == "drupal-module" && project.is_empty() && arg.starts_with("--project=") &&
+            arg.len() > 10 { project = arg[10..arg.len()].clone() }
+        else if id == "drupal-module" && project.is_empty() && arg == "--project" &&
+            i < args.len() && !args[i].is_empty() && !args[i].starts_with("-") {
+            project = args[i].clone()
+            i += 1
+        }
         else { return .None }
     }
-    if yes && json { .Some(dry) } else { .None }
+    if !yes || !json { return .None }
+    let name = args[2]
+    if id == "drupal-module" && project.is_empty() { project = module_default(name) }
+    .Some(OwnedCreate { request: Request {
+        id: id.clone(), instance: name.clone(), destination: name.clone(),
+        project, node: "", redis: "", database: "", dry
+    } })
 }
 
-pub fn run_owned_hugo(args: Vec<str>, dry: bool) -> u8 needs { Publication, std.sys.Stdio } {
+pub fn run_owned_bundled_create(route: OwnedCreate) -> u8 needs { Publication, std.sys.Stdio } {
     let fmt = Format { json: true, command: "apps:create" }
-    if owned_hugo_create(args) != .Some(dry) { return usage(fmt) }
-    let request = hugo_request(args[2], dry)
+    let request = route.request
+    if request.id == "drupal-module" && !valid_module(request.project) { return invalid_project(fmt) }
     create(request, fmt, false, true)
 }
 
