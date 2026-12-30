@@ -133,6 +133,16 @@ fn CommandInput.values(input: CommandInput, name: str) -> Vec<str> {
     []
 }
 
+priv fn whole_integer(text: str) -> bool {
+    if text.is_empty() { return false }
+    let i = if text.byte(0) == 45 { 1u64 } else { 0u64 }
+    if i == text.len() { return false }
+    for n in i..text.len() {
+        if !std.text.is_ascii_digit(text.byte(n)) { return false }
+    }
+    true
+}
+
 pub fn parse_command(spec: CommandSpec, rest: Vec<str>) -> CommandInput {
     let input = CommandInput {}
     let i = 0u64
@@ -153,6 +163,7 @@ pub fn parse_command(spec: CommandSpec, rest: Vec<str>) -> CommandInput {
         }
         let eq = token.find("=") ?? token.len()
         let name = token[..eq].clone()
+        if !input.error.is_empty() { continue }
         if name.starts_with("--no-") {
             let positive = "--${name[5..]}"
             if find_flag(spec, positive) is .Some(index) && spec.flags[index].kind == "boolean" {
@@ -188,13 +199,40 @@ pub fn parse_command(spec: CommandSpec, rest: Vec<str>) -> CommandInput {
         if value.is_empty() && !spec.flags[index].allow_empty {
             input.error = "--${spec.flags[index].name} has a malformed value."
             input.flag = spec.flags[index].name.clone()
-            input.issue = "missing"
+            input.issue = if attached { "empty" } else { "missing" }
             continue
+        }
+        if spec.flags[index].value_type == "integer" && !whole_integer(value) {
+            input.error = "--${spec.flags[index].name} has a malformed value."
+            input.flag = spec.flags[index].name.clone()
+            input.issue = "invalid_integer"
+            continue
+        }
+        if spec.flags[index].value_type == "integer" && spec.flags[index].has_min {
+            let parsed = std.num.parse_i64(value) ?? -1
+            if parsed < 0 || parsed.to_u64() < spec.flags[index].min {
+                input.error = "--${spec.flags[index].name} has a malformed value."
+                input.flag = spec.flags[index].name.clone()
+                input.issue = "invalid_integer"
+                continue
+            }
         }
         if !spec.flags[index].options.is_empty() && !spec.flags[index].options.contains(value) {
             input.error = "--${spec.flags[index].name} has a malformed value."
             input.flag = spec.flags[index].name.clone()
             input.issue = "invalid_option"
+            continue
+        }
+        let repeated = false
+        if !spec.flags[index].multiple {
+            for flag in input.flags {
+                if flag.name == spec.flags[index].name && !flag.values.is_empty() { repeated = true }
+            }
+        }
+        if repeated {
+            input.error = "--${spec.flags[index].name} has a malformed value."
+            input.flag = spec.flags[index].name.clone()
+            input.issue = "repeated"
             continue
         }
         input.set(spec.flags[index].name, value, spec.flags[index].multiple)
@@ -253,6 +291,12 @@ test "generated specs cover the static catalog" {
     assert unknown.issue == "unknown" && unknown.flag == "--no-service"
     let unexpected = parse_command(start, ["--dry-run=1"])
     assert unexpected.issue == "unexpected"
+    let logs = load_spec("app:logs") ?? CommandSpec { id: "" }
+    assert parse_command(logs, ["--tail"]).issue == "missing"
+    assert parse_command(load_spec("app:logs") ?? CommandSpec { id: "" }, ["--tail="]).issue == "empty"
+    assert parse_command(load_spec("app:logs") ?? CommandSpec { id: "" }, ["--tail=12x"]).issue == "invalid_integer"
+    assert parse_command(load_spec("app:logs") ?? CommandSpec { id: "" }, ["--tail", "5", "--tail", "6"]).issue == "repeated"
+    assert parse_command(load_spec("app:logs") ?? CommandSpec { id: "" }, ["--tail", "--format=json"]).issue == "missing"
 }
 
 test "multiword heads join to the longest catalogued command" {
