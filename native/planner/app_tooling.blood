@@ -196,37 +196,26 @@ pub fn effective_tooling_value(ctx: PlannerContext, document: Document, drafts: 
         provenance_fields.push((name.clone(), authored_provenance(name, task, file)))
     }
     let connection_fields = Vec.new<(str, std.json.Value)>()
-    let client_names = Vec.new<str>()
-    for draft in drafts.clone() {
-        for entry in draft.connection_clients.clone() {
-            let seen = false
-            for name in client_names.clone() { if name == entry.0 { seen = true } }
-            if !seen { client_names.push(entry.0.clone()) }
-        }
-    }
-    client_names.sort()
-    let primary = primary_service_name(document.clone())
-    for name in client_names {
+    for name in task_names.clone() {
         if document.tooling.contains(name.clone()) { continue }
-        let winner: Option<str> = .None
-        for draft in drafts {
-            let owns = false
-            for entry in draft.connection_clients.clone() {
-                if entry.0 == name { owns = true }
-            }
-            if !owns { continue }
-            match winner.clone() {
-                .None => winner = .Some(draft.name.clone()),
-                .Some(current) => {
-                    let take = (draft.name == primary && current != primary) || (current != primary && draft.name < current)
-                    if take { winner = .Some(draft.name.clone()) }
-                },
+        let services = contributors.get(name.clone()) ?? []
+        if services.len() == 0 { continue }
+        let winner = services[0]
+        if services.len() > 1 {
+            let primary = primary_service_name(document.clone())
+            let winner_name = drafts[winner].name.clone()
+            for index in services.clone() {
+                let candidate = drafts[index].name.clone()
+                let take = (candidate == primary && winner_name != primary) || (winner_name != primary && candidate < winner_name)
+                if take { winner = index; winner_name = candidate }
             }
         }
-        match winner {
-            .Some(service) => connection_fields.push((name.clone(), json_str(service))),
-            .None => {},
+        let draft = drafts[winner]
+        let owns = false
+        for entry in draft.connection_clients.clone() {
+            if entry.0 == name { owns = true }
         }
+        if owns { connection_fields.push((name.clone(), json_str(draft.name.clone()))) }
     }
     let launcher_fields = Vec.new<(str, std.json.Value)>()
     for draft in drafts.clone() {

@@ -23,7 +23,7 @@ fn redis_unused_creds(name: str, config: ServiceConfig) -> Option<Issue> {
 }
 
 fn apply_redis_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
-    let port = match draft.planned_port { .Some(value) => port_number(value), .None => REDIS_DEFAULT_PORT }
+    let port = draft_port_number(draft, REDIS_DEFAULT_PORT)
     let password: Option<plan.EnvironmentValue> = match draft.config.creds.clone() {
         .Some(creds) => match creds.password.clone() {
             .Some(raw) => json_env_value(raw),
@@ -37,7 +37,7 @@ fn apply_redis_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     if config.command is .Some(_) {
         draft.command = draft.authored_command.clone()
         draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-            daemon: "Redis", port: take_port(draft), setting: "--port ${port}".clone(),
+            daemon: "Redis".clone(), port: port_value(port), setting: "--port ${port}".clone(),
         } })
     } else {
         let argv = Vec.new<str>()
@@ -106,10 +106,10 @@ fn redis_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     draft.plan_type = "redis"
     draft.service_type_id = reference_type.type_id.clone()
     draft.base = "lando"
-    match require_port(draft.name.clone(), port.to_i64()) {
-        .Ok(checked) => draft.planned_port = .Some(checked),
-        .Err(issue) => return .Err(issue),
+    let planned = match require_port(name.clone(), port.to_i64()) {
+        .Ok(value) => value, .Err(issue) => return .Err(issue),
     }
+    draft.planned_port = .Some(planned)
     draft.app_mount_target = .None
     draft.image_identity = data_home_identity(reference_type.clone(), draft.config.image.clone(), data_root_identity([]))
     let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
@@ -131,12 +131,12 @@ fn redis_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
         },
         .None => {},
     }
-    draft.key_value_endpoint = .Some(plan.KeyValueEndpoint { scheme: .Redis, port: take_port(draft) })
+    draft.key_value_endpoint = .Some(plan.KeyValueEndpoint { scheme: .Redis, port: planned })
     if draft.config.persist == .Some(false) && draft.config.home is .None {
         draft.config.home = .Some(.Bool { value: false })
     }
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "tcp", port: take_port(draft), name: name.clone(), primary: true,
+        protocol: "tcp".clone(), port: planned, name: name.clone(), primary: true,
     })
     prepare_authored_process(port, mut draft)
     register_data_features(mut draft, REDIS_FEATURE_ID.clone(), apply_redis_feature)
@@ -145,9 +145,7 @@ fn redis_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
 }
 
 fn redis_types() -> Vec<TypeDef> { data_type_defs("redis".clone(), REDIS_DEFAULT_PORT, data_root_identity([])) }
-fn redis_claims() -> Vec<str> { ["creds".clone(), "persist".clone(), "extraArgs".clone()] }
+fn redis_claims() -> Vec<str> { ["creds".clone(), "persist".clone(), "extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
 pub fn redis_family() -> Family {
     Family { id: "redis", types: redis_types, claims: redis_claims, resolve: redis_family_resolve }
 }
-
-

@@ -776,10 +776,7 @@ pub struct AllowedFields {
 
 pub fn validate_data_fields(name: str, config: ServiceConfig, allowed: AllowedFields) -> Option<Issue> {
     if !allowed.extra_args && config.extra_args.len() > 0 { return .Some(data_refuse(name, "extraArgs")) }
-    if config.healthcheck is .Some(_) { return .Some(data_refuse(name, "healthcheck")) }
-    if config.readiness is .Some(_) { return .Some(data_refuse(name, "readiness")) }
     if config.endpoints is .Some(_) { return .Some(data_refuse(name, "endpoints")) }
-    if config.home is .Some(_) { return .Some(data_refuse(name, "home")) }
     if config.dotenv is .Some(_) { return .Some(data_refuse(name, "dotenv")) }
     if config.shm_size is .Some(_) { return .Some(data_refuse(name, "shm_size")) }
     if config.tls is .Some(_) { return .Some(data_refuse(name, "tls")) }

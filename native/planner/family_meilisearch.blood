@@ -5,7 +5,7 @@ const MEILISEARCH_DATA: str = "/meili_data"
 const MEILISEARCH_FEATURE_ID: str = "service-lando.meilisearch"
 
 fn apply_meilisearch_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
-    let port = match draft.planned_port { .Some(value) => port_number(value), .None => MEILISEARCH_DEFAULT_PORT }
+    let port = draft_port_number(draft, MEILISEARCH_DEFAULT_PORT)
     env_text(mut draft, "MEILI_MASTER_KEY", DATA_DEFAULT_PASSWORD.clone())
     env_text(mut draft, "MEILI_NO_ANALYTICS", "true")
     env_text(mut draft, "MEILI_ENV", "development")
@@ -41,10 +41,10 @@ fn meilisearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut d
     draft.plan_type = "meilisearch"
     draft.service_type_id = reference_type.type_id.clone()
     draft.base = "lando"
-    match require_port(draft.name.clone(), port.to_i64()) {
-        .Ok(checked) => draft.planned_port = .Some(checked),
-        .Err(issue) => return .Err(issue),
+    let planned = match require_port(name.clone(), port.to_i64()) {
+        .Ok(value) => value, .Err(issue) => return .Err(issue),
     }
+    draft.planned_port = .Some(planned)
     draft.app_mount_target = .None
     draft.image_identity = data_home_identity(reference_type.clone(), draft.config.image.clone(), data_root_identity([]))
     let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
@@ -53,7 +53,7 @@ fn meilisearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut d
     }
     draft.artifact = .Some(ref_artifact(ref_value))
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "http", port: take_port(draft), name: name.clone(), primary: true,
+        protocol: "http".clone(), port: planned, name: name.clone(), primary: true,
     })
     prepare_authored_process(port, mut draft)
     register_data_features(mut draft, MEILISEARCH_FEATURE_ID.clone(), apply_meilisearch_feature)
@@ -62,9 +62,7 @@ fn meilisearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut d
 }
 
 fn meilisearch_types() -> Vec<TypeDef> { data_type_defs("meilisearch".clone(), MEILISEARCH_DEFAULT_PORT, data_root_identity([])) }
-fn meilisearch_claims() -> Vec<str> { ["extraArgs".clone()] }
+fn meilisearch_claims() -> Vec<str> { ["extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
 pub fn meilisearch_family() -> Family {
     Family { id: "meilisearch", types: meilisearch_types, claims: meilisearch_claims, resolve: meilisearch_family_resolve }
 }
-
-
