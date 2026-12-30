@@ -42,12 +42,19 @@ const nameIssue = (
     if (isPhpExtensionName(name) && suite !== undefined) {
       const unavailable = phpExtensionUnavailableOnDebian(name, version, suite);
       if (unavailable !== undefined) {
+        const alternatives = versions.filter(
+          (other) => phpExtensionUnavailableOnDebian(name, other, suite) === undefined,
+        );
+        const alternativeText =
+          alternatives.length > 0
+            ? `, or set type to a version that has it: ${alternatives.map((other) => `php:${other}`).join(", ")}`
+            : "";
         return new ServiceConfigIssue(
           path,
           `The PHP extension "${name}" is not available on PHP ${version} with Debian ${suite}.`,
           {
             reason: "extensions.unsupported-version",
-            suggestion: `Remove "${name}". ${unavailable}`,
+            suggestion: `Remove "${name}"${alternativeText}. ${unavailable}`,
           },
         );
       }

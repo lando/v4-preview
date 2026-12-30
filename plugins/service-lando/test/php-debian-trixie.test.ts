@@ -323,7 +323,11 @@ describe("PHP PECL pins that GCC 14 rejects on PHP 8.6", () => {
               path: ["extensions", 0],
               reason: "extensions.unsupported-version",
               message: `The PHP extension "${name}" is not available on PHP 8.6 with Debian trixie.`,
-              suggestion: expect.stringContaining("GCC 14"),
+              suggestion: expect.stringMatching(
+                new RegExp(
+                  `^Remove "${name}", or set type to a version that has it: php:8\\.1, php:8\\.2, php:8\\.3, php:8\\.4, php:8\\.5\\. .*GCC 14`,
+                ),
+              ),
             }),
           ],
         }),
