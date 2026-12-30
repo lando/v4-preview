@@ -32,11 +32,6 @@ priv fn fail_json(err: Error) -> u8 needs { std.sys.Stdio } {
 
 priv fn fail_issues(file: str, issues: Vec<Issue>) -> u8 needs { std.sys.Stdio } {
     if issues.len() == 1 { return fail_json(issue_error(issues[0])) }
-    let same = true
-    for issue in issues {
-        if issue.tag != "LandofileValidationError" { same = false }
-    }
-    if same { return fail_json(issue_error(issues[0])) }
     let n = issues.len()
     let body = "{\"tag\":\"LandofileLoadError\",\"message\":\"Landofile loading failed with $n problems.\",\"file\":"
     body.push(std.json.encode(file))

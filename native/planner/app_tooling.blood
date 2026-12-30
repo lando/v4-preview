@@ -162,7 +162,7 @@ pub fn effective_tooling_value(ctx: PlannerContext, document: Document, drafts: 
         }
         let winner = services[0]
         if services.len() > 1 {
-            let primary = primary_service_name(document.clone())
+            let primary = primary_service_name(document)
             let winner_name = drafts[winner].name.clone()
             for index in services.clone() {
                 let candidate = drafts[index].name.clone()
@@ -209,7 +209,7 @@ pub fn effective_tooling_value(ctx: PlannerContext, document: Document, drafts: 
     for name in client_names {
         if document.tooling.contains(name.clone()) { continue }
         let winner: Option<str> = .None
-        for draft in drafts.clone() {
+        for draft in drafts {
             let owns = false
             for entry in draft.connection_clients.clone() {
                 if entry.0 == name { owns = true }

@@ -46,7 +46,6 @@ fn rabbitmq_distribution_port(name: str, environment: Map<str, std.json.Value>, 
             else if distribution == 4369 { "EPMD" }
             else if distribution == 15672 { "management UI" }
             else { "Prometheus" }
-        let path_key = if authored is .None { "port" } else { "environment" }
         let issue = if authored is .None {
             let path = Vec.new<str>()
             path.push("services"); path.push(name.clone()); path.push("port")

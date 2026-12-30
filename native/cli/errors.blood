@@ -208,10 +208,29 @@ fn flag_error(command: str, flag: str, inv: Invocation) -> support.Response {
 
 fn malformed_flag(command: str, flag: str, issue: str, inv: Invocation) -> support.Response {
     let option = "--$flag"
+    let spec = load_spec(command)
     let remedy = if issue == "unexpected" { "Do not supply a value for $option." }
         else if issue == "repeated" { "Supply $option only once." }
-        else if issue == "invalid_integer" { "Supply $option with a whole integer." }
-        else if issue == "invalid_option" { "Supply $option with one of its declared values." }
+        else if issue == "invalid_integer" {
+            let bound = ""
+            if spec is .Some(row) {
+                for item in row.flags {
+                    if item.name == flag && item.has_min { bound = " of at least ${item.min}" }
+                }
+            }
+            "Supply $option with a whole integer$bound."
+        } else if issue == "invalid_option" {
+            let choices = ""
+            if spec is .Some(row) {
+                for item in row.flags {
+                    if item.name == flag && !item.options.is_empty() {
+                        choices = std.text.join(item.options, ", ")
+                    }
+                }
+            }
+            if choices.is_empty() { "Supply $option with one of its declared values." }
+            else { "Supply $option with one of: $choices." }
+        }
         else { "Supply a non-empty value for $option." }
     Diagnostic {
         command: command.clone(), tag: "MalformedCliFlagValueError",
