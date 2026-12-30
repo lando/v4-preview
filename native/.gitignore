@@ -6,3 +6,4 @@
 __pycache__/
 /cli/catalog.blood
 /helper-payload/payload.c
+/setup/nft-pins.blood

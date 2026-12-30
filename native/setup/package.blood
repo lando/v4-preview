@@ -11,5 +11,7 @@ Package {
         Dep { name: "fetch", caps: [], allow_ffi: true }
         Dep { name: "acquire", caps: [], allow_ffi: true }
         Dep { name: "support", caps: [] }
+        Dep { name: "tar", source: .Blood }
+        Dep { name: "xz", source: .Blood }
     ]
 }

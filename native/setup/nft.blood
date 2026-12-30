@@ -1,0 +1,174 @@
+namespace setup
+
+struct NftPackage { url: str, sha256: str, size: u64, filename: str }
+struct NftMember { name: str, contents: NftMemberContents }
+enum NftMemberContents { File(Vec<u8>), Alias(str) }
+
+const NFT_REMEDIATION: str = "Run `lando setup` so Lando can provision nft into the managed runtime, then retry. Do not set network_backend=pasta — this Podman only accepts netavark."
+const NFT_MARKER: str = ".nft.version"
+const NFT_WRAPPER: str = r#"#!/bin/sh
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export LD_LIBRARY_PATH="$HERE/../lib/nft${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$HERE/../lib/nft/nft" "$@"
+"#
+
+fn nft_failure(message: str) -> Failure { unavailable(message, NFT_REMEDIATION.clone()) }
+
+fn nft_deb_data(bytes: [u8]) -> Option<Vec<u8>> {
+    if bytes.len() < 8 || bytes[0..8] != b"!<arch>\n" { return .None }
+    let offset = 8u64
+    while bytes.len() - offset >= 60 {
+        let head = bytes[offset..offset + 60]
+        if head[58..60] != b"`\n" { return .None }
+        let name = (std.text.from_utf8_slice(head[0..16]) ?? return .None).trim()
+        let size = std.text.parse_u64((std.text.from_utf8_slice(head[48..58]) ?? return .None).trim()) ?? return .None
+        let start = offset + 60
+        if size > bytes.len() - start { return .None }
+        let end = start + size
+        if name == "data.tar.xz" || name == "data.tar.xz/" {
+            return try xz.decompress(bytes[start..end], 64 * 1024 * 1024)
+        }
+        if end == bytes.len() { break }
+        offset = end + size % 2
+    }
+    .None
+}
+
+fn nft_library(name: str) -> bool {
+    for prefix in ["libnftables.so", "libnftnl.so", "libmnl.so", "libgmp.so", "libjansson.so",
+        "libxtables.so", "libedit.so", "libtinfo.so", "libbsd.so", "libmd.so"] {
+        if name.starts_with(prefix) { return true }
+    }
+    false
+}
+
+fn nft_members(bytes: [u8]) -> Vec<NftMember> fails { tar.Error } {
+    let reader = tar.Reader.new()
+    reader.push(bytes)
+    reader.finish()
+    let entries = Vec.new<NftMember>()
+    let current: Option<tar.Header> = .None
+    let payload = Vec.new<u8>()
+    loop {
+        match reader.next()? {
+            .Entry { header } => {
+                let name = std.path.file_name(header.path) ?? ""
+                if nft_library(name) || (name == "nft" && header.path.ends_with("/sbin/nft")) {
+                    current = .Some(header)
+                    payload = Vec.new<u8>()
+                }
+            },
+            .Data { at, len } => {
+                if current.is_some() {
+                    for byte in reader.buffer()[at..at + len] { payload.push(byte) }
+                }
+            },
+            .EntryEnd => {
+                if current is .Some(header) {
+                    let name = std.path.file_name(header.path) ?? ""
+                    if header.kind is .Regular {
+                        entries.push(NftMember { name, contents: .File(payload.clone()) })
+                    } else if header.kind is .Symlink && nft_library(name) {
+                        let target = std.path.file_name(header.link) ?? ""
+                        if nft_library(target) { entries.push(NftMember { name, contents: .Alias(target) }) }
+                    }
+                }
+                current = .None
+            },
+            .End | .NeedMore => break,
+        }
+    }
+    reader.expect_end()?
+    entries
+}
+
+fn nft_fetch(paths: state.Paths, pin: NftPackage) -> Result<Vec<NftMember>, Failure>
+    needs { acquire.Sources, std.sys.Fs } {
+    let result = try acquire.Sources.file(acquire.Input {
+        store: acquire.Store { user_cache_root: paths.roots.user_cache_root.clone(), user_data_root: paths.roots.user_data_root.clone() },
+        url: pin.url.clone(), sha256: pin.sha256.clone(),
+    })
+    let snapshot = match move result {
+        .Ok(snapshot) => snapshot,
+        .Err(error) => return .Err(nft_failure("Failed to acquire nft helper package ${pin.filename}: $error.")),
+    }
+    defer acquire.Sources.release(move snapshot)
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(snapshot.path, pin.size) else {
+        return .Err(nft_failure("Could not read the verified nft package ${pin.filename}."))
+    }
+    if bytes.len() != pin.size {
+        return .Err(nft_failure("The nft package ${pin.filename} has an unexpected size."))
+    }
+    let .Some(tar_bytes) = nft_deb_data(bytes.view_of()) else {
+        return .Err(nft_failure("Failed to decompress nft helper package ${pin.filename}."))
+    }
+    match try nft_members(tar_bytes.view_of()) {
+        .Ok(entries) => .Ok(entries),
+        .Err(_) => .Err(nft_failure("Failed to extract nft helper package ${pin.filename}.")),
+    }
+}
+
+fn nft_runs(path: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if !((try std.sys.Fs.stat(path)) is .Ok(info) && info.kind is .File && (info.mode & 0o111u16) != 0) {
+        return false
+    }
+    let output = run_capture(path, ["--version"], 30_000_000_000) ?? return false
+    output.status is .Code { code: 0 } && !(output.stdout.is_empty() && output.stderr.is_empty())
+}
+
+fn nft_usable(paths: state.Paths) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let lib = std.path.join(paths.runtime_dir, "lib/nft")
+    let entries = std.sys.Fs.list(lib) ?? return false
+    let names = Vec.new<str>()
+    for entry in entries { names.push(entry.name.clone()) }
+    if !names.contains("nft") { return false }
+    for name in names {
+        let bytes = std.sys.Fs.read_regular_bounded(std.path.join(lib, name), 64 * 1024 * 1024) ?? return false
+        for needed in nft_elf_needed(bytes.view_of()) {
+            let found = for candidate in names {
+                if candidate == needed || candidate.starts_with("$needed.") { break true }
+            } else { false }
+            if !found { return false }
+        }
+    }
+    nft_runs(std.path.join(paths.runtime_bin_dir, "nft"))
+}
+
+fn ensure_nft(paths: state.Paths, platform: str) -> Result<(), Failure>
+    needs { acquire.Sources, std.sys.Fs, std.sys.Process, std.sys.Env, state.StateHost } {
+    let bin = paths.runtime_bin_dir
+    let marker = std.path.join(bin, NFT_MARKER.clone())
+    if nft_usable(paths) && (!(std.sys.Fs.exists(marker) ?? false) ||
+        read_owned_text(bin, NFT_MARKER.clone(), 128).map({ move value => value.trim() }) == .Some(NFT_VERSION.clone())) {
+        return .Ok(())
+    }
+    let packages = nft_packages(platform)
+    if packages.is_empty() { return .Err(nft_failure("No pinned nft helper packages for $platform.")) }
+    let files = Map.new<str, Vec<u8>>()
+    for pin in packages {
+        let members = nft_fetch(paths, pin)?
+        let package_files = Map.new<str, Vec<u8>>()
+        for member in members {
+            if member.contents is .File(bytes) {
+                package_files.insert(member.name.clone(), bytes.clone())
+                files.insert(member.name.clone(), bytes.clone())
+            }
+        }
+        for member in members {
+            if member.contents is .Alias(target) && package_files.get_cloned(target) is .Some(bytes) {
+                files.insert(member.name.clone(), bytes)
+            }
+        }
+    }
+    if !files.contains("nft") { return .Err(nft_failure("Pinned nft packages did not contain /usr/sbin/nft.")) }
+    let lib = std.path.join(paths.runtime_dir, "lib/nft")
+    for name in files.keys() {
+        let bytes = files.get_cloned(name) ?? return .Err(nft_failure("The nft package payload is incomplete."))
+        publish_owned(lib, 0o755, name, bytes, if name == "nft" { 0o755u32 } else { 0o644u32 })?
+    }
+    publish_owned(bin, 0o755, "nft", std.bytes.of_str(NFT_WRAPPER), 0o755)?
+    if !nft_usable(paths) {
+        return .Err(nft_failure("Installed nft helper is missing bundled loader libraries or failed `nft --version`."))
+    }
+    publish_owned(bin, 0o755, NFT_MARKER.clone(), std.bytes.of_str("${NFT_VERSION}\n"), 0o644)
+}

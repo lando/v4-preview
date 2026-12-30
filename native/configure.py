@@ -30,7 +30,9 @@ def stage_member(name, source=None):
     if name == "config":
         pin = '    toolchain: "0.0.26"\n'
         manifest = files["package.blood"]
-        if manifest.count(pin) != 1 or (source / "package.lock").read_bytes() != Path("package.lock").read_bytes():
+        def yaml_lock(path):
+            return re.search(r'LockedDep \{\n *name: "yaml"\n[^}]+\}', path.read_text())[0]
+        if manifest.count(pin) != 1 or yaml_lock(source / "package.lock") != yaml_lock(Path("package.lock")):
             raise SystemExit("Review config toolchain and dependency lock")
         files["package.blood"] = manifest.replace(pin, "")
     if name == "templates":
@@ -94,6 +96,21 @@ def literal(text):
         raise SystemExit("Unsafe catalog string delimiter")
     return 'r#"' + text + '"#'
 
+if Path("setup/nft.blood").is_file():
+    nft = json.loads(Path("../plugins/provider-lando/nft-versions.json").read_text())
+    with open("setup/nft-pins.blood", "w") as out:
+        print("namespace setup", file=out)
+        print("const NFT_VERSION: str = " + literal(nft["toolVersion"]), file=out)
+        print("fn nft_packages(platform: str) -> Vec<NftPackage> { match platform {", file=out)
+        for platform, packages in nft["packages"].items():
+            print(f"    {literal(platform)} => [", file=out)
+            for entry in packages:
+                print("        NftPackage { " + ", ".join([
+                    "url: " + literal(entry["url"]), "sha256: " + literal(entry["sha256"]),
+                    "size: " + str(entry["sizeBytes"]), "filename: " + literal(entry["filename"]),
+                ]) + " },", file=out)
+            print("    ],", file=out)
+        print("    _ => [],\n} }", file=out)
 
 with open("cli/catalog.blood", "w") as out:
     print("namespace lando\n", file=out)
