@@ -1,0 +1,80 @@
+namespace plan
+
+@derive(Copy, Eq, Show)
+pub enum AdmissionProblem {
+    ValueModelRequired, UnassignableEnvironmentName, InvalidMountTarget, RouteIndexOutOfBounds,
+    UnsupportedProbeTarget,
+}
+
+@derive(Show)
+pub struct AdmissionIssue {
+    pub path: str,
+    pub problem: AdmissionProblem,
+}
+
+@derive(Show)
+pub struct AdmissionError { pub issues: Vec<AdmissionIssue> }
+
+pub struct ExecutablePlan { priv plan: AppPlan }
+
+/// Inspect the admitted plan without obtaining mutable access to its proof.
+pub fn ExecutablePlan.desired(x: ExecutablePlan) -> view AppPlan from { x } { x.plan }
+
+pub fn admit(move x: AppPlan) -> ExecutablePlan fails { AdmissionError } {
+    let issues: Vec<AdmissionIssue> = []
+    if x.value_model.is_none() {
+        issues.push(AdmissionIssue { path: "$$[\"valueModel\"]", problem: .ValueModelRequired })
+    }
+    x.services.for_each { name, service =>
+        let path = "$$[\"services\"][${std.json.encode(name)}]"
+        for key in service.environment.keys_view() {
+            if key.contains("=") {
+                issues.push(AdmissionIssue {
+                    path: "$path[\"environment\"][${std.json.encode(key)}]",
+                    problem: .UnassignableEnvironmentName,
+                })
+            }
+        }
+        for i in 0..service.mounts.len() {
+            if !container_destination(mount_target(service.mounts[i])) {
+                issues.push(AdmissionIssue {
+                    path: "$path[\"mounts\"][$i][\"target\"]",
+                    problem: .InvalidMountTarget,
+                })
+            }
+        }
+        for i in 0..service.routes.len() {
+            if service.routes[i].index >= x.routes.len() {
+                issues.push(AdmissionIssue {
+                    path: "$path[\"routes\"][$i][\"index\"]",
+                    problem: .RouteIndexOutOfBounds,
+                })
+            }
+        }
+        check_probe_target(mut issues, path, service)
+    }
+    if !issues.is_empty() { fail AdmissionError { issues } }
+    ExecutablePlan { plan: x }
+}
+
+priv fn mount_target(mount: MountPlan) -> str {
+    match mount {
+        .Bind(m) => m.target.clone(),
+        .Volume(m) => m.target.clone(),
+        .Tmpfs(m) => m.target.clone(),
+        .Inline(m) => m.target.clone(),
+    }
+}
+
+priv fn container_destination(path: str) -> bool {
+    if !path.starts_with("/") || path.contains("\0") { return false }
+    let depth: u64 = 0
+    for part in path.split("/") {
+        match part {
+            "" | "." => (),
+            ".." => { if depth > 0 { depth -= 1 } },
+            _ => { depth += 1 },
+        }
+    }
+    depth > 0
+}
