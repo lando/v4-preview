@@ -55,6 +55,9 @@ runtime has launched and passed readiness. A failed launch restores the
 previous installation. A later setup under the provider launch lock clears
 stale stages, restores a missing runtime bin from the newest backup, and cleans
 old backups only after the replacement is healthy.
+Setup records `in-progress` under the launch lock before runtime changes.
+A normal failure records `failed`; a run interrupted before settlement leaves
+`in-progress` for the next setup to recover.
 
 ## Lifecycle proof
 
@@ -69,7 +72,8 @@ terminates only its own rootless pause process after proving quiescence.
 
 ## Not ported yet
 
-- nftables (`nft`) provisioning for netavark network creation.
+- Managed nftables (`nft`) provisioning for netavark network creation. Setup
+  requires an existing executable on `PATH` before it applies the runtime plan.
 - CA creation and system trust installation, proxy ports and private DNS,
   and SSH agent and shell profile integration. `--skip-install-ca` skips
   system trust installation, not root creation; apply requires an existing CA.

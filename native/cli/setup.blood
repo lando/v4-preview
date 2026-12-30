@@ -83,9 +83,9 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
     if output is .Err(.UnportedSetup { features }) { return setup_failure(inv, .UnportedSetup { features: features.clone() }, 2) }
     if output is .Err(error) { return setup_failure(inv, error, 1) }
     let install_dir = paths.bin_dir
-    let file_sync = if input.values("skip-file-sync") == ["true"] { "deferred" } else { "satisfied" }
-    let payload = "{\"dryRun\":false,\"providerId\":\"lando\",\"installDir\":${std.json.encode(install_dir)},\"fileSyncStatus\":${std.json.encode(file_sync)},\"caInheritConfigured\":false,\"hostChanges\":[]}"
-    setup_result(inv, "setup complete: Lando runtime (lando)\nLANDO_INSTALL_DIR=${std.json.encode(install_dir)}", payload)
+    let payload = "{\"dryRun\":false,\"providerId\":\"lando\",\"installDir\":${std.json.encode(install_dir)},\"fileSyncStatus\":\"satisfied\",\"caInheritConfigured\":false,\"hostChanges\":[]}"
+    let text = "setup complete: Lando runtime (lando)\nfile-sync: already satisfied (ordinary bind mounts)\nLANDO_INSTALL_DIR=${std.json.encode(install_dir)}"
+    setup_result(inv, text, payload)
 }
 
 fn setup_result(inv: Invocation, text: str, payload: str) -> support.Response {

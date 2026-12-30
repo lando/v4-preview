@@ -86,9 +86,32 @@ if [[ ${1:-} == --live ]]; then
     api 'http://localhost/v1.41/_ping'
     [[ $(run "$caller" shutdown) == stopped && ! -S $socket ]]
     printf '\nEnsure ready after shutdown: relaunched and answered; powered off again\n'
-    run "$PWD/dist/lando" setup --skip-install-ca --skip-proxy --skip-shell-integration \
-        --no-interactive --format=json
+    data="$home/.local/share/lando"
+    runtime="$data/runtime"
+    mv -- "$runtime/bin" "$runtime/bin.previous-test"
+    mkdir "$runtime/.stage-interrupted-test"
+    applied=$(run "$PWD/dist/lando" setup --skip-install-ca --skip-proxy --skip-shell-integration \
+        --no-interactive --format=json)
     api 'http://localhost/v1.41/_ping'
+    python3 - "$data" "$socket" "$applied" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+data = Path(sys.argv[1])
+socket = sys.argv[2]
+assert json.loads(sys.argv[3])["result"]["fileSyncStatus"] == "satisfied"
+record = json.loads((data / "providers/provider-lando/setup-state.json").read_text())
+ready = json.loads((data / "setup/readiness.json").read_text())
+assert record["socketPath"] == ready["runtimeService"]["socketPath"] == socket
+assert record["podmanVersion"] == ready["runtimeService"]["runtimeVersion"]
+assert ready["status"] == "ready"
+assert {step["id"]: step["status"] for step in ready["steps"]} == {
+    "provider": "satisfied", "ca": "skipped", "proxy": "skipped",
+    "shell": "skipped", "file-sync": "satisfied",
+}
+PY
+    [[ ! -e $runtime/.stage-interrupted-test && ! -e $runtime/bin.previous-test ]]
     [[ $(run "$caller" shutdown) == stopped && ! -S $socket ]]
-    printf '\nShipped setup with an existing CA: runtime answered; powered off again\n'
+    printf '\nShipped setup recovered an interrupted publication and recorded readiness; powered off again\n'
 fi
