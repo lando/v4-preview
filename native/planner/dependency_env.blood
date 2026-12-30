@@ -142,6 +142,10 @@ fn dep_artifact_key(draft: ServiceDraft) -> std.json.Value {
         if step.phase != "build" { continue }
         steps.push(dep_step_json(step, default_user.clone()))
     }
+    for step in authored_build_steps(draft.config.clone()) {
+        if step.phase != "build" { continue }
+        steps.push(dep_step_json(step, default_user.clone()))
+    }
     json_object([
         ("base", dep_artifact_json(draft.artifact.clone())),
         ("steps", json_array(steps)),

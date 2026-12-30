@@ -538,6 +538,24 @@ pub fn plan_app(move loaded: LoadScoped, move facts: HostFacts, move config: Pla
     }
 }
 
+fn planned_local_ca(routes: Vec<plan.RoutePlan>, drafts: Vec<ServiceDraft>) -> bool {
+    for route in routes {
+        if !(route.scheme is .Http) { return true }
+    }
+    for draft in drafts {
+        if draft.generated_certificate_port is .Some(_) {
+            match draft.config.tls.clone() {
+                .Some(raw) => match json_field(raw, "cert") {
+                    .Some(.Bool { value: true }) => return true,
+                    _ => {},
+                },
+                .None => {},
+            }
+        }
+    }
+    false
+}
+
 pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Issue> {
     match validate_claims(request.clone()) {
         .Ok(_) => {},
@@ -589,7 +607,7 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
     }
     declare_app_endpoints(ctx, mut drafts)
     let route_pass = compute_routes(ctx.clone(), drafts.clone())
-    let local_ca = route_pass.routes.len() > 0
+    let local_ca = planned_local_ca(route_pass.routes.clone(), drafts.clone())
     apply_app_features(ctx, mut drafts)
     let services = Map.new<str, plan.ServicePlan>()
     for i in 0..drafts.len() {

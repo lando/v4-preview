@@ -281,7 +281,7 @@ fn build_step_value(step: BuildStepSpec) -> std.json.Value {
     json_object(fields)
 }
 
-fn authored_build_steps(config: ServiceConfig) -> Vec<BuildStepSpec> {
+pub fn authored_build_steps(config: ServiceConfig) -> Vec<BuildStepSpec> {
     let steps = Vec.new<BuildStepSpec>()
     let .Some(.Object { keys, values }) = config.build else { return steps }
     let ks = keys.view_of()
@@ -298,6 +298,7 @@ fn authored_build_steps(config: ServiceConfig) -> Vec<BuildStepSpec> {
                             steps.push(BuildStepSpec {
                                 id: "authored-${kind}:${j + 1}".clone(), phase: phase.clone(),
                                 command: .Argv { value: ["sh", "-c", script.clone()] },
+                                user: config.user.clone(),
                                 nested_command: kind == "app",
                             })
                         },
@@ -314,10 +315,11 @@ fn authored_build_steps(config: ServiceConfig) -> Vec<BuildStepSpec> {
                                 }
                             }
                             if run.is_empty() { continue }
+                            let effective_user: Option<str> = match user { .Some(value) => .Some(value), .None => config.user.clone() }
                             steps.push(BuildStepSpec {
                                 id: "authored-${kind}:${j + 1}".clone(), phase: phase.clone(),
                                 command: .Argv { value: ["sh", "-c", run.clone()] },
-                                user, nested_command: kind == "app",
+                                user: effective_user, nested_command: kind == "app",
                             })
                         },
                         _ => {},
