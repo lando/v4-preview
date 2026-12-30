@@ -383,6 +383,8 @@ fn create_container(client: Client, name: str, request: ContainerRequest, contro
     -> str needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let path = engineapi.path_with_query(engineapi.build_path(["containers", "create"]),
         [("name", name.clone())])
+    let client = clone_client(client)
+    client.docker_gateway_priority = client.docker_gateway_priority && request.gateway_priority
     let response = post_json(client, path, request.body, control, "container.create")?
     if response.status != 201 && response.status != 200 {
         fail Failure.Http { operation: "container.create", status: response.status, body: std.Redacted.new(body_text(response)) }
@@ -1117,6 +1119,24 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
     (report, applied)
 }
 
+fn image_source(plan: plan.AppPlanBase, service: str) -> str fails { Failure } {
+    let name = service.clone()
+    let visited = Set.new<str>()
+    loop {
+        if visited.contains(name) {
+            fail Failure.InvalidPlan { message: "Derived image source for $service has a cycle." }
+        }
+        visited.insert(name.clone())
+        let current = plan.services.lookup(name) ?? fail Failure.MissingService { service: name.clone() }
+        let provenance = current.provenance ?? return name
+        let parent = provenance.lookup("derivedFrom") ?? return name
+        let .Some(source) = parent.as_str() else {
+            fail Failure.InvalidPlan { message: "Derived image source for $service is not a service name." }
+        }
+        name = source
+    }
+}
+
 pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan, selection: Vec<str>, token: CancelToken,
     move secrets: Option<trust.BuildSecretAccess>)
     -> PreparedApply needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock,
@@ -1144,11 +1164,16 @@ pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.E
         topology.services.lookup(name).and_then({ move service => dockerfile_input(service.artifact) }).is_some()
     }
     let protected = if has_context { protected_sources(topology, secrets)? } else { [] }
-    for name in topology.services.keys_view() {
-        let service = topology.services.lookup(name) ?? continue
+    let sources = Map.new<str, str>()
+    let order = service_order(topology)
+    for name in order {
         if !selection.is_empty() && !selection.contains(name) { continue }
+        let source = image_source(topology, name)?
+        sources.insert(name.clone(), source.clone())
+        if contexts.contains(source) { continue }
+        let service = topology.services.lookup(source) ?? fail Failure.MissingService { service: source.clone() }
         if dockerfile_input(service.artifact) is .Some(input) {
-            contexts.insert(name.clone(), snapshot_context(input, protected)?)
+            contexts.insert(source.clone(), snapshot_context(input, protected)?)
         }
     }
     preflight(client, topology)?
@@ -1165,10 +1190,18 @@ pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.E
     let access = move secrets
     let records = build_records(locked, topology)
     let control = control_of(token)
-    for name in service_order(topology) {
-        if !selection.is_empty() && !selection.contains(name) { continue }
-        let service = topology.services.lookup(name) ?? fail Failure.MissingService { service: name.clone() }
-        let image = ensure_image(client, records, topology, service, contexts.lookup(name), control, mut access)?
+    let built = Map.new<str, RealizedImage>()
+    for name in order {
+        let source = sources.lookup(name) ?? continue
+        let image = match built.lookup(source) {
+            .Some(value) => value,
+            .None => {
+                let service = topology.services.lookup(source) ?? fail Failure.MissingService { service: source.clone() }
+                let value = ensure_image(client, records, topology, service, contexts.lookup(source), control, mut access)?
+                built.insert(source.clone(), value.clone())
+                value
+            },
+        }
         images.insert(name.clone(), image)
         ImageProgress.image(name, .Ready)
     }

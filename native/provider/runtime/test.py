@@ -467,7 +467,7 @@ def wire_selection(probe, check):
             path = Path(root) / "plan.json"
             path.write_text(json.dumps(plan))
             socket = Path(root) / "e.sock"
-            with Engine(str(socket)) as engine:
+            with Engine(str(socket), docker_api="1.48" if docker else None) as engine:
                 worker = threading.Thread(target=engine.serve_forever, kwargs={"poll_interval": 0.01})
                 worker.start()
                 try:
@@ -520,6 +520,42 @@ def wire_selection(probe, check):
                   sum(row[1] == "volumes/create" for row in writes) == 1 and
                   sum(row[1].endswith("networks/create") for row in writes) == 2,
                   str([(method, path) for method, path, _, _ in writes]))
+            if docker:
+                endpoints = json.loads(creates[0][3]).get("NetworkingConfig", {}).get("EndpointsConfig", {}) if creates else {}
+                check("Docker gateway priority uses the daemon-advertised API",
+                      any(row["path"] == "/v1.48/containers/create" for row in engine.requests) and
+                      endpoints.get("lando-app", {}).get("GwPriority") == 1)
+
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        plan = load_plan(root)
+        parent = plan["services"]["web"]
+        parent["artifact"] = {"kind": "build", "context": plan["root"], "specInline": "FROM scratch\n"}
+        child = copy.deepcopy(parent)
+        child.update(name="worker", provenance={"derivedFrom": "web"}, command=["worker"])
+        plan["services"]["worker"] = child
+        path = Path(root) / "plan.json"
+        path.write_text(json.dumps(plan))
+        socket = Path(root) / "e.sock"
+        with Engine(str(socket)) as engine:
+            worker = threading.Thread(target=engine.serve_forever, kwargs={"poll_interval": 0.01})
+            worker.start()
+            try:
+                run = subprocess.run([str(probe), str(path), str(socket), "apply"],
+                                     capture_output=True, text=True, timeout=30)
+            finally:
+                engine.shutdown()
+                worker.join()
+        creates = {
+            parse_qs(row["query"])["name"][0]: json.loads(b64decode(row["bodyBase64"]))
+            for row in engine.requests
+            if row["method"] == "POST" and row["path"].endswith("/containers/create")
+        }
+        check("derived service uses the parent's built image with its own command",
+              run.returncode == 0 and not engine.unhandled and
+              sum(row["path"].endswith("/build") for row in engine.requests) == 1 and
+              creates.keys() == {"lando-app--web", "lando-app--worker"} and
+              creates["lando-app--web"]["Image"] == creates["lando-app--worker"]["Image"] and
+              creates["lando-app--worker"]["Cmd"] == ["worker"], run.stderr.strip())
 
 
 def main():

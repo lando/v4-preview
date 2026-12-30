@@ -89,6 +89,7 @@ fn mount_suffix(read_only: bool) -> str {
 
 pub struct ContainerRequest {
     pub body: str,
+    pub gateway_priority: bool,
 }
 
 fn env_snapshot(environment: Vec<(str, str)>) -> str {
@@ -109,7 +110,7 @@ fn env_snapshot(environment: Vec<(str, str)>) -> str {
         for i in 0..value.len() {
             let c = value.byte(i)
             let literal = c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 ||
-                c == 46 || c == 47 || c == 58 || c == 64 || c == 37 || c == 43 || c == 44 || c == 61 || c == 45
+                c == 95 || c == 46 || c == 47 || c == 58 || c == 64 || c == 37 || c == 43 || c == 44 || c == 61 || c == 45
             if literal {
                 encoded.push(std.text.from_utf8([c]) ?? "")
             } else {
@@ -473,7 +474,9 @@ fn build_container_request(client: Client, plan: plan.AppPlanBase, service: plan
         let attachment = attachments[i]
         let aliases = Vec.new<str>()
         for alias in attachment.aliases { aliases.push(q(alias)) }
-        endpoints_parts.push((attachment.name.clone(), json_object([("Aliases", json_array(aliases))])))
+        let fields: Vec<(str, str)> = [("Aliases", json_array(aliases))]
+        if client.runtime.dialect is .Docker { fields.push(("GwPriority", "1")) }
+        endpoints_parts.push((attachment.name.clone(), json_object(fields)))
     }
     let networking = if endpoints_parts.is_empty() { "" } else {
         json_object([("EndpointsConfig", json_object(endpoints_parts))])
@@ -514,7 +517,7 @@ fn build_container_request(client: Client, plan: plan.AppPlanBase, service: plan
     if !networking.is_empty() { parts.push(("NetworkingConfig", networking)) }
     if !stop_signal.is_empty() { parts.push(("StopSignal", q(stop_signal))) }
     if stop_timeout >= 0 { parts.push(("StopTimeout", "${stop_timeout}")) }
-    ContainerRequest { body: json_object(parts) }
+    ContainerRequest { body: json_object(parts), gateway_priority: client.runtime.dialect is .Docker && !endpoints_parts.is_empty() }
 }
 
 // --- Container lifecycle ------------------------------------------------------
