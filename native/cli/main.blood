@@ -145,7 +145,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         return terminal.commit([ui.line(.Stdout, reply.text)], reply.status)
     }
     // Discovery owns the protocol stream. Never parse the words being completed.
-    if !args.is_empty() && args[0] == "__internal:complete" { return provide { CompletionSymbols, CompletionHost } { discovery.invocation_completion(args, version()) } }
+    if !args.is_empty() && args[0] == "__internal:complete" {
+        let installed = provide { EnvironmentNames, InstalledRegistry } { installed_first_word(args) }
+        if installed is .Some(reply) {
+            return if (try std.sys.Stdio.write_out(reply)).is_ok() { 0 } else { 1 }
+        }
+        return provide { CompletionSymbols, CompletionHost } { discovery.invocation_completion(args, version()) }
+    }
     if args == ["app:cache:refresh", "--format=json"] {
         return provide { CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost } {
             static_cache_refresh()
@@ -170,6 +176,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
             if inv.error.is_empty() { installed_catalog(inv, host) } else { Option.None }
         }
     } else { .None }
+    let declared = provide { EnvironmentNames, InstalledRegistry } { installed_declaration_help(args, host) }
     // An unavailable observation leaves ordinary help resolution in charge.
     let response = if destroy_preview_args(args) {
         provide { CompletionSymbols } { destroy_preview() }
@@ -188,7 +195,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         let input: Option<str> = if args.len() == 5 { .Some(args[3].clone()) } else { .None }
         provide { EnvironmentNames, InstalledRegistry, SdkEvaluator } { run_installed_cli(args[1], args[2], input) }
     } else {
-        installed ?? provide { EnvironmentNames, RawObservation, WorktreeGit } { dispatch(args, host, .None) }
+        installed ?? declared ?? provide { EnvironmentNames, RawObservation, WorktreeGit } { dispatch(args, host, .None) }
     }
     let terminal = ui.committer()
     if response.silent { return terminal.commit([], response.status) }

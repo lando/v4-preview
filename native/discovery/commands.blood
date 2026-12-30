@@ -190,3 +190,37 @@ priv fn description_text(text: str) -> str {
     }
     value
 }
+
+// Metadata-only declarations have no validated argument schema.
+pub struct Declaration {
+    pub id: str, pub aliases: Vec<str>, pub hidden: bool
+}
+
+priv fn declaration_catalog(rows: Vec<Declaration>) -> Vec<Command> {
+    let entries: Vec<Command> = []
+    for row in rows {
+        let accepted: Vec<str> = [row.id.clone()]
+        for alias in row.aliases { accepted.push(alias.clone()) }
+        entries.push(Command { id: row.id.clone(), source: "plugin",
+            names: if row.hidden { [] } else { accepted.clone() },
+            accepted, summary: "", inputs_json: "" })
+    }
+    command_catalog(Manifest { name: "" }, entries)
+}
+
+pub fn declared_id(rows: Vec<Declaration>, token: str) -> Option<str> {
+    let .Some(entry) = resolve(declaration_catalog(rows), token) else { return .None }
+    if entry.names.is_empty() { return .None }
+    for row in rows {
+        if row.id == entry.id && !row.hidden { return .Some(entry.id.clone()) }
+    }
+    .None
+}
+
+pub fn declared_first(rows: Vec<Declaration>, prefix: str) -> Option<str> {
+    let entries = declaration_catalog(rows)
+    let index = Index { status: "unproven" }
+    let result = encode(complete_catalog([], prefix, index, entries), prefix)
+    if result == answer([], prefix, index) { return .None }
+    .Some(result)
+}

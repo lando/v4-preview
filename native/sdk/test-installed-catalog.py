@@ -129,6 +129,7 @@ def check(binary, baseline, base, original=None):
     run(fallback=True, tty=True)
     install(system, "1.0.0", "synthetic:system")
     assert "synthetic:system" in run() and "(system, discovered)" in run()
+    assert "(system, discovered)" in run(args=("help", "synthetic:system"))
     registry, desc = install(user, "2.0.0", "synthetic:user")
     out = run()
     assert "synthetic:user" in out and "(user, discovered)" in out and "synthetic:system" not in out
@@ -196,7 +197,7 @@ def check(binary, baseline, base, original=None):
     run(fallback=True, updates={"LANDO_CONFIG__DISABLE_PLUGINS": '["@lando/service-lando"]'})
     run(fallback=True, updates={"LANDO_CONFIG__PLUGINS": "PRIVATE_CANARY"})
     run(fallback=True, args=("synthetic:user",))
-    run(fallback=True, args=("synthetic:user", "--help"))
+    assert "(user, discovered)" in run(args=("synthetic:user", "--help"))
     body = desc.read_bytes()
     desc.write_bytes(body.replace(b'"2.0.0"', b'"9.0.0"'))
     run(fallback=True)
@@ -259,6 +260,35 @@ def check(binary, baseline, base, original=None):
         out = run(args=args)
         assert "synthetic:app" in out and "(app, discovered)" in out
         assert "synthetic:user" not in out and "synthetic:system" not in out
+    def tab(prefix):
+        return ("__internal:complete", "1", "bash", "1", "lando", prefix)
+
+    assert run(args=tab("synthetic:")) == "lando-completion 1 none\nsynthetic:app\n"
+    declared = json.loads(run(args=("help", "synthetic:app", "--format=json")))
+    assert declared["result"] == dict(command="synthetic:app", package=name, version="3.0.0",
+                                      provenance="app", implementation="discovered", inputs="unknown")
+    alias_body = json.loads(local_body)
+    declaration = alias_body["landoPlugin"]["contributes"]["commands"][0]
+    declaration["aliases"] = ["sample-app", "help", "app:worktree:list", "experimental:config:fold"]
+    local_manifest.write_text(json.dumps(alias_body))
+    assert "(app, discovered)" in run(args=("sample-app", "--help"))
+    assert run(args=tab("sample-")) == "lando-completion 1 none\nsample-app\n"
+    run(args=("help", "help"), fallback=True)
+    run(args=tab("app:worktree:"), fallback=True)
+    run(args=tab("experimental:"), fallback=True)
+    run(args=("help", "app:worktree:list"), fallback=True)
+    declaration["hidden"] = True
+    local_manifest.write_text(json.dumps(alias_body))
+    run(status=2, args=("sample-app", "--help"))
+    run(args=tab("sample-"), fallback=True)
+    declaration["hidden"] = False
+    declaration["id"] = "app:worktree:create"
+    local_manifest.write_text(json.dumps(alias_body))
+    run(args=tab("sample-"), fallback=True)
+    run(args=("help", "app:worktree:create"), fallback=True)
+    local_manifest.write_bytes(local_body)
+    run(args=tab("synthetic:"), updates={"LANDO_CONFIG__DISABLE_PLUGINS": json.dumps([name])}, fallback=True)
+    run(args=("__internal:complete", "1", "bash", "2", "lando", "unknown", ""), fallback=True)
     assert "synthetic:app" not in run(args=bare, updates={"LANDO_CONFIG__DISABLE_PLUGINS": json.dumps([name])})
     inspect("synthetic:app", refused=True)
     local_registry.unlink()
