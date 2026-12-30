@@ -41,6 +41,21 @@ preview=$(run "$PWD/dist/lando" setup --dry-run --skip-install-ca --skip-proxy \
     --skip-shell-integration --provider=lando --format=json)
 python3 -c 'import json, sys; assert json.loads(sys.argv[1]) == json.load(sys.stdin)' \
     "$preview" < setup/fixtures/skipped-preview.json
+flags=(setup --dry-run --skip-install-ca --skip-proxy --skip-shell-integration --format=json)
+status=0
+answer=$(run "$PWD/dist/lando" "${flags[@]}" --runtime-bundle-url=https://example.test/runtime.tar.gz) || status=$?
+[[ $status != 0 ]]
+python3 -c '
+import json, sys
+assert json.loads(sys.argv[1])["error"]["_tag"] == "ProviderUnavailableError"
+' "$answer"
+answer=$(run "$PWD/dist/lando" "${flags[@]}" --runtime-bundle-url=https://example.test/runtime.tar.gz \
+    --runtime-bundle-sha256=1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef)
+python3 -c 'import json, sys; assert json.loads(sys.argv[1])["result"]["dryRun"]' "$answer"
+status=0
+run "$PWD/dist/lando" "${flags[@]}" --runtime-bundle-url=http://example.test/runtime.tar.gz \
+    --runtime-bundle-sha256=1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef >/dev/null || status=$?
+[[ $status != 0 ]]
 [[ -z $(find "$home" -mindepth 1 -maxdepth 1 ! -name no-elevation -print -quit) ]]
 
 coproc HELD {
