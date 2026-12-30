@@ -583,12 +583,51 @@ fn validate_build_step(service_name: str, step: BuildStep, index: u64) fails { F
     }
 }
 
+// Podman writes this on stderr when the exec exits before consuming stdin.
+// The reference drops that exact frame once exec inspect proves completion.
+fn is_podman_attach_copy_error(text: str) -> bool {
+    if !text.starts_with("Error: ") { return false }
+    if !text.ends_with("\n") { return false }
+    let inner = text[7..text.len() - 1]
+    if inner.contains("\n") || inner.contains("\r") { return false }
+    let rest = ""
+    if inner.starts_with("read unixpacket ") {
+        rest = inner[16..]
+    } else if inner.starts_with("write unixpacket ") {
+        rest = inner[17..]
+    } else {
+        return false
+    }
+    let attach = rest.find("/attach: ") ?? std.u64.MAX
+    if attach == 0 || attach >= rest.len() { return false }
+    let after = rest[attach + 9..]
+    after == "read: connection reset by peer" || after == "write: connection reset by peer" ||
+        after == "read: broken pipe" || after == "write: broken pipe"
+}
+
 fn append_frames(mut mux: engineapi.Multiplexer, chunk: [u8],
-    mut stdout: std.bytes.Bytes, mut stderr: std.bytes.Bytes) {
+    mut stdout: std.bytes.Bytes, mut stderr: std.bytes.Bytes, has_stdin: bool,
+    mut pending_diag: Option<Vec<u8>>) {
     let frames = Vec.new<engineapi.Frame>()
     mux.feed(chunk, mut frames)
     for frame in frames {
         if frame.stream == 2 {
+            let text = std.bytes.to_str(frame.data.view_of()) ?? ""
+            if has_stdin && is_podman_attach_copy_error(text) {
+                match pending_diag {
+                    .Some(bytes) => stderr.push_bytes(bytes.view_of()),
+                    .None => {},
+                }
+                pending_diag = .Some(frame.data.clone())
+                continue
+            }
+            match pending_diag {
+                .Some(bytes) => {
+                    stderr.push_bytes(bytes.view_of())
+                    pending_diag = .None
+                },
+                .None => {},
+            }
             stderr.push_bytes(frame.data.view_of())
         } else {
             stdout.push_bytes(frame.data.view_of())
@@ -631,6 +670,7 @@ fn exec_argv(client: Client, container: str, argv: Vec<str>, user: Option<str>,
     let mux = engineapi.Multiplexer.new()
     let stdout = std.bytes.Bytes.new()
     let stderr = std.bytes.Bytes.new()
+    let pending_diag: Option<Vec<u8>> = .None
     if has_stdin {
         let req = engineapi.Request {
             method: .Post,
@@ -669,7 +709,7 @@ fn exec_argv(client: Client, container: str, argv: Vec<str>, user: Option<str>,
             match outcome {
                 .None => done = true,
                 .Some(step) => match step {
-                    .Read { data } => append_frames(mut mux, data.view_of(), mut stdout, mut stderr),
+                    .Read { data } => append_frames(mut mux, data.view_of(), mut stdout, mut stderr, has_stdin, mut pending_diag),
                     .Wrote { count } => {
                         offset += count
                         if offset >= outbound.len() && !half_closed {
@@ -715,13 +755,15 @@ fn exec_argv(client: Client, container: str, argv: Vec<str>, user: Option<str>,
                 .Err(reason) => { stream.close(); fail transport("exec.read", reason) },
             }
             match piece {
-                .Some(chunk) => append_frames(mut mux, chunk.view_of(), mut stdout, mut stderr),
+                .Some(chunk) => append_frames(mut mux, chunk.view_of(), mut stdout, mut stderr, has_stdin, mut pending_diag),
                 .None => break,
             }
         }
         stream.close()
     }
     let exit_code = wait_exec_exit(client, exec_id, control)?
+    // Exec inspect proved completion; drop Podman's trailing attach-copy diagnostic.
+    let _ = pending_diag
     (std.bytes.to_str(stdout.view_of()) ?? "", exit_code, std.bytes.to_str(stderr.view_of()) ?? "")
 }
 

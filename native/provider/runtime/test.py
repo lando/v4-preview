@@ -241,6 +241,12 @@ class FakeEngine:
             c.sendall(b"HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
             if name == "true":
                 time.sleep(0.05)
+                diag = b"Error: read unixpacket @->/proc/self/fd/16/attach: read: connection reset by peer\n"
+                frame = bytes([2, 0, 0, 0]) + len(diag).to_bytes(4, "big") + diag
+                try:
+                    c.sendall(frame)
+                except OSError:
+                    pass
                 return
             expected = None
             if name == "head":
@@ -348,8 +354,8 @@ def main():
         res = run_exec(probe, plan, engine, ["true"], stdin_file=big)
         out = json.loads(res.stdout) if res.stdout.strip().startswith("{") else {}
         check("exec command exiting without reading stdin",
-              res.returncode == 0 and out.get("exitCode") == 0 and out.get("stdout") == "",
-              f"rc={res.returncode} out={res.stdout.strip()[:120]} err={res.stderr.strip()[:120]}")
+              res.returncode == 0 and out.get("exitCode") == 0 and out.get("stdout") == "" and out.get("stderr") == "",
+              f"rc={res.returncode} out={res.stdout.strip()[:180]} err={res.stderr.strip()[:120]}")
     finally:
         engine.close()
 
