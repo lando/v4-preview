@@ -21,7 +21,7 @@ fn scratch_command(id: str, inv: Invocation) -> support.Response
         match id {
             "apps:scratch:start" => {
                 let hidden = std.sync.Shared.new_mutex(Vec.new<str>())
-                let answered = provide { AppImageProgress, HiddenSecrets(hidden) } {
+                let answered = provide { LineEvents, HiddenSecrets(hidden) } {
                     match try start_scratch(id, input, inv) {
                         .Ok(response) => response,
                         .Err(error) => ops_failure(id, error, "", inv),
@@ -116,7 +116,7 @@ fn scratch_source(input: CommandInput) -> ops.ScratchSource fails { ops.Failure 
 }
 
 fn start_scratch(id: str, input: CommandInput, inv: Invocation) -> support.Response
-    needs { ops.ActivationHooks, ops.SecretOutput, provider_runtime.ImageProgress, templates.Publication, HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net,
+    needs { ops.ActivationHooks, ops.SecretOutput, events.Sink, templates.Publication, HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net,
         std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload,
         router.CertificateCrypto, router.RouteProof, state.StateHost }
     fails { ops.Failure } {
@@ -147,7 +147,7 @@ fn start_scratch(id: str, input: CommandInput, inv: Invocation) -> support.Respo
     }
     let detached = is_set(input, "detach")
     let request = ops.Request {
-        version: version(), consent: if is_set(input, "trust") { .Given } else { approval_consent(inv) },
+        version: version(), consent: approval_consent(inv),
         cwd: std.sys.Fs.resolve(".") ?? fail .State {
             message: "Lando could not read the current directory.", path: ".", remediation: "Change to a directory that exists, then retry.",
         },
@@ -157,7 +157,13 @@ fn start_scratch(id: str, input: CommandInput, inv: Invocation) -> support.Respo
     let started = ops.scratch_start(ops.ScratchStart {
         request, source, name: first_value(input, "name"), detached, keep_on_failure: is_set(input, "keep-on-failure"),
         suffix_hostnames: !is_set(input, "no-hostname-suffix"),
-    }, { root, items => ask_approval(root, items) }, { root, scratch => render_scratch_recipe(row, supplied, root, scratch, data_root) })?
+    }, { root, items =>
+        match row {
+            // Nobody knows the folder a recipe is rendered into, so the question names the recipe.
+            .Some(recipe) => ask_yes_no(approval_question_of("The scratch app from recipe ${quote_project(recipe.id)}", root, items)),
+            .None => ask_approval(root, items),
+        }
+    }, { root, scratch => render_scratch_recipe(row, supplied, root, scratch, data_root) })?
     let handle = started.value
     if detached {
         return completed(id, "{\"handle\":${std.json.encode(handle)},\"detached\":true}", handle.id.clone(), started.warnings, inv)

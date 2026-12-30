@@ -52,30 +52,9 @@ fn check_project_file(ctx: PlannerContext, service: str, path: str) -> std.Resul
     .Err(validation_issue(["services", service.clone()], problem, "Repair $path or remove it, then retry."))
 }
 
-// A manifest can name a package manager for Lando to install, which this
-// planner does not do yet.
-fn check_node_manifest(ctx: PlannerContext, name: str, file: str) -> std.Result<(), Issue> {
-    let .Some(fact) = ctx.files.lookup(file) else { return .Ok(()) }
-    if !fact.present { return .Ok(()) }
-    let path: Vec<str> = ["services", name.clone(), "type"]
-    let manifest = std.json.Value.parse(fact.text) catch { _ => return .Err(validation_issue(path, "$file is not valid JSON.", "Fix the JSON syntax in $file.")) }
-    if !(manifest is .Object { .. }) { return .Err(validation_issue(path, "$file must hold a JSON object.", "Put the package fields in a top-level object.")) }
-    let engines = object_field(manifest, "devEngines")
-    let names_manager = object_field(manifest, "packageManager") is .Some(_) ||
-        engines is .Some(value) && (!(value is .Object { .. }) || object_field(value, "packageManager") is .Some(_))
-    if !names_manager { return .Ok(()) }
-    .Err(Issue {
-        tag: "Unsupported", path,
-        message: "Unsupported package manager declaration in $file.",
-        remediation: "Remove packageManager and devEngines.packageManager from $file, or wait for this planner feature.",
-    })
-}
-
 fn check_node_project(ctx: PlannerContext, draft: ServiceDraft) -> std.Result<(), Issue> {
     check_package_root(ctx, draft)?
-    let files = node_project_files(draft.config)
-    for file in files { check_project_file(ctx, draft.name, file)? }
-    for file in files { if file.ends_with("package.json") { check_node_manifest(ctx, draft.name, file)? } }
+    for file in node_project_files(draft.config) { check_project_file(ctx, draft.name, file)? }
     .Ok(())
 }
 

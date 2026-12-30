@@ -1,0 +1,571 @@
+namespace lando
+
+// What still refers to a service that the app changed. A Lando 4 recipe brings tasks, variables, routes and
+// a web server that expect the services it made. They change with a service that gets another type or goes away.
+
+// The setting of a service that the app's author wrote, by its Lando 4 name.
+priv fn LegacyApp.setting_of(app: LegacyApp, name: str, keys: Vec<str>) -> Vec<str> {
+    let written = app.legacy_name(name)
+    for (legacy, companion) in app.companions { if companion == name { written = legacy.clone() } }
+    let whole: Vec<str> = ["services", written]
+    let exact = whole.clone()
+    for key in keys { exact.push(key.clone()) }
+    for path in [exact, whole.clone(), ["config"], ["recipe"]] { if app.wrote(path) { return path.clone() } }
+    whole
+}
+
+priv fn LegacyApp.is_gone(app: LegacyApp, name: str) -> bool {
+    app.removed.contains(name) || (app.authored_away(name) && !app.is_recipe_name(name))
+}
+
+priv fn LegacyApp.is_missing(app: LegacyApp, name: str) -> bool { app.is_gone(name) || (app.missing.contains(name) && !app.names().contains(name)) }
+
+priv fn LegacyApp.now(app: LegacyApp, name: str) -> Option<std.json.Value> {
+    if app.is_gone(name) { return .None }
+    let service = app.effective(name)
+    if has_items(service) { .Some(service) } else { .None }
+}
+
+priv fn LegacyApp.present(app: LegacyApp) -> Vec<str> { app.names().filter { name => !app.removed.contains(name) } }
+
+priv fn LegacyApp.change(mut app: LegacyApp, name: str, key: str, value: std.json.Value) { app.set(name, landofile.object_put(app.patch(name), key, value.clone())) }
+
+// The tasks of the recipe and the app, without the ones the app turned off.
+priv fn LegacyApp.tasks_now(app: LegacyApp) -> Vec<(str, std.json.Value)> {
+    let below = if app.recipe is .Some(recipe) { recipe.tasks.clone() } else { landofile.json_object() }
+    let names = landofile.object_keys(below)
+    for name in landofile.object_keys(app.tasks) { if !names.contains(name) { names.push(name.clone()) } }
+    let out: Vec<(str, std.json.Value)> = []
+    for name in names {
+        let own = legacy_field(app.tasks, name)
+        if own.is_bool() { continue }
+        let task = legacy_map(legacy_field(below, name))
+        for key in landofile.object_keys(own) { task = landofile.object_put(task, key, legacy_field(own, key)) }
+        out.push((name.clone(), task))
+    }
+    out
+}
+
+fn LegacyApp.follow_changes(mut app: LegacyApp) {
+    for name in app.names() { if app.authored_away(name) && !app.is_recipe_name(name) { app.removed.push(name.clone()) } }
+    let followed = app.follow_web_servers()
+    app.settle_routes()
+    app.settle_recipe_routes()
+    app.settle_ports()
+    app.settle_references(followed)
+    app.settle_commands()
+    app.settle_tasks()
+}
+
+// nginx only passes requests on to PHP.
+priv fn LegacyApp.follow_web_servers(mut app: LegacyApp) -> Vec<str> {
+    let followed: Vec<str> = []
+    for name in app.present() {
+        let server = app.now(name) ?? continue
+        let .Str(backend) = legacy_field(server, "backend") else { continue }
+        if type_of(server) != "nginx" { continue }
+        let found = app.now(backend)
+        if found.is_none() {
+            if !app.is_gone(backend) { continue }
+            app.removed.push(name.clone())
+            followed.push(name.clone())
+            app.services = landofile.object_remove(app.services, name)
+            app.note("needs-review", app.setting_of(backend, []), "Removed services.$name too, the nginx in front of $backend.",
+                "If something else uses $name, give it a backend this app has.")
+            continue
+        }
+        let service = found ?? continue
+        let is_php = type_of(service) == "php"
+        let is_cli = is_php && legacy_field_text(service, "via") == .Some("cli")
+        if !landofile.object_has(service, "type") || (is_php && !is_cli) { continue }
+        let written: Vec<str> = if landofile.object_has(app.services, name) { app.setting_of(name, []) } else { [] }
+        app.removed.push(name.clone())
+        followed.push(name.clone())
+        app.services = landofile.object_remove(app.services, name)
+        if !is_cli {
+            let routes = legacy_field(server, "routes")
+            if routes.is_array() && !landofile.object_has(service, "routes") { app.change(backend, "routes", routes) }
+            if landofile.object_get(app.routes, name) is .Some(own) {
+                let all = legacy_items(legacy_field(app.routes, backend))
+                for route in legacy_items(own) { all.push(route.clone()) }
+                app.routes = landofile.object_put(landofile.object_remove(app.routes, name), backend, value_list(all))
+            }
+            for (task, settings) in app.tasks_now() {
+                let reads = follow_url(settings, name, backend, false)
+                if !has_items(reads) { continue }
+                let own = legacy_map(legacy_field(app.tasks, task))
+                for key in landofile.object_keys(reads) { own = landofile.object_put(own, key, legacy_field(reads, key)) }
+                app.tasks = landofile.object_put(app.tasks, task, own)
+            }
+        }
+        let message = "$backend no longer runs PHP, so services.$name, the nginx in front of it, was removed."
+        let remediation = "Set services.$backend.port if $backend doesn't listen on port 80."
+        if is_cli {
+            let own = if !written.is_empty() && written[0] == "services" { ", with what this app sets in ${std.text.join(written, ".")}" } else { "" }
+            message = "Lando 3 ran no web server with via: cli, so services.$name was removed$own."
+            remediation = "If the command in $backend serves pages, set services.$backend.via to apache and services.$backend.port to its port, and add the address to services.$backend.routes."
+        }
+        app.note("needs-review", app.setting_of(backend, [if is_cli { "via" } else { "type" }]), message, remediation)
+    }
+    followed
+}
+
+priv fn shares_scheme(left: std.json.Value, right: std.json.Value) -> bool {
+    let a = legacy_field_text(left, "scheme") ?? "both"
+    let b = legacy_field_text(right, "scheme") ?? "both"
+    a == "both" || b == "both" || a == b
+}
+
+priv fn route_rest(route: std.json.Value) -> std.json.Value {
+    let out = route.clone()
+    for key in ["hostname", "pathPrefix", "scheme", "endpoint"] { out = landofile.object_remove(out, key) }
+    out
+}
+
+// The routes that can stay. Lando 3 let two routes share an address. In Lando 4 it goes to the one set last.
+priv fn usable_routes(service: std.json.Value, routes: Vec<std.json.Value>) -> Vec<std.json.Value> {
+    let listener = tcp_listener(service)
+    let served = served_http_ports(service)
+    let fallback = served.get_cloned(0) ?? 80
+    let reached = routes.filter { route => if listener is .Some(found) { found.http || (route_port(route) ?? 80) != found.port } else { true } }
+    let out: Vec<std.json.Value> = []
+    for i in 0..reached.len() {
+        let port = route_port(reached[i]) ?? fallback
+        let replaced = false
+        for j in i + 1..reached.len() {
+            if !same_address(reached[i], reached[j]) || !shares_scheme(reached[i], reached[j]) { continue }
+            let same = (legacy_field_text(reached[i], "scheme") ?? "both") == (legacy_field_text(reached[j], "scheme") ?? "both")
+            if (route_port(reached[j]) ?? fallback) != port || (same && same_value(route_rest(reached[i]), route_rest(reached[j]))) { replaced = true }
+        }
+        if !replaced { out.push(reached[i].clone()) }
+    }
+    out
+}
+
+priv fn LegacyApp.settle_routes(mut app: LegacyApp) {
+    let named = app.routes.clone()
+    for name in landofile.object_keys(named) {
+        let own = legacy_field(named, name)
+        if is_directive(own) { continue }
+        let service = app.now(name)
+        if service.is_none() && !app.is_gone(name) { continue }
+        let all = legacy_items(own)
+        let kept: Vec<std.json.Value> = if service is .Some(found) { usable_routes(found, all) } else { [] }
+        if kept.len() != all.len() {
+            // The same route written twice loses nothing.
+            let gone = all.filter { route =>
+                !(kept.any { other => same_value(other, route) || (same_address(other, route) && (route_port(other) ?? 80) == (route_port(route) ?? 80)) })
+            }
+            let shared = gone.any { route => kept.any { other => legacy_field(other, "hostname").encode() == legacy_field(route, "hostname").encode() } }
+            let place: Vec<str> = app.route_place(["proxy", name.clone()])
+            if shared && service is .Some(found) {
+                let (message, remediation) = shared_address(name, gone)
+                if is_legacy_server(type_of(found)) { remediation = "$remediation Check that services.$name.port is the one the app listens on." }
+                app.note("needs-review", place, message, remediation)
+            } else if !gone.is_empty() {
+                let removed = "Removed the ${if gone.len() == 1 { "route" } else { "routes" }} ${addresses_of(gone)} under services.$name.routes"
+                let hint = "Add the address to the service that serves the app's pages, if it needs one."
+                if service.is_none() {
+                    app.note("needs-review", place, "$removed, which nothing answers any more.",
+                        "$hint If a later file adds services.$name again, add it there, with services.$name.port.")
+                } else { app.note("needs-review", place, "$removed, because $name doesn't speak HTTP there.", hint) }
+            }
+        }
+        if kept.is_empty() { app.routes = landofile.object_remove(app.routes, name); continue }
+        let id = type_of(service ?? .Null)
+        if moved_from_port80(id) {
+            // Port 80 there means the port that type has now.
+            let port = shared_http_port(kept.filter { route => route_port(route) != .Some(80) }, id)
+            for i in 0..kept.len() {
+                if route_port(kept[i]) != .Some(80) { continue }
+                kept[i] = landofile.object_remove(kept[i], "endpoint")
+                if port is .Some(number) { kept[i] = landofile.object_put(kept[i], "endpoint", landofile.json_u64(number)) }
+            }
+        }
+        app.routes = landofile.object_put(app.routes, name, value_list(kept))
+    }
+}
+
+// The routes the recipe gives a service, which one of the app's own can replace.
+priv fn LegacyApp.settle_recipe_routes(mut app: LegacyApp) {
+    for name in app.present() {
+        let service = app.now(name) ?? continue
+        let held = legacy_field(service, "routes")
+        if !held.is_array() { continue }
+        let routes = legacy_items(held)
+        let own = legacy_field(app.routes, name)
+        let others = legacy_items(overridden(own) ?? own)
+        if legacy_field(service, "backend") is .Str(backend) { for route in legacy_items(legacy_field(app.routes, backend)) { others.push(route.clone()) } }
+        let taken = others.any { route =>
+            let host = legacy_string(legacy_field(route, "hostname"))
+            let port = legacy_field(route, "endpoint")
+            (host == "${app.slug}.lndo.site" || host == RECIPE_HOSTNAME) && !landofile.object_has(route, "pathPrefix") &&
+                ((!(port is .Null) && !(routes.any { mine => route_port(mine) == legacy_port(port) })) || landofile.object_has(route, "filters"))
+        }
+        if taken || tcp_listener(service).is_some() { app.change(name, "routes", reset_value()) }
+        else if served_http_ports(service).is_empty() && legacy_field_text(service, "via") != .Some("cli") {
+            for i in 0..routes.len() { routes[i] = landofile.object_put(routes[i], "endpoint", landofile.json_u64(route_port(routes[i]) ?? 80)) }
+            app.change(name, "routes", override_value(value_list(routes)))
+        }
+    }
+}
+
+// An app's own server that nothing reached so far has no port, and Lando 3 reached it on port 80.
+priv fn LegacyApp.settle_ports(mut app: LegacyApp) {
+    for name in app.present() {
+        let service = app.now(name) ?? continue
+        let id = type_of(service)
+        if !is_legacy_server(id) { continue }
+        let facts = legacy_type_facts(id) ?? continue
+        if facts.variable is .Some(variable) && legacy_port(legacy_field(legacy_field(service, "environment"), variable)) is .Some(asked) && legacy_port(legacy_field(service, "port")) != .Some(asked) {
+            app.unported = true
+        }
+        if landofile.object_has(service, "port") {
+            if !landofile.object_has(app.patch(name), "port") && legacy_port(legacy_field(service, "port")) == .Some(80) &&
+                (legacy_items(legacy_field(app.routes, name)).any { route => !(route_port(route) is .None | .Some(80)) }) { app.unported = true }
+            continue
+        }
+        let named: Vec<Option<u64>> = []
+        for list in [legacy_field(app.routes, name), legacy_field(service, "routes")] {
+            for route in legacy_items(overridden(list) ?? list) { let port = route_port(route); if !named.contains(port) { named.push(port) } }
+        }
+        let ports = legacy_field(service, "ports")
+        let port = 80u64
+        let used = !named.is_empty() || targets_port(ports, 80)
+        if named.len() == 1 && named[0] is .Some(only) { port = only }
+        else if !used && facts.port is .Some(own) && targets_port(ports, own) { port = own; used = true }
+        // A server put in front of it here goes to port 80.
+        let behind = landofile.object_keys(app.services).any { other => legacy_field_text(app.patch(other), "backend") == .Some(name.clone()) }
+        if !(used || behind || is_used_by_others(app.legacy_name(name), app.authored())) || facts.port == .Some(port) { continue }
+        app.change(name, "port", landofile.json_u64(port))
+        app.note("generated", app.setting_of(name, ["type"]),
+            if port == 80 { "Set port $port on $name, which Lando 3 used when a file named none." } else { "Set port $port on $name, the only port its routes name." },
+            "Lando 4 also passes the port to the app as PORT. If the app listens elsewhere, change services.$name.port.")
+    }
+}
+
+// Whether another service names this one, or a URL to it that says no port but 80.
+fn is_used_by_others(name: str, services: std.json.Value) -> bool {
+    for other in landofile.object_keys(services) {
+        if other == name { continue }
+        let service = legacy_map(legacy_field(services, other))
+        // A mail server only hears from the services it lists.
+        for key in ["type", "hogfrom", "mailFrom", "sendFrom"] { service = landofile.object_remove(service, key) }
+        if names_service(service, name) { return true }
+    }
+    false
+}
+
+priv fn names_service(value: std.json.Value, name: str) -> bool {
+    match value {
+        .Str(text) => {
+            if text == name { return true }
+            let from = 0u64
+            let url = "//$name"
+            while text_find(text[from..], url) is .Some(found) {
+                let end = from + found + url.len()
+                let rest = text[end..]
+                for port in [":80", ""] {
+                    if !rest.starts_with(port) { continue }
+                    let after = rest[port.len()..]
+                    if after.is_empty() || !(is_word_byte(after.byte(0)) || after.byte(0) is '.' | ':' | '-') { return true }
+                }
+                from = end
+            }
+            false
+        },
+        .List(_) => legacy_items(value).any { item => names_service(item, name) },
+        .Object { .. } => landofile.object_keys(value).any { key => key == name || names_service(legacy_field(value, key), name) },
+        _ => false,
+    }
+}
+
+// The service an entry of `depends_on` or `hosts` names, in either spelling.
+priv fn entry_service(entry: std.json.Value) -> str { if entry is .Str(text) { text.clone() } else { legacy_field_text(entry, "service") ?? "" } }
+
+priv fn LegacyApp.settle_references(mut app: LegacyApp, followed: Vec<str>) {
+    for name in app.present() {
+        let service = app.now(name) ?? continue
+        if legacy_field(service, "backend") is .Str(backend) && app.now(backend).is_none() {
+            app.note_later("unsupported", app.setting_of(name, ["backends"]), "$name sends every request to $backend, and this app has no service by that name.",
+                "Set backends on services.$name to the service that serves the app.")
+        }
+        for key in ["depends_on", "hosts"] {
+            let named = legacy_field(service, key)
+            if is_text(named) { named = value_list([named]) }
+            let listed = named.is_array()
+            let others: Vec<str> = if listed { legacy_items(named).map { item => entry_service(item) } } else { landofile.object_keys(named) }
+            let gone = others.filter { other => app.is_missing(other) }
+            if gone.is_empty() { continue }
+            let empty = gone.len() == others.len()
+            let patch = app.patch(name)
+            let own = landofile.object_has(patch, key)
+            // Without a host of its own, phpMyAdmin needs a database of the app.
+            if empty && key == "hosts" && !(app.present().any { other => is_mysql(app.now(other) ?? .Null) }) {
+                app.note("needs-review", if own { app.setting_of(name, [key.clone()]) } else { app.setting_of(gone[0], ["type"]) },
+                    "$name looks for a service called ${joined_list(gone)}, which this app no longer has.",
+                    "List the database's host under services.$name.hosts, or remove $name.")
+                continue
+            }
+            let kept: std.json.Value = if listed { value_list(legacy_items(named).filter { item => !app.is_missing(entry_service(item)) }) } else {
+                let out = named.clone()
+                for other in gone { out = landofile.object_remove(out, other) }
+                out
+            }
+            patch = if empty { landofile.object_remove(patch, key) } else { landofile.object_put(patch, key, kept.clone()) }
+            app.set(name, patch)
+            // The recipe can name it too.
+            if landofile.object_has(app.below(name), key) && !same_value(legacy_field(app.effective(name), key), if empty { .Null } else { kept }) {
+                app.change(name, key, if empty { reset_value() } else { override_value(kept) })
+            }
+            let missing = gone.filter { other => !followed.contains(other) }
+            if !missing.is_empty() {
+                app.note("needs-review", if own { app.setting_of(name, ["overrides", key.clone()]) } else { app.setting_of(missing[0], ["type"]) },
+                    "Removed ${joined_list(missing)} from services.$name.$key. This app no longer has ${if missing.len() == 1 { "that service" } else { "those services" }}.",
+                    "If $name needs another one, add it there.")
+            }
+        }
+        app.start_backend(name, service)
+    }
+}
+
+priv fn is_checked(service: std.json.Value) -> bool {
+    let check = landofile.object_get(service, "readiness") ?? legacy_field(service, "healthcheck")
+    if !(check is .Null) { return check.encode() != "false" }
+    !(type_of(service) is "compose" | "dotnet" | "go" | "lando" | "node" | "python" | "ruby") && legacy_field_text(service, "via") != .Some("cli")
+}
+
+// Lando 4's Varnish and nginx wait for their backend to be healthy, which a service without a check never is.
+priv fn LegacyApp.start_backend(mut app: LegacyApp, name: str, service: std.json.Value) {
+    let .Str(backend) = legacy_field(service, "backend") else { return }
+    if !(type_of(service) is "nginx" | "varnish") { return }
+    let target = app.now(backend) ?? return
+    if is_checked(target) { return }
+    let own = legacy_field(app.patch(name), "depends_on")
+    let whole = is_directive(own)
+    let written = overridden(own) ?? (if whole { std.json.Value.Null } else { own })
+    let existing = if written is .Null && !whole { legacy_field(service, "depends_on") } else { written }
+    if (legacy_items(existing).any { item => entry_service(item) == backend }) || (existing.is_object() && landofile.object_has(existing, backend)) { return }
+    let added: std.json.Value = if is_legacy_map(written) { landofile.object_put(written, backend, single_key("condition", .Str("service_started"))) } else {
+        let items = legacy_items(written)
+        items.push(.Str(backend.clone()))
+        value_list(items)
+    }
+    app.change(name, "depends_on", if whole { override_value(added) } else { added })
+}
+
+// The type each launcher belongs to.
+priv fn launcher_of(command: std.json.Value) -> Option<(str, str)> {
+    let head = if command.is_array() { legacy_text(legacy_at(command, ["0"])) ?? "" } else { (legacy_word(command) ?? "").split(" ")[0].clone() }
+    match head {
+        ":php-local" | ":drupal-local" => .Some((head, "php")),
+        ":node-local" | ":node-install-run" => .Some((head, "node")),
+        _ => .None,
+    }
+}
+
+// Whether a service gives others what `services.<name>.<fact>` reads.
+priv fn offers(service: std.json.Value, fact: str) -> bool {
+    let id = type_of(service)
+    if id.is_empty() { return true }
+    match fact {
+        "creds" => is_database_family(id),
+        "port" => listener_port(id).is_some(),
+        "url" => !served_http_ports(service).is_empty(),
+        "connectionUrl" => id is "mariadb" | "mongodb" | "mysql" | "postgres" | "redis" | "valkey",
+        _ => true,
+    }
+}
+
+priv fn expressions_in(value: std.json.Value, mut out: Vec<str>) {
+    match value {
+        .Str(text) => {
+            let at = 0u64
+            while text_find(text[at..].clone(), "{{") is .Some(start) {
+                let end = text[at + start..].find("}}") ?? break
+                out.push(text[at + start..at + start + end + 2].clone())
+                at += start + end + 2
+            }
+        },
+        .List(_) => for item in legacy_items(value) { expressions_in(item, mut out) },
+        .Object { .. } => for key in landofile.object_keys(value) { expressions_in(legacy_field(value, key), mut out) },
+        _ => (),
+    }
+}
+
+// The services an expression reads, each with what it reads. `self` is the one `service` means.
+priv fn references_in(text: str, self_name: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for i in 0..text.len() {
+        if i > 0 && (is_word_byte(text.byte(i - 1)) || text.byte(i - 1) == '.') { continue }
+        let rest = text[i..].clone()
+        let name = self_name.clone()
+        let at = 0u64
+        if rest.starts_with("services.") {
+            at = 9
+            while at < rest.len() && (is_word_byte(rest.byte(at)) || rest.byte(at) == '-') { at += 1 }
+            name = rest[9..at].clone()
+        } else if rest.starts_with("services[\"") {
+            let end = rest[10..].find("\"]") ?? continue
+            name = rest[10..10 + end].clone()
+            at = 12 + end
+        } else if rest.starts_with("service.") { at = 7 } else { continue }
+        if name.is_empty() && at != 7 { continue }
+        if at >= rest.len() || rest.byte(at) != '.' { continue }
+        let fact = word_at(rest, at + 1)
+        if !fact.is_empty() { out.push((name, fact)) }
+    }
+    out
+}
+
+// The services that no longer have what the text reads.
+priv fn LegacyApp.lacks(app: LegacyApp, value: std.json.Value, self_name: str) -> Vec<str> {
+    let texts: Vec<str> = []
+    expressions_in(value, mut texts)
+    let out: Vec<str> = []
+    for text in texts {
+        for (name, fact) in references_in(text, self_name) {
+            let service = app.now(name)
+            // A name the app doesn't have now can come with a recipe option.
+            let gone = if service is .Some(found) { !offers(found, fact) } else { app.is_gone(name) }
+            if !gone && fact == "url" && service is .Some(found) {
+                // A URL needs an address without a wildcard. Whether a service has any at all, its recipe decides.
+                let routes = legacy_items(legacy_field(found, "routes"))
+                let own = legacy_field(app.routes, name)
+                for route in legacy_items(overridden(own) ?? own) { routes.push(route.clone()) }
+                gone = !routes.is_empty() && (routes.all { route => legacy_string(legacy_field(route, "hostname")).starts_with("*") })
+            }
+            if gone { out.push(name.clone()) }
+        }
+    }
+    out
+}
+
+priv fn LegacyApp.settle_commands(mut app: LegacyApp) {
+    for name in app.present() {
+        let service = app.now(name) ?? continue
+        let id = type_of(service)
+        let command = legacy_field(service, "command")
+        if launcher_of(command) is .Some((launcher, owner)) {
+            if launcher == ":node-install-run" && id == "node" && has_own_image(service) {
+                // Lando 4 only installs packages itself in its own images.
+                let words = legacy_texts(command) ?? []
+                app.change(name, "command", text_list(["sh", "-c", "npm install && npm run ${std.text.join(words.slice(1, words.len()), " ")}"]))
+            } else if owner != id {
+                app.change(name, "command", reset_value())
+                app.note("needs-review", app.setting_of(name, ["type"]), "Removed the recipe's command for $name, which only $owner has.",
+                    "If $name needs a command, set services.$name.command.")
+            }
+        }
+        for nested in [false, true] {
+            let section = if nested { "dotenv" } else { "environment" }
+            let held = legacy_field(service, section)
+            if nested { held = legacy_field(held, "values") }
+            if !is_legacy_map(held) { continue }
+            let gone: Vec<str> = []
+            let blamed = ""
+            for variable in landofile.object_keys(held) {
+                let found = app.lacks(legacy_field(held, variable), name)
+                if found.is_empty() { continue }
+                gone.push(variable.clone())
+                if blamed.is_empty() { blamed = found[0].clone() }
+            }
+            if gone.is_empty() { continue }
+            let own = legacy_map(legacy_field(app.patch(name), section))
+            let values = if nested { legacy_map(legacy_field(own, "values")) } else { own.clone() }
+            for variable in gone { values = landofile.object_put(values, variable, reset_value()) }
+            app.change(name, section, if nested { landofile.object_put(own, "values", values) } else { values })
+            app.note("needs-review", app.setting_of(blamed, ["type"]),
+                "Removed ${joined_list(gone)} from services.$name.${if nested { "dotenv.values" } else { "environment" }}. The recipe takes them from $blamed, which doesn't have them any more.",
+                "Set them under services.$name.environment if the app reads them.")
+        }
+    }
+}
+
+priv struct TurnedOff { service: str, tasks: Vec<str> }
+
+priv fn turn_off(mut held: Vec<TurnedOff>, service: str, task: str) {
+    let named = "tooling.$task"
+    if (held.find_index { item => item.service == service }) is .Some(at) { held[at].tasks.push(named) } else { held.push(TurnedOff { service: service.clone(), tasks: [named] }) }
+}
+
+fn is_composer_task(task: std.json.Value) -> bool {
+    if legacy_field_text(task, "service") != .Some("appserver") { return false }
+    let command = landofile.object_get(task, "cmd") ?? legacy_at(task, ["cmds", "0"]) ?? .Null
+    let program = if command.is_array() { legacy_at(command, ["0"]) ?? .Null } else { command }
+    (legacy_word(program) ?? "") is "composer" | "lando-create-project"
+}
+
+priv fn LegacyApp.settle_tasks(mut app: LegacyApp) {
+    let homeless: Vec<TurnedOff> = []
+    let refused: Vec<TurnedOff> = []
+    let below = if app.recipe is .Some(recipe) { recipe.tasks.clone() } else { landofile.json_object() }
+    for (task, settings) in app.tasks_now() {
+        let steps: Vec<std.json.Value> = [settings.clone()]
+        for step in legacy_items(legacy_field(settings, "cmds")) { steps.push(step.clone()) }
+        let gone = steps.find { step => app.is_missing(legacy_string(legacy_field(step, "service"))) }
+        if gone is .Some(step) {
+            app.tasks = if landofile.object_has(below, task) { landofile.object_put(app.tasks, task, .Bool(false)) } else { landofile.object_remove(app.tasks, task) }
+            turn_off(mut homeless, legacy_string(legacy_field(step, "service")), task)
+            continue
+        }
+        app.settle_choices(task, settings, steps, landofile.object_has(below, task))
+        let blamed = ""
+        for step in steps {
+            let own = landofile.object_get(step, "service") ?? legacy_field(settings, "service")
+            let service = app.now(legacy_string(own)) ?? continue
+            if launcher_of(legacy_field(step, "cmd")) is .Some((_, owner)) && landofile.object_has(service, "type") && owner != type_of(service) { blamed = legacy_string(own); break }
+        }
+        if blamed.is_empty() && is_composer_task(settings) && !(type_of(app.now("appserver") ?? .Null) is "" | "php") { blamed = "appserver" }
+        if blamed.is_empty() { blamed = app.lacks(settings, "").get_cloned(0) ?? continue }
+        app.tasks = landofile.object_put(app.tasks, task, .Bool(false))
+        turn_off(mut refused, blamed, task)
+    }
+    for item in homeless {
+        app.note("needs-review", app.setting_of(item.service, ["type"]), "Turned off ${joined_list(item.tasks)}, which ran in ${item.service}. This app no longer has that service.",
+            "Set service to another one, and turn the task on again under tooling.")
+    }
+    for event in landofile.object_keys(app.events) {
+        let steps = legacy_items(legacy_field(app.events, event))
+        let kept = steps.filter { step => !app.is_missing(legacy_string(legacy_field(step, "service"))) }
+        if kept.len() == steps.len() { continue }
+        let gone: Vec<str> = []
+        for step in steps { let service = legacy_string(legacy_field(step, "service")); if app.is_missing(service) && !gone.contains(service) { gone.push(service) } }
+        app.events = if kept.is_empty() { landofile.object_remove(app.events, event) } else { landofile.object_put(app.events, event, value_list(kept)) }
+        app.note("needs-review", app.setting_of(gone[0], ["type"]), "Removed the steps of events.$event that ran in ${joined_list(gone)}. This app no longer has that service.",
+            "If the app still needs them, add them under events.$event with another service.")
+    }
+    for item in refused {
+        app.note("needs-review", app.setting_of(item.service, ["type"]), "Turned off ${joined_list(item.tasks)}, which cannot use ${item.service} as configured here.",
+            "Add a task under tooling for what the app still needs.")
+    }
+}
+
+// A flag that chooses the service a task runs in can't offer one that is gone.
+priv fn LegacyApp.settle_choices(mut app: LegacyApp, task: str, settings: std.json.Value, steps: Vec<std.json.Value>, inherited: bool) {
+    let flags = legacy_field(settings, "flags")
+    let changed = false
+    for flag in landofile.object_keys(flags) {
+        if !(steps.any { step => legacy_string(legacy_field(step, "service")) == ":$flag" }) { continue }
+        let value = legacy_field(flags, flag)
+        let gone: Vec<str> = []
+        let chosen = legacy_string(legacy_field(value, "default"))
+        if app.is_missing(chosen) { gone.push(chosen.clone()) }
+        let left: Vec<std.json.Value> = []
+        for choice in legacy_items(legacy_field(value, "choices")) {
+            let name = legacy_string(choice)
+            if !app.is_missing(name) { left.push(choice.clone()) } else if !gone.contains(name) { gone.push(name) }
+        }
+        if gone.is_empty() { continue }
+        app.note("needs-review", app.setting_of(gone[0], ["type"]),
+            "Removed ${joined_list(gone)} from tooling.$task.flags.$flag, which chooses the service the task runs in. This app no longer has ${if gone.len() == 1 { "that service" } else { "those services" }}.",
+            "Set another default there, or name one with --$flag each time.")
+        if app.is_missing(chosen) { value = landofile.object_remove(value, "default") }
+        value = if left.is_empty() { landofile.object_remove(value, "choices") } else { landofile.object_put(value, "choices", value_list(left)) }
+        flags = landofile.object_put(flags, flag, value)
+        changed = true
+    }
+    if !changed { return }
+    if inherited { for flag in landofile.object_keys(flags) { flags = landofile.object_put(flags, flag, override_value(legacy_field(flags, flag))) } }
+    app.tasks = landofile.object_put(app.tasks, task, landofile.object_put(legacy_map(legacy_field(app.tasks, task)), "flags", flags))
+}

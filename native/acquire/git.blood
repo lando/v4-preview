@@ -118,7 +118,7 @@ priv fn fetch_git(input: Git, ad: Advertisement, entry: Entry)
 }
 
 priv fn git_snapshot(input: Git) -> Snapshot
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, std.sys.Net,
+    needs { state.StateHost, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, std.sys.Net,
         std.sys.Poll, std.sys.Env, std.sys.TlsRoots } fails { Failure } {
     if !literal(input.reference) { fail .InvalidLocator }
     let url = std.url.parse(input.url) ?? fail .InvalidLocator

@@ -2,6 +2,7 @@ namespace ops
 
 fn needs_managed_ssh(app: plan.AppPlan) -> bool {
     if (app.ssh_agent() ?? .None) is .Some(agent) && agent.mode == .Host { return false }
+    if provider_runtime.scratch_identity(app.topology()).is_some() { return false }
     app.id != "global" && (app.services.values_view().any { service => overlays.eligible(service, .Ssh) })
 }
 
@@ -83,18 +84,31 @@ fn AppSession.overlay_config(session: AppSession, engine: provider_runtime.Check
     -> router.OverlayConfig
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.os.Libc, engineapi.UnixConnector, state.StateHost }
     fails { Failure } {
+    let ready_global: Option<plan.AppliedAppPlan> = if needs_managed_ssh(session.desired) { session.ready_agent(engine)? } else { .None }
+    session.host_reach(ready_global, helper.digest)
+}
+
+/// What of this computer the app's containers may reach: the host's `lando`
+/// and the user's agents. A scratch app runs code nobody reviewed for this
+/// computer, so it reaches none of them, whatever its Landofile asks for.
+fn AppSession.host_reach(session: AppSession, ready_global: Option<plan.AppliedAppPlan>, helper_digest: str) -> router.OverlayConfig
+    needs { std.sys.Env, std.sys.Fs, state.StateHost } {
     let agents = session.project.agents
     let env = state.Env.from_process()
     let sources = state.read_sources(state.current_host(), env, state.RootOverrides {}, true, true)
-    let ready_global: Option<plan.AppliedAppPlan> = if needs_managed_ssh(session.desired) { session.ready_agent(engine)? } else { .None }
-    router.OverlayConfig {
+    let config = router.OverlayConfig {
         allowed_schemes: proxy_schemes(sources.tree.get("hostProxy") ?? state.Json.Obj([])) ?? [],
         data_root: session.paths.roots.user_data_root.clone(), home: state.resolve_host_home(env), logs_dir: session.paths.logs_dir.clone(),
+        agents: .Unsupported, ssh: .Managed, gpg: .Disabled, proxy: .Unsupported,
+    }
+    if session.scratch.is_some() { return config }
+    router.OverlayConfig {
         agents: if agents.ssh == .Host || agents.gpg || ready_global.is_some() { .BindDirectory } else { .Unsupported },
-        ready_global,
+        ready_global: ready_global.clone(),
         ssh: if agents.ssh == .Host { .ApprovedHost(agents.ssh_socket.clone()) } else { .Managed },
         gpg: if agents.gpg { .ApprovedHost(agents.gpg_socket.clone()) } else { .Disabled },
-        proxy: .Published { helper_digest: helper.digest.clone(), transport: .Local },
+        proxy: .Published { helper_digest: helper_digest.clone(), transport: .Local },
+        ..config
     }
 }
 

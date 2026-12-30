@@ -1,0 +1,713 @@
+namespace lando
+
+priv struct TaskKey { name: str, args: Vec<TaskArg> = [] }
+priv struct TaskArg { name: str, required: bool, variadic: bool }
+
+// A task key: one word, then arguments in brackets.
+priv fn read_task_key(key: str) -> Option<TaskKey> {
+    let words = [word.clone() for word in key.trim_end().split_whitespace()]
+    if words.is_empty() || std.text.is_ascii_space(key.byte(0)) { return .None }
+    let out = TaskKey { name: words[0].clone() }
+    for mark in ["[", "]", "<", ">"] { if out.name.contains(mark) { return .None } }
+    for i in 1..words.len() {
+        let word = words[i]
+        let optional = word.len() > 2 && word.starts_with("[") && word.ends_with("]")
+        let required = word.len() > 2 && word.starts_with("<") && word.ends_with(">")
+        if !optional && !required { return .None }
+        let name = word[1..word.len() - 1].clone()
+        if name.contains(if optional { "]" } else { ">" }) { return .None }
+        let plain = name.strip_suffix("...") ?? name.strip_suffix("..") ?? name.clone()
+        out.args.push(TaskArg { name: plain.clone(), required, variadic: plain.len() != name.len() })
+    }
+    .Some(out)
+}
+
+priv struct TaskStep { cmd: str, service: Option<str> = .None, path: Vec<str> = [] }
+
+priv fn without_background(cmd: str) -> Option<str> {
+    let plain = cmd.trim_end()
+    let head = plain.strip_suffix("&") ?? return .None
+    if head.ends_with("&") || head.ends_with("|") { return .None }
+    .Some(head.trim_end().clone())
+}
+
+priv fn reads_parameters(cmd: str) -> bool {
+    for i in 0..cmd.len() {
+        if cmd.byte(i) != '$' || i + 1 >= cmd.len() { continue }
+        let at = i + 1
+        if cmd.byte(at) == '{' { at += 1 }
+        if at < cmd.len() && (std.text.is_ascii_digit(cmd.byte(at)) || (cmd.byte(at) is '@' | '*' | '#')) { return true }
+    }
+    false
+}
+
+priv fn LegacyApp.task_steps(mut app: LegacyApp, value: std.json.Value, path: Vec<str>) -> Option<Vec<TaskStep>> {
+    let listed = value.is_array()
+    let items: Vec<std.json.Value> = if listed { legacy_items(value) } else { [value.clone()] }
+    let steps: Vec<TaskStep> = []
+    let failed = false
+    for i in 0..items.len() {
+        let item = items[i].clone()
+        let at = if listed { step_path(path, "$i") } else { path.clone() }
+        if is_legacy_map(item) {
+            let names = landofile.object_keys(item)
+            let service = names.get_cloned(0) ?? "undefined"
+            let command = if names.is_empty() { LegacyText.NotText } else { app.text(legacy_field(item, service), step_path(at, service)) }
+            match command {
+                .Text(cmd) => {
+                    for n in 1..names.len() {
+                        app.note("dropped", step_path(at, names[n]),
+                            "Lando 3 ran only the first service of a {service: command} entry and ignored this one.",
+                            "Add a separate command entry for this service if it should run.")
+                    }
+                    steps.push(TaskStep { cmd, service: .Some(service.clone()), path: step_path(at, service) })
+                },
+                .Refused => { failed = true },
+                .NotText => {
+                    failed = true
+                    app.note("unsupported", at, "A {service: command} entry must map one service to one command string.",
+                        "Split the entry into one command string per service before converting.")
+                },
+            }
+            continue
+        }
+        match app.text(item, at) {
+            .Text(cmd) => {
+                if is_text(item) && without_background(cmd) is .Some(plain) {
+                    app.note("dropped", at, "Lando 3 ran this command in the background; Lando 4 runs it in the foreground.",
+                        "Start long-running processes from the service's own command, or background them inside a script.")
+                    cmd = plain
+                }
+                steps.push(TaskStep { cmd })
+            },
+            .Refused => { failed = true },
+            .NotText => {
+                failed = true
+                app.note("unsupported", at, "A tooling command must be a string or a {service: command} entry.",
+                    "Rewrite the command as a string before converting.")
+            },
+        }
+    }
+    if failed { .None } else { .Some(steps) }
+}
+
+priv fn LegacyApp.task_text(mut app: LegacyApp, task: std.json.Value, key: str, path: Vec<str>) -> Option<str> {
+    let value = landofile.object_get(task, key) ?? return .None
+    match app.text(value, step_path(path, key)) {
+        .Text(text) => .Some(text),
+        .Refused => .None,
+        .NotText => {
+            app.note("dropped", step_path(path, key), "This tooling field requires text.", "Supply a text value in the generated task.")
+            .None
+        },
+    }
+}
+
+priv fn LegacyApp.task_env(mut app: LegacyApp, value: std.json.Value, path: Vec<str>) -> std.json.Value {
+    let entries: Vec<(str, std.json.Value, Vec<str>)> = []
+    if is_legacy_map(value) {
+        for key in landofile.object_keys(value) { entries.push((key.clone(), legacy_field(value, key), step_path(path, key))) }
+    } else if legacy_texts(value) is .Some(pairs) {
+        for i in 0..pairs.len() {
+            let at = if value.is_array() { step_path(path, "$i") } else { path.clone() }
+            let pair = pairs[i]
+            if text_find(pair, "=") is .Some(end) { entries.push((pair[..end].clone(), .Str(pair[end + 1..].clone()), at)) }
+            else { entries.push((pair.clone(), .Str(""), at)) }
+        }
+    } else {
+        app.note("dropped", path, "Tooling env must be a mapping or a list of variable assignments.", "Set environment variables in the generated Landofile.")
+    }
+    let out = landofile.json_object()
+    for (key, entry, at) in entries {
+        if key == "LANDO" || key.starts_with("LANDO_") {
+            app.note("dropped", at, "$key is reserved by Lando 4 and cannot be set on a tooling task.",
+                "Rename the variable, or rely on the value Lando 4 provides.")
+            continue
+        }
+        match app.text(entry, at) {
+            .Text(text) => { out = landofile.object_put(out, key, .Str(text)) },
+            .Refused => (),
+            .NotText => {
+                if entry is .Number(_) | .Bool(_) { out = landofile.object_put(out, key, entry.clone()) }
+                else {
+                    app.note("dropped", at, "Tooling environment values must be strings, numbers, or booleans.",
+                        "Set a scalar value for this variable in the generated Landofile.")
+                }
+            },
+        }
+    }
+    out
+}
+
+priv fn is_plain_scalar(value: std.json.Value) -> bool { is_text(value) || value.is_bool() || (value is .Number(_)) }
+
+priv fn plain_choices(value: std.json.Value) -> Option<Vec<str>> {
+    if !value.is_array() { return .None }
+    let out: Vec<str> = []
+    for item in legacy_items(value) { if !is_plain_scalar(item) { return .None }; out.push(legacy_string(item)) }
+    .Some(out)
+}
+
+priv fn name_segments(name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    for i in 0..name.len() {
+        let byte = name.byte(i)
+        if byte is '.' | '_' | '-' { if !word.is_empty() { out.push(word) }; word = ""; continue }
+        let before = if i > 0 { name.byte(i - 1) } else { ' ' }
+        let lower = std.text.is_ascii_lower(before) || std.text.is_ascii_digit(before)
+        let after = i + 1 < name.len() && std.text.is_ascii_lower(name.byte(i + 1))
+        if std.text.is_ascii_upper(byte) && !word.is_empty() && (lower || (std.text.is_ascii_upper(before) && after)) { out.push(word); word = "" }
+        word.push(std.text.ascii_lower_str(name[i..i + 1].clone()))
+    }
+    if !word.is_empty() { out.push(word) }
+    out
+}
+
+priv fn is_secret_word(word: str) -> bool {
+    let plain = word.strip_suffix("s") ?? word.clone()
+    (plain is "password" | "passwd" | "secret" | "token" | "credential" | "bearer" | "apikey" | "authkey" | "authtoken" | "key") || word == "pass"
+}
+
+// An input whose name alone makes its value a secret. A count of tokens is not one.
+priv fn is_secret_input(name: str) -> bool {
+    let segments = name_segments(name)
+    let secret = std.text.ascii_lower_str(name) == "rediscli_auth" || (segments.any { word => is_secret_word(word) })
+    for word in std.text.ascii_lower_str(name).replace("_", ".").replace("-", ".").split(".") { if is_secret_word(word) { secret = true } }
+    if !secret { return false }
+    if name.contains("LANDO_SECRET_") { return true }
+    let count = segments.len()
+    if count < 2 { return true }
+    let last = segments[count - 1]
+    let before = segments[count - 2]
+    if (before is "token" | "tokens") && (last is "count" | "counts" | "used" | "usage" | "limit" | "budget" | "total" | "remaining") { return false }
+    if last != "tokens" { return true }
+    !((before is "max" | "min" | "total" | "num" | "prompt" | "completion" | "input" | "output" | "context" | "cached" | "reasoning" |
+        "used" | "remaining" | "budget" | "limit") || (count > 2 && before == "new" && (segments[count - 3] is "max" | "min")))
+}
+
+priv fn LegacyApp.drop_protected(mut app: LegacyApp, key: str, path: Vec<str>) {
+    app.note("dropped", step_path(path, key), "Lando 4 protects the value of an input with this name, which takes no $key.",
+        "Remove it; pass the value when the task runs.")
+}
+
+// The settings that flags and args share.
+priv fn LegacyApp.common_input(mut app: LegacyApp, key: str, value: std.json.Value, path: Vec<str>, mut out: std.json.Value) -> bool {
+    let at = step_path(path, key)
+    match key {
+        "describe" | "description" => match app.text(value, at) {
+            .Text(text) => { out = landofile.object_put(out, "description", .Str(text)) },
+            .Refused => (),
+            .NotText => app.note("dropped", at, "The input description must be text.", "Supply a description for the converted input."),
+        },
+        "default" => {
+            if is_plain_scalar(value) { out = landofile.object_put(out, "default", value.clone()) }
+            else { app.note("dropped", at, "Lando 4 defaults must be a single string, number, or boolean.", "Set a scalar default in the generated Landofile.") }
+        },
+        "choices" => {
+            if plain_choices(value) is .Some(choices) { out = landofile.object_put(out, "choices", text_list(choices)) }
+            else { app.note("dropped", at, "Lando 4 choices must be a list of plain values.", "List the allowed values as strings.") }
+        },
+        "type" => {
+            if !(legacy_string(value) is "string" | "boolean") || !is_text(value) {
+                app.note("dropped", at, "Lando 4 input carries string or boolean values, not ${legacy_string(value)}.",
+                    "Validate the value inside the command instead.")
+            }
+        },
+        _ => return false,
+    }
+    true
+}
+
+// Drops the parts of an input that Lando 4 refuses together.
+priv fn LegacyApp.reconcile_input(mut app: LegacyApp, name: str, value: std.json.Value, spec: std.json.Value, path: Vec<str>) -> std.json.Value {
+    let out = value.clone()
+    if is_secret_input(name) {
+        for key in ["default", "choices"] {
+            if landofile.object_has(out, key) { out = landofile.object_remove(out, key); app.drop_protected(key, path) }
+        }
+    }
+    if landofile.object_get(out, "default") is .Some(chosen) && legacy_texts(legacy_field(out, "choices")) is .Some(choices) && !choices.contains(legacy_string(chosen)) {
+        out = landofile.object_remove(out, "default")
+        app.note("dropped", step_path(path, "default"), "The default is not one of the declared choices, which Lando 4 rejects.",
+            "Add the default to the choices or pick a listed value.")
+    }
+    if landofile.object_has(out, "required") && landofile.object_has(out, "default") {
+        out = landofile.object_remove(out, "required")
+        let at = path.clone()
+        for key in ["demandOption", "required"] { if landofile.object_has(spec, key) { at.push(key.clone()); break } }
+        app.note("dropped", at, "Input with a default is never missing, and Lando 4 rejects required with a default.",
+            "Keep either the default or the requirement.")
+    }
+    out
+}
+
+// A question that Lando 3 asked for an option without a value.
+priv struct TaskQuestion { kind: str, value: std.json.Value, weight: f64 = 0.0 }
+
+priv fn LegacyApp.read_question(mut app: LegacyApp, name: str, spec: std.json.Value, flag: Vec<str>) -> Option<TaskQuestion> {
+    let value = landofile.object_get(spec, "interactive") ?? return .None
+    let path = step_path(flag, "interactive")
+    if !value.is_object() || value.len() == 0 {
+        app.note("dropped", path, "Lando 3 asked a question only when interactive is a mapping with question fields.",
+            "Remove it, or add prompt.message to the flag in the generated Landofile to ask for the value.")
+        return .None
+    }
+    let held = legacy_field(spec, "default")
+    if !(held is .Null) && !(held is .Bool(on) && !on) {
+        app.note("dropped", path, "Lando 3 never asked this question, because the option's default always gave it a value.",
+            "Add prompt.message to the flag in the generated Landofile to ask for the value in Lando 4.")
+        return .None
+    }
+    let written = legacy_field(value, "type")
+    let type = if written is .Null { "input" } else { legacy_string(written) }
+    let asked = match type {
+        "input" | "number" | "editor" => "text",
+        "confirm" => "confirm",
+        "list" | "rawlist" | "expand" => "list",
+        "password" => "secret",
+        _ => {
+            app.note("dropped", step_path(path, "type"), "Lando 4 asks text, yes or no, list, and masked questions, not $type.",
+                "Pass the value as a flag, or collect it inside the command.")
+            return .None
+        },
+    }
+    let boolean = is_boolean_option(spec)
+    if boolean && asked != "confirm" {
+        app.note("needs-review", step_path(path, "type"), "The option is boolean, so Lando 4 asks this question as yes or no.",
+            "Review the question, or declare the flag without boolean.")
+    } else if type is "number" | "editor" {
+        app.note("needs-review", step_path(path, "type"), "Lando 4 asks this $type question as one line of text and does not check the answer.",
+            "Validate the value inside the command.")
+    }
+    let kind = if boolean || asked == "confirm" { "confirm" } else if is_secret_input(name) { "secret" } else { asked }
+    .Some(TaskQuestion { kind, value: value.clone(), weight: legacy_field(value, "weight").as_f64() ?? 0.0 })
+}
+
+priv fn is_boolean_option(spec: std.json.Value) -> bool {
+    legacy_field(spec, "boolean").encode() == "true" || legacy_field_text(spec, "type") == .Some("boolean")
+}
+
+priv fn LegacyApp.apply_question(mut app: LegacyApp, name: str, question: TaskQuestion, value: std.json.Value, flag: Vec<str>) -> std.json.Value {
+    let out = value.clone()
+    let asked = question.value.clone()
+    let path = step_path(flag, "interactive")
+    for key in landofile.object_keys(asked) {
+        if key is "type" | "message" | "default" | "choices" | "weight" { continue }
+        app.note("dropped", step_path(path, key), "$key has no Lando 4 prompt field.", "Remove it, or enforce it inside the command.")
+    }
+    let message = name.clone()
+    match app.text(legacy_field(asked, "message"), step_path(path, "message")) {
+        .Text(text) => { message = text },
+        .Refused => return out,
+        .NotText => {
+            if landofile.object_has(asked, "message") {
+                app.note("dropped", step_path(path, "message"), "A prompt message must be text.", "Set the converted flag's prompt.message.")
+            }
+            app.note("generated", path, "The question had no message, so Lando 4 asks with the option name $name.", "Review the generated prompt.message.")
+        },
+    }
+    let prompt = single_key("message", .Str(message))
+    if question.kind == "secret" {
+        out = landofile.object_put(landofile.object_put(out, "sensitive", .Bool(true)), "prompt", prompt)
+        for key in ["default", "choices"] {
+            let note = "Lando 4 masks this question and protects its answer, and a sensitive flag takes no $key."
+            if landofile.object_has(out, key) {
+                out = landofile.object_remove(out, key)
+                app.note("dropped", step_path(flag, key), note, "Remove it; pass the value when the task runs.")
+            }
+            if landofile.object_has(asked, key) { app.note("dropped", step_path(path, key), note, "Remove it; pass the value when the task runs.") }
+        }
+        return out
+    }
+    let at = step_path(path, "choices")
+    if landofile.object_get(asked, "choices") is .Some(written) {
+        let offered: Option<Vec<str>> = .Some([])
+        let named = false
+        if !written.is_array() || written.len() == 0 { offered = .None }
+        for item in legacy_items(written) {
+            let picked = landofile.object_get(item, "value") ?? item.clone()
+            if item.is_object() && landofile.object_get(item, "name") is .Some(label) && landofile.object_has(item, "value") && label.encode() != picked.encode() { named = true }
+            if !is_plain_scalar(picked) { offered = .None; break }
+            if offered is .Some(list) { let next = list.clone(); next.push(legacy_string(picked)); offered = .Some(next) }
+        }
+        if question.kind != "list" {
+            app.note("dropped", at, "Only a list question offers choices.", "Remove the choices, or list them under the flag's choices.")
+        } else if legacy_texts(legacy_field(out, "choices")) is .Some(own) && landofile.object_has(out, "choices") {
+            let same = if offered is .Some(list) { list.len() == own.len() && (list.all { item => own.contains(item) }) } else { false }
+            if !same {
+                app.note("dropped", at, "A Lando 4 list question offers the flag's own choices.", "List the values to offer under the flag's choices.")
+            }
+        } else if offered is .Some(list) {
+            out = landofile.object_put(out, "choices", text_list(list))
+            if named { app.note("needs-review", at, "Lando 4 lists each choice by its value, not its display name.", "Review the choices.") }
+        } else {
+            app.note("dropped", at, "Lando 4 choices must be a list of plain values, so this question asks for text.",
+                "List the allowed values as plain values under the flag's choices.")
+        }
+    } else if question.kind == "list" && !landofile.object_has(out, "choices") {
+        app.note("dropped", step_path(path, "type"),
+            "A Lando 4 list question offers the flag's choices, and this option has none, so it asks for text.",
+            "List the allowed values under the flag's choices.")
+    }
+    if landofile.object_get(asked, "default") is .Some(answer) {
+        if is_secret_input(name) { app.drop_protected("default", path) } else { out = app.adopt_default(question.kind, answer, out, path) }
+    }
+    landofile.object_put(out, "prompt", prompt)
+}
+
+priv fn LegacyApp.adopt_default(mut app: LegacyApp, kind: str, answer: std.json.Value, out: std.json.Value, path: Vec<str>) -> std.json.Value {
+    let held = legacy_field(out, "default")
+    if answer.encode() == held.encode() && landofile.object_has(out, "default") { return out.clone() }
+    let at = step_path(path, "default")
+    if if kind == "confirm" { !answer.is_bool() } else { !is_plain_scalar(answer) } {
+        app.note("dropped", at,
+            if kind == "confirm" { "A yes or no question's default must be true or false." } else { "Lando 4 defaults must be a single string, number, or boolean." },
+            "Set the flag default in the generated Landofile.")
+        return out.clone()
+    }
+    let choices = legacy_texts(legacy_field(out, "choices"))
+    if choices is .Some(list) && !list.contains(legacy_string(answer)) {
+        app.note("dropped", at, "The question's default is not one of the choices, which Lando 4 rejects as a flag default.",
+            "Set a listed value as the flag default.")
+        return out.clone()
+    }
+    if landofile.object_has(out, "default") {
+        app.note("rewritten", at,
+            "Lando 3 asked this question because the option's default was false, and Enter gave the question's default, so that is the flag default.",
+            "Review the flag default.")
+    }
+    landofile.object_put(out, "default", if choices.is_some() { .Str(legacy_string(answer)) } else { answer.clone() })
+}
+
+priv fn LegacyApp.flags(mut app: LegacyApp, options: std.json.Value, path: Vec<str>, service_flags: Vec<(str, str)>) -> std.json.Value {
+    let empty = landofile.json_object()
+    if !is_legacy_map(options) {
+        app.note("dropped", path, "Tooling options must be a mapping.", "Declare each option as a flag.")
+        return empty
+    }
+    let flags: Vec<(f64, str, std.json.Value)> = []
+    for name in landofile.object_keys(options) {
+        let spec = legacy_field(options, name)
+        let at = step_path(path, name)
+        let target: Option<str> = .None
+        for (from, to) in service_flags { if from == name { target = .Some(to.clone()) } }
+        if !is_legacy_map(spec) {
+            app.note("dropped", at, "A Lando 3 option must be a mapping.", "Declare the flag by hand in the generated Landofile.")
+            continue
+        }
+        let out = landofile.json_object()
+        let question = app.read_question(name, spec, at)
+        let boolean = is_boolean_option(spec) || (if question is .Some(asked) { asked.kind == "confirm" } else { false })
+        if boolean { out = landofile.object_put(out, "boolean", .Bool(true)) }
+        for key in landofile.object_keys(spec) {
+            let value = legacy_field(spec, key)
+            if app.common_input(key, value, at, mut out) { continue }
+            let field = step_path(at, key)
+            match key {
+                "alias" => {
+                    let aliases = legacy_texts(value)
+                    if aliases is .Some(list) {
+                        if !list.is_empty() { out = landofile.object_put(out, "alias", .Str(list[0].clone())) }
+                        for i in 1..std.num.max(1, list.len()) {
+                            app.note("dropped", step_path(field, "$i"), "Lando 4 flags take one alias.", "Use the first alias or the full flag name.")
+                        }
+                    } else { app.note("dropped", field, "A flag alias must be text.", "Set a single alias on the converted flag.") }
+                },
+                "boolean" | "interactive" => (),
+                "passthrough" => {
+                    if value.encode() == "true" && target is .Some(flag) {
+                        let member = !std.text.is_ascii_digit(flag.byte(0)) && word_end(flag, 0) == flag.len()
+                        let read = if member { "flags.$flag" } else { "flags[\"$flag\"]" }
+                        app.note("needs-review", field,
+                            "Lando 3 chose the service from this option and also passed it to the command as --$name=<value>. Lando 4 only chooses the service from it.",
+                            "Add --$name={{ $read }} to every command that reads the option.")
+                    } else if value.encode() == "false" && target.is_none() {
+                        app.note("needs-review", field,
+                            "Lando 3 did not pass --$name to the command; Lando 4 forwards declared flags unless the task uses their values.",
+                            "Review whether the command accepts this flag. Remove the flag if the task does not need it.")
+                    }
+                },
+                "demandOption" | "required" => { if value.encode() == "true" { out = landofile.object_put(out, "required", .Bool(true)) } },
+                _ => app.note("dropped", field, "$key has no Lando 4 flag field.", "Remove it, or enforce it inside the command."),
+            }
+        }
+        let flag = target ?? name.clone()
+        let weight = 0.0
+        if question is .Some(asked) {
+            out = app.apply_question(name, asked, out, at)
+            if landofile.object_has(out, "prompt") { weight = asked.weight }
+        }
+        if boolean {
+            if landofile.object_has(out, "choices") {
+                out = landofile.object_remove(out, "choices")
+                app.note("dropped", step_path(at, "choices"), "Lando 4 boolean flags take no choices.", "Remove the choices.")
+            }
+            if landofile.object_get(out, "default") is .Some(chosen) && !chosen.is_bool() {
+                out = landofile.object_remove(out, "default")
+                app.note("dropped", step_path(at, "default"), "A Lando 4 boolean flag default must be true or false.", "Set default: true or false.")
+            }
+        }
+        out = app.reconcile_input(flag, out, spec, at)
+        flags.push((weight, flag, out))
+    }
+    if flags.is_empty() { return empty }
+    let selector = std.text.join([" The --$to flag chooses the service and is not forwarded." for (_, to) in service_flags], "")
+    app.note("needs-review", path,
+        "Options became flags. Lando 4 forwards unconsumed declared flags that have a value to the command as --name=value and rejects flags the task does not declare.$selector",
+        "Review the flags and how the command reads them.")
+    // Lando 4 asks in the order of the flags, and Lando 3 asked by weight.
+    flags.sort_by({ a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } })
+    for (_, name, value) in flags { empty = landofile.object_put(empty, name, value.clone()) }
+    empty
+}
+
+enum TaskArgs { Declared(std.json.Value), NoArgs, Invalid }
+
+priv fn LegacyApp.task_args(mut app: LegacyApp, tokens: Vec<TaskArg>, task: std.json.Value, path: Vec<str>) -> TaskArgs {
+    let at = step_path(path, "positionals")
+    let specs = landofile.json_object()
+    if landofile.object_get(task, "positionals") is .Some(written) {
+        if is_legacy_map(written) { specs = written }
+        else { app.note("dropped", at, "Tooling positionals must be a mapping.", "Declare positional arguments by name.") }
+    }
+    let names: Vec<str> = []
+    for token in tokens { if !names.contains(token.name) { names.push(token.name.clone()) } }
+    for name in landofile.object_keys(specs) { if !names.contains(name) { names.push(name.clone()) } }
+    if names.is_empty() { return .NoArgs }
+    let args = landofile.json_object()
+    let optional = false
+    for i in 0..names.len() {
+        let name = names[i]
+        let out = single_key("order", landofile.json_u64(i))
+        let token = tokens.find { item => item.name == name } ?? TaskArg { name: name.clone(), required: false, variadic: false }
+        if token.required {
+            if optional {
+                app.note("unsupported", path, "Required argument $name follows an optional one, which Lando 4 rejects.",
+                    "Reorder the arguments so required ones come first.")
+                return .Invalid
+            }
+            out = landofile.object_put(out, "required", .Bool(true))
+        } else { optional = true }
+        if token.variadic {
+            app.note("dropped", path, "Argument $name accepted several values in Lando 3; Lando 4 args take one value each.",
+                "Pass extra values through a task without declared input, or add more args.")
+        }
+        let spec_path = step_path(at, name)
+        if landofile.object_get(specs, name) is .Some(spec) {
+            if is_legacy_map(spec) {
+                for key in landofile.object_keys(spec) {
+                    if app.common_input(key, legacy_field(spec, key), spec_path, mut out) { continue }
+                    if key == "interactive" {
+                        app.note("dropped", step_path(spec_path, key), "Lando 3 asked questions for options only, never for positional arguments.",
+                            "Add prompt.message to the argument in the generated Landofile to ask for it in Lando 4.")
+                    } else {
+                        app.note("dropped", step_path(spec_path, key), "$key has no Lando 4 argument field.", "Remove it, or enforce it inside the command.")
+                    }
+                }
+                out = app.reconcile_input(name, out, spec, spec_path)
+            } else {
+                app.note("dropped", spec_path, "A positional argument's settings must be a mapping.",
+                    "Declare the argument's settings in the generated Landofile.")
+            }
+        }
+        args = landofile.object_put(args, name, out)
+    }
+    app.note("needs-review", if tokens.is_empty() { at } else { path.clone() },
+        "Positional arguments became args. Lando 4 hands them to the command as $$1 onward after any declared flags.",
+        "Review the args and how the command reads them.")
+    .Declared(args)
+}
+
+priv struct ServiceFlags { list: Vec<(str, str)> = [] }
+
+// `service: :site` runs the task in the service that the `site` option names.
+priv fn LegacyApp.task_service(mut app: LegacyApp, target: str, options: std.json.Value, path: Vec<str>, mut flags: ServiceFlags) -> Option<str> {
+    let flag = target.strip_prefix(":") ?? return .Some(target.clone())
+    let flag = flag.clone()
+    let option = legacy_field(options, flag)
+    if !is_legacy_map(option) || is_boolean_option(option) {
+        app.note("unsupported", path, "service: $target reads the service from option $flag, which this task does not declare as a value option.",
+            "Declare a $flag option, or set a fixed service before converting.")
+        return .None
+    }
+    let name = if flag == "host" { "host-service" } else { flag.clone() }
+    if flag == "host" {
+        if landofile.object_has(options, name) {
+            app.note("unsupported", path, "The host option cannot become host-service because the task also declares a host-service option.",
+                "Rename the host-service option before converting.")
+            return .None
+        }
+        app.note("needs-review", path,
+            "The host option became the host-service flag, because service: \":host\" runs on the host in Lando 4.",
+            "Pass --host-service where you passed --host.")
+    }
+    if !(flags.list.any { pair => pair.0 == flag }) { flags.list.push((flag, name.clone())) }
+    .Some(":$name")
+}
+
+priv const DROPPED_TASK_KEYS: [(str, str, str); 5] = [
+    ("stdio", "Lando 3 connected the command's input and output as this says. Lando 4 has no setting for it.",
+        "Redirect input or output inside cmd if the task needs it."),
+    ("level", "Lando 4 has no tooling level; every task runs against the loaded app.",
+        "Run app-independent helpers from a host script or a task with service: \":host\"."),
+    ("usage", "Lando 4 builds usage text from the task's flags and args.",
+        "Describe expected input in the task description, flags, and args."),
+    ("examples", "Lando 4 tooling has no examples field.", "Move the examples into the task description or project documentation."),
+    ("interactive", "Lando 3 read interactive on a task's options; on the task itself it asked nothing.",
+        "To ask for a value in Lando 4, add prompt.message to a flag or arg."),
+]
+
+priv fn LegacyApp.task(mut app: LegacyApp, key: TaskKey, entry: std.json.Value, path: Vec<str>) -> Option<std.json.Value> {
+    let name = key.name.clone()
+    let out = landofile.json_object()
+    let options = legacy_field(entry, "options")
+    if !options.is_object() { options = landofile.json_object() }
+    let flags = ServiceFlags {}
+    let service: Option<str> = .None
+    if landofile.object_get(entry, "service") is .Some(written) {
+        let .Str(target) = written else {
+            app.note("unsupported", step_path(path, "service"), "A tooling service must be a single service name.",
+                "Choose one service, or split the task into one step per service.")
+            return .None
+        }
+        let found = app.task_service(target, options, step_path(path, "service"), mut flags) ?? return .None
+        out = landofile.object_put(out, "service", .Str(found.clone()))
+        service = .Some(found)
+    }
+    if app.task_text(entry, "description", path) is .Some(text) { out = landofile.object_put(out, "description", .Str(text)) }
+    let cmd = step_path(path, "cmd")
+    let unset = !landofile.object_has(entry, "cmd")
+    let inherits = unset && app.runs_task(name)
+    let steps: Vec<TaskStep> = []
+    if !inherits { steps = app.task_steps(landofile.object_get(entry, "cmd") ?? .Str(name.clone()), cmd) ?? return .None }
+    if unset && !inherits {
+        app.note("generated", path, "Lando 3 ran the task name as its command, so the task runs $name.", "Review the generated cmd.")
+    }
+    for i in 0..steps.len() {
+        if steps[i].service is .Some(target) {
+            let found = app.task_service(target, options, steps[i].path, mut flags) ?? return .None
+            steps[i].service = .Some(found)
+        }
+    }
+    if steps.len() == 1 && steps[0].service.is_none() { out = landofile.object_put(out, "cmd", .Str(steps[0].cmd.clone())) }
+    else if !inherits {
+        let cmds: Vec<std.json.Value> = []
+        for step in steps {
+            let entry: std.json.Value = .Str(step.cmd.clone())
+            if step.service is .Some(target) { entry = landofile.object_put(single_key("cmd", entry), "service", .Str(target.clone())) }
+            cmds.push(entry)
+        }
+        out = landofile.object_put(out, "cmds", value_list(cmds))
+        app.note("needs-review", cmd,
+            "The command list became ordered cmds steps. Lando 4 passes caller arguments to the last step only; Lando 3 appended them to every command.",
+            "Review which step should receive caller arguments.")
+    }
+    if (steps.any { step => reads_parameters(step.cmd) }) {
+        app.note("needs-review", cmd,
+            "This command reads positional parameters. Lando 4 passes caller input from $$1 on, declared flags first as --name=value, so positions can differ from Lando 3.",
+            "Check each positional reference against the task's input before relying on it.")
+    }
+    if app.task_text(entry, "dir", path) is .Some(text) { out = landofile.object_put(out, "dir", .Str(text)) }
+    if landofile.object_get(entry, "env") is .Some(written) {
+        let env = app.task_env(written, step_path(path, "env"))
+        if has_items(env) { out = landofile.object_put(out, "env", env) }
+    }
+    if app.task_text(entry, "user", path) is .Some(text) {
+        out = landofile.object_put(out, "user", .Str(text))
+        app.note("rewritten", step_path(path, "user"), "user moved to the task user.", "Review the task user.")
+    }
+    if landofile.object_get(entry, "disabled") is .Some(disabled) {
+        if disabled.is_bool() {
+            out = landofile.object_put(out, "disabled", disabled)
+            app.note("rewritten", step_path(path, "disabled"), "disabled moved to the task.", "Review the disabled task.")
+        } else {
+            app.note("dropped", step_path(path, "disabled"), "Tooling disabled must be true or false.", "Set disabled: true to disable the task.")
+        }
+    }
+    let declared = landofile.json_object()
+    if landofile.object_get(entry, "options") is .Some(written) { declared = app.flags(written, step_path(path, "options"), flags.list) }
+    if has_items(declared) { out = landofile.object_put(out, "flags", declared.clone()) }
+    let with_args = match app.task_args(key.args, entry, path) {
+        .Invalid => return .None,
+        .NoArgs => false,
+        .Declared(args) => { out = landofile.object_put(out, "args", args); true },
+    }
+    if steps.len() == 1 && !has_items(declared) && !with_args {
+        out = landofile.object_put(out, "wrapper", .Bool(true))
+        app.note("generated", path, "Lando 3 passed every argument and flag to this task's command, so the converted task sets wrapper: true.",
+            "Remove wrapper: true if the command is a script that does not handle --help.")
+    }
+    for (key, message, remediation) in DROPPED_TASK_KEYS {
+        if landofile.object_has(entry, key) { app.note("dropped", step_path(path, key), message, remediation) }
+    }
+    app.task_services.push((name, service))
+    .Some(out)
+}
+
+// Whether the recipe already gives the task a command.
+priv fn LegacyApp.runs_task(app: LegacyApp, name: str) -> bool {
+    let recipe = app.recipe ?? return false
+    let task = legacy_field(recipe.tasks, name)
+    landofile.object_has(task, "cmd") || landofile.object_has(task, "cmds")
+}
+
+fn LegacyApp.tooling(mut app: LegacyApp) {
+    let value = landofile.object_get(app.doc, "tooling") ?? return
+    if !is_legacy_map(value) {
+        app.note("dropped", ["tooling"], "Tooling must be an inline mapping.", "List tasks by name under tooling.")
+        return
+    }
+    for key in landofile.object_keys(value) {
+        let entry = legacy_field(value, key)
+        let path: Vec<str> = ["tooling", key.clone()]
+        let parsed = read_task_key(key)
+        let named = if parsed is .Some(found) { !landofile.object_has(app.tasks, found.name) } else { false }
+        if !named {
+            app.note("unsupported", path, "Tooling task $key does not name a single Lando 4 command.",
+                "Rename the task to one word, with positional arguments in brackets after it, before converting.")
+            continue
+        }
+        let task = parsed ?? continue
+        if legacy_tag(entry).is_some() {
+            app.note("unsupported", path, "A tooling task must be an inline mapping; tagged references are not read.",
+                "Inline the task mapping before converting.")
+            continue
+        }
+        if !entry.is_object() {
+            app.tasks = landofile.object_put(app.tasks, task.name, .Bool(false))
+            app.task_services.push((task.name.clone(), .None))
+            if entry.encode() != "false" {
+                app.note("rewritten", path, "Lando 3 removed a task whose value is not a mapping; it is now false to keep it disabled.",
+                    "Delete the task instead if nothing else defines it.")
+            }
+            continue
+        }
+        let first = app.notes.len()
+        let lowered = app.task(task, entry, path) ?? continue
+        app.tasks = landofile.object_put(app.tasks, task.name, lowered)
+        // The recipe's own task had no note of its own about how it runs.
+        let kept: Vec<TranslateDiagnostic> = []
+        for i in 0..app.notes.len() {
+            let note = app.notes[i]
+            if i >= first && note.kind == "generated" && note.keyPath.len() > 0 && path_step(note.keyPath[0]) == "recipe" { continue }
+            kept.push(note.clone())
+        }
+        app.notes = kept
+    }
+}
+
+test "a task key has a name and arguments" {
+    let key = read_task_key("db [name] <file...>") ?? fail std.NotFound {}
+    assert key.name == "db"
+    assert key.args.len() == 2
+    assert key.args[1].variadic
+    assert read_task_key("db copy").is_none()
+}
+
+test "an input whose name reads as a secret is one" {
+    assert is_secret_input("api-token")
+    assert is_secret_input("githubKey")
+    assert !is_secret_input("max-tokens")
+    assert !is_secret_input("monkey")
+}

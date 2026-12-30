@@ -8,7 +8,7 @@ enum Decision { Accept, Reject, Unknown }
 priv fn bounded_check(node: Node, path: str, rule: str) fails { Diagnostic } {
     let text = node.text
     let result = match rule {
-        "range" => strict_range(text),
+        "range" => if landofile_range(text) { Decision.Accept } else { Decision.Reject },
         "cron" => strict_cron(text),
         "httpUrl" | "docsUrl" => strict_http(text,rule == "httpUrl"),
         "gitLocator" => strict_git(text),

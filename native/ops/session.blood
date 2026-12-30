@@ -21,6 +21,8 @@ pub struct AppSession {
     agent_problem: Option<(str, str)> = .None,
     /// Set when the app is a scratch app, whose Landofile is read as that app.
     pub scratch: Option<ScratchShape> = .None,
+    /// What this command alone may do, besides what is saved for the project.
+    pub allowed: Vec<trust.ProjectRecord> = [],
 }
 
 /// The project as it is on disk now, read the way this session first read it.

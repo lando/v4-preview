@@ -279,6 +279,30 @@ to the test driver. The wrapper must forward argv to Clang with
 `--target=aarch64-unknown-linux-gnu`, the sysroot, matching GCC runtime
 and a cross linker. The build driver accepts this wrapper via `BLOOD_CC`.
 
+### Cross builds of the product on Linux x64
+
+`cross.py` compiles the current product for the other five targets without
+root and without a vendor SDK. It needs LLVM 19 or newer. Set
+`LANDO_CROSS_LLVM` to its `bin` directory unless the tools are on PATH.
+
+```sh
+python3 -B native/platform/cross.py setup
+python3 -B native/platform/cross.py check
+python3 -B native/platform/cross.py build windows-x64
+```
+
+`setup` downloads hash-pinned Ubuntu ARM64 packages, a static QEMU and Zig
+into `native/.local/cross`. `check` compiles every C source for all five
+targets and takes about a minute. `test.sh` runs it once `setup` has been
+done. `build` links `lando.main` and takes several minutes per target, so
+run it by hand before a release or after a change to platform code.
+
+The macOS headers and `libSystem.tbd` come from Zig, not from Xcode. The
+Windows headers and import libraries are mingw-w64 UCRT, not the Microsoft
+SDK, so `_MSC_VER` branches are not compiled. A successful build shows that
+a target compiles and links. Run the qualification workflows for evidence
+that it works there.
+
 ### Local packaged terminal report
 
 From a clean, trusted checkout with the pinned native compiler and an

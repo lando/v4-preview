@@ -1,0 +1,357 @@
+namespace lando
+
+priv const LEGACY_SECTIONS: [str; 10] = [
+    "compose", "config", "env_file", "events", "excludes", "networks", "proxy", "services", "tooling", "volumes",
+]
+
+// Nothing in the file sets these, so they are gone before conversion looks.
+fn without_unset_sections(doc: std.json.Value) -> std.json.Value {
+    let out = landofile.json_object()
+    for key in landofile.object_keys(doc) {
+        let value = legacy_field(doc, key)
+        if has_name(LEGACY_SECTIONS, key) {
+            if is_unset(value) { continue }
+            if key is "events" | "proxy" && is_legacy_map(value) {
+                let held = landofile.json_object()
+                for name in landofile.object_keys(value) {
+                    let entry = legacy_field(value, name)
+                    if !is_unset(entry) { held = landofile.object_put(held, name, entry) }
+                }
+                value = held
+            }
+        }
+        out = landofile.object_put(out, key, value)
+    }
+    out
+}
+
+priv struct Disposition { kind: str, message: str, remediation: str }
+
+priv fn equivalent_setting(target: str) -> Disposition {
+    Disposition {
+        kind: "dropped", message: "This Lando 3 global setting is not imported from a Landofile.",
+        remediation: "Configure $target explicitly; conversion never reads or writes global config.",
+    }
+}
+
+priv fn app_defaults(key: str, setting: str) -> Disposition {
+    Disposition {
+        kind: "dropped", message: "Lando 3 read $key only from global config; the converter never imports global state.",
+        remediation: "Configure Lando 4 global config $key, or per-service $setting, explicitly.",
+    }
+}
+
+// The global and internal settings of Lando 3, which a Landofile could hold too.
+priv fn legacy_disposition(key: str) -> Option<Disposition> {
+    let found = match key {
+        "landoFile" | "preLandoFiles" | "postLandoFiles" => Disposition {
+            kind: "needs-review", message: "Names custom Lando 3 Landofile basenames",
+            remediation: "Rename the files to the standard Lando 4 basenames before converting; custom Landofile names are not honored.",
+        },
+        "domain" => equivalent_setting("Lando 4 global config router.defaultDomain"),
+        "bindAddress" | "proxyBindAddress" => equivalent_setting("Lando 4 global config router.bindAddress"),
+        "proxyHttpPort" => equivalent_setting("Lando 4 router settings for HTTP ports"),
+        "proxyHttpsPort" => equivalent_setting("Lando 4 router settings for HTTPS ports"),
+        "proxyHttpFallbacks" => equivalent_setting("Lando 4 router settings for HTTP port fallbacks"),
+        "proxyHttpsFallbacks" => equivalent_setting("Lando 4 router settings for HTTPS port fallbacks"),
+        "engineConfig" => equivalent_setting("the docker provider's engine with DOCKER_HOST (tcp://<host>:<port>) or a Docker context; for an engine that requires TLS client certificates, also set DOCKER_TLS_VERIFY=1 and DOCKER_CERT_PATH to the directory holding ca.pem, cert.pem, and key.pem"),
+        "appEnv" => app_defaults("serviceDefaults.environment", "environment"),
+        "appLabels" => app_defaults("serviceDefaults.labels", "labels"),
+        "channel" => equivalent_setting("lando update --channel stable|next|dev"),
+        "stats" => equivalent_setting("Lando 4 global config telemetry.enabled"),
+        "logLevel" => equivalent_setting("Lando 4 global config logLevel"),
+        "logLevelConsole" => equivalent_setting("Lando 4 logLevel or --log-level"),
+        "pluginConfig" | "pluginConfigFile" => Disposition {
+            kind: "unsupported", message: "Private plugin registry configuration cannot be converted.",
+            remediation: "Private plugin registries are not supported by Lando 4 in this release; install plugins from a public source, or keep the app on Lando 3.",
+        },
+        "runtime" => Disposition {
+            kind: "dropped", message: "Lando 4 has no runtime setting.",
+            remediation: "To limit which Lando versions can run this app, set lando: \"^4\".",
+        },
+        "proxyName" | "proxyPassThru" | "proxyDefaultCert" | "proxyDefaultKey" | "proxyCache" | "proxyCommand" | "proxyCustom" |
+            "networkBridge" | "networkLimit" | "dockerBin" | "orchestratorVersion" | "orchestratorBin" | "composeBin" |
+            "orchestratorSeparator" | "dockerSupportedVersions" | "maxKeyWarning" | "disablePlugins" | "experimental" | "alliance" |
+            "setup" | "logDir" | "mode" => Disposition {
+            kind: "dropped", message: "This Lando 3 global setting is not imported from a Landofile.",
+            remediation: "Remove this setting; Lando 4 manages this itself. Conversion never writes global config.",
+        },
+        "isInteractive" | "userAgent" | "proxyContainer" | "proxyNet" | "proxyDir" | "proxyConfigDir" | "proxyCurrentPorts" |
+            "proxyHttpPorts" | "proxyHttpsPorts" | "proxyLastPorts" | "proxyScanHttp" | "proxyScanHttps" | "proxyDomain" | "proxyIp" |
+            "dockerBinDir" | "orchestratorMV" | "uid" | "gid" | "username" | "caCert" | "caKey" | "caDomain" | "userConfRoot" |
+            "home" | "configSources" | "envPrefix" | "product" | "hyperdrive" | "version" | "cli" | "coreBase" | "srcRoot" |
+            "fatcore" | "packaged" | "leia" | "os" | "isArmed" | "node" | "process" | "instance" | "id" | "user" | "env" |
+            "command" | "landoFileConfig" | "hconf" => Disposition {
+            kind: "dropped", message: "This is runtime state Lando 3 computes each run, not lowered configuration or CLI history.",
+            remediation: "Remove this runtime state from the Landofile.",
+        },
+        _ => return .None,
+    }
+    .Some(found)
+}
+
+priv fn configured_names(value: std.json.Value) -> Vec<str> {
+    match value {
+        .Str(text) => if text.is_empty() { [] } else { [text.clone()] },
+        .List(items) => {
+            let out: Vec<str> = []
+            for i in 0..items.len() { for name in configured_names(items[i]) { out.push(name.clone()) } }
+            out
+        },
+        _ => [],
+    }
+}
+
+fn top_level_dispositions(source: LegacySource) -> Vec<TranslateDiagnostic> {
+    let notes: Vec<TranslateDiagnostic> = []
+    for key in landofile.object_keys(source.value) {
+        let found = legacy_disposition(key) ?? continue
+        let names: Vec<str> = if found.kind == "needs-review" { configured_names(legacy_field(source.value, key)) } else { [] }
+        let message = if names.is_empty() { found.message } else { "${found.message}: ${std.text.join(names, ", ")}." }
+        notes.push(source.note(found.kind, [key.clone()], message, found.remediation))
+    }
+    notes
+}
+
+priv struct ReferenceNotes { blocked: bool = false, messages: Vec<str> = [], remediations: Vec<str> = [] }
+
+priv fn ReferenceNotes.add(mut found: ReferenceNotes, message: str, remediation: str) {
+    if !found.messages.contains(message) { found.messages.push(message.clone()) }
+    if !found.remediations.contains(remediation) { found.remediations.push(remediation.clone()) }
+}
+
+priv fn has_flag(args: str, flags: Vec<str>) -> bool {
+    for flag in flags {
+        let from = 0u64
+        while text_find(args[from..], flag) is .Some(found) {
+            let at = from + found
+            let end = at + flag.len()
+            let opens = at == 0 || std.text.is_ascii_space(args.byte(at - 1))
+            if opens && (end == args.len() || args.byte(end) == '=' || std.text.is_ascii_space(args.byte(end))) { return true }
+            from = end
+        }
+    }
+    false
+}
+
+// Commands that run the Lando 3 CLI.
+priv fn ReferenceNotes.commands(mut found: ReferenceNotes, text: str) {
+    let from = 0u64
+    while from < text.len() && text_find(text[from..], "lando") is .Some(offset) {
+        let at = from + offset
+        from = at + 5
+        if at > 0 && !(std.text.is_ascii_space(text.byte(at - 1)) || (text.byte(at - 1) is ';' | '&' | '|' | '(' | '`')) { continue }
+        let start = from
+        while start < text.len() && (text.byte(start) is ' ' | '\t') { start += 1 }
+        if start == from || start == text.len() || !std.text.is_ascii_alpha(text.byte(start)) { continue }
+        let end = start
+        while end < text.len() && (is_word_byte(text.byte(end)) || (text.byte(end) is ':' | '-')) { end += 1 }
+        if end < text.len() && !(std.text.is_ascii_space(text.byte(end)) || (text.byte(end) is ';' | '&' | '|' | ')' | '`')) { continue }
+        let verb = text[start..end].clone()
+        let stop = end
+        while stop < text.len() && !(text.byte(stop) is '\n' | ';' | '&' | '|' | '(' | ')' | '`') { stop += 1 }
+        let args = text[end..stop].clone()
+        from = end
+        match verb {
+            "pull" | "push" => {
+                found.blocked = true
+                found.add("Legacy lando $verb hoster commands are not emulated by Lando 4.",
+                    "Configure remote sources with lando remote:add and use lando pull/push for datasets, not hoster synchronization; otherwise keep this workflow on Lando 3.")
+            },
+            "share" => {
+                found.blocked = true
+                found.add("Legacy lando share is not emulated by Lando 4.",
+                    "Configure a Lando 4 share provider before rewriting this workflow, or keep it on Lando 3.")
+            },
+            "info" => {
+                if has_flag(args, ["--filter", "--deep", "-d"]) {
+                    found.add("Legacy lando info output flags differ: Lando 4 has no --filter; --deep is an agent-environment audit, not Docker inspect.",
+                        "Use lando info --service <svc> --format json and review consumers of the output.")
+                }
+                if has_flag(args, ["-s", "--service"]) {
+                    found.add("Legacy lando info scopes a service.", "Use lando info --service <svc> and review its structured output.")
+                }
+            },
+            "rebuild" => if has_flag(args, ["-s", "--service"]) {
+                found.add("Legacy lando rebuild scopes a service.", "Use lando rebuild --service <svc>.")
+            },
+            "version" => if has_flag(args, ["--all", "-a", "--component", "-c"]) {
+                found.add("Lando 4 version reports core, Bun, and platform only, not component versions.",
+                    "Use lando version without --all/-a/--component/-c and review output consumers.")
+            },
+            "list" => found.add("Lando 4 does not remove orphaned apps when listing apps.", "Use lando list; destroy orphaned apps explicitly."),
+            _ => (),
+        }
+        found.add("Conversion does not change which lando executable your shell resolves.",
+            "Verify lando --version reports Lando 4, then review command compatibility.")
+    }
+}
+
+priv fn has_word(text: str, word: str) -> bool {
+    let from = 0u64
+    while from < text.len() && text_find(text[from..], word) is .Some(offset) {
+        let at = from + offset
+        let end = at + word.len()
+        if (at == 0 || !is_word_byte(text.byte(at - 1))) && (end == text.len() || !is_word_byte(text.byte(end))) { return true }
+        from = at + 1
+    }
+    false
+}
+
+priv fn collect_references(source: LegacySource, value: std.json.Value, path: Vec<str>, mut notes: Vec<TranslateDiagnostic>) {
+    if legacy_tag(value).is_some() { return }
+    match value {
+        .List(items) => for i in 0..items.len() { collect_references(source, items[i], step_path(path, "$i"), mut notes) },
+        .Object { keys, values } => for i in 0..keys.len() {
+            if path.is_empty() && (keys[i] is "name" | "recipe" || legacy_disposition(keys[i]).is_some()) { continue }
+            collect_references(source, values[i], step_path(path, keys[i]), mut notes)
+        },
+        .Str(text) => {
+            let found = ReferenceNotes {}
+            found.commands(text)
+            if has_word(text, "LANDO_INFO") {
+                found.add("Lando 4 does not set LANDO_INFO.",
+                    "Write out the values it needs: a service's host is its name, and its login is under services.<name>.creds.")
+            }
+            if has_word(text, "LANDO_MOUNT") {
+                found.add("LANDO_MOUNT has no compatibility alias in Lando 4.", "Use LANDO_PROJECT_MOUNT instead.")
+            }
+            if has_word(text, "settings.lando.php") || has_word(text, "wp-config") {
+                found.add("settings.lando.php or wp-config may read LANDO_INFO, which Lando 4 does not set. Conversion does not read that file.",
+                    "If it does, write out the values: a service's host is its name, and its login is under services.<name>.creds.")
+            }
+            if found.messages.is_empty() { return }
+            notes.push(source.note(if found.blocked { "unsupported" } else { "needs-review" }, path,
+                std.text.join(found.messages, " "), std.text.join(found.remediations, " ")))
+        },
+        _ => (),
+    }
+}
+
+fn legacy_reference_notes(source: LegacySource) -> Vec<TranslateDiagnostic> {
+    let notes: Vec<TranslateDiagnostic> = []
+    collect_references(source, source.value, [], mut notes)
+    notes
+}
+
+fn orphan_config_note(source: LegacySource) -> Option<TranslateDiagnostic> {
+    let config = legacy_field(source.value, "config")
+    if !config.is_object() || config.len() == 0 { return .None }
+    .Some(source.note("unsupported", ["config"], "config has no Lando 3 recipe to apply to.",
+        "Add a recipe, or remove config and author the Lando 4 services directly."))
+}
+
+priv fn is_empty_section(value: std.json.Value, path: Vec<str>) -> bool {
+    let section = path[0].clone()
+    match value {
+        .List(items) => (items.len() == 0 && !(path.len() > 1 && section is "events" | "proxy")) || section == "config",
+        .Object { .. } => false,
+        .Bool(on) => section == "config" || (section == "services" && path.len() > 1 && !on),
+        .Null => true,
+        _ => section == "config",
+    }
+}
+
+fn empty_section_notes(source: LegacySource) -> Vec<TranslateDiagnostic> {
+    let paths: Vec<Vec<str>> = [[section.clone()] for section in LEGACY_SECTIONS]
+    for section in ["events", "proxy"] {
+        let entries = legacy_field(source.value, section)
+        if is_legacy_map(entries) { for name in landofile.object_keys(entries) { paths.push([section.clone(), name.clone()]) } }
+    }
+    let services = legacy_field(source.value, "services")
+    if is_legacy_map(services) {
+        for name in landofile.object_keys(services) {
+            paths.push(["services", name.clone()])
+            paths.push(["services", name.clone(), "overrides"])
+        }
+    }
+    let notes: Vec<TranslateDiagnostic> = []
+    for path in paths {
+        let value = source.value.clone()
+        let known = true
+        for step in path {
+            if !landofile.object_has(value, step) { known = false; break }
+            value = legacy_field(value, step)
+        }
+        if !known || !is_empty_section(value, path) { continue }
+        let setting = landofile.format_path(keys_path(path))
+        notes.push(source.note("dropped", path, "$setting has no settings, so there is nothing to convert.",
+            "Remove it, or add the settings you meant."))
+    }
+    notes
+}
+
+fn LegacyApp.top_level(mut app: LegacyApp) {
+    let doc = app.doc.clone()
+    for key in landofile.object_keys(doc) {
+        let value = legacy_field(doc, key)
+        match key {
+            "compose" => {
+                let listed = value.is_array()
+                let entries: Vec<std.json.Value> = if listed { legacy_items(value) } else { [value] }
+                let includes: Vec<std.json.Value> = []
+                for i in 0..entries.len() {
+                    let path: Vec<str> = ["compose", "$i"]
+                    let .Str(entry) = entries[i] else {
+                        app.note("unsupported", path, "Compose includes must be plain paths; tagged references are not resolved.",
+                            "Replace this entry with an app-relative Compose file path.")
+                        continue
+                    }
+                    includes.push(landofile.object_put(single_key("source", .Str(entry.clone())), "kind", .Str("compose")))
+                    let spelled = entry.replace("\\", "/")
+                    let drive = entry.len() > 2 && std.text.is_ascii_alpha(entry.byte(0)) && spelled[1..].starts_with(":/")
+                    let inside = landofile.normalize_path(spelled)
+                    if spelled.starts_with("/") || drive || inside == ".." || inside.starts_with("../") || leaves_root(spelled) {
+                        app.note("unsupported", path, "Compose include is absolute or escapes the app root; retained for core safety validation.",
+                            "Move the Compose file inside the app root and use an app-relative path.")
+                    } else {
+                        app.note("rewritten", path, "Compose file path moved to includes with kind compose.",
+                            "Review the Compose include before starting the app.")
+                    }
+                }
+                if !includes.is_empty() { app.put("includes", value_list(includes)) }
+            },
+            "excludes" => app.note("dropped", ["excludes"],
+                "Dropped top-level excludes used for Lando 3 file sharing. These folders stay in the project; Lando 4 syncs files itself where needed.",
+                "If a service should start with an empty folder instead, set appMount.excludes on that service."),
+            "plugins" | "pluginDirs" => app.note("dropped", [key.clone()],
+                "Per-app Lando 3 ${if key == "plugins" { "plugin pins" } else { "plugin directories" }} have no Lando 4 target.",
+                "Install the Lando 4 equivalent of each plugin by hand; Lando 4 does not load plugins from the Landofile."),
+            "keys" => app.note("dropped", ["keys"], "Lando 3 SSH key selection has no Lando 4 target.",
+                "Lando 4 loads your default ~/.ssh keys through the SSH agent sidecar; for hardware-backed or 1Password keys, forward your host agent with sshAgent.mode: host."),
+            "env_file" => app.put("serviceDefaults", single_key("env_file", value)),
+            "volumes" | "networks" => if is_legacy_map(value) && value.len() > 0 {
+                let out = landofile.json_object()
+                for name in landofile.object_keys(value) {
+                    let settings = legacy_field(value, name)
+                    out = landofile.object_put(out, name, if settings is .Null { landofile.json_object() } else { settings })
+                }
+                app.put(key, out)
+            },
+            "name" | "recipe" | "config" | "services" | "proxy" | "tooling" | "events" => (),
+            _ => {
+                if key.starts_with("x-") { app.put(key, plain_text_value(value)) }
+                else if legacy_disposition(key).is_none() {
+                    app.note("dropped", [key.clone()], "$key is not a Lando 3 key and was ignored by Lando 3 as well.",
+                        "Remove $key, or author the Lando 4 value you intended.")
+                }
+            },
+        }
+    }
+}
+
+// Whether a path goes above the folder it starts in at any point.
+priv fn leaves_root(path: str) -> bool {
+    let depth = 0u64
+    for part in path.split("/") {
+        if part == ".." { if depth == 0 { return true }; depth -= 1 } else if !part.is_empty() && part != "." { depth += 1 }
+    }
+    false
+}
+
+test "a command that runs Lando 3 is found by its verb" {
+    let found = ReferenceNotes {}
+    found.commands("lando4 pull; /usr/bin/lando x && lando info -s web | cat")
+    assert found.messages.len() == 2
+    assert !found.blocked
+}

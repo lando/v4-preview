@@ -75,13 +75,27 @@ priv fn child_keys(parent: RedactionKeys, key: str) -> RedactionKeys {
     }
 }
 
+// A published default password, or a value that only names where the secret is.
+priv fn public_secret(text: str) -> bool {
+    if text == "lando" || text == "landolando" || text == "Landolando1" { return true }
+    let name = if text.starts_with("$${") && text.ends_with("}") { text[2..text.len() - 1].clone() }
+        else if text.len() > 4 && text.starts_with("{{") && text.ends_with("}}") {
+            let path = text[2..text.len() - 2].trim()
+            if !path.contains(".") { return false }
+            path.replace(".", "x")
+        } else { return false }
+    if name.is_empty() || text.contains("..") || text.contains(" .") || text.contains(". ") || text.ends_with(".}}") || std.text.is_ascii_digit(name.byte(0)) { return false }
+    for i in 0..name.len() { if !std.text.is_ascii_alnum(name.byte(i)) && name.byte(i) != '_' { return false } }
+    true
+}
+
 priv fn redact_node(r: Redactor, value: std.json.Value, site: RedactionSite, depth: u64,
     mut budget: Budget) -> std.json.Value fails { RedactionError } {
     visit(mut budget, depth)?
     match value {
         .Str(s) => {
             charge(mut budget, s.len())?
-            if site.secret && !s.is_empty() { return .Str("[redacted]") }
+            if site.secret && !s.is_empty() && !public_secret(s) { return .Str("[redacted]") }
             .Str(r.text(s))
         },
         .Null | .Bool(_) => value.clone(),

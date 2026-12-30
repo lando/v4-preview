@@ -1,6 +1,7 @@
 namespace lando
 
 const POWER_OFF: str = "apps:poweroff"
+const SCRATCH_SHOWN: u64 = 10
 
 @derive(std.Json)
 priv struct PoweredOffApp {
@@ -45,34 +46,99 @@ priv struct PoweroffResult {
     backgroundServices: PoweroffBackground = PoweroffBackground {},
 }
 
-/// The one place that decides about scratch apps: how many stay, or why nothing may stop yet.
-priv enum ScratchAdmission {
-    Kept(u64),
-    /// Which apps exist is unknown. With --keep-scratch the others still stop, but the command fails.
-    Unreadable(ops.PoweroffFailure),
-    Refused(ui.Failure),
-}
+/// `created` is when it was registered. A container whose registry entry is gone has none.
+priv struct ScratchTarget { app: ops.PoweroffTarget, created: str = "" }
 
-priv fn admit_poweroff_scratch(paths: state.Paths, observed: Vec<str>, keep: bool) -> ScratchAdmission
+priv struct ScratchTargets { apps: Vec<ScratchTarget>, unreadable: Option<ops.PoweroffFailure> = .None }
+
+/// The scratch apps to delete: those that run and those the registry names, by id.
+priv fn scratch_targets(paths: state.Paths, observed: Vec<ops.PoweroffTarget>) -> ScratchTargets
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
-    let ids = observed.clone()
-    let entries = match state.scratch_registry(paths).list() { .Ok(found) => found, .Err(error) => return unreadable_scratch(paths, error.reason) }
-    for entry in entries {
-        if entry.id.is_empty() || !std.path.is_abs(entry.root_path) || !(entry.isolate is "full" | "baked" | "cwd") { return unreadable_scratch(paths, "decode") }
-        if !ids.contains(entry.id) { ids.push(entry.id.clone()) }
+    let found = ScratchTargets { apps: [ScratchTarget { app: target.clone() } for target in observed] }
+    match state.scratch_registry(paths).list() {
+        .Ok(entries) => for entry in entries {
+            let known = false
+            for target in mut found.apps {
+                if target.app.appId == entry.id { target.created = entry.created_at.clone(); known = true }
+            }
+            if known { continue }
+            found.apps.push(ScratchTarget { created: entry.created_at.clone(), app: ops.PoweroffTarget {
+                kind: "scratch", appId: entry.id.clone(), appRoot: entry.root_path.clone(), providerId: "lando",
+            } })
+        },
+        .Err(error) => found.unreadable = .Some(unreadable_scratch(paths, error.reason)),
     }
-    if keep || ids.is_empty() { return .Kept(ids.len()) }
-    ids.sort()
-    .Refused(ui.Failure { code: "NativeUnsupportedError",
-        body: "Deleting scratch apps is not supported in this build: ${std.text.join(ids, ", ")}. Nothing was stopped.",
-        remediation: "Run `lando poweroff --keep-scratch` to stop other apps without deleting these scratch apps." })
+    found.apps.sort_by { a, b => std.text.cmp(a.app.appId, b.app.appId) }
+    found
 }
 
-priv fn unreadable_scratch(paths: state.Paths, reason: str) -> ScratchAdmission {
+/// The one place that decides about scratch apps, before anything stops. Only what
+/// was shown and approved is deleted; None when --yes or --keep-scratch already decided.
+priv fn approve_scratch_deletion(inv: Invocation, input: CommandInput, paths: state.Paths, observed: Vec<ops.PoweroffTarget>)
+    -> Result<Option<Vec<ScratchTarget>>, support.Response>
+    needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Stdio, state.StateHost } {
+    if is_set(input, "yes") || is_set(input, "keep-scratch") { return .Ok(.None) }
+    let found = scratch_targets(paths, observed)
+    if found.unreadable is .Some(failure) {
+        return .Err(poweroff_failure(inv, PoweroffResult { keptGlobalApp: is_set(input, "keep-global"), keptScratchApps: 0 }, [failure.clone()],
+            "Lando could not read its scratch apps, so it cannot show what poweroff would delete.",
+            "Nothing was stopped. Fix the reported failure and retry, or pass --keep-scratch to delete no scratch app or --yes to delete every one Lando finds."))
+    }
+    if found.apps.is_empty() { return .Ok(.Some([])) }
+    let count = found.apps.len()
+    let more = if count > SCRATCH_SHOWN { count - SCRATCH_SHOWN } else { 0 }
+    let steps: Vec<str> = ["Stop running Lando apps."]
+    let lines: Vec<str> = [if count == 1 { "Power off and delete this scratch app and its data?" }
+        else { "Power off and delete these $count scratch apps and their data?" }]
+    for i in 0..count - more {
+        let id = found.apps[i].app.appId
+        steps.push("Delete scratch app $id and its data.")
+        lines.push("  ${ui.escape_diagnostic(id)}")
+    }
+    if more > 0 {
+        steps.push("Delete $more more scratch app${if more == 1 { "" } else { "s" }}.")
+        lines.push("  and $more more; run `lando scratch:list` to see them all")
+    }
+    lines.push("Pass --keep-scratch to keep ${if count == 1 { "it" } else { "them" }}. (y/N): ")
+    match try confirm_lifecycle(POWER_OFF, steps, std.text.join(lines, "\n"), input, inv, "or pass --keep-scratch to delete no scratch app") {
+        .Ok(_) => .Ok(.Some(found.apps)),
+        .Err(error) => .Err(ops_failure(POWER_OFF, error, "", inv)),
+    }
+}
+
+priv fn unreadable_scratch(paths: state.Paths, reason: str) -> ops.PoweroffFailure {
     let target = ops.PoweroffTarget { kind: "scratch", appId: "scratch", appRoot: "", providerId: "lando" }
     let path = "${paths.roots.user_data_root}/scratch/registry.bin"
-    .Unreadable(target.failure("ScratchAppError", "Unable to read the scratch registry.",
-        if reason == "decode" { "Restore $path from a backup, then retry." } else { "Check permissions and free space on state path $path, then retry." }))
+    target.failure("ScratchAppError", "Unable to read the scratch registry.",
+        if reason == "decode" { "Restore $path from a backup, then retry." } else { "Check permissions and free space on state path $path, then retry." })
+}
+
+/// Delete the scratch apps that were approved, or all of them without a list. Returns how many stay.
+priv fn poweroff_scratch(paths: state.Paths, observed: Vec<ops.PoweroffTarget>, approved: Option<Vec<ScratchTarget>>, keep: bool,
+    token: provider_runtime.CancelToken, mut apps: Vec<PoweredOffApp>, mut failures: Vec<ops.PoweroffFailure>) -> u64
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix,
+        engineapi.UnixConnector, std.os.Libc, state.StateHost } fails { ops.Failure } {
+    let found = scratch_targets(paths, observed)
+    if found.unreadable is .Some(failure) { failures.push(failure.clone()) }
+    let kept = 0u64
+    for target in found.apps {
+        // An id seen again with another registration time is another app than the one shown.
+        let wanted = match approved {
+            .None => !keep,
+            .Some(shown) => shown.any { known => known.app.appId == target.app.appId && (target.created.is_empty() || known.created == target.created) },
+        }
+        if !wanted { kept += 1; continue }
+        match try ops.destroy_scratch(target.app.appId, ops.ScratchDestroy { version: version(), cancel: token, reason: .Poweroff }) {
+            .Ok(handle) => {
+                let app = poweroff_app(target.app, "destroyed")
+                app.appRoot = handle.app.root.clone()
+                apps.push(app)
+            },
+            .Err(.Cancelled) => fail .Cancelled,
+            .Err(error) => failures.push(target.app.failure(error.tag(), error.message(), error.remediation())),
+        }
+    }
+    kept
 }
 
 priv fn poweroff_failure(inv: Invocation, result: PoweroffResult, failures: Vec<ops.PoweroffFailure>, message: str, remediation: str) -> support.Response
@@ -128,7 +194,7 @@ priv fn unfinished_start(paths: state.Paths, journals: MissingInventory, target:
 
 fn poweroff_command(inv: Invocation) -> support.Response
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, std.sys.Random,
-        engineapi.UnixConnector, std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost, HostSignals } {
+        engineapi.UnixConnector, std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost, HostSignals, std.sys.Stdio } {
     let spec = load_spec(POWER_OFF) ?? return not_implemented(POWER_OFF, inv)
     if !format_allowed(spec, inv.format) { return unsupported_format(POWER_OFF, inv) }
     let input = parse_command(spec, inv.rest)
@@ -145,22 +211,12 @@ fn poweroff_command(inv: Invocation) -> support.Response
         .Ok(found) => found,
         .Err(error) => return ops_failure(POWER_OFF, error, "", inv),
     }
-    let keep_scratch = is_set(input, "keep-scratch")
+    let approved = match approve_scratch_deletion(inv, input, paths, inventory.scratches) {
+        .Ok(shown) => shown,
+        .Err(response) => return response,
+    }
     let result = PoweroffResult { keptGlobalApp: is_set(input, "keep-global"), keptScratchApps: 0 }
     let failures = inventory.failures.clone()
-    match admit_poweroff_scratch(paths, inventory.scratch_ids, keep_scratch) {
-        .Kept(count) => result.keptScratchApps = count,
-        .Refused(failure) => return cli_failure(POWER_OFF, inv, cli_report(POWER_OFF, failure), 2),
-        .Unreadable(failure) => {
-            if !keep_scratch {
-                return poweroff_failure(inv, result, [failure],
-                    "Lando could not read its scratch apps, so it cannot show what poweroff would delete.",
-                    "Nothing was stopped. Fix the reported failure and retry, or pass --keep-scratch to delete no scratch app.")
-            }
-            result.keptScratchApps = inventory.scratch_ids.len()
-            failures.push(failure)
-        },
-    }
     for bad in journals.report.unreadableJournals {
         let target = ops.PoweroffTarget { kind: "user", appId: bad.path.clone(), appRoot: "", providerId: "journals" }
         failures.push(target.failure("ProviderUnavailableError",
@@ -183,6 +239,10 @@ fn poweroff_command(inv: Invocation) -> support.Response
             .Err(.Cancelled) => return ops_failure(POWER_OFF, .Cancelled, "", inv),
             .Err(error) => failures.push(target.failure(error.tag(), error.message(), error.remediation())),
         }
+    }
+    match try poweroff_scratch(paths, inventory.scratches, approved, is_set(input, "keep-scratch"), token, mut result.apps, mut failures) {
+        .Ok(kept) => result.keptScratchApps = kept,
+        .Err(error) => return ops_failure(POWER_OFF, error, "", inv),
     }
     if result.keptGlobalApp {
         result.apps.push(poweroff_app(ops.PoweroffTarget { kind: "global", appId: "global", appRoot: "", providerId: "global" }, "skipped"))
@@ -265,7 +325,7 @@ priv fn poweroff_background(paths: state.Paths, mut warnings: Vec<ops.Warning>) 
 
 priv fn poweroff_text(result: PoweroffResult) -> str {
     let lines = Vec.new<str>()
-    for pair in [("stopped", "Powered off"), ("unchanged", "Nothing to stop")] {
+    for pair in [("stopped", "Powered off"), ("unchanged", "Nothing to stop"), ("destroyed", "Destroyed scratch apps")] {
         let labels = Vec.new<str>()
         for app in result.apps {
             if app.outcome != pair.0 { continue }

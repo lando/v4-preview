@@ -309,5 +309,9 @@ static enum group_state host_lookup(uint32_t uid, uint32_t gid, void *context) {
 #endif
 
 uint32_t lando_state_write_access_v1(uint32_t mode, uint32_t gid, uint32_t owner, uint32_t caller) {
+#if defined(_WIN32)
+    /* Modes are made up there. lando_state_path_access_v1 reads the access list instead. */
+    mode |= 0020;
+#endif
     return verdict(mode, gid, owner, caller, host_lookup, NULL);
 }
