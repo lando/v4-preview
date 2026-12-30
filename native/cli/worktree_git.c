@@ -90,6 +90,59 @@ static bool read_small(const char *path, char *out, size_t cap) {
     return true;
 }
 
+struct source_file {
+    char content[4097];
+    size_t length;
+    char identity[256];
+};
+
+static bool stamp(const struct stat *st, char out[256]) {
+    int n = snprintf(out, 256, "%ju:%ju:%ju:%jd:%ld:%jd:%ld",
+        (uintmax_t)st->st_dev, (uintmax_t)st->st_ino, (uintmax_t)st->st_size,
+        (intmax_t)st->st_ctim.tv_sec, st->st_ctim.tv_nsec,
+        (intmax_t)st->st_mtim.tv_sec, st->st_mtim.tv_nsec);
+    return n > 0 && n < 256;
+}
+
+static bool observe_source(const char *root, bool local, struct source_file *out) {
+    char path[PATH_CAP], after[256];
+    if (!child_path(path, root, local ? ".lando.local.yml" : ".lando.yml")) return false;
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return false;
+    struct stat before, current;
+    bool ok = !fstat(fd, &before) && regular(&before) && before.st_size > 0 &&
+        before.st_size < (off_t)sizeof out->content && stamp(&before, out->identity);
+    size_t size = 0;
+    while (ok && size < (size_t)before.st_size) {
+        ssize_t n = read(fd, out->content + size, (size_t)before.st_size - size);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { ok = false; break; }
+        size += (size_t)n;
+    }
+    ok = ok && !memchr(out->content, 0, size) && !fstat(fd, &current) && regular(&current) &&
+         stamp(&current, after) && !strcmp(out->identity, after);
+    close(fd);
+    out->length = size;
+    return ok;
+}
+
+uint64_t lando_worktree_source_v1(const uint8_t *root_arg, size_t root_len, uint64_t local,
+                                 uint8_t *out, size_t out_len) {
+    if (!lando_ordinary_process() || !root_len || root_len >= PATH_CAP ||
+        memchr(root_arg, 0, root_len) || local > 1) return 0;
+    char root[PATH_CAP];
+    memcpy(root, root_arg, root_len);
+    root[root_len] = 0;
+    struct source_file file;
+    if (!safe_dir(root) || !observe_source(root, local != 0, &file)) return 0;
+    size_t prefix = strlen(file.identity);
+    if (prefix + 1 + file.length > out_len) return 0;
+    memcpy(out, file.identity, prefix);
+    out[prefix] = '\n';
+    memcpy(out + prefix + 1, file.content, file.length);
+    return prefix + 1 + file.length;
+}
+
 static bool absent(const char *path) {
     struct stat st;
     return lstat(path, &st) && errno == ENOENT;
@@ -213,7 +266,8 @@ static bool oid(const char *s) {
 
 // Validate all rows before exposing them or selecting a duplicate.
 static bool validate_list(char *list, size_t size, const char *main, const char *common,
-                          const char *requested, const char *target, bool *duplicate) {
+                          const char *requested, const char *target, bool *duplicate,
+                          const char *expected_head, const char *expected_branch) {
     char sibling[PATH_CAP];
     strcpy(sibling, main);
     *strrchr(sibling, '/') = 0;
@@ -227,11 +281,14 @@ static bool validate_list(char *list, size_t size, const char *main, const char 
             (strncmp(path, sibling, prefix) || path[prefix] != '/' ||
              strchr(path+prefix+1, '/') || !link_matches(path, common))) return false;
         found |= strcmp(path, requested) == 0;
-        *duplicate |= target && strcmp(path, target) == 0;
+        bool is_target = target && strcmp(path, target) == 0;
+        *duplicate |= is_target;
         field += strlen(field) + 1;
-        if (field >= end || strncmp(field, "HEAD ", 5) || !oid(field+5)) return false;
+        if (field >= end || strncmp(field, "HEAD ", 5) || !oid(field+5) ||
+            (is_target && expected_head && strcmp(field+5, expected_head))) return false;
         field += strlen(field) + 1;
-        if (field >= end || strncmp(field, "branch refs/heads/", 18) || !simple(field+18, false)) return false;
+        if (field >= end || strncmp(field, "branch refs/heads/", 18) || !simple(field+18, false) ||
+            (is_target && expected_branch && strcmp(field+18, expected_branch))) return false;
         field += strlen(field) + 1;
         if (field >= end || *field) return false;
         ++field;
@@ -291,14 +348,38 @@ static bool empty_root(const char *parent, const uint8_t *arg, size_t length) {
     return simple(name, false) && strcmp(name, ".") && strcmp(name, "..") && absent(path);
 }
 
+static bool directory_current(int fd, const char *path) {
+    struct stat held, named;
+    return safe_dir(path) && !fstat(fd, &held) && !lstat(path, &named) &&
+        held.st_dev == named.st_dev && held.st_ino == named.st_ino;
+}
+
+static bool repository_current(int lock, const char *common) {
+    return directory_current(lock, common) && admit_repo(common);
+}
+
+static bool source_matches(const char *main, const char *witnesses, const struct file *committed) {
+    const char *local = strchr(witnesses, '\n');
+    struct source_file file;
+    if (!local || !committed || !observe_source(main, false, &file) ||
+        strlen(file.identity) != (size_t)(local - witnesses) ||
+        memcmp(file.identity, witnesses, (size_t)(local - witnesses)) ||
+        file.length != committed->size || memcmp(file.content, committed->data, file.length)) return false;
+    ++local;
+    if (strcmp(local, "-")) return observe_source(main, true, &file) && !strcmp(file.identity, local);
+    char path[PATH_CAP];
+    return child_path(path, main, ".lando.local.yml") && absent(path);
+}
+
 // Result: 0 refusal, 1 list/created (NUL-delimited porcelain), 2 verified
 // duplicate, 3 mutation attempted but not confirmed. No cleanup guesses.
 uint64_t lando_worktree_v1(const uint8_t *root_arg, size_t root_len, const uint8_t *slug_arg,
                           size_t slug_len, const uint8_t *body, size_t body_len,
-                          const uint8_t *data, size_t data_len, const uint8_t *conf, size_t conf_len,
+                          const uint8_t *witness_arg, size_t witness_len, const uint8_t *data, size_t data_len, const uint8_t *conf, size_t conf_len,
                           uint8_t *output, size_t output_len) {
     if (!lando_ordinary_process() || !root_len || root_len >= PATH_CAP || slug_len > 40 ||
-        body_len > 4096 || output_len < LIST_CAP + 1 ||
+        body_len > 4096 || witness_len >= 513 ||
+        (witness_len && memchr(witness_arg, 0, witness_len)) || output_len < LIST_CAP + 1 ||
         memchr(root_arg, 0, root_len) || (slug_len && memchr(slug_arg, 0, slug_len))) return 0;
     struct stat st;
     const char *trusted[] = {"/usr", "/usr/bin", "/usr/bin/git"};
@@ -329,7 +410,7 @@ uint64_t lando_worktree_v1(const uint8_t *root_arg, size_t root_len, const uint8
     uint64_t result = 0;
     struct file files[64];
     size_t count = 0;
-    if (flock(lock, (slug_len ? LOCK_EX : LOCK_SH) | LOCK_NB) || !admit_repo(common)) goto done;
+    if (flock(lock, (slug_len ? LOCK_EX : LOCK_SH) | LOCK_NB) || !repository_current(lock, common)) goto done;
     char slug[41];
     if (slug_len) {
         memcpy(slug, slug_arg, slug_len); slug[slug_len] = 0;
@@ -341,7 +422,9 @@ uint64_t lando_worktree_v1(const uint8_t *root_arg, size_t root_len, const uint8
     int n = git(main, list_args, list, LIST_CAP);
     bool duplicate = false;
     if (n <= 0 || list[n-1] || !validate_list(list, (size_t)n, main, common, root,
-                                             slug_len ? target : NULL, &duplicate)) goto done;
+                                             slug_len ? target : NULL, &duplicate, NULL, NULL) ||
+        !repository_current(lock, common) || !empty_root(parent, data, data_len) ||
+        !empty_root(parent, conf, conf_len)) goto done;
     if (!slug_len) { result = ((uint64_t)n << 8) | 1; goto done; }
     if (duplicate) { result = 2; goto done; }
     char parent_git[PATH_CAP];
@@ -349,34 +432,65 @@ uint64_t lando_worktree_v1(const uint8_t *root_arg, size_t root_len, const uint8
     const char *line = list + strlen(list) + 1;
     char head[41], tree[LIST_CAP], ignored[LIST_CAP];
     memcpy(head, line + 5, 40); head[40] = 0;
-    if (!files_at_head(main, head, tree, files, &count) || !admit_repo(common)) goto done;
+    if (!files_at_head(main, head, tree, files, &count)) goto done;
+    const struct file *canonical = NULL;
+    for (size_t i = 0; i < count; ++i)
+        if (!strcmp(files[i].name, ".lando.yml")) canonical = &files[i];
+    char witnesses[513];
+    memcpy(witnesses, witness_arg, witness_len);
+    witnesses[witness_len] = 0;
+    // Hold our adapter lock, pin the checked branch observation, and repeat
+    // provenance and source checks immediately before registering the target.
+    // Other Git processes and same-uid writers do not take this lock.
+    if (!repository_current(lock, common) ||
+        git(main, list_args, ignored, sizeof ignored) != n || memcmp(list, ignored, (size_t)n) ||
+        !repository_current(lock, common) || !safe_dir(main) || !safe_dir(parent) ||
+        !absent(parent_git) || !absent(target) || !empty_root(parent, data, data_len) ||
+        !empty_root(parent, conf, conf_len) || !source_matches(main, witnesses, canonical)) goto done;
     result = 3;
     if (git(main, (const char *[]){"worktree", "add", "--quiet", "--no-track", "--no-checkout",
                                   "-b", slug, "--", target, head, NULL}, ignored, sizeof ignored) < 0 ||
-        !link_matches(target, common) || !admit_repo(common)) goto done;
-    if (git(target, (const char *[]){"read-tree", head, NULL}, ignored, sizeof ignored) < 0) goto done;
+        !link_matches(target, common) || !repository_current(lock, common)) goto done;
     int dir = open(target, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (dir < 0) goto done;
-    bool ok = true;
+    bool ok = directory_current(dir, target) && link_matches(target, common) &&
+        git(target, (const char *[]){"read-tree", head, NULL}, ignored, sizeof ignored) >= 0 &&
+        directory_current(dir, target) && link_matches(target, common) && repository_current(lock, common);
     for (size_t i = 0; i < count && ok; ++i)
         ok = write_new(dir, files[i].name, files[i].data, files[i].size);
     if (ok) ok = write_new(dir, ".lando.local.yml", (const char *)body, body_len);
+    struct source_file observed;
+    if (ok && repository_current(lock, common) && link_matches(target, common)) {
+        n = git(main, list_args, list, LIST_CAP);
+        duplicate = false;
+        if (n > 0 && !list[n-1] && validate_list(list, (size_t)n, main, common, target, target, &duplicate, head, slug) &&
+            directory_current(dir, target) &&
+            repository_current(lock, common) && empty_root(parent, data, data_len) &&
+            empty_root(parent, conf, conf_len) && source_matches(main, witnesses, canonical) &&
+            observe_source(target, false, &observed) && observed.length == canonical->size &&
+            !memcmp(observed.content, canonical->data, observed.length) &&
+            observe_source(target, true, &observed) && observed.length == body_len &&
+            !memcmp(observed.content, body, body_len))
+            result = ((uint64_t)n << 8) | 1;
+    }
     close(dir);
-    n = git(main, list_args, list, LIST_CAP);
-    duplicate = false;
-    if (ok && n > 0 && !list[n-1] && validate_list(list, (size_t)n, main, common, target, target, &duplicate))
-        result = ((uint64_t)n << 8) | 1;
 done:
     for (size_t i = 0; i < count; ++i) free(files[i].data);
     close(lock);
     return result;
 }
 #else
+uint64_t lando_worktree_source_v1(const uint8_t *root, size_t n, uint64_t local,
+                                 uint8_t *out, size_t len) {
+    (void)root; (void)n; (void)local; (void)out; (void)len;
+    return 0;
+}
 uint64_t lando_worktree_v1(const uint8_t *root, size_t nr, const uint8_t *slug, size_t ns,
-                          const uint8_t *body, size_t nb, const uint8_t *data, size_t nd,
+                          const uint8_t *body, size_t nb, const uint8_t *witness, size_t nw,
+                          const uint8_t *data, size_t nd,
                           const uint8_t *conf, size_t nc, uint8_t *out, size_t no) {
     (void)root; (void)nr; (void)slug; (void)ns; (void)body; (void)nb; (void)out; (void)no;
-    (void)data; (void)nd; (void)conf; (void)nc;
+    (void)witness; (void)nw; (void)data; (void)nd; (void)conf; (void)nc;
     return 0;
 }
 #endif

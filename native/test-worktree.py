@@ -35,6 +35,7 @@ def fixture(root):
         "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
         "GIT_ALLOW_PROTOCOL": "", "GIT_TERMINAL_PROMPT": "0",
         "LANDO_USER_DATA_ROOT": str(root / "data"), "LANDO_USER_CONF_ROOT": str(root / "conf"),
+        "LANDO_CONFIG__TELEMETRY__ENABLED": "false",
     }
 
     def git(*args):
@@ -119,6 +120,70 @@ def controls(binary):
     print(f"{len(rows)} read-only refusal checks passed")
 
 
+def trace_refusal(binary, root, source, env, argv, *, git_reads):
+    # Trace in a separate directory so the project snapshot includes every
+    # file the command could have created inside the disposable fixture.
+    with tempfile.TemporaryDirectory(prefix="lando-worktree-trace-") as trace_dir:
+        trace = Path(trace_dir) / "syscalls"
+        before = snapshot(root)
+        result = subprocess.run(
+            ["/usr/bin/strace", "-f", "-s", "512", "-e", "trace=execve,execveat,openat,getdents64",
+             "-o", trace, binary, *argv, "--format=json"], cwd=source, env=env,
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=15,
+        )
+        assert result.returncode == 2 and result.stderr == b"", result
+        assert json.loads(result.stdout)["error"]["_tag"] == "NativeUnsupportedError", result
+        assert snapshot(root) == before
+        calls = trace.read_text()
+        assert ('execve("/usr/bin/git"' in calls) == git_reads, calls
+        assert '"add", "--quiet", "--no-track", "--no-checkout"' not in calls, calls
+        if not git_reads:
+            assert ".lando.yml" not in calls and ".lando.local.yml" not in calls and "getdents64(" not in calls, calls
+        assert b"OpaqueCanary" not in result.stdout + result.stderr
+
+
+def early_refusals(binary):
+    cases = [
+        ("LANDO_CONFIG__TELEMETRY__ENABLED", None),
+        ("LANDO_CONFIG__TELEMETRY__ENABLED", "true"),
+        ("LANDO_CONFIG__TELEMETRY__ENABLED", "false "),
+        ("LANDO_UNKNOWN_OVERRIDE", "OpaqueCanary"),
+        ("lando_renderer", "OpaqueCanary"),
+        ("LANDO_RENDERER", "OpaqueCanary"),
+        ("LANDO_HOST_CONTEXT", "OpaqueCanary"),
+        ("LANDO_CONFIG__USER_DATA_ROOT", "OpaqueCanary"),
+    ]
+    for key, value in cases:
+        with tempfile.TemporaryDirectory(prefix="lando-worktree-native-") as tmp:
+            root = Path(tmp)
+            source, env, _ = fixture(root)
+            if value is None:
+                env.pop(key)
+            else:
+                env[key] = value
+            for argv in (CREATE, LIST, ("--color=never", *CREATE)):
+                trace_refusal(binary, root, source, env, argv, git_reads=False)
+    print(f"{3 * len(cases)} environment refusals traced without Git or project reads")
+
+
+def canonical_refusals(binary):
+    for committed_unsupported in (False, True):
+        with tempfile.TemporaryDirectory(prefix="lando-worktree-native-") as tmp:
+            root = Path(tmp)
+            source, env, git = fixture(root)
+            landofile = source / ".lando.yml"
+            valid = landofile.read_text()
+            if committed_unsupported:
+                landofile.write_text(valid.replace("type: node:22", "type: postgres"))
+                git("add", ".lando.yml")
+                git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "unsupported")
+                landofile.write_text(valid)
+            else:
+                landofile.write_text(valid.replace("name: sample", "name: changed"))
+            trace_refusal(binary, root, source, env, CREATE, git_reads=True)
+    print("Dirty canonical config and unsupported HEAD refused before worktree registration")
+
+
 def staged_and_hooks(binary):
     with tempfile.TemporaryDirectory(prefix="lando-worktree-native-") as tmp:
         root = Path(tmp)
@@ -154,4 +219,6 @@ if __name__ == "__main__":
     binary = parser.parse_args().binary.resolve(strict=True)
     oracle(binary)
     controls(binary)
+    early_refusals(binary)
+    canonical_refusals(binary)
     staged_and_hooks(binary)

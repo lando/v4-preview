@@ -1,7 +1,8 @@
 namespace lando
 
 extern service WorktreeGit {
-    fn inspect(root: [u8], slug: [u8], body: [u8], data: [u8], conf: [u8], mut out: [u8]) -> u64 = "lando_worktree_v1"
+    fn inspect(root: [u8], slug: [u8], body: [u8], witnesses: [u8], data: [u8], conf: [u8], mut out: [u8]) -> u64 = "lando_worktree_v1"
+    fn source(root: [u8], local: u64, mut out: [u8]) -> u64 = "lando_worktree_source_v1"
 }
 
 priv fn worktree_slug(value: str) -> bool {
@@ -14,7 +15,20 @@ priv fn worktree_document(path: str) -> Option<str> needs { std.sys.Fs } {
     .Some(text)
 }
 
-priv fn worktree_source(root: str) -> Option<str> needs { std.sys.Fs } {
+priv struct WorktreeSource { name: str, witnesses: str }
+
+priv fn observe_source(root: str, local: u64) -> Option<(str, str)> needs { WorktreeGit } {
+    let bytes = [0u8; 4353]
+    let count = WorktreeGit.source(root, local, mut bytes)
+    if count == 0 || count > bytes.len() { return .None }
+    let .Ok(frame) = try std.bytes.to_str(bytes[..count]) else { return .None }
+    let .Ok(end) = try frame.find("\n") else { return .None }
+    let identity = frame[..end].clone()
+    let content = frame[end+1..].clone()
+    .Some((identity, content))
+}
+
+priv fn worktree_source(root: str) -> Option<WorktreeSource> needs { std.sys.Fs, WorktreeGit } {
     let .Ok(entries) = try std.sys.Fs.list(root) else { return .None }
     let local = false
     for entry in entries {
@@ -23,7 +37,7 @@ priv fn worktree_source(root: str) -> Option<str> needs { std.sys.Fs } {
         if entry.name == ".lando.local.yml" { local = true }
         else if entry.name != ".lando.yml" { return .None }
     }
-    let .Some(content) = worktree_document("$root/.lando.yml") else { return .None }
+    let .Some((canonical, content)) = observe_source(root, 0) else { return .None }
     if !literal_layer(content) { return .None }
     let doc = config.document()
     let .Ok(item) = try config.parse(mut doc, "", "canonical", content) else { return .None }
@@ -34,15 +48,17 @@ priv fn worktree_source(root: str) -> Option<str> needs { std.sys.Fs } {
     if doc.nodes[web].keys != ["type"] || lint_field(doc, web, "type") != "node:22" { return .None }
     let name = lint_field(doc, item, "name")
     if !worktree_slug(name) { return .None }
+    let local_witness = "-"
     if local {
-        let .Some(content) = worktree_document("$root/.lando.local.yml") else { return .None }
+        let .Some((identity, content)) = observe_source(root, 1) else { return .None }
         if !literal_layer(content) { return .None }
         let .Ok(item) = try config.parse(mut doc, "", "local", content) else { return .None }
         if doc.nodes[item].keys != ["name"] { return .None }
         name = lint_field(doc, item, "name")
         if !worktree_slug(name) { return .None }
+        local_witness = identity
     }
-    .Some(name)
+    .Some(WorktreeSource { name, witnesses: "$canonical\n$local_witness" })
 }
 
 priv fn isolation(name: str, source: str, slug: str) -> str {
@@ -81,41 +97,57 @@ priv fn worktree_error(id: str, path: str, partial: bool) -> support.Response {
     support.Response { text: support.envelope(id, false, out.finish()), status: 1 }
 }
 
+priv struct WorktreeRoots { data: str, conf: str }
+
+priv fn worktree_roots() -> Option<WorktreeRoots> needs { EnvironmentNames, std.sys.Env } {
+    let bytes = [0u8; 65536]
+    let size = EnvironmentNames.collect(mut bytes)
+    let .Some(frame) = support.environment_names(bytes, size) else { return .None }
+    let names = support.ordered_environment_names(frame)
+    let allowed: Vec<str> = [
+        "LANDO_CONFIG__TELEMETRY__ENABLED", "LANDO_USER_DATA_ROOT", "LANDO_USER_CONF_ROOT",
+        "LANDO_USER_CACHE_ROOT", "LANDO_SYSTEM_PLUGIN_ROOT", "LANDO_PROVIDER",
+        "LANDO_TEST_PODMAN_SOCKET", "LANDO_TEST_DOCKER_SOCKET",
+    ]
+    for name in names {
+        if std.text.ascii_lower_str(name).starts_with("lando") && !allowed.contains(name) {
+            return .None
+        }
+    }
+    let .Ok(telemetry) = try std.sys.Env.var_strict("LANDO_CONFIG__TELEMETRY__ENABLED") else { return .None }
+    if !(support.telemetry_opt_out(frame, telemetry) is .Explicit) { return .None }
+    if !names.contains("LANDO_USER_DATA_ROOT") || !names.contains("LANDO_USER_CONF_ROOT") { return .None }
+    let .Ok(.Some(data)) = try std.sys.Env.var_strict("LANDO_USER_DATA_ROOT") else { return .None }
+    let .Ok(.Some(conf)) = try std.sys.Env.var_strict("LANDO_USER_CONF_ROOT") else { return .None }
+    if data == conf { return .None }
+    .Some(WorktreeRoots { data, conf })
+}
+
 fn worktree(id: str, inv: Invocation) -> support.Response needs { std.sys.Fs, std.sys.Env, WorktreeGit, EnvironmentNames } {
-    if inv.format != "json" || inv.trust_project || inv.json_list || !inv.fields.is_empty() ||
+    if inv.format != "json" || !inv.error.is_empty() || inv.help || inv.version || inv.has_jq ||
+        inv.trust_project || inv.json_list || !inv.fields.is_empty() ||
         inv.trace || inv.policy.level != "none" { return unsupported(inv) }
     let create = id == "app:worktree:create"
     if create && inv.rest.len() != 1 || !create && !inv.rest.is_empty() { return unsupported(inv) }
+    let .Some(roots) = worktree_roots() else { return unsupported(inv) }
     let .Ok(root) = try std.sys.Fs.resolve(".") else { return unsupported(inv) }
     if !view_path(root) || ui.redactor([]).text(root) != root { return unsupported(inv) }
     let slug = ""
     let body = ""
+    let witnesses = ""
     let target = ""
     if create {
         slug = inv.rest[0].clone()
         if !worktree_slug(slug) { return unsupported(inv) }
         target = "$root-$slug"
         let .Some(source) = worktree_source(root) else { return unsupported(inv) }
-        let name = "$source-$slug"
+        let name = "${source.name}-$slug"
         if !worktree_slug(name) { return unsupported(inv) }
-        body = isolation(name, source, slug)
+        body = isolation(name, source.name, slug)
+        witnesses = source.witnesses
     }
-    // Report uninitialized only in an explicitly isolated empty installation.
-    // Refuse an alternate configuration key rather than guessing precedence.
-    let names = [0u8; 65536]
-    let length = EnvironmentNames.collect(mut names)
-    if length == 0 || length > names.len() { return unsupported(inv) }
-    let .Ok(environment) = try std.bytes.to_str(names[..length]) else { return unsupported(inv) }
-    for name in environment.lines() {
-        if name.starts_with("LANDO_CONFIG") && name != "LANDO_CONFIG__TELEMETRY__ENABLED" {
-            return unsupported(inv)
-        }
-    }
-    let .Ok(.Some(data)) = try std.sys.Env.var_strict("LANDO_USER_DATA_ROOT") else { return unsupported(inv) }
-    let .Ok(.Some(conf)) = try std.sys.Env.var_strict("LANDO_USER_CONF_ROOT") else { return unsupported(inv) }
-    if data == conf { return unsupported(inv) }
     let bytes = [0u8; 32769]
-    let receipt = WorktreeGit.inspect(root, slug, body, data, conf, mut bytes)
+    let receipt = WorktreeGit.inspect(root, slug, body, witnesses, roots.data, roots.conf, mut bytes)
     if receipt == 2 || receipt == 3 { return worktree_error(id, target, receipt == 3) }
     let size = receipt / 256
     if receipt % 256 != 1 || size == 0 || size > bytes.len() { return unsupported(inv) }
