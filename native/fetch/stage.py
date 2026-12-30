@@ -88,6 +88,7 @@ def stage(root: Path) -> None:
     manifest = f'''Package {{
     name: "fetch"
     caps: []
+    deps: [Dep {{ name: "http1", caps: [], allow_ffi: true }}]
     ffi: Ffi {{
         symbols: ["lando_fetch_*"]
         common: Link {{

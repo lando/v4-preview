@@ -74,7 +74,8 @@ for name, source in [("selection", "provider/selection"), ("identity", "provider
                      ("doctorread", "provider/doctorread")]:
     stage_member(name, source)
 runpy.run_path("doctor_source.py")["stage_doctor"](Path.cwd())
-runpy.run_path("fetch/stage.py")["stage"](Path.cwd())
+if Path("fetch/stage.py").is_file():
+    runpy.run_path("fetch/stage.py")["stage"](Path.cwd())
 if Path("cli/recipes.blood").is_file():
     stage_member("app")
 

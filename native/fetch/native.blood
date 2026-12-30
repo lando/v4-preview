@@ -19,7 +19,7 @@ priv extern service Bridge {
     fn hash_free(h: Hash) = "lando_fetch_hash_free"
 }
 
-pub bundle Native = { Bridge }
+pub bundle Native = { Bridge, http1.Native }
 
 priv fn digest(h: Hash) -> str needs { Bridge } fails { Failure } {
     let bytes = [0u8; 32]
