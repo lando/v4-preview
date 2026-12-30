@@ -56,7 +56,8 @@ The six first-generation cases supply 24 expected Tab replies directly
 from native/acceptance/cases.py. The fixture independently encodes JSON
 instead of running any refresh. It also covers alternate roots, malformed
 or recomputed records, unsupported installations and non-regular files.
-The broader-mode check is conditional on creation umask. No chmod is used.
+The harness sets and verifies mode 0644 on the disposable cache record,
+independent of creation umask.
 
 This is a conservative correctness baseline. Reprojecting YAML increases
 Tab cost. No cold-start target has been demonstrated. The reader shares
@@ -79,4 +80,5 @@ Build native with Blood 0.0.26 and set the build version to
 directory. The test invokes the normal CLI with private temporary roots
 and an independently seeded static-3 record. Filesystem snapshots bracket
 every call. Linux inotify checks that rejected names and a rejected
-Landofile symlink never open source or cache payloads.
+Landofile symlink never open source or cache payloads. It also checks that
+an actual 0644 cache record is refused without a payload open.

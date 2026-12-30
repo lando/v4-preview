@@ -4,6 +4,7 @@ import ctypes
 import errno
 import os
 from pathlib import Path
+from stat import S_IMODE
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -58,6 +59,13 @@ def exercise(binary, root):
     seed(record, fixture_record(app, env, cache))
     complete(env, b"lint\n")
     complete(dict(env, LANDO_CONFIG__TELEMETRY__ENABLED="0"), b"lint\n")
+    record.chmod(0o644)
+    assert S_IMODE(record.stat().st_mode) == 0o644
+    complete(env, b"", denied=(record,))
+    record.chmod(0o600)
+    assert S_IMODE(record.stat().st_mode) == 0o600
+    complete(env, b"lint\n")
+    print("Actual CLI refused 0644 without opening the cache payload and accepted restored 0600")
     nested = app / "nested"
     nested.mkdir()
     complete(env, b"lint\n", cwd=nested)
@@ -80,7 +88,7 @@ def exercise(binary, root):
     record.write_bytes(valid_record)
     source.write_bytes(source.read_bytes() + b"\n# stale\n")
     complete(env, b"")
-    print("12 actual CLI completion checks passed with unchanged fixture trees during invocation")
+    print("14 actual CLI completion checks passed with unchanged fixture trees during invocation")
 
 
 if __name__ == "__main__":

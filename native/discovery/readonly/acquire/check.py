@@ -1,5 +1,6 @@
 """Build the isolated reader with the existing CLI stamp and no publication entry."""
 from pathlib import Path
+from stat import S_IMODE
 import os
 import shlex
 import shutil
@@ -294,15 +295,15 @@ def controls(work, binary):
         seed(path, data)
         probe(env)
         path.unlink()
-    # Only select modes at creation. Require exact 0600 even under private umask.
+    # Require exact 0600 even under private umask.
     seed(path, body, 0o400)
     probe(env)
     path.unlink()
-    seed(path, body, 0o644)
-    if path.stat().st_mode & 0o077:
-        probe(env)
-    else:
-        print("Skipped broad-mode check under restrictive umask")
+    seed(path, body)
+    path.chmod(0o644)
+    assert S_IMODE(path.stat().st_mode) == 0o644
+    probe(env)
+    print("Actual 0644 cache record refused")
     path.unlink()
     saved.rename(path)
     probe(env, True)
