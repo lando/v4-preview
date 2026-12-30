@@ -1,9 +1,5 @@
 import { join } from "node:path";
-
-const extracted = Bun.spawnSync([process.execPath, join(import.meta.dir, "schema.ts")], {
-  stderr: "inherit",
-});
-if (!extracted.success) process.exit(extracted.exitCode);
+import { buildWireSchemaJson } from "./schema.ts";
 
 const args = process.argv.slice(2);
 if (args.length > 1 || (args[0] !== undefined && args[0] !== "--write")) {
@@ -17,6 +13,6 @@ const generated = Bun.spawnSync(
     join(import.meta.dir, "generate.py"),
     ...(args.length ? [] : ["--check"]),
   ],
-  { stdin: extracted.stdout, stdout: "inherit", stderr: "inherit" },
+  { stdin: new TextEncoder().encode(buildWireSchemaJson()), stdout: "inherit", stderr: "inherit" },
 );
 process.exit(generated.exitCode);
