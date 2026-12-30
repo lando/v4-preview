@@ -99,3 +99,40 @@ test "expression output may contain delimiter text" {
         assert text.contains("$${not-a-param}")
     }
 }
+
+test "plain shell parameters are refused and escaped ones stay" {
+    provide { std.sys.MemFs } {
+        let yaml = "name: secret\nservices:\n  web:\n    type: node:22\n    environment: { Q: \"$${MY_VAR}\" }\n"
+        let .Err(err) = try compile_yaml(".lando.yml", yaml, "secret", Scope {}) else { assert false; return }
+        assert err.tag == "LandofileValidationError"
+        assert err.message.contains("shell syntax")
+        assert err.file == ".lando.yml"
+        assert err.line > 0
+        let kept = "name: secret\nservices:\n  web:\n    type: node:22\n    environment: { Q: \"$$$${MY_VAR}\" }\n"
+        let doc = compile_yaml(".lando.yml", kept, "secret", Scope {})?
+        assert doc.json().contains("$${MY_VAR}")
+        assert !doc.json().contains("$${Y_VAR}")
+    }
+}
+
+test "tooling cmd vars stay as invoke-phase pending sites" {
+    provide { std.sys.MemFs } {
+        let yaml = "name: toolvars\nservices: { web: { type: node:22 } }\ntooling:\n  greet:\n    service: web\n    vars: { who: world }\n    cmd: echo {{ vars.who }}\n"
+        let doc = compile_yaml(".lando.yml", yaml, "toolvars", Scope {})?
+        assert doc.json().contains("echo {{ vars.who }}")
+        let .Ready(scoped) = LoadScoped.from_document(doc) else { assert false; return }
+        assert scoped.pending.len() == 1
+        assert scoped.pending[0].phase is .Invoke
+        assert format_path(scoped.pending[0].destination) == "tooling.greet.cmd"
+    }
+}
+
+test "unknown keys inside variants are refused" {
+    provide { std.sys.MemFs } {
+        let yaml = "name: v1\nservices: { web: { type: node:22 } }\nvariants:\n  - when: true\n    services: { web: { environment: { A: variant } } }\n"
+        let .Err(err) = try compile_yaml(".lando.yml", yaml, "v1", Scope {}) else { assert false; return }
+        assert err.tag == "LandofileValidationError"
+        assert err.message.contains("excess property")
+        assert err.path.contains("variants")
+    }
+}

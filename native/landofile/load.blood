@@ -1,13 +1,14 @@
 namespace landofile
 
 pub struct Document {
-    pub value: std.json.Value,
+    pub value: std.json.Value = json_null(),
     pub root: str = "",
     pub file: str = "",
     pub origins: Origins = Origins {},
     pub pending: Vec<Site> = [],
     pub sources: Vec<AuthoredSource> = [],
     pub dependencies: Vec<Dependency> = [],
+    pub issues: Vec<Error> = [],
 }
 
 priv fn layer_stem(layer: str) -> str {
@@ -90,6 +91,11 @@ pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env }
             try {
                 let doc = load_directory(root)?
                 let sources = doc.sources.clone()
+                if doc.issues.len() > 0 {
+                    let issues: Vec<Issue> = []
+                    for err in doc.issues { issues.push(Issue.from_error(err)) }
+                    return LoadReport { authored_sources: sources, issues: issues.clone(), outcome: .Invalid { issues } }
+                }
                 match LoadScoped.from_document(doc) {
                     .Ready(scoped) => LoadReport { authored_sources: sources, outcome: .Ready(scoped) },
                     .Blocked { gaps } => LoadReport { outcome: .Blocked { gaps } },
