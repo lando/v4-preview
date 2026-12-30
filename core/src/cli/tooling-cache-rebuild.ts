@@ -3,7 +3,7 @@ import {
   type AppCommandCacheReadResult,
   readAppCommandCacheForCwdDetailed,
 } from "@lando/engine/cache/command-index-writer";
-import { activeRendererMode } from "@lando/engine/runtime/cli-options";
+import { activeLogLevel, activeRendererMode } from "@lando/engine/runtime/cli-options";
 import { HostExecutionDefaults } from "@lando/engine/services/host-execution-context";
 import { withDiscoveryCwd } from "@lando/landofile/operation-discovery";
 import { type DiscoveryOperation, currentDiscoveryOperation } from "@lando/landofile/operation-scope";
@@ -117,7 +117,7 @@ export const rebuildToolingCache = Effect.fnUntraced(function* (
         cwd,
         plugins: { policy: "discovery" },
         renderer: "json",
-        logLevel: "none",
+        logLevel: activeLogLevel(),
         telemetry: false,
         interaction: "non-interactive",
         ...cacheRoot,
