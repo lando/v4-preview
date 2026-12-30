@@ -56,10 +56,7 @@ fn maintenance(id: str, inv: Invocation) -> support.Response
     if !input.error.is_empty() { return command_flags(id, input, inv) ?? unsupported(inv) }
     if !input.positionals.is_empty() { return argument_error(id, inv.command, input.positionals[0], inv) }
     if id is "meta:install" | "meta:update" {
-        if refused_output(id, spec, inv) is .Some(error) { return error }
-        if inv.fields.any({ field => field.contains(".") }) {
-            return command_projection_error(id, inv, [], "non_object_result")
-        }
+        if (inv.json_list || !(inv.format is "json" | "yaml")) && refused_output(id, spec, inv) is .Some(error) { return error }
     } else {
         if inv.json_list { return present(.Keys { keys: spec.result_keys.clone() }, inv) }
         if !inv.fields.is_empty() || inv.has_jq { return unsupported(inv) }
@@ -76,7 +73,13 @@ fn maintenance(id: str, inv: Invocation) -> support.Response
     let paths = state.paths_for(roots, host)
     if id == "meta:update" && input.values("only") == ["plugins"] { return update_plugins(inv) }
     if id is "meta:install" | "meta:update" {
-        return provide { ReleaseChannel.Published } { executable_command(paths, input, inv) }
+        let response = provide { ReleaseChannel.Published } { executable_command(paths, input, inv) }
+        // Like the reference, judge the requested result keys once there is a result: a bad key fails
+        // the command after it has done its work, and a failed command reports its own error.
+        if response.status != 0 { return response }
+        if refused_output(id, spec, inv) is .Some(error) { return error }
+        if inv.fields.any({ field => field.contains(".") }) { return command_projection_error(id, inv, [], "non_object_result") }
+        return response
     }
     if id == "meta:uninstall" { return uninstall(paths, input, inv) }
     if id is "apps:gc" | "meta:snapshots:gc" {

@@ -184,6 +184,14 @@ priv fn retry_after(e: Failure, tries: u64, control: Control, deadline: u64, his
     true
 }
 
+/// The failures that were retried, oldest first.
+pub fn retried(history: RetryHistory) -> Vec<Failure> {
+    let failures = Vec.new<Failure>()
+    if history.first is .Some(first) { failures.push(first) }
+    if history.second is .Some(second) { failures.push(second) }
+    failures
+}
+
 /// Read a 2xx response body of at most `max` bytes into memory, retrying
 /// transient failures like a retried download.
 pub fn bytes_observed(request: Request, max: u64, history: view std.cell.Cell<RetryHistory>) -> std.bytes.Bytes

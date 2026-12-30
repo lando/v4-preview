@@ -19,10 +19,11 @@ reject() {
 data=$PWD/.local/share/lando
 receipt=$data/install/record.json
 bin=$data/bin/lando
-reject JsonProjectionError meta:install --json=path.bad
 reject CommandInputValidationError update --rollback --channel=next --only=core --trust-git=x
 jq -e '.error.field == "channel" and .error.reason == "invalid"' "$root/error" >/dev/null
-[[ ! -e $data/bin && ! -e $data/install ]]
+[[ ! -e $data ]]
+# Result keys are judged once there is a result, as in the reference: a command that failed reports its own error.
+reject InstallOwnershipError update --rollback --json=bogus
 reject InstallOwnershipError update --rollback
 [[ ! -e $data/install ]]
 mkdir -p "$data/bin"
@@ -61,6 +62,8 @@ jq --indent 2 . "$receipt" | cmp - "$receipt"
 [[ $(stat -c %a "$data/in-use.lck") == 600 ]]
 before=$(stat -c %i "$bin" "$receipt")
 run meta:install | jq -e '.ok and .result.status == "unchanged"' >/dev/null
+reject JsonProjectionError meta:install --json=path.bad
+reject JsonProjectionError meta:install --json=bogus
 mkdir "$root/link"
 ln -s "$bin" "$root/link/lando"
 env -i HOME="$PWD" PATH="$root/fake:$root/link:/usr/bin:/bin" "$native" meta:install --json=nextCommands |

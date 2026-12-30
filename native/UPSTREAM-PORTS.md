@@ -51,11 +51,6 @@ its owner's private group. The reference has no such check. It also
 refuses inside a user namespace that maps no root, where `/` shows as the
 overflow account.
 
-Native `meta:install` and `meta:update` refuse a bad `--json` projection
-before they change anything. The reference installs or rolls back first and
-then fails the projection, so a failed command has already replaced the
-executable.
-
 The install record holds the same data in the same layout. The reference
 writes a build it read back with its keys in schema order (`sha256`, `size`,
 `version`) and a build it just measured as `version`, `size`, `sha256`;
