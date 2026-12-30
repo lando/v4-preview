@@ -1,6 +1,6 @@
 namespace sdk
 
-@derive(std.Json)
+@derive(Eq, std.Json)
 @std.Json(deny_unknown_fields)
 pub struct ServiceArgv { pub service: str, pub argv: Vec<str> }
 
@@ -23,7 +23,6 @@ pub struct RequestOwner {
     pub name: str
     pub digest: str
     pub command: str
-    pub subscriber: bool = false
     priv registration: Option<PluginRegistration> = .None
     priv project: str = ""
 }
@@ -83,10 +82,6 @@ pub struct StepResult { pub kind: str, pub text: str, pub result: std.json.Value
 @std.Json(deny_unknown_fields)
 pub struct StepFailure { pub kind: str, pub code: str, pub message: str, pub remediation: str }
 
-@derive(std.Json)
-@std.Json(deny_unknown_fields)
-priv struct StepRequest { kind: str, request: str, state: std.json.Value }
-
 pub enum StepOutcome { Success(StepResult), Failure(StepFailure) }
 
 @derive(std.Json)
@@ -96,10 +91,7 @@ priv struct StepInput {
     args: Vec<str> = []
     flags: Map<str, str> = Map.new<str, str>()
     format: str
-    event: Option<PluginEvent> = .None
-    subscriber: str = ""
-    state: std.json.Value = std.json.Value.Null
-    reply: std.json.Value = std.json.Value.Null
+    inputs: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
 }
 
 priv fn public_text(text: str) -> bool {
@@ -119,38 +111,22 @@ priv fn checked_worker(owner: RequestOwner, source: str, input: str) -> str need
     wire
 }
 
-priv fn run_steps(package: PackageSnapshot, move input: StepInput, move allowed: Vec<str>) -> StepOutcome
-    needs { PluginWorker, PluginBroker } fails { PluginError } {
-    let owner = request_owner(package, input.command)
-    for step in 0..8 {
-        let wire = checked_worker(owner, package.source, std.json.encode(input))?
-        let kind = std.json.Cursor.new(wire).str_or("kind", "") ?? fail .Execution
-        match kind {
-            "result" => {
-                let result = std.json.decode<StepResult>(wire) ?? fail .Execution
-                if !public_text(result.text) { fail .Execution }
-                return .Success(result)
-            },
-            "failure" => {
-                let error = std.json.decode<StepFailure>(wire) ?? fail .Execution
-                if !token(error.code) || error.code.len() > 64 || !public_text(error.message) ||
-                    !public_text(error.remediation) { fail .Execution }
-                return .Failure(error)
-            },
-            "request" => {
-                if step == 7 { fail .Limit }
-                let req = std.json.decode<StepRequest>(wire) ?? fail .Execution
-                let permit = allowed.find_index { id => id == req.request } ?? fail .Capability
-                let _ = allowed.remove(permit) ?? fail .Capability
-                let requests = package.manifest.requests
-                let index = requests.find_index { item => item.id == req.request } ?? fail .Capability
-                input.state = req.state
-                input.reply = PluginBroker.perform(owner, requests[index])?
-            },
-            _ => fail .Execution,
-        }
+priv fn command_result(wire: str) -> StepOutcome fails { PluginError } {
+    let kind = std.json.Cursor.new(wire).str_or("kind", "") ?? fail .Execution
+    match kind {
+        "result" => {
+            let result = std.json.decode<StepResult>(wire) ?? fail .Execution
+            if !public_text(result.text) { fail .Execution }
+            .Success(result)
+        },
+        "failure" => {
+            let error = std.json.decode<StepFailure>(wire) ?? fail .Execution
+            if !token(error.code) || error.code.len() > 64 || !public_text(error.message) ||
+                !public_text(error.remediation) { fail .Execution }
+            .Failure(error)
+        },
+        _ => fail .Execution,
     }
-    fail .Limit
 }
 
 pub struct CommandInput { pub command: str, pub args: Vec<str>, pub format: str }
@@ -174,7 +150,13 @@ priv fn execute_command(package: PackageSnapshot, cmd: PluginCommand, call: Comm
         if !cmd.flags.contains(name) || input.flags.contains(name) { fail .Arguments }
         input.flags.insert(name, if end < arg.len() { arg[end+1..].clone() } else { "true" })
     }
-    run_steps(package, move input, move allowed)?
+    if allowed.len() != cmd.requests.len() { fail .Capability }
+    let owner = request_owner(package, input.command)
+    for id in cmd.requests {
+        let index = package.manifest.requests.find_index { item => item.id == id } ?? fail .Manifest
+        input.inputs.insert(id.clone(), PluginBroker.perform(owner, package.manifest.requests[index])?)
+    }
+    command_result(checked_worker(owner, package.source, std.json.encode(input))?)?
 }
 
 pub fn Plugins.run(plugins: Plugins, call: CommandInput) -> StepOutcome

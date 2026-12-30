@@ -21,7 +21,7 @@ neither a TS compiler nor a package manager ships in Lando.
 
 | Model | Cost and author experience | Authority and portability |
 | --- | --- | --- |
-| Embedded QuickJS in a worker (chosen) | Static engine plus one re-exec per command step, worker resolver or worker subscriber. Discovery and declarative planning use no VM. | No OS bindings or module loader. Linux x64 has seccomp, pidfd and process limits. Refuse execution elsewhere until equivalent supervision exists. |
+| Embedded QuickJS in a worker (chosen) | Static engine plus one re-exec per command or worker resolver. Discovery and declarative planning use no VM. | No OS bindings or module loader. Linux x64 has seccomp, pidfd and process limits. Refuse execution elsewhere until equivalent supervision exists. |
 | WASM component without WASI | New engine, bindings and component toolchain. Good fuel and memory model, but TS authors would usually ship a JS runtime too. Debugging spans two toolchains. | Explicit imports and portable memory isolation are attractive. Still need a process boundary and native-work time limits for each host. |
 | Arbitrary executable over pipes | Small CLI, potentially large per-architecture downloads, interpreter startup and dependency drift. Best language choice and native debugging. | Pipes alone do not remove ambient access. The loader itself would require filesystem policy before the first instruction. Linux namespaces, a macOS sandbox and Windows restricted tokens / jobs all need separate qualification. |
 
@@ -66,20 +66,27 @@ validation and lowering are never guest operations. Reject unsupported
 defaults before emitting a partial plan. App selectors choose siblings. Substitutions
 are closed over `service`, `app`, `dataName`, `version`, `port`, never
 environment, secrets, paths or evaluation.
-Command descriptors are inert. Only a package with worker steps has `entry`,
+Command descriptors are inert. Only a package with a worker has `entry`,
 always `index.js` (UTF-8, at most 16 KiB). Its strict expression evaluates to
-a step function. A command receives `{kind:"command",command,args,flags,format}`
+a function. A command receives `{kind:"command",command,args,flags,format,inputs}`
 and returns `{kind:"result",result,text}` or `{kind:"failure",code,message,remediation}`.
 Text is printable UTF-8. The wire budget is 64 KiB minus two bytes for
-framing, so one result fits a single bounded packet. A request is
-`{kind:"request",request:"declaration-id",state}`. The host checks the
-declaration against the selected owner and its digest, then applies its
-own authorization before reading a named project file, projecting app
-info or running an exact argv in a named service. Never exec on the host.
-Resume a fresh worker with the original input, `state` and `reply`; stop
-after eight steps. Author tests have no broker authority. Subscribers
-select events by family and optionally command. Only a redacted event
-projection goes to the worker, never command arguments, output or errors.
+framing. The host collects every declared input by request ID before the
+single call. Each requires an app effect grant and `--allow-request=ID`.
+Inputs are bounded project text, app info or a named service argv result.
+No worker can ask for more data or resume. Author tests have no host authority.
+
+`postStart` declares named `{id,exec:{service,argv}}` tasks. Select them
+in order with `x-lando-post-start: ["owner#id"]` (at most 16, no repeats).
+The service must exist. `extensions["@lando/sdk/post-start"]` describes
+the selection, owner digest, argv, current approval and `onFailure: "stop"`.
+An unapproved task is visible so its action can be reviewed. It cannot run.
+After start, ops must reload the app for each `sdk.run_post_start` call.
+The SDK rediscovers the active package, compares the digest and exact action,
+and checks that task's grant. Stop at the first refusal, provider failure or
+nonzero exit and fail the operation; do not undo the start or run later tasks.
+The shipped CLI does not yet execute tasks or command service argv.
+
 No guest OS callbacks, secret resolution, stdio, async jobs, arbitrary paths
 or environment. A directory or a tar/tar.gz (including npm's `package/` wrapper) is transport,
 not executable input. Only the two contract files constitute the plugin.
@@ -94,7 +101,7 @@ and tokens: external data must not replace privileged built-in implementations.
 First command owner wins with a diagnostic; a duplicate service type is an
 error. Never fall back through an untrusted or disabled winner.
 
-Installation without `--trust` only registers data. The user store, never the
+Installation only registers data. The user store, never the
 project, owns grants binding scope, registry location, package name, link
 target if any, and SHA-256 over the exact manifest and entry bytes with
 unambiguous framing. Recompute from a bounded no-follow snapshot on every
@@ -106,11 +113,9 @@ versions and digests. No code, service defaults, file requests or callbacks.
 Neither `--trust-project`, a name wildcard, a serialized proposal, a challenge
 nor the old `plugin-trust.yml` authoring-root list can authorize execution.
 
-`sdk_planning.resolve(plugins, request, redactor)` takes the invocation's
-`sdk.Plugins` and a `planner.PlanRequest` including `raw_document`. It
-provides `planner.DraftSource` to `planner.resolve_with_drafts`, composes
-service features by priority (native first on ties), then applies sibling
-edits before route selection. The admitted plan must also round-trip through
+`sdk_planning.plan_project(plugins, request, redactor)` takes the invocation's
+`sdk.Plugins` and a `planner.PlanRequest` including `raw_document`.
+The admitted plan must also round-trip through
 the plan codec. There is no JSON decoder for authority. A command
 result is display data, never a plan input. Rebuild the snapshot per plan; a future
 plan cache must include the selection, consent and input facts or replan.
@@ -136,7 +141,7 @@ Coverage below is vocabulary, not a claim of implementation parity.
 | github-actions | Command, declared workflow reads | Arbitrary workflow enumeration |
 | schedule | App feature edits and commands | Scheduler lowering and daemon operation |
 | sql | Commands, service argv | Snapshot participants, database movement |
-| notify-lando | Event selectors, worker steps | Desktop notifications need native broker |
+| notify-lando | No subscribers | Desktop notifications need native broker |
 | lando3 | No translator | Translation and doctor checks |
 | lando4 | No translator | Translation |
 | template-mustache | No template engine | Template rendering |

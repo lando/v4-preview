@@ -28,11 +28,12 @@ priv fn declarations(plugins: sdk.Plugins) -> Vec<planner.TypeDef> fails { sdk.P
 }
 
 pub fn plan_project(plugins: sdk.Plugins, move request: planner.PlanRequest, redactor: ui.Redactor)
-    -> Project needs { sdk.PluginWorker, sdk.ResolverFiles } fails { sdk.PluginError, planner.Issue } {
+    -> Project needs { sdk.PluginWorker, sdk.PluginStore, sdk.ResolverFiles } fails { sdk.PluginError, planner.Issue } {
     let types = declarations(plugins)?
     if planner.validate_claims(request, types) is .Err(issue) { fail issue }
     let raw = request.raw_document.clone() ?? fail .Document
     let inputs = raw.get("services") ?? fail .Document
+    let tasks = plugins.post_start(planner.document_service_names(request.document))?
     let native = planner.builtin_types()
     for name in request.document.services.keys_view() {
         let config = request.document.services.get_view(name) ?? fail .Document
@@ -65,6 +66,9 @@ pub fn plan_project(plugins: sdk.Plugins, move request: planner.PlanRequest, red
         repo_group_key: request.repo_group_key, resolved_at: request.resolved_at, files: request.files,
         capabilities: request.capabilities }
     let base = planner.plan_app(move loaded, host, move config)?
+    if !tasks.is_empty() {
+        base.extensions.insert("@lando/sdk/post-start", std.json.Value.parse(std.json.encode(tasks)) ?? fail .Document)
+    }
     // plan_app returns topology; events are the only desired-only field.
     let desired = plan.AppPlan {
         value_model: base.value_model, id: base.id, name: base.name, slug: base.slug, root: base.root,

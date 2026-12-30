@@ -25,6 +25,7 @@ pub struct PluginRoots {
     pub project: str = ""
     pub document: Option<std.json.Value> = .None
     pub selected: Vec<str> = []
+    pub tasks: Vec<str> = []
     pub disabled: Vec<str> = []
 }
 

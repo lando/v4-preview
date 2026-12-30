@@ -16,6 +16,9 @@ priv fn effect(kind: str, subject: str, request: DeclaredRequest) -> PluginEffec
 
 priv fn package_effects(package: PackageSnapshot) -> Vec<PluginEffect> {
     let effects: Vec<PluginEffect> = []
+    for task in package.manifest.postStart {
+        effects.push(effect("post-start", task.id, task_request(task)))
+    }
     for def in package.manifest.serviceTypes {
         for file in def.projectFiles {
             effects.push(effect("resolve", def.id, DeclaredRequest { id: file.path.clone(), read: .Some(file.clone()) }))
@@ -29,9 +32,14 @@ priv fn package_effects(package: PackageSnapshot) -> Vec<PluginEffect> {
     effects
 }
 
-pub fn RequestOwner.require_effect(owner: RequestOwner, kind: str, request: DeclaredRequest)
-    needs { PluginStore } fails { PluginError } {
+priv fn authorized(owner: RequestOwner, kind: str, request: DeclaredRequest)
+    -> bool needs { PluginStore } fails { PluginError } {
     let plugin = owner.registration ?? fail .Capability
     let item = effect(kind, owner.command, request)
-    if !PluginStore.approved(plugin, .Effects { app: owner.project.clone(), digest: item.digest })? { fail .Capability }
+    PluginStore.approved(plugin, .Effects { app: owner.project.clone(), digest: item.digest })?
+}
+
+pub fn RequestOwner.require_effect(owner: RequestOwner, kind: str, request: DeclaredRequest)
+    needs { PluginStore } fails { PluginError } {
+    if !authorized(owner, kind, request)? { fail .Capability }
 }

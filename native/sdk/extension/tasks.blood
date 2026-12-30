@@ -1,0 +1,58 @@
+namespace sdk
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct ContainerTask {
+    id: str
+    exec: ServiceArgv
+}
+
+priv fn task_request(task: ContainerTask) -> DeclaredRequest {
+    DeclaredRequest { id: task.id.clone(), exec: .Some(task.exec.clone()) }
+}
+
+@derive(std.Json)
+pub struct PlannedTask {
+    pub name: str
+    pub digest: str
+    pub exec: ServiceArgv
+    pub approved: bool
+    pub onFailure: str = "stop"
+}
+
+priv fn selected_task(plugins: Plugins, name: str) -> (RequestOwner, ContainerTask) fails { PluginError } {
+    for row in plugins.selected {
+        if !row.info.active { continue }
+        for task in row.package.manifest.postStart {
+            if name == "${row.info.name}#${task.id}" {
+                return (request_owner(row.package, task.id), task.clone())
+            }
+        }
+    }
+    fail .Document
+}
+
+pub fn Plugins.post_start(plugins: Plugins, services: Vec<str>) -> Vec<PlannedTask>
+    needs { PluginStore } fails { PluginError } {
+    let tasks: Vec<PlannedTask> = []
+    let seen = Set.new<str>()
+    for name in plugins.tasks {
+        let (owner, task) = selected_task(plugins, name)?
+        if !seen.insert(name.clone()) || !services.contains(task.exec.service) { fail .Document }
+        tasks.push(PlannedTask { name: name.clone(), digest: owner.digest.clone(), exec: task.exec.clone(),
+            approved: authorized(owner, "post-start", task_request(task))? })
+    }
+    tasks
+}
+
+// Ops supplies the freshly loaded app. Never replay the plan's approval bit.
+pub fn run_post_start(roots: PluginRoots, planned: PlannedTask)
+    needs { PluginStore, ServiceExec } fails { PluginError } {
+    let plugins = discover_plugins(roots, [], .Project)?
+    if !plugins.tasks.contains(planned.name) { fail .Capability }
+    let (owner, task) = selected_task(plugins, planned.name)?
+    if owner.digest != planned.digest || task.exec != planned.exec { fail .ConcurrentChange }
+    owner.require_effect("post-start", task_request(task))?
+    let output = ServiceExec.run(owner.project, owner, task.exec)?
+    if output.exitCode != 0 { fail .Execution }
+}

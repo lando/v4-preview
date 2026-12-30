@@ -244,11 +244,23 @@ def automation(cli: Shell) -> None:
     release.write_text(" \n")
     failed = json.loads(cli.run(*report, "--format=json", status=2))
     assert failed["error"]["reason"] == "empty-release" and failed["error"]["remediation"]
-    assert failed["warnings"][0]["message"] == "garden:report failed"
+    assert not failed.get("warnings")
     release.write_text("v4.2\n")
     reply = json.loads(cli.run(*report, "--format=json"))
     assert reply["result"] == {"name": "garden-demo", "services": ["web", "preview"], "version": "v4.2"}
-    assert reply["warnings"][0]["message"] == "garden:report completed"
+    assert not reply.get("warnings")
+    app.write_text('name: garden-demo\nx-lando-plugins: ["@garden/automation"]\n'
+                   'services:\n  web:\n    type: lando\n    image: nginx:stable\n')
+    key = "@lando/sdk/post-start"
+    assert key not in json.loads(cli.run("plugin:plan", "--full")).get("extensions", {})
+    app.write_text(app.read_text() + 'x-lando-post-start: ["@garden/automation#seed"]\n')
+    task, = json.loads(cli.run("plugin:plan", "--full"))["extensions"][key]
+    assert not task["approved"] and task["onFailure"] == "stop"
+    assert task["exec"] == {"service": "web", "argv": ["./bin/seed"]}
+    cli.allow("@garden/automation", "seed")
+    assert json.loads(cli.run("plugin:plan", "--full"))["extensions"][key][0]["approved"]
+    app.write_text(app.read_text().replace("#seed", "#missing"))
+    cli.refuse("PluginDocumentError", "plugin:plan")
     cli.run("plugin:remove", "@garden/automation")
     release.unlink()
 

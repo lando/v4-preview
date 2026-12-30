@@ -13,7 +13,7 @@
     { "id": "release", "read": { "path": "release.txt", "maxBytes": 128 } },
     { "id": "nginx", "exec": { "service": "web", "argv": ["nginx", "-v"] } }
   ],
-  "subscribers": [
-    { "id": "report-finished", "priority": 100, "family": "cli-command-terminal", "command": "garden:report", "worker": true }
+  "postStart": [
+    { "id": "seed", "exec": { "service": "web", "argv": ["./bin/seed"] } }
   ]
 }

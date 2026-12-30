@@ -14,7 +14,7 @@ pub struct PluginInfo {
     pub commands: Vec<str>
     pub services: Vec<str>
     pub features: Vec<str> = []
-    pub subscribers: Vec<str> = []
+    pub postStart: Vec<str> = []
     pub conflicts: Vec<str>
 }
 
@@ -23,7 +23,7 @@ priv struct Selected {
     package: PackageSnapshot
 }
 
-pub struct Plugins { priv selected: Vec<Selected> }
+pub struct Plugins { priv selected: Vec<Selected>, priv tasks: Vec<str> = [] }
 
 pub fn Plugins.list(plugins: Plugins) -> Vec<PluginInfo> {
     [row.info.clone() for row in plugins.selected]
@@ -35,7 +35,10 @@ priv struct Candidate { scope: PluginScope, root: str, row: Record }
 pub enum PluginDiscovery { Inventory, Project }
 
 pub fn discover_plugins(roots: PluginRoots, occupied: Vec<str>, mode: PluginDiscovery) -> Plugins needs { PluginStore } fails { PluginError } {
-    if mode is .Project && roots.selected.is_empty() { return Plugins { selected: [] } }
+    if mode is .Project && roots.selected.is_empty() {
+        if !roots.tasks.is_empty() { fail .Document }
+        return Plugins { selected: [] }
+    }
     let candidates = Map.new<str, Candidate>()
     for scope in [PluginScope.System, .User, .App] {
         if scope == .App && roots.app.is_none() { continue }
@@ -87,10 +90,10 @@ pub fn discover_plugins(roots: PluginRoots, occupied: Vec<str>, mode: PluginDisc
         for feature in package.manifest.serviceFeatures { info.features.push(feature.id.clone()) }
         for feature in package.manifest.appFeatures { info.features.push(feature.id.clone()) }
         for id in info.features { if active && !features.insert(id.clone()) { info.conflicts.push(id.clone()) } }
-        for sub in package.manifest.subscribers { info.subscribers.push(sub.id.clone()) }
+        for task in package.manifest.postStart { info.postStart.push(task.id.clone()) }
         selected.push(Selected { info, package })
     }
-    Plugins { selected }
+    Plugins { selected, tasks: roots.tasks.clone() }
 }
 
 pub fn Plugins.families(plugins: Plugins) -> Vec<TypeDef> fails { PluginError } {

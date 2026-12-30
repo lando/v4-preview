@@ -162,8 +162,7 @@ priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option
     }
     let call = sdk.CommandInput { command: target.clone(), args: inv.rest.clone(), format: inv.format.clone() }
     let outcome = provide { ProjectBroker(roots) } { plugins.run(call)? }
-    let event = sdk.PluginEvent { family: "cli-command-terminal", command: target.clone(), ok: outcome is .Success(_) }
-    let notices = provide { ProjectBroker(roots) } { plugins.notify(event) ?? ["Plugin subscriber failed."] }
+    let ok = outcome is .Success(_)
     let text = ""
     let result: ui.Outcome = match outcome {
         .Success(output) => {
@@ -177,14 +176,12 @@ priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option
         },
     }
     if inv.format == "json" {
-        let warnings = [ui.CommandWarning { code: "PLUGIN_SUBSCRIBER", message: note.clone() } for note in notices]
-        text = ui.json_envelope(ui.Envelope { command: target.clone(), outcome: result, warnings })
+        text = ui.json_envelope(ui.Envelope { command: target.clone(), outcome: result })
     } else {
-        for notice in notices { text = "$text\n$notice" }
-        if !event.ok { return .Some(support.failure(text, 2)) }
+        if !ok { return .Some(support.failure(text, 2)) }
         return .Some(support.line(text))
     }
-    .Some(support.Response { text, status: if event.ok { 0 } else { 2 } })
+    .Some(support.Response { text, status: if ok { 0 } else { 2 } })
 }
 
 fn plugin_request(inv: Invocation, host: ui.Host) -> Option<support.Response>

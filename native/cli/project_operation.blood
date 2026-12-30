@@ -40,7 +40,7 @@ priv fn project_operation(inv: Invocation) -> Option<support.Response>
         if result is .Ok(project) { graph = try selection_graph(project.desired) }
         // The current provider observation adapter cannot verify plugin placement.
         // Return desired state only and never claim to have inspected a container.
-        if !roots.selected.is_empty() {
+        if !roots.selected.is_empty() || !roots.tasks.is_empty() {
             let provider_id = match result {
                 .Ok(project) => project.desired.provider.clone(),
                 .Err(error) => return .Some(plugin_failure(id, inv, error)),

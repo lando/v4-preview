@@ -58,7 +58,12 @@ priv fn project_roots(move roots: sdk.PluginRoots) -> sdk.PluginRoots
             roots.selected.push(name.clone())
         }
     }
-    roots.document = .Some(landofile.object_remove(loaded.document, "x-lando-plugins"))
+    if landofile.object_get(loaded.document, "x-lando-post-start") is .Some(raw) {
+        roots.tasks = std.json.decode<Vec<str>>(raw.encode()) ?? fail .Document
+        if roots.tasks.len() > 16 { fail .Limit }
+    }
+    let document = landofile.object_remove(loaded.document, "x-lando-plugins")
+    roots.document = .Some(landofile.object_remove(document, "x-lando-post-start"))
     roots
 }
 

@@ -31,7 +31,7 @@ priv struct Manifest {
     version: str
     capabilities: Vec<str>
     commands: Vec<PluginCommand> = []
-    subscribers: Vec<Subscriber> = []
+    postStart: Vec<ContainerTask> = []
     requests: Vec<DeclaredRequest> = []
     entry: str = ""
     serviceTypes: Vec<TypeDef> = []
@@ -85,16 +85,15 @@ priv fn snapshot(files: PluginFiles) -> PackageSnapshot fails { PluginError } {
     if item.api != 3 { fail .UnsupportedApi }
     if !item.capabilities.is_empty() { fail .Capability }
     let identity = if item.name.starts_with("@") { item.name.clone() } else { "@local/${item.name}" }
-    let count = item.commands.len() + item.serviceTypes.len() + item.subscribers.len() +
+    let count = item.commands.len() + item.serviceTypes.len() + item.postStart.len() +
         item.serviceFeatures.len() + item.appFeatures.len()
     if !valid_identity(identity, item.version) || (!item.name.starts_with("@") && !token(item.name)) ||
         count == 0 || count > 64 { fail .Manifest }
     let worker = !item.commands.is_empty()
-    let subscribers = Set.new<str>()
-    for sub in item.subscribers {
-        check_subscriber(sub)?
-        if !subscribers.insert(sub.id.clone()) { fail .Manifest }
-        if sub.worker { worker = true }
+    let tasks = Set.new<str>()
+    for task in item.postStart {
+        if !token(task.id) || !tasks.insert(task.id.clone()) { fail .Manifest }
+        let _ = host_action(task_request(task))?
     }
     let ids = Set.new<str>()
     for feature in item.serviceFeatures {
