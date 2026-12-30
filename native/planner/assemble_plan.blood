@@ -57,14 +57,15 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
                 .Some(target) => .Some(backend_protocol(target.protocol)),
                 .None => .None,
             }
-            let target_port = match endpoint {
-                .Some(target) => target.port,
-                .None => 0i64,
+            let target_port: Option<plan.Port> = match endpoint {
+                .Some(target) => .Some(target.port),
+                .None => .None,
             }
             for route in draft.config.routes {
                 let hostname = evaluate_route_template(route.hostname.clone(), ctx)
                 let scheme = scheme_from_text(route.scheme.clone())
                 let .Some(protocol) = target_protocol else { continue }
+                let .Some(port) = target_port else { continue }
                 let prefix: Option<str> = if route.path_prefix.is_empty() { .None } else { .Some(route.path_prefix.clone()) }
                 let priority = route_priority(hostname.clone(), route.path_prefix.clone())
                 let index = routes.len()
@@ -72,7 +73,7 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
                     priority: .Some(priority), hostname: hostname.clone(), scheme,
                     service: draft.name.clone(), path_prefix: prefix,
                     backend: plan.RouteBackend {
-                        service: draft.name.clone(), protocol, port: target_port,
+                        service: draft.name.clone(), protocol, port,
                     },
                 })
                 match selected {
@@ -95,7 +96,7 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
                     let hostname = default_route_hostname(draft.name.clone(), ctx.slug.clone(), "lndo.site")
                     let index = routes.len()
                     let endpoint_field: Option<plan.RouteEndpoint> = if target.name.is_empty() {
-                        .Some(.Number { value: target.port.to_f64() })
+                        .Some(.Number { value: port_number(target.port).to_f64() })
                     } else {
                         .Some(.String { value: target.name.clone() })
                     }
@@ -256,8 +257,10 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
     for i in 0..drafts.len() {
         let draft = drafts[i].clone()
         let draft_name = draft.name.clone()
-        let plan_service = finalize_service(ctx, mut draft, route_pass.infos[i].clone(), local_ca, resolved_at)
-        services.insert(draft_name, plan_service)
+        match finalize_service(ctx, mut draft, route_pass.infos[i].clone(), local_ca, resolved_at) {
+            .Ok(plan_service) => services.insert(draft_name, plan_service),
+            .Err(issue) => return .Err(issue),
+        }
     }
     let stores = build_stores(drafts.clone(), services.clone())
     let file_sync_policy = build_file_sync_policy(drafts.clone())
