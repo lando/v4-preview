@@ -1,0 +1,280 @@
+namespace ops
+
+/// Why a scratch app is removed.
+@derive(Copy, Eq)
+pub enum ScratchReason { Explicit, ScopeClose, Poweroff, Gc, AcquireFailure }
+
+struct ScratchReap {
+    id: str,
+    reason: ScratchReason,
+    keep_volumes: bool = false,
+    /// The plan of a start that failed before it was recorded anywhere else.
+    plan: Option<plan.AppPlan> = .None,
+    /// Set when the start made folders only, so nothing on the engine is touched.
+    materialization_only: bool = false,
+}
+
+/// Remove one scratch app: its containers, networks and volumes, the routes and
+/// files Lando keeps for it, its folder and last its registry entry. The caller
+/// holds the app's lifecycle lock. A removal that fails leaves the entry marked,
+/// so the same command, or a sweep, finishes it. False when there was nothing to remove.
+fn reap_scratch(paths: state.Paths, version: str, cancel: provider_runtime.CancelToken, reap: ScratchReap) -> bool
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+        std.os.Libc, state.StateHost } fails { Failure } {
+    let registry = state.scratch_registry(paths)
+    let entry = match registry.get(reap.id) {
+        .Ok(found) => found,
+        .Err(error) => fail registry_failure(error, "registry.read"),
+    }
+    if reap.reason == .AcquireFailure && entry.is_none() { return false }
+    match try remove_scratch(paths, version, cancel, reap, entry) {
+        .Ok(_) => true,
+        .Err(error) => {
+            if entry is .Some(known) { let _ = try step_scratch(paths, .MarkPendingCleanup, known) }
+            fail match error {
+                .Cancelled | .Scratch { .. } | .NotPorted { .. } => error.clone(),
+                _ => Failure.Scratch {
+                    operation: "destroy", scratch: .Some(reap.id.clone()), message: "Unable to destroy scratch resources.",
+                    remediation: if error.remediation().is_empty() { "Repair the failed provider, snapshot, or route operation, then run the same command again." }
+                        else { error.remediation() },
+                    cause: .Some(error.as_cause()),
+                },
+            }
+        },
+    }
+}
+
+fn remove_scratch(paths: state.Paths, version: str, cancel: provider_runtime.CancelToken, reap: ScratchReap, entry: Option<state.ScratchEntry>)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+        std.os.Libc, state.StateHost } fails { Failure } {
+    let instance = std.path.join(paths.scratch_dir, reap.id)
+    if !reap.materialization_only {
+        let managed = match state.canonical_missing_app_root(std.path.join(instance, "root")) {
+            .Ok(root) => root,
+            .Err(error) => fail lock_failure(error),
+        }
+        // Scratch apps of older Landos ran in their source folder.
+        let root = if entry is .Some(known) && known.layout == "legacy" { known.root_path.clone() } else { managed }
+        remove_scratch_resources(Site {
+            command: "apps:scratch:destroy", root, paths: paths.clone(), version: version.clone(), cancel, wanted: [], scratch: .Some(reap.id.clone()),
+        }, reap)?
+        let _ = try std.sys.Fs.remove_tree(std.path.join(scratch_builds_dir(paths), reap.id))
+    }
+    if (try std.sys.Fs.remove_tree(instance)) is .Err(_) && (std.sys.Fs.exists(instance) ?? true) {
+        fail .Scratch {
+            operation: "cleanup", scratch: .Some(reap.id.clone()), message: "Unable to remove scratch root $instance.",
+            remediation: "Remove $instance manually or fix directory permissions, then run the same command again.",
+        }
+    }
+    if state.scratch_registry(paths).remove(reap.id) is .Err(error) { fail registry_failure(error, "registry.write") }
+}
+
+fn scratch_builds_dir(paths: state.Paths) -> str { "${paths.roots.user_data_root}/builds/scratch" }
+
+/// Remove what the engine and the router hold for the scratch app at `site`.
+/// Only what Lando recorded for it, or what carries both of its marks, is its own.
+fn remove_scratch_resources(site: Site, reap: ScratchReap)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+        std.os.Libc, state.StateHost } fails { Failure } {
+    let id = reap.id
+    let applied: Option<plan.AppliedAppPlan> = match site.applied()? {
+        .Some(record) => if record.id == id { Option.Some(record) } else { Option.None },
+        .None => Option.None,
+    }
+    let desired: Option<plan.AppPlan> = if reap.plan.is_some() { reap.plan.clone() } else { cached_scratch_plan(site.paths, id) }
+    let planned: Option<plan.AppliedAppPlan> = match desired {
+        .Some(value) => if value.id == id && provider_runtime.scratch_identity(value.topology()) == .Some(id.clone()) {
+            Option.Some(plan.applied_record(value, .None))
+        } else { Option.None },
+        .None => Option.None,
+    }
+    let noted: Option<(str, str)> = if applied.is_some() { Option.None } else { site.noted()? }
+    let placement = match (applied.clone(), noted.clone(), planned.clone()) {
+        (.Some(record), _, _) => provider_runtime.Placement.Recorded { plan: record },
+        (.None, .Some(found), _) => provider_runtime.Placement.Desired { provider: found.0.clone() },
+        (.None, .None, .Some(record)) => provider_runtime.Placement.Desired { provider: record.provider.clone() },
+        (.None, .None, .None) => provider_runtime.Placement.Desired { provider: host_provider() },
+    }
+    let provider = placement.provider()
+    let selection = site.engine_for(placement)
+    // Without a record, a note or a plan, nothing of the app was ever asked of an engine.
+    let certain = applied.is_some() || noted.is_some() || planned.is_some()
+    let engine: Option<provider_runtime.CheckedEngine> = match try reach_engine(selection, site.cancel) {
+        .Ok(.Engine(value)) => .Some(value),
+        .Ok(.Down(_)) => if certain { Option.Some(ensure_engine(selection, site.cancel)?) } else { Option.None },
+        .Err(error) => if certain || !(error is .ProviderNotInstalled { .. } | .ConnectUnavailable { .. }) { fail error } else { Option.None },
+    }
+    let left = if engine is .Some(ready) { site.remains(ready, provider)?.filter { app => app.app == id } } else { [] }
+    let targets = Vec.new<plan.AppliedAppPlan>()
+    let recorded: Option<plan.AppliedAppPlan> = if applied.is_some() { applied.clone() } else { planned.clone() }
+    if recorded is .Some(record) { targets.push(record.clone()) }
+    for app in left {
+        if !targets.is_empty() && app.data_name.is_none() { targets[0] = with_leftovers(targets[0], app) }
+        else { targets.push(site.record_of(provider, app)) }
+    }
+    let scope = DestroyScope.Scratch { keep_volumes: reap.keep_volumes }
+    if engine is .Some(ready) {
+        for record in targets {
+            let _ = hold_app(site.paths, record, { lock => try destroy_record(ready, lock, record, site.cancel, scope) })?
+        }
+        return
+    }
+    let record = site.record_of(provider, provider_runtime.AppRemains { app: id.clone() })
+    stop_app_workers(record, site.paths, .Retire)?
+    let _ = withdraw_routes(record, site.paths)?
+    let _ = remove_prepared_files(record, site.paths)?
+}
+
+pub struct ScratchDestroy {
+    pub version: str,
+    pub cancel: provider_runtime.CancelToken = provider_runtime.CancelToken.none(),
+    pub reason: ScratchReason = .Explicit,
+    /// Keep the app's volumes; its containers, networks and folder still go.
+    pub keep_volumes: bool = false,
+}
+
+/// Destroy the scratch app `reference` names: an id, or the name it was started
+/// with. For `Poweroff` the reference is an exact id, which may be one the
+/// registry no longer knows but the engine still carries.
+///
+/// Everything the app owns is deleted, its data included, and nothing else:
+/// only containers, networks and volumes that Lando recorded for this app or
+/// that carry both scratch marks with its id are touched. A destroy that is
+/// interrupted leaves the app registered as `destroyed-pending-cleanup`; calling
+/// this again, or `sweep_scratch`, finishes it.
+pub fn destroy_scratch(reference: str, options: ScratchDestroy) -> ScratchHandle
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+        std.os.Libc, state.StateHost } fails { Failure } {
+    require_scratch_reference(reference)?
+    require_supported_host("apps:scratch:destroy", false)?
+    let paths = installation()?
+    let id = if options.reason == .Poweroff { reference.clone() } else { resolve_scratch(scratch_entries(paths)?, reference)?.id }
+    if !is_scratch_id(id) { fail scratch_not_found(id, []) }
+    let done: Result<ScratchHandle, Failure> = .Err(.Cancelled)
+    hold_scratch(paths, id, { => done = try {
+        // The app can have gone while this command waited for its lock.
+        let entry = match state.scratch_registry(paths).get(id) {
+            .Ok(found) => found,
+            .Err(error) => fail registry_failure(error, "registry.read"),
+        }
+        if entry.is_none() && options.reason != .Poweroff { fail scratch_not_found(id, []) }
+        let _ = reap_scratch(paths, options.version, options.cancel, ScratchReap { id: id.clone(), reason: options.reason, keep_volumes: options.keep_volumes })?
+        match entry {
+            .Some(known) => handle_of(known),
+            .None => ScratchHandle { id: id.clone(), app: ScratchRef { id: id.clone(), root: std.path.join(paths.scratch_dir, id) } },
+        }
+    } })?
+    done?
+}
+
+/// End a foreground scratch app when its command ends. An app that was
+/// detached meanwhile stays.
+pub fn release_scratch(id: str, version: str)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+        std.os.Libc, state.StateHost } fails { Failure } {
+    let paths = installation()?
+    let done: Result<bool, Failure> = .Ok(false)
+    hold_scratch(paths, id, { => done = try {
+        let owned = match state.scratch_registry(paths).get(id) {
+            .Ok(.Some(entry)) => !entry.detached,
+            .Ok(.None) => std.sys.Fs.exists(std.path.join(paths.scratch_dir, id)) ?? true,
+            .Err(_) => true,
+        }
+        owned && reap_scratch(paths, version, provider_runtime.CancelToken.none(), ScratchReap { id: id.clone(), reason: .ScopeClose })?
+    } })?
+    let _ = done?
+}
+
+@derive(std.Json)
+pub struct ScratchSweep {
+    /// How many scratch apps, registered or only traced, were looked at.
+    pub inspected: u64,
+    /// The ids no command holds any more.
+    pub candidates: Vec<str>,
+    pub reaped: Vec<str>,
+    /// One line for each candidate that could not be removed.
+    pub errors: Vec<str>,
+}
+
+fn scratch_directories(base: str, accept: (str) -> bool) -> Vec<str> needs { std.sys.Fs } fails { Failure } {
+    if !(std.sys.Fs.exists(base) ?? false) { return [] }
+    let entries = std.sys.Fs.list(base) ?? fail .Scratch {
+        operation: "gc", message: "Unable to inspect scratch app directories under $base.",
+        remediation: "Fix permissions under the scratch directory, then retry `lando apps:scratch:gc`.",
+    }
+    [entry.name.clone() for entry in entries if entry.kind is .Dir && accept(entry.name)]
+}
+
+/// The scratch apps no command holds: marked for cleanup, left without a
+/// folder or an owner, or known only from what they left behind.
+fn scratch_candidates(paths: state.Paths, version: str, cancel: provider_runtime.CancelToken) -> (u64, Vec<str>)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } fails { Failure } {
+    let entries = scratch_entries(paths)?
+    let folders = scratch_directories(paths.scratch_dir, { name => !name.contains("/") && name != "." && name != ".." })?
+    let ids = Vec.new<str>()
+    for entry in entries { ids.push(entry.id.clone()) }
+    for name in folders { if !ids.contains(name) { ids.push(name.clone()) } }
+    let traces = scratch_directories(scratch_builds_dir(paths), { name => is_scratch_id(name) })?
+    let selection = provider_runtime.EngineSelection {
+        paths: paths.clone(), core_version: version.clone(), readiness: .Engine, placement: .Desired { provider: host_provider() },
+    }
+    // A stopped engine runs nothing, and what it stores is found once it runs again.
+    if (try reach_engine(selection, cancel)) is .Ok(.Engine(engine)) {
+        match try provider_runtime.scratch_ids(engine, paths, cancel) {
+            .Ok(found) => for id in found { traces.push(id.clone()) },
+            .Err(error) => fail provider_failure(error, "list"),
+        }
+    }
+    for provider in ["lando", "docker"] {
+        match try provider_runtime.gc_ownership(paths, provider) {
+            .Ok(rows) => for row in rows {
+                let folder = std.path.parent(row.root) ?? continue
+                let id = std.path.file_name(folder) ?? continue
+                if is_scratch_id(id) && std.path.join(std.path.join(paths.scratch_dir, id), "root") == row.root { traces.push(id) }
+            },
+            .Err(error) => fail provider_failure(error, "resource-ownership"),
+        }
+    }
+    for id in traces { if !ids.contains(id) { ids.push(id.clone()) } }
+    ids.sort()
+    let candidates = Vec.new<str>()
+    for id in ids {
+        let known: Option<state.ScratchEntry> = .None
+        for entry in entries { if entry.id == id { known = .Some(entry.clone()) } }
+        let stale = match known {
+            .None => true,
+            .Some(entry) => entry.status == "destroyed-pending-cleanup" || !folders.contains(id) || owner_gone(entry),
+        }
+        if stale { candidates.push(id.clone()) }
+    }
+    (ids.len(), candidates)
+}
+
+/// List the scratch apps no command holds and, with `prune`, remove them.
+pub fn sweep_scratch(version: str, cancel: provider_runtime.CancelToken, prune: bool) -> ScratchSweep
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+        std.os.Libc, state.StateHost } fails { Failure } {
+    require_supported_host("apps:scratch:gc", false)?
+    let paths = installation()?
+    let (inspected, candidates) = scratch_candidates(paths, version, cancel)?
+    let out = ScratchSweep { inspected, candidates: candidates.clone(), reaped: [], errors: [] }
+    if !prune { return out }
+    for id in candidates {
+        if !is_scratch_id(id) {
+            out.errors.push("$id: unsafe scratch id")
+            continue
+        }
+        let done: Result<bool, Failure> = .Ok(false)
+        let held = try hold_scratch(paths, id, { => done = try {
+            // A start or a destroy may have settled the app while this sweep waited for its lock.
+            scratch_candidates(paths, version, cancel)?.1.contains(id) &&
+                reap_scratch(paths, version, cancel, ScratchReap { id: id.clone(), reason: .Gc })?
+        } })
+        match (held, done) {
+            (.Err(.Cancelled), _) | (_, .Err(.Cancelled)) => fail .Cancelled,
+            (.Err(error), _) | (_, .Err(error)) => out.errors.push("$id: ${error.message()}"),
+            (.Ok(_), .Ok(reaped)) => if reaped { out.reaped.push(id.clone()) },
+        }
+    }
+    out
+}

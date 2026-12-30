@@ -122,6 +122,7 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
     if key is "app:open" | "app:check" | "app:share" | "app:share:list" | "app:share:stop" {
         return web_command(key, inv)
     }
+    if key.starts_with("apps:scratch:") { return scratch_command(key, inv) }
     if key == "app:start" || key == "app:stop" || key == "app:restart" || key == "app:rebuild" ||
         key == "app:destroy" || key == "app:info" || key == "apps:list" || key is "db:export" | "db:import" {
         return ops_command(key, inv)

@@ -1,0 +1,250 @@
+namespace ops
+
+/// What a new scratch app is made from.
+pub enum ScratchSource {
+    /// A copy of the project around the working directory, or of the one at `path`.
+    Fork { path: Option<str> },
+    /// A recipe, which the caller renders into the folder it is handed.
+    Recipe { reference: str },
+}
+
+pub struct ScratchStart {
+    pub request: Request,
+    pub source: ScratchSource,
+    /// What the id is made from, instead of the source's own name.
+    pub name: Option<str> = .None,
+    /// Whether the app outlives this command.
+    pub detached: bool = false,
+    /// Keep what a failed start made, so that it can be looked at.
+    pub keep_on_failure: bool = false,
+    pub suffix_hostnames: bool = true,
+}
+
+const FORK_REMEDIATION: str = "Run from an app directory or pass --source <path> that points to a Lando app."
+
+/// Make a scratch app and start it. A start that fails removes what it made,
+/// unless the caller asked to keep it. `render` writes a recipe's files into
+/// the folder it is given, for the scratch app of the id it is given.
+pub fn scratch_start(input: ScratchStart, ask: (str, Vec<trust.ApprovalItem>) -> Answer, render: (str, str) -> Result<(), Failure>) -> Completed<ScratchHandle>
+    needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
+    fails { Failure } {
+    require_supported_host("apps:scratch:start", true)?
+    let paths = installation()?
+    let fork: Option<str> = match input.source {
+        .Fork { path } => .Some(fork_root(input.request.cwd, path, paths)?),
+        .Recipe { .. } => .None,
+    }
+    let base = input.name ?? match input.source {
+        .Recipe { reference } => reference.clone(),
+        .Fork { .. } => fork_name(fork ?? ""),
+    }
+    let id = synthesize_scratch_id(base)?
+    let instance = std.path.join(paths.scratch_dir, id)
+    let now = scratch_now()
+    let source = std.json.object()
+    match input.source {
+        .Fork { .. } => source.push("kind", .Str("fork")),
+        .Recipe { reference } => {
+            source.push("kind", .Str("recipe"))
+            source.push("ref", .Str(reference.clone()))
+        },
+    }
+    let entry = state.ScratchEntry {
+        id: id.clone(), source: source.finish(), isolate: if fork.is_some() { "full" } else { "baked" }, detached: input.detached,
+        share_global_storage: .Some(false), owner_pid: if input.detached { .None } else { .Some(std.sys.Process.pid().to_u64()) },
+        root_path: std.path.join(instance, "root"), layout: "managed", status: "acquiring", created_at: now.clone(), updated_at: now,
+    }
+    let done: Result<Completed<ScratchHandle>, Failure> = .Err(.Cancelled)
+    hold_scratch(paths, id, { => done = try acquire_scratch(input, paths, entry, fork, ask, render) })?
+    done?
+}
+
+/// The project a fork copies: the one at `path`, else the one around `cwd`.
+fn fork_root(cwd: str, path: Option<str>, paths: state.Paths) -> str needs { std.sys.Fs } fails { Failure } {
+    let from = match path {
+        .Some(given) => std.path.normalize(if std.path.is_abs(given) { given.clone() } else { std.path.join(cwd, given) }),
+        .None => cwd.clone(),
+    }
+    match try app_root(from, paths) {
+        .Ok(root) => {
+            if std.sys.Fs.exists(std.path.join(root, ".lando/fork-ignore")) ?? true {
+                fail .NotPorted { command: "apps:scratch:start", feature: "A .lando/fork-ignore file" }
+            }
+            root.clone()
+        },
+        .Err(.LandofileNotFound { .. }) if path.is_none() => fail .ScratchSourceUnresolved {
+            message: "Unable to resolve scratch source fork.", source: "fork", remediation: FORK_REMEDIATION,
+        },
+        .Err(error) => fail .Scratch {
+            operation: "acquire", message: "Unable to load the scratch fork source from $from: ${error.message()}",
+            remediation: if error is .LandofileNotFound { .. } { FORK_REMEDIATION } else { error.remediation() }, cause: .Some(error.as_cause()),
+        },
+    }
+}
+
+/// What a fork is named for: its Landofile's name, or its folder when that has none.
+fn fork_name(root: str) -> str needs { std.sys.Fs, std.sys.Env, state.StateHost } {
+    if landofile.load(.OnDisk { root: root.clone() }).outcome is .Ready(document) && planner.object_str(document.document, "name") is .Some(name) {
+        return name
+    }
+    std.path.file_name(root) ?? "scratch"
+}
+
+fn acquire_scratch(input: ScratchStart, paths: state.Paths, entry: state.ScratchEntry, fork: Option<str>,
+    ask: (str, Vec<trust.ApprovalItem>) -> Answer, render: (str, str) -> Result<(), Failure>) -> Completed<ScratchHandle>
+    needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
+    fails { Failure } {
+    step_scratch(paths, .Acquire, entry)?
+    let planned: Option<plan.AppPlan> = .None
+    let failure = match try materialize_and_start(input, paths, entry, fork, ask, render, mut planned) {
+        .Ok(done) => return done,
+        .Err(error) => error,
+    }
+    if input.keep_on_failure { fail failure.of_scratch(.Some(entry.id.clone())) }
+    // The interrupted command cannot be cancelled a second time: what it made must still go.
+    let cleanup = try reap_scratch(paths, input.request.version, provider_runtime.CancelToken.none(), ScratchReap {
+        id: entry.id.clone(), reason: .AcquireFailure, plan: planned.clone(), materialization_only: planned.is_none(),
+    })
+    if cleanup is .Err(error) {
+        fail .Scratch {
+            operation: "cleanup", scratch: .Some(entry.id.clone()), message: "Automatic cleanup for scratch app ${entry.id} reported a failure.",
+            remediation: "If the scratch is still listed, run `lando scratch:destroy ${entry.id}`.", cause: .Some(error.as_cause()),
+        }
+    }
+    fail failure.of_scratch(.None)
+}
+
+/// A start failure as the scratch command reports it. `kept` names the app when it was kept.
+fn Failure.of_scratch(failure: Failure, kept: Option<str>) -> Failure {
+    match failure {
+        .Scratch { operation, message, remediation, cause, .. } => .Scratch {
+            operation: operation.clone(), scratch: kept.clone(), message: message.clone(), remediation: remediation.clone(), cause: cause.clone(),
+        },
+        _ => failure.clone(),
+    }
+}
+
+/// Failures that keep their own name: the user's own refusal or interruption,
+/// and what this Lando does not do.
+fn scratch_start_failure(id: str, message: str, error: Failure) -> Failure {
+    match error {
+        .Cancelled | .NotPorted { .. } | .Scratch { .. } | .HostApproval { .. } | .Confirmation { .. } => error.clone(),
+        _ => .Scratch {
+            operation: "start", message: message.clone(),
+            remediation: if error.remediation().is_empty() { "Run `lando doctor`, fix the provider failure, then retry scratch start." } else { error.remediation() },
+            cause: .Some(error.as_cause()),
+        },
+    }
+}
+
+/// Read and plan the Landofile of a scratch app's managed root.
+fn load_scratch_project(pin: trust.ProjectRoot, paths: state.Paths, shape: ScratchShape, mut notes: Vec<Warning>) -> trust.ProjectInput
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
+    let command = "apps:scratch:start"
+    read_project_as(pin, paths, .Some(shape.clone()), mut notes) catch { refusal => fail match refusal {
+        .Unread(report) => {
+            let cause = match report.outcome {
+                .Blocked { gaps } => blocked_landofile(command, pin.path(), gaps),
+                .Invalid { issues } => invalid_landofile(pin.path(), issues, report.validation_issues),
+                .Ready(_) => invalid_landofile(pin.path(), [], []),
+            }
+            if cause is .NotPorted { .. } { cause } else {
+                Failure.Scratch {
+                    operation: "materialize", message: "Unable to load the scratch Landofile at ${pin.path()}: ${cause.message()}",
+                    remediation: cause.remediation(), cause: .Some(cause.as_cause()),
+                }
+            }
+        },
+        .NeedsPlugins { .. } => Failure.NotPorted { command, feature: "A scratch app that uses project plugins" },
+        .Unplanned { issue, .. } => scratch_start_failure(shape.id, "Unable to plan scratch app ${shape.id}.", plan_failure(command, issue)),
+        .Host { failure, .. } => failure.clone(),
+    } }
+}
+
+fn materialize_and_start(input: ScratchStart, paths: state.Paths, entry: state.ScratchEntry, fork: Option<str>,
+    ask: (str, Vec<trust.ApprovalItem>) -> Answer, render: (str, str) -> Result<(), Failure>, mut planned: Option<plan.AppPlan>) -> Completed<ScratchHandle>
+    needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
+    fails { Failure } {
+    let id = entry.id
+    let root = entry.root_path
+    let instance = std.path.join(paths.scratch_dir, id)
+    // Containers bind the root and their users can differ from the host user, so its mode is exact.
+    if (try state.make_dirs(root)) is .Err(_) || !router.chmod_path(root, 0o755) {
+        fail .Scratch {
+            operation: "materialize", message: "Unable to create the scratch app directory at $root.",
+            remediation: "Check that Lando's data directory is writable, then retry.",
+        }
+    }
+    match fork {
+        .Some(from) => copy_fork(from, root)?,
+        .None => render(root, id)?,
+    }
+    let pin = observe_root(root)?
+    let shape = ScratchShape { id: id.clone(), source_root: match fork { .Some(from) => from.clone(), .None => root.clone() }, suffix_hostnames: input.suffix_hostnames }
+    let notes = Vec.new<Warning>()
+    let project = load_scratch_project(pin, paths, shape, mut notes)?
+    let desired = project.plan.clone()
+    let session = AppSession {
+        root: pin.path(), pin, paths: paths.clone(), project, desired: desired.clone(), applied: .None,
+        cancel: input.request.cancel, version: input.request.version.clone(), scratch: .Some(shape),
+    }
+    // From here on something of the app can exist on the engine, and this plan says what.
+    let cached = state.parse_json(plan.encode(desired)) ?? state.Json.Null
+    if cached is .Null || state.scratch_plan_bucket(instance).mutate({ _ => .Set(cached.clone()) }) is .Err(_) {
+        fail .Scratch {
+            operation: "start", message: "Unable to save the plan of scratch app $id.",
+            remediation: "Check that Lando's data directory is writable, then retry.",
+        }
+    }
+    planned = .Some(desired)
+    let started = match try AppSession.attempt(move session, .Start, input.request.consent, ask) {
+        .Ok(.Done(value)) => value,
+        .Ok(.Broke(failure)) => fail scratch_start_failure(id, "Unable to start scratch app $id.", failure.error),
+        .Err(error) => fail scratch_start_failure(id, "Unable to start scratch app $id.", error),
+    }
+    step_scratch(paths, .MarkRunning, entry)?
+    for warning in started.warnings { notes.push(warning.clone()) }
+    Completed { value: handle_of(entry), warnings: notes }
+}
+
+/// Copy a project into a scratch root. What a project can make again, and
+/// what would tie the copy to its origin, stays behind.
+fn copy_fork(from: str, to: str) needs { std.sys.Fs, std.os.Libc } fails { Failure } {
+    let unreadable: Failure = .Scratch {
+        operation: "materialize", message: "Unable to copy the source app root into the scratch app at $to.",
+        remediation: "Check that the source app is readable, then retry.",
+    }
+    // A private source must not be readable here while its files arrive.
+    if !router.chmod_path(to, 0o700) { fail unreadable }
+    copy_fork_tree(from, to, "", 0) catch { _ => fail unreadable }
+    let mode = (std.sys.Fs.stat(from) ?? fail unreadable).mode & 0o777u16
+    if !router.chmod_path(to, mode.to_u32()) { fail unreadable }
+}
+
+fn fork_leaves_out(path: str, name: str, directory: bool) -> bool {
+    name == ".DS_Store" || (directory && (name is ".git" | "node_modules" | "vendor" || path == ".lando/cache"))
+}
+
+fn copy_fork_tree(from: str, to: str, prefix: str, depth: u64) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    if depth > 256 { fail std.sys.IoError { kind: .Invalid, path: from.clone() } }
+    for entry in std.sys.Fs.list(from)? {
+        let path = "$prefix${entry.name}"
+        if fork_leaves_out(path, entry.name, entry.kind is .Dir) { continue }
+        let source = std.path.join(from, entry.name)
+        let target = std.path.join(to, entry.name)
+        match entry.kind {
+            .Dir => {
+                std.sys.Fs.create_dir_mode(target, 0o700)?
+                copy_fork_tree(source, target, "$path/", depth + 1)?
+                let _ = router.chmod_path(target, (std.sys.Fs.stat(source)?.mode & 0o777u16).to_u32())
+            },
+            .File => { let _ = std.sys.Fs.copy_file_with(source, target, std.sys.CopyOptions {})? },
+            .Symlink => std.sys.Fs.symlink(std.sys.Fs.read_link(source)?, target)?,
+            // A socket or device is no part of a project's sources.
+            .Other => {},
+        }
+    }
+}

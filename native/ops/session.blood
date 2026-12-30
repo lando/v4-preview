@@ -17,6 +17,20 @@ pub struct AppSession {
     pub wanted: Vec<str> = [],
     /// Set for a rebuild, which reuses nothing that was built or created before.
     pub refresh: bool = false,
+    /// Set when the app is a scratch app, whose Landofile is read as that app.
+    pub scratch: Option<ScratchShape> = .None,
+}
+
+/// The project as it is on disk now, read the way this session first read it.
+fn AppSession.reread(session: AppSession, command: str) -> trust.ProjectInput
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
+    match session.scratch {
+        .None => load_project(command, session.pin, session.paths)?,
+        .Some(shape) => {
+            let notes = Vec.new<Warning>()
+            load_scratch_project(session.pin, session.paths, shape, mut notes)?
+        },
+    }
 }
 
 /// The record later commands act on. Without an applied plan nothing has run
@@ -166,7 +180,12 @@ fn AppSession.engine_selection(session: AppSession, readiness: provider_runtime.
 /// taken fails here; what `act` found is the caller's to keep.
 fn AppSession.mutate(session: AppSession, act: (state.AppMutation) -> ())
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
-    mutate_app(session.paths, state.AppRef { id: session.desired.id.clone(), root: session.root.clone(), kind: "user", name: session.desired.name.clone() }, act)?
+    mutate_app(session.paths, state.AppRef { id: session.desired.id.clone(), root: session.root.clone(), kind: lock_kind(session.desired.topology()), name: session.desired.name.clone() }, act)?
+}
+
+/// A scratch app's lock is its own kind, so no project's lock ever stands for it.
+fn lock_kind(app: plan.AppPlanBase) -> str {
+    if provider_runtime.scratch_identity(app).is_some() { "scratch" } else { "user" }
 }
 
 fn mutate_app(paths: state.Paths, app: state.AppRef, act: (state.AppMutation) -> ())

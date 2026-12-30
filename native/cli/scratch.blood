@@ -1,0 +1,189 @@
+namespace lando
+
+// The scratch app commands. This file reads their flags and presents their
+// results; package ops makes, describes and removes the apps.
+
+/// Flags the reference has and the native command does not do yet.
+const SCRATCH_UNPORTED: [str; 6] = ["mount-cwd", "share-global-storage", "exclude", "no-local-overrides", "hostname", "interactive"]
+
+fn scratch_command(id: str, inv: Invocation) -> support.Response
+    needs { ops.ActivationHooks, templates.Publication, HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process,
+        std.sys.Random, std.sys.Stdio, std.sys.Unix, engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto,
+        router.RouteProof, state.StateHost } {
+    let spec = load_spec(id) ?? return unsupported(inv)
+    if refused_output(id, spec, inv) is .Some(refusal) { return refusal }
+    let input = parse_command(spec, inv.rest)
+    // Running a command in a scratch app, and reading its logs, belong to the commands that do so for any app.
+    if id is "apps:scratch:run" | "apps:scratch:logs" { return not_ported(id, "This command", inv) }
+    let reference = input.positionals.get_cloned(0) ?? ""
+    let cancel = provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() }
+    let done: Result<support.Response, ops.Failure> = try {
+        match id {
+            "apps:scratch:start" => provide { AppImageProgress } { start_scratch(id, input, inv)? },
+            "apps:scratch:list" => {
+                let rows = ops.scratch_list()?
+                let lines: Vec<str> = ["ID\tSOURCE\tMODE\tCREATED\tSTATUS"]
+                for row in rows { lines.push(std.text.join([row.id.clone(), scratch_source_label(row.source), row.mode.clone(), row.created.clone(), row.status.clone()], "\t")) }
+                completed(id, std.json.encode(rows), if rows.is_empty() { "No scratch apps found." } else { std.text.join(lines, "\n") }, [], inv)
+            },
+            "apps:scratch:info" => {
+                let info = ops.scratch_info(reference)?
+                completed(id, std.json.encode(info), scratch_info_text(info), [], inv)
+            },
+            "apps:scratch:stop" | "apps:scratch:destroy" => {
+                let handle = ops.destroy_scratch(reference, ops.ScratchDestroy {
+                    version: version(), cancel, keep_volumes: id == "apps:scratch:destroy" && is_set(input, "keep-volumes"),
+                })?
+                let verb = if id == "apps:scratch:stop" { "stopped and destroyed" } else { "destroyed" }
+                completed(id, std.json.encode(handle), "$verb: ${handle.id}", [], inv)
+            },
+            "apps:scratch:gc" => {
+                let report = ops.sweep_scratch(version(), cancel, is_set(input, "prune"))?
+                let lines: Vec<str> = ["inspected: ${report.inspected}", "candidates: ${report.candidates.len()}"]
+                for candidate in report.candidates { lines.push("  $candidate") }
+                lines.push("reaped: ${report.reaped.len()}")
+                lines.push("errors: ${report.errors.len()}")
+                completed(id, std.json.encode(report), std.text.join(lines, "\n"), [], inv)
+            },
+            _ => not_implemented(id, inv),
+        }
+    }
+    match done {
+        .Ok(response) => response,
+        .Err(error) => ops_failure(id, error, "", inv),
+    }
+}
+
+fn scratch_source_label(source: std.json.Value) -> str {
+    let kind = (landofile.object_get(source, "kind") ?? .Null).as_str() ?? ""
+    if kind == "recipe" { "recipe:${(landofile.object_get(source, "ref") ?? .Null).as_str() ?? ""}" } else { kind.clone() }
+}
+
+fn scratch_info_text(info: ops.ScratchInfo) -> str {
+    let network = Vec.new<str>()
+    if info.network.per_app_bridge is .Some(name) { network.push("bridge=$name") }
+    if info.network.shared_network is .Some(name) { network.push("shared=$name") }
+    let lines: Vec<str> = [
+        "id: ${info.id}", "source: ${scratch_source_label(info.source)}", "mode: ${info.mode}", "created: ${info.created}",
+        "status: ${info.status}", "root: ${info.app.root}", "network: ${if network.is_empty() { "(none)" } else { std.text.join(network, ", ") }}",
+    ]
+    lines.push(if info.mounts.is_empty() { "mounts: (none)" } else { "mounts:" })
+    for mount in info.mounts {
+        let origin = match mount.source { .Some(source) => " <- $source", .None => "" }
+        lines.push("  ${mount.service} ${mount.target}$origin (${mount.kind}${if mount.read_only { ",ro" } else { "" }})")
+    }
+    let endpoints = Vec.new<str>()
+    for service in info.endpoints {
+        for endpoint in service.endpoints {
+            let port = match endpoint.port { .Some(number) => ":$number", .None => "" }
+            let name = match endpoint.name { .Some(label) => " ($label)", .None => "" }
+            endpoints.push("  ${service.service} ${endpoint.protocol}$port$name")
+        }
+    }
+    lines.push(if endpoints.is_empty() { "endpoints: (none)" } else { "endpoints:" })
+    for line in endpoints { lines.push(line.clone()) }
+    std.text.join(lines, "\n")
+}
+
+fn scratch_unresolved(message: str, source: str, remediation: str) -> ops.Failure {
+    .ScratchSourceUnresolved { message: message.clone(), source: source.clone(), remediation: remediation.clone() }
+}
+
+/// What the flags ask a new scratch app to be made from. Exactly one of a fork and a recipe.
+fn scratch_source(input: CommandInput) -> ops.ScratchSource fails { ops.Failure } {
+    let fork = is_set(input, "fork")
+    let recipe = (first_value(input, "from") ?? "").trim().clone()
+    let path = first_value(input, "source")
+    if !fork && path.is_some() {
+        fail scratch_unresolved("apps:scratch:start --source <path> requires --fork.", if recipe.is_empty() { "none" } else { "recipe:$recipe" },
+            "Pass --fork with --source <path>, or drop --source.")
+    }
+    if fork && recipe.is_empty() && (path.is_none() || first_value(input, "from").is_none()) { return .Fork { path } }
+    if !fork && !recipe.is_empty() { return .Recipe { reference: recipe } }
+    fail scratch_unresolved("apps:scratch:start requires exactly one of --fork or --from <recipe-ref>.", if fork { "fork+recipe:$recipe" } else { "none" },
+        "Pass exactly one of --fork or --from <recipe-ref>.")
+}
+
+fn start_scratch(id: str, input: CommandInput, inv: Invocation) -> support.Response
+    needs { ops.ActivationHooks, provider_runtime.ImageProgress, templates.Publication, HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net,
+        std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload,
+        router.CertificateCrypto, router.RouteProof, state.StateHost }
+    fails { ops.Failure } {
+    let source = scratch_source(input)?
+    for name in SCRATCH_UNPORTED { if is_set(input, name) { fail .NotPorted { command: id.clone(), feature: "--$name" } } }
+    let mode = first_value(input, "isolate")
+    if mode is .Some(asked) && asked != (if source is .Fork { .. } { "full" } else { "baked" }) {
+        fail .NotPorted { command: id.clone(), feature: "--isolate=$asked for this source" }
+    }
+    let row: Option<InitManifest> = .None
+    if source is .Recipe { reference } {
+        for known in std.json.decode<Vec<InitManifest>>(recipe_init_manifest()) ?? [] { if known.id == reference { row = .Some(known.clone()) } }
+        if row.is_none() {
+            // A name alone can only be a bundled recipe; anything else is a place to fetch one from.
+            if reference.contains("/") || reference.contains(":") || reference.starts_with(".") || reference.starts_with("@") {
+                fail .NotPorted { command: id.clone(), feature: "A recipe that is not bundled" }
+            }
+            fail scratch_unresolved("Unable to resolve scratch source recipe:$reference.", "recipe:$reference",
+                "Verify the recipe reference and try again, e.g. `lando apps:scratch:start --from empty`.")
+        }
+    }
+    let supplied = match init_supplied(input) {
+        .Ok(found) => found,
+        .Err(_) => fail .Scratch {
+            operation: "acquire", message: "Could not read scratch answers file.",
+            remediation: "Pass a readable JSON object of string answers via --answers <file>.",
+        },
+    }
+    let detached = is_set(input, "detach")
+    let request = ops.Request {
+        version: version(), consent: if is_set(input, "trust") { .Given } else { approval_consent(inv) },
+        cwd: std.sys.Fs.resolve(".") ?? fail .State {
+            message: "Lando could not read the current directory.", path: ".", remediation: "Change to a directory that exists, then retry.",
+        },
+        cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() },
+    }
+    let data_root = ops.installation()?.roots.user_data_root
+    let started = ops.scratch_start(ops.ScratchStart {
+        request, source, name: first_value(input, "name"), detached, keep_on_failure: is_set(input, "keep-on-failure"),
+        suffix_hostnames: !is_set(input, "no-hostname-suffix"),
+    }, { root, items => ask_approval(root, items) }, { root, scratch => render_scratch_recipe(row, supplied, root, scratch, data_root) })?
+    let handle = started.value
+    if detached {
+        return completed(id, "{\"handle\":${std.json.encode(handle)},\"detached\":true}", handle.id.clone(), started.warnings, inv)
+    }
+    // A foreground scratch app lives as long as this command: it goes when the user ends it.
+    if !is_machine(inv) {
+        let _ = try std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str("started: ${handle.id} (press Ctrl-C to stop and destroy)\n"))
+    }
+    wait_for_cancel()
+    ops.release_scratch(handle.id, version())?
+    completed(id, "{\"handle\":${std.json.encode(handle)},\"detached\":false,\"rendered\":true}", "", started.warnings, inv)
+}
+
+fn wait_for_cancel() needs { HostSignals, std.sys.Poll } {
+    let poller = std.sys.Poll.open() ?? return
+    if (try std.sys.Poll.register(mut poller, HostSignals.cancel_fd(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))).is_ok() {
+        let events = Vec.new<std.sys.PollEvent>()
+        // The signal itself can end a wait early, before its pipe is seen.
+        while events.is_empty() { let _ = std.sys.Poll.wait(mut poller, mut events, .None) ?? 0 }
+    }
+    std.sys.Poll.close(mut poller) ?? ()
+}
+
+/// Write a bundled recipe's files into a new scratch app's folder, named for the app.
+fn render_scratch_recipe(row: Option<InitManifest>, supplied: std.json.Value, root: str, scratch: str, data_root: str) -> Result<(), ops.Failure>
+    needs { templates.Publication, HostSignals, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, state.StateHost } {
+    let failed: ops.Failure = .Scratch {
+        operation: "materialize", message: "Unable to render the recipe into the scratch app at $root.",
+        remediation: "Check the recipe answers passed with --answer, then retry.",
+    }
+    let recipe = row ?? return .Err(failed)
+    let answers = match try init_answers(recipe, scratch, supplied, false) {
+        .Ok(found) => found,
+        .Err(_) => return .Err(failed),
+    }
+    let rendered: Option<RenderedInit> = try render_init(recipe, scratch, answers.options)
+    let files = rendered ?? return .Err(failed)
+    if commit_init_scaffold(root, data_root, files, .None) != 0 { return .Err(failed) }
+    .Ok(())
+}
