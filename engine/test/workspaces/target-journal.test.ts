@@ -4,7 +4,7 @@ import { StateStoreError } from "@lando/sdk/errors";
 import { Effect, type Scope } from "effect";
 import type { WorkspaceLifecycleCapability } from "../../src/workspaces/capabilities.ts";
 import { intentDigest } from "../../src/workspaces/intent.ts";
-import { openWorkspaceTarget } from "../../src/workspaces/state.ts";
+import { type TargetWorkspace, openWorkspaceTarget } from "../../src/workspaces/state.ts";
 import { makeWorkspaceTarget } from "../../src/workspaces/target.ts";
 import { fixture } from "./target-fixture.ts";
 
@@ -60,15 +60,31 @@ test.each([
   ),
 );
 
+const unchanged = (item: TargetWorkspace) => item;
+const withoutCheckout = ({ checkout: _checkout, ...item }: TargetWorkspace): TargetWorkspace => item;
+const activated = (item: TargetWorkspace): TargetWorkspace => ({
+  ...item,
+  claim: { cpus: item.claim.cpus, memoryBytes: item.claim.memoryBytes, enforcement: "per-container" },
+  activation: { enforcement: "per-container", trust: "none-required", services: ["app"] },
+});
+
 test.each([
-  ["steps from a different method", { completed: ["stop"] }],
-  ["reordered steps", { completed: ["activate", "checkout"] }],
-  ["duplicate steps", { completed: ["checkout", "checkout"] }],
-  ["a skipped required step", { completed: ["activate"], pending: undefined }],
-  ["an out-of-order pending step", { pending: { step: "checkout", token: "pending" } }],
-  ["a pending step from a different method", { pending: { step: "stop", token: "pending" } }],
-  ["unfenced generation", { generation: 2 }],
-] as const)("the disk-backed journal rejects %s", (_, changes) =>
+  ["steps from a different method", { completed: ["stop"] }, withoutCheckout],
+  ["reordered steps", { completed: ["activate", "checkout"], pending: undefined }, activated],
+  ["duplicate steps", { completed: ["checkout", "checkout"], pending: undefined }, unchanged],
+  [
+    "a skipped required step",
+    { completed: ["activate"], pending: undefined },
+    (item: TargetWorkspace) => activated(withoutCheckout(item)),
+  ],
+  ["an out-of-order pending step", { pending: { step: "checkout", token: "pending" } }, unchanged],
+  ["a pending step from a different method", { pending: { step: "stop", token: "pending" } }, unchanged],
+  [
+    "unfenced generation",
+    { state: "checkpoint" },
+    (item: TargetWorkspace) => ({ ...item, generation: 2, state: "stopped", held: false }),
+  ],
+] as const)("the disk-backed journal rejects %s", (_, changes, workspace) =>
   check(
     Effect.gen(function* () {
       const h = yield* fixture({
@@ -83,10 +99,7 @@ test.each([
       expect(state.requests[0].result.completed).toEqual(["checkout"]);
       yield* writeJournal(bucket.path, {
         ...state,
-        workspaces: state.workspaces.map((item) => ({
-          ...item,
-          ...("generation" in changes ? { generation: changes.generation } : {}),
-        })),
+        workspaces: state.workspaces.map(workspace),
         requests: state.requests.map((row) => ({ ...row, result: { ...row.result, ...changes } })),
       });
 
