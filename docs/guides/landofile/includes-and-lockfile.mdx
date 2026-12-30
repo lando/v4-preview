@@ -101,6 +101,8 @@ variable is a load failure, not an implicit false value.
 `recipe.<option>` and `env.NAME`. The expression must return a boolean; use
 `boolean()` to convert environment text. `when: false` skips the entry before
 Lando reads or fetches its fragment, creates a cache entry, or stages a lock pin.
+Lando [asks for your approval](../config/project-approval.mdx#approve-environment-access)
+before a project reads a variable from your environment, here or anywhere else.
 The same rule applies to `landofile`, `compose`, and `tooling` entries. Disabled
 tooling entries also skip their other expressions, including `vars`.
 
@@ -306,8 +308,8 @@ is never modified in place. A pinned load opens the entry for the pinned
 commit or package version, checks the fragment's checksum, and parses it, so
 `lando start`, `lando app:config`, and tooling keep working offline. On a
 machine without that entry, Lando fetches exactly the pinned commit or package
-version. A branch that moves upstream doesn't change your app until you run
-`lando app:includes:update`.
+version. A branch or tag that moves upstream doesn't change your app until you
+run `lando app:includes:update`.
 Entries your lockfile pins survive [`lando sources:gc`](../cli/sources-gc.mdx);
 only unpinned, unused entries are removed.
 
@@ -383,8 +385,8 @@ lando app:includes:update SOURCE...
 # app:includes:update with network access
 lando app:includes:update --no-network
 
-# Report whether a refresh would change the lockfile, such as a branch
-# that moved upstream, without writing; sets exit code 1 when it would
+# Report whether a refresh would change the lockfile, such as a branch or
+# tag that moved upstream, without writing; sets exit code 1 when it would
 lando app:includes:update --check
 
 # Check that the lockfile pins every remote include at its requested

@@ -37,6 +37,7 @@ import { effectiveToolingForPlan } from "../planner/effective-tooling.ts";
 import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { diagnosticRedactionOptions } from "../services/diagnostic-redaction.ts";
 import { EventCommandExecutor } from "../services/event-command-executor.ts";
 import { noteEventSteps } from "../services/operation-images.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
@@ -284,8 +285,7 @@ const inspectRedactorFor = Effect.fnUntraced(function* (plan: AppPlan) {
   const planValues = yield* registerPlanRedaction(plan);
   return Option.isSome(redaction)
     ? yield* redaction.value.forProfile("secrets", {
-        hostEnv: process.env,
-        redactionTokens: planValues.substring,
+        ...(yield* diagnosticRedactionOptions(planValues.substring)),
         wholeTokenValues: planValues.wholeToken,
       })
     : { redactString: () => "Provider inspection failed." };
@@ -449,12 +449,11 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
           ),
         );
       }
-      const appPlanRedactionTokens = planValues.substring;
       const publicValues = planValues.publicValues;
-      const redactor = yield* redactionOption.value.forProfile("secrets", {
-        hostEnv: process.env,
-        redactionTokens: appPlanRedactionTokens,
-      });
+      const redactor = yield* redactionOption.value.forProfile(
+        "secrets",
+        yield* diagnosticRedactionOptions(planValues.substring),
+      );
       const collectRecords = (records: EventRedactionSources["env"]): string[] =>
         (records ?? []).flatMap((record) => {
           if (record === undefined) return [];
@@ -481,7 +480,7 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
           ...collectRecords(sources.input),
         ];
         yield* redactionOption.value.registerValues(redactionTokens);
-        const scopeOptions = { hostEnv: process.env, redactionTokens };
+        const scopeOptions = yield* diagnosticRedactionOptions(redactionTokens);
         const redactor = yield* redactionOption.value.forProfile("secrets", scopeOptions);
         const payloadValues = yield* redactionOption.value.payloadValues(scopeOptions);
         return { redactor, redactionTokens, payloadValues };
@@ -596,8 +595,7 @@ export const runPostAppEvent = Effect.fn("AppOperation.runPostEvent")(function* 
         const service = yield* Effect.serviceOption(RedactionService);
         const tokens = yield* registerPlanRedaction(plan);
         const options = {
-          hostEnv: process.env,
-          redactionTokens: tokens.substring,
+          ...(yield* diagnosticRedactionOptions(tokens.substring)),
           wholeTokenValues: tokens.wholeToken,
         };
         const redactor = Option.isSome(service)

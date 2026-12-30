@@ -91,6 +91,7 @@ export const CONFIG_LINT_RULES = {
           "An environment map key contains `=`, which the container would read as the end of the name.",
       },
       { id: "environment.null-value", summary: "An environment map entry has a null value." },
+      { id: "labels.empty-name", summary: "A label list entry is empty or starts with `=`." },
       { id: "build.unsupported-key", summary: "The build object contains an unsupported key." },
       {
         id: "build.dockerfile-conflict",
@@ -99,6 +100,17 @@ export const CONFIG_LINT_RULES = {
       {
         id: "build.dockerfile-missing-from",
         summary: "The resolved inline Dockerfile has no `FROM` instruction.",
+      },
+      { id: "build.context-missing", summary: "The resolved build folder does not exist." },
+      { id: "build.context-not-directory", summary: "The resolved build context is not a folder." },
+      { id: "build.context-unreadable", summary: "Lando cannot open the resolved build folder." },
+      {
+        id: "build.dockerfile-unreadable",
+        summary: "The Dockerfile named by `build.dockerfile` is missing or unreadable.",
+      },
+      {
+        id: "build.dockerignore-unreadable",
+        summary: "The build folder contains an unreadable `.dockerignore`.",
       },
       { id: "build.empty", summary: "The build object has no keys." },
       {
@@ -478,7 +490,7 @@ export const CONFIG_LINT_RULES = {
     stages: ["resolve", "planning"],
     severities: ["error", "warning"],
     summary:
-      "No enabled tooling task takes `run`, `scratch`, a `scratch:*` name, `init`, or `create`, which belong to built-in commands, or a name whose `pre-` or `post-` events Lando reserves, such as `start` or `pull`; no `commandAliases` entry remaps or disables one of those built-in names or a fixed alias such as `start`, which always runs `app:start`. A task that does not answer to one of its spellings is a warning naming what runs instead and the spelling that still reaches the task. Lint-only declaration checks require valid flag aliases, defaults, positional ordering, wrappers, service selectors, and environments without reserved runtime keys. Lint-only invocation checks require declared flags/args references, safe raw argument placement, and var definitions and task placement independent of shell-computed vars.",
+      "No enabled tooling task takes `run`, `scratch`, a `scratch:*` or `global:*` name, `init`, or `create`, which belong to built-in commands, or a name whose `pre-` or `post-` events Lando reserves, such as `start` or `pull`; no `commandAliases` entry remaps or disables one of those built-in names or a fixed alias such as `start`, which always runs `app:start`. A task that does not answer to one of its spellings is a warning naming what runs instead and the spelling that still reaches the task. Lint-only declaration checks require valid flag aliases, defaults, positional ordering, wrappers, service selectors, and environments without reserved runtime keys. Lint-only invocation checks require declared flags/args references, safe raw argument placement, and var definitions and task placement independent of shell-computed vars.",
     examplePaths: ["tooling.run", "tooling.info"],
     reasons: [
       {
@@ -524,7 +536,7 @@ export const CONFIG_LINT_RULES = {
       {
         id: "reserved-alias",
         summary:
-          "A `commandAliases.custom` key or `commandAliases.excludes` entry names `run`, `scratch`, a `scratch:*` name, `init`, or `create`, which keep their built-in under every alias policy.",
+          "A `commandAliases.custom` key or `commandAliases.excludes` entry names `run`, `scratch`, a `scratch:*` or `global:*` name, `init`, or `create`, which keep their built-in under every alias policy.",
       },
       {
         id: "fixed-alias",
@@ -550,6 +562,20 @@ export const CONFIG_LINT_RULES = {
       { id: "typescript", summary: "A Landofile layer is TypeScript, which runs on the host." },
       { id: "bind-mount", summary: "A mount's source is outside the project." },
       { id: "secret-file", summary: "A secret reads a file outside the project." },
+      { id: "env-file", summary: "An `env_file` is outside the project." },
+      { id: "environment", summary: "The project reads a variable set in your environment." },
+      { id: "secret-reference", summary: "The project uses a `${secret:...}` reference." },
+      { id: "build-context", summary: "An image is built from a folder outside the project." },
+      {
+        id: "container-security",
+        summary:
+          "A service gets devices or powers that containers do not normally have, or the container engine sends its output somewhere else.",
+      },
+      {
+        id: "readiness-command",
+        summary: "Lando runs a command on the host to see when a service is ready.",
+      },
+      { id: "agent-forwarding", summary: "The app uses your own SSH or GPG agent." },
     ],
   },
   "landofile.host-shell": {

@@ -39,6 +39,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.8",
+    "@sigstore/tuf": "5.0.2",
     "@types/bun": "^1.5.0",
     "@typescript/native": "npm:typescript@^7.1.2",
     "@typescript/typescript6": "^6.0.2",
@@ -66,6 +67,7 @@
     "bench:dump-scan": "bun run scripts/bench-dump-scan.ts",
     "bench:opentui-startup": "bun run scripts/bench-opentui-startup.ts",
     "typecheck": "bun run scripts/heavy-command.ts typecheck -- bun check --no-script -b -i",
+    "typecheck:guides": "bun run scripts/typecheck-guides.ts",
     "typecheck:tsc": "bun run scripts/heavy-command.ts typecheck-tsc -- tsc -b --builders 1",
     "lint": "biome check . && bun lint --no-script -c scripts/async-assertions.oxlintrc.json",
     "audit": "bun audit --ignore=GHSA-ch52-4w7c-c8xp",
@@ -126,6 +128,7 @@
     "codegen:node-releases": "bun run scripts/build-node-releases.ts",
     "update:node-releases": "bun run scripts/update-node-releases.ts",
     "update:xdebug": "bun run scripts/update-xdebug.ts",
+    "update:wp-cli": "bun run scripts/update-wp-cli.ts",
     "update:php-extensions": "bun run scripts/update-php-extensions.ts",
     "codegen:provider-images": "bun run scripts/build-provider-images.ts",
     "codegen:compose-vendor": "bun run scripts/build-compose-vendor.ts",

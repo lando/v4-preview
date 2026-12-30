@@ -8,7 +8,7 @@
  */
 
 import { resolveRouterDefaultDomain } from "@lando/engine/config/router-default-domain";
-import { withFreshProviderSelectionScope } from "@lando/engine/providers/selection-cache";
+import { withFreshOperationScope } from "@lando/engine/runtime/operation-scope";
 import type { CommandWarningsShape } from "@lando/engine/services/command-warnings";
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { GlobalConfigSnapshot } from "@lando/engine/services/config";
@@ -27,6 +27,7 @@ import type { Redactor } from "@lando/sdk/secrets";
 import { type LandoEvent, type Renderer, StreamFrameSink } from "@lando/sdk/services";
 import { Cause, Clock, Effect, Exit, Layer, Option, Scope, Tracer } from "effect";
 import { ChildOutput, type ChildOutputPolicy } from "./child-output.ts";
+import { withCommandInUse } from "./command-in-use";
 import { commandInterruptionExitCode } from "./command-interruption";
 import {
   type CliInvocationSnapshot,
@@ -308,7 +309,7 @@ export const runCommandInScope = <A, E, R, RE>(
     const commandExit =
       invocation === undefined
         ? yield* Effect.exit(
-            withFreshProviderSelectionScope(run).pipe(
+            withFreshOperationScope(run).pipe(
               Effect.map((value) => resolveCommandCompletion(command, value, options.completion)),
             ),
           )
@@ -389,7 +390,7 @@ export const runCommandInScope = <A, E, R, RE>(
       ),
       Effect.withErrorReporting({ defectsOnly: true }),
     );
-  return Effect.gen(function* () {
+  const runAndClose = Effect.gen(function* () {
     const runtimeScope = yield* Scope.make("sequential");
     const { runExit, teardownExit } = yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
@@ -401,4 +402,7 @@ export const runCommandInScope = <A, E, R, RE>(
     yield* stages.init.end(runExit);
     return settleCommandRun(runExit, teardownExit) satisfies SettledCommand<A>;
   });
+  // Bootstrap and its finalizers may touch the data root too. Lifecycle calls
+  // made inside it inherit this hold rather than opening a second handle.
+  return invocation === undefined ? runAndClose : withCommandInUse(invocation, runAndClose, options.context);
 };

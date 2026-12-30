@@ -136,14 +136,20 @@ class FakeTranscriptReader {
 
 class FakeController {
   readonly calls: ControllerCall[] = [];
+  readonly running = Promise.withResolvers<void>();
+  readonly expanded = Promise.withResolvers<void>();
+  readonly checkpoint = Promise.withResolvers<void>();
   setFooter(lines: ReadonlyArray<string>): void {
     this.calls.push({ kind: "setFooter", lines: [...lines] });
+    if (lines.some((line) => line.includes("1/1 running"))) this.running.resolve();
+    if (lines.some((line) => line.includes("build output"))) this.expanded.resolve();
   }
   clearFooter(): void {
     this.setFooter([]);
   }
   commitScrollback(text: string): void {
     this.calls.push({ kind: "commitScrollback", text });
+    if (text.includes("session checkpoint")) this.checkpoint.resolve();
   }
   rememberScrollback(text: string): void {
     this.calls.push({ kind: "rememberScrollback", text });
@@ -180,8 +186,8 @@ const drive = (
   Effect.scoped(
     Effect.gen(function* () {
       const svc = yield* EventService;
+      // Scope retirement drains the published events before the caller inspects the controller.
       for (const event of events) yield* svc.publish(event);
-      yield* Effect.sleep("20 millis");
     }).pipe(
       Effect.provide(
         Layer.provideMerge(makeLandoEventConsumer(io, { createLiveRegion }), LandoEventService.layer),
@@ -382,8 +388,10 @@ describe("lifecycle-backed task session", () => {
           ]) {
             yield* svc.publish(event);
           }
-          yield* Effect.sleep("20 millis");
-          expect(committedText(controller)).not.toContain("╭─");
+          // The ordered warning confirms the preceding event was consumed before the negative assertion.
+          yield* svc.publish(warn("session checkpoint"));
+          yield* Effect.promise(() => controller.checkpoint.promise).pipe(Effect.timeout("2 seconds"));
+          expect(footerTexts(controller).at(-1)).toContain("╭─ app:start");
         }).pipe(
           Effect.provide(
             Layer.provideMerge(
@@ -394,6 +402,7 @@ describe("lifecycle-backed task session", () => {
         ),
       ),
     );
+    expect(footerTexts(controller).at(-1)).toBe("");
   });
 
   test("run then dispose does not double-commit", async () => {
@@ -508,7 +517,7 @@ describe("lifecycle-backed task session", () => {
           yield* svc.publish(cliInit("app:start", "inv-1"));
           yield* svc.publish(treeStart("build", ["appserver"], "Building"));
           yield* svc.publish(taskStart("appserver", "build", buildPath));
-          yield* Effect.sleep("20 millis");
+          yield* Effect.promise(() => controller.running.promise);
           yield* svc.publish(
             Schema.decodeUnknownSync(TaskDetailExpandEvent)({
               _tag: "task.detail.expand",
@@ -516,20 +525,16 @@ describe("lifecycle-backed task session", () => {
               timestamp: ts,
             }),
           );
-          yield* Effect.sleep("20 millis");
-          const exitsAfterExpand = controller.calls.filter((call) => call.kind === "exitFullTail").length;
-          expect(controller.calls.some((call) => call.kind === "enterFullTail")).toBe(true);
+          yield* Effect.promise(() => controller.expanded.promise);
+          expect(controller.calls.filter((call) => call.kind === "enterFullTail")).toHaveLength(1);
           yield* svc.publish(treeStart("apply", ["appserver"], "Applying"));
           yield* svc.publish(taskStart("appserver", "apply"));
-          yield* Effect.sleep("20 millis");
-          expect(controller.calls.filter((call) => call.kind === "exitFullTail")).toHaveLength(
-            exitsAfterExpand,
-          );
-          const footer = [...controller.calls].reverse().find((call) => call.kind === "setFooter");
-          expect(footer?.kind === "setFooter" && footer.lines.map(stripAnsi).join("\n")).toContain(
-            "╭─ appserver",
-          );
+          yield* svc.publish(warn("session checkpoint"));
+          yield* Effect.promise(() => controller.checkpoint.promise);
+          expect(controller.calls.filter((call) => call.kind === "exitFullTail")).toHaveLength(0);
+          expect(footerTexts(controller).at(-1)).toContain("╭─ appserver");
         }).pipe(
+          Effect.timeout("2 seconds"),
           Effect.provide(
             Layer.provideMerge(
               makeLandoEventConsumer(io, {

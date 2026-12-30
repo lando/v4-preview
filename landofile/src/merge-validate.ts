@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { checkCanonicalLandofile } from "./canonical-check.ts";
 import { createIncludeResolutionSession, publishIncludeProposals } from "./include-session.ts";
 import { finalizeLandofile } from "./pipeline/finalize.ts";
 import type { LandofileFinalizeOverrides } from "./pipeline/finalize-overrides.ts";
@@ -19,10 +20,11 @@ const finalizeLandofileRootLayers = Effect.fnUntraced(function* (
 ) {
   const { merged, runtime } = evaluated;
   const appRoot = runtime.appRoot;
+  const dialect = { appRoot, runtime, documents: evaluated.rootDocuments, inputs, checkCanonicalLandofile };
   const landofile = yield* finalizeLandofile(canonicalPath, merged, {
     scope: evaluated.scope,
     appRoot,
-    rootDocuments: evaluated.rootDocuments,
+    dialect,
     recorder: runtime.recorder,
     overrides: inputs?.overrides,
     folderName: inputs?.folderName,
@@ -33,7 +35,7 @@ const finalizeLandofileRootLayers = Effect.fnUntraced(function* (
     ...(inputs?.templates.context?.env === undefined ? {} : { env: inputs.templates.context.env }),
   }).pipe(
     Effect.catchTag(["LandofileParseError", "LandofileValidationError"], (error) =>
-      classifyLoadFailure(error, appRoot, merged.provenance.documents),
+      classifyLoadFailure(error, dialect),
     ),
   );
   return landofile;

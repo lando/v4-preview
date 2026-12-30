@@ -38,12 +38,9 @@ test("uses exact authored paths when a mapping follows a mount array", () => {
   // When
   const diagnostic = droppedServiceKey({
     ctx: {
-      serviceFacts: {},
-      serviceName: "web",
       keyPath: ["services", "web"],
       fallbackSourceId: ".lando.local.yml",
       occurrenceAt: (relative) => occurrencesAt(merged, ["services", "web", ...relative]).at(-1),
-      topLevel: { excludes: [], includes: [] },
     },
     relative: ["mounts", 1, "owner"],
     message: "Unsupported ownership",
@@ -96,7 +93,7 @@ test("locates inherited list listener assignments in their authored source", asy
   ]);
 });
 
-test("rebinds top-level includes read-write beneath read-only string app mounts", async () => {
+test("does not rebind top-level includes beneath read-only string app mounts", async () => {
   // Given
   const text = `excludes: [cache, "!cache/keep"]\n${api4("app-mount: '/site:ro'")}`;
   // When
@@ -105,16 +102,13 @@ test("rebinds top-level includes read-write beneath read-only string app mounts"
   expect(result.outputs[0]?.fragment).toHaveProperty("services.web.appMount", {
     target: "/site",
     readOnly: true,
-    excludes: ["cache"],
   });
-  expect(result.outputs[0]?.fragment).toHaveProperty("services.web.mounts", [
-    { source: "./cache/keep", target: "/site/cache/keep" },
-  ]);
+  expect(result.outputs[0]?.fragment).not.toHaveProperty("services.web.mounts");
 });
 
-test("normalizes top-level masks on the implicit API-4 app mount", async () => {
+test("normalizes explicit masks on an API-4 app mount", async () => {
   // Given
-  const text = `excludes: [/cache, "!/cache/keep"]\n${api4("")}`;
+  const text = api4('app-mount: {target: /app, excludes: [/cache, "!/cache/keep"]}');
   // When
   const result = await translate(text);
   // Then
@@ -129,13 +123,13 @@ test.each(["cache/*", "cache/?", "cache/[ab]", "//absolute", "cache/../secret"])
   "drops invalid include path %s at each authored entry",
   async (path) => {
     // Given
-    const text = `excludes: [${JSON.stringify(`!${path}`)}]\n${api4(
+    const text = api4(
       `app-mount: '/site:ro', mounts: [
         {source: '.', target: /root, excludes: [${JSON.stringify(`!${path}`)}]},
         {source: ./other, target: /other, excludes: [${JSON.stringify(`!${path}`)}]},
         {type: copy, source: '.', target: /copy, includes: [${JSON.stringify(path)}]},
         {type: copy, source: ./other, target: /copy-other, include: ${JSON.stringify(path)}}]`,
-    )}`;
+    );
     // When
     const result = await translate(text);
     // Then
@@ -153,7 +147,6 @@ test.each(["cache/*", "cache/?", "cache/[ab]", "//absolute", "cache/../secret"])
       ({ kind, keyPath }) => kind === "dropped" && keyPath.at(-1) !== "type",
     );
     expect(drops.map(({ keyPath }) => keyPath)).toEqual([
-      ["excludes", 0],
       ["services", "web", "mounts", 0, "excludes", 0],
       ["services", "web", "mounts", 1, "excludes", 0],
       ["services", "web", "mounts", 2, "includes", 0],

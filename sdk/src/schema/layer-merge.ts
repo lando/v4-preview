@@ -9,6 +9,12 @@ export const SchemaLayerMergeAnnotationId = "lando/schema/LayerMerge" as const;
 
 export const LayerMergeRule = Schema.Union([
   Schema.Struct({
+    kind: Schema.Literal("assignments").annotate({ description: "Merge map and list assignments by name." }),
+    syntax: Schema.Literals(["environment", "labels", "args"]).annotate({
+      description: "The list syntax that supplies assignment names.",
+    }),
+  }),
+  Schema.Struct({
     kind: Schema.Literal("replace").annotate({ description: "Replace the inherited collection wholesale." }),
   }),
   Schema.Struct({
@@ -37,9 +43,20 @@ export const LayerMergeRule = Schema.Union([
 });
 export type LayerMergeRule = typeof LayerMergeRule.Type;
 
+export type AssignmentSyntax = Extract<LayerMergeRule, { kind: "assignments" }>["syntax"];
+
+const mergeAnnotations = (rule: LayerMergeRule) => ({
+  [SchemaLayerMergeAnnotationId]: rule,
+  "x-lando-merge": rule,
+});
+
+/** Apply the same assignment policy to encoded and decoded views of a field. */
+export const assignmentMerge = (syntax: AssignmentSyntax) =>
+  mergeAnnotations({ kind: "assignments", syntax });
+
 /** Attach a serializable policy to a collection schema, preserving its type. */
 export const layerMerge = <S extends Schema.Top>(schema: S, rule: LayerMergeRule) =>
-  schema.annotate({ [SchemaLayerMergeAnnotationId]: rule, "x-lando-merge": rule });
+  schema.annotate(mergeAnnotations(rule));
 
 /** Read the policy on this AST node without discarding a codec's decoded view. */
 export const getLayerMergeRule = (ast: SchemaAST.AST): LayerMergeRule | undefined => {

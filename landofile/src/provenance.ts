@@ -2,6 +2,7 @@ import { type ValueOrigins, type ValueWithOrigins, withValueOrigins } from "@lan
 import type { LandofileLayer, ParsedPendingSite, ValidationIssue } from "@lando/sdk/schema";
 import {
   type EnvironmentDependencies,
+  type EnvironmentRead,
   emptyEnvironmentDependencies,
   unionEnvironmentDependencies,
 } from "./environment-dependencies.ts";
@@ -72,6 +73,8 @@ export interface LandofileProvenance {
    * With `serviceValues`, also every site that reads a service, which can pass such a value on.
    */
   readonly environmentSites?: readonly ParsedPendingSite[];
+  /** Environment reads whose site was consumed during loading. */
+  readonly environmentLoadReads?: readonly EnvironmentRead[];
   /** From `writtenServiceValues`: set when a service holds a value from the user's environment. */
   readonly serviceValues?: readonly string[] | undefined;
   /** Tooling task ids Lando generated rather than the author declaring them. */

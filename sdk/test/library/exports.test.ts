@@ -94,7 +94,7 @@ describe("@lando/sdk package exports", () => {
     expect(schema.ConfigTranslateInput).toBeDefined();
     expect(schema.ConfigTranslateResult).toBeDefined();
     expect(schema.RecipeProducer).toBeDefined();
-    expect(schema.LandofileRecipeField).toBeDefined();
+    expect(schema.LandofileRecipeProvenance).toBeDefined();
     expect(schema.LandofileRecipeProvenance).toBeDefined();
     expect(schema.RecipeSnapshot).toBeDefined();
     expect(schema.RecipeMigration).toBeDefined();
@@ -737,6 +737,13 @@ describe("@lando/sdk package exports", () => {
 
     expect(sdkTest.runRendererContract).toBeDefined();
     expect(sdkTest.makeRendererContractSuite).toBeDefined();
+  });
+
+  test("test entry point exports the snapshot participant contract suite", async () => {
+    const sdkTest = await import("@lando/sdk/test");
+
+    expect(sdkTest.runSnapshotParticipantContractSuite).toBeDefined();
+    expect(sdkTest.makeSnapshotParticipantContractSuite).toBeDefined();
   });
 
   test("test entry point export gate lists every make*ContractSuite export", async () => {

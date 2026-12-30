@@ -298,7 +298,7 @@ describe("dispatcher-owned tokens", () => {
     { token: "meta", reason: "namespace" },
     { token: "sources", reason: "namespace" },
     { token: "meta:sources", reason: "namespace" },
-    { token: "global:thing", reason: "namespace" },
+    { token: "global:thing", reason: "reserved-name" },
     { token: "create", reason: "reserved-name" },
   ])("$token is the dispatcher's ($reason), even when a task has that name", ({ token, reason }) => {
     const namespace = resolveCommandNamespace({ builtIns, tooling: tooling(token) });
@@ -320,6 +320,7 @@ describe("dispatcher-owned tokens", () => {
     ["run", "apps:scratch:run"],
     ["scratch", "apps:scratch:start"],
     ["scratch:gc", "apps:scratch:gc"],
+    ["global:start", "meta:global:start"],
     ["init", "apps:init"],
     ["create", "apps:create"],
     ["runner", undefined],

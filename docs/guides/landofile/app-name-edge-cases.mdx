@@ -55,13 +55,15 @@ A name you write by hand can have spaces and capitals, such as `My App`. Lando k
 
 ## Use a different name in one checkout
 
-To rename the app on your machine only, save the name in `.lando.local.yml` next to `.lando.yml`:
+To rename the app on your machine only, add `--local`:
 
-```yaml
-name: shop-feature
+```sh
+lando app:config set name shop-feature --local
 ```
 
-`.lando.local.yml` wins over `.lando.yml`, and it [stays out of Git](./config-lint.mdx#keep-local-overrides-out-of-git), so the committed Landofile and your teammates' names stay as they are. A second checkout of one repo is the usual reason to do this. [Run a git worktree as its own Lando app](../tooling/git-worktrees.mdx) walks through it.
+That saves `name: shop-feature` in `.lando.local.yml` next to `.lando.yml`, creating the file when it's missing. To go back to the committed name, run `lando app:config unset name --local`.
+
+`.lando.local.yml` wins over `.lando.yml` and is meant for one checkout, so the committed Landofile and your teammates' names stay as they are. If Git tracks the file or doesn't ignore it, the command warns you; see [Keep local overrides out of Git](./config-lint.mdx#keep-local-overrides-out-of-git). A second checkout of one repo is the usual reason to do this, and `lando worktree:create` does it for you. [Run a git worktree as its own Lando app](../tooling/git-worktrees.mdx) walks through it.
 
 `name:` also takes a load-time expression. `name: "shop-{{ env.CI_JOB_ID }}"` reads the job id from the host environment, which suits a machine that runs several copies of one repo. See [Run several jobs on one runner](../install/ci-github-actions.mdx#run-several-jobs-on-one-runner).
 
@@ -71,16 +73,17 @@ A container engine holds one app per name. Lando names an app's containers, netw
 
 ```text
 The app name "shop" is already used by the app in /home/me/a/shop. This app has no `name:`, so it uses its folder's name.
-  ↳ Give this app its own name: add this line to .lando.local.yml, then run `lando start` again.
-  ↳ name: b-shop
+  ↳ Give this app its own name: run `lando app:config set name b-shop --local` in this app's root, then run `lando start` again.
 ```
 
 Pick the fix that matches what you want:
 
-- **Run both apps.** Save the line Lando prints in the file it names, then run `lando start` again. Lando suggests a name that no other app on the engine uses. Any other free name works too.
+- **Run both apps.** Run the command Lando prints, then run `lando start` again. It saves the name in this checkout's `.lando.local.yml` and leaves the committed Landofile alone. Lando suggests a name that no other app on the engine uses. Any other free name works too.
 - **Replace the other app.** Run `lando destroy` in the other app's folder. That deletes its containers and its data and frees the name. Stopping it isn't enough. An app holds its name until you destroy it, even when it is stopped or its containers were removed outside Lando.
 
 An app also holds its name while only its data is left, for example after `lando destroy --keep-data`. The error then reads `The app in /home/me/a/shop already keeps its data under the name "shop", which this app would use too.` Give your app its own name the same way, or run `lando destroy --volumes` in the other folder to delete that data and free the name.
+
+Lando prints the command only when it can write the name for you. When it can't, for example because your local layer is `.lando.local.ts` or `.lando.user.yml` already sets the name, the error names the file and the `name:` line to put in it instead.
 
 ### When the other folder no longer exists
 
@@ -88,20 +91,29 @@ If the folder that has the name is gone, Lando can't tell whether you deleted th
 
 ```text
   ↳ That folder no longer exists. If you moved or renamed this app's folder, or its drive is not mounted, put it back to keep its data.
-  ↳ If this is a different app, give it its own name: add this line to .lando.local.yml, then run `lando start` again.
-  ↳ name: b-shop
+  ↳ If this is a different app, give it its own name: run `lando app:config set name b-shop --local` in this app's root, then run `lando start` again.
   ↳ To delete what the app in that folder left behind, including its data, run `lando destroy --root /home/me/a/shop --volumes`. Then run `lando start` again.
 ```
 
 - **You moved or renamed the app's folder.** Put it back, or its data stays behind. [Move or rename an app's folder](#move-or-rename-an-apps-folder) shows how to take the data along.
-- **This is a different app.** Give it the name Lando prints.
+- **This is a different app.** Run the `lando app:config set` command from the error.
 - **The old app is gone for good.** Run the `lando destroy --root` command from the error. It deletes that app's leftovers and its data, and frees the name.
 
 If you moved the folder and left a symlink at the old path, the error starts with `That path now leads to …` instead. Remove the link before you put the folder back or run the `lando destroy --root` command.
 
 ### Read the error as JSON
 
-With `--format=json`, the error carries `appId` (the name in dispute), `appRoot` (your folder), `ownerRoot` (the folder that has the name), and `resource` (`container` or `volume`, whichever holds the name). `suggested` is a free name, and it is set only when a new name alone fixes the problem. It is absent when the other folder no longer exists.
+With `--format=json`, the error carries `appId` (the name in dispute), `appRoot` (your folder), `ownerRoot` (the folder that has the name), and `resource` (`container` or `volume`, whichever holds the name).
+
+If you're writing a script, read `error.recovery.kind` instead of parsing the message. Only `rename` means a new name alone fixes the collision. That's when `error.suggested` gives you a free name. Check `error.recovery.rename.kind` before using it:
+
+- `command`: To keep both apps, run `argv` in `cwd`. The first argument is `lando`. Pass the arguments as a list, not a shell command. Then run `lando start` again.
+- `manual`: Use `line` in the named `file`. A relative path starts at `appRoot`. If a local Landofile is a symlink to a shared file, replace the link with a copy for this checkout before editing. If `file` is `null`, update the Landofile you supplied on stdin instead.
+- `check-file`: Check why Lando couldn't use the local file before setting the name. If the link is broken, repair or remove it first.
+
+When `recovery.requiresChoice` is `true`, ask the person running the app. With `restore-folder`, use `renameIfDifferentApp` only if the old folder belonged to a different app. With `other-installation`, you can keep using the installation in `ownerDataRoot`. With `pinned-data`, this folder's data still holds the name, so a rename won't free it.
+
+**Every `cleanup` option deletes data.** It identifies the affected folder or volume and sets `dataLoss: true`. It doesn't give you a command to run. A `cleanup.thenRename` applies only after you choose and finish that cleanup.
 
 ### Two installations or two users on one engine
 
@@ -160,7 +172,7 @@ a URL before you finish choosing the recipe options.
     <Step name="start-a-second-folder-with-the-same-name">
       <UseFixture name="shop-checkout" />
       <Run command="lando start --format=json" expectExit={1} />
-      <Verify errorTag="AppIdCollisionError" expect={{ regex: "is already used by the app in " }} />
+      <Verify errorTag="AppIdCollisionError" expect={{ regex: "\"recovery\":\\s*\\{\\s*\"kind\":\\s*\"rename\"" }} />
       <Verify command="lando start --format=json" expectExit={1} expect={{ stdout: { regex: "\"resource\":\\s*\"container\",\\s*\"suggested\":\\s*\"shop-checkout\"" } }} />
     </Step>
     <Step name="the-first-app-keeps-running">
@@ -286,7 +298,7 @@ A 100-character lowercase name is preserved in `lando app:config`, but its runti
 
 This section renames an app that stays in its folder. If the folder itself moves or gets a new name, see [Move or rename an app's folder](#move-or-rename-an-apps-folder).
 
-In the same app folder, edit `name:` in `.lando.yml` (or `.lando.local.yml`), then start the app. Adding `name:` to an app that had none, or removing it, renames the app the same way:
+In the same app folder, change `name:` in `.lando.yml` with `lando app:config set name <new-name>`, or in `.lando.local.yml` by adding `--local`. Then start the app. Adding `name:` to an app that had none, or removing it, renames the app the same way:
 
 ```sh
 lando start

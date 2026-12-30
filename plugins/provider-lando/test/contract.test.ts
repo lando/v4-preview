@@ -31,6 +31,7 @@ import {
   volumeArchiveFakeStdin,
 } from "@lando/container-runtime/testing/volume-archive-fake";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
+import { sha256Hex } from "@lando/sdk/digest";
 import { ProviderUnavailableError, ServiceCopyError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, PortablePath, ServiceName } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
@@ -637,7 +638,10 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
   >();
   const volumes = new Map<string, Uint8Array>();
   const volumeLabels = new Map<string, Readonly<Record<string, string>>>();
-  const snapshots = new Map<string, VolumeArchiveSnapshot>();
+  const snapshots = new Map<
+    string,
+    VolumeArchiveSnapshot & { readonly tag: string; readonly labels: Readonly<Record<string, string>> }
+  >();
   const volumeArchive = makeVolumeArchiveFakeState(volumes, snapshots);
   const serviceFiles = new Map<string, Uint8Array>();
   const artifacts = new Map<string, Uint8Array>();
@@ -645,12 +649,17 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
   let snapshotCount = 0;
 
   const api: PodmanApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed({ host: { hostname: "snapshot-engine" }, store: { graphRoot: "/storage" } }),
     ping: Effect.succeed(undefined),
     request: (request) =>
       Effect.promise(async (): Promise<EngineHttpResponse> => {
         calls.push(request);
         if (request.path === "/info" && request.method === "GET") return engineInfoResponse();
+        if (request.path === "/libpod/images/json?all=true" && request.method === "GET")
+          return {
+            status: 200,
+            body: JSON.stringify([...snapshots].map(([Id, image]) => ({ Id, RepoTags: [image.tag] }))),
+          };
         // Pinned data-plane helpers are already cached locally; inspect reports the digest they name.
         if (
           request.method === "GET" &&
@@ -658,6 +667,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
           request.path.endsWith("/json")
         ) {
           const ref = decodeURIComponent(request.path.slice("/libpod/images/".length, -"/json".length));
+          if (snapshots.has(ref)) return { status: 200, body: JSON.stringify({ Id: ref }) };
           const at = ref.lastIndexOf("@");
           if (at === -1) return { status: 404, body: "" };
           const name = ref.slice(0, at).replace(/:[^/:]+$/, "");
@@ -728,11 +738,17 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
           const volume = body?.HostConfig?.Binds?.[0]?.split(":")[0];
           const repo = params.get("repo") ?? "localhost/lando-volume-snapshot";
           const tag = params.get("tag") ?? `native-${snapshotCount}`;
-          snapshots.set(`${repo}:${tag}`, {
+          const { Labels: labels } = Schema.decodeUnknownSync(
+            Schema.Struct({ Labels: Schema.Record(Schema.String, Schema.String) }),
+          )(request.body);
+          const id = sha256Hex(JSON.stringify({ labels, snapshotCount }));
+          snapshots.set(id, {
+            tag: `${repo}:${tag}`,
+            labels,
             files: new Uint8Array(volumes.get(volume ?? "") ?? new Uint8Array()),
             archives: new Uint8Array(volumeArchive.archives.get(volume ?? "") ?? new Uint8Array()),
           });
-          return { status: 201, body: JSON.stringify({ id: `${repo}:${tag}` }) };
+          return { status: 201, body: JSON.stringify({ Id: id }) };
         }
         if (
           request.path.startsWith("/images/") &&
@@ -740,19 +756,23 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
           request.method === "GET"
         ) {
           const ref = decodeURIComponent(request.path.slice("/images/".length, -"/json".length));
-          const payload = snapshots.get(ref);
-          return payload === undefined
-            ? { status: 404, body: "{}" }
-            : {
-                status: 200,
-                body: JSON.stringify({
-                  Id: ref,
-                  Size: payload.files.byteLength + payload.archives.byteLength,
-                }),
-              };
+          const match = [...snapshots].find(
+            ([id, image]) => id === ref || `sha256:${id}` === ref || image.tag === ref,
+          );
+          if (!match) return { status: 404, body: "{}" };
+          const [id, payload] = match;
+          return {
+            status: 200,
+            body: JSON.stringify({
+              Id: `sha256:${id}`,
+              RepoTags: [payload.tag],
+              Config: { Labels: payload.labels },
+              Size: payload.files.byteLength + payload.archives.byteLength,
+            }),
+          };
         }
         if (request.path.startsWith("/images/") && request.method === "DELETE") {
-          const ref = decodeURIComponent(request.path.slice("/images/".length));
+          const ref = decodeURIComponent(request.path.slice("/images/".length).split("?")[0] ?? "");
           return { status: snapshots.delete(ref) ? 204 : 404, body: "" };
         }
         if (request.path === "/volumes/create" && request.method === "POST") {
@@ -896,6 +916,9 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
   return { api, calls };
 };
 
+// The whole suite takes up to 4 seconds on Intel Mac runners, too close to the default 5.
+const slowHostTimeoutMs = 20_000;
+
 describe("provider-lando RuntimeProvider contract", () => {
   test("fake archives resolve both bind forms and exclude volumes and unrelated targets", () => {
     const source = import.meta.filename;
@@ -929,35 +952,41 @@ describe("provider-lando RuntimeProvider contract", () => {
     expect(archiveForBindTarget(binds, "/elsewhere/strict.ini")).toBeUndefined();
   });
 
-  contractTest("passes the SDK provider contract suite", async ({ runContract }) => {
-    const fake = makeFakeApi();
-    const provider = await runContract(
-      RuntimeProvider.pipe(
-        Effect.provide(
-          makeProviderLayer({
-            sanitizeAppliedPlan: stripHostProxyRunLando,
-            platform: "linux",
-            podmanApi: fake.api,
-            socketPath: "/tmp/lando-contract-podman.sock",
-          }),
+  contractTest(
+    "passes the SDK provider contract suite",
+    async ({ runContract }) => {
+      const fake = makeFakeApi();
+      const provider = await runContract(
+        RuntimeProvider.pipe(
+          Effect.provide(
+            makeProviderLayer({
+              sanitizeAppliedPlan: stripHostProxyRunLando,
+              platform: "linux",
+              podmanApi: fake.api,
+              socketPath: "/tmp/lando-contract-podman.sock",
+            }),
+          ),
+          Effect.withSpan("construct fake Lando provider"),
         ),
-        Effect.withSpan("construct fake Lando provider"),
-      ),
-    );
+      );
 
-    await runContract(runProviderContract(provider).pipe(Effect.withSpan("SDK provider contract")));
-    await runContract(
-      runProviderVolumeCreationContract(
-        provider,
-        () =>
-          fake.calls.filter(
-            (call) => call.method === "POST" && /\/containers\/[^/]+\/start$/u.test(call.path),
-          ).length,
-      ).pipe(Effect.withSpan("volume creation contract")),
-    );
-    expect(fake.calls.some((call) => call.path === "/networks/create")).toBe(true);
-    expect(fake.calls.some((call) => /^\/networks\/lando-contract-[0-9a-f]{8}$/u.test(call.path))).toBe(true);
-  });
+      await runContract(runProviderContract(provider).pipe(Effect.withSpan("SDK provider contract")));
+      await runContract(
+        runProviderVolumeCreationContract(
+          provider,
+          () =>
+            fake.calls.filter(
+              (call) => call.method === "POST" && /\/containers\/[^/]+\/start$/u.test(call.path),
+            ).length,
+        ).pipe(Effect.withSpan("volume creation contract")),
+      );
+      expect(fake.calls.some((call) => call.path === "/networks/create")).toBe(true);
+      expect(fake.calls.some((call) => /^\/networks\/lando-contract-[0-9a-f]{8}$/u.test(call.path))).toBe(
+        true,
+      );
+    },
+    slowHostTimeoutMs,
+  );
 
   contractTest(
     "passes the SDK provider contract on a verified managed Linux socket",

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { Effect } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
+import { retainedCheckpoint } from "../cli/retained-checkpoint-case-support.ts";
 
 const check = ["doctor", "--section", "lando-roots", "--format=json"];
 const options = { env: { GIT_CONFIG_NOSYSTEM: "1" } };
@@ -36,6 +37,74 @@ const make = (path: string, mode: number) =>
   });
 
 export const cases: readonly GuideCase[] = [
+  {
+    id: "retained-checkpoint",
+    reason: "Doctor reports a missing folder's only backup and offers inspection, not deletion.",
+    tags: ["doctor", "missing-app-roots"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const { root, id, file } = yield* retainedCheckpoint(context.testDir);
+        const run = yield* context.runCli(["doctor", "--section", "missing-app-roots", "--format=json"]);
+        expect(run.exitCode, run.stderr).toBe(0);
+        expect(findings(run.stdout).filter((check) => check.name === "missing-app-root")).toMatchObject([
+          {
+            status: "warn",
+            recovery: "manual",
+            context: { appRoot: root, checkpoints: [id] },
+            solutions: [{ kind: "manual", command: "lando apps:gc" }],
+          },
+        ]);
+        expect(yield* Effect.promise(() => Bun.file(file).exists())).toBe(true);
+      }),
+  },
+  {
+    id: "disabled-plugin-names",
+    reason: "Doctor distinguishes disabled plugins from unmatched names in the current catalog.",
+    tags: ["doctor", "plugins"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const conf = join(context.testDir, "catalog-config");
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(conf, "config.yml"),
+            'disablePlugins: [" @lando/ca-mkcert ", "missing-plugin", "missing-plugin", " "]\n',
+          ),
+        );
+        const run = yield* context.runCli(["doctor", "--section", "provider", "--format=json"], {
+          env: { LANDO_USER_CONF_ROOT: conf },
+        });
+        const catalog = findings(run.stdout).filter((check) => check.name === "plugin-catalog");
+        expect(catalog.filter((check) => check.context.tag === "UnknownDisabledPlugin")).toMatchObject([
+          { subject: "missing-plugin", status: "warn" },
+        ]);
+        expect(catalog).toContainEqual(
+          expect.objectContaining({ subject: "@lando/ca-mkcert", status: "pass" }),
+        );
+      }),
+  },
+  {
+    id: "plugin-catalog-truncated",
+    reason:
+      "Doctor reports omitted catalog diagnostics even when the metadata check covers the retained entries.",
+    tags: ["doctor", "plugins"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const data = join(context.testDir, "catalog-data");
+        const invalidEntries = Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`broken-${i}`, {}]));
+        yield* Effect.promise(() =>
+          Bun.write(join(data, "plugins", "registry.json"), JSON.stringify(invalidEntries)),
+        );
+        const run = yield* context.runCli(["doctor", "--section", "provider", "--format=json"], {
+          env: { LANDO_USER_DATA_ROOT: data },
+        });
+        expect(
+          findings(run.stdout).filter((check) => check.name === "plugin-catalog-truncated"),
+        ).toMatchObject([{ status: "warn", context: { message: expect.stringContaining("100") } }]);
+      }),
+  },
   {
     id: "private-storage-passes",
     reason: "Fresh Lando roots pass the seed root and web report storage checks, which write nothing.",

@@ -2,6 +2,7 @@
 import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import { containerHelperNotices } from "@lando/container-runtime/container-helper/notices";
+import { shellArg } from "@lando/paths/shell-quote";
 import { $ } from "bun";
 import {
   type ManifestInvariantResult,
@@ -18,6 +19,7 @@ import {
   RELEASE_REPOSITORY,
   RELEASE_WORKFLOW_PATH,
 } from "./release-repository.ts";
+import { cosignBlobCommands, releaseBundlePath } from "./release-signatures.ts";
 
 export type ArtifactTarget = "all" | "binary" | "library";
 export type ReleaseArtifactFamily = "binary" | "library" | "binary+library";
@@ -318,8 +320,8 @@ const macosReleaseArtifactPaths = (platforms: ReadonlyArray<CiPlatform>): Readon
     .sort((left, right) => (left.id === "darwin-x64" ? -1 : right.id === "darwin-x64" ? 1 : 0))
     .map(releaseBinaryPath);
 
-const checksumManifestArtifactPaths = (platforms: ReadonlyArray<CiPlatform>): ReadonlyArray<string> =>
-  [...platforms].sort((left, right) => left.id.localeCompare(right.id)).map(releaseBinaryPath);
+const checksumManifestArtifactNames = (platforms: ReadonlyArray<CiPlatform>): ReadonlyArray<string> =>
+  [...platforms].sort((left, right) => left.id.localeCompare(right.id)).map(releaseBinaryFileName);
 
 const macosCodesignCommands = (
   env: ReleaseEnvironment,
@@ -360,8 +362,6 @@ const macosNotarizationCommands = (
 };
 
 const DEFAULT_WINDOWS_TIMESTAMP_URL = "http://timestamp.digicert.com";
-const COSIGN_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
-
 const envValue = (env: ReleaseEnvironment, name: string): string | undefined => {
   const value = env[name];
   return value === undefined || value === "" ? undefined : value;
@@ -439,73 +439,40 @@ const nonSigningManifestScript = (
   platforms: ReadonlyArray<CiPlatform>,
   env: ReleaseEnvironment = process.env,
 ): string => {
-  const checksumArtifacts = checksumManifestArtifactPaths(platforms);
+  const checksumArtifacts = checksumManifestArtifactNames(platforms);
   return [
     "mkdir -p dist",
-    ...checksumArtifacts.map((artifactPath) => `test -f "${artifactPath}"`),
-    ": > dist/SHA256SUMS",
-    ...checksumArtifacts.map((artifactPath) => `sha256sum "${artifactPath}" >> dist/SHA256SUMS`),
-    ": > dist/SHA512SUMS",
-    ...checksumArtifacts.map((artifactPath) => `sha512sum "${artifactPath}" >> dist/SHA512SUMS`),
+    "(",
+    "  cd dist",
+    ...checksumArtifacts.map((name) => `  test -f "${name}"`),
+    "  : > SHA256SUMS",
+    ...checksumArtifacts.map((name) => `  sha256sum "${name}" >> SHA256SUMS`),
+    "  : > SHA512SUMS",
+    ...checksumArtifacts.map((name) => `  sha512sum "${name}" >> SHA512SUMS`),
+    ")",
     ...(shouldSignUpdateManifest(platforms) ? [releaseUpdateManifestScript(platforms, env)] : []),
   ].join("\n");
 };
 
-const CHECKSUM_SIGNATURE = "dist/SHA256SUMS.sig";
-const CHECKSUM_CERTIFICATE = "dist/SHA256SUMS.crt";
-const UPDATE_MANIFEST_SIGNATURE = "dist/update-manifest.json.sig";
-const UPDATE_MANIFEST_CERTIFICATE = "dist/update-manifest.json.crt";
+const CHECKSUM_PATH = "dist/SHA256SUMS";
+const UPDATE_MANIFEST_PATH = "dist/update-manifest.json";
 const releaseSbomScriptPath = new URL("./release-sbom.ts", import.meta.url).pathname;
 const releaseProvenanceScriptPath = new URL("./release-provenance.ts", import.meta.url).pathname;
+const renderInstallersScriptPath = resolve(import.meta.dirname, "render-installers.ts");
 
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 const markdownCommandQuote = (value: string): string => JSON.stringify(value);
 
 const cosignSignAndVerifyBlobCommands = (
   env: ReleaseEnvironment,
-  blobPath: string,
-  signaturePath: string,
-  certificatePath: string,
+  blobs: ReadonlyArray<string>,
 ): ReadonlyArray<ReadonlyArray<string>> => {
   const certificateIdentityRegexp = cosignCertificateIdentityRegexp(env);
-
-  return [
-    [
-      "cosign",
-      "sign-blob",
-      "--yes",
-      "--output-signature",
-      signaturePath,
-      "--output-certificate",
-      certificatePath,
-      blobPath,
-    ],
-    [
-      "cosign",
-      "verify-blob",
-      "--certificate-identity-regexp",
-      certificateIdentityRegexp,
-      "--certificate-oidc-issuer",
-      COSIGN_OIDC_ISSUER,
-      "--signature",
-      signaturePath,
-      "--certificate",
-      certificatePath,
-      blobPath,
-    ],
-  ];
+  return blobs.flatMap((blob) => {
+    const { sign, verify } = cosignBlobCommands(blob, certificateIdentityRegexp);
+    return [sign, verify];
+  });
 };
-
-const checksumCosignCommands = (env: ReleaseEnvironment): ReadonlyArray<ReadonlyArray<string>> =>
-  cosignSignAndVerifyBlobCommands(env, "dist/SHA256SUMS", CHECKSUM_SIGNATURE, CHECKSUM_CERTIFICATE);
-
-const updateManifestCosignCommands = (env: ReleaseEnvironment): ReadonlyArray<ReadonlyArray<string>> =>
-  cosignSignAndVerifyBlobCommands(
-    env,
-    "dist/update-manifest.json",
-    UPDATE_MANIFEST_SIGNATURE,
-    UPDATE_MANIFEST_CERTIFICATE,
-  );
 
 const renderShellCommand = (cmd: ReadonlyArray<string>): string => cmd.map(shellQuote).join(" ");
 
@@ -518,7 +485,7 @@ const manifestSigningScript = (env: ReleaseEnvironment, platforms: ReadonlyArray
     ...(shouldSignUpdateManifest(platforms)
       ? [
           releaseUpdateManifestScript(platforms, env, { allowMissingBinaries: false }),
-          ...updateManifestCosignCommands(env).map(renderShellCommand),
+          ...cosignSignAndVerifyBlobCommands(env, [UPDATE_MANIFEST_PATH]).map(renderShellCommand),
         ]
       : []),
   ].join("\n");
@@ -526,166 +493,94 @@ const manifestSigningScript = (env: ReleaseEnvironment, platforms: ReadonlyArray
 const releaseBinaryPath = (platform: Pick<CiPlatform, "id">): string =>
   `./dist/${releaseBinaryFileName(platform)}`;
 
-interface ReleaseBinarySignatureArtifact {
-  readonly binaryPath: string;
-  readonly signaturePath: string;
-  readonly certificatePath: string;
-}
-
-interface ReleaseInstallerArtifact {
-  readonly sourcePath: string;
-  readonly publishedPath: string;
-  readonly stableUrl: string;
-}
-
-interface ReleaseTrustRootArtifact {
-  readonly sourcePath: string;
-  readonly publishedPath: string;
-}
-
 const normalizeReleaseArtifactPath = (path: string): string => path.replace(/^\.\//, "");
 
-const releaseBinarySignatureArtifact = (path: string): ReleaseBinarySignatureArtifact => {
-  const binaryPath = normalizeReleaseArtifactPath(path);
-  return { binaryPath, signaturePath: `${binaryPath}.sig`, certificatePath: `${binaryPath}.crt` };
-};
+const releaseBinaryPaths = (context: ReleaseStageContext): ReadonlyArray<string> =>
+  context.target === "library"
+    ? []
+    : releasePlatformsForContext(context).map((platform) =>
+        normalizeReleaseArtifactPath(releaseBinaryPath(platform)),
+      );
 
-const releaseBinarySignatureArtifacts = (
-  context: ReleaseStageContext,
-): ReadonlyArray<ReleaseBinarySignatureArtifact> => {
-  if (context.target === "library") return [];
-  return releasePlatformsForContext(context).map((platform) =>
-    releaseBinarySignatureArtifact(releaseBinaryPath(platform)),
-  );
-};
+const releaseInstallerPaths = (context: ReleaseStageContext): ReadonlyArray<string> =>
+  // A platform-specific run cannot publish an installer for the entire matrix.
+  context.target !== "library" && releasePlatformsForContext(context).length === CI_PLATFORMS.length
+    ? ["dist/install.sh", "dist/install.ps1"]
+    : [];
 
-const installerArtifacts: ReadonlyArray<ReleaseInstallerArtifact> = [
-  {
-    sourcePath: "scripts/install.sh",
-    publishedPath: "dist/install.sh",
-    stableUrl: "https://get.lando.dev/install.sh",
-  },
-  {
-    sourcePath: "scripts/install.ps1",
-    publishedPath: "dist/install.ps1",
-    stableUrl: "https://get.lando.dev/install.ps1",
-  },
-];
+const releaseAssetBaseUrl = (env: ReleaseEnvironment): string =>
+  `https://github.com/${envValue(env, "GITHUB_REPOSITORY") ?? RELEASE_REPOSITORY}/releases/download/${releaseTag(env)}`;
 
-const installerTrustRootArtifacts: ReadonlyArray<ReleaseTrustRootArtifact> = [
-  { sourcePath: "scripts/install/trust/lando-release-gpg.asc", publishedPath: "dist/lando-release-gpg.asc" },
-  {
-    sourcePath: "scripts/install/trust/lando-release-cosign.pub",
-    publishedPath: "dist/lando-release-cosign.pub",
-  },
-];
+const renderVerificationCommand = (env: ReleaseEnvironment, fileName: string): string =>
+  cosignBlobCommands(fileName, cosignCertificateIdentityRegexp(env))
+    .verify.map((argument) => shellArg(argument, "posix"))
+    .join(" ");
 
-const releaseInstallerSignatureArtifacts = (): ReadonlyArray<ReleaseBinarySignatureArtifact> =>
-  installerArtifacts.map((artifact) => releaseBinarySignatureArtifact(artifact.publishedPath));
-
-const installerArtifactStagingScript = (): string =>
+const renderInstallerVerificationCommand = (env: ReleaseEnvironment, url: string): string =>
   [
-    "mkdir -p dist",
-    ...installerArtifacts.flatMap((artifact) => [
-      `test -f ${shellQuote(artifact.sourcePath)}`,
-      `cp ${shellQuote(artifact.sourcePath)} ${shellQuote(artifact.publishedPath)}`,
-    ]),
-    ...installerTrustRootArtifacts.flatMap((artifact) => [
-      `test -f ${shellQuote(artifact.sourcePath)}`,
-      `cp ${shellQuote(artifact.sourcePath)} ${shellQuote(artifact.publishedPath)}`,
-    ]),
+    `curl -fsSLO ${markdownCommandQuote(url)}`,
+    `curl -fsSLO ${markdownCommandQuote(releaseBundlePath(url))}`,
+    renderVerificationCommand(env, basename(url)),
   ].join("\n");
-
-const binaryCosignCommands = (
-  env: ReleaseEnvironment,
-  artifacts: ReadonlyArray<ReleaseBinarySignatureArtifact>,
-): ReadonlyArray<ReadonlyArray<string>> =>
-  artifacts.flatMap((artifact) =>
-    cosignSignAndVerifyBlobCommands(
-      env,
-      artifact.binaryPath,
-      artifact.signaturePath,
-      artifact.certificatePath,
-    ),
-  );
-
-const renderBinaryVerificationCommand = (
-  env: ReleaseEnvironment,
-  artifact: ReleaseBinarySignatureArtifact,
-): string =>
-  [
-    "cosign verify-blob \\",
-    `  --certificate-identity-regexp ${markdownCommandQuote(cosignCertificateIdentityRegexp(env))} \\`,
-    `  --certificate-oidc-issuer ${markdownCommandQuote(COSIGN_OIDC_ISSUER)} \\`,
-    `  --signature ${artifact.signaturePath} \\`,
-    `  --certificate ${artifact.certificatePath} \\`,
-    `  ${artifact.binaryPath}`,
-  ].join("\n");
-
-const renderInstallerVerificationCommand = (
-  env: ReleaseEnvironment,
-  artifact: ReleaseInstallerArtifact,
-): string => {
-  const fileName = artifact.publishedPath.split("/").at(-1) ?? artifact.publishedPath;
-  return [
-    `curl -fsSLO ${markdownCommandQuote(artifact.stableUrl)}`,
-    `curl -fsSLO ${markdownCommandQuote(`${artifact.stableUrl}.sig`)}`,
-    `curl -fsSLO ${markdownCommandQuote(`${artifact.stableUrl}.crt`)}`,
-    "cosign verify-blob \\",
-    `  --certificate-identity-regexp ${markdownCommandQuote(cosignCertificateIdentityRegexp(env))} \\`,
-    `  --certificate-oidc-issuer ${markdownCommandQuote(COSIGN_OIDC_ISSUER)} \\`,
-    `  --signature ${fileName}.sig \\`,
-    `  --certificate ${fileName}.crt \\`,
-    `  ${fileName}`,
-  ].join("\n");
-};
 
 const releaseBinaryVerificationNotes = (
   env: ReleaseEnvironment,
-  artifacts: ReadonlyArray<ReleaseBinarySignatureArtifact>,
+  binaries: ReadonlyArray<string>,
+  installers: ReadonlyArray<string>,
 ): string =>
   [
     "## Binary Verification",
     "",
-    "Each release binary is keyless-signed with cosign through GitHub Actions OIDC.",
+    "Each release binary is keyless-signed with cosign through GitHub Actions OIDC. Download the binary and its Sigstore bundle to the same directory, then verify with cosign v3.",
     "",
-    ...artifacts.flatMap((artifact) => [
-      `### ${artifact.binaryPath.split("/").at(-1)}`,
-      "",
-      `Signature: \`${artifact.signaturePath}\``,
-      `Certificate: \`${artifact.certificatePath}\``,
-      "",
-      "```bash",
-      renderBinaryVerificationCommand(env, artifact),
-      "```",
-      "",
-    ]),
-    "## Installer Script Verification",
-    "",
-    "The curl-pipe installer scripts are keyless-signed with detached signatures at the stable get.lando.dev URLs.",
-    "",
-    ...installerArtifacts.flatMap((artifact) => [
-      `### ${artifact.publishedPath.split("/").at(-1)}`,
-      "",
-      `Stable URL: \`${artifact.stableUrl}\``,
-      `Signature: \`${artifact.stableUrl}.sig\``,
-      `Certificate: \`${artifact.stableUrl}.crt\``,
-      "",
-      "```bash",
-      renderInstallerVerificationCommand(env, artifact),
-      "```",
-      "",
-    ]),
+    ...binaries.flatMap((path) => {
+      const fileName = basename(path);
+      return [
+        `### ${fileName}`,
+        "",
+        `Sigstore bundle: \`${releaseBundlePath(fileName)}\``,
+        "",
+        "```bash",
+        renderVerificationCommand(env, fileName),
+        "```",
+        "",
+      ];
+    }),
+    ...(installers.length === 0
+      ? []
+      : [
+          "## Install",
+          "",
+          "```sh",
+          `curl -fsSL ${markdownCommandQuote(`${releaseAssetBaseUrl(env)}/install.sh`)} | sh`,
+          "```",
+          "",
+          "```powershell",
+          `Invoke-RestMethod '${releaseAssetBaseUrl(env)}/install.ps1' | Invoke-Expression`,
+          "```",
+          "",
+          "## Installer Script Verification",
+          "",
+          ...installers.flatMap((path) => [
+            `### ${basename(path)}`,
+            "",
+            "```bash",
+            renderInstallerVerificationCommand(env, `${releaseAssetBaseUrl(env)}/${basename(path)}`),
+            "```",
+            "",
+          ]),
+        ]),
   ].join("\n");
 
 const releaseBinaryVerificationNotesScript = (
   env: ReleaseEnvironment,
-  artifacts: ReadonlyArray<ReleaseBinarySignatureArtifact>,
+  binaries: ReadonlyArray<string>,
+  installers: ReadonlyArray<string>,
 ): string =>
   [
     "mkdir -p dist",
     "cat > dist/release-notes.md <<'LANDO_RELEASE_NOTES'",
-    releaseBinaryVerificationNotes(env, artifacts),
+    releaseBinaryVerificationNotes(env, binaries, installers),
     "LANDO_RELEASE_NOTES",
   ].join("\n");
 
@@ -701,7 +596,7 @@ const releaseVersion = (env: ReleaseEnvironment): string =>
 
 const releaseLibraryArchivePath = (version: string): string => `./dist/lando-library-${version}.tgz`;
 
-type ReleaseManifestArtifactKind = "binary" | "library" | "installer" | "trust-root";
+type ReleaseManifestArtifactKind = "binary" | "library" | "installer";
 
 interface ReleaseManifestFileEntry {
   readonly path: string;
@@ -740,7 +635,7 @@ const releaseManifestFileEntry = (value: unknown, label: string): ReleaseManifes
 };
 
 const isReleaseManifestArtifactKind = (value: unknown): value is ReleaseManifestArtifactKind =>
-  value === "binary" || value === "library" || value === "installer" || value === "trust-root";
+  value === "binary" || value === "library" || value === "installer";
 
 const readReleaseManifest = async (
   manifestPath = "dist/release-artifacts.json",
@@ -831,8 +726,15 @@ export const releaseGitHubAssetPaths = async (
       const [name, entry] = requireReleaseManifestArtifact(manifest, releaseBinaryPath(platform), "binary");
       const sbom = requireReleaseManifestLinkedFile(name, entry, "sbom");
       const provenance = requireReleaseManifestLinkedFile(name, entry, "provenance");
-      assets.push(entry.path, `${entry.path}.sig`, `${entry.path}.crt`, sbom.path, provenance.path);
-      assets.push(`${provenance.path}.sig`, `${provenance.path}.crt`);
+      assets.push(entry.path, releaseBundlePath(entry.path), sbom.path, provenance.path);
+      assets.push(releaseBundlePath(provenance.path));
+    }
+    for (const path of releaseInstallerPaths(context)) {
+      const [name, entry] = requireReleaseManifestArtifact(manifest, path, "installer");
+      const sbom = requireReleaseManifestLinkedFile(name, entry, "sbom");
+      const provenance = requireReleaseManifestLinkedFile(name, entry, "provenance");
+      assets.push(entry.path, releaseBundlePath(entry.path), sbom.path, provenance.path);
+      assets.push(releaseBundlePath(provenance.path));
     }
   }
 
@@ -844,15 +746,14 @@ export const releaseGitHubAssetPaths = async (
     );
     const sbom = requireReleaseManifestLinkedFile(name, entry, "sbom");
     const provenance = requireReleaseManifestLinkedFile(name, entry, "provenance");
-    assets.push(entry.path, sbom.path, provenance.path, `${provenance.path}.sig`, `${provenance.path}.crt`);
+    assets.push(entry.path, sbom.path, provenance.path, releaseBundlePath(provenance.path));
   }
 
   assets.push(
     "dist/THIRD_PARTY_NOTICES.md",
-    "dist/SHA256SUMS",
+    CHECKSUM_PATH,
     "dist/SHA256SUMS.asc",
-    "dist/SHA256SUMS.sig",
-    "dist/SHA256SUMS.crt",
+    releaseBundlePath(CHECKSUM_PATH),
     "dist/SHA512SUMS",
     "dist/SHA512SUMS.asc",
     "dist/release-artifacts.json",
@@ -870,9 +771,8 @@ export const releaseGitHubAssetPaths = async (
     assets.push(
       "plugins/service-lando/tomcat/LICENSE",
       "plugins/service-lando/tomcat/NOTICE",
-      "dist/update-manifest.json",
-      "dist/update-manifest.json.sig",
-      "dist/update-manifest.json.crt",
+      UPDATE_MANIFEST_PATH,
+      releaseBundlePath(UPDATE_MANIFEST_PATH),
       "dist/release-notes.md",
     );
   }
@@ -901,8 +801,19 @@ const githubReleaseScript = (env: ReleaseEnvironment, assets: ReadonlyArray<stri
     ...(assets.includes("dist/release-notes.md") ? ["--notes-file", "dist/release-notes.md"] : []),
     ...(targetSha === undefined ? [] : ["--target", targetSha]),
   ];
+  const identityRegexp = envValue(env, "LANDO_RELEASE_COSIGN_CERTIFICATE_IDENTITY_REGEXP");
   return [
     ...assets.map((asset) => `test -f ${shellQuote(asset)}`),
+    ...(assets.includes(UPDATE_MANIFEST_PATH)
+      ? [
+          renderShellCommand([
+            "bun",
+            resolve(import.meta.dirname, "release-signatures.ts"),
+            UPDATE_MANIFEST_PATH,
+            ...(identityRegexp === undefined ? [] : [identityRegexp]),
+          ]),
+        ]
+      : []),
     createArgs.map(shellQuote).join(" "),
   ].join("\n");
 };
@@ -912,8 +823,7 @@ const releaseSbomArtifacts = (context: ReleaseStageContext, version: string): Re
   if (context.target !== "library") {
     artifacts.push(
       ...releasePlatformsForContext(context).map((platform) => `binary:${releaseBinaryPath(platform)}`),
-      ...installerArtifacts.map((artifact) => `installer:${artifact.publishedPath}`),
-      ...installerTrustRootArtifacts.map((artifact) => `trust-root:${artifact.publishedPath}`),
+      ...releaseInstallerPaths(context).map((path) => `installer:${path}`),
     );
   }
   if (context.target !== "binary") artifacts.push(`library:${releaseLibraryArchivePath(version)}`);
@@ -965,14 +875,6 @@ const releaseProvenanceFiles = (context: ReleaseStageContext): ReadonlyArray<str
   });
 };
 
-const provenanceCosignCommands = (
-  env: ReleaseEnvironment,
-  files: ReadonlyArray<string>,
-): ReadonlyArray<ReadonlyArray<string>> =>
-  files.flatMap((provenancePath) =>
-    cosignSignAndVerifyBlobCommands(env, provenancePath, `${provenancePath}.sig`, `${provenancePath}.crt`),
-  );
-
 const windowsReleaseArtifactPaths = (platforms: ReadonlyArray<CiPlatform>): ReadonlyArray<string> =>
   platforms
     .filter((platform) => isWindowsCiPlatform(platform))
@@ -989,8 +891,7 @@ const windowsSigningCommands = (
   const certificateIdentityRegexp = cosignCertificateIdentityRegexp(env);
 
   return windowsReleaseArtifactPaths(platforms).flatMap((binaryPath) => {
-    const signaturePath = `${binaryPath}.sig`;
-    const certificatePath = `${binaryPath}.crt`;
+    const { sign, verify } = cosignBlobCommands(binaryPath, certificateIdentityRegexp);
     return [
       [
         "signtool",
@@ -1006,30 +907,9 @@ const windowsSigningCommands = (
         ...(certificatePassword === undefined ? [] : ["/p", certificatePassword]),
         binaryPath,
       ],
-      [
-        "cosign",
-        "sign-blob",
-        "--yes",
-        "--output-signature",
-        signaturePath,
-        "--output-certificate",
-        certificatePath,
-        binaryPath,
-      ],
+      sign,
       ["signtool", "verify", "/pa", "/v", binaryPath],
-      [
-        "cosign",
-        "verify-blob",
-        "--certificate-identity-regexp",
-        certificateIdentityRegexp,
-        "--certificate-oidc-issuer",
-        COSIGN_OIDC_ISSUER,
-        "--signature",
-        signaturePath,
-        "--certificate",
-        certificatePath,
-        binaryPath,
-      ],
+      verify,
     ];
   });
 };
@@ -1342,9 +1222,8 @@ const provenanceSbomStage: ReleaseStage = {
       return;
 
     const artifactFamily = artifactFamilyForStage(provenanceSbomStage, context.target);
-    const binarySignatureArtifacts = releaseBinarySignatureArtifacts(context);
-    const installerSignatureArtifacts =
-      context.target === "library" ? [] : releaseInstallerSignatureArtifacts();
+    const binaries = releaseBinaryPaths(context);
+    const installers = releaseInstallerPaths(context);
 
     await spawnCommands(
       context.runner,
@@ -1354,9 +1233,9 @@ const provenanceSbomStage: ReleaseStage = {
         summary: "cosign-sign and verify release checksum manifest",
         remediation: provenanceSbomStage.remediation,
       },
-      checksumCosignCommands(context.env),
+      cosignSignAndVerifyBlobCommands(context.env, [CHECKSUM_PATH]),
     );
-    if (binarySignatureArtifacts.length > 0) {
+    if (binaries.length > 0) {
       await spawnCommands(
         context.runner,
         {
@@ -1365,23 +1244,30 @@ const provenanceSbomStage: ReleaseStage = {
           summary: "cosign-sign and verify release binaries",
           remediation: provenanceSbomStage.remediation,
         },
-        binaryCosignCommands(context.env, binarySignatureArtifacts),
+        cosignSignAndVerifyBlobCommands(context.env, binaries),
       );
       await context.runner.shell({
         stageId: "13-provenance-sbom",
         artifactFamily,
         summary: "write release-note binary verification commands",
         remediation: provenanceSbomStage.remediation,
-        script: releaseBinaryVerificationNotesScript(context.env, binarySignatureArtifacts),
+        script: releaseBinaryVerificationNotesScript(context.env, binaries, installers),
       });
     }
-    if (installerSignatureArtifacts.length > 0) {
+    if (installers.length > 0) {
       await context.runner.shell({
         stageId: "13-provenance-sbom",
         artifactFamily,
-        summary: "stage installer scripts and trust roots",
+        summary: "render release installer scripts",
         remediation: provenanceSbomStage.remediation,
-        script: installerArtifactStagingScript(),
+        script: renderShellCommand([
+          "bun",
+          renderInstallersScriptPath,
+          releaseVersion(context.env),
+          "dist",
+          releaseAssetBaseUrl(context.env),
+          "dist",
+        ]),
       });
       await spawnCommands(
         context.runner,
@@ -1391,7 +1277,7 @@ const provenanceSbomStage: ReleaseStage = {
           summary: "cosign-sign and verify installer scripts",
           remediation: provenanceSbomStage.remediation,
         },
-        binaryCosignCommands(context.env, installerSignatureArtifacts),
+        cosignSignAndVerifyBlobCommands(context.env, installers),
       );
     }
     await context.runner.shell({
@@ -1417,7 +1303,7 @@ const provenanceSbomStage: ReleaseStage = {
         summary: "cosign-sign and verify SLSA provenance attestations",
         remediation: provenanceSbomStage.remediation,
       },
-      provenanceCosignCommands(context.env, releaseProvenanceFiles(context)),
+      cosignSignAndVerifyBlobCommands(context.env, releaseProvenanceFiles(context)),
     );
     context.logger("[release] generated and signed SLSA provenance attestations");
   },

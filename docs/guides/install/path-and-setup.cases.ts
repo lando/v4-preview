@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { chmod, lstat, mkdir, readdir, symlink } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
@@ -33,6 +33,113 @@ interface Finding {
 const warnings = (stdout: string): readonly Warning[] => JSON.parse(stdout).warnings;
 
 export const cases: readonly GuideCase[] = [
+  {
+    id: "setup-reports-the-recorded-shellenv-directory",
+    reason: "Setup and shellenv must point to the same install even when run from another executable.",
+    tags: ["install", "setup"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const data = join(context.testDir, "selected-data");
+        const directory = join(context.testDir, "installed");
+        const executable = join(directory, process.platform === "win32" ? "lando.exe" : "lando");
+        yield* Effect.promise(async () => {
+          await mkdir(join(data, "install"), { recursive: true });
+          await mkdir(directory);
+          await writeFile(executable, "existing file");
+          await writeFile(
+            join(data, "install", "record.json"),
+            JSON.stringify({ version: 1, data: { executable: { path: executable } } }),
+          );
+        });
+        const result = yield* context.runCli(setup, {
+          env: { ...options.env, LANDO_USER_DATA_ROOT: data },
+        });
+        expect(result.exitCode, result.stderr).toBe(0);
+        expect(JSON.parse(result.stdout)).toMatchObject({ result: { installDir: directory } });
+
+        const failure = yield* context.runCli(
+          setup.filter((arg) => arg !== "--format=json"),
+          {
+            env: { LANDO_USER_DATA_ROOT: data, LANDO_TLS_CA_CERTS: join(data, "missing.pem") },
+          },
+        );
+        expect(failure.exitCode).not.toBe(0);
+        expect(failure.stderr).toContain(`LANDO_INSTALL_DIR="${directory}"`);
+      }),
+  },
+  {
+    id: "shellenv-ignores-an-unreadable-install-record",
+    reason: "The install record is only a location hint. A broken record cannot block PATH setup.",
+    tags: ["install", "shellenv"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const data = join(context.testDir, "data-override");
+        yield* Effect.promise(async () => {
+          await mkdir(join(data, "install"), { recursive: true });
+          await writeFile(join(data, "install", "record.json"), "{");
+        });
+        const fallback = yield* context.runCli(["meta:shellenv", "--shell=posix"], {
+          env: { LANDO_USER_DATA_ROOT: data },
+        });
+        expect(fallback.exitCode).toBe(0);
+        expect(fallback.stdout).toContain(join(data, "bin"));
+      }),
+  },
+  {
+    id: "shellenv-refuses-path-separators-and-line-breaks",
+    reason: "Reject an unusable PATH entry before printing any shell commands.",
+    tags: ["install", "shellenv"],
+    layer: "scenario",
+    platforms: ["darwin", "linux"],
+    run: (context) =>
+      Effect.gen(function* () {
+        const data = join(context.testDir, "isolated-data");
+        const record = join(data, "install", "record.json");
+        yield* Effect.promise(() => mkdir(join(data, "install"), { recursive: true }));
+        for (const name of ["next:entry", "next\nentry", "next\rentry"]) {
+          const directory = join(context.testDir, name);
+          const defaultResult = yield* context.runCli(["meta:shellenv", "--shell=posix", "--format=json"], {
+            env: { LANDO_USER_DATA_ROOT: directory },
+          });
+          expect(defaultResult.exitCode).toBe(1);
+          expect(JSON.parse(defaultResult.stdout)).toMatchObject({
+            ok: false,
+            error: { _tag: "PathEnvironmentError" },
+          });
+          const path = join(directory, "lando");
+          yield* Effect.promise(async () => {
+            await mkdir(directory, { recursive: true });
+            await writeFile(path, "existing file");
+            await writeFile(record, JSON.stringify({ version: 1, data: { executable: { path } } }));
+          });
+          const recorded = yield* context.runCli(["meta:shellenv", "--shell=posix"], {
+            env: { LANDO_USER_DATA_ROOT: data },
+          });
+          expect(recorded.exitCode).toBe(1);
+          expect(recorded.stdout).toBe("");
+        }
+      }),
+  },
+  {
+    id: "install-refuses-source",
+    reason: "Only a compiled executable can install itself.",
+    tags: ["install"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const directory = join(context.testDir, "install-target");
+        const result = yield* context.runCli(["meta:install", "--dir", directory, "--format=json"]);
+        expect(result.exitCode).toBe(1);
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          command: "meta:install",
+          ok: false,
+          error: { _tag: "UpdatePermissionError" },
+        });
+        expect(yield* Effect.promise(() => Bun.file(join(directory, "lando")).exists())).toBe(false);
+      }),
+  },
   {
     id: "setup-global-ignore-warning",
     reason:

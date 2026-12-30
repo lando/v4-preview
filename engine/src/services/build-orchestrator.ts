@@ -140,6 +140,7 @@ export const layer = Layer.effect(
             (yield* bucket.get.pipe(mapFailures((cause) => buildResultsError(provider.id, cause))))
               ?.results ?? [];
           const buildSecrets = yield* openBuildSecrets(secretResolver, plan);
+          const completed = new Set<string>();
           const buildBatch = (batch: ReadonlyArray<ServicePlan>) =>
             Effect.forEach(
               batch,
@@ -162,25 +163,35 @@ export const layer = Layer.effect(
                   cachedArtifacts,
                   activity,
                   artifacts,
-                }),
+                }).pipe(Effect.tap(() => Effect.sync(() => completed.add(service.name)))),
               { concurrency: 2 },
             );
           const built = yield* Effect.forEach(buildWaves(Object.values(targets), plan.services), buildBatch, {
             concurrency: 1,
           }).pipe(
             Effect.map((waves) => waves.flat()),
-            // The first missing secret ends the phase, so name what the other images need as well.
+            // The first missing secret ends the phase, so name what the other images need as well. One that
+            // still has to be pulled counts too: whether it would be built is unknown until then.
             reportAllUnavailable(
               Effect.suspend(() => {
-                const withSecrets = Object.values(targets).filter(
-                  (service) => (service.buildSecrets?.length ?? 0) > 0,
+                const needsSecrets = (service: ServicePlan) => (service.buildSecrets?.length ?? 0) > 0;
+                const waiting = Object.values(targets).filter(
+                  (service) => needsSecrets(service) && !completed.has(service.name),
                 );
                 return refresh
-                  ? buildSecrets.unavailable(withSecrets)
+                  ? buildSecrets.unavailable(waiting)
                   : projectArtifacts(
                       { provider, plan, app, stateStore, storeKey },
-                      new Set(withSecrets.map(({ name }) => name)),
-                    ).pipe(Effect.flatMap(({ builds }) => buildSecrets.unavailable(builds)));
+                      new Set(
+                        Object.values(plan.services)
+                          .filter(needsSecrets)
+                          .map(({ name }) => name),
+                      ),
+                    ).pipe(
+                      Effect.flatMap(({ reused }) =>
+                        buildSecrets.unavailable(waiting.filter(({ name }) => !reused.has(name))),
+                      ),
+                    );
               }),
             ),
           );

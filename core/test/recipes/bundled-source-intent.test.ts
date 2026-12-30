@@ -32,7 +32,7 @@ test.each([
       worker: true,
       scheduler: true,
     },
-    site: "variants.0.config.services.worker.type",
+    site: "variants.0.when",
   },
   {
     id: "drupal",
@@ -88,10 +88,11 @@ test.each([
       expect(loaded.document.tooling?.["drupal-scaffold"]).toBeUndefined();
     }
     if (id === "laravel") {
-      expect(getAtPath(value, ["variants", 0, "config", "services", "worker", "type"])).toBe(
-        "php:{{ recipe.php }}",
+      expect(getAtPath(value, ["variants", 0, "when"])).toBe("{{ recipe.worker }}");
+      expect(getAtPath(value, ["services", "appserver", "type"])).toBe("php:{{ recipe.php }}");
+      expect(loaded.document.services?.[ServiceName.make("worker")]?.from).toBe(
+        ServiceName.make("appserver"),
       );
-      expect(loaded.document.services?.[ServiceName.make("worker")]?.type).toBe(`php:${options.php}`);
       expect(loaded.document.services?.[ServiceName.make("appserver")]?.schedule).toEqual([
         {
           name: "laravel-scheduler",

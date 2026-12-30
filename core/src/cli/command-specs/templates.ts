@@ -234,7 +234,12 @@ const prepareCommand = Effect.fnUntraced(function* (input: unknown, operation: T
   const { cwd } = yield* CliInvocation;
   const describing = operation === "describe" || flags.describe === true;
   const fromFile = describing ? {} : yield* templateAnswersFile(flags, cwd, commandId);
-  const acquired = yield* acquire(located, { cwd, home: homedir(), describing });
+  const acquired = yield* acquire(located, {
+    cwd,
+    home: homedir(),
+    describing,
+    humanOutput: !isMachineResultFormat(commandResultFormat(input)),
+  });
   const { destination, named } = yield* bindTemplateTokens(acquired.questions.known, tokens, commandId);
   const dryRun = operation === "validate" || flags["dry-run"] === true;
   const approve = stringFlag(flags, "approve");

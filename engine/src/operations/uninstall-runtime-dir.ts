@@ -16,14 +16,11 @@ import {
   resolveManagedRuntimeTeardown,
   terminateManagedPause,
 } from "@lando/container-runtime/podman/managed-runtime-dir";
-import { isErrnoCode } from "@lando/sdk/errors";
+import { UninstallRelocatedStorageError, isErrnoCode } from "@lando/sdk/errors";
 import { runProbe } from "@lando/sdk/probe";
 import { Duration, Effect } from "effect";
 
-import {
-  UninstallRelocatedStorageError,
-  inspectUninstallStorage,
-} from "../install/relocated-storage-refusal";
+import { inspectUninstallStorage } from "../install/relocated-storage-refusal";
 import { inspectManagedDirState } from "../install/uninstall-runtime";
 import { leftoverUninstallRuntimeDirError } from "./uninstall-runtime-error";
 

@@ -71,3 +71,56 @@ test("includes dropped-alias conflicts from the command catalog", () => {
     }),
   );
 });
+
+test("reports matched and unknown disablePlugins names through the doctor redactor", () => {
+  const findings = pluginCatalogChecks(
+    { commands: [], matchedDisables: new Set(["known"]) },
+    (value) => value.replace("secret", "***"),
+    { disablePlugins: ["known", "secret"] },
+  );
+  expect(findings).toMatchObject([
+    { subject: "known", status: "pass", severity: "info", context: { tag: "PluginDisabled" } },
+    { subject: "***", status: "warn", severity: "warn", context: { tag: "UnknownDisabledPlugin" } },
+  ]);
+  expect(JSON.stringify(findings)).not.toContain("secret");
+  expect(findings[1]?.solutions[0]?.description).toContain("disablePlugins");
+});
+
+test("reports truncation even when every retained user manifest finding is covered", () => {
+  const diagnostics = Array.from({ length: 100 }, (_, i) => ({
+    _tag: "PluginManifestError",
+    message: `Broken ${i}`,
+    remediation: "Repair.",
+    loser: { source: "user" as const, pluginName: `broken-${i}` },
+  }));
+  const check = (diagnosticsTruncated: boolean) =>
+    pluginCatalogChecks({ commands: [], diagnostics, diagnosticsTruncated }, (value) => value, {
+      userManifestCovered: true,
+    });
+  expect(check(false)).toEqual([]);
+  expect(check(true)).toMatchObject([
+    {
+      name: "plugin-catalog-truncated",
+      status: "warn",
+      context: { message: expect.stringContaining("100") },
+    },
+  ]);
+});
+
+test.each([100, 101])("reports overflow for %d dropped aliases only when diagnostics were lost", (count) => {
+  const commands = Array.from({ length: count }, (_, i) => {
+    const id = `example:inspect-${i}`;
+    return {
+      id,
+      pluginName: "@example/test",
+      source: "user" as const,
+      descriptor: { id, summary: "Inspect.", aliases: ["start"] },
+      load: async () => {
+        throw new Error("must not load");
+      },
+    };
+  });
+  const findings = pluginCatalogChecks({ commands }, (v) => v);
+  expect(findings.filter((f) => f.name === "plugin-catalog")).toHaveLength(100);
+  expect(findings.some((f) => f.name === "plugin-catalog-truncated")).toBe(count > 100);
+});

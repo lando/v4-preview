@@ -11,6 +11,7 @@ import * as BunFileSystem from "../../src/services/file-system.ts";
 let root = "";
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "lando-service-field-ownership-"));
+  await writeFile(join(root, "Dockerfile"), "FROM alpine:3\n");
 });
 afterEach(async () => {
   await rm(root, { recursive: true, force: true });
@@ -98,7 +99,7 @@ describe("service field ownership (allowOverride and framework)", () => {
   });
 
   test.each(["echo", "none"])("rejects Go framework %s with Go-specific remediation", async (framework) => {
-    const violations = await lint(`    type: go:1.23\n    framework: ${framework}\n`);
+    const violations = await lint(`    type: go:1.27\n    framework: ${framework}\n`);
     expect(violations).toEqual([
       expect.objectContaining({
         path: ["services", "web", "framework"],

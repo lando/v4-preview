@@ -717,3 +717,67 @@ test.each([
   expect(refused).toEqual(["post-start:0: asks for ", "post-stop:0: asks for events.post-stop.0"]);
   expect({ host, asked: questions.length }).toEqual({ host: ["echo step"], asked });
 });
+
+describe("a task that uses this computer and a container", () => {
+  const region = "ASK_ONCE_REGION";
+  beforeEach(() => {
+    process.env[region] = "north";
+  });
+  afterEach(() => {
+    delete process.env[region];
+  });
+  const container = { service: "web", cmd: "echo {{ env.ASK_ONCE_REGION }}" };
+  test.each([
+    [
+      "a variable",
+      { ...container, vars: { v: { sh: "echo v", service: ":host" } } },
+      {},
+      "tooling.mixed.vars.v.sh",
+    ],
+    [
+      "a step",
+      { service: "web", cmds: [{ cmd: "echo h", service: ":host" }, container.cmd] },
+      {},
+      "tooling.mixed.cmds.0",
+    ],
+    ["a hook", container, { "pre-mixed": [{ cmd: "echo h", service: ":host" }] }, "events.pre-mixed.0"],
+    [
+      "an input",
+      {
+        flags: { on: { default: ":host" } },
+        cmds: [
+          { cmd: "echo h", service: "{{ flags.on }}" },
+          { service: "web", cmd: container.cmd },
+        ],
+      },
+      {},
+      "tooling.mixed.cmds.0",
+    ],
+  ])(
+    "%s on the host is in the same question as the container's variables",
+    async (_label, task, events, host) => {
+      await Bun.write(join(project, ".lando.yml"), app({}, { tooling: { mixed: task }, events }));
+      const { questions, decide } = person();
+      const approved = await makeMachine(project, { decide, skipsGate: true }).start(["mixed"], {
+        events: false,
+      });
+      expect(approved.refused).toEqual([]);
+      expect(approved.host).toHaveLength(1);
+      expect(questions).toHaveLength(1);
+      expect(questions[0]?.paths).toHaveLength(2);
+      expect(questions[0]?.paths).toContain(host);
+      expect(questions[0]?.text).toContain(`Read ${region} from your environment`);
+
+      const script = person(false);
+      const refused = await makeMachine(project, { decide: script.decide, skipsGate: true }).start(
+        ["mixed"],
+        {
+          events: false,
+        },
+      );
+      expect(refused.host).toEqual([]);
+      expect(refused.asked).toHaveLength(2);
+      expect(refused.asked).toContain(host);
+    },
+  );
+});

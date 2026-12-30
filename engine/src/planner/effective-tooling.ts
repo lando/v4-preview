@@ -30,6 +30,7 @@ const ToolingPlan = Schema.Struct({
   internalNames: Schema.Array(Schema.String),
   connectionClients: Schema.Record(Schema.String, ServiceName),
   provenance: ToolingProvenance,
+  collisions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
   launcherServices: Schema.optionalKey(LauncherServiceFacts),
 }).check(
   Schema.makeFilter(
@@ -60,6 +61,7 @@ const provenanceForPlan = (plan: AppPlanBase): ToolingProvenance => {
 /** Effective tasks with the provenance and internal names recorded beside them. */
 export interface ToolingTaskSet {
   readonly tasks: EffectiveTooling;
+  readonly collisions?: Readonly<Record<string, readonly string[]>>;
   readonly provenance: ToolingProvenance;
   readonly internalNames: readonly string[];
 }
@@ -69,6 +71,7 @@ export const toolingTaskSetForPlan = (plan: AppPlanBase): ToolingTaskSet => {
   const value = toolingPlanFor(plan);
   return {
     tasks: value?.tasks ?? {},
+    ...(value?.version === 2 && value.collisions !== undefined ? { collisions: value.collisions } : {}),
     provenance: value?.version === 2 ? value.provenance : {},
     internalNames: value?.internalNames ?? [],
   };
@@ -104,6 +107,7 @@ export const launcherServicesForPlan = (plan: AppPlanBase): LauncherServiceFacts
 };
 
 export interface ToolingPlanOptions {
+  readonly collisions?: ToolingTaskSet["collisions"];
   readonly connectionClients?: Readonly<Record<string, ServiceName>>;
   readonly provenance?: ToolingProvenance;
   readonly internalNames?: readonly string[];
@@ -121,6 +125,9 @@ export const attachEffectiveTooling = <Plan extends AppPlanBase>(
     [TOOLING_PLAN_KEY]: {
       version: 2,
       tasks: tooling,
+      ...(options.collisions && Object.keys(options.collisions).length > 0
+        ? { collisions: options.collisions }
+        : {}),
       internalNames: [...(options.internalNames ?? [])],
       connectionClients: options.connectionClients ?? {},
       ...(options.launcherServices === undefined ? {} : { launcherServices: options.launcherServices }),

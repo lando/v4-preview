@@ -50,6 +50,7 @@ import {
   createPluginCommandCatalog,
 } from "./plugin-command-catalog";
 import type { PluginCommandDiagnostic } from "./plugin-command-diagnostic";
+import { withPluginCommandState } from "./plugin-command-state";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 import { withPluginInvocationConsent } from "./plugin-invocation-consent";
 import { pluginOwnedCliFlagError, pluginOwnedCommandInputFromArgv } from "./plugin-owned-command-input";
@@ -68,6 +69,7 @@ const PLUGIN_OWNED_COMMAND_ID = /^[a-z][a-z0-9-]*(:[a-z][a-z0-9-]*)+$/u;
 export const isPluginOwnedCommandId = (token: string): boolean => PLUGIN_OWNED_COMMAND_ID.test(token);
 
 export interface RunPluginOwnedCommandOptions {
+  readonly pluginName?: string;
   readonly context?: CliInvocationContext;
   readonly io?: RendererIO;
   readonly stdin?: CommandStdioStdin;
@@ -77,6 +79,7 @@ export interface RunPluginOwnedCommandOptions {
 }
 
 export interface PluginOwnedCommandEffectOptions {
+  readonly pluginName?: string;
   readonly stdin?: CommandStdioStdin;
   readonly stdinStream?: ReadableStream<Uint8Array>;
   readonly stdoutIsTTY?: boolean;
@@ -121,7 +124,10 @@ const compiledPluginOptions = (spec: ExecutableCommandSpec, options: RunPluginOw
 type InvokedPluginCommand<A, E, R> = Pick<
   ExecutableCommandSpec<A, E, R>,
   "id" | "summary" | "flags" | "args" | "run"
-> & { readonly destructive?: DestructivePolicy };
+> & {
+  readonly bootstrap?: ExecutableCommandSpec<A, E, R>["bootstrap"];
+  readonly destructive?: DestructivePolicy;
+};
 
 const collectPluginOwnedSensitiveTokens = (
   spec: Pick<ExecutableCommandSpec, "flags" | "args">,
@@ -135,6 +141,7 @@ const withGrantedStdio = Effect.fnUntraced(function* <A, E, R>(
   spec: InvokedPluginCommand<A, E, R>,
   input: ExecutableCommandInput,
   {
+    pluginName,
     redactionTokens,
     ...grantOptions
   }: PluginOwnedCommandEffectOptions & {
@@ -167,8 +174,12 @@ const withGrantedStdio = Effect.fnUntraced(function* <A, E, R>(
   // command does not read as data.
   // The interaction service still requires a terminal for the question and its answer.
   const canAsk = !(yield* isUnattendedOutput(resultFormat));
+  const invoke =
+    pluginName === undefined
+      ? () => spec.run(grantedInput)
+      : () => withPluginCommandState(pluginName, spec.run(grantedInput), spec.bootstrap);
   return yield* withRunOutput(
-    withPluginInvocationConsent(() => spec.run(grantedInput), {
+    withPluginInvocationConsent(invoke, {
       command: spec,
       flags: input.flags,
       canAsk,
@@ -184,6 +195,7 @@ export const pluginOwnedCommandEffect = <A, E, R>(
     ExecutableCommandSpec<A, E, R>,
     "id" | "summary" | "flags" | "args" | "strict" | "run" | "render" | "redactionTokens" | "completion"
   > & {
+    readonly bootstrap?: ExecutableCommandSpec<A, E, R>["bootstrap"];
     readonly resultSchema?: ExecutableCommandSpec<A, E, R>["resultSchema"];
     readonly destructive?: DestructivePolicy;
   },
@@ -323,7 +335,10 @@ const runPluginOwnedCommand = (
               timestamp: DateTime.nowUnsafe(),
             });
         }
-        return yield* withGrantedStdio(spec, normalizedInput, stdio);
+        return yield* withGrantedStdio(spec, normalizedInput, {
+          ...stdio,
+          ...(options.pluginName === undefined ? {} : { pluginName: options.pluginName }),
+        });
       });
       const cwd = options.context?.cwd ?? (await Effect.runPromise(discoveryCwd()));
       const snapshot = createInvocationSnapshot(
@@ -410,6 +425,7 @@ const dispatchPluginOwnedCommand = async (
   if (await emitJsonListModeIfRequested(selections, spec.resultSchema, catalog.context)) return "dispatched";
   const notice = commandDescriptorNotice(row.descriptor, token);
   await runPluginOwnedCommand(spec, tokens, {
+    pluginName: row.pluginName,
     selections,
     ...(catalog.context === undefined ? {} : { context: catalog.context, io: catalog.context.io }),
     ...(signal === undefined ? {} : { signal }),
@@ -418,7 +434,7 @@ const dispatchPluginOwnedCommand = async (
   return "dispatched";
 };
 
-/** Discovery unavailable or a failed load: report it, unless a close spelling belongs to a command. */
+/** Discovery unavailable or a failed load: report it, unless local guidance applies. */
 export const dispatchPluginUnavailable = async (input: {
   readonly token: string;
   readonly row: PluginCommandRow | { readonly unavailable: PluginCommandDiagnostic };
@@ -428,8 +444,8 @@ export const dispatchPluginUnavailable = async (input: {
   readonly payloadStdout?: boolean;
 }): Promise<"unknown" | "dispatched"> => {
   const { token, row, tokens, catalog, selections, payloadStdout } = input;
-  // Failed discovery cannot claim a typo of a command that does not need plugins.
-  if ("unavailable" in row && (await catalog.hasCloseSpelling([token, ...tokens.argv]))) return "unknown";
+  // Failed discovery cannot claim a known collision or a typo of a local command.
+  if ("unavailable" in row && (await catalog.hasLocalGuidance([token, ...tokens.argv]))) return "unknown";
   await renderPluginOwnedPreCommandFailure({
     commandId: "unavailable" in row ? token : row.id,
     error: "unavailable" in row ? row.unavailable : row.loadError,

@@ -21,16 +21,17 @@ import { bundledPluginModules } from "../composition.ts";
 import { AppPluginRoot, resolveAtPinnedApp } from "./app-plugin-root.ts";
 import { resolveGraphCommands } from "./command-contributions.ts";
 import type { PluginImplementation } from "./implementation-identity.ts";
-import { loadInstalledPluginImplementation } from "./installed-plugin-loader.ts";
+import { isPluginImplementationRace, loadInstalledPluginImplementation } from "./installed-plugin-loader.ts";
 
 export { pluginCommandCandidates } from "./command-contributions.ts";
 
 import {
   PluginManifestResolution,
+  type ResolvedPluginManifests,
   resolvePluginManifests,
   samePluginSelection,
 } from "./manifest-resolution.ts";
-import { type ManifestDiagnostic, selectPluginManifests } from "./manifest-selection.ts";
+import { CatalogDiagnostics, type ManifestDiagnostic, selectPluginManifests } from "./manifest-selection.ts";
 import { type PluginCapabilityIndexError, makePluginCapabilityIndex } from "./module-set.ts";
 import { type DiscoveredPlugin, systemPluginsFromModules } from "./plugin-discovery.ts";
 import type { PluginPackageRoot } from "./plugin-package-root.ts";
@@ -71,6 +72,8 @@ export interface GraphCommandCandidate {
 
 export interface PluginContributionGraphShape {
   readonly diagnostics?: readonly ManifestDiagnostic[];
+  readonly diagnosticsTruncated?: boolean;
+  readonly matchedDisables?: ReadonlySet<string>;
   readonly plugins: ReadonlyArray<LoadedPluginContribution>;
   readonly globalPlugins: ReadonlyArray<LoadedPluginContribution>;
   readonly certificateAuthorities: ReadonlyArray<GraphCertificateAuthorityCandidate>;
@@ -144,12 +147,12 @@ export class PluginContributionGraph extends Context.Service<
               ...(modules[index] === undefined ? {} : { entry: modules[index] }),
             }))
           : [];
-        const validationDiagnostics: ManifestDiagnostic[] = [];
+        const diagnostics = new CatalogDiagnostics();
         const explicit = policy.manifests.map(
           (input): LoadedPluginContribution =>
             Result.match(validateResolvedPlugin(input), {
               onFailure: (cause) => {
-                validationDiagnostics.push({
+                diagnostics.push({
                   _tag: cause._tag,
                   message: cause.message,
                   remediation: cause.remediation,
@@ -180,55 +183,72 @@ export class PluginContributionGraph extends Context.Service<
             disable: policy.discovery.disable,
           });
         const resolveAt = (cwd: string) => resolveSelection(discoverAppPlugins ? { cwd } : {});
-        const selected = Option.isSome(appScope)
-          ? yield* resolveAtPinnedApp(appScope.value, (appRoot) => resolveSelection({ appRoot }))
+        const pinnedSelection = Option.map(appScope, (scope) =>
+          resolveAtPinnedApp(scope, (appRoot) => resolveSelection({ appRoot })),
+        );
+        let selected = Option.isSome(pinnedSelection)
+          ? yield* pinnedSelection.value
           : Option.isSome(suppliedResolution)
             ? suppliedResolution.value
             : yield* resolveAt(policy.cwd);
-        const diagnostics = [...validationDiagnostics, ...selected.diagnostics].slice(0, 100);
-        const loadedPlugins = yield* Effect.forEach(
-          [
-            ...selected.plugins,
-            ...selected.globalPlugins.filter((plugin) => !selected.plugins.includes(plugin)),
-          ],
-          (plugin) => {
-            const loaded = [...explicit, ...bundled].find(
-              (entry) => entry.source === plugin.source && entry.manifest.name === plugin.manifest.name,
-            );
-            if (loaded !== undefined) return Effect.succeed({ ...loaded, manifest: plugin.manifest });
-            const packageRoot = plugin.packageRoot;
-            if (packageRoot === undefined) return Effect.succeed(plugin);
-            return Effect.tryPromise({
-              try: async (): Promise<LoadedPluginContribution> => {
-                const imported = await loadInstalledPluginImplementation(packageRoot, plugin.manifest);
-                return {
-                  ...plugin,
-                  implementation: imported.implementation,
-                  implementationStable: imported.stable,
-                  ...(imported.value === undefined ? {} : { module: imported.value }),
-                };
-              },
-              catch: (cause) =>
-                cause instanceof PluginLoadError
-                  ? cause
-                  : new PluginLoadError({
-                      message: `Failed to load plugin ${String(plugin.manifest.name)}: ${String(cause)}`,
-                      pluginName: String(plugin.manifest.name),
-                      remediation: "Repair the plugin entry.",
-                    }),
-            }).pipe(
-              Effect.catch((loadFailure) => {
-                diagnostics.push({
-                  _tag: loadFailure._tag,
-                  message: loadFailure.message,
-                  remediation: loadFailure.remediation,
-                  loser: { pluginName: String(plugin.manifest.name), source: plugin.source },
-                });
-                return Effect.succeed({ ...plugin, loadFailure });
-              }),
-            );
-          },
-        );
+        const loadPlugins = (selection: Pick<ResolvedPluginManifests, "plugins" | "globalPlugins">) =>
+          Effect.forEach(
+            [
+              ...selection.plugins,
+              ...selection.globalPlugins.filter((plugin) => !selection.plugins.includes(plugin)),
+            ],
+            (plugin): Effect.Effect<LoadedPluginContribution> => {
+              const loaded = [...explicit, ...bundled].find(
+                (entry) => entry.source === plugin.source && entry.manifest.name === plugin.manifest.name,
+              );
+              if (loaded !== undefined) return Effect.succeed({ ...loaded, manifest: plugin.manifest });
+              const packageRoot = plugin.packageRoot;
+              if (packageRoot === undefined) return Effect.succeed(plugin);
+              return Effect.tryPromise({
+                try: async (): Promise<LoadedPluginContribution> => {
+                  const imported = await loadInstalledPluginImplementation(packageRoot, plugin.manifest);
+                  return {
+                    ...plugin,
+                    implementation: imported.implementation,
+                    implementationStable: imported.stable,
+                    ...(imported.value === undefined ? {} : { module: imported.value }),
+                  };
+                },
+                catch: (cause) =>
+                  cause instanceof PluginLoadError
+                    ? cause
+                    : new PluginLoadError({
+                        message: `Failed to load plugin ${String(plugin.manifest.name)}: ${String(cause)}`,
+                        pluginName: String(plugin.manifest.name),
+                        remediation: "Repair the plugin entry.",
+                      }),
+              }).pipe(Effect.catch((loadFailure) => Effect.succeed({ ...plugin, loadFailure })));
+            },
+          );
+        let loadedPlugins = yield* loadPlugins(selected);
+        if (loadedPlugins.some((plugin) => plugin.loadFailure !== undefined)) {
+          const refreshed = yield* Option.getOrElse(pinnedSelection, selected.refresh);
+          if (
+            !samePluginSelection(selected.plugins, refreshed.plugins) ||
+            !samePluginSelection(selected.globalPlugins, refreshed.globalPlugins) ||
+            loadedPlugins.some(
+              ({ loadFailure }) => loadFailure !== undefined && isPluginImplementationRace(loadFailure),
+            )
+          ) {
+            selected = { ...selected, ...refreshed };
+            loadedPlugins = yield* loadPlugins(selected);
+          }
+        }
+        diagnostics.append(selected);
+        for (const { manifest, source, loadFailure } of loadedPlugins) {
+          if (loadFailure === undefined) continue;
+          diagnostics.push({
+            _tag: loadFailure._tag,
+            message: loadFailure.message,
+            remediation: loadFailure.remediation,
+            loser: { pluginName: String(manifest.name), source },
+          });
+        }
         const merged = loadedPlugins.filter((plugin) =>
           selected.plugins.some((entry) => entry.manifest === plugin.manifest),
         );
@@ -236,12 +256,14 @@ export class PluginContributionGraph extends Context.Service<
           selected.globalPlugins.some((entry) => entry.manifest === plugin.manifest),
         );
         const resolvedCommands = resolveGraphCommands(merged, selected.commands);
+        diagnostics.append(resolvedCommands);
         const graph: PluginContributionGraphShape = {
           plugins: merged,
           globalPlugins,
           certificateAuthorities: [...rawCandidates, ...pluginCertificateAuthorities(merged)],
           commands: resolvedCommands.commands,
-          diagnostics: [...diagnostics, ...resolvedCommands.diagnostics].slice(0, 100),
+          matchedDisables: selected.matchedDisables,
+          ...diagnostics,
           hostContext: rawContext,
           ...(discoverAppPlugins
             ? {

@@ -11,6 +11,7 @@ import * as BunFileSystem from "../../src/services/file-system.ts";
 test("lint warns once at each expired stock PHP setting, even when workers inherit it", async () => {
   const root = await mkdtemp(join(tmpdir(), "lando-php-eol-"));
   try {
+    await writeFile(join(root, "Dockerfile"), "FROM php:8.1\n");
     await writeFile(
       join(root, ".lando.yml"),
       `name: php-eol

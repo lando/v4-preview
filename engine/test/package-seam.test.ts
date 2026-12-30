@@ -179,6 +179,10 @@ describe("Engine package seam", () => {
     expect(workspaceDevDependencies).toEqual([["@lando/service-lando", "workspace:*"]]);
     expect(workspacePeerDependencies).toEqual([]);
     expect(runtimeDependencies).toEqual([
+      // Sigstore checks signed updates in process, so users never install cosign.
+      ["@sigstore/bundle", expect.stringMatching(/^5\./)],
+      ["@sigstore/protobuf-specs", expect.stringMatching(/^0\.5\./)],
+      ["@sigstore/verify", expect.stringMatching(/^4\./)],
       ["effect", "catalog:"],
       ["jsonc-parser", "3.3.1"],
       // The range moves with dependency updates; the seam only requires semver 7 at runtime.

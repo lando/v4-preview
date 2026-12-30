@@ -21,19 +21,49 @@ const identities = [
 ] as const;
 
 describe("mergeLandofiles", () => {
+  const assignments = (value: unknown) => ({
+    services: { web: { environment: value, labels: value, build: { args: value } } },
+    tooling: { check: { env: value, vars: { captured: { sh: "echo data", env: value } } } },
+    toolingDefaults: { env: value },
+  });
+  test.each([
+    [
+      { A: "1", B: "old" },
+      { B: "new", C: "x=y" },
+    ],
+    [{ A: "1", B: "old" }, ["B=new", "C=x=y"]],
+    [["A=1", "B=old"], { B: "new", C: "x=y" }],
+    [
+      ["A=1", "B=old"],
+      ["B=new", "C=x=y"],
+    ],
+  ] as const)("merges service and tooling assignments by name (%j with %j)", (base, local) => {
+    expect(mergeLandofiles([assignments(base), assignments(local)])).toEqual(
+      assignments({ A: "1", B: "new", C: "x=y" }),
+    );
+  });
+
+  test("an empty map inherits assignments, while explicit replacement and reset discard them", () => {
+    const base = assignments(["A=1"]);
+    expect(mergeLandofiles([base, assignments({})])).toEqual(assignments({ A: "1" }));
+    expect(mergeLandofiles([base, assignments([])])).toEqual(assignments([]));
+    expect(mergeLandofiles([base, assignments(override(["B=2"]))])).toEqual(assignments(["B=2"]));
+    expect(mergeLandofiles([base, assignments({ A: reset() })])).toEqual(assignments({}));
+  });
+
   test("replaces tooling cmds when a local layer overrides one of several services", () => {
     // Given inherited steps targeting different services.
     const base = {
       tooling: {
         test: {
           cmds: [
-            { service: "a", cmd: "old-a" },
+            { service: "a", cmd: "old-a", env: ["LOWER=old"] },
             { service: "b", cmd: "b" },
           ],
         },
       },
     };
-    const local = { tooling: { test: { cmds: [{ service: "a", cmd: "new-a" }] } } };
+    const local = { tooling: { test: { cmds: [{ service: "a", cmd: "new-a", env: { UPPER: "new" } }] } } };
     // When a local layer supplies its step list.
     const result = mergeLandofiles([base, local]);
     // Then only the local steps remain.

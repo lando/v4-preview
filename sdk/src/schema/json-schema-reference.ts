@@ -580,7 +580,9 @@ export const renderSchemaReferenceMarkdown = <S extends SchemaLike>(
         const policy =
           rule.kind === "replace"
             ? "Replace wholesale"
-            : `Keyed by ${rule.identity}; unkeyed entries replace; matches ${rule.onMatch}`;
+            : rule.kind === "assignments"
+              ? "Merge by name in map or list form"
+              : `Keyed by ${rule.identity}; unkeyed entries replace; matches ${rule.onMatch}`;
         lines.push(`| ${codeValue(path)} | ${policy} |`);
       }
       lines.push("");

@@ -1,31 +1,21 @@
-// allow: SIZE_OK — one ordered filesystem lifecycle; independent phases would lose the preservation proof.
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { lstat, mkdir, readFile, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { decodeInstallRecord } from "@lando/engine/install/record";
-import { update } from "@lando/engine/operations/update";
-import { ProcessRunner, Telemetry } from "@lando/sdk/services";
-import * as StateStoreLayer from "@lando/state-store/service";
 import { Effect, Schema } from "effect";
+import { prepareLifecycleDistribution } from "../../../scripts/install-lifecycle-journey-install.ts";
 import {
-  checksumVerifierFor,
-  createFakeGpg,
-  createReleaseFixture,
-  fetcherForSelfUpdate,
-  fileUrl,
+  assertLifecycleExecutable,
+  buildLifecycleCandidate,
+  exerciseLifecycleReplacement,
+} from "../../../scripts/install-lifecycle-journey-update.ts";
+import { compileCliTo } from "../_support/compiled-cli.ts";
+import {
   makeTempRoot,
-  manifestWithBinary,
-  noopProcessRunner,
-  noopTelemetry,
-  runCli,
-  runInstaller,
+  runLifecycleChild,
   sandboxUninstallIo,
-  sha256,
   tempRoots,
-  textBytes,
   uninstall,
-  verifierFor,
-  withoutHostRuntimes,
 } from "./install-lifecycle-support.ts";
 
 const DryRunEnvelope = Schema.fromJsonString(
@@ -45,11 +35,29 @@ const DryRunEnvelope = Schema.fromJsonString(
   }),
 );
 
-afterEach(async () => {
+afterAll(async () => {
   await Promise.all(tempRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-describe("hostile Lando 3 lifecycle", () => {
+describe.skipIf(process.platform === "win32")("hostile Lando 3 lifecycle", () => {
+  const initialVersion = "4.0.0-lifecycle.1";
+  let binary: string;
+  let build: Awaited<ReturnType<typeof buildLifecycleCandidate>>;
+  beforeAll(async () => {
+    const root = await makeTempRoot();
+    binary = join(root, "lando");
+    await compileCliTo(binary, { ...process.env, LANDO_RELEASE_VERSION: initialVersion });
+    build = await buildLifecycleCandidate(
+      async (id, argv) => {
+        const result = await runLifecycleChild(argv, process.env);
+        expect(result.exitCode, `${id}: ${result.stderr}`).toBe(0);
+        return result.stdout;
+      },
+      root,
+      initialVersion,
+    );
+  }, 120_000);
+
   test.each(["regular", "symlink"] as const)(
     "preserves a %s Lando 3 install across the Lando 4 lifecycle",
     async (kind) => {
@@ -65,7 +73,7 @@ describe("hostile Lando 3 lifecycle", () => {
       const recordPath = join(dataRoot, "install", "record.json");
       const legacyState = join(legacyDir, ".lando");
       const profilePath = join(root, ".profile");
-      const profileBytes = textBytes(
+      const profileBytes = Buffer.from(
         '# >>> LANDO shellenv >>>\nexport PATH="/legacy/lando/bin:$PATH"\n# <<< LANDO shellenv <<<\nexport USER_AUTHORED=keep\n',
       );
       await mkdir(legacyDir);
@@ -115,48 +123,39 @@ describe("hostile Lando 3 lifecycle", () => {
         LANDO_USER_DATA_ROOT: dataRoot,
         LANDO_USER_CACHE_ROOT: cacheRoot,
         LANDO_USER_CONF_ROOT: confRoot,
+        LANDO_SYSTEM_PLUGIN_ROOT: join(root, "system-plugins"),
         LANDO_SHELL_PROFILE: profilePath,
         PATH: join(root, "no-host-runtimes"),
         // shellenv prints the syntax of $SHELL; this journey reads POSIX.
         SHELL: "/bin/sh",
       };
+      const shellenvCmd = [process.execPath, join(import.meta.dirname, "../../bin/lando.ts"), "shellenv"];
 
       // When (phase 1) installing in a separate directory through the real POSIX installer.
-      const fixture = await createReleaseFixture(root);
-      const fixtureBytes = await readFile(fixture.binaryPath);
-      const { gpgPath, logPath } = await createFakeGpg(root);
-      const installed = await runInstaller({
-        HOME: root,
+      const fixture = await prepareLifecycleDistribution(binary, root, initialVersion);
+      const installed = await runLifecycleChild(fixture.argv, {
+        ...env,
+        ...fixture.env,
         LANDO_INSTALL_DIR: installDir,
-        LANDO_USER_DATA_ROOT: dataRoot,
-        GPG_LOG: logPath,
-        LANDO_INSTALL_GPG: gpgPath,
-        LANDO_INSTALL_MANIFEST_URL: fileUrl(fixture.manifestPath),
-        LANDO_INSTALL_OS: "Linux",
-        LANDO_INSTALL_ARCH: "x86_64",
-        LANDO_INSTALL_LIBC: "glibc",
+        PATH: `${legacyDir}:${process.env.PATH ?? ""}`,
       });
       // Then only the recorded Lando 4 executable is published.
-      expect(installed).toMatchObject({ exitCode: 0, stderr: "" });
+      expect(installed.exitCode, installed.stderr).toBe(0);
+      assertLifecycleExecutable(recordPath, destination, fixture.sha256);
       expect((await lstat(destination)).isFile()).toBe(true);
       expect((await lstat(destination)).mode & 0o777).toBe(0o755);
-      expect(await readFile(destination)).toEqual(fixtureBytes);
       const record = await Effect.runPromise(
         decodeInstallRecord(await readFile(recordPath, "utf8"), recordPath),
       );
-      expect(record.data.executable).toMatchObject({
+      expect(record.data.executable).toEqual({
         path: destination,
-        sha256: sha256(fixtureBytes),
-        size: fixtureBytes.length,
-        channel: "stable",
-        platform: "linux-x64",
+        builds: [{ version: initialVersion, sha256: fixture.sha256, size: Bun.file(binary).size }],
       });
       expect((await lstat(recordPath)).mode & 0o777).toBe(0o600);
-      expect((await readdir(installDir)).sort()).toEqual(["lando"]);
       await assertLegacyUnchanged(before, "install");
 
       // When (phase 2) shellenv reads the real install record.
-      const shellenv = await runCli(["shellenv"], env);
+      const shellenv = await runLifecycleChild(shellenvCmd, env);
       // Then PATH uses the recorded directory, not the default.
       expect(shellenv.exitCode).toBe(0);
       expect(shellenv.stdout).toContain("export LANDO_USER_DATA_ROOT=");
@@ -165,7 +164,7 @@ describe("hostile Lando 3 lifecycle", () => {
       await assertLegacyUnchanged(before, "shellenv");
 
       // When (phase 3) the real CLI plans a dry-run without host runtimes on PATH.
-      const dryRun = await runCli(["uninstall", "--dry-run", "--format=json"], env);
+      const dryRun = await runLifecycleChild([destination, "uninstall", "--dry-run", "--format=json"], env);
       // Then the machine envelope names only the owned binary.
       expect(dryRun.exitCode, dryRun.stderr || dryRun.stdout).toBe(0);
       const envelope = Schema.decodeUnknownSync(DryRunEnvelope)(dryRun.stdout);
@@ -179,65 +178,25 @@ describe("hostile Lando 3 lifecycle", () => {
       expect(envelope.result.steps.some((step) => step.target === legacyPath)).toBe(false);
       await assertLegacyUnchanged(before, "dry-run");
 
-      // When (phase 4) an offline update replaces the explicitly recorded executable.
-      const binaryBytes = textBytes("new-binary");
-      const binarySha = sha256(binaryBytes);
-      const manifest = manifestWithBinary({
-        binarySha,
-        binarySize: binaryBytes.length,
-        platform: "linux-x64",
-      });
-      const execs: unknown[] = [];
-      const updated = await Effect.runPromise(
-        update({
-          channel: "stable",
-          only: "core",
-          currentVersion: "4.2.0",
-          fetchManifestBytes: fetcherForSelfUpdate({
-            manifest,
-            binaryBytes,
-            checksumsText: `${binarySha}  ./dist/lando-linux-x64\n`,
-          }),
-          verifyManifestSignature: verifierFor(),
-          verifyChecksumSignature: checksumVerifierFor(),
-          updateStatePath: join(dataRoot, "update-manifest-state.json"),
-          selfUpdate: {
-            installRecordFile: join(dataRoot, "install", "record.json"),
-            platform: "linux",
-            arch: "x64",
-            argv: [destination, "update"],
-            env: { PATH: "/usr/bin" },
-            execve: (input) =>
-              Effect.sync(() => {
-                execs.push(input);
-              }),
-          },
-        }).pipe(
-          Effect.provideService(ProcessRunner, ProcessRunner.of(noopProcessRunner)),
-          Effect.provideService(Telemetry, Telemetry.of(noopTelemetry)),
-          Effect.provide(StateStoreLayer.layer),
-        ),
+      // When (phase 4) the replacement is interrupted, retried, rolled back, and reapplied.
+      const foreignBackup = join(installDir, "lando.bak");
+      await writeFile(foreignBackup, "unmanaged backup");
+      await exerciseLifecycleReplacement(
+        async (id, argv, expected) => {
+          const result = await runLifecycleChild(argv, env);
+          if (expected === "killed") expect(result.signal, result.stderr).toBe("SIGKILL");
+          else expect(result.exitCode, `${id}: ${result.stderr}`).toBe(0);
+          await assertLegacyUnchanged(before, id);
+          return result.stdout;
+        },
+        { installed: destination, recordFile: recordPath },
+        build,
       );
-      // Then the swap, backup, refreshed proof and re-exec all target Lando 4.
-      expect(updated).toMatchObject({ updatedCore: true, coreUpdateAvailable: true });
-      expect(await readFile(destination, "utf8")).toBe("new-binary");
-      expect(await readFile(`${destination}.bak`)).toEqual(fixtureBytes);
       await expect(lstat(join(legacyDir, "lando.bak"))).rejects.toMatchObject({ code: "ENOENT" });
-      const refreshed = await Effect.runPromise(
-        decodeInstallRecord(await readFile(recordPath, "utf8"), recordPath),
-      );
-      expect(refreshed.data.executable).toMatchObject({
-        path: destination,
-        sha256: sha256(binaryBytes),
-        size: binaryBytes.length,
-      });
       expect((await lstat(recordPath)).mode & 0o777).toBe(0o600);
-      expect(execs).toHaveLength(1);
-      expect(execs[0]).toMatchObject({ path: destination });
-      await assertLegacyUnchanged(before, "update");
 
       // When (phase 5) shellenv consults the refreshed proof.
-      const afterUpdate = await runCli(["shellenv"], env);
+      const afterUpdate = await runLifecycleChild(shellenvCmd, env);
       // Then it still exports the recorded directory.
       expect(afterUpdate.exitCode).toBe(0);
       expect(afterUpdate.stdout).toContain("export LANDO_USER_DATA_ROOT=");
@@ -245,14 +204,13 @@ describe("hostile Lando 3 lifecycle", () => {
       expect(afterUpdate.stdout).not.toContain(join(dataRoot, "bin"));
       await assertLegacyUnchanged(before, "shellenv-after-update");
 
-      await withoutHostRuntimes(async (seams) => {
+      {
         const options = {
           yes: true,
           userDataRoot: dataRoot,
           userCacheRoot: cacheRoot,
           userConfRoot: confRoot,
           ...sandboxUninstallIo(root),
-          ...seams,
           reportFallbackDir: root,
         };
         // When (phase 6) uninstall executes with every host teardown seam inert.
@@ -272,10 +230,10 @@ describe("hostile Lando 3 lifecycle", () => {
         );
         await expect(lstat(destination)).rejects.toMatchObject({ code: "ENOENT" });
         await expect(lstat(recordPath)).rejects.toMatchObject({ code: "ENOENT" });
-        expect(await readFile(`${destination}.bak`)).toEqual(fixtureBytes);
+        expect(await readFile(foreignBackup, "utf8")).toBe("unmanaged backup");
         const remaining = ["lando.bak"];
         expect((await readdir(installDir)).sort()).toEqual(remaining);
-        expect(await readFile(profilePath)).toEqual(Buffer.from(profileBytes));
+        expect(await readFile(profilePath)).toEqual(profileBytes);
         await assertLegacyUnchanged(before, "uninstall");
 
         // When (phase 7) the exact same uninstall runs again.
@@ -286,10 +244,10 @@ describe("hostile Lando 3 lifecycle", () => {
         expect(again.steps.find((step) => step.id === "install-record")?.status).toBe("skipped");
         expect((await readdir(installDir)).sort()).toEqual(remaining);
         await assertLegacyUnchanged(before, "uninstall-again");
-      });
+      }
 
       // When (phase 8) shellenv runs without an install record.
-      const fallback = await runCli(["shellenv"], env);
+      const fallback = await runLifecycleChild(shellenvCmd, env);
       // Then it stops exporting the formerly recorded directory.
       expect(fallback.exitCode).toBe(0);
       expect(fallback.stdout).not.toContain(installDir);

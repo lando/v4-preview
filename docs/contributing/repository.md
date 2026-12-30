@@ -80,6 +80,10 @@ Foreground scratch apps have scoped cleanup; detached scratch apps have their
 own lifecycle. Do not assume every scratch app disappears when a command exits.
 The implementation lives in [`engine/src/scratch-app/`](../../engine/src/scratch-app/).
 
+### Recover a Workspace request
+
+The Workspaces controller lives in [`engine/src/workspaces/`](../../engine/src/workspaces/), with recovery coverage in [`engine/test/workspaces/`](../../engine/test/workspaces/) and public shapes in [`sdk/src/schema/workspace.ts`](../../sdk/src/schema/workspace.ts). Read [Recover a Workspace request](./workspaces.md) before writing a CLI command, SSH peer, or agent tool that carries requests and receipts for it.
+
 ### Change how builds record and reuse work
 
 `BuildOrchestrator` and its helpers live in [`engine/src/services/`](../../engine/src/services/), in the `build-*` modules. Three boundaries there are easy to cross by accident:
@@ -195,6 +199,24 @@ never mentions. Put it in a hidden step or a test-only scenario so readers
 don't see it. Tests that call internal modules directly stay in the owning
 package's `test/` tree. See
 [put a feature's tests in its home guide](./guide-authoring.md#put-a-features-tests-in-its-home-guide).
+
+## Measure Lando 3 conversion on public apps
+
+Run this from the repository root to count conversions and group blockers in a
+pinned sample of public Lando 3 apps:
+
+```bash
+bun run scripts/report-lando3-apps.ts --public --lint
+```
+
+The report caches only the pinned Landofiles outside the checkout. It counts
+unavailable apps separately and never runs project code. Planning lint checks
+the converted Landofiles without the rest of the project. Add `--show-paths`
+to see the pinned GitHub locations.
+
+To compare a change, use the same manifest on both branches. Run the command
+with `--format=json` on each branch and compare the outcomes and blocker counts.
+Check that both runs scanned the same sample before comparing rates.
 
 ## Format and lint
 

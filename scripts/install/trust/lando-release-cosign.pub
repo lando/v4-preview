@@ -1,4 +1,0 @@
------BEGIN PUBLIC KEY-----
-Lando release installer cosign trust root placeholder used by publication tests.
-Replace with the active project release public key.
------END PUBLIC KEY-----

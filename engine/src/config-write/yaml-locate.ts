@@ -16,6 +16,7 @@ import {
 } from "@lando/sdk/yaml";
 import { Result } from "effect";
 import { type UnsupportedEdit, unsupported } from "./unsupported-edit.ts";
+import { editConfigInstruction, replacementSuggestion } from "./write-advice.ts";
 import { aliasRefusal, mergeSource } from "./yaml-reference.ts";
 import { headerEnd } from "./yaml-value-header.ts";
 
@@ -152,8 +153,10 @@ export const locateYamlEdit = (
               reason: "merged-key",
               path,
               message: `The mapping's merge keys supply this value from \`${source}\`. ${last && operation === "unset" ? "Removing it would leave the merged value in effect." : "Editing below it would replace the entire inherited value."}`,
-              suggestion: (command) =>
-                `Set \`${formatValidationIssuePath(path)}\` as a whole instead, or edit the merge source with \`${command} edit\`.`,
+              suggestion: (advice) =>
+                advice.local
+                  ? `${replacementSuggestion(advice, path)} ${editConfigInstruction(advice)} to change the merge source.`
+                  : `Set \`${formatValidationIssuePath(path)}\` as a whole instead, or edit the merge source with \`${advice.configCommand} edit\`.`,
             });
         }
         members = scope.entries;

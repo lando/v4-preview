@@ -10,8 +10,8 @@ import { makeSubscriberRegistrationClosure } from "@lando/engine/lifecycle/subsc
 import { publishHostShellWarnings } from "@lando/engine/operations/host-shell-warnings";
 import { plannedServiceArtifact } from "@lando/engine/operations/planned-service-artifact";
 import {
-  effectiveToolingForPlan,
-  toolingSourceResolverForPlan,
+  toolingSourceResolverForResolution,
+  toolingTaskSetForPlan,
 } from "@lando/engine/planner/effective-tooling";
 import { readEventCommandInputs } from "@lando/engine/planner/event-command-inputs";
 import { projectFileSnapshotFor } from "@lando/engine/planner/project-file-snapshot";
@@ -225,15 +225,16 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
         wholeTokenValues: planValues.wholeToken,
       });
   const provenance = provenanceOf(landofile);
+  const tooling = toolingTaskSetForPlan(plan);
   const entries = yield* Effect.sync(() =>
     compileInspectedAppCommands({
       landofile: landofile.document,
       provenance,
       sourcePath: plan.metadata.source,
       inspection,
-      effectiveTooling: effectiveToolingForPlan(plan),
+      effectiveTooling: tooling.tasks,
       plan,
-      toolingSource: toolingSourceResolverForPlan(plan),
+      toolingSource: toolingSourceResolverForResolution(tooling, plan.metadata.source),
       redact: redactor.redactString,
     }),
   );
@@ -301,6 +302,7 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
     sourceScripts: fingerprintsFromInspection(inspection),
     recordedDataName,
     landofile: landofile.document,
+    toolingCollisions: tooling.collisions,
     services: Object.values(plan.services).map(({ name }) => name),
     provenance,
     entries,

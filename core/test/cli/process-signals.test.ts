@@ -7,6 +7,10 @@ import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 
 const fixture = join(import.meta.dirname, "fixtures/process-signals.ts");
 type Execution = "source" | "compiled";
+// First launch of a new executable can be slow on Intel macOS runners.
+const needsWarmup = (execution: Execution) => execution === "compiled" && process.platform === "darwin";
+const fixtureTimeout = (execution: Execution) => (needsWarmup(execution) ? 30_000 : 10_000);
+
 let compiledRoot: string | undefined;
 let compiled: Promise<string> | undefined;
 const compiledFixture = (): Promise<string> => {
@@ -53,8 +57,8 @@ const events = (root: string): Recorded[] => {
     return [];
   }
 };
-const waitFor = async (root: string, event: string, child: Bun.Subprocess) => {
-  const deadline = performance.now() + 10000;
+const waitForEvent = async (root: string, event: string, child: Bun.Subprocess, timeoutMs: number) => {
+  const deadline = performance.now() + timeoutMs;
   while (performance.now() < deadline) {
     const found = events(root).find((item) => item.event === event);
     if (found !== undefined) return found;
@@ -111,15 +115,17 @@ const withFixture = async (
     terminal === undefined
       ? Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])
       : Promise.resolve([]);
+  let timedOut = false;
   const deadline = setTimeout(() => {
     if (child.exitCode === null && child.signalCode === null) {
+      timedOut = true;
       if (shell === "loop" || shell === "background") {
         try {
           process.kill(-child.pid, "SIGKILL");
         } catch {}
       } else child.kill("SIGKILL");
     }
-  }, 10000);
+  }, fixtureTimeout(execution));
   try {
     await run(root, child, terminal, output);
     await Promise.race([
@@ -129,12 +135,14 @@ const withFixture = async (
       }),
     ]);
   } catch (error) {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      const diagnostics = (await output).join("\n");
-      if (diagnostics.length > 0)
-        throw new Error(`${String(error)}\nOwned fixture: ${diagnostics.slice(-6000)}`, { cause: error });
-    }
-    throw error;
+    const diagnostics =
+      child.exitCode !== null || child.signalCode !== null ? (await output).join("\n").trim() : "";
+    if (!timedOut && !diagnostics) throw error;
+    const timeout = timedOut
+      ? `${execution} ${mode} fixture timed out after ${fixtureTimeout(execution)}ms\n`
+      : "";
+    const detail = diagnostics ? `\nOwned fixture: ${diagnostics.slice(-6000)}` : "";
+    throw new Error(`${timeout}${String(error)}${detail}`, { cause: error });
   } finally {
     clearTimeout(deadline);
     if (child.exitCode === null && child.signalCode === null) {
@@ -155,16 +163,30 @@ for (const execution of process.platform === "win32"
   ? (["source"] as const)
   : (["source", "compiled"] as const)) {
   describe(`${execution} signal lifetime`, () => {
-    if (execution === "compiled")
-      beforeAll(async () => {
-        await compiledFixture();
-      }, 60_000);
+    const timeoutMs = fixtureTimeout(execution);
+    const testTimeout = timeoutMs + 5_000;
+    const warmUp = needsWarmup(execution);
+    const waitFor = (root: string, event: string, child: Bun.Subprocess) =>
+      waitForEvent(root, event, child, timeoutMs);
     const withChild = (
       mode: string,
       run: Parameters<typeof withFixture>[2],
       shell?: Parameters<typeof withFixture>[3],
       pty = false,
     ) => withFixture(execution, mode, run, shell, pty);
+    if (execution === "compiled")
+      beforeAll(
+        async () => {
+          await compiledFixture();
+          if (warmUp) {
+            await withChild("complete", async (root, child) => {
+              expect(await child.exited).toBe(7);
+              expect(events(root).some(({ event }) => event === "ready")).toBe(true);
+            });
+          }
+        },
+        60_000 + (warmUp ? testTimeout : 0),
+      );
     const posix = test.skipIf(process.platform === "win32");
 
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
@@ -191,7 +213,7 @@ for (const execution of process.platform === "win32"
             });
           });
         },
-        15000,
+        testTimeout,
       );
     }
 
@@ -214,7 +236,7 @@ for (const execution of process.platform === "win32"
           expect(stdout).toBe("");
         });
       },
-      15000,
+      testTimeout,
     );
 
     for (const mode of ["boot", "boot-cleanup-error"] as const) {
@@ -246,7 +268,7 @@ for (const execution of process.platform === "win32"
             }
           });
         },
-        15000,
+        testTimeout,
       );
     }
 
@@ -267,7 +289,7 @@ for (const execution of process.platform === "win32"
           true,
         );
       },
-      15000,
+      testTimeout,
     );
 
     posix(
@@ -289,7 +311,7 @@ for (const execution of process.platform === "win32"
           expect(events(root).at(-1)?.event).toBe("rendered");
         });
       },
-      15000,
+      testTimeout,
     );
 
     for (const [mode, readyEvent] of [
@@ -308,7 +330,7 @@ for (const execution of process.platform === "win32"
             expect(events(root).find((item) => item.event === "runtime-finalized")?.value).toBe("Success");
           });
         },
-        15000,
+        testTimeout,
       );
     }
 
@@ -330,7 +352,7 @@ for (const execution of process.platform === "win32"
           "ignore",
         );
       },
-      15000,
+      testTimeout,
     );
 
     posix(
@@ -369,7 +391,7 @@ for (const execution of process.platform === "win32"
           true,
         );
       },
-      15000,
+      testTimeout,
     );
 
     posix(
@@ -388,17 +410,21 @@ for (const execution of process.platform === "win32"
           expect(JSON.stringify(rendered)).not.toContain("private-signal-token");
         });
       },
-      15000,
+      testTimeout,
     );
 
-    test("normal completion keeps the command completion exit code", async () => {
-      await withChild("complete", async (root, child) => {
-        await child.exited;
-        expect(child.signalCode).toBeNull();
-        expect(child.exitCode).toBe(7);
-        expect(events(root).at(-1)?.value).toMatchObject({ stdout: "completed\n" });
-      });
-    }, 15000);
+    test(
+      "normal completion keeps the command completion exit code",
+      async () => {
+        await withChild("complete", async (root, child) => {
+          await child.exited;
+          expect(child.signalCode).toBeNull();
+          expect(child.exitCode).toBe(7);
+          expect(events(root).at(-1)?.value).toMatchObject({ stdout: "completed\n" });
+        });
+      },
+      testTimeout,
+    );
 
     for (const [shell, signal] of [
       ["nohup", "SIGHUP"],
@@ -423,7 +449,7 @@ for (const execution of process.platform === "win32"
             shell,
           );
         },
-        15000,
+        testTimeout,
       );
     }
 
@@ -442,7 +468,7 @@ for (const execution of process.platform === "win32"
             expect(events(root).find((item) => item.event === "abort")?.value).toBe(signal);
           });
         },
-        15000,
+        testTimeout,
       );
     }
   });

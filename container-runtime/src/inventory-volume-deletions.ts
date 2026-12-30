@@ -1,3 +1,4 @@
+import { mapFailures } from "@lando/sdk/command-result";
 import { type AppliedStateVersionError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { type AbsolutePath, type AppId, LANDO_DATA_ROOT_LABEL, planAppIdentity } from "@lando/sdk/schema";
 import { type OwnedResourcesCleanupOptions, StateStore, VolumeReceipts } from "@lando/sdk/services";
@@ -11,47 +12,79 @@ import { ownershipFailure } from "./resource-ownership-inventory.ts";
 import {
   type SkippedVolume,
   type TeardownVolumeRuntime,
+  type VolumeDeletion,
   type VolumeDeletionCandidate,
   matchesSharedCache,
   protectedSkip,
+  skippedCacheRemoval,
+  skippedSharedCache,
   skippedVolume,
   snapshotVolumeDeletion,
 } from "./teardown-volumes.ts";
 import { STORAGE_SCOPE_LABEL, volumeClassFromLabels } from "./volume-classes.ts";
 import { GLOBAL_CACHE_OWNER, ownedVolumeLockTier, volumeOwnershipLabels } from "./volume-ownership.ts";
+import { teardownVolumeFailure } from "./volume-removal.ts";
+import { isVolumeCleanupPending, teardownRemovalEngine } from "./volume-removal-engine.ts";
 
 type Inventory = NonNullable<
   Effect.Success<ReturnType<ReturnType<typeof makeResourceOwnershipStore>["loadOwned"]>>
 >;
 
 /**
- * Observed absent at enumeration: settle the app volume's receipt under the key's exclusive lock
- * only after a fresh re-observation confirms it is still absent.
+ * Settle an inventory absence only after a fresh observation under the physical lock.
+ * A shared cache needs an exact generation from the bound journal, never an app's hint.
  */
 const settleAbsentInventoryVolume = Effect.fnUntraced(
-  function* (runtime: TeardownVolumeRuntime, root: AbsolutePath, nativeName: string) {
+  function* (runtime: TeardownVolumeRuntime, deletion: VolumeDeletion) {
+    const { name: nativeName, ownerRoot, shared, tier } = deletion;
     const state = yield* Effect.serviceOption(StateStore);
     const receipts = yield* Effect.serviceOption(VolumeReceipts);
-    if (Option.isNone(state) || Option.isNone(receipts)) return;
+    if (Option.isNone(receipts) && runtime.endpointNamespace === undefined) return "absent" as const;
+    if (Option.isNone(state)) return "unverified" as const;
     const key = yield* volumeCoordinationKey(
       { ...runtime, api: runtime, providerId: runtime.ctx.providerId },
       nativeName,
     );
-    if (key === undefined) return;
-    yield* withPhysicalVolumeLocks(
+    if (key === undefined) return "unverified" as const;
+    const volume = { coordinationKey: key, nativeName, ownerRoot };
+    return yield* withPhysicalVolumeLocks(
       state.value,
-      [{ key, name: nativeName, mode: "exclusive", resource: `volume ${nativeName}` }],
+      [{ key, name: nativeName, mode: "exclusive", ...(tier === undefined ? {} : { tier }) }],
       Effect.gen(function* () {
-        const response = yield* runtime.request({
-          method: "GET",
-          path: `/volumes/${encodeURIComponent(nativeName)}`,
-        });
-        if (response.status === 404)
-          yield* receipts.value.settleAbsent({ coordinationKey: key, nativeName, ownerRoot: root });
+        const engine = yield* teardownRemovalEngine(runtime, volume);
+        if (Option.isNone(receipts) || (shared && !engine.bound)) return "absent" as const;
+        const response = yield* engine.runtime
+          .request({ method: "GET", path: `/volumes/${encodeURIComponent(nativeName)}` })
+          .pipe(mapFailures((cause) => engine.refusal?.(cause) ?? cause));
+        if (response.status === 200) return skippedVolume(deletion, "volume changed after enumeration");
+        if (response.status !== 404) {
+          if (engine.refusal) return yield* engine.refusal();
+          return "unverified" as const;
+        }
+        const settle = !shared
+          ? receipts.value.settleAbsent(volume)
+          : engine.bound?.generation && engine.bound.ownerRoot === ownerRoot
+            ? receipts.value.settleGone({ ...volume, generation: engine.bound.generation, origin: "created" })
+            : undefined;
+        if (settle === undefined)
+          return skippedVolume(deletion, "the recovery record lacks the shared cache's owner or generation");
+        yield* engine.settle("absent", settle);
+        return "absent" as const;
       }),
     );
   },
-  (effect) => Effect.ignore(effect),
+  (effect, _runtime, volume) =>
+    effect.pipe(
+      Effect.catchTag("StateStoreError", () => Effect.succeed("unverified" as const)),
+      Effect.catchIf(
+        (error) => error._tag !== "VolumeOperationError" || error.operation !== "removeVolume",
+        () => Effect.succeed("unverified" as const),
+      ),
+      Effect.catchIf(
+        (error) => volume.shared && !isVolumeCleanupPending(error),
+        (error) => Effect.succeed(skippedCacheRemoval(volume, error)),
+      ),
+    ),
 );
 
 /**
@@ -171,15 +204,21 @@ export const planInventoryVolumeDeletions = Effect.fnUntraced(function* (input: 
       ),
     );
     switch (observed.kind) {
-      case "absent":
-        // A shared cache's receipt belongs to its class owner, and another app may recreate the
-        // volume outside this app's lock, so only an app volume's leftover receipt is retired.
-        if (shared) yield* input.store.retire(root, resource).pipe(Effect.catch(() => Effect.void));
-        else {
-          yield* settleAbsentInventoryVolume(volumeRuntime, root, resource.nativeName);
-          yield* input.store.retire(root, resource);
+      case "absent": {
+        const settlement = yield* settleAbsentInventoryVolume(volumeRuntime, volume);
+        if (settlement === "absent") {
+          const retire = input.store.retire(root, resource);
+          yield* shared ? retire.pipe(Effect.catch(() => Effect.void)) : retire;
+          break;
         }
+        if (settlement === "unverified" && !shared)
+          return yield* teardownVolumeFailure(
+            volumeRuntime.ctx,
+            `Could not confirm that volume ${resource.nativeName} is still absent.`,
+          );
+        skipped.push(settlement === "unverified" ? skippedCacheRemoval(volume) : settlement);
         break;
+      }
       case "candidate":
         if (covered) break;
         if (!candidates.some((candidate) => candidate.key === observed.candidate.key))
@@ -188,7 +227,7 @@ export const planInventoryVolumeDeletions = Effect.fnUntraced(function* (input: 
         break;
       case "unverified":
         if (covered) break;
-        if (shared) skipped.push(skippedVolume(volume, "shared cache ownership could not be verified"));
+        if (shared) skipped.push(skippedSharedCache(volume, resource.providerId, observed.labels));
         else {
           const labels: Readonly<Record<string, string>> = observed.labels;
           if (labels[LANDO_DATA_ROOT_LABEL] !== undefined && labels[LANDO_DATA_ROOT_LABEL] !== dataRoot)

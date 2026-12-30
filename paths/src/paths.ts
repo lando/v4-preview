@@ -207,11 +207,7 @@ export const runtimeLayoutPaths = (
 export const configEditRecoveryDir = (userDataRoot: string, platform = normalizeHostPlatform()): string =>
   joinFor(platform)(userDataRoot, "config-recovery");
 
-export const UPDATE_HANDOFF_NAMESPACE = "update-handoff";
-
-/** Durable deferred update receipts, discoverable before loading the runtime. */
-export const updateHandoffDir = (userDataRoot: string, platform = normalizeHostPlatform()): string =>
-  joinFor(platform)(userDataRoot, UPDATE_HANDOFF_NAMESPACE);
+export const PLUGIN_STATE_DIR_NAME = "plugin-state";
 
 /**
  * Cache directory for immutable digest-named network-trust CA bundles used by
@@ -263,7 +259,7 @@ export const makeLandoPathsFromRoots = (roots: LandoRoots, platform: HostPlatfor
     platform,
     // userData-scoped
     pluginsDir: j(userDataRoot, "plugins"),
-    pluginStateDir: (pluginId: string) => j(userDataRoot, "plugins", pluginId),
+    pluginStateDir: (pluginId: string) => j(userDataRoot, PLUGIN_STATE_DIR_NAME, pluginId),
     appPluginsDir: (appId: string) => j(userDataRoot, "apps", appId, "plugins"),
     binDir: j(userDataRoot, "bin"),
     installRecordFile: j(userDataRoot, "install", "record.json"),
@@ -277,6 +273,7 @@ export const makeLandoPathsFromRoots = (roots: LandoRoots, platform: HostPlatfor
       j(userDataRoot, "run", `${sanitizeAppName(appId)}-${appRootFingerprint(appRoot)}-${kind}-agent`),
     globalAppRoot: globalAppRootPath(userDataRoot, platform),
     snapshotsDir: j(userDataRoot, "snapshots"),
+    checkpointsDir: j(userDataRoot, "checkpoints"),
     ownerSnapshotsDir: (ownerKey: string) => j(userDataRoot, "snapshots", ownerKey),
     managedFileLedger: (appId: string) => managedFileLedgerPath(userDataRoot, appId, platform),
     scratchDir: j(userDataRoot, "scratch"),

@@ -109,6 +109,9 @@ export interface PullImageOptions<E = never> {
   readonly policy?: ArtifactPullPolicy;
   /** Image environment variables to return; no other variable leaves the inspect response. */
   readonly readEnv?: ReadonlyArray<string>;
+  readonly readCommand?: boolean;
+  /** Recheck the engine after local inspection, immediately before a registry pull. */
+  readonly beforePull?: Effect.Effect<void, E>;
   readonly publish?: (event: ImagePullProgressEvent) => Effect.Effect<void, E>;
 }
 
@@ -121,6 +124,7 @@ export const inspectRequest = (dialect: PullDialect, reference: string): EngineH
   };
 
 export interface PulledImage {
+  readonly command?: ReadonlyArray<string>;
   readonly ref: string;
   readonly digest?: string;
   readonly imageId?: string;
@@ -199,8 +203,7 @@ export const inspectImageId = (json: unknown): string | undefined => textField(j
 export const sameImageId = (left: string, right: string): boolean =>
   left.replace(/^sha256:/u, "") === right.replace(/^sha256:/u, "");
 
-const inspectEnv = (json: unknown, names: ReadonlyArray<string>): Readonly<Record<string, string>> => {
-  const config = typeof json === "object" && json !== null && "Config" in json ? json.Config : undefined;
+const inspectEnv = (config: unknown, names: ReadonlyArray<string>): Readonly<Record<string, string>> => {
   const entries =
     typeof config === "object" && config !== null && "Env" in config && Array.isArray(config.Env)
       ? config.Env
@@ -385,19 +388,23 @@ const pulledImage = (
   json: unknown,
   reference: string,
   inspect: NonNullable<PullDialect["inspect"]>,
-  readEnv: ReadonlyArray<string> | undefined,
+  { readEnv, readCommand }: Pick<PullImageOptions, "readEnv" | "readCommand">,
 ): PulledImage => {
   const digest = inspect.decodeDigest(json, reference);
   const imageId = inspectImageId(json);
+  const config = typeof json === "object" && json !== null && "Config" in json ? json.Config : undefined;
+  const command =
+    readCommand && typeof config === "object" && config !== null && "Cmd" in config ? config.Cmd : undefined;
   return {
     ref: reference,
     ...(digest === undefined ? {} : { digest }),
     ...(imageId === undefined ? {} : { imageId }),
-    ...(readEnv === undefined ? {} : { env: inspectEnv(json, readEnv) }),
+    ...(Array.isArray(command) && command.every((arg) => typeof arg === "string") ? { command } : {}),
+    ...(readEnv === undefined ? {} : { env: inspectEnv(config, readEnv) }),
   };
 };
 
-type LocalImageOptions = Pick<PullImageOptions, "ctx" | "dialect" | "platform" | "readEnv">;
+type LocalImageOptions = Pick<PullImageOptions, "ctx" | "dialect" | "platform" | "readEnv" | "readCommand">;
 
 /**
  * Reads the image the engine already has under `reference`; `undefined` when it has none, or has one
@@ -406,7 +413,7 @@ type LocalImageOptions = Pick<PullImageOptions, "ctx" | "dialect" | "platform" |
 const inspectLocalImage = Effect.fnUntraced(function* (
   api: EngineHttpApi,
   reference: string,
-  { ctx, dialect, platform, readEnv }: LocalImageOptions,
+  { ctx, dialect, platform, ...lookup }: LocalImageOptions,
   operation: "pullArtifact" | "findArtifact",
   redactor: ReturnType<typeof redactorFor>,
 ): Effect.fn.Return<
@@ -450,7 +457,7 @@ const inspectLocalImage = Effect.fnUntraced(function* (
     !(yield* localImageMatchesPlatform(request, { dialect, reference, inspect: decoded, pin }))
   )
     return undefined;
-  return pulledImage(decoded, reference, inspect, readEnv);
+  return pulledImage(decoded, reference, inspect, lookup);
 });
 
 /** The engine's copy of an image, or `undefined`. Never contacts a registry. */
@@ -534,6 +541,7 @@ export const pullImage = Effect.fn("RuntimeProvider.pull")(function* <E = never>
     }
   });
 
+  if (options.beforePull) yield* options.beforePull;
   if (api.stream !== undefined) {
     const decoder = new TextDecoder();
     const buffer = yield* Ref.make("");
@@ -594,5 +602,5 @@ export const pullImage = Effect.fn("RuntimeProvider.pull")(function* <E = never>
     message: "Container engine API returned malformed JSON.",
     details: redactResponseDetails(response, redactor),
   });
-  return pulledImage(decoded, reference, inspect, options.readEnv);
+  return pulledImage(decoded, reference, inspect, options);
 });

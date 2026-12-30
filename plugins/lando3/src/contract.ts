@@ -7,7 +7,12 @@
  * rewrite them into authoring expressions.
  */
 import type { LegacySourceSpan } from "@lando/sdk/landofile";
-import type { ConfigTranslateSourceId, LandofileLayer, RecipeSnapshot } from "@lando/sdk/schema";
+import type {
+  ConfigTranslateSourceId,
+  LandofileLayer,
+  RecipeSnapshot,
+  ServiceConfig,
+} from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { RecipeDecomposerFactory } from "@lando/sdk/services";
 
@@ -105,6 +110,8 @@ export interface Lando3Source {
   readonly layer: Lando3SourceLayer;
   readonly file: string;
   readonly value: MergedLegacyValue | undefined;
+  /** Whether a recipe file has comments to keep. */
+  readonly hasComments?: boolean;
 }
 
 /**
@@ -121,11 +128,19 @@ export interface Lando3TranslatorPorts {
 
 export type Lando3ServiceFacts = {
   readonly versions: readonly string[];
+  /** The version an unversioned type runs. */
+  readonly defaultVersion?: string;
+  /** The release `lts` runs. */
+  readonly lts?: string;
   readonly listener?: { readonly port: number; readonly variable?: string };
   readonly httpPort?: number;
   readonly appMountTarget?: string;
   readonly configTargets?: { readonly server?: string; readonly dir?: string; readonly php?: string };
   readonly composer?: ComposerFacts;
+  readonly phpExtensions?: (
+    version: string,
+    runtime: Pick<ServiceConfig, "image" | "build">,
+  ) => { readonly loaded: ReadonlySet<string>; readonly installable: readonly string[] } | undefined;
 };
 
 export type ComposerFacts = {

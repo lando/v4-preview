@@ -5,10 +5,11 @@ The sections below group guides without a PRD or User Story; they exist as capab
 documentation plus executable tests.
 
 `Status` is `Shipped` when the guide file exists on disk and `Planned` when the owning
-story has no guide on disk. `bun run check:guide-coverage` validates that every row names
-a valid status and an existing guide, and that every guide named as a feature's home in
-`scripts/guides/home-guides.ts` has a row here. The map also drives guide drift and
-affected-test selection, and a row needs a scenario that exercises its sources.
+story has no guide on disk. `bun run check:guide-coverage` checks the status of each
+five-column row and verifies that shipped guides exist. Each documentation or template
+home guide in `scripts/guides/home-guides.ts` needs a row here. Recipe rows are
+informational. The map also drives guide drift and affected-test selection. Each
+home guide needs a scenario that exercises its sources.
 
 | PRD | User Story | Feature | Guide Path | Status |
 |---|---|---|---|---|
@@ -88,9 +89,6 @@ affected-test selection, and a row needs a scenario that exercises its sources.
 | PRD-08 | US-144 | whole-file template engines: Lando + Mustache | `docs/guides/landofile/template-engines.mdx` | Shipped |
 | Templates | #2507 | Create project files from a bundled, local or files-only Git template | `docs/guides/cli/create-project.mdx` | Shipped |
 | Templates | #2510 | [Add a template to an existing project](./cli/create-project.mdx#add-a-template-to-an-existing-project) | `docs/guides/cli/create-project.mdx` | Shipped |
-| Templates | #2512 | [Create a Hugo site and add the Hugo recipe](../../templates/hugo/README.mdx) | `docs/guides/cli/create-project.mdx` | Shipped |
-| Templates | #2512 | [Add Redis to your app](../../templates/redis/README.mdx) | `docs/guides/cli/create-project.mdx` | Shipped |
-| Templates | #2512 | [Catch your app's mail with Mailpit](../../templates/mailpit/README.mdx) | `docs/guides/cli/create-project.mdx` | Shipped |
 | PRD-08 | US-145 | env overrides | `docs/guides/landofile/env-overrides.mdx` | Shipped |
 | PRD-08 | US-148 | `app:config:translate` command | `docs/guides/landofile/config-translate.mdx` | Shipped |
 | PRD-08 | US-195 | `app:config:lint` command, including numeric route HTTP binding | `docs/guides/landofile/config-lint.mdx` | Shipped |
@@ -176,9 +174,16 @@ End-to-end tutorials that exercise several capabilities at once.
 
 ## Bundled template guides
 
-| Template | Starter | Guide Path | Status |
-|---|---|---|---|
-| `node-postgres` | Node.js and PostgreSQL | `templates/node-postgres/README.mdx` | Shipped |
+| Template | Issue | Feature | Guide Path | Status |
+|---|---|---|---|---|
+| `drupal-module` | #2512 | Create a Drupal module | [`templates/drupal-module/README.mdx`](../../templates/drupal-module/README.mdx) | Shipped |
+| `hugo` | #2512 | Create a Hugo site and add the Hugo recipe | [`templates/hugo/README.mdx`](../../templates/hugo/README.mdx) | Shipped |
+| `mailpit` | #2512 | Catch your app's mail with Mailpit | [`templates/mailpit/README.mdx`](../../templates/mailpit/README.mdx) | Shipped |
+| `mean` | #2512 | Create a MEAN project | [`templates/mean/README.mdx`](../../templates/mean/README.mdx) | Shipped |
+| `node-postgres` | #2512 | Create a Node + Postgres project | [`templates/node-postgres/README.mdx`](../../templates/node-postgres/README.mdx) | Shipped |
+| `plugin` | #2512 | Create a Lando plugin | [`templates/plugin/README.mdx`](../../templates/plugin/README.mdx) | Shipped |
+| `rails` | #2512 | Create a Rails project | [`templates/rails/README.mdx`](../../templates/rails/README.mdx) | Shipped |
+| `redis` | #2512 | Add Redis to your app | [`templates/redis/README.mdx`](../../templates/redis/README.mdx) | Shipped |
 
 ## Recipe stacks (executable recipe READMEs, no PRD mapping)
 
@@ -342,7 +347,8 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | orphaned native snapshot inspection (`meta:snapshots:gc`) | `docs/guides/tooling/db-import-export.mdx` | Shipped |
 | - | - | streaming dumps through stdout and stdin (`db:export -`, `db:import -`, `db:seed -`) | `docs/guides/tooling/db-import-export.mdx` | Shipped |
 | - | - | resolve relative dump and snapshot source paths from the invocation directory | `docs/guides/tooling/db-import-export.mdx` | Shipped |
-| - | - | git worktree as its own app with a seeded database | `docs/guides/tooling/git-worktrees.mdx` | Shipped |
+| - | - | git worktree apps (`app:worktree:*`, `runtime.worktrees`): create, adopt, list, seed, and guarded removal | `docs/guides/tooling/git-worktrees.mdx` | Shipped |
+| - | - | app checkpoints (`app:checkpoint:*`): capture, list, restore, remove, and prune every data store together | `docs/guides/tooling/app-checkpoints.mdx` | Shipped |
 | L3-PARITY-07 | US-580 | app plan cache refresh | `docs/guides/cli/cache-refresh.mdx` | Shipped |
 | L3-PARITY-07 | US-580 | CLI verbosity, renderer modes, and debug output | `docs/guides/cli/verbosity-and-debug.mdx` | Shipped |
 | IR-GAPS-01 | US-618D1 | service-scoped rebuild and info | `docs/guides/landofile/lando3-transition-options.mdx` | Shipped |
@@ -360,6 +366,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | secret files: give a service a secret as a file | `docs/guides/config/secret-files.mdx` | Shipped |
 | - | - | build secrets: use a secret in an image build | `docs/guides/config/build-secrets.mdx` | Shipped |
 | - | - | secrets in tooling commands, event steps, and var commands | `docs/guides/config/secrets-in-commands.mdx` | Shipped |
+| - | - | project approval: what asks before a project uses your computer, `lando app:trust`, and `--trust-project` | `docs/guides/config/project-approval.mdx` | Shipped |
 | n/a | n/a | sign commits with the host gpg-agent | `docs/guides/subsystems/gpg-agent.mdx` | Shipped |
 | - | - | Typesense via Compose passthrough | `docs/guides/services/typesense.mdx` | Shipped |
 | - | - | FrankenPHP via Compose passthrough | `docs/guides/services/frankenphp.mdx` | Shipped |
@@ -377,3 +384,4 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | stream a production Drupal database into Lando, sanitize it, check custom tables and mail, log in with a one-time link, and repeat it with a tooling task | `docs/guides/recipes/drupal-production-copy.mdx` | Shipped |
 | - | - | tooling flags and args that ask for a missing value on a terminal | `docs/guides/tooling/flags-and-args.mdx` | Shipped |
 | - | - | deploy PHP apps with Deployer v8, local sshd rehearsal, atomic releases, and rollback | `docs/guides/tooling/php-deployer.mdx` | Shipped |
+| - | - | Storybook in its own Node service beside a Next.js app, with its own route and a static build | `docs/guides/services/node-storybook.mdx` | Shipped |

@@ -307,7 +307,7 @@ const suggestionForLeaf = (
 ): string | undefined => {
   const path = issue.path.map((segment) => (typeof segment === "number" ? segment : String(segment)));
   const repair = reasonSuggestion(issue, path, parsed);
-  if (repair !== undefined) return repair;
+  if (repair !== undefined || issue.kind === "key-name") return repair ?? issue.suggestion;
   const formatted = formatValidationIssuePath(path);
   const key = issue.path.at(-1);
   switch (issue._tag) {
@@ -328,6 +328,9 @@ const suggestionForLeaf = (
       return `Add the required "${key === undefined ? formatted : String(key)}" field.`;
     case "Type":
       return (
+        (formatted === "recipe" && typeof valueAtPath(parsed, path) === "string"
+          ? "Remove the recipe line. If you want to scaffold from a recipe, `lando init` writes the recipe block."
+          : undefined) ??
         issue.suggestion ??
         bareShellParameterSuggestion(literalSiteValue(parsed, path, authoredValueAt), path) ??
         planTimeTemplateSuggestion(expressionSiteValue(parsed, path)) ??

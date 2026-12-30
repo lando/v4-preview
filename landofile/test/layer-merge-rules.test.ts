@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { emitLandofileYaml, override } from "@lando/sdk/landofile";
 import { ServiceName } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import {
@@ -10,8 +11,8 @@ import {
   makeTestLandofileStateStore,
 } from "./support.ts";
 
-test("environment list normalization happens after list replacement across layers", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lando-list-replacement-"));
+test("environment list expressions keep their source when merged with an inherited map", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-assignment-merge-"));
   try {
     await Bun.write(
       join(root, ".lando.base.yml"),
@@ -27,7 +28,10 @@ test("environment list normalization happens after list replacement across layer
         templates: { modules: [] },
       }),
     );
-    expect(loaded.services?.[ServiceName.make("web")]?.environment).toEqual({ UPPER: "{{ app.name }}" });
+    expect(loaded.services?.[ServiceName.make("web")]?.environment).toEqual({
+      LOWER: "lower",
+      UPPER: "{{ app.name }}",
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -92,6 +96,52 @@ test.each([
     await rm(root, { recursive: true, force: true });
   }
 });
+
+for (const boundary of ["root layers", "root layers with variants: []", "a selected variant"]) {
+  test.each([
+    { label: "empty list clears", env: [], expected: {} },
+    { label: "empty map inherits", env: {}, expected: { A: "one" } },
+    { label: "override replaces", env: override(["B=two"]), expected: { B: "two" } },
+  ])(`tooling env across ${boundary}: $label`, async ({ env, expected }) => {
+    const root = await mkdtemp(join(tmpdir(), "lando-tooling-env-"));
+    const canonical = join(root, ".lando.yml");
+    const toolingEnv = (value: unknown) => ({
+      toolingDefaults: { env: value },
+      tooling: { check: { cmd: "echo ok", env: value, vars: { captured: { sh: "echo data", env: value } } } },
+    });
+    try {
+      const local = toolingEnv(env);
+      await Bun.write(
+        canonical,
+        emitLandofileYaml({
+          name: "layered",
+          ...toolingEnv(["A=one"]),
+          ...(boundary === "a selected variant"
+            ? { variants: [{ config: local }] }
+            : boundary === "root layers with variants: []"
+              ? { variants: [] }
+              : {}),
+        }),
+      );
+      if (boundary !== "a selected variant")
+        await Bun.write(join(root, ".lando.local.yml"), emitLandofileYaml(local));
+      const { tooling, toolingDefaults } = await Effect.runPromise(
+        loadLandofileLayers(root, canonical, {
+          ports: makeTestLandofilePorts(root),
+          templates: { modules: [] },
+        }),
+      );
+      expect(toolingDefaults?.env).toEqual(expected);
+      const task = tooling?.check;
+      const structured = typeof task === "object" ? task : undefined;
+      expect(structured?.env).toEqual(expected);
+      const captured = structured?.vars?.captured;
+      expect(typeof captured === "object" ? captured?.env : undefined).toEqual(expected);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}
 
 test("the layered loader retains the authored recipe route before template materialization", async () => {
   // Given the built-in recipe's literal both route and an unrelated local route.

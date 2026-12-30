@@ -1,65 +1,70 @@
-import { Predicate, Schema } from "effect";
-import { EnvironmentAssignment } from "../schema/environment-input.ts";
-import { keyValueEntryPath } from "./key-value-entries.ts";
+import { LandofileShape } from "../schema/landofile.ts";
+import type { AssignmentSyntax } from "../schema/layer-merge.ts";
+import { classifyAssignmentEntry } from "./assignment-entry.ts";
+import { layerMergeRuleAt } from "./layer-merge-trie.ts";
 import { isLandofileOverride, isLandofileReset, override } from "./merge-directives.ts";
-import type { ValueOrigins, ValueWithOrigins } from "./overlay-origins.ts";
+import type { InvalidAssignmentList, ValueOrigins, ValueWithOrigins } from "./overlay-origins.ts";
 import { isPlainRecord } from "./record.ts";
-import { eligibleBindingPath } from "./secret-binding-sites.ts";
 
-const isEnvironmentAssignment = Schema.is(EnvironmentAssignment);
 type Path = readonly (string | number)[];
 
-/** Normalize each overlay before merging so list and map assignments share a key space. */
+export const normalizeAssignmentList = <Source>(
+  { value, origins }: { readonly value: readonly unknown[]; readonly origins: ValueOrigins<Source> },
+  { syntax, path }: { readonly syntax: AssignmentSyntax; readonly path: Path },
+): ValueWithOrigins<Source> => {
+  const children = new Map<string | number, ValueOrigins<Source>>();
+  const values: [string, string][] = [];
+  const invalid: number[] = [];
+  for (const [index, item] of value.entries()) {
+    const origin = origins.children.get(index) ?? origins;
+    const entry = classifyAssignmentEntry(
+      item,
+      syntax,
+      origin.generatedPath !== undefined || origin.literalText ? "literal" : "authored",
+    );
+    if (entry.kind !== "assignment") {
+      invalid.push(index);
+      continue;
+    }
+    children.set(entry.name, origin);
+    values.push([entry.name, entry.text]);
+  }
+  return {
+    value: Object.fromEntries(values),
+    origins: {
+      ...origins,
+      children,
+      ...(invalid.length === 0 ? {} : { unkeyed: [{ value, origins, path, syntax, invalid }] }),
+    },
+  };
+};
+
+/** Project assignment names without losing diagnostic origins. Only templates read a cleared list as a map. */
 export const normalizeEnvironmentSites = <Source>(
   input: ValueWithOrigins<Source>,
-  onInvalid: (list: {
-    readonly value: readonly unknown[];
-    readonly origins: ValueOrigins<Source>;
-    readonly path: Path;
-    readonly environment: boolean;
-    readonly invalid: readonly number[];
-  }) => void,
+  onInvalid?: (list: InvalidAssignmentList<Source>) => void,
+  view: "authored" | "template" = "authored",
 ): ValueWithOrigins<Source> => {
   const visit = (entry: ValueWithOrigins<Source>, path: Path): ValueWithOrigins<Source> => {
     const { value, origins } = entry;
     if (path.length === 1 && !["services", "tooling", "toolingDefaults", "events"].includes(String(path[0])))
       return entry;
-    if (!Predicate.isObjectOrArray(value)) return entry;
     if (isLandofileReset(value)) return entry;
     if (isLandofileOverride(value)) {
       const payload = visit({ value: value.value, origins }, path);
       if (payload.value === value.value && payload.origins === origins) return entry;
       return { value: override(payload.value), origins: payload.origins };
     }
-    if (Array.isArray(value) && keyValueEntryPath([...path, 0])) {
-      const environment = eligibleBindingPath([...path, 0]);
-      const children = new Map<string | number, typeof origins>();
-      const values: [string, string][] = [];
-      const invalid: number[] = [];
-      for (const [index, item] of value.entries()) {
-        const origin = origins.children.get(index) ?? origins;
-        const equal = typeof item === "string" ? item.indexOf("=") : -1;
-        if (typeof item === "string" && equal < 0 && path[2] === "labels") {
-          children.set(item, origin);
-          values.push([item, ""]);
-          continue;
-        }
-        if (
-          typeof item !== "string" ||
-          (environment ? !isEnvironmentAssignment(item) : equal < 0 || item.slice(0, equal) === "__proto__")
-        ) {
-          invalid.push(index);
-          continue;
-        }
-        const key = item.slice(0, equal);
-        children.set(key, origin);
-        values.push([key, item.slice(equal + 1)]);
+    if (Array.isArray(value) && (value.length > 0 || view === "template")) {
+      const { rule } = layerMergeRuleAt(LandofileShape, path);
+      if (rule.kind === "assignments") {
+        const normalized = normalizeAssignmentList({ value, origins }, { syntax: rule.syntax, path });
+        if (onInvalid !== undefined) normalized.origins.unkeyed?.forEach(onInvalid);
+        return normalized;
       }
-      if (invalid.length) onInvalid({ value, origins, path, environment, invalid });
-      return { value: Object.fromEntries(values), origins: { ...origins, children } };
     }
     if (Array.isArray(value) || isPlainRecord(value)) {
-      let changed: { value: object; children: Map<string | number, typeof origins> } | undefined;
+      let changed: { value: object; children: Map<string | number, ValueOrigins<Source>> } | undefined;
       for (const key of Object.keys(value)) {
         const part = Array.isArray(value) ? Number(key) : key;
         const item = Reflect.get(value, key);
@@ -70,7 +75,12 @@ export const normalizeEnvironmentSites = <Source>(
           value: Array.isArray(value) ? [...value] : { ...value },
           children: new Map(origins.children),
         };
-        Reflect.set(changed.value, key, child.value);
+        Reflect.defineProperty(changed.value, part, {
+          value: child.value,
+          writable: true,
+          configurable: true,
+          enumerable: true,
+        });
         changed.children.set(part, child.origins);
       }
       return changed === undefined

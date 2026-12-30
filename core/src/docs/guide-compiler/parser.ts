@@ -1,6 +1,7 @@
 import { GuideHiddenScenarioReasonError } from "@lando/core/errors";
 import * as Components from "@lando/sdk/docs/components";
 import type { Root } from "mdast";
+import { checkCommandMatchers } from "./command-matchers.ts";
 import { GuideRootError, GuideStructureError } from "./diagnostic.ts";
 import {
   type MdxNode,
@@ -46,13 +47,11 @@ const parseComponent = (node: MdxNode, sourcePath: string): GuideStepComponent |
         props: decodeOrThrow(Components.decodeRunPropsEither(props), { sourcePath, node }),
         line,
       };
-    case "Verify":
-      return {
-        source: node,
-        kind: "Verify",
-        props: decodeOrThrow(Components.decodeVerifyPropsEither(props), { sourcePath, node }),
-        line,
-      };
+    case "Verify": {
+      const verify = decodeOrThrow(Components.decodeVerifyPropsEither(props), { sourcePath, node });
+      if (verify.command !== undefined) checkCommandMatchers(verify.expect, node, sourcePath);
+      return { source: node, kind: "Verify", props: verify, line };
+    }
     case "Fetch":
       return {
         source: node,

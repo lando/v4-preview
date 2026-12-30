@@ -112,13 +112,13 @@ recipe.options.php: warning [landofile.recipe-option] Lando read the number 8.3 
   fix: Put the value in quotes: php: "8.3"
 ```
 
-`app:config:set` also warns when nothing in your Landofile reads the option, as in an app [translated from Lando 3](../landofile/config-translate.mdx). It saves the value, but your app doesn't change:
+`app:config:set` also warns when nothing in your Landofile reads the option. It saves the value, but your app doesn't change:
 
 ```text
 ⚠ Changing recipe.options.webserver has no effect. The option was only used at init; nothing in this Landofile reads recipe.webserver. Edit the generated configuration directly.
 ```
 
-Edit the service in `.lando.yml` instead.
+[Check whether your options are live](#check-whether-your-options-are-live) explains when that happens.
 
 Lando doesn't check options for a recipe that came from Git, npm, or a directory.
 
@@ -133,15 +133,20 @@ Lando doesn't check options for a recipe that came from Git, npm, or a directory
       <Verify command={`lando app:config:lint --format=json --jq '.result.violations[] | select(.rule == "landofile.recipe-option") | [.message, .suggestion] | join(" ")'`} expect={{ stdout: "Lando read the number 8.3 for recipe.options.php, but this option takes text. Put the value in quotes: php: \"8.3\"\n" }} />
     </Step>
     <Step name="unread-option">
-      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: rejected-options\\nrecipe: drupal11\\nconfig:\\n  via: nginx\\n")'`} />
-      <Run command="lando app:config:translate --from lando3 --write" />
-      <Verify command={`lando app:config:set recipe.options.webserver apache --format=json --jq '.warnings[].message'`} expect={{ stdout: { regex: "^Changing recipe\\.options\\.webserver has no effect\\. The option was only used at init; nothing in this Landofile reads recipe\\.webserver\\." } }} />
+      <Run command={`lando bun -e 'const file = Bun.file(".lando.yml"); const text = await file.text(); await Bun.write(file, text.slice(0, text.indexOf("\\nvariants:")).replace("php: 8.3", "php: \\"8.3\\""))'`} />
+      <Verify command={`lando app:config:set recipe.options.webserver nginx --format=json --jq '.warnings[].message'`} expect={{ stdout: { regex: "^Changing recipe\\.options\\.webserver has no effect\\. The option was only used at init; nothing in this Landofile reads recipe\\.webserver\\." } }} />
     </Step>
   </Scenario>
 
 ## Keep an option on your machine only
 
-`.lando.yml` is shared with your team. To change an option only for yourself, put it in `.lando.local.yml` beside it. List only the options you change. This turns on the Drupal recipe's test setup for you alone:
+`.lando.yml` is shared with your team. To change an option only for yourself, add `--local`. This turns on the Drupal recipe's test setup for you alone:
+
+```sh
+lando app:config:set recipe.options.testing true --local
+```
+
+Lando saves the option in `.lando.local.yml` beside `.lando.yml`, creating the file when it's missing. The file lists only the options you change:
 
 ```yaml fixture="local-settings/testing.yml"
 recipe:
@@ -149,9 +154,19 @@ recipe:
     testing: true
 ```
 
-Restart to apply it. Keep `.lando.local.yml` out of Git; [`lando app:config:lint`](../landofile/config-lint.mdx) warns when it isn't ignored.
+Restart to apply it. Keep `.lando.local.yml` out of Git; the command warns when Git tracks the file or doesn't ignore it, and so does [`lando app:config:lint`](../landofile/config-lint.mdx). [Write to `.lando.local.yml`](../landofile/your-landofile.mdx#write-to-landolocalyml) covers the flag.
 
-  <Scenario id="local-option" render={false} reason="A local option changes the resolved app and leaves the shared file alone">
+  <Scenario id="local-option-command" render={false} reason="--local saves one option of an initialized recipe in the local file and leaves the shared file alone">
+    <Step name="turn-on-testing-with-the-command">
+      <Run command="lando init . --recipe drupal --name=local-option-command --yes" />
+      <Run command="lando app:config:set recipe.options.testing true --local" />
+      <Verify file=".lando.local.yml" expect={{ regex: "^recipe:\\n  options:\\n    testing: true\\n$" }} />
+      <Verify file=".lando.yml" expect={{ regex: "testing: false # true or false\\n" }} />
+      <Verify command={`lando app:config --format=json --jq '.result.landofile | [(.services | keys), (.tooling | has("phpunit"))]'`} expect={{ stdout: "[[\"appserver\",\"chrome\",\"database\"],true]\n" }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="local-option" render={false} reason="A local file that exists before init changes the resolved app and leaves the shared file alone">
     <Step name="turn-on-testing-locally">
       <UseFixture name="local-settings" />
       <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", Bun.file("testing.yml"))'`} />
@@ -209,6 +224,8 @@ variants:
           shm_size: 3gb
 ```
 
+With Drupal testing on, add `environment: [APP_TRACE=1]` under `services.appserver` in `.lando.local.yml` to keep the recipe's `SIMPLETEST_DB` too. Lando [merges environment variables by name](../landofile/your-landofile.mdx#override-a-list-in-a-local-layer). Using `environment: !override [APP_TRACE=1]` instead drops `SIMPLETEST_DB` along with the other variables the recipe sets.
+
   <Scenario id="override-a-variant" render={false} reason="Check the edit inside a variant, a local override, and where explain reports an option">
     <Step name="edit-the-value-an-option-sets">
       <Run command="lando init . --recipe drupal --name=recipe-options-drupal --yes --answer=testing=true" />
@@ -220,6 +237,12 @@ variants:
     <Step name="warn-when-a-variant-wins">
       <Run command="lando app:config:set recipe.options.cron true" />
       <Verify command={`lando app:config:set services.appserver.environment.DRUSH_OPTIONS_URI https://plain.lndo.site --format=json --jq '.warnings[].message'`} expect={{ stdout: { regex: "variants\\[[0-9]+\\]\\.config\\.services\\.appserver\\.environment\\.DRUSH_OPTIONS_URI" } }} />
+    </Step>
+    <Step name="keep-testing-variables">
+      <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", "services:\\n  appserver:\\n    environment: [APP_TRACE=1]\\n")'`} />
+      <Verify command={`lando app:config --format=json --jq '.result.landofile.services.appserver.environment | [.APP_TRACE, has("SIMPLETEST_DB")]'`} expect={{ stdout: "[\"1\",true]\n" }} />
+      <Run command={`lando bun -e 'await Bun.write(".lando.local.yml", "services:\\n  appserver:\\n    environment: !override [APP_TRACE=1]\\n")'`} />
+      <Verify command={`lando app:config --format=json --jq '.result.landofile.services.appserver.environment | [.APP_TRACE, has("SIMPLETEST_DB")]'`} expect={{ stdout: "[\"1\",false]\n" }} />
     </Step>
   </Scenario>
   <Scenario id="override-locally" render={false} reason="A conditioned local override follows the option, and an unconditioned one is reported">
@@ -242,10 +265,9 @@ variants:
 
 ## Check whether your options are live
 
-Open `.lando.yml` and look for a `variants:` block. Without one, options can't add or remove services, so edit `services:` and `tooling:` yourself. You'll see this in two cases:
+Open `.lando.yml` and look for a `variants:` block. `lando init` writes one, and so does [converting a Lando 3 recipe app](../landofile/convert-from-lando-3.mdx#recipe-options-stay-live).
 
-- A Landofile generated before Lando wrote `variants:` isn't rewritten. Values that read `{{ recipe.<option> }}` still follow the option.
-- An app [translated from Lando 3](../landofile/config-translate.mdx) gets the services its old recipe settings selected, with no `variants:` block.
+A Landofile generated before Lando wrote `variants:` isn't rewritten. Its values that read `{{ recipe.<option> }}` still follow the option, but options can't add or remove services there. Edit `services:` and `tooling:` yourself.
 
 ## Next
 

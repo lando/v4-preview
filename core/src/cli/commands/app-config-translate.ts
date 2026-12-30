@@ -1,12 +1,12 @@
 import { dirname } from "node:path";
+import { orderTranslateDiagnostics } from "@lando/engine/planner/home-expectations";
 import {
   detectConfigTranslators,
   resolveConfigTranslators,
   runConfigTranslator,
 } from "@lando/landofile/config-translate";
-import { findDiscoveredLandofilePath, withConsistentRootRead } from "@lando/landofile/service";
+import { findDiscoveredLandofilePath } from "@lando/landofile/service";
 import type { BatchOptions } from "@lando/managed-file/batch";
-import { mapFailures } from "@lando/sdk/command-result";
 import {
   type ConfigError,
   ConfigTranslateError,
@@ -19,42 +19,36 @@ import {
   type PluginDescriptorMismatchError,
   type PluginLoadError,
 } from "@lando/sdk/errors";
-import { type ConfigTranslateDiagnostic, ConfigTranslateSourceId } from "@lando/sdk/schema";
+import {
+  type ConfigTranslateDiagnostic,
+  type ConfigTranslateResult,
+  ConfigTranslateSourceId,
+} from "@lando/sdk/schema";
 import { ConfigTranslatorRegistry, type ConfigTranslatorShape } from "@lando/sdk/services";
 import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Effect, Option } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
-import { invocationSnapshotBoundary } from "./app-config-migrate-write.ts";
-import {
-  buildDocumentSetShape,
-  lowerV4LayerFragments,
-  orderSourcePaths,
-} from "./app-config-translate-document-set.ts";
+import { buildDocumentSetShape, readLando4Layers } from "./app-config-translate-document-set.ts";
 import { encodeTranslateOutputs } from "./app-config-translate-encode.ts";
 import { validateTranslatedIncludeTargets } from "./app-config-translate-includes.ts";
+import { checkKeptIncludes } from "./app-config-translate-kept-includes.ts";
 import { maskOutputLayouts } from "./app-config-translate-layout.ts";
+import { lintTranslation } from "./app-config-translate-lint.ts";
 import { reservedTranslatedNameDiagnostics } from "./app-config-translate-name.ts";
 import type { AppConfigTranslateResult } from "./app-config-translate-output.ts";
 import { renderTranslateTargets } from "./app-config-translate-output.ts";
-import { readTranslateDocuments } from "./app-config-translate-read.ts";
-import { resolveSecretsRedactor } from "./secrets-redactor";
-
-export { CONFIG_TRANSLATE_MAX_DOCUMENT_BYTES } from "./app-config-translate-read.ts";
-
-import { orderTranslateDiagnostics } from "@lando/engine/planner/home-expectations";
+import { reviewPhpExtensions } from "./app-config-translate-php.ts";
+import { captureTranslateSources } from "./app-config-translate-read.ts";
 import { selectTranslator } from "./app-config-translate-selection.ts";
-import {
-  discoverSourceFiles,
-  parseSourceFilePath,
-  rejectUndiscoveredSources,
-} from "./app-config-translate-sources.ts";
 import { writeTranslateTargets } from "./app-config-translate-write.ts";
+import { resolveSecretsRedactor } from "./secrets-redactor";
 
 export type { AppConfigTranslateFormat, AppConfigTranslateResult } from "./app-config-translate-output.ts";
 export {
   AppConfigTranslateResultSchema,
   renderConfigTranslateResult,
 } from "./app-config-translate-output.ts";
+export { CONFIG_TRANSLATE_MAX_DOCUMENT_BYTES } from "./app-config-translate-read.ts";
 
 export interface AppConfigTranslateOptions {
   readonly cwd?: string;
@@ -129,39 +123,29 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
   }
 
   const appRoot = dirname(inputPath);
-  const explicit = yield* Effect.all((options.files ?? []).map(parseSourceFilePath));
-  const snapshotBoundary = yield* invocationSnapshotBoundary(options.privateFileAccess);
-  const documents = yield* withConsistentRootRead(
-    appRoot,
-    { readOnly: options.write !== true, snapshotBoundary },
-    () =>
-      Effect.gen(function* () {
-        const discovered = yield* discoverSourceFiles(appRoot);
-        yield* rejectUndiscoveredSources(appRoot, discovered, explicit);
-        const paths = orderSourcePaths(discovered);
-        return yield* readTranslateDocuments(appRoot, paths, explicit);
-      }),
-  ).pipe(
-    mapFailures((cause) =>
-      cause._tag === "ConfigTranslateError"
-        ? cause
-        : new ConfigTranslateError({
-            message: `Translation ${cause.phase}/${cause.reason}: ${cause.path}`,
-            cause: cause.cause,
-            remediation: cause.remediation,
-          }),
-    ),
-  );
-  const files = documents.map((document) => String(document.sourceId));
-
+  const { from } = options;
+  const lando3Review =
+    options.detect !== true &&
+    (from === "lando3" || (from === undefined && resolved.some((translator) => translator.id === "lando3")));
+  const {
+    documents: captured,
+    composer,
+    explicit,
+    canonicalOnly,
+  } = yield* captureTranslateSources(appRoot, {
+    files: options.files ?? [],
+    readOnly: options.write !== true,
+    privateFileAccess: options.privateFileAccess,
+    composer: lando3Review ? (from ?? "auto") : "default",
+  });
   if (options.detect === true) {
     const matches = yield* detectConfigTranslators(resolved, {
-      documents,
+      documents: captured,
     });
     return {
       mode: "detect",
       inputPath,
-      files,
+      files: captured.map((document) => String(document.sourceId)),
       matches,
     };
   }
@@ -179,51 +163,91 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
       }),
     );
 
-  const selected = yield* selectTranslator(resolved, options.from, documents);
+  // An unreadable Composer document is optional only for Lando 3, not for another detected translator.
+  const composerError = composer?._tag === "failed" ? composer.error : undefined;
+  const selected = yield* selectTranslator(resolved, from, captured).pipe(
+    Effect.catch((error) => Effect.fail(composerError ?? error)),
+  );
+  if (composerError !== undefined && selected.id !== "lando3") return yield* Effect.fail(composerError);
+  const documents =
+    selected.id === "lando3" && composer?._tag === "omit"
+      ? captured.filter((document) => document !== composer.document)
+      : captured;
+  const files = documents.map((document) => String(document.sourceId));
 
-  const shape = buildDocumentSetShape({
-    sourceIds: files,
-    selected: explicit.length === 0 ? undefined : explicit.map(String),
+  const { fragments: currentLowerV4Fragments, unreadable } = yield* readLando4Layers({ appRoot, documents });
+  const translate = Effect.fnUntraced(function* (selectedFiles: readonly string[] | undefined) {
+    const shape = buildDocumentSetShape({ sourceIds: files, selected: selectedFiles });
+    const result = yield* runConfigTranslator(selected, {
+      _tag: "landofile-document-set",
+      documents,
+      mode: shape.mode,
+      selectedSourceIds: shape.selectedSourceIds.map((sourceId) => ConfigTranslateSourceId.make(sourceId)),
+      currentLowerV4Fragments,
+      writableLayerIds: shape.writableLayerIds,
+    });
+    return { shape, result };
   });
-  const currentLowerV4Fragments =
-    shape.mode === "single-layer"
-      ? yield* lowerV4LayerFragments({
-          appRoot,
-          selectedSourceIds: shape.selectedSourceIds,
-          documents,
-        })
-      : [];
-  const {
-    outputs,
-    diagnostics: frontendDiagnostics,
-    deletions,
-    expectations,
-  } = yield* runConfigTranslator(selected, {
-    _tag: "landofile-document-set",
-    documents,
-    mode: shape.mode,
-    selectedSourceIds: shape.selectedSourceIds.map((sourceId) => ConfigTranslateSourceId.make(sourceId)),
-    currentLowerV4Fragments,
-    writableLayerIds: shape.writableLayerIds,
-  });
-
   const { redactor } = yield* resolveSecretsRedactor({ hostEnv: (yield* CliInvocation).env });
-  const encoded = frontendDiagnostics.some((diagnostic) => diagnostic.kind === "unsupported")
-    ? []
-    : yield* encodeTranslateOutputs(
-        { appRoot, inputPath },
-        {
-          outputs: options.write === true ? outputs : maskOutputLayouts(outputs, redactor),
-          currentLowerV4Fragments,
-          ...(expectations === undefined ? {} : { expectations }),
-        },
-        target.encode,
-      );
-  const encodingDiagnostics = [...frontendDiagnostics, ...encoded.flatMap((result) => result.diagnostics)];
+  const { encode } = target;
+  const encodeResult = ({ outputs, expectations }: ConfigTranslateResult) =>
+    encodeTranslateOutputs(
+      { appRoot, inputPath },
+      {
+        outputs: options.write === true ? outputs : maskOutputLayouts(outputs, redactor),
+        currentLowerV4Fragments,
+        unreadable,
+        ...(expectations === undefined ? {} : { expectations }),
+      },
+      encode,
+    );
+  const { shape, result } = yield* lintTranslation(
+    yield* translate(explicit.length > 0 ? explicit.map(String) : undefined),
+    {
+      appRoot,
+      documents,
+      lando4Layers: currentLowerV4Fragments,
+      unreadable,
+      plainCommand: `lando app:config:translate --from ${selected.id} --write`,
+      translate,
+      encode: (candidate) =>
+        encodeResult(candidate).pipe(
+          Effect.map((encoded) => new Map(encoded.map(({ target }) => [target.layer, target.content]))),
+        ),
+    },
+  );
+  const { outputs, diagnostics: frontendDiagnostics, deletions } = result;
+  const isBlocked = frontendDiagnostics.some((diagnostic) => diagnostic.kind === "unsupported");
+  const encoded = outputs.length === 0 || isBlocked ? [] : yield* encodeResult(result);
+  if (!isBlocked && outputs.length + deletions.length > 0)
+    yield* checkKeptIncludes({
+      appRoot,
+      documents,
+      lando4Layers: currentLowerV4Fragments,
+      converted: new Map(encoded.map(({ target }) => [target.layer, target.content])),
+      deletions,
+    });
+  const reviewedDiagnostics =
+    selected.id === "lando3"
+      ? reviewPhpExtensions(frontendDiagnostics, {
+          composer: composer?._tag === "regular" ? composer.document : undefined,
+          allowAppend: canonicalOnly && targetId === "lando4",
+        })
+      : frontendDiagnostics;
+  const encodingDiagnostics = [...reviewedDiagnostics, ...encoded.flatMap((result) => result.diagnostics)];
   const includeDiagnostics = yield* validateTranslatedIncludeTargets(appRoot, outputs);
   const nameDiagnostics = yield* reservedTranslatedNameDiagnostics(appRoot, { outputs, deletions });
+  // Reading a TypeScript Landofile runs it, which conversion never does. One below the outputs is refused.
+  const unchecked: ConfigTranslateDiagnostic[] = (encoded.length === 0 ? [] : unreadable)
+    .filter(({ file }) => file.endsWith(".ts"))
+    .map(({ file }) => ({
+      kind: "needs-review",
+      sourceId: ConfigTranslateSourceId.make(file),
+      keyPath: [],
+      message: `${file} loads after the converted files, and conversion didn't run it to check them together. Check the app with: lando app:config:lint`,
+    }));
   const diagnostics = orderTranslateDiagnostics(
-    [...encodingDiagnostics, ...includeDiagnostics, ...nameDiagnostics],
+    [...encodingDiagnostics, ...includeDiagnostics, ...nameDiagnostics, ...unchecked],
     files,
   ).map((diagnostic) => ({
     ...diagnostic,

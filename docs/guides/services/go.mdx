@@ -7,17 +7,13 @@ tags: [docs, go, service]
 
 # Add Go
 
-Add `type: go:1.23` to your primary service in `.lando.yml` at the root of your Go project. Go has no bare `type: go` alias, so pin a version. Lando currently
-supports `go:1.22` and `go:1.23`, and derives the default image
-(`golang:1.23` for `go:1.23`) from the version you pin. Your repository is
-bind-mounted read-write at `/app` by default, which is also the working
-directory; set `appMount: /site` to move both:
+Pin `go:1.26` or `go:1.27` on your primary service in `.lando.yml` at the root of your Go project. Lando uses the matching image, for example `golang:1.27` for `go:1.27`. Lando mounts your repository read-write at `/app` and runs commands there by default. Set `appMount: /site` to move both:
 
 ```yaml
 name: go-demo
 services:
   web:
-    type: "go:1.23"
+    type: "go:1.27"
 ```
 
 <Guide>
@@ -49,7 +45,7 @@ See [Choose the default service](../landofile/your-landofile.mdx#choose-the-defa
 primary: api
 services:
   api:
-    type: "go:1.23"
+    type: "go:1.27"
 ```
 
 ## Run the app
@@ -85,14 +81,14 @@ Go base image:
 ```yaml
 services:
   web:
-    type: go:1.22
+    type: go:1.26
 ```
 
 ```yaml
 services:
   web:
-    type: "go:1.23"
-    image: golang:1.23-bookworm
+    type: "go:1.27"
+    image: golang:1.27-bookworm
 ```
 
   <Scenario id="go-framework-contract" render={false} reason="Go has no framework presets and rejects any authored framework value including none, echo, and fiber">
@@ -108,7 +104,7 @@ const info = yield* context.runCli("lando info --format=json");
 expect(info.exitCode).toBe(0);
 expect(info.stdout).toContain('"port":8080');
 for (const framework of ["none", "echo", "fiber"]) {
-  yield* Effect.promise(() => fs.writeFile(join(appRoot, ".lando.yml"), 'name: go-demo\nservices:\n  web:\n    type: "go:1.23"\n    framework: ' + framework + "\n"));
+  yield* Effect.promise(() => fs.writeFile(join(appRoot, ".lando.yml"), 'name: go-demo\nservices:\n  web:\n    type: "go:1.27"\n    framework: ' + framework + "\n"));
   const rejected = yield* context.runCli("lando app:cache:refresh --format=json");
   expect(rejected.exitCode).toBe(1);
   const envelope = JSON.parse(rejected.stdout);

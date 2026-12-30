@@ -2,10 +2,10 @@ import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import type { StateStoreShape, StateWrite } from "@lando/sdk/services";
 import { defineTransitions, planTransition } from "@lando/sdk/transitions";
-import { Context, Effect, Schema } from "effect";
+import { type Array as Arr, Context, Effect, Schema } from "effect";
 import { CurrentScratchApproval, scratchCovers } from "./scratch-approval.ts";
 
-export const HOST_APPROVAL_VERSION = 2;
+export const HOST_APPROVAL_VERSION = 3;
 
 /** How many approvals a project keeps, besides Git credentials and all that the last yes was given for. */
 const PROJECT_LIMIT = 1000;
@@ -20,10 +20,31 @@ const Approval = Schema.Struct({
 /** A scope can hold several digests, so going back to content that was approved before asks nothing. */
 export const HostApprovals = Schema.Array(Approval);
 type Approval = typeof Approval.Type;
-type Covered = Pick<Approval, "scope" | "digest">;
+
+/** All that is approved together. Without one of the digests, none of it is. */
+interface Covered {
+  readonly scope: string;
+  readonly digests: Arr.NonEmptyReadonlyArray<string>;
+}
+
+export const approvalsOf = (canonicalRoot: string, { scope, digests }: Covered): readonly Approval[] =>
+  digests.map((digest) => ({ canonicalRoot, scope, digest }));
 
 /** A cached include never asks for its credentials again, so no review and no later yes speaks for these. */
-const isGitCredential = ({ scope }: Covered) => scope.startsWith("git:");
+const isGitCredential = ({ scope }: Approval) => scope.startsWith("git:");
+
+/** Every entry of a list has the scope of the list, so an approval of one says nothing about another. */
+const isListEntry = ({ scope }: Covered) => /^(?:event|env-file|environment|secret-reference):/u.test(scope);
+
+/** `links` say where the host paths of the content lead. */
+export const exposureDigest = (content: unknown, links: readonly (readonly [string, string])[]): string =>
+  coveredContentDigest("exposure", [content, links]);
+
+/** The approvals that each cover `approval`: itself, and for one variable also the whole environment. */
+const covering = (approval: Approval): readonly Approval[] =>
+  approval.scope.startsWith("environment:")
+    ? [approval, { ...approval, scope: "environment:*", digest: exposureDigest("*", []) }]
+    : [approval];
 
 /** Approvals that are saved together, once everything they came from is read. */
 export interface PendingApprovals {
@@ -35,6 +56,12 @@ export interface PendingApprovals {
 export const PendingProjectApprovals = Context.Reference<PendingApprovals | undefined>(
   "@lando/engine/PendingProjectApprovals",
   { defaultValue: () => undefined },
+);
+
+/** What the user approved while Lando worked out which command to run. A fork takes over those of its source app. */
+export const RoutedProjectApprovals = Context.Reference<PendingApprovals["entries"]>(
+  "@lando/engine/RoutedProjectApprovals",
+  { defaultValue: () => [] },
 );
 
 export const hostApprovalTransitions = defineTransitions<"absent" | "present">()({
@@ -127,6 +154,9 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
       verify,
     );
   return {
+    listRoots: Effect.map(bucket.get, (stored) =>
+      [...new Set((stored ?? []).map(({ canonicalRoot }) => canonicalRoot))].sort(),
+    ),
     /** What a new review of the project takes the place of. */
     replaceable: (canonicalRoot: string) =>
       Effect.map(bucket.get, (stored) =>
@@ -140,15 +170,30 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
       const answered = yield* scratchAnswers(canonicalRoot);
       const pending = yield* PendingProjectApprovals;
       const stored = (yield* bucket.get) ?? [];
-      return grants.filter(({ scope, digest }) => {
-        const approval = { canonicalRoot, scope, digest };
-        const matches = (entry: Approval) => same(entry, approval);
-        if (answered?.has(answerKey(approval)) || pending?.entries.some(matches)) return false;
-        if (!stored.some(matches)) return true;
-        if (pending?.replaces === canonicalRoot) pending.entries.push(approval);
+      return grants.filter((grant) => {
+        const kept: Approval[] = [];
+        for (const approval of approvalsOf(canonicalRoot, grant)) {
+          // A new review saves only what the project asks for now.
+          const enough = pending?.replaces === canonicalRoot ? [approval] : covering(approval);
+          const matches = (entry: Approval) => enough.some((other) => same(entry, other));
+          if (enough.some((other) => answered?.has(answerKey(other))) || pending?.entries.some(matches))
+            continue;
+          const saved = stored.find(matches);
+          if (saved === undefined) return true;
+          kept.push(saved);
+        }
+        if (pending?.replaces === canonicalRoot) pending.entries.push(...kept);
         return false;
       });
     }),
+    /** Those among `missing` that have an approval of something else. */
+    changed: <Grant extends Covered>(canonicalRoot: string, missing: readonly Grant[]) =>
+      Effect.map(bucket.get, (stored) => {
+        const scopes = new Set(
+          (stored ?? []).flatMap((entry) => (entry.canonicalRoot === canonicalRoot ? [entry.scope] : [])),
+        );
+        return new Set(missing.filter((grant) => !isListEntry(grant) && scopes.has(grant.scope)));
+      }),
     /**
      * Save a yes to `grants`. `used` is all that its request needs. What was approved before is renewed, so
      * nothing in use is older than what it is used with, but not brought back if it was removed since.
@@ -160,8 +205,7 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
       verify: Effect.Effect<void, HostApprovalRequiredError>,
       used: readonly Covered[] = [],
     ) {
-      const approvalOf = ({ scope, digest }: Covered) => ({ canonicalRoot, scope, digest });
-      const approvals = grants.map(approvalOf);
+      const approvals = grants.flatMap((grant) => approvalsOf(canonicalRoot, grant));
       const answered = yield* scratchAnswers(canonicalRoot);
       const pending = yield* PendingProjectApprovals;
       if (answered !== undefined) {
@@ -170,7 +214,10 @@ export const makeHostApprovalStore = Effect.fnUntraced(function* (store: StateSt
       } else if (pending !== undefined) {
         pending.entries.push(...approvals);
         pending.checks.push(verify);
-      } else yield* commit(approvals, verify, [], used.map(approvalOf));
+      } else {
+        const inUse = used.flatMap((grant) => approvalsOf(canonicalRoot, grant)).flatMap(covering);
+        yield* commit(approvals, verify, [], inUse);
+      }
     }),
     commit,
     revoke: <E = never>(canonicalRoot: string, verify?: Effect.Effect<void, E>) =>

@@ -5,6 +5,7 @@ import type { ResolvedTree } from "./include-tree.ts";
 import { prepareIncludeAcquisition } from "./load-acquisition.ts";
 import type { LoadFailureRecorder } from "./load-failures.ts";
 import { loadVersionConstraints } from "./load-version-constraints.ts";
+import { normalizeAssignmentDocument, recordInvalidAssignments } from "./normalize-environment-sites.ts";
 import { foldAuthoredOverlays } from "./pipeline/fold.ts";
 import { type LandofileLoadScope, materializeLandofileLayer } from "./pipeline/materialize.ts";
 import { type AuthoredDocument, combineProvenance } from "./provenance.ts";
@@ -33,10 +34,11 @@ export const inspectIncludeComposition = Effect.fnUntraced(function* (
     ),
   };
   const scope = { ...context.scope, recorder: context.recorder };
-  const value = yield* materializeLandofileLayer(file, document, {
+  const value = yield* materializeLandofileLayer(file, normalizeAssignmentDocument(document), {
     ...scope,
     siteFilter: (site) => site.path[0] !== "lando",
   });
+  recordInvalidAssignments(value, context.recorder);
   if (!isPlainRecord(value.value))
     context.recorder.record(validationErrorFromCause(file, value.value, undefined), {
       kind: "missing-content",

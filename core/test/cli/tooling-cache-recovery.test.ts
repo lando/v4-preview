@@ -35,6 +35,7 @@ test.each([
   },
   {
     description: "two npm owners",
+    collisions: { npm: ["api", "web"], npx: ["api", "web"] },
     services: "  web:\n    type: node:22\n  api:\n    type: node:24",
     expected: [],
   },
@@ -51,14 +52,14 @@ test.each([
   },
   {
     description: "Landofile override and disable",
-    services: "  web:\n    type: node:22\n  api:\n    type: node:24\n    image: custom:1",
+    services: "  web:\n    type: node:22\n  api:\n    type: node:24",
     tooling: "\ntooling:\n  npm:\n    service: api\n    cmd: alternate\n  npx: false",
     expected: [
       ["npm", "api"],
       ["npx", "disabled"],
     ],
   },
-])("publishes manager tasks for $description", async ({ services, tooling, pin, expected }) => {
+])("publishes manager tasks for $description", async ({ services, tooling, pin, expected, collisions }) => {
   const cwd = await mkdtemp(join(tmpdir(), "lando-node-manager-owners-"));
   const cacheRoot = join(cwd, "cache");
   const env = {
@@ -86,6 +87,7 @@ test.each([
     );
     if (result.status !== "fresh")
       throw new Error(`Expected fresh command metadata: ${JSON.stringify(result)}`);
+    expect(result.payload.toolingCollisions).toEqual(collisions);
     expect(
       result.payload.entries.map((entry) => [
         entry.id.replace(/^app:/, ""),

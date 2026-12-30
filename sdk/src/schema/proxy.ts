@@ -212,6 +212,9 @@ export const ProxyAuthority = Schema.Struct({
 export type ProxyAuthority = typeof ProxyAuthority.Type;
 
 export const RouteEvidence = Schema.Struct({
+  previewPortsStable: Schema.optionalKey(Schema.Literal(true)).annotateKey({
+    description: "Startup can reuse these authorities under the requested preview configuration.",
+  }),
   configuredAuthorities: Schema.Array(ProxyAuthority).annotate({
     description: "Configured ingress authorities, independent of runtime evidence.",
   }),

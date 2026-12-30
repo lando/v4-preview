@@ -110,6 +110,85 @@ Flags:
 | --- | --- |
 | `--only` | Run only the check with this id (repeatable). |
 
+## `lando app:checkpoint:create`
+
+Capture a coordinated checkpoint of the app's stateful stores.
+
+Aliases: `lando checkpoint:create`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--label` | A short label for this checkpoint. |
+| `--note` | An optional note about this checkpoint. |
+| `--service, -s` | Select a service (repeatable). |
+| `--store` | Select a stateful store (repeatable). |
+
+## `lando app:checkpoint:list`
+
+List saved stores, notes, archive sizes, Git metadata, and offline restore warnings.
+
+Aliases: `lando checkpoint:list`
+
+## `lando app:checkpoint:prune`
+
+Prune manual checkpoints or, with --recovery, automatic pre-restore checkpoints.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
+Aliases: `lando checkpoint:prune`
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--keep-latest` | Number of newest checkpoints to keep. Zero removes all of the selected kind. |
+| `--recovery` | Prune pre-restore checkpoints instead of manual checkpoints. |
+| `--yes, -y` | Skip confirmation of the selected checkpoints. |
+
+## `lando app:checkpoint:remove`
+
+Remove one checkpoint and its unreferenced member snapshots.
+
+Destructive. Asks before it runs; pass --yes to skip the question.
+
+Aliases: `lando checkpoint:remove`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `reference` | Checkpoint id or unique label. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--yes, -y` | Skip confirmation of the selected checkpoint. |
+
+## `lando app:checkpoint:restore`
+
+Restore app stores from a checkpoint without changing the Git checkout.
+
+Destructive. Asks before it runs; pass --yes to skip the question.
+
+Aliases: `lando checkpoint:restore`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `reference` | Checkpoint id or unique label. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--no-snapshot` | Overwrite the selected stores without a recovery checkpoint. |
+| `--service, -s` | Select a service (repeatable). |
+| `--yes, -y` | Skip confirmation of the restore. |
+
 ## `lando app:config`
 
 Read or write the current app's Landofile.
@@ -119,7 +198,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `key` | Dot-path key for get/set/unset/describe. |
+| `key` | Key selector for get/set/unset/describe. |
 | `subcommand` | Subcommand to run (default: view). (one of `view`, `get`, `set`, `unset`, `edit`, `validate`, `describe`) |
 | `value` | Value for set. |
 
@@ -129,6 +208,7 @@ Flags:
 | --- | --- |
 | `--dry-run` | Report the change without writing. |
 | `--editor` | Editor binary for edit. |
+| `--local` | Target .lando.local.yml instead of the main Landofile (set and unset only). |
 | `--path` | Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys. |
 | `--source` | Inspect raw layers, authored composition, or resolved config. (one of `raw`, `merged`, `resolved`) |
 | `--summary` | Show only the full view's summary in table output. Use --path to inspect a section. |
@@ -197,6 +277,7 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--dry-run` | Report the change without writing. |
+| `--local` | Target .lando.local.yml instead of the main Landofile (set and unset only). |
 | `--type` | Value type for set; inferred from the config schema when omitted. (one of `string`, `number`, `boolean`, `json`, `yaml`) |
 
 ## `lando app:config:translate`
@@ -231,6 +312,7 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--dry-run` | Report the change without writing. |
+| `--local` | Target .lando.local.yml instead of the main Landofile (set and unset only). |
 
 ## `lando app:config:validate`
 
@@ -248,10 +330,11 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
+| `--dry-run` | Show what would be deleted and kept without tearing down the app. |
 | `--keep-data` | Keep named data volumes. Cannot be combined with --volumes or --purge. |
 | `--provider` | Destroy only this provider's applied app and owned resources. |
-| `--purge` | Also delete this folder's snapshots, including provider-stored data. |
-| `--purge-caches` | Remove cache storage volumes and built images. |
+| `--purge` | Also delete this folder's snapshots and checkpoints across providers. |
+| `--purge-caches` | Remove unused shared cache volumes and this app's unused built images. |
 | `--root` | Clean up an app whose folder no longer exists, using the path lando doctor prints. |
 | `--volumes` | Explicitly remove app and service data volumes (already the default). |
 | `--yes, -y` | Skip the confirmation prompt. |
@@ -697,14 +780,77 @@ Flags:
 
 ## `lando app:trust`
 
-Approve host access for the current project in place of its earlier approvals, or revoke it.
+Approve or revoke host access for this project, or list all approved project roots.
 
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `action` | List saved projects (list) or remove this project's approvals (revoke). Omit to approve. |
 
 Flags:
 
 | Flag | Description |
 | --- | --- |
 | `--revoke` | Remove the project's saved host approvals. |
+
+## `lando app:worktree:create`
+
+Create or adopt a Git worktree as an isolated Lando app.
+
+Aliases: `lando worktree:create`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `name` | Worktree name. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--adopt` | Configure an existing linked Git worktree at --path. |
+| `--branch` | Git branch to check out or create. |
+| `--copy-local` | Copy the source app's local YAML overrides. |
+| `--from-checkpoint` | Seed the worktree from this source app checkpoint. |
+| `--from-ref` | Starting Git ref for a new branch (default: HEAD). |
+| `--path` | Worktree directory (default: a sibling of the current checkout). |
+| `--profile` | Service profile to select (repeatable). |
+| `--seed-data` | Seed the worktree from the source app's data. |
+| `--start` | Start the worktree app. |
+
+## `lando app:worktree:destroy`
+
+Destroy a worktree's Lando app, optionally removing the Git worktree.
+
+Destructive. Asks before it runs; pass --yes to skip the question.
+
+Aliases: `lando worktree:destroy`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `name` | Worktree name or exact path. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--dry-run` | Check the worktree and show what would be deleted and kept. |
+| `--force` | Allow removal of a dirty or unmerged worktree. Does not skip confirmation. |
+| `--purge` | Also purge the worktree app's volumes, snapshots, and checkpoints. |
+| `--remove-git-worktree` | Also remove the linked Git worktree. |
+| `--volumes` | Also remove the worktree app's data volumes. |
+| `--yes, -y` | Skip confirmation of the selected worktree and teardown actions. |
+
+## `lando app:worktree:list`
+
+List Git worktrees and their Lando app status, routes, and connections.
+
+Aliases: `lando worktree:list`
 
 ## `lando apps:create`
 
@@ -747,10 +893,10 @@ Flags:
 
 | Flag | Description |
 | --- | --- |
-| `--approve` | With --prune, remove only the orphaned data roots and verified private runtime storage whose approval token from apps:gc is given (repeatable). Exit 1 if a token matches nothing. |
+| `--approve` | With --prune, remove the selected folder's listed backups, orphaned data-root resources or private runtime storage by token (repeatable). Omit --yes to skip general cleanup. Exit 1 if a token matches nothing. |
 | `--provider` | Inspect and clean up only this provider. |
 | `--prune` | Confirm once, then clean up the reported missing app roots, orphaned data-root leftovers, and verified private runtime storage. |
-| `--purge` | Delete data volumes, file-sync copies of app files, and snapshots. |
+| `--purge` | Delete data volumes and file-sync copies, plus listed checkpoints and snapshots unless --provider is set. |
 | `--purge-caches` | Delete cache volumes and built images. |
 | `--volumes` | Delete data volumes and file-sync copies of app files. |
 | `--yes, -y` | Skip the confirmation prompt for missing app roots. Never approves orphaned data roots or private runtime storage. |
@@ -1222,7 +1368,7 @@ Arguments:
 
 | Argument | Description |
 | --- | --- |
-| `key` | Dot-path key for get/set/unset/describe. |
+| `key` | Key selector for view/get/set/unset/describe, or telemetry action (status or off). |
 | `subcommand` | Subcommand to run (default: view). (one of `view`, `get`, `set`, `unset`, `edit`, `validate`, `describe`, `telemetry`, `translate`) |
 | `value` | Value for set. |
 
@@ -1517,6 +1663,18 @@ Flags:
 | --- | --- |
 | `--service, -s` | Stop a specific global service (repeatable). |
 
+## `lando meta:install`
+
+Install the running Lando binary.
+
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--allow-downgrade` | Allow replacing a newer installed version. |
+| `--dir` | Install into this directory instead of the default. |
+
 ## `lando meta:mcp`
 
 Serve the Model Context Protocol over stdio, or --list the effective tool catalog.
@@ -1795,6 +1953,13 @@ List or revoke saved template source approvals.
 
 Aliases: `lando templates:trust`
 
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `action` | List saved approvals (list, the default) or remove one (revoke). |
+| `receipt` | Receipt ID or unique 8+ character hex prefix to revoke. |
+
 Flags:
 
 | Flag | Description |
@@ -1858,8 +2023,9 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--channel` | Release channel to resolve. (one of `stable`, `next`, `dev`) |
-| `--dry-run` | Verify update metadata without replacing the binary. |
+| `--dry-run` | Preview the update or rollback without replacing the binary. |
 | `--only` | Update only core or installed npm and Git plugins. (one of `core`, `plugins`) |
+| `--rollback` | Restore the previous installed Lando binary. |
 | `--trust-git` | Approve one Git plugin update as host code: name@full-commit. Repeat for each reviewed commit. |
 
 ## `lando meta:version`

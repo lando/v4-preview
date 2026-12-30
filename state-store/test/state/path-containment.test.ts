@@ -14,26 +14,20 @@ afterEach(async () => {
   await fs.rm(base, { recursive: true, force: true });
 });
 
-for (const key of ["..local", "."]) {
-  test(`allows contained state key ${key}`, async () => {
-    // Given a root and a single contained segment or root equality
+test("allows contained dot-prefixed state key ..local", async () => {
+  const root = { path: AbsolutePath.make(base) };
+  const result = await Effect.runPromise(resolveStatePath(root, undefined, "..local", "open"));
+  expect(result.file).toBe(join(base, "..local"));
+});
+
+for (const key of ["", ".", ".."]) {
+  test(`rejects degenerate state key ${JSON.stringify(key)}`, async () => {
     const root = { path: AbsolutePath.make(base) };
-    // When state path resolution runs
-    const result = await Effect.runPromise(resolveStatePath(root, undefined, key, "open"));
-    // Then the state consumer preserves equality and segment-aware containment
-    expect(result.file).toBe(join(base, key));
+    const result = await Effect.runPromise(Effect.result(resolveStatePath(root, undefined, key, "open")));
+    expect(result._tag).toBe("Failure");
+    if (result._tag === "Failure") expect(result.failure.reason).toBe("path");
   });
 }
-
-test("rejects a true parent segment", async () => {
-  // Given a key that names the root's parent
-  const root = { path: AbsolutePath.make(base) };
-  // When state path resolution runs
-  const result = await Effect.runPromise(Effect.result(resolveStatePath(root, undefined, "..", "open")));
-  // Then the state domain error is preserved
-  expect(result._tag).toBe("Failure");
-  if (result._tag === "Failure") expect(result.failure.reason).toBe("path");
-});
 
 test("reconstructs missing root and target suffixes beneath a symlinked ancestor", async () => {
   // Given a root below a symlink and several missing path segments

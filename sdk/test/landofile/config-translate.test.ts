@@ -64,6 +64,32 @@ describe("config translation validators", () => {
     // Then
     expect(validated).toEqual(Result.succeed({ ...result, expectations: [expectation] }));
   });
+  test("counts a service a variant adds under a recipe named below a file without one", () => {
+    const outputs = [
+      {
+        ...output("a"),
+        targetLayer: "local" as const,
+        fragment: {
+          variants: [
+            {
+              when: '{{ eq(recipe.webserver, "nginx") }}',
+              config: { services: { edge: { environment: { FOO: "bar" } } } },
+            },
+          ],
+        },
+      },
+    ];
+    const recipe = { id: "drupal", options: { webserver: "nginx" } };
+    expect([
+      ...landofile.configTranslateOutputServices(
+        [
+          { layerId: "base", fragment: { recipe } },
+          { layerId: "canonical", fragment: { name: "app" } },
+        ],
+        outputs,
+      ),
+    ]).toEqual(["edge"]);
+  });
   test.each(["foreign", "missing-service"])("rejects an expectation with %s attribution", (invalid) => {
     // Given an expectation outside the source or output membership boundary.
     const result = {

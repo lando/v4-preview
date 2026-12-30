@@ -126,7 +126,7 @@ const regenerate = async (guideIds: readonly string[], isAll: boolean): Promise<
   return run([process.execPath, "run", GENERATOR_PATH, ...guideIds.flatMap((id) => ["--only", id])]);
 };
 
-const typecheckGuides = async (guideIds: readonly string[]): Promise<RunResult> => {
+export const typecheckGuides = async (guideIds: readonly string[]): Promise<RunResult> => {
   if (guideIds.length === 0) return noGeneratedOutput([]);
 
   const present = await generatedDirsFor(guideIds);
@@ -231,8 +231,12 @@ export const writeMapped = (result: RunResult): void => {
   }
 };
 
-export const runIteration = async (guideIds: readonly string[], isAll: boolean): Promise<number> => {
-  const generated = await regenerate(guideIds, isAll);
+export const runIteration = async (
+  guideIds: readonly string[],
+  isAll: boolean,
+  regenerateIds: readonly string[] = guideIds,
+): Promise<number> => {
+  const generated = await regenerate(regenerateIds, isAll);
   if (generated.exitCode !== 0) {
     process.stderr.write(generated.stderr || generated.stdout);
     return generated.exitCode;
@@ -240,6 +244,7 @@ export const runIteration = async (guideIds: readonly string[], isAll: boolean):
 
   if (shuttingDown) return shutdownCode;
 
+  if (!isAll && guideIds.length === 0) return 0;
   const typecheck = await typecheckGuides(guideIds);
   if (typecheck.exitCode !== 0) {
     process.stderr.write(typecheck.stdout || typecheck.stderr);

@@ -60,7 +60,7 @@ const includeCandidates = (source: AuthoredDocument) => {
   const projected = isPlainRecord(projection.value) ? projection.value.includes : undefined;
   const entries: readonly unknown[] = Array.isArray(projected) ? projected : [];
   const candidates: AuthoredDocument = {
-    value: { ...source.value, ...(projected === undefined ? {} : { includes: projected }) },
+    value: projected === undefined ? {} : { includes: projected },
     provenance: { ...source.provenance, origins: projection.origins },
   };
   return {
@@ -113,8 +113,10 @@ export const materializeConditions = Effect.fnUntraced(function* (
       );
       continue;
     }
-    if (scope.environmentRecorder !== undefined)
-      recordExpressionEnvironment(scope.environmentRecorder, parsed.success);
+    const environment = scope.environmentRecorder;
+    if (environment !== undefined)
+      for (const name of recordExpressionEnvironment(environment, parsed.success))
+        environment.loadReads.push({ name, source });
     const references = parsed.success.segments.flatMap((segment) =>
       segment.kind === "SecretRefSegment" ? [segment.name] : [],
     );
@@ -263,7 +265,7 @@ export const materializeIncludeConditions = Effect.fnUntraced(function* (
       if (key !== undefined) disabledTooling.delete(key);
     }
   const result: Record<string, unknown> = {
-    ...materializedValue,
+    ...document,
     includes: isLandofileOverride(document.includes) ? override(includes) : includes,
   };
   const node = origins.children.get("includes");

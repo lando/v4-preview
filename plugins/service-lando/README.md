@@ -25,7 +25,7 @@ lists the shipped runtime matrix and pinned artifacts directly from ServiceType 
 
 | Type       | Supported `framework:` values        | Notes                                                                                                                       |
 | ---------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `php`      | `wordpress`, `symfony`, `none`       | Stock images include mysqli; `wordpress` installs checksum-verified WP-CLI, and sets `WP_CLI_ALLOW_ROOT=1`. `symfony` makes Lando-owned Apache send paths that match no file to `/index.php`. Every stock PHP image gets `conf.d/10-lando-baseline.ini` (`memory_limit = 512M`, `post_max_size = 128M`, `upload_max_filesize = 100M`, and `opcache.revalidate_freq = 0` to pick up PHP edits on the next web request); `ini:` on the service overrides it: a flat map of php.ini directive names that Lando renders to `conf.d/zzz-landofile.ini`, read after every other ini file and applied by `lando restart` without an image rebuild. See [Change PHP settings](../../docs/guides/services/php-settings.mdx). `extensions:` adds PHP extensions by name to the stock image; the generated [PHP extension reference](../../docs/reference/php-extensions.mdx) lists each one's source, version, and PHP versions. `xhprof: true` profiles every web request and `xhprof: trigger` only those with `XHPROF_TRIGGER`, both send the results to the app's `xhgui` service, and `lando xhprof on\|off\|status` switches between the two without a restart. A script is profiled when its environment sets `XHPROF_TRIGGER`. Uses `webroot:` (relative to the app mount, default `.`) and `allowOverride:` (default `false`). |
+| `php`      | `wordpress`, `symfony`, `none`       | Stock images include mysqli; `wordpress` installs checksum-verified WP-CLI, and sets `WP_CLI_ALLOW_ROOT=1`. `symfony` makes Lando-owned Apache send paths that match no file to `/index.php`. Every stock PHP image gets `conf.d/10-lando-baseline.ini` (`memory_limit = 1G`, `post_max_size = 128M`, `upload_max_filesize = 100M`, `opcache.revalidate_freq = 0` to pick up PHP edits on the next web request, and the other settings in [See the PHP baseline](../../docs/guides/services/php-customization.mdx#see-the-php-baseline)); `ini:` on the service overrides it: a flat map of php.ini directive names that Lando renders to `conf.d/zzz-landofile.ini`, read after every other ini file and applied by `lando restart` without an image rebuild. See [Change PHP settings](../../docs/guides/services/php-settings.mdx). `extensions:` adds PHP extensions by name to the stock image; the generated [PHP extension reference](../../docs/reference/php-extensions.mdx) lists each one's source, version, and PHP versions. `xhprof: true` profiles every web request and `xhprof: trigger` only those with `XHPROF_TRIGGER`, both send the results to the app's `xhgui` service, and `lando xhprof on\|off\|status` switches between the two without a restart. A script is profiled when its environment sets `XHPROF_TRIGGER`. Uses `webroot:` (relative to the app mount, default `.`) and `allowOverride:` (default `false`). |
 | `node`     | n/a                                  | Bare `node` uses a version inferred from `.nvmrc` and compatible `package.json` engines under optional `packageRoot`. Catalog Node types provision the exact Yarn or pnpm pin from the nearest declaring `package.json` and share npm and pnpm downloads across apps unless `packageCache: false`. A custom image or replacement Compose build owns its toolchain. Set `command:` to start a dev server; Node has no framework presets and rejects `framework:`. |
 | `python`   | `django`, `fastapi`, `flask`, `none` | Stock images include pinned `uv` across rebuilds; custom images own their toolchain. Framework presets set port (django/fastapi 8000, flask 5000) and environment defaults. |
 | `ruby`     | `rails`, `sinatra`, `none`           | `rails` defaults to `webroot: public`; `sinatra` and `none` default to `.`. Sinatra uses port 4567; Rails and plain Ruby use 3000. Set `webroot:` or `port:` to override these defaults. Rails also supplies development environment defaults. |
@@ -69,8 +69,7 @@ With `appMount: false`, PHP, nginx, Apache, and static still accept an absolute 
 A generated start command runs as the service's planned `user:`. [Default start commands and the planned service user](./DEFAULT_COMMAND_AUDIT.md) records what each bundled default writes and which ones still assume root.
 
 Stock Apache-served PHP supports `user: www-data` without startup writes into
-root-owned configuration or log files. Set `port: 8080`
-(or another port at or above 1024) for portable non-root binding. Lando prepares
+root-owned configuration or log files. Lando prepares
 `www-data`'s `/var/www` home during the image build and persists it by default;
 no `home: false` workaround is needed. A fresh home volume inherits the prepared
 ownership; an existing populated volume keeps its ownership.
@@ -106,11 +105,10 @@ pipe. `lando logs` reads native console once plus real followed files, and
 replaces the alias. Info reports aliases as `console/stdout` or `console/stderr`,
 not invented paths. See [service logs](../../docs/guides/cli/service-logs.mdx).
 
-Before start hooks and builds, `LANDO_NONROOT_LOW_PORT_UNVERIFIED` warns when
-a declared user other than explicit root/UID 0 has a planned container port
-below 1024. The warning is conditional on the identity resolving to non-root;
-it neither probes bind permission nor changes ports or fails start. Provider
-names and rootless mode are not proof of effective bind permission.
+A non-root `user:` can keep a default listener below 1024, such as Apache's
+`80`, on every bundled provider. A value for
+`net.ipv4.ip_unprivileged_port_start` in the service's `sysctls:` overrides the
+default. Service types do not request capabilities or probe bind permission.
 
 ## Language runtime listeners
 

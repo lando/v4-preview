@@ -1,4 +1,6 @@
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { mapFailures } from "@lando/sdk/command-result";
+import { ProviderUnavailableError, VolumeOperationError } from "@lando/sdk/errors";
+import type { VolumeRemovalOutcome } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
 import type { ProviderError } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -53,14 +55,14 @@ export const teardownVolumeFailure = (ctx: ProviderErrorContext, message: string
     ...(details === undefined ? {} : { details: redactDetails(details, redactorFor(ctx)) }),
   });
 
-export interface VolumeRemovalHttpFailure {
+interface VolumeRemovalHttpFailure {
   readonly name: string;
   readonly status: number;
   readonly body: string;
 }
 
 /** The response carried by a `removeExactVolume` failure for a final engine status. */
-export const volumeRemovalHttpFailureOf = (error: ProviderError): VolumeRemovalHttpFailure | undefined => {
+const volumeRemovalHttpFailureOf = (error: ProviderError): VolumeRemovalHttpFailure | undefined => {
   if (!(error instanceof ProviderUnavailableError)) return undefined;
   const details = error.details;
   if (typeof details !== "object" || details === null) return undefined;
@@ -68,6 +70,23 @@ export const volumeRemovalHttpFailureOf = (error: ProviderError): VolumeRemovalH
   const { name, status, body } = details;
   if (typeof name !== "string" || typeof status !== "number" || typeof body !== "string") return undefined;
   return { name, status, body };
+};
+
+export const teardownRemovalError = (ctx: ProviderErrorContext, error: ProviderError) => {
+  const http = volumeRemovalHttpFailureOf(error);
+  if (http === undefined) return error;
+  if (isVolumeInUse(http))
+    return new ProviderUnavailableError({
+      providerId: ctx.providerId,
+      operation: "bringDown.volume",
+      message: error.message,
+      remediation: error.remediation,
+      details: redactDetails(http, redactorFor(ctx)),
+    });
+  return teardownVolumeFailure(ctx, `Could not remove volume ${http.name} (HTTP ${http.status}).`, {
+    name: http.name,
+    body: http.body,
+  });
 };
 
 const neutralRemovalRemediation =
@@ -136,3 +155,35 @@ export const removeExactVolume = Effect.fnUntraced(function* (
     : [];
   return yield* Effect.fail(volumeRemovalFailure(runtime, name, response, holders));
 });
+
+/** Provider-facing outcome of an exact removal. Keep raw engine responses inside the runtime. */
+export const removeProviderVolume = (runtime: VolumeRemovalRuntime, target: VolumeRemovalTarget) => {
+  const { redactor } = runtime;
+  return removeExactVolume(runtime, target).pipe(
+    mapFailures((error): ProviderError => {
+      const http = volumeRemovalHttpFailureOf(error);
+      if (http === undefined) return error;
+      return new VolumeOperationError({
+        providerId: redactor.redactString(runtime.providerId),
+        operation: "removeVolume",
+        store: redactor.redactString(target.name),
+        message: redactor.redactString(error.message),
+        remediation: redactor.redactString(error.remediation),
+        details: redactDetails(http, redactor),
+      });
+    }),
+    Effect.map(
+      (outcome): VolumeRemovalOutcome =>
+        outcome.outcome === "in-use"
+          ? {
+              outcome: "in-use",
+              holders: outcome.holders.map(({ id, name, helper }) => ({
+                id: redactor.redactString(id),
+                name: redactor.redactString(name),
+                ...(helper === true ? { helper: true as const } : {}),
+              })),
+            }
+          : outcome,
+    ),
+  );
+};

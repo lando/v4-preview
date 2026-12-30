@@ -26,7 +26,13 @@ import {
   serviceTypeResolve,
 } from "./_feature-helpers.ts";
 import { assertListenerConfig, primaryPortSelector, servicePortEndpoints } from "./_port-helpers.ts";
-import { postgresConfArgs, postgresServerSettings, validatePostgresConf } from "./_postgres-conf.ts";
+import {
+  postgresConfArgs,
+  postgresImageSettings,
+  postgresServerSettings,
+  validatePostgresConf,
+} from "./_postgres-conf.ts";
+import { postgresMigration } from "./_postgres-migration.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 import { addConfigFileMount } from "./_volume-helpers.ts";
 
@@ -196,6 +202,10 @@ export const postgresServiceType: ServiceType = {
   artifacts: ARTIFACTS,
   identity: rootIdentity(),
   schema: Schema.Unknown,
+  migrationForImageCommand: (command) => {
+    const settings = postgresImageSettings(command);
+    return settings.length === 0 ? undefined : postgresMigration(settings);
+  },
   toolingForConnection: postgresToolingForConnection,
   resolve: (input) => {
     return serviceTypeResolve("postgres", "postgres service type failed to resolve", () => {

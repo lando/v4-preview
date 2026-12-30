@@ -74,18 +74,20 @@ Outside `LOCAL_REHEARSAL`, the signing and publishing stages require the environ
 | `14-publish` (npm) | Publish workspace packages | `LANDO_RELEASE_NPM_TOKEN` or `NPM_TOKEN` |
 | `14-publish` (GitHub) | Create the GitHub release | `GH_TOKEN` or `GITHUB_TOKEN` |
 
-Keyless signing (`ACTIONS_ID_TOKEN_REQUEST_*`) is an OIDC identity issued to a GitHub Actions job. Running signed manifest/provenance stages fully outside Actions requires an equivalent keyless identity; use `LOCAL_REHEARSAL=1` to rehearse those stages locally.
+Keyless signing (`ACTIONS_ID_TOKEN_REQUEST_*`) is an OIDC identity issued to a GitHub Actions job. The keyless stages need cosign 3 or newer on `PATH`: each one writes a Sigstore bundle named `<file>.sigstore.json` beside the file it signs and verifies that bundle before moving on. Running signed manifest/provenance stages fully outside Actions requires an equivalent keyless identity; use `LOCAL_REHEARSAL=1` to rehearse those stages locally.
 
 Credential ownership (Apple notarization, Windows certificate, cosign/OIDC identity) must be assigned before the pipeline moves into CI. Keep it manual so a run either produces a genuinely signed release or fails closed, rather than a CI job that silently warning-skips every signing stage.
 
 ## Verification
 
+Before publishing a signed update manifest, the release pipeline checks its bundle with the same verifier and embedded trust root that `lando update` uses.
+
 A successful orchestrator exit is not enough: verify the published artifacts as well. In the checks below, replace `<platform>` with the CI/release platform id, such as `linux-x64`, and use a host that can run that binary. Confirm, per stage output and on disk:
 
 1. Checksums: `dist/SHA256SUMS` and `dist/SHA512SUMS` exist and match the built binaries (`sha256sum -c dist/SHA256SUMS`).
 2. Binary smoke: each compiled binary runs and reports the expected version (`./dist/lando-<platform> --version`).
-3. Signatures: macOS artifacts are Developer ID signed, notarized, and stapled; Windows artifacts carry an Authenticode signature; checksum manifests carry detached signatures. Follow `docs/guides/release/signing-artifacts.mdx`.
-4. Supply chain: every publishable artifact has a matching SBOM and SLSA provenance attestation, and the keyless signatures verify against the pinned identity and OIDC issuer. Follow `docs/guides/release/verify-supply-chain-artifacts.mdx`.
+3. Signatures: macOS artifacts are Developer ID signed, notarized, and stapled; Windows artifacts carry an Authenticode signature; checksum manifests carry detached GPG signatures (`.asc`), and every cosign-signed file has a `<file>.sigstore.json` bundle beside it with no `.sig` or `.crt` file. Follow `docs/guides/release/signing-artifacts.mdx`.
+4. Supply chain: every publishable artifact has a matching SBOM and SLSA provenance attestation, and each keyless bundle verifies with `cosign verify-blob --bundle` against the pinned identity and OIDC issuer. Follow `docs/guides/release/verify-supply-chain-artifacts.mdx`.
 5. npm: the published packages resolve on the intended dist-tag and did not move the `latest` tag (`npm view @lando/core dist-tags`).
 6. GitHub release: the release exists with the expected assets attached.
 

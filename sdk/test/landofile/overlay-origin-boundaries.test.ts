@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import {
+  mergeLandofiles,
+  mergeValues,
   mergeValuesWithOrigins,
   override,
   reset,
@@ -9,6 +11,61 @@ import {
 import { LandofileShape } from "@lando/sdk/schema";
 
 const layer = (value: unknown, file: string) => withValueOrigins(value, (path) => ({ file, path }));
+
+test("an empty map preserves all list entries, including their original positions", () => {
+  const value = { services: { web: { environment: ["A=1", "BARE"] } } };
+  const empty = { services: { web: { environment: {} } } };
+  const result = mergeValuesWithOrigins(LandofileShape, layer(value, "base"), layer(empty, "local"));
+  expect(result.value).toEqual(value);
+  const path = ["services", "web", "environment"];
+  expect(mergeValues(LandofileShape, value.services.web.environment, {}, path)).toEqual(["A=1", "BARE"]);
+  expect(mergeValues(LandofileShape, {}, value.services.web.environment, path)).toEqual(["A=1", "BARE"]);
+  for (const index of [0, 1]) {
+    const path = ["services", "web", "environment", index];
+    expect(valueOriginAt(result.origins, path).source).toEqual({ file: "base", path });
+  }
+});
+
+test("successive replacements retain only the last malformed list even without source metadata", () => {
+  const site = (env: unknown) => ({ toolingDefaults: { env } });
+  const layers = [
+    site(["A=1", "FIRST"]),
+    site({ B: "2" }),
+    site(override(["C=3", "SECOND"])),
+    site({ D: "4" }),
+    site(override(["E=5", "LAST"])),
+    site({}),
+  ];
+  expect(mergeLandofiles(layers)).toEqual(site(["E=5", "LAST"]));
+});
+
+test("value-only composition retains unkeyable assignments for validation", () => {
+  const site = (args: unknown) => ({ services: { web: { build: { args } } } });
+  const bad = site(["A=1", "=empty"]);
+  const other = site({ B: "2" });
+  expect(mergeLandofiles([bad, site({})])).toEqual(bad);
+  for (const [left, right] of [
+    [bad, other],
+    [other, bad],
+    [bad, bad],
+  ] as const) {
+    const path = ["services", "web", "build", "args", 1];
+    expect(mergeValues(LandofileShape, left, right)).toHaveProperty(path, "=empty");
+    expect(mergeLandofiles([left, right])).toHaveProperty(path, "=empty");
+    expect(mergeLandofiles([left, right, site([])])).toEqual(site([]));
+    expect(mergeLandofiles([left, right, site(override(["C=3"]))])).toEqual(site(["C=3"]));
+    expect(mergeLandofiles([left, right, { services: reset() }])).toEqual({});
+  }
+});
+
+test.each([
+  [{ A: "1" }, [{ x: override("bad") }], [{ x: "bad" }]],
+  [[{ x: override("bad") }], { A: "1" }, [{ x: "bad" }]],
+  [[{ x: override("bad") }], [{ y: override("other") }], [{ x: "bad" }, { y: "other" }]],
+])("value-only assignment fallback consumes directives in %j + %j", (left, right, expected) => {
+  const path = ["services", "web", "environment"];
+  expect(mergeValues(LandofileShape, left, right, path)).toEqual(expected);
+});
 
 test.each(["constructor", "toString", "valueOf", "__proto__"])(
   "merges an absent task named %s without recording a replacement",
@@ -78,4 +135,35 @@ test("retains a task form replacement through a later object merge", () => {
   );
   expect(result.value).toEqual({ tooling: { task: { cmd: "echo object", description: "user" } } });
   expect(valueOriginAt(result.origins, ["tooling", "task"]).replaced).toBe(true);
+});
+
+test.each([
+  {
+    field: "extensions",
+    lower: ["pdo"],
+    clear: override(["redis"]),
+    higher: ["soap"],
+    expected: ["redis", "soap"],
+  },
+  { field: "extensions", lower: ["pdo"], clear: [], higher: ["soap"], expected: ["soap"] },
+  ...[["http:81"], ["api=http:81", "api=https:443"]].map((endpoints) => ({
+    field: "endpoints",
+    lower: ["old=http:80"],
+    clear: override(endpoints),
+    higher: ["new=https:443"],
+    expected: ["new=https:443"],
+  })),
+  { field: "environment", lower: ["OLD=1"], clear: [], higher: ["NEW=2"], expected: { NEW: "2" } },
+  { field: "environment", lower: ["OLD=1"], clear: [], higher: ["BAD", "A=1"], expected: ["BAD", "A=1"] },
+])("regrouping $field preserves $clear before a later merge", ({ field, lower, clear, higher, expected }) => {
+  const service = (value: unknown) => ({ services: { web: { [field]: value } } });
+  const cleared = mergeValuesWithOrigins(
+    LandofileShape,
+    layer({}, "empty"),
+    layer(service(clear), "base.yml"),
+  );
+  const projected = mergeValuesWithOrigins(LandofileShape, cleared, layer(service(higher), "local.yml"));
+  const result = mergeValuesWithOrigins(LandofileShape, layer(service(lower), "include.yml"), projected);
+  expect(result.value).toEqual(service(expected));
+  expect(valueOriginAt(result.origins, ["services", "web", field]).replaced).toBe(true);
 });

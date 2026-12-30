@@ -277,7 +277,8 @@ describe("bringDownObservedContainer ownership authorization", () => {
 
 describe("teardown volume classes", () => {
   test.each([
-    [{}, ["data"]],
+    [{}, []],
+    [{ volumes: false, purgeCaches: false }, []],
     [{ volumes: true }, ["data"]],
     [{ purgeCaches: true }, ["cache"]],
     [{ volumes: true, purgeCaches: true }, ["cache", "data"]],

@@ -31,10 +31,10 @@ lando app:config:lint
 Three guarantees come with that transaction:
 
 - Interrupted mid-write? The next `lando` app command in that directory recovers the transaction or refuses to load until it is resolved. It never loads a half-converted app.
-- Edited a file between preview and `--write`? The write fails and the originals stay untouched. Run the preview again.
+- Edited a file after the preview? `--write` converts what the file says now, so preview it again first. If a file changes during the write, the write fails and the originals stay untouched.
 - Want Lando 3 back? Copy each `.bak.<sha256>` file over its original name and delete `.lando.dist.yml` if the conversion created it. Lando 4 does not adopt Lando 3 containers or volumes, so the Lando 3 app is exactly where you left it.
 
-After the write, `lando app:config:lint` reports the result valid, and `lando start` runs it as an ordinary Lando 4 app. Review every `needs-review` diagnostic before that first start.
+Conversion lints the app it gives, in the preview too. If something doesn't pass, such as a file your settings name that's missing, one `needs-review` note gives the first error and how many more there are. If Lando couldn't lint the app at all, a note says why. `lando app:config:lint` lists them all. Once it passes, `lando start` runs the result as an ordinary Lando 4 app. Review every `needs-review` diagnostic before that first start.
 
 ## Detect or say so
 
@@ -42,9 +42,11 @@ After the write, `lando app:config:lint` reports the result valid, and `lando st
 lando app:config:translate --detect --format=json
 ```
 
-`--detect` reports which translator matches your files without translating. A file with unambiguous Lando 3 spellings (`recipe:` plus `config:`, `portforward`, `overrides`, `api: 3`, a `.lando.recipe.yml` layer) matches `lando3` with `exact` confidence, and a bare `lando app:config:translate` picks it for you.
+`--detect` reports which translator matches your files without translating. A line like `recipe: lamp` is enough to match `lando3` with `exact` confidence, even if `config:` is in another file or absent. So are `proxy`, `portforward`, `overrides`, `api: 3`, and a `.lando.recipe.yml` file. A bare `lando app:config:translate` then picks the converter for you. A file with a `lando` version range, such as `lando: "^4"`, and nothing only Lando 3 accepts is Lando 4. If it has a mistake, such as a misspelled setting or a hand-written recipe line, Lando names the mistake and converts nothing. `runtime: 4` doesn't say which Lando a file is for, because Lando 3.21 and later had it too. Conversion drops it.
 
-A Lando 3 file that is also valid v4 shape (a `name`, a couple of services with only `type`) is not auto-detected as Lando 3. Detection reports `lando4` instead, and the default run round-trips the file as v4. Pass `--from lando3` explicitly when you know where the file came from.
+The match lists the files `--from lando3` would convert. It leaves out a file that's valid in both versions beside a Lando 4 one, which conversion takes only when the app needs it to pass lint. A Lando 3 file that is also valid Lando 4 (a `name`, a couple of services with only `type`) matches `lando3` as `possible` at most, and the bare command round-trips it as Lando 4. Pass `--from lando3` when you know where the file came from.
+
+The `lando4` translator only handles the app's own Landofile layers. Other JSON and YAML files, such as `composer.json`, don't affect detection or conversion. Selecting one with `--file` doesn't turn it into a Landofile.
 
 ## Preview the layers
 
@@ -67,7 +69,7 @@ Each Lando 3 layer converts to the v4 layer of the same name:
 | `.lando.user.yml` | `.lando.user.yml` |
 | `.lando.recipe.yml` | folded into `.lando.dist.yml`, then removed |
 
-`.lando.recipe.yml` has no v4 counterpart. Its recipe, config, and comments land in `.lando.dist.yml`, and the preview lists the file under `deletions` with the reason. `--write` removes it in the same transaction that writes the others, with a backup like every other replaced file.
+`.lando.recipe.yml` has no v4 counterpart. Its recipe, config, and comments land in `.lando.dist.yml`, and the preview lists the file under `deletions` with the reason. `--write` removes it in the same transaction that writes the others, with a backup like every other replaced file. If `.lando.dist.yml` is already Lando 4, Lando writes nothing and says where those settings can go.
 
 ### Comments, order, and scripts
 
@@ -106,6 +108,7 @@ services:
   # Same version as production
   worker:
     type: php:8.3
+    allowOverride: true
     # build_as_root:
     #   - apt-get install -y git
     build:
@@ -121,7 +124,7 @@ tooling:
       vendor/bin/drush cache:rebuild
 ```
 
-Settings that conversion adds, such as `wrapper: true`, go next to yours. A comment follows its setting when the setting moves. If the setting has no exact match in the new file, the comment goes above the nearest setting that contained it.
+Settings that conversion adds go next to yours. Here `allowOverride` and `wrapper` keep what Lando 3 did for the PHP service and task. A comment follows its setting when the setting moves. If the setting has no exact match in the new file, the comment goes above the nearest setting that contained it.
 
 Two kinds of comments need a look before you delete the backups:
 
@@ -132,11 +135,13 @@ Previews hide the value after a name like `API_TOKEN` in your comments. A passwo
 
 ### Recipes
 
-A Lando 3 `recipe:` with its `config:` map becomes the matching bundled Lando 4 recipe with `options`:
+A Lando 3 recipe name becomes the matching bundled Lando 4 recipe block, and any `config:` settings become recipe options or service settings. The converted app is the app `lando init` would write for those options, with your Lando 3 settings added. Your project already exists, so any build step that creates one, such as Drupal's, is left out.
 
 | Lando 3 recipe | Lando 4 recipe |
 | --- | --- |
 | `drupal11` | `drupal` (with `drupal: "11"` pinned) |
+| `drupal7`, `drupal9`, `drupal10` | `lamp` with a `drush` task. See [Drupal 7 to 10](#drupal-7-to-10) |
+| `drupal8` | The same, but only on PHP 8.1 or later |
 | `wordpress` | `wordpress` |
 | `lamp` | `lamp` |
 | `lemp` | `lemp` |
@@ -146,34 +151,182 @@ A Lando 3 `recipe:` with its `config:` map becomes the matching bundled Lando 4 
 | `joomla` | `joomla` |
 | `mean` | `mean` |
 
-`config` keys the Lando 4 recipe has no option for are reported as `dropped`, once each, with a remediation telling you where to set the value by hand. Values the option does not accept, such as a PHP version the recipe no longer ships or a `webroot` with spaces, stop the conversion with a `ConfigTranslateError` that names the accepted shape.
+A `config` key that isn't an option of the Lando 4 recipe becomes a setting on its services, as it did in Lando 3. `webroot`, `xdebug`, and your PHP config files go to the PHP service, `database` sets the database service's `type`, `composer` lists global Composer packages for the PHP service, and `cache` adds a cache service. In Laravel and Symfony, `cache: redis` turns on the recipe's `redis` option, which also adds PHP's Redis extension. The same setting under `services` wins. A key Lando 3 ignored, or one Lando 4 can't follow, is `dropped` with the reason.
 
-Composer version settings follow the choices available in Lando 4. `composer_version: 2-latest` becomes `"2"`. A supported exact pin stays pinned; a pin Lando 4 can't use, such as `2.0.7` or the `2.2` line, becomes `"2"` with a `needs-review` diagnostic. Check that diagnostic before starting the app. Composer 1 produces `unsupported` and blocks `--write`.
+Settings you left out keep what Lando 3 ran, not what a new Lando 4 app would use. `recipe: laravel` stays on PHP 8.3 and serves the app root, where `lando init` would pick PHP 8.5 and `public`. When Lando 4 doesn't have the old version, conversion stays on the same software and moves to the next version up that the recipe offers. `recipe: lamp` ran PHP 7.4 and MySQL 5.7 in Lando 3, so it converts to PHP 8.1 and MySQL 8.0. If nothing higher exists, you get the newest one. One `needs-review` note lists every change and names the setting to edit:
+
+```text
+Lando 4 doesn't have every version this app ran in Lando 3, so these change: PHP 7.4 to 8.1 and MySQL 5.7 to 8.0.
+Next: Check that the app supports PHP 8.1. Export the database with Lando 3 before you start this app in Lando 4. To use a different version, change recipe.options.php or recipe.options.database.
+```
+
+A version you wrote yourself follows the same rule, and so does a database named without one, such as `database: mariadb`. `php: "7.2"` under `config` becomes PHP 8.1, in the same note. If the recipe has no option for that database, conversion sets the `type` of the `database` service instead.
+
+A newer version can change how your app and its data behave. Export the database with Lando 3 before the first start, as the note says, and test the app before you rely on it.
+
+A database keeps its old login too, so your app's own settings still work. In a recipe app, the user, password, and database are all the recipe's name: `lamp`, `lamp`, and `lamp`. Without a recipe, they are what Lando 3 used for that type, such as `mysql`, `mysql`, and `database`. Conversion writes them under `services.<name>.creds`, and anything you set yourself wins. A Lando 4 file below keeps its own login.
+
+Three things about logins can't stay the same. Each gets a `needs-review` note:
+
+| Database | Lando 3 | Lando 4 |
+| --- | --- | --- |
+| MySQL and MariaDB | `root` had no password | `root` has the password `lando` |
+| MySQL and MariaDB | An empty `password` under `creds` meant no password | The user has the password `lando`, which your app's connection has to name |
+| MongoDB | No login at all | Always a login, which your app's connection has to name |
+
+Postgres still lets the `postgres` user in without a password.
+
+Conversion also writes down these Lando 3 defaults, under anything your file sets:
+
+| Setting | What it keeps |
+| --- | --- |
+| `ports` on a recipe's `database` | Database apps on your computer can still connect |
+| `allowOverride` on PHP and Apache services | Apache still reads your `.htaccess` files |
+| `PATH` on PHP and Node.js services with a custom image or Dockerfile build | Project directories still come first, without Lando 3's `/helpers`. An authored `path:` or `PATH` takes precedence |
+| `MAIL_HOST` and `MAIL_PORT` on services that send to Mailpit | Apps that read them still find the inbox |
+| `port` on Node.js, Python, Ruby, Go, and .NET services | Lando 3 sent traffic to port 80 when your file named none. Written when something reaches the service. See [Service ports](#service-ports) |
+| `cores` on Solr and the memory of Elasticsearch | A core named `lando`, and 1025 MB |
+| `lando php`, and `lando yarn` for `mean` | Tasks the Lando 4 recipe leaves out |
+| `lando artisan` and `lando console` with a web root in a subfolder, such as `site/public` | They run the script next to the web root, such as `site/artisan` |
+
+A `mean` app with a `command` but no `build` still runs `npm install` first, with a `generated` note.
+
+Any other value the Lando 4 option doesn't accept, such as a `webroot` with spaces, stops the conversion with a `ConfigTranslateError` that names the accepted values.
+
+Composer version settings follow the choices available in Lando 4. `composer_version: 2-latest` becomes `"2"`. A supported exact pin stays pinned; a pin Lando 4 can't use, such as `2.0.7` or the `2.2` line, becomes `"2"` with a `needs-review` diagnostic. Composer 1 becomes `"2"` the same way, because Lando 4 has no Composer 1. Check that diagnostic before starting the app: plugins and scripts written for Composer 1 may need an update. Any other major Lando 4 doesn't have is `unsupported` and blocks `--write`.
 
 Conversion uses `recipe.options.composer` when the recipe offers it, and the PHP service's `composer.version` otherwise. If the PHP service already uses the selected version by default, no override is needed. An explicit `composer_version` on `services.appserver` takes precedence over the recipe setting.
 
-Relative Lando 3 webroots carry over unchanged: `webroot: web` stays `web`. Lando 4 resolves that path against the service's app mount, `/app` unless an authored `appMount` path such as `appMount: /site` moves it, when planning the service. Omit `webroot` or use `.` for the app root. Absolute container paths remain available for a specific layout; relative paths that escape the app mount are rejected during planning.
+Relative Lando 3 webroots carry over unchanged: `webroot: web` stays `web`. A leading slash meant the same folder in Lando 3, so `/web` becomes `web`. Lando 4 resolves that path against the service's app mount, `/app` unless an authored `appMount` path such as `appMount: /site` moves it, when planning the service. Omit `webroot` or use `.` for the app root. In a Lando 4 file you can still write a full container path for a specific layout; relative paths that escape the app mount are rejected during planning.
 
 For Tomcat, conversion sets Lando 4 `webroot` to `<webroot>/webapps/ROOT` (`webapps/ROOT` when Lando 3 used the default), matching the path Lando 3 served at `/`. It reports that other webapps or WAR files under `webapps/` are not deployed.
 
-Hosting-platform recipes (`pantheon`, `platformsh`, `upsun`, `lagoon`, `acquia`), `drupal7` through `drupal10`, and any recipe Lando 4 does not bundle are rejected. The preview is empty, `--write` refuses, and your files do not change. Keep those apps on Lando 3 or replace the recipe with explicit v4 services first.
+Hosting-platform recipes (`pantheon`, `platformsh`, `upsun`, `lagoon`, `acquia`), `drupal6`, and any other recipe Lando 4 does not bundle are rejected. The preview is empty, `--write` refuses, and your files do not change. Keep those apps on Lando 3 or replace the recipe with explicit v4 services first.
+
+### Drupal 7 to 10
+
+The Lando 4 `drupal` recipe starts at Drupal 11, so older sites convert to `lamp`, with the same web root and database login as before and `lando drush`. PHP moves only when it has to:
+
+| Lando 3 recipe | PHP in Lando 3 | PHP in Lando 4 | What the site needs |
+| --- | --- | --- | --- |
+| `drupal7` | 7.4 | 8.1 | Drupal 7.92 or later |
+| `drupal8` | 7.3 | None that works | An upgrade to Drupal 9.4 or later |
+| `drupal9` | 8.0 | 8.1 | Drupal 9.4 or later |
+| `drupal10` | 8.1 | 8.1 | Nothing |
+
+Update an older site in Lando 3 before you convert. Drupal 8 doesn't run on PHP 8, so conversion stops for `recipe: drupal8` and changes no files. Naming an older PHP version, such as `php: "7.4"`, doesn't change that. Once the upgraded site runs on PHP 8.1 in Lando 3, with `php: "8.1"` under `config`, it converts.
+
+`lando drush` runs the Drush in your project, `vendor/bin/drush`. Lando 3 installed Drush 8 itself for `drupal7` and `drupal8`, so those projects may not have one. After the first start, add it to a Drupal 7 site from the app directory:
+
+```sh
+lando composer require --no-security-blocking drush/drush:~8.5
+lando drush status
+```
+
+Drush 8 is the last version for Drupal 7. It needs old Symfony packages with known security advisories, and Composer refuses to install those without `--no-security-blocking`. For an upgraded site, run `lando composer require drush/drush` instead. If a `drupal7` file names Drush 9 or later under `config.drush`, the note gives the command for that version.
+
+### Recipe options stay live
+
+The converted file that names the recipe records your choices under `recipe.options` and ends with the recipe's `variants:` list, so you can change an option later and restart. This Lando 3 file serves Drupal through nginx, publishes the database port, and adds a task:
+
+```yaml nolint
+# Lando 3 .lando.yml
+name: my-site
+recipe: drupal11
+config:
+  via: nginx
+  webroot: web
+services:
+  database:
+    portforward: 3307
+tooling:
+  reload:
+    service: appserver_nginx
+    cmd: nginx -s reload
+    user: root
+```
+
+It converts to this, shortened to the parts that came from those lines:
+
+```yaml
+# Converted .lando.yml
+recipe:
+  id: drupal
+  options:
+    webserver: nginx # apache or nginx
+    webroot: web
+    database: mysql:8.0
+services:
+  database:
+    type: "{{ recipe.database }}"
+    ports: [3307:3306]
+variants:
+  - when: '{{ eq(recipe.webserver, "nginx") }}'
+    config:
+      tooling:
+        reload:
+          service: edge
+          cmd: "nginx -s reload"
+          user: root
+          wrapper: true
+```
+
+The `reload` task needs the nginx service, which exists only while `webserver` is `nginx`, so conversion puts the task under that condition. Run `lando app:config:set recipe.options.webserver apache` and `lando restart`, and both the `edge` service and `reload` are gone. [Change recipe options after init](../recipes/recipe-options.mdx) covers the options and the `variants:` list.
+
+An event that mixes nginx steps with other steps is written twice: once without the nginx steps, and once in full under the condition. Change both copies when you edit it. If a `depends_on` entry can't move under a condition, a `needs-review` note says what to remove before you change the option.
+
+Your Lando 3 settings convert once, for the options the file had, and then stay as you'd typed them. After you switch the database or the web server, review your own settings on that service. Here, switching `database` to `postgres:18` keeps `3307:3306`, which still points at the MySQL port.
+
+### Settings on recipe services and tasks
+
+A `services.appserver` or `services.database` entry with no `type` changes the recipe's service and keeps the rest of it. A recipe task you list without a `cmd`, such as `tooling.php` with a new `description`, keeps the recipe's command. Give it a `cmd` and yours replaces the recipe's.
+
+### Some services have new names
+
+Lando 3 ran a `<service>_nginx` container beside each PHP service served through nginx. Lando 4 has an nginx service of its own, and conversion uses its name wherever your file named the old one: in `services`, `proxy`, `tooling`, `events`, and `depends_on`. Each use gets a `rewritten` note with the new name.
+
+| Lando 3 file | `appserver_nginx` becomes |
+| --- | --- |
+| `drupal11` recipe with `via: nginx` | `edge` |
+| `lemp` recipe | `web` |
+| Any other PHP recipe with `via: nginx`, such as `wordpress` | `appserver-nginx` |
+| A PHP service of your own with `via: nginx`, such as `api` | `<service>-nginx`, here `api-nginx` |
+
+Routes follow the web server too. If your `proxy` sends an address to a PHP service that nginx answers for, conversion moves it to the nginx service. A PHP service's `overrides` stay on PHP. Settings the nginx service needs too, such as a mount, go under its own name.
+
+Conversion doesn't rewrite the text of your commands. A script that calls `appserver_nginx` by hostname needs the new name from you. When no nginx service fronts the PHP service in the converted app, the old name is `unsupported` and blocks `--write`.
+
+The `mean` recipe's `appserver` is `api` in Lando 4, and conversion renames its uses the same way.
 
 ### Removals convert to `!reset` and `!override`
 
 A Lando 3 higher layer that removes something becomes a native Lando 4 directive in the converted layer. The lower layers keep what they set, so every layer still means what it meant before.
 
 - A removed key or service becomes `!reset`. A `portforward: false` in `.lando.local.yml` over `portforward: true` in `.lando.yml` converts to `ports: !reset` in `.lando.local.yml`.
+- If a Lando 3 `environment` list replaced a lower map, the converted layer can contain `!reset` for variables the list left out. Keep those resets to preserve the old environment. Lando 4 [merges variables by name](./your-landofile.mdx#override-a-list-in-a-local-layer), so removing a reset brings the inherited variable back.
 - A list that loses, reorders, or rewrites an entry the merge cannot express becomes `!override` with the full list. An emptied list stays `[]`.
-- A change that cannot stand alone in its layer, such as a single recipe option, becomes `!override` on the nearest key that can.
+
+A recipe option that a higher layer changes needs no directive. The converted layer lists it under `recipe.options`:
 
 ```yaml
 # .lando.local.yml after conversion
+recipe:
+  options:
+    php: "8.3" # "8.1", "8.2", "8.3", "8.4", "8.5" or "8.6"
 services:
   cache:
     ports: !reset
 ```
 
 See [Replace or remove a value with `!override` and `!reset`](./your-landofile.mdx#replace-or-remove-a-value-with-override-and-reset) for how layers consume them.
+
+### Files that change a service
+
+If one file lists Compose `depends_on` services and another sets dependency conditions, conversion merges them by service name. A list entry means `condition: service_started`.
+
+A Lando 3 file can give a service another type, or take it away. The converted file then also changes what depended on that service. If `.lando.local.yml` makes the `appserver` of a Laravel app a Node.js service, for example, the file also turns off `lando artisan` and removes the settings only PHP has. A `needs-review` note lists each change.
+
+Convert all of an app's files together when you can. An earlier file that is already in Lando 4 form doesn't show which values you wrote and which came from the recipe. When Lando 3 would have needed to know, a `needs-review` note names the settings to compare with your Lando 3 files.
 
 ## Read the diagnostics
 
@@ -184,7 +337,7 @@ See [Replace or remove a value with `!override` and `!reset`](./your-landofile.m
 | `dropped` | No Lando 4 equivalent; set it by hand if you still need it | No |
 | `needs-review` | Converted, but the behavior may differ from Lando 3; read it before you start the app | No |
 | `non-portable` | Previews, but will not write | Yes |
-| `unsupported` | Cannot be expressed; empties the preview | Yes |
+| `unsupported` | Lando 4 can't run this as written. The preview is empty, unless only the app name or a Compose include needs a change | Yes |
 
 Each diagnostic carries `sourceId`, `keyPath` (the key or list index in the file that set it), `message`, and `remediation`. Preview and `--write` emit the same list, so what you reviewed is what lands. The human output starts with a count per kind, lists blocking and review items first with their remediation, and folds sibling keys that share one message into a single line; `--format=json` keeps every diagnostic.
 
@@ -194,7 +347,7 @@ Lando 3 removed tooling tasks whose values weren't mappings. The converter keeps
 
 A converted task with one command and no declared flags or args gets `wrapper: true` and a `generated` note, so every argument and flag after the task name reaches the command, including `--help` and `--version`, as it did in Lando 3. Lando's own flags, such as `--format` and `--verbose`, go before the task name. Remove it when the command is a script that does not handle `--help`. Multi-step tasks get Lando's help instead.
 
-Two families of `needs-review` come from your commands rather than your keys. Any string that mentions `LANDO_INFO`, `LANDO_MOUNT`, `settings.lando.php`, or `wp-config` gets a review note: Lando 4 sets typed `LANDO_DB_*` and `LANDO_SERVICE_*` variables and never adds a `LANDO_INFO` alias, so a settings file that parses it needs your eyes. Any string that calls `lando <verb>` gets a reminder to verify that `lando --version` reports Lando 4 before running it; conversion does not change your PATH.
+Two families of `needs-review` come from your commands rather than your keys. Any string that mentions `LANDO_INFO`, `LANDO_MOUNT`, `settings.lando.php`, or `wp-config` gets a review note, because Lando 4 doesn't set `LANDO_INFO` or `LANDO_MOUNT`. See [What works differently](#what-works-differently) for what to write instead. Any string that calls `lando <verb>` gets a reminder to verify that `lando --version` reports Lando 4 before running it; conversion does not change your PATH.
 
 An app name that Lando 4 reserves is `unsupported`. Change `name:` in the Lando 3 file to the name the diagnostic suggests, or to another one, then convert again. See [Avoid reserved names](./app-name-edge-cases.mdx#avoid-reserved-names).
 
@@ -208,13 +361,13 @@ Back up any files you need from a flagged Lando 3 home before switching. If Land
 
 A Lando 3 tooling task could take over a core command name, such as `pull`, `push`, `share`, or `destroy`. In Lando 4 the short name of every `app:` built-in always runs that built-in: `lando pull` runs `app:pull`, `lando destroy` runs `app:destroy`, and no `commandAliases` setting disables or remaps it. No spelling reaches a converted task with one of those names, and `lando app:config:lint` reports it. Rename the task, such as `pull` to `pull-db`, and run it by that name; to add steps around a lifecycle command such as `lando destroy`, use [events](./events.mdx).
 
-Conversion keeps bare `pre-<task>` and `post-<task>` commands without a service when the task supplies one. They follow the task's service, even when a flag selects it at runtime. A command that explicitly named a service keeps that target. See [Run steps before and after a tooling task](../events/task-events.mdx).
+Conversion keeps bare `pre-<task>` and `post-<task>` commands without a service when the task supplies one. They follow the task's service, even when a flag selects it at runtime. A command that explicitly named a service keeps that target. In other events, a command without a service runs where Lando 3 ran it: in `appserver` when the app has one. See [Run steps before and after a tooling task](../events/task-events.mdx).
 
 Lando 3 started a stopped service to run an event command; Lando 4 event steps never start one. Conversion keeps container commands in `pre-start`, `post-stop`, `post-destroy`, `pre-stop`, `pre-restart`, `pre-rebuild`, and `pre-destroy`, and adds a `needs-review` note to each. In `pre-start` and `post-stop` it sets `ephemeral: true`, so the command runs in a temporary container created from the service, with its image, files, and settings but without the service's own process or the other services; the note says to move a command that needs them, such as a database dump, to `post-start` or `pre-stop`. In `post-destroy` the step fails because the service is gone, so the note says to move it to `pre-destroy`. In the others Lando 4 skips the step with a warning when its service is not running. See [Steps and stopped services](./events.mdx#steps-and-stopped-services).
 
 ## What converts and what doesn't
 
-Review converted startup probes separately from native container monitoring. For API-4 `type: lando` and raw Lando 3 services, every top-level `healthcheck` form that Lando 3 ran becomes Lando 4 `readiness`, including strings, argv, objects, and `false`; a probe user remains a container identity. `healthcheck: true` has no command, so Lando 3 skipped it and conversion drops it. Lando 3 never ran healthchecks for `type: l337` services, so conversion drops those too. Nested Compose healthchecks stay native `healthcheck`. A catalog-service dialect that ignored healthcheck still ignores it and reports that in conversion diagnostics. After conversion, `healthcheck` and `readiness` have independent overrides and disabling rules; see [Make start wait for your app](../services/wait-for-your-app.mdx).
+Review converted startup probes separately from native container monitoring. For `type: lando`, `type: compose`, and catalog services such as `php:8.3`, every top-level `healthcheck` form that Lando 3 ran becomes Lando 4 `readiness`, including strings, argv, objects, and `false`; a probe user remains a container identity. Lando 3 ran a probe without a `user` as root, so on a service with another user, conversion writes `user: root`. `healthcheck: true` has no command, so Lando 3 skipped it and conversion drops it. Lando 3 never ran healthchecks for `type: l337` services, so conversion drops those too. Nested Compose healthchecks stay native `healthcheck`. After conversion, `healthcheck` and `readiness` have independent overrides and disabling rules; see [Make start wait for your app](../services/wait-for-your-app.mdx).
 
 Nothing falls through silently. When a key has both a supported form and a rejected form, the rejected form blocks `--write`.
 
@@ -223,32 +376,64 @@ Nothing falls through silently. When a key has both a supported form and a rejec
 | A bundled recipe from the table above, with its `config:` | The matching Lando 4 recipe with `options` | No |
 | A service type and version Lando 4 ships (`php:8.3`, `mariadb:11.4`, `redis:7`) | The same service | No |
 | An exact release inside a version line Lando 4 ships (`node:24.7.0`, `php:8.2.10`) | That line (`node:24`, `php:8.2`), with a `needs-review` note | No |
-| A service with no version | Lando 3's default version when Lando 4 ships it; otherwise a `needs-review` note, or `unsupported` for `php`, `go`, `python`, and `ruby`. See [Service versions](#service-versions) | Only for those four |
-| Supported `portforward`, override fields, `run_as_root`, `run`, `proxy` routes, `tooling`, `events`, and text `!load` / `!import` | Native Lando 4 keys, with a `rewritten` or `generated` note | No |
-| `proxy` routes for `<service>_nginx`, the nginx Lando 3 put in front of a PHP service | Routes on the nginx service that replaces it, with a `rewritten` note | No |
-| `proxy` routes for a service the app doesn't define | `dropped` | No |
+| A PHP service on Lando's stock image | The same service, with a `needs-review` note listing the common Lando 3 extensions it doesn't load. The note itself adds nothing. See [Restore PHP extensions](#restore-php-extensions) | No |
+| A service with no version | Lando 3's default version when Lando 4 ships it, otherwise the next version up, with a `needs-review` note. See [Service versions](#service-versions) | No |
+| A version Lando 4 doesn't ship (PHP 7.4, Node 18, MariaDB 10.6, Postgres 14, Solr 8) | The next version up that Lando 4 ships (PHP 8.1, Node 22, MariaDB 10.11, Postgres 15, Solr 9), with a `needs-review` note. See [Service versions](#service-versions) | No |
+| A version on a type Lando 4 ships without versions, such as `memcached:1.6` | The type alone (`memcached`), with a `rewritten` note | No |
+| A recipe service with no `type`, or a recipe task with no `cmd` | The recipe's service or task with your changes. See [Settings on recipe services and tasks](#settings-on-recipe-services-and-tasks) | No |
+| `<service>_nginx` | The Lando 4 nginx service. See [Some services have new names](#some-services-have-new-names) | No |
+| Supported `portforward`, override fields, `run_as_root`, `run`, `tooling`, `events`, and text `!load` / `!import` | Native Lando 4 keys, with a `rewritten` or `generated` note | No |
+| `proxy` addresses | `routes` on each service, with a `rewritten` note. An address for a service the app doesn't define is `dropped` | No |
+| `middlewares` on a `proxy` address | `filters` on the route, for those that set a request or response header. Others are `dropped` | No |
 | A tooling `service: :<option>` whose option the task declares | The same task with the option as a flag. See [Tooling service options](#tooling-service-options) | No |
 | `build_as_root` and `build`, including on a service built from a Dockerfile | `build.artifact` and `build.prepare` steps, with a `needs-review` note. See [Build and run hooks](#build-and-run-hooks) | No |
 | A tooling option's `interactive` question | `prompt` on the converted flag. See [Tooling questions](#tooling-questions) | No |
+| `volumes` directly on a `php`, `node`, `python`, `ruby`, or `dotnet` service | The same mounts. Lando 3 read a relative source from its own directory under `~/.lando/compose`, not from your app, so a relative source is `dropped` | No |
+| `ports`, `entrypoint`, or a list of directories in `path`, directly on a catalog service | `ports`, `entrypoint`, and `PATH` under `environment` | No |
+| Your own `config.vhosts` for PHP with Apache, or for `type: apache` | Mounted, and it serves the app as in Lando 3. A `build.artifact` step loads the Apache modules it had, and `tls.cert: false` lets the router serve HTTPS. On `type: apache` with `ssl: true`, a `needs-review` note asks you to remove the block for port 443 | No |
+| Your own `config.vhosts` or `config.server` for nginx, or `config.server` for `type: apache` | Not mounted, with a `needs-review` note. See [Your own web server files](#your-own-web-server-files) | No |
+| `$NAME` or `${NAME}` in a service's `command`, `environment`, `overrides`, and other settings Lando 3 gave to Compose | `{{ default(env.NAME, '') }}`, the value on your computer, as in Lando 3, with a `rewritten` note. The forms with a text of their own, such as `${NAME:-text}` and `${NAME:+text}`, keep it. `$$` becomes `$` | No |
+| `type: mailhog` | `type: mailpit`, which replaces it in Lando 4, with a `needs-review` note. Mail still goes to port 1025. Its `image`, `command`, and `entrypoint` are `dropped`, because they ran MailHog. Change scripts that call MailHog's API | No |
+| A published port 80 on Mailpit, MailHog, or Tomcat, such as `8081:80` | The same host port, to the port its web server has in Lando 4, with a `rewritten` note | No |
+| `mailFrom`, `sendFrom`, or `hogfrom` on Mailpit or MailHog | `mailFrom` with the PHP services on the list, by their Lando 4 names. The other services get `MAIL_HOST` and `MAIL_PORT` | No |
+| `scripts`, `working_dir`, `dataHome`, `refreshCerts`, and `info` on a service | `dropped`, with what each one did in Lando 3 | No |
+| `app_mount: disabled` on a service with a `webroot` | `appMount: false`, with the web root as a full path such as `/app/web` | No |
+| `command` as a list on a Node.js, Python, Ruby, Go, .NET, or Solr service | One script with `&&` between the commands, as Lando 3 ran it. On types that ignored `command`, it is `dropped` | No |
+| Your own `image`, `command`, or `entrypoint` on the PHP service of a recipe that sets `allowOverride`, `uploadDirs`, or `extensions` | Your setting, without those Lando 4 only sets up in its own image. Your own `command` or `entrypoint` keeps `extensions`. A `needs-review` note says what to set up yourself | No |
+| `varnish` in front of a service without a health check | `depends_on` with that service, so Varnish waits only for it to start, as in Lando 3 | No |
 | `moreHttpPorts`, `plugins`, `pluginDirs`, and tooling `level`, `usage`, and `examples` | `dropped`, with where to set it by hand | No |
 | `PGPORT`, `MYSQL_TCP_PORT`, `MSSQL_TCP_PORT`, `RABBITMQ_NODE_PORT`, or `APACHE_PORT` on the service type that owns it | `port:`, with a `needs-review` note. See [Service ports](#service-ports) | No |
+| `port` on `solr` or `elasticsearch` without the server's own port variable, or `webroot` on a service that serves no files | `dropped`. Lando 3 did nothing with them there | No |
+| A service that a later file sets to `false` or `null` | Gone, with what names it: `depends_on`, `hosts`, routes, tasks, and event steps. Each one gets a `needs-review` note. The recipe's own services stay | No |
+| Your own database image, as in `type: mysql:8.0` with `overrides.image: mysql:8.0.36` | The same `type` with that `image`. If Lando 4 can't tell the version from them, PHP services in the app get `dbClient`, with a `needs-review` note | No |
+| `proxy` addresses of a PHP service with `via: cli` | With its own `command`, `entrypoint`, image, or build: `via: apache` and the `port` it listens on, because Lando 4 gives `via: cli` no routes. Your command still runs. In a recipe, the recipe's own address reaches it too. Without one: no routes, because nothing answered them in Lando 3 either. Both get a `needs-review` note | No |
+| `persist: true` on `redis` beside your own `overrides.command` | Your command. `persist` was part of the one it replaces, so it goes with a `needs-review` note | No |
+| Two mail servers, Mailpit or MailHog, that catch the mail of one service | The last one gets it, as in Lando 3, with a `needs-review` note | No |
+| Two `proxy` routes of one service with the same address and different ports | The last one, with a `needs-review` note. Lando 4 sends an address to one port | No |
 | `ssl: true` on a catalog service | `tls.cert: true`, plus a `needs-review` note when Lando 3 also published the HTTPS port | No |
 | `ssl: <port>` on a `node` service | `tls.cert: true` and an HTTPS endpoint on that port, which the app serves as it did in Lando 3 | No |
+| A `proxy` route to the port of a database, cache, or other server that doesn't speak HTTP, such as `db.my-site.lndo.site:3306` | `dropped`. Lando 3 routes only carried HTTP, so it never worked | No |
+| Compose `image` beside `build` | `dropped`. It only named the image Lando 3 built | No |
+| Top-level `image:` on a raw `type: lando` or `type: compose` service | The service's image, with a `needs-review` note. When `services:` or `overrides:` also sets an image or build, that one wins and the top-level `image` is `dropped` | No |
+| `api: 4` `image` or `image.imagefile`, with local `image.context` files | An image reference alone stays `image:`. With context files it becomes an inline Dockerfile: `FROM` the image, then one `COPY` per file in order, with its ownership and mode. An inline Dockerfile keeps its instructions and gets the copies appended | No |
+| `api: 4` `image.steps`, custom context instructions, or context files beside a Dockerfile on disk | `unsupported`. Move those instructions into your Dockerfile, then convert again | Yes |
+| `certs` on an `api: 4` `lando` service | `tls.cert: true`, or `tls.cert: false` when you turned it off. Lando 4 puts the certificate and key at other paths in the container, so a `needs-review` note gives them. Point your server config at them, or read `LANDO_SERVICE_CERT` and `LANDO_SERVICE_KEY`. Without `certs`, you get the note when a setting names Lando 3's paths | No |
 | `api: 4` `type: l337` | A Lando 4 `compose` service. See [`l337` services](#l337-services) | No |
-| One of those variables that disagrees with `port:` or isn't a port number | `unsupported` | Yes |
+| One of those variables that disagrees with `port:` or isn't a port number | `unsupported`. A `PORT` that disagrees with `port:` is removed instead, with a `needs-review` note, because Lando 3 reached the app on `port:` | Yes, except for `PORT` |
 | `api: 4` app-mount `source`, mount ownership, a camelCase `readOnly`, and `endpoints` | `dropped`. See [Mounts on `api: 4` services](#mounts-on-api-4-services) | No |
 | `api: 4` storage with `scope: global` | `unsupported`. See [Mounts on `api: 4` services](#mounts-on-api-4-services) | Yes |
 | `keys` | `dropped`. Lando 4 has no key list: the SSH agent sidecar loads your default `~/.ssh` keys, and hardware-backed or 1Password keys use [host agent forwarding](../subsystems/ssh-host-agent.mdx) with `sshAgent.mode: host` | No |
-| A version Lando 4 doesn't ship (PHP 7.4, Node 18, MariaDB 10.6, Postgres 14, Solr 8) | `unsupported`, naming the versions you can pick | Yes |
+| A service type Lando 4 doesn't have, with no `overrides.image` | `unsupported`. Pick a type Lando 4 has, or give the service your own `overrides.image` | Yes |
 | `api: 4` `image.ssh`, or Compose `build.ssh` | `unsupported`. Lando 4 image builds can't use your SSH agent or keys. List the repository under `sources:` on a `build.artifact` step so Lando fetches it on your host, or clone it after start in a `build.app` step or `post-start` event, which get your SSH agent on every service except those on the `l337` base, such as `type: compose`. A converted `l337` or raw Compose service is `type: compose` and gets no agent, so clone on your host into its app folder; see [Fetch private code](../services/build-steps.mdx#fetch-private-code) | Yes |
 | `api: 4` remote `image.context` source, such as an `https://` URL or `git@host:repo` | `unsupported`. Lando 4 doesn't fetch remote build contexts. For a git repository the image build needs, `sources:` on a `build.artifact` step copies it into the image; that isn't a drop-in replacement for a remote Dockerfile context. See [Copy a repository into the image](../services/build-steps.mdx#copy-a-repository-into-the-image) | Yes |
 | Compose `tty`, `stdin_open`, `links`, `network_mode`, or `container_name`; Varnish with several backends; Elasticsearch or OpenSearch `plugins` | `unsupported` | Yes |
 | `lando pull`, `lando push`, or `lando share` in a command | `unsupported` | Yes |
-| Hosting-platform recipes, `drupal7` through `drupal10`, and unbundled recipes | Rejected with `ConfigTranslateError` | Yes |
+| `drupal8` on PHP 7 | `unsupported`. See [Drupal 7 to 10](#drupal-7-to-10) | Yes |
+| Hosting-platform recipes, `drupal6`, and unbundled recipes | Rejected with `ConfigTranslateError` | Yes |
 
-The versions that convert are exactly the ones listed in [Service type versions](../../reference/service-types.mdx). Lando 4 never builds an image for a version it doesn't ship. Bump the version in your Lando 3 file first, check the app still works on Lando 3, then convert.
+Lando 4 provides images for the versions listed in [Service type versions](../../reference/service-types.mdx). Conversion moves an unshipped version to one on that list. See [Service versions](#service-versions).
 
-To keep an older MariaDB, such as 10.3, convert with a shipped version and then set `type: mariadb` with `image: mariadb:10.3` on that service. See [Pin a version](../services/mariadb.mdx#pin-a-version).
+To stay on the old version, convert first, then set `image:` on that service next to the converted `type`. `type: node:22` with `image: node:18` runs Node.js 18, and `type: mariadb` with `image: mariadb:10.3` runs MariaDB 10.3. Lando doesn't test images older than the versions it ships, so check the app after the first start. The page for each service type says what an image of your own has to provide.
 
 ### Build and run hooks
 
@@ -256,7 +441,7 @@ Each Lando 3 hook becomes a step in the Lando 4 phase closest to when Lando 3 ra
 
 | Lando 3 hook | Lando 4 steps | When they run |
 | --- | --- | --- |
-| `build_as_root`, `build_as_root_internal` | `build.artifact` | While the service's image is built, without your project mounted |
+| `build_as_root`, `build_as_root_internal` | `build.artifact` | While the service's image is built, without your project mounted. A step that names `/app` moves to `build.app` |
 | `build`, `build_internal` | `build.prepare` | Once per build, with your project mounted, before the service starts |
 | `run_as_root`, `run_as_root_internal`, `run`, `run_internal` | `build.app` | After the service starts, in its container with your project mounted |
 
@@ -264,8 +449,10 @@ A service built from a Dockerfile keeps its hooks too: the Dockerfile settings a
 
 Two differences from Lando 3 get a `needs-review` note on services with `build` or `build_as_root` hooks:
 
-- A `build_as_root` hook runs in the image build, so it can't read your project. Move one that does, for example a script under `/app`, to `build.app` with `user: root`.
+- A `build_as_root` hook runs in the image build, so it can't read your project. A step that names `/app` or `$LANDO_MOUNT` becomes a `build.app` step, and so does every later step of `build_as_root` and `build`, which could use what it made. They run after the service starts, and the note lists them. Move a step that reads the project another way, such as by a relative path, yourself.
 - A `build` hook runs in a one-off job container, so only what it writes to your project or to the service's volumes stays. `composer install` and `npm ci` write to the project and keep working. Move a hook that installs into the container's own filesystem to `build.artifact`. See [Run steps before the service starts](../services/build-steps.mdx#run-steps-before-the-service-starts).
+
+A service with `app_mount: disabled` is different: with nothing mounted at `/app`, a `build.prepare` job would throw away what it creates there. When no volume is mounted at `/app` or below it, `build` hooks become `build.app` steps instead. Their files stay in the service's container through `lando stop` and `lando start`, and the steps run again when Lando replaces the container. If nginx serves that PHP service from another container, a `needs-review` note says so, because Lando 4's nginx returns 404 for pages it can't find itself.
 
 Converted `build` hooks run the same way where file sync accelerates the service's app mount: the job writes to the service's synced copy of your project, and those writes reach your project before `lando start` finishes.
 
@@ -273,7 +460,116 @@ Converted `build` hooks run the same way where file sync accelerates the service
 
 An exact release such as `node:24.7.0` converts to the version line Lando 4 ships that contains it, here `node:24`, which tracks the newest 24.x release. The `needs-review` note tells you to check the app on that line.
 
-When a Lando 3 service names no version, Lando 3 used its plugin's default, such as `mysql` 5.7, `postgres` 10, or `node` 14. Conversion keeps that version when Lando 4 ships it. When Lando 4 doesn't, the service stays unversioned and a `needs-review` note explains that Lando 4 will choose the version itself (for `node`, from `.nvmrc` or `package.json` `engines.node`). Pin the version that matches your data before you start the app. `php`, `go`, `python`, and `ruby` always need a version in Lando 4, so an unversioned one is `unsupported` until you set it in the Lando 3 file.
+A version Lando 4 doesn't ship moves to the next one up that it does. If nothing higher exists, the service gets the newest version. The software stays the same:
+
+| Lando 3 | Lando 4 |
+| --- | --- |
+| `php:7.4` | `php:8.1` |
+| `node:18` | `node:22` |
+| `mariadb:10.6` | `mariadb:10.11` |
+| `postgres:14` | `postgres:15` |
+| `go:1.24` | `go:1.26` |
+
+The same goes for a service that names no version. Lando 3 used its plugin's default there, such as `mysql` 5.7, `postgres` 10, or `node` 14. Conversion keeps that version when Lando 4 ships it and otherwise moves up, here to `mysql:8.0`, `postgres:15`, and `node:22`.
+
+One `needs-review` note lists every version that changed and the setting that picks each one. Conversion doesn't move database data. If the database version changes, export the data from Lando 3 before the first Lando 4 start, then import it and check that the app works.
+
+If a service sets `overrides.image`, the image decides the version. Conversion keeps it and leaves the service out of the version note. A top-level `image` does the same on a PHP service only. Node, Solr, database, and other typed services ignore it, so use `overrides.image` there, or set `image` on the converted Lando 4 service.
+
+Some Lando 4 types come in one version, such as `memcached` and `nginx`. A version on one of those, as in `memcached:1.6`, is removed with a `rewritten` note.
+
+A type Lando 4 doesn't have at all is `unsupported` unless the service supplies its own `overrides.image`. A file that's already Lando 4 keeps the versions it has, because conversion never changes it.
+
+### Restore PHP extensions
+
+Check the PHP `needs-review` notes before you start the app. Lando 3's PHP images loaded extensions such as `soap`, `imagick`, and `apcu` by default. Lando 4's stock PHP image [loads a smaller set](../services/php-customization.mdx#see-what-php-already-loads). Your site can start normally and still fail the first time it calls a SOAP API.
+
+Conversion doesn't add that whole set back, because compiling every extension slows the first start. It keeps what your settings already select: a Laravel app with `cache: redis` still converts with `redis` on `appserver`. For the rest, each PHP service on the stock image gets a note, and you add the names your app uses.
+
+Take this Lando 3 file, a Laravel app with a second PHP service for queue jobs:
+
+```yaml nolint
+# Lando 3 .lando.yml
+name: old-laravel
+recipe: laravel
+config: {php: "8.3", cache: redis}
+services:
+  jobs:
+    type: php:8.3
+    via: cli
+```
+
+After `--write`, add SOAP to `appserver` from the app directory on your host. Preview the change, then run it again without `--dry-run` to save it:
+
+```sh
+lando app:config:set 'services.appserver.extensions[+]' soap --dry-run
+lando app:config:set 'services.appserver.extensions[+]' soap
+lando app:config:lint
+```
+
+`[+]` appends one entry to that service's list in `.lando.yml`. `appserver` keeps `redis` and its other settings, and `jobs` doesn't change. Run the saving command once, because [each run appends another entry](./your-landofile.mdx#change-one-entry-in-a-list). After the next `lando start`, [list what PHP loaded](../services/php-customization.mdx#add-a-php-extension).
+
+Which service you change depends on how it's defined:
+
+- A service with its own `type`, like `jobs`, has its own build and its own note. If the queue jobs call SOAP too, run the command again with `services.jobs.extensions[+]`.
+- A service that sets `from:` uses the build of the service it names. It gets no note. Add the extension to the service that `from:` points to.
+
+#### Read the note
+
+`--format=json` keeps one diagnostic per service and adds a `compatibility` object to it:
+
+| Field | Holds |
+| --- | --- |
+| `service`, `phpVersion` | The converted service and its PHP version |
+| `configured` | Lando 3 extensions the converted service already lists, such as `redis` on `appserver` above |
+| `missing` | Extensions the service doesn't load and `extensions:` can install on that PHP version |
+| `uncertain` | Installable extensions that a variant or expression may or may not select |
+| `unavailable` | Extensions that `extensions:` can't install on that PHP version |
+| `appendSelector` | The selector to pass to `lando app:config:set`, such as `services.appserver.extensions[+]` |
+| `projectRequires` | Names from these lists that your `composer.json` requires |
+
+The default output shows the same facts. It prints append commands only for a service that has an `appendSelector`. When your `composer.json` requires extensions, the commands cover the required names that are missing. Without that evidence you get one optional example, such as `soap`. Services share one entry only when their lists match. That entry names each service and its location, and the summary still counts one `needs-review` per service. Above, `appserver` already has `redis` and `jobs` doesn't, so they get separate entries.
+
+`appendSelector` appears only when appending to `.lando.yml` is known to be safe:
+
+- You converted the whole app, without `--file`, and `.lando.yml` is its only Landofile.
+- That file defines the service with its own `type`, under a plain name such as `appserver`.
+- The file has no includes, and the service's extension list has no expressions.
+- No variant replaces the service or its extension list with `!override` or `!reset`.
+
+Otherwise the note is review only. Run `lando app:config` in your environment to see what the service ends up with, and edit the list in the layer that owns it. To add an extension for yourself only, list it in [`.lando.local.yml`](../services/php-customization.mdx#add-an-extension-on-your-machine-only), which adds to the shared list.
+
+`projectRequires` comes from the `composer.json` at your app root: the `ext-*` names under `require` whose constraint is a non-empty string. `require-dev` doesn't count. It says the project asks for an extension, not which service needs it, so every PHP note carries the same names, and the default output lists them first. It covers only what that root file declares, not what your dependencies require or every function your own code calls.
+
+Translation captures `composer.json` with your other source files, so it shows up in `files`, including with `--detect`. Only a Lando 3 conversion reads extension requirements from it, and that never changes the converted files. If you didn't pass the file with `--file` and it's a symlink, has a second hard link, is larger than 1 MiB, can't be read, or isn't valid JSON, the conversion goes ahead and the notes have no `projectRequires`.
+
+`unavailable` names need a different fix. Lando can't install `imagick` or `memcached` through `extensions:` on PHP 8.6, for example. `imap` is listed there too, although Lando 3's PHP 8.6 image didn't load it either. Check the [PHP extension reference](../../reference/php-extensions.mdx) for a compatible PHP version. For an extension that isn't listed at all, like `oauth`, [compile it in a `build.artifact` step](../services/php-customization.mdx#install-an-extension-lando-doesnt-list) if it supports your PHP version.
+
+Lando doesn't review extensions for [a custom image or build context](../services/php-customization.mdx#replace-the-image). Conversion doesn't read included files, so it also skips the note if an include could change which image the service uses. In that case, run `lando app:config` after conversion to check the service's `image`, `build`, and `extensions` settings.
+
+## What works differently
+
+A converted app starts on Lando 4's terms in a few places. Most need nothing from you:
+
+| In Lando 3 | In Lando 4 |
+| --- | --- |
+| `lando db-import` and `lando db-export` | `lando db:import` and `lando db:export`. No event runs around them, so commands from `pre-db-import` and the like are `dropped`; put them in a tooling task |
+| `lando mysql` logged in as `root` | It logs in as the app's user |
+| On stock PHP and Node.js, project directories came first on `PATH` | Image commands such as `composer`, `wp`, and `npm` win. Project commands are still on `PATH`; use the executable's path to select the project's copy when names collide |
+| An app's `http://` address served pages | It redirects to `https://` |
+| `lando drush` in a `backdrop` app | Gone. Use `lando bee` |
+| A web root with no index file listed its files | It returns an error |
+| `php.ini` hid PHP's deprecation notices | They show in a plain PHP app. Set [`ini.error_reporting`](../services/php-settings.mdx) to hide them |
+| `php.ini` threw away mail from PHP | Lando 4 leaves mail to your app. Add a [mail catcher](../services/mailpit.mdx) to read it |
+
+These can need a change in your project:
+
+- **`LANDO_INFO`.** App code can't read it, and `settings.php` and `wp-config.php` often do. Write the values out: the host is the service's name, such as `database`, and the user, password, and database name are under `services.database.creds` in the converted file. The `LANDO_DB_*` variables hold the same login, but Lando 4 sets them only in the database's own container. A `drupal7` through `drupal11`, `backdrop`, or `wordpress` app gets a `needs-review` note.
+- **`LANDO_MOUNT` and Lando 3's Composer variables.** Lando 4 doesn't set `LANDO_MOUNT`. Write `/app`. It doesn't set `COMPOSER_ALLOW_SUPERUSER` or `COMPOSER_MEMORY_LIMIT` either; add one under `services.appserver.environment` if a script needs it.
+- **Laravel's `.env`.** Lando 4 writes the app's database settings into `.env` at each start, with a `needs-review` note. To keep Lando out of the file, set `services.appserver.dotenv` to `!reset` in `.lando.local.yml`.
+- **Laravel's `node` service.** Lando 4's recipe builds front-end assets there. If you don't, delete the service and its tasks from the converted file.
+- **`node_modules`.** Each Node.js service keeps `/app/node_modules` in its own volume, so packages installed on your computer aren't seen there. Install them in the service, for example with `npm ci` under `build.prepare`. A service that runs a command with no install step gets a `needs-review` note.
+- **`/var/www`.** Files a Node.js service keeps there no longer survive a rebuild. Use a folder under `/app` or a volume. You get a `needs-review` note when the service's commands name the path.
 
 ## Tooling questions
 
@@ -324,6 +620,8 @@ tooling:
 | `type: list`, `rawlist`, or `expand` with `choices` | `choices`, a list question |
 | `type: password` | `sensitive: true`, a masked question. Its `default` is dropped |
 
+Lando 4 protects an input whose name looks like a secret, such as `password` or `api-key`, so its `default` and `choices` are `dropped`, whether or not it asks. Pass the value when you run the task.
+
 Read these diagnostics before you rely on a converted question:
 
 - Lando 3 asked only while the option had no value or the value `false`, so an option with any other `default` never asked. Conversion keeps that default and reports the question as `dropped`. Add `prompt` to the flag by hand if you want Lando 4 to ask. An option with `default: false` still asked, and Enter gave the question's own `default`, so that becomes the flag default, with a `rewritten` note.
@@ -355,21 +653,67 @@ services:
     port: 5433
     ports:
       - "5433"
+    creds:
+      user: postgres
+      database: database
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
 ```
 
 | Service type | Variable that becomes `port:` |
 | --- | --- |
+| `node`, `python`, `ruby`, `go` | `PORT`, unless Lando 3 reached the app elsewhere |
 | `mysql`, `mariadb` | `MYSQL_TCP_PORT` |
 | `postgres` | `PGPORT` |
 | `mssql` | `MSSQL_TCP_PORT` |
 | `rabbitmq` | `RABBITMQ_NODE_PORT` |
 | `phpmyadmin` | `APACHE_PORT` |
 
+When a Node.js, Python, Ruby, Go, or .NET service sets no port, Lando 3 sent traffic to port 80, and Lando 4 picks another. If something reaches the service on port 80, conversion writes `port: 80` and says so in a `generated` note. That can be a route, `portforward`, a published port 80, or another service that names it, for example under `depends_on` or in a URL. If all the service's routes name one other port, such as `app.lndo.site:3000`, it writes that one. A service nothing reaches gets no `port:`, so an app that reads `PORT` gets Lando 4's default for the type. Set `port:` if your app needs another.
+
+Lando 3 never read `PORT`. If your app sets `PORT` to a value that no route or published port names, and something reaches the service elsewhere, conversion keeps the Lando 3 port and removes `PORT`, with a `needs-review` note. Otherwise the value becomes `port:`. If you set both and they disagree, `port:` stays and `PORT` is removed, also with a `needs-review` note.
+
 The note is `needs-review` because this changes behavior. Lando 3 never read these variables, so its server kept the default port while clients in that container used the variable. If the variable only pointed those clients at another server, remove `port:` after converting and configure that connection instead. A `portforward` publishes the service's `port:`, as it did in Lando 3.
 
-A variable that disagrees with the service's `port:`, or a value that isn't a port number, is `unsupported`, because Lando 4 refuses to plan either one. That includes a `${...}` reference, which conversion can't resolve. Make the two values agree in the Lando 3 file, or replace the variable with `port:`, then convert again. The same variable on any other service type stays in `environment` unchanged.
+Any variable but `PORT` that disagrees with the service's `port:`, or a value that isn't a port number, is `unsupported`, because Lando 4 refuses to plan either one. That includes a `${...}` reference, which conversion can't resolve. Make the two values agree in the Lando 3 file, or replace the variable with `port:`, then convert again. The same variable on any other service type stays in `environment` unchanged.
+
+## Your own web server files
+
+Lando 4 starts nginx with its own configuration, so an nginx file from Lando 3 would do nothing or stop nginx from starting. Conversion leaves it out and writes a note. Until you follow it, Lando's own nginx site serves the app.
+
+To use a `config.vhosts` file with nginx, edit a copy and mount it:
+
+1. Add `default_server` to its `listen 80` line, so it answers instead of Lando's site.
+2. Replace `{{LANDO_WEBROOT}}` with the web root in the container, such as `/app/web`.
+3. For PHP, replace `fpm:9000` with the PHP service, such as `appserver:9000`, and `include fastcgi_params` with `include /etc/nginx/fastcgi_params`.
+4. If it names files in `/certs`, set `tls.cert: true` on the nginx service and use the paths from the note.
+
+```yaml
+services:
+  web:
+    mounts:
+      - source: conf/nginx.conf
+        target: /etc/nginx/conf.d/default.conf
+        readOnly: true
+```
+
+A `config.server` file replaced nginx's or Apache's whole main configuration, and Lando 4 keeps its own. Move the settings you still need, such as `gzip` or `add_header`, to a file of their own. For nginx, mount it at `/etc/nginx/conf.d/extra.conf`, and leave out what Lando sets itself, such as `keepalive_timeout`, because nginx doesn't start when a setting is there twice. For `type: apache`, load it with a build step:
+
+```yaml
+services:
+  web:
+    type: apache
+    build:
+      artifact:
+        - run: echo "Include /app/conf/extra.conf" >> /usr/local/apache2/conf/httpd.conf
+          user: root
+```
+
+PHP with Apache had no `config.server` in Lando 3, so conversion drops it.
 
 ## Mounts on `api: 4` services
+
+Conversion drops top-level `excludes`, including any `!path` entries. It was a Lando 3 file sharing setting, not a way to hide project files. The folders stay in your project, and Lando 4 handles file sync where needed. Use [service-level `appMount.excludes`](../setup/file-sync-excludes.mdx) only when you want a service to start with an empty folder there.
 
 Conversion reads `app-mount`, `mounts`, and `storage` on `api: 4` services the way Lando 3 did, including the aliases Lando 3 accepted, and reports each setting Lando 4 can't express. For native Lando 4 declarations, see [Choose mount and storage keys](./your-landofile.mdx#choose-mount-and-storage-keys).
 
@@ -385,7 +729,7 @@ Conversion reads `app-mount`, `mounts`, and `storage` on `api: 4` services the w
 
 ### `l337` services
 
-An `api: 4` `type: l337` service converts to a Lando 4 `compose` service, which runs the image and Compose settings without the Lando service layer, as `l337` did. Lando 3 mounted the app into an `l337` service only through its `volumes`, so the converted service sets `appMount: false`. When one of its `volumes` binds the app root, that bind becomes the app mount at the same container path instead of a second copy. Settings that only exist on Lando 4 `lando` services get a `needs-review` note.
+An `api: 4` `type: l337` service converts to a Lando 4 `compose` service, which runs the image and Compose settings without the Lando service layer, as `l337` did. Lando 3 mounted the app into an `l337` service only through its `volumes`, so the converted service sets `appMount: false`. When one of its `volumes` binds the app root, that bind becomes the app mount at the same container path instead of a second copy. Settings that only exist on Lando 4 `lando` services get a `needs-review` note. An authored `certs` is dropped because bare `l337` services did not install generated certificates.
 
 ## Tooling service options
 
@@ -422,20 +766,43 @@ tooling:
 
 The same rules apply to service selectors in individual command-list entries. If your legacy selecting option had `passthrough: true`, the converter reports that Lando 4 no longer forwards it. Add an explicit expression such as `--service={{ flags.service }}` to each command that needs the value. Unconsumed declared flags are still forwarded.
 
+For a flag that doesn't select a service, an explicit `passthrough: false` gets a `needs-review` note. Lando 4 forwards the flag if the task doesn't use its value, so check that the command accepts it or remove the flag if the task doesn't need it.
+
 One option name does change. `service: ":host"` runs a task on your host in Lando 4, so an option named `host` becomes the `host-service` flag, with a `needs-review` note. Pass `--host-service` where you passed `--host`. This applies to task and step selectors. If the task already has a `host-service` option, rename that option before converting; the converter refuses the collision rather than dropping an option.
 
-## Convert one layer
+## Convert the file your team left behind
+
+Someone on your team converted `.lando.yml`, and your own `.lando.local.yml` is still Lando 3. Run the same command as before:
 
 ```sh
-lando app:config:translate --from lando3 --file .lando.local.yml
+lando app:config:translate --from lando3 --write
+```
+
+Lando converts the files that are still Lando 3 and never changes one that's already Lando 4. That holds in the other direction too: a Lando 4 `.lando.local.yml` stays as you wrote it when you convert the `.lando.yml` below it. If your file changes something a default in the converted file came from, the default follows in your file. For example, when your file picks another database type, it also gets that type's login and port. Values somebody changed by hand stay. Once every file is Lando 4, the command prints `Already Lando 4, nothing to convert`.
+
+A recipe option your file changes becomes a `recipe.options` entry in that file. A setting for a service that only an option adds goes under that option's `when`, as in a full conversion.
+
+Lando writes nothing when a Lando 4 file sits between two Lando 3 files, or loads after one and already names the recipe. The error names the files and tells you what to move by hand.
+
+A Lando 4 file you keep has to load with the converted ones, so Lando also reads the local files it includes and stops if one is missing. It stops too when a Landofile is larger than 1 MiB, or is a link to a file that's outside the app or doesn't exist, because it can't tell which version that file is for.
+
+Conversion never runs a TypeScript Landofile. If `.lando.local.ts` loads after the converted files, Lando prints a note asking you to check the app with `lando app:config:lint`.
+
+A small file can be valid in both versions, such as one that only sets a service's `type`. Beside a Lando 4 file, Lando leaves it alone as long as the app passes `lando app:config:lint` with it. If the app fails and converting the file fixes that, Lando converts it. An example is a `.lando.local.yml` that changes a Laravel app's `appserver` to `node:22`: the recipe's PHP settings have to go with it. If the app fails either way, the file stays as it is, and a `needs-review` note gives the first error.
+
+When Lando leaves the file alone and can still convert it, it prints the command:
+
+```sh
 lando app:config:translate --from lando3 --file .lando.local.yml --write
 ```
 
-`--file <layer>` writes only that layer. The lower layers are read as v4 context. Lando refuses, before writing anything, when doing the job right would need edits to a layer you did not select. The most common case is a `.lando.yml` that is still Lando 3: the error tells you to convert it first or run the full conversion without `--file`.
+With `--file`, Lando converts only the files you name. If the app fails lint because of another Lando 3 file, the note gives the command that converts that one too.
 
-Use this when `.lando.yml` was converted upstream and only your `.lando.local.yml` is still Lando 3. Changing a recipe option writes the change to the selected layer without removing services or tooling you added to the converted files. A layer can set just `recipe.options`; it doesn't need to repeat the recipe identity from a lower file.
+Your file can switch the app to a different recipe only from a recipe with no optional services, such as `lemp` to `lamp`. From others, such as `lamp` to `lemp`, Lando stops. Remove the `recipe:` line, or create the other app with `lando init --recipe <recipe>`. `lamp` and `drupal7` to `drupal10` all run as `lamp`, so your file can name any of them over another. The PHP version stays, and a note says so when the recipe you name would get another one.
 
-An explicit service value still takes precedence over a recipe option. If Lando reports that a value no longer follows the option, remove the override to use the recipe setting. Review the preview before writing, especially if the layer switches recipes, the bundled recipe definition has changed, or a retained Composer pin isn't supported by the new PHP version.
+An explicit service value still takes precedence over a recipe option. If Lando reports that a value no longer follows the option, remove the override to use the recipe setting. Review the preview before writing, especially if the bundled recipe definition has changed.
+
+If your file changes the PHP version and an earlier file pins an exact Composer version that PHP can't run, your file gets `composer` version `"2"`. Global Composer packages stay. A `needs-review` note names the old version.
 
 After writing, run `lando app:config:lint` to check the combined Landofile.
 
@@ -446,7 +813,7 @@ Lando 4 refuses Lando 3 files with a tagged error instead of guessing:
 | Situation | Error | Remediation it prints |
 | --- | --- | --- |
 | `.lando.yml` is Lando 3 | `Lando3LandofileDetected` | `lando app:config:translate --from lando3 --write` |
-| `.lando.yml` is v4, another layer is Lando 3 | `LandofileDialectMixError` | `lando app:config:translate --from lando3 --file <layer> --write` |
+| `.lando.yml` is v4, another layer is Lando 3 | `LandofileDialectMixError` | `lando app:config:translate --from lando3 --write` |
 
 Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the same way until you convert. Your saved Lando 3 executable can still use the original files before conversion, or after you restore the backups.
 
@@ -474,7 +841,7 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
       <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"layer\":\\s*\"local\"" } }} />
       <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"generated\"[\\s\\S]*Lando 4 recipe lamp generated this layer" } }} />
       <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"rewritten\"[\\s\\S]*Rewrote portforward as a ports publication" } }} />
-      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"needs-review\"[\\s\\S]*settings\\.lando\\.php or wp-config may parse LANDO_INFO" } }} />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"needs-review\"[\\s\\S]*settings\\.lando\\.php or wp-config may read LANDO_INFO" } }} />
       <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"layer\":\\s*\"local\"[^}]*ports: !reset" } }} />
       <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { not: { regex: "cannot remove it later" } } }} />
       <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"deletions\":\\s*\\[\\s*\\{\\s*\"sourceId\":\\s*\"\\.lando\\.recipe\\.yml\"" } }} />
@@ -513,12 +880,67 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
     </Step>
   </Scenario>
 
+  <Scenario id="recipe-options-stay-live" render={false} reason="A converted recipe app follows option changes, keeps converted settings, and uses the Lando 4 nginx service name">
+    <Step name="convert-recipe-app">
+      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: my-site\\nrecipe: drupal11\\nconfig:\\n  via: nginx\\n  webroot: web\\nservices:\\n  database:\\n    portforward: 3307\\ntooling:\\n  reload:\\n    service: appserver_nginx\\n    cmd: nginx -s reload\\n    user: root\\n")'`} />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"rewritten\"[\\s\\S]*Lando 3's appserver_nginx is the edge service in Lando 4" } }} />
+      <Run command="lando app:config:translate --from lando3 --write --format=json" />
+      <Verify file=".lando.yml" expect={{ regex: "    database: mysql:8\\.0\n" }} />
+      <Verify file=".lando.yml" expect={{ regex: "    webserver: nginx # apache or nginx\n    webroot: web\n" }} />
+      <Verify file=".lando.yml" expect={{ regex: "  database:\n    type: \"\\{\\{ recipe\\.database \\}\\}\"\n    ports: \\[3307:3306\\]\n    creds:\n      database: drupal11\n      password: drupal11\n      user: drupal11\n" }} />
+      <Verify file=".lando.yml" expect={{ regex: "  - when: '\\{\\{ eq\\(recipe\\.webserver, \"nginx\"\\) \\}\\}'\n    config:\n      tooling:\n        reload:\n          service: edge\n          cmd: \"nginx -s reload\"\n          user: root\n          wrapper: true\n" }} />
+      <Verify command="lando app:config:lint --format=json --jq '.result.valid'" expect={{ stdout: "true\n" }} />
+      <Verify command={`lando app:config --format=json --jq '.result.landofile | [(.services | keys), (.tooling | has("reload"))]'`} expect={{ stdout: "[[\"appserver\",\"database\",\"edge\"],true]\n" }} />
+    </Step>
+    <Step name="switch-the-web-server">
+      <Run command="lando app:config:set recipe.options.webserver apache" />
+      <Verify command={`lando app:config --format=json --jq '.result.landofile | [(.services | keys), (.tooling | has("reload"))]'`} expect={{ stdout: "[[\"appserver\",\"database\"],false]\n" }} />
+      <Verify command="lando app:config:lint --format=json --jq '.result.valid'" expect={{ stdout: "true\n" }} />
+    </Step>
+    <Step name="switch-the-database">
+      <Run command="lando app:config:set recipe.options.database postgres:18" />
+      <Verify command="lando app:config --format=json --jq '.result.landofile.services.database | [.type, .ports[0].target, .ports[0].published]'" expect={{ stdout: "[\"postgres:18\",3306,3307]\n" }} />
+    </Step>
+    <Step name="recipe-options-cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="recipe-config-settings" render={false} reason="Lando 3 recipe config without a Lando 4 option converts as the service settings Lando 3 made of it">
+    <Step name="convert-lemp-config">
+      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: my-site\\nrecipe: lemp\\nconfig:\\n  via: apache\\n  webroot: web\\n  database: mysql:8.0\\n  xdebug: true\\n  config:\\n    php: conf/php.ini\\n")'`} />
+      <Verify command={`lando app:config:translate --from lando3 --format=json --jq '.result.diagnostics[] | select(.kind == "dropped") | [(.keyPath | join(".")), .message] | join(": ")'`} expect={{ stdout: { regex: "^config\\.via: [^\\n]*nginx ignores \\.htaccess files\\.\\n$" } }} />
+      <Run command="lando app:config:translate --from lando3 --write --format=json" />
+      <Verify command={`lando app:config --format=json --jq '.result.landofile.services | [.appserver.webroot, .web.webroot, .database.type, .appserver.xdebug, .appserver.configFiles.php]'`} expect={{ stdout: { regex: "^\\[\"web\",\"web\",\"mysql:8\\.0\",true,\"[^\"]*conf/php\\.ini\"\\]\\n$" } }} />
+    </Step>
+    <Step name="recipe-config-cleanup">
+      <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="drupal7-drush-live" layer="e2e" timeout={600000} render={false} reason="A converted Drupal 7 app starts on PHP 8.1, and the command its note gives installs a Drush that runs there">
+    <Step name="convert-and-start-drupal7">
+      <Run command={`lando bun -e 'await Bun.write(".lando.yml", "name: convert-drupal7\\nrecipe: drupal7\\n"); await Bun.write("index.php", "<?php echo PHP_VERSION;")'`} />
+      <Run command="lando app:config:translate --from lando3 --write --format=json" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="add-drush-8">
+      <Verify command="lando drush status" expectExit={1} />
+      <Run command="lando composer require --no-security-blocking drush/drush:~8.5" />
+      <Run command="lando drush status" />
+      <Verify command="lando drush status --format=json" expect={{ stdout: { regex: "drush-version[^\\n]*8\\.5\\." } }} />
+    </Step>
+    <Step name="drupal7-cleanup">
+      <Run command="lando destroy -y" />
+      <Cleanup />
+    </Step>
+  </Scenario>
+
   <Scenario id="unsupported-blocks-write" render>
     <Step name="preview-blocked">
       <UseFixture name="lando3-blocked" />
       <Run command="lando app:config:translate --from lando3 --format=json" />
       <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"unsupported\"[\\s\\S]*Legacy lando pull hoster commands are not emulated by Lando 4" } }} />
-      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"dropped\"[\\s\\S]*config\\.xdebug has no option on the Lando 4 lamp recipe" } }} />
       <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"targets\":\\s*\\[\\s*\\]" } }} />
     </Step>
     <Step name="write-refused">
@@ -532,19 +954,18 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
     </Step>
   </Scenario>
 
-  <Scenario id="unavailable-versions-block-write" render>
+  <Scenario id="old-versions-move-up" render>
     <Step name="preview-versions">
       <UseFixture name="lando3-old-versions" />
       <Run command="lando app:config:translate --from lando3 --format=json" />
-      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"unsupported\"[\\s\\S]*php version 7\\.4 is not available in Lando 4" } }} />
-      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "mariadb version 10\\.6 is not available in Lando 4" } }} />
-      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "Choose a supported php version: 8\\.1" } }} />
-      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"targets\":\\s*\\[\\s*\\]" } }} />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "\"kind\":\\s*\"needs-review\"[\\s\\S]*PHP 7\\.4 to 8\\.1 and MariaDB 10\\.6 to 10\\.11" } }} />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { regex: "Export the database with Lando 3 before you start this app in Lando 4" } }} />
+      <Verify command="lando app:config:translate --from lando3 --format=json" expect={{ stdout: { not: { regex: "\"kind\":\\s*\"unsupported\"" } } }} />
     </Step>
-    <Step name="write-refused-versions">
-      <Run command="lando app:config:translate --from lando3 --write --format=json" expectExit={1} />
-      <Verify errorTag="ConfigTranslateError" expect={{ regex: "Cannot write translation: unsupported" }} />
-      <Verify file="lando3-old-versions/.lando.yml" expect={{ regex: "type: php:7\\.4" }} />
+    <Step name="write-moved-versions">
+      <Run command="lando app:config:translate --from lando3 --write --format=json" />
+      <Verify file="lando3-old-versions/.lando.yml" expect={{ regex: "type: \"?php:8\\.1\"?[\\s\\S]*type: \"?mariadb:10\\.11\"?" }} />
+      <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
     </Step>
     <Step name="versions-cleanup">
       <Cleanup />
@@ -680,8 +1101,8 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
     <Step name="refuse-local-over-lando3-base">
       <UseFixture name="lando3-layers" />
       <Run command="lando app:config:translate --from lando3 --file .lando.local.yml --format=json" expectExit={1} />
-      <Verify errorTag="ConfigTranslateError" expect={{ regex: "\\.lando\\.yml is not a v4 Landofile fragment" }} />
-      <Verify errorTag="ConfigTranslateError" expect={{ regex: "run a full conversion without --file" }} />
+      <Verify errorTag="ConfigTranslateError" expect={{ regex: "is still Lando 3, and \\.lando\\.local\\.yml can't convert without it" }} />
+      <Verify errorTag="ConfigTranslateError" expect={{ regex: "Convert them together: lando app:config:translate --from lando3 --write" }} />
       <Verify file="lando3-layers/.lando.local.yml" expect={{ regex: "portforward: false" }} />
     </Step>
     <Step name="refusal-cleanup">
@@ -692,16 +1113,42 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
   <Scenario id="single-layer-write" render>
     <Step name="convert-local-layer">
       <UseFixture name="v4-with-lando3-local" />
-      <Run command="lando app:config:translate --from lando3 --file .lando.local.yml --write --format=json" />
+      <Run command="lando app:config:translate --from lando3 --write --format=json" />
       <Verify file="v4-with-lando3-local/.lando.local.yml" expect={{ regex: "type: mariadb:11\\.4" }} />
       <Verify file="v4-with-lando3-local/.lando.local.yml" expect={{ not: { regex: "portforward" } }} />
       <Verify file="v4-with-lando3-local/.lando.local.yml.bak.1a45ff829d4370be0cc870fdb86028233936b9e8f4f613e6fc01517bb102b397" expect={{ regex: "portforward: true" }} />
       <Verify file="v4-with-lando3-local/.lando.local.yml.bak.1a45ff829d4370be0cc870fdb86028233936b9e8f4f613e6fc01517bb102b397" expect={{ anyOf: ["# lando-lint: expect-invalid lando3 local overlay in a v4 app\nservices:\n  db:\n    type: mariadb:11.4\n    portforward: true\n"] }} />
-      <Verify file="v4-with-lando3-local/.lando.yml" expect={{ regex: "name: mixed-demo" }} />
+      <Verify file="v4-with-lando3-local/.lando.yml" expect={{ regex: "expect-invalid[\\s\\S]*name: mixed-demo" }} />
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { regex: "\"valid\":\\s*true" } }} />
+    </Step>
+    <Step name="convert-again">
+      <Run command="lando app:config:translate --from lando3 --write" />
+      <Verify command="lando app:config:translate --from lando3 --write" expect={{ stdout: { regex: "Already Lando 4, nothing to convert" } }} />
+      <Verify command="lando app:config:translate --from lando3 --write --format=json --jq '.result | [.written, .diagnostics]'" expect={{ stdout: "[[],[]]\n" }} />
     </Step>
     <Step name="single-layer-cleanup">
       <Cleanup />
+    </Step>
+  </Scenario>
+
+  <Scenario id="own-web-server-files" layer="e2e" platforms={["linux"]} timeout={300000} render={false} reason="A converted Apache site file serves the app, and the edits the note gives make an nginx one do so">
+    <Step name="convert-and-start">
+      <UseFixture name="lando3-web-server-files" />
+      <Run command="lando app:config:translate --from lando3 --write --format=json" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="apache-serves-the-file">
+      <Verify command="lando exec php -- curl -si http://localhost/" expect={{ stdout: { regex: "X-Own-File: apache[\\s\\S]*own server files" } }} />
+    </Step>
+    <Step name="nginx-needs-the-edits">
+      <Verify command={`lando exec static -- sh -c 'wget -qSO- http://127.0.0.1/ 2>&1 | grep -c X-Own-File || true'`} expect={{ stdout: { regex: "(?:^|\\n)0\\r?\\n" } }} />
+      <Run command={`lando app:config:set services.static.mounts '[{"source":"conf/nginx-lando4.conf","target":"/etc/nginx/conf.d/default.conf","readOnly":true}]' --type json`} />
+      <Run command="lando start" />
+      <Verify command={`lando exec static -- sh -c 'wget -qSO- http://127.0.0.1/ 2>&1'`} expect={{ stdout: { regex: "X-Own-File: nginx[\\s\\S]*own server files" } }} />
+    </Step>
+    <Step name="own-web-server-files-cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
     </Step>
   </Scenario>
 
@@ -720,7 +1167,7 @@ Every `lando` app command (`info`, `start`, `exec`, `app:config:lint`) fails the
     <Step name="lando3-secondary-layer-refused">
       <UseFixture name="v4-with-lando3-local" />
       <Run command="lando info --format=json" expectExit={1} />
-      <Verify errorTag="LandofileDialectMixError" expect={{ regex: "lando app:config:translate --from lando3 --file \\.lando\\.local\\.yml --write" }} />
+      <Verify errorTag="LandofileDialectMixError" expect={{ regex: "lando app:config:translate --from lando3 --write" }} />
     </Step>
     <Step name="mixed-cleanup">
       <Cleanup />

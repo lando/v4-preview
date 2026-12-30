@@ -109,6 +109,11 @@ export const makeObserveFixture = (payload: unknown = liveGraph()) => {
       ensureProviderReady: mutate("provider-ready"),
       ensureRunning: () => mutate("start").pipe(Effect.as([])),
       restartRunningService: () => mutate("restart").pipe(Effect.as(true)),
+      observePublishPorts: (_service, ports, bindAddress) =>
+        Effect.sync(() => {
+          ownedRequests.push([...ports]);
+          return { owned: ports, running: bindAddress === "127.0.0.1" ? ports : [] };
+        }),
       ownedPublishPorts: (_service, ports) =>
         Effect.sync(() => {
           ownedRequests.push([...ports]);
@@ -135,7 +140,7 @@ export const makeAckStore = (mutations: string[]): PluginStateStore => {
     withLock: (key, body) =>
       Effect.sync(() => {
         mutations.push("lock");
-      }).pipe(Effect.andThen(store.withLock(`traefik-fixture/${key}`, body))),
+      }).pipe(Effect.andThen(store.withLock(`traefik-fixture-${key}`, body))),
     open: (spec) => {
       const current = () =>
         values.has(spec.key)

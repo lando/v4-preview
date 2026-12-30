@@ -237,8 +237,8 @@ test("unavailable discovery is explained by colon resolution and unknown-command
       "Run `lando help app` to list commands. Plugin commands could not be listed: Discovery broke. Fix it.",
   });
   // Failed discovery cannot claim a typo of a built-in, only tokens no other command is close to.
-  expect(await catalog.hasCloseSpelling(["app:strat"])).toBe(true);
-  expect(await catalog.hasCloseSpelling(["fixture:first"])).toBe(false);
+  expect(await catalog.hasLocalGuidance(["app:strat"])).toBe(true);
+  expect(await catalog.hasLocalGuidance(["fixture:first"])).toBe(false);
   // Failed discovery still names the built-in a typo was close to.
   expect(await catalog.unknownCommandGuidance(["strat"])).toEqual({
     suggestions: ["start"],
@@ -259,7 +259,7 @@ test.each([
     metadata: { status: "unavailable", _tag: "ConfigError" },
   });
   expect(await catalog.resolve("fixture:first")).toMatchObject({ unavailable: { _tag: "ConfigError" } });
-  expect(await catalog.hasCloseSpelling(["app:strat"])).toBe(true);
+  expect(await catalog.hasLocalGuidance(["app:strat"])).toBe(true);
 });
 
 test("refuses plugin discovery when an unreadable config could set plugin directories", async () => {

@@ -29,20 +29,26 @@ test("mapping merges retain child origins even when equal values are reauthored"
   });
 });
 
-test.each(["override", "replace"])("%s drops inherited subtree origins", (mode) => {
-  // Given
-  const base = authored({ environment: { OLD: "old" } }, ".lando.yml");
-  const local = authored(
-    { environment: mode === "override" ? override({ NEW: "new" }) : ["NEW=new"] },
-    ".lando.local.yml",
-  );
-  // When
+test("assignment lists retain both layers' authored indexes after merging by name", () => {
+  const base = authored({ environment: ["KEEP=base", "CHANGE=old"] }, ".lando.yml");
+  const local = authored({ environment: ["CHANGE=new"] }, ".lando.local.yml");
   const result = mergeValuesWithOrigins(ServiceConfig, base, local);
-  // Then
+  expect(valueOriginAt(result.origins, ["environment", "KEEP"]).source).toEqual({
+    file: ".lando.yml",
+    path: ["environment", 0],
+  });
+  expect(valueOriginAt(result.origins, ["environment", "CHANGE"]).source).toEqual({
+    file: ".lando.local.yml",
+    path: ["environment", 0],
+  });
+});
+
+test("an explicit override drops inherited subtree origins", () => {
+  const base = authored({ environment: { OLD: "old" } }, ".lando.yml");
+  const local = authored({ environment: override({ NEW: "new" }) }, ".lando.local.yml");
+  const result = mergeValuesWithOrigins(ServiceConfig, base, local);
   expect(valueOriginAt(result.origins, ["environment"]).children.has("OLD")).toBe(false);
-  expect(valueOriginAt(result.origins, ["environment", mode === "override" ? "NEW" : 0]).source.file).toBe(
-    ".lando.local.yml",
-  );
+  expect(valueOriginAt(result.origins, ["environment", "NEW"]).source.file).toBe(".lando.local.yml");
 });
 
 test("keyed merges relocate overlay origins to their effective list index", () => {

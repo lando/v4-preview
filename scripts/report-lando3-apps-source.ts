@@ -75,7 +75,7 @@ export async function readAppDocuments(app: AppFiles) {
       continue;
     }
     const read = await Effect.runPromise(
-      readTranslateDocuments(app.root, [path], [path]).pipe(Effect.result),
+      readTranslateDocuments(app.root, [path], { explicit: [path], composer: "default" }).pipe(Effect.result),
     );
     if (Result.isFailure(read)) {
       failures.add(
@@ -86,7 +86,7 @@ export async function readAppDocuments(app: AppFiles) {
             ? "unsafe-layer"
             : "unreadable-layer",
       );
-    } else documents.push(...read.success);
+    } else documents.push(...read.success.documents);
   }
   return failures.size
     ? { kind: "unreadable" as const, reasons: [...failures].sort() }

@@ -1,5 +1,34 @@
-import { DataMover } from "@lando/sdk/services";
-import { Effect, Layer, Stream } from "effect";
+import { type AppPlanBase, type SnapshotInfo, planAppIdentity } from "@lando/sdk/schema";
+import { DataMover, type RuntimeProviderShape } from "@lando/sdk/services";
+import { DateTime, Effect, Layer, Stream } from "effect";
+
+export const ownedNativeSnapshot = (app: Pick<AppPlanBase, "id" | "root">, present = () => true) => {
+  const native = {
+    provider: "lando",
+    id: "owned",
+    digest: "sha256:snapshot",
+    sizeBytes: 1,
+    format: "native",
+  } as const;
+  const snapshot: SnapshotInfo = {
+    id: native.id,
+    owner: planAppIdentity(app),
+    store: { app: app.id, store: "database" },
+    digest: native.digest,
+    sizeBytes: native.sizeBytes,
+    createdAt: DateTime.makeUnsafe("2026-05-15T00:00:00Z"),
+    native,
+  };
+  const inspectVolumeSnapshot: RuntimeProviderShape["inspectVolumeSnapshot"] = (ref) =>
+    Effect.sync(() => ({
+      engine: { endpoint: "/run/managed", fingerprint: "recording" },
+      status:
+        present() && ref.id === native.id && ref.digest === native.digest
+          ? ("present" as const)
+          : ("absent" as const),
+    }));
+  return { snapshot, inspectVolumeSnapshot };
+};
 
 export const emptySnapshots = DataMover.of({
   transfer: () => Effect.die("transfer is not used by teardown"),

@@ -53,7 +53,7 @@ const evict = async (
 /** Serializes drain, eviction, and import across every runtime in this Bun process. */
 export const loadPluginModules = <A>(
   root: string,
-  load: () => Promise<A>,
+  load: (implementation: PluginImplementation) => Promise<A>,
 ): Promise<{
   readonly value: A;
   readonly implementation: PluginImplementation;
@@ -69,7 +69,7 @@ export const loadPluginModules = <A>(
       imported.delete(current.realpath);
     }
     try {
-      const value = await load();
+      const value = await load(current);
       const after = await pluginImplementationIdentity(current.realpath);
       imported.set(current.realpath, current);
       return { value, implementation: current, stable: current.identity === after.identity };

@@ -9,6 +9,7 @@ import {
 } from "@lando/sdk/yaml";
 import { Result } from "effect";
 import type { UnsupportedEdit } from "./unsupported-edit";
+import { editConfigInstruction } from "./write-advice.ts";
 
 // Follow only authored children enclosing the definition's offset, never the expanded alias tree.
 const definitionPath = (
@@ -77,8 +78,8 @@ export const aliasRefusal = (
     message: `The value at \`${selector}\` is shared by all aliases of &${name}.`,
     path: edit.path,
     ...(addressable ? { definitionPath: path } : {}),
-    suggestion: (command) =>
-      `Use \`${command} edit\` to change the shared definition &${name} at \`${selector}\`.`,
+    suggestion: (advice) =>
+      `${editConfigInstruction(advice)} to change the shared definition &${name} at \`${selector}\`.`,
   });
 };
 

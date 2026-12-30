@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
@@ -322,6 +322,55 @@ const withInventory = async (run: (opts: typeof options, pluginRoot: string) => 
     await rm(root, { recursive: true, force: true });
   }
 };
+
+const expectInventoryRefusal = async (dataRoot: string) => {
+  const api: EngineHttpApi = {
+    request: () => Effect.die("Purge must verify ownership before probing the engine"),
+  };
+  await expect(
+    Effect.runPromise(preflightDataRootPurge(api, ctx, { ...options, dataRoot })),
+  ).rejects.toMatchObject({
+    _tag: "ProviderUnavailableError",
+    operation: "resource-ownership",
+  });
+};
+
+test("purge accepts the canonical root with missing inventory but refuses its alias", () =>
+  withInventory(async ({ dataRoot }) => {
+    const root = join(dataRoot, process.platform === "win32" ? "installation" : "literal\\..");
+    const alias = join(dataRoot, "alias");
+    await mkdir(root);
+    await symlink(root, alias, "junction");
+    await expectInventoryRefusal(alias);
+    const { api } = fixture();
+    const result = await Effect.runPromise(preflightDataRootPurge(api, ctx, { ...options, dataRoot: root }));
+    expect(result.kind).toBe("reachable");
+  }));
+
+test("purge refuses a dangling link in place of a missing inventory", () =>
+  withInventory(async ({ dataRoot }, pluginRoot) => {
+    await mkdir(pluginRoot, { recursive: true });
+    await symlink(join(dataRoot, "missing"), join(pluginRoot, "resource-ownership"), "junction");
+    await expectInventoryRefusal(dataRoot);
+  }));
+
+test("purge refuses a data root whose parent traversal crosses a directory link", () =>
+  withInventory(async ({ dataRoot }) => {
+    const child = join(dataRoot, "physical", "child");
+    await mkdir(child, { recursive: true });
+    const alias = join(dataRoot, "alias");
+    await symlink(child, alias, "junction");
+    await expectInventoryRefusal(`${alias}/..`);
+  }));
+
+test("purge refuses an inventory linked outside the canonical data root", () =>
+  withInventory(async ({ dataRoot }) => {
+    const root = join(dataRoot, "installation");
+    const pluginRoot = makeLandoPaths({ userDataRoot: root }).pluginStateDir(pluginId);
+    await mkdir(pluginRoot, { recursive: true });
+    await symlink(dataRoot, join(pluginRoot, "resource-ownership"), "junction");
+    await expectInventoryRefusal(root);
+  }));
 
 test("purge needs the recorded daemon, including when a different socket aliases it", () =>
   withInventory(async (opts, pluginRoot) => {
@@ -657,4 +706,83 @@ test("every destroy command a purge refusal prints names a root its own provider
     }
     expect(reasons).toHaveLength(2);
     for (const text of reasons) assertDestroyCommandsPairProviders(text, ownership);
+  }));
+
+test("purge preflight inspects pre-upgrade legacy applied plans under plugins/ read-only even with extra files", () =>
+  withInventory(async (opts) => {
+    const appRoot = AbsolutePath.make("/apps/legacy-app");
+    const pluginId = "@lando/provider-docker";
+    const legacyRoot = join(opts.dataRoot, "plugins", "@lando", "provider-docker");
+    const access = { enforce: async () => undefined, verify: async () => undefined };
+    const state = makePluginStateStore(
+      makeStateStore({ privateFileAccess: access }),
+      AbsolutePath.make(legacyRoot),
+      access,
+    );
+    const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
+    await Effect.runPromise(
+      store.persistAppliedPlan(state, {
+        ...plan,
+        id: AppId.make("legacy-app"),
+        root: appRoot,
+        identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
+        provider: ProviderId.make("docker"),
+      }),
+    );
+    // An unrelated file blocks automatic move migration, but read-only purge preflight still inspects records.
+    await Bun.write(join(legacyRoot, "notes.txt"), "keep");
+
+    const prepared = await Effect.runPromise(
+      preflightRecordedPurge(
+        { providerId: "docker", remediation: "Start the engine and retry.", env: {} },
+        { ...opts, pluginId },
+        { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+        { kind: "skipped", endpoint: "docker socket", reason: "No engine answered" },
+      ),
+    );
+    expect(prepared?.unattributableRecords).toEqual([
+      { kind: "applied-plan", appRoots: [appRoot], resources: 1 },
+    ]);
+    // Preflight stays read-only: the legacy record remains in place without migration.
+    expect(await Bun.file(join(legacyRoot, "applied-plans", "legacy-app.json")).exists()).toBe(true);
+  }));
+
+test("purge preflight does not follow a symlinked legacy plugin directory", () =>
+  withInventory(async (opts) => {
+    const externalDir = await realpath(await mkdtemp(join(tmpdir(), "lando-linked-checkout-")));
+    try {
+      const appRoot = AbsolutePath.make("/apps/outside-app");
+      const pluginId = "@lando/provider-docker";
+      const access = { enforce: async () => undefined, verify: async () => undefined };
+      const externalState = makePluginStateStore(
+        makeStateStore({ privateFileAccess: access }),
+        AbsolutePath.make(externalDir),
+        access,
+      );
+      const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
+      await Effect.runPromise(
+        store.persistAppliedPlan(externalState, {
+          ...plan,
+          id: AppId.make("outside-app"),
+          root: appRoot,
+          identity: { appRoot, ownerKey: appIdentityKey("owner", appRoot) },
+          provider: ProviderId.make("docker"),
+        }),
+      );
+      const scopeDir = join(opts.dataRoot, "plugins", "@lando");
+      await mkdir(scopeDir, { recursive: true });
+      await symlink(externalDir, join(scopeDir, "provider-docker"), "dir");
+
+      const prepared = await Effect.runPromise(
+        preflightRecordedPurge(
+          { providerId: "docker", remediation: "Start the engine and retry.", env: {} },
+          { ...opts, pluginId },
+          { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+          { kind: "skipped", endpoint: "docker socket", reason: "No engine answered" },
+        ),
+      );
+      expect(prepared?.unattributableRecords).toBeUndefined();
+    } finally {
+      await rm(externalDir, { recursive: true, force: true });
+    }
   }));

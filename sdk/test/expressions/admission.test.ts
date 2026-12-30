@@ -3,6 +3,7 @@ import {
   type ExpressionAdmissionPolicy,
   LANDOFILE_EXPRESSION_SCOPES,
   admitExpression,
+  expressionTouchesOnlyScopes,
   parseExpressionEither,
 } from "@lando/sdk/expressions";
 import { Result } from "effect";
@@ -61,4 +62,20 @@ describe("admitExpression", () => {
       expect(admission._tag).toBe("Admitted");
     },
   );
+});
+
+test("inspects both ends of a long parsed chain before admission", () => {
+  const ast = parse(`{{ services.web.url ${"|| 'fallback' ".repeat(20000)} || env.URL }}`);
+  expect(expressionTouchesOnlyScopes(ast, ["env"])).toBe(false);
+  expect(expressionTouchesOnlyScopes(ast, ["services", "env"])).toBe(true);
+  expect(admitExpression(ast, loadSite)).toMatchObject({
+    _tag: "Rejected",
+    causes: [{ _tag: "ScopeNotAdmitted", names: ["services"] }],
+  });
+  expect(
+    admitExpression(ast, {
+      ...fragmentSite,
+      value: { kind: "string", planTimeScopes: ["services"] },
+    })._tag,
+  ).toBe("Admitted");
 });

@@ -10,18 +10,20 @@ import { RedactionService } from "@lando/redaction/service";
 import * as RendererOutput from "@lando/renderer/output";
 import { RENDERER_CAPABILITIES_NONE } from "@lando/sdk/renderer";
 import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
-import { InteractionService, Renderer, RuntimeCwd, StreamFrameSink } from "@lando/sdk/services";
+import { InteractionService, PluginState, Renderer, RuntimeCwd, StreamFrameSink } from "@lando/sdk/services";
 import { Cause, Context, Effect, Layer, Option } from "effect";
 import { nonInteractiveView } from "../interaction/service";
 import { CliInvocation } from "../runtime/invocation-context";
 import { BuiltInCommandCatalog } from "./built-in-command-catalog-service";
 import type { BuiltInCommandEntry } from "./built-in-command-registry";
+import { eventPreviewsOf } from "./built-in-event-commands";
 import { ChildOutput } from "./child-output";
 import { flagDefinitionsForCommand } from "./command-input";
 import { makeNestedCommandInvocation, runCommandLifecycle } from "./command-lifecycle";
 import { validateEventCommandInput } from "./event-command-input";
 import { presentEventCommandResult } from "./event-command-presentation";
 import { resolveEventCommandTarget } from "./event-command-target";
+import { withPluginCommandState } from "./plugin-command-state";
 import { withPluginInvocationConsent } from "./plugin-invocation-consent";
 import { withRunOutput } from "./run-output";
 
@@ -67,7 +69,8 @@ const mergeExecutorContext = (
   runtimeContext: Context.Context<unknown>,
   callerContext: Context.Context<never>,
 ): Context.Context<unknown> => {
-  const merged = Context.merge(runtimeContext, callerContext);
+  // Never inherit an outer plugin command's PluginState into a nested command.
+  const merged = Context.omit(PluginState)(Context.merge(runtimeContext, callerContext));
   const runtimeRenderer = Context.getOrUndefined(runtimeContext, Renderer);
   if (runtimeRenderer !== undefined && !isLibraryRenderer(runtimeRenderer)) {
     // Restore the base renderer, not the caller's separate run-output owner reference.
@@ -81,6 +84,7 @@ export const makeEventCommandExecutor = (
   fixedEntries: ReadonlyArray<BuiltInCommandEntry> = [],
 ): Context.Service.Shape<typeof EventCommandExecutor> =>
   EventCommandExecutor.of({
+    isPreview: eventPreviewsOf(fixedEntries),
     validate: Effect.fn("EventCommandExecutor.validate")(function* (resolved: EventCommandExecutorInput) {
       const callerContext = yield* Effect.context<never>();
       const mergedContext = mergeExecutorContext(runtimeContext, callerContext);
@@ -198,11 +202,15 @@ export const makeEventCommandExecutor = (
         const hostInteraction = yield* Effect.serviceOption(InteractionService);
         const run =
           target.kind === "plugin"
-            ? withPluginInvocationConsent(() => target.spec.run(input), {
-                command: target.spec,
-                flags: input.flags,
-                canAsk: false,
-              })
+            ? withPluginInvocationConsent(
+                () =>
+                  withPluginCommandState(target.pluginName, target.spec.run(input), target.spec.bootstrap),
+                {
+                  command: target.spec,
+                  flags: input.flags,
+                  canAsk: false,
+                },
+              )
             : target.spec.run(input);
         const withCwd = run.pipe(
           Effect.provideService(RuntimeCwd, resolved.cwd),
@@ -292,7 +300,11 @@ export const makeEventCommandExecutor = (
         }
         if (Cause.hasInterruptsOnly(exit.cause)) return yield* Effect.interrupt;
         return yield* Effect.failCause(exit.cause);
-      }).pipe(Effect.provide(RedactionService.layer), Effect.provide(mergedContext));
+      }).pipe(
+        Effect.provide(RedactionService.layer),
+        Effect.provide(mergedContext),
+        Effect.updateContext((context: Context.Context<never>) => Context.omit(PluginState)(context)),
+      );
     }),
   });
 

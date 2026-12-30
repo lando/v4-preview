@@ -141,7 +141,11 @@ export const prepareLandofileSource = Effect.fn("Landofile.prepareSource")(funct
               bootstrapLevel: "app" as const,
               scope: "landofile",
             }),
-            env: environmentRecorder.view as Readonly<Record<string, string>>,
+            env: environmentRecorder.viewAt({
+              file: filePath,
+              layer: resolvedContext.layer,
+              path: ["template"],
+            }) as Readonly<Record<string, string>>,
           },
         },
       });
@@ -163,7 +167,11 @@ export const prepareLandofileContent = Effect.fn("Landofile.prepareContent")(fun
   const envView =
     context.environmentRecorder === undefined
       ? context.compilationContext?.env
-      : (context.environmentRecorder.view as Readonly<Record<string, string>>);
+      : (context.environmentRecorder.viewAt({
+          file: filePath,
+          layer: context.layer,
+          path: ["template"],
+        }) as Readonly<Record<string, string>>);
   const value = yield* parseLandofileSource({ ...context, sourceFile: filePath }, content, {
     templates: {
       modules: [],
@@ -195,7 +203,7 @@ export const resolveLandofileSourceExpressions = Effect.fn("Landofile.resolveSou
     readonly context: LandofileLoadContext;
     readonly provenance?: LandofileProvenance | undefined;
   } & SourceText,
->(source: S) {
+>(source: S, options?: { readonly deferUnkeyableAssignmentExpressions: boolean }) {
   const { file, value, content, context } = source;
   const { value: _authored, ...rest } = source;
   yield* checkDocumentData(value, { file, layer: context.layer });
@@ -208,6 +216,7 @@ export const resolveLandofileSourceExpressions = Effect.fn("Landofile.resolveSou
     policy: context.policy,
     pendingSites: context.pendingSites,
     recorder: context.recorder,
+    deferUnkeyableAssignmentExpressions: options?.deferUnkeyableAssignmentExpressions,
     environmentRecorder: context.environmentRecorder,
   });
   if (context.logger !== undefined) {
@@ -292,5 +301,5 @@ export const prepareLandofileValue = Effect.fnUntraced(function* <
   );
   if (source.context.recorder === undefined) yield* check;
   else source.context.recorder.effectiveChecks.push(check);
-  return yield* resolveLandofileSourceExpressions(source);
+  return yield* resolveLandofileSourceExpressions(source, { deferUnkeyableAssignmentExpressions: true });
 });

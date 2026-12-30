@@ -15,6 +15,12 @@ import { InspectProps, ScenarioProps, VerifyProps } from "../../src/docs/compone
 import { GuideFrontmatter } from "../../src/docs/guide-frontmatter.ts";
 
 describe("authoring JSON Schema publication", () => {
+  test("label lists allow bare names and empty values, but not empty names", () => {
+    const decode = Schema.decodeUnknownSync(ServiceConfig);
+    expect(decode({ labels: ["bare", "assigned="] }).labels).toEqual({ bare: "", assigned: "" });
+    for (const entry of ["", "=x"]) expect(() => decode({ labels: [entry] })).toThrow();
+  });
+
   test.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
     "preserves non-JSON runtime numbers in non-environment maps: %p",
     (value) => {
@@ -39,6 +45,8 @@ describe("authoring JSON Schema publication", () => {
   test.each([
     ["environment", '{"__proto__":"value"}'],
     ["labels", '{"__proto__":"value"}'],
+    ["labels", '["__proto__"]'],
+    ["labels", '["__proto__=value"]'],
     ["depends_on", '{"__proto__":{"condition":"service_started"}}'],
     ["sysctls", '{"__proto__":{"nested":true}}'],
     ["extra_hosts", '{"__proto__":{"nested":true}}'],
@@ -47,7 +55,7 @@ describe("authoring JSON Schema publication", () => {
     ["depends_on", '{"__proto__":{"condition":false}}'],
     ["environment", '{"invalid":{},"__proto__":{"nested":true}}'],
   ])("rejects JSON-owned reserved keys in %s", (field, json) => {
-    // Given an own reserved property from JSON, not a prototype-setting literal.
+    // Given a reserved key in JSON input, not a prototype-setting literal.
     const value: unknown = JSON.parse(json);
     // When it crosses the service boundary.
     const decode = () => Schema.decodeUnknownSync(ServiceConfig)({ [field]: value });
@@ -123,7 +131,9 @@ describe("authoring JSON Schema publication", () => {
                 pattern: expect.any(String),
                 allOf: [{ pattern: expect.any(String) }, { pattern: expect.any(String) }],
               }
-            : { type: "string" },
+            : field === "labels"
+              ? { type: "string", pattern: "^(?!__proto__(?:=|$))", allOf: [{ pattern: "^[^=]" }] }
+              : { type: "string" },
       },
     ]);
   });

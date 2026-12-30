@@ -196,8 +196,7 @@ describe("recipe option parity", () => {
       const laravelFile = await discoverFrom(laravel.directory);
       expect(laravelFile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.3");
       expect(laravelFile.services?.[ServiceName.make("database")]?.type).toBe("postgres:16");
-      expect(laravelFile.services?.[ServiceName.make("worker")]?.via).toBe("cli");
-      expect(laravelFile.services?.[ServiceName.make("worker")]?.type).toBe("php:8.3");
+      expect(laravelFile.services?.[ServiceName.make("worker")]?.from).toBe(ServiceName.make("appserver"));
     });
   });
 
@@ -487,7 +486,7 @@ describe("recipe option parity", () => {
     });
   });
 
-  test("laravel worker uses via cli and honors non-default stack answers", async () => {
+  test("laravel worker derives from appserver with non-default stack answers", async () => {
     await withTempCwd(async (dir) => {
       const result = await initApp({
         cwd: dir,
@@ -509,11 +508,11 @@ describe("recipe option parity", () => {
 
       const landofile = await discoverFrom(result.directory);
       const worker = landofile.services?.[ServiceName.make("worker")];
-      expect(worker?.type).toBe("php:8.1");
-      expect(worker?.via).toBe("cli");
-      expect(worker?.command).toBe("php artisan queue:work");
-      expect(worker?.allowOverride).toBeUndefined();
-      expect(worker?.port).toBeUndefined();
+      expect(worker).toEqual({
+        from: ServiceName.make("appserver"),
+        command: "php artisan queue:work",
+        restart: "unless-stopped",
+      });
       expect(landofile.services?.[ServiceName.make("appserver")]?.type).toBe("php:8.1");
       expect(landofile.services?.[ServiceName.make("database")]?.type).toBe("postgres:16");
       expect(landofile.services?.[ServiceName.make("appserver")]?.composer).toBe("2.7.7");
@@ -583,8 +582,8 @@ describe("recipe option parity", () => {
       // App identity is planner-owned; discovery preserves its binding.
       expect(landofile.name).toBe("backdrop-defaults");
       expect(settings).toContain('"database":"{{ services.database.creds.database }}"');
-      expect(settings).toContain('"username":"lando"');
-      expect(settings).toContain('"password":"lando"');
+      expect(settings).toContain('"username":"{{ services.database.creds.user }}"');
+      expect(settings).toContain('"password":"{{ services.database.creds.password }}"');
       expect(appserver?.via).toBeUndefined();
       expect(appserver?.framework).toBeUndefined();
       expect(appserver).toMatchObject({

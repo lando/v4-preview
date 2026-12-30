@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { makeRedactionService } from "@lando/redaction/service";
-import { EventService } from "@lando/sdk/services";
+import { EventService, HostEnvironment } from "@lando/sdk/services";
 import { Context, Effect, Layer } from "effect";
 
 import { makePublishRender } from "../../src/lifecycle/publish-render.ts";
@@ -34,4 +34,30 @@ describe("plugin render publication", () => {
     expect(retained[0]?.title).not.toContain("topsecret");
     expect(retained[0]).toMatchObject({ _tag: "notify.desktop", urgency: "success" });
   });
+});
+
+test("masks invocation secrets before the plugin renderer hands the event to a custom receiver", async () => {
+  const received: unknown[] = [];
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const events = yield* EventService;
+        const publish = makePublishRender(
+          {
+            ...events,
+            publish: (event) =>
+              Effect.sync(() => {
+                received.push(event);
+              }),
+          },
+          makeRedactionService(),
+        );
+        const token = "render-fixture-89213";
+        yield* publish({ _tag: "notify.desktop", title: `Done ${token}`, urgency: "success" }).pipe(
+          Effect.provideService(HostEnvironment, { DEPLOY_TOKEN: token }),
+        );
+      }),
+    ).pipe(Effect.provide(LandoEventService.layerRuntime)),
+  );
+  expect(received).toMatchObject([{ _tag: "notify.desktop", title: "Done [redacted]" }]);
 });

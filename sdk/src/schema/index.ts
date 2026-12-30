@@ -14,9 +14,12 @@ export { override, reset } from "../landofile/merge-directives.ts";
 export * from "./agent-env.ts";
 export * from "./agent-forwarding.ts";
 export * from "./app-change-preview.ts";
+export * from "./app-checkpoints.ts";
+export * from "./app-destroy-preview.ts";
 export * from "./app-feature-selection.ts";
 export * from "./app-plan.ts";
 export * from "./app-results.ts";
+export * from "./app-worktrees.ts";
 export * from "./applied-state.ts";
 export * from "./artifact-refresh.ts";
 export * from "./artifacts.ts";
@@ -237,6 +240,7 @@ export * from "./service-route.ts";
 export * from "./service-run-observation.ts";
 export * from "./service-shutdown.ts";
 export * from "./services/index.ts";
+export * from "./snapshot-participant-contribution.ts";
 export * from "./sqlite.ts";
 export * from "./storage-reset.ts";
 export * from "./subscriber.ts";
@@ -258,3 +262,4 @@ export {
   VolumeRootInitializationPhase,
 } from "./volume-initialization.ts";
 export * from "./volume-removal.ts";
+export * from "./workspace.ts";

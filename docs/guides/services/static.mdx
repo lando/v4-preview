@@ -126,9 +126,8 @@ services:
 Lando plans no home store for the `nginx` account, whose home on this image is
 its cache directory; set `home.path:` when you want a directory to survive a
 rebuild. `port:` moves the listen port itself, not just Lando's endpoint,
-because Lando templates it into the generated config. A non-root process can't
-bind below 1024 on the default `lando` provider, so pick something at or above
-`1024`.
+because Lando templates it into the generated config. `port:` is optional here.
+Leave it out and the `nginx` account binds the default port `80`.
 
 If you set your own `command:`, Lando preserves it instead of generating the
 launcher. Include the nginx `listen <port>;` directive with your planned port.
@@ -138,8 +137,7 @@ generated nginx command. Either override stops Lando from selecting the catalog
 worker automatically.
 
 `static:caddy` reads its read-only Caddyfile mount at start and writes nothing, so it also
-works under a non-root `user:`. It still listens on `80` by default, so the same
-port rule applies. An authored `command:` or `entrypoint:`, a different `image:`
+works under a non-root `user:`, on the default port `80` or the `port:` you set. An authored `command:` or `entrypoint:`, a different `image:`
 reference, or a replacement `build:` takes over server configuration instead:
 Lando generates no Caddyfile for that service, so your configuration must serve the
 planned port.

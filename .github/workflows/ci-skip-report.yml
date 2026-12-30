@@ -44,3 +44,11 @@ jobs:
           path: ${{ runner.temp }}/ci-skip-report.json
           if-no-files-found: ignore
           retention-days: 30
+
+  report-failure:
+    needs: [report]
+    if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
+    permissions: { actions: read, issues: write }
+    uses: ./.github/workflows/_report-failure.yml
+    with:
+      needs-json: ${{ toJSON(needs) }}

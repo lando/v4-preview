@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -104,14 +105,8 @@ func stageDrupalCms(s *scaffold, stage string, intent drupalSiteIntent) error {
 	if err := intent.verifyCmsProjection(stage, "locked", repository); err != nil {
 		return fmt.Errorf("Drupal CMS scaffold rejected the pinned drupal/svg_image security patch: %w", err)
 	}
-	if err := s.composerDownload(
-		s.appRoot,
-		"--working-dir="+stage,
-		"audit",
-		"--locked",
-		"--no-interaction",
-	); err != nil {
-		return fmt.Errorf("Drupal CMS scaffold dependency audit failed: %w", err)
+	if err := s.auditDrupalCms(stage); err != nil {
+		return err
 	}
 	if err := s.composerDownload(
 		s.appRoot,
@@ -137,16 +132,43 @@ func stageDrupalCms(s *scaffold, stage string, intent drupalSiteIntent) error {
 	if err := intent.verifyCmsCheckout(s, stage, repository); err != nil {
 		return err
 	}
-	if err := s.composerDownload(
-		s.appRoot,
-		"--working-dir="+stage,
-		"audit",
-		"--locked",
-		"--no-interaction",
-	); err != nil {
-		return fmt.Errorf("Drupal CMS scaffold dependency audit failed: %w", err)
+	if err := s.auditDrupalCms(stage); err != nil {
+		return err
 	}
 	return s.stageDrupalSiteFiles(stage, intent)
+}
+
+func (s *scaffold) auditDrupalCms(stage string) error {
+	args := []string{"--working-dir=" + stage, "audit", "--locked", "--no-interaction"}
+	err := s.composerDownload(s.appRoot, args...)
+	if errors.Is(err, errComposerDownloadExhausted) {
+		return fmt.Errorf("Drupal CMS could not reach the security advisory database: %w. Retry lando start when the service is available.", err)
+	}
+	if err != nil && !s.onlyAllowedAdvisories(args) {
+		return fmt.Errorf("Drupal CMS scaffold dependency audit failed: %w", err)
+	}
+	return nil
+}
+
+// onlyAllowedAdvisories reports whether a failed audit found nothing but the
+// security advisories that Composer's own switch lets it install. Composer does
+// not apply that switch to its audit, and exits with 1 for malware too.
+func (s *scaffold) onlyAllowedAdvisories(audit []string) bool {
+	switch envValue(s.streams.env, "COMPOSER_POLICY_ADVISORIES_BLOCK") {
+	case "0", "false", "off":
+	default:
+		return false
+	}
+	// Composer exits with 1 here as well, so only its report counts.
+	output, _ := s.outputCommand(s.appRoot, "composer", append(audit, "--format=json")...)
+	var report struct {
+		Advisories, Abandoned, Filter json.RawMessage
+	}
+	if err := json.Unmarshal([]byte(output), &report); err != nil {
+		return false
+	}
+	// PHP writes an empty map as [].
+	return string(report.Advisories) != "[]" && string(report.Abandoned) == "[]" && string(report.Filter) == "[]"
 }
 
 func (i drupalSiteIntent) verifyCmsCheckout(s *scaffold, stage string, repository string) error {

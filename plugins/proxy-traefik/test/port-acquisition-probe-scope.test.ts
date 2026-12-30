@@ -133,7 +133,39 @@ describe("router port probes on owned-pair reuse (#3112)", () => {
   });
 });
 
-describe("preferred-port holder lookup (#3112)", () => {
+describe("preferred-port holder lookup", () => {
+  test("two prepares and setup verify the running router each time without reading /proc", async () => {
+    const f = fixture("wsl");
+    f.seed(direct);
+    await Effect.runPromise(prepareOf(f)(config));
+    await Effect.runPromise(prepareOf(f)(config));
+    await Effect.runPromise(Effect.scoped(f.service.setup(config)));
+
+    expect(f.ownershipRequests).toEqual(Array(3).fill([46080, 46443]));
+    expect(f.applied).toEqual([]);
+    expect(f.procReads).toEqual([]);
+  });
+
+  test("a failed provider check keeps the occupied ports and looks up both holders once", async () => {
+    const f = fixture();
+    f.seed(direct);
+    f.failOwnership();
+
+    await Effect.runPromise(prepareOf(f)(config));
+
+    expect(f.procReads).toEqual(["/proc/net/tcp", "/proc/net/tcp6"]);
+    expect(await f.state()).toMatchObject(fallback);
+  });
+
+  test("ownership of a stopped router is no proof of who listens on its ports", async () => {
+    const f = fixture();
+    f.seed(direct);
+    f.stopRouter();
+    await Effect.runPromise(prepareOf(f)(config));
+    expect(f.procReads).toContain("/proc/net/tcp");
+    expect(f.applied).toHaveLength(1);
+  });
+
   test("a host-refused preferred port is never walked in /proc for its holder", async () => {
     // Given
     const f = fixture("linux", { hostDeniesPreferred: true });

@@ -153,6 +153,7 @@ import {
   withApiReason,
 } from "../redact.ts";
 import { hasSecretFiles, writeSecretFiles } from "../secret-files.ts";
+import { seedBarrierFor, seedPreparationRefused } from "../seed-volume-preparation.ts";
 import { secretLabels } from "../service-create-labels.ts";
 import {
   type CreateUser,
@@ -2366,6 +2367,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
   logicalPlan: AppPlanBase,
   options: BringUpOptions,
 ): Effect.fn.Return<ApplyResult, ProviderError> {
+  const barrier = yield* seedBarrierFor(logicalPlan, options.ctx.providerId);
   yield* validateHealthcheckExecution(logicalPlan, options.executeReadinessAttempt);
   yield* validateServiceCreates(logicalPlan, options.dialect ?? libpodLifecycleDialect);
   const api = options.api;
@@ -2376,6 +2378,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     logicalPlan,
     options.ctx,
     options.userDataRoot,
+    (options.dialect ?? libpodLifecycleDialect).engine,
   );
   const plan = yield* prepareContainerHelperMounts(prepared, options);
   const deps = bringUpDeps(api, options, plan);
@@ -2401,12 +2404,23 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
   }
 
   const { stales, inspectPlanned } = yield* readPlannedContainers(deps, api, plan);
+  if (barrier !== undefined) {
+    const existing = yield* Effect.forEach(Object.values(plan.services), inspectPlanned);
+    if (stales.length !== 0 || existing.some(({ exists }) => exists))
+      return yield* seedPreparationRefused(
+        options.ctx.providerId,
+        "A target service container already exists.",
+      );
+  }
   // Everything a start needs is resolved before the stale containers go.
-  const decided = yield* decideServiceChanges(serviceChangeReads(deps, plan, inspectPlanned));
+  const decided =
+    barrier === undefined
+      ? yield* decideServiceChanges(serviceChangeReads(deps, plan, inspectPlanned))
+      : undefined;
   const jobConsumers = new Set(Object.values(plan.services).flatMap(oneShotJobConsumers));
   const idleJobs = new Set<ServiceName>();
-  for (const service of Object.values(plan.services)) {
-    const { change, idle } = decided.get(service.name) ?? { change: { action: "create" as const } };
+  for (const service of decided === undefined ? [] : Object.values(plan.services)) {
+    const { change, idle } = decided?.get(service.name) ?? { change: { action: "create" as const } };
     if (idle === true) {
       idleJobs.add(service.name);
       continue;
@@ -2445,6 +2459,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
   yield* initializeFreshVolumeRoots({
     plan,
     ...(options.completionPlan === undefined ? {} : { fullPlan: options.completionPlan }),
+    ...(barrier === undefined ? {} : { seed: barrier }),
     stores: plan.stores,
     api,
     ctx: options.ctx,
@@ -2460,6 +2475,10 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
     redactor: deps.redactor,
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   });
+  if (barrier !== undefined) {
+    yield* barrier.seed(createdVolumes);
+    return { changed: createdVolumes.length !== 0, createdVolumes };
+  }
   const startedIds = new Map<ServiceName, string>();
   const startedIncarnations = new Map<ServiceName, IncarnationSnapshot>();
   const previousDependencyExitCodes = new Map<ServiceName, number>();
@@ -2517,7 +2536,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
         return yield* Effect.interrupt;
       }
       const started = yield* startService(deps, plan, plan.services[service.name] ?? service, {
-        inspected: jobConsumers.has(service.name) ? decided.get(service.name)?.inspected : undefined,
+        inspected: jobConsumers.has(service.name) ? decided?.get(service.name)?.inspected : undefined,
         continueDependencies: interruptOnAbort(
           Effect.gen(function* (): Effect.fn.Return<StartResult | undefined, ProviderError> {
             const admission = yield* admit;
@@ -2992,6 +3011,7 @@ export const prepareEphemeralServiceRun = Effect.fn("RuntimeProvider.prepareEphe
     target.service,
     options.ctx,
     options.userDataRoot,
+    (options.dialect ?? libpodLifecycleDialect).engine,
   );
   const plan = yield* prepareContainerHelperMounts(prepared, options);
   const service = plan.services[target.service];

@@ -2,7 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { mergeValuesWithOrigins } from "@lando/sdk/landofile";
 import { LandofileShape } from "@lando/sdk/schema";
-import { type ProjectHostInventoryInput, inventoryProjectHostAccess } from "../src/project-host-inventory.ts";
+import {
+  type ProjectHostInventoryInput,
+  inspectOfflineProjectHostAccess,
+  inventoryProjectHostAccess,
+} from "../src/project-host-inventory.ts";
 import { authoredDocumentFrom } from "../src/provenance.ts";
 
 const authored = (
@@ -35,6 +39,68 @@ const observation = (path: readonly (number | string)[], source: string | null) 
   ] as const;
 
 describe("project host inventory", () => {
+  test.each([
+    ["cmd with malformed vars", {}, { service: ":host", cmd: "echo ok", vars: "bad" }, true],
+    [
+      "cmd with inherited host target",
+      { service: ":host", env: "bad" },
+      { cmd: ["echo", "ok"], vars: { invalid: [] } },
+      true,
+    ],
+    [
+      "host step with malformed env and sibling command",
+      {},
+      { service: "web", cmds: [{ cmd: "echo ok", service: ":host", env: "bad" }, { cmd: 42 }] },
+      true,
+    ],
+    [
+      "shell variable with malformed env and sibling variable",
+      {},
+      { service: "web", vars: { capture: { sh: "echo ok", service: ":host", env: "bad" }, invalid: [] } },
+      true,
+    ],
+    ["disabled host task", {}, { disabled: true, service: ":host", cmd: "echo ok", vars: "bad" }, false],
+    ["host selector without a valid command", {}, { service: ":host", cmd: 42 }, false],
+    ["invalid task selector", { service: ":host" }, { service: false, cmd: "echo ok", env: "bad" }, false],
+    [
+      "invalid step selector",
+      { service: ":host" },
+      { cmds: [{ cmd: "echo ok", service: null, env: "bad" }] },
+      false,
+    ],
+    [
+      "explicit container step",
+      { service: ":host", env: "bad" },
+      { cmds: [{ cmd: "echo ok", service: "web" }], vars: "bad" },
+      false,
+    ],
+    [
+      "illegal shell variable in defaults",
+      { vars: { capture: { sh: "echo ok", service: ":host" } } },
+      { cmd: "echo ok", service: "web" },
+      false,
+    ],
+  ] as const)(
+    "keeps offline host evidence separate from dispatch: %s",
+    (_, defaults, deploy, reachesHost) => {
+      const inspection = inspectOfflineProjectHostAccess({
+        identity: "fixture-snapshot",
+        document: authored({
+          toolingDefaults: defaults,
+          tooling: { deploy },
+          events: { "post-start": [{ task: "deploy" }] },
+        }),
+        layers: [],
+        scripts: [],
+        outsideFiles: new Map(),
+        unavailable: [],
+      });
+      expect(inspection.opaquePaths).toContainEqual(["tooling", "deploy"]);
+      expect(inspection.unconfirmedGrants).toEqual(reachesHost ? [] : [["tooling", "deploy"]]);
+      expect(inspection.items.filter(({ kind }) => kind === "event-command")).toEqual([]);
+    },
+  );
+
   test("finds project host commands, inherited selectors and deferred events without exposing payloads", () => {
     const sentinel = "fixture-payload";
     const items = inspect({
@@ -370,7 +436,6 @@ describe("project host inventory", () => {
           app: {
             privileged: "YeS",
             cap_add: ["EXAMPLE"],
-            cap_drop: ["EXAMPLE"],
             devices: ["fixture-device"],
             security_opt: ["fixture-setting"],
             gpus: "all",
@@ -396,7 +461,6 @@ describe("project host inventory", () => {
       "container-security",
       "container-security",
       "container-security",
-      "container-security",
       "agent-forwarding",
       "agent-forwarding",
       "agent-sandbox",
@@ -410,6 +474,88 @@ describe("project host inventory", () => {
     ]);
     expect(JSON.stringify(items)).not.toContain("fixture-reference");
     expect(JSON.stringify(items)).not.toContain("fixture-agent-address");
+  });
+
+  test.each([
+    ["cap_drop", ["ALL"]],
+    ["security_opt", ["no-new-privileges"]],
+    ["security_opt", "no-new-privileges:true"],
+    ["security_opt", ["no-new-privileges=true"]],
+    ["read_only", true],
+    ["sysctls", { "net.core.somaxconn": 1024 }],
+    ["group_add", ["video"]],
+    ["logging", { options: { "max-size": "10m", "max-file": 3, tag: "web" } }],
+    ["logging", { driver: "journald", options: { mode: "non-blocking", "max-buffer-size": "4m" } }],
+    ["logging", { driver: "none" }],
+  ])("%s: %j needs no approval", (setting, value) => {
+    expect(inspect({ document: authored({ services: { app: { [setting]: value } } }) })).toEqual([]);
+  });
+
+  test.each([
+    ["security_opt", ["no-new-privileges:false"]],
+    ["security_opt", ["no-new-privileges:true", "label=disable"]],
+    ["security_opt", ["apparmor=unconfined"]],
+    ["security_opt", ["NO-NEW-PRIVILEGES"]],
+    ["logging", { driver: "syslog" }],
+    ["logging", { driver: "fluentd", options: { "fluentd-address": "example.test:24224" } }],
+    ["logging", { options: { "syslog-address": "udp://example.test" } }],
+    // Podman reads the name in any case, and takes a driver from the options too.
+    ["logging", { options: { driver: "journald" } }],
+    ["logging", { options: { "Max-Size": "10m" } }],
+    ["logging", { driver: "{{ env.DRIVER }}" }],
+  ])("%s: %j needs an approval", (setting, value) => {
+    expect(
+      inspect({ document: authored({ services: { app: { [setting]: value } } }) }).map(
+        ({ kind, status, path }) => [kind, status, path],
+      ),
+    ).toEqual([["container-security", "effective", ["services", "app", setting]]]);
+  });
+
+  test("names the setting that limits added powers", () => {
+    const [item] = inspect({
+      document: authored({ services: { app: { cap_add: ["ALL"], cap_drop: ["SYS_ADMIN"] } } }),
+    });
+    expect(item?.path).toEqual(["services", "app", "cap_add"]);
+    expect(item?.related?.map(({ path }) => path)).toEqual([["services", "app", "cap_drop"]]);
+  });
+
+  test("reports env files and build contexts outside the project where each is written", () => {
+    const document = authored({
+      serviceDefaults: { env_file: "../shared.env" },
+      services: {
+        app: { env_file: [".env", "../creds.env", "{{ env.HOME }}/x.env"], build: "../context" },
+        api: { env_file: "/outside/api.env", build: { context: "./api", dockerfile: "Dockerfile" } },
+        worker: { build: { dockerfile_inline: "FROM scratch" } },
+        web: { build: { context: "{{ env.CONTEXT }}" } },
+      },
+    });
+    const items = inspect({
+      document,
+      evidence: {
+        identity: "fixture-snapshot",
+        acquisition: "complete",
+        validation: "complete",
+        binds: {
+          canonicalAppRoot,
+          observations: new Map([
+            observation(["services", "app", "env_file", 0], "/fixture/project/.env"),
+            observation(["services", "app", "env_file", 1], "/fixture/creds.env"),
+            observation(["services", "app", "build"], "/fixture/context"),
+            observation(["services", "api", "env_file"], "/outside/api.env"),
+            observation(["services", "api", "build", "context"], "/fixture/project/api"),
+            observation(["serviceDefaults", "env_file"], "/fixture/shared.env"),
+          ]),
+        },
+      },
+    });
+    expect(items.map(({ kind, status, path }) => [kind, status, path])).toEqual([
+      ["build-context", "effective", ["services", "app", "build"]],
+      ["env-file", "effective", ["services", "app", "env_file", 1]],
+      ["env-file", "unresolved", ["services", "app", "env_file", 2]],
+      ["env-file", "effective", ["services", "api", "env_file"]],
+      ["build-context", "unresolved", ["services", "web", "build", "context"]],
+      ["env-file", "effective", ["serviceDefaults", "env_file"]],
+    ]);
   });
 
   test("a missing or stale evidence identity never produces a complete empty scan", () => {

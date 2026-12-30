@@ -12,7 +12,12 @@ import {
 import type { ManagedRuntimeDirSeams } from "@lando/container-runtime/podman/managed-runtime-base";
 import { prepareLaunchedManagedRuntimeDir } from "@lando/container-runtime/podman/managed-runtime-dir";
 import { makeLandoPaths, normalizeHostPlatform, runtimeLayoutPaths } from "@lando/paths";
-import { ProviderUnavailableError, isErrnoCode } from "@lando/sdk/errors";
+import {
+  ProviderUnavailableError,
+  UninstallRelocatedStorageError,
+  UninstallResourceCleanupError,
+  isErrnoCode,
+} from "@lando/sdk/errors";
 import { Effect, Result } from "effect";
 
 import {
@@ -21,8 +26,8 @@ import {
   classifyManagedProviderMachine,
   inspectManagedProviderMachine,
 } from "../runtime/managed-provider-machine.ts";
-import { UninstallRelocatedStorageError, inspectUninstallStorage } from "./relocated-storage-refusal.ts";
-import { UninstallResourceCleanupError, uninstallCleanupFailure } from "./uninstall-cleanup-error.ts";
+import { inspectUninstallStorage } from "./relocated-storage-refusal.ts";
+import { uninstallCleanupFailure } from "./uninstall-cleanup-error.ts";
 
 export type RuntimeExec = (
   file: string,

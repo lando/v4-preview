@@ -4,6 +4,7 @@ import { dirname, relative, resolve } from "node:path";
 
 import { PluginManifestError, isErrnoCode } from "@lando/sdk/errors";
 import { writeFileAtomic } from "@lando/state-store/atomic";
+import { migrateLegacyPluginStateAtPluginsRoot } from "@lando/state-store/plugin";
 import { Effect } from "effect";
 
 import { mutateInstalledPluginRegistry } from "../plugins/installed-registry.ts";
@@ -60,9 +61,20 @@ const removeRegistrySymlink = async (path: string): Promise<void> => {
 const registrySymlinkTmpPath = (registryEntry: string): string =>
   `${registryEntry}.tmp-${process.pid}-${crypto.randomUUID()}`;
 
+const linkDirectory = async (target: string, path: string): Promise<void> => {
+  try {
+    await symlink(target, path, "dir");
+  } catch (cause) {
+    // Windows allows junctions without Developer Mode or elevation, but only to local directories.
+    const local = resolve(dirname(path), target);
+    if (process.platform !== "win32" || local.startsWith("\\\\")) throw cause;
+    await symlink(local, path, "junction");
+  }
+};
+
 const replaceRegistrySymlink = async (registryEntry: string, target: string): Promise<void> => {
   const tmpPath = registrySymlinkTmpPath(registryEntry);
-  await symlink(target, tmpPath, "dir");
+  await linkDirectory(target, tmpPath);
   try {
     await rename(tmpPath, registryEntry);
   } catch (cause) {
@@ -90,7 +102,26 @@ const safeRollback = async (label: string, op: () => Promise<void>): Promise<voi
   }
 };
 
+/** Under the registry mutation lock, detach a link and restore it if publication fails. */
+export const removePluginLinkBeforeCommit = async (
+  path: string,
+  commit: () => Promise<void>,
+): Promise<void> => {
+  const previousTarget = await readlink(path).catch((cause: unknown) => {
+    if (isErrnoCode(cause, "ENOENT")) return undefined;
+    throw cause;
+  });
+  if (previousTarget !== undefined) await removeRegistrySymlink(path);
+  try {
+    await commit();
+  } catch (cause) {
+    await safeRollback("symlink", () => restoreRegistrySymlink(path, previousTarget));
+    throw cause;
+  }
+};
+
 const prepareRegistryEntry = async (
+  pluginsRoot: string,
   pluginName: string,
   registryEntry: string,
 ): Promise<{ readonly previousSymlinkTarget?: string }> => {
@@ -99,7 +130,11 @@ const prepareRegistryEntry = async (
     throw cause;
   });
   if (stats !== undefined) {
-    if (!stats.isSymbolicLink()) throw new PluginLinkConflictCauseError(pluginName, registryEntry);
+    if (!stats.isSymbolicLink()) {
+      const migrated = await migrateLegacyPluginStateAtPluginsRoot(pluginsRoot, pluginName);
+      if (migrated === "migrated") return {};
+      throw new PluginLinkConflictCauseError(pluginName, registryEntry);
+    }
     return { previousSymlinkTarget: await readlink(registryEntry) };
   }
   return {};
@@ -138,7 +173,7 @@ export const applyPluginLink = async (
       },
       (commit) =>
         Effect.promise(async () => {
-          const prepared = await prepareRegistryEntry(pluginName, registryEntry);
+          const prepared = await prepareRegistryEntry(pluginsRoot, pluginName, registryEntry);
           await mkdir(dirname(registryEntry), { recursive: true, mode: 0o755 });
           await replaceRegistrySymlink(registryEntry, linkedPath);
           try {
@@ -184,14 +219,7 @@ export const revertPluginLink = async (
             throw cause;
           });
           if (stats !== undefined && !stats.isSymbolicLink()) throw new PluginUnlinkNotLinkedCauseError(name);
-          const previousTarget = stats === undefined ? undefined : await readlink(registryEntry);
-          await removeRegistrySymlink(registryEntry);
-          try {
-            await commit();
-          } catch (cause) {
-            await safeRollback("symlink", () => restoreRegistrySymlink(registryEntry, previousTarget));
-            throw cause;
-          }
+          await removePluginLinkBeforeCommit(registryEntry, commit);
           return { action: "removed" as const, registryEntry };
         }),
       io,

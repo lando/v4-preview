@@ -1,20 +1,22 @@
 import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import { serviceCursor } from "./claims.ts";
-import { translateComposerVersion } from "./composer-version.ts";
-import { lowerXdebugObject } from "./lower-xdebug-object.ts";
+import { incompatibleComposerPin, translateComposerVersion } from "./composer-version.ts";
+import { lowerXdebugObject, unknownXdebugModes, xdebugMode } from "./lower-xdebug-object.ts";
 import {
   type LoweringPatch,
   type ServiceLoweringContext,
   type V4Wire,
+  asStringArray,
   hasPlainObjectPrototype,
-  isInheritedServiceOverlay,
 } from "./lowering-contract.ts";
+import { mapping, recipeValue } from "./recipe-layer-choices.ts";
 import {
   droppedServiceKey,
   generatedService,
   needsReviewServiceKey,
   serviceDiagnostic,
 } from "./service-diagnostics.ts";
+import { lando3Webroot } from "./unmounted-app.ts";
 
 export const lowerPhpOptions = (
   service: Record<string, unknown>,
@@ -27,21 +29,9 @@ export const lowerPhpOptions = (
   cursor.take(["xdebug"]);
   const patch: Record<string, unknown> = {};
   const diagnostics: ConfigTranslateDiagnostic[] = [];
-  if (!isInheritedServiceOverlay(service, ctx)) {
-    diagnostics.push(
-      needsReviewServiceKey({
-        ctx,
-        relative: ["type"],
-        message:
-          "Lando 3 injected Composer environment and drush/wp-cli launchers; stock Lando 4 PHP with framework: wordpress installs WP-CLI and allows root tooling.",
-        remediation:
-          "Add Composer environment variables if scripts depend on them; install Drush as a Composer dependency. Use framework: wordpress for stock WP-CLI.",
-      }),
-    );
-  }
   let companions: Readonly<Record<string, V4Wire>> | undefined;
   const via = service.via;
-  const webroot = service.webroot ?? ctx.inherited?.webroot;
+  const webroot = lando3Webroot(service.webroot) ?? ctx.inherited?.webroot;
 
   if (Object.hasOwn(service, "via")) {
     if (via === "apache" || (typeof via === "string" && via.startsWith("apache:"))) {
@@ -100,26 +90,48 @@ export const lowerPhpOptions = (
     }
   }
 
-  if (Object.hasOwn(service, "webroot")) patch.webroot = cursor.mapTo(["webroot"]);
+  if (Object.hasOwn(service, "webroot")) patch.webroot = lando3Webroot(cursor.mapTo(["webroot"]));
 
+  const composerFacts = ctx.serviceFacts.php?.composer;
+  const inherited = mapping(ctx.inherited?.composer).version ?? ctx.inherited?.composer;
+  const pin = recipeValue(inherited, ctx.recipeOptions ?? {});
+  const fallback =
+    !Object.hasOwn(service, "composer_version") &&
+    typeof service.type === "string" &&
+    ctx.inherited?.type !== `php:${phpVersion}`
+      ? incompatibleComposerPin(pin, phpVersion, composerFacts)
+      : undefined;
   const composer = Object.hasOwn(service, "composer_version")
-    ? translateComposerVersion(service.composer_version, ctx.serviceFacts.php?.composer, {
+    ? translateComposerVersion(service.composer_version, composerFacts, {
         phpVersion,
         key: `services.${ctx.serviceName}.composer.version`,
       })
-    : undefined;
+    : fallback;
   if (composer?.diagnostic !== undefined) {
     diagnostics.push(
       serviceDiagnostic(composer.diagnostic.kind, {
         ctx,
-        relative: ["composer_version"],
-        message: composer.diagnostic.message,
+        relative: [fallback === undefined ? "composer_version" : "type"],
+        message:
+          fallback === undefined || pin === inherited
+            ? composer.diagnostic.message
+            : `${composer.diagnostic.message} services.${ctx.serviceName}.composer has it now, not recipe.options.composer.`,
         remediation: composer.diagnostic.remediation,
       }),
     );
   }
-  if (composer?.value === false) {
-    patch.composer = false;
+  // Another file can turn Composer off.
+  const isOff = composer === undefined ? ctx.inherited?.composer === false : composer.value === false;
+  if (isOff && hasPlainObjectPrototype(service.composer) && Object.keys(service.composer).length > 0)
+    diagnostics.push(
+      cursor.dropTree(
+        ["composer"],
+        "Lando 3 could not install these packages, because composer_version: false left Composer out.",
+        `To install them, set services.${ctx.serviceName}.composer.version, and the packages under composer.packages.`,
+      ),
+    );
+  if (isOff) {
+    if (composer !== undefined) patch.composer = false;
   } else {
     const version = composer?.value;
     const packages = hasPlainObjectPrototype(service.composer)
@@ -135,9 +147,41 @@ export const lowerPhpOptions = (
     }
   }
 
-  const xdebug = service.xdebug;
-  if (typeof xdebug === "boolean" || typeof xdebug === "string") {
+  // Lando 3 wrote a list into php.ini as its items with commas between them.
+  const modes = asStringArray(service.xdebug);
+  const xdebug = Array.isArray(service.xdebug) && modes !== undefined ? modes.join(",") : service.xdebug;
+  if (Array.isArray(service.xdebug)) {
+    if (modes === undefined) cursor.acceptNoOp(["xdebug"]);
+    diagnostics.push(
+      modes === undefined
+        ? needsReviewServiceKey({
+            ctx,
+            relative: ["xdebug"],
+            message: "This xdebug list holds something other than mode names, so it was left out.",
+            remediation: `Set services.${ctx.serviceName}.xdebug to true or to a mode such as debug.`,
+          })
+        : cursor.rewriteTree(
+            ["xdebug"],
+            "Joined the Xdebug modes into one value, as Lando 3 did.",
+            "Review the Xdebug mode in the generated service.",
+          ),
+    );
+  }
+  if (typeof xdebug === "boolean") {
     patch.xdebug = xdebug;
+  } else if (typeof xdebug === "string" || typeof xdebug === "number") {
+    const mode = String(xdebug);
+    patch.xdebug = xdebugMode(mode);
+    const unknown = unknownXdebugModes(mode);
+    if (unknown.length > 0)
+      diagnostics.push(
+        needsReviewServiceKey({
+          ctx,
+          relative: ["xdebug"],
+          message: `Lando 3 passed ${JSON.stringify(xdebug)} to Xdebug, which has no mode named ${unknown.join(", ")}${patch.xdebug === false ? ", so Xdebug was off" : ""}. Kept what it ran.`,
+          remediation: `To debug with Xdebug, set services.${ctx.serviceName}.xdebug to true.`,
+        }),
+      );
   } else if (hasPlainObjectPrototype(xdebug)) {
     const lowered = lowerXdebugObject(service, xdebug, { ...ctx, cursor });
     Object.assign(patch, lowered.patch);

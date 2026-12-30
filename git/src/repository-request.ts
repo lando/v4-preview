@@ -23,13 +23,26 @@ export const gitRepositorySelectors = [
   "GIT_PREFIX",
 ] as const;
 
+/**
+ * Local metadata queries never run hooks or a file monitor, or fetch missing objects.
+ * Don't use this for content comparisons (which can run filters) or for commands
+ * that enter submodules (whose Git processes don't inherit these `-c` settings).
+ */
 export const gitRepositoryRequest = (
   root: string,
   args: readonly string[],
   options: { readonly timeoutMs: number; readonly stdin?: string },
 ): ProcessSpawnOptions => ({
   cmd: "git",
-  args: ["--no-pager", "--no-optional-locks", "-c", "protocol.allow=never", ...args],
+  args: [
+    "--no-pager",
+    "--no-optional-locks",
+    "-c",
+    "core.fsmonitor=", // Older Git treats `false` as a program name.
+    "-c",
+    "core.hooksPath=/dev/null",
+    ...args,
+  ],
   cwd: root,
   capture: true,
   unsetEnv: gitRepositorySelectors,
@@ -37,6 +50,7 @@ export const gitRepositoryRequest = (
     GIT_TERMINAL_PROMPT: "0",
     GIT_OPTIONAL_LOCKS: "0",
     GIT_NO_LAZY_FETCH: "1",
+    GIT_ALLOW_PROTOCOL: ":", // Overrides per-protocol config and survives Windows dropping empty values.
     GIT_PAGER: "cat",
   },
   ...options,

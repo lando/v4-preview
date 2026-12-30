@@ -337,7 +337,10 @@ services:
       API_TOKEN: "${secret:API_TOKEN}"
 ```
 
+A dry run never asks for approval, so [approve the new reference](../config/project-approval.mdx#approve-secret-references) first:
+
 ```sh
+lando app:trust
 lando start --dry-run
 ```
 
@@ -366,16 +369,37 @@ The report names the settings that changed and the secrets the command needs. It
 
 The command exits 0 whenever Lando can make the report, even if a secret is missing. In a script, add `--format=json` and read `result.services[].action` and `result.secrets[].status`. MCP clients pass `flags: { "dry-run": true }` to the `app:start` or `app:restart` tool.
 
+A missing or unreadable [build folder](../services/build-steps.mdx#add-steps-to-a-dockerfile-build) stops the preview. Lando names the service, the path, and the Landofile setting even when the container runtime isn't running. If an [event step](../landofile/events.mdx#prepare-a-build-with-a-step) can still create it, the preview goes on and says so.
+
+  <Scenario id="preview-missing-build-folder" render={false} reason="A dry run refuses a missing build folder without preparing the runtime">
+    <Step name="preview-refusal">
+      <Run runtime="library" displayCode="lando start --dry-run --format=json" code={`const file = join(context.testDir, ".lando.yml");
+yield* Effect.promise(() => Bun.write(file, "name: preview-build-check\nservices:\n  web:\n    type: compose\n    build: ./missing\n"));
+const run = yield* context.runCli("lando start --dry-run --format=json");
+expect(run.exitCode, run.stdout + run.stderr).toBe(1);
+const frame = JSON.parse(run.stdout.trim().split("\n").at(-1) ?? "");
+expect((frame.envelope ?? frame).error).toMatchObject({
+  _tag: "LandofileValidationError",
+  issues: [{
+    reason: "build.context-missing",
+    message: expect.stringContaining(join(context.testDir, "missing")),
+  }],
+});
+`} />
+    </Step>
+  </Scenario>
+
 Lando doesn't guess at what it can't know before the real command:
 
 - Your [event steps](../landofile/events.mdx) don't run. If the app has steps for the command, the report says so once, because a step can change what happens next. A step can also write a missing secret file, and the report says that too.
 - When Lando has to build or pull an image first, a service can read `keeps running, unless the new image is different`. In JSON, its `action` is `undecided` and `open` lists what is still open.
+- If a service reads a public URL, Lando uses the running router's ports to check whether the URL changed. If Lando can't confirm those ports or your router settings could change them, the report leaves the URL open. If `--service` would leave another service using an old URL, the dry run can flag that change and tell you which service to include.
 - The report goes by the images you already have. `lando rebuild` looks for newer ones first, so it can find a change the dry run couldn't see.
 - Lando doesn't read a database's stored data. If the database's image has another version than before, the report names the service. It adds the versions, such as `db (PostgreSQL 16 to 17)`, when the last start recorded an older version and the command can't get another image than the one it names. It also names a database whose tag doesn't fix the version, such as `mariadb:lts`, when the command would look for a newer image, or when no start has recorded the database's version yet. The real command [reads the data and saves a restore point](../tooling/db-import-export.mdx#restore-points-before-version-upgrades) before it changes anything.
 - Lando reads host files, host variables, and the `env` store. A secret from any other store is `not checked`, so a dry run never asks you to unlock one.
 - If the container runtime isn't running, Lando says so and leaves it off. You still see the services and secrets, but not what would happen to each container.
 
-If a project needs your approval before it uses your machine, the dry run fails without asking. The error lists everything `lando start` would ask about. Review it with `lando app:trust` first. You can't combine `--dry-run` with `--trust-project`. `--restore-point` doesn't work with it either, because only the stored data can tell Lando whether to go back.
+If a project needs [your approval](../config/project-approval.mdx) before it uses your machine, the dry run fails without asking. The error lists everything `lando start` would ask about. Review it with `lando app:trust` first. You can't combine `--dry-run` with `--trust-project`. `--restore-point` doesn't work with it either, because only the stored data can tell Lando whether to go back.
 
 ## Remove a service
 
@@ -933,6 +957,17 @@ See [Reset service storage](../cli/storage.mdx) to choose what to reset and chec
 
 ## Tear down
 
+Preview what you'll delete and what you'll keep. Add the same flags you plan to use for the real run:
+
+```sh
+lando destroy --dry-run
+lando destroy --keep-data --dry-run --format=json
+```
+
+In JSON, `result.actions` describes what you asked Lando to do. `result.inventory` separates the last recorded plan, including routes and stores, from the containers and volumes Lando can see now. An `idle` or `unknown` runtime doesn't mean the volumes are gone. The preview doesn't start the runtime, run hooks, or ask for confirmation. The real run still checks ownership and whether resources are in use.
+
+Without `--purge`, Lando keeps snapshots and checkpoints. If it can't read one of those catalogs, the preview shows `unknown` for that count and still reports the other one if it can. `unknown` doesn't mean zero. With `--purge`, the preview fails if Lando can't read the records it needs to delete.
+
 Run `lando destroy` from the app directory when you no longer need its containers, networks, or app and service data volumes. **This deletes any databases stored in those volumes without taking a snapshot.** [Export your database](../tooling/db-import-export.mdx) first if you need it later. Existing snapshots survive, but you can't restore them into a replacement volume.
 
 ```sh
@@ -943,7 +978,7 @@ To tear down the app but keep named data, run `lando destroy --keep-data`. You c
 
 **Check your scripts:** `lando destroy -y` deletes data without asking. If a script relies on an earlier Lando 4 build keeping your database, change it to `lando destroy --keep-data -y`.
 
-**`lando destroy --purge` also deletes this folder's catalogued snapshots.** Even with `--provider`, purge can delete snapshots on other providers. Lando removes native snapshot data through the provider that recorded it. Other app folders keep their snapshots even if they share this app's name.
+**`lando destroy --purge` also deletes this folder's snapshots and [checkpoints](../tooling/app-checkpoints.mdx).** Even with `--provider`, purge can delete snapshots on other providers. Lando removes native snapshot data through the provider that recorded it. Other app folders keep their snapshots even if they share this app's name. Shared caches and reusable built images stay unless you add `--purge-caches`, which removes unused shared cache volumes and this app's unused built images.
 
 If a selected volume is still in use, the removal error names the containers holding it when the runtime can report them. Holder lookup is best effort; unavailable details do not make the removal succeed.
 
@@ -1013,6 +1048,15 @@ lando apps:poweroff
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="destroy-preview-outside-app" render={false} reason="An empty directory is not a destroy target">
+    <Step name="empty-directory">
+      <Run command="lando destroy --dry-run --format=json" expectExit={1} />
+      <Verify errorTag="LandofileNotFoundError" />
+      <Run command="lando destroy --dry-run --purge --format=json" expectExit={1} />
+      <Verify errorTag="LandofileNotFoundError" />
     </Step>
   </Scenario>
 

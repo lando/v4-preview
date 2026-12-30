@@ -510,7 +510,13 @@ name. Two npm services both claim `npm` and `npx`, so neither gets them. A pnpm
 service beside a Yarn service keeps `lando pnpm`, `lando pnpx`, and
 `lando yarn`, because no name collides.
 
-When names collide, say which service you mean in the Landofile:
+Run `lando help npm` to see which services offer npm. Lando leaves the
+command unassigned even when one service is primary. With `web` and `worker`
+running, use `lando exec web -- npm install` or `lando exec worker -- npm install`
+to choose where to run it. Scripts can read `error.eligibleServices` from
+`lando help npm --format=json` or `lando --format=json npm --version`.
+
+To make that choice permanent, define the commands in your Landofile:
 
 ```yaml
 primary: web
@@ -529,8 +535,6 @@ tooling:
     cmd: [npm]
     wrapper: true
 ```
-
-`lando exec worker -- npm install` also works without any tooling.
 
 A task you define yourself replaces the one Lando adds, including its
 `whenStopped: park`. Add `whenStopped: park` to your task if it should work
@@ -698,10 +702,29 @@ To install a private package while the image is built, see [Use a secret in an i
 
 ### Run a binary your project installed
 
-Tools such as `vite`, `next`, or `eslint` live in your project's
-`node_modules`, and each package manager runs them its own way. Start an
-argv-list tooling `cmd` with `:node-local` and Lando uses the manager the
-service selected:
+Stock Node services append the app mount's `node_modules/.bin` to `PATH`.
+You can run an installed tool such as `eslint` by name in `lando ssh`,
+`lando exec`, tooling, app build steps, and the service command. The image's
+commands, such as `npm`, win when both locations have the same name.
+Use the project's executable path or `npx` to select a local package instead.
+
+The directory follows `appMount:`. Lando adds nothing if the mount is
+disabled or its target contains `:`. An authored `environment.PATH` wins.
+A custom `image:` or replacement `build.context` keeps its own `PATH`.
+
+  <Scenario id="project-command-path" render={false} reason="A stock Node container gets a project PATH and a custom image keeps its own">
+    <Step name="stock-path">
+      <UseFixture name="node-demo" />
+      <Verify command={`lando info --create-config --jq '[.result.services[].createConfig.environment[] | select(.name == "PATH") | .kind]'`} expect={{ stdout: "[\"literal\"]\n" }} />
+    </Step>
+    <Step name="custom-image">
+      <Run command="lando app:config:set services.app.image node:22-alpine" />
+      <Verify command={`lando info --create-config --jq '[.result.services[].createConfig.environment[] | select(.name == "PATH") | .kind]'`} expect={{ stdout: "[]\n" }} />
+    </Step>
+  </Scenario>
+
+To let the package manager resolve tools, including with Yarn Plug'n'Play,
+start an argv-list tooling `cmd` with `:node-local`:
 
 ```yaml
 tooling:

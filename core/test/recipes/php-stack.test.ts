@@ -158,12 +158,11 @@ describe("PHP database choices", () => {
   ])("connects Laravel and its worker to %s", async (database, connection) => {
     const { document } = await loadBuiltinRecipe("laravel", { database, worker: true, scheduler: true });
     expect(document.services?.[ServiceName.make("database")]?.type).toBe(database);
-    for (const service of ["appserver", "worker"]) {
-      expect(document.services?.[ServiceName.make(service)]).toMatchObject({
-        dotenv: { values: { DB_CONNECTION: connection, DB_HOST: "database" } },
-        environment: { DB_PASSWORD: "{{ services.database.creds.password }}" },
-      });
-    }
+    expect(document.services?.[ServiceName.make("appserver")]).toMatchObject({
+      dotenv: { values: { DB_CONNECTION: connection, DB_HOST: "database" } },
+      environment: { DB_PASSWORD: "{{ services.database.creds.password }}" },
+    });
+    expect(document.services?.[ServiceName.make("worker")]?.from).toBe(ServiceName.make("appserver"));
   });
 
   test.each(["postgres:20", "mariadb:10.6", "mysql:5.7"])(

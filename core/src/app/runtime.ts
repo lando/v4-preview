@@ -5,15 +5,18 @@ import type { App, AppSelector, LandoRuntime, ScratchAcquireError } from "@lando
 import {
   AppResolveError,
   type ConfigError,
+  type LandoInUseError,
   LandoRuntimeBootstrapError,
   ScratchAppError,
 } from "@lando/sdk/errors";
 import { AbsolutePath, type BootstrapLevel } from "@lando/sdk/schema";
 import { RuntimeCwd, type ScratchAcquireInput, ScratchAppService } from "@lando/sdk/services";
 import { Context, Effect, Layer, Scope, type Tracer } from "effect";
-import { type AppRuntimeServices, type LandoRuntimeOptions, makeLandoRuntime } from "../runtime/layer";
+import type { AppRuntimeServices, LandoRuntimeOptions } from "../runtime/layer";
 import type { GuaranteedBootstrapServices } from "../runtime/layers/index";
+import { makeLandoRuntime } from "./held-runtime-layer";
 import { buildAppHandle, resolveApp } from "./resolve";
+import { bindWorktrees, unavailableWorktrees } from "./worktrees";
 
 /** The scratch input acquires the default app in the caller's scope. */
 export type OpenLandoRuntimeOptions = LandoRuntimeOptions & {
@@ -96,6 +99,7 @@ const openRetainedRuntime = Effect.fn("LandoRuntime.open")(function* (options: O
     return {
       run: bindRun(context),
       app: bindApp(context, yield* Effect.scope, defaultTarget),
+      worktrees: bindWorktrees(context),
       scratch: Effect.fn("LandoRuntime.scratch")((input: ScratchAcquireInput) =>
         provideRuntime(
           ScratchAppService.use((service) => service.acquire(input)),
@@ -112,6 +116,7 @@ const openRetainedRuntime = Effect.fn("LandoRuntime.open")(function* (options: O
     return {
       run: bindRun(context),
       app: bindApp(context, yield* Effect.scope),
+      worktrees: bindWorktrees(context),
       scratch: unavailableScratch(bootstrap),
     };
   }
@@ -122,19 +127,20 @@ const openRetainedRuntime = Effect.fn("LandoRuntime.open")(function* (options: O
   return {
     run: bindRun(context),
     app: unavailableApp(bootstrap),
+    worktrees: unavailableWorktrees(bootstrap),
     scratch: unavailableScratch(bootstrap),
   };
 });
 
 type OpenRuntime<Level extends BootstrapLevel> = Effect.Effect<
   LandoRuntime<Exclude<GuaranteedBootstrapServices<Level>, Scope.Scope | Tracer.ParentSpan>>,
-  ConfigError | LandoRuntimeBootstrapError | ScratchAcquireError,
+  ConfigError | LandoInUseError | LandoRuntimeBootstrapError | ScratchAcquireError,
   Scope.Scope
 >;
 
 /**
  * Acquires one retained runtime in the caller's scope at the selected bootstrap
- * tier. App handles require the app or scratch tier. Scratch acquisition requires
+ * tier. App handles and worktrees require the app or scratch tier. Scratch acquisition requires
  * the scratch tier, which is also the default.
  */
 export function openLandoRuntime(

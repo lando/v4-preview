@@ -16,6 +16,7 @@ import { Context } from "effect";
 type Ffi = typeof import("bun:ffi");
 type Mode = "exclusive" | "shared";
 type Attempt = "acquired" | "contended" | "interrupted";
+type OpenNativeLock = (path: string, intent?: "acquire" | "probe") => NativeLockHandle;
 
 export interface NativeLockHandle {
   readonly created: boolean;
@@ -28,7 +29,22 @@ export interface NativeLockHandle {
 }
 
 export class UnsafeSentinelError extends Error {}
-export class NativeLockError extends Error {}
+export class NativeLockError extends Error {
+  constructor(
+    message: string,
+    readonly windowsStatus?: number,
+  ) {
+    super(message);
+  }
+}
+
+export const lockPathMayBeDisappearing = (cause: unknown): boolean =>
+  isErrnoCode(cause, "ENOENT") ||
+  (platform() === "win32" &&
+    (isErrnoCode(cause, "EACCES") ||
+      isErrnoCode(cause, "EPERM") ||
+      (cause instanceof NativeLockError &&
+        (cause.windowsStatus === 3 || cause.windowsStatus === 5 || cause.windowsStatus === 303))));
 
 /** False when the file was unlinked after its path resolved (a POSIX holder releasing), so the caller retries. */
 export const checkSentinel = (stat: ReturnType<typeof lstatSync>): boolean => {
@@ -59,16 +75,20 @@ export const posix = ({ dlopen, read }: Pick<Ffi, "dlopen" | "read">, darwin: bo
     if (location === null) throw new Error("Unable to read flock errno");
     return read.i32(location, 0);
   };
-  const flags = constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-  return (path: string): NativeLockHandle => {
-    let created = true;
+  const flags = constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  const open: OpenNativeLock = (path, intent = "acquire") => {
+    let created = false;
     let fd: number;
-    try {
-      fd = openSync(path, flags | constants.O_CREAT | constants.O_EXCL, 0o600);
-    } catch (cause) {
-      if (!isErrnoCode(cause, "EEXIST")) throw cause;
-      created = false;
-      fd = openSync(path, flags);
+    if (intent === "probe") {
+      fd = openSync(path, flags | constants.O_RDONLY);
+    } else {
+      try {
+        fd = openSync(path, flags | constants.O_RDWR | constants.O_CREAT | constants.O_EXCL, 0o600);
+        created = true;
+      } catch (cause) {
+        if (!isErrnoCode(cause, "EEXIST")) throw cause;
+        fd = openSync(path, flags | constants.O_RDWR);
+      }
     }
     const checkPrivate = (stat: Stats) => {
       if (!checkSentinel(stat)) return false;
@@ -115,6 +135,7 @@ export const posix = ({ dlopen, read }: Pick<Ffi, "dlopen" | "read">, darwin: bo
       close: () => closeSync(fd),
     };
   };
+  return open;
 };
 
 export const windows = ({ dlopen, ptr }: Pick<Ffi, "dlopen" | "ptr">) => {
@@ -127,14 +148,26 @@ export const windows = ({ dlopen, ptr }: Pick<Ffi, "dlopen" | "ptr">) => {
     CloseHandle: { args: ["u64"], returns: "i32" },
     GetLastError: { args: [], returns: "u32" },
   });
-  return (path: string): NativeLockHandle => {
-    // Windows keeps the sentinel persistent and denies FILE_SHARE_DELETE.
-    // OPEN_ALWAYS, READ|WRITE sharing, synchronous, no reparse traversal,
-    // and null security attributes for a non-inheritable handle.
+  const open: OpenNativeLock = (path, intent = "acquire") => {
+    // Probes use GENERIC_READ and OPEN_EXISTING instead of READ|WRITE and OPEN_ALWAYS.
+    // Both deny FILE_SHARE_DELETE and refuse reparse traversal and handle inheritance.
     const name = Buffer.from(`${toNamespacedPath(path)}\0`, "utf16le");
-    const handle = symbols.CreateFileW(ptr(name), 0xc0000000, 3, null, 4, 0x00200000, 0n);
+    const probe = intent === "probe";
+    const handle = symbols.CreateFileW(
+      ptr(name),
+      probe ? 0x80000000 : 0xc0000000,
+      3,
+      null,
+      probe ? 3 : 4,
+      0x00200000,
+      0n,
+    );
     const status = symbols.GetLastError();
-    if (handle === 0xffff_ffff_ffff_ffffn) throw new NativeLockError(`CreateFileW failed (Win32 ${status})`);
+    if (handle === 0xffff_ffff_ffff_ffffn) {
+      const error = new NativeLockError(`CreateFileW failed (Win32 ${status})`, status);
+      if (probe && (status === 2 || status === 3)) throw Object.assign(error, { code: "ENOENT" });
+      throw error;
+    }
     const close = () => {
       if (symbols.CloseHandle(handle) === 0)
         throw new Error(`CloseHandle failed (Win32 ${symbols.GetLastError()})`);
@@ -155,7 +188,7 @@ export const windows = ({ dlopen, ptr }: Pick<Ffi, "dlopen" | "ptr">) => {
     const overlapped = Buffer.alloc(32);
     overlapped.writeUInt32LE(1, 20);
     return {
-      created: status !== 183, // ERROR_ALREADY_EXISTS
+      created: !probe && status !== 183, // ERROR_ALREADY_EXISTS
       verifyIdentity: () => checkSentinel(lstatSync(path)),
       withRecord: (use) => {
         const fd = openSync(path, constants.O_RDWR);
@@ -179,9 +212,9 @@ export const windows = ({ dlopen, ptr }: Pick<Ffi, "dlopen" | "ptr">) => {
       close,
     };
   };
+  return open;
 };
 
-type OpenNativeLock = (path: string) => NativeLockHandle;
 let bindings: Promise<OpenNativeLock> | undefined;
 const loadNativeLock = async (): Promise<OpenNativeLock> => {
   const ffi = await import("bun:ffi");

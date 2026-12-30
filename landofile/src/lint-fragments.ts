@@ -4,14 +4,13 @@ import { decideAuthoredValue, includeEntryPath } from "@lando/sdk/landofile/exec
 import { type ConfigLintViolation, LandofileAuthoringFragmentNative } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { analyzeComposeDispositions, analyzeComposeRejections } from "./compose/rejections.ts";
-import { authoredStrings } from "./lint-authored-literals.ts";
+import { deferredExpressions } from "./lint-deferred-expressions.ts";
 import { literalShellParameterWarnings } from "./lint-literal-shell-parameter.ts";
 import { loadIssueFinding } from "./lint-load-findings.ts";
 import { attributeLintIssue } from "./lint-source.ts";
 import { pruneRejectedKeys, rejectionViolation, violationsFromSchema } from "./lint-violations.ts";
 import { refusesOnlyLoadHelpers } from "./load-expression.ts";
 import { refusedValueError } from "./load-expression-refusal.ts";
-import { acceptsImport, containsContextPath, templateExpression } from "./load-expression-shape.ts";
 import type { SourceDocument } from "./provenance.ts";
 import { isOctalMode } from "./source-coordinates.ts";
 import {
@@ -91,7 +90,7 @@ const unreadIncludePayload = (document: unknown, path: ConfigLintViolation["path
 /**
  * A fragment finding about expression text in a string value. Loading refuses or never reads that
  * value; where it refuses, this is loading's finding at the same authored path so the two scopes
- * merge, and in a payload loading never reads there is none. An unexpected key or a finding with its
+ * merge, and in a payload loading never reads there is none. A key issue or a finding with its
  * own reason is an independent defect and stays.
  */
 const expressionFinding = (
@@ -100,6 +99,7 @@ const expressionFinding = (
 ): ConfigLintViolation | undefined => {
   if (
     issue.kind === "unexpected" ||
+    issue.kind === "key-name" ||
     (issue.reason !== undefined &&
       issue.reason !== "unsupported-expression" &&
       issue.reason !== "unsupported-secret-reference")
@@ -127,56 +127,6 @@ const expressionFinding = (
   if (loaded === undefined) return issue;
   const finding = loadIssueFinding(loaded);
   return { ...finding, rule: finding.rule ?? "landofile.validation", severity: "error" };
-};
-
-// Selection can skip a whole subtree. Check admission without executing helpers,
-// even when an unrelated schema error prevented the tree-wide scope check.
-const variantExpressions = (source: SourceDocument): ConfigLintViolation[] => {
-  if (!isPlainRecord(source.document) || !Array.isArray(source.document.variants)) return [];
-  const issues: ConfigLintViolation[] = [];
-  for (const { path, value } of authoredStrings(source.document.variants, ["variants"])) {
-    if (path[2] !== "config" || !containsExpressionOpener(value)) continue;
-    const decision = decideAuthoredValue(value, path, {
-      filePath: source.file,
-      loads: true,
-      document: source.document,
-    });
-    if (decision._tag !== "Refused") continue;
-    const { refusal, parsed } = decision;
-    if (refusal.reason === "expression" && parsed && refusal.causes.every(refusesOnlyLoadHelpers)) {
-      const expression = templateExpression(parsed.template);
-      if (expression && !containsContextPath(expression)) {
-        if (expression.kind === "Call" && expression.callee === "import" && !acceptsImport(path))
-          issues.push({
-            path,
-            rule: "landofile.load",
-            severity: "error",
-            reason: "LandofileImportRefMisuseError",
-            message: "import() is not accepted here.",
-            suggestion:
-              "Use load() for plain values, or move import() into the services.<name>.tls.ca.certs list.",
-          });
-        continue;
-      }
-    }
-    if (refusal.reason === "deferred-scope") {
-      issues.push({
-        path,
-        rule: "landofile.load",
-        reason: "NotImplementedError",
-        severity: "error",
-        message: refusal.message,
-        suggestion: refusal.suggestion,
-      });
-      continue;
-    }
-    const [issue] = refusedValueError({ sourcePath: source.file, layer: source.layer }, path, refusal).issues;
-    if (issue) {
-      const finding = loadIssueFinding(issue);
-      issues.push({ ...finding, rule: finding.rule ?? "landofile.validation", severity: "error" });
-    }
-  }
-  return issues;
 };
 
 const AMBIGUOUS_DECIMAL_MODES: ReadonlySet<number> = new Set([
@@ -238,7 +188,7 @@ const withoutComposeOnlyKeys = ({ document, include }: SourceDocument): unknown 
   return rest;
 };
 
-export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViolation[] => {
+export const fragmentIssues = (source: SourceDocument) => {
   const rejections = analyzeComposeRejections(source.document);
   const pruned = pruneRejectedKeys(withoutComposeOnlyKeys(source), rejections);
   const decoded = Schema.decodeUnknownResult(LandofileAuthoringFragmentNative)(pruned.document, {
@@ -246,7 +196,13 @@ export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViola
     errors: "all",
   });
   const unsupported = scanToolingForUnsupported(source.document);
-  const expressions = variantExpressions(source);
+  const { issues: expressions, assignmentValueFindings } = deferredExpressions(source);
+  const attribute = (issue: ConfigLintViolation) =>
+    attributeLintIssue(
+      { ...issue, source: { file: source.file, layer: source.layer, path: issue.path } },
+      "fragment",
+      [source],
+    );
   const issues = [
     ...expressions,
     ...rejections.map(rejectionViolation),
@@ -267,15 +223,12 @@ export const fragmentIssues = (source: SourceDocument): readonly ConfigLintViola
           .flatMap((issue) => expressionFinding(issue, source) ?? [])),
     ...unsupported.map(refusalViolation),
   ];
-  return [
-    ...issues.map((issue) =>
-      attributeLintIssue(
-        { ...issue, source: { file: source.file, layer: source.layer, path: issue.path } },
-        "fragment",
-        [source],
-      ),
-    ),
-    ...literalShellParameterWarnings(source, issues),
-    ...decimalModeWarnings(source),
-  ];
+  return {
+    issues: [
+      ...issues.map(attribute),
+      ...literalShellParameterWarnings(source, issues),
+      ...decimalModeWarnings(source),
+    ],
+    assignmentValueFindings: assignmentValueFindings.map(attribute),
+  };
 };

@@ -37,6 +37,7 @@ import {
 } from "@lando/sdk/test";
 import { Effect, Layer, Schema } from "effect";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
+import { approvedProjectsLayer } from "../_support/project-approval.ts";
 import * as BunShellRunner from "../_support/shell-runner.ts";
 
 const unavailable = new SecretStoreUnavailableError({
@@ -107,6 +108,7 @@ const renderStartFailure = async (reference: string) => {
       },
     });
   const runtime = Layer.mergeAll(
+    approvedProjectsLayer,
     base.layer,
     paths,
     store,

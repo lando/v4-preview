@@ -3,6 +3,7 @@ import { Effect, Predicate, Schema, SchemaTransformation } from "effect";
 import { ArtifactBuildScript, BuildScript } from "./artifacts.ts";
 import { BuildSecretEntry, secretGrantInput } from "./compose-grants.ts";
 import { executionSiteKey } from "./execution-site.ts";
+import { assignmentMerge } from "./layer-merge.ts";
 import { indexedPropertyNameCheck, propertyNameCheckedRecord } from "./property-name-check.ts";
 
 const anti = Schema.optionalKey(Schema.Never);
@@ -45,7 +46,9 @@ const ComposeBuildBlock = Schema.Struct({
   dockerfileInline: Schema.optionalKey(Schema.String).annotate({
     description: "Inline Dockerfile contents used instead of a context-relative Dockerfile.",
   }),
-  args: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({
+  args: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.String).annotateKey(assignmentMerge("args")),
+  ).annotate({
     description: "Build-time ARG values as a map of names to strings.",
   }),
   target: Schema.optionalKey(Schema.String).annotate({
@@ -90,10 +93,12 @@ const composeFields = {
         Schema.Record(Schema.String, Schema.String),
         Schema.Array(
           Schema.String.check(
-            Schema.isPattern(/^[^=]+=/u, { message: 'Use "KEY=value" with a nonempty build argument name.' }),
+            Schema.isPattern(/^(?!__proto__=)[^=]+=/u, {
+              message: 'Use "KEY=value" with a nonempty, nonreserved build argument name.',
+            }),
           ),
         ),
-      ]),
+      ]).annotateKey(assignmentMerge("args")),
     ),
     "build-arg",
   ).annotate({

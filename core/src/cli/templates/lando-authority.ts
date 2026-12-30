@@ -1,15 +1,15 @@
 import { join } from "node:path";
 import { installedPluginCommands } from "@lando/engine/plugins/contribution-graph";
 import type { ApprovalGrant } from "@lando/engine/project-approval/authorize";
-import {
-  bindStaysInProject,
-  exposedValues,
-  sourceStaysInProject,
-} from "@lando/engine/project-approval/exposure-facts";
+import { itemStaysInProject, sourceStaysInProject } from "@lando/engine/project-approval/exposure-facts";
 import { projectHostCodeGrants } from "@lando/engine/project-approval/host-code";
 import { findOutsideFiles } from "@lando/engine/project-approval/outside-files";
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
-import { type ProjectHostItem, inventoryProjectHostAccess } from "@lando/landofile/project-host-inventory";
+import {
+  type ProjectHostItem,
+  inspectOfflineProjectHostAccess,
+  inventoryProjectHostAccess,
+} from "@lando/landofile/project-host-inventory";
 import { type AuthoredDocument, authoredDocumentFrom } from "@lando/landofile/provenance";
 import { invalidManifest } from "@lando/scaffold/template";
 import { canonicalJson } from "@lando/sdk/digest";
@@ -23,8 +23,9 @@ import {
   composeAddLandoAfter,
   composeAddLandoBefore,
   inspectLandoCandidate,
-  isFragmentSelfEvidentlyServiceOnly,
+  invalidAddLandoCandidate,
 } from "./lando-candidate";
+import { isFragmentSelfEvidentlyServiceOnly, offlineExposureKeys } from "./lando-offline-authority";
 
 const isHostTarget = (value: unknown) =>
   typeof value === "string" && (value === ":host" || containsExpressionOpener(value));
@@ -50,15 +51,23 @@ const exposureRefused = (hostExposures: readonly string[]) =>
     hostExposures: [...new Set(hostExposures)],
   });
 
-/** Refuse host access, except a mount or secret file from inside the project, which containers already see. */
+/** What gives a container a path of the host. */
+const HOST_PATH_KINDS: ReadonlySet<ProjectHostItem["kind"]> = new Set([
+  "bind-mount",
+  "secret-file",
+  "env-file",
+  "build-context",
+]);
+
+/** Refuse host access, except to a path inside the project, which containers already see. */
 const refuseHostAccess = Effect.fnUntraced(function* (
   root: string,
   document: AuthoredDocument,
   items: readonly ProjectHostItem[],
 ) {
   const refused = yield* Effect.filter(items, (item) =>
-    item.kind === "bind-mount" || item.kind === "secret-file"
-      ? Effect.map(bindStaysInProject(root, document.value, item), (inside) => !inside)
+    HOST_PATH_KINDS.has(item.kind)
+      ? Effect.map(itemStaysInProject(root, document.value, item), (inside) => !inside)
       : Effect.succeed(true),
   );
   if (refused.length === 0) return;
@@ -168,8 +177,8 @@ export interface PlannedFragmentInfo {
 }
 
 /** A task is the same while its content is, an event step while its authored line is: others can move it. */
-const hostCodeKey = ({ scope, digest, items }: ApprovalGrant) =>
-  scope.startsWith("event:") ? canonicalJson(items) : `${scope} ${digest}`;
+const hostCodeKey = ({ scope, digests, items }: ApprovalGrant) =>
+  scope.startsWith("event:") ? canonicalJson(items) : `${scope} ${digests.join(" ")}`;
 
 const introducedHostCode = (after: ApprovalGrant, before: readonly ApprovalGrant[]) => {
   const [kind = "", name = ""] = after.scope.split(":");
@@ -180,55 +189,56 @@ const introducedHostCode = (after: ApprovalGrant, before: readonly ApprovalGrant
     : `The Lando fragment makes the task "${name}" run on the host.`;
 };
 
-/** Exposures and probes. The grants cover host code in tooling and events. */
-const exposureItems = (root: string, document: AuthoredDocument) =>
-  Effect.map(hostItems(root, document), (items) =>
-    items.filter(({ path }) => path[0] !== "tooling" && path[0] !== "events"),
-  );
-
-/** An exposure is the same while both its authored location and what it exposes are. */
-const exposureKeys = (root: string, document: AuthoredDocument) =>
-  Effect.map(exposureItems(root, document), (items) =>
-    items.map((item) => ({
-      item,
-      key: canonicalJson([item.kind, item.status, item.source, exposedValues(document.value, item)]),
-    })),
-  );
-
 /** Refuse host access the project gains or changes with the planned files. What it had is not the template's. */
 const refuseAddedHostAccess = Effect.fnUntraced(function* (
   root: string,
   before: AuthoredDocument | undefined,
   after: AuthoredDocument,
 ) {
-  const scripts = yield* bunShellScriptPaths(root).pipe(Effect.orElseSucceed(() => []));
+  const scripts = (yield* bunShellScriptPaths(root).pipe(Effect.orElseSucceed(() => []))).map(
+    ({ absolutePath }) => absolutePath,
+  );
   const pluginCommands = yield* installedPluginCommands;
-  const grants = Effect.fnUntraced(function* (document: AuthoredDocument) {
-    return projectHostCodeGrants({
+  const inspect = Effect.fnUntraced(function* (document: AuthoredDocument) {
+    const outsideFiles = yield* outsideFilesOf(root, document);
+    const grants = projectHostCodeGrants({
       // Templates are checked before planning, so nothing is captured yet.
       document: { ...document, sites: [], environmentSites: [] },
       pluginCommands,
       file: join(root, ".lando.yml"),
-      scripts: scripts.map(({ absolutePath }) => absolutePath),
-      outsideFiles: yield* outsideFilesOf(root, document),
+      scripts,
+      outsideFiles,
     });
+    const { items, opaquePaths, unconfirmedGrants } = inspectOfflineProjectHostAccess({
+      document,
+      identity: "",
+      layers: [],
+      scripts: [],
+      outsideFiles,
+      unavailable: [],
+    });
+    return { grants, opaquePaths, unconfirmedGrants, exposure: offlineExposureKeys(document.value, items) };
   });
-  const had = before === undefined ? [] : yield* grants(before);
+  const previous = before === undefined ? undefined : yield* inspect(before);
+  const current = yield* inspect(after);
+  const had = previous?.grants ?? [];
   const known = new Set(had.map(hostCodeKey));
-  const added = (yield* grants(after)).find((grant) => !known.has(hostCodeKey(grant)));
+  const unconfirmed = new Set(current.unconfirmedGrants.map((path) => canonicalJson(path)));
+  const added = current.grants.find(
+    (grant) => !known.has(hostCodeKey(grant)) && !unconfirmed.has(canonicalJson(grant.at)),
+  );
   if (added !== undefined)
     return yield* refuseAuthority(
       introducedHostCode(added, had),
       "Use another task name or a step that runs in a service, or use a plugin for host work.",
     );
-  const exposed = new Set(
-    before === undefined ? [] : (yield* exposureKeys(root, before)).map(({ key }) => key),
-  );
+  const exposed = new Set(previous?.exposure.map(({ key }) => key));
   yield* refuseHostAccess(
     root,
     after,
-    (yield* exposureKeys(root, after)).flatMap(({ item, key }) => (exposed.has(key) ? [] : [item])),
+    current.exposure.flatMap(({ item, key }) => (exposed.has(key) ? [] : [item])),
   );
+  return [...(previous?.opaquePaths ?? []), ...current.opaquePaths];
 });
 
 export const validateAddLandoOutputs = Effect.fn("Template.validateAddLandoOutputs")(function* (input: {
@@ -244,25 +254,32 @@ export const validateAddLandoOutputs = Effect.fn("Template.validateAddLandoOutpu
     existingFiles,
     new Set(fragments.map(({ path }) => path)),
   );
+  let hasGap = before.hasGap;
+  const opaqueTasks = new Set(before.status === "composed" ? before.variantTasks : []);
 
   if (before.status !== "failed" && (included.length > 0 || outputs.has(".lando.yml"))) {
     const composed = yield* composeAddLandoAfter(root, outputs, existingFiles).pipe(Effect.result);
-    if (Result.isFailure(composed))
-      return yield* invalidManifest("The template produced an invalid Landofile configuration.");
+    if (Result.isFailure(composed)) return yield* invalidAddLandoCandidate(root, composed.failure);
     const after = composed.success;
     if (after !== undefined) {
       for (const { path } of included)
         if (!after.provenance.localIncludePaths.includes(join(root, path)))
           return yield* invalidManifest("The candidate Landofile does not load the new fragment.");
-      yield* refuseAddedHostAccess(root, before.status === "composed" ? before.document : undefined, after);
+      const opaquePaths = yield* refuseAddedHostAccess(
+        root,
+        before.status === "composed" ? before.document : undefined,
+        after,
+      );
+      if (opaquePaths.length > 0) hasGap = true;
+      for (const [field, task] of opaquePaths)
+        if (field === "tooling" && typeof task === "string") opaqueTasks.add(task);
     }
   }
 
-  const variantTasks = before.status === "composed" ? before.variantTasks : new Set<string>();
   return {
     downgradeToManual: new Set(
       included
-        .filter(({ value }) => before.hasGap && !isFragmentSelfEvidentlyServiceOnly(value, variantTasks))
+        .filter(({ value }) => hasGap && !isFragmentSelfEvidentlyServiceOnly(value, opaqueTasks))
         .map(({ path }) => path),
     ),
   };

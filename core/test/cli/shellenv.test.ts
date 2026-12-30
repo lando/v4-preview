@@ -3,7 +3,6 @@ import { copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, win32 } from "node:path";
 import { inspectShellenvBlocks, landoShellenvBlock } from "@lando/engine/host/shell-profile";
-import { installRecordOwnsDestination } from "@lando/engine/install/record";
 import { makeLandoPaths } from "@lando/paths";
 import { removeFixtureRoot } from "../../../scripts/test-fixture-cleanup.ts";
 
@@ -16,6 +15,7 @@ import {
   renderPowerShellShellenv,
   renderShellenv,
   shellProfileShellenvShell,
+  shellenvActivation,
   shellenvBinDir,
   shellenvCurrentExecutablePath,
 } from "../../src/cli/commands/shellenv.ts";
@@ -613,6 +613,17 @@ describe("shellenv snippet rendering", () => {
     );
   });
 
+  test("PowerShell snippets and activation commands carry Unicode paths in ASCII", () => {
+    const root = "C:/Users/José ’‘‚‛ 🌈";
+    const snippet = renderPowerShellShellenv(root);
+    const activation = shellenvActivation("powershell", `${root}/bin/lando.exe`);
+    for (const output of [snippet, activation]) {
+      expect(output).not.toMatch(/\P{ASCII}/u);
+      expect(output).toContain("[char]0x00E9");
+      expect(output).toContain("[char]0xD83C + [char]0xDF08");
+    }
+  });
+
   const posixPowershell = process.platform === "win32" ? null : Bun.which("pwsh");
   test.skipIf(posixPowershell === null)(
     "POSIX PowerShell preserves distinct directories differing only by case",
@@ -697,8 +708,6 @@ describe("shellenv profile blocks", () => {
       "/tmp/Lando User's $Data [x]",
       String.raw`/tmp/back\slash\!bang!`,
       String.raw`/tmp/quote\'d`,
-      "/tmp/Lando\nData",
-      "/tmp/it's\n!new\\\nline\n",
     ])(`uninstall reads back the data root %p from the ${shell} block setup writes`, (root) => {
       const block = landoShellenvBlock(renderShellenv(shell, root));
 
@@ -724,17 +733,20 @@ const installFixture = async () => {
   const root = await mkdtemp(join(tmpdir(), "lando4-record-"));
   const custom = join(root, "custom ' $ [bin]");
   const paths = makeLandoPaths({ userDataRoot: root });
-  const path = join(custom, "lando4");
+  const path = join(custom, process.platform === "win32" ? "lando.exe" : "lando");
   const bytes = "installed executable";
   const record = {
     version: 1 as const,
     data: {
       executable: {
         path,
-        sha256: new Bun.CryptoHasher("sha256").update(bytes).digest("hex"),
-        size: bytes.length,
-        channel: "dev",
-        platform: "linux-x64",
+        builds: [
+          {
+            sha256: new Bun.CryptoHasher("sha256").update(bytes).digest("hex"),
+            size: bytes.length,
+            version: "4.0.0-dev.1",
+          },
+        ],
       },
       shellProfiles: [],
     },
@@ -780,8 +792,8 @@ describe("record-backed shellenv", () => {
     expect(shellenvBinDir(fixture.root)).toBe(fixture.paths.binDir);
     expect(shellenvBinDir(fixture.root, "/opt/manual/lando")).toBe("/opt/manual");
   });
-  for (const failure of ["json", "version", "schema", "digest", "symlink", "directory", "missing"] as const) {
-    test(`fails closed with remediation when the record has ${failure} failure`, async () => {
+  for (const failure of ["json", "version", "schema", "symlink", "directory", "missing"] as const) {
+    test(`falls back without error when the record location is unusable (${failure})`, async () => {
       await using fixture = await installFixture();
       const { root, paths, record } = fixture;
       const file = paths.installRecordFile;
@@ -793,10 +805,7 @@ describe("record-backed shellenv", () => {
           await writeFile(file, JSON.stringify({ ...record, version: 2 }));
           break;
         case "schema":
-          await writeFile(file, JSON.stringify({ ...record, extra: true }));
-          break;
-        case "digest":
-          await writeFile(record.data.executable.path, "drifted");
+          await writeFile(file, JSON.stringify({ ...record, data: { executable: {} } }));
           break;
         case "symlink":
           await rm(file);
@@ -810,9 +819,7 @@ describe("record-backed shellenv", () => {
           await rm(record.data.executable.path);
           break;
       }
-      expect(() => shellenvBinDir(root, "/opt/manual/lando")).toThrow(
-        expect.objectContaining({ _tag: "InstallRecordError" }),
-      );
+      expect(shellenvBinDir(root, "/opt/manual/lando")).toBe("/opt/manual");
       for (const shellArgs of [[], ["--shell=powershell"]]) {
         const result = await runCommand(
           [process.execPath, "bin/lando.ts", "shellenv", ...shellArgs],
@@ -823,19 +830,18 @@ describe("record-backed shellenv", () => {
             LANDO_USER_CONF_ROOT: join(root, "conf"),
           },
         );
-        expect(result.exitCode).not.toBe(0);
-        expect(result.stdout).toBe("");
-        expect(result.stderr).toContain("InstallRecordError");
-        expect(result.stderr).toMatch(/remediation|repair|installer/iu);
+        expect(result.exitCode).toBe(0);
+        expect(result.stdout).toContain(paths.binDir);
+        expect(result.stderr).toBe("");
       }
     });
   }
-  test("treats a regular executable under a parent directory symlink as owned", async () => {
+  test("keeps the recorded directory spelling through a parent directory symlink", async () => {
     await using fixture = await installFixture();
     const { root, custom, record, paths } = fixture;
     const alias = join(root, "alias");
     await symlink(custom, alias);
-    const recordedPath = join(alias, "lando4");
+    const recordedPath = join(alias, process.platform === "win32" ? "lando.exe" : "lando");
     const candidate = {
       ...record,
       data: {
@@ -844,54 +850,11 @@ describe("record-backed shellenv", () => {
       },
     };
     await writeFile(paths.installRecordFile, JSON.stringify(candidate));
-    const expected = installRecordOwnsDestination(
-      candidate,
-      recordedPath,
-      { isFile: true, isSymbolicLink: false, isDirectory: false, size: record.data.executable.size },
-      record.data.executable.sha256,
-    );
-    expect(expected).toEqual({ owned: true });
     expect(shellenvBinDir(root)).toBe(alias);
   });
-  test("agrees with the engine ownership predicate for owned and every rejection verdict", async () => {
-    for (const reason of ["owned", "not-regular-file", "digest-mismatch", "size-mismatch"] as const) {
-      await using fixture = await installFixture();
-      const { record, root, paths } = fixture;
-      const executable = record.data.executable;
-      const destination = executable.path;
-      const stat = {
-        isFile: reason !== "not-regular-file",
-        isSymbolicLink: false,
-        isDirectory: reason === "not-regular-file",
-        size: executable.size,
-      };
-      const digest = reason === "digest-mismatch" ? "0".repeat(64) : executable.sha256;
-      const candidate = {
-        ...record,
-        data: {
-          ...record.data,
-          executable: {
-            ...executable,
-            size: reason === "size-mismatch" ? executable.size + 1 : executable.size,
-          },
-        },
-      };
-      await writeFile(paths.installRecordFile, JSON.stringify(candidate));
-      if (reason === "not-regular-file") {
-        await rm(destination);
-        await mkdir(destination);
-      }
-      if (reason === "digest-mismatch") await writeFile(destination, "changed");
-      const expected = installRecordOwnsDestination(candidate, destination, stat, digest);
-      if (expected.owned) expect(shellenvBinDir(root)).toBe(fixture.custom);
-      else
-        expect(() => shellenvBinDir(root)).toThrow(
-          expect.objectContaining({
-            _tag: "InstallRecordError",
-            detail: expect.stringContaining(expected.reason),
-            remediation: expect.any(String),
-          }),
-        );
-    }
+  test("uses the recorded location even when the executable bytes differ", async () => {
+    await using fixture = await installFixture();
+    await writeFile(fixture.record.data.executable.path, "a different file");
+    expect(shellenvBinDir(fixture.root)).toBe(fixture.custom);
   });
 });

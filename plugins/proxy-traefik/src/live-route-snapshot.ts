@@ -4,6 +4,7 @@ import { PortNumber, ServiceName } from "@lando/sdk/schema";
 import { Effect, Option } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import { observeRouterPorts } from "./port-acquisition-ownership.ts";
 import type { AcquisitionState } from "./port-acquisition-state.ts";
 import { defaultDomainFile, defaultIssuerFile } from "./proxy-paths.ts";
 import type { TraefikProxyDependencies } from "./proxy-types.ts";
@@ -29,14 +30,9 @@ export const observeLiveRoutes = Effect.fn("TraefikRouter.observeLiveRoutes")(
     dependencies: TraefikProxyDependencies,
     acquisition: AcquisitionState | undefined,
     ingressSchemes: ReadonlyArray<IngressScheme>,
-    ownedSchemes: ReadonlyArray<IngressScheme> = [],
+    ownedSchemes: ReadonlyArray<IngressScheme> | "preview" = [],
   ) {
-    if (
-      acquisition === undefined ||
-      dependencies.httpClient === undefined ||
-      dependencies.globalApp.ownedPublishPorts === undefined
-    )
-      return undefined;
+    if (acquisition === undefined || dependencies.httpClient === undefined) return undefined;
     const ports = { http: acquisition.httpPort, https: acquisition.httpsPort };
     const http = HttpClient.withScope(dependencies.httpClient);
     const requestPolicy = yield* RequestPolicy;
@@ -75,15 +71,26 @@ export const observeLiveRoutes = Effect.fn("TraefikRouter.observeLiveRoutes")(
       );
     };
     const schemes = [...new Set(ingressSchemes)];
-    const ownershipPorts = new Set([
-      physical.http,
-      ...[...schemes, ...ownedSchemes].map((scheme) => physical[scheme]),
-    ]);
-    const owned = yield* dependencies.globalApp.ownedPublishPorts(
-      ServiceName.make("traefik"),
-      [...ownershipPorts].map((port) => PortNumber.make(port)),
-    );
-    if (!owned.includes(physical.http)) return undefined;
+    let owned: readonly number[];
+    if (ownedSchemes === "preview") {
+      // Startup reuses the pair together at this address, even for a single-scheme route.
+      const pair = [physical.http, physical.https];
+      const observe = observeRouterPorts(dependencies, pair, acquisition.fingerprint.bindAddress);
+      if (observe === undefined) return undefined;
+      owned = (yield* observe).running;
+      if (!pair.every((port) => owned.includes(port))) return undefined;
+    } else {
+      const ownershipPorts = new Set([
+        physical.http,
+        ...[...schemes, ...ownedSchemes].map((scheme) => physical[scheme]),
+      ]);
+      if (dependencies.globalApp.ownedPublishPorts === undefined) return undefined;
+      owned = yield* dependencies.globalApp.ownedPublishPorts(
+        ServiceName.make("traefik"),
+        [...ownershipPorts].map((port) => PortNumber.make(port)),
+      );
+      if (!owned.includes(physical.http)) return undefined;
+    }
     const ingress = yield* Effect.forEach(schemes, (scheme) =>
       Effect.gen(function* () {
         if (!owned.includes(physical[scheme])) return false;

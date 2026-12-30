@@ -1,5 +1,6 @@
 import { measureVolume, prepareSnapshotHelper } from "@lando/container-runtime/data-version-records";
 import { volumeHoldersAdvice } from "@lando/container-runtime/ephemeral-data-helpers";
+import { imageLookup } from "@lando/container-runtime/image-ensure";
 import {
   prepareEphemeralPrivateFileMounts,
   preparedBindSource,
@@ -27,6 +28,7 @@ import type { Redactor } from "@lando/sdk/secrets";
 import {
   type DataMover,
   type EphemeralBindMount,
+  PluginRegistry,
   RuntimeProvider,
   type VolumeStagingMount,
 } from "@lando/sdk/services";
@@ -190,6 +192,29 @@ const streamFailureText = (
   };
 };
 
+/** The image command is known only after a build. Keep it out of the saved plan. */
+const migrationForImage = Effect.fnUntraced(function* (
+  provider: PreparedRuntimeProvider,
+  service: ServicePlan,
+  image: string,
+  migration: ServiceDataMigration,
+) {
+  if (
+    service.command !== undefined ||
+    service.entrypoint !== undefined ||
+    service.serviceTypeId === undefined
+  )
+    return migration;
+  const plugins = yield* Effect.serviceOption(PluginRegistry);
+  if (Option.isNone(plugins)) return migration;
+  const type = yield* plugins.value.loadServiceType(service.serviceTypeId);
+  if (type.migrationForImageCommand === undefined) return migration;
+  const found = yield* provider.findArtifact({ ...imageLookup(service, image), readCommand: true });
+  return found?.command === undefined
+    ? migration
+    : (type.migrationForImageCommand(found.command) ?? migration);
+});
+
 /**
  * The files a command asks for that the service mounts from the host, itself or as part of a directory,
  * until the scope closes. A directory around the data is left out: the new data is written there.
@@ -335,7 +360,16 @@ export const migrateDatabase = Effect.fn("AppActivation.migrateDatabase")(functi
       `the data takes ${size(space.used)}, and only ${size(space.available)} of disk space is free for the copy.`,
       SPACE_REMEDIATION,
     );
-  const { dump, load } = upgrade.migration;
+  const { dump, load } = yield* migrationForImage(provider, service, image, upgrade.migration).pipe(
+    Effect.catch((cause) =>
+      fail(
+        "data-write-failed",
+        "the new server's startup settings could not be read.",
+        "Check the service image and retry.",
+        cause,
+      ),
+    ),
+  );
   const redaction = yield* Effect.serviceOption(RedactionService);
   // Reads registrations live. The runtime registers each command's secrets when it starts.
   const redactor = Option.isSome(redaction)
@@ -385,7 +419,7 @@ export const migrateDatabase = Effect.fn("AppActivation.migrateDatabase")(functi
       plan: { dump: volumePlan, load: desiredPlan },
       mount,
       staging: { ...staging, target: mount.target },
-      migration: upgrade.migration,
+      migration: { ...upgrade.migration, dump, load },
       image: { dump: oldImage.ref, load: image },
       env: { LANDO_DATA_DIR: upgrade.target, LANDO_DATA_FROM: from, LANDO_DATA_TO: to },
       binds: { dump: yield* binds(dump), load: yield* binds(load) },

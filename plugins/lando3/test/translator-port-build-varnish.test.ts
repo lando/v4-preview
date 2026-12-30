@@ -16,7 +16,6 @@ const ctx: ServiceLoweringContext = {
   keyPath: ["services", "web"],
   fallbackSourceId: ".lando.yml",
   occurrenceAt: () => undefined,
-  topLevel: { excludes: [], includes: [] },
 };
 
 test.each([
@@ -87,7 +86,7 @@ test.each([
   ["type: lando, services: {image: alpine:3.21, ports: ['0:80']}", "ports", ["80"]],
   ["type: compose, services: {image: alpine:3.21, ports: ['0:80']}", "ports", ["80"]],
   ["type: lando, services: {image: alpine:3.21}, overrides: {ports: ['0:80']}", "ports", ["80"]],
-  ["type: varnish:6", "backend", "appserver"],
+  ["type: varnish:6}, appserver: {type: php:8.3", "backend", "appserver"],
 ] as const)("translates the whole document faithfully when service is %s", async (fields, key, expected) => {
   // Given
   const translator = makeTestTranslator();

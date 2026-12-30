@@ -459,7 +459,7 @@ expect(JSON.parse(lastRun.stdout).result.target.runs.targets).toEqual([{ kind: "
       <Verify command="lando app:config:lint --format=json" expect={{ stdout: { not: { regex: "\"reason\":\\s*\"xhprof\\." } } }} />
     </Step>
     <Step name="own-image-fails">
-      <Run command="lando app:config:set services.app.image php:8.3-cli-bookworm" />
+      <Run command="lando app:config:set services.app.image php:8.3-cli-bullseye" />
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"xhprof\\.author-owned-runtime\"[^}]*\"message\":\\s*\"This PHP service sets its own image, so Lando cannot set up XHProf in it\\.\"" } }} />
     </Step>
     <Step name="cleanup">

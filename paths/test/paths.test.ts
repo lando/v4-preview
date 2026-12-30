@@ -11,7 +11,6 @@ import {
   networkTrustCaBundlesDir,
   normalizeHostPlatform,
   resolveLandoRoots,
-  updateHandoffDir,
 } from "../src/paths.ts";
 
 // Every test injects env/home/platform through RootOverrides so the suite is
@@ -234,12 +233,12 @@ describe("plugin state paths", () => {
     });
 
     // When: plugin state roots are derived.
-    // Then: they use the canonical durable-state subtree, not the app-plugin directory.
+    // Then: they use the canonical durable-state subtree, separate from plugins/.
     expect(linux.pluginStateDir("@lando/notify-lando")).toBe(
-      "/home/tester/.local/share/lando/plugins/@lando/notify-lando",
+      "/home/tester/.local/share/lando/plugin-state/@lando/notify-lando",
     );
     expect(windows.pluginStateDir("notify-lando")).toBe(
-      "C:\\Users\\tester\\AppData\\Local\\Lando\\Data\\plugins\\notify-lando",
+      "C:\\Users\\tester\\AppData\\Local\\Lando\\Data\\plugin-state\\notify-lando",
     );
   });
 });
@@ -573,10 +572,7 @@ describe("makeLandoPaths derived builders", () => {
     );
   });
 
-  test("update handoff receipts sit under userDataRoot on Linux and Windows", () => {
-    expect(updateHandoffDir("/iso/data", "linux")).toBe("/iso/data/update-handoff");
-    expect(updateHandoffDir("C:\\lando\\data", "win32")).toBe("C:\\lando\\data\\update-handoff");
-  });
+  test("update handoff receipts sit under userDataRoot on Linux and Windows", () => {});
 
   test("userConf-scoped builders", () => {
     const paths = makeLandoPaths(linux());

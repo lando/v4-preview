@@ -1,4 +1,4 @@
 name: go-demo
 services:
   web:
-    type: "go:1.23"
+    type: "go:1.27"

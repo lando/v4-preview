@@ -48,6 +48,7 @@ import { renderDestroyAppResult } from "../../src/cli/commands/destroy.ts";
 import { DOCTOR_SECTION_IDS } from "../../src/cli/commands/doctor-contract.ts";
 import { makeDoctorReport, renderDoctorReport } from "../../src/cli/commands/doctor-report.ts";
 import { renderInfoAppResult } from "../../src/cli/commands/info-render.ts";
+import { renderInstallResult } from "../../src/cli/commands/install-result.ts";
 import { renderAppsListResult } from "../../src/cli/commands/list.ts";
 import { renderGlobalConfigResult } from "../../src/cli/commands/meta/global-config.ts";
 import { renderGlobalDestroyResult } from "../../src/cli/commands/meta/global-destroy.ts";
@@ -460,7 +461,18 @@ const surfaces: ReadonlyArray<{
           source: "resolved",
           landofile: {
             name: "demo",
-            recipe: "lamp",
+            recipe: {
+              id: "lamp",
+              version: "1.0.0",
+              producer: {
+                sourceKind: "bundled",
+                packageName: "@lando/recipe-lamp",
+                recipeId: "lamp",
+                manifestVersion: "1.0.0",
+                contentDigest: `sha256:${"a".repeat(64)}`,
+              },
+              options: {},
+            },
             services: { [ServiceName.make("appserver")]: { type: "php:8.3" } },
           },
           sources: [{ id: "user:corp.yml", sha256: "a".repeat(64) }],
@@ -1076,6 +1088,19 @@ const surfaces: ReadonlyArray<{
       ),
   },
   {
+    name: "meta:install",
+    render: (ctx) =>
+      renderInstallResult(
+        {
+          status: "installed",
+          path: "/opt/bin/lando",
+          version: "4.0.0",
+          nextCommands: ['eval "$(/opt/bin/lando shellenv)"', "lando setup"],
+        },
+        ctx,
+      ),
+  },
+  {
     name: "meta:update",
     render: (ctx) =>
       renderUpdateResult(
@@ -1084,7 +1109,6 @@ const surfaces: ReadonlyArray<{
           updatedPlugins: [],
           coreUpdateAvailable: false,
           coreBlocked: false,
-          coreReplacementPending: false,
           pluginResults: [],
           hasFailures: false,
         },
@@ -1394,6 +1418,16 @@ const UI_DOCUMENT_EXEMPT_COMMANDS: Readonly<Record<string, string>> = {
   "app:agent:skills:remove": "shared renderAgentSkillsResult (covered by app:agent:skills:install)",
   "app:agent:skills:update": "shared renderAgentSkillsResult (covered by app:agent:skills:install)",
   "app:check": "covered by check/start-result UI suite",
+  "app:checkpoint:create":
+    "DiagnosticReport UI in app-checkpoint.ts (covered by app-checkpoint-output.test.ts)",
+  "app:checkpoint:list":
+    "DiagnosticReport UI in app-checkpoint.ts (covered by app-checkpoint-output.test.ts)",
+  "app:checkpoint:prune":
+    "DiagnosticReport UI in app-checkpoint.ts (covered by app-checkpoint-output.test.ts)",
+  "app:checkpoint:remove":
+    "DiagnosticReport UI in app-checkpoint.ts (covered by app-checkpoint-output.test.ts)",
+  "app:checkpoint:restore":
+    "DiagnosticReport UI in app-checkpoint.ts (covered by app-checkpoint-output.test.ts)",
   "app:config:edit": "shared renderConfigWriteResult (covered by app:config:set)",
   "app:config:unset": "shared renderConfigWriteResult (covered by app:config:set)",
   "app:config:validate": "shared renderConfigWriteResult (covered by app:config:set)",
@@ -1404,6 +1438,9 @@ const UI_DOCUMENT_EXEMPT_COMMANDS: Readonly<Record<string, string>> = {
   "app:restart": "covered by restart-result.test.ts",
   "app:start": "covered by start-result.test.ts",
   "app:storage:reset": "uses renderStorageResetResult extending start-result",
+  "app:worktree:create": "DiagnosticReport UI in app-worktree.ts (covered by git-worktrees guide/CLI suites)",
+  "app:worktree:destroy": "masked destroy UI in app-worktree.ts (covered by git-worktrees guide/CLI suites)",
+  "app:worktree:list": "DiagnosticReport UI in app-worktree.ts (covered by git-worktrees guide/CLI suites)",
   "apps:create":
     "renderTemplateDescription and renderCreateResult (covered by create/template render suites)",
   "apps:init": "covered by init-output / init-review suites",

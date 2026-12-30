@@ -1,6 +1,7 @@
 import { win32 } from "node:path";
 import { Context, Effect, Layer } from "effect";
 import {
+  InheritedDirectoryAclError,
   type PrivateFileAccessSpawn,
   bunPrivateFileAccessSpawn,
   makePrivateFileAccessWorker,
@@ -24,6 +25,7 @@ export interface PrivateFileAccessOptions {
   readonly arch?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly spawn?: PrivateFileAccessSpawn;
+  readonly executableExists?: (path: string) => boolean;
 }
 
 export class PrivateFileAccessError extends Error {
@@ -37,6 +39,9 @@ export class PrivateFileAccessError extends Error {
     this.reason = cause instanceof DOMException && cause.name === "TimeoutError" ? "timeout" : "failed";
   }
 }
+
+/** A directory with the token's user or default owner and only inherited rules. It is not private yet. */
+export class InheritedDirectoryAccessError extends PrivateFileAccessError {}
 
 export class PrivateFileAccessService extends Context.Service<PrivateFileAccessService, PrivateFileAccess>()(
   "@lando/state-store/PrivateFileAccess",
@@ -85,12 +90,10 @@ const acquirePrivateFileAccess = (options: PrivateFileAccessOptions) =>
       const env = options.env ?? process.env;
       const systemRoot = env.SystemRoot ?? env.WINDIR;
       if (systemRoot === undefined || !win32.isAbsolute(systemRoot)) return unavailableAccess();
-      const powershellPath = privateFileAclExecutable({
-        systemRoot,
-        env,
-        arch: options.arch ?? process.arch,
-        platform,
-      });
+      const powershellPath = privateFileAclExecutable(
+        { systemRoot, env, arch: options.arch ?? process.arch, platform },
+        options.executableExists,
+      );
       if (powershellPath === undefined) return unavailableAccess();
       const worker = makePrivateFileAccessWorker({
         systemRoot,
@@ -110,6 +113,7 @@ const acquirePrivateFileAccess = (options: PrivateFileAccessOptions) =>
           try {
             await worker.verify(path, kind);
           } catch (cause) {
+            if (cause instanceof InheritedDirectoryAclError) throw new InheritedDirectoryAccessError(path);
             throw new PrivateFileAccessError(path, cause);
           }
         },

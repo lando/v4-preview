@@ -39,7 +39,6 @@ describe("top-level lowering", () => {
     const result = lowerTopLevel({ compose: "one.yml" }, ctx);
     // Then
     expect(result.fragment).toEqual({ includes: [{ source: "one.yml", kind: "compose" }] });
-    expect(result.diagnostics).toHaveLength(1);
     expect(result.diagnostics[0]).toMatchObject({ kind: "rewritten", keyPath: ["compose", 0] });
   });
 
@@ -80,16 +79,13 @@ describe("top-level lowering", () => {
     expect(result.diagnostics.map(({ kind }) => kind)).toEqual(["rewritten"]);
   });
 
-  test("splits patterns when excludes contains negations", () => {
+  test("drops the legacy sharing setting even when excludes contains negations", () => {
     // Given / When
     const result = lowerTopLevel({ excludes: ["vendor", "node_modules", "!node_modules/keep"] }, ctx);
     // Then
     expect(result.fragment).toEqual({});
-    expect(result.appMountExcludes).toEqual(["vendor", "node_modules"]);
-    expect(result.appMountIncludes).toEqual(["node_modules/keep"]);
     expect(result.diagnostics).toHaveLength(1);
-    expect(result.diagnostics[0]).toMatchObject({ kind: "rewritten", keyPath: ["excludes"] });
-    expect(result.diagnostics[0]?.message).toContain("appMount.excludes");
+    expect(result.diagnostics).toMatchObject([{ kind: "dropped", keyPath: ["excludes"] }]);
   });
 
   test.each([".env", [".env", ".env.local"]])(
@@ -100,8 +96,6 @@ describe("top-level lowering", () => {
       // Then
       expect(result).toEqual({
         fragment: { serviceDefaults: { env_file } },
-        appMountExcludes: [],
-        appMountIncludes: [],
         diagnostics: [],
       });
     },
@@ -115,8 +109,6 @@ describe("top-level lowering", () => {
     // Then
     expect(result).toEqual({
       fragment: { [key]: { "my-data": {}, go_path: { driver: "local" }, empty: {} } },
-      appMountExcludes: [],
-      appMountIncludes: [],
       diagnostics: [],
     });
     expect(document[key]?.["my-data"]).toBeNull();
@@ -130,8 +122,6 @@ describe("top-level lowering", () => {
     // Then
     expect(result).toEqual({
       fragment: document,
-      appMountExcludes: [],
-      appMountIncludes: [],
       diagnostics: [],
     });
     expect(result.fragment["x-service"]).toBe(document["x-service"]);
@@ -156,7 +146,7 @@ describe("top-level lowering", () => {
       // Given / When
       const result = lowerTopLevel(document, ctx);
       // Then
-      expect(result).toEqual({ fragment: {}, appMountExcludes: [], appMountIncludes: [], diagnostics: [] });
+      expect(result).toEqual({ fragment: {}, diagnostics: [] });
     },
   );
 

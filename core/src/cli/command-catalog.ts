@@ -7,7 +7,7 @@ import {
   resolveCommandNamespace,
 } from "@lando/engine/commands/ownership";
 import { commandDescriptorAliases } from "@lando/engine/commands/plugin-command-claims";
-import type { ManifestDiagnostic } from "@lando/engine/plugins/manifest-selection";
+import { CATALOG_DIAGNOSTIC_LIMIT, type ManifestDiagnostic } from "@lando/engine/plugins/manifest-selection";
 import { BUILT_IN_COMMAND_FACTS } from "./built-in-command-facts";
 import {
   BUILT_IN_COMMAND_META_BY_ID,
@@ -237,7 +237,8 @@ export const buildCommandCatalog = (
   };
   const byToken = new Map<string, CommandCatalogEntry>();
   for (const entry of entries) for (const token of entry.tokens) byToken.set(token, entry);
-  const diagnostics = namespace.conflicts.slice(0, 100).flatMap((conflict): ManifestDiagnostic[] => {
+  const conflicts = namespace.conflicts.slice(0, CATALOG_DIAGNOSTIC_LIMIT);
+  const diagnostics = conflicts.flatMap((conflict): ManifestDiagnostic[] => {
     const loser = pluginRows.get(conflict.loser.id);
     if (loser === undefined) return [];
     return [

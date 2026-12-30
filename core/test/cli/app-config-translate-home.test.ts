@@ -8,6 +8,7 @@ import { configTranslators } from "@lando/lando4";
 import { ServiceName } from "@lando/sdk/schema";
 import { createRedactor } from "@lando/sdk/secrets";
 import type { ConfigTranslatorShape } from "@lando/sdk/services";
+import { serviceTypeFacts } from "@lando/service-lando";
 import { Effect, Schema } from "effect";
 import {
   AppConfigTranslateResultSchema,
@@ -19,20 +20,21 @@ import { loadLando3TranslatorPorts } from "../../src/recipes/lando3-ports.ts";
 const bundledCatalog = pluginRegistryLayer({ user: false, app: false });
 
 test.each([
-  "backdrop",
-  "drupal",
-  "drupal11",
-  "joomla",
-  "lamp",
-  "laravel",
-  "lemp",
-  "mean",
-  "symfony",
-  "wordpress",
-])("converts the default %s recipe without false home review notes", async (recipe) => {
+  ["backdrop", true, ""],
+  ["drupal", true, ""],
+  ["drupal11", true, ""],
+  ["joomla", true, ""],
+  ["lamp", true, ""],
+  ["laravel", true, ""],
+  ["laravel", true, "config: {worker: true}\n"],
+  ["lemp", true, ""],
+  ["mean", false, ""],
+  ["symfony", true, ""],
+  ["wordpress", true, ""],
+] as const)("converts the %s recipe without false home review notes", async (recipe, php, config) => {
   const root = await mkdtemp(join(tmpdir(), "lando-translate-home-"));
   try {
-    await Bun.write(join(root, ".lando.yml"), `name: home-test\nrecipe: ${recipe}\n`);
+    await Bun.write(join(root, ".lando.yml"), `name: home-test\nrecipe: ${recipe}\n${config}`);
     const load = makeConfigTranslators(await loadLando3TranslatorPorts(serviceTypeFacts, undefined, {})).get(
       "lando3",
     );
@@ -46,7 +48,95 @@ test.each([
 
     if (result.mode !== "preview") throw new Error("Expected preview");
     expect(result.targets.map(({ layer }) => layer)).toEqual(["canonical"]);
-    expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([]);
+    // Versions, database logins, and what the app's own files need get their own notes.
+    expect(
+      result.diagnostics.filter(
+        ({ kind, message }) => kind === "needs-review" && message.includes("home directory"),
+      ),
+    ).toEqual([]);
+    expect(result.diagnostics.filter(({ compatibility }) => compatibility?._tag === "PhpExtensions")).toEqual(
+      php
+        ? [
+            expect.objectContaining({
+              kind: "needs-review",
+              keyPath: ["recipe"],
+              compatibility: expect.objectContaining({
+                _tag: "PhpExtensions",
+                service: "appserver",
+                missing: expect.arrayContaining(["soap"]),
+              }),
+            }),
+          ]
+        : [],
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  ["full conversion with incidental JSON", false, undefined, "lando4", "services.web.extensions[+]"],
+  ["explicit canonical conversion", true, undefined, "lando4", undefined],
+  ["explicit canonical conversion with a higher replacement", true, "yaml", "lando4", undefined],
+  ["explicit canonical conversion with a higher PHP version", true, "version", "lando4", undefined],
+  ["full conversion with a TypeScript override", false, "typescript", "lando4", undefined],
+  ["refusal with an oversized YAML override", false, "oversize", "lando4", undefined],
+  ["full conversion to another encoder", false, undefined, "preview", undefined],
+] as const)("only offers a safe PHP append selector: %s", async (_, explicit, higher, to, selector) => {
+  const root = await mkdtemp(join(tmpdir(), "lando-translate-append-"));
+  try {
+    await Bun.write(
+      join(root, ".lando.yml"),
+      "name: append-test\nservices: {web: {type: 'php:8.3', via: cli}}\n",
+    );
+    await Bun.write(join(root, "composer.json"), '{"require":{"ext-ldap":"*"}}\n');
+    if (higher === "typescript")
+      await Bun.write(join(root, ".lando.local.ts"), "export default { services: { web: false } };\n");
+    if (higher === "version")
+      await Bun.write(join(root, ".lando.local.yml"), 'lando: "^4"\nservices: {web: {type: "php:8.4"}}\n');
+    if (higher === "yaml" || higher === "oversize")
+      await Bun.write(
+        join(root, ".lando.local.yml"),
+        `${higher === "oversize" ? `#${" ".repeat(1024 * 1024)}\n` : ""}services:\n  web:\n    extensions: !override [soap]\n`,
+      );
+    const load = makeConfigTranslators(await loadLando3TranslatorPorts(serviceTypeFacts, undefined, {})).get(
+      "lando3",
+    );
+    const loadEncoder = configTranslators.get("lando4");
+    if (load === undefined || loadEncoder === undefined) throw new Error("Missing bundled translators");
+    const encoder = await loadEncoder();
+    const translation = Effect.runPromise(
+      appConfigTranslate({
+        cwd: root,
+        from: "lando3",
+        to,
+        translators: [await load(), { ...encoder, id: to }],
+        ...(explicit ? { files: [".lando.yml"] } : {}),
+      }).pipe(Effect.provide(bundledCatalog)),
+    );
+
+    if (higher === "oversize") {
+      await expect(translation).rejects.toMatchObject({
+        _tag: "ConfigTranslateError",
+        message: expect.stringContaining(".lando.local.yml is larger than 1 MiB"),
+      });
+      return;
+    }
+    const result = await translation;
+    if (result.mode !== "preview") throw new Error("Expected preview");
+    if (higher === "typescript") expect(result.files).toEqual([".lando.yml", "composer.json"]);
+    const findings = result.diagnostics.flatMap(({ compatibility }) =>
+      compatibility?._tag === "PhpExtensions" ? [compatibility] : [],
+    );
+    expect(findings).toEqual([
+      expect.objectContaining({
+        service: "web",
+        phpVersion: "8.3",
+        missing: expect.arrayContaining(["ldap"]),
+        projectRequires: ["ldap"],
+      }),
+    ]);
+    expect(findings[0]?.appendSelector).toBe(selector);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -88,11 +178,12 @@ test.each([
     // Then
     expect(result.mode).toBe("preview");
     if (result.mode !== "preview") throw new Error("Expected preview");
-    expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual(
-      needsReview
+    expect(result.diagnostics.filter(({ kind }) => kind === "needs-review")).toEqual([
+      expect.objectContaining({ remediation: expect.stringContaining("services.database.creds") }),
+      ...(needsReview
         ? [expect.objectContaining({ remediation: expect.stringContaining("services.database.home.path") })]
-        : [],
-    );
+        : []),
+    ]);
     const json = Schema.encodeSync(AppConfigTranslateResultSchema)(result);
     expect(JSON.parse(JSON.stringify(json))).toMatchObject({
       mode: "preview",
@@ -184,5 +275,3 @@ test.each([
     }
   },
 );
-
-import { serviceTypeFacts } from "@lando/service-lando";

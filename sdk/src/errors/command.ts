@@ -1,5 +1,11 @@
 import { Schema } from "effect";
 
+export class LandoInUseError extends Schema.TaggedError<LandoInUseError>()("LandoInUseError", {
+  message: Schema.String,
+  remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+  reason: Schema.Literals(["command-running", "uninstall-running", "unavailable"]),
+}) {}
+
 /** A command's requested process data stream cannot be used or could not be read. */
 export class CommandStdioError extends Schema.TaggedError<CommandStdioError>()("CommandStdioError", {
   message: Schema.String,
@@ -37,6 +43,8 @@ export class CommandConfirmationError extends Schema.TaggedError<CommandConfirma
 export class UnknownCommandError extends Schema.TaggedError<UnknownCommandError>()("UnknownCommandError", {
   message: Schema.String,
   commandToken: Schema.String,
+  /** Services claiming the same implicit package-manager command. */
+  eligibleServices: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Routable spellings closest to what was typed, best first; empty when nothing is close. */
   suggestions: Schema.Array(Schema.String),
   remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),

@@ -6,6 +6,7 @@
  * MUST NOT import Effect, @lando/sdk runtime modules, @lando/engine runtime
  * modules, or command handlers (cold-start boundary).
  */
+import { APP_RECOVERY_COMMAND_META } from "./app-recovery-command-meta";
 import { COMPLETION_SHELL_ARGUMENTS } from "./completion/shells";
 import type { DestructivePolicy } from "./destructive-policy";
 import type { BundledSetupFlagContribution } from "./generated/setup-plugin-flags";
@@ -62,6 +63,8 @@ export interface BuiltInCommandMeta {
   readonly summary: string;
   readonly description?: string;
   readonly bootstrap: LandoBootstrapLevel;
+  /** Override shared admission for commands whose declared bootstrap does not reflect their runtime. */
+  readonly inUseLock?: "shared" | "skip";
   readonly deprecated?: LandoDeprecationNotice;
   readonly mcpAllowed?: boolean;
   /** The command can destroy or overwrite durable state, and this is how it gets consent. */
@@ -174,6 +177,118 @@ export const SETUP_COMMAND_FLAGS: FlagDefinitions = Object.freeze({
 const indexUrlFlag = () =>
   Flags.string({ description: "Select a reviewed index at a credential-free HTTPS URL." });
 
+const configPath = {
+  path: Flags.string({
+    description: 'Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys.',
+  }),
+};
+const appConfigRead = {
+  source: Flags.string({
+    description: "Inspect raw layers, authored composition, or resolved config.",
+    options: ["raw", "merged", "resolved"],
+  }),
+  ...configPath,
+};
+const installationConfigRead = {
+  source: Flags.string({
+    description: "Inspect raw config.yml or resolved config.",
+    options: ["raw", "resolved"],
+  }),
+  ...configPath,
+};
+const configDryRun = {
+  "dry-run": Flags.boolean({ description: "Report the change without writing.", default: false }),
+};
+export const CONFIG_VALUE_TYPES = ["string", "number", "boolean", "json", "yaml"] as const;
+const configKey = { key: Args.string({ description: "Dot-path key.", required: true }) };
+const configSelector = {
+  key: Args.string({ required: false, description: "Dot-path key selector; defaults to path." }),
+};
+const configVerbs = {
+  set: {
+    args: { ...configKey, value: Args.string({ description: "Value to set.", required: true }) },
+    flags: {
+      type: Flags.string({
+        description: "Value type for set; inferred from the config schema when omitted.",
+        options: CONFIG_VALUE_TYPES,
+      }),
+      ...configDryRun,
+    },
+  },
+  unset: { args: configKey, flags: configDryRun },
+  edit: { flags: { editor: Flags.string({ description: "Editor binary for edit." }), ...configDryRun } },
+  validate: {},
+  describe: {
+    args: { key: Args.string({ description: "Dot-path key; omit to list root keys.", required: false }) },
+  },
+};
+const localAppConfigFlag = Flags.boolean({
+  description: "Target .lando.local.yml instead of the main Landofile (set and unset only).",
+});
+const appConfigVerbs = {
+  ...configVerbs,
+  set: { ...configVerbs.set, flags: { ...configVerbs.set.flags, local: localAppConfigFlag } },
+  unset: { ...configVerbs.unset, flags: { ...configVerbs.unset.flags, local: localAppConfigFlag } },
+};
+
+// Only the umbrellas expose --path as an alternative to the positional unset/describe key.
+const umbrellaVerbs = (verbs: typeof configVerbs) => ({
+  ...verbs,
+  unset: { args: configSelector, flags: { ...verbs.unset.flags, ...configPath } },
+  describe: { ...verbs.describe, flags: configPath },
+});
+
+type ConfigVerbs = Readonly<Record<string, Pick<BuiltInCommandMeta, "args" | "flags">>>;
+export const CONFIG_VERB_INPUTS: Readonly<
+  Record<"app:config" | "meta:global:config" | "meta:config", ConfigVerbs>
+> = {
+  "app:config": {
+    view: {
+      flags: {
+        ...appConfigRead,
+        summary: Flags.boolean({
+          description: "Show only the full view's summary in table output. Use --path to inspect a section.",
+        }),
+      },
+    },
+    get: { args: configSelector, flags: appConfigRead },
+    ...umbrellaVerbs(appConfigVerbs),
+  },
+  "meta:global:config": {
+    view: { flags: configPath },
+    get: { args: configSelector, flags: configPath },
+    ...umbrellaVerbs(configVerbs),
+  },
+  "meta:config": {
+    view: { args: configSelector, flags: installationConfigRead },
+    get: { args: configSelector, flags: installationConfigRead },
+    ...umbrellaVerbs(configVerbs),
+    telemetry: {
+      args: { key: Args.string({ description: "Telemetry action (status or off)." }) },
+      flags: configDryRun,
+    },
+    translate: {},
+  },
+};
+
+const configUmbrella = (verbs: ConfigVerbs) => ({
+  args: {
+    subcommand: Args.string({
+      options: Object.keys(verbs),
+      description: "Subcommand to run (default: view).",
+      required: false,
+    }),
+    key: Args.string({
+      description: verbs.telemetry
+        ? "Key selector for view/get/set/unset/describe, or telemetry action (status or off)."
+        : "Key selector for get/set/unset/describe.",
+      required: false,
+    }),
+    value: Args.string({ description: "Value for set.", required: false }),
+  },
+  flags: Object.fromEntries(Object.values(verbs).flatMap((verb) => Object.entries(verb.flags ?? {}))),
+});
+
 const templateArg = () =>
   Args.string({
     description:
@@ -219,6 +334,7 @@ const RESTORE_POINT_FLAG = Flags.string({
 });
 
 const RAW_BUILT_IN_COMMAND_META = [
+  ...APP_RECOVERY_COMMAND_META,
   {
     id: "app:agent:skills:install",
     namespace: "app",
@@ -253,9 +369,16 @@ const RAW_BUILT_IN_COMMAND_META = [
   {
     id: "app:trust",
     namespace: "app",
-    summary: "Approve host access for the current project in place of its earlier approvals, or revoke it.",
+    summary: "Approve or revoke host access for this project, or list all approved project roots.",
     bootstrap: "plugins",
     topLevelAlias: false,
+    args: {
+      action: Args.string({
+        description:
+          "List saved projects (list) or remove this project's approvals (revoke). Omit to approve.",
+        required: false,
+      }),
+    },
     flags: {
       revoke: Flags.boolean({ description: "Remove the project's saved host approvals.", default: false }),
     },
@@ -278,35 +401,8 @@ const RAW_BUILT_IN_COMMAND_META = [
     summary: "Read or write the current app's Landofile.",
     bootstrap: "plugins",
     topLevelAlias: false,
-    strict: false,
     rendersTable: true,
-    args: {
-      subcommand: Args.string({
-        options: ["view", "get", "set", "unset", "edit", "validate", "describe"],
-        description: "Subcommand to run (default: view).",
-        required: false,
-      }),
-      key: Args.string({ description: "Dot-path key for get/set/unset/describe.", required: false }),
-      value: Args.string({ description: "Value for set.", required: false }),
-    },
-    flags: {
-      type: Flags.string({
-        description: "Value type for set; inferred from the config schema when omitted.",
-        options: ["string", "number", "boolean", "json", "yaml"],
-      }),
-      path: Flags.string({
-        description: 'Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys.',
-      }),
-      summary: Flags.boolean({
-        description: "Show only the full view's summary in table output. Use --path to inspect a section.",
-      }),
-      source: Flags.string({
-        description: "Inspect raw layers, authored composition, or resolved config.",
-        options: ["raw", "merged", "resolved"],
-      }),
-      editor: Flags.string({ description: "Editor binary for edit." }),
-      "dry-run": Flags.boolean({ description: "Report the change without writing.", default: false }),
-    },
+    ...configUmbrella(CONFIG_VERB_INPUTS["app:config"]),
   },
   {
     id: "app:config:describe",
@@ -317,9 +413,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     mcpAllowed: true,
     rendersTable: true,
     skipBootstrapPromotion: true,
-    args: {
-      key: Args.string({ description: "Dot-path key; omit to list root keys.", required: false }),
-    },
+    ...appConfigVerbs.describe,
   },
   {
     id: "app:config:edit",
@@ -327,10 +421,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     summary: "Edit the app's Landofile in $EDITOR.",
     bootstrap: "plugins",
     topLevelAlias: false,
-    flags: {
-      editor: Flags.string({ description: "Editor binary for edit." }),
-      "dry-run": Flags.boolean({ description: "Report the change without writing.", default: false }),
-    },
+    ...appConfigVerbs.edit,
   },
   {
     id: "app:config:explain",
@@ -374,17 +465,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     summary: "Set a value in the app's Landofile.",
     bootstrap: "plugins",
     topLevelAlias: false,
-    args: {
-      key: Args.string({ description: "Dot-path key.", required: true }),
-      value: Args.string({ description: "Value to set.", required: true }),
-    },
-    flags: {
-      type: Flags.string({
-        description: "Value type for set; inferred from the config schema when omitted.",
-        options: ["string", "number", "boolean", "json", "yaml"],
-      }),
-      "dry-run": Flags.boolean({ description: "Report the change without writing.", default: false }),
-    },
+    ...appConfigVerbs.set,
   },
   {
     id: "app:config:translate",
@@ -424,12 +505,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     summary: "Remove a key from the app's Landofile.",
     bootstrap: "plugins",
     topLevelAlias: false,
-    args: {
-      key: Args.string({ description: "Dot-path key.", required: true }),
-    },
-    flags: {
-      "dry-run": Flags.boolean({ description: "Report the change without writing.", default: false }),
-    },
+    ...appConfigVerbs.unset,
   },
   {
     id: "app:config:validate",
@@ -437,6 +513,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     summary: "Validate the app's Landofile against the schema.",
     bootstrap: "plugins",
     topLevelAlias: false,
+    ...appConfigVerbs.validate,
   },
   {
     id: "app:destroy",
@@ -447,6 +524,9 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     helpGroup: "common",
     flags: {
+      "dry-run": Flags.boolean({
+        description: "Show what would be deleted and kept without tearing down the app.",
+      }),
       provider: Flags.string({
         description: "Destroy only this provider's applied app and owned resources.",
       }),
@@ -462,11 +542,11 @@ const RAW_BUILT_IN_COMMAND_META = [
         default: false,
       }),
       purge: Flags.boolean({
-        description: "Also delete this folder's snapshots, including provider-stored data.",
+        description: "Also delete this folder's snapshots and checkpoints across providers.",
         default: false,
       }),
       "purge-caches": Flags.boolean({
-        description: "Remove cache storage volumes and built images.",
+        description: "Remove unused shared cache volumes and this app's unused built images.",
         default: false,
       }),
       yes: yesFlag("Skip the confirmation prompt."),
@@ -997,7 +1077,8 @@ const RAW_BUILT_IN_COMMAND_META = [
       }),
       purge: Flags.boolean({
         default: false,
-        description: "Delete data volumes, file-sync copies of app files, and snapshots.",
+        description:
+          "Delete data volumes and file-sync copies, plus listed checkpoints and snapshots unless --provider is set.",
       }),
       "purge-caches": Flags.boolean({
         default: false,
@@ -1007,7 +1088,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       approve: Flags.string({
         multiple: true,
         description:
-          "With --prune, remove only the orphaned data roots and verified private runtime storage whose approval token from apps:gc is given (repeatable). Exit 1 if a token matches nothing.",
+          "With --prune, remove the selected folder's listed backups, orphaned data-root resources or private runtime storage by token (repeatable). Omit --yes to skip general cleanup. Exit 1 if a token matches nothing.",
       }),
       yes: yesFlag(
         "Skip the confirmation prompt for missing app roots. Never approves orphaned data roots or private runtime storage.",
@@ -1384,41 +1465,19 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:config",
+    inUseLock: "shared",
     namespace: "meta",
     summary: "Read or write the global Lando config.",
     description: "Read or write the global Lando config.",
     bootstrap: "none",
     topLevelAlias: "config",
-    strict: false,
     rendersTable: true,
     skipBootstrapPromotion: true,
-    args: {
-      subcommand: Args.string({
-        options: ["view", "get", "set", "unset", "edit", "validate", "describe", "telemetry", "translate"],
-        description: "Subcommand to run (default: view).",
-        required: false,
-      }),
-      key: Args.string({ description: "Dot-path key for get/set/unset/describe.", required: false }),
-      value: Args.string({ description: "Value for set.", required: false }),
-    },
-    flags: {
-      source: Flags.string({
-        description: "Inspect raw config.yml or resolved config.",
-        options: ["raw", "resolved"],
-      }),
-      type: Flags.string({
-        description: "Value type for set; inferred from the config schema when omitted.",
-        options: ["string", "number", "boolean", "json", "yaml"],
-      }),
-      path: Flags.string({
-        description: 'Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys.',
-      }),
-      editor: Flags.string({ description: "Editor binary for edit." }),
-      "dry-run": Flags.boolean({ description: "Report the change without writing.", default: false }),
-    },
+    ...configUmbrella(CONFIG_VERB_INPUTS["meta:config"]),
   },
   {
     id: "meta:doctor",
+    inUseLock: "shared",
     namespace: "meta",
     summary: "Run diagnostics for app config, host/provider setup, and plugin-contributed checks.",
     description: "Run diagnostics for app config, host/provider setup, and plugin-contributed checks.",
@@ -1488,6 +1547,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:events:follow",
+    inUseLock: "skip",
     namespace: "meta",
     summary: "Follow the lifecycle event trace stream for diagnostics and e2e tests.",
     description: "Follow the lifecycle event trace stream for diagnostics and e2e tests.",
@@ -1506,28 +1566,8 @@ const RAW_BUILT_IN_COMMAND_META = [
     description: "Read or write the host-level global Lando app Landofile stack.",
     bootstrap: "plugins",
     topLevelAlias: "global:config",
-    strict: false,
     rendersTable: true,
-    args: {
-      subcommand: Args.string({
-        options: ["view", "get", "set", "unset", "edit", "validate", "describe"],
-        description: "Subcommand to run (default: view).",
-        required: false,
-      }),
-      key: Args.string({ description: "Key selector for get/set/unset/describe.", required: false }),
-      value: Args.string({ description: "Value for set.", required: false }),
-    },
-    flags: {
-      type: Flags.string({
-        description: "Value type for set; inferred from the config schema when omitted.",
-        options: ["string", "number", "boolean", "json", "yaml"],
-      }),
-      path: Flags.string({
-        description: 'Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys.',
-      }),
-      editor: Flags.string({ description: "Editor binary for edit." }),
-      "dry-run": Flags.boolean({ description: "Report the change without writing.", default: false }),
-    },
+    ...configUmbrella(CONFIG_VERB_INPUTS["meta:global:config"]),
   },
   {
     id: "meta:global:config:describe",
@@ -1537,9 +1577,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: "global:config:describe",
     rendersTable: true,
     skipBootstrapPromotion: true,
-    args: {
-      key: Args.string({ description: "Dot-path key; omit to list root keys.", required: false }),
-    },
+    ...configVerbs.describe,
   },
   {
     id: "meta:global:config:edit",
@@ -1548,10 +1586,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     description: "Edit the global app's Landofile in $EDITOR.",
     bootstrap: "plugins",
     topLevelAlias: "global:config:edit",
-    flags: {
-      editor: Flags.string({ description: "Editor binary for edit." }),
-      "dry-run": Flags.boolean({ description: "Report the change without writing.", default: false }),
-    },
+    ...configVerbs.edit,
   },
   {
     id: "meta:global:config:set",
@@ -1560,17 +1595,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     description: "Set a value in the global app's Landofile.",
     bootstrap: "plugins",
     topLevelAlias: "global:config:set",
-    args: {
-      key: Args.string({ description: "Dot-path key.", required: true }),
-      value: Args.string({ description: "Value to set.", required: true }),
-    },
-    flags: {
-      type: Flags.string({
-        description: "Value type for set; inferred from the config schema when omitted.",
-        options: ["string", "number", "boolean", "json", "yaml"],
-      }),
-      "dry-run": Flags.boolean({ description: "Report the change without writing.", default: false }),
-    },
+    ...configVerbs.set,
   },
   {
     id: "meta:global:config:unset",
@@ -1579,12 +1604,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     description: "Remove a key from the global app's Landofile.",
     bootstrap: "plugins",
     topLevelAlias: "global:config:unset",
-    args: {
-      key: Args.string({ description: "Dot-path key.", required: true }),
-    },
-    flags: {
-      "dry-run": Flags.boolean({ description: "Report the change without writing.", default: false }),
-    },
+    ...configVerbs.unset,
   },
   {
     id: "meta:global:config:validate",
@@ -1593,6 +1613,7 @@ const RAW_BUILT_IN_COMMAND_META = [
     description: "Validate the global app's Landofile against the schema.",
     bootstrap: "plugins",
     topLevelAlias: "global:config:validate",
+    ...configVerbs.validate,
   },
   {
     id: "meta:global:destroy",
@@ -1814,6 +1835,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:mcp",
+    inUseLock: "skip",
     namespace: "meta",
     summary: "Serve the Model Context Protocol over stdio, or --list the effective tool catalog.",
     bootstrap: "plugins",
@@ -2007,6 +2029,16 @@ const RAW_BUILT_IN_COMMAND_META = [
       reason: "Saved template approvals are managed only through the native CLI.",
       remediation: "Run `lando templates:trust` from the CLI.",
     },
+    args: {
+      action: Args.string({
+        description: "List saved approvals (list, the default) or remove one (revoke).",
+        required: false,
+      }),
+      receipt: Args.string({
+        description: "Receipt ID or unique 8+ character hex prefix to revoke.",
+        required: false,
+      }),
+    },
     flags: {
       revoke: Flags.string({
         description: "Revoke the saved approval matching this receipt ID or unique 8+ character hex prefix.",
@@ -2174,6 +2206,27 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
   },
   {
+    id: "meta:install",
+    inUseLock: "shared",
+    namespace: "meta",
+    summary: "Install the running Lando binary.",
+    description: "Install this Lando binary in your user bin directory or a directory you choose.",
+    bootstrap: "none",
+    appIndependent: true,
+    skipBootstrapPromotion: true,
+    embeddingExempt: {
+      reason: "Installation uses the running compiled executable.",
+      remediation: "Run `meta:install` from the downloaded Lando executable.",
+    },
+    flags: {
+      dir: Flags.string({ description: "Install into this directory instead of the default." }),
+      "allow-downgrade": Flags.boolean({
+        description: "Allow replacing a newer installed version.",
+        default: false,
+      }),
+    },
+  },
+  {
     id: "meta:update",
     namespace: "meta",
     summary: "Update Lando core and plugins.",
@@ -2182,6 +2235,10 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     onlineAcquisition: true,
     flags: {
+      rollback: Flags.boolean({
+        description: "Restore the previous installed Lando binary.",
+        default: false,
+      }),
       channel: Flags.string({
         description: "Release channel to resolve.",
         options: ["stable", "next", "dev"],
@@ -2196,7 +2253,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         multiple: true,
       }),
       "dry-run": Flags.boolean({
-        description: "Verify update metadata without replacing the binary.",
+        description: "Preview the update or rollback without replacing the binary.",
         default: false,
       }),
     },
@@ -2271,18 +2328,8 @@ export const APP_CONFIG_MCP_META: ReadonlyArray<BuiltInCommandMeta> = Object.fre
     summary: "Read one resolved value from the current app's Landofile.",
     bootstrap: "app",
     mcpAllowed: true,
-    args: {
-      key: Args.string({ required: false, description: "Dot-path key selector; defaults to path." }),
-    },
-    flags: {
-      source: Flags.string({
-        description: "Inspect raw layers, authored composition, or resolved config.",
-        options: ["raw", "merged", "resolved"],
-      }),
-      path: Flags.string({
-        description: 'Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys.',
-      }),
-    },
+    args: configSelector,
+    flags: appConfigRead,
   },
   {
     id: "app:config:view",
@@ -2290,15 +2337,7 @@ export const APP_CONFIG_MCP_META: ReadonlyArray<BuiltInCommandMeta> = Object.fre
     summary: "Read the resolved config for the current app.",
     bootstrap: "app",
     mcpAllowed: true,
-    flags: {
-      source: Flags.string({
-        description: "Inspect raw layers, authored composition, or resolved config.",
-        options: ["raw", "merged", "resolved"],
-      }),
-      path: Flags.string({
-        description: 'Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys.',
-      }),
-    },
+    flags: appConfigRead,
   },
 ]);
 

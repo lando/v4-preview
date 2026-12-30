@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { REDACTED, createRedactor } from "@lando/sdk/secrets";
+import { REDACTED, createRedactor, isWholeReference, parseSecretReference } from "@lando/sdk/secrets";
+import { Result } from "effect";
 
 import { isCompleteEnvReference } from "../../src/secrets/env-placeholder.ts";
 
@@ -195,4 +196,25 @@ test("bounded assignments share complete-reference and malformed-value behavior"
     const input = `token=${value}`;
     expect(redactor.redactStringBounded?.(input, 4096)).toBe(redactor.redactString(input));
   }
+});
+
+test.each([
+  "..",
+  "op://Vault/../field",
+  "op://Vault/ .. /field",
+  "op://Vault/   /field",
+  "op://Vault/Item ",
+  "DB_PASSWORD.v2-prod",
+  "op://Vault/Item With Space/field?attribute=password",
+])("preserves a secret placeholder only if its body parses: %j", (raw) => {
+  const valid = Result.isSuccess(parseSecretReference(raw));
+  for (const prefix of ["${secret:", "$${secret:"]) {
+    const ref = `${prefix + raw}}`;
+    expect(isWholeReference(ref)).toBe(valid);
+    for (const { wrap } of WRAPPERS) expect(isCompleteEnvReference(wrap(ref))).toBe(valid);
+  }
+});
+
+test("masks malformed secret placeholders in a credential assignment", () => {
+  expect(createRedactor("secrets").redactPrefix("token=${secret:..}").text).toBe(`token=${REDACTED}`);
 });

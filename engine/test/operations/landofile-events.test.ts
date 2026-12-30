@@ -14,8 +14,15 @@ import {
   ServiceName,
   appliedPlanRecord,
 } from "@lando/sdk/schema";
-import { AppPlanner, EventService, LandofileService, RuntimeProviderRegistry } from "@lando/sdk/services";
+import {
+  AppPlanner,
+  EventService,
+  HostEnvironment,
+  LandofileService,
+  RuntimeProviderRegistry,
+} from "@lando/sdk/services";
 import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import { makeTestStateStore } from "@lando/state-store/testing";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import type { ResolvedAppTarget } from "../../src/landofile/app-resolution.ts";
 import { resolveLandofileEventPlan } from "../../src/operations/landofile-events.ts";
@@ -67,6 +74,7 @@ const runtime = (input: {
   readonly redaction?: false;
 }) =>
   Layer.mergeAll(
+    makeTestStateStore().layer,
     input.redaction === false ? Layer.empty : redactionLayer,
     Layer.succeed(
       EventService,
@@ -307,7 +315,7 @@ describe("resolveLandofileEventPlan", () => {
       }),
     );
     const loadFailure = new LandofileParseError({
-      message: "expression ${env.DB_PASSWORD} resolved to hunter2-secret",
+      message: "expression ${env.DB_PASSWORD} resolved to hunter2-secret and loader-fixture-63285",
       filePath: join(root, ".lando.yml"),
       line: 1,
       column: 1,
@@ -317,7 +325,10 @@ describe("resolveLandofileEventPlan", () => {
     // When
     const redacted: LandoEvent[] = [];
     await Effect.runPromise(
-      resolveLandofileEventPlan(target).pipe(Effect.provide(runtime({ published: redacted, loadFailure }))),
+      resolveLandofileEventPlan(target).pipe(
+        Effect.provide(runtime({ published: redacted, loadFailure })),
+        Effect.provideService(HostEnvironment, { DEPLOY_TOKEN: "loader-fixture-63285" }),
+      ),
     );
     const bare: LandoEvent[] = [];
     await Effect.runPromise(
@@ -330,11 +341,11 @@ describe("resolveLandofileEventPlan", () => {
     expect(notices(redacted)).toEqual([
       [
         "message.warn",
-        `Skipping Landofile events for hooked: the Landofile in ${root} could not be loaded. expression \${env.DB_PASSWORD} resolved to [redacted].`,
+        `Skipping Landofile events for hooked: the Landofile in ${root} could not be loaded. expression \${env.DB_PASSWORD} resolved to [redacted] and [redacted].`,
         "LANDO_EVENTS_SKIPPED",
         {
           app: "hooked",
-          reason: `the Landofile in ${root} could not be loaded. expression \${env.DB_PASSWORD} resolved to [redacted]`,
+          reason: `the Landofile in ${root} could not be loaded. expression \${env.DB_PASSWORD} resolved to [redacted] and [redacted]`,
         },
       ],
     ]);

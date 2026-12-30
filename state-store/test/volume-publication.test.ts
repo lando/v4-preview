@@ -125,6 +125,31 @@ describe("planVolumePublicationWrite", () => {
       planVolumePublicationWrite(active, coordinationKey, { operation: "retire", generation: "gen-other" }),
     ).toEqual({ _tag: "Keep", result: false });
   });
+
+  test("a different engine or a plain deletion receipt cannot supersede a bound publication", () => {
+    const engine = { fingerprint: "original", endpoint: "podman.sock" };
+    const begun = planVolumePublicationWrite(null, coordinationKey, {
+      operation: "begin",
+      input: sampleInput({ operation: "restore-native", engine }),
+    });
+    if (begun._tag !== "Set") throw new Error("Expected a journal record");
+    for (const write of [
+      { operation: "begin", input: sampleInput({ transactionId: "new" }) },
+      { operation: "reconcile", engine: { ...engine, fingerprint: "replacement" } },
+      { operation: "retire", generation: "gen-1" },
+    ] as const) {
+      expect(planVolumePublicationWrite(begun.value, coordinationKey, write)).toEqual({
+        _tag: "Keep",
+        result: false,
+      });
+    }
+    expect(
+      planVolumePublicationWrite(begun.value, coordinationKey, {
+        operation: "retire",
+        engine: { ...engine, endpoint: "renamed.sock" },
+      }),
+    ).toEqual({ _tag: "Remove", result: true });
+  });
 });
 
 describe("volumePublication store", () => {
@@ -257,7 +282,7 @@ describe("volumePublication store", () => {
     }));
 });
 
-test("reads a record an earlier Lando wrote before upgrades were recorded", async () => {
+test.each([1, 2])("reads a version %d publication without inferring its engine", async (version) => {
   await isolated(async (store) => {
     await Effect.runPromise(
       underLock(store, coordinationKey, (hold) =>
@@ -280,10 +305,12 @@ test("reads a record an earlier Lando wrote before upgrades were recorded", asyn
         .pipe(Effect.map((bucket) => bucket.path)),
     );
     const envelope = await Bun.file(path).json();
-    await Bun.write(path, JSON.stringify({ ...envelope, version: 1 }));
-    expect(await Effect.runPromise(readVolumePublication(store, coordinationKey))).toMatchObject({
+    await Bun.write(path, JSON.stringify({ ...envelope, version }));
+    const record = await Effect.runPromise(readVolumePublication(store, coordinationKey));
+    expect(record).toMatchObject({
       operation: "restore-archive",
       transactionId: "tx-1",
     });
+    expect(record?.engine).toBeUndefined();
   });
 });

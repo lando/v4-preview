@@ -44,10 +44,18 @@ import { countLabel } from "./panel-counts";
 
 export { type AppConfigResult, AppConfigResultSchema };
 export type AppConfigSubcommand = NonNullable<AppConfigViewOptions["subcommand"]>;
-export interface AppConfigOptions extends AppConfigViewOptions, Writes.AppConfigWriteOptions {
-  readonly format?: "json" | "yaml" | "table";
-  readonly editor?: string;
-}
+type ReadOptions = AppConfigViewOptions & {
+  readonly subcommand?: "view" | "get" | "describe";
+  readonly local?: never;
+};
+type EditOptions = Writes.AppConfigEditOptions & { readonly editor?: string };
+export type AppConfigOptions = { readonly format?: "json" | "yaml" | "table" } & (
+  | ReadOptions
+  | (Writes.AppConfigSetOptions & { readonly subcommand: "set" })
+  | (Writes.AppConfigUnsetOptions & { readonly subcommand: "unset" })
+  | (Writes.AppConfigValidateOptions & { readonly subcommand: "validate" })
+  | (EditOptions & { readonly subcommand: "edit" })
+);
 
 export const appConfigRedactionTokens = (result: unknown): readonly string[] => {
   if (result === null || typeof result !== "object") return [];
@@ -63,10 +71,14 @@ export const describeAppConfig = (options: Pick<AppConfigOptions, "key" | "path"
     Effect.map((description) => ({ subcommand: "describe" as const, ...description })),
   );
 
-export const appConfigSet = (options: AppConfigOptions) => Writes.appConfigSet(options);
-export const appConfigUnset = (options: AppConfigOptions) => Writes.appConfigUnset(options);
-export const appConfigValidate = (options: AppConfigOptions) => Writes.appConfigValidate(options);
-export const appConfigEdit = (options: AppConfigOptions) =>
+export const appConfigSet = (options: Writes.AppConfigSetOptions & { readonly subcommand?: "set" }) =>
+  Writes.appConfigSet(options);
+export const appConfigUnset = (options: Writes.AppConfigUnsetOptions & { readonly subcommand?: "unset" }) =>
+  Writes.appConfigUnset(options);
+export const appConfigValidate = (
+  options: Writes.AppConfigValidateOptions & { readonly subcommand?: "validate" },
+) => Writes.appConfigValidate(options);
+export const appConfigEdit = (options: EditOptions & { readonly subcommand?: "edit" }) =>
   Effect.flatMap(CliInvocation, ({ env }) =>
     Writes.appConfigEdit({
       ...options,
@@ -80,7 +92,7 @@ export const appConfigEdit = (options: AppConfigOptions) =>
     }),
   );
 
-export const appConfigGet = (options: AppConfigOptions) =>
+export const appConfigGet = (options: ReadOptions) =>
   appConfigView({ ...options, subcommand: "get" }).pipe(
     Effect.flatMap((inspected) =>
       Schema.decodeUnknownEffect(Schema.toType(AppConfigResultSchema))(inspected).pipe(
@@ -98,7 +110,7 @@ export const appConfigGet = (options: AppConfigOptions) =>
  */
 const authoredMetadata = (landofile: unknown) => {
   const mapping = isPlainRecord(landofile) ? landofile : {};
-  const recipe = isPlainRecord(mapping.recipe) ? mapping.recipe.id : mapping.recipe;
+  const recipe = isPlainRecord(mapping.recipe) ? mapping.recipe.id : undefined;
   const recipeVersion =
     isPlainRecord(mapping.recipe) &&
     typeof mapping.recipe.version === "string" &&
@@ -348,7 +360,7 @@ export const renderAppConfigResult = (
 };
 
 export const appConfig = Effect.fn("AppConfig.run")(function* (options: AppConfigOptions = {}) {
-  const subcommand = options.subcommand ?? "view";
+  const { subcommand } = options;
   switch (subcommand) {
     case "describe":
       return yield* describeAppConfig(options);
@@ -362,6 +374,7 @@ export const appConfig = Effect.fn("AppConfig.run")(function* (options: AppConfi
       return yield* appConfigEdit(options);
     case "get":
       return yield* appConfigGet(options);
+    case undefined:
     case "view": {
       const inspected = yield* appConfigView(options);
       const decoded = yield* Schema.decodeUnknownEffect(Schema.toType(AppConfigResultSchema))(inspected).pipe(

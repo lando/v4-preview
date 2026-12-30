@@ -13,7 +13,13 @@ export {
 } from "../schema/landofile-directive-codec.ts";
 export type { LandofileDecodedOverlay, LandofileOverlayInput } from "../schema/landofile-overlay.ts";
 export type { ImportRefValue as ImportRef } from "../schema/landofile-reference.ts";
-export { decodeLandofileAuthoringLayer } from "./authoring-layer-decode.ts";
+export { classifyAssignmentEntry } from "./assignment-entry.ts";
+export {
+  authoredRecipeId,
+  decodeLandofileAuthoringLayer,
+  isMarkedLando4,
+  readLandofileFragment,
+} from "./authoring-layer-decode.ts";
 export { type SplitCommand, splitComposeCommand } from "./compose-command.ts";
 export {
   type ComposeDisposition,
@@ -26,6 +32,7 @@ export {
 } from "./compose-dispositions.ts";
 export {
   compareKeyPaths,
+  configTranslateOutputServices,
   declaredConfigTranslateSourceIds,
   validateConfigTranslateInput,
   validateConfigTranslateResult,
@@ -44,6 +51,7 @@ export { type LandofileLayerValidator, decodeLandofileLayer } from "./layer-deco
 export { resolveLayerMergeRule } from "./layer-merge-rules.ts";
 export { assertLayerMergeCompleteness, listLayerMergeRules } from "./layer-merge-trie.ts";
 export { LANDOFILE_LAYER_ORDER, landofileLayerRank } from "./layer-order.ts";
+export { splitLayerConfig } from "./layer-split.ts";
 export { legacyLandofileLayout, readLandofileLayout } from "./layout.ts";
 export {
   LEGACY_TAGGED,
@@ -65,6 +73,7 @@ export {
   isLegacyTagged,
   parseLegacyLandofile,
 } from "./legacy/index.ts";
+export { isOlderLando4ServiceApi, legacyLandofileSignals } from "./legacy/signals.ts";
 export {
   isLandofileOverride,
   isLandofileReset,
@@ -83,6 +92,7 @@ export {
   routeFilterMatches,
 } from "./overlay-merge.ts";
 export {
+  type InvalidAssignmentList,
   type ValueOrigins,
   type ValueWithOrigins,
   valueOriginAt,

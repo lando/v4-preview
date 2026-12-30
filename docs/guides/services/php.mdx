@@ -48,6 +48,32 @@ fails, inspect `lando logs -s app`. Your project is mounted read-write at `/app`
     </Step>
   </Scenario>
 
+## Run project commands by name
+
+Stock PHP services append the app mount's `vendor/bin` and `bin`, in that
+order, to `PATH`. Image commands such as `composer` and `wp` win when both
+locations have the same name. After installing PHPUnit, run
+`lando ssh -- phpunit --version` from the app root or a subdirectory.
+The same lookup applies to `lando exec`, tooling, app build steps, and the
+service command. To select a project's copy explicitly, use its path or the
+[`:php-local` launcher](../tooling/php-command-resolution.mdx).
+
+With `appMount: /site`, Lando uses `/site/vendor/bin` and `/site/bin`. It adds
+neither directory when `appMount: false` or the target contains `:`.
+An authored `environment.PATH` wins. A custom `image:` or replacement
+`build.context` keeps its own `PATH`; additive build steps keep the stock behavior.
+
+  <Scenario id="project-command-path" render={false} reason="A stock PHP container gets a project PATH and a custom image keeps its own">
+    <Step name="stock-path">
+      <UseFixture name="php-demo" />
+      <Verify command={`lando info --create-config --jq '[.result.services[].createConfig.environment[] | select(.name == "PATH") | .kind]'`} expect={{ stdout: "[\"literal\"]\n" }} />
+    </Step>
+    <Step name="custom-image">
+      <Run command="lando app:config:set services.app.image php:8.3-apache-bullseye" />
+      <Verify command={`lando info --create-config --jq '[.result.services[].createConfig.environment[] | select(.name == "PATH") | .kind]'`} expect={{ stdout: "[]\n" }} />
+    </Step>
+  </Scenario>
+
 ## Pick a serving mode
 
 `via:` picks the image variant and process shape:
@@ -292,8 +318,8 @@ for provider support and help with a directory PHP cannot write.
 ## Run as a non-root user
 
 To run the Apache master itself as the image's `www-data` account, save this as
-`.lando.yml` in your PHP project root. Use port `8080` for a portable non-root
-listener: permission to bind ports below `1024` depends on runtime policy.
+`.lando.yml` in your PHP project root. This example moves Apache to port `8080`.
+`port:` is optional: leave it out and Apache stays on `80`.
 Put an `index.php` in that directory for Apache to serve:
 
 ```yaml
@@ -330,17 +356,7 @@ Lando passes Apache's serving directives at launch without writing into
 root-owned configuration files. It mounts the error pages read-only and removes the stock default site and extra access-log configuration
 during the image build.
 Access logs go to container stdout and error logs to container stderr. An
-authored `port:` also changes Apache's listener, not just Lando's endpoint;
-choose `1024` or above for portable non-root use.
-
-If logs show a bind permission error, check `port:` first. Omitting it keeps
-Apache on `80`; the logging setup does not grant permission to bind low ports.
-Before start hooks and builds, Lando warns with
-`LANDO_NONROOT_LOW_PORT_UNVERIFIED` when a container port is below `1024` and
-the service is set to start as a user other than `root` or UID `0`. This includes
-your `command:` when it uses the project user. Lando doesn't look up the UID
-for a named account, check bind permissions, or change the port. The warning
-doesn't stop the app from starting.
+authored `port:` also changes Apache's listener, not just Lando's endpoint.
 
 If you set your own `command:` or `entrypoint:`, use a custom `image:`, or
 provide `build.context`, you own the serving and logging configuration instead.
@@ -377,7 +393,7 @@ services:
     user: www-data
 ```
 
-FPM listens on `9000`, so there's no privileged port to worry about. Under a
+FPM listens on `9000`. Under a
 non-root user php-fpm logs that the pool's `user` and `group` directives are
 ignored. That's a notice, not a failure; the pool already runs as the account
 you set.
@@ -387,11 +403,17 @@ on stderr. Generated FPM services expose `access` and `error`,
 both on the same stderr pipe. These names select pipes, not individual writers.
 See [Read service logs](../cli/service-logs.mdx#select-a-php-console-alias).
 
+### Bind a port below 1024
+
+By default, a non-root service can listen on any container port, including
+Apache's default `80`. If you set `net.ipv4.ip_unprivileged_port_start` under
+the service's `sysctls:`, your value takes precedence.
+
 ## Set the webroot yourself
 
 The webroot doesn't move the working directory, which defaults to the app mount (`/app` unless you set `appMount`). If a webroot below the app mount doesn't exist yet, Lando creates it before the service starts, owned by you.
 
-`framework: wordpress` installs pinned, checksum-verified WP-CLI on stock PHP images (Lando downloads it on your host, the [same way as Composer](../tooling/php-composer-workflows.mdx#where-composer-comes-from)), and sets `WP_CLI_ALLOW_ROOT=1` for tooling. It also sets `PAGER=cat`, so `lando wp help` prints straight to your terminal. When Apache serves the site, Lando also tells WP-CLI that `mod_rewrite` is available, so `lando wp rewrite structure '/%postname%/' --hard` writes `.htaccess`. That setting is in a WP-CLI global config file that `WP_CLI_CONFIG_PATH` points to. Your project's `wp-cli.yml` adds to it, and you can set `WP_CLI_CONFIG_PATH` under `environment:` to use a global config of your own. The preset writes no PHP settings of its own: the 512M memory limit comes from [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline), which every stock PHP service gets.
+`framework: wordpress` installs pinned, checksum-verified WP-CLI on stock PHP images (Lando downloads it on your host, the [same way as Composer](../tooling/php-composer-workflows.mdx#where-composer-comes-from)), and sets `WP_CLI_ALLOW_ROOT=1` for tooling. It also sets `PAGER=cat`, so `lando wp help` prints straight to your terminal. When Apache serves the site, Lando also tells WP-CLI that `mod_rewrite` is available, so `lando wp rewrite structure '/%postname%/' --hard` writes `.htaccess`. That setting is in a WP-CLI global config file that `WP_CLI_CONFIG_PATH` points to. Your project's `wp-cli.yml` adds to it, and you can set `WP_CLI_CONFIG_PATH` under `environment:` to use a global config of your own. The preset writes no PHP settings of its own: the 1G memory limit comes from [Lando's PHP baseline](./php-customization.mdx#see-the-php-baseline), which every stock PHP service gets.
 
 `framework: symfony` makes the Apache that Lando runs send any path that isn't a file to `index.php`, over HTTP and HTTPS. Symfony routes then work without an `.htaccess`. It doesn't change the webroot, so set `webroot: public` too. It has no effect with `via: fpm`, `via: cli`, or your own `command:`.
 

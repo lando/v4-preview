@@ -37,6 +37,7 @@ import { LandofileFileSession } from "./load-expression-file.ts";
 import { authoredValueRefusal, unsupportedFormRefusal } from "./load-expression-refusal.ts";
 import {
   type ResolveLandofileLoadExpressionsOptions,
+  assignmentAt,
   callDepth,
   containsContextPath,
   containsLoad,
@@ -133,6 +134,10 @@ export const resolveLandofileLoadExpressions = (
         if (typeof value === "string" && options.wholeFileLando && inertLandofilePath(path))
           return decodeRenderedOpeners(value);
         if (typeof value === "string") {
+          if (!containsExpressionOpener(value)) return value;
+          const assignment = assignmentAt(value, path);
+          // An unusable name has no value site. Composition diagnoses the original entry.
+          if (assignment?.entry.kind === "invalid") return value;
           const decision = decideAuthoredValue(value, path, valueContext);
           if (decision._tag === "Literal") return value;
           session.beginExpression();
@@ -167,6 +172,12 @@ export const resolveLandofileLoadExpressions = (
             return value;
           }
           const { refusal } = decision;
+          if (
+            options.deferUnkeyableAssignmentExpressions &&
+            refusal.reason === "key-expression" &&
+            assignment?.entry.kind === "bare"
+          )
+            return value;
           // A template refused only for load helpers still runs as one whole load or import of a literal path.
           const expression =
             refusal.reason === "expression" && parsed !== undefined
@@ -233,6 +244,7 @@ export const resolveLandofileLoadExpressions = (
           const resolved = visit(value.value, path, key);
           return resolved === value.value ? value : override(resolved);
         }
+        if (assignmentAt(value, path)?.entry.kind === "invalid") return value;
         if (options.wholeFileLando && !Array.isArray(value)) {
           const keys = Object.keys(value);
           if (keys.some((key) => key.includes("{{{{") || key.includes("$${"))) {

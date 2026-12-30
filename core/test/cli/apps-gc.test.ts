@@ -324,7 +324,7 @@ test("the steps of apps:gc name what each missing root loses under the given fla
   ]);
   expect(stepsFor({ volumes: true, purgeCaches: true, purgeSnapshots: true })).toEqual([
     sweep,
-    "Delete the containers, data volumes, file-sync copies, cache volumes, built images, snapshots, shell history, app caches, worker logs, and unfinished config update left by /missing/first.",
+    "Delete the containers, data volumes, file-sync copies, cache volumes, built images, shell history, app caches, worker logs, and unfinished config update left by /missing/first.",
   ]);
   const unsupported = first.map((root) => ({ ...root, fileSyncCopiesRemovable: false }));
   expect(stepsFor({ volumes: true }, unsupported)).toEqual([
@@ -411,13 +411,35 @@ test.each([false, true])(
     expect(message).toContain("app-web");
     expect(message).toContain("app-database");
     expect(message).toContain("app-cache");
-    expect(message).toContain("not inventoried");
+    expect(message).toContain("checkpoints and snapshots");
     expect(message).toContain(`${volumes ? "Delete" : "Keep"} data volumes: app-database`);
     expect(message).toContain(`${volumes ? "Delete" : "Keep"} file-sync copies: app-code-copy`);
     expect(message).toContain("Keep cache volumes: app-cache");
     expect(message).toContain("live holdings are unknown");
   },
 );
+
+test("GC names a folder's recovery data, offers its approval, and distinguishes retention from purge", () => {
+  const recovery = {
+    checkpoints: ["checkpoint-id"],
+    pendingRemovals: ["pending-id"],
+    snapshots: [{ id: "snapshot-id", store: "database", sizeBytes: 700, provider: "recording-engine" }],
+    approval: "v1:123",
+    approveCommand: "lando apps:gc --prune --approve v1:123",
+  };
+  const found = {
+    ...report,
+    candidates: report.candidates.slice(0, 1).map((root) => ({ ...root, recovery })),
+  };
+  expect(renderAppsGcReport(found)).toContain(recovery.approveCommand);
+  expect(JSON.stringify(buildAppsGcDocument(found))).toContain(recovery.approveCommand);
+  expect(asked(found, { volumes: true }).message).toContain("Keep checkpoint checkpoint-id");
+  const purge = asked(found, { purgeSnapshots: true, volumes: true });
+  expect(purge.message).toContain("Delete checkpoint checkpoint-id");
+  expect(purge.message).toContain("pending-id");
+  expect(purge.message).toContain("snapshot-id (database, recording-engine");
+  expect(purge.steps[1]).toContain("checkpoints and snapshots");
+});
 
 test.each([false, true])(
   "the confirmation names every folder record that goes, command cache found: %s",

@@ -1,8 +1,3 @@
-import {
-  containsExpressionOpener,
-  expressionScopeMembers,
-  parseLandofileValueEither,
-} from "@lando/sdk/expressions";
 import { isMergeDirective, isPlainRecord, mergeLandofiles } from "@lando/sdk/landofile";
 import {
   type ConfigTranslateDiagnostic,
@@ -11,6 +6,7 @@ import {
 } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import {
+  incompatibleComposerPin,
   isAppserverComposerTask,
   recipeComposerVersion,
   recipePhpVersion,
@@ -20,6 +16,7 @@ import type { ComposerFacts, LegacyOccurrence } from "./contract.ts";
 import { fragmentDelta } from "./layer-delta.ts";
 import { equal } from "./layer-delta-values.ts";
 import type { V4Wire } from "./lowering-contract.ts";
+import { recipeReads } from "./recipe-layer-choices.ts";
 import { spanOf } from "./service-diagnostics.ts";
 
 export interface RecipeView {
@@ -101,10 +98,8 @@ const recipeReaders = (fragments: readonly V4Wire[], options: ReadonlySet<string
   const readers = new Map<string, Map<string, string>>();
   const visit = (value: unknown, path: Path): void => {
     if (shadowedBy !== undefined && path[0] === "variants") return;
-    if (typeof value === "string" && containsExpressionOpener(value) && value !== at(shadowedBy, path)) {
-      const parsed = parseLandofileValueEither(value, { filePath: "recipe conversion" });
-      if (parsed._tag === "Failure") return;
-      for (const option of expressionScopeMembers(parsed.success, "recipe").members) {
+    if (typeof value === "string" && value !== at(shadowedBy, path)) {
+      for (const option of recipeReads(value)?.members ?? []) {
         if (options.has(option))
           readers.set(
             option,
@@ -241,23 +236,20 @@ export const reconcileEstablishedRecipe = (input: {
   const composer = recipeComposerVersion(fragment);
   const pin = composer === "{{ recipe.composer }}" ? options.composer : composer;
   const php = recipePhpVersion(fragment, options);
-  if (
-    typeof pin === "string" &&
-    /^\d+\.\d+\.\d+$/.test(pin) &&
-    php !== undefined &&
+  const fallback =
     php !== recipePhpVersion(established.fragment, established.provenance.options) &&
-    composerFacts !== undefined &&
-    !composerFacts.exactVersionsFor(php).includes(pin) &&
     composer === establishedComposer &&
     (composer !== "{{ recipe.composer }}" || pin === established.provenance.options.composer)
-  ) {
-    diagnostics.push(
-      review(
-        optionOccurrences.get("php") ?? occurrence,
-        `Conversion kept Composer ${pin}, which is not available for PHP ${php}.`,
-        `Pin a Composer version that supports PHP ${php}.`,
-      ),
-    );
-  }
-  return { fragment, diagnostics };
+      ? incompatibleComposerPin(pin, php, composerFacts)
+      : undefined;
+  if (fallback === undefined) return { fragment, diagnostics };
+  const { value, diagnostic } = fallback;
+  diagnostics.push(
+    review(optionOccurrences.get("php") ?? occurrence, diagnostic.message, diagnostic.remediation),
+  );
+  const override =
+    composer === "{{ recipe.composer }}"
+      ? { recipe: { options: { composer: value } } }
+      : { services: { appserver: { composer: { version: value } } } };
+  return { fragment: mergeLandofiles([fragment, override]), diagnostics };
 };

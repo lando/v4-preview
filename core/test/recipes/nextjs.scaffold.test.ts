@@ -2,7 +2,10 @@ import { afterEach, test as bunTest, expect } from "bun:test";
 import { chmod, lstat, mkdir, mkdtemp, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NEXTJS_SCAFFOLD_COMMAND } from "../../src/recipes/builtin/nextjs/scaffold-command.ts";
+import {
+  NEXTJS_SCAFFOLD_COMMAND,
+  NEXTJS_SCAFFOLD_PACKAGE,
+} from "../../src/recipes/builtin/nextjs/scaffold-command.ts";
 
 // The real helper runs in Linux containers and requires /bin/sh and GNU cp -T.
 const test = bunTest.skipIf(process.platform !== "linux");
@@ -45,7 +48,7 @@ const fixture = async (mode = "success") => {
       "#!/bin/sh",
       "set -eu",
       'printf "%s\\n" "$@" > "$TEST_CALLS"',
-      'test "$1" = --yes && test "$2" = create-next-app@16.4.0',
+      `test "$1" = --yes && test "$2" = "${NEXTJS_SCAFFOLD_PACKAGE}"`,
       "target=$3; shift 3",
       'test "$(basename "$target")" = nextjs-app',
       'test "$*" = "--yes --skip-install --disable-git --use-npm --ts --eslint --no-tailwind --app --no-src-dir --import-alias @/* --no-react-compiler --empty"',

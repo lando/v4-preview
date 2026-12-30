@@ -26,6 +26,10 @@ The terminal report starts with the Lando version. When doctor checks a provider
 
 Below the header, doctor groups non-passing checks by section and lists skipped entries with their reasons under **Skipped**. Plain text marks each skipped entry `SKIPPED`. A `doctor-self` entry means doctor could not finish one of its own checks; it carries the probe, the reason, and the message. Every `doctor-self` entry stays visible, as do deprecation findings when requested. Passing checks, including a valid global config, stay out of the default report, whether you read it in a terminal or pipe it to a file.
 
+If a plugin command is missing, run `lando doctor --section provider --all` in the project. Under `plugin-catalog`, a name in your global `disablePlugins` list passes when Lando found and excluded the plugin. A warning means the name matched nothing in this catalog. Check the spelling and whether the plugin belongs to another project before removing the entry.
+
+If you see `plugin-catalog-truncated`, a catalog check had more than 100 diagnostics. Fix the reported issues and rerun doctor to see what remains. The `--all` flag shows passing checks too, but it cannot recover omitted diagnostics.
+
 Repeated findings from the same contributor with the same check name and status appear as one entry with a count and up to three identifying paths or IDs. Long resource lists show a few items and the number left out. Identical remediation appears once; when the remedies differ, the report gives the number of variants and any command they share. The next steps collect distinct commands, with at most one per check name. `doctor-self` entries are never combined, so each failure of doctor's own checks stays readable.
 
 To see every record, including passing checks, full context, provider capabilities, and every remediation variant:
@@ -153,7 +157,7 @@ yet. Selection and loading errors appear as their own findings.
 | accelerated-start | An accelerated file-sync start didn't finish and its app folder still exists. In that folder, run `lando start` to finish it. `lando stop` and `lando destroy` also work when the attempt's sessions and sync targets still check out as yours. |
 | applied-state | An applied-state record was written by a newer Lando or cannot be read. Leave the file in place. For a newer record, run that newer Lando or upgrade with `lando update`. For a damaged record, restore a readable copy from backup. |
 | applied-state-inventory | Doctor could not finish reading applied state for a provider. Fix the reported problem, then rerun `lando doctor --section state-compatibility`. |
-| missing-app-root | Move the folder back to keep using the app, or run the `lando apps:gc --prune` command doctor gives you. It adds `--volumes` only when Lando can remove the recorded file-sync copies. Without `--volumes`, data and file-sync copies are kept. Add `--purge-caches` when doctor lists caches. |
+| missing-app-root | Move the folder back to keep using the app. If only backups remain, review them with `lando apps:gc`. You can keep them. For other leftovers, doctor suggests `lando apps:gc --prune` and adds `--volumes` only when Lando can remove the recorded file-sync copies. Drop `--volumes` to keep data and file-sync copies. Add `--purge-caches` to delete caches. |
 | missing-app-root-scan | Lando could not read app state to look for missing app folders. Fix the reported problem, then rerun `lando doctor`. |
 | reclaimable-runtime-storage | Lando's private managed runtime holds dangling anonymous volumes or untagged images it can reclaim. Run `lando apps:gc` to review the items and get an approval token, then run `lando apps:gc --prune --approve <token>`. When Lando cannot read its build or snapshot records, untagged images are not counted or offered and the finding says why. Named volumes without Lando's owner label are reported only and kept. Doctor does not start the runtime. |
 | orphaned-volume-snapshots | Inspect uncatalogued native images past the one-hour grace period with `lando snapshots:gc`. `lando snapshots:gc --prune` asks, then deletes eligible images after rechecking catalog references. GC never starts or repairs a runtime, including during removal. See [Import and export app databases](../tooling/db-import-export.mdx). |
@@ -500,6 +504,11 @@ Report mode never starts a runtime. An unobserved provider with recorded state i
 its containers and volumes may be missing from the report. Failures to read state
 are reported even when Lando cannot establish what that provider holds.
 
+If the warning lists only checkpoints or snapshots, you can keep them for
+recovery. No cleanup is required. `lando apps:gc` lists their IDs, including any
+checkpoint removals that stopped partway through. To discard backups for one
+folder, [review the folder's approval command](../cli/everyday-commands.mdx#clean-up-after-deleting-an-app-folder).
+
 If the report says Lando cannot remove a provider's file-sync copies of a deleted
 app yet, run `lando apps:gc --prune` without `--volumes`. Lando cleans up everything
 else selected by your flags and keeps data volumes, file-sync copies, and their
@@ -516,8 +525,9 @@ lando apps:gc --prune --volumes
 ```
 
 Lando asks once, listing the roots and what it deletes or keeps. Add
-`--purge-caches` to delete cache volumes and built images, or `--purge` to delete data and
-catalogued snapshots too. Scripts must pass `--yes` to confirm. Before it asks,
+`--purge-caches` to delete cache volumes and built images. **Using `--purge`
+instead of `--volumes` deletes the listed checkpoints and snapshots too.**
+Scripts must pass `--yes` for general cleanup, not for a backup-only approval. Before it asks,
 pruning starts the managed runtime that holds the reported resources when it is
 idle or its status is unknown, the same way `lando destroy` does, so the
 confirmation lists what will actually be removed. Each root is checked again under its app lock; a folder that reappears or

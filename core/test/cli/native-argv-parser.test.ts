@@ -182,10 +182,10 @@ describe("native argv parser seam", () => {
   });
 
   test("strict:false inputs parse declared flags after positional argv", () => {
-    const input = compiledInput("app:config", ["set", "services.appserver.type", "lando", "--dry-run"]);
+    const input = compiledInput("apps:create", ["node-postgres", "./demo", "--dry-run"]);
 
     expect(input.flags["dry-run"]).toBe(true);
-    expect(input.parsedArgv).toEqual(["set", "services.appserver.type", "lando"]);
+    expect(input.parsedArgv).toEqual(["node-postgres", "./demo"]);
   });
 
   test("native command inputs carry the resolved universal result format", () => {

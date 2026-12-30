@@ -650,6 +650,21 @@ test("TypeScript layers conservatively retain the normal startup path", async ()
   });
 });
 
+test("an edit of a seccomp profile reaches a global service on the next ensure", async () => {
+  await withFixture(async (f) => {
+    const profile = join(f.root, "app.json");
+    await writeFile(profile, '{ "defaultAction": "SCMP_ACT_ALLOW" }');
+    await writeFile(
+      join(f.root, ".lando.local.yml"),
+      'services:\n  app:\n    security_opt: ["seccomp:./app.json"]\n',
+    );
+    await f.ensure();
+    await writeFile(profile, '{ "defaultAction": "SCMP_ACT_ERRNO" }');
+    await f.ensure();
+    expect(f.calls.apply).toBe(2);
+  });
+});
+
 test("local include contents and ambient environment invalidate reuse", async () => {
   await withFixture(async (f) => {
     const include = join(f.root, "included.yml");

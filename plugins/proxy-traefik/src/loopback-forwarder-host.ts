@@ -139,7 +139,10 @@ const readAgent = Effect.fnUntraced(function* (host: ForwarderHost, agent: Agent
   return { agent, observed, plist, text };
 });
 
-const hasOwnedForwarderPlist = Effect.fnUntraced(function* (host: ForwarderHost, userDataRoot: string) {
+export const hasOwnedForwarderPlist = Effect.fnUntraced(function* (
+  host: ForwarderHost,
+  userDataRoot: string,
+) {
   const root = yield* host.canonical(userDataRoot);
   for (const agent of forwarderAgents(host)) {
     if ((yield* readAgent(host, agent)).plist?.root === root) return true;

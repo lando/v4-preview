@@ -82,6 +82,7 @@ import type {
   VolumeRemovalOutcome,
   VolumeRestoreSpec,
   VolumeSnapshotArtifact,
+  VolumeSnapshotInspection,
   VolumeSnapshotRef,
   VolumeSnapshotSpec,
 } from "../schema/index.ts";
@@ -246,6 +247,8 @@ export interface ArtifactLookupSpec {
   readonly platform?: string;
   /** Image environment variables to read back; the provider returns these and never any other. */
   readonly readEnv?: ReadonlyArray<string>;
+  /** Read the image's default command for a data migration. */
+  readonly readCommand?: boolean;
 }
 
 export interface ArtifactPullSpec extends ArtifactLookupSpec {
@@ -257,10 +260,12 @@ export interface ArtifactPullSpec extends ArtifactLookupSpec {
   readonly policy?: ArtifactPullPolicy;
 }
 
-/** What an acquisition or a lookup found. The extra facts stay in memory: never persist, log, or report `env`. */
+/** What an acquisition or a lookup found. The extra facts stay in memory: never persist, log, or report `env` or `command`. */
 export interface PulledArtifact extends ProviderArtifactRef {
   /** The engine's local id for the acquired image. */
   readonly imageId?: string;
+  /** The image's CMD, only when requested. */
+  readonly command?: ReadonlyArray<string>;
   /** Requested `readEnv` variables the image sets. */
   readonly env?: Readonly<Record<string, string>>;
 }
@@ -1093,13 +1098,17 @@ export class RuntimeProvider extends Context.Service<
     readonly snapshotVolume: (
       spec: VolumeSnapshotSpec,
     ) => Effect.Effect<VolumeSnapshotRef, ProviderError, Scope.Scope>;
-    /** Idempotently remove a snapshot. GC disables runtime startup/repair; purge allows it by default. */
+    /** GC disables startup/repair. If supplied, the approved engine must be verified before deletion or absence. */
     readonly removeVolumeSnapshot: (
       snapshot: VolumeSnapshotRef,
-      options?: { readonly startRuntime?: boolean },
+      options?: { readonly startRuntime?: boolean; readonly expectedEngine?: EngineIdentity },
     ) => Effect.Effect<void, ProviderError, Scope.Scope>;
     /** List native snapshot images without consulting a host snapshot index. */
     readonly listVolumeSnapshots?: () => Effect.Effect<ReadonlyArray<VolumeSnapshotArtifact>, ProviderError>;
+    /** Probe the exact native reference on one running engine. Fail on a replacement or uncertain absence. */
+    readonly inspectVolumeSnapshot?: (
+      snapshot: VolumeSnapshotRef,
+    ) => Effect.Effect<VolumeSnapshotInspection, ProviderError>;
     /**
      * Restore a native snapshot into a target volume. `beforeCommit`, when given, runs
      * after staging and target verification and immediately before publication. `onCommit` is

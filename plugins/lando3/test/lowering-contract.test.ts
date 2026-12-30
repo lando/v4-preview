@@ -19,7 +19,6 @@ import {
   rewrittenServiceKey,
   unsupportedRemoteContext,
   unsupportedServiceKey,
-  unsupportedVersion,
 } from "../src/service-diagnostics.ts";
 
 const occurrence: LegacyOccurrence = {
@@ -37,7 +36,6 @@ const context = (located: LegacyOccurrence | undefined): ServiceLoweringContext 
   keyPath: ["services", "web"],
   fallbackSourceId: ".lando.yml",
   occurrenceAt: () => located,
-  topLevel: { excludes: [], includes: [] },
 });
 const ctx = context(occurrence);
 const diagnostic = droppedServiceKey({
@@ -192,18 +190,6 @@ const factories: ReadonlyArray<
           }),
       ] as const,
   ),
-  [
-    "version",
-    "unsupported",
-    (ctx) =>
-      unsupportedVersion({
-        ctx,
-        relative: ["type"],
-        type: "php",
-        version: "7.4",
-        supported: ["8.3"],
-      }),
-  ],
   ["image", "unsupported", (ctx) => missingImage({ ctx })],
   [
     "compose",

@@ -4,11 +4,18 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { LandofileService, PathsService } from "@lando/core/services";
 import * as PluginRegistryLayer from "@lando/engine/plugins/registry";
+import { artifactBuildStepsFor } from "@lando/engine/services/build-key";
 import * as BunFileSystem from "@lando/engine/services/file-system";
 import * as AppPlannerLayer from "@lando/engine/services/planner";
 import { makeLandoPaths } from "@lando/paths";
 import { BUNDLED_RECIPES } from "@lando/scaffold/bundled-recipes";
-import { type LoadScopedLandofile, PortablePath, ServiceName } from "@lando/sdk/schema";
+import {
+  type AppPlan,
+  type LoadScopedLandofile,
+  PortablePath,
+  ServiceName,
+  serviceAppMount,
+} from "@lando/sdk/schema";
 import { planWithCapabilities } from "@lando/sdk/test";
 import { Effect, Layer } from "effect";
 import { BUILTIN_RECIPE_DECOMPOSERS } from "../../src/recipes/builtin/decomposers.ts";
@@ -183,6 +190,62 @@ const planLandofile = (landofile: LoadScopedLandofile) =>
     ),
   );
 
+const expectRecipeWorker = (plan: AppPlan, recipe: "laravel" | "django", sqlite: boolean) => {
+  const laravel = recipe === "laravel";
+  const source = plan.services[ServiceName.make(laravel ? "appserver" : "web")];
+  const worker = plan.services[ServiceName.make("worker")];
+  if (!source || !worker) throw new Error(`Missing ${recipe} service or worker`);
+  expect(worker).toMatchObject({
+    provenance: { derivedFrom: source.name },
+    artifact: source.artifact,
+    type: source.type,
+    entrypoint: ["sh", "-c", laravel ? "php artisan queue:work" : "celery -A config worker --loglevel=info"],
+    environment: { SHARED_WORKER_SETTING: "expected", LANDO_SERVICE_FROM: source.name },
+    extensions: { compose: { restart: "unless-stopped" } },
+    endpoints: [],
+    routes: [],
+  });
+  expect(serviceAppMount(source)?.target).toBe(PortablePath.make("/app"));
+  expect(serviceAppMount(worker)).toEqual(serviceAppMount(source));
+  expect(worker.dependsOn).toEqual(source.dependsOn);
+  expect(worker.dependsOn.map(({ service }) => String(service)).sort()).toEqual([
+    "cache",
+    ...(sqlite ? [] : ["database"]),
+    ...(laravel ? [] : ["python-env"]),
+  ]);
+  const steps = artifactBuildStepsFor(worker);
+  expect(steps).toEqual(artifactBuildStepsFor(source));
+  if (!laravel) {
+    expect(steps).toContainEqual(expect.objectContaining({ command: ["sh", "-c", "echo shared-build"] }));
+    for (const key of ["REDIS_URL", "DATABASE_URL"]) {
+      expect(source.environment[key]).toBeDefined();
+      expect(worker.environment[key]).toEqual(source.environment[key]);
+    }
+    const venv = source.mounts.find(({ target }) => target === "/app/.venv");
+    if (!venv) throw new Error("Missing Django dependency environment");
+    expect(worker.mounts).toContainEqual(venv);
+    return;
+  }
+
+  for (const extension of ["soap", "redis"]) {
+    expect(steps).toContainEqual(expect.objectContaining({ command: expect.stringContaining(extension) }));
+  }
+  expect(worker.dotenv).toBeUndefined();
+  if (sqlite) return;
+  expect(source.dotenv?.values).toEqual({
+    DB_CONNECTION: "pgsql",
+    DB_DATABASE: "laravel-canon",
+    DB_HOST: "database",
+    DB_PORT: "5432",
+    DB_USERNAME: "lando",
+    REDIS_HOST: "cache",
+  });
+  for (const planned of [source, worker]) {
+    expect(Object.keys(planned.environment).filter((key) => key.startsWith("DB_"))).toEqual(["DB_PASSWORD"]);
+  }
+  expect(worker.environment.DB_PASSWORD).toEqual(source.environment.DB_PASSWORD);
+};
+
 const DETERMINISTIC_RECIPE_ENV_KEYS = ["LANDO_NODE_VERSION", "LOG_LEVEL"] as const;
 const FORBIDDEN_CONTAINER_SELECTOR_ENV = [
   "NODE_ENV",
@@ -321,6 +384,20 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
             join(result.directory, ".lando.local.yml"),
             "recipe:\n  options:\n    database: postgres\n",
           );
+        if (recipeId === "laravel" || recipeId === "django") {
+          const source = recipeId === "laravel" ? "appserver" : "web";
+          const build =
+            recipeId === "laravel" ? "extensions: [soap]" : "build: {artifact: echo shared-build}";
+          await writeFile(
+            join(result.directory, ".lando.local.yml"),
+            `services:
+  ${source}:
+    ${build}
+    environment:
+      SHARED_WORKER_SETTING: expected
+`,
+          );
+        }
         await withScrubbedRecipeEnv(async () => {
           const landofile = await discoverFrom(result.directory);
           expect(landofile.document.name, `[${recipeId}] discovered landofile.name`).toBe(answersEntry.name);
@@ -401,30 +478,8 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
             }
           }
           if (sqlite) expectSqliteRecipePlan(appPlan, recipeId);
-          if (recipeId === "laravel") {
-            const appserver = appPlan.services[ServiceName.make("appserver")];
-            const worker = appPlan.services[ServiceName.make("worker")];
-            expect(appserver?.dotenv).toBeDefined();
-            expect(worker?.dotenv).toEqual(appserver?.dotenv);
-            for (const planned of [appserver, worker]) {
-              if (sqlite) {
-                expect(
-                  Object.keys(planned?.environment ?? {}).filter((key) => key.startsWith("DB_")),
-                ).toEqual([]);
-                expect(planned?.dotenv?.values).toEqual({ DB_CONNECTION: "sqlite", REDIS_HOST: "cache" });
-                continue;
-              }
-              // The password stays a runtime binding; every other DB_* name lives in .env.
-              expect(Object.keys(planned?.environment ?? {}).filter((key) => key.startsWith("DB_"))).toEqual([
-                "DB_PASSWORD",
-              ]);
-              expect(Object.hasOwn(planned?.dotenv?.values ?? {}, "DB_PASSWORD")).toBe(false);
-              expect(
-                Object.keys(planned?.dotenv?.values ?? {})
-                  .filter((key) => key.startsWith("DB_"))
-                  .sort(),
-              ).toEqual(["DB_CONNECTION", "DB_DATABASE", "DB_HOST", "DB_PORT", "DB_USERNAME"]);
-            }
+          if (recipeId === "laravel" || recipeId === "django") {
+            expectRecipeWorker(appPlan, recipeId, sqlite);
           }
           if (recipeId === "rails") {
             const web = appPlan.services[ServiceName.make("web")];

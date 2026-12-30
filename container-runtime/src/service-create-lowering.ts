@@ -76,6 +76,7 @@ export interface ServiceCreateLowering {
   readonly stop: CreateStop;
   readonly knobs: PodmanComposeKnobRealization;
   readonly defaultLogConfig: ContainerLogConfig;
+  readonly defaultSysctls: LifecycleDialect["defaultSysctls"];
   readonly networks: CreateNetworks;
 }
 
@@ -170,7 +171,7 @@ export const lowerServiceCreate = (
     const parked = Result.isSuccess(decided) && decided.success.entrypoint.source === "parked";
     const knobs = yield* realizePodmanComposeKnobs(
       service,
-      dialect.engine,
+      { dialect: dialect.engine, stage: inputs.stage },
       parked ? PARKED_PROCESS_KNOBS : [],
     );
     const mounts = withSecretFilesDirectory(
@@ -208,6 +209,7 @@ export const lowerServiceCreate = (
       stop: createStop(process, knobs),
       knobs,
       defaultLogConfig: dialect.defaultLogConfig,
+      defaultSysctls: dialect.defaultSysctls,
       networks: createNetworks(plan, service, dialect),
     };
   });

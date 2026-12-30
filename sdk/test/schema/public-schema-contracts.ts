@@ -9,6 +9,7 @@ import {
   getJsonSchema,
   publicSchemaRegistry,
 } from "../../src/schema/index.ts";
+import { checkpointContractFixtures } from "./app-checkpoint-fixtures.ts";
 
 const ISO_TIMESTAMP = "2026-06-14T00:00:00.000Z";
 const PUBLIC_SCHEMA_CONTRACT_TEST_FILE = "sdk/test/schema/public-schema-contracts.test.ts";
@@ -18,6 +19,7 @@ export type PublicSchemaContractFixture = {
 };
 
 export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
+  AppCheckpointInfo: "sdk/test/schema/app-checkpoints.test.ts",
   AppPlan: "sdk/test/schema/app-plan.test.ts",
   ExecutionArtifactRef: "sdk/test/execution/contracts.test.ts",
   ExecutionObservation: "sdk/test/execution/contracts.test.ts",
@@ -41,6 +43,7 @@ export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   RestartAppResult: "sdk/test/schema/app-results.test.ts",
   RebuildAppResult: "sdk/test/schema/app-results.test.ts",
   DestroyAppResult: "sdk/test/schema/app-results.test.ts",
+  DestroyPreview: "sdk/test/schema/app-destroy-preview.test.ts",
   InfoAppResult: "sdk/test/schema/app-results.test.ts",
   CheckAppResult: "sdk/test/schema/app-results.test.ts",
   PreviewAppResult: "sdk/test/schema/app-results.test.ts",
@@ -51,6 +54,13 @@ export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   AppRemoteEntry: "sdk/test/schema/app-results.test.ts",
   AppRemoteMutationResult: "sdk/test/schema/app-results.test.ts",
   TunnelSession: "sdk/test/schema/tunnel.test.ts",
+  WorkspaceAction: "sdk/test/schema/workspace.test.ts",
+  WorkspaceClaim: "sdk/test/schema/workspace.test.ts",
+  WorkspaceHeadroom: "sdk/test/schema/workspace.test.ts",
+  WorkspaceInfo: "sdk/test/schema/workspace.test.ts",
+  WorkspacePlacement: "sdk/test/schema/workspace.test.ts",
+  WorkspaceReceipt: "sdk/test/schema/workspace.test.ts",
+  WorkspaceStatus: "sdk/test/schema/workspace.test.ts",
   RecipeSource: "sdk/test/recipes/source-compiler.test.ts",
   TemplateSource: "sdk/test/schema/template-source.test.ts",
   AdminerServiceConfig: "sdk/test/schema/catalog-service-configs.test.ts",
@@ -182,6 +192,7 @@ const materializeJsonSchemaFixture = (root: JsonSchemaNode, node: JsonSchemaNode
 };
 
 const fixtureOverrides: Partial<Record<JsonSchemaName, unknown>> = {
+  ...checkpointContractFixtures,
   ExecutionArtifactRef: {
     artifactId: "artifact-1",
     digest: `sha256:${"a".repeat(64)}`,
@@ -193,6 +204,28 @@ const fixtureOverrides: Partial<Record<JsonSchemaName, unknown>> = {
   MountInput: "./src:/app",
   StorageInput: "/data",
   ScheduleJob: { name: "tick", every: "@hourly", run: "true" },
+  WorkspaceAction: {
+    kind: "inspect",
+    id: "apps:workspace:status",
+    args: { workspace: "ws_1" },
+    flags: {},
+    on: "client",
+    reason: "learn-outcome",
+  },
+  WorkspaceClaim: { cpus: 1, memoryBytes: 268_435_456, enforcement: "pending" },
+  WorkspaceInfo: {
+    workspaceId: "ws_1",
+    name: "fix-cart",
+    project: "cart",
+    machine: "local",
+    state: "stopped",
+    commit: "a".repeat(40),
+    expired: false,
+    fresh: false,
+  },
+  WorkspacePlacement: { mode: "auto", candidates: [] },
+  WorkspaceReceipt: { requestId: "r1", workspaceId: "w1", method: "create", delivery: "unknown", next: [] },
+  WorkspaceStatus: { workspaceId: "ws_1", next: [] },
 };
 
 export const publicSchemaHappyPathFixture = (schemaName: JsonSchemaName): unknown => {

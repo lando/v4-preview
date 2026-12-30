@@ -14,8 +14,9 @@ import { acceleratedStartInventory } from "./accelerated-start-inventory.ts";
 import { type PendingStart, digest } from "./accelerated-start-record.ts";
 import { appRootIdentityKey } from "./app-root-identity.ts";
 import { currentDataRoot, localAppliedRecord, scopeRuntimeSnapshot } from "./data-root-scope.ts";
-import type { MissingRootScan } from "./missing-app-root-schema.ts";
+import type { MissingAppRoot, MissingRootScan } from "./missing-app-root-schema.ts";
 import { enumerateCommandCaches, enumerateRootRecords } from "./missing-root-records.ts";
+import { readRootRecovery } from "./missing-root-recovery.ts";
 
 interface RootGroup {
   apps: Set<AppId>;
@@ -32,6 +33,7 @@ interface RootGroup {
   workerState: boolean;
   appCaches: boolean;
   dataIdentity: boolean;
+  recovery?: MissingAppRoot["recovery"];
   observations: Set<string>;
 }
 
@@ -120,6 +122,7 @@ export const readRootInventories = Effect.fnUntraced(function* (
     }
   }
   const store = yield* Effect.serviceOption(StateStore);
+  const selected = yield* TeardownProvider;
   const journals = Option.isNone(store)
     ? { records: [], unreadable: [] }
     : yield* acceleratedStartInventory.pipe(Effect.provideService(StateStore, store.value));
@@ -128,7 +131,7 @@ export const readRootInventories = Effect.fnUntraced(function* (
     registry,
     dataRoot,
     paths: yield* PathsService,
-    selected: yield* TeardownProvider,
+    selected,
     snapshots,
     scoped: snapshots.map((snapshot) =>
       scopeRuntimeSnapshot(
@@ -139,6 +142,7 @@ export const readRootInventories = Effect.fnUntraced(function* (
     ),
     journals,
     rootRecords: yield* enumerateRootRecords(),
+    recovery: selected === undefined ? yield* readRootRecovery(commandCachesOf) : undefined,
     commandCachesOf,
     scanFailures,
   };
@@ -310,6 +314,17 @@ export const missingRootSources = {
       group.observations.add(digest(cache));
     }
   }),
+  // A checkpoint can span providers and host files. A scoped run cannot authorize its removal.
+  recovery: ({ recovery, groupFor }: RootInventories) =>
+    Effect.sync(() => {
+      for (const record of recovery?.records ?? []) {
+        for (const app of record.apps) {
+          const group = groupFor(record.root, app, undefined, true, false);
+          group.recovery = record.recovery;
+          group.observations.add(record.recovery.approval);
+        }
+      }
+    }),
   /** Last: a provider-scoped sweep notes the record only on a root another source found. */
   dataIdentity: ({ rootRecords, selected, groups, groupFor }: RootInventories) =>
     Effect.sync(() => {

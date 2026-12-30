@@ -5,7 +5,7 @@ import { Context, Effect } from "effect";
 import { loadInstalledPluginManifest } from "./installed-plugin-loader.ts";
 import { inspectInstalledPluginRegistry } from "./installed-registry.ts";
 import {
-  type ManifestDiagnostic,
+  CatalogDiagnostics,
   type PluginManifestEntry,
   type PluginManifestSource,
   selectPluginManifests,
@@ -20,58 +20,89 @@ export interface ManifestResolutionInput {
   readonly disable?: readonly string[];
 }
 
-export const resolvePluginManifests = Effect.fnUntraced(function* (input: ManifestResolutionInput) {
+const inspectPluginManifests = Effect.fnUntraced(function* (input: ManifestResolutionInput) {
   const directories = [...input.directories];
   const appRoot = input.cwd === undefined ? undefined : yield* findAppRoot(input.cwd);
   if (appRoot !== undefined) directories.push({ source: "app", path: join(appRoot, ".lando", "plugins") });
   const disabled = new Set(input.disable ?? []);
   const sources: PluginManifestEntry[][] = [[...input.bundled]];
-  const diagnostics: ManifestDiagnostic[] = [];
+  const diagnostics = new CatalogDiagnostics();
+  const matchedDisables = new Set<string>();
+  let manifestFailed = false;
   for (const directory of directories) {
     const inspection = yield* Effect.promise(() => inspectInstalledPluginRegistry(directory.path));
-    for (const failure of inspection.failures.filter((entry) => !disabled.has(entry.pluginId)))
+    for (const failure of inspection.failures) {
+      if (!failure.wholeRegistry && disabled.has(failure.pluginId)) {
+        matchedDisables.add(failure.pluginId);
+        continue;
+      }
       diagnostics.push({
         _tag: "PluginManifestError",
         message: `Invalid plugin registry metadata for ${failure.pluginId}: ${String(failure.cause)}`,
         remediation: "Repair the installed plugin registry metadata.",
         loser: { pluginName: failure.pluginId, source: directory.source },
       });
+    }
     const plugins: PluginManifestEntry[] = [];
-    for (const entry of Object.values(inspection.registry)) {
-      if (disabled.has(entry.name)) continue;
-      const result = yield* Effect.result(
+    const load = (path: string) =>
+      Effect.result(
         Effect.tryPromise({
           try: async () => {
             // Pin the package used to read the manifest and later import its implementation.
-            const packageRoot = await pinPluginPackageRoot(entry.path);
+            const packageRoot = await pinPluginPackageRoot(path);
             const manifest = await loadInstalledPluginManifest(packageRoot);
             return { manifest, source: directory.source, packageRoot };
           },
           catch: (cause) => cause,
         }),
       );
+    for (const entry of Object.values(inspection.registry)) {
+      if (disabled.has(entry.name)) {
+        matchedDisables.add(entry.name);
+        continue;
+      }
+      const result = yield* load(entry.path);
       if (result._tag === "Success") plugins.push(result.success);
-      else
+      else {
+        manifestFailed = true;
         diagnostics.push({
           _tag: "PluginManifestError",
           message: `Cannot read plugin ${entry.name}: ${String(result.failure)}`,
           remediation: "Repair the plugin manifest or reinstall the plugin.",
           loser: { pluginName: entry.name, source: directory.source },
         });
+      }
     }
     sources.push(plugins);
   }
   sources.push([...(input.explicit ?? [])]);
+  // Installed entries can be filtered by registry name before reading the manifest.
+  // Include names from the remaining manifests (including bundled and explicit plugins).
+  if (disabled.size > 0) {
+    for (const source of sources) {
+      for (const { manifest } of source) if (disabled.has(manifest.name)) matchedDisables.add(manifest.name);
+    }
+  }
   const selected = selectPluginManifests(sources, input.disable);
   const globalPlugins = selectPluginManifests(
     sources.map((source) => source.filter((plugin) => plugin.source !== "app")),
     input.disable,
   ).plugins;
+  diagnostics.append(selected);
   return {
     ...selected,
     globalPlugins,
-    diagnostics: [...diagnostics, ...selected.diagnostics].slice(0, 100),
+    matchedDisables,
+    manifestFailed,
+    ...diagnostics,
   };
+});
+
+export const resolvePluginManifests = Effect.fnUntraced(function* (input: ManifestResolutionInput) {
+  const refresh = () => inspectPluginManifests(input);
+  const selection = yield* refresh();
+  // A manifest that failed to load may belong to a plugin that was just removed or replaced.
+  return { ...(selection.manifestFailed ? yield* refresh() : selection), refresh };
 });
 
 export type ResolvedPluginManifests = Effect.Success<ReturnType<typeof resolvePluginManifests>>;

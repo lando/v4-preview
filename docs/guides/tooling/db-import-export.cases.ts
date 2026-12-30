@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { Effect, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
+import { interruptedGcRetention } from "./db-retention-case-support.ts";
 
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
 
@@ -18,6 +19,13 @@ const terminal = (stdout: string) => {
 };
 
 export const cases: readonly GuideCase[] = [
+  {
+    id: "interrupted-gc-retention",
+    reason: "A held standalone snapshot stays listed but does not displace an ordinary retention slot.",
+    tags: ["sql", "lifecycle"],
+    layer: "scenario",
+    run: (context) => interruptedGcRetention(context),
+  },
   {
     id: "mcp-invocation-path",
     reason: "Verify SQL import and export resolve paths from the MCP call's appPath.",

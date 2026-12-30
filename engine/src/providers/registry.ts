@@ -13,7 +13,7 @@ import {
 } from "@lando/sdk/errors";
 import type { LandoPluginModule } from "@lando/sdk/plugins";
 import {
-  AbsolutePath,
+  type AbsolutePath,
   AppId,
   type AppPlanBase,
   type AppRef,
@@ -35,20 +35,22 @@ import {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
+import { preparePluginStateRoot } from "@lando/state-store/plugin";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Context, Effect, Layer, Option, Result, Schema } from "effect";
+import { Context, Effect, Layer, Option, Result } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { bundledPluginModules } from "../composition.ts";
 import { makePublishRender } from "../lifecycle/publish-render.ts";
 import { pendingStartAtRoot } from "../operations/accelerated-start-record.ts";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
+import { guardWorktreeCommands } from "../operations/worktree-seed-guard.ts";
 import { makeLandoPluginContext } from "../plugins/context.ts";
 import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
 import { makePluginCapabilityIndex } from "../plugins/module-set.ts";
 import { GlobalConfigSnapshot, GlobalConfigSources } from "../services/config.ts";
 import { resolveScopedHostEnv } from "../services/host-execution-context.ts";
 import { captureHostProbeRunners } from "../subsystems/healthcheck/attempt.ts";
-import { TeardownProvider } from "./app-placement.ts";
+import { TeardownProvider, planAppKind } from "./app-placement.ts";
 import {
   observeProviderRuntime,
   resolveAppliedPlanEvidence,
@@ -241,9 +243,7 @@ export const makeRuntimeProviderRegistry = (
           );
         }
 
-        const pluginStateRoot = yield* Schema.decodeUnknownEffect(AbsolutePath)(
-          paths.pluginStateDir(module.name),
-        ).pipe(
+        const pluginStateRoot = yield* preparePluginStateRoot(paths, module.name).pipe(
           mapFailures(
             (cause) =>
               new ProviderUnavailableError({
@@ -479,7 +479,9 @@ export const makeRuntimeProviderRegistry = (
         select: Effect.fn("RuntimeProviderRegistry.select")(function* (target?: AppPlanBase | ProviderId) {
           if (target === undefined) return yield* activeProvider;
           if (typeof target === "string") return yield* providerFor(target);
-          return yield* providerFor(target.provider, target);
+          const provider = yield* providerFor(target.provider, target);
+          if (target.id === "global" || planAppKind(target) === "scratch") return provider;
+          return guardWorktreeCommands(provider, target, { store: stateStore, registry });
         }),
         resourceOwnership: Effect.fn("RuntimeProviderRegistry.resourceOwnership")(
           (providerId: ProviderId, root: AbsolutePath) =>

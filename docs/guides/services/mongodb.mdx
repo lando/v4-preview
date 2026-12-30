@@ -287,7 +287,7 @@ If start warns that it couldn't update the credentials, follow [Keep database cr
 
 ## Pin a version
 
-Set `image:` to use `mongo:6` or `mongo:8` instead of `mongo:7`:
+For a new database, set `image:` to choose a version other than the default `mongo:7`. If you already have data, follow [Change versions](#change-versions) before switching images.
 
 ```yaml
 services:
@@ -300,20 +300,22 @@ services:
 services:
   db:
     type: mongodb
-    image: mongo:8
+    image: mongo:8.0
 ```
 
 ## Change versions
 
-Back up the database first: Lando doesn't save upgrade restore points for MongoDB. Don't jump straight from `mongo:7` to a later 8.x image. MongoDB checks the feature compatibility version (FCV) stored in the data. If it rejects the change, `lando start --format=json` reports `dataVersion.direction: "incompatible"` under `ServiceNotReadyError` for a standalone service, or `ServiceStartError` if a dependent service is blocked. Its `logTail` keeps MongoDB's fatal `Wrong mongod version` line, even though the server logs dozens of shutdown lines after it, and marks the lines it left out with `[lando omitted N lines]`.
+Back up your database before changing the image. Lando doesn't save upgrade restore points for MongoDB. Don't jump straight from `mongo:7` to a later 8.x image. MongoDB checks the feature compatibility version (FCV) stored in the data. If it rejects the change, `lando start --format=json` reports `dataVersion.direction: "incompatible"` under `ServiceNotReadyError` for a standalone service, or `ServiceStartError` if a dependent service is blocked. Its `logTail` keeps MongoDB's fatal `Wrong mongod version` line, even though the server logs dozens of shutdown lines after it, and marks the lines it left out with `[lando omitted N lines]`.
 
-Restore `mongo:7`, start it again, and set FCV to `7.0` from the app directory:
+If the change failed, restore the exact image you used before the change. This example starts with `mongo:7`. Run `lando start` and check that your data is intact.
+
+Set FCV to `7.0` while the MongoDB 7 server is running. Run this from the app directory.
 
 ```sh
 lando mongosh --quiet --eval 'db.adminCommand({ setFeatureCompatibilityVersion: "7.0", confirm: true })'
 ```
 
-Set `image: mongo:8.0` and run `lando start`. Confirm that your app can read its data before setting FCV to `8.0`:
+Set `image: mongo:8.0` and run `lando start`. Leave FCV at `7.0` while you check that your app can read its data. When you're ready to enable 8.0 features, raise FCV.
 
 ```sh
 lando mongosh --quiet --eval 'db.adminCommand({ setFeatureCompatibilityVersion: "8.0", confirm: true })'
@@ -321,11 +323,12 @@ lando mongosh --quiet --eval 'db.adminCommand({ setFeatureCompatibilityVersion: 
 
 To upgrade to a later 8.x release, use [MongoDB's upgrade instructions](https://www.mongodb.com/docs/manual/release-notes/) to step through the required versions and FCV changes. Don't use the floating `mongo:8` tag for this upgrade.
 
-  <Scenario id="change-versions" layer="e2e" timeout={600000} render>
+  <Scenario id="change-versions" layer="e2e" timeout={600000} render={false} reason="This disposable fixture deliberately attempts an incompatible upgrade and checks a seeded document before and after the FCV change.">
     <Hidden reason="Start the stock MongoDB 7 service">
       <Step name="seed">
         <UseFixture name="mongodb-e2e-default" />
         <Run command="lando start" />
+        <Verify command={`lando mongosh --eval "db.notes.insertOne({_id: 'upgrade', value: 'persisted'})"`} expect={{ stdout: { regex: "acknowledged:\\s*true" } }} />
       </Step>
     </Hidden>
     <Step name="refusal">
@@ -335,11 +338,38 @@ To upgrade to a later 8.x release, use [MongoDB's upgrade instructions](https://
     <Step name="upgrade-to-8">
       <Run command="lando app:config:set services.db.image mongo:7" />
       <Run command="lando start" />
+      <Verify command={`lando mongosh --eval "db.notes.findOne({_id: 'upgrade'}).value"`} expect={{ stdout: { regex: "persisted" } }} />
       <Run command={`lando mongosh --quiet --eval 'db.adminCommand({ setFeatureCompatibilityVersion: "7.0", confirm: true })'`} />
       <Run command="lando app:config:set services.db.image mongo:8.0" />
       <Run command="lando start" />
+      <Verify command={`lando mongosh --quiet --eval 'db.adminCommand({ getParameter: 1, featureCompatibilityVersion: 1 })'`} expect={{ stdout: { regex: "version: '7[.]0'" } }} />
+      <Verify command={`lando mongosh --eval "db.notes.findOne({_id: 'upgrade'}).value"`} expect={{ stdout: { regex: "persisted" } }} />
       <Run command={`lando mongosh --quiet --eval 'db.adminCommand({ setFeatureCompatibilityVersion: "8.0", confirm: true })'`} />
       <Verify command={`lando mongosh --quiet --eval 'db.adminCommand({ getParameter: 1, featureCompatibilityVersion: 1 })'`} expect={{ stdout: { regex: "version: '8[.]0'" } }} />
+      <Verify command={`lando mongosh --eval "db.notes.findOne({_id: 'upgrade'}).value"`} expect={{ stdout: { regex: "persisted" } }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
+  </Scenario>
+
+  <Scenario id="upgrade-with-older-fcv" layer="e2e" timeout={600000} render={false} reason="A fresh 7.0 instance already has FCV 7.0. Starting on 6.0 exercises a real FCV change on the old server.">
+    <Step name="seed-6">
+      <UseFixture name="mongodb-e2e-default" />
+      <Run command="lando app:config:set services.db.image mongo:6.0" />
+      <Run command="lando start" />
+      <Run command={`lando mongosh --quiet --eval 'db.notes.insertOne({_id: "fcv", value: "retained"})'`} />
+      <Verify command={`lando mongosh --quiet --eval 'print([db.version(), db.adminCommand({ getParameter: 1, featureCompatibilityVersion: 1 }).featureCompatibilityVersion.version, db.notes.findOne({_id: "fcv"}).value].join(" "))'`} expect={{ stdout: { regex: "6[.]0[.][0-9]+ 6[.]0 retained" } }} />
+    </Step>
+    <Step name="advance-fcv-on-7">
+      <Run command="lando app:config:set services.db.image mongo:7.0" />
+      <Run command="lando start" />
+      <Verify command={`lando mongosh --quiet --eval 'print([db.version(), db.adminCommand({ getParameter: 1, featureCompatibilityVersion: 1 }).featureCompatibilityVersion.version, db.notes.findOne({_id: "fcv"}).value].join(" "))'`} expect={{ stdout: { regex: "7[.]0[.][0-9]+ 6[.]0 retained" } }} />
+      <Run command={`lando mongosh --quiet --eval 'db.adminCommand({ setFeatureCompatibilityVersion: "7.0", confirm: true })'`} />
+      <Verify command={`lando mongosh --quiet --eval 'print([db.version(), db.adminCommand({ getParameter: 1, featureCompatibilityVersion: 1 }).featureCompatibilityVersion.version, db.notes.findOne({_id: "fcv"}).value].join(" "))'`} expect={{ stdout: { regex: "7[.]0[.][0-9]+ 7[.]0 retained" } }} />
+    </Step>
+    <Step name="verify-8">
+      <Run command="lando app:config:set services.db.image mongo:8.0" />
+      <Run command="lando start" />
+      <Verify command={`lando mongosh --quiet --eval 'print([db.version(), db.adminCommand({ getParameter: 1, featureCompatibilityVersion: 1 }).featureCompatibilityVersion.version, db.notes.findOne({_id: "fcv"}).value].join(" "))'`} expect={{ stdout: { regex: "8[.]0[.][0-9]+ 7[.]0 retained" } }} />
     </Step>
     <Step name="cleanup"><Cleanup /><Run command="lando destroy -y --volumes" /></Step>
   </Scenario>

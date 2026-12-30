@@ -17,7 +17,7 @@ const plan = planWith({
 });
 
 test.each([true, false])(
-  "build output is masked with the invocation's host environment (service=%s)",
+  "build output is masked with the invocation's host environment (service=%p)",
   async (service) => {
     // Given: a host environment that differs from this process.
     const hostEnv = {
@@ -27,8 +27,9 @@ test.each([true, false])(
     };
     const register = registerBuildRedaction(plan).pipe(Effect.provideService(HostEnvironment, hostEnv));
     // When
+    const registry = service ? makeRedactionService() : undefined;
     const { redactor, payloadValues } = await Effect.runPromise(
-      service ? register.pipe(Effect.provideService(RedactionService, makeRedactionService())) : register,
+      registry ? register.pipe(Effect.provideService(RedactionService, registry)) : register,
     );
     // Then
     const text = `${providerId} root admin s3cr3t-value proxy-canary`;
@@ -37,5 +38,10 @@ test.each([true, false])(
     const payload = createPayloadRedactor(payloadValues);
     const bytes = Buffer.concat([payload.write(new TextEncoder().encode(text)), payload.flush()]);
     expect(bytes.toString()).toBe(expected);
+    if (registry) {
+      // Later diagnostics receive no build options and depend on the registration alone.
+      const diagnostics = await Effect.runPromise(registry.forProfile("secrets"));
+      expect(diagnostics.redactString("build proxy-canary")).toBe("build [redacted]");
+    }
   },
 );

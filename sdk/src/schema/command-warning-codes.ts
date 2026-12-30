@@ -366,6 +366,12 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_ENV_FILE_WAITING: {
+    summary: "An env file is a named pipe, and the program that writes it has not written it yet.",
+    remediation: "Unlock the password manager that writes the file, or start the program that does.",
+    context: { file: "Path of the env file." },
+    owner: "@lando/engine",
+  },
   LANDO_EVENTS_SKIPPED: {
     summary: "Lando could not load the app's Landofile events during teardown.",
     remediation: "Check the reported reason and the Landofile at the recorded app root.",
@@ -460,6 +466,17 @@ export const COMMAND_WARNING_CODES = {
         "Comma-separated global Git ignore rules Lando could not apply and that must be added to `targetPath` by hand.",
     },
     owner: "@lando/core",
+  },
+  LANDO_GIT_WORKTREE_FILTERS_SKIPPED: {
+    summary:
+      "Lando skipped Git checkout filters that tracked files in the new worktree may need. Git LFS files may contain pointers instead of their contents.",
+    remediation:
+      "If the app needs those files, prepare and verify a separate linked worktree with Git in a trusted repository, then use `lando worktree:create <name> --adopt --path <dir>`.",
+    context: {
+      reason:
+        "Whether tracked files select a configured checkout filter (`matched`) or Git could not verify which files use filters (`unverified`).",
+    },
+    owner: "@lando/engine",
   },
   LANDO_GIT_WORKTREE_UNLISTED: {
     summary:
@@ -586,19 +603,6 @@ export const COMMAND_WARNING_CODES = {
       service: "Affected service.",
       built: "Package manager in the built service.",
       declared: "Package manager currently selected.",
-    },
-    owner: "@lando/engine",
-  },
-  LANDO_NONROOT_LOW_PORT_UNVERIFIED: {
-    summary: "Lando cannot verify that the service account may bind a declared low container port.",
-    remediation:
-      "Use an unprivileged listen port or verify that the runtime allows the account to bind this port.",
-    context: {
-      service: "Affected service.",
-      provider: "Runtime provider.",
-      user: "Configured container account.",
-      port: "Container listen port.",
-      policy: "Low-port permission policy, reported as unknown because Lando did not verify it.",
     },
     owner: "@lando/engine",
   },

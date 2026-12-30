@@ -184,7 +184,7 @@ Your development rows are still there.
       <Run command="lando start" />
       <Verify file="laravel-existing/.env" expect={{ regex: "^APP_NAME=Laravel\nAPP_ENV=local\nAPP_KEY=\n\nDB_CONNECTION=sqlite\n# DB_HOST=127[.]0[.]0[.]1\n# DB_PORT=3306\n# DB_DATABASE=laravel\n# DB_USERNAME=root\n# DB_PASSWORD=\n\n# >>> lando:dotenv >>>\n# Lando rewrites[^\n]*\nDB_CONNECTION=mysql\nDB_DATABASE=laravel-existing\nDB_HOST=database\nDB_PORT=3306\nDB_USERNAME=lando\n# <<< lando:dotenv <<<\n$" }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { not: { regex: "\"environment\":\\s*\\{[^}]*\"DB_(CONNECTION|HOST|PORT|DATABASE|USERNAME)\"" } } }} />
-      <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"worker\":\\s*\\{[\\s\\S]*?\"environment\":\\s*\\{\\s*\"DB_PASSWORD\":" } }} />
+      <Verify command={`lando info --create-config --jq '.result.services[] | select(.service == "worker") | [.createConfig.environment[].name | select(startswith("DB_"))] | join(",")'`} expect={{ stdout: "DB_PASSWORD\n" }} />
     </Step>
     <Step name="no-shadow-warning">
       <Verify command="lando restart --format=json" expect={{ stdout: { regex: "\"ok\":\\s*true", not: { regex: "LANDO_PHPUNIT_ENV_SHADOWED" } } }} />

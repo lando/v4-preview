@@ -21,6 +21,7 @@
     ".": "./src/paths.ts",
     "./account-database": "./src/account-database.ts",
     "./exclusion-matcher": "./src/exclusion-matcher.ts",
+    "./executable": "./src/executable.ts",
     "./host-directory": "./src/host-directory.ts",
     "./overlay": "./src/overlay.ts",
     "./config-sources": "./src/config-sources.ts",
