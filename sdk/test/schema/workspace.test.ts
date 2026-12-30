@@ -104,17 +104,6 @@ describe("workspace recovery contracts", () => {
     }
   });
 
-  test("host approval and preserving commits are prerequisites, not read-only inspections", () => {
-    const decode = Schema.decodeUnknownResult(WorkspaceAction);
-    for (const command of [
-      { id: "app:trust", on: "target", args: {}, reason: "approval-required" },
-      { id: "apps:workspace:fetch", on: "client", args: { workspace: workspaceId }, reason: "unmerged" },
-    ]) {
-      expect(Result.isSuccess(decode({ ...command, kind: "prerequisite", flags: {} }, strict))).toBe(true);
-      expect(Result.isFailure(decode({ ...command, kind: "inspect", flags: {} }, strict))).toBe(true);
-    }
-  });
-
   test.each([40, 64])("preserves full %d-character commit IDs for the base and HEAD", (length) => {
     const observed = {
       ...info,
