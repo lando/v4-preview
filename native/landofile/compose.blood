@@ -331,7 +331,7 @@ priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, fil
         root: folder.clone(),
         file: file.clone(),
         origins,
-        pending: sites.pending,
+        pending: settled_sites(doc, ordered, scope, sites)?,
         environment: sites.environment,
         sources,
         dependencies: deps,

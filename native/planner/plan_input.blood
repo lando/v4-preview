@@ -18,6 +18,8 @@ pub struct FileFact {
     pub present: bool = false,
     pub text: str = "",
     pub sha256: str = "",
+    // The names in a directory.
+    pub entries: Option<Vec<str>> = .None,
 }
 
 @derive(std.Json)
@@ -114,11 +116,13 @@ pub struct ServiceConfig {
     pub package_root: Option<str> = .None,
     @std.Json(rename: "packageCache")
     pub package_cache: Option<bool> = .None,
-    pub globals: Vec<std.json.Value> = [],
+    pub globals: Option<std.json.Value> = .None,
     pub storage: Vec<std.json.Value> = [],
     @std.Json(rename: "extraArgs")
     pub extra_args: Vec<std.json.Value> = [],
     pub tls: Option<std.json.Value> = .None,
+    @std.Json(rename: "outboundProxy")
+    pub outbound_proxy: Option<std.json.Value> = .None,
     pub ini: Option<std.json.Value> = .None,
     pub extensions: Vec<std.json.Value> = [],
     pub xdebug: Option<std.json.Value> = .None,
@@ -166,18 +170,14 @@ pub struct PlanConfig {
 
 // Fills in the app's name and the router's domain, which every other setting may
 // quote. Text a run evaluates keeps its expressions.
-pub fn identity_scoped(loaded: landofile.LoadScoped) -> std.json.Value {
-    let slug = normalize_app_slug(object_str(loaded.document, "name") ?? "", loaded.root)
+pub fn identity_scoped(loaded: landofile.LoadScoped) -> std.Result<std.json.Value, Issue> {
+    let scope = app_scope(loaded.document, normalize_app_slug(object_str(loaded.document, "name") ?? "", loaded.root))
     let out = loaded.document.clone()
     for site in loaded.pending {
-        if is_invocation_site(site) { continue }
-        let .Some(.Str { value: text }) = value_at(out, site.destination) else { continue }
-        for (name, value) in [("app.name", slug.clone()), ("app.slug", slug.clone()), ("router.defaultDomain", "lndo.site")] {
-            for spelling in ["{{ ${name} }}", "{{${name}}}"] { text = text.replace(spelling, value) }
-        }
-        out = replace_at(out, site.destination, json_str(text))
+        if is_invocation_site(site) || reads_scope(site, "services") || reads_scope(site, "service") || reads_scope(site, "env") && is_command_path(site.destination) { continue }
+        out = replace_at(out, site.destination, read_setting(scope, path_words(site.destination), site.template, false)?)
     }
-    out
+    .Ok(out)
 }
 
 // The settings families read, out of a document the loader accepted.
@@ -250,11 +250,6 @@ fn language_type(image: str, repository: str, language: str) -> Option<str> {
 
 pub fn service_reference(config: ServiceConfig) -> str {
     config.r#type.clone() ?? "lando"
-}
-
-// A resolved expression leaves only route/service templates in authored strings.
-pub fn apply_service_template(text: str, port: u64) -> str {
-    text.replace("{{ service.port }}", "${port}")
 }
 
 pub fn validation_issue(path: Vec<str>, message: str, remediation: str) -> Issue {

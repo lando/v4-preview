@@ -295,37 +295,37 @@ fn replace_at(value: std.json.Value, path: [landofile.PathPart], next: std.json.
 }
 
 // Fills in what planning knows, such as a database port or user name.
-pub fn evaluate_command_text(document: Document, pending: Vec<landofile.Site>, drafts: Vec<ServiceDraft>, facts: Map<str, ServiceFacts>, recipe: Map<str, str>) -> std.Result<Document, Issue> {
+pub fn evaluate_command_text(document: Document, pending: Vec<landofile.Site>, scope: ReadScope) -> std.Result<Document, Issue> {
     let out = document.clone()
     for site in pending {
-        if !is_command_path(site.destination) || is_invocation_site(site) || drafts.is_empty() { continue }
+        if !is_command_path(site.destination) || is_invocation_site(site) { continue }
         let words = path_words(site.destination)
-        let .Some(text) = string_at(out, site.destination) else { continue }
-        let value = eval_env_template(text, drafts[0], facts, recipe, words)?
-        if !(value is .String { .. }) && !words.contains("env") { return .Err(unsupported_setting(words)) }
-        let next = env_value_to_json(value)
+        if string_at(out, site.destination) is .None { continue }
+        // An approval would show that the text came from the user's environment.
+        if reads_scope(site, "env") { return .Err(unsupported_setting(words)) }
+        let next = read_setting(scope, words, site.template, words.contains("env"))?
         if words[0] == "events" { out.events = .Some(replace_at(out.events ?? json_null(), site.destination[1..], next)) }
         else if out.tooling.lookup(words[1]) is .Some(task) { out.tooling.insert(words[1].clone(), replace_at(task, site.destination[2..], next)) }
     }
     .Ok(out)
 }
 
-// A secret or shell form the loader leaves in a command is no site it reports.
-fn refuse_unread_text(value: std.json.Value, path: Vec<landofile.PathPart>, sites: Set<str>) -> std.Result<(), Issue> {
+// The loader leaves a secret reference in a command as written, and reports no site for it.
+fn refuse_command_secrets(value: std.json.Value, path: Vec<landofile.PathPart>, sites: Set<str>) -> std.Result<(), Issue> {
     match value {
         .Str { value: text } => {
-            if (text.contains("{{") || text.contains("$${")) && !sites.contains(landofile.format_path(path)) {
+            if text.contains("$${secret:") && !sites.contains(landofile.format_path(path)) {
                 return .Err(unsupported_setting(path_words(path)))
             }
         },
         .Object { keys, values } => {
             let names = keys.view_of()
             let entries = values.view_of()
-            for i in 0..names.len() { refuse_unread_text(entries[i], child_path(path, .Key(names[i].clone())), sites)? }
+            for i in 0..names.len() { refuse_command_secrets(entries[i], child_path(path, .Key(names[i].clone())), sites)? }
         },
         .List { items } => {
             let entries = items.view_of()
-            for i in 0..entries.len() { refuse_unread_text(entries[i], child_path(path, .Index(i)), sites)? }
+            for i in 0..entries.len() { refuse_command_secrets(entries[i], child_path(path, .Index(i)), sites)? }
         },
         _ => {},
     }
@@ -347,8 +347,8 @@ pub fn invocation_authority_value(document: Document, loaded: landofile.LoadScop
     let sites = commands.filter { site => is_invocation_site(site) }
     let read = Set.new<str>()
     for site in sites { read.insert(landofile.format_path(site.destination)) }
-    refuse_unread_text(json_map(document.tooling), [.Key("tooling")], read)?
-    if document.events is .Some(events) { refuse_unread_text(events, [.Key("events")], read)? }
+    refuse_command_secrets(json_map(document.tooling), [.Key("tooling")], read)?
+    if document.events is .Some(events) { refuse_command_secrets(events, [.Key("events")], read)? }
     let run: Vec<std.json.Value> = []
     for site in ordered_sites(sites, tooling) {
         // The run would need the value itself.

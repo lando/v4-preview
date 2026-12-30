@@ -18,7 +18,7 @@ pub fn plan_app(loaded: landofile.LoadScoped, move facts: HostFacts, move config
 
 ## Service family author guide
 
-Settled core shape (php/data CORE is in the trunk): `ServiceDraft` carries `planned_port: Option<plan.Port>`, `readiness`/`readiness_source`, `log_sources: Vec<LogSource>`, `certs`, build-step `user`/`acquisitions`/`depends_on`/`build_key_inputs`, tooling `user`/`dir`/`env`, `normalized_environment`, and `generated_certificate_port`. `assemble_plan` evaluates `{{ services.* }}` env facts, then `declare_app_endpoints`, then routes (HTTPS backends get mkcert TLS + internal alias), then app features, then `finalize_service`. Families register in `builtin_families` only and must not edit `assemble_plan`, `draft`, `finalize`, `finalize_helpers`, or `plan_input`.
+Settled core shape (php/data CORE is in the trunk): `ServiceDraft` carries `planned_port: Option<plan.Port>`, `readiness`/`readiness_source`, `log_sources: Vec<LogSource>`, `certs`, build-step `user`/`acquisitions`/`depends_on`/`build_key_inputs`, tooling `user`/`dir`/`env`, `normalized_environment`, and `generated_certificate_port`. `assemble_plan` first resolves the services without the settings that read another service, takes the ports, credentials and URLs from that, writes those settings into the document and resolves again. Then come `declare_app_endpoints`, then routes (HTTPS backends get mkcert TLS + internal alias), then app features, then `finalize_service`. Families register in `builtin_families` only and must not edit `assemble_plan`, `draft`, `finalize`, `finalize_helpers`, or `plan_input`.
 
 A service family is one file plus one registration entry. Do not edit the draft, shared features or app assembly to add a family.
 
@@ -57,14 +57,19 @@ After family resolution and feature application, `assemble_plan.blood` derives r
 | Top-level `configs` and the files services mount from them | `config_grants.blood` |
 | Top-level `secrets`, secret grants and `*_FILE` variables | `secret_files.blood` |
 | App networks, aliases and the DNS and container names they claim | `service_networks.blood`, `networks.blood` |
+| Files and directories `configFiles` puts at a daemon's config path | `config_files.blood` |
+| Inherited proxy and CA certificates, and `NO_PROXY` | `network_trust.blood` |
 | Compose builds, `build` scripts, `pull_policy`, prepare jobs | `image_builds.blood` |
-| Which services an expression may read | `service_references.blood` |
+| Which services and own facts an expression may read | `service_references.blood` |
+| The value of an expression planning can settle | `service_expressions.blood` |
 | Expressions a run reads, and the environment values an approval shows | `invocation_sites.blood` |
 | Event steps | `app_events.blood` |
 
 A setting or value no rule covers is refused by name. Nothing is skipped.
 
-Planning reads no files. For each path a mount excludes, the caller passes a `PlanConfig.files` entry under the path relative to the app root, with `present` true when a file is there or above it. It does the same for each file a top-level config names, under the absolute path when that is outside the app. Without its entry the plan is refused. The caller also asks for host approval: a bind mount outside the app plans like any other.
+Planning reads no files. For each path a mount excludes, the caller passes a `PlanConfig.files` entry under the path relative to the app root, with `present` true when a file is there or above it. It does the same for each file a top-level config names, under the absolute path when that is outside the app. For each path in a service's `configFiles` it passes the SHA-256 of a file, or the `entries` of a directory and an entry for each path below it. Without its entry the plan is refused. The caller also asks for host approval: a bind mount outside the app plans like any other.
+
+A proxy or CA certificate from Lando's own config or environment is not an input yet. Until it is, a caller that has one must not use this plan for a service that inherits it.
 
 ## Checks
 

@@ -61,29 +61,37 @@ fn compose_extension(ctx: PlannerContext, service: std.json.Value, mut draft: Se
     .Ok(())
 }
 
+// The realtime signals count from 34 to 64. The helper keeps CHLD and URG for
+// itself, and the kernel's 32 and 33 never reach it.
 fn helper_can_deliver(signal: str) -> bool {
-    let name = std.text.ascii_upper_str(signal.trim())
-    match if name.starts_with("SIG") { name[3..].clone() } else { name } {
+    let text = std.text.ascii_upper_str(signal.trim())
+    if !text.is_empty() && std.text.is_ascii_digit(text.byte(0)) {
+        let number = std.num.parse_u64(text) ?? 0
+        return number >= 1 && number <= 64 && !(number == 17 || number == 23 || number == 32 || number == 33)
+    }
+    let name = if text.starts_with("SIG") { text[3..].clone() } else { text }
+    if name.starts_with("RTMIN+") || name.starts_with("RTMAX-") {
+        let offset = name[6..].clone()
+        return offset.len() < 3 && (std.num.parse_u64(offset) ?? 64) <= 30
+    }
+    match name {
         "HUP" | "INT" | "QUIT" | "ILL" | "TRAP" | "ABRT" | "IOT" | "BUS" | "FPE" | "KILL" | "USR1" | "SEGV" | "USR2" | "PIPE" | "ALRM" | "TERM" |
-        "STKFLT" | "CONT" | "STOP" | "TSTP" | "TTIN" | "TTOU" | "XCPU" | "XFSZ" | "VTALRM" | "PROF" | "WINCH" | "IO" | "POLL" | "PWR" | "SYS" => true,
+        "STKFLT" | "CONT" | "STOP" | "TSTP" | "TTIN" | "TTOU" | "XCPU" | "XFSZ" | "VTALRM" | "PROF" | "WINCH" | "IO" | "POLL" | "PWR" | "SYS" | "RTMIN" | "RTMAX" => true,
         _ => false,
     }
 }
 
-// Lando's helper, not the engine, stops a command it supervises. It takes a
-// signal's number too, which this planner does not translate.
+// Lando's helper, not the engine, stops a command it supervises.
 fn check_supervised_stop(draft: ServiceDraft) -> std.Result<(), Issue> {
     let .Some(compose) = draft.extensions.lookup("compose") else { return .Ok(()) }
-    let owner = store_owner(draft)
     if object_str(compose, "stop_signal") is .Some(signal) && !helper_can_deliver(signal) {
-        let path: Vec<str> = ["services", owner.clone(), "stop_signal"]
-        if (std.num.parse_u64(signal.trim()) ?? 0) > 0 || signal.contains("RTM") { return .Err(unsupported_setting(path)) }
+        let path: Vec<str> = ["services", stop_field_owner(draft, "stop_signal"), "stop_signal"]
         return .Err(validation_issue(path, "Lando cannot deliver ${signal} to a supervised service as its stop signal.",
             "Use a signal name such as SIGTERM or SIGUSR1, or remove the key to use SIGTERM."))
     }
     if object_field(compose, "stop_grace_period") is .Some(period) {
         let too_long = SUPERVISED_GRACE_MAX + 1
-        if (if period is .Number { value } { std.num.parse_u64(value.text) ?? too_long } else { too_long }) >= too_long { return .Err(unsupported_setting(["services", owner, "stop_grace_period"])) }
+        if (if period is .Number { value } { std.num.parse_u64(value.text) ?? too_long } else { too_long }) >= too_long { return .Err(unsupported_setting(["services", stop_field_owner(draft, "stop_grace_period"), "stop_grace_period"])) }
     }
     .Ok(())
 }

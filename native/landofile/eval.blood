@@ -350,6 +350,34 @@ priv fn eval_value(expr: Expr, scope: Scope, optional: bool) -> std.json.Value f
     }
 }
 
+// Puts in each environment variable that is set. What reads the rest of the
+// expression need not know the environment.
+pub fn fill_environment(tpl: Template, scope: Scope) -> Template fails { Error } {
+    let pieces: Vec<Piece> = []
+    for piece in tpl.pieces { pieces.push(if piece is .Code(expr) { .Code(filled(expr, scope)?) } else { piece.clone() }) }
+    Template { whole: tpl.whole, pieces }
+}
+
+priv fn filled(expr: Expr, scope: Scope) -> Expr fails { Error } {
+    match expr {
+        .Literal(_) => expr.clone(),
+        .Path { head, segs } => {
+            if head == "env" { return if walk_path(scope, head, segs)? is .Some(value) { .Literal(value) } else { expr.clone() } }
+            let next: Vec<Seg> = []
+            for seg in segs { next.push(if seg is .Dyn(inner) { .Dyn(std.Box.new(filled(std.Box.get(inner), scope)?)) } else { seg.clone() }) }
+            .Path { head: head.clone(), segs: next }
+        },
+        .Call { callee, args } => {
+            let values: Vec<Expr> = []
+            for arg in args { values.push(filled(arg, scope)?) }
+            .Call { callee: callee.clone(), args: values }
+        },
+        .Cond { pred, yes, no } => .Cond {
+            pred: std.Box.new(filled(std.Box.get(pred), scope)?), yes: std.Box.new(filled(std.Box.get(yes), scope)?), no: std.Box.new(filled(std.Box.get(no), scope)?),
+        },
+    }
+}
+
 pub fn eval_template(tpl: Template, scope: Scope) -> std.json.Value fails { Error } {
     if tpl.whole && tpl.pieces.len() == 1 {
         if tpl.pieces[0] is .Code(expr) { return eval_expr(expr, scope)? }

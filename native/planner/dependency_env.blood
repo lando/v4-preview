@@ -121,38 +121,14 @@ fn dep_build_json(context: str, args: Option<Map<str, str>>, target: Option<str>
     json_object(fields)
 }
 
-fn dep_step_json(step: BuildStepSpec, default_user: str) -> std.json.Value {
-    let fields = Vec.new<(str, std.json.Value)>()
-    fields.push(("id", json_str(step.id)))
-    fields.push(("phase", json_str(step.phase)))
-    let command = match step.command {
-        .Argv { value } => json_str_array(value),
-        .Shell { value } => json_str(value),
-    }
-    fields.push(("command", command))
-    match step.advisory {
-        .Some(advisory) => fields.push(("advisory", json_object([
-            ("code", json_str(advisory.code)),
-            ("message", json_str(advisory.message)),
-            ("remediation", json_str(advisory.remediation)),
-        ]))),
-        .None => {},
-    }
-    match step.build_key_inputs {
-        .Some(inputs) => fields.push(("buildKeyInputs", json_map(inputs))),
-        .None => {},
-    }
-    let user = match step.user { .Some(value) => value, .None => default_user }
-    fields.push(("user", json_str(user)))
-    json_object(fields)
-}
-
 fn dep_artifact_key(draft: ServiceDraft) -> std.json.Value {
     let default_user = match draft.user.clone() { .Some(user) => user, .None => "root" }
     let steps = Vec.new<std.json.Value>()
     for step in draft.build_steps.clone() {
         if step.phase != "build" { continue }
-        steps.push(dep_step_json(step, default_user))
+        let keyed = step.clone()
+        keyed.user = .Some((step.user ?? default_user).clone())
+        steps.push(build_step_value(keyed))
     }
     json_object([
         ("base", dep_artifact_json(draft.artifact.clone())),
@@ -182,7 +158,11 @@ pub fn prepare_dependency_environments(ctx: PlannerContext, mut drafts: Vec<Serv
         let path_base = Vec.new<str>()
         path_base.push("services")
         path_base.push(draft.name.clone())
+        // Only files of this app can be installed for it.
+        if app.source != ctx.app_root && !below(ctx.app_root, app.source) { continue }
+        let source = if app.source == ctx.app_root { "" } else { app.source[ctx.app_root.len() + 1..].clone() }
         let project = resolve_project_user(ctx, draft)?.user
+        let kept = authored_mounts(ctx, draft)?
         for intent in draft.dependency_environments.clone() {
             let target = intent.target.clone()
             let clean = !target.contains("//") && target.starts_with("/")
@@ -192,31 +172,20 @@ pub fn prepare_dependency_environments(ctx: PlannerContext, mut drafts: Vec<Serv
                     "Invalid dependency environment target ${target}.",
                     "Declare a canonical target below the app mount."))
             }
-            let exists = false
-            for mount in draft.mounts.clone() {
-                let mount_target = match mount {
-                    .Bind { value } => value.target.clone(),
-                    .Volume { value } => value.target.clone(),
-                    .Tmpfs { value } => value.target.clone(),
-                    .Inline { value } => value.target.clone(),
-                }
-                if mount_target == target { exists = true }
-            }
-            if exists {
+            // The author keeps this directory somewhere else.
+            if has_mount_target(kept, target) { continue }
+            if draft.mounts.any({ mount => mount_target(mount) == target }) || draft.stores.any({ store => store.target == target }) {
                 return .Err(validation_issue(path_base.clone(),
                     "Another feature already mounts ${target}.",
                     "Choose a distinct target for the dependency environment."))
             }
             let owner = if project is .Some(user) { "${user.uid}:${user.gid}" } else { draft.user ?? "root" }
-            let source = if app.source == ctx.app_root { "" } else if app.source.starts_with("${ctx.app_root}/") {
-                app.source["${ctx.app_root}/".len()..app.source.len()].clone()
-            } else { ".." }
-            let artifact_sha = sha256_hex(canonical_json(dep_artifact_key(draft.clone())))
-            let key_value = dep_build_key(intent.kind.clone(), intent.identity.clone(), target.clone(), source.clone(), owner.clone(), artifact_sha,
+            let artifact_sha = sha256_hex(canonical_json(dep_artifact_key(draft)))
+            let key_value = dep_build_key(intent.kind, intent.identity, target, source, owner, artifact_sha,
                 if project is .Some(_) { .Some("keep-id") } else { .None },
                 object_field(draft.extensions.lookup("compose") ?? json_null(), "platform") ?? json_null())
-            let key = canonical_json(key_value.clone())
-            let digest = sha256_hex(key.clone())
+            let key = canonical_json(key_value)
+            let digest = sha256_hex(key)
             let store = "lando-${segment(ctx.data_slug, 58)}--env--${segment(intent.kind, 32)}-${digest[0..16]}"
             let found: Option<u64> = .None
             for gi in 0..groups.len() {
@@ -297,6 +266,8 @@ fn mount_target_of(mount: plan.MountPlan) -> str {
     }
 }
 
+fn is_derived(service: plan.ServicePlan) -> bool { (service.provenance ?? Map.new<str, std.json.Value>()).contains("derivedFrom") }
+
 fn dep_service_app_bind(service: plan.ServicePlan) -> Option<plan.BindMountPlan> {
     for mount in service.mounts.clone() {
         if mount is .Bind { value } {
@@ -307,21 +278,7 @@ fn dep_service_app_bind(service: plan.ServicePlan) -> Option<plan.BindMountPlan>
 }
 
 fn dep_build_steps_with_user(step: std.json.Value, default_user: str) -> std.json.Value {
-    let .Object { keys, values } = step else { return step.clone() }
-    let ks = keys.view_of()
-    let vs = values.view_of()
-    let fields = Vec.new<(str, std.json.Value)>()
-    let has_user = false
-    for i in 0..ks.len() {
-        if ks[i] == "user" {
-            fields.push(("user", json_str(default_user)))
-            has_user = true
-        } else {
-            fields.push((ks[i].clone(), vs[i].clone()))
-        }
-    }
-    if !has_user { fields.push(("user", json_str(default_user))) }
-    json_object(fields)
+    if object_field(step, "user") is .Some(_) { step.clone() } else { json_replace_field(step, "user", json_str(default_user)) }
 }
 
 fn dep_route_host_keys(service: plan.ServicePlan) -> Vec<str> {
@@ -348,10 +305,12 @@ pub fn finish_dependency_environments(ctx: PlannerContext, groups: Vec<DepEnvGro
         counts.insert(group.kind.clone(), current + 1)
     }
     for group in groups {
-        let names = group.members.clone()
-        names.sort()
-        if names.len() == 0 { continue }
-        let first = names[0].clone()
+        let members = group.members.clone()
+        members.sort()
+        // A `from:` worker leaves the job with the service it copies.
+        let .Some(first) = members.find({ name => services.lookup(name) is .Some(member) && !is_derived(member) }) else { continue }
+        let names: Vec<str> = [first.clone()]
+        for name in members { if name != first { names.push(name.clone()) } }
         let .Some(rep) = services.lookup(first.clone()) else { continue }
         let .Some(app_bind) = dep_service_app_bind(rep.clone()) else { continue }
         let count = counts.lookup(group.kind.clone()) ?? 1u64

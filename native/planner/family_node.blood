@@ -51,9 +51,66 @@ fn apply_node_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
         keep_alive: if keep_alive { .Some(.Yes) } else { .None },
         variables: ["PORT"],
     } })
-    let authored_user: Option<str> = match draft.config.user { .Some(value) => .Some(value.clone()), .None => .None }
-    if authored_user is .Some(user) { draft.user = .Some(user.clone()) }
+    if draft.config.user is .Some(user) { draft.user = .Some(user.clone()) }
+    if draft.config.globals is .Some(globals) && npm_globals_step(draft.name, globals) is .Ok(.Some(step)) { add_build_step(mut draft, step) }
     add_endpoint(mut draft, EndpointSpec { protocol: "http", port, name: draft.name.clone(), primary: true })
+}
+
+fn is_package_segment(text: str) -> bool {
+    if text.is_empty() || text.starts_with(".") || text.starts_with("_") { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if !(c >= 97 && c <= 122) && !std.text.is_ascii_digit(c) && c != 45 && c != 46 && c != 95 && c != 126 { return false }
+    }
+    true
+}
+
+fn is_npm_name(name: str) -> bool {
+    if name.len() > 214 { return false }
+    let slash = name.find("/") ?? 0
+    if !name.starts_with("@") || slash == 0 { return is_package_segment(name) }
+    is_package_segment(name[1..slash]) && is_package_segment(name[slash + 1..])
+}
+
+fn is_npm_version(version: str) -> bool {
+    if version.is_empty() || version.len() > 128 { return false }
+    for i in 0..version.len() {
+        if !std.text.is_ascii_alnum(version.byte(i)) && !".^~<>=*|+ -".contains(version[i..i + 1]) { return false }
+    }
+    true
+}
+
+// Packages from `globals` go into the image. The accepted names and versions
+// hold no character a shell reads.
+fn npm_globals_step(service: str, globals: std.json.Value) -> std.Result<Option<BuildStepSpec>, Issue> {
+    let path: Vec<str> = ["services", service.clone(), "globals"]
+    let .Object { keys, values } = globals else {
+        return .Err(validation_issue(path, "Unsupported npm globals ${globals.encode()}.",
+            "Set globals to a map of package name to version specifier, for example globals: { yarn: \"1.22.4\" }."))
+    }
+    let names = keys.view_of()
+    let versions = values.view_of()
+    let packages: Vec<(str, str)> = []
+    for i in 0..names.len() {
+        if !is_npm_name(names[i]) {
+            return .Err(validation_issue(append_str_path(path, names[i]), "Unsupported npm package \"${names[i]}\".", "Use a published package name such as yarn or @angular/cli."))
+        }
+        let version = if versions[i] is .Str { value } { value.clone() } else { "" }
+        if !is_npm_version(version) {
+            return .Err(validation_issue(append_str_path(path, names[i]), "Unsupported npm version specifier ${versions[i].encode()} for \"${names[i]}\".",
+                "Use a version, range, or dist-tag such as \"1.22.4\", \"^17.0.0\", or \"latest\"."))
+        }
+        packages.push((names[i].clone(), version))
+    }
+    if packages.is_empty() { return .Ok(.None) }
+    let sorted = php_sorted_package_pairs(packages)
+    let words = sorted.map { entry => "'${entry.0}@${entry.1}'" }
+    let inputs = Map.new<str, std.json.Value>()
+    inputs.insert("globals", json_array(sorted.map { entry => json_array([json_str(entry.0), json_str(entry.1)]) }))
+    .Ok(.Some(BuildStepSpec {
+        id: "service-lando.node:globals", phase: "build", user: .Some("root"), build_key_inputs: .Some(inputs),
+        command: shell_command("set -eux && npm install -g --force --no-fund --no-audit ${std.text.join(words, " ")}"),
+    }))
 }
 
 fn app_mount_disabled_for_node(config: ServiceConfig) -> bool {
@@ -179,6 +236,7 @@ fn node_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
             "Service ${draft.name} owns its toolchain through a custom image or build, so packageCache is not allowed.",
             "Remove packageCache or use a catalog Node type."))
     }
+    if draft.config.globals is .Some(globals) { let _ = npm_globals_step(draft.name, globals)? }
     add_launcher(mut draft, node_local_launcher())
     if stock {
         add_launcher(mut draft, node_install_run_launcher())
@@ -202,7 +260,7 @@ fn node_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     .Ok(())
 }
 
-fn node_claims() -> Vec<str> { ["packageCache"] }
+fn node_claims() -> Vec<str> { ["packageCache", "globals"] }
 
 pub fn node_family() -> Family {
     Family { id: "node", base: "lando", claims: node_claims, resolve: node_family_resolve }

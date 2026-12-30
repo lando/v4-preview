@@ -158,6 +158,8 @@ priv fn shell_error(node: config.Node, path: Vec<PathPart>, name: str, operator:
 // environment, which an approval shows.
 priv struct Sites {
     pending: Vec<Site> = [],
+    // The authored node each pending site came from.
+    sources: Vec<u64> = [],
     environment: Vec<Site> = [],
 }
 
@@ -240,8 +242,42 @@ priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<P
             return id
         }
     }
+    // An approval shows what a command takes from the environment, so its site keeps those reads.
+    if path_key_at(path, 0) != "tooling" && path_key_at(path, 0) != "events" { site.template = fill_environment(tpl, scope)? }
     sites.pending.push(site)
+    sites.sources.push(node.written ?? id)
     id
+}
+
+// Decoding a service moves a shorthand's text, such as a probe's command, to
+// where its full form keeps it. Its site follows.
+priv fn settled_sites(doc: config.Document, root: u64, scope: Scope, sites: Sites) -> Vec<Site> fails { Error } {
+    let out: Vec<Site> = []
+    for i in 0..sites.pending.len() {
+        let site = sites.pending[i].clone()
+        if path_key_at(site.destination, 0) == "services" && site.destination.len() > 2 {
+            let at = root
+            for part in site.destination[0..3] { if part is .Key(name) { at = doc.get(at, name) ?? at } }
+            let found: Vec<(Vec<PathPart>, str)> = []
+            moved_texts(doc, at, site.destination[0..3].to_vec(), sites.sources[i], mut found)
+            if found.len() == 1 && !path_eq(found[0].0, site.destination) {
+                site.destination = found[0].0.clone()
+                site.template = fill_environment(parse_template(found[0].1)?, scope)?
+            }
+        }
+        out.push(site)
+    }
+    out
+}
+
+priv fn moved_texts(doc: config.Document, id: u64, path: Vec<PathPart>, source: u64, mut found: Vec<(Vec<PathPart>, str)>) {
+    let node = doc.nodes[id]
+    if node.kind == .String && (node.written ?? id) == source && has_opener(node.text) { found.push((path.clone(), node.text.clone())) }
+    for i in 0..node.children.len() {
+        let next = path.clone()
+        next.push(if node.kind == .Object { .Key(node.keys[i].clone()) } else { .Index(i) })
+        moved_texts(doc, node.children[i], next, source, mut found)
+    }
 }
 
 priv fn eval_sites(mut doc: config.Document, id: u64, scope: Scope, path: Vec<PathPart>, written: Map<u64, Written>, mut sites: Sites, mut issues: Vec<Error>) -> u64 fails { Error } {

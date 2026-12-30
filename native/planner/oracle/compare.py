@@ -48,7 +48,7 @@ def diff_paths(expected, actual, diffs, path="", show=8):
 def project_files(root, document=None):
     files = {}
     services = list((document or {}).get("services", {}).values())
-    config = [path for service in services for path in (service.get("configFiles") or {}).values() if path]
+    config = [os.path.normpath(path) for service in services for path in (service.get("configFiles") or {}).values() if path]
     for service in services:
         # A file at or above an excluded path keeps its host copy, so planning asks about each one.
         binds = [("", service["appMount"])] if isinstance(service.get("appMount"), dict) else []
@@ -62,6 +62,11 @@ def project_files(root, document=None):
         if entry.get("file"):
             path = os.path.normpath(Path(root) / re.sub(r"^~(?=/|$)", HOST["home"], entry["file"]))
             files[os.path.relpath(path, root) if path.startswith(f"{root}/") else path] = {"present": os.path.isfile(path)}
+    for name in config:
+        for directory, folders, names in os.walk(Path(root) / name):
+            at = os.path.relpath(directory, root)
+            files[at] = {"present": False, "entries": sorted(folders + names)}
+            config += [os.path.join(at, file) for file in names]
     for name in ("package.json", ".yarnrc.yml", ".nvmrc", "composer.json", *config):
         path = Path(root) / name
         if path.is_file() and path.resolve() == Path(root).resolve() / name:
