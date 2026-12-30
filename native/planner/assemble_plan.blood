@@ -444,6 +444,90 @@ fn build_service_facts(drafts: Vec<ServiceDraft>) -> Map<str, ServiceFacts> {
     facts
 }
 
+fn recipe_options(document: Document) -> Map<str, str> {
+    let out = Map.new<str, str>()
+    let .Some(raw) = document.recipe.clone() else { return out }
+    let .Some(options) = object_field(raw, "options") else { return out }
+    let .Object { keys, values } = options else { return out }
+    let ks = keys.view_of()
+    let vs = values.view_of()
+    for i in 0..ks.len() {
+        match vs[i] {
+            .Str { value } => { out.insert(ks[i].clone(), value.clone()) },
+            .Bool { value } => { out.insert(ks[i].clone(), if value { "true".clone() } else { "false".clone() }) },
+            .Number { value } => { out.insert(ks[i].clone(), value.text.clone()) },
+            _ => {},
+        }
+    }
+    out
+}
+
+fn skip_expr_ws(text: str, i: u64) -> u64 {
+    let at = i
+    while at < text.len() {
+        let b = text.byte(at)
+        if b == 32 || b == 9 || b == 10 || b == 13 { at += 1 } else { break }
+    }
+    at
+}
+
+fn split_ternary(text: str) -> Option<(str, str, str)> {
+    let depth = 0i64
+    let in_str = false
+    let q = 0u64
+    let found_q = false
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if in_str {
+            if b == 34 { in_str = false }
+            continue
+        }
+        if b == 34 { in_str = true; continue }
+        if b == 40 { depth += 1; continue }
+        if b == 41 { depth -= 1; continue }
+        if depth != 0 { continue }
+        if !found_q && b == 63 {
+            q = i
+            found_q = true
+            continue
+        }
+        if found_q && b == 58 {
+            return .Some((text[0..q].clone().trim(), text[q + 1..i].clone().trim(), text[i + 1..].clone().trim()))
+        }
+    }
+    .None
+}
+
+fn split_top_comma(text: str) -> Option<(str, str)> {
+    let depth = 0i64
+    let in_str = false
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if in_str {
+            if b == 34 { in_str = false }
+            continue
+        }
+        if b == 34 { in_str = true; continue }
+        if b == 40 { depth += 1; continue }
+        if b == 41 { depth -= 1; continue }
+        if depth == 0 && b == 44 {
+            return .Some((text[0..i].clone().trim(), text[i + 1..].clone().trim()))
+        }
+    }
+    .None
+}
+
+fn expr_as_text(value: plan.EnvironmentValue, path: Vec<str>, expr: str) -> std.Result<str, Issue> {
+    match value {
+        .String { value } => .Ok(value.clone()),
+        _ => .Err(Issue {
+            tag: "Unsupported", path: path.clone(),
+            message: "Unsupported expression ${expr}.".clone(),
+            remediation: "Use a literal or a service/recipe field that resolves to text.".clone(),
+        }),
+    }
+}
+
 fn fact_member_value(member: str, facts: Map<str, ServiceFacts>, service: str, path: Vec<str>) -> std.Result<plan.EnvironmentValue, Issue> {
     let .Some(entry) = facts.lookup(service.clone()) else {
         return .Err(validation_issue(path, "Service ${service} is not defined in this app.", "Name a service the app defines."))
@@ -480,8 +564,46 @@ fn fact_member_value(member: str, facts: Map<str, ServiceFacts>, service: str, p
     })
 }
 
-fn eval_service_expression(expr: str, draft: ServiceDraft, facts: Map<str, ServiceFacts>, path: Vec<str>) -> std.Result<plan.EnvironmentValue, Issue> {
+fn eval_service_expression(expr: str, draft: ServiceDraft, facts: Map<str, ServiceFacts>, recipe: Map<str, str>, path: Vec<str>) -> std.Result<plan.EnvironmentValue, Issue> {
     let trimmed = expr.trim()
+    match split_ternary(trimmed.clone()) {
+        .Some(parts) => {
+            let cond = eval_starts_with(parts.0.clone(), draft.clone(), facts.clone(), recipe.clone(), path.clone())?
+            return if cond {
+                eval_service_expression(parts.1, draft, facts, recipe, path)
+            } else {
+                eval_service_expression(parts.2, draft, facts, recipe, path)
+            }
+        },
+        .None => {},
+    }
+    if trimmed.starts_with("url.encodeComponent(") && trimmed.ends_with(")") {
+        let inner = trimmed["url.encodeComponent(".len()..trimmed.len() - 1].clone()
+        match eval_service_expression(inner, draft, facts, recipe, path.clone()) {
+            .Ok(value) => match encode_env_component(value) {
+                .Some(encoded) => return .Ok(encoded),
+                .None => return .Err(Issue {
+                    tag: "Unsupported", path: path.clone(),
+                    message: "Unsupported expression ${trimmed}.".clone(),
+                    remediation: "Encode a text, secret, or bound value.".clone(),
+                }),
+            },
+            .Err(issue) => return .Err(issue),
+        }
+    }
+    if trimmed.starts_with("split(") {
+        return eval_split(trimmed, draft, facts, recipe, path)
+    }
+    if trimmed.starts_with("\"") && trimmed.ends_with("\"") && trimmed.len() >= 2 {
+        return .Ok(.String { value: trimmed[1..trimmed.len() - 1].clone() })
+    }
+    if trimmed.starts_with("recipe.") {
+        let key = trimmed["recipe.".len()..].clone()
+        return match recipe.lookup(key.clone()) {
+            .Some(value) => .Ok(.String { value: value.clone() }),
+            .None => .Err(validation_issue(path, "Recipe option ${key} is not set.", "Set recipe.options.${key}.")),
+        }
+    }
     if trimmed == "service.port" {
         return match draft.planned_port {
             .Some(port) => .Ok(.String { value: "${port_number(port)}".clone() }),
@@ -518,9 +640,91 @@ fn eval_service_expression(expr: str, draft: ServiceDraft, facts: Map<str, Servi
     })
 }
 
-fn eval_env_template(key: str, text: str, draft: ServiceDraft, facts: Map<str, ServiceFacts>) -> std.Result<plan.EnvironmentValue, Issue> {
-    let path = Vec.new<str>()
-    path.push("services"); path.push(draft.name.clone()); path.push("environment"); path.push(key.clone())
+fn eval_starts_with(expr: str, draft: ServiceDraft, facts: Map<str, ServiceFacts>, recipe: Map<str, str>, path: Vec<str>) -> std.Result<bool, Issue> {
+    let trimmed = expr.trim()
+    if !trimmed.starts_with("startsWith(") || !trimmed.ends_with(")") {
+        return .Err(Issue {
+            tag: "Unsupported", path: path.clone(),
+            message: "Unsupported expression ${trimmed}.".clone(),
+            remediation: "Use startsWith(recipe.database, \"...\") in a condition.".clone(),
+        })
+    }
+    let inner = trimmed["startsWith(".len()..trimmed.len() - 1].clone()
+    let .Some(pair) = split_top_comma(inner) else {
+        return .Err(Issue {
+            tag: "Unsupported", path: path.clone(),
+            message: "Unsupported expression ${trimmed}.".clone(),
+            remediation: "Call startsWith with a value and a prefix.".clone(),
+        })
+    }
+    let left = expr_as_text(eval_service_expression(pair.0, draft.clone(), facts.clone(), recipe.clone(), path.clone())?, path.clone(), trimmed.clone())?
+    let right = expr_as_text(eval_service_expression(pair.1, draft, facts, recipe, path.clone())?, path, trimmed)?
+    .Ok(left.starts_with(right))
+}
+
+fn eval_split(trimmed: str, draft: ServiceDraft, facts: Map<str, ServiceFacts>, recipe: Map<str, str>, path: Vec<str>) -> std.Result<plan.EnvironmentValue, Issue> {
+    let rest = trimmed["split(".len()..].clone()
+    let close = 0u64
+    let depth = 1i64
+    let in_str = false
+    let found = false
+    for i in 0..rest.len() {
+        let b = rest.byte(i)
+        if in_str {
+            if b == 34 { in_str = false }
+            continue
+        }
+        if b == 34 { in_str = true; continue }
+        if b == 40 { depth += 1; continue }
+        if b == 41 {
+            depth -= 1
+            if depth == 0 {
+                close = i
+                found = true
+                break
+            }
+        }
+    }
+    if !found {
+        return .Err(Issue {
+            tag: "Unsupported", path: path.clone(),
+            message: "Unsupported expression ${trimmed}.".clone(),
+            remediation: "Close the split( ) call.".clone(),
+        })
+    }
+    let inner = rest[0..close].clone()
+    let after = rest[close + 1..].clone().trim()
+    let .Some(pair) = split_top_comma(inner) else {
+        return .Err(Issue {
+            tag: "Unsupported", path: path.clone(),
+            message: "Unsupported expression ${trimmed}.".clone(),
+            remediation: "Call split with a value and a separator.".clone(),
+        })
+    }
+    let source = expr_as_text(eval_service_expression(pair.0, draft.clone(), facts.clone(), recipe.clone(), path.clone())?, path.clone(), trimmed.clone())?
+    let sep = expr_as_text(eval_service_expression(pair.1, draft, facts, recipe, path.clone())?, path.clone(), trimmed.clone())?
+    if !after.starts_with("[") || !after.ends_with("]") {
+        return .Err(Issue {
+            tag: "Unsupported", path: path.clone(),
+            message: "Unsupported expression ${trimmed}.".clone(),
+            remediation: "Index the split result, for example split(recipe.database, \":\")[1].".clone(),
+        })
+    }
+    let index_text = after[1..after.len() - 1].clone().trim()
+    let index = std.num.parse_u64(index_text) ?? 9999u64
+    let parts = Vec.new<str>()
+    if sep.is_empty() {
+        parts.push(source.clone())
+    } else {
+        for part in source.split(sep) { parts.push(part.clone()) }
+    }
+    if index >= parts.len() {
+        return .Err(validation_issue(path, "split index ${index} is out of range.", "Use an index inside the split result."))
+    }
+    .Ok(.String { value: parts[index].clone() })
+}
+
+fn eval_env_template(text: str, draft: ServiceDraft, facts: Map<str, ServiceFacts>, recipe: Map<str, str>, path: Vec<str>) -> std.Result<plan.EnvironmentValue, Issue> {
     let parts = Vec.new<plan.EnvironmentValue>()
     let rest = text.clone()
     loop {
@@ -536,7 +740,7 @@ fn eval_env_template(key: str, text: str, draft: ServiceDraft, facts: Map<str, S
             return .Err(validation_issue(path, "Environment value has an unterminated expression.", "Close the {{ expression }}."))
         }
         let expr = tail[0..close].clone()
-        match eval_service_expression(expr, draft.clone(), facts.clone(), path.clone()) {
+        match eval_service_expression(expr, draft.clone(), facts.clone(), recipe.clone(), path.clone()) {
             .Ok(value) => parts.push(value),
             .Err(issue) => return .Err(issue),
         }
@@ -546,13 +750,13 @@ fn eval_env_template(key: str, text: str, draft: ServiceDraft, facts: Map<str, S
         .Some(value) => .Ok(value),
         .None => .Err(Issue {
             tag: "Unsupported", path: path.clone(),
-            message: "Unsupported secret and route mix in environment.${key}.".clone(),
+            message: "Unsupported secret and route mix.".clone(),
             remediation: "Split the value into separate variables.".clone(),
         }),
     }
 }
 
-fn evaluate_service_environments(drafts: Vec<ServiceDraft>, facts: Map<str, ServiceFacts>) -> std.Result<Vec<ServiceDraft>, Issue> {
+fn evaluate_service_environments(drafts: Vec<ServiceDraft>, facts: Map<str, ServiceFacts>, recipe: Map<str, str>) -> std.Result<Vec<ServiceDraft>, Issue> {
     let out = Vec.new<ServiceDraft>()
     for draft in drafts {
         let updated = draft.clone()
@@ -561,7 +765,9 @@ fn evaluate_service_environments(drafts: Vec<ServiceDraft>, facts: Map<str, Serv
         for key in keys {
             let .Some(.Str { value: text }) = updated.config.environment.lookup(key.clone()) else { continue }
             if !text.contains("{{") { continue }
-            match eval_env_template(key.clone(), text.clone(), updated.clone(), facts.clone()) {
+            let path = Vec.new<str>()
+            path.push("services"); path.push(updated.name.clone()); path.push("environment"); path.push(key.clone())
+            match eval_env_template(text.clone(), updated.clone(), facts.clone(), recipe.clone(), path) {
                 .Ok(value) => {
                     updated.config.environment.insert(key.clone(), env_value_to_json(value))
                 },
@@ -628,7 +834,8 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
         drafts[i] = draft
     }
     let facts = build_service_facts(drafts.clone())
-    match evaluate_service_environments(drafts.clone(), facts) {
+    let recipe = recipe_options(document.clone())
+    match evaluate_service_environments(drafts.clone(), facts, recipe) {
         .Ok(values) => for i in 0..drafts.len() { drafts[i] = values[i].clone() },
         .Err(issue) => return .Err(issue),
     }
