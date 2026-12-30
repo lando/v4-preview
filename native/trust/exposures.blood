@@ -145,7 +145,15 @@ fn named_secret_refs(input: ProjectInput, source: state.Json, name: str,
 
 fn invocation_secret_refs(input: ProjectInput, source: state.Json,
     mut out: Vec<DiscoveredApproval>, mut seen: Set<str>) {
-    let .Ok(.Some(authority)) = try input.plan.invocation_authority() else { return }
+    let unread = unreviewable(item_at(input, "plan-exposure", []), "Could not inspect the secrets used by project commands.")
+    let .Ok(found) = try input.plan.invocation_authority() else {
+        out.push(unread)
+        return
+    }
+    let .Some(authority) = found else {
+        if unsettled(input, key_path(["tooling"])) || unsettled(input, key_path(["events"])) { out.push(unread) }
+        return
+    }
     let tasks = resolved_tasks(input, source)
     let defaults = source.get("toolingDefaults") ?? state.Json.Null
     for site in authority.sites {
@@ -170,6 +178,8 @@ fn invocation_secret_refs(input: ProjectInput, source: state.Json,
         for key in site.captures.keys_view() {
             if site.captures.get_view(key) is .Some(value) && state.parse_json(value.encode()) is .Some(bound) {
                 secret_refs(input, bound, path, mut out, mut seen)
+            } else {
+                out.push(unread.clone())
             }
         }
     }
