@@ -1,0 +1,27 @@
+namespace acquire
+
+@derive(Copy, Eq)
+priv enum Payload { GitAdvertisement, GitPack, Packument, Tarball }
+
+priv fn source_bytes(req: fetch.Request, kind: Payload) -> std.bytes.Bytes
+    needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots }
+    fails { Failure } {
+    let max = match kind {
+        .GitAdvertisement | .Packument => 33_554_432u64,
+        .GitPack | .Tarball => 268_435_456u64,
+    }
+    let body = std.bytes.Bytes.new()
+    let result = try fetch.stream(req) { response, bytes =>
+        if response.status != 200 { return .Some(fetch.Failure.Status(response.status)) }
+        if bytes.len() > max - body.len() { return .Some(fetch.Failure.TooLarge) }
+        body.push_bytes(bytes)
+        .None
+    }
+    if result is .Err(e) {
+        if (kind is .GitAdvertisement | .GitPack) && (e is .Status(401) | .Status(403)) {
+            fail .GitHostAccessRequired
+        }
+        fail .FetchFailed(e)
+    }
+    body
+}

@@ -1,26 +1,23 @@
 namespace lando
 
-fn app_info_args(args: Vec<str>) -> Option<Vec<str>> {
-    if args.is_empty() || args[0] != "app:info" && args[0] != "info" { return .None }
-    let selected = Vec.new<str>()
-    let format = false
-    let i = 1u64
-    while i < args.len() {
-        let arg = args[i]
-        if arg == "--format=json" && !format {
-            format = true
-        } else {
-            if arg == "--service" || arg == "-s" {
-                i += 1
-                if i >= args.len() { return .None }
-                if selected.len() <= 256 { selected.push(args[i].clone()) }
-            } else if arg.starts_with("--service=") {
-                if selected.len() <= 256 { selected.push(arg[10..].clone()) }
-            } else { return .None }
-        }
-        i += 1
+fn app_info_args(inv: Invocation) -> Option<Vec<str>> {
+    if canonical(inv.command) != "app:info" || inv.format != "json" || inv.help || inv.version {
+        return .None
     }
-    if format { .Some(selected) } else { .None }
+    let selected = Vec.new<str>()
+    let i = 0u64
+    while i < inv.rest.len() {
+        let arg = inv.rest[i]
+        i += 1
+        if arg == "--service" || arg == "-s" {
+            if i >= inv.rest.len() { return .None }
+            if selected.len() <= 256 { selected.push(inv.rest[i].clone()) }
+            i += 1
+        } else if arg.starts_with("--service=") {
+            if selected.len() <= 256 { selected.push(arg[10..].clone()) }
+        } else { return .None }
+    }
+    .Some(selected)
 }
 
 priv fn info_provider_failure(id: str, message: str) -> support.Response {

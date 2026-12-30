@@ -1,5 +1,5 @@
 import type { EnvironmentValue, RoutePlan, ServicePlan } from "@lando/sdk/schema";
-import { Predicate } from "effect";
+import { Predicate, Schema } from "effect";
 import { primaryConcreteRoute } from "../operations/connection-url.ts";
 import { sortRecord } from "../services/draft.ts";
 import { derivedServiceSource } from "./derived-source.ts";
@@ -11,6 +11,7 @@ import { derivedServiceSource } from "./derived-source.ts";
  * the rewrite has to know which values are defaults it may move.
  */
 export const ROUTE_HOSTNAME_ENV_EXTENSION_KEY = "@lando/core/route-hostname-env";
+export const RouteHostnameEnvExtension = Schema.Struct({ keys: Schema.Array(Schema.String) });
 
 /**
  * The route-hostname keys the planner filled for an already-planned service.

@@ -13,7 +13,7 @@ const SshAgentPlanMode = Schema.Literals(["sidecar", "host"]).pipe(
     }),
   ),
 );
-const SshAgentPlanExtension = Schema.Struct({ mode: SshAgentPlanMode });
+export const SshAgentPlanExtension = Schema.Struct({ mode: SshAgentPlanMode });
 export type SshAgentPlanExtension = typeof SshAgentPlanExtension.Encoded;
 export type SshAgentIntent = typeof SshAgentPlanExtension.Type & { readonly socket?: string };
 

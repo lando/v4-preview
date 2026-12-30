@@ -17,6 +17,13 @@ native/acceptance/ladder corpus \
 native/acceptance/ladder run --corpus /tmp/opencode/acceptance/corpus \
   --out /tmp/opencode/acceptance/corpus/ladder.json
 
+# Run the four registered adapters against binaries from chosen branches.
+native/acceptance/ladder run --corpus DIR \
+  --binary document=/path/to/landofile \
+  --binary plan=/path/to/planner-tool \
+  --binary requests=/path/to/provider_dev \
+  --binary lifecycle=/path/to/lando
+
 # A single stage result can also be supplied directly.
 native/acceptance/ladder run --corpus DIR \
   --stage-result document=config-result.json --table
@@ -57,15 +64,28 @@ A stage result is one JSON object:
 
 `stage` is one of `document`, `plan`, `requests`, `lifecycle`. Statuses are
 `equal`, `different`, `absent`, `error` and `skipped`. An app with no entry is
-`absent`. The ladder reports `equal` counts per stage and the furthest stage per
+`absent`. Adapter entries add `classification`: `equal`, `wrong-exit-0`,
+`refused-by-name` (nonzero structured refusal naming an unsupported feature),
+`error-nonzero`, `absent`, or `adapter-error`. The ladder table prints
+`wrong-exit-0` first, then `refused-by-name` and `equal`. The ladder reports `equal` counts per stage and the furthest stage per
 app: an app's `furthest` advances through the ordered stages while each stage
 is `equal`. Nothing exists yet on a stage with no adapter, so counts are
 truthful zeros rather than credit.
 
 ## Plugging in a workstream
 
-A workstream registers an entry in `native/acceptance/ladder.d/<stage>.json`
-(or passes `--adapter-dir DIR`):
+Four adapters are registered in `native/acceptance/ladder.d/`: `document`
+(`landofile load DIR`), `plan` (planner oracle stdin), `requests` (`provider_dev`
+through `oracle/tap.py`) and `lifecycle` (`lifecycle.py`). Each takes the binary
+under test with `--binary PATH`, which `ladder run --binary [STAGE=]PATH`
+forwards. `requests` uses `--reference-dir`/`LANDO_LADDER_REFERENCE_REQUESTS`
+and `--socket`/`LANDO_LADDER_ENGINE_SOCKET`; `lifecycle` uses
+`--engine-home`/`LANDO_LADDER_ENGINE_HOME`. Missing binaries are reported as
+`error`; missing capture inputs or profiles are `absent` with the reason named,
+never `skipped`.
+
+A workstream can also register its own entry in
+`native/acceptance/ladder.d/<stage>.json` (or pass `--adapter-dir DIR`):
 
 ```json
 {

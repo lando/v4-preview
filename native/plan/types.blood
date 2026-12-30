@@ -1473,11 +1473,6 @@ pub struct CompiledToolingTask {
     pub deprecated: Option<DeprecationNotice> = .None,
 }
 
-pub struct EffectiveToolingLauncherServicesValue {
-    pub service_type_id: str,
-    pub launchers: Option<Map<str, Vec<str>>> = .None,
-}
-
 @derive(Copy, Eq, Show)
 pub enum SourceLocationLandofileLayer { Base, Dist, Upstream, Canonical, Local, User }
 
@@ -1605,15 +1600,31 @@ pub struct EffectiveToolingProvenanceValue {
     pub service_type_id: Option<str> = .None,
 }
 
-pub struct EffectiveTooling {
-    pub version: Option<EffectiveToolingVersion> = .None,
+pub struct EffectiveToolingLauncherServicesValue {
+    pub service_type_id: str,
+    pub launchers: Option<Map<str, Vec<str>>> = .None,
+}
+
+pub struct EffectiveToolingCurrent {
+    pub version: EffectiveToolingVersion,
+    pub tasks: Map<str, CompiledToolingTask>,
+    pub internal_names: Vec<str>,
+    pub connection_clients: Map<str, str>,
+    pub provenance: Map<str, EffectiveToolingProvenanceValue>,
+    pub collisions: Option<Map<str, Vec<str>>> = .None,
+    pub launcher_services: Option<Map<str, EffectiveToolingLauncherServicesValue>> = .None,
+}
+
+pub struct EffectiveToolingRecorded {
     pub tasks: Map<str, CompiledToolingTask>,
     pub internal_names: Vec<str>,
     pub connection_clients: Option<Map<str, str>> = .None,
-    pub launcher_services: Option<Map<str, EffectiveToolingLauncherServicesValue>> = .None,
-    pub provenance: Option<Map<str, EffectiveToolingProvenanceValue>> = .None,
-    pub collisions: Option<Map<str, Vec<str>>> = .None,
     pub disabled_sources: Option<Map<str, str>> = .None,
+}
+
+priv enum EffectiveToolingWire {
+    Current { value: EffectiveToolingCurrent },
+    Recorded { value: EffectiveToolingRecorded },
 }
 
 pub enum InvocationSitePath {

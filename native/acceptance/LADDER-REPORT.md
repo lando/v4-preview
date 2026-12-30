@@ -1,42 +1,40 @@
 # Parity ladder report
 
-Run on 2026-12-30 against the blood head (`851b4376a9b6b4bcb0534ed0d648583a0e83f4a1`).
+Run on 2026-12-30 against branch heads built from clean `git archive` trees:
+- document binary: `blood-ws/config` at `38917a9b6d` -> `landofile` SHA-256 `5319777f3a79e77ae7a44ca087917ed805eaef2cb43fa81ee06f7d1dd328a296`.
+- plan binary: `blood-ws/planner` at `9fc7b9c2f9` via `native/planner/build-tool.sh` -> SHA-256 `250abd08c165488c4fb8252082c8cc68746f8c772a42bc012b98a5dbad9b9390`.
+- requests/lifecycle binaries were supplied but those stages were not run: no reference request captures/nor engine home, so every app is explicitly `absent` for those stages.
 
-## Corpus
+Corpus: 28 recipes + 55 extended apps = 83 apps; reference oracle `ok: true` for 83/83.
 
-- Command: `native/acceptance/ladder corpus --out /tmp/opencode/acceptance/corpus --recipes-from ~/projects/core4-worktrees/bl-oracle/recipes/apps`
-- 83 apps total: 28 bundled recipes + 55 extended realistic applications from
-  `docs/guides/**` fixtures and `starters/static-site`.
-- Extended coverage: compose, routes, tooling, events, includes, overrides,
-  envfile, multi-service and starter tags; 54 concrete service type strings
-  across all service families. A few pinned versions (`php:7.4`, `php:8.0`,
-  `mariadb:10.6`, `redis:7`) only occur in guide fixtures whose Landofiles are
-  intentionally invalid, so they are not in the corpus.
-- Reference oracle: `native/acceptance/oracle/plan.ts` produced `ok: true`
-  documents and plans for all 83 apps (`reference_ok` true for 83/83). No input
-  files were modified.
+## Document and plan counts
 
-## Ladder result (`native/acceptance/ladder run`)
+| Stage | wrong-exit-0 | refused-by-name | equal | error-nonzero |
+| --- | ---: | ---: | ---: | ---: |
+| document | 0 | 0 | 82 | 1 |
+| plan | 1 | 71 | 11 | 0 |
+
+**Wrong with exit 0 (must reach zero): document 0, plan 1.**
+
+- `ext/file-sync-excludes--git-any-user` (plan): planner exits 0 but omits `services.app.home.user` (`"0"` in the reference plan).
+- Document non-match (`error-nonzero`, exit 1): `ext/config-lint--config-lint-command-input`, `ConfigExpressionError` "Missing value item": native load evaluates an event template `{{ item }}` that the reference document leaves literal.
+
+Plan refusals by name (71) are structured `Unsupported` issues naming the unported service type, setting or event (for example `services.appserver.webroot`, `services.web.framework`, `postgres`/`mongodb` service types, `events.post-start`). Document has no refusals by name.
+
+## Full ladder table
 
 ```
 corpus: 83 apps (28 recipes, 55 extended)
 stage        equal different  absent  error skipped
-document         0         0      83      0       0
-plan             0         0      83      0       0
+document        82         0       0      1       0
+plan            11        72       0      0       0
 requests         0         0      83      0       0
 lifecycle        0         0      83      0       0
-furthest: none=83 document=0 plan=0 requests=0 lifecycle=0
+  document   wrong-exit-0=0 refused-by-name=0 equal=82 error-nonzero=1
+  plan       wrong-exit-0=1 refused-by-name=71 equal=11
+  requests   wrong-exit-0=0 refused-by-name=0 equal=0 absent=83
+  lifecycle  wrong-exit-0=0 refused-by-name=0 equal=0 absent=83
+furthest: none=1 document=71 plan=11 requests=0 lifecycle=0
 ```
 
-Stage sources were all `absent`: no adapter manifest or result file exists in
-`native/acceptance/ladder.d/` yet. The stage counts are truthful zeros; no app
-is credited from a passing CLI gate case or a preview. Workstream branches
-already have comparison scripts in progress (`config`:
-`native/acceptance/oracle/compare-documents.py`; `planner`:
-`native/planner/compare.mjs`; `provider`: engineapi branch commits), but they
-are not yet wired through the ladder adapter contract in
-[LADDER.md](LADDER.md). Each workstream registers
-`native/acceptance/ladder.d/<stage>.json` with a command that receives
-`--corpus <corpus.json> --out <result.json>`, or drops a result document in
-`--results-dir`. The normalizer and result schema are shared in
-`native/acceptance/ladder_lib.py` and proven by `native/acceptance/test_ladder.py`.
+Adapters: `native/acceptance/ladder.d/{document,plan,requests,lifecycle}.json` call `native/acceptance/ladder_adapters/<stage>.py`; each takes `--binary PATH`. Result schema and normalizer are in [LADDER.md](LADDER.md); 17 tests in `test_ladder.py` pass.

@@ -1,0 +1,92 @@
+namespace landofile
+
+priv fn layer_name(layer: Layer) -> str {
+    match layer {
+        .Base => "base",
+        .Dist => "dist",
+        .Upstream => "upstream",
+        .Canonical => "canonical",
+        .Local => "local",
+        .User => "user",
+    }
+}
+
+priv fn issue_error(issue: Issue) -> Error {
+    Error {
+        tag: issue.tag.clone(),
+        message: issue.message.clone(),
+        remediation: issue.suggestion.clone(),
+        path: format_path(issue.path),
+        file: issue.file.clone(),
+        layer: layer_name(issue.layer),
+        line: issue.line,
+        column: issue.column,
+    }
+}
+
+priv fn fail_json(err: Error) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(std.json.encode(err))
+    if err.tag == "Unsupported" || err.tag == "LandofileTypeScriptUnsupportedError" ||
+        err.tag == "LandofileRemoteIncludeUnsupportedError" { 2 } else { 1 }
+}
+
+priv fn fail_issues(file: str, issues: Vec<Issue>) -> u8 needs { std.sys.Stdio } {
+    if issues.len() == 1 { return fail_json(issue_error(issues[0])) }
+    let same = true
+    for issue in issues {
+        if issue.tag != "LandofileValidationError" { same = false }
+    }
+    if same { return fail_json(issue_error(issues[0])) }
+    let n = issues.len()
+    let body = "{\"tag\":\"LandofileLoadError\",\"message\":\"Landofile loading failed with $n problems.\",\"file\":"
+    body.push(std.json.encode(file))
+    body.push(",\"failures\":[")
+    for i in 0..n {
+        if i > 0 { body.push(",") }
+        body.push(std.json.encode(issue_error(issues[i])))
+    }
+    body.push("],\"remediation\":\"Fix each listed failure, then rerun the command.\"}")
+    std.sys.Stdio.eprintln(body)
+    1
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    if args.len() == 0 || args[0] != "load" {
+        std.sys.Stdio.eprintln("Usage: landofile load DIRECTORY")
+        return 2
+    }
+    if args.len() != 2 {
+        std.sys.Stdio.eprintln("Usage: landofile load DIRECTORY")
+        return 2
+    }
+    let report = load(.OnDisk { root: args[1].clone() })
+    match report.outcome {
+        .Ready(scoped) => {
+            std.sys.Stdio.write_out("${scoped.document.encode()}\n")?
+            0
+        },
+        .Invalid { issues } => {
+            let file = if issues.len() > 0 { issues[0].file.clone() } else { args[1].clone() }
+            fail_issues(file, issues)
+        },
+        .Blocked { gaps } => {
+            if gaps.len() > 0 {
+                if gaps[0] is .Unreadable { path, .. } {
+                    std.sys.Stdio.eprintln("{\"tag\":\"InputError\",\"message\":\"Check directory and file accessibility.\"}")
+                    return 2
+                }
+            }
+            std.sys.Stdio.eprintln("{\"tag\":\"InputError\",\"message\":\"Check directory and file accessibility.\"}")
+            2
+        },
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    try { run(std.os.args())? } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("{\"tag\":\"InputError\",\"message\":\"Check directory and file accessibility.\"}")
+            2
+        },
+    }
+}

@@ -70,7 +70,9 @@ fn print_version(inv: Invocation, host: ui.Host) -> support.Response needs { std
         return argument_error("meta:version", "version", inv.rest[index], inv)
     }
     if inv.format == "json" || inv.format == "yaml" || inv.format == "text" && inv.json_list {
-        return structured_version(inv)
+        let body = structured_version(inv)
+        if inv.has_jq && body.status == 0 { return apply_jq(body.text, inv) }
+        return body
     }
     if !inv.fields.is_empty() { return version_conflict(inv) }
     if inv.format == "text" { return support.line(version()) }

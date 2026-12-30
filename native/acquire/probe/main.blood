@@ -1,0 +1,48 @@
+namespace acquire_probe
+
+priv fn pin() -> Option<acquire.Integrity> needs { std.sys.Env } fails { acquire.Failure } {
+    let .Some(hex) = std.sys.Env.var("HEX") else { return .None }
+    let algorithm: acquire.Algorithm = match std.sys.Env.var("ALGORITHM") ?? "sha512" {
+        "sha224" => .Sha224, "sha256" => .Sha256, "sha384" => .Sha384, "sha512" => .Sha512,
+        _ => fail .InvalidLocator,
+    }
+    .Some(acquire.Integrity { algorithm, hex, file: std.sys.Env.var("FILE") })
+}
+
+priv fn run() -> u8 needs { std.sys.Env, std.sys.Stdio, acquire.Sources } fails { acquire.Failure } {
+    let args = std.os.args()
+    if args.len() != 4 { return 2 }
+    let store = acquire.Store { user_cache_root: args[0].clone(), user_data_root: std.path.join(args[0], "data") }
+    let input = acquire.Input { store, url: args[2].clone(), sha256: args[3].clone(),
+        offline: std.sys.Env.var("OFFLINE") is .Some(_), control: fetch.Control { deadline_ms: 5000 } }
+    let snapshot = match args[1] {
+        "file" => acquire.Sources.file(input)?,
+        "archive" => acquire.Sources.archive(input)?,
+        "git" => acquire.Sources.git(acquire.Git {
+            store: input.store.clone(), url: input.url.clone(), reference: args[3].clone(),
+            offline: input.offline, control: input.control,
+        })?,
+        "npm" => acquire.Sources.exact_npm(acquire.ExactNpm {
+            store: input.store.clone(), name: std.sys.Env.var("NAME") ?? "@scope/tool",
+            registry: input.url.clone(), version: args[3].clone(), integrity: pin()?,
+            offline: input.offline, control: input.control,
+        })?,
+        _ => return 2,
+    }
+    defer acquire.Sources.release(move snapshot)
+    std.sys.Stdio.write_out("${snapshot.tree_digest}\n") ?? return 2
+    if std.sys.Env.var("HOLD") is .Some(_) {
+        let buf = std.bytes.Bytes.new()
+        let _ = std.sys.Stdio.read_in_max(mut buf, 1) ?? return 2
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live } {
+        match try run() {
+            .Ok(code) => code,
+            .Err(e) => { std.sys.Stdio.write_out("${std.text.show(e)}\n") ?? return 2; 1 },
+        }
+    }
+}

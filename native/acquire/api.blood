@@ -1,0 +1,63 @@
+namespace acquire
+
+pub struct Store { pub user_cache_root: str, pub user_data_root: str }
+
+pub struct Input {
+    pub store: Store
+    pub url: str
+    pub sha256: str
+    pub trust: fetch.Trust = fetch.Trust {}
+    pub control: fetch.Control = fetch.Control { headers_ms: 120_000 }
+    pub offline: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum Algorithm { Sha224, Sha256, Sha384, Sha512 }
+
+pub struct Integrity {
+    pub algorithm: Algorithm
+    pub hex: str
+    pub file: Option<str> = .None
+}
+
+pub struct ExactNpm {
+    pub store: Store
+    pub name: str
+    pub version: str
+    pub registry: str = "https://registry.npmjs.org/"
+    pub integrity: Option<Integrity> = .None
+    pub trust: fetch.Trust = fetch.Trust {}
+    pub control: fetch.Control = fetch.Control { headers_ms: 60_000 }
+    pub offline: bool = false
+}
+
+pub struct Git {
+    pub store: Store
+    pub url: str
+    pub reference: str = "HEAD"
+    pub trust: fetch.Trust = fetch.Trust {}
+    pub control: fetch.Control = fetch.Control { headers_ms: 120_000 }
+    pub offline: bool = false
+}
+
+pub linear struct Snapshot {
+    pub id: str
+    pub root: str
+    pub path: str
+    pub tree_digest: str
+    priv lease: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum Failure {
+    InvalidLocator, ChecksumMismatch, OfflineMiss, Cache, FetchFailed(fetch.Failure), ExtractFailed,
+    VersionNotFound, IntegrityMissing, IntegrityMismatch, GitProtocol, GitHostAccessRequired,
+}
+
+pub service Sources {
+    fn file(input: Input) -> Snapshot fails { Failure }
+    fn archive(input: Input) -> Snapshot fails { Failure }
+    fn exact_npm(input: ExactNpm) -> Snapshot fails { Failure }
+    fn git(input: Git) -> Snapshot fails { Failure }
+    fn release(move snapshot: Snapshot)
+}

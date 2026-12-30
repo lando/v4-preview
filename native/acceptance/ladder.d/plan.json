@@ -1,0 +1,7 @@
+{
+  "stage": "plan",
+  "owner": "planner",
+  "binary_kind": "planner oracle binary (native/planner/build-tool.sh)",
+  "command": ["python3", "native/acceptance/ladder_adapters/plan.py"],
+  "arguments": []
+}

@@ -1,0 +1,78 @@
+namespace fetch
+
+pub struct Header { pub name: str, pub value: str }
+
+pub struct Proxy {
+    pub http: str = ""
+    pub https: str = ""
+    pub no_proxy: Vec<str> = []
+}
+
+pub struct Trust {
+    pub ca_certs: Vec<str> = []
+    pub crls: Vec<str> = []
+    pub trust_host: bool = true
+    pub proxy: Option<Proxy> = .None
+    pub allow_private_hosts: Vec<str> = []
+}
+
+@derive(Copy)
+pub struct Control {
+    pub cancel_fd: i32 = -1
+    pub deadline_ms: u64 = 0
+    pub headers_ms: u64 = 30_000
+    pub idle_ms: u64 = 60_000
+}
+
+@derive(Copy, Eq)
+pub enum Redirect { Follow, Manual, Error }
+
+pub enum Method { Get, Post(Vec<u8>) }
+
+pub struct Request {
+    pub url: str
+    pub method: Method = .Get
+    pub headers: Vec<Header> = []
+    pub redirect: Redirect = .Follow
+    pub control: Control = Control {}
+    pub trust: Trust = Trust {}
+}
+
+pub struct Response {
+    pub status: u16
+    pub headers: Vec<Header>
+}
+
+pub struct Download {
+    pub url: str
+    pub directory: str
+    pub filename: str
+    pub sha256: str
+    pub size: Option<u64> = .None
+    pub headers: Vec<Header> = []
+    pub control: Control = Control { headers_ms: 120_000 }
+    pub trust: Trust = Trust {}
+    pub retry: bool = false
+    pub offline: bool = false
+}
+
+pub struct Receipt {
+    pub path: str
+    pub sha256: str
+    pub size: u64
+    pub from_cache: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum Failure {
+    InvalidRequest, InvalidProxy, SourceForbidden, DestinationEscape,
+    MissingCustomCa, CertificateInvalid, ProxyAuthentication, ProxyTunnelRefused,
+    ConnectionReset, ConnectionRefused, NetworkUnreachable, HostNotFound, DnsTemporary,
+    TlsHandshake, Timeout, Cancelled, Protocol, Encoding, TooLarge,
+    RedirectForbidden, RedirectLoop, Downgrade, Loopback, LinkLocal, Private,
+    Status(u16), Offline, Checksum, SizeMismatch, Persist,
+}
+
+pub service Downloader {
+    fn download(request: Download) -> Receipt fails { Failure }
+}
