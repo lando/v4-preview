@@ -255,3 +255,15 @@ for (const method of ["create", "start"] as const) {
       }),
     ));
 }
+
+test("a request whose digest does not match its content fails without a receipt", () =>
+  check(
+    Effect.gen(function* () {
+      const h = yield* fixture();
+      const failure = yield* Effect.flip(
+        h.target.mutate({ origin: h.origin, intent: h.create("one"), digest: "0".repeat(64) }),
+      );
+      expect(failure).toMatchObject({ _tag: "WorkspaceRequestError", reason: "intent-changed" });
+      expect(failure).not.toHaveProperty("context");
+    }),
+  ));

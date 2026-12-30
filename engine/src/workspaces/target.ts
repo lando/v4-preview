@@ -48,7 +48,7 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
     }).pipe(mapFailures(() => failureError({ tag: "machine", reason: "protocol" })));
     const input = makeInput(dispatch.origin, intent);
     if (input.digest !== dispatch.digest)
-      return yield* failureError({ tag: "request", reason: "intent-changed" }, receipt(intent));
+      return yield* failureError({ tag: "request", reason: "intent-changed" });
     let preflight: PreflightEvidence = "unread";
     let preflightWarnings: readonly string[] = [];
     let enteredOwnerScope = false;
