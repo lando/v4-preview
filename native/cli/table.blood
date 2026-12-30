@@ -269,4 +269,7 @@ test "multiword heads join to the longest catalogued command" {
     assert canonical(validate.command) == "app:config:validate" && validate.owner == "app:config"
     let colon = parse(["app:config:validate", "--format=json"], ui.Host {})
     assert canonical(colon.command) == "app:config:validate" && colon.owner.is_empty()
+    let set = parse(["app:config", "set", "name", "shop", "--local", "--format=json"], ui.Host {})
+    assert canonical(set.command) == "app:config:set" && set.owner == "app:config"
+    assert set.format == "json" && set.rest == ["name", "shop", "--local"]
 }
