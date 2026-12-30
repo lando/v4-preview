@@ -15,7 +15,7 @@ fn router_runtime_state(paths: state.Paths, runtime: Observation<provider_runtim
     }
     let lines = marker.trim().split("\n")
     if lines.len() != 2 || !lines[0].starts_with("http://") || !lines[1].starts_with("https://") { return .Observed("stopped") }
-    let .Ok(record) = try provider_runtime.resolve_applied_plan(paths, paths.global_app_root, .None, .Exact) else {
+    let .Ok(record) = try provider_runtime.read_applied_plan(paths, "lando", "global") else {
         return .NotPorted("The global app's applied plan could not be verified.")
     }
     if record is .Some(plan) {
