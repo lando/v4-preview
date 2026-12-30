@@ -34,11 +34,11 @@ pub struct ScratchSummary {
 pub struct ScratchMount {
     pub service: str,
     pub target: str,
-    @std.Json(rename: "readOnly")
-    pub read_only: bool,
-    pub kind: str,
     @std.Json(omit_empty)
     pub source: Option<str> = .None,
+    pub kind: str,
+    @std.Json(rename: "readOnly")
+    pub read_only: bool,
 }
 
 @derive(std.Json)
