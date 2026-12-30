@@ -39,8 +39,13 @@ priv fn doctor_roots() -> Option<Vec<str>> needs { std.sys.Env } {
     .Some(paths)
 }
 
-priv fn doctor_roots_absent(paths: Vec<str>) -> bool needs { std.sys.Fs } {
-    for path in paths { if !clean_root(path, false) { return false } }
+priv fn doctor_roots_clean(paths: Vec<str>) -> bool needs { std.sys.Fs } {
+    for i in 0..paths.len() {
+        let path = paths[i]
+        if clean_root(path, false) { continue }
+        // The shared admission lease is the only permitted installation state.
+        if i != 1 || (std.sys.Fs.resolve(path) ?? "") != path || !installation_lock_only(path, path) { return false }
+    }
     true
 }
 
@@ -80,13 +85,13 @@ priv fn inspect_doctor(input: selection.Doctor, selected: selection.Record, sock
         let .Ok(current) = try HostInvocation.observe() else { return unavailable }
         let now = DoctorHost.monotonic()
         let .Ok(context) = try bind_host_read(before, current, started, now, 5000) else { return timeout }
-        if !doctor_roots_absent(paths) { return unavailable }
+        if !doctor_roots_clean(paths) { return unavailable }
         let .Ok(remaining_ms) = try recheck_host_read(context) else { return unavailable }
         let engine = provider.Engine { backend: .Docker, socket: socket.clone() }
         let result = try doctorread.read_with_budget(input, .Selected(id.clone()), .Linux,
             .Some(engine), remaining_ms)
         if DoctorHost.monotonic() >= started + 5000 { return timeout }
-        if !doctor_roots_absent(paths) || !((try recheck_host_read(context)) is .Ok(_)) { return unavailable }
+        if !doctor_roots_clean(paths) || !((try recheck_host_read(context)) is .Ok(_)) { return unavailable }
         let .Ok(report) = result else { return unavailable }
         if report.requiresTimeoutSelfCheck { return timeout }
         // Doctor's provider section is the only qualified section in this slice.
@@ -116,7 +121,7 @@ fn doctor_request(inv: Invocation) -> Option<support.Response>
     let .Ok(opt) = try std.sys.Env.var_strict("LANDO_CONFIG__TELEMETRY__ENABLED") else { return .Some(refusal) }
     if !(support.telemetry_opt_out(names, opt) is .Explicit) { return .Some(refusal) }
     let .Some(paths) = doctor_roots() else { return .Some(refusal) }
-    if !doctor_roots_absent(paths) { return .Some(refusal) }
+    if !doctor_roots_clean(paths) { return .Some(refusal) }
     let .Ok(provider_env) = try std.sys.Env.var_strict("LANDO_PROVIDER") else { return .Some(refusal) }
     let env_input: selection.Input = if provider_env is .Some(value) { .Value(value.clone()) } else { .Absent }
     let input = selection.Doctor { flag: .Value("docker"), landofile: .Absent, config: .Absent,

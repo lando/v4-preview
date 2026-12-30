@@ -247,7 +247,7 @@ fn lint(inv: Invocation) -> support.Response needs { EnvironmentNames, std.sys.F
     // Adjacent files can add scripts, dotenv data, includes or additional layers.
     for entry in entries {
         if entry.name != ".lando.yml" && entry.name != "README.md" && entry.name != "LICENSE" {
-            if !lint_lock_only(std.path.join(root, entry.name), data) { return unsupported(inv) }
+            if !installation_lock_only(std.path.join(root, entry.name), data) { return unsupported(inv) }
         }
     }
     if content.len() > 65536 { return unsupported(inv) }

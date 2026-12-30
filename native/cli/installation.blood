@@ -12,6 +12,21 @@ fn installation_paths(required: Vec<str>) -> Result<state.Paths, state.RootError
     }
 }
 
+fn installation_lock_only(entry: str, data: str) -> bool needs { std.sys.Fs } {
+    let lock = std.path.join(data, "in-use.lck")
+    let path = entry.clone()
+    while lock.starts_with("$path/") {
+        let .Ok(stat) = try std.sys.Fs.lstat(path) else { return false }
+        if !(stat.kind is .Dir) { return false }
+        let .Ok(children) = try std.sys.Fs.list(path) else { return false }
+        if children.len() != 1 { return false }
+        path = std.path.join(path, children[0].name)
+    }
+    if path != lock { return false }
+    let .Ok(stat) = try std.sys.Fs.lstat(path) else { return false }
+    stat.kind is .File && stat.len == 0 && (stat.mode & 511u16) == 384u16
+}
+
 fn cli_report(id: str, move primary: ui.Failure) -> ui.Report needs { std.sys.Env, std.sys.Fs } {
     let report = ui.Report { command_id: id.clone(), primary }
     if installation_paths(["userCacheRoot"]) is .Ok(paths) {
