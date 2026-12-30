@@ -3,6 +3,7 @@ namespace lando
 struct InitPublished {
     name: str, directory: str, answers: std.json.Value, rendered: RenderedInit, skipped: Vec<str>, id: str,
     skills: Option<SkillInstall> = .None,
+    reviewed: bool = false,
 }
 
 @derive(std.Json)
@@ -19,7 +20,8 @@ fn render_init_output(inv: Invocation, p: InitPublished, elapsed: u64) -> u8 nee
         let steps: u64 = if p.skills.is_some() { 2 } else { 1 }
         let noun = if steps == 1 { "step" } else { "steps" }
         let progress = "▼ Initialize ${p.name} ($steps $noun)\n[render] start: Render recipe files ($count)\n[render] ✓ complete: Rendered $count $files (${elapsed}ms)\n"
-        let out = "Created ${p.name} at ${p.directory}\n"
+        let out = if p.reviewed { "Next\n  In this directory:\n  ${p.directory}\n  Inspect the generated configuration:\n  lando app:config\n" }
+            else { "Created ${p.name} at ${p.directory}\n" }
         for note in rendered.messages { out.push("$note\n") }
         let total = elapsed
         if p.skills is .Some(skills) {

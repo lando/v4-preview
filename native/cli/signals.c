@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <unistd.h>
+#include <poll.h>
 
 static int cancel_r = -1;
 static int cancel_w = -1;
@@ -58,4 +59,19 @@ uint32_t lando_take_signal(void) {
     ssize_t n = read(cancel_r, &byte, 1);
     if (n == 1) return byte;
     return 0;
+}
+
+int32_t lando_prompt_input_v1(void) {
+    struct pollfd fds[] = {{STDIN_FILENO, POLLIN, 0}, {cancel_r, POLLIN, 0}};
+    for (;;) {
+        if (poll(fds, 2, -1) < 0) {
+            if (errno == EINTR) continue;
+            return -2;
+        }
+        if (fds[1].revents & POLLIN) return -3;
+        uint8_t byte;
+        ssize_t count = read(STDIN_FILENO, &byte, 1);
+        if (count < 0 && errno == EINTR) continue;
+        return count == 1 ? byte : count == 0 ? -1 : -2;
+    }
 }

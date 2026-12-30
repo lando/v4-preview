@@ -417,8 +417,9 @@ uint64_t lando_template_publish_owned_v1(const uint8_t *destination, size_t size
 #if defined(__linux__)
 enum {
     INIT_PACKET_LIMIT = 1048576, INIT_SKIPPED = 16, INIT_OTHER_JOURNAL = 17,
-    INIT_PERMISSION = 18, INIT_INVALID_PATH = 19,
+    INIT_PERMISSION = 18, INIT_INVALID_PATH = 19, INIT_REVIEW_CHANGED = 20,
 };
+enum { UNREVIEWED, REVIEWED_FULL, REVIEWED_REDUCED, REVIEW_ONLY };
 static const char init_journal[] = "native-init.plan";
 
 static int open_init_directory(const char *path, mode_t mode) {
@@ -568,7 +569,7 @@ static bool recover_init(int root, const char *path, int state, int journal, str
 #endif
 
 uint64_t lando_template_init_batch_v1(const uint8_t *target, size_t target_len,
-    const uint8_t *store, size_t store_len, const uint8_t *packet, size_t length) {
+    const uint8_t *store, size_t store_len, const uint8_t *packet, size_t length, uint64_t review) {
 #if defined(__linux__)
     char path[PATH_MAX] = {0}, state_path[PATH_MAX] = {0};
     struct file files[MAX_FILES] = {0};
@@ -579,7 +580,16 @@ uint64_t lando_template_init_batch_v1(const uint8_t *target, size_t target_len,
     memcpy(path, target, target_len);
     memcpy(state_path, store, store_len);
     if (memchr(target, 0, target_len) || memchr(store, 0, store_len)) return TARGET;
-    int root = open_init_directory(path, 0755);
+    int root = open_init_directory(path, review == REVIEW_ONLY ? 0 : 0755);
+    if (review == REVIEW_ONLY) {
+        if (root < 0) return errno == ENOENT ? OK : errno == ENAMETOOLONG ? INIT_INVALID_PATH : TARGET;
+        bool skipped = false;
+        uint64_t verdict = marker(root);
+        if (verdict == OK) verdict = scaffold_present(root, files, count, &skipped)
+            ? (skipped ? INIT_SKIPPED : OK) : PLAN;
+        close(root);
+        return verdict;
+    }
     if (root < 0) return errno == ENAMETOOLONG ? INIT_INVALID_PATH : TARGET;
     uint64_t result = TARGET;
     int state = -1, journal = -1;
@@ -607,6 +617,10 @@ uint64_t lando_template_init_batch_v1(const uint8_t *target, size_t target_len,
     bool skipped = false;
     result = PLAN;
     if (!scaffold_present(root, files, count, &skipped)) goto done;
+    if ((review == REVIEWED_REDUCED && !skipped) || (review == REVIEWED_FULL && skipped)) {
+        result = INIT_REVIEW_CHANGED;
+        goto done;
+    }
     result = IO;
     if (state < 0) state = open_init_directory(state_path, 0700);
     if (state < 0 || !init_directory_current(state_path, state) || fstat(state, &st) ||
@@ -646,6 +660,7 @@ done:
     return result;
 #else
     (void)target; (void)target_len; (void)store; (void)store_len; (void)packet; (void)length;
+    (void)review;
     return 1;
 #endif
 }

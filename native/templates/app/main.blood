@@ -5,7 +5,7 @@ pub extern service Publication {
     fn cwd(mut out: [u8]) -> u64 = "lando_template_cwd_v1"
     fn receipt_id(mut out: [u8]) -> u64 = "lando_template_receipt_id_v1"
     fn matches(pattern: [u8], text: [u8]) -> u64 = "lando_template_matches_v1"
-    fn init_batch(target: [u8], journal: [u8], packet: [u8]) -> u64 = "lando_template_init_batch_v1"
+    fn init_batch(target: [u8], journal: [u8], packet: [u8], review: u64) -> u64 = "lando_template_init_batch_v1"
     fn skill_read(root: [u8], mut bytes: [u8]) -> u64 = "lando_template_skill_read_v1"
     fn skill_write(root: [u8], before: [u8], after: [u8], replace: u64) -> u64 = "lando_template_skill_write_v1"
     fn publish_owned(destination: [u8], plan: [u8], dry_run: u64, cwd: [u8]) -> u64 = "lando_template_publish_owned_v1"

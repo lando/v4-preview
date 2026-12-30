@@ -57,6 +57,13 @@ priv fn init_answer_failure(inv: Invocation, error: InitAnswerError) -> u8 needs
             message: "Invalid value for prompt \"$name\": $reason", remediation: reason.clone(),
             fields: [("promptName", name.clone()), ("promptType", kind.clone()), ("issue", reason.clone())],
         },
+        .InputEnded(name) => InitDiagnostic { tag: "InteractionRequiredError",
+            message: if name == "recipe" { "No recipe was chosen before input ended." } else { "No answer was provided for prompt \"$name\"." },
+            remediation: if name == "recipe" { "Choose a recipe with --recipe <id>. Supply recipe answers via --answer or --answers, or use --yes to accept defaults." }
+                else { "Provide an answer via --answer/--answers/--yes, or re-run interactively." },
+            fields: [("promptName", name.clone())],
+        },
+        .Interrupted => return 1,
     }
     init_failure(inv, diagnostic)
 }
@@ -99,19 +106,15 @@ priv fn canonical_init_root(path: str) -> str needs { std.sys.Fs } fails { std.s
 }
 
 fn run_bundled_init(inv: Invocation) -> Option<u8>
-    needs { templates.Publication, state.StateHost, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+    needs { templates.Publication, state.StateHost, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process, HostSignals } {
     if canonical(inv.command) != "apps:init" || inv.help || inv.version || !inv.error.is_empty() ||
         inv.has_jq || (inv.format != "text" && inv.format != "json" && inv.format != "yaml") { return .None }
     let .Some(spec) = load_spec("apps:init") else { return .None }
     let input = parse_command(spec, inv.rest)
     if !input.error.is_empty() || input.positionals.len() > 1 { return .None }
-    let recipe = input.values("recipe").get_cloned(0) ?? "empty"
+    let recipe = input.values("recipe").get_cloned(0) ?? ""
     let named = input.values("name").get_cloned(0) ?? ""
     let destination = input.positionals.get_cloned(0) ?? if named.is_empty() { "." } else { named.clone() }
-    if inv.format == "text" && inv.policy.interactive && !inv.policy.yes &&
-        input.values("interactive").get_cloned(0) != .Some("false") {
-        return .Some(init_unavailable(inv, recipe, "interactive prompts are not available; supply --yes or --no-interactive."))
-    }
     let supported: Vec<str> = ["yes", "recipe", "name", "answer", "answers", "option", "interactive", "trust", "agent-skills"]
     for flag in input.flags { if !supported.contains(flag.name) { return .None } }
     let .Ok(rows) = try std.json.decode<Vec<InitManifest>>(recipe_init_manifest()) else { return .Some(2) }
@@ -125,7 +128,7 @@ fn run_bundled_init(inv: Invocation) -> Option<u8>
     }
     let paths = state.paths_for(roots, host)
     .Some(match state.with_in_use(paths, .Shared, { => {
-        initialize_with_sources(inv, input, rows, destination, recipe, paths)
+        initialize_with_sources(inv, input, rows, destination, recipe, paths, sources.tree)
     } }) {
         .Ok(status) => status,
         .Err(.Timeout { .. }) => init_failure(inv, InitDiagnostic {
@@ -136,18 +139,21 @@ fn run_bundled_init(inv: Invocation) -> Option<u8>
     })
 }
 
-priv fn initialize_with_sources(inv: Invocation, input: CommandInput, rows: Vec<InitManifest>, destination: str, recipe: str, paths: state.Paths) -> u8
-    needs { templates.Publication, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+priv fn initialize_with_sources(inv: Invocation, input: CommandInput, rows: Vec<InitManifest>, destination: str, recipe: str, paths: state.Paths, settings: state.Json) -> u8
+    needs { templates.Publication, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, HostSignals } {
     let store = acquire.Store { user_cache_root: paths.roots.user_cache_root.clone(), user_data_root: paths.roots.user_data_root.clone() }
     if (try acquire.prepare_leases(store)).is_err() { return init_unavailable(inv, recipe, "cannot open the source cache.") }
+    let selected = if !recipe.is_empty() { recipe.clone() } else if init_is_interactive(inv, input) {
+        try { init_pick_recipe()? } catch { error => return init_answer_failure(inv, error) }
+    } else { "empty" }
     for row in rows {
-        if recipe == row.id { return initialize_recipe(inv, input, row, destination, paths.roots.user_data_root) }
+        if selected == row.id { return initialize_recipe(inv, input, row, destination, paths.roots.user_data_root, settings) }
     }
-    init_unavailable(inv, recipe, "not a bundled recipe.")
+    init_unavailable(inv, selected, "not a bundled recipe.")
 }
 
-priv fn initialize_recipe(inv: Invocation, input: CommandInput, row: InitManifest, destination: str, data_root: str) -> u8
-    needs { templates.Publication, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+priv fn initialize_recipe(inv: Invocation, input: CommandInput, row: InitManifest, destination: str, data_root: str, settings: state.Json) -> u8
+    needs { templates.Publication, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, HostSignals } {
     let cwd = try { std.sys.Fs.resolve(".")? } catch { std.sys.IoError { .. } => return init_unavailable(inv, row.id, "cannot resolve the working directory.") }
     let directory = std.path.normalize(if destination.starts_with("/") { destination.clone() } else { std.path.join(cwd, destination) })
     let supplied = landofile.json_object()
@@ -172,7 +178,15 @@ priv fn initialize_recipe(inv: Invocation, input: CommandInput, row: InitManifes
         supplied = landofile.object_put(supplied, key, landofile.json_str(answer[index + 1..].clone()))
     }
     let name = (input.values("name").get_cloned(0) ?? field_text(supplied, "name")).trim().clone()
-    if name.is_empty() { name = init_default_name(directory) }
+    let interactive = init_is_interactive(inv, input)
+    let review = interactive && (input.values("recipe").is_empty() || name.is_empty() ||
+        row.prompts.any({ prompt => landofile.object_get(supplied, prompt.name).is_none() }))
+    if name.is_empty() {
+        let fallback = init_default_name(directory)
+        name = if interactive {
+            try { init_name_question(fallback)? } catch { error => return init_answer_failure(inv, error) }
+        } else { fallback }
+    }
     let reserved = templates.reserved_slug(name)
     if !reserved.is_empty() {
         let base = reserved.clone()
@@ -187,14 +201,14 @@ priv fn initialize_recipe(inv: Invocation, input: CommandInput, row: InitManifes
             remediation: "Choose a different app name, e.g. --name $suggested.",
             fields: [("reserved", reserved), ("suggested", suggested)] })
     }
-    if templates.Publication.matches("^[a-z][a-z0-9-]*$", name) != 1 {
+    if !init_name_valid(name) {
         let issue = "App name must be lowercase kebab-case."
         return init_failure(inv, InitDiagnostic { tag: "PromptValidationError",
             message: "Invalid value for prompt \"name\": $issue",
             remediation: "Update --answer name=<value> with a value that satisfies the recipe constraint.",
             fields: [("promptName", "name"), ("promptType", "text"), ("issue", issue)] })
     }
-    let answers = try { init_answers(row, name, supplied)? } catch {
+    let answers = try { init_answers(row, name, supplied, interactive)? } catch {
         error => return init_answer_failure(inv, error),
     }
     let rendered: Option<RenderedInit> = try render_init(row, name, answers.options)
@@ -233,8 +247,36 @@ priv fn initialize_recipe(inv: Invocation, input: CommandInput, row: InitManifes
     }
     let key = "$safe_base-${std.enc.hex_str(std.crypto.sha256(root))}"
     let journal = std.path.join(data_root, "managed-files/$key")
+    let reviewed = false
     let timer = std.time.Timer.start()
-    let code = templates.Publication.init_batch(root, journal, bytes)
+    let code = if review {
+        let preview = templates.Publication.init_batch(root, journal, bytes, 3)
+        if preview == 0 || preview == 16 {
+            let reduced = preview == 16
+            let info = InitReview { name: name.clone(), directory: directory.clone(), recipe: row.id.clone(),
+                rendered: rendered.clone(), options: answers.options.clone(), config: settings.clone() }
+            if (try std.sys.Stdio.write_err_bytes(render_init_review(info, reduced))).is_err() { return 1 }
+            if reduced {
+                let question = ui.Question { message: "Create only the Landofile?", kind: .Confirm, default_value: .Some("false") }
+                let proceed = for _ in 0..std.u64.MAX {
+                    match question.read({ => HostSignals.prompt_input() }) ?? .End {
+                        .Value(answer) => break answer == "true",
+                        .End | .Unreadable => break false,
+                        .Interrupted => return 1,
+                        .Invalid(issue) => std.sys.Stdio.eprintln("Invalid value: $issue. Please try again."),
+                    }
+                } else { false }
+                if !proceed {
+                    return init_failure(inv, InitDiagnostic { tag: "InteractionCancelledError",
+                        message: "Initialization cancelled before writing files.",
+                        remediation: "Choose a different destination or re-run init when ready." })
+                }
+            }
+            reviewed = true
+            timer = std.time.Timer.start()
+            templates.Publication.init_batch(root, journal, bytes, if reduced { 2 } else { 1 })
+        } else { preview }
+    } else { templates.Publication.init_batch(root, journal, bytes, 0) }
     if code == 1 || code == 2 {
         if code == 2 { return init_answer_failure(inv, .Manifest) }
         return init_failure(inv, InitDiagnostic { tag: "TemplateTargetError",
@@ -249,6 +291,12 @@ priv fn initialize_recipe(inv: Invocation, input: CommandInput, row: InitManifes
             fields: [("path", path)] })
     }
     if code == 19 { return init_invalid_path(inv) }
+    if code == 20 {
+        return init_failure(inv, InitDiagnostic { tag: "RecipeInitBlockedError",
+            message: "The scaffold changed after review; no scaffold was written.",
+            remediation: "Review the current files, then retry initialization.",
+            fields: [("stage", "validate")] })
+    }
     if code == 18 {
         let remediation = init_transaction_remediation()
         let message = "Filesystem error: permission-denied."
@@ -274,7 +322,7 @@ priv fn initialize_recipe(inv: Invocation, input: CommandInput, row: InitManifes
         try { .Some(install_init_skill(root)?) } catch { error => return skill_failure(inv, root, error) }
     } else { .None }
     let published = InitPublished { name, directory, answers: answers.result, rendered, skipped,
-        id: std.text.from_utf8_lossy(uuid[..]), skills }
+        id: std.text.from_utf8_lossy(uuid[..]), skills, reviewed }
     render_init_output(inv, published, render_elapsed)
 }
 
