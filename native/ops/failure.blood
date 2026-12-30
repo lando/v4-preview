@@ -26,6 +26,7 @@ pub enum Failure {
 
 pub const HELPER_REMEDIATION: str = "Reinstall Lando. Its embedded container helper is missing or damaged."
 const PROVIDER_ID: str = "lando"
+const APPLY_REMEDIATION: str = "Fix the reported error, then run `lando start`; it reuses what this attempt created. Run `lando doctor` if the failure persists."
 
 pub fn Failure.tag(failure: Failure) -> str {
     match failure {
@@ -157,6 +158,15 @@ fn provider_failure(error: provider_runtime.Failure, operation: str) -> Failure 
                 remediation: "Run `lando doctor` to check the selected runtime.", operation: operation.clone(),
             }
         },
+        .Http { operation: call, status } => return .ProviderUnavailable {
+            message: engine_refusal(call, status), operation: operation.clone(),
+            remediation: if operation == "apply" { APPLY_REMEDIATION.clone() }
+                else { "Run `lando doctor` to inspect the runtime, then run the same command again." },
+        },
+        .ImageTransfer { operation: call } => return .ProviderUnavailable {
+            message: if call == "image.build" { "Container image build failed." } else { "Container image pull failed." },
+            operation: operation.clone(), remediation: APPLY_REMEDIATION.clone(),
+        },
         .Unsupported { feature } => return .NotPorted { command: operation.clone(), feature: feature.clone() },
         .State { message, remediation, .. } => return .Provider {
             message: message.clone(), remediation: remediation.clone(), operation: operation.clone(),
@@ -165,7 +175,6 @@ fn provider_failure(error: provider_runtime.Failure, operation: str) -> Failure 
     }
     let message = match error {
         .Refused { message } | .InvalidPlan { message } => message.clone(),
-        .Http { operation: call, status, body } => "The container engine refused $call (HTTP $status): ${engine_message(body)}",
         .MissingService { service } => "Service $service is not in the applied plan.",
         .Io { operation: call, path } => "Lando could not complete $call at $path.",
         .InvalidJson { operation: call } => "The container engine sent an unreadable answer to $call.",
@@ -174,11 +183,14 @@ fn provider_failure(error: provider_runtime.Failure, operation: str) -> Failure 
     .Provider { message, remediation: "Run `lando doctor` to check the selected runtime, then retry.", operation: operation.clone() }
 }
 
-fn engine_message(body: str) -> str {
-    let parsed = std.json.Value.parse(body) ?? return body.trim()
-    match parsed.get("message") ?? return body.trim() {
-        .Str(text) => text.clone(),
-        _ => body.trim(),
+/// The engine's own reason can hold secrets, so only its status is shown.
+fn engine_refusal(call: str, status: u64) -> str {
+    match call {
+        "container.stop" => "Container stop failed with HTTP $status.",
+        "image.build" => "Container image build failed with HTTP $status.",
+        "image.inspect" => "Image inspect failed with HTTP $status.",
+        "container.inspect" => "provider-$PROVIDER_ID inspect failed with HTTP $status.",
+        _ => "provider-$PROVIDER_ID ${call.replace(".", " ")} failed with HTTP $status.",
     }
 }
 

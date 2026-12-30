@@ -6,6 +6,7 @@ pub extern service StateHost {
     fn app_lock_leave(key: [u8]) = "lando_state_app_lock_leave_v1"
     fn consent_owner(fd: i32) -> i64 = "lando_state_consent_owner_v1"
     fn consent_mode(fd: i32) -> i64 = "lando_state_consent_mode_v1"
+    fn account(mut out: [u8]) -> i64 = "lando_state_account_v1"
 }
 
 

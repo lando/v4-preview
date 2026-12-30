@@ -214,3 +214,35 @@ test "home path expands only the account home prefix" {
     assert home_path("/abs", "/home/a") == "/abs"
     assert home_path("~other/x", "/home/a") == "~other/x"
 }
+
+/// The operating system's record of the current user. It does not follow
+/// `USER` or `HOME`, which a caller can change or leave out.
+pub struct Account {
+    pub name: str,
+    pub home: str,
+    pub uid: str,
+    pub gid: str,
+}
+
+pub fn current_account() -> Option<Account> needs { StateHost } {
+    let buffer = Vec.filled<u8>(16384, 0u8)
+    let count = StateHost.account(mut buffer)
+    if count <= 0 { return .None }
+    let text = std.bytes.to_str(buffer.slice(0, count.to_u64()).view_of()) ?? return .None
+    let fields = text.split("\0")
+    if fields.len() != 4 { return .None }
+    .Some(Account { name: fields[0].clone(), home: fields[1].clone(), uid: fields[2].clone(), gid: fields[3].clone() })
+}
+
+test "the account is the system's record, whatever HOME and USER say" {
+    provide { std.sys.SystemFs, StateHost } {
+        let account = current_account() ?? fail std.sys.IoError { kind: .NotFound, path: "account" }
+        let table = std.sys.Fs.read_text("/etc/passwd")?
+        for line in table.lines() {
+            let row = line.split(":")
+            if row.len() < 7 || row[2] != account.uid || row[0] != account.name { continue }
+            assert account.gid == row[3] && account.home == row[5]
+        }
+        assert !account.name.is_empty() && account.home.starts_with("/")
+    }
+}

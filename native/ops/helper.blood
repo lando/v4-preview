@@ -3,23 +3,23 @@ namespace ops
 const HELPER_LIMIT: u64 = 67108864
 
 /// Deliver the in-container helper and return the directory to mount. The
-/// embedded build is unpacked into the layout `LANDO_CONTAINER_HELPER_DIR` uses.
+/// embedded build is unpacked unless `LANDO_CONTAINER_HELPER_DIR` names another.
 fn deliver_helper(paths: state.Paths) -> str
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, helper_payload.HelperPayload }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, helper_payload.HelperPayload, state.StateHost }
     fails { Failure } {
     let arch = host_arch() ?? fail .HelperUnavailable { message: "Lando has no container helper for this processor." }
-    let cache = "${paths.roots.user_cache_root}/tool-downloads/container-helper"
-    let dist = "$cache/embedded"
-    if (std.sys.Env.var("LANDO_CONTAINER_HELPER_DIR") ?? "").is_empty() {
-        unpack_helper(arch, router.container_helper_dist_path(dist, arch))?
-    }
-    match router.resolve_container_helper(dist, cache, arch) {
-        .Ok(helper) => router.container_helper_directory(helper.path),
-        .Err(.Io { message }) => {
-            let text = if message.ends_with(".") { message[..message.len() - 1].clone() } else { message.clone() }
-            fail .HelperUnavailable { message: text }
+    let chosen = std.sys.Env.var("LANDO_CONTAINER_HELPER_DIR") ?? ""
+    let embedded = chosen.is_empty()
+    let source = router.container_helper_dist_path(
+        if embedded { "${paths.tool_downloads_dir}/container-helper/embedded" } else { chosen }, arch)
+    if embedded { unpack_helper(arch, source)? }
+    match try provider_runtime.helper_directory(source, paths, if arch == "arm64" { .Arm64 } else { .X64 }) {
+        .Ok(directory) => directory,
+        .Err(.Io { operation, .. }) => fail .HelperUnavailable {
+            message: if operation == "helper.read" { "Container helper not found: $source" }
+                else { "Unable to deliver the container helper to ${paths.tool_downloads_dir}/container-helper" },
         },
-        .Err(error) => fail .HelperUnavailable { message: "${error}" },
+        .Err(error) => fail provider_failure(error, "apply"),
     }
 }
 

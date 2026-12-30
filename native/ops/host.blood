@@ -58,32 +58,15 @@ fn host_arch() -> Option<str> {
     }
 }
 
-fn host_facts() -> planner.HostFacts needs { std.sys.Env, std.sys.Fs } fails { Failure } {
-    let env = state.Env.from_process()
-    let status = std.sys.Fs.read_text("/proc/self/status") catch {
-        _ => fail .State {
-            message: "Lando could not read the current user from /proc/self/status.", path: "/proc/self/status",
-            remediation: "Mount /proc, then retry.",
-        },
+fn host_facts() -> planner.HostFacts needs { state.StateHost } fails { Failure } {
+    let account = state.current_account() ?? fail .State {
+        message: "The operating system has no user record for the current user.", path: "",
+        remediation: "Run Lando as a user listed by `getent passwd`, then retry.",
     }
     planner.HostFacts {
-        os: "linux",
-        user: env.get("USER") ?? env.get("LOGNAME") ?? "",
-        uid: real_id(status, "Uid:"),
-        gid: real_id(status, "Gid:"),
-        home: env.get("HOME") ?? "",
+        os: "linux", user: account.name, uid: account.uid, gid: account.gid, home: account.home,
         arch: host_arch() ?? "",
     }
-}
-
-// "Uid:\t1000\t1000\t1000\t1000" lists the real id first.
-fn real_id(status: str, prefix: str) -> str {
-    for line in status.lines() {
-        if !line.starts_with(prefix) { continue }
-        let ids = line[prefix.len()..].trim().split("\t")
-        if !ids.is_empty() { return ids[0].clone() }
-    }
-    ""
 }
 
 fn iso_now() -> str needs { std.sys.Clock } {

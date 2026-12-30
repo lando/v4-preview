@@ -2,6 +2,8 @@ namespace ops
 
 /// Where the command was run, and how it is cancelled.
 pub struct Request {
+    /// The version this Lando was built as. Image build keys include it.
+    pub version: str,
     pub cwd: str,
     pub cancel: provider_runtime.CancelToken = provider_runtime.CancelToken.none(),
 }

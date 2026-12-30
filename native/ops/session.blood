@@ -8,6 +8,7 @@ pub struct AppSession {
     pub desired: plan.AppPlan,
     pub applied: Option<plan.AppliedAppPlan>,
     pub cancel: provider_runtime.CancelToken,
+    pub version: str,
 }
 
 /// The record later commands act on. Without an applied plan nothing has run
@@ -26,7 +27,7 @@ fn open_session(request: Request, command: str, mutates: bool) -> AppSession
     let root = app_root(request.cwd)?
     let desired = plan_app(command, root, paths)?
     let applied = applied_at(command, paths, desired)?
-    AppSession { root, paths, desired, applied, cancel: request.cancel }
+    AppSession { root, paths, desired, applied, cancel: request.cancel, version: request.version.clone() }
 }
 
 fn app_root(cwd: str) -> str needs { std.sys.Fs } fails { Failure } {
@@ -54,7 +55,7 @@ fn no_landofile(cwd: str) -> Failure needs { std.sys.Fs } {
 }
 
 fn plan_app(command: str, root: str, paths: state.Paths) -> plan.AppPlan
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs } fails { Failure } {
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
     let scoped = match landofile.load(.OnDisk { root: root.clone() }).outcome {
         .Ready(value) => value,
         .Blocked { gaps } => fail blocked_landofile(command, root, gaps),
@@ -158,14 +159,15 @@ fn AppSession.engine(session: AppSession, helper: Option<str>) -> provider_runti
         },
         .None => .None,
     }
-    open_engine(session.paths, helper, expected, session.cancel)?
+    open_engine(session.paths, session.version, helper, expected, session.cancel)?
 }
 
-fn open_engine(paths: state.Paths, helper: Option<str>, expected: Option<provider_runtime.EngineIdentity>,
+fn open_engine(paths: state.Paths, version: str, helper: Option<str>, expected: Option<provider_runtime.EngineIdentity>,
     cancel: provider_runtime.CancelToken) -> provider_runtime.CheckedEngine
     needs { std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
     let runtime = provider_runtime.Runtime.new(.Podman, paths.provider_socket_path,
         paths.roots.user_data_root, paths.roots.user_cache_root, helper, .None)
+    runtime.core_version = version.clone()
     match try provider_runtime.open_engine(runtime, expected, cancel) {
         .Ok(engine) => engine,
         .Err(error) => fail provider_failure(error, "connect"),

@@ -9,7 +9,7 @@ pub fn list(request: Request) -> ListResult
     let records = all_records(paths)?
     let apps = Vec.new<ListedApp>()
     if records.is_empty() { return ListResult { apps } }
-    let engine = open_engine(paths, .None, .None, request.cancel)?
+    let engine = open_engine(paths, request.version, .None, .None, request.cancel)?
     for record in records {
         let root = record_root(record)
         let runs = observe_app(engine, record.id, root, request.cancel)?

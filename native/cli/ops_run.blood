@@ -46,6 +46,7 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
     }
     if id != "app:exec" && !input.positionals.is_empty() { return not_ported(id, "An argument", inv) }
     let request = ops.Request {
+        version: version(),
         cwd: std.sys.Fs.resolve(".") ?? return ops_failure(id, .State {
             message: "Lando could not read the current directory.", path: ".", remediation: "Change to a directory that exists, then retry.",
         }, "", inv),

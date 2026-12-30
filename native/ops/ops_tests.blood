@@ -11,7 +11,7 @@ services:
 
 /// Plan a Landofile in a throwaway directory, as every command does.
 fn planned(name: str, landofile: str) -> (state.Paths, plan.AppPlan)
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure, std.sys.IoError } {
     let root = "/tmp/opencode/platform/ops-$name"
     let _ = try std.sys.Fs.remove_tree(root)
     std.sys.Fs.make_dir_all("$root/app")?
@@ -25,7 +25,7 @@ fn planned(name: str, landofile: str) -> (state.Paths, plan.AppPlan)
 }
 
 test "exec takes the service from the flag, from the first word, or from the primary service" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, state.StateHost } {
         let (_, desired) = planned("exec-words", DATABASE_APP)?
         assert split_words(desired, ExecRequest { service: .Some("db"), words: ["psql", "-l"], separator_at: .Some(0) })? == ("db", ["psql", "-l"])
         assert split_words(desired, ExecRequest { words: ["db", "psql", "-l"], separator_at: .Some(1) })? == ("db", ["psql", "-l"])
@@ -36,7 +36,7 @@ test "exec takes the service from the flag, from the first word, or from the pri
 }
 
 test "exec refuses words it cannot place" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, state.StateHost } {
         let (_, desired) = planned("exec-refuse", DATABASE_APP)?
         for asked in [
             ExecRequest { words: [] },
@@ -54,7 +54,9 @@ test "a record survives the disk and is found by its app root" {
         let (paths, desired) = planned("records", DATABASE_APP)?
         assert applied_at("app:start", paths, desired)?.is_none()
         let record = plan.applied_record(desired.clone(), .Some(plan.EngineIdentity { fingerprint: "engine-1", endpoint: "/run/engine.sock" }))
-        save_record(paths, record)?
+        let bucket = state.applied_plan_bucket(paths, "@lando/provider-lando", record.id)
+        let stored = state.parse_json(plan.encode_applied(record)) ?? state.Json.Null
+        assert state.Bucket.mutate(bucket, { _ => state.Change.Set(stored.clone()) }).is_ok()
         let found = applied_at("app:start", paths, desired)? ?? record.clone()
         assert plan.encode_applied(found) == plan.encode_applied(record)
         assert found.engine_identity is .Some(identity) && identity.fingerprint == "engine-1"
@@ -63,13 +65,13 @@ test "a record survives the disk and is found by its app root" {
         moved.id = "renamed"
         assert (try applied_at("app:start", paths, moved)) is .Err(.NotPorted { .. })
 
-        remove_record(paths, record.id)?
+        assert state.Bucket.mutate(bucket, { _ => state.Change.Remove }).is_ok()
         assert applied_at("app:start", paths, desired)?.is_none()
     }
 }
 
 test "start refuses to change what a database already holds" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, state.StateHost } {
         let (_, desired) = planned("changes", DATABASE_APP)?
         let record = plan.applied_record(desired.clone(), .None)
         assert (try refuse_unported_changes("app:start", record, desired)).is_ok()
