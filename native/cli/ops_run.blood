@@ -331,7 +331,9 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
             extra.push(ui.Detail { key: "kind", value: "connect" })
         }
         match field.1 {
-            .Str(value) => if field.0 != "commandId" { extra.push(ui.Detail { key: field.0.clone(), value: value.clone() }) },
+            .Str(value) => if field.0 != "commandId" && !(field.0 == "app" && error is .NoAppliedDatabasePlan { .. }) {
+                extra.push(ui.Detail { key: field.0.clone(), value: value.clone() })
+            },
             .Number(value) => if field.0 == "exitCode" && error is .DatabaseImportExit { .. } {
                 extra.push(ui.Detail { key: field.0.clone(), value: std.json.Value.Number(value.clone()).encode() })
             },
