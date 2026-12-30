@@ -1,0 +1,199 @@
+namespace plan
+
+@derive(Show, Copy, Eq)
+pub enum Problem { Syntax, Missing, UnknownKey, DuplicateKey, WrongType, InvalidValue, UnknownDiscriminator }
+
+@derive(Show)
+pub struct DecodeError {
+    pub path: str,
+    pub problem: Problem,
+    pub expected: str,
+}
+
+priv fn error(problem: Problem, expected: str) -> DecodeError {
+    DecodeError { path: "", problem: problem, expected: expected.clone() }
+}
+
+priv fn at_key(move e: DecodeError, key: str) -> DecodeError {
+    e.path = "[${std.json.encode(key)}]${e.path}"
+    e
+}
+
+priv fn at_index(move e: DecodeError, index: u64) -> DecodeError {
+    e.path = "[$index]${e.path}"
+    e
+}
+
+priv trait Wire {
+    fn read(n: std.json.DocNode) -> Self from {} fails { DecodeError }
+    fn write(x: Self, mut w: std.json.Writer)
+}
+
+priv fn decode_wire<T: Wire>(text: str) -> T fails { DecodeError } {
+    let doc = std.json.Doc.parse(text) catch {
+        std.json.Bad { at, expected, .. } => fail DecodeError {
+            path: "$$", problem: .Syntax, expected: "$expected at byte $at",
+        },
+    }
+    Wire.read<T>(doc.root()) catch {
+        DecodeError { path, problem, expected } => fail DecodeError {
+            path: "$$$path", problem: problem, expected: expected,
+        },
+    }
+}
+
+priv fn read_key<T: Wire>(n: std.json.DocNode, key: str) -> T fails { DecodeError } {
+    let .Some(child) = n.get(key) else { fail at_key(error(.Missing, "required field"), key) }
+    Wire.read<T>(child) catch { e => fail at_key(move e, key) }
+}
+
+priv fn optional_key<T: Wire>(n: std.json.DocNode, key: str) -> Option<T> fails { DecodeError } {
+    let .Some(child) = n.get(key) else { return .None }
+    .Some(Wire.read<T>(child) catch { e => fail at_key(move e, key) })
+}
+
+priv fn require_literal<T: Wire + Eq>(n: std.json.DocNode, key: str, expected: T) fails { DecodeError } {
+    if read_key<T>(n, key)? != expected {
+        fail at_key(error(.InvalidValue, "required literal"), key)
+    }
+}
+
+priv fn field_is(n: std.json.DocNode, key: str, kind: std.json.Kind) -> bool {
+    let .Some(child) = n.get(key) else { return false }
+    match kind {
+        .Null => child.is_null(),
+        .Bool => child.is_bool(),
+        .Number => child.is_number(),
+        .Str => child.is_str(),
+        .Array => child.is_array(),
+        .Object => child.is_object(),
+    }
+}
+
+priv fn write_key<T: Wire>(mut w: std.json.Writer, key: str, x: T) {
+    w.key(key)
+    Wire.write(x, mut w)
+}
+
+priv fn write_optional<T: Wire>(mut w: std.json.Writer, key: str, x: Option<T>) {
+    if x is .Some(value) { write_key(mut w, key, value) }
+}
+
+priv fn check_object(n: std.json.DocNode, keys: [str]) fails { DecodeError } {
+    if !n.is_object() { fail error(.WrongType, "object") }
+    let seen: Set<str> = Set.new()
+    let it = n.fields()
+    while it.next(n) is .Some(field) {
+        let key = field.key_str()
+        let known = false
+        for candidate in keys {
+            if candidate == key { known = true }
+        }
+        if !known { fail at_key(error(.UnknownKey, "declared field"), key) }
+        if !seen.insert(key.clone()) { fail at_key(error(.DuplicateKey, "unique field"), key) }
+    }
+}
+
+impl Wire for str {
+    fn read(n: std.json.DocNode) -> str fails { DecodeError } {
+        let .Some(value) = n.as_str() else { fail error(.WrongType, "string") }
+        value
+    }
+    fn write(x: str, mut w: std.json.Writer) { w.str(x) }
+}
+
+impl Wire for bool {
+    fn read(n: std.json.DocNode) -> bool fails { DecodeError } {
+        let .Some(value) = n.as_bool() else { fail error(.WrongType, "boolean") }
+        value
+    }
+    fn write(x: bool, mut w: std.json.Writer) { w.bool(x) }
+}
+
+impl Wire for i64 {
+    fn read(n: std.json.DocNode) -> i64 fails { DecodeError } {
+        if n.as_i64() is .Some(value) { return value }
+        let .Some(decimal) = n.as_f64() else { fail error(.WrongType, "integer") }
+        if decimal < -9223372036854775808.0 || decimal >= 9223372036854775808.0 {
+            fail error(.InvalidValue, "signed 64-bit integer")
+        }
+        let value = decimal.to_i64()
+        if value.to_f64() != decimal { fail error(.WrongType, "integer") }
+        value
+    }
+    fn write(x: i64, mut w: std.json.Writer) { w.i64(x) }
+}
+
+impl Wire for f64 {
+    fn read(n: std.json.DocNode) -> f64 fails { DecodeError } {
+        let .Some(value) = n.as_f64() else { fail error(.WrongType, "number") }
+        value
+    }
+    fn write(x: f64, mut w: std.json.Writer) {
+        if x >= -9007199254740991.0 && x <= 9007199254740991.0 {
+            let integer = x.to_i64()
+            if integer.to_f64() == x {
+                w.i64(integer)
+                return
+            }
+        }
+        w.f64(x)
+    }
+}
+
+impl Wire for std.json.Value {
+    fn read(n: std.json.DocNode) -> std.json.Value fails { DecodeError } { n.to_value() }
+    fn write(x: std.json.Value, mut w: std.json.Writer) { w.value(x) }
+}
+
+impl<T: Wire + std.Storable> Wire for Vec<T> {
+    fn read(n: std.json.DocNode) -> Vec<T> fails { DecodeError } {
+        if !n.is_array() { fail error(.WrongType, "array") }
+        let out = Vec.with_capacity<T>(n.len())
+        let it = n.elems()
+        while it.next(n) is .Some(elem) {
+            let value = Wire.read<T>(elem) catch { e => fail at_index(move e, out.len()) }
+            out.push(move value)
+        }
+        out
+    }
+    fn write(x: Vec<T>, mut w: std.json.Writer) {
+        w.begin_array()
+        for item in x { Wire.write(item, mut w) }
+        w.end_array()
+    }
+}
+
+impl<T: Wire + std.Storable> Wire for Map<str, T> {
+    fn read(n: std.json.DocNode) -> Map<str, T> fails { DecodeError } {
+        if !n.is_object() { fail error(.WrongType, "object") }
+        let out = Map.new<str, T>()
+        let it = n.fields()
+        while it.next(n) is .Some(field) {
+            let key = field.key_str()
+            if out.contains(key) { fail at_key(error(.DuplicateKey, "unique key"), key) }
+            let value = Wire.read<T>(field.value) catch { e => fail at_key(move e, key) }
+            out.insert(move key, move value)
+        }
+        out
+    }
+    fn write(x: Map<str, T>, mut w: std.json.Writer) {
+        w.begin_object()
+        x.for_each { key, value => write_key(mut w, key, value) }
+        w.end_object()
+    }
+}
+
+// This Option is a required, nullable JSON value. Object-key omission is handled separately.
+impl<T: Wire> Wire for Option<T> {
+    fn read(n: std.json.DocNode) -> Option<T> fails { DecodeError } {
+        if n.is_null() { return .None }
+        .Some(Wire.read<T>(n)?)
+    }
+    fn write(x: Option<T>, mut w: std.json.Writer) {
+        match x {
+            .Some(value) => Wire.write(value, mut w),
+            .None => w.null(),
+        }
+    }
+}
