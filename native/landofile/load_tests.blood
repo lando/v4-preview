@@ -1,12 +1,9 @@
 namespace landofile
 
-test "empty recipe document loads a name and recipe" {
+test "empty recipe document matches oracle key order" {
     let yaml = "lando: \"^4\"\nname: empty\nrecipe:\n  id: empty\n  options: {}\n  producer:\n    contentDigest: sha256:b30a73d2e3c5b6c1c8923aac91cc172b2af40c08056c5da70915314c3be70639\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-empty\"\n    recipeId: empty\n    sourceKind: bundled\n  version: 0.1.0\n"
     let doc = compile_yaml(".lando.yml", yaml, "empty", Scope {})?
-    let text = doc.json()
-    assert text.contains("\"name\":\"empty\"")
-    assert text.contains("\"lando\":\"^4\"")
-    assert text.contains("\"recipeId\":\"empty\"")
+    assert doc.json() == "{\"name\":\"empty\",\"lando\":\"^4\",\"recipe\":{\"id\":\"empty\",\"version\":\"0.1.0\",\"producer\":{\"sourceKind\":\"bundled\",\"packageName\":\"@lando/recipe-empty\",\"recipeId\":\"empty\",\"manifestVersion\":\"0.1.0\",\"contentDigest\":\"sha256:b30a73d2e3c5b6c1c8923aac91cc172b2af40c08056c5da70915314c3be70639\"},\"options\":{}}}"
     let .Ready(scoped) = LoadScoped.from_document(doc) else { assert false; return }
     assert scoped.entry_file == ".lando.yml"
     assert scoped.pending.is_empty()

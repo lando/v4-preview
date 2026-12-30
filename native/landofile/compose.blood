@@ -146,7 +146,7 @@ priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, fil
     let pending: Vec<Site> = []
     let evaluated = eval_sites(mut doc, root, scope, [], mut pending)?
     let named = ensure_name(mut doc, evaluated, folder)
-    let decoded = decoded_root(mut doc, named)?
+    let decoded = config.order_fields(mut doc, decoded_root(mut doc, named)?)
     let origins = Origins {}
     collect_origins(doc, decoded, [], mut origins)
     Document {
