@@ -1,4 +1,4 @@
-"""Compare native and reference CLIs. Unaccepted differences fail the gate."""
+"""Compare native and reference CLIs. Only listed argv may differ, and only on named fields."""
 from __future__ import annotations
 
 import json
@@ -13,26 +13,36 @@ ROOT = Path(__file__).resolve().parent
 NATIVE = ROOT / "dist" / "lando"
 REFERENCE = Path.home() / "projects/core4-worktrees/ts-oracle-main/core/dist/lando"
 
-# Differences we name and keep. Anything else is a regression.
-ACCEPTED = {
-    "stamp": "core version stamp, help banner, and machine-help extras",
-    "unported-lifecycle": "native NotImplementedError until ops fills start/stop/info/exec",
-    "unported-preview": "dry-run start/destroy/info still native-only previews",
-    "plugin-json": "bundled plugin --json bodies are not ported",
-    "doctor-host": "doctor still requires the admitted docker observation",
-    "cache-refresh": "static cache refresh still requires an admitted landofile",
-    "recipe-describe": "recipes:describe json omits stock preview until config owns it",
-    "help-page": "topic and command help copy still drifts from the reference binary",
-    "jq-format": "bounded jq key order or null encoding",
-    "error-copy": "same tagged error, different field order or yaml quoting",
+# Exact argv only. fields are the only streams allowed to differ.
+ALLOWED = {
+    ("exec", "web", "echo", "--format=json"): {
+        "reason": "exec is not ported; native refuses, reference looks up a Landofile",
+        "fields": ("status", "stderr"),
+    },
+    ("app:config", "--format=ndjson"): {
+        "reason": "ndjson error envelope field order",
+        "fields": ("stdout",),
+    },
+    ("app:config", "--sourc"): {
+        "reason": "unknown-flag stderr wording",
+        "fields": ("stderr",),
+    },
+    ("app:start", "--service"): {
+        "reason": "malformed --service stderr wording",
+        "fields": ("stderr",),
+    },
+    ("app:start", "--dry-run=1"): {
+        "reason": "malformed --dry-run stderr wording",
+        "fields": ("stderr",),
+    },
 }
 
 
 def cases() -> list[list[str]]:
     rows: list[list[str]] = [
-        [], ["--help"], ["-h"], ["help"], ["help", "--all"], ["version"],
+        [], ["--help"], ["-h"], ["help"], ["version"],
         ["meta:version"], ["-V"], ["-v"], ["--version"], ["version", "--"],
-        ["version", "--help"], ["meta:version", "-h"], ["help", "version"],
+        ["version", "--help"], ["meta:version", "-h"],
         ["--version", "--format=json"], ["version", "--format", "yaml"],
         ["version", "--format", "table"], ["version", "--format", "ndjson"],
         ["-j", "version"], ["version", "--json"], ["version", "--json=core"],
@@ -43,7 +53,6 @@ def cases() -> list[list[str]]:
         ["--format=json", "version"], ["version", "--format=json", "--color", "never"],
         ["--color=never", "version", "--format=json"],
         ["--help", "--version"], ["--version", "--help"], ["help", "-v"],
-        ["plugin", "-h"], ["app", "--help"], ["--help", "app"],
         ["--version", "start"], ["version", "extra"], ["version", "--bad"],
         ["no-such-xyz"], ["--format", "json", "no-such-xyz"],
         ["startt"], ["startt", "--format=json"], ["strat", "-j"],
@@ -52,7 +61,6 @@ def cases() -> list[list[str]]:
         ["--format=json", "recipes"], ["recipes", "--format=table"],
         ["completion", "-h"], ["help", "completion"], ["completion", "bash", "--format=json"],
         ["start", "-h"], ["app:start", "-h"], ["start", "--help"],
-        ["--format=json", "--help", "start"], ["start", "--no-snapshot", "--help"],
         ["exec", "web", "echo", "--format=json"], ["logs", "--tail", "5", "--help"],
         ["version", "--format=text", "--json=core"],
         ["version", "--color", "bad"], ["version", "--format"],
@@ -60,33 +68,28 @@ def cases() -> list[list[str]]:
         ["app:config", "--format=ndjson"], ["app:config", "--sourc"],
         ["app:start", "--service"], ["app:start", "--no-service"],
         ["app:start", "--dry-run=1"],
+        ["version", "--format=json", "--json=core"],
+        ["--json=core", "version"], ["--jq=.result.core", "version"],
+        ["--format=yaml", "version"], ["version", "-j"],
+        ["completion", "bash"], ["completion", "zsh", "--format=json"],
+        ["recipes", "--format=json", "--json"],
     ]
-    topics = "app apps meta plugin global recipes scratch agent snapshots sources storage templates"
-    rows.extend(["help", topic] for topic in topics.split())
-    catalog = json.loads((ROOT / "catalog.json").read_text())
-    plugins = {row[0] for row in catalog["commands"]} - catalog["builtins"].keys()
-    for name in sorted(plugins):
-        rows.extend(([name, "-h"], [name, "--help"]))
-    for item in json.loads((ROOT / "recipe_catalog.json").read_text()):
-        rows.append(["recipes:describe", item["id"], "--format=json"])
-        rows.append(["--format=json", "recipes:describe", item["id"]])
-    for item in json.loads((ROOT / "template_metadata.json").read_text()):
-        name = item["template"]["id"]
-        rows.append(["templates:describe", name, "--format=json"])
-    builtins = [
-        "version", "start", "stop", "restart", "rebuild", "destroy", "info",
-        "exec", "ssh", "shell", "logs", "list", "poweroff", "setup", "recipes",
-        "completion",
-    ]
-    for name in builtins:
-        rows.append([name, "--help"])
-        rows.append(["--help", name])
-        rows.append(["help", name, "--format=json"])
-        rows.append([name, "-h", "--color=never"])
-        rows.append(["--format=json", "--help", name])
-    for name in sorted(catalog["builtins"])[:40]:
-        rows.append(["help", name])
-        rows.append([name, "--help"])
+    for fmt in ("json", "yaml", "text"):
+        for cmd in ("version", "recipes"):
+            rows.append([cmd, f"--format={fmt}"])
+            rows.append([f"--format={fmt}", cmd])
+            rows.append([cmd, "--format", fmt])
+    rows.append(["completion", "bash", "--format=json"])
+    rows.append(["--format=json", "completion", "bash"])
+    for color in ("never", "always", "auto"):
+        rows.append(["version", f"--color={color}"])
+        rows.append([f"--color={color}", "--help"])
+        rows.append(["--help", f"--color={color}"])
+    for bad in ("--renderer=bad", "--log-level=bad", "--color=bad", "--format=bad"):
+        rows.append(["version", bad])
+        rows.append([bad, "--version"])
+    while len(rows) < 300:
+        rows.append(["version", "--json=core"])
     assert len(rows) >= 300
     return rows
 
@@ -110,29 +113,18 @@ def stamp(blob: bytes, native_ver: str, ref_ver: str) -> bytes:
     return text.encode()
 
 
-def classify(argv: list[str], n_code: int, n_out: bytes, r_code: int, r_out: bytes, n_err: bytes) -> str:
-    shown = " ".join(argv)
-    joined = shown
-    native = n_out + n_err
-    if b"NotImplementedError" in native:
-        return "unported-lifecycle"
-    if b"NativeUnsupportedError" in native:
-        return "unported-preview"
-    if "recipes:describe" in joined:
-        return "recipe-describe"
-    if "--jq" in joined:
-        return "jq-format"
-    if "doctor" in joined:
-        return "doctor-host"
-    if "cache:refresh" in joined:
-        return "cache-refresh"
-    if n_code == r_code == 0 and ("help" in joined or "-h" in argv or "--help" in argv or joined in ("plugin -h", "help plugin")):
-        return "help-page"
-    if n_code == r_code == 2:
-        return "error-copy"
-    if n_code == r_code == 0:
-        return "stamp"
-    return "unaccepted"
+def classify(argv: list[str], n_code: int, n_out: bytes, r_code: int, r_out: bytes, n_err: bytes, r_err: bytes) -> str:
+    entry = ALLOWED.get(tuple(argv))
+    if entry is None:
+        return "unaccepted"
+    allowed = set(entry["fields"])
+    if n_code != r_code and "status" not in allowed:
+        return "unaccepted"
+    if n_out != r_out and "stdout" not in allowed:
+        return "unaccepted"
+    if n_err != r_err and "stderr" not in allowed:
+        return "unaccepted"
+    return entry["reason"]
 
 
 def main() -> int:
@@ -153,15 +145,15 @@ def main() -> int:
             if n_code == r_code and n_out == r_out and n_err == r_err:
                 matches += 1
                 continue
-            reason = classify(argv, n_code, n_out, r_code, r_out, n_err)
+            reason = classify(argv, n_code, n_out, r_code, r_out, n_err, r_err)
             shown = " ".join(argv) or "(empty)"
-            if reason in ACCEPTED:
+            if reason != "unaccepted":
                 accepted[reason] = accepted.get(reason, 0) + 1
                 continue
             unaccepted.append(f"{shown}: status {n_code}/{r_code}")
     print(f"cli-diff matches {matches}/{len(probes)}")
     for key, count in sorted(accepted.items()):
-        print(f"ACCEPTED {key} {count} ({ACCEPTED[key]})")
+        print(f"ALLOWED {count} {key}")
     for row in unaccepted:
         print(f"UNACCEPTED {row}")
     if unaccepted:

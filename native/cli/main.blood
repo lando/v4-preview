@@ -52,7 +52,7 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
         return selection_error(inv)
     }
     if inv.json_list && !inv.help && !inv.has_jq && (inv.version || canonical(inv.command) == "meta:version") {
-        return present(.Keys(schema_keys("meta:version")), inv)
+        return present(.Keys(["core", "bun", "platform"]), inv)
     }
     if inv.command == "help" && inv.version {
         for arg in args {

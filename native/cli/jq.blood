@@ -148,7 +148,8 @@ fn apply_jq(envelope: str, inv: Invocation) -> support.Response {
     let text = ""
     for i in 0..values.len() {
         if i > 0 { text.push("\n") }
-        text.push(std.json.Value.encode(values[i]))
+        if values[i] is .Str { value: raw } { text.push(raw) }
+        else { text.push(std.json.Value.encode(values[i])) }
     }
     support.line(text)
 }
