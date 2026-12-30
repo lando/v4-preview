@@ -340,13 +340,10 @@ def build(workspace, entry, target, out, *, cc=None, pkg_cache=None):
         if cc:
             env["BLOOD_CC"] = os.path.abspath(cc) if linux_product else str(cc.resolve())
         database_args = []
+        if (workspace / ".local/fetch/package.blood").is_file():
+            runpy.run_path(str(workspace / "fetch/stage.py"))["install_notices"](workspace, package / "licenses")
         if linux_product:
             check_linux_raw(workspace, target, env)
-            doctor_source = workspace / "doctor_source.py"
-            if doctor_source.is_file() and (workspace / "cli/doctor.blood").is_file():
-                runpy.run_path(str(doctor_source))["install_doctor_notice"](
-                    workspace, package / "licenses/llhttp"
-                )
             # Blood can reuse a C object compiled with different sysroot headers.
             cache = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="lando-build-"))).resolve()
             if cache.is_relative_to(workspace.resolve()):
@@ -368,7 +365,7 @@ def build(workspace, entry, target, out, *, cc=None, pkg_cache=None):
         if target.startswith("linux-"):
             print(f"ELF linker: {linker_note(binary)}")
         package.rename(out)
-    print(f"{current} -> {target}  {name}  {size} bytes  {total} including Blood notices")
+    print(f"{current} -> {target}  {name}  {size} bytes  {total} including notices")
     print(f"sha256 {sha}  {name}")
     return out / name
 
