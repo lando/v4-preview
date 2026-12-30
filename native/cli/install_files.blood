@@ -1,0 +1,214 @@
+namespace lando
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct InstalledBuild { sha256: str, size: u64, version: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct InstalledFile { path: str, builds: Vec<InstalledBuild> }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct InstalledProfile { path: str, blockSha256: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct InstallData { executable: InstalledFile, shellProfiles: Vec<InstalledProfile> }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct InstallRecord { version: u64, data: InstallData }
+
+@derive(Copy)
+priv enum InstallProblem { Invalid, Changed, Cleanup, Restore }
+
+priv struct InstallProof {
+    record: std.sys.Stat
+    data: InstallData
+    binary: Option<std.sys.Stat>
+}
+
+priv fn install_stat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { InstallProblem } {
+    match try std.sys.Fs.lstat(path) {
+        .Ok(st) => .Some(st),
+        .Err(e) => if e.kind is .NotFound { .None } else { fail .Invalid },
+    }
+}
+
+priv fn same_install_file(a: std.sys.Stat, b: std.sys.Stat) -> bool {
+    a.kind == .File && b.kind == .File && a.dev == b.dev && a.inode == b.inode &&
+        a.inode_hi == b.inode_hi && a.len == b.len && a.modified.ns == b.modified.ns
+}
+
+priv fn install_digest(text: str) -> bool {
+    text.len() == 64 && std.enc.is_lower_hex(text)
+}
+
+priv fn check_install_path(path: str) needs { std.sys.Fs, state.StateHost } fails { InstallProblem } {
+    let flavor = std.path.host_flavor()
+    if !std.path.is_abs_in(flavor, path) || path.contains("\0") { fail .Invalid }
+    let parent = std.path.parent_in(flavor, path) ?? fail .Invalid
+    if (std.sys.Fs.resolve(parent) ?? fail .Invalid) != parent { fail .Invalid }
+    if state.own_dir(parent) is .Err(_) { fail .Invalid }
+}
+
+priv fn verify_install_file(path: str, expected: std.sys.Stat, builds: Vec<InstalledBuild>) -> str
+    needs { std.sys.Fs, fetch.Native } fails { InstallProblem } {
+    if expected.kind != .File { fail .Changed }
+    let candidates = Vec.new<str>()
+    for build in builds {
+        if build.size == expected.len { candidates.push(build.sha256.clone()) }
+    }
+    if candidates.is_empty() { fail .Changed }
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail .Changed
+    defer std.sys.Fs.close_quiet(move fd)
+    let before = std.sys.Fs.stat_fd(fd) ?? fail .Changed
+    if !same_install_file(before, expected) { fail .Changed }
+    let hash = fetch.sha256_start() ?? fail .Changed
+    defer fetch.sha256_close(move hash)
+    let buf = std.bytes.Bytes.new()
+    let left = before.len
+    while left > 0 {
+        buf.clear()
+        let n = std.sys.Fs.read_some_max(fd, mut buf, 65536) ?? fail .Changed
+        if n == 0 || n > left { fail .Changed }
+        fetch.sha256_update(mut hash, buf.view_of()) ?? fail .Changed
+        left -= n
+    }
+    let after = std.sys.Fs.stat_fd(fd) ?? fail .Changed
+    let digest = fetch.sha256_finish(mut hash) ?? fail .Changed
+    if !same_install_file(before, after) || before.changed.ns != after.changed.ns ||
+        !candidates.contains(digest) { fail .Changed }
+    digest
+}
+
+priv fn inspect_install(file: str) -> Option<InstallProof> needs { std.sys.Fs, fetch.Native, state.StateHost } fails { InstallProblem } {
+    let .Some(record) = install_stat(file)? else { return .None }
+    check_install_path(file)?
+    if record.kind != .File || record.nlink != 1 || (record.mode & 0o022) != 0 { fail .Invalid }
+    let fd = std.sys.Fs.open(file, .ReadNonBlockNoFollow) ?? fail .Invalid
+    defer std.sys.Fs.close_quiet(move fd)
+    if state.StateHost.fd_owner(std.os.Fd.borrow(fd).raw_fd()) != 0 { fail .Invalid }
+    let raw = std.sys.Fs.read_regular_bounded_fd(fd, 1_048_576) ?? fail .Invalid
+    let observed = std.sys.Fs.stat_fd(fd) ?? fail .Invalid
+    if !same_install_file(record, observed) || record.changed.ns != observed.changed.ns { fail .Invalid }
+    let frame = std.json.decode_bytes<InstallRecord>(raw.view_of()) ?? fail .Invalid
+    let exe = frame.data.executable
+    if frame.version != 1 || exe.builds.is_empty() || exe.builds.len() > 3 { fail .Invalid }
+    let seen = Set.new<str>()
+    for build in exe.builds {
+        if build.version.is_empty() || !install_digest(build.sha256) || !seen.insert(build.sha256.clone()) { fail .Invalid }
+    }
+    for profile in frame.data.shellProfiles {
+        if !install_digest(profile.blockSha256) { fail .Invalid }
+    }
+    let name = std.path.file_name_in(std.path.host_flavor(), exe.path) ?? fail .Invalid
+    if std.os.target() is .Windows {
+        if name.lower() != "lando.exe" { fail .Invalid }
+    } else if name != "lando" { fail .Invalid }
+    check_install_path(exe.path)?
+    let binary = install_stat(exe.path)?
+    if binary is .Some(st) { let _ = verify_install_file(exe.path, st, exe.builds)? }
+    .Some(InstallProof { record, data: frame.data, binary })
+}
+
+priv fn workspace_digest(name: str) -> Option<str> {
+    let stem = std.text.strip_suffix(name, ".exe") ?? name.clone()
+    if stem.len() < 64 || !std.text.is_ascii(stem) { return .None }
+    let digest = stem[..64].clone()
+    if !install_digest(digest) { return .None }
+    if stem.len() != 64 {
+        let suffix = stem[64..].clone()
+        let uuid = std.text.strip_prefix(suffix, ".stage-") ?? std.text.strip_prefix(suffix, "-") ?? return .None
+        if (std.Uuid.parse(uuid) ?? return .None).text() != uuid { return .None }
+    }
+    .Some(digest)
+}
+
+priv fn prune_workspace(dir: str, builds: Vec<InstalledBuild>)
+    needs { std.sys.Fs, fetch.Native, state.StateHost } fails { InstallProblem } {
+    let .Some(st) = install_stat(dir)? else { return }
+    if st.kind != .Dir || (!(std.os.target() is .Windows) && (st.mode & 0o777) != 0o700) { fail .Cleanup }
+    if state.own_dir(dir) is .Err(_) { fail .Cleanup }
+    for item in (std.sys.Fs.list(dir) ?? fail .Cleanup) {
+        let .Some(expected) = workspace_digest(item.name) else { continue }
+        let path = std.path.join(dir, item.name)
+        let .Some(info) = install_stat(path)? else { continue }
+        let digest = verify_install_file(path, info, builds) ?? continue
+        if digest != expected { continue }
+        if !same_install_file(info, std.sys.Fs.lstat(path) ?? fail .Cleanup) { fail .Changed }
+        std.sys.Fs.remove(path) ?? fail .Cleanup
+    }
+}
+
+priv fn remove_record(file: str, record: std.sys.Stat) needs { std.sys.Fs } fails { InstallProblem } {
+    let current = std.sys.Fs.lstat(file) ?? fail .Changed
+    if !same_install_file(current, record) || current.changed.ns != record.changed.ns { fail .Changed }
+    std.sys.Fs.remove(file) ?? fail .Cleanup
+}
+
+// An open POSIX inode is the rollback copy. It needs no cleanup if the
+// process dies after committing the record removal.
+priv fn retire_posix(file: str, proof: InstallProof, info: std.sys.Stat)
+    needs { std.sys.Fs, std.sys.Random, fetch.Native } fails { InstallProblem } {
+    let path = proof.data.executable.path
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail .Changed
+    defer std.sys.Fs.close_quiet(move fd)
+    let current = std.sys.Fs.stat_fd(fd) ?? fail .Changed
+    if !same_install_file(info, current) || current.changed.ns != info.changed.ns ||
+        !same_install_file(info, std.sys.Fs.lstat(path) ?? fail .Changed) { fail .Changed }
+    std.sys.Fs.remove(path) ?? fail .Cleanup
+    if (try remove_record(file, proof.record)).is_ok() { return }
+    let stage = "$path.restore-${(std.Uuid.v4() ?? fail .Restore).text()}"
+    let dest = std.path.OsPath.from_str(stage)
+    let out = std.sys.Fs.open_mode_os(dest, .CreateNew, info.mode.to_u32() & 0o777) ?? fail .Restore
+    defer { let _ = try std.sys.Fs.remove(stage) }
+    defer std.sys.Fs.close_quiet(move out)
+    let buf = std.bytes.Bytes.new()
+    let remaining = info.len
+    while remaining > 0 {
+        buf.clear()
+        let n = std.sys.Fs.read_some_max(fd, mut buf, 65536) ?? fail .Restore
+        if n == 0 || n > remaining { fail .Restore }
+        std.sys.Fs.write_all(out, buf.view_of()) ?? fail .Restore
+        remaining -= n
+    }
+    std.sys.Fs.sync(out, .Stable) ?? fail .Restore
+    let saved = std.sys.Fs.stat_fd(out) ?? fail .Restore
+    let _ = verify_install_file(stage, saved, proof.data.executable.builds) ?? fail .Restore
+    std.sys.Fs.link_os(dest, std.path.OsPath.from_str(path)) ?? fail .Restore
+    fail .Cleanup
+}
+
+priv fn retire_install(file: str, proof: InstallProof)
+    needs { std.sys.Fs, std.sys.Random, fetch.Native, state.StateHost } fails { InstallProblem } {
+    let exe = proof.data.executable
+    let path = exe.path
+    let flavor = std.path.host_flavor()
+    let dir = std.path.join_in(flavor, std.path.parent_in(flavor, path) ?? fail .Invalid, ".lando-install")
+    prune_workspace(dir, exe.builds)?
+    let .Some(info) = proof.binary else {
+        if install_stat(path)?.is_some() { fail .Changed }
+        return remove_record(file, proof.record)?
+    }
+    if !(std.os.target() is .Windows) { return retire_posix(file, proof, info)? }
+    let digest = verify_install_file(path, info, exe.builds)?
+    if install_stat(dir)?.is_none() { std.sys.Fs.create_dir_mode(dir, 0o700) ?? fail .Cleanup }
+    check_install_path(std.path.join(dir, digest))?
+    let staged = std.path.join(dir, "$digest.stage-${(std.Uuid.v4() ?? fail .Cleanup).text()}.exe")
+    let from = std.path.OsPath.from_str(path)
+    let to = std.path.OsPath.from_str(staged)
+    // Never replace a new arrival on rollback. A killed process leaves a
+    // digest-named stage and the original record for a fresh verification.
+    std.sys.Fs.link_os(from, to) ?? fail .Cleanup
+    if !same_install_file(info, std.sys.Fs.lstat(staged) ?? fail .Changed) ||
+        !same_install_file(info, std.sys.Fs.lstat(path) ?? fail .Changed) { fail .Changed }
+    std.sys.Fs.remove(path) ?? fail .Cleanup
+    if (try remove_record(file, proof.record)).is_err() {
+        std.sys.Fs.link_os(to, from) ?? fail .Restore
+        std.sys.Fs.remove(staged) ?? fail .Cleanup
+        fail .Cleanup
+    }
+    std.sys.Fs.remove(staged) ?? fail .Cleanup
+}

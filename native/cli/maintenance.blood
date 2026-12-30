@@ -19,10 +19,15 @@ fn maintenance(id: str, inv: Invocation) -> support.Response
     if !inv.fields.is_empty() || inv.has_jq { return unsupported(inv) }
     if !(inv.format is "text" | "json" | "yaml") { return unsupported_format(id, inv) }
     let host = state.current_host()
-    let .Ok(roots) = state.roots_from_env(host, state.Env.from_process()) else {
+    let sources = state.read_sources(host, state.Env.from_process(), state.RootOverrides {}, true, true)
+    if sources.has_env_rejections() || sources.has_errors() || !sources.valid_installation() {
+        return maintenance_failure(inv, "ConfigError", "Invalid installation configuration.", "Check your Lando root settings.")
+    }
+    let .Ok(roots) = sources.resolve_roots(["userConfRoot", "userCacheRoot", "userDataRoot"]) else {
         return maintenance_failure(inv, "ConfigError", "Cannot resolve the installation roots.", "Check your Lando root settings.")
     }
     let paths = state.paths_for(roots, host)
+    if id == "meta:uninstall" { return uninstall(paths, input, inv) }
     let age = input.values("older-than").get(0) ?? "30"
     let days = std.num.parse_u64(age) ?? return malformed_flag(id, "older-than", "invalid_integer", inv)
     if days > 100000 { return malformed_flag(id, "older-than", "invalid_integer", inv) }

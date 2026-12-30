@@ -4,6 +4,8 @@
 # ///
 # How to run: cd native && python3 -B test-maintenance.py dist/lando
 """Exercise maintenance against real, disposable installation and source roots."""
+import fcntl
+import hashlib
 import json
 import os
 import subprocess
@@ -15,7 +17,10 @@ from pathlib import Path
 def command(home: Path, *args: str, status: int = 0) -> str:
     run = subprocess.run(
         [Path(sys.argv[1]).resolve(), *args, "--format=json"], cwd=home,
-        env={"HOME": str(home), "PATH": "/usr/bin:/bin", "LANDO_TELEMETRY": "0"},
+        env={"HOME": str(home), "PATH": "/usr/bin:/bin", "LANDO_TELEMETRY": "0",
+             "LANDO_USER_CONF_ROOT": str(home / ".config/lando"),
+             "LANDO_USER_DATA_ROOT": str(home / ".local/share/lando"),
+             "LANDO_USER_CACHE_ROOT": str(home / ".cache/lando")},
         capture_output=True, text=True, timeout=10,
     )
     assert run.returncode == status and not run.stderr, (args, run)
@@ -86,7 +91,86 @@ def sources(home: Path) -> None:
     assert live.exists()
 
 
+def uninstall(home: Path) -> None:
+    binary = home / "custom/lando"
+    binary.parent.mkdir()
+    binary.write_bytes(b"owned")
+    digest = hashlib.sha256(b"owned").hexdigest()
+    data = home / ".local/share/lando"
+    record = data / "install/record.json"
+    record.parent.mkdir(parents=True)
+    build = {"version": "4.0.0", "sha256": digest, "size": 5}
+    doc = {"version": 1, "data": {
+        "executable": {"path": str(binary), "builds": [build]}, "shellProfiles": [],
+    }}
+    record.write_text(json.dumps(doc))
+    keep = data / "app-data"
+    keep.write_bytes(b"retain")
+    config = home / ".config/lando/config.yml"
+    config.parent.mkdir(parents=True)
+    config.write_text("userDataRoot: [\n")
+    invalid = json.loads(command(home, "uninstall", "--yes", status=1))
+    assert invalid["error"]["_tag"] == "ConfigError" and binary.exists() and record.exists()
+    config.unlink()
+    plan = json.loads(command(home, "uninstall", status=1))
+    assert plan["result"]["refused"] and plan["error"]["_tag"] == "LandoCommandError"
+    preview = json.loads(command(home, "uninstall", "--yes", "--dry-run"))["result"]
+    assert preview["dryRun"] and {s["target"] for s in preview["steps"] if s["status"] == "owned"} == {
+        str(binary), str(record),
+    }, preview
+    assert binary.read_bytes() == b"owned" and record.exists()
+    refused = json.loads(command(home, "uninstall", "--purge", "--yes", status=1))
+    assert refused["result"]["failed"] and binary.exists() and keep.exists()
+    sentinel = data / "in-use.lck"
+    sentinel.touch(mode=0o600)
+    with sentinel.open() as held:
+        fcntl.flock(held, fcntl.LOCK_SH)
+        busy = json.loads(command(home, "uninstall", "--yes", status=1))
+        assert busy["error"]["_tag"] == "LandoInUseError" and binary.exists() and record.exists()
+    binary.write_bytes(b"other")
+    changed = json.loads(command(home, "uninstall", "--yes", status=1))
+    assert changed["result"]["failed"] and binary.read_bytes() == b"other" and record.exists()
+    target = home / "foreign"
+    target.write_bytes(b"owned")
+    binary.unlink()
+    binary.symlink_to(target)
+    command(home, "uninstall", "--yes", status=1)
+    assert binary.is_symlink() and target.read_bytes() == b"owned" and record.exists()
+    binary.unlink()
+    binary.write_bytes(b"owned")
+    record.write_text(json.dumps({**doc, "unknown": 1}))
+    command(home, "uninstall", "--yes", status=1)
+    assert binary.exists() and record.exists()
+    record.write_text(json.dumps(doc))
+    if os.geteuid() != 0:
+        record.parent.chmod(0o500)
+        try:
+            rollback = json.loads(command(home, "uninstall", "--yes", status=1))
+            assert rollback["result"]["failed"] and record.exists()
+            assert binary.read_bytes() == b"owned" and not list(binary.parent.glob("lando.restore-*"))
+        finally:
+            record.parent.chmod(0o700)
+    work = binary.parent / ".lando-install"
+    work.mkdir(mode=0o700)
+    (work / digest).write_bytes(b"owned")
+    (work / "other").write_bytes(b"mine")
+    result = json.loads(command(home, "uninstall", "--keep-data", "--yes"))
+    assert result["ok"] and not binary.exists() and not record.exists(), result
+    assert list(work.iterdir()) == [work / "other"] and keep.read_bytes() == b"retain"
+    # Interruption after the binary was detached but before retiring its record.
+    record.write_text(json.dumps(doc))
+    stage = work / f"{digest}.stage-8243e960-064d-4445-bec9-2319ea128490"
+    stage.write_bytes(b"owned")
+    command(home, "uninstall", "--yes")
+    assert not record.exists() and not stage.exists() and (work / "other").read_bytes() == b"mine"
+    command(home, "uninstall", "--yes")
+    assert keep.read_bytes() == b"retain"
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as root:
-        sources(Path(root))
+        sources(Path(root).resolve())
     print("Source cache preview, age, leases, lockfile pins and prune passed")
+    with tempfile.TemporaryDirectory() as root:
+        uninstall(Path(root).resolve())
+    print("Uninstall preview, contention, changed files, ownership and resume passed")
