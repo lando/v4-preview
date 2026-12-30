@@ -21,12 +21,6 @@ fn SmokeCheck.container(check: SmokeCheck) -> str {
     }
 }
 
-fn smoke_http(response: engineapi.Response, operation: str) fails { Failure } {
-    if response.status < 200 || response.status >= 300 {
-        fail .Http { operation: operation.clone(), status: response.status }
-    }
-}
-
 fn smoke_observe(client: Client, check: SmokeCheck, id: str, control: engineapi.Control)
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } fails { Failure } {
     let operation = "setup-smoke.${check.id()}"
@@ -34,7 +28,7 @@ fn smoke_observe(client: Client, check: SmokeCheck, id: str, control: engineapi.
     if check is .Health {
         for attempt in 0..20 {
             let result = get(client, "$base/json", control, operation)?
-            smoke_http(result, operation)?
+            expect_status(result, operation, "")?
             let value = parse_or_fail(result, operation)?
             if value.get_view("State") is .Some(state) && state.get_view("Health") is .Some(health) {
                 let status = jstr(health, "Status") ?? ""
@@ -46,7 +40,7 @@ fn smoke_observe(client: Client, check: SmokeCheck, id: str, control: engineapi.
         fail .Refused { message: "The managed smoke container did not become healthy." }
     }
     let result = post_empty(client, "$base/wait", control, operation)?
-    smoke_http(result, operation)?
+    expect_status(result, operation, "")?
     let value = parse_or_fail(result, operation)?
     if (value.as_i64() ?? jint(value, "StatusCode") ?? -1) != 0 {
         fail .Refused { message: "The managed ${check.id()} smoke container did not exit successfully." }
@@ -58,7 +52,7 @@ fn smoke_container(client: Client, check: SmokeCheck, control: engineapi.Control
     let operation = "setup-smoke.${check.id()}"
     let name = "provider-lando-smoke-${check.id()}-${make_uuid()?}"
     let created = post_json(client, "/containers/create?name=$name", check.container(), control, operation)?
-    smoke_http(created, operation)?
+    expect_status(created, operation, "")?
     let id = jstr(parse_or_fail(created, operation)?, "Id") ?? fail .InvalidJson { operation: operation.clone() }
     if id.is_empty() { fail .InvalidJson { operation: operation.clone() } }
     let outcome: Result<(), Failure> = try {
@@ -88,7 +82,7 @@ fn smoke_build(client: Client, control: engineapi.Control)
             .Ok(value) => value,
             .Err(reason) => fail transport(operation, reason),
         }
-        smoke_http(built, operation)?
+        expect_status(built, operation, "")?
         if inspect_image(client, image, control)?.is_none() {
             fail .Refused { message: "Podman did not publish the smoke build image." }
         }
@@ -96,7 +90,7 @@ fn smoke_build(client: Client, control: engineapi.Control)
     let removed: Result<(), Failure> = try {
         let path = engineapi.path_with_query(engineapi.build_path(["images", image]), [("force", "true")])
         let response = delete(client, path, engineapi.Control { deadline_ms: 10000 }, "setup-smoke.remove-image")?
-        if response.status != 404 { smoke_http(response, "setup-smoke.remove-image")? }
+        if response.status != 404 { expect_status(response, "setup-smoke.remove-image", "")? }
     }
     outcome?
     removed?
