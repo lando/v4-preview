@@ -46,28 +46,6 @@ fn python_uv_script() -> str {
     "set -eu\nrequirements=$$(mktemp)\ntrap 'rm -f \"$$requirements\"' EXIT\nprintf '%s\\n' '${line}' > \"$$requirements\"\n/usr/local/bin/python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r \"$$requirements\""
 }
 
-fn python_app_mount_excluded_venv(config: ServiceConfig) -> bool {
-    match config.app_mount {
-        .Some(.Object { keys, values }) => {
-            let ks = keys.view_of()
-            let vs = values.view_of()
-            for i in 0..ks.len() {
-                if ks[i] == "excludes" {
-                    if vs[i] is .List { items } {
-                        for item in items.view_of() {
-                            if item is .Str { value: text } {
-                                if text == ".venv" { return true }
-                            }
-                        }
-                    }
-                }
-            }
-            false
-        },
-        _ => false,
-    }
-}
-
 fn python_version_of(draft: ServiceDraft) -> str {
     let reference = service_reference(draft.config.clone())
     if reference.starts_with("python:") {
@@ -110,7 +88,7 @@ fn apply_python_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
         user: .Some("root"),
     })
     if draft.config.app_mount is .Some(.Bool { value: false }) { return }
-    if python_app_mount_excluded_venv(draft.config.clone()) { return }
+    if (json_strings(draft.config.app_mount ?? json_null(), "includes") ?? []).contains(".venv") { return }
     let app_target = lang_app_mount_target(draft.config.clone())
     let venv = "${app_target}/.venv"
     if venv.contains(":") { return }

@@ -11,9 +11,13 @@ pub fn info(request: Request, services: Vec<str>) -> InfoResult
     fails { Failure } {
     let session = open_session(request, "app:info", false)?
     let record = session.record()
-    let engine = session.engine(.None)?
+    let readiness: provider_runtime.Readiness = match session.desired.primary_service {
+        .Some(name) => .Service { app: record.topology(), name: name.clone() },
+        .None => .Engine,
+    }
+    let engine = session.engine(readiness)?
     let runs = observe_app(engine, record.id, record_root(record), session.cancel)?
-    let traefik = !record.routes.is_empty() && running_global_services(engine, session.paths, session.cancel)?.contains(TRAEFIK)
+    let traefik = !record.routes.is_empty() && session.running_global_services()?.contains(TRAEFIK)
     let view = view_router(session.paths, record_owner(record), traefik)?
     let subject = Subject { record: record.clone(), desired: session.desired.clone(), document: plan_json(plan.encode_applied(record)), view }
 
@@ -150,7 +154,7 @@ fn Subject.planned_row(subject: Subject, service: plan.ServicePlan) -> ServiceIn
 /// A container of this app that no plan describes.
 fn leftover_row(record: plan.AppliedAppPlan, run: provider_runtime.ServiceObservation) -> ServiceInfo {
     with_run_facts(ServiceInfo {
-        app: record.id.clone(), service: run.service.clone(), r#type: "unknown", provider: PROVIDER_ID.clone(), primary: false,
+        app: record.id.clone(), service: run.service.clone(), r#type: "unknown", provider: record.provider.clone(), primary: false,
         status: service_state(.Some(run.clone()), false), removed_from_landofile: .Some(true),
         artifact: .Some(ArtifactName { kind: "ref", r#ref: .Some(run.image.clone()) }),
     }, run)

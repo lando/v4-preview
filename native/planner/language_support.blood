@@ -122,21 +122,8 @@ fn lang_listener_authority(preset: LangPreset, port: plan.Port, keep_alive: bool
     } }
 }
 
-fn lang_build_has_context(config: ServiceConfig) -> bool {
-    let .Some(build) = config.build.clone() else { return false }
-    match build {
-        .Object { keys, .. } => {
-            for key in keys.view_of() {
-                if key == "context" { return true }
-            }
-            false
-        },
-        _ => false,
-    }
-}
-
 fn lang_image_outside_toolchain(config: ServiceConfig, stock: str) -> bool {
-    if lang_build_has_context(config.clone()) { return true }
+    if has_build_context(config) { return true }
     match config.image {
         .Some(image) => !same_image(image, stock),
         .None => false,

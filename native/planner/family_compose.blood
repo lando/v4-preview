@@ -1,27 +1,46 @@
 namespace planner
 
-fn split_compose_command(text: str) -> Vec<str> {
-    let words = Vec.new<str>()
-    let cur = ""
+// Splits text the way Compose does: quotes and backslashes group a word, and an
+// unquoted shell operator ends the command.
+fn split_compose_command(text: str) -> Option<Vec<str>> {
+    let words: Vec<str> = []
+    let word: Vec<u8> = []
+    let started = false
+    let escaped = false
     let quote = 0u8
     for i in 0..text.len() {
         let c = text.byte(i)
-        if quote == 0 && (c == 32 || c == 9) {
-            if !cur.is_empty() { words.push(cur.clone()); cur = "" }
+        if escaped { word.push(c); started = true; escaped = false; continue }
+        if c == 92 && quote != 39 { escaped = true; continue }
+        if quote == 0 && (c == 32 || c == 9 || c == 10 || c == 13) {
+            if started { words.push(std.text.from_utf8_lossy(word)); word = []; started = false }
             continue
         }
-        if quote == 0 && (c == 34 || c == 39) { quote = c; continue }
-        if quote != 0 && c == quote { quote = 0u8; continue }
-        cur.push(text[i..i + 1].clone())
+        if (c == 34 || c == 39) && (quote == 0 || quote == c) {
+            started = started || quote != 0
+            quote = if quote == 0 { c } else { 0u8 }
+            continue
+        }
+        if quote == 0 {
+            // A command substitution keeps its text, and its quotes read differently.
+            if c == 40 || c == 41 || c == 96 { return .None }
+            if c == 38 || c == 59 || c == 60 || c == 62 || c == 124 {
+                if c == 62 && !word.is_empty() && std.text.is_ascii_digit(word[0]) { started = false }
+                break
+            }
+        }
+        word.push(c)
+        started = true
     }
-    if !cur.is_empty() { words.push(cur) }
-    words
+    if escaped || quote != 0 { return .None }
+    if started { words.push(std.text.from_utf8_lossy(word)) }
+    .Some(words)
 }
 
 fn compose_command_from_value(value: Option<std.json.Value>) -> Option<plan.CommandSpec> {
     let .Some(raw) = value else { return .None }
     match raw {
-        .Str { value: text } => .Some(.Argv { value: split_compose_command(text) }),
+        .Str { value: text } => { let words = split_compose_command(text)?; .Some(.Argv { value: words }) },
         .List { items } => {
             let argv = Vec.new<str>()
             for item in items.view_of() {
@@ -47,6 +66,7 @@ fn apply_compose_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
         .Some(command) => draft.entrypoint = .Some(command),
         .None => {},
     }
+    authored_environment(mut draft)
     let user: Option<str> = match draft.config.user { .Some(value) => .Some(value.clone()), .None => .None }
     if user is .Some(value) { draft.user = .Some(value.clone()) }
     let working: Option<str> = match draft.config.working_dir.clone() {
@@ -60,7 +80,7 @@ fn compose_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
     draft.plan_type = "compose"
     draft.service_type_id = "compose"
     draft.base = "l337"
-    draft.init = false
+    draft.init = .None
     match draft.config.port {
         .Some(raw) => match require_port(draft.name.clone(), raw.to_i64()) {
             .Ok(value) => draft.planned_port = .Some(value),
@@ -72,10 +92,13 @@ fn compose_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
     draft.app_mount_read_only = .Some(false)
     draft.features.push(feature_spec("service-lando.compose", 600, apply_compose_feature))
     draft.features.push(feature_spec("lando.app-mount", 800, feature_app_mount))
-    if draft.config.image is .None {
+    for (field, value) in [("command", draft.config.command.clone()), ("entrypoint", draft.config.entrypoint.clone())] {
+        if value is .Some(.Str { value: text }) && split_compose_command(text) is .None { return .Err(unsupported_setting(["services", draft.name.clone(), field.clone()])) }
+    }
+    feature_storage(ctx, mut draft)
+    if draft.config.image is .None && !has_build_context(draft.config) {
         return .Err(validation_issue(["services", draft.name.clone(), "type"], "A Compose service requires an image or build artifact.", "Set \"image:\" or \"build:\" (Compose build block)."))
     }
-    let _ = ctx
     .Ok(())
 }
 

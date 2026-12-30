@@ -32,7 +32,7 @@ pub fn exec(request: Request, asked: ExecRequest, emit: (str, [u8]) -> bool) -> 
     let session = open_session(request, "app:exec", false)?
     let (name, command) = split_words(session.desired, asked)?
     let record = session.record()
-    let engine = session.engine(.None)?
+    let engine = session.engine(.Engine)?
     let runs = observe_app(engine, record.id, record_root(record), session.cancel)?
     let run = runs.lookup(name)
     let running = run is .Some(found) && found.running

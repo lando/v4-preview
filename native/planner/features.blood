@@ -9,48 +9,26 @@ namespace planner
 pub fn feature_user_id(_ctx: PlannerContext, mut _draft: ServiceDraft) {
 }
 
+// A cache belongs to every app, so its name comes from its key, not its service.
 pub fn feature_storage(ctx: PlannerContext, mut draft: ServiceDraft) {
     for raw in draft.config.storage.clone() {
-        match raw {
-            .Str { value: target } => {
-                let target_text = target.clone()
-                let store = storage_store_name(ctx.data_slug, draft.name.clone(), target_text.clone())
-                add_store(mut draft, StoreSpec {
-                    name: store, target: target_text, scope: .Service, kind: .Data,
-                    origin: .Authored,
-                })
-            },
-            .Object { keys, values } => {
-                let ks = keys.view_of()
-                let vs = values.view_of()
-                let target = ""
-                let store_name = ""
-                let scope = "service"
-                let kind = "data"
-                let key: Option<str> = .None
-                for i in 0..ks.len() {
-                    match ks[i] {
-                        "target" => if vs[i] is .Str { value: text } { target = text.clone() },
-                        "store" => if vs[i] is .Str { value: text } { store_name = text.clone() },
-                        "scope" => if vs[i] is .Str { value: text } { scope = text.clone() },
-                        "kind" => if vs[i] is .Str { value: text } { kind = text.clone() },
-                        "key" => if vs[i] is .Str { value: text } { key = .Some(text.clone()) },
-                        _ => {},
-                    }
-                }
-                if target.is_empty() { continue }
-                let resolved = if store_name.is_empty() {
-                    storage_store_name(ctx.data_slug, draft.name, target.clone())
-                } else { store_name }
-                let resolved_scope = if scope == "app" { StoreScope.App } else { StoreScope.Service }
-                let resolved_kind = if kind == "cache" { StoreKind.Cache } else { StoreKind.Data }
-                add_store(mut draft, StoreSpec {
-                    name: resolved, target, scope: resolved_scope, kind: resolved_kind,
-                    key, origin: .Authored,
-                })
-            },
-            _ => {},
+        let authored = if raw is .Str { value } { value.clone() } else { object_str(raw, "target") ?? "" }
+        let target = lang_normalize_posix(authored)
+        let key = object_str(raw, "key")
+        let store = StoreSpec {
+            name: object_str(raw, "store") ?? storage_store_name(ctx.data_slug, store_owner(draft), target), target: target.clone(),
+            scope: match object_str(raw, "scope") ?? "service" { "app" => .App, "global" => .Global, _ => .Service },
+            kind: .Data, key, origin: .Authored, read_only: object_field(raw, "readOnly") is .Some(.Bool { value: true }),
         }
+        if object_str(raw, "kind") is .Some("cache") {
+            let part = segment(target, target.len())
+            let name = store.key ?? (if part.is_empty() { "shadow" } else { part })
+            store.name = cache_store_name(name)
+            store.scope = .Global
+            store.kind = .Cache
+            store.key = .Some(name)
+        }
+        add_store(mut draft, store)
     }
 }
 
@@ -86,7 +64,7 @@ pub fn compose_feature_list(base: str, family_features: Vec<FeatureSpec>) -> Vec
     list
 }
 
-pub fn feature_env(ctx: PlannerContext, mut draft: ServiceDraft) {
+pub fn authored_environment(mut draft: ServiceDraft) {
     let keys = Vec.new<str>()
     for key in draft.config.environment.keys_view() { keys.push(key.clone()) }
     keys.sort()
@@ -98,6 +76,10 @@ pub fn feature_env(ctx: PlannerContext, mut draft: ServiceDraft) {
             .None => {},
         }
     }
+}
+
+pub fn feature_env(ctx: PlannerContext, mut draft: ServiceDraft) {
+    authored_environment(mut draft)
     for key in draft.normalized_environment.keys_view() {
         let .Some(value) = draft.normalized_environment.lookup(key.clone()) else { continue }
         env_set(mut draft, key.clone(), value.clone())
@@ -129,24 +111,17 @@ fn app_mount_disabled(config: ServiceConfig) -> bool {
 }
 
 pub fn feature_app_mount(ctx: PlannerContext, mut draft: ServiceDraft) {
-    if draft.config.app_mount is .Some(.Bool { value: false }) { return }
-    let mut_target = draft.app_mount_target.clone()
-    let mut_read = draft.app_mount_read_only
-    if draft.config.app_mount is .Some(.Object { keys, values }) {
-        let ks = keys.view_of()
-        let vs = values.view_of()
-        for idx in 0..ks.len() {
-            if ks[idx] == "target" {
-                if vs[idx] is .Str { value: text } { mut_target = .Some(text.clone()) }
-            } else if ks[idx] == "readOnly" {
-                if vs[idx] is .Bool { value: flag } { mut_read = .Some(flag) }
-            }
-        }
+    if draft.config.app_mount is .Some(.Bool { value: false }) {
+        if draft.base == "lando" && draft.app_mount_target is .Some(_) && draft.config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
+        return
     }
-    let .Some(target) = mut_target.clone() else { return }
-    let read_only = mut_read ?? false
+    let authored = draft.config.app_mount ?? json_null()
+    let .Some(default_target) = draft.app_mount_target else { return }
+    let target = lang_normalize_posix(object_str(authored, "target") ?? default_target)
+    let read_only = if object_field(authored, "readOnly") is .Some(.Bool { value }) { value } else { draft.app_mount_read_only ?? false }
     let excludes = draft.app_mount_excludes.clone()
-    let includes = draft.app_mount_includes.clone()
+    for entry in json_strings(authored, "excludes") ?? [] { if !excludes.contains(entry) { excludes.push(entry.clone()) } }
+    let includes = json_strings(authored, "includes") ?? []
     draft.app_mount = .Some(AppMountSpec {
         source: ctx.app_root.clone(), target: target.clone(), read_only, excludes, includes,
     })

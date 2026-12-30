@@ -73,12 +73,16 @@ import {
   DEBIAN_APACHE_PORTS_CONF_PATH,
   apacheDebianSslBuildStep,
   apacheListenBuildStep,
+  apacheRewriteModuleBuildStep,
+  apacheSslModuleBuildStep,
+  HTTPD_CONF_PATH,
 } from "../../plugins/service-lando/src/services/apache.ts";
 import {
   apacheErrorPageDirectives,
   landoErrorPageFiles,
 } from "../../plugins/service-lando/src/services/http-errors.ts";
 import { apacheHiddenPathDirectives } from "../../plugins/service-lando/src/services/http-hidden-paths.ts";
+import { caddyLauncherCommand, renderCaddyfile } from "../../plugins/service-lando/src/services/caddy-config.ts";
 import { PHP_CONFIG_FILE_PATH, PHP_SETTINGS_INI_PATH } from "../../plugins/service-lando/src/services/php-settings.ts";
 import { DEBUGGER_HOST_ALIAS, HOST_GATEWAY_TARGET, STOCK_TAG_REFRESH_AFTER_MS } from "../../sdk/src/schema/index.ts";
 import { PHP_DB_CLIENT_VERSIONS } from "../../plugins/service-lando/src/services/php-db-client.ts";
@@ -386,14 +390,14 @@ const body = [
   "",
   lineArray("php_windows_bind_worker_lines_default", windowsBindWorkerIdentity(false)),
   "",
-  lineArray("php_apache_plain_listener_directives", plainListenerCanonicalDirectives),
+  lineArray("apache_plain_listener_directives", plainListenerCanonicalDirectives),
   "",
   lineArray("php_apache_error_page_directives", apacheErrorPageDirectives()),
   "",
-  lineArray("php_apache_hidden_path_directives", apacheHiddenPathDirectives()),
+  lineArray("apache_hidden_path_directives", apacheHiddenPathDirectives()),
   "",
   lineArray(
-    "php_apache_tls_directives_template",
+    "apache_tls_directives",
     apacheTlsDirectives("{{SERVER_NAME}}"),
   ),
   "",
@@ -417,17 +421,25 @@ const body = [
     ];
   })(),
   "",
-  `pub fn php_generated_tls_endpoint_name(service: str) -> str { "${'${service}'}-https" }`,
+  `pub fn apache_tls_endpoint_name(service: str) -> str { "${'${service}'}-https" }`,
   "",
-  `pub fn php_tls_listener_port(plain: u64) -> u64 { if plain == ${APACHE_TLS_PORT}u64 { ${APACHE_TLS_FALLBACK_PORT}u64 } else { ${APACHE_TLS_PORT}u64 } }`,
+  `pub fn apache_tls_port(plain: u64) -> u64 { if plain == ${APACHE_TLS_PORT}u64 { ${APACHE_TLS_FALLBACK_PORT}u64 } else { ${APACHE_TLS_PORT}u64 } }`,
   "",
   `pub fn php_apache_default_site_step_id() -> str { ${literal(apacheDefaultSite.id)} }`,
   "",
   `pub fn php_apache_default_site_command() -> Vec<str> { ${vector([...apacheDefaultSite.command])} }`,
   "",
-  `pub fn php_apache_listen_step_id() -> str { ${literal(APACHE_LISTEN_BUILD_STEP_ID)} }`,
+  `pub fn apache_listen_step_id() -> str { ${literal(APACHE_LISTEN_BUILD_STEP_ID)} }`,
   "",
   `pub fn php_apache_listen_command() -> Vec<str> { ${vector([...apacheListen.command])} }`,
+  "",
+  ...[["listen", apacheListenBuildStep], ["rewrite", apacheRewriteModuleBuildStep], ["ssl", apacheSslModuleBuildStep]].flatMap(([name, build]) => {
+    const step = build(HTTPD_CONF_PATH);
+    return [`pub fn httpd_${name}_step() -> (str, Vec<str>) { (${literal(step.id)}, ${vector([...step.command])}) }`, ""];
+  }),
+  `pub fn caddy_launcher_command() -> Vec<str> { ${vector([...caddyLauncherCommand()])} }`,
+  "",
+  `pub fn caddyfile_template() -> str { ${raw(renderCaddyfile({ port: 1, docRoot: "/ROOT" }).replace("http://:1 ", "http://:{{PORT}} ").replace('"/ROOT"', "{{ROOT}}"))} }`,
   "",
   `pub fn php_apache_ssl_ports_step_id() -> str { ${literal(APACHE_SSL_PORTS_BUILD_STEP_ID)} }`,
   "",

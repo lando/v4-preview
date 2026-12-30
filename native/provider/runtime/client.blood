@@ -5,6 +5,10 @@ pub enum Dialect { Podman, Docker }
 
 @derive(Show)
 pub enum Failure {
+    NotInstalled { provider: str },
+    ConnectUnavailable { path: str, dialect: Dialect },
+    ManagedNotInstalled { bin_dir: str, operation: str },
+    DockerEndpoint,
     Transport { operation: str, reason: engineapi.Failure },
     Http { operation: str, status: u64 },
     ImageTransfer { operation: str },

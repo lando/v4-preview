@@ -149,12 +149,15 @@ pub struct RemoveReport {
     pub volumes: u64,
 }
 
+fn app_container_list_path(app: str) -> str {
+    let filters = "{\"label\":[${q("${APP_LABEL}=$app")}]}"
+    engineapi.path_with_query("/containers/json", [("all", "true"), ("filters", filters)])
+}
+
 fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control, remove_volumes: bool)
     -> RemoveReport needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let report = RemoveReport { containers: 0, networks: 0, volumes: 0 }
-    let filters = "{\"label\":[\"${APP_LABEL}=${plan.id}\"]}"
-    let list_path = engineapi.path_with_query(engineapi.build_path(["containers", "json"]),
-        [("all", "true"), ("filters", filters)])
+    let list_path = app_container_list_path(plan.id)
     let listing = get(client, list_path, control, "container.list")?
     if listing.status != 200 {
         fail Failure.Http { operation: "container.list", status: listing.status }
@@ -475,9 +478,7 @@ fn observe_base(client: Client, target: ObserveTarget, control: engineapi.Contro
         },
         .None => {},
     }
-    let filters = "{\"label\":[${q("${APP_LABEL}=${target.app}")}]}"
-    let list_path = engineapi.path_with_query(engineapi.build_path(["containers", "json"]),
-        [("all", "true"), ("filters", filters)])
+    let list_path = app_container_list_path(target.app)
     let listing = get(client, list_path, control, "container.list")?
     if listing.status != 200 {
         fail Failure.Http { operation: "container.list", status: listing.status }

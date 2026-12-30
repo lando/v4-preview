@@ -6,6 +6,7 @@ pub struct Document {
     pub file: str = "",
     pub origins: Origins = Origins {},
     pub pending: Vec<Site> = [],
+    pub environment: Vec<Site> = [],
     pub sources: Vec<AuthoredSource> = [],
     pub dependencies: Vec<Dependency> = [],
     pub issues: Vec<Error> = [],

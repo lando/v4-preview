@@ -17,6 +17,7 @@ if [[ $(uname -s) == Linux ]]; then
 fi
 .local/blood/blood --frozen build landofile_cli.main --release -o dist/landofile
 python3 -B provider/runtime/test.py
+python3 -B provider/runtime/test-selection.py dist/lando
 python3 -B acceptance/oracle/corpus.py check dist/landofile
 python3 -B -m fetch.test
 python3 -B -m unittest acquire.test acquire.test_npm acquire.test_git

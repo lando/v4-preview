@@ -181,6 +181,14 @@ pub struct StopResult {
 }
 
 @derive(std.Json)
+pub struct BuiltImageRemoval {
+    pub removed: u64 = 0,
+    pub released: u64 = 0,
+    @std.Json(rename: "inUse")
+    pub in_use: Vec<str> = [],
+}
+
+@derive(std.Json)
 pub struct DestroyResult {
     pub app: str,
     pub outcome: str,
@@ -194,6 +202,8 @@ pub struct DestroyResult {
     pub snapshots_removed: u64,
     @std.Json(rename: "shutdownObservations", omit_empty)
     pub shutdown_observations: Option<Vec<ShutdownObservation>> = .None,
+    @std.Json(rename: "builtImages", omit_empty)
+    pub built_images: Option<BuiltImageRemoval> = .None,
 }
 
 @derive(std.Json)

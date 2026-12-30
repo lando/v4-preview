@@ -30,52 +30,32 @@ fn cert_suppressed(config: ServiceConfig) -> bool {
 }
 
 // A listener name selects an authored endpoint, never the one Lando generates.
-fn may_reach(route: RouteConfig, port: u64) -> bool {
+fn may_reach(route: RouteConfig, port: u64, authored: Vec<std.json.Value>) -> bool {
     match route.endpoint {
         .None => true,
         .Some(.Number { value }) => value.text == "${port}",
+        .Some(.Str { value: name }) => authored.any { endpoint => is_https_on(endpoint, port) && object_str(endpoint, "name") == .Some(name.clone()) },
         .Some(_) => false,
     }
 }
 
+fn is_https_on(endpoint: std.json.Value, port: u64) -> bool {
+    object_str(endpoint, "protocol") == .Some("https") && object_field(endpoint, "port") is .Some(.Number { value }) && value.text == "${port}"
+}
+
 // An HTTPS route to a listener Lando's launcher can serve a certificate on asks for one.
-pub fn apply_route_certificate_defaults(mut draft: ServiceDraft) {
+pub fn apply_route_certificate_defaults(ctx: PlannerContext, mut draft: ServiceDraft) {
     let .Some(tls_port) = draft.generated_certificate_port else { return }
-    if cert_suppressed(draft.config) { return }
+    if !ctx.router_enabled || cert_suppressed(draft.config) { return }
     let port = port_number(tls_port)
-    let wanted = match draft.config.routes { .None => true, .Some(routes) => routes.any { route => route.scheme != "http" && may_reach(route, port) } }
+    let authored = draft.config.endpoints ?? []
+    if draft.config.endpoints is .Some(_) && !authored.any({ endpoint => is_https_on(endpoint, port) }) { return }
+    let wanted = match draft.routes { .None => true, .Some(routes) => routes.any { route => route.scheme != "http" && may_reach(route, port, authored) } }
     if wanted { default_certificate(mut draft) }
 }
 
 fn cert_service_internal_alias(ctx: PlannerContext, service_name: str) -> str {
     "${service_name}.${ctx.slug}.internal".clone()
-}
-
-fn cert_name_is_valid(value: str) -> bool {
-    if value.is_empty() || value.len() > 253 { return false }
-    let labels = value.split(".")
-    if labels.len() < 1 { return false }
-    for label in labels {
-        if label.is_empty() || label.len() > 63 { return false }
-        if label.starts_with("-") || label.ends_with("-") { return false }
-        for i in 0..label.len() {
-            let c = label.byte(i)
-            let ok = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || (c == 42 && label.len() == 1 && i == 0)
-            if !ok { return false }
-        }
-    }
-    true
-}
-
-fn cert_name_for_hostname(hostname: str) -> Option<str> {
-    if cert_name_is_valid(hostname.clone()) {
-        if hostname.starts_with("*.") && !hostname[2..hostname.len()].clone().contains(".") { return .None }
-        return .Some(hostname.clone())
-    }
-    let dot = hostname.find(".") ?? hostname.len()
-    if dot == 0 || dot >= hostname.len() { return .None }
-    let wildcard = "*.${hostname[dot + 1..hostname.len()]}".clone()
-    if cert_name_is_valid(wildcard.clone()) { .Some(wildcard) } else { .None }
 }
 
 fn cert_sans(ctx: PlannerContext, draft: ServiceDraft, hostnames: Vec<str>) -> Vec<str> {
@@ -120,10 +100,8 @@ fn cert_leaf_stem(service_name: str) -> str {
 
 // The names a service is reached by: its routes, or its default address.
 fn cert_hostnames(ctx: PlannerContext, draft: ServiceDraft) -> Vec<str> {
-    let .Some(routes) = draft.config.routes else { return [default_route_hostname(draft.name, ctx.slug, "lndo.site")] }
-    let out: Vec<str> = []
-    for route in routes { out.push(evaluate_route_template(route.hostname, ctx)) }
-    out
+    let .Some(routes) = draft.routes else { return [default_route_hostname(draft.name, ctx.slug, "lndo.site")] }
+    routes.map { route => route.hostname.clone() }
 }
 
 pub fn feature_certs(ctx: PlannerContext, mut draft: ServiceDraft) {

@@ -242,3 +242,16 @@ test "each broken utf-8 sequence becomes one replacement character per valid pre
     ]
     for case in cases { assert utf8_lossy(case.0.clone()) == case.1 }
 }
+
+test "a missing environment value fails unless a default covers it" {
+    provide { std.sys.MemFs } {
+        let app = "name: a\ntooling:\n  t:\n    service: web\n    cmd: "
+        for text in ["'x {{ env.NOPE }}'", "'{{ upper(env.NOPE) }}'", "'{{ default(env.NOPE, env.NOPE) }}'"] {
+            let .Err(err) = try compile_yaml(".lando.yml", "$app$text\n", "a", Scope {}) else { assert false; return }
+            assert err.message == "env.NOPE is not set."
+        }
+        let doc = compile_yaml(".lando.yml", "$app'{{ default(env.NOPE, \"b\") }}'\n", "a", Scope {})?
+        assert doc.value.encode().contains("\"cmd\":\"b\"")
+        assert doc.environment.len() == 1
+    }
+}
