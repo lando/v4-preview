@@ -13,11 +13,11 @@ fn uses_only_authored_layers(scoped: landofile.LoadScoped, sources: Vec<landofil
     true
 }
 
-fn checkpoint_list(id: str, inv: Invocation) -> support.Response
+fn checkpoint_command(id: str, inv: Invocation) -> support.Response
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
     if refused_output(id, spec, inv) is .Some(error) { return error }
-    if !inv.rest.is_empty() { return not_implemented(id, inv) }
+    if !parse_command(spec, inv.rest).positionals.is_empty() { return not_implemented(id, inv) }
     let paths = match installation_paths(["userDataRoot"]) {
         .Ok(value) => value,
         .Err(error) => return installation_root_failure(id, inv, error),
@@ -29,6 +29,7 @@ fn checkpoint_list(id: str, inv: Invocation) -> support.Response
     let root = if discovered is .Found(root) { root.clone() } else { cwd }
     let owner = planner.app_identity_key("owner", root)
     let locked = state.with_app_mutation(paths, state.AppRef { id: owner.clone(), kind: "user", root: root.clone() }, { _ => {
+        if id == "app:checkpoint:create" { return checkpoint_create_preflight(id, inv, paths, root, owner) }
         let .Ok(records) = try gc_entries("${paths.checkpoints_dir}/$owner") else { return not_implemented(id, inv) }
         // Populated inventories need manifest decoding, recovery pin filtering
         // and restore diagnostics. Never represent those records as an empty list.
@@ -39,6 +40,23 @@ fn checkpoint_list(id: str, inv: Invocation) -> support.Response
         .Ok(reply) => reply,
         .Err(error) => in_use_failure(id, inv, error),
     }
+}
+
+priv fn checkpoint_create_preflight(id: str, inv: Invocation, paths: state.Paths, root: str, owner: str) -> support.Response
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let provision = std.path.join(paths.roots.user_data_root, "worktree-provision/$owner.json")
+    if (try install_stat(provision)) is .Ok(.None) &&
+        (try provider_runtime.resolve_applied_plan(paths, root, .None, .Exact)) is .Ok(.None) {
+        let tag = "AppCheckpointConflictError"
+        let message = "No applied app owns the stores at this root."
+        let remediation = "Run `lando start` in the app before capturing or restoring its stores."
+        if is_machine(inv) {
+            return predispatch_error(id, inv, move ui.TaggedError { tag, message, remediation, reason: .Some("app-not-applied") }, 1)
+        }
+        return text_failure(inv, cli_report(id, ui.Failure { code: tag, body: message, remediation,
+            extra: [ui.Detail { key: "reason", value: "app-not-applied" }] }), 1)
+    }
+    not_implemented(id, inv)
 }
 
 fn schedule_list(id: str, inv: Invocation) -> support.Response needs { std.sys.Fs, std.sys.Env, state.StateHost } {
