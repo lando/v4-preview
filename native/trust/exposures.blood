@@ -143,6 +143,38 @@ fn named_secret_refs(input: ProjectInput, source: state.Json, name: str,
     }
 }
 
+fn invocation_secret_refs(input: ProjectInput, source: state.Json,
+    mut out: Vec<DiscoveredApproval>, mut seen: Set<str>) {
+    let .Ok(.Some(authority)) = try input.plan.invocation_authority() else { return }
+    let tasks = resolved_tasks(input, source)
+    let defaults = source.get("toolingDefaults") ?? state.Json.Null
+    for site in authority.sites {
+        let path = site.path.map { part =>
+            match part {
+                .String { value } => state.Json.Str(value.clone()),
+                .Integer { value } => state.Json.Num(std.text.show(value)),
+            }
+        }
+        if path.len() >= 2 && path[1] is .Str(name) {
+            if path[0] == .Str("tooling") && tasks.get(name) is .Some(task) {
+                let commands = code_sites(task, defaults)
+                if !commands.is_empty() && commands.all({ command => command.target is .Host }) { continue }
+            }
+            if path[0] == .Str("events") && path.len() >= 3 && path[2] is .Num(raw) {
+                let steps = array(source.get_path(["events", name.clone()]))
+                let index: Option<u64> = try std.num.parse_u64(raw)
+                if index is .Some(at) && steps.get_view(at) is .Some(step) &&
+                    string_at(step, "service") == .Some(":host") { continue }
+            }
+        }
+        for key in site.captures.keys_view() {
+            if site.captures.get_view(key) is .Some(value) && state.parse_json(value.encode()) is .Some(bound) {
+                secret_refs(input, bound, path, mut out, mut seen)
+            }
+        }
+    }
+}
+
 fn collect_exposures(input: ProjectInput, source: state.Json, facts: ObservedFacts, mut out: Vec<DiscoveredApproval>) {
     for use in path_uses(input) {
         if path_approval(use, facts) is .Some(item) { out.push(item) }
@@ -190,6 +222,7 @@ fn collect_exposures(input: ProjectInput, source: state.Json, facts: ObservedFac
         }
         secret_refs(input, authored, key_path(["services", name.clone()]), mut out, mut seen_secrets)
     }
+    invocation_secret_refs(input, source, mut out, mut seen_secrets)
     for grant in environment_grants(facts.names, reads) { out.push(.Grant(grant.clone())) }
     for kind in ["sshAgent", "gpgAgent"] {
         let setting = source.get(kind) ?? state.Json.Null

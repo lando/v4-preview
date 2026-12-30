@@ -164,6 +164,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
                 .Err(_) if id == "app:config:lint" => return execute_invocation(args, host, inv),
                 .Err(error) => installation_root_failure(command, inv, error),
             }
+            finish_frames(mut denied, FrameDelivery { result: inv.format == "ndjson" })
             ui.committer().commit([ui.line(if denied.stderr { .Stderr } else { .Stdout }, denied.text)], denied.status)
         } else {
             execute_invocation(args, host, inv)
@@ -230,6 +231,11 @@ fn execute_invocation(args: Vec<str>, host: ui.Host, inv: Invocation) -> u8 need
         return terminal.commit([ui.line(.Stdout, reply.text)], reply.status)
     }
     let budget = allowance()
+    let stream = command_frames(id, inv)
+    if stream.lifecycle is .Some(frames) && init_frame(frames) is .Some(event) {
+        let status = ui.committer().commit([ui.line(.Stdout, event)], 0)
+        if status != 0 { return status }
+    }
     let response = provide { InvocationBudget(budget), SupervisedWorker, ProjectServices, ProjectActivation } {
         run_special(inv) ?? dispatch(args, host)
     }
@@ -237,9 +243,11 @@ fn execute_invocation(args: Vec<str>, host: ui.Host, inv: Invocation) -> u8 need
     if caught != 0 {
         response = interrupted(signal_name(caught), inv)
     }
+    finish_frames(mut response, stream)
     let terminal = ui.committer()
     let writes = Vec.new<ui.Write>()
     if !response.notice.is_empty() { writes.push(ui.line(.Stderr, response.notice)) }
+    for event in response.events { writes.push(ui.line(.Stdout, event)) }
     if !response.silent { writes.push(ui.line(if response.stderr { .Stderr } else { .Stdout }, response.text)) }
     terminal.commit(writes, response.status)
 }

@@ -2,14 +2,14 @@ namespace ops
 
 fn deliver_database_dump(engine: provider_runtime.CheckedEngine, container: provider_runtime.OwnedContainer,
     token: provider_runtime.CancelToken, spec: provider_runtime.ExecSpec, path: str, family: plan.DatabaseConnectionFamily)
-    -> u64 needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } fails { Failure } {
+    -> sql.DumpDelivery needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } fails { Failure } {
     let command = "db:import"
     let stream = provider_runtime.open_exec(engine, container, spec, token) catch {
         error => fail provider_failure(error, command),
     }
     let observed: Option<Failure> = .None
     let transfer = try {
-        let count = sql.stream_dump(path, family, { bytes =>
+        let delivery = sql.stream_dump(path, family, { bytes =>
             match try send_database_chunk(mut stream, bytes) {
                 .Ok(value) => value,
                 .Err(error) => { observed = .Some(error); false },
@@ -20,7 +20,7 @@ fn deliver_database_dump(engine: provider_runtime.CheckedEngine, container: prov
             let received = stream.read(65536) catch { error => fail provider_failure(error, command) }
             if received is .Eof { break }
         }
-        count
+        delivery
     }
     if transfer is .Err(error) { stream.close(); fail error.clone() }
     let exit = stream.finish() catch { error => fail provider_failure(error, command) }

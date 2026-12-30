@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { BUILT_IN_COMMAND_META } from "../core/src/cli/built-in-command-meta";
+import { builtInCommandCatalog } from "../core/src/cli/built-in-command-registry";
 import { commandResultFormats, emitsFrames } from "../core/src/cli/spec/format-capabilities";
 import { commandHelpPage } from "../core/src/cli/cli-help";
 import { HELP_TOPICS, allHelpPage, rootHelpPage, topicHelpPage } from "../core/src/cli/cold-help";
@@ -172,6 +173,14 @@ const projectLookup = (id: string) =>
         ? "applied-or-current"
         : undefined;
 
+const builtInStreams = new Map(
+  await Promise.all(
+    BUILT_IN_COMMAND_META.filter((meta) => meta.rendersNdjson === true).map(async ({ id }) =>
+      [id, emitsFrames(await builtInCommandCatalog[id]?.load())] as const
+    ),
+  ),
+);
+
 const metaById = new Map(
   entries.map((entry) => {
     const pluginRow = BUNDLED_COMMAND_DESCRIPTORS.find((row) => row.id === entry.id) as any;
@@ -182,6 +191,7 @@ const metaById = new Map(
     const formats = builtin
       ? commandResultFormats(builtin)
       : commandResultFormats(pluginRow);
+    const streaming = builtin ? builtInStreams.get(entry.id) === true : emitsFrames(pluginRow);
     const deprecation = source.deprecated as Record<string, unknown> | undefined;
     return [entry.id, {
       id: entry.id,
@@ -193,7 +203,8 @@ const metaById = new Map(
       flags,
       args,
       formats,
-      streaming: emitsFrames(source),
+      streaming,
+      plugin_stream: (streaming && builtin === undefined) || undefined,
       tail:
         source.tail ??
         (source.strict === false && source.args?.command !== undefined ? "command" : "none"),

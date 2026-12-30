@@ -133,7 +133,7 @@ PY
     fi
 }
 
-start() { run "$reference" start --format=json > "$out/start-$1.json"; }
+start_app() { run "$reference" start --format=json > "$out/start-$1.json"; }
 engine() {
     [[ -S $socket && ! -L $socket && -f "$data/runtime/run/podman.pid.launch.json" ]] || return 2
     env -i PATH=/usr/bin:/bin curl --silent --show-error --fail --max-time 25 \
@@ -141,12 +141,12 @@ engine() {
 }
 api() { engine "http://localhost/v6.0.0/$1" "${@:2}"; }
 
-start healthy
+start_app healthy
 compare healthy
 
 run "$reference" stop --format=json > "$out/app-stop.json"
 compare service-stopped
-start resumed
+start_app resumed
 
 container=$(api 'containers/json' | python3 -B -c \
     'import json,sys; print(next(r["Id"] for r in json.load(sys.stdin) if r["Labels"].get("dev.lando.app") == sys.argv[1] and r["Labels"].get("dev.lando.service") == "web"))' "$app")
@@ -173,7 +173,7 @@ mv -- "$out/route.yml" "$route"
 
 run "$reference" global:stop --service=traefik --format=json > "$out/router-stop.json"
 compare traefik-stopped
-start router-resumed
+start_app router-resumed
 
 cert="$dynamic/certs/$owner.crt"
 cp -- "$cert" "$out/route.crt"

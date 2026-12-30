@@ -111,7 +111,7 @@ def services(cli: Shell) -> None:
     app.write_text(first)
     cli.install(package, link=True)
     start = ("start", "--format=json")
-    denied = json.loads(cli.run(*start, status=1))["envelope"]["error"]
+    denied = json.loads(cli.run(*start, status=1).splitlines()[-1])["envelope"]["error"]
     assert denied["_tag"] == "HostApprovalRequiredError", denied
     review = ("app:trust", "--format=json")
     web, = json.loads(cli.run(*review))["result"]["items"]
@@ -121,7 +121,7 @@ def services(cli: Shell) -> None:
     # An unchanged service must not be re-requested just because resolvedAt advanced.
     second = "  api:\n    type: lando\n    image: alpine:3\n"
     app.write_text(first + second)
-    denied = json.loads(cli.run(*start, status=1))["envelope"]["error"]
+    denied = json.loads(cli.run(*start, status=1).splitlines()[-1])["envelope"]["error"]
     assert denied["_tag"] == "HostApprovalRequiredError", denied
     api, = denied["items"]
     assert api["kind"] == "plugin-service" and api["path"] == ["services", "api"], api
@@ -130,14 +130,14 @@ def services(cli: Shell) -> None:
         app.write_text(first + second)
         cli.run(*review)
         app.write_text(first + second + change)
-        error = json.loads(cli.run(*start, status=1))["envelope"]["error"]
+        error = json.loads(cli.run(*start, status=1).splitlines()[-1])["envelope"]["error"]
         assert error["_tag"] == "HostApprovalRequiredError", error
         item, = [i for i in error["items"] if i["kind"] == "plugin-service"]
         assert item["changed"] and item["path"] == ["services", "api"], item
         if "volumes" in change:
             assert "/data" in "\n".join(item["detail"])
     app.write_text(first + "  worker: {from: web, command: [serve, queue]}\n")
-    inherited = json.loads(cli.run(*start, status=1))["envelope"]["error"]
+    inherited = json.loads(cli.run(*start, status=1).splitlines()[-1])["envelope"]["error"]
     worker, = inherited["items"]
     assert worker["kind"] == "plugin-service" and worker["path"] == ["services", "worker"], worker
     app.write_text(first)
@@ -145,7 +145,7 @@ def services(cli: Shell) -> None:
     manifest = package / "plugin.json"
     manifest.write_text(manifest.read_text().replace("1.0.0", "1.0.1"))
     cli.approve("matching")
-    changed = json.loads(cli.run(*start, status=1))["envelope"]["error"]
+    changed = json.loads(cli.run(*start, status=1).splitlines()[-1])["envelope"]["error"]
     assert changed["_tag"] == "HostApprovalRequiredError" and changed["items"][0]["changed"], changed
 
 
