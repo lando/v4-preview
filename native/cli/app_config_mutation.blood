@@ -87,6 +87,8 @@ fn app_config_mutation(id: str, inv: Invocation) -> support.Response
         let .Some(candidate) = key_candidate(write, verb, key, change) else { continue }
         return write_result(command, inv, write, candidate)
     }
+    // The reference reports mistakes that were there before the edit; this build cannot yet.
+    if !valid_config_write(write, write.text()) { return unsupported(inv) }
     write_rejected(command, inv, write.file, "The change does not round-trip to a valid Landofile.")
 }
 
