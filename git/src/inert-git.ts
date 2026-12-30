@@ -92,7 +92,7 @@ export const gitFs = <A>(
   reason: GitRepositoryError["reason"] = "git-failed",
 ) => Effect.tryPromise({ try: read, catch: (cause) => gitFileError(cause, message, reason) });
 
-const gitFileError = (
+export const gitFileError = (
   cause: unknown,
   message: string,
   reason: GitRepositoryError["reason"] = "git-failed",
@@ -113,7 +113,7 @@ export const optionalStat = (path: string | Buffer) =>
     throw cause;
   });
 
-export const stagePath = (host: InertGitHost, kind: "session" | "bundle") =>
+export const stagePath = (host: InertGitHost, kind: "session" | "bundle" | "patch") =>
   gitStages.reserve(host[securedStagingDirectory], `git-${kind}`).pipe(
     mapFailures((error) => {
       const code = errnoCode(error.cause);
