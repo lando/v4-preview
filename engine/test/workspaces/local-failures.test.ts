@@ -162,6 +162,40 @@ test("authorizeStart refuses a planted .lando/plugins and records source/app-plu
     expect(raw).not.toContain("provider-failed");
   }));
 
+test("a refused start retains a previous reason, but an admitted unfinished start clears it", () =>
+  withLocalFixture({}, async (fixture) => {
+    const plugins = join(fixture.workspaceRoot, ".lando", "plugins");
+    fixture.setAfterCheckout(() => mkdir(plugins, { recursive: true }).then(() => {}));
+    const created = await Effect.runPromise(Effect.flip(fixture.run(fixture.create())));
+    expect(created).toMatchObject({ reason: "app-plugins" });
+    const start = startIntent(fixture);
+    const refused = await Effect.runPromise(Effect.flip(fixture.run({ ...start, generation: 0 })));
+    expect(refused).toMatchObject({ reason: "stale" });
+    const stillRefused = await Effect.runPromise(
+      fixture.target.status({ workspaceId: start.workspaceId, scope: start.scope, origin: fixture.origin }),
+    );
+    expect(stillRefused.workspace?.reason).toBe("app-plugins");
+    await rm(plugins, { recursive: true });
+    fixture.setStartHandler(() =>
+      Effect.fail(
+        new WorkspaceUncertainError({
+          reason: "outcome-unknown",
+          message: "The start outcome is unknown.",
+          remediation: "Inspect the workspace before retrying.",
+        }),
+      ),
+    );
+    fixture.setObserve(() => ({ runtime: "unknown" }));
+    const admitted = await Effect.runPromiseExit(fixture.run({ ...start, requestId: "start-two" }));
+    if (Exit.isSuccess(admitted)) throw new Error("Expected an unfinished activation.");
+    const status = await Effect.runPromise(
+      fixture.target.status({ ...start, requestId: "start-two", origin: fixture.origin }),
+    );
+    expect(status.workspace?.generation).toBe(2);
+    expect(status.pending?.delivery).toBe("unfinished");
+    expect(status.workspace?.reason).toBeUndefined();
+  }));
+
 test.each([
   [
     "an overridden name",

@@ -30,8 +30,10 @@ import { sampleHeadroom } from "./headroom.ts";
 import { workspaceDetails, workspaceHead, workspaceObserver } from "./observe.ts";
 import { type ProjectLocation, refuseCreateLocation } from "./project.ts";
 import { checkWorkspaceSource, validateWorkspaceName } from "./source-checks.ts";
+import { performStop, stopEvidence, workspaceDrained } from "./stop.ts";
 
 type Inventory = Effect.Effect<HostInventory, never, Scope.Scope>;
+type LocalMutation = Extract<ClientMutation, { readonly method: "create" | "start" | "stop" }>;
 
 const failUnavailable = <A = never>(): Effect.Effect<A, WorkspaceCapabilityError, Scope.Scope> =>
   Effect.fail(unavailable());
@@ -47,6 +49,8 @@ type LocalServices = Effect.Services<
   | ReturnType<typeof start>
   | ReturnType<typeof activate>
   | ReturnType<typeof performCheckout>
+  | ReturnType<typeof performStop>
+  | ReturnType<typeof workspaceDrained>
   | ReturnType<typeof authorizeStart>
   | typeof sampleHeadroom
 >;
@@ -76,15 +80,17 @@ const makeLocalWorkspaceCapabilities = Effect.fnUntraced(function* (input: {
   ): Effect.Effect<CompletedStep, WorkspaceActivationError, Scope.Scope> {
     if (isStep(command, "checkout")) return provide(performCheckout(host, command));
     if (isStep(command, "activate")) return provide(activate(command));
+    if (isStep(command, "stop")) return provide(performStop(host, command));
     return failUnavailable();
   }
 
   const evidence = (
     command: StepCommand<WorkspaceStep>,
-  ): Effect.Effect<StepEvidence, WorkspaceCapabilityError, Scope.Scope> =>
-    isStep(command, "checkout")
-      ? provide(checkoutEvidence(host, command))
-      : Effect.succeed({ outcome: "unknown" } as const);
+  ): Effect.Effect<StepEvidence, WorkspaceCapabilityError, Scope.Scope> => {
+    if (isStep(command, "checkout")) return provide(checkoutEvidence(host, command));
+    if (isStep(command, "stop")) return provide(stopEvidence(host, command));
+    return Effect.succeed({ outcome: "unknown" });
+  };
 
   const git: WorkspaceGitCapability = {
     repository: (root) => provide(repository(host, root)),
@@ -98,7 +104,19 @@ const makeLocalWorkspaceCapabilities = Effect.fnUntraced(function* (input: {
     evidence,
     resolveMaintenanceStop: () => Effect.succeed({ outcome: "unknown" } as const),
     authorizeStart: (workspace) => provide(authorizeStart(workspace)),
-    observe: workspaceObserver(host, inventory),
+    observe: workspaceObserver(host, inventory, (root) => provide(workspaceDrained(root))),
+    prepareSiblingHints: Effect.gen(function* () {
+      const snapshot = yield* inventory;
+      if (
+        snapshot.listError !== undefined ||
+        snapshot.dataRootError !== undefined ||
+        (snapshot.confirmedProviderIds.length === 0 && snapshot.idleProviderIds.length === 0)
+      )
+        return yield* unavailable();
+      return workspaceObserver(host, Effect.succeed(snapshot), (root, workspace) =>
+        workspace.held ? provide(workspaceDrained(root)) : Effect.succeed(false),
+      );
+    }),
     guardRemoval: () => failUnavailable(),
     authorizeUse: () => failUnavailable(),
   };
@@ -119,6 +137,10 @@ export type CreateWorkspaceOptions =
       readonly memoryBytes?: number;
     }
   | { readonly requestId: string; readonly name?: string };
+
+export type WorkspacePowerOptions =
+  | { readonly workspace: string; readonly requestId?: never }
+  | { readonly requestId: string; readonly workspace?: string };
 
 const withWorkspaceDirectory = Effect.fnUntraced(function* (receipt: WorkspaceReceipt) {
   const workspace = receipt.workspace;
@@ -141,10 +163,10 @@ const attachFailureDirectory = Effect.fnUntraced(function* <E>(cause: Cause.Caus
   );
 });
 
-const finishCreate = Effect.fnUntraced(function* (receipt: WorkspaceReceipt, inventory: Inventory) {
+const finishMutation = Effect.fnUntraced(function* (receipt: WorkspaceReceipt, inventory: Inventory) {
   const withDirectory = yield* withWorkspaceDirectory(receipt).pipe(Effect.orElseSucceed(() => receipt));
   const workspace = withDirectory.workspace;
-  if (workspace?.directory === undefined) return { receipt: withDirectory };
+  if (workspace?.directory === undefined || receipt.method === "stop") return { receipt: withDirectory };
   const details = yield* workspaceDetails(yield* inventory, workspace.directory);
   return {
     receipt: {
@@ -158,6 +180,32 @@ const finishCreate = Effect.fnUntraced(function* (receipt: WorkspaceReceipt, inv
   };
 });
 
+const mutateWorkspace = Effect.fnUntraced(function* (input: {
+  readonly projectRoot: string;
+  readonly host: InertGitHost;
+  readonly inventory: Inventory;
+  readonly mutation: LocalMutation;
+}) {
+  const { projectRoot, host, inventory, mutation } = input;
+  const client = yield* workspaceClient(projectRoot);
+  const compose = makeLocalWorkspaceCapabilities({ host, inventory });
+  const capabilities = yield* "requestId" in mutation
+    ? compose.pipe(Effect.provideService(ProjectApprovalPrompt, { allowed: false }))
+    : compose;
+  const target = yield* makeWorkspaceTarget(capabilities);
+  const origin = { origin: "native", surface: "cli", repositoryRoot: projectRoot } as const;
+  if (!("requestId" in mutation) && (mutation.method === "start" || mutation.method === "stop")) {
+    // Status learns the admitted generation even when the previous client died before receiving it.
+    yield* client.status(mutation.workspace, (query) => target.status({ origin, ...query }));
+  }
+  const receipt = yield* client
+    .mutate(mutation, (intent, _binding, metadata) =>
+      target.mutate({ origin, intent, digest: intentDigest(intent), resume: metadata.resume }),
+    )
+    .pipe(Effect.catchCause(attachFailureDirectory));
+  return yield* finishMutation(receipt, inventory);
+});
+
 export const createWorkspace = (
   location: ProjectLocation,
   options: CreateWorkspaceOptions,
@@ -167,7 +215,7 @@ export const createWorkspace = (
     Effect.gen(function* () {
       const { projectRoot } = location;
       const host = yield* makeEngineGitHost();
-      let mutation: ClientMutation;
+      let mutation: Extract<LocalMutation, { readonly method: "create" }>;
       if (options.requestId === undefined) {
         yield* validateWorkspaceName(options.name);
         if (location.kind !== "project") return yield* refuseCreateLocation(host, location, options);
@@ -189,18 +237,18 @@ export const createWorkspace = (
       } else {
         mutation = { method: "create", ...options };
       }
-      const client = yield* workspaceClient(projectRoot);
-      const compose = makeLocalWorkspaceCapabilities({ host, inventory });
-      const capabilities = yield* options.requestId === undefined
-        ? compose
-        : compose.pipe(Effect.provideService(ProjectApprovalPrompt, { allowed: false }));
-      const target = yield* makeWorkspaceTarget(capabilities);
-      const origin = { origin: "native", surface: "cli", repositoryRoot: projectRoot } as const;
-      const receipt = yield* client
-        .mutate(mutation, (intent, _binding, metadata) =>
-          target.mutate({ origin, intent, digest: intentDigest(intent), resume: metadata.resume }),
-        )
-        .pipe(Effect.catchCause(attachFailureDirectory));
-      return yield* finishCreate(receipt, inventory);
+      return yield* mutateWorkspace({ projectRoot, host, inventory, mutation });
+    }),
+  );
+
+export const changeWorkspacePower = (
+  projectRoot: string,
+  mutation: Exclude<LocalMutation, { readonly method: "create" }>,
+  inventory: Inventory,
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const host = yield* makeEngineGitHost();
+      return yield* mutateWorkspace({ projectRoot, host, inventory, mutation });
     }),
   );

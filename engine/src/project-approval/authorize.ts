@@ -140,6 +140,9 @@ export const projectRootChanged = (
 export const declinedApprovalMessage = "You didn't approve this, so Lando didn't do it.";
 export const declinedApprovalRemediation = "Run the command again if you change your mind.";
 
+const missingGrants = new WeakSet<HostApprovalRequiredError>();
+export const isMissingGrant = (error: HostApprovalRequiredError): boolean => missingGrants.has(error);
+
 type Items = Arr.NonEmptyReadonlyArray<PendingApproval>;
 type Grants = Arr.NonEmptyReadonlyArray<ApprovalGrant>;
 
@@ -326,10 +329,11 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
         remediation: declinedApprovalRemediation,
       });
       rememberDeclined(refusal.items);
+      missingGrants.add(refusal);
       return yield* refusal;
     }
     if (scratch !== undefined) return yield* scratchRefusal(scratch, refused, prompt?.dryRun === "preview");
-    return yield* new HostApprovalRequiredError({
+    const refusal = new HostApprovalRequiredError({
       ...refused,
       message:
         decide === "check" || replaced
@@ -340,6 +344,8 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
           ? "Review the listed items, then run `lando app:trust`, or pass `--trust-project` to a command that asks for approval, such as `lando start`."
           : "Review the listed items, then run `lando app:trust`.",
     });
+    missingGrants.add(refusal);
+    return yield* refusal;
   }
   // Checked again while the store is locked: the question and the lock can both take any time.
   yield* store.approve(canonicalRoot, missing, verify, wanted).pipe(stored);
