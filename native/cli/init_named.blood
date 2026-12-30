@@ -18,7 +18,7 @@ priv fn init_failure(inv: Invocation, error: InitDiagnostic) -> u8 needs { std.s
     } else {
         let text = "${error.message}\n  ↳ ${error.remediation}\ncode: ${error.tag}\ncommandId: apps:init"
         for field in error.fields { text.push("\n${field.0}: ${field.1}") }
-        if lint_paths() is .Some(roots) { text.push("\nlogsDir: ${roots.cache}/logs\ncacheDir: ${roots.cache}") }
+        if lint_paths() is .Some(paths) { text.push("\nlogsDir: ${paths.logs_dir}\ncacheDir: ${paths.roots.user_cache_root}") }
         std.sys.Stdio.eprintln(text)
     }
     1

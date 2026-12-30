@@ -1,6 +1,6 @@
 namespace landofile
 
-@derive(Eq)
+@derive(Copy, Eq)
 priv struct FileStamp {
     dev: u64, inode: u64, inode_hi: u64, size: u64, modified: i64, changed: i64
 }
@@ -14,6 +14,28 @@ pub struct InputSnapshot {
     priv files: Vec<FileInput> = [],
     priv directories: Vec<(str, Vec<str>)> = [],
     priv environment: Map<str, Option<str>> = Map.new<str, Option<str>>(),
+}
+
+pub struct InputFile {
+    pub bytes: std.bytes.Bytes,
+    pub modified_ns: i64,
+}
+
+pub fn read_snapshot_file(snapshot: InputSnapshot, path: str) -> InputFile
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    for input in snapshot.files {
+        if std.path.normalize(input.path) != std.path.normalize(path) { continue }
+        let (actual, bytes) = observe_file(input.path, input.resolved)?
+        if actual == input { return InputFile { bytes, modified_ns: actual.target.modified } }
+        break
+    }
+    fail std.sys.IoError { kind: .Invalid, path: path.clone() }
+}
+
+pub fn snapshot_environment_names(snapshot: InputSnapshot) -> Vec<str> {
+    let names = [name.clone() for name in snapshot.environment.keys_view()]
+    names.sort()
+    names
 }
 
 priv fn stamp(info: std.sys.Stat) -> FileStamp {

@@ -1,7 +1,7 @@
 #ifndef LANDO_PINNED_H
 #define LANDO_PINNED_H
 
-// Include after the translation unit enables GNU extensions.
+// Include only after the translation unit enables GNU extensions.
 #include <stdint.h>
 
 #if defined(__linux__) && !defined(LANDO_NO_HANDLES) && defined(__has_include)

@@ -65,10 +65,8 @@ def stage_member(name, source=None):
             path.write_text(data)
 
 
-# Keep discovery's explicit ../config dependency intact.
 stage_member("config")
 stage_member("configcli", "config/configcli")
-stage_member("discovery")
 stage_member("templates", "templates/app")
 for name, source in [("selection", "provider/selection"), ("identity", "provider/identity"),
                      ("doctorread", "provider/doctorread")]:
@@ -195,6 +193,7 @@ def write_handlers():
         ("meta:version", "print_version(inv, host)"),
         ("meta:completion", "completion_script(inv)"),
         ("meta:shellenv", "shellenv(inv)"),
+        ("app:cache:refresh", "refresh_app_cache(inv)"),
         ("meta:setup", "run_setup(inv)"),
         ("meta:config", "meta_config(id, inv)"),
         ("meta:global:config", "global_config(id, inv)"),
@@ -213,16 +212,13 @@ def write_handlers():
     with open("cli/handlers.blood", "w") as out:
         print("namespace lando\n", file=out)
         print("""fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs {
-    EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
+    EnvironmentNames, CompletionSymbols, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
     std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, acquire.Sources, state.StateHost } {""", file=out)
         for command_id, call in rows:
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
         print("    .None\n}\n", file=out)
-        print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, InstalledRegistry, SdkEvaluator, discovery.Startup, discovery.StaticCacheWriter, std.sys.Env, std.sys.Fs, std.sys.Tty } {
+        print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, InstalledRegistry, SdkEvaluator, std.sys.Env, std.sys.Fs, std.sys.Tty } {
     if describe_bundled_create(inv) is .Some(response) { return .Some(response) }
-    if canonical(inv.command) == "app:cache:refresh" && inv.format == "json" && inv.rest.is_empty() {
-        return .Some(finish(inv, static_cache_refresh()))
-    }
     if destroy_preview_args(inv) { return .Some(destroy_preview()) }
     if app_info_args(inv) is .Some(services) { return .Some(app_info(services)) }
     if doctor_invocation(inv) { return .Some(doctor_request(inv) ?? unsupported(inv)) }

@@ -1,6 +1,6 @@
 Package {
     name: "cache"
-    caps: []
+    caps: [.Fs, .Env]
     test_caps: [.Fs]
-    deps: [Dep { name: "config", caps: [] }]
+    deps: [Dep { name: "landofile", caps: [.Fs, .Env] }]
 }

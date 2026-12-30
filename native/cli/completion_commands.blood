@@ -1,4 +1,4 @@
-namespace discovery
+namespace lando
 
 pub struct Command {
     id: str, source: str, names: Vec<str>, summary: str, inputs_json: str, accepted: Vec<str> = []

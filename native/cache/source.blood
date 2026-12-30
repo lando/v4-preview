@@ -1,0 +1,100 @@
+namespace cache
+
+pub struct SourceInputs {
+    pub file: str, pub modified: f64, pub size: u32, pub content: str,
+    pub includes: Vec<str>, pub environment_names: Vec<str>, pub environment_hash: str,
+    priv lock_digest: Option<str>,
+}
+
+priv fn optional_file(path: str) -> Option<std.bytes.Bytes> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { .Some(std.sys.Fs.read_regular_bounded_nofollow(path, 1048576)?) } catch {
+        std.sys.IoError { kind, path: failed } => {
+            if kind is .NotFound { .None } else { fail std.sys.IoError { kind, path: failed.clone() } }
+        },
+    }
+}
+
+pub fn environment_hash(names: Vec<str>) -> str needs { std.sys.Env } {
+    let rows = std.buf.new<std.json.Value>()
+    for name in names {
+        let value = std.sys.Env.var(name)
+        let fields = std.buf.new<std.json.Value>()
+        fields.push(.Str(name.clone()))
+        fields.push(.Bool(value.is_some()))
+        fields.push(if value is .Some(text) { .Str(text) } else { .Null })
+        rows.push(.List(fields))
+    }
+    sha(std.json.Value.List(rows).encode())
+}
+
+pub fn observe_sources(root: str, name: str, layers: Vec<landofile.AuthoredSource>, includes: Vec<str>,
+    snapshot: landofile.InputSnapshot) -> SourceInputs needs { std.sys.Env, std.sys.Fs }
+    fails { Invalid, std.sys.IoError } {
+    check(!layers.is_empty())?
+    let rep = layers[0].file.clone()
+    let modified = 0.0
+    let size = 0u32
+    let body = std.bytes.Bytes.new()
+    body.push_str("landofiles\0")
+    for layer in layers {
+        let input = landofile.read_snapshot_file(snapshot, layer.file)?
+        if layer.file == rep || layer.layer == .Canonical {
+            rep = layer.file.clone()
+            let seconds = input.modified_ns / 1000000000
+            let nanos = input.modified_ns % 1000000000
+            modified = seconds.to_f64() * 1000.0 + nanos.to_f64() / 1000000.0
+            size = input.bytes.len().to_u32()
+        }
+        body.push_str(std.path.relative(root, layer.file))
+        body.push_byte(0)
+        body.push_bytes(input.bytes.view_of())
+        body.push_byte(0)
+    }
+    body.push_str("\0include-lock\0")
+    let lock = optional_file(std.path.join(root, ".lando.lock.yml"))?
+    if lock is .Some(bytes) { body.push_bytes(bytes.view_of()) }
+    body.push_str("\0local-includes\0")
+    for path in includes {
+        body.push_str(path)
+        body.push_byte(0)
+        let input = landofile.read_snapshot_file(snapshot, std.path.join(root, path))?
+        body.push_bytes(input.bytes.view_of())
+        body.push_byte(0)
+    }
+    let content = std.enc.hex_str(std.crypto.sha256(body.view_of()))
+    let environment_names = landofile.snapshot_environment_names(snapshot)
+    SourceInputs { file: rep, modified, size, content: sha("$content\0$name"),
+        includes: [std.path.join(root, path) for path in includes],
+        environment_names: environment_names.clone(), environment_hash: environment_hash(environment_names),
+        lock_digest: observed_digest(lock) }
+}
+
+priv fn observed_digest(file: Option<std.bytes.Bytes>) -> Option<str> {
+    if file is .Some(bytes) { .Some(std.enc.hex_str(std.crypto.sha256(bytes.view_of()))) } else { .None }
+}
+
+pub fn observations_unchanged(app_root: str, inputs: SourceInputs, snapshot: landofile.InputSnapshot,
+    projects: Vec<ProjectFile>) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let .Ok(lock) = try optional_file(std.path.join(app_root, ".lando.lock.yml")) else { return false }
+    let .Err(error) = try std.sys.Fs.lstat(std.path.join(app_root, ".lando/scripts")) else { return false }
+    if !(error.kind is .NotFound) { return false }
+    observed_digest(lock) == inputs.lock_digest &&
+        environment_hash(inputs.environment_names) == inputs.environment_hash &&
+        project_files_match(app_root, projects) && landofile.inputs_unchanged(snapshot)
+}
+
+pub fn project_files_match(app_root: str, files: Vec<ProjectFile>) -> bool needs { std.sys.Fs } {
+    for file in files {
+        if file.path != "package.json" && file.path != ".yarnrc.yml" { return false }
+        let .Ok(current) = try optional_file(std.path.join(app_root, file.path)) else { return false }
+        if current is .Some(bytes) && bytes.len() != file.size.to_u64() { return false }
+        if observed_digest(current) != file.digest { return false }
+    }
+    true
+}
+
+pub fn source_matches(payload: Payload, inputs: SourceInputs, version: str) -> bool {
+    payload.version == version && payload.file == inputs.file && payload.modified == inputs.modified &&
+        payload.size == inputs.size && payload.content == inputs.content && payload.includes == inputs.includes &&
+        payload.environment_names == inputs.environment_names && payload.environment_hash == inputs.environment_hash
+}

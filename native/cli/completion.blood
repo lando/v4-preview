@@ -42,8 +42,8 @@ fn completion_script(inv: Invocation) -> support.Response needs { std.sys.Env, s
     }
     if inv.json_list && args.is_empty() { return support.line("[]") }
     let shell = if !args.is_empty() { args[0].clone() } else { default_shell() }
-    let script = discovery.script(shell)
-    if script.is_none() && args.is_empty() && std.os.target() is .Windows { script = discovery.script("powershell") }
+    let script = completion_resource(shell)
+    if script.is_none() && args.is_empty() && std.os.target() is .Windows { script = completion_resource("powershell") }
     let .Some(body) = script else { return invalid_shell(inv, args.is_empty()) }
     if inv.json_list { return support.line("[]") }
     if !inv.fields.is_empty() {

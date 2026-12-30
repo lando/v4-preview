@@ -1,4 +1,4 @@
-namespace discovery
+namespace lando
 
 priv struct Reply { rows: Vec<str> = [], files: bool = false }
 

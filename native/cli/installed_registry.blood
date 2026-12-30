@@ -149,7 +149,7 @@ fn installed_catalog(inv: Invocation, host: ui.Host) -> Option<support.Response>
         inv.has_jq || !inv.fields.is_empty() || host.stdout_tty { return .None }
     let .Some(view) = selected_installed(true, true) else { return .None }
     if !stable_installed(view) { return .None }
-    .Some(observed_catalog_page(view.snapshot, discovery.visible_declaration_aliases(declaration_rows(view)), inv, host))
+    .Some(observed_catalog_page(view.snapshot, visible_declaration_aliases(declaration_rows(view)), inv, host))
 }
 
 // An inspection receipt describes bytes observed this invocation. It is not
@@ -324,15 +324,15 @@ priv fn declaration_reserved() -> Vec<str> {
     names
 }
 
-priv fn declaration_rows(view: InstalledObservation) -> Vec<discovery.Declaration> {
-    let rows: Vec<discovery.Declaration> = []
+priv fn declaration_rows(view: InstalledObservation) -> Vec<Declaration> {
+    let rows: Vec<Declaration> = []
     let reserved = declaration_reserved()
     for row in view.snapshot.commands {
         let aliases: Vec<str> = []
         for alias in row.aliases {
             if !reserved.contains(alias) && canonical(alias).is_empty() { aliases.push(alias.clone()) }
         }
-        rows.push(discovery.Declaration { id: row.id.clone(), aliases, hidden: row.hidden })
+        rows.push(Declaration { id: row.id.clone(), aliases, hidden: row.hidden })
     }
     rows
 }
@@ -352,7 +352,7 @@ fn installed_first_word(args: Vec<str>) -> Option<str>
         !shells.contains(args[2]) ||
         !declaration_token(args[5]) { return .None }
     let .Some(view) = selected_installed(true, true) else { return .None }
-    let .Some(reply) = discovery.declared_first(declaration_rows(view), args[5]) else { return .None }
+    let .Some(reply) = declared_first(declaration_rows(view), args[5]) else { return .None }
     if !stable_installed(view) { return .None }
     .Some(reply)
 }
@@ -372,7 +372,7 @@ fn installed_declaration_help(args: Vec<str>, host: ui.Host) -> Option<support.R
         else { return .None }
     if !declaration_token(token) || declaration_reserved().contains(token) || !canonical(token).is_empty() { return .None }
     let .Some(view) = selected_installed(true, true) else { return .None }
-    let .Some(id) = discovery.declared_id(declaration_rows(view), token) else { return .None }
+    let .Some(id) = declared_id(declaration_rows(view), token) else { return .None }
     if !stable_installed(view) { return .None }
     for row in view.snapshot.commands {
         if row.id != id { continue }

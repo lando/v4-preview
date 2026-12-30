@@ -34,7 +34,7 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
 }
 
 fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs {
-    WorktreeGit, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty,
+    WorktreeGit, EnvironmentNames, CompletionSymbols, std.sys.Env, std.sys.Fs, std.sys.Tty,
     std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
     fetch.Native, acquire.Sources, state.StateHost } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
@@ -115,7 +115,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
         if installed is .Some(reply) {
             return if (try std.sys.Stdio.write_out(reply)).is_ok() { 0 } else { 1 }
         }
-        return provide { CompletionSymbols, CompletionHost } { discovery.invocation_completion(args, version()) }
+        return provide { CompletionSymbols, state.StateHost } { complete_invocation(args) }
     }
     let host = ui.host()
     let inv = parse(args, host)
@@ -147,8 +147,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
         } else { Option.None }
     }
     let declared = provide { EnvironmentNames, InstalledRegistry } { installed_declaration_help(args, host) }
-    let special = provide { EnvironmentNames, CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost, DoctorHost, StartStateSymbols, provider.Transport, InstalledRegistry, SdkEvaluator } { run_special(inv) }
-    let response = special ?? installed ?? declared ?? provide { EnvironmentNames, WorktreeGit,
+    let special = provide { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, InstalledRegistry, SdkEvaluator } { run_special(inv) }
+    let response = special ?? installed ?? declared ?? provide { EnvironmentNames, WorktreeGit, CompletionSymbols,
         std.sys.TlsRoots.Live, std.sys.Dns.Live, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live, state.StateHost } {
         dispatch(args, host, .None)
     }

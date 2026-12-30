@@ -12,8 +12,6 @@ app:agent:skills:update/empty/json
 app:agent:skills:update/empty/text
 app:cache:refresh/app/json
 app:cache:refresh/app/text
-app:cache:refresh/empty/json
-app:cache:refresh/empty/text
 app:check/app/json
 app:check/app/text
 app:check/empty/json
@@ -414,10 +412,6 @@ meta:snapshots:gc/app/json
 meta:snapshots:gc/app/text
 meta:snapshots:gc/empty/json
 meta:snapshots:gc/empty/text
-meta:sources:gc/app/json
-meta:sources:gc/app/text
-meta:sources:gc/empty/json
-meta:sources:gc/empty/text
 meta:templates:describe/app/json
 meta:templates:describe/app/text
 meta:templates:describe/empty/json
@@ -434,10 +428,6 @@ meta:templates:validate/app/json
 meta:templates:validate/app/text
 meta:templates:validate/empty/json
 meta:templates:validate/empty/text
-meta:uninstall/app/json
-meta:uninstall/app/text
-meta:uninstall/empty/json
-meta:uninstall/empty/text
 meta:update/app/json
 meta:update/app/text
 meta:update/empty/json
