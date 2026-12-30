@@ -1,5 +1,27 @@
 namespace lando
 
+@derive(std.Json)
+struct UninstallStep {
+    id: str
+    label: str
+    target: str
+    destructive: bool = true
+    detail: str
+    status: str = "skipped"
+    @std.Json(omit_empty) outcome: Option<str> = .None
+}
+
+@derive(std.Json)
+struct UninstallReport {
+    dryRun: bool
+    refused: bool
+    mode: str
+    failed: bool = false
+    @std.Json(omit_empty) reportPath: Option<str> = .None
+    steps: Vec<UninstallStep> = []
+    @std.Json(omit_empty) engines: Option<Vec<PurgeEngine>> = .None
+}
+
 fn ownership_detail(problem: InstallProblem, path: str, invalid: bool) -> str {
     let reason = if invalid {
         let message = match problem {
