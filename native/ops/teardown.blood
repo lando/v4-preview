@@ -89,13 +89,12 @@ fn Site.project(site: Site) -> trust.ProjectInput needs { engineapi.UnixConnecto
 }
 
 /// The app the Landofile describes. Only its name matters here, for an app Lando
-/// knows nothing about, so a broken Landofile is no reason to fail.
+/// knows nothing about, so one that is broken or cannot be planned is no reason to fail.
 fn Site.planned(site: Site) -> Option<plan.AppPlan>
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
     if site.missing.is_some() { return .None }
     match try site.project() {
         .Ok(project) => .Some(project.plan.clone()),
-        .Err(error) if error is .NotPorted { .. } => fail error,
         .Err(_) => .None,
     }
 }
