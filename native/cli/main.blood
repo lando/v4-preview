@@ -189,10 +189,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         }
     } else if start_preview_route is .Some(request) {
         provide { EnvironmentNames, CompletionSymbols, StartStateSymbols } { start_preview(request) }
-    } else if (args.len() == 3 || args.len() == 4 && args[2].starts_with("--input=")) && args[0] == "plugin:inspect" && args[args.len()-1] == "--format=json" {
+    } else if (args.len() == 3 || args.len() == 4 && args[2].starts_with("--input=")) && (args[0] == "plugin:inspect" || args[0] == "meta:plugin:inspect") && args[args.len()-1] == "--format=json" {
         let input: Option<str> = if args.len() == 4 { .Some(args[2].clone()) } else { .None }
         provide { EnvironmentNames, InstalledRegistry, SdkEvaluator } { inspect_installed_cli(args[1], input) }
-    } else if (args.len() == 4 || args.len() == 5 && args[3].starts_with("--input=")) && args[0] == "plugin:run" && args[args.len()-1] == "--format=json" {
+    } else if (args.len() == 4 || args.len() == 5 && args[3].starts_with("--input=")) && (args[0] == "plugin:run" || args[0] == "meta:plugin:run") && args[args.len()-1] == "--format=json" {
         let input: Option<str> = if args.len() == 5 { .Some(args[3].clone()) } else { .None }
         provide { EnvironmentNames, InstalledRegistry, SdkEvaluator } { run_installed_cli(args[1], args[2], input) }
     } else {

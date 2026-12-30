@@ -36,19 +36,19 @@ def check(binary, base, *, disabled=False):
         p = subprocess.run([binary, *args], cwd=cwd, env=env, input=b"",
                            capture_output=True, timeout=5)
         assert p.returncode == status, (args, p.returncode, p.stdout, p.stderr)
-        if args[0] in ("plugin:run", "plugin:inspect") and args[-1] == "--format=json":
+        if args[0] in ("plugin:run", "plugin:inspect", "meta:plugin:run", "meta:plugin:inspect") and args[-1] == "--format=json":
             assert len(p.stdout) <= 1024, "unbounded synthetic SDK response"
         assert all(x not in p.stdout + p.stderr for x in (
             str(base).encode(), b"SUMMARY_CANARY", b"PRIVATE_CANARY"))
         return p.stdout
 
-    def inspect(input_text=None):
+    def inspect(input_text=None, spelling="plugin:inspect"):
         flags = [] if input_text is None else [f"--input={input_text}"]
-        return json.loads(invoke("plugin:inspect", command, *flags, "--format=json"))["result"]
+        return json.loads(invoke(spelling, command, *flags, "--format=json"))["result"]
 
-    def run(challenge, *, status=0, tag=None, input_text=None):
+    def run(challenge, *, status=0, tag=None, input_text=None, spelling="plugin:run"):
         flags = [] if input_text is None else [f"--input={input_text}"]
-        reply = json.loads(invoke("plugin:run", command, f"--confirm={challenge}", *flags,
+        reply = json.loads(invoke(spelling, command, f"--confirm={challenge}", *flags,
                                   "--format=json", status=status))
         assert reply["ok"] == (status == 0)
         if tag:
@@ -76,6 +76,8 @@ def check(binary, base, *, disabled=False):
     static_entry = Path(__file__).with_name("static-service-fixture.js").read_bytes()
     static_profile = dict(api=1, capabilities=[], input="public-text-v1", result="static-service-v1")
     if disabled:
+        assert inspect(spelling="meta:plugin:inspect") == inspect()
+        run(wrong, spelling="meta:plugin:run", status=2, tag="NativeUnsupportedError")
         assert "approvalChallenge" not in inspect()
         run(wrong, status=2)
         manifest["landoNativeSdk"] = static_profile
@@ -87,6 +89,11 @@ def check(binary, base, *, disabled=False):
         return
     assert b"--confirm=CHALLENGE" in invoke("plugin:run", "--help")
     challenge = inspect()["approvalChallenge"]
+    assert invoke("meta:plugin:inspect", command, "--format=json") == invoke(
+        "plugin:inspect", command, "--format=json")
+    flags = (command, f"--confirm={challenge}", "--format=json")
+    assert invoke("meta:plugin:run", *flags) == invoke("plugin:run", *flags)
+    run(wrong, spelling="meta:plugin:run", status=2)
     assert run(challenge) == dict(sdkApi=1, command=command, value="hello from SDK v1")
     assert inspect()["approvalChallenge"] == challenge
     assert run(challenge) == dict(sdkApi=1, command=command, value="hello from SDK v1")
@@ -153,6 +160,7 @@ def check(binary, base, *, disabled=False):
     entry.write_bytes(static_entry)
     assert "approvalChallenge" not in inspect()
     hugo = inspect("hugo")
+    assert inspect("hugo", spelling="meta:plugin:inspect") == hugo
     assert hugo["resultProfile"] == "static-service-v1"
     token = hugo["approvalChallenge"]
     run(token, input_text="alternate", status=2, tag="NativeUnsupportedError")
@@ -171,7 +179,7 @@ def check(binary, base, *, disabled=False):
         fields = dict(re.findall(r"(?m)^    (type|webroot): (.+)$", authored))
         assert fields == dict(type="static:nginx", webroot="public")
     expected = dict(name="web", type=fields["type"], port=80, webroot=fields["webroot"])
-    assert run(token, input_text="hugo") == dict(
+    assert run(token, input_text="hugo", spelling="meta:plugin:run") == dict(
         sdkApi=1, command=command, profile="static-service-v1", contribution=expected,
         plan=dict(typeId="static", artifact="nginx:1.30-alpine", port=80))
     app_source = cwd / ".lando.yml"
