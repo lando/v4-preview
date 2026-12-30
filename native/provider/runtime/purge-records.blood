@@ -1,5 +1,25 @@
 namespace provider_runtime
 
+// A retained volume or global cache can outlive its applied plan. Only
+// engine-less managed receipts belong to the private storage reset.
+pub fn private_receipt(paths: state.Paths, key: str) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    if key.len() != 64 || !std.enc.is_lower_hex(key) { return false }
+    let bucket = state.resource_ownership_bucket(paths, "@lando/provider-lando", key)
+    let .Ok(.Some(raw)) = bucket.read() else { return false }
+    let doc = std.json.decode<ReceiptInventory>(state.encode_json(raw)) ?? return false
+    if doc.providerId != "lando" || doc.ownerKey != key || key != sha256_hex("owner\0${doc.appRoot}") { return false }
+    for group in doc.groups {
+        if group.engine.is_some() || group.adoptions is .Some(items) && !items.is_empty() { return false }
+        for item in group.resources {
+            if item.providerId != "lando" || item.appRoot != doc.appRoot || item.ownerKey != key ||
+                item.dataRoot != .Some(paths.roots.user_data_root.clone()) ||
+                item.identityDigest != .Some(resource_digest(item)) { return false }
+        }
+    }
+    true
+}
+
 // A receipt can cover several engines. Destroying the current plan does
 // not settle a claim on another engine, even when both use the same id.
 pub fn purge_records(paths: state.Paths, provider: str) -> Vec<plan.AppliedAppPlan>

@@ -1,10 +1,23 @@
 namespace lando
 
 priv fn remove_purge_items(files: PurgeFiles, step: str, data: str) needs { std.os.Libc, std.sys.Fs } fails { PurgeRefusal } {
+    if step == "global-app-state" {
+        // Route withdrawal may have created this journal directory after the
+        // snapshot. Only an empty directory can be retired without its entries.
+        let pending = "$data/global/proxy-traefik/pending-withdrawals"
+        if !(files.items.any { item => item.path == pending }) && (try std.sys.Fs.lstat(pending)) is .Ok(info) {
+            if info.kind != .Dir || !purge_unlink(PurgeItem { path: pending, info, step: step.clone() }) {
+                fail purge_block(step, "A pending route withdrawal remains. Check router state and retry.")
+            }
+        }
+    }
     let links = Map.new<str, std.sys.Stat>()
     for original in files.items {
         let item = original.clone()
         if item.step != step || item.path == data { continue }
+        // Lifecycle may already have withdrawn routes or cleared build results.
+        if (step == "global-app-state" || item.path.contains("/build-results-owned/")) &&
+            purge_path_status(item.path) == "skipped" { continue }
         if step == "host-proxy-sessions" {
             // The router consumes the record, credentials and endpoint. A
             // remaining socket or record is not proof of a stopped worker.
@@ -52,7 +65,7 @@ priv fn checked_runtime(paths: state.Paths, files: PurgeFiles, stopped: bool) ->
     for item in current.items {
         let dynamic = files.live && !stopped && (item.path.starts_with("${paths.runtime_storage_dir}/") ||
             item.path.starts_with("${paths.runtime_run_dir}/overlay") || item.path.starts_with("${paths.runtime_run_dir}/networks/") ||
-            item.path == "${files.private_dir}/crun")
+            item.path == "${files.private_dir}/crun" || item.path == "${files.private_dir}/libpod/tmp/rp")
         if dynamic { continue }
         if originals.lookup(item.path) is .Some(old) {
             if old.dev != item.info.dev || old.inode != item.info.inode || old.kind != item.info.kind { fail error }
@@ -79,15 +92,24 @@ priv fn purge_runtime(paths: state.Paths, mut files: PurgeFiles)
             if setup.purge_private_dir(paths, true) != .Some(files.private_dir.clone()) { return .None }
             let token = provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd(), deadline_ms: 60000 }
             let engine = provider_runtime.managed_engine(paths, token) ?? return .None
-            let before = provider_runtime.managed_inventory(engine, files.records, token) ?? return .None
-            if files.inventory != .Some(before.clone()) || !before.owned || before.counts.pod != 0 { return .None }
+            let before = provider_runtime.managed_inventory(engine, token) ?? return .None
+            if files.inventory != .Some(before.clone()) { return .None }
             if !ops.purge_applied(paths, engine.for_purge(before), files.records, token) { return .None }
             for item in files.items {
                 if item.step == "claims" && purge_path_status(item.path) != "skipped" { return .None }
             }
-            provider_runtime.retire_private_images(paths, before.images, token) ?? return .None
+            provider_runtime.reset_private_storage(paths, before, token) ?? return .None
             let after = purge_inventory(paths, []) ?? return .None
             if after.counts.container != 0 || after.counts.pod != 0 || after.counts.volume != 0 || after.counts.image != 0 { return .None }
+            for item in files.items {
+                if item.step != "private-claim" { continue }
+                let info = install_stat(item.path) ?? return .None
+                let .Some(current) = info else { continue }
+                let name = std.path.file_name(item.path) ?? return .None
+                let key = std.text.strip_suffix(name, ".json") ?? return .None
+                if !provider_runtime.private_receipt(paths, key) ||
+                    !purge_unlink(PurgeItem { info: current, ..item.clone() }) { return .None }
+            }
             let ready = checked_runtime(paths, files, false) ?? return .None
             let generation = setup.purge_generation(paths) ?? return .None
             save_checkpoint(paths, ready, generation) ?? return .None
@@ -147,8 +169,12 @@ priv fn execute_approved(paths: state.Paths, mut files: PurgeFiles, mut report: 
         if item.step == "sentinel" && purge_path_status(item.path) == "skipped" { continue }
         let changed = purge_block("user-data-root", "The installation changed at ${item.path} during inspection. Retry the purge.")
         let current = std.sys.Fs.lstat(item.path) ?? fail changed
+        // Health probes append results and update the engine database while
+        // containers are live. Still pin the inode and resnapshot at shutdown.
         let overlay = files.live && (item.path == paths.runtime_run_dir || item.path == paths.runtime_storage_dir ||
-            item.path == files.private_dir || item.path == "${paths.runtime_run_dir}/service.log")
+            item.path == files.private_dir || item.path == "${paths.runtime_run_dir}/service.log" ||
+            item.path == "${paths.runtime_storage_dir}/db.sql" ||
+            item.path.starts_with("${paths.runtime_run_dir}/overlay-containers/") && item.path.ends_with("/healthcheck.log"))
         // Reading a provider bucket acquires and releases a sibling sentinel.
         let bucket = item.info.kind == .Dir && (item.path.ends_with("/applied-plans") || item.path.ends_with("/resource-ownership") ||
             item.path == state.setup_plugin_state_dir(paths) || item.path == state.plugin_state_root(paths, "@lando/provider-podman"))
@@ -163,13 +189,18 @@ priv fn execute_approved(paths: state.Paths, mut files: PurgeFiles, mut report: 
         if step.status != "owned" { continue }
         if step.id == "running-apps" {
             purge_shared(paths, files, mut report)?
+        } else if step.id == "git-global-ignore" {
+            remove_ignore(paths, mut report.steps[i])?
+            continue
         } else if step.id == "runtime-service" && !files.dangling_runtime {
             purge_runtime(paths, mut files)?
             if report.engines is .Some(observed) {
                 let engines = observed.clone()
                 for j in 0..engines.len() {
                     if engines[j].scope == "private-storage" && files.inventory is .Some(before) {
-                        engines[j].result = .Some(PurgeReset { removed: ["container $id" for id in before.containers] })
+                        let removed = ["container $id" for id in before.containers]
+                        for id in before.pods { removed.push("pod $id") }
+                        engines[j].result = .Some(PurgeReset { removed })
                     }
                 }
                 report.engines = .Some(engines)

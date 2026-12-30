@@ -1,29 +1,7 @@
 namespace lando
 
-@derive(std.Json)
-struct UninstallStep {
-    id: str
-    label: str
-    target: str
-    destructive: bool = true
-    detail: str
-    status: str = "skipped"
-    @std.Json(omit_empty) outcome: Option<str> = .None
-}
-
-@derive(std.Json)
-struct UninstallReport {
-    dryRun: bool
-    refused: bool
-    mode: str
-    failed: bool = false
-    @std.Json(omit_empty) reportPath: Option<str> = .None
-    steps: Vec<UninstallStep> = []
-    @std.Json(omit_empty) engines: Option<Vec<PurgeEngine>> = .None
-}
-
 priv fn uninstall_steps(paths: state.Paths, profiles: Vec<InstalledProfile>, purge: bool) -> Vec<UninstallStep>
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, fetch.Native, state.StateHost } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, fetch.Native, state.StateHost } {
     let env = state.Env.from_process()
     let data = paths.roots.user_data_root
     let cache = paths.roots.user_cache_root
@@ -81,9 +59,9 @@ priv fn uninstall_steps(paths: state.Paths, profiles: Vec<InstalledProfile>, pur
     steps
 }
 
-priv fn uninstall_plan(paths: state.Paths, move report: UninstallReport) -> UninstallReport
+priv fn uninstall_plan(paths: state.Paths, move report: UninstallReport, prompt: bool = false) -> UninstallReport
     needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Clock, fetch.Native, state.StateHost,
-        engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc, HostSignals } {
+        engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc, std.sys.Stdio, HostSignals } {
     let file = paths.install_record_file
     let execute = !report.dryRun && !report.refused
     let source = try read_install(file)
@@ -132,6 +110,15 @@ priv fn uninstall_plan(paths: state.Paths, move report: UninstallReport) -> Unin
             match try prepare_purge(paths, mut report, binary, profiles) {
                 .Ok(approved) => {
                     files = approved
+                    if prompt {
+                        let question = "Purge plan:"
+                        if report.engines is .Some(engines) {
+                            for engine in engines { question.push(purge_engine_text(engine)) }
+                        }
+                        question.push("\nDestroy this installation's apps and data volumes, remove the managed CLI, and delete the entire data folder ${paths.roots.user_data_root}, cache and configuration, including files you added? (y/N): ")
+                        execute = ask_yes_no(question) is .Yes
+                        report.refused = !execute
+                    }
                     if execute {
                         if (try execute_purge(paths, mut files, mut report)) is .Err(reason) {
                             purge_refused(mut report, reason)
@@ -198,19 +185,15 @@ fn uninstall(paths: state.Paths, input: CommandInput, inv: Invocation) -> suppor
             outcome: if plan.failed { .Some("failed") } else { .None } })
         return uninstall_output(plan, inv)
     }
-    if plan.refused && plan.mode == "purge" && inv.format == "text" && input.values("no-interactive") != ["true"] &&
-        std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2) {
-        let question = "Destroy this installation's apps and data volumes, remove the managed CLI, and delete the entire data folder ${paths.roots.user_data_root}, cache and configuration, including files you added? (y/N): "
-        confirm = ask_yes_no(question) is .Yes
-        plan.refused = !confirm
-    }
-    if dry || !confirm { return uninstall_output(uninstall_plan(paths, move plan), inv) }
+    let prompt = plan.refused && plan.mode == "purge" && inv.format == "text" && input.values("no-interactive") != ["true"] &&
+        std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2)
+    if dry || !confirm && !prompt { return uninstall_output(uninstall_plan(paths, move plan), inv) }
     match state.with_in_use(paths, .Exclusive, { =>
         let root: Option<std.sys.Stat> = if plan.mode == "purge" { install_stat(paths.roots.user_data_root) ?? .None } else { .None }
-        (uninstall_plan(paths, plan.clone()), root)
+        (uninstall_plan(paths, plan.clone(), prompt), root)
     }) {
         .Ok((result, root)) => {
-            if !result.failed && root is .Some(info) && info.kind == .Dir {
+            if !result.failed && !result.refused && root is .Some(info) && info.kind == .Dir {
                 // Only the lock sentinel remained. Never recurse after releasing it.
                 if !purge_unlink(PurgeItem { path: paths.roots.user_data_root.clone(), info, step: "user-data-root" }) {
                     let incomplete = result.clone()
