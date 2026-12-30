@@ -149,6 +149,13 @@ with open("cli/catalog.blood", "w") as out:
             raise SystemExit("Unsafe control character in help metadata")
         print(f'    if topic == {literal(topic)} {{ return {literal(data)} }}', file=out)
     print('    ""\n}', file=out)
+    print("fn command_spec(id: str) -> str {", file=out)
+    for command_id, spec in (catalog.get("commandsMeta") or {}).items():
+        data = json.dumps(spec, ensure_ascii=False, separators=(",", ":"))
+        if re.search(r'\\(?:[bfnrt]|u00[01])', data) or not data.isprintable():
+            raise SystemExit("Unsafe control character in command metadata")
+        print(f'    if id == {literal(command_id)} {{ return {literal(data)} }}', file=out)
+    print('    ""\n}', file=out)
     print('fn help_topics() -> str { ' + literal(" ".join(catalog["pages"])) + ' }', file=out)
     print('fn fixed_aliases() -> str { ' + literal(" ".join(catalog["fixed"])) + ' }', file=out)
 

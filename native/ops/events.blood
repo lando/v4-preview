@@ -1,0 +1,35 @@
+namespace ops
+
+// Frames match the reference NDJSON event stream: {"_tag":"event","event":...,"payload":...}.
+// Provider, router and ops publish through Events. cli renders them.
+
+pub fn frame(name: str, payload: str) -> str {
+    let body = payload.clone()
+    if (try std.json.Value.parse(payload)).is_err() { body = std.json.encode(payload) }
+    "{\"_tag\":\"event\",\"event\":${std.json.encode(name)},\"payload\":$body}"
+}
+
+pub service Events {
+    fn publish(name: str, payload: str);
+    fn take() -> Vec<str>;
+}
+
+layer Discard: Events {
+    fn publish(_name: str, _payload: str) {}
+    fn take() -> Vec<str> { [] }
+}
+
+layer Capture(log: std.sync.Mutex<Vec<str>>): Events {
+    fn publish(name: str, payload: str) {
+        let encoded = frame(name, payload)
+        log.with { mut rows => rows.push(encoded) }
+    }
+    fn take() -> Vec<str> {
+        let out: Vec<str> = []
+        log.with { mut rows => {
+            for row in rows { out.push(row.clone()) }
+            rows = []
+        } }
+        out
+    }
+}

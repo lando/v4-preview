@@ -1,0 +1,23 @@
+namespace ops
+
+priv fn recorded(id: str, command: str, body: str) -> Result fails { Failure } {
+    if command != id { fail .NotImplemented { command: id.clone() } }
+    Result { command: id.clone(), body: body.clone() }
+}
+
+layer Recorded(command: str, body: str): Ops {
+    fn start(_req: StartRequest) -> Result fails { Failure } { recorded("app:start", command, body)? }
+    fn stop(_req: StopRequest) -> Result fails { Failure } { recorded("app:stop", command, body)? }
+    fn restart(_req: RestartRequest) -> Result fails { Failure } { recorded("app:restart", command, body)? }
+    fn rebuild(_req: RebuildRequest) -> Result fails { Failure } { recorded("app:rebuild", command, body)? }
+    fn destroy(_req: DestroyRequest) -> Result fails { Failure } { recorded("app:destroy", command, body)? }
+    fn info(_req: InfoRequest) -> Result fails { Failure } { recorded("app:info", command, body)? }
+    fn exec(_req: ExecRequest) -> Result fails { Failure } { recorded("app:exec", command, body)? }
+    fn ssh(_req: ExecRequest) -> Result fails { Failure } { recorded("app:ssh", command, body)? }
+    fn shell(_req: ExecRequest) -> Result fails { Failure } { recorded("app:shell", command, body)? }
+    fn logs(_req: LogsRequest) -> Result fails { Failure } { recorded("app:logs", command, body)? }
+    fn list() -> Result fails { Failure } { recorded("apps:list", command, body)? }
+    fn poweroff() -> Result fails { Failure } { recorded("meta:poweroff", command, body)? }
+    fn setup(_req: SetupRequest) -> Result fails { Failure } { recorded("meta:setup", command, body)? }
+    fn tooling(req: ToolingRequest) -> Result fails { Failure } { recorded(req.name, command, body)? }
+}

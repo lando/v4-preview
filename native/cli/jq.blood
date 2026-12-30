@@ -1,0 +1,171 @@
+namespace lando
+
+@derive(Eq, Show)
+enum JqError { Syntax, Unsupported, Timeout, TooLarge }
+
+const JQ_MAX_EXPR: u64 = 4096
+const JQ_MAX_VALUES: u64 = 4096
+
+priv fn skip(expr: str, i: u64) -> u64 {
+    let n = i
+    while n < expr.len() {
+        let c = expr.byte(n)
+        if c != 32 && c != 9 && c != 10 && c != 13 { break }
+        n += 1
+    }
+    n
+}
+
+priv fn ident(expr: str, i: u64) -> u64 {
+    if i >= expr.len() { return i }
+    let c = expr.byte(i)
+    if !(c == 95 || c >= 65 && c <= 90 || c >= 97 && c <= 122) { return i }
+    let n = i + 1
+    while n < expr.len() {
+        let d = expr.byte(n)
+        if d == 95 || d >= 65 && d <= 90 || d >= 97 && d <= 122 || d >= 48 && d <= 57 { n += 1 }
+        else { break }
+    }
+    n
+}
+
+priv fn field(value: std.json.Value, key: str) -> std.json.Value {
+    try { value.get(key)? } catch { NotFound => .Null }
+}
+
+priv fn object_keys(value: std.json.Value) -> std.json.Value {
+    let .Ok(fields) = try std.json.decode<Map<str, std.json.Value>>(std.json.Value.encode(value)) else {
+        return .Null
+    }
+    let names: Vec<str> = []
+    for key in fields.keys_view() { names.push(key.clone()) }
+    names.sort()
+    let encoded: Vec<str> = []
+    for key in names { encoded.push(std.json.encode(key)) }
+    std.json.Value.parse("[${std.text.join(encoded, ",")}]") ?? .Null
+}
+
+priv fn iterate(values: Vec<std.json.Value>) -> Vec<std.json.Value> fails { JqError } {
+    let out: Vec<std.json.Value> = []
+    for value in values {
+        if !value.is_array() { continue }
+        for i in 0..value.len() {
+            let .Ok(item) = try value.at(i) else { continue }
+            out.push(item)
+            if out.len() > JQ_MAX_VALUES { fail .TooLarge }
+        }
+    }
+    out
+}
+
+priv fn eval_term(expr: str, start: u64, input: Vec<std.json.Value>) -> (u64, Vec<std.json.Value>) fails { JqError } {
+    let i = skip(expr, start)
+    if i >= expr.len() { fail .Syntax }
+    if i + 4 <= expr.len() && expr[i..].starts_with("keys") && ident(expr, i) == i + 4 {
+        let out: Vec<std.json.Value> = []
+        for value in input { out.push(object_keys(value)) }
+        return (i + 4, out)
+    }
+    if expr.byte(i) != 46 { fail .Unsupported }
+    i += 1
+    if i >= expr.len() || expr.byte(i) == 124 { return (i, input.clone()) }
+    let current = input.clone()
+    while i < expr.len() {
+        let c = expr.byte(i)
+        if c == 124 || c == 32 || c == 9 { break }
+        if c == 91 {
+            i += 1
+            i = skip(expr, i)
+            if i < expr.len() && expr.byte(i) == 93 {
+                i += 1
+                current = iterate(current)?
+                continue
+            }
+            fail .Unsupported
+        }
+        if c == 46 { i += 1 }
+        let from = i
+        i = ident(expr, i)
+        if i == from { fail .Syntax }
+        let key = expr[from..i].clone()
+        let out: Vec<std.json.Value> = []
+        for value in current { out.push(field(value, key)) }
+        current = out
+    }
+    (i, current)
+}
+
+priv fn eval_pipe(expr: str, input: std.json.Value) -> Vec<std.json.Value> fails { JqError } {
+    if expr.len() > JQ_MAX_EXPR { fail .TooLarge }
+    let values: Vec<std.json.Value> = [input.clone()]
+    let i = 0u64
+    let more = true
+    while more {
+        let next = eval_term(expr, i, values)?
+        i = skip(expr, next.0)
+        values = next.1
+        if i >= expr.len() { more = false }
+        else if expr.byte(i) != 124 { fail .Unsupported }
+        else { i += 1 }
+    }
+    values
+}
+
+fn jq_error(inv: Invocation, reason: str, expr: str) -> support.Response {
+    let message = match reason {
+        "timeout" => "jq expression timed out.",
+        "too_large" => "jq expression result is too large.",
+        "unsupported" => "This jq expression is not supported.",
+        _ => "jq expression is invalid.",
+    }
+    let remedy = match reason {
+        "timeout" => "Simplify the jq expression.",
+        "too_large" => "Narrow the jq expression so the result is smaller.",
+        "unsupported" => "Use identity, field paths, keys, array iteration (`[]`) and pipes. Functions, constructors and reduce are refused.",
+        _ => "Fix the jq expression.",
+    }
+    let error = "{\"_tag\":\"JqExpressionError\",\"message\":${std.json.encode(message)},\"remediation\":${std.json.encode(remedy)},\"expression\":${std.json.encode(diagnostic_token(expr))},\"reason\":${std.json.encode(reason)}}"
+    let command = "cli:jq"
+    let text = if inv.format == "ndjson" {
+        "{\"_tag\":\"result\",\"envelope\":${support.envelope(command, false, error)}}"
+    } else if inv.format == "yaml" {
+        "apiVersion: v4\ncommand: $command\nok: false\nerror:\n  _tag: JqExpressionError\n  message: ${std.json.encode(message)}\n  remediation: ${std.json.encode(remedy)}\n  expression: ${yaml_scalar(diagnostic_token(expr))}\n  reason: $reason\nwarnings: []\ndeprecations: []"
+    } else {
+        support.envelope(command, false, error)
+    }
+    support.Response { text, status: 2 }
+}
+
+fn apply_jq(envelope: str, inv: Invocation) -> support.Response {
+    if inv.json_list { return version_conflict(inv) }
+    let .Ok(value) = try std.json.Value.parse(envelope) else { return jq_error(inv, "syntax", inv.jq) }
+    let values = try { eval_pipe(inv.jq, value)? } catch {
+        JqError.Syntax => return jq_error(inv, "syntax", inv.jq),
+        JqError.Unsupported => return jq_error(inv, "unsupported", inv.jq),
+        JqError.Timeout => return jq_error(inv, "timeout", inv.jq),
+        JqError.TooLarge => return jq_error(inv, "too_large", inv.jq),
+    }
+    let text = ""
+    for i in 0..values.len() {
+        if i > 0 { text.push("\n") }
+        text.push(std.json.Value.encode(values[i]))
+    }
+    support.line(text)
+}
+
+test "jq identity, fields, keys and missing paths match the reference envelope" {
+    let doc = "{\"apiVersion\":\"v4\",\"command\":\"meta:version\",\"ok\":true,\"result\":{\"core\":\"1\",\"bun\":\"2\",\"platform\":\"linux\"},\"warnings\":[],\"deprecations\":[]}"
+    let value = std.json.Value.parse(doc)?
+    assert std.json.Value.encode(eval_pipe(".", value)?[0]) == doc
+    assert eval_pipe(".core", value)?[0] is .Null
+    assert eval_pipe(".result.core", value)?[0] is .Str { value: "1" }
+    assert eval_pipe("keys", value)?[0] is .List { .. }
+    assert eval_pipe(".result.missing", value)?[0] is .Null
+}
+
+test "jq refuses constructors and unbounded functions" {
+    let value = std.json.Value.parse("{\"a\":1}")?
+    assert (try eval_pipe("map(.a)", value)) is .Err(.Unsupported)
+    assert (try eval_pipe("error(\"x\")", value)) is .Err(.Unsupported)
+    assert (try eval_pipe("[.a]", value)) is .Err(.Unsupported)
+}

@@ -204,6 +204,7 @@ pub fn parse(args: Vec<str>, host: ui.Host) -> Invocation {
         else if route.stdout == "frames" { "ndjson" }
         else if format == .Table { "table" }
         else { "text" }
+    absorb_subcommands(mut inv)
     inv
 }
 

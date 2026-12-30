@@ -1,0 +1,35 @@
+namespace lando
+
+priv fn interruption_status(name: str) -> u8 {
+    match name {
+        "SIGINT" => 130,
+        "SIGTERM" => 143,
+        "SIGHUP" => 129,
+        _ => 1,
+    }
+}
+
+priv fn interrupted(name: str, inv: Invocation) -> support.Response {
+    let status = interruption_status(name)
+    if inv.format == "json" || inv.format == "ndjson" || inv.format == "yaml" {
+        let error = "{\"_tag\":\"CommandInterruptedError\",\"message\":\"Command interrupted.\",\"remediation\":\"Run the command again when ready.\",\"signal\":${std.json.encode(name)}}"
+        let text = if inv.format == "yaml" {
+            "apiVersion: v4\ncommand: ${canonical(inv.command)}\nok: false\nerror:\n  _tag: CommandInterruptedError\n  message: \"Command interrupted.\"\n  remediation: \"Run the command again when ready.\"\n  signal: $name\nwarnings: []\ndeprecations: []"
+        } else if inv.format == "ndjson" {
+            "{\"_tag\":\"result\",\"envelope\":${support.envelope(canonical(inv.command), false, error)}}"
+        } else {
+            support.envelope(canonical(inv.command), false, error)
+        }
+        return support.Response { text, status }
+    }
+    support.Response { text: "", silent: true, status }
+}
+
+test "host signals use the reference exit statuses" {
+    assert interruption_status("SIGINT") == 130
+    assert interruption_status("SIGTERM") == 143
+    assert interruption_status("SIGHUP") == 129
+    let inv = Invocation { command: "start", format: "json" }
+    let response = interrupted("SIGINT", inv)
+    assert response.status == 130 && response.text.contains("CommandInterruptedError")
+}

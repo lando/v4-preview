@@ -14,6 +14,7 @@ Package {
         Dep { name: "doctorread", caps: [] }
         Dep { name: "provider", caps: [], allow_ffi: true }
         Dep { name: "support", caps: [] }
+        Dep { name: "ops", caps: [] }
         Dep { name: "ui", caps: [.Env, .Stdio] }
         Dep { name: "discovery", caps: [.Fs, .Env, .Stdio] }
         Dep { name: "config", caps: [] }
