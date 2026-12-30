@@ -9,6 +9,7 @@ pub enum EnsuredChange { Kept, Started, Created, Replaced }
 pub struct EnsuredService {
     pub name: str,
     pub change: EnsuredChange,
+    pub image: ServiceImage,
 }
 
 pub struct EnsureOutcome {
@@ -54,6 +55,8 @@ struct EnsureStep {
     /// The container there now.
     container: Option<str>,
     running: bool,
+    /// Its health check, if it has one, passes.
+    healthy: bool = true,
 }
 
 /// Start the services `prepared` holds and record them next to what the app
@@ -124,8 +127,8 @@ fn ensure_services(engine: CheckedEngine, locked: state.AppMutation, prepared: P
     for step in steps {
         let id = run_step(client, plan, step, shared_network, control, mut trace)?
         // The record is what says a running service was seen ready, so one it does not describe is asked.
-        if !(step.change is .Kept) || !recorded { wait_service_ready(client, plan, step.service, id, control, mut trace)? }
-        outcome.services.push(EnsuredService { name: step.service.name.clone(), change: step.change })
+        if !(step.change is .Kept) || !recorded || !step.healthy { wait_service_ready(client, plan, step.service, id, control, mut trace)? }
+        outcome.services.push(EnsuredService { name: step.service.name.clone(), change: step.change, image: step.image.used() })
     }
     if !recorded { write_merged(locked, bucket, stored, merged)? }
     // From here the new containers are the known good ones. A previous one that
@@ -166,6 +169,7 @@ fn plan_step(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, 
     if inspect_container(client, name, control)? is .Some(found) {
         step.container = .Some(owned_container_id(verify_container_owned(plan, service.name, found)?))
         step.running = container_running(found)
+        step.healthy = !(found.State is .Some(state) && state.Health is .Some(health) && health.Status != "healthy")
         step.change = match judge_container(client, plan, step.identity.expected(realized), .Some(found), false, .None)? {
             .Kept => .Kept, .Started => .Started, .Replaced { .. } => .Replaced, .Created => .Created,
             .Undecided { .. } => fail Failure.Refused { message: "Lando could not decide what to do with service ${service.name}.".clone() },

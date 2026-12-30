@@ -77,7 +77,15 @@ pub fn load_spec(id: str) -> Option<CommandSpec> {
     let data = command_spec(id)
     if data.is_empty() { return .None }
     match try std.json.decode<CommandSpec>(data) {
-        .Ok(spec) => .Some(spec),
+        .Ok(spec) => {
+            if id == "meta:update" {
+                spec.flags.push(FlagSpec { name: "check", kind: "boolean", description: "Check for an update without installing it." })
+                spec.result_keys = ["fromVersion", "toVersion", "coreFailure", "updatedCore", "updatedPlugins",
+                    "pluginResults", "hasFailures", "coreBlocked", "coreUpdateAvailable"]
+            }
+            if id == "meta:install" { spec.result_keys = ["path", "version", "nextCommands", "status", "fromVersion"] }
+            .Some(spec)
+        },
         .Err(_) => .None,
     }
 }

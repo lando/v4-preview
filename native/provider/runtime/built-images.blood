@@ -230,7 +230,8 @@ fn remove_built_image(client: Client, reference: str, control: engineapi.Control
 
 /// An app is destroyed: forget what its builds left and remove the images nothing
 /// else needs. `keep` leaves its latest images for a week, so a new start is quick.
-pub fn release_builds(engine: CheckedEngine, locked: state.AppMutation, record: plan.AppliedAppPlan, keep: bool, token: CancelToken) -> BuiltImages
+/// Without an engine only the index changes, and the next build removes the images.
+pub fn release_builds(engine: Option<CheckedEngine>, locked: state.AppMutation, record: plan.AppliedAppPlan, keep: bool, token: CancelToken) -> BuiltImages
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
     match try drop_builds(engine, build_records(locked, record.topology()), record.provider, keep, token) {
         .Ok(images) => images,
@@ -238,19 +239,28 @@ pub fn release_builds(engine: CheckedEngine, locked: state.AppMutation, record: 
     }
 }
 
-fn drop_builds(engine: CheckedEngine, store: BuildRecords, provider: str, keep: bool, token: CancelToken) -> BuiltImages
+/// Whether the index names an image built for this app.
+pub fn has_builds(locked: state.AppMutation, record: plan.AppliedAppPlan) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let store = build_records(locked, record.topology())
+    index_rows(read_index(store.paths)?, "results")?.any({ row => build_of(row, store.owner, record.provider) })
+}
+
+fn drop_builds(engine: Option<CheckedEngine>, store: BuildRecords, provider: str, keep: bool, token: CancelToken) -> BuiltImages
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
     let category = if store.scratch { "scratch" } else { "owners" }
     let _ = try std.sys.Fs.remove_tree("${store.paths.roots.user_data_root}/builds/$category/${build_segment(store.owner)}")
     if !index_rows(read_index(store.paths)?, "results")?.any({ row => build_of(row, store.owner, provider) }) { return BuiltImages {} }
-    let lock = acquire_build_lock(store)?
+    let lock = acquire_build_lock(store.paths)?
     defer lock.release()
     let rows = change_index(store.paths, .Dropped { owner: store.owner.clone(), provider: provider.clone(), keep })?
-    let released = rows.filter({ row => build_of(row, store.owner, provider) }).len()
-    let out = match try sweep_built_images(engine_client(engine, token)?, store.paths, control_of(token)) {
-        .Ok(found) => found,
-        .Err(error) => BuiltImages { incomplete: .Some(error) },
+    let out = match engine {
+        .Some(ready) => match try sweep_built_images(engine_client(ready, token)?, store.paths, control_of(token)) {
+            .Ok(found) => found,
+            .Err(error) => BuiltImages { incomplete: .Some(error) },
+        },
+        .None => BuiltImages {},
     }
-    out.released = released
+    out.released = rows.filter({ row => build_of(row, store.owner, provider) }).len()
     out
 }

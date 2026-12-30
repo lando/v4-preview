@@ -31,12 +31,41 @@ fn worker_failure(error: router.WorkerError) -> Failure {
             message: "Host agent forwarding has not been approved.",
             remediation: "Remove host agent forwarding from the Landofile, then retry.",
         },
-        .Overlay(_) | .Launch | .Delivery | .UnsafeState | .Lock | .Identity | .Shutdown => .Provider {
-            message: "Lando could not manage the app's host integrations ($error).",
-            remediation: "Check the app's worker state and permissions with `lando doctor`, then retry.",
-            operation: "workers",
-        },
+        .Overlay(.Unavailable { feature: .Proxy, .. }) => worker_provider_failure(
+            "Cannot read the generation of the host-proxy container directory.",
+            "Start the app again so Lando can recreate its host-proxy session."),
+        .Overlay(.DebuggerUnavailable(_)) => worker_provider_failure(
+            "The debugger host for this app is unavailable.",
+            "Check the app's debugger host configuration, then retry."),
+        .Launch => worker_provider_failure(
+            "The detached host-proxy worker could not start or report readiness.",
+            "Run `lando doctor` to check the host-proxy socket and app run directory, then retry."),
+        .Delivery => worker_provider_failure(
+            "Lando could not publish files for the app's host integrations.",
+            "Check disk space and that the app's worker directories are writable, then retry."),
+        .UnsafeState => worker_provider_failure(
+            "Lando could not safely access the app's worker state.",
+            "Inspect the worker directories with `lando doctor`. Ensure they are owned by you and are not symlinks, then retry."),
+        .Lock => worker_provider_failure(
+            "Lando could not lock the app's worker state.",
+            "Wait for any other Lando commands for this app to finish, then retry."),
+        .Identity => worker_provider_failure(
+            "The worker did not report the identity Lando expected.",
+            "Run `lando doctor` to inspect the app's worker state, then retry."),
+        .Shutdown => worker_provider_failure(
+            "The host-proxy worker did not exit after termination.",
+            "Stop its owning session before retrying."),
+        .RelayState => worker_provider_failure(
+            "Unable to safely manage the agent relay worker.",
+            "Inspect the app's relay worker state and stop its owning session before retrying."),
+        .RelayLaunch => worker_provider_failure(
+            "Unable to start the SSH agent relay worker.",
+            "Run `lando doctor` to check agent forwarding before retrying."),
     }
+}
+
+priv fn worker_provider_failure(message: str, remediation: str) -> Failure {
+    .Provider { message: message.clone(), remediation: remediation.clone(), operation: "workers" }
 }
 
 // A socket alone does not prove which engine owns the managed agent volume.

@@ -11,8 +11,7 @@ fn build_records(locked: state.AppMutation, plan: plan.AppPlanBase) -> BuildReco
 }
 
 fn app_build_records(paths: state.Paths, scratch_app: bool, plan: plan.AppPlanBase) -> BuildRecords {
-    let scratch = scratch_app ||
-        (plan.extensions.lookup("@lando/core/scratch") is .Some(value) && jstr(value, "id") == .Some(plan.id.clone()))
+    let scratch = scratch_app || scratch_identity(plan).is_some()
     BuildRecords {
         paths: paths.clone(), owner: if scratch { plan.id.clone() } else { owner_key(plan) }, scratch,
     }
@@ -210,9 +209,9 @@ fn keep_build(store: BuildRecords, receipt: ArtifactBuildReceipt)
     if !(last is .Some(current) && same_build(current, own)) { let _ = change_index(store.paths, .Used(own))? }
 }
 
-fn acquire_build_lock(store: BuildRecords) -> state.LockHandle
+fn acquire_build_lock(paths: state.Paths) -> state.LockHandle
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
-    let root = store.paths.roots.user_cache_root
+    let root = paths.roots.user_cache_root
     match state.lock_acquire_simple(.Target { path: "${root}/built-artifacts" },
         state.LockOwner { token: "built-artifacts-${std.sys.Process.pid()}", resource: "built images" },
         state.LockOptions { wait: .Operation, timeout_ms: .Some(120000) }) {

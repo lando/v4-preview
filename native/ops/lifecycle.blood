@@ -123,6 +123,7 @@ fn AppSession.activate_locked(session: AppSession, how: Activation, engine: prov
     // Preparing pulls and builds images, which can read a folder outside the project.
     ActivationHooks.before_apply(session.desired)?
     session.recheck_approval()?
+    let urls = prepare_route_url_bindings(session.desired, session.paths, serves_routes)?
     let base = prepare_certificates(session.desired.clone(), session.paths)?
     let config = session.overlay_config(engine, helper)?
     session.recheck_approval()?
@@ -131,7 +132,7 @@ fn AppSession.activate_locked(session: AppSession, how: Activation, engine: prov
         .Err(error) => fail worker_failure(error),
     }
     let result = provide { router.RunningOverlays(started) } {
-        try session.activate_projected(base, how, engine, lock, move applied, move before, serves_routes)
+        try session.activate_projected(base, how, engine, lock, move applied, move before, serves_routes, urls)
     }
     if !(result is .Ok(.Done(_)) | .Ok(.Broke(StartFailure { error: .GpgHome { .. }, .. }))) {
         if (try started.rollback()) is .Err(error) { fail worker_failure(error) }
@@ -141,7 +142,7 @@ fn AppSession.activate_locked(session: AppSession, how: Activation, engine: prov
 
 priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, how: Activation, engine: provider_runtime.CheckedEngine,
     lock: state.AppMutation, move applied: Option<plan.AppliedAppPlan>,
-    move before: Map<str, provider_runtime.ServiceObservation>, serves_routes: bool) -> Attempt
+    move before: Map<str, provider_runtime.ServiceObservation>, serves_routes: bool, urls: PreparedRouteUrls) -> Attempt
     needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
         std.os.Libc, overlays.Host, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { Failure } {
@@ -159,13 +160,13 @@ priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, h
             admit_retained_versions(record.topology(), open.filter { read => read.evidence is .Unknown(_) | .InUse })?
             session.recheck_approval()?
             ActivationHooks.before_apply(desired)?
-            let prepared = session.prepare_projected(desired, engine, lock, selection)?
+            let prepared = session.prepare_projected(desired, engine, lock, selection, urls)?
             let (checked, bound) = provider_runtime.bind_retained_images(prepared, open) catch {
                 error => fail provider_failure(error, "volume.version"),
             }
             admit_retained_versions(record.topology(), bound)?
             let change = Change { engine: engine.clone(), lock: lock.clone(), record: record.clone(),
-                previous: applied.clone(), before: before.clone(), serves_routes, how, selection: selection.clone() }
+                previous: applied.clone(), before: before.clone(), serves_routes, how, selection: selection.clone(), urls: urls.clone() }
             match try session.apply(change, checked) {
                 .Ok(value) => {
                     if facts.ssh.is_none() && needs_managed_ssh(base) { value.warnings.push(agent_unavailable()) }
@@ -179,7 +180,7 @@ priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, h
 }
 
 priv fn AppSession.prepare_projected(session: AppSession, desired: plan.AppPlan, engine: provider_runtime.CheckedEngine,
-    lock: state.AppMutation, selection: Vec<str>) -> provider_runtime.PreparedApply
+    lock: state.AppMutation, selection: Vec<str>, urls: PreparedRouteUrls) -> provider_runtime.PreparedApply
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random,
         engineapi.UnixConnector, state.StateHost, provider_runtime.ImageProgress } fails { Failure } {
     let access: Option<trust.BuildSecretAccess> = if desired.services.keys_view().any({ name =>
@@ -192,7 +193,7 @@ priv fn AppSession.prepare_projected(session: AppSession, desired: plan.AppPlan,
         }
     } else { .None }
     let executable = plan.admit(desired.clone()) catch { plan.AdmissionError { issues } => fail inadmissible(issues) }
-    match try provider_runtime.prepare(engine, lock, executable, selection, session.cancel, move access) {
+    match try provider_runtime.prepare(engine, lock, executable, selection, session.cancel, move access, urls.bindings) {
         .Ok(value) => value,
         .Err(error) => fail provider_failure(error, "apply"),
     }
@@ -206,6 +207,7 @@ struct Change {
     previous: Option<plan.AppliedAppPlan>,
     before: Map<str, provider_runtime.ServiceObservation>,
     serves_routes: bool,
+    urls: PreparedRouteUrls,
     how: Activation,
     selection: Vec<str>,
 }
@@ -235,10 +237,12 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
     let up = services_up(record, after)
     let served = if whole { record.clone() } else { only_routes(record, up) }
     let view = if !served.routes.is_empty() && change.serves_routes {
-        RouterView.Receipt { served: publish_routes(served, session.paths)? }
+        let receipt = publish_routes(served, session.paths)?
+        change.urls.verify(receipt.authorities)?
+        RouterView.Receipt { served: receipt }
     } else {
         if served.routes.is_empty() { let _ = withdraw_routes(record, session.paths)? }
-        view_router(session.paths, record_owner(record), change.serves_routes)?
+        view_router(session.paths, record, change.serves_routes)
     }
     let started = Vec.new<StartedService>()
     for name in record.services.keys_view() {
@@ -258,16 +262,18 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
         services_stayed_down: if down.is_empty() { Option.None } else { Option.Some(down) },
     }
     let warnings = start_warnings(served, change.serves_routes)
-    for stale in outcome.stale {
-        let cause = provider_failure(stale.error, "apply")
-        warnings.push(Warning {
-            code: "LANDO_ARTIFACT_REFRESH_FAILED",
-            message: "Couldn't refresh ${stale.image}, so ${stale.service} uses the local copy. ${cause.message()}",
-            remediation: "Rebuild again once the registry is reachable to pick up updated images.",
-            context: [("service", stale.service.clone()), ("artifact", stale.image.clone()), ("cause", cause.tag())],
-        })
-    }
+    for stale in outcome.stale { warnings.push(stale_warning(stale)) }
     Completed { value: result, warnings }
+}
+
+fn stale_warning(stale: provider_runtime.StaleImage) -> Warning {
+    let cause = provider_failure(stale.error, "apply")
+    Warning {
+        code: "LANDO_ARTIFACT_REFRESH_FAILED",
+        message: "Couldn't refresh ${stale.image}, so ${stale.service} uses the local copy. ${cause.message()}",
+        remediation: "Rebuild again once the registry is reachable to pick up updated images.",
+        context: [("service", stale.service.clone()), ("artifact", stale.image.clone()), ("cause", cause.tag())],
+    }
 }
 
 fn started_service(record: plan.AppliedAppPlan, service: plan.ServicePlan, before: Option<provider_runtime.ServiceObservation>,
@@ -282,12 +288,16 @@ fn started_service(record: plan.AppliedAppPlan, service: plan.ServicePlan, befor
         name: service.name.clone(), container: StartedContainer {
             reason: if action == "replaced" { replaced_because(outcome, service.name) } else { Option.None }, action,
         },
-        artifact: outcome.images.lookup(service.name).map { move image => StartedArtifact {
-            r#ref: image.reference, digest: image.digest,
-            outcome: match image.origin { .Built => "built", .Reused => "reused", .Referenced => "referenced" },
-        } },
+        artifact: outcome.images.lookup(service.name).map { move image => started_artifact(image) },
         connections: project_connections(record, service, state, after),
         routes: project_routes(record, service, state, view), state,
+    }
+}
+
+fn started_artifact(image: provider_runtime.ServiceImage) -> StartedArtifact {
+    StartedArtifact {
+        r#ref: image.reference.clone(), digest: image.digest.clone(),
+        outcome: match image.origin { .Built => "built", .Reused => "reused", .Referenced => "referenced" },
     }
 }
 
@@ -472,7 +482,7 @@ pub fn ShutdownObservation.text(ending: ShutdownObservation) -> str {
 }
 
 @derive(Copy)
-enum DestroyScope { App { had_record: bool, keep_data: bool }, Missing { volumes: bool, caches: bool }, Purge }
+enum DestroyScope { App { had_record: bool, keep_data: bool, keep_images: bool = true }, Missing { volumes: bool, caches: bool }, Purge }
 
 fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutation, record: plan.AppliedAppPlan,
     cancel: provider_runtime.CancelToken, scope: DestroyScope) -> Completed<DestroyResult>
@@ -489,7 +499,7 @@ fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutatio
     let withdrawn = withdraw_routes(record, paths)?
     let target = record.clone()
     let (had_record, keep_data) = match scope {
-        .App { had_record, keep_data } => {
+        .App { had_record, keep_data, .. } => {
             target.stores = removable_stores(record)
             (had_record, keep_data)
         },
@@ -509,8 +519,8 @@ fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutatio
     // Purge retires prepared files through its no-follow installation snapshot.
     if scope is .App { .. } { let _ = remove_prepared_files(record, paths)? }
     let images = match scope {
-        .App { .. } => provider_runtime.release_builds(engine, lock, record, true, cancel),
-        .Missing { caches, .. } => provider_runtime.release_builds(engine, lock, record, !caches, cancel),
+        .App { keep_images, .. } => provider_runtime.release_builds(.Some(engine.clone()), lock, record, keep_images, cancel),
+        .Missing { caches, .. } => provider_runtime.release_builds(.Some(engine.clone()), lock, record, !caches, cancel),
         // A purge removes the whole image store itself.
         .Purge => provider_runtime.BuiltImages {},
     }
@@ -526,12 +536,16 @@ fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutatio
             snapshots_removed: 0,
             containers: if stops.is_empty() { Option.None } else { Option.Some(stops) },
             shutdown_observations: if changed { Option.Some(endings) } else { Option.None },
-            built_images: .Some(BuiltImageRemoval {
-                removed: images.removed, released: images.released,
-                in_use: [KeptImage { r#ref: image.reference.clone(), containers: image.containers.clone(), reason: image.reason.clone() } for image in images.in_use],
-            }),
+            built_images: .Some(image_removal(images)),
         },
         warnings,
+    }
+}
+
+fn image_removal(images: provider_runtime.BuiltImages) -> BuiltImageRemoval {
+    BuiltImageRemoval {
+        removed: images.removed, released: images.released,
+        in_use: [BuiltImageInUse { r#ref: image.reference.clone(), containers: image.containers.clone(), reason: image.reason.clone() } for image in images.in_use],
     }
 }
 

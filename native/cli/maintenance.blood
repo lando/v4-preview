@@ -23,19 +23,25 @@ fn maintenance_error(inv: Invocation, error: ui.TaggedError) -> support.Response
         return text_failure(inv, report, 1)
     }
     let doc = ui.Envelope { command: id, outcome: .Failure(ui.CommandFailure { error: error.clone() }) }
-    let text = if inv.format == "yaml" { ui.yaml_envelope(doc) ?? ui.json_envelope(doc) } else { ui.json_envelope(doc) }
-    support.Response { text, status: 1 }
+    machine_output(doc, 1, inv)
 }
 
 fn maintenance(id: str, inv: Invocation) -> support.Response
-    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, state.StateHost,
-        engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc, std.sys.Stdio, HostSignals } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, fetch.Downloader, state.StateHost,
+        engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc, std.sys.Stdio, HostSignals, InstalledRegistry, sdk.PluginStore } {
     let spec = load_spec(id) ?? return unsupported(inv)
     let input = parse_command(spec, inv.rest)
     if !input.error.is_empty() { return command_flags(id, input, inv) ?? unsupported(inv) }
     if !input.positionals.is_empty() { return argument_error(id, inv.command, input.positionals[0], inv) }
-    if inv.json_list { return present(.Keys { keys: spec.result_keys.clone() }, inv) }
-    if !inv.fields.is_empty() || inv.has_jq { return unsupported(inv) }
+    if id is "meta:install" | "meta:update" {
+        if refused_output(id, spec, inv) is .Some(error) { return error }
+        if inv.fields.any({ field => field.contains(".") }) {
+            return command_projection_error(id, inv, [], "non_object_result")
+        }
+    } else {
+        if inv.json_list { return present(.Keys { keys: spec.result_keys.clone() }, inv) }
+        if !inv.fields.is_empty() || inv.has_jq { return unsupported(inv) }
+    }
     if !(inv.format is "text" | "json" | "yaml") { return unsupported_format(id, inv) }
     let host = state.current_host()
     let sources = state.read_sources(host, state.Env.from_process(), state.RootOverrides {}, true, true)
@@ -46,15 +52,13 @@ fn maintenance(id: str, inv: Invocation) -> support.Response
         return maintenance_failure(inv, "ConfigError", "Cannot resolve the installation roots.", "Check your Lando root settings.")
     }
     let paths = state.paths_for(roots, host)
-    if id == "meta:uninstall" { return uninstall(paths, input, inv) }
-    if id is "apps:gc" | "meta:snapshots:gc" {
-        let .Ok(lock) = state.acquire_in_use(paths, .Shared) else {
-            return maintenance_failure(inv, "LandoInUseError", "Cannot lock this installation.", "Wait for other maintenance to finish and retry.")
-        }
-        defer lock.release()
-        if id == "meta:snapshots:gc" { return snapshots_gc(paths, input, inv) }
-        return apps_gc(paths, input, inv)
+    if id == "meta:update" && input.values("only") == ["plugins"] { return update_plugins(inv) }
+    if id is "meta:install" | "meta:update" {
+        return provide { ReleaseChannel.Unavailable } { executable_command(paths, input, inv) }
     }
+    if id == "meta:uninstall" { return uninstall(paths, input, inv) }
+    if id == "meta:snapshots:gc" { return snapshots_gc(paths, input, inv) }
+    if id == "apps:gc" { return apps_gc(paths, input, inv) }
     let age = input.values("older-than").get(0) ?? "30"
     let days = std.num.parse_u64(age) ?? return malformed_flag(id, "older-than", "invalid_integer", inv)
     if days > 100000 { return malformed_flag(id, "older-than", "invalid_integer", inv) }

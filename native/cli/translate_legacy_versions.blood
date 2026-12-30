@@ -123,8 +123,8 @@ priv fn legacy_v4_versions(family: str) -> Vec<str> {
 
 priv fn version_diagnostic(at: LegacyTypeAt, kind: str, message: str, remediation: str) -> TranslateDiagnostic {
     TranslateDiagnostic {
-        kind: kind.clone(), sourceId: at.file.clone(), keyPath: ["services", at.service.clone(), "type"],
-        span: at.span, message: message.clone(), remediation: remediation.clone(),
+        kind: kind.clone(), sourceId: at.file.clone(), keyPath: [.Key("services"), .Key(at.service.clone()), .Key("type")],
+        span: .Some(at.span), message: message.clone(), remediation: remediation.clone(),
     }
 }
 
@@ -205,7 +205,7 @@ fn legacy_version_note(file: str, changes: Vec<LegacyVersionChange>) -> Option<T
     }
     let backup = if touches_database { "Export the database with Lando 3 before you start this app in Lando 4. " } else { "" }
     .Some(TranslateDiagnostic {
-        kind: "needs-review", sourceId: file.clone(), keyPath: ["services", first.service.clone(), "type"], span: first.span,
+        kind: "needs-review", sourceId: file.clone(), keyPath: [.Key("services"), .Key(first.service.clone()), .Key("type")], span: .Some(first.span),
         message: "Lando 4 doesn't have every version this app ran in Lando 3, so these change: ${joined_version_list(moves, "and")}.",
         remediation: "${std.text.join(upgrades, "")}${backup}To use a different version, change ${joined_version_list(settings, "or")}.",
     })

@@ -193,11 +193,11 @@ priv fn start_one(site: WorkerSite, provider: str, spec: WorkerStart) -> Option<
         provider.clone(), upstream.clone(), entry, shim, std.json.encode(mount),
         std.json.encode(worker_environment(site)), std.json.encode(schemes)]
     let digest = sha256_hex(std.json.encode(configuration))
-    let current = site.read_record()?
+    let current = site.read_claim()?
     if current is .Some(record) && record.alive() {
         if record.input.digest == digest && record.input.provider == provider &&
-            owned_mode(site.endpoint()) == .Some(0xc000 | 0o666) {
-            record.verify(site)?
+            owned_mode(site.endpoint()) == .Some(0xc000 | 0o666) &&
+            (try record.verify(site)).is_ok() {
             if spec is .Proxy { helper, .. } {
                 install_shim(site, helper)?
                 record.publish_credentials(site)?
@@ -219,6 +219,7 @@ priv fn start_one(site: WorkerSite, provider: str, spec: WorkerStart) -> Option<
     }
     if (try spawn_worker(site, input, exe)) is .Err(error) {
         site.clear(.Stop)?
+        if site.feature != .Proxy && (error is .Launch | .Identity) { fail .RelayLaunch }
         fail error
     }
     .Some(input.session)

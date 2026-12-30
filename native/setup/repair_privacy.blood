@@ -12,35 +12,33 @@ pub struct DirectoryPrivacyTarget {
     priv policy: DirectoryPrivacy,
 }
 
-pub enum DirectoryRepair { Recovered, Skipped, Failed(str) }
+pub const PRIVACY_SUMMARY: str = "Make 1 Lando directory private"
+
+pub enum DirectoryRepair { Recovered, Skipped, Declined, Failed(str) }
+
+/// The command that makes the same change by hand.
+pub fn DirectoryPrivacyTarget.manual(target: DirectoryPrivacyTarget) -> str {
+    let mode = match target.policy { .OwnerOnly => "0700", .RemoveOtherWriters => "go-w" }
+    "chmod $mode '${target.path.replace("'", "'\\''")}'"
+}
 
 pub fn plan_directory_privacy(path: str, policy: DirectoryPrivacy, uid: u32) -> Option<DirectoryPrivacyTarget>
-    needs { std.sys.Fs, std.os.Libc } {
-    if !std.os.linux() || !path.starts_with("/") || path == "/" ||
-        (try std.sys.Fs.resolve(path)) != .Ok(path.clone()) { return .None }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
+    if !std.os.linux() || !path.starts_with("/") || path == "/" { return .None }
     let .Ok(stat) = try std.os.lstat_bytes(path) else { return .None }
     let mode = std.sys.stat_mode(stat).to_u32()
     if mode & 0o170000 != 0o040000 || std.sys.stat_uid(stat) != uid { return .None }
     let parent = std.path.parent(path) ?? return .None
-    let current = parent.clone()
-    loop {
-        let .Ok(folder) = try std.os.lstat_bytes(current) else { return .None }
-        let owner = std.sys.stat_uid(folder)
-        let mode = std.sys.stat_mode(folder).to_u32()
-        if mode & 0o170000 != 0o040000 || (owner != 0 && owner != uid) ||
-            (mode & 0o022 != 0 && !(owner == 0 && mode & 0o1000 != 0)) { return .None }
-        if current == "/" { break }
-        current = std.path.parent(current) ?? return .None
-    }
+    if !(walk_private_folders(parent, uid) is .Private(_)) { return .None }
     .Some(DirectoryPrivacyTarget {
         path: path.clone(), uid, device: std.sys.stat_dev(stat), inode: std.sys.stat_ino(stat), mode, policy,
     })
 }
 
 pub fn repair_directory_privacy(target: DirectoryPrivacyTarget, terminal: bool) -> DirectoryRepair
-    needs { std.sys.Fs, std.sys.Stdio, std.os.Libc } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.os.Libc, state.StateHost } {
     if !terminal { return .Skipped }
-    if !approve_host_prompt("Make ${target.path} private? ") { return .Failed("Approval was declined.") }
+    if !approve_doctor_changes(["$PRIVACY_SUMMARY (recommended)"]) { return .Declined }
     let .Some(current) = plan_directory_privacy(target.path, target.policy, target.uid) else {
         return .Failed("The directory changed after approval.")
     }
@@ -62,16 +60,19 @@ pub fn repair_directory_privacy(target: DirectoryPrivacyTarget, terminal: bool) 
     .Recovered
 }
 
-pub fn repair_root_ownership(targets: Vec<state.OwnershipTarget>, terminal: bool) -> DirectoryRepair
+pub fn ownership_summary(count: u64) -> str needs { std.sys.Process } {
+    let user = (try socket_proxy.effective_account()).ok() ?? "your account"
+    "Give $count root-owned Lando path${if count == 1 { "" } else { "s" }} back to $user"
+}
+
+/// `summary` is what the user is asked to approve.
+pub fn repair_root_ownership(targets: Vec<state.OwnershipTarget>, summary: str, terminal: bool) -> DirectoryRepair
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
     if !terminal { return .Skipped }
-    let names = targets.map { target => std.json.encode(target.path) }
-    if !approve_host_prompt("Give these root-owned Lando paths back to your account?\n${std.text.join(names, "\n")}\n") {
-        return .Failed("Approval was declined.")
-    }
+    if !approve_doctor_changes([summary.clone()]) { return .Declined }
     let .Ok(program) = try std.sys.Process.self_path() else { return .Failed("The repair executable could not be located.") }
     let owns_ticket = std.cell.Cell.new(false)
-    let allowance = require_sudo(RouterInteraction { yes: false, terminal }, "return ownership of Lando's files", owns_ticket)
+    let allowance = require_sudo(RouterInteraction { yes: false, terminal }, "${summary[..1].lower()}${summary[1..]}", owns_ticket)
     let session = match allowance {
         .Ok(session) => session.clone(),
         .Err(error) => return .Failed(error.message()),

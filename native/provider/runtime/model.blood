@@ -23,6 +23,7 @@ pub const NETWORK_ROLE_LABEL: str = "dev.lando.network-role"
 pub const SHARED_NETWORK_ROLE: str = "shared-cross-app"
 pub const SCRATCH_LABEL: str = "dev.lando.scratch"
 pub const SCRATCH_ID_LABEL: str = "dev.lando.scratch-id"
+pub const SCRATCH_EXTENSION: str = "@lando/core/scratch"
 pub const BUILD_STORE_LABEL: str = "dev.lando.build-store"
 
 pub const CONTAINER_HELPER_TARGET: str = "/run/lando/helper"
@@ -275,6 +276,7 @@ pub fn volume_creation_labels(plan: plan.AppPlanBase, store: plan.DataStorePlan,
     put(mut labels, VOLUME_SELECTOR_LABEL, volume_selector(plan, store))
     if store.kind is .Some(.Cache) { put(mut labels, KIND_LABEL, "cache") }
     put(mut labels, PROVIDER_LABEL, plan.provider.clone())
+    put_scratch_labels(mut labels, plan)
     labels
 }
 
@@ -298,17 +300,32 @@ pub fn private_network_labels(plan: plan.AppPlanBase) -> Map<str, str> {
     if data_root(plan) is .Some(root) { put(mut labels, DATA_ROOT_LABEL, root) }
     put(mut labels, OWNER_LABEL, owner_key(plan))
     put(mut labels, PROVIDER_LABEL, plan.provider.clone())
-    if plan.extensions.lookup("@lando/core/scratch") is .Some(scratch) {
-        if scratch.is_object() {
-            if scratch.get_view("id") is .Some(id) {
-                if id.as_str() is .Some(scratch_id) && scratch_id == plan.id {
-                    put(mut labels, SCRATCH_LABEL, "TRUE")
-                    put(mut labels, SCRATCH_ID_LABEL, scratch_id)
-                }
-            }
-        }
-    }
+    put_scratch_labels(mut labels, plan)
     labels
+}
+
+/// The scratch app this plan is, by its own extension. A plan named for another
+/// scratch app, or for none, is no scratch plan.
+pub fn scratch_identity(plan: plan.AppPlanBase) -> Option<str> {
+    let scratch = plan.extensions.lookup(SCRATCH_EXTENSION) ?? return .None
+    if jstr(scratch, "id") == .Some(plan.id.clone()) { .Some(plan.id.clone()) } else { .None }
+}
+
+/// Every container, private network and volume of a scratch app carries both
+/// marks, and no resource of another app carries either.
+pub fn put_scratch_labels(mut labels: Map<str, str>, plan: plan.AppPlanBase) {
+    let id = scratch_identity(plan) ?? return
+    put(mut labels, SCRATCH_LABEL, "TRUE")
+    put(mut labels, SCRATCH_ID_LABEL, id)
+}
+
+/// The one scratch check behind creation and teardown: a scratch plan owns only
+/// resources marked with its own id, and any other plan only unmarked ones.
+pub fn scratch_labels_match(plan: plan.AppPlanBase, scratch: Option<str>, scratch_id: Option<str>) -> bool {
+    match scratch_identity(plan) {
+        .Some(id) => scratch == .Some("TRUE") && scratch_id == .Some(id),
+        .None => scratch.is_none() && scratch_id.is_none(),
+    }
 }
 
 pub fn shared_network_labels(plan: plan.AppPlanBase) -> Map<str, str> {

@@ -36,7 +36,7 @@ fn lower_catalog_publication(doc: config.Document, parsed: config.ParsedSource, 
     let span = parsed.entry(index) ?? return .None
     let note = TranslateDiagnostic {
         kind: "rewritten", sourceId: input.file.clone(),
-        keyPath: ["services", input.name.clone(), "portforward"], span: legacy_span(span),
+        keyPath: [.Key("services"), .Key(input.name.clone()), .Key("portforward")], span: .Some(legacy_span(span)),
         message: "Rewrote portforward as a ports publication.",
         remediation: "Review the generated service fields before starting the app.",
     }

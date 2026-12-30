@@ -436,10 +436,11 @@ class FakeEngine:
     def close(self):
         self.stop = True
         self.release_start.set()
-        try:
-            self.sock.close()
-        except OSError:
-            pass
+        # Wake the accept loop and wait for it: a late accept would otherwise take
+        # connections of the next engine, which gets the same descriptor number.
+        self.sock.shutdown(socket.SHUT_RDWR)
+        self.thread.join()
+        self.sock.close()
         self.dir.cleanup()
 
 

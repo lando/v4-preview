@@ -1185,7 +1185,7 @@ fn image_inputs(topology: plan.AppPlanBase, names: Vec<str>, secrets: Option<tru
 /// Get everything `desired` needs before anything of the app changes: images are
 /// pulled or built here. `selection` limits this and the apply to those services.
 pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan, selection: Vec<str>, token: CancelToken,
-    move secrets: Option<trust.BuildSecretAccess>)
+    move secrets: Option<trust.BuildSecretAccess>, route_urls: Map<str, RouteBindings> = Map.new<str, RouteBindings>())
     -> PreparedApply needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock,
         std.sys.Env, std.sys.Process, state.StateHost, ImageProgress } fails { Failure } {
     let client = engine_client(engine, token)?
@@ -1199,6 +1199,7 @@ pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.E
     if needs_secrets && !(secrets is .Some(access) && access.matches(current)) {
         fail Failure.Refused { message: "This app's build secrets have no reviewed access." }
     }
+    lower_route_urls(mut topology, mut current, route_urls)
     let order = service_order(topology)
     let (sources, contexts) = image_inputs(topology, order.filter { name => selection.is_empty() || selection.contains(name) }, secrets)?
     preflight(client, topology, [])?
@@ -1256,14 +1257,13 @@ pub fn apply(locked: state.AppMutation, prepared: PreparedApply, token: CancelTo
     match try {
         let (report, realized) = apply_services(client, plan, scope, build_records(locked, plan), control, prepared.images, mut created_ids)?
         let record = prepared.record.clone()
+        record_route_urls(prepared, mut realized)
         record.services = realized
         persist_applied(locked, record)?
         let images = Map.new<str, ServiceImage>()
         for name in prepared.images.keys_view() {
             let image = prepared.images.lookup(name) ?? continue
-            images.insert(name.clone(), ServiceImage {
-                reference: image.artifact.r#ref.clone(), digest: image.artifact.digest.clone(), origin: image.origin,
-            })
+            images.insert(name.clone(), image.used())
         }
         ApplyOutcome {
             services: report.services, created: report.created,

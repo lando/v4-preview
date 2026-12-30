@@ -63,7 +63,7 @@ pub struct PreviewResult {
 /// `command` is `app:start`, `app:restart` or `app:rebuild`.
 pub fn preview(request: Request, command: str) -> PreviewResult
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } fails { Failure } {
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } fails { Failure } {
     let how: Activation = match command { "app:start" => .Start, "app:restart" => .Restart, _ => .Rebuild }
     let session = open_session(request, how.command(), true)?
     session.check_approval()?
@@ -146,7 +146,7 @@ fn previewed(row: provider_runtime.ServiceForecast) -> PreviewedService {
 fn AppSession.forecast(session: AppSession, how: Activation, engine: provider_runtime.CheckedEngine, certificates: router.ProjectedCertificates, selection: Vec<str>)
     -> provider_runtime.Forecast
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, state.StateHost } fails { Failure } {
+        std.os.Libc, helper_payload.HelperPayload, router.RouteProof, state.StateHost } fails { Failure } {
     let base = certificates.desired
     let (directory, helper) = locate_helper(session.paths)?
     let config = session.overlay_config(engine, helper)?
@@ -161,17 +161,24 @@ fn AppSession.forecast(session: AppSession, how: Activation, engine: provider_ru
     }
     let desired = overlays.project(base, facts) catch { error => fail worker_failure(.Overlay(error)) }
     let _ = plan.admit(desired.clone()) catch { plan.AdmissionError { issues } => fail inadmissible(issues) }
+    let serving = session.running_global_services()?.contains(TRAEFIK)
+    // Only a router that serves now settles the URLs a service reads.
+    let urls: Option<PreparedRouteUrls> = match try prepare_route_url_bindings(desired, session.paths, serving) {
+        .Ok(value) => .Some(value),
+        .Err(_) => .None,
+    }
     let open = Map.new<str, Vec<str>>()
     for name in base.services.keys_view() {
         let service = base.services.lookup(name) ?? continue
         let missing = Vec.new<str>()
         if facts.proxy.is_none() && overlays.eligible(service, .Proxy) { missing.push("host-proxy") }
         if facts.ssh.is_none() && overlays.eligible(service, .Ssh) { missing.push("agent-forwarding") }
+        if urls.is_none() && reads_route_urls(service) { missing.push("route-urls") }
         if !missing.is_empty() { open.insert(name.clone(), missing) }
     }
     match try provider_runtime.forecast(engine.clone().with_helper(directory), session.paths, provider_runtime.ForecastRequest {
         desired, selection: selection.clone(), record: session.applied.clone(), stops_first: how != .Start, open,
-        pending: certificates.files.clone(),
+        pending: certificates.files.clone(), route_urls: urls.map({ move value => value.bindings }) ?? Map.new(),
     }, session.cancel) {
         .Ok(value) => value,
         .Err(error) => fail provider_failure(error, "apply"),

@@ -291,6 +291,10 @@ struct RealizedImage {
     stale: Option<StaleImage> = .None,
 }
 
+fn RealizedImage.used(image: RealizedImage) -> ServiceImage {
+    ServiceImage { reference: image.artifact.r#ref.clone(), digest: image.artifact.digest.clone(), origin: image.origin }
+}
+
 /// A refresh that kept the local copy because the registry did not answer.
 pub struct StaleImage {
     pub service: str,
@@ -419,7 +423,7 @@ fn ensure_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, s
         if build_steps.is_empty() || local.artifact.origin is .Some(.Build) { return local }
         source = .Some(local)
     }
-    let lock = acquire_build_lock(records)?
+    let lock = acquire_build_lock(records.paths)?
     defer lock.release()
     let started_at = std.sys.Clock.now()
     let build = artifact_build(client, records, plan, service, context, source)?

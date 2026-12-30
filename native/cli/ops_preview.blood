@@ -8,6 +8,7 @@ fn open_fact_text(fact: str) -> str {
         "image-build" => "the new image is different",
         "host-proxy" => "its connection to Lando on this machine changes",
         "agent-forwarding" => "its SSH or GPG agent connection changes",
+        "route-urls" => "the app's public URLs change",
         "other-settings" => "its other settings changed",
         _ => fact.clone(),
     }
