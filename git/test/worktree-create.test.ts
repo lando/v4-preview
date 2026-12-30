@@ -1434,7 +1434,8 @@ fixture(
     await expectSameAccess(compareAccess, nativePath, ourPath);
     const ours = await accessTree(compareAccess, ourPath);
     if (otherGroup !== undefined) expect((ours["."] as { gid: number }).gid).toBe(otherGroup);
-    expect((ours["."] as { mode: number }).mode & 0o2000).toBe(0o2000);
+    // macOS hands on the group without the setgid bit.
+    if (process.platform === "linux") expect((ours["."] as { mode: number }).mode & 0o2000).toBe(0o2000);
   },
   ["linux", "darwin"],
 );
