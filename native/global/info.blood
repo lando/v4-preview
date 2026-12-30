@@ -335,18 +335,10 @@ pub fn global_info_data(ctx: EnsureRuntimeContext, requested: Vec<str>) -> std.R
         .Ok(value) => value,
         .Err(_) => Option.None,
     }
-    let expected: Option<provider_runtime.EngineIdentity> = match record.clone() {
-        .Some(rec) => match rec.engine_identity {
-            .Some(identity) => .Some(provider_runtime.EngineIdentity { fingerprint: identity.fingerprint.clone(), endpoint: identity.endpoint.clone() }),
-            .None => Option.None,
-        },
-        .None => Option.None,
-    }
-    let runtime = runtime_for(ctx.clone())
-    let token = provider_runtime.CancelToken.none()
-    let engine = match try provider_runtime.open_engine(runtime, expected, token) {
+    let token = ctx.cancel
+    let engine = match try open_global_engine(ctx, .None, record, "info") {
         .Ok(value) => value,
-        .Err(error) => return .Err(provider_error(error, "info".clone())),
+        .Err(error) => return .Err(error),
     }
     let target = provider_runtime.ObserveTarget {
         app: "global".clone(), app_root: .Some(ctx.paths.global_app_root.clone()),

@@ -82,12 +82,16 @@ fn read_acquisition(paths: RoutePaths) -> Option<state.Json> needs { std.sys.Fs 
     let file = acquisition_state_file(proxy_paths(paths))
     let text = match read_optional(file) {
         .Ok(value) => value ?? return .None,
-        .Err(_) => fail PortError { tag: "ProxySetupError", message: "Unable to read $file.", remediation: "Make sure $file is readable by the current user, then retry." },
+        .Err(_) => fail unreadable(file),
     }
     // A damaged record only costs a new choice of ports.
     let value = state.parse_json(text) ?? return .None
     if recorded_ports(value).is_none() { return .None }
     .Some(value)
+}
+
+fn unreadable(file: str) -> PortError {
+    PortError { tag: "ProxySetupError", message: "Unable to read $file.", remediation: "Make sure $file is readable by the current user, then retry." }
 }
 
 fn recorded_ports(value: state.Json) -> Option<TraefikPublishPorts> {
@@ -222,15 +226,32 @@ fn publish_acquisition(held: state.RouterMutation, paths: RoutePaths, record: st
     }
 }
 
-/// The record as it is now, to put back when the router does not start with a new one.
-pub fn acquisition_snapshot(paths: RoutePaths) -> Option<str> needs { std.sys.Fs } {
-    match read_optional(acquisition_state_file(proxy_paths(paths))) { .Ok(value) => value, .Err(_) => .None }
+/// What says which ports the router answers on, to put back when it does not
+/// start with new ones.
+pub struct RouterSnapshot {
+    acquisition: Option<str>,
+    serving: Option<str>,
 }
 
-pub fn restore_acquisition(held: state.RouterMutation, paths: RoutePaths, snapshot: Option<str>) needs { std.sys.Fs } fails { PortError } {
-    let file = acquisition_state_file(proxy_paths(paths))
-    let restored = match snapshot { .Some(text) => replace_locked(held, file, text, 0o644), .None => remove_locked(held, file) }
-    if restored is .Err(error) { fail port_write_error(error) }
+pub fn router_snapshot(paths: RoutePaths) -> RouterSnapshot needs { std.sys.Fs } fails { PortError } {
+    let p = proxy_paths(paths)
+    match (read_optional(acquisition_state_file(p)), read_optional(routing_state_file(p))) {
+        (.Ok(acquisition), .Ok(serving)) => RouterSnapshot { acquisition, serving },
+        _ => fail unreadable(acquisition_state_file(p)),
+    }
+}
+
+pub fn restore_router(held: state.RouterMutation, paths: RoutePaths, snapshot: RouterSnapshot) needs { std.sys.Fs } fails { PortError } {
+    let p = proxy_paths(paths)
+    for (file, before) in [(acquisition_state_file(p), snapshot.acquisition.clone()), (routing_state_file(p), snapshot.serving.clone())] {
+        let restored = match before { .Some(text) => replace_locked(held, file, text, 0o644), .None => remove_locked(held, file) }
+        if restored is .Err(error) { fail port_write_error(error) }
+    }
+}
+
+/// The recorded ports, when there is a usable record.
+pub fn recorded_router_ports(paths: RoutePaths) -> Option<TraefikPublishPorts> needs { std.sys.Fs } {
+    recorded_ports((try read_acquisition(paths)).ok()? ?? return .None)
 }
 
 /// Write what Traefik reads at startup: the default domain and its dashboard.

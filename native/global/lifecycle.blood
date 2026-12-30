@@ -88,56 +88,35 @@ pub fn start_text(data: LifecycleStartData, services: Vec<str>) -> str {
     if parts.len() == 0 { "[${verb}: ${data.plan.name}]".clone() } else { "${verb}: ${data.plan.name} - ${std.text.join(parts, "; ")}" }
 }
 
-fn apply_selected_groups(loaded: EnsureLoadedGlobal, selected: Vec<str>, ctx: EnsureRuntimeContext)
+fn apply_selected_groups(loaded: LoadedGlobal, selected: Vec<str>, ctx: EnsureRuntimeContext)
     -> std.Result<(ApplyAggregate, plan.AppliedAppPlan), GlobalError>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, provider_runtime.ImageProgress, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
-    let plan_base = loaded.plan.clone()
-    let view = view_from_plan(plan_base.clone())
-    let groups = global_service_groups(view.services.clone(), selected.clone(), Vec.new<Vec<str>>())
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Poll, std.os.Libc,
+        engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
     let aggregate = ApplyAggregate {}
-    let accumulated = Vec.new<str>()
-    for group in groups {
-        for name in group.clone() {
-            if !accumulated.contains(name.clone()) { accumulated.push(name.clone()) }
+    let applied: Result<(), GlobalError> = .Ok(())
+    let locked = try with_global_mutation(ctx.paths, { lock => applied = try {
+        let ports = router_settings(ctx)?
+        for group in service_groups(loaded.plan, selected) {
+            for entry in apply_global(ctx, lock, loaded, group, ports)?.services {
+                aggregate.services.push(entry.name.clone())
+                match entry.change {
+                    .Kept => aggregate.reused.push(entry.name.clone()),
+                    .Started => aggregate.started.push(entry.name.clone()),
+                    .Created | .Replaced => aggregate.created.push(entry.name.clone()),
+                }
+            }
         }
-        let group_plan = select_global_plan(loaded.plan.clone(), accumulated.clone())
-        let outcome = match apply_global_plan(group_plan, ctx.clone()) {
-            .Ok(value) => value,
-            .Err(error) => return .Err(error),
-        }
-        for name in outcome.services.clone() {
-            if !aggregate.services.contains(name.clone()) { aggregate.services.push(name.clone()) }
-        }
-        for name in outcome.created { aggregate.created.push(name.clone()) }
-        for name in outcome.reused { aggregate.reused.push(name.clone()) }
-        for name in outcome.started { aggregate.started.push(name.clone()) }
-    }
-    let record = match try provider_runtime.read_applied_plan(ctx.paths.clone(), "lando".clone(), "global".clone()) {
-        .Ok(.Some(value)) => value,
-        .Ok(.None) => return .Err(GlobalError {
-            tag: "GlobalAppError".clone(),
-            message: "The global app's applied plan record is missing.".clone(),
-            remediation: "Retry `lando global:start`.".clone(),
-            operation: "start".clone(),
-            path: [],
+    } })
+    if locked is .Err(error) { return .Err(error) }
+    let record = match try applied_global(ctx) { .Ok(value) => value, .Err(error) => return .Err(error) }
+    match (applied, record) {
+        (.Ok(_), .Some(found)) => .Ok((aggregate, found)),
+        (.Err(error), _) => .Err(error),
+        _ => .Err(GlobalError {
+            tag: "GlobalAppError", message: "The global app's applied plan record is missing.",
+            remediation: "Retry `lando global:start`.", operation: "start",
         }),
-        .Err(error) => return .Err(provider_error(error, "start".clone())),
     }
-    .Ok((aggregate, record))
-}
-
-fn request_services(requested: Vec<str>, loaded: EnsureLoadedGlobal) -> std.Result<Vec<str>, GlobalError> {
-    let view = view_from_plan(loaded.plan.clone())
-    let available = Vec.new<str>()
-    for node in view.services.clone() { available.push(node.name.clone()) }
-    let missing = Vec.new<str>()
-    for name in requested.clone() {
-        if !available.contains(name.clone()) { missing.push(name.clone()) }
-    }
-    if missing.len() > 0 {
-        return .Err(missing_global_service_error(requested.clone(), missing, available, loaded.remedies.clone()))
-    }
-    .Ok(include_available_dependencies(requested, view.services.clone()))
 }
 
 fn adopt_prior_artifacts(plan_value: plan.AppPlan, record: plan.AppliedAppPlan) -> plan.AppPlan {
@@ -163,8 +142,9 @@ fn adopt_prior_artifacts(plan_value: plan.AppPlan, record: plan.AppliedAppPlan) 
     updated
 }
 
-pub fn start_global_app(ctx: EnsureRuntimeContext, requested: Vec<str>, preloaded: Option<EnsureLoadedGlobal>) -> std.Result<LifecycleStartData, GlobalError>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, provider_runtime.ImageProgress, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
+pub fn start_global_app(ctx: EnsureRuntimeContext, requested: Vec<str>, preloaded: Option<LoadedGlobal>) -> std.Result<LifecycleStartData, GlobalError>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Poll, std.os.Libc,
+        engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
     let prior_record: Option<plan.AppliedAppPlan> = match try provider_runtime.read_applied_plan(ctx.paths.clone(), "lando".clone(), "global".clone()) {
         .Ok(value) => value,
         .Err(_) => Option.None,
@@ -176,19 +156,19 @@ pub fn start_global_app(ctx: EnsureRuntimeContext, requested: Vec<str>, preloade
     }
     let loaded = match preloaded {
         .Some(value) => value,
-        .None => match load_global_plan_for_ensure(ctx.clone(), requested.clone()) {
+        .None => match try load_global(ctx) {
             .Ok(value) => value,
             .Err(error) => return .Err(error),
         },
     }
     let loaded = match prior_record.clone() {
-        .Some(record) => EnsureLoadedGlobal { plan: adopt_prior_artifacts(loaded.plan.clone(), record), remedies: loaded.remedies.clone() },
+        .Some(record) => LoadedGlobal { plan: adopt_prior_artifacts(loaded.plan.clone(), record), remedies: loaded.remedies.clone() },
         .None => loaded,
     }
     let selected = if requested.is_empty() {
         plan_service_names(loaded.plan.topology())
     } else {
-        match request_services(requested.clone(), loaded.clone()) {
+        match try select_services(loaded, requested) {
             .Ok(value) => value,
             .Err(error) => return .Err(error),
         }
@@ -338,17 +318,12 @@ fn stop_record(ctx: EnsureRuntimeContext, record: plan.AppliedAppPlan, requested
         .Ok(value) => value,
         .Err(error) => return .Err(error),
     }
-    let expected: Option<provider_runtime.EngineIdentity> = match record.engine_identity.clone() {
-        .Some(identity) => .Some(provider_runtime.EngineIdentity { fingerprint: identity.fingerprint.clone(), endpoint: identity.endpoint.clone() }),
-        .None => Option.None,
-    }
     let app = state.AppRef { id: "global".clone(), root: ctx.paths.global_app_root.clone(), kind: "global".clone(), name: "global".clone() }
     let result = state.with_app_mutation(ctx.paths.clone(), app, { lock =>
-        let runtime = runtime_for(ctx.clone())
         let token = provider_runtime.CancelToken.none()
-        let engine = match try provider_runtime.open_engine(runtime, expected.clone(), token) {
+        let engine = match try open_global_engine(ctx, .None, .Some(record.clone()), "stop") {
             .Ok(value) => value,
-            .Err(error) => return std.Result.Err(provider_error(error, "stop".clone())),
+            .Err(error) => return std.Result.Err(error),
         }
         let target = match try provider_runtime.verify_applied(engine, lock, record.clone(), token) {
             .Ok(value) => value,
@@ -415,7 +390,7 @@ fn stop_record(ctx: EnsureRuntimeContext, record: plan.AppliedAppPlan, requested
     })
     match result {
         .Ok(inner) => inner,
-        .Err(error) => .Err(lock_error(error, "stop".clone())),
+        .Err(error) => .Err(coordination_error(error)),
     }
 }
 
@@ -444,8 +419,9 @@ pub fn stop_global_app(ctx: EnsureRuntimeContext, requested: Vec<str>, supplied_
 }
 
 fn restart_or_fail(ctx: EnsureRuntimeContext, requested: Vec<str>) -> std.Result<LifecycleStartData, GlobalError>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, provider_runtime.ImageProgress, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
-    let loaded = match load_global_plan_for_ensure(ctx.clone(), requested.clone()) {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Poll, std.os.Libc,
+        engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+    let loaded = match try load_global(ctx) {
         .Ok(value) => value,
         .Err(error) => return .Err(error),
     }
@@ -457,8 +433,9 @@ fn restart_or_fail(ctx: EnsureRuntimeContext, requested: Vec<str>) -> std.Result
 }
 
 pub fn restart_global_app(ctx: EnsureRuntimeContext, requested: Vec<str>) -> std.Result<LifecycleStartData, GlobalError>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, provider_runtime.ImageProgress, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
-    match selected_global_provider(ctx.clone()) {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Poll, std.os.Libc,
+        engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+    match try require_global_provider(ctx) {
         .Ok(_) => {},
         .Err(error) => return .Err(error),
     }
@@ -466,8 +443,9 @@ pub fn restart_global_app(ctx: EnsureRuntimeContext, requested: Vec<str>) -> std
 }
 
 pub fn rebuild_global_app(ctx: EnsureRuntimeContext) -> std.Result<LifecycleStartData, GlobalError>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, provider_runtime.ImageProgress, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
-    let loaded = match load_global_plan_for_ensure(ctx.clone(), Vec.new<str>()) {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Poll, std.os.Libc,
+        engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+    let loaded = match try load_global(ctx) {
         .Ok(value) => value,
         .Err(error) => return .Err(error),
     }
@@ -481,16 +459,10 @@ pub fn rebuild_global_app(ctx: EnsureRuntimeContext) -> std.Result<LifecycleStar
             for name in value.services.keys_view() { prior_services.push(name.clone()) }
             let app = state.AppRef { id: "global".clone(), root: ctx.paths.global_app_root.clone(), kind: "global".clone(), name: "global".clone() }
             let remove = state.with_app_mutation(ctx.paths.clone(), app, { lock =>
-                let expected: Option<provider_runtime.EngineIdentity> = match value.engine_identity.clone() {
-                    .Some(identity) => .Some(provider_runtime.EngineIdentity { fingerprint: identity.fingerprint.clone(), endpoint: identity.endpoint.clone() }),
-                    .None => Option.None,
-                }
-                let runtime = provider_runtime.Runtime.new(.Podman, ctx.paths.provider_socket_path.clone(),
-                    ctx.paths.roots.user_data_root.clone(), ctx.paths.roots.user_cache_root.clone(), ctx.helper_root.clone(), Option.None)
-                let token = provider_runtime.CancelToken.none()
-                let engine = match try provider_runtime.open_engine(runtime, expected, token) {
-                    .Ok(engine) => engine,
-                    .Err(error) => return std.Result.Err(provider_error(error, "rebuild".clone())),
+                                let token = provider_runtime.CancelToken.none()
+                let engine = match try open_global_engine(ctx, .None, .Some(value.clone()), "rebuild") {
+                    .Ok(value) => value,
+                    .Err(error) => return std.Result.Err(error),
                 }
                 let target = match try provider_runtime.verify_applied(engine, lock, value.clone(), token) {
                     .Ok(target) => target,
@@ -503,7 +475,7 @@ pub fn rebuild_global_app(ctx: EnsureRuntimeContext) -> std.Result<LifecycleStar
             })
             match remove {
                 .Ok(inner) => match inner { .Ok(_) => {}, .Err(error) => return .Err(error) },
-                .Err(error) => return .Err(lock_error(error, "rebuild".clone())),
+                .Err(error) => return .Err(coordination_error(error)),
             }
         },
         .None => {},
@@ -590,18 +562,12 @@ pub fn destroy_global_app(ctx: EnsureRuntimeContext, provider_filter: Option<str
             let i = names.len()
             while i > 0 { i -= 1; ordered.push(names[i].clone()) }
             let built = count_built_services(record_value.clone())
-            let expected: Option<provider_runtime.EngineIdentity> = match record_value.engine_identity.clone() {
-                .Some(identity) => .Some(provider_runtime.EngineIdentity { fingerprint: identity.fingerprint.clone(), endpoint: identity.endpoint.clone() }),
-                .None => Option.None,
-            }
             let app = state.AppRef { id: "global".clone(), root: ctx.paths.global_app_root.clone(), kind: "global".clone(), name: "global".clone() }
             let result = state.with_app_mutation(ctx.paths.clone(), app, { lock =>
-                let runtime = provider_runtime.Runtime.new(.Podman, ctx.paths.provider_socket_path.clone(),
-                    ctx.paths.roots.user_data_root.clone(), ctx.paths.roots.user_cache_root.clone(), ctx.helper_root.clone(), Option.None)
-                let token = provider_runtime.CancelToken.none()
-                let engine = match try provider_runtime.open_engine(runtime, expected, token) {
+                                let token = provider_runtime.CancelToken.none()
+                let engine = match try open_global_engine(ctx, .None, .Some(record_value.clone()), "destroy") {
                     .Ok(value) => value,
-                    .Err(error) => return std.Result.Err(provider_error(error, "destroy".clone())),
+                    .Err(error) => return std.Result.Err(error),
                 }
                 let target = match try provider_runtime.verify_applied(engine, lock, record_value.clone(), token) {
                     .Ok(value) => value,
@@ -657,7 +623,7 @@ pub fn destroy_global_app(ctx: EnsureRuntimeContext, provider_filter: Option<str
             })
             match result {
                 .Ok(inner) => inner,
-                .Err(error) => .Err(lock_error(error, "destroy".clone())),
+                .Err(error) => .Err(coordination_error(error)),
             }
         },
     }

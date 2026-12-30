@@ -21,10 +21,16 @@ fn io_error(operation: str, path: str, message: str) -> GlobalError {
     }
 }
 
-fn write_text_file(path: str, content: str) -> std.Result<(), GlobalError> needs { std.sys.Fs } {
-    match try std.sys.Fs.write(path.clone(), std.bytes.of_str(content.clone())) {
+/// Publish `content` whole, and leave a file that already has it alone.
+fn write_text_file(path: str, content: str) -> std.Result<(), GlobalError> needs { std.sys.Fs, state.StateHost } {
+    let failed = io_error("write", path, "Unable to write ${path}.")
+    let current: Option<str> = try std.sys.Fs.read_text(path)
+    if current == .Some(content.clone()) { return .Ok(()) }
+    let cut = std.text.rfind(path, "/") ?? return .Err(failed)
+    let dir = match state.own_dir(path[0..cut].clone()) { .Ok(value) => value, .Err(_) => return .Err(failed) }
+    match state.publish_file(dir, path[cut + 1..].clone(), std.bytes.of_str(content), .None) {
         .Ok(_) => .Ok(()),
-        .Err(_) => .Err(io_error("write", path.clone(), "Unable to write ${path}.")),
+        .Err(_) => .Err(failed),
     }
 }
 
@@ -236,7 +242,7 @@ fn ensure_bind_dirs(root: str, services: Map<str, std.json.Value>) -> std.Result
 const USER_LANDOFILE: str = "# User overrides for the global Lando app.\n# Generated services live in .lando.dist.yml (merged before this file).\n"
 
 pub fn install_global(input: PlanRequestInput) -> std.Result<InstallResult, GlobalError>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
     let policy_path = "${input.conf_root}/global.config.yml"
     let current_policy = match read_policy(policy_path.clone()) {
         .Ok(value) => value,

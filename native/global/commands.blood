@@ -93,7 +93,7 @@ pub struct GlobalStatusData {
     pub text: str,
 }
 
-pub fn global_status_data(paths: state.Paths, env: state.Env, selected: Vec<str>) -> std.Result<GlobalStatusData, GlobalError>
+pub fn global_status_data(paths: state.Paths, env: state.Env, version: str, selected: Vec<str>) -> std.Result<GlobalStatusData, GlobalError>
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let policy_path = "${paths.roots.user_conf_root}/global.config.yml"
     let policy: Option<GlobalPolicy> = match read_policy(policy_path) {
@@ -110,7 +110,7 @@ pub fn global_status_data(paths: state.Paths, env: state.Env, selected: Vec<str>
         diagnostics.push("${issue.id}: ${issue.message} ${issue.remediation}".clone())
     }
     let materialized = match try std.sys.Fs.exists("${paths.global_app_root}/.lando.dist.yml") { .Ok(value) => value, .Err(_) => false }
-    let ctx = runtime_ensure_context(paths.clone(), env.clone())
+    let ctx = runtime_ensure_context(paths.clone(), env.clone(), version)
     let plan_value: Option<plan.AppPlanBase> = if materialized {
         match build_global_plan(plan_input(ctx.clone())) {
             .Ok(data) => {
@@ -123,16 +123,8 @@ pub fn global_status_data(paths: state.Paths, env: state.Env, selected: Vec<str>
     let policy_state = if policy.is_some() { "available".clone() } else { "unavailable".clone() }
     let observations = Map.new<str, provider_runtime.ServiceObservation>()
     let mut_runtime_state = "unavailable".clone()
-    let expected: Option<provider_runtime.EngineIdentity> = match try provider_runtime.read_applied_plan(paths.clone(), "lando".clone(), "global".clone()) {
-        .Ok(.Some(record)) => match record.engine_identity {
-            .Some(identity) => .Some(provider_runtime.EngineIdentity { fingerprint: identity.fingerprint.clone(), endpoint: identity.endpoint.clone() }),
-            .None => Option.None,
-        },
-        _ => Option.None,
-    }
-    let runtime = runtime_for(ctx.clone())
-    let token = provider_runtime.CancelToken.none()
-    let engine_result = try provider_runtime.open_engine(runtime, expected, token.clone())
+    let token = ctx.cancel
+    let engine_result = try open_global_engine(ctx, .None, (try applied_global(ctx)).ok() ?? .None, "status")
     match engine_result {
         .Ok(engine) => {
             mut_runtime_state = "available".clone()

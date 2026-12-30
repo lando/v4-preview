@@ -55,3 +55,12 @@ test "effective tooling rejects partial current records but keeps historical app
         assert disabled.get("old")? == "legacy"
     }
 }
+
+test "an applied record leaves out which commands read the user's environment" {
+    provide { std.sys.SystemFs } {
+        let app = decode(fixture("compose-build")?)?
+        app.extensions.insert("@lando/core/invocation-authority", std.json.Value.parse(r#"{"sites":[],"environmentSites":[]}"#)?)
+        let record = applied_record(move app, .None)
+        assert record.extensions.get("@lando/core/invocation-authority")?.encode() == "{\"sites\":[]}"
+    }
+}

@@ -199,41 +199,25 @@ fn parse_json_text(text: str) -> std.json.Value {
     std.json.Value.parse(text) catch { std.json.Bad { .. } => .Null }
 }
 
-fn traefik_service_with_ports(data_root: str) -> str needs { std.sys.Fs } {
-    let path = "${data_root}/global/proxy-traefik/dynamic/.lando-port-acquisition.json"
-    let text = match try std.sys.Fs.read(path) {
-        .Ok(bytes) => match try bytes.to_str() {
-            .Ok(value) => value,
-            .Err(_) => return traefik_service_json(),
-        },
-        .Err(_) => return traefik_service_json(),
-    }
-    let parsed = parse_json_text(text.clone())
-    if !parsed.is_object() { return traefik_service_json() }
-    let http: u64 = match parsed.get_view("httpPort") {
-        .Some(value) => match value.as_u64() { .Some(port) => port, .None => return traefik_service_json() },
-        .None => return traefik_service_json(),
-    }
-    let https: u64 = match parsed.get_view("httpsPort") {
-        .Some(value) => match value.as_u64() { .Some(port) => port, .None => return traefik_service_json() },
-        .None => return traefik_service_json(),
-    }
-    let mut_bind = "127.0.0.1"
-    match parsed.get_view("fingerprint") {
-        .Some(fingerprint) => match fingerprint.get_view("bindAddress") {
-            .Some(value) => match value.as_str() {
-                .Some(text) => if !text.is_empty() { mut_bind = text },
-                .None => {},
-            },
-            .None => {},
-        },
-        .None => {},
-    }
-    // The pinned template publishes the last-resort ports; swap in the recorded router pair.
-    traefik_service_json()
-        .replace("38080", std.text.show(http))
-        .replace("38443", std.text.show(https))
-        .replace("\"127.0.0.1\"", std.json.encode(mut_bind.clone()))
+/// Traefik as it publishes the recorded ports. Without a record the template
+/// already names the ports of last resort.
+fn traefik_service(data_root: str) -> std.json.Value needs { std.sys.Fs } {
+    let base = parse_json_text(traefik_service_json())
+    let ports = router.recorded_router_ports(router.route_paths("${data_root}/global")) ?? return base
+    let layout = router.router_entrypoint_layout(ports.advertised_http, ports.advertised_https)
+    let members: Vec<(str, str)> = [
+        ("command", "[\"sh\",\"-c\",${std.json.encode(router.traefik_start_script(layout))}]"),
+        ("environment", "{\"LANDO_PUBLISHED_HTTPS_PORT\":\"${ports.advertised_https}\"}"),
+        ("ports", "[{\"target\":${layout.management},\"protocol\":\"tcp\"}]"),
+        ("endpoints", "[${published("http", 80, ports.bind_address, ports.http, "web")},${published("https", 443, ports.bind_address, ports.https, "websecure")}]"),
+        ("readiness", "{\"kind\":\"command\",\"command\":[\"traefik\",\"healthcheck\",\"--ping\",\"--entrypoints.traefik.address=:${layout.management}\"],\"intervalSeconds\":0.25,\"timeoutSeconds\":1,\"retries\":120}"),
+    ]
+    for (key, text) in members { base = landofile.object_put(base, key, parse_json_text(text)) }
+    base
+}
+
+fn published(protocol: str, port: u64, address: str, host_port: u64, name: str) -> str {
+    "{\"kind\":\"published\",\"protocol\":\"$protocol\",\"port\":$port,\"publication\":{\"bindAddress\":${std.json.encode(address)},\"hostPort\":$host_port},\"name\":\"$name\"}"
 }
 
 fn contribution_config(entry: Contribution, data_root: str, home: str) -> std.json.Value needs { std.sys.Fs } {
@@ -246,7 +230,7 @@ fn contribution_config(entry: Contribution, data_root: str, home: str) -> std.js
         let template = if has_keys { ssh_agent_keys_service_json() } else { ssh_agent_service_json() }
         return parse_json_text(template.replace("@@DATA_ROOT@@", data_root.clone()))
     }
-    if entry.id == "traefik" { return parse_json_text(traefik_service_with_ports(data_root.clone())) }
+    if entry.id == "traefik" { return traefik_service(data_root) }
     if entry.id == "traefik-diagnostics" { return parse_json_text(traefik_diagnostics_service_json()) }
     .Null
 }

@@ -1,0 +1,229 @@
+namespace globalapp
+
+pub struct EnsureRuntimeContext {
+    pub paths: state.Paths,
+    pub env: state.Env,
+    pub home: str,
+    pub host: planner.HostFacts,
+    pub resolved_at: Option<str> = .None,
+    /// The Lando that builds images. Another version builds its own.
+    pub version: str,
+    pub cancel: provider_runtime.CancelToken = provider_runtime.CancelToken {},
+}
+
+pub fn runtime_ensure_context(paths: state.Paths, env: state.Env, version: str) -> EnsureRuntimeContext
+    needs { std.sys.Fs, std.sys.Env } {
+    let home = state.resolve_host_home(env)
+    let os = match std.os.target() { .MacOs => "darwin", .Windows => "win32", _ => "linux" }
+    EnsureRuntimeContext {
+        paths: paths.clone(), env: env.clone(), home: home.clone(), version: version.clone(),
+        host: planner.HostFacts {
+            os,
+            uid: "${std.os.current_euid() ?? 0u32}", gid: "${std.os.current_egid() ?? 0u32}",
+            user: env.get("USER") ?? (env.get("LOGNAME") ?? ""), home,
+        },
+    }
+}
+
+pub fn plan_input(ctx: EnsureRuntimeContext) -> PlanRequestInput {
+    PlanRequestInput {
+        root: ctx.paths.global_app_root.clone(),
+        data_root: ctx.paths.roots.user_data_root.clone(),
+        conf_root: ctx.paths.roots.user_conf_root.clone(),
+        home: ctx.home.clone(), host: ctx.host.clone(), resolved_at: ctx.resolved_at.clone(),
+    }
+}
+
+pub fn global_placement_context(ctx: EnsureRuntimeContext) -> PlacementContext { placement_context(ctx.paths, ctx.env) }
+
+/// The settings of config.yml and the environment that change the global app.
+/// One this build does not apply is refused by name, never ignored.
+const INERT_SETTINGS: [str; 14] = [
+    "color", "commandAliases", "defaultProvider", "defaultRenderer", "logLevel", "mcp", "notify",
+    "sources", "systemPluginRoot", "telemetry", "tracing", "userCacheRoot", "userConfRoot", "userDataRoot",
+]
+
+pub fn router_settings(ctx: EnsureRuntimeContext) -> router.PortLists needs { std.sys.Fs } fails { GlobalError } {
+    let sources = state.read_sources(ctx.paths.host, ctx.env, state.RootOverrides {
+        user_conf_root: .Some(ctx.paths.roots.user_conf_root.clone()),
+    }, true, true)
+    for layer in sources.layers {
+        if !layer.error.is_empty() {
+            fail GlobalError {
+                tag: "ConfigError", message: "Lando could not read ${layer.file}: ${layer.error}.",
+                remediation: "Fix or remove the file, then retry.", operation: "config",
+            }
+        }
+    }
+    let ports = router.PortSettings {}
+    let state.Json.Obj(fields) = sources.tree else { return port_lists(ports)? }
+    for field in fields {
+        if field.key != "router" {
+            if !INERT_SETTINGS.to_vec().contains(field.key) { fail unported("The global setting ${field.key}") }
+            continue
+        }
+        let state.Json.Obj(options) = field.value else { fail bad_setting("router") }
+        for option in options {
+            let name = "router.${option.key}"
+            match option.key {
+                "httpPort" => ports.http = .Some(port_setting(name, option.value)?),
+                "httpsPort" => ports.https = .Some(port_setting(name, option.value)?),
+                "httpFallbacks" => ports.http_fallbacks = .Some(port_settings(name, option.value)?),
+                "httpsFallbacks" => ports.https_fallbacks = .Some(port_settings(name, option.value)?),
+                "bindAddress" => ports.bind_address = .Some(option.value.as_str_value() ?? fail bad_setting(name)),
+                "defaultDomain" => if option.value.as_str_value() != .Some(router.DEFAULT_ROUTER_DOMAIN) { fail unported("The global setting $name") },
+                _ => fail unported("The global setting $name"),
+            }
+        }
+    }
+    port_lists(ports)?
+}
+
+fn port_lists(settings: router.PortSettings) -> router.PortLists fails { GlobalError } {
+    match try router.port_lists(settings) { .Ok(lists) => lists, .Err(error) => fail router_error(error) }
+}
+
+fn port_setting(name: str, value: state.Json) -> u64 fails { GlobalError } {
+    if value.as_u64() is .Some(port) && port > 0 && port < 65536 { return port }
+    fail bad_setting(name)
+}
+
+fn port_settings(name: str, value: state.Json) -> Vec<u64> fails { GlobalError } {
+    let state.Json.List(items) = value else { fail bad_setting(name) }
+    [port_setting(name, item)? for item in items]
+}
+
+fn bad_setting(name: str) -> GlobalError {
+    GlobalError {
+        tag: "ConfigError", message: "The setting $name has a value Lando cannot use.",
+        remediation: "Correct $name in config.yml or in the environment, then retry.", operation: "config",
+    }
+}
+
+pub fn unported(feature: str) -> GlobalError {
+    GlobalError {
+        tag: "NativeUnsupportedError", message: "$feature is not available for the global app in the native preview.",
+        remediation: "Use the complete Lando CLI.",
+    }
+}
+
+fn router_error(error: router.PortError) -> GlobalError {
+    GlobalError { tag: error.tag.clone(), message: error.message.clone(), remediation: error.remediation.clone() }
+}
+
+// --- Lock and engine --------------------------------------------------------------
+
+/// Run `body` as the only command changing global services: first the lock on
+/// the saved policy, then the one on the global app.
+pub fn with_global_mutation(paths: state.Paths, body: (state.AppMutation) -> ())
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, state.StateHost } fails { GlobalError } {
+    let policy = state.AppRef { id: "global-policy", kind: "global", name: "global-policy", root: "${paths.roots.user_conf_root}/${policy_name()}" }
+    let app = state.AppRef { id: "global", kind: "global", name: "global", root: paths.global_app_root.clone() }
+    match state.with_app_mutation(paths, policy, { _ => state.with_app_mutation(paths, app, body) }) {
+        .Ok(.Ok(_)) => {},
+        .Ok(.Err(error)) => fail coordination_error(error),
+        .Err(error) => fail coordination_error(error),
+    }
+}
+
+fn coordination_error(error: state.LockError) -> GlobalError {
+    GlobalError {
+        tag: "GlobalAppError", operation: "coordination",
+        message: if error is .Timeout { .. } { "Another command is changing the global app." }
+            else { "Unable to coordinate changes to the global app." },
+        remediation: state.LockError.remediation(error),
+    }
+}
+
+/// The engine that holds the applied global app. `helper` is what containers
+/// mount; a command that creates none passes nothing.
+pub fn open_global_engine(ctx: EnsureRuntimeContext, helper: Option<str>, applied: Option<plan.AppliedAppPlan>, operation: str)
+    -> provider_runtime.CheckedEngine needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { GlobalError } {
+    let runtime = provider_runtime.Runtime.new(.Podman, ctx.paths.provider_socket_path,
+        ctx.paths.roots.user_data_root, ctx.paths.roots.user_cache_root, helper, .None)
+    runtime.core_version = ctx.version.clone()
+    let expected: Option<provider_runtime.EngineIdentity> = match applied {
+        .Some(record) => match record.engine_identity {
+            .Some(found) => .Some(provider_runtime.EngineIdentity { fingerprint: found.fingerprint.clone(), endpoint: found.endpoint.clone() }),
+            .None => .None,
+        },
+        .None => .None,
+    }
+    match try provider_runtime.open_engine(runtime, expected, ctx.cancel) {
+        .Ok(engine) => engine,
+        .Err(error) => fail provider_error(error, operation),
+    }
+}
+
+pub fn provider_error(error: provider_runtime.Failure, operation: str) -> GlobalError {
+    let (tag, message) = match error {
+        .Refused { message } | .InvalidPlan { message } => ("GlobalAppError", message.clone()),
+        .MissingService { service } => ("GlobalAppError", "Service $service is not in the global plan."),
+        .Http { operation: call, status, body } => ("ProviderUnavailableError", "The engine refused $call with HTTP $status.${engine_reason(body)}"),
+        .Transport { operation: call, .. } => ("ProviderUnavailableError", "Lando could not reach its container engine for $call."),
+        .ImageTransfer { operation: call } => ("ProviderUnavailableError", if call == "image.build" { "Container image build failed." } else { "Container image pull failed." }),
+        .Io { operation: call, path } => ("ProviderUnavailableError", "Lando could not complete $call at $path."),
+        .InvalidJson { operation: call } => ("ProviderUnavailableError", "The container engine sent an unreadable answer to $call."),
+        .State { message, .. } => ("StateStoreError", message.clone()),
+        .Unsupported { feature } => return unported(feature),
+    }
+    GlobalError {
+        tag, message, operation: operation.clone(),
+        remediation: if error is .State { remediation, .. } { remediation.clone() }
+            else { "Fix the reported error, then retry the command; it reuses what this attempt created. Run `lando doctor` if the failure persists." },
+    }
+}
+
+/// The engine's own words, which can hold secrets.
+fn engine_reason(body: str) -> str {
+    let answer = provider_runtime.parse_json(body) ?? return ""
+    for key in ["message", "cause"] {
+        let reason = (provider_runtime.jstr(answer, key) ?? "").trim()
+        if !reason.is_empty() { return " ${ui.redactor([]).text(reason)}" }
+    }
+    ""
+}
+
+// --- The global plan --------------------------------------------------------------
+
+pub struct LoadedGlobal {
+    pub plan: plan.AppPlan,
+    /// What to do about each contributed service the plan does not have.
+    pub remedies: Map<str, str>,
+}
+
+/// Refuse a global app that runs, or would be created, on a provider this build does not drive.
+pub fn require_global_provider(ctx: EnsureRuntimeContext) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { GlobalError } {
+    let provider = match global_create_provider_id(global_placement_context(ctx)) { .Ok(value) => value, .Err(error) => fail error }
+    if provider != "lando" { fail unported("The provider $provider") }
+}
+
+/// Bring the generated global Landofile up to date and plan it.
+pub fn load_global(ctx: EnsureRuntimeContext) -> LoadedGlobal
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } fails { GlobalError } {
+    let input = plan_input(ctx)
+    if install_global(input) is .Err(error) { fail error }
+    let data = match build_global_plan(input) { .Ok(value) => value, .Err(error) => fail error }
+    let decoded = plan.decode(data.plan_json) catch {
+        _ => fail GlobalError {
+            tag: "GlobalAppError", message: "The global app plan could not be decoded.",
+            remediation: "Fix the global app configuration, then retry.", operation: "plan",
+        },
+    }
+    LoadedGlobal { plan: decoded, remedies: missing_remedies(ctx) }
+}
+
+fn missing_remedies(ctx: EnsureRuntimeContext) -> Map<str, str> needs { std.sys.Fs } {
+    let remedies = Map.new<str, str>()
+    let policy = match read_policy("${ctx.paths.roots.user_conf_root}/${policy_name()}") { .Ok(value) => value, .Err(_) => return remedies }
+    let resolved = resolve_global_services(policy, planner.Capabilities {}, ctx.paths.roots.user_data_root, ctx.home)
+    for entry in resolved.entries {
+        match entry.state {
+            "disabled" => remedies.insert(entry.id.clone(), "Run `lando global:enable ${entry.id}` to enable ${entry.id}."),
+            "blocked" | "unverified" => remedies.insert(entry.id.clone(),
+                "${entry.id}: ${std.text.join(entry.reasons, ", ")}. Run `lando global:list` and repair its provider capability or dependency requirements."),
+            _ => {},
+        }
+    }
+    remedies
+}

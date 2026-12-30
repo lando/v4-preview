@@ -38,6 +38,8 @@ pub struct GlobalError {
     pub written_by: str = "",
     pub requested: Vec<str> = [],
     pub available: Vec<str> = [],
+    pub service: str = "",
+    pub exit_code: Option<i64> = .None,
 }
 
 pub fn error_from_issue(issue: planner.Issue) -> GlobalError {
@@ -86,6 +88,10 @@ pub fn error_json(err: GlobalError) -> str {
     }
     if !err.reason.is_empty() {
         out.push(",\"reason\":${std.json.encode(err.reason.clone())}")
+    }
+    if !err.service.is_empty() {
+        out.push(",\"app\":\"global\",\"service\":${std.json.encode(err.service)}")
+        if err.exit_code is .Some(code) { out.push(",\"exitCode\":$code") }
     }
     if !err.detail.is_empty() {
         out.push(",\"detail\":${std.json.encode(err.detail.clone())}")

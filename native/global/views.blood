@@ -25,12 +25,6 @@ fn join_json(items: Vec<str>) -> str {
     "${out}]".clone()
 }
 
-pub fn plan_service_names(plan: plan.AppPlanBase) -> Vec<str> {
-    let names = Vec.new<str>()
-    for name in plan.services.keys_view() { names.push(name.clone()) }
-    names
-}
-
 pub fn service_internal_alias(plan: plan.AppPlanBase, service: str) -> str {
     match plan.networking {
         .Some(networking) => match networking.shared_network_membership {
