@@ -994,7 +994,11 @@ fixture(
     await git(repo, "add", "tracked.txt");
     await git(repo, "commit", "--quiet", "-m", "Initial");
     const path = join(parent, "reftable-linked");
-    const target = await run(gitAddWorktree(host, { root: repo, path, branch: "linked" }));
+    const created = await run(gitAddWorktree(host, { root: repo, path, branch: "linked" }));
+    await writeFile(join(path, "tracked.txt"), "changed\n");
+    await git(path, "commit", "--quiet", "--all", "-m", "Change");
+    await git(repo, "merge", "--quiet", "--ff-only", "linked");
+    const target = { ...created, head: await git(path, "rev-parse", "HEAD") };
     const reviewed = await run(worktreeIncarnation(target, join(repo, ".git")));
     await run(gitRemoveWorktree(host, { root: repo, target, reviewed, force: false }));
     expect(await exists(path)).toBe(false);

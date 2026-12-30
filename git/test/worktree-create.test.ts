@@ -64,7 +64,7 @@ for (const objectFormat of ["sha1", "sha256"] as const) {
   for (const refFormat of ["files", "reftable"] as const) {
     fixture(
       `real Git accepts a ${refFormat}/${objectFormat} worktree`,
-      async ({ parent, host, run, git }) => {
+      async ({ parent, host, run, git, gitResult }) => {
         const probe = Bun.spawnSync([
           "git",
           "init",
@@ -100,14 +100,33 @@ for (const objectFormat of ["sha1", "sha256"] as const) {
         expect(await git(repo, "worktree", "list", "--porcelain")).toContain(`worktree ${gitPath(path)}`);
         expect(await git(path, "status", "--porcelain")).toBe("");
         expect(await git(path, "symbolic-ref", "HEAD")).toBe("refs/heads/feature");
-        await writeFile(join(path, "tracked.txt"), "changed\n");
-        await git(path, "add", "tracked.txt");
-        await git(path, "commit", "--quiet", "-m", "Change");
+        const nativePath = join(parent, `native-${refFormat}-${objectFormat}`);
+        await git(repo, "worktree", "add", "--quiet", "-b", "native", nativePath);
+        for (const checkout of [path, nativePath]) {
+          await writeFile(join(checkout, "tracked.txt"), "changed\n");
+          await git(checkout, "add", "tracked.txt");
+          await git(checkout, "commit", "--quiet", "-m", "Change");
+        }
         await git(repo, "fsck", "--no-progress");
         expect(await git(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("feature");
-        await git(repo, "worktree", "remove", "--", path);
-        expect(await exists(path)).toBe(false);
-        expect(await git(repo, "worktree", "list", "--porcelain")).not.toContain(gitPath(path));
+        const removeWithGit = async (folder: string) => {
+          const { exitCode, stderr } = await gitResult(repo, "worktree", "remove", "--", folder);
+          return {
+            exitCode,
+            stderr: stderr.replaceAll(basename(folder), "<worktree>").trim(),
+            folder: await exists(folder),
+            listed: (await git(repo, "worktree", "list", "--porcelain")).includes(gitPath(folder)),
+          };
+        };
+        const native = await removeWithGit(nativePath);
+        expect(await removeWithGit(path)).toEqual(native);
+        if (process.platform === "win32" && refFormat === "reftable" && native.exitCode !== 0)
+          // Git on Windows Server 2022 cannot delete the record of its own reftable worktree either.
+          expect(native).toMatchObject({
+            stderr: "error: failed to delete '.git/worktrees/<worktree>': Invalid argument",
+            folder: false,
+          });
+        else expect(native).toEqual({ exitCode: 0, stderr: "", folder: false, listed: false });
       },
       ["linux", "darwin", "win32"],
     );
