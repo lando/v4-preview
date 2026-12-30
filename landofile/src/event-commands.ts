@@ -42,6 +42,7 @@ export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> =
   "app:config:set": "never",
   "app:config:translate": "never",
   "app:config:unset": "never",
+  "app:config:upgrade": "never",
   "app:config:validate": "never",
   // `--root` cleans up another app.
   "app:destroy": { flags: ["root"], folder: "root" },
