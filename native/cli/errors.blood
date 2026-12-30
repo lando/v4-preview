@@ -276,6 +276,10 @@ fn argument_error(command: str, usage: str, token: str, inv: Invocation) -> supp
         let detail = diagnostic_token(arg[..end].clone())
         return flag_error(command, detail, inv)
     }
+    unexpected_argument(command, usage, token, inv)
+}
+
+fn unexpected_argument(command: str, usage: str, token: str, inv: Invocation) -> support.Response {
     Diagnostic {
         command: command.clone(), tag: "InvalidCliInvocationError",
         message: "Unexpected argument: ${diagnostic_token(token)}", remedy: "Example: lando $usage",

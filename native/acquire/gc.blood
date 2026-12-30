@@ -187,7 +187,7 @@ pub fn gc(store: Store, days: u64, prune: bool) -> GcReport
     if info.kind != .Dir { fail .Cache }
     let root = std.sys.Fs.resolve(path) ?? fail .Cache
     if !prune { return inventory(root, cutoff, move report)?.report }
-    std.sys.Fs.make_dir_all(store.user_data_root) ?? fail .Cache
+    state.make_dirs(store.user_data_root) ?? fail .Cache
     let locks = std.path.join(store.user_data_root, "operation-locks")
     directory(locks, 0o700)?
     // A preview grants no authority. Observe pins, leases and last use again

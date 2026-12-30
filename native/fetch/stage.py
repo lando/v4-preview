@@ -110,7 +110,10 @@ def stage(root: Path) -> None:
     name: "fetch"
     caps: []
     test_caps: [.Clock, .Env, .Fs, .Net]
-    deps: [Dep {{ name: "http1", caps: [], allow_ffi: true }}]
+    deps: [
+        Dep {{ name: "http1", caps: [], allow_ffi: true }}
+        Dep {{ name: "state", caps: [], allow_ffi: true }}
+    ]
     ffi: Ffi {{
         symbols: ["lando_fetch_*"]
         common: Link {{

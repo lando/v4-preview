@@ -3291,7 +3291,7 @@
  "meta:plugin:unlink/missing-arg": {
   "code": 1,
   "out": "",
-  "err": "Plugin  link target resolves outside /tmp/opencode/tmpx8uj73ps/data/plugins.\n  ↳ Set the manifest name to an npm package name without parent-directory segments.\ncode: PluginManifestError\ncommandId: meta:plugin:unlink\nissues: \nrefusing to write /tmp/opencode/tmpx8uj73ps/data/plugins\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "Plugin  link target resolves outside <tmp>/data/plugins.\n  ↳ Set the manifest name to an npm package name without parent-directory segments.\ncode: PluginManifestError\ncommandId: meta:plugin:unlink\nissues: \nrefusing to write <tmp>/data/plugins\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "meta:plugin:unlink"
   ]

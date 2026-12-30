@@ -180,6 +180,12 @@
   },
   "answer": "{\"name\": \"wordpress-plugin\", \"lando\": \"^4\", \"recipe\": {\"id\": \"wordpress-plugin\", \"version\": \"0.1.0\", \"producer\": {\"sourceKind\": \"bundled\", \"packageName\": \"@lando/recipe-wordpress-plugin\", \"recipeId\": \"wordpress-plugin\", \"manifestVersion\": \"0.1.0\", \"contentDigest\": \"sha256:ffd1fe07e9e3a00a0c51f6ea06a2cd18777888d2d78027ae4a0a91d17b654c5c\"}, \"options\": {\"composer\": \"2\", \"database\": \"mariadb:11.4\", \"php\": \"8.5\", \"slug\": \"example\", \"type\": \"plugin\", \"webserver\": \"apache\", \"wordpress\": \"latest\"}}, \"primary\": \"appserver\", \"services\": {\"appserver\": {\"type\": \"php:8.5\", \"working_dir\": \"/app\", \"port\": 80, \"framework\": \"wordpress\", \"webroot\": \"/app\", \"uploadDirs\": [\"wp-content/uploads\"], \"allowOverride\": true, \"composer\": \"2\", \"environment\": {\"LANDO_SITE_URL\": \"{{ services.appserver.url }}\", \"WORDPRESS_DB_HOST\": \"database:{{ services.database.port }}\", \"WORDPRESS_DB_IDENTITY\": \"mariadb:11.4\", \"WORDPRESS_DB_NAME\": \"{{ services.database.creds.database }}\", \"WORDPRESS_DB_PASSWORD\": \"{{ services.database.creds.password }}\", \"WORDPRESS_DB_USER\": \"{{ services.database.creds.user }}\"}, \"appMount\": {\"target\": \"/app/wp-content/plugins/example\"}, \"mounts\": [\"site:/app\"], \"routes\": [{\"hostname\": \"{{ app.name }}.{{ router.defaultDomain }}\"}], \"depends_on\": [{\"service\": \"database\"}]}, \"database\": {\"type\": \"mariadb:11.4\"}}, \"tooling\": {\"phpunit\": {\"service\": \"appserver\", \"description\": \"Run PHPUnit from your current directory using the checkout's phpunit.xml.dist.\", \"cmd\": [\":php-local\", \"phpunit\"], \"wrapper\": true}, \"wordpress-plugin-sync\": {\"service\": \"appserver\", \"description\": \"Build or update the WordPress site in /app to match .lando.yml and the plugin or theme checkout.\", \"cmd\": [\"/run/lando/helper/engines/lando-container-helper\", \"wordpress-plugin-sync\", \"plugin\", \"example\", \"latest\"], \"arguments\": false, \"dir\": \"/app\"}, \"wp\": {\"service\": \"appserver\", \"description\": \"Run WP-CLI for the WordPress site in /app.\", \"cmds\": [\"wp\"], \"wrapper\": true, \"dir\": \"/app\"}}, \"events\": {\"post-start\": [{\"task\": \"wordpress-plugin-sync\"}]}}"
  },
+ "case/app-settings": {
+  "files": {
+   ".lando.yml": "name: app-settings\nremotes: { live: { source: acquia } }\nsync: { files: { path: web/files } }\nvolumes: { data: {} }\nagentEnv: { deny: [TOKEN] }\nservices:\n  web: { type: node:22, outboundProxy: { inherit: false } }\n"
+  },
+  "answer": "{\"name\": \"app-settings\", \"agentEnv\": {\"deny\": [\"TOKEN\"]}, \"remotes\": {\"live\": {\"source\": \"acquia\"}}, \"sync\": {\"files\": {\"path\": \"web/files\"}}, \"volumes\": {\"data\": {}}, \"services\": {\"web\": {\"type\": \"node:22\", \"outboundProxy\": {\"inherit\": false}}}}"
+ },
  "case/assignment-key": {
   "files": {
    ".lando.yml": "name: assignment-key\nservices:\n  web: { type: node:22, labels: [\"{{ env.HOME }}=x\"] }\n"
@@ -201,6 +207,14 @@
   },
   "answer": "{\"name\": \"bound-secrets\", \"primary\": \"web\", \"services\": {\"web\": {\"type\": \"node:22\", \"environment\": {\"TOKEN\": {\"_tag\": \"SecretRef\", \"reference\": \"TOKEN\"}, \"LINK\": {\"_tag\": \"BoundText\", \"parts\": [\"https://x/?k=\", {\"reference\": \"TOKEN\", \"encoding\": \"uri-component\"}]}, \"CHOICE\": \"set\"}}, \"db\": {\"type\": \"postgres\", \"creds\": {\"password\": {\"_tag\": \"SecretRef\", \"reference\": \"DB\"}}}}, \"toolingDefaults\": {\"env\": {\"SHARED\": {\"_tag\": \"BoundText\", \"parts\": [\"set/\", {\"reference\": \"TOKEN\", \"encoding\": \"raw\"}]}}}, \"tooling\": {\"send\": {\"service\": \"web\", \"cmd\": \"send\", \"env\": {\"AUTH\": {\"_tag\": \"BoundText\", \"parts\": [\"Bearer \", {\"reference\": \"TOKEN\", \"encoding\": \"raw\"}]}, \"PLACE\": {\"_tag\": \"BoundText\", \"parts\": [\"set:\", {\"reference\": \"TOKEN\", \"encoding\": \"raw\"}]}}}}, \"events\": {\"post-start\": [{\"cmd\": \"hello\", \"service\": \"web\", \"env\": {\"AUTH\": {\"_tag\": \"BoundText\", \"parts\": [\"set\", {\"reference\": \"TOKEN\", \"encoding\": \"raw\"}]}}}]}}"
  },
+ "case/ca-file-expressions": {
+  "files": {
+   ".lando.yml": "name: docs-app\nservices:\n  appserver:\n    tls:\n      ca:\n        certs:\n          - \"{{ load('./certs/corporate-root.pem') }}\"\n          - \"{{ import('./certs/team-root.pem') }}\"\n",
+   "certs/corporate-root.pem": "local CA fixture\n",
+   "certs/team-root.pem": "imported CA fixture\n"
+  },
+  "answer": "{\"name\": \"docs-app\", \"services\": {\"appserver\": {\"tls\": {\"ca\": {\"certs\": [\"local CA fixture\\n\", {\"_tag\": \"ImportRef\", \"path\": \"./certs/team-root.pem\", \"basename\": \"team-root.pem\", \"checksum\": \"11f96855901eb08d125a855d15098407e8c51281bb423688427e2bfacf35c9bb\", \"layer\": \"canonical\", \"value\": \"imported CA fixture\\n\"}]}}}}}"
+ },
  "case/command-secret-backtick": {
   "files": {
    ".lando.yml": "name: command-secret-backtick\nservices:\n  web: { type: node:22 }\ntooling:\n  send: { service: web, cmd: \"send `head ${secret:A}`\" }\n"
@@ -219,17 +233,42 @@
   },
   "answer": "{\"name\": \"command-secrets\", \"primary\": \"web\", \"services\": {\"web\": {\"type\": \"node:22\"}, \"db\": {\"type\": \"postgres\", \"creds\": {\"password\": {\"_tag\": \"SecretRef\", \"reference\": \"DB\"}}}}, \"tooling\": {\"words\": {\"service\": \"web\", \"cmd\": \"send ${secret:A} \\\"${secret:B}\\\" '${secret:C}'\"}, \"nested\": {\"service\": \"web\", \"cmd\": \"send $(head ${secret:A})\"}, \"host\": {\"service\": \":host\", \"cmd\": \"send ${secret:A} 2>&1\"}, \"read\": {\"service\": \"web\", \"cmd\": \"login {{ services.db.creds.password }}\"}, \"steps\": {\"service\": \"web\", \"cmds\": [\"one ${secret:A}\", {\"cmd\": \"two ${secret:B}\", \"service\": \"db\", \"env\": {\"E\": {\"_tag\": \"BoundText\", \"parts\": [\"x \", {\"reference\": \"C\", \"encoding\": \"raw\"}]}}}]}, \"var\": {\"service\": \"web\", \"cmd\": \"x {{ vars.v }}\", \"vars\": {\"v\": {\"sh\": \"get ${secret:A}\"}}}}, \"events\": {\"post-start\": [{\"cmd\": \"note ${secret:A}\", \"service\": \":host\"}]}}"
  },
+ "case/config-directory": {
+  "files": {
+   ".lando.yml": "name: config-directory\nservices:\n  search: { type: solr, cores: [a, b], configFiles: { dir: conf } }\n  db: { type: mysql, configFiles: { server: my.cnf } }\n  web: { type: php:8.3, configFiles: { php: php.ini } }\n",
+   "conf/lang/en.txt": "stop\n",
+   "conf/schema.xml": "<schema/>\n",
+   "my.cnf": "[mysqld]\n",
+   "php.ini": "memory_limit = 1G\n"
+  },
+  "answer": "{\"name\": \"config-directory\", \"services\": {\"search\": {\"type\": \"solr\", \"configFiles\": {\"dir\": \"conf\"}, \"cores\": [\"a\", \"b\"]}, \"db\": {\"type\": \"mysql\", \"configFiles\": {\"server\": \"my.cnf\"}}, \"web\": {\"type\": \"php:8.3\", \"configFiles\": {\"php\": \"php.ini\"}}}}"
+ },
  "case/delim": {
   "files": {
    ".lando.yml": "name: delim\nservices:\n  web:\n    type: node:22\n    environment:\n      BRACES: '{{ \"{{ not an expression }}\" }}'\n      DOLLAR: '{{ \"${not-a-param}\" }}'\n"
   },
   "answer": "{\"name\": \"delim\", \"services\": {\"web\": {\"type\": \"node:22\", \"environment\": {\"BRACES\": \"{{ not an expression }}\", \"DOLLAR\": \"${not-a-param}\"}}}}"
  },
+ "case/dynamic-members": {
+  "files": {
+   ".lando.yml": "name: dynamic-members\nprimary: web\nservices:\n  web: { type: node:22, port: 3000 }\n  db: { type: postgres, creds: { password: \"${secret:DB}\" } }\n  cache: { type: redis }\ntooling:\n  connect:\n    service: web\n    flags: { to: { default: db }, field: { default: user } }\n    cmd: \"nc {{ flags.to }} {{ services[flags.to].port }} as {{ services[flags.to].creds[flags.field] }}\"\n"
+  },
+  "answer": "{\"name\": \"dynamic-members\", \"primary\": \"web\", \"services\": {\"web\": {\"type\": \"node:22\", \"port\": 3000}, \"db\": {\"type\": \"postgres\", \"creds\": {\"password\": {\"_tag\": \"SecretRef\", \"reference\": \"DB\"}}}, \"cache\": {\"type\": \"redis\"}}, \"tooling\": {\"connect\": {\"service\": \"web\", \"cmd\": \"nc {{ flags.to }} {{ services[flags.to].port }} as {{ services[flags.to].creds[flags.field] }}\", \"flags\": {\"to\": {\"default\": \"db\"}, \"field\": {\"default\": \"user\"}}}}}"
+ },
  "case/env-absent": {
   "files": {
    ".lando.yml": "name: env-absent\nservices:\n  web:\n    type: node:22\n    environment:\n      A: \"{{ default(env.MY_VAR, 'fallback') }}\"\n"
   },
   "answer": "{\"name\": \"env-absent\", \"services\": {\"web\": {\"type\": \"node:22\", \"environment\": {\"A\": \"fallback\"}}}}"
+ },
+ "case/env-files": {
+  "files": {
+   ".env.all": "SHARED=all\nOWN=file\nTWO=all\n",
+   ".lando.yml": "name: env-files\nserviceDefaults: { env_file: .env.all, outboundProxy: { inherit: true } }\nservices:\n  web: { type: node:22, env_file: [conf/one.env, conf/two.env], environment: { OWN: \"{{ app.name }}\" } }\n  raw: { type: compose, image: alpine:3 }\n",
+   "conf/one.env": "export ONE=\"a\\nb\" # note\nTWO='x y'\n\n# c\nEMPTY=\n",
+   "conf/two.env": "TWO=\"two\nlines\"\nREF=${ONE}\n"
+  },
+  "answer": "{\"name\": \"env-files\", \"serviceDefaults\": {\"env_file\": [\".env.all\"], \"outboundProxy\": {\"inherit\": true}}, \"services\": {\"web\": {\"type\": \"node:22\", \"environment\": {\"OWN\": \"{{ app.name }}\"}, \"env_file\": [\"conf/one.env\", \"conf/two.env\"]}, \"raw\": {\"type\": \"compose\", \"image\": \"alpine:3\"}}}"
  },
  "case/env-set": {
   "files": {
@@ -239,6 +278,18 @@
    "MY_VAR": "set"
   },
   "answer": "{\"name\": \"env-set\", \"services\": {\"web\": {\"type\": \"node:22\", \"environment\": {\"A\": \"set\"}}}}"
+ },
+ "case/event-data": {
+  "files": {
+   ".lando.yml": "name: event-data\nservices:\n  web: { type: node:22 }\nevents:\n  post-start:\n    - { service: \":host\", cmd: \"echo $LANDO_EVENT_NAME\", if: \"{{ event.app.name == 'event-data' }}\" }\n    - { service: web, cmd: \"echo {{ event.app.root }}\" }\n"
+  },
+  "answer": "{\"name\": \"event-data\", \"services\": {\"web\": {\"type\": \"node:22\"}}, \"events\": {\"post-start\": [{\"cmd\": \"echo $LANDO_EVENT_NAME\", \"service\": \":host\", \"if\": \"{{ event.app.name == 'event-data' }}\"}, {\"cmd\": \"echo {{ event.app.root }}\", \"service\": \"web\"}]}}"
+ },
+ "case/helpers": {
+  "files": {
+   ".lando.yml": "name: helpers\nservices:\n  web:\n    type: node:22\n    environment:\n      JOIN: \"{{ join(split('a,b,c', ','), '-') }}\"\n      SLICE: \"{{ slice('hello', 1, -1) }}{{ slice(['a', 'b', 'c'], -2, 9)[0] }}\"\n      PATH_: \"{{ path.join('/a/b', '../c.tar.gz') }} {{ path.extname('c.tar.gz') }}\"\n      VERSION: \"{{ semver.satisfies('1.2.3', '^1.2.0') ? 'new' : 'old' }} {{ semver.compare('1.2.3-rc.1', '1.2.3') }}\"\n      JSON: \"{{ json({ 'b': 1.50, 'a': [true, null, 'é'] }) }}\"\n      CODE: \"{{ b64encode('hi') }} {{ url.encodeComponent('a b&c') }}\"\n      NUMBER: \"{{ number('0x10') }} {{ 1000000000000000000000 }} {{ 0.0000001 }}\"\n      GET: \"{{ get({ 'x y': ['z'] }, ['x y', 0]) }} {{ default(env.NOPE, 'none') }}\"\n"
+  },
+  "answer": "{\"name\": \"helpers\", \"services\": {\"web\": {\"type\": \"node:22\", \"environment\": {\"JOIN\": \"a-b-c\", \"SLICE\": \"ellb\", \"PATH_\": \"/a/c.tar.gz .gz\", \"VERSION\": \"new 0\", \"JSON\": \"{\\\"b\\\":1.5,\\\"a\\\":[true,null,\\\"é\\\"]}\", \"CODE\": \"aGk= a%20b%26c\", \"NUMBER\": \" 1000000000000000000000 0.0000001\", \"GET\": \"z none\"}}}}"
  },
  "case/host-alias": {
   "files": {
@@ -264,6 +315,12 @@
   },
   "answer": "{\"name\": \"host-steps\", \"services\": {\"web\": {\"type\": \"node:22\"}}, \"events\": {\"post-start\": [{\"cmd\": \"(cd app && make) && if test -d out; then echo 'a # b' > log; fi # done\", \"service\": \":host\"}, {\"cmd\": \"echo $?\", \"service\": \":host\", \"if\": false}, {\"cmd\": \"set -e; for f in a b; do echo $f; done\", \"service\": \"web\"}]}}"
  },
+ "case/hostnames": {
+  "files": {
+   ".lando.yml": "name: hostnames\nnetworks: { shared: {} }\nservices:\n  web: { type: node:22, port: 80, hostnames: [api.test, \"Web.Test\"], tls: { cert: true } }\n  more: { from: web, command: sleep 1 }\n"
+  },
+  "answer": "{\"name\": \"hostnames\", \"networks\": {\"shared\": {}}, \"services\": {\"web\": {\"type\": \"node:22\", \"port\": 80, \"tls\": {\"cert\": true}, \"hostnames\": [\"api.test\", \"Web.Test\"]}, \"more\": {\"command\": \"sleep 1\", \"from\": \"web\"}}}"
+ },
  "case/listrep": {
   "files": {
    ".lando.yml": "name: listrep\nservices:\n  web:\n    type: node:22\n    command: [echo, old]\nvariants:\n  - when: true\n    config:\n      services:\n        web:\n          command: [echo, new]\n"
@@ -275,6 +332,18 @@
    ".lando.yml": "name: reading-order\nservices:\n  a: { type: node:22, environment: { USER_OF_DB: \"{{ services.b.creds.user }}\", FROM: \"{{ services.b.connectionUrl }}\" } }\n  b: { type: postgres, creds: { user: \"{{ services.c.creds.user }}x\" } }\n  c: { type: postgres, creds: { user: \"{{ app.name }}\" } }\n"
   },
   "answer": "{\"name\": \"reading-order\", \"services\": {\"a\": {\"type\": \"node:22\", \"environment\": {\"USER_OF_DB\": \"{{ services.b.creds.user }}\", \"FROM\": \"{{ services.b.connectionUrl }}\"}}, \"b\": {\"type\": \"postgres\", \"creds\": {\"user\": \"{{ services.c.creds.user }}x\"}}, \"c\": {\"type\": \"postgres\", \"creds\": {\"user\": \"{{ app.name }}\"}}}}"
+ },
+ "case/reserved-environment": {
+  "files": {
+   ".lando.yml": "name: reserved-environment\nservices:\n  web: { type: node:22, environment: { LANDO: \"OFF\" } }\n"
+  },
+  "answer": "{\"name\": \"reserved-environment\", \"services\": {\"web\": {\"type\": \"node:22\", \"environment\": {\"LANDO\": \"OFF\"}}}}"
+ },
+ "case/service-logs": {
+  "files": {
+   ".lando.yml": "name: service-logs\nservices:\n  web:\n    type: nginx\n    logs: [{ id: jobs, path: /srv/log/jobs.log }, { id: error, path: /srv/log/error.log }]\n  app: { type: lando, image: alpine:3, logs: [{ id: x, path: /var/log/x.log }] }\n"
+  },
+  "answer": "{\"name\": \"service-logs\", \"services\": {\"web\": {\"type\": \"nginx\", \"logs\": [{\"id\": \"jobs\", \"path\": \"/srv/log/jobs.log\", \"stream\": \"stderr\", \"strategy\": \"follow\", \"required\": false, \"timestamps\": false}, {\"id\": \"error\", \"path\": \"/srv/log/error.log\", \"stream\": \"stderr\", \"strategy\": \"follow\", \"required\": false, \"timestamps\": false}]}, \"app\": {\"type\": \"lando\", \"image\": \"alpine:3\", \"logs\": [{\"id\": \"x\", \"path\": \"/var/log/x.log\", \"stream\": \"stderr\", \"strategy\": \"follow\", \"required\": false, \"timestamps\": false}]}}}"
  },
  "case/service-reads": {
   "files": {
@@ -288,11 +357,35 @@
   },
   "answer": "{\"name\": \"shorthand-sites\", \"primary\": \"web\", \"services\": {\"web\": {\"type\": \"node:22\"}, \"db\": {\"type\": \"postgres\"}}, \"toolingDefaults\": {\"service\": \"web\"}, \"tooling\": {\"shout\": {\"cmd\": \"echo {{ raw }}\"}, \"port\": {\"cmd\": \"echo {{ services.db.port }}\"}, \"key\": {\"cmd\": \"send ${secret:KEY}\"}}, \"events\": {\"post-start\": [\"echo {{ event.name }}\"]}}"
  },
+ "case/template-trims": {
+  "files": {
+   ".lando.yml": "name: template-trims\nservices:\n  web:\n    type: node:22\n    environment:\n      BOTH: \"a  {{- app.name -}}  b\"\n      LEFT: \"a \\n{{- app.name }} b\"\n      NOTE: \"x {{# not {{ read }} #}} y\"\n      TEXT: \"{{{{ kept }} $${A:-b}\"\ntooling:\n  show: { service: web, cmd: \"echo  {{- flags.x -}}  end\", flags: { x: {} } }\n"
+  },
+  "answer": "{\"name\": \"template-trims\", \"services\": {\"web\": {\"type\": \"node:22\", \"environment\": {\"BOTH\": \"a  {{- app.name -}}  b\", \"LEFT\": \"a \\n{{- app.name }} b\", \"NOTE\": \"x  y\", \"TEXT\": \"{{ kept }} ${A:-b}\"}}}, \"tooling\": {\"show\": {\"service\": \"web\", \"cmd\": \"echo  {{- flags.x -}}  end\", \"flags\": {\"x\": {}}}}}"
+ },
  "case/tooling-defaults": {
   "files": {
    ".lando.yml": "name: tooling-defaults\nprimary: web\ntoolingDefaults:\n  service: web\n  dir: /srv\n  env: { SHARED: \"{{ services.db.port }}\", OWN: under, TOKEN: \"${secret:DEPLOY}\" }\n  vars: { region: \"{{ args.region }}\", tier: 2 }\nservices:\n  web: { type: node:22 }\n  db: { type: postgres }\ntooling:\n  deploy:\n    cmd: \"deploy {{ vars.region }}\"\n    summary: Deploy one region\n    args: { region: {} }\n    env: { OWN: over }\n  old:\n    service: db\n    dir: /tmp\n    cmds: [\"true\", { cmd: \"echo {{ vars.tier }}\", env: { STEP: \"1\" } }]\n    args: { region: {} }\n    deprecated: { since: 4.0.0, note: Use deploy., replacement: deploy }\n"
   },
   "answer": "{\"name\": \"tooling-defaults\", \"primary\": \"web\", \"services\": {\"web\": {\"type\": \"node:22\"}, \"db\": {\"type\": \"postgres\"}}, \"toolingDefaults\": {\"service\": \"web\", \"dir\": \"/srv\", \"env\": {\"SHARED\": \"{{ services.db.port }}\", \"OWN\": \"under\", \"TOKEN\": {\"_tag\": \"SecretRef\", \"reference\": \"DEPLOY\"}}, \"vars\": {\"region\": \"{{ args.region }}\", \"tier\": 2}}, \"tooling\": {\"deploy\": {\"summary\": \"Deploy one region\", \"cmd\": \"deploy {{ vars.region }}\", \"args\": {\"region\": {}}, \"env\": {\"OWN\": \"over\"}}, \"old\": {\"service\": \"db\", \"cmds\": [\"true\", {\"cmd\": \"echo {{ vars.tier }}\", \"env\": {\"STEP\": \"1\"}}], \"args\": {\"region\": {}}, \"dir\": \"/tmp\", \"deprecated\": {\"since\": \"4.0.0\", \"severity\": \"warn\", \"replacement\": \"deploy\", \"note\": \"Use deploy.\"}}}}"
+ },
+ "case/two-mailpits": {
+  "files": {
+   ".lando.yml": "name: two-mailpits\nservices:\n  web:\n    type: php:8.3\n  mail:\n    type: mailpit\n  other:\n    type: mailpit\n"
+  },
+  "answer": "{\"name\": \"two-mailpits\", \"services\": {\"web\": {\"type\": \"php:8.3\"}, \"mail\": {\"type\": \"mailpit\"}, \"other\": {\"type\": \"mailpit\"}}}"
+ },
+ "case/unix-endpoints": {
+  "files": {
+   ".lando.yml": "name: unix-endpoints\nservices:\n  web:\n    type: compose\n    image: alpine:3\n    endpoints:\n      - { kind: internal, protocol: unix, socketPath: /run/app.sock, name: app }\n      - { kind: published, protocol: http, port: 8080, name: web, publication: { bindAddress: \"::1\", hostPort: 8081 } }\n"
+  },
+  "answer": "{\"name\": \"unix-endpoints\", \"services\": {\"web\": {\"type\": \"compose\", \"image\": \"alpine:3\", \"endpoints\": [{\"kind\": \"internal\", \"protocol\": \"unix\", \"socketPath\": \"/run/app.sock\", \"name\": \"app\"}, {\"kind\": \"published\", \"protocol\": \"http\", \"port\": 8080, \"publication\": {\"bindAddress\": \"::1\", \"hostPort\": 8081}, \"name\": \"web\"}]}}}"
+ },
+ "case/unread-setting": {
+  "files": {
+   ".lando.yml": "name: unread-setting\nservices:\n  web: { type: redis, webroot: public }\n"
+  },
+  "answer": "{\"name\": \"unread-setting\", \"services\": {\"web\": {\"type\": \"redis\", \"webroot\": \"public\"}}}"
  },
  "case/varlocal": {
   "files": {
@@ -300,6 +393,34 @@
    ".lando.yml": "name: varlocal\nservices:\n  web:\n    type: node:22\n    command: [echo, base]\nvariants:\n  - when: true\n    config:\n      services:\n        web:\n          command: [echo, variant]\n"
   },
   "answer": "{\"name\": \"varlocal\", \"services\": {\"web\": {\"type\": \"node:22\", \"command\": [\"echo\", \"local\"]}}}"
+ },
+ "case/workspace": {
+  "files": {
+   ".lando.local.yml": "x-lando-worktree: { slug: workspace, hostnames: [], ports: [], workspace: \"ws_3f2a9c1e\" }\n",
+   ".lando.yml": "name: workspace\nservices:\n  web: { type: node:22 }\n  own: { type: compose, image: alpine:3 }\n"
+  },
+  "answer": "{\"name\": \"workspace\", \"services\": {\"web\": {\"type\": \"node:22\"}, \"own\": {\"type\": \"compose\", \"image\": \"alpine:3\"}}, \"x-lando-worktree\": {\"slug\": \"workspace\", \"hostnames\": [], \"ports\": [], \"workspace\": \"ws_3f2a9c1e\"}}"
+ },
+ "case/workspace-malformed": {
+  "files": {
+   ".lando.local.yml": "x-lando-worktree: { slug: workspace-malformed, hostnames: [], ports: [], workspace: \"not a workspace id\" }\n",
+   ".lando.yml": "name: workspace-malformed\nservices:\n  web: { type: node:22 }\n  own: { type: compose, image: alpine:3 }\n"
+  },
+  "answer": "{\"name\": \"workspace-malformed\", \"services\": {\"web\": {\"type\": \"node:22\"}, \"own\": {\"type\": \"compose\", \"image\": \"alpine:3\"}}, \"x-lando-worktree\": {\"slug\": \"workspace-malformed\", \"hostnames\": [], \"ports\": [], \"workspace\": \"not a workspace id\"}}"
+ },
+ "case/worktree": {
+  "files": {
+   ".lando.local.yml": "name: shop-feature\nx-lando-worktree:\n  slug: feature\n  hostnames: [web.shop.lndo.site, \"*.shop.test\", api-of-the-shop-with-a-name-that-is-close-to-the-limit-of-63.lndo.site]\n  ports:\n    - { hostPort: 8080, bindAddress: 0.0.0.0, transport: tcp }\n    - { hostPort: 9000, bindAddress: \"::1\", transport: tcp }\n    - { hostPort: 53, bindAddress: \"::\", transport: udp }\n",
+   ".lando.yml": "name: shop\nservices:\n  web:\n    type: node:22\n    routes: [\"web.shop.lndo.site\", { hostname: \"*.shop.test\", scheme: http }, other.lndo.site]\n    ports: [\"8080:80\", \"127.0.0.1:9000:90\", \"53:53/udp\", \"7000:70\"]\n  api: { type: node:22, port: 81, tls: { cert: true }, routes: [\"api-of-the-shop-with-a-name-that-is-close-to-the-limit-of-63.lndo.site\"] }\n"
+  },
+  "answer": "{\"name\": \"shop-feature\", \"services\": {\"web\": {\"type\": \"node:22\", \"ports\": [{\"target\": 80, \"published\": 8080, \"protocol\": \"tcp\"}, {\"target\": 90, \"published\": 9000, \"hostIp\": \"127.0.0.1\", \"protocol\": \"tcp\"}, {\"target\": 53, \"published\": 53, \"protocol\": \"udp\"}, {\"target\": 70, \"published\": 7000, \"protocol\": \"tcp\"}], \"routes\": [\"web.shop.lndo.site\", {\"hostname\": \"*.shop.test\", \"scheme\": \"http\"}, \"other.lndo.site\"]}, \"api\": {\"type\": \"node:22\", \"port\": 81, \"routes\": [\"api-of-the-shop-with-a-name-that-is-close-to-the-limit-of-63.lndo.site\"], \"tls\": {\"cert\": true}}}, \"x-lando-worktree\": {\"slug\": \"feature\", \"hostnames\": [\"web.shop.lndo.site\", \"*.shop.test\", \"api-of-the-shop-with-a-name-that-is-close-to-the-limit-of-63.lndo.site\"], \"ports\": [{\"hostPort\": 8080, \"bindAddress\": \"0.0.0.0\", \"transport\": \"tcp\"}, {\"hostPort\": 9000, \"bindAddress\": \"::1\", \"transport\": \"tcp\"}, {\"hostPort\": 53, \"bindAddress\": \"::\", \"transport\": \"udp\"}]}}"
+ },
+ "case/worktree-malformed": {
+  "files": {
+   ".lando.local.yml": "name: shop-feature\nx-lando-worktree:\n  slug: Feature\n  hostnames: [web.shop.lndo.site, \"*.shop.test\", api-of-the-shop-with-a-name-that-is-close-to-the-limit-of-63.lndo.site]\n  ports:\n    - { hostPort: 8080, bindAddress: 0.0.0.0, transport: tcp }\n    - { hostPort: 9000, bindAddress: \"::1\", transport: tcp }\n    - { hostPort: 53, bindAddress: \"::\", transport: udp }\n",
+   ".lando.yml": "name: shop\nservices:\n  web:\n    type: node:22\n    routes: [\"web.shop.lndo.site\", { hostname: \"*.shop.test\", scheme: http }, other.lndo.site]\n    ports: [\"8080:80\", \"127.0.0.1:9000:90\", \"53:53/udp\", \"7000:70\"]\n  api: { type: node:22, port: 81, tls: { cert: true }, routes: [\"api-of-the-shop-with-a-name-that-is-close-to-the-limit-of-63.lndo.site\"] }\n"
+  },
+  "answer": "{\"name\": \"shop-feature\", \"services\": {\"web\": {\"type\": \"node:22\", \"ports\": [{\"target\": 80, \"published\": 8080, \"protocol\": \"tcp\"}, {\"target\": 90, \"published\": 9000, \"hostIp\": \"127.0.0.1\", \"protocol\": \"tcp\"}, {\"target\": 53, \"published\": 53, \"protocol\": \"udp\"}, {\"target\": 70, \"published\": 7000, \"protocol\": \"tcp\"}], \"routes\": [\"web.shop.lndo.site\", {\"hostname\": \"*.shop.test\", \"scheme\": \"http\"}, \"other.lndo.site\"]}, \"api\": {\"type\": \"node:22\", \"port\": 81, \"routes\": [\"api-of-the-shop-with-a-name-that-is-close-to-the-limit-of-63.lndo.site\"], \"tls\": {\"cert\": true}}}, \"x-lando-worktree\": {\"slug\": \"Feature\", \"hostnames\": [\"web.shop.lndo.site\", \"*.shop.test\", \"api-of-the-shop-with-a-name-that-is-close-to-the-limit-of-63.lndo.site\"], \"ports\": [{\"hostPort\": 8080, \"bindAddress\": \"0.0.0.0\", \"transport\": \"tcp\"}, {\"hostPort\": 9000, \"bindAddress\": \"::1\", \"transport\": \"tcp\"}, {\"hostPort\": 53, \"bindAddress\": \"::\", \"transport\": \"udp\"}]}}"
  },
  "docs/cli-cache-refresh-1": {
   "files": {
@@ -438,14 +559,6 @@
    ".lando.yml": "name: docs-app\nservices:\n  search:\n    type: compose\n    image: \"docker.io/library/debian:13-slim\"\n    tls:\n      ca:\n        inherit: true\n    outboundProxy:\n      inherit: true\n"
   },
   "answer": "{\"name\": \"docs-app\", \"services\": {\"search\": {\"type\": \"compose\", \"image\": \"docker.io/library/debian:13-slim\", \"tls\": {\"ca\": {\"inherit\": true}}, \"outboundProxy\": {\"inherit\": true}}}}"
- },
- "case/ca-file-expressions": {
-  "files": {
-   ".lando.yml": "name: docs-app\nservices:\n  appserver:\n    tls:\n      ca:\n        certs:\n          - \"{{ load('./certs/corporate-root.pem') }}\"\n          - \"{{ import('./certs/team-root.pem') }}\"\n",
-   "certs/corporate-root.pem": "local CA fixture\n",
-   "certs/team-root.pem": "imported CA fixture\n"
-  },
-  "answer": "{\"name\": \"docs-app\", \"services\": {\"appserver\": {\"tls\": {\"ca\": {\"certs\": [\"local CA fixture\\n\", {\"_tag\": \"ImportRef\", \"path\": \"./certs/team-root.pem\", \"basename\": \"team-root.pem\", \"checksum\": \"11f96855901eb08d125a855d15098407e8c51281bb423688427e2bfacf35c9bb\", \"layer\": \"canonical\", \"value\": \"imported CA fixture\\n\"}]}}}}}"
  },
  "docs/config-corporate-network-trust-5": {
   "files": {

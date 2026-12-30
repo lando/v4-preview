@@ -1,0 +1,121 @@
+namespace lando
+
+fn web_command(id: str, inv: Invocation) -> support.Response
+    needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Stdio,
+        engineapi.UnixConnector, state.StateHost, router.RouteProof, fetch.Native, std.sys.TlsRoots } {
+    let input = parse_command(load_spec(id) ?? return unsupported(inv), inv.rest)
+    if inv.format != "text" && inv.format != "json" { return unsupported_format(id, inv) }
+    if inv.has_jq || inv.json_list || !inv.fields.is_empty() { return unsupported(inv) }
+    let positional = id == "app:open" || id == "app:share:stop"
+    let limit = if positional { 1u64 } else { 0u64 }
+    if input.positionals.len() > limit { return argument_error(id, inv.command, input.positionals[limit], inv) }
+    let arg: Option<str> = if input.positionals.is_empty() { .None } else { .Some(input.positionals[0].clone()) }
+    let request = ops.Request {
+        version: version(), cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() },
+        cwd: std.sys.Fs.resolve(".") ?? return ops_failure(id, .State {
+            message: "Lando could not read the current directory.", path: ".", remediation: "Change to a directory that exists, then retry.",
+        }, "", inv),
+    }
+    if id == "app:check" { return check_urls(request, input, inv) }
+    if id != "app:open" { return provide { ops.NoTunnelProvider } { share_command(request, input, inv) } }
+    let selection = ops.OpenSelection { hostname: arg, service: first_value(input, "service"), all: is_set(input, "all") }
+    let explicit = selection.hostname.is_some() || selection.service.is_some()
+    let mode: ops.OpenMode = if is_set(input, "print") || is_set(input, "qr") { .Print }
+        else if inv.format == "json" && !(explicit && std.sys.Stdio.is_tty(1)) { .Machine } else { .Browser }
+    let result = match try ops.open_urls(request, selection, mode) {
+        .Err(error) => return ops_failure(id, error, "", inv),
+        .Ok(done) => done,
+    }
+    let heading = result.note ?? (if result.launch == "opened" { "Opened:" } else { "Resolved:" })
+    let lines = result.targets.map { target => "${target.service}\t${target.url}" }
+    completed(id, std.json.encode(result), "$heading\n${std.text.join(lines, "\n")}", [], inv)
+}
+
+@derive(std.Json)
+struct CheckRow {
+    id: str
+    kind: str = "http"
+    service: str
+    url: str
+    verdict: str
+    @std.Json(rename: "statusCode", omit_empty)
+    status: Option<u64> = .None
+    @std.Json(omit_empty)
+    cause: Option<str> = .None
+    message: str
+    @std.Json(omit_empty)
+    detail: Option<str> = .None
+    @std.Json(omit_empty)
+    next: Option<str> = .None
+}
+
+@derive(std.Json)
+struct Checked {
+    app: str
+    checks: Vec<CheckRow> = []
+    @std.Json(rename: "servicesDown", omit_empty)
+    down: Option<Vec<str>> = .None
+}
+
+fn checked_row(target: ops.CheckTarget, probe: router.UrlCheck, redactor: ui.Redactor) -> (CheckRow, str) {
+    let classified = probe.classification
+    let url = redactor.text(target.url)
+    let status = match probe.status { .Some(code) => "$code", .None => "HTTP response" }
+    let detail = if !classified.detail.is_empty() { redactor.text(classified.detail) }
+        else if probe.status.is_some() { "HTTP $status" } else { "no response reported" }
+    let redirect = probe.status is .Some(code) && code >= 300 && code < 400 && !classified.detail.is_empty()
+    let (verdict, message, suffix) = match classified.verdict {
+        .Ready => {
+            let shown = if classified.detail.is_empty() { status.clone() } else { detail.clone() }
+            ("ready", shown.clone(), shown)
+        },
+        .Expected => ("expected", "expected: $detail", "expected: $detail"),
+        .AppError => if redirect { ("app-error", detail.clone(), detail.clone()) }
+            else { ("app-error", "your app returned $status", "$status from your app") },
+        .ServiceError => ("service-error", "web server returned $status", "$status from the web server"),
+        .LandoError => ("lando-error", "unreachable: $detail", "unreachable"),
+    }
+    let row = CheckRow {
+        id: target.id.clone(), service: target.service.clone(), url: url.clone(), verdict, status: probe.status,
+        cause: classified.cause.clone(), message: "${target.service} $url · $message", next: classified.next.clone(),
+        detail: if classified.verdict == .Ready && classified.detail.is_empty() { .None } else { .Some(detail) },
+    }
+    (row, "${target.service}\t$url\t$suffix")
+}
+
+fn check_urls(request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll,
+        engineapi.UnixConnector, state.StateHost, router.RouteProof, fetch.Native, std.sys.TlsRoots } {
+    let redact = ui.redactor([])
+    let only = input.values("only").map { id => redact.text(id) }
+    let plan = match try ops.plan_checks(request, only, { value => redact.text(value) }) {
+        .Err(error) => return ops_failure("app:check", error, "", inv),
+        .Ok(value) => value,
+    }
+    let result = Checked { app: plan.app.clone() }
+    let warnings = Vec.new<ops.Warning>()
+    let lines = Vec.new<str>()
+    for target in plan.targets {
+        let probe = provide { router.HttpUrlProbe } {
+            router.check_url(router.ProbeRequest {
+                url: target.url.clone(), policy: target.policy.clone(), origins: plan.origins.clone(), cancel_fd: request.cancel.cancel_fd,
+            })
+        }
+        let (row, line) = checked_row(target, probe, redact)
+        if row.verdict == "lando-error" {
+            let context: Vec<(str, str)> = [("url", row.url.clone())]
+            if row.cause is .Some(cause) { context.push(("cause", cause.clone())) }
+            warnings.push(ops.Warning { code: "LANDO_URL_UNREACHABLE", context,
+                message: "Lando could not reach ${row.url}: ${row.detail ?? ""}", remediation: (row.next ?? "").clone() })
+        }
+        result.checks.push(row)
+        lines.push(line)
+    }
+    if lines.is_empty() { lines.push("No URLs to check for ${plan.app}: no running service has an HTTP URL with scanning on.") }
+    if !plan.down.is_empty() {
+        result.down = .Some(plan.down.clone())
+        let (verb, subject) = if plan.down.len() == 1 { ("is", "it has") } else { ("are", "they have") }
+        lines.push("${std.text.join(plan.down, ", ")} $verb not running, so $subject no URLs to check.")
+    }
+    completed("app:check", std.json.encode(result), std.text.join(lines, "\n"), warnings, inv)
+}

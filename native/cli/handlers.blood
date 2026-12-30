@@ -7,6 +7,9 @@ fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Res
     helper_payload.HelperPayload } {
     if id == "meta:version" { return .Some(print_version(inv, host)) }
     if id == "meta:completion" { return .Some(completion_script(inv)) }
+    if id == "meta:events:follow" { return .Some(events_follow(id, inv)) }
+    if id == "meta:plugin:unlink" { return .Some(unlink_plugin(id, inv)) }
+    if id == "meta:plugin:publish" { return .Some(publish_plugin(id, inv)) }
     if id == "meta:shellenv" { return .Some(shellenv(inv)) }
     if id == "app:cache:refresh" { return .Some(refresh_app_cache(inv)) }
     if id == "app:checkpoint:list" { return .Some(checkpoint_command(id, inv)) }

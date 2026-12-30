@@ -7,7 +7,6 @@ pub struct Input {
     pub url: str
     pub sha256: str
     pub size: Option<u64> = .None
-    pub retry: bool = false
     pub trust: fetch.Trust = fetch.Trust {}
     pub control: fetch.Control = fetch.Control { headers_ms: 120_000 }
     pub offline: bool = false
@@ -60,6 +59,7 @@ pub enum Failure {
 pub service Sources {
     fn file(input: Input) -> Snapshot fails { Failure }
     fn archive(input: Input) -> Snapshot fails { Failure }
+    fn archive_retrying(input: Input, history: view std.cell.Cell<fetch.RetryHistory>) -> Snapshot fails { Failure }
     fn exact_npm(input: ExactNpm) -> Snapshot fails { Failure }
     fn git(input: Git) -> Snapshot fails { Failure }
     fn release(move snapshot: Snapshot)

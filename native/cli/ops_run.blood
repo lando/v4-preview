@@ -317,26 +317,38 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
     let status: u8 = match error { .Cancelled => 130, .NotPorted { .. } => 2, _ => 1 }
     let message = match error { .Provider { .. } | .ProviderUnavailable { .. } => engine_text(error.message()), _ => error.message() }
     let fields = error.fields()
+    let issues: Option<Vec<std.json.Value>> = if error is .Landofile { validation, .. } && !validation.is_empty() {
+        .Some(validation.map { issue => issue.validation_json() })
+    } else { .None }
     let wanted: Vec<trust.ApprovalItem> = match error { .HostApproval { refusal, .. } => refusal.items.clone(), _ => [] }
     if is_machine(inv) {
         if !wanted.is_empty() { fields.push(("items", approval_items(wanted))) }
-        let tagged = ui.TaggedError { tag: error.tag(), message, remediation: error.remediation(), extra: fields }
+        let tagged = ui.TaggedError { tag: error.tag(), message, remediation: error.remediation(), issues, extra: fields }
         return machine_output(ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error: tagged }) }, status, inv)
     }
     let extra = Vec.new<ui.Detail>()
     let steps = Vec.new<str>()
     for field in fields {
-        if error is .ConnectUnavailable { .. } && field.0 == "operation" {
-            extra.push(ui.Detail { key: "cause", value: "ContainerTransportError" })
-            extra.push(ui.Detail { key: "kind", value: "connect" })
-        }
+        if error is .Web(_) && field.0 == "app" { continue }
         match field.1 {
             .Str(value) => if field.0 != "commandId" { extra.push(ui.Detail { key: field.0.clone(), value: value.clone() }) },
+            .Number(value) => {
+                if field.0 is "line" | "column" {
+                    extra.push(ui.Detail { key: field.0.clone(), value: value.text.clone() })
+                } else if field.0 == "exitCode" && error is .DatabaseImportExit { .. } {
+                    extra.push(ui.Detail { key: field.0.clone(), value: std.json.Value.Number(value.clone()).encode() })
+                }
+            },
             .Object { .. } => if field.0 == "cause" {
                 extra.push(ui.Detail { key: "cause", value: json_text(.Some(field.1.clone()), "_tag") })
                 extra.push(ui.Detail { key: "kind", value: json_text(.Some(field.1.clone()), "kind") })
             },
-            .List(items) => for i in 0..items.len() { if field.0 == "steps" && items[i] is .Str(step) { steps.push(step.clone()) } },
+            .List(items) => {
+                let names = Vec.new<str>()
+                for i in 0..items.len() { if items[i] is .Str(name) { names.push(name.clone()) } }
+                if field.0 == "steps" { steps = names }
+                else if field.0 == "installOptions" { extra.push(ui.Detail { key: field.0.clone(), value: std.text.join(names, ", ") }) }
+            },
             _ => {},
         }
     }
@@ -347,7 +359,8 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
     }
     let cache = match try ops.installation() { .Ok(paths) => paths.roots.user_cache_root, .Err(_) => "" }
     let reply = text_failure(inv, ui.Report {
-        primary: ui.Failure { code: error.tag(), body: message.clone(), remediation: error.remediation(), extra },
+        primary: ui.Failure { code: error.tag(), body: message.clone(), remediation: error.remediation(), extra,
+            structured: ui.StructuredDetails { issues } },
         command_id: id.clone(), steps,
         logs_dir: if cache.is_empty() { "Unavailable" } else { "$cache/logs" }, cache_dir: if cache.is_empty() { "Unavailable" } else { cache },
     }, status)
@@ -383,7 +396,7 @@ fn approval_items(items: Vec<trust.ApprovalItem>) -> std.json.Value {
 
 /// The reference's report names these first, in this order.
 fn in_report_order(details: Vec<ui.Detail>) -> Vec<ui.Detail> {
-    let first = ["providerId", "cause", "kind", "operation", "service", "flag"].to_vec()
+    let first = ["providerId", "cause", "kind", "operation", "service", "flag", "exitCode"].to_vec()
     let out = Vec.new<ui.Detail>()
     for key in first { for detail in details { if detail.key == key { out.push(detail.clone()) } } }
     for detail in details { if !first.contains(detail.key) { out.push(detail.clone()) } }

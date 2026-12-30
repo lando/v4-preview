@@ -1,6 +1,7 @@
 namespace lando
 
 extern service HostSignals {
+    fn seal() = "lando_seal_descriptors"
     fn install() -> u32 = "lando_install_signals"
     fn take() -> u32 = "lando_take_signal"
     fn cancel_fd() -> i32 = "lando_cancel_fd"

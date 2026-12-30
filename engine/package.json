@@ -378,6 +378,7 @@
     "./workspaces/capabilities": "./src/workspaces/capabilities.ts",
     "./workspaces/client": "./src/workspaces/client.ts",
     "./workspaces/intent": "./src/workspaces/intent.ts",
+    "./workspaces/local": "./src/workspaces/local.ts",
     "./workspaces/target": "./src/workspaces/target.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],

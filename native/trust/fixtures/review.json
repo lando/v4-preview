@@ -1620,31 +1620,93 @@
     },
     "native": {
       "json": {
-        "status": 1,
+        "status": 0,
         "stderr": "",
-        "error": {
-          "_tag": "HostApprovalRequiredError",
-          "message": "Native Lando can't approve the listed host access.",
-          "remediation": "Use the reference Lando CLI to review these settings.",
+        "result": {
           "appRoot": "$ROOT/apps/project",
+          "action": "approved",
           "items": [
             {
               "kind": "agent-forwarding",
               "file": "$ROOT/apps/project/.lando.yml",
               "path": [
-                "sshAgent"
+                "sshAgent",
+                "mode"
               ],
               "detail": [
-                "Could not verify the host agent socket and forwarding settings."
+                "Let the app's services sign in with your SSH keys",
+                "  They can sign in as you, but can't copy the keys."
               ]
             }
           ]
         }
       },
       "text": {
-        "status": 1,
-        "stdout": "",
-        "stderr": "Native Lando can't approve the listed host access.\n  Could not verify the host agent socket and forwarding settings.\n    from .lando.yml, sshAgent\nUse the reference Lando CLI to review these settings.\n"
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let the app's services sign in with your SSH keys\n    They can sign in as you, but can't copy the keys.\n    from .lando.yml, sshAgent.mode\n",
+        "stderr": ""
+      }
+    }
+  },
+  "agent-declared": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "agent-forwarding",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "sshAgent",
+                "mode"
+              ],
+              "detail": [
+                "Let the app's services sign in with your SSH keys",
+                "  They can sign in as you, but can't copy the keys.",
+                "  This uses the agent at $ROOT/agent.sock."
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let the app's services sign in with your SSH keys\n    They can sign in as you, but can't copy the keys.\n    This uses the agent at $ROOT/agent.sock.\n    from .lando.yml, sshAgent.mode\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "agent-forwarding",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "sshAgent",
+                "mode"
+              ],
+              "detail": [
+                "Let the app's services sign in with your SSH keys",
+                "  They can sign in as you, but can't copy the keys.",
+                "  This uses the agent at $ROOT/agent.sock."
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let the app's services sign in with your SSH keys\n    They can sign in as you, but can't copy the keys.\n    This uses the agent at $ROOT/agent.sock.\n    from .lando.yml, sshAgent.mode\n",
+        "stderr": ""
       }
     }
   },

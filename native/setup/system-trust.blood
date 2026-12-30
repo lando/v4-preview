@@ -152,9 +152,11 @@ fn trust_manual(offer: TrustOffer) -> str {
     "sudo install -m 0644 ${quote_trust_word(offer.path)} ${quote_trust_word(trust_anchor(offer.store))} && sudo ${std.text.join(refresh, " ")}"
 }
 
-pub fn skipped_trust(offer: TrustOffer) -> (str, str, str) {
-    (TRUST_ID.clone(), "Lando skipped this change: $TRUST_SUMMARY. ${trust_reason(offer)}",
-        "To apply it, rerun `lando setup` in a terminal and approve it, or run `${trust_manual(offer)}` yourself.")
+pub struct SkippedTrustNotice { pub id: str, pub message: str, pub remediation: str }
+
+pub fn trust_skipped_notice(offer: TrustOffer) -> SkippedTrustNotice {
+    SkippedTrustNotice { id: TRUST_ID.clone(), message: "Lando skipped this change: ${TRUST_SUMMARY}. ${trust_reason(offer)}",
+        remediation: "To apply it, rerun `lando setup` in a terminal and approve it, or run `${trust_manual(offer)}` yourself." }
 }
 
 pub fn trust_preview(offer: TrustOffer, interaction: RouterInteraction) -> str {
@@ -162,11 +164,10 @@ pub fn trust_preview(offer: TrustOffer, interaction: RouterInteraction) -> str {
     let details = Map.new<str, str>()
     details.insert("anchor", anchor.clone())
     if offer.digest is .Some(hash) { details.insert("sha256", hash.clone()) }
-    let manual = trust_manual(offer)
     std.json.encode(TrustPreview {
         change: TrustView {
-            id: TRUST_ID.clone(), summary: TRUST_SUMMARY.clone(), reason: trust_reason(offer), details, manual,
-            steps: trust_steps(offer),
+            id: TRUST_ID.clone(), summary: TRUST_SUMMARY.clone(), reason: trust_reason(offer), details,
+            steps: trust_steps(offer), manual: trust_manual(offer),
             undo: trust_undo(offer.store),
         },
         approval: trust_decision(interaction),

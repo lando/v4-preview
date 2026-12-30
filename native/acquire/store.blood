@@ -63,7 +63,7 @@ priv fn absolute_roots(store: Store) -> bool {
 
 priv fn sources_root(store: Store) -> str needs { std.sys.Fs } fails { Failure } {
     if !absolute_roots(store) { fail .Cache }
-    std.sys.Fs.make_dir_all(store.user_cache_root) ?? fail .Cache
+    state.make_dirs(store.user_cache_root) ?? fail .Cache
     let sources = std.path.join(store.user_cache_root, "sources")
     directory(sources, 0o755)?
     std.sys.Fs.resolve(sources) ?? fail .Cache
@@ -80,7 +80,7 @@ priv fn prepare(store: Store, kind: Kind, id: str) -> Entry
     if !hex_id(id, if kind == .Git { 40 } else { 64 }) { fail .InvalidLocator }
     let leases = prepare_source_leases(store)?
     let root = std.path.parent(leases) ?? fail .Cache
-    std.sys.Fs.make_dir_all(store.user_data_root) ?? fail .Cache
+    state.make_dirs(store.user_data_root) ?? fail .Cache
     let locks = std.path.join(store.user_data_root, "operation-locks")
     directory(locks, 0o700)?
     let name = match kind { .File => "file", .Archive => "archive", .Git => "git" }
@@ -214,7 +214,7 @@ priv fn publish(e: Entry, source: str, index: Option<Index>) -> Snapshot
 
 priv fn cleanup(path: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree(path) ?? () }
 
-priv fn acquire_input(input: Input, kind: Kind) -> Snapshot
+priv fn acquire_input(input: Input, kind: Kind, retry: bool, history: view std.cell.Cell<fetch.RetryHistory>) -> Snapshot
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, fetch.Downloader }
     fails { Failure } {
     let url = std.url.parse(input.url) ?? fail .InvalidLocator
@@ -231,13 +231,13 @@ priv fn acquire_input(input: Input, kind: Kind) -> Snapshot
     if input.offline { fail .OfflineMiss }
     let stage = std.path.join(e.stage, "entry")
     let tree = std.path.join(stage, "tree")
-    std.sys.Fs.make_dir_all(tree) ?? fail .Cache
+    state.make_dirs(tree) ?? fail .Cache
     let download = fetch.Download {
         url: input.url.clone(), sha256: e.id.clone(), trust: input.trust.clone(), control: input.control,
-        size: input.size, retry: input.retry,
         directory: if kind == .File { tree.clone() } else { e.stage.clone() }, filename: "file",
+        size: input.size, retry,
     }
-    let blob = match try fetch.Downloader.download(download) {
+    let blob = match try fetch.Downloader.download_observed(download, history) {
         .Ok(v) => v,
         .Err(.Checksum) => fail .ChecksumMismatch,
         .Err(error) => fail .FetchFailed(error),
@@ -250,8 +250,11 @@ pub layer Sources.Live: Sources needs {
     std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, fetch.Downloader,
     std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.TlsRoots
 } {
-    fn file(input: Input) -> Snapshot fails { Failure } { acquire_input(input, .File)? }
-    fn archive(input: Input) -> Snapshot fails { Failure } { acquire_input(input, .Archive)? }
+    fn file(input: Input) -> Snapshot fails { Failure } { acquire_input(input, .File, false, std.cell.Cell.new(fetch.RetryHistory {}))? }
+    fn archive(input: Input) -> Snapshot fails { Failure } { acquire_input(input, .Archive, false, std.cell.Cell.new(fetch.RetryHistory {}))? }
+    fn archive_retrying(input: Input, history: view std.cell.Cell<fetch.RetryHistory>) -> Snapshot fails { Failure } {
+        acquire_input(input, .Archive, true, history)?
+    }
     fn exact_npm(input: ExactNpm) -> Snapshot fails { Failure } { npm(input)? }
     fn git(input: Git) -> Snapshot fails { Failure } { git_snapshot(input)? }
     fn release(move snapshot: Snapshot) {

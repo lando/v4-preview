@@ -1,0 +1,72 @@
+namespace ops
+
+test "open prefers the HTTPS route and only substitutes a single wildcard label" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
+        let (_, desired) = planned("open-host", DATABASE_APP)?
+        let record = plan.applied_record(desired, .None)
+        record.routes[0].hostname = "*.shop.test"
+        record.routes[0].scheme = .Both
+        let web = WebView { record, serving: true }
+        for protocol in ["http", "https"] {
+            web.addresses.push(WebAddress {
+                service: "web", host: "*.shop.test", active: true, protocol: protocol.clone(),
+                prefix: .Some(""), port: 8443, endpoint: .{ port: 3000, transport: "tcp", names: ["web"], primary: true },
+            })
+        }
+        let chosen = open_addresses(web, OpenSelection { hostname: .Some("Docs.shop.test") })?
+        assert chosen.len() == 1 && chosen[0].url() == "https://docs.shop.test:8443"
+        for host in ["a.b.shop.test", "shop.test"] {
+            assert (try open_addresses(web, OpenSelection { hostname: .Some(host.clone()) })) is .Err(.Web(_))
+        }
+    }
+}
+
+test "check excludes parked services and rejects partially unknown selections" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
+        let (_, desired) = planned("web-check", DATABASE_APP)?
+        let web = WebView { record: plan.applied_record(desired, .None), addresses: [
+            .{ service: "web", host: "localhost", port: 8080, protocol: "http", active: true,
+                endpoint: .{ port: 3000, transport: "tcp", names: ["web"], primary: true } },
+        ] }
+        let key = "http:web:http://localhost:8080/"
+        assert select_checks(web, [key.clone()], { text => text.clone() })?.targets.len() == 1
+        assert (try select_checks(web, [key.clone(), "unknown"], { text => text.clone() })) is .Err(.Web(_))
+        web.parked.push("web")
+        assert select_checks(web, [], { text => text.clone() })?.targets.is_empty()
+    }
+}
+
+layer LocalTunnel: TunnelProvider {
+    fn id() -> Option<str> { .Some("local") }
+    fn start(request: TunnelStart) -> Result<TunnelSession, Failure> {
+        let .Service { service, port } = request.target else { return .Err(invalid_tunnel()) }
+        if service != "web" || port != 3000 { return .Err(invalid_tunnel()) }
+        .Ok(TunnelSession {
+            id: "one", app: request.app.id.clone(), provider: "local", status: "starting", detached: request.detached,
+            target: std.json.Value.parse("{\"_tag\":\"service\",\"service\":\"web\",\"port\":3000}") ?? return .Err(invalid_tunnel()),
+            public_url: .Some("https://share.invalid"), started_at: "2026-01-01T00:00:00Z",
+        })
+    }
+    fn list(_app: str) -> Result<Vec<TunnelSession>, Failure> { .Ok([]) }
+    fn stop(id: str, _force: bool) -> Result<(), Failure> {
+        if id == "one" { .Ok(()) } else { .Err(invalid_tunnel()) }
+    }
+}
+
+test "detached shares survive an empty provider listing until stopped; foreground shares retire on return" {
+    provide { LocalTunnel, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
+        let (paths, app) = planned("share", DATABASE_APP)?
+        let target = tunnel_target(app, .Some("web:3000"))?
+        let request = TunnelStart { app, target, detached: true }
+        let artifact = "${paths.roots.user_data_root}/run/tunnels/one.json"
+        let session = start_tunnel(paths, "local", request)?
+        assert std.sys.Fs.exists(artifact)?
+        let live = update_tunnels(paths, .Reconcile([]))?
+        assert live.len() == 1 && live[0].status == "ready" && live[0].public_url == .Some("https://share.invalid")
+        stop_tunnel(paths, session.id, false)?
+        assert !std.sys.Fs.exists(artifact)?
+        request.detached = false
+        let _ = start_tunnel(paths, "local", request)?
+        assert update_tunnels(paths, .Reconcile([]))?.is_empty()
+    }
+}

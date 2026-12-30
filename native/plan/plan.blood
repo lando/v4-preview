@@ -16,6 +16,12 @@ pub fn encode_artifact(value: Artifact) -> str { encode_wire(value) }
 
 pub fn encode_build_secret(value: BuildSecretPlan) -> str { encode_wire(value) }
 
+pub fn decode_build_step(text: str) -> ServiceBuildStep fails { DecodeError } {
+    decode_wire<ServiceBuildStep>(text)?
+}
+
+pub fn encode_build_acquisition(value: ServiceBuildAcquisition) -> str { encode_wire(value) }
+
 priv fn encode_wire<T: Wire>(value: T) -> str {
     let w = std.json.Writer.new()
     Wire.write(value, mut w)

@@ -1,0 +1,52 @@
+namespace setup
+
+pub struct BundleDownload {
+    pub filename: str,
+    pub origin: str,
+    pub reason: fetch.Failure,
+    pub retries: Vec<fetch.Failure>,
+    pub duration_ms: u64,
+}
+
+pub struct DownloadObservation {
+    pub reason: str,
+    pub code: Option<str> = .None,
+    pub description: str,
+}
+
+pub fn observe_download_failure(error: fetch.Failure) -> DownloadObservation {
+    match error {
+        .DnsTemporary => DownloadObservation { reason: "dns-temporary", code: .Some("EAI_AGAIN"), description: "DNS resolution temporarily failed (EAI_AGAIN)" },
+        .HostNotFound => DownloadObservation { reason: "host-not-found", code: .Some("ENOTFOUND"), description: "the host could not be resolved (ENOTFOUND)" },
+        .ConnectionRefused => DownloadObservation { reason: "connection-refused", code: .Some("ECONNREFUSED"), description: "the connection was refused (ECONNREFUSED)" },
+        .ConnectionReset => DownloadObservation { reason: "connection-reset", code: .Some("ECONNRESET"), description: "the connection was reset (ECONNRESET)" },
+        .NetworkUnreachable => DownloadObservation { reason: "network-unreachable", code: .Some("ENETUNREACH"), description: "the network was unreachable (ENETUNREACH)" },
+        .Timeout => DownloadObservation { reason: "timeout", description: "the download timed out" },
+        .Status(code) => DownloadObservation { reason: "http-status", description: "the origin returned HTTP $code" },
+        .TlsHandshake => DownloadObservation { reason: "tls-handshake", description: "TLS negotiation failed" },
+        .MissingCustomCa | .CertificateInvalid => DownloadObservation { reason: "trust", description: "TLS trust verification failed" },
+        .ProxyAuthentication => DownloadObservation { reason: "trust", description: "the proxy requires authentication" },
+        .ProxyTunnelRefused => DownloadObservation { reason: "trust", description: "the proxy refused the connection" },
+        .RedirectForbidden | .RedirectLoop | .Downgrade => DownloadObservation { reason: "redirect", description: "the redirect was refused" },
+        _ => DownloadObservation { reason: "transport", description: "the transport failed" },
+    }
+}
+
+pub fn BundleDownload.message(value: BundleDownload) -> str {
+    let reason = observe_download_failure(value.reason)
+    let attempts = value.retries.len() + 1
+    let retry = if attempts == 1 { "" } else { " Gave up after $attempts attempts." }
+    "Couldn't download ${value.filename} from ${value.origin}: ${reason.description}.$retry"
+}
+
+pub fn BundleDownload.remediation(value: BundleDownload) -> str {
+    match value.reason {
+        .DnsTemporary | .ConnectionReset | .NetworkUnreachable | .Timeout =>
+            "Check the network, VPN, or proxy (HTTPS_PROXY or outboundProxy).",
+        .HostNotFound | .ConnectionRefused =>
+            "Couldn't reach ${value.origin} or the proxy; check DNS, VPN, and proxy settings (HTTPS_PROXY or outboundProxy).",
+        .TlsHandshake =>
+            "A proxy or firewall may be intercepting HTTPS; set HTTPS_PROXY or outboundProxy if your network requires a proxy.",
+        _ => "Inspect the transport failure for ${value.origin} (DNS, TLS, proxy, or connectivity).",
+    }
+}
