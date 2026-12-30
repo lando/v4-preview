@@ -30,7 +30,7 @@ priv fn issue_location(w: ConfigWrite, candidate: Candidate, doc: landofile.Docu
     .Some((source.clone(), mark))
 }
 
-priv fn missing_dockerfile(build: std.json.Value, root: str) -> Option<str> needs { std.sys.Fs } {
+fn missing_dockerfile(build: std.json.Value, root: str) -> Option<str> needs { std.sys.Fs } {
     let context = (build.get("context") ?? .Null).as_str() ?? return .None
     if (try build.get("dockerfile_inline")).is_ok() || std.path.is_abs(context) { return .None }
     let folder = (try std.sys.Fs.resolve(std.path.join(root, context))).ok() ?? return .None

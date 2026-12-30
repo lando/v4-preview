@@ -308,7 +308,7 @@ priv fn shell_word(text: str) -> str {
     "'${text.replace("'", "'\\''")}'"
 }
 
-priv fn normalize_path(path: str) -> str {
+pub fn normalize_path(path: str) -> str {
     let parts: Vec<str> = []
     let absolute = path.starts_with("/")
     for part in path.split("/") {
