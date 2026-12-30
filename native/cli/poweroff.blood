@@ -115,7 +115,7 @@ priv fn unreadable_scratch(paths: state.Paths, reason: str) -> ops.PoweroffFailu
 
 /// Delete the scratch apps that were approved, or all of them without a list. Returns how many stay.
 priv fn poweroff_scratch(paths: state.Paths, observed: Vec<ops.PoweroffTarget>, approved: Option<Vec<ScratchTarget>>, keep: bool,
-    token: provider_runtime.CancelToken, mut apps: Vec<PoweredOffApp>, mut failures: Vec<ops.PoweroffFailure>) -> u64
+    token: provider_runtime.CancelToken, mut apps: Vec<PoweredOffApp>, mut failures: Vec<ops.PoweroffFailure>, mut warnings: Vec<ops.Warning>) -> u64
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix,
         engineapi.UnixConnector, std.os.Libc, state.StateHost } fails { ops.Failure } {
     let found = scratch_targets(paths, observed)
@@ -129,9 +129,10 @@ priv fn poweroff_scratch(paths: state.Paths, observed: Vec<ops.PoweroffTarget>, 
         }
         if !wanted { kept += 1; continue }
         match try ops.destroy_scratch(target.app.appId, ops.ScratchDestroy { version: version(), cancel: token, reason: .Poweroff }) {
-            .Ok(handle) => {
+            .Ok(done) => {
                 let app = poweroff_app(target.app, "destroyed")
-                app.appRoot = handle.app.root.clone()
+                app.appRoot = done.value.app.root.clone()
+                for warning in done.warnings { warnings.push(warning.clone()) }
                 apps.push(app)
             },
             .Err(.Cancelled) => fail .Cancelled,
@@ -240,7 +241,7 @@ fn poweroff_command(inv: Invocation) -> support.Response
             .Err(error) => failures.push(target.failure(error.tag(), error.message(), error.remediation())),
         }
     }
-    match try poweroff_scratch(paths, inventory.scratches, approved, is_set(input, "keep-scratch"), token, mut result.apps, mut failures) {
+    match try poweroff_scratch(paths, inventory.scratches, approved, is_set(input, "keep-scratch"), token, mut result.apps, mut failures, mut warnings) {
         .Ok(kept) => result.keptScratchApps = kept,
         .Err(error) => return ops_failure(POWER_OFF, error, "", inv),
     }
