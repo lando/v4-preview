@@ -96,8 +96,9 @@ fn unknown_global_service(command: str, name: str, move known: Vec<str>) -> Fail
         return .Tooling { message: "$tool: service $name is not in the global app plan.",
             remediation: "Add service $name to the Landofile, or pick an existing service name.", tool }
     }
+    let fix = if command == "info" { "Use one of the available services ($list)." } else { "Example: lando global:$command --service ${known[0]}" }
     .Tooling { message: "$tool: service $name is not in the global app plan (available: $list).",
-        remediation: "Use one of the available services ($list).", tool }
+        remediation: fix, tool }
 }
 
 /// How far the global app can be observed right now.

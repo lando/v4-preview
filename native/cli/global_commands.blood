@@ -58,146 +58,99 @@ fn observed_global(id: str, inv: Invocation) -> support.Response
     match outcome { .Ok((payload, text)) => completed(id, payload, text, [], inv), .Err(error) => ops_failure(id, error, "", inv) }
 }
 
-fn start_payload(data: globalapp.LifecycleStartData) -> (str, str, Vec<str>) {
-    let ordered = Vec.new<str>()
-    let names = globalapp.plan_service_names(data.plan.clone())
-    for name in names.clone() {
-        if data.outcome.services.contains(name.clone()) { ordered.push(name.clone()) }
-    }
-    let payload = "{\"app\":\"global\",\"servicesStarted\":${globalapp.started_services_json(data.clone(), ordered.clone(), [])}}"
-    let text = globalapp.start_text(data, ordered.clone())
-    (payload, text, ordered)
-}
-
-fn global_start(inv: Invocation) -> support.Response needs { std.sys.Stdio, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
+fn global_start(inv: Invocation) -> support.Response
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, engineapi.UnixConnector,
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
     let id = "meta:global:start"
-    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
-    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
-    let input = parse_command(spec, inv.rest)
-    let requested = input.values("service")
-    let ctx = match global_runtime_context() {
-        .Ok(value) => value,
-        .Err(error) => return installation_root_failure(id, inv, error),
+    let spec = load_spec(id) ?? return not_implemented(id, inv)
+    if refused_output(id, spec, inv) is .Some(refusal) { return refusal }
+    let ctx = match global_runtime_context() { .Ok(value) => value, .Err(error) => return installation_root_failure(id, inv, error) }
+    match provide { AppImageProgress } { try ops.global_start(ctx, parse_command(spec, inv.rest).values("service")) } {
+        .Ok(done) => completed(id, std.json.encode(done.value), start_line("ready", done.value), done.warnings, inv),
+        .Err(error) => ops_failure(id, error, "", inv),
     }
-    let data = match provide { AppImageProgress } { globalapp.start_global_app(ctx, requested, Option.None) } {
-        .Ok(value) => value,
-        .Err(error) => return global_error_response(id, inv, error),
-    }
-    let (payload, text, _ordered) = start_payload(data)
-    global_result(id, inv, payload, text, ["app", "servicesStarted", "credentialChanges"])
 }
 
-fn global_stop(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
-    let id = "meta:global:stop"
-    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
-    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
-    let input = parse_command(spec, inv.rest)
-    let requested = input.values("service")
-    let ctx = match global_runtime_context() {
-        .Ok(value) => value,
-        .Err(error) => return installation_root_failure(id, inv, error),
-    }
-    let data = match globalapp.stop_global_app(ctx, requested, Option.None) {
-        .Ok(value) => value,
-        .Err(error) => return global_error_response(id, inv, error),
-    }
-    let payload = globalapp.stop_json(data.clone())
-    let text = globalapp.stop_text(data)
-    global_result(id, inv, payload, text, ["app", "outcome", "materialized", "servicesStopped", "containers", "shutdownObservations"])
-}
-
-fn global_restart(inv: Invocation) -> support.Response needs { std.sys.Stdio, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
+fn global_restart(inv: Invocation) -> support.Response
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, engineapi.UnixConnector,
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
     let id = "meta:global:restart"
-    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
-    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
-    let ctx = match global_runtime_context() {
-        .Ok(value) => value,
-        .Err(error) => return installation_root_failure(id, inv, error),
+    let spec = load_spec(id) ?? return not_implemented(id, inv)
+    if refused_output(id, spec, inv) is .Some(refusal) { return refusal }
+    let ctx = match global_runtime_context() { .Ok(value) => value, .Err(error) => return installation_root_failure(id, inv, error) }
+    match provide { AppImageProgress } { try ops.global_restart(ctx) } {
+        .Ok(done) => completed(id, std.json.encode(done.value), start_line("restarted", done.value), done.warnings, inv),
+        .Err(error) => ops_failure(id, error, "", inv),
     }
-    let data = match provide { AppImageProgress } { globalapp.restart_global_app(ctx, []) } {
-        .Ok(value) => value,
-        .Err(error) => return global_error_response(id, inv, error),
-    }
-    let (payload, text, _ordered) = start_payload(data)
-    global_result(id, inv, payload, text, ["app", "servicesStarted", "credentialChanges"])
 }
 
-fn global_confirmation_error(id: str, inv: Invocation, steps: Vec<str>, reason: str, extra_fields: Vec<(str, str)>) -> support.Response {
-    let payload = "{\"_tag\":\"CommandConfirmationError\",\"message\":\"This command requires confirmation, but Lando could not present the prompt.\",\"remediation\":\"Re-run where the prompt can be displayed, or pass --yes to skip it.\",\"steps\":${std.json.encode(steps.clone())},\"reason\":${std.json.encode(reason.clone())},\"commandId\":${std.json.encode(id.clone())},\"flag\":\"yes\"}"
-    if inv.format == "json" {
-        return support.Response { text: support.envelope(id, false, payload), status: 1 }
-    }
-    let body = "This command requires confirmation, but Lando could not present the prompt.\n  ↳ Re-run where the prompt can be displayed, or pass --yes to skip it.\ncode: CommandConfirmationError\ncommandId: ${id}\nflag: yes"
-    support.failure(body, 1)
-}
-
-fn confirmation_required(inv: Invocation, input: CommandInput) -> bool {
-    input.values("yes").is_empty() || input.values("yes")[0] != "true"
-}
-
-fn rebuild_steps(ctx: globalapp.EnsureRuntimeContext) -> Vec<str> needs { std.sys.Clock, std.sys.Fs, std.sys.Env, state.StateHost } {
-    let steps = Vec.new<str>()
-    match globalapp.build_global_plan(globalapp.plan_input(ctx)) {
-        .Ok(data) => {
-            let decoded: Option<plan.AppPlan> = try { .Some(plan.decode(data.plan_json)?) } catch { plan.DecodeError { .. } => Option.None }
-            match decoded {
-                .Some(value) => for name in globalapp.plan_service_names(value.topology()) {
-                    steps.push("Delete and recreate the ${name} container.".clone())
-                },
-                .None => {},
-            }
-        },
-        .Err(_) => {},
-    }
-    steps
-}
-
-fn global_rebuild(inv: Invocation) -> support.Response needs { std.sys.Stdio, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
+fn global_rebuild(inv: Invocation) -> support.Response
+    needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, engineapi.UnixConnector,
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
     let id = "meta:global:rebuild"
-    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
-    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    let spec = load_spec(id) ?? return not_implemented(id, inv)
+    if refused_output(id, spec, inv) is .Some(refusal) { return refusal }
     let input = parse_command(spec, inv.rest)
-    let ctx = match global_runtime_context() {
-        .Ok(value) => value,
-        .Err(error) => return installation_root_failure(id, inv, error),
+    let ctx = match global_runtime_context() { .Ok(value) => value, .Err(error) => return installation_root_failure(id, inv, error) }
+    let done = provide { AppImageProgress } { try {
+        let names = if is_set(input, "yes") { [] } else { ops.global_rebuild_targets(ctx)? }
+        if !names.is_empty() { confirm_lifecycle(id, [("Delete and recreate the $name container.") for name in names], rebuild_question(names), input, inv)? }
+        ops.global_rebuild(ctx)?
+    } }
+    match done {
+        .Ok(rebuilt) => {
+            let shown = ops.StartResult { app: rebuilt.value.app.clone(), services_started: rebuilt.value.services_rebuilt.clone() }
+            let text = if shown.services_started.is_empty() { "rebuilt: ${shown.app} - no services" } else { start_line("rebuilt", shown) }
+            completed(id, std.json.encode(rebuilt.value), text, rebuilt.warnings, inv)
+        },
+        .Err(error) => ops_failure(id, error, "", inv),
     }
-    if confirmation_required(inv, input.clone()) {
-        return global_confirmation_error(id, inv, rebuild_steps(ctx), "non-interactive", [])
-    }
-    let data = match provide { AppImageProgress } { globalapp.rebuild_global_app(ctx) } {
-        .Ok(value) => value,
-        .Err(error) => return global_error_response(id, inv, error),
-    }
-    let ordered = Vec.new<str>()
-    for name in globalapp.plan_service_names(data.plan.clone()) {
-        if data.outcome.services.contains(name.clone()) { ordered.push(name.clone()) }
-    }
-    let payload = "{\"app\":\"global\",\"materialized\":${globalapp.flow_bool(data.materialized)},\"servicesRebuilt\":${globalapp.started_services_json(data.clone(), ordered.clone(), [])}}"
-    let text = globalapp.start_text(data, ordered)
-    global_result(id, inv, payload, text, ["app", "materialized", "servicesRebuilt", "credentialChanges"])
 }
 
-fn global_destroy(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
+fn rebuild_question(names: Vec<str>) -> str {
+    let one = names.len() == 1
+    "Rebuild global service${if one { "" } else { "s" }} ${and_words(names)}? ${if one { "Its container is" } else { "Their containers are" }} deleted and created again, so apps that use ${if one { "it lose it until it is" } else { "them lose them until they are" }} back. Files and logs kept only inside ${if one { "the container" } else { "those containers" }} are lost; named volumes are kept."
+}
+
+fn global_stop(inv: Invocation) -> support.Response
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
+        router.CertificateCrypto, router.RouteProof, state.StateHost } {
+    let id = "meta:global:stop"
+    let spec = load_spec(id) ?? return not_implemented(id, inv)
+    if refused_output(id, spec, inv) is .Some(refusal) { return refusal }
+    let ctx = match global_runtime_context() { .Ok(value) => value, .Err(error) => return installation_root_failure(id, inv, error) }
+    match try ops.global_stop(ctx, parse_command(spec, inv.rest).values("service")) {
+        .Ok(done) => {
+            let shown = ops.StopResult {
+                app: done.value.app.clone(), outcome: done.value.outcome.clone(), services_stopped: done.value.services_stopped.clone(),
+                containers: .Some(done.value.containers.clone()), shutdown_observations: done.value.shutdown_observations.clone(),
+            }
+            completed(id, std.json.encode(done.value), stop_line(shown), done.warnings, inv)
+        },
+        .Err(error) => ops_failure(id, error, "", inv),
+    }
+}
+
+fn global_destroy(inv: Invocation) -> support.Response
+    needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, engineapi.UnixConnector,
+        std.os.Libc, state.StateHost } {
     let id = "meta:global:destroy"
-    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
-    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    let spec = load_spec(id) ?? return not_implemented(id, inv)
+    if refused_output(id, spec, inv) is .Some(refusal) { return refusal }
     let input = parse_command(spec, inv.rest)
-    if confirmation_required(inv, input.clone()) {
-        return global_confirmation_error(id, inv, ["Delete the global Lando app's containers.", "Delete the global Lando app's networks."], "non-interactive", [])
+    let providers = input.values("provider")
+    let options = ops.GlobalDestroyOptions {
+        volumes: is_set(input, "volumes"), purge: is_set(input, "purge"),
+        provider: if providers.is_empty() { Option.None } else { Option.Some(providers[0].clone()) },
     }
-    let ctx = match global_runtime_context() {
-        .Ok(value) => value,
-        .Err(error) => return installation_root_failure(id, inv, error),
+    let steps = [("Delete the global Lando app's $item.") for item in options.deletes()]
+    let kept = if options.volumes || options.purge { "" } else { " Global data volumes are kept." }
+    if (try confirm_lifecycle(id, steps, "Delete the global Lando app's ${and_words(options.deletes())}?$kept", input, inv)) is .Err(error) {
+        return ops_failure(id, error, "", inv)
     }
-    let provider_values = input.values("provider")
-    let provider: Option<str> = if provider_values.is_empty() { Option.None } else { .Some(provider_values[0].clone()) }
-    let volumes = !input.values("volumes").is_empty() || !input.values("purge").is_empty()
-    let purge = !input.values("purge").is_empty()
-    let data = match globalapp.destroy_global_app(ctx, provider, volumes, purge) {
-        .Ok(value) => value,
-        .Err(error) => return global_error_response(id, inv, error),
+    let ctx = match global_runtime_context() { .Ok(value) => value, .Err(error) => return installation_root_failure(id, inv, error) }
+    match try ops.global_destroy(ctx, options) {
+        .Ok(done) => completed(id, std.json.encode(done.value), global_destroy_text(done.value), done.warnings, inv),
+        .Err(error) => ops_failure(id, error, "", inv),
     }
-    let payload = globalapp.destroy_json(data.clone())
-    let text = globalapp.destroy_text(data)
-    global_result(id, inv, payload, text, ["app", "outcome", "materialized", "servicesDestroyed", "dataVolumesRemoved", "cacheVolumesRemoved", "shutdownObservations", "builtImages"])
 }

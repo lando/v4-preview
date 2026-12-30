@@ -9,6 +9,8 @@ pub struct EnsureRuntimeContext {
     /// The Lando that builds images. Another version builds its own.
     pub version: str,
     pub cancel: provider_runtime.CancelToken = provider_runtime.CancelToken {},
+    /// Fetch and build every image again and replace every container.
+    pub refresh: bool = false,
 }
 
 pub fn runtime_ensure_context(paths: state.Paths, env: state.Env, version: str) -> EnsureRuntimeContext
@@ -142,6 +144,7 @@ pub fn open_global_engine(ctx: EnsureRuntimeContext, helper: Option<str>, applie
     let runtime = provider_runtime.Runtime.new(.Podman, ctx.paths.provider_socket_path,
         ctx.paths.roots.user_data_root, ctx.paths.roots.user_cache_root, helper, .None)
     runtime.core_version = ctx.version.clone()
+    runtime.refresh = ctx.refresh
     let expected: Option<provider_runtime.EngineIdentity> = match applied {
         .Some(record) => match record.engine_identity {
             .Some(found) => .Some(provider_runtime.EngineIdentity { fingerprint: found.fingerprint.clone(), endpoint: found.endpoint.clone() }),

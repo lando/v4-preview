@@ -9,6 +9,16 @@ pub enum EnsuredChange { Kept, Started, Created, Replaced }
 pub struct EnsuredService {
     pub name: str,
     pub change: EnsuredChange,
+    pub image: ImageUse,
+}
+
+/// Where a service's image came from: a registry, an earlier build or this one.
+@derive(Copy, Eq)
+pub enum ImageUse { Referenced, Reused, Built }
+
+fn image_use(image: RealizedImage) -> ImageUse {
+    if !(image.artifact.origin is .Some(.Build)) { return .Referenced }
+    if image.built { .Built } else { .Reused }
 }
 
 pub struct EnsureOutcome {
@@ -54,6 +64,8 @@ struct EnsureStep {
     /// The container there now.
     container: Option<str>,
     running: bool,
+    /// Its health check, if it has one, passes.
+    healthy: bool = true,
 }
 
 /// Start the services `prepared` holds and record them next to what the app
@@ -123,8 +135,8 @@ fn ensure_services(engine: CheckedEngine, locked: state.AppMutation, prepared: P
     for step in steps {
         let id = run_step(client, plan, step, control, mut trace)?
         // The record is what says a running service was seen ready, so one it does not describe is asked.
-        if !(step.change is .Kept) || !recorded { wait_service_ready(client, plan, step.service, id, control, mut trace)? }
-        outcome.services.push(EnsuredService { name: step.service.name.clone(), change: step.change })
+        if !(step.change is .Kept) || !recorded || !step.healthy { wait_service_ready(client, plan, step.service, id, control, mut trace)? }
+        outcome.services.push(EnsuredService { name: step.service.name.clone(), change: step.change, image: image_use(step.image) })
     }
     if !recorded { write_merged(locked, bucket, stored, merged)? }
     // From here the new containers are the known good ones. A previous one that
@@ -165,6 +177,7 @@ fn plan_step(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, 
     if inspect_container(client, name, control)? is .Some(found) {
         step.container = .Some(owned_container_id(verify_container_owned(plan, service.name, found)?))
         step.running = found.State is .Some(state) && state.Running
+        step.healthy = !(found.State is .Some(state) && state.Health is .Some(health) && health.Status != "healthy")
         step.change = if !created_from(found, step.identity) || client.runtime.refresh { .Replaced }
             else if step.running { .Kept } else { .Started }
     }
