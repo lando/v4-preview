@@ -192,7 +192,7 @@ fn uninstall(paths: state.Paths, input: CommandInput, inv: Invocation) -> suppor
     needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, state.StateHost,
         engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc, std.sys.Stdio, HostSignals } {
     if !input.values("forget-engine").is_empty() { return maintenance_failure(inv, "NativeUnsupportedError",
-        "Native uninstall cannot verify --forget-engine waivers.", "Use the complete Lando CLI to review engine claims.") }
+        "Native uninstall cannot verify --forget-engine waivers.", "Retry without --forget-engine.") }
     let undo = input.values("undo")
     let dry = input.values("dry-run") == ["true"]
     let confirm = input.values("yes") == ["true"]

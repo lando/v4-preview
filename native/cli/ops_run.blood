@@ -190,7 +190,7 @@ fn executed(id: str, request: ops.Request, input: CommandInput, inv: Invocation)
     }
     let keyboard = std.sys.Stdio.is_tty(0)
     if keyboard && std.sys.Stdio.is_tty(1) && !is_set(input, "no-interactive") {
-        std.sys.Stdio.eprintln("The native preview does not attach your keyboard to the command. Pipe its input, or use the complete Lando CLI.")
+        std.sys.Stdio.eprintln("The native preview does not attach your keyboard to the command. Pipe its input instead.")
     }
     let unreadable = false
     let unread = false

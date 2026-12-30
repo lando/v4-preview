@@ -106,7 +106,7 @@ fn bad_setting(name: str) -> GlobalError {
 pub fn unported(feature: str) -> GlobalError {
     GlobalError {
         tag: "NativeUnsupportedError", message: "$feature is not available for the global app in the native preview.",
-        remediation: "Use the complete Lando CLI.",
+        remediation: "This build cannot do this. If a setting asks for it, change or remove it, then retry.",
     }
 }
 

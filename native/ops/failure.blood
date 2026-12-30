@@ -137,7 +137,7 @@ pub fn Failure.message(failure: Failure) -> str {
 
 pub fn Failure.remediation(failure: Failure) -> str {
     match failure {
-        .NotPorted { .. } => "Use the complete Lando CLI.",
+        .NotPorted { .. } => "This build cannot do this. If an option or setting asks for it, change or remove it, then retry.",
         .LandofileNotFound { cwd, stopped_at, marker } => if marker {
             "Run `lando init` in $cwd, or move/remove the .lando.stop at $stopped_at to search above it."
         } else { "Run `lando init` in $cwd to create an app." },
