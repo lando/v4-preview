@@ -49,12 +49,17 @@ fn merge_record(recorded: Option<state.Json>, desired: state.Json) -> state.Json
     let kept = [field.key.clone() for field in members(prior.get("services")) if !selected.contains(field.key)]
     if kept.is_empty() { return desired.clone() }
     let (routes, desired_slots, prior_slots) = merge_routes(prior, desired, kept)?
+    // Commands list services in recorded order, so one that was there keeps its place.
     let services = Vec.new<state.Field>()
-    for field in members(desired.get("services")) {
-        services.push(state.Field { key: field.key.clone(), value: point_routes(field.value, desired_slots) })
-    }
     for field in members(prior.get("services")) {
-        if kept.contains(field.key) { services.push(state.Field { key: field.key.clone(), value: point_routes(field.value, prior_slots) }) }
+        let applied: Option<state.Json> = if kept.contains(field.key) { Option.None } else { desired.get_path(["services", field.key.clone()]) }
+        services.push(state.Field { key: field.key.clone(), value: match applied {
+            .Some(value) => point_routes(value, desired_slots), .None => point_routes(field.value, prior_slots),
+        } })
+    }
+    for field in members(desired.get("services")) {
+        if services.any({ placed => placed.key == field.key }) { continue }
+        services.push(state.Field { key: field.key.clone(), value: point_routes(field.value, desired_slots) })
     }
     let merged = desired.put_path(["services"], .Obj(services)).put_path(["routes"], .List(routes))
     merged = merged.put_path(["stores"], .List(merge_stores(prior, desired, kept)?))
@@ -229,6 +234,7 @@ test "a partial apply leaves every other service's record as it was" {
     assert elements(merged.get("stores")).len() == 1
     assert state.encode_json(record_at(merged, ["networking", "sharedNetworkMembership", "aliases"])) ==
         "{\"proxy\":[\"new\"],\"mail\":[\"mail.internal\"]}"
+    assert [field.key.clone() for field in members(merged.get("services"))] == ["mail", "proxy"]
 }
 
 test "a dropped route closes its slot and every reference follows" {

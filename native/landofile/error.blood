@@ -1,5 +1,13 @@
 namespace landofile
 
+/// Why the multi-file update boundary stopped a read.
+@derive(Eq, Show, std.Json)
+pub struct Transaction {
+    pub reason: str,
+    pub path: str = "",
+    pub detail: str = "",
+}
+
 @derive(Eq, Show, std.Json)
 pub struct Error {
     pub tag: str,
@@ -11,6 +19,7 @@ pub struct Error {
     pub line: u64 = 0,
     pub column: u64 = 0,
     pub expression: str = "",
+    pub transaction: Option<Transaction> = .None,
 }
 
 pub fn Error.from_config(err: config.Diagnostic) -> Error {
@@ -57,7 +66,7 @@ pub fn Error.unsupported(file: str, path: str, message: str) -> Error {
     Error {
         tag: "Unsupported",
         message: message.clone(),
-        remediation: "Use the TypeScript implementation for this feature.",
+        remediation: "Change or remove this setting, then retry. This build does not support it.",
         path: path.clone(),
         file: file.clone(),
         layer: "canonical",

@@ -197,6 +197,7 @@ pub struct Issue {
     pub tag: str = "",
     pub message: str = "",
     pub reason: str = "",
+    pub rule: str = "",
     pub kind: Option<ValidationKind> = .None,
     pub suggestion: str = "",
     pub path: Vec<PathPart> = [],

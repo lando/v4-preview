@@ -1,0 +1,221 @@
+namespace ui
+
+// Comments, blank lines and key order that an authored file gives a converted one, by path.
+pub struct YamlNotes {
+    pub above: Vec<str> = [],
+    pub below: Vec<str> = [],
+    pub inline: Option<str> = .None,
+    // Set only when the authored key places the written one.
+    pub order: Option<u64> = .None,
+}
+
+pub struct YamlLayout {
+    notes: Map<str, YamlNotes> = Map.new<str, YamlNotes>(),
+    placed: u64 = 0,
+    root_spaced: bool = false,
+}
+
+pub fn yaml_layout() -> YamlLayout { YamlLayout {} }
+
+// Encoded keys never hold a line break, so it separates the steps of a path.
+pub fn yaml_key_path(parent: str, key: str) -> str { "$parent\n${std.json.encode(key)}" }
+pub fn yaml_item_path(parent: str, index: u64) -> str { "$parent\n$index" }
+
+pub fn YamlLayout.add(mut layout: YamlLayout, path: str, notes: YamlNotes, places: bool) {
+    let held = YamlNotes {}
+    if layout.notes.get_cloned(path) is .Some(known) { held = known }
+    for line in notes.above { held.above.push(line.clone()) }
+    for line in notes.below { held.below.push(line.clone()) }
+    if notes.inline.clone() is .Some(line) {
+        if held.inline.is_some() { held.above.push(line) } else { held.inline = .Some(line) }
+    }
+    if places && held.order.is_none() {
+        held.order = .Some(layout.placed)
+        layout.placed += 1
+    }
+    if held.above.get_cloned(0) == .Some("") && path.split("\n").len() == 2 { layout.root_spaced = true }
+    layout.notes.insert(path.clone(), held)
+}
+
+priv fn YamlLayout.at(layout: YamlLayout, path: str) -> YamlNotes {
+    if layout.notes.get_cloned(path) is .Some(notes) { return notes }
+    YamlNotes {}
+}
+
+priv fn YamlNotes.commented(notes: YamlNotes) -> bool {
+    notes.inline.is_some() || (notes.above.any { line => !line.is_empty() }) || (notes.below.any { line => !line.is_empty() })
+}
+
+priv struct LayoutWriter {
+    lines: Vec<str> = [],
+    layout: YamlLayout,
+    redactor: Option<Redactor>,
+}
+
+priv fn LayoutWriter.comment(w: LayoutWriter, line: str) -> str {
+    if w.redactor is .Some(redactor) { redactor.text(line) } else { line.clone() }
+}
+
+priv fn LayoutWriter.suffix(w: LayoutWriter, notes: YamlNotes) -> str {
+    if notes.inline is .Some(line) { " ${w.comment(line)}" } else { "" }
+}
+
+priv fn LayoutWriter.block(mut w: LayoutWriter, lines: Vec<str>, pad: str) {
+    for line in lines {
+        if !line.is_empty() { w.lines.push("$pad${w.comment(line)}") }
+        else if w.lines.len() > 0 && !w.lines[w.lines.len() - 1].is_empty() { w.lines.push("") }
+    }
+}
+
+priv fn yaml_nested(value: std.json.Value) -> bool {
+    match value {
+        .Str(text) => text.contains("\n"),
+        .List(_) | .Object { .. } => value.len() > 0,
+        _ => false,
+    }
+}
+
+// Maps whose key order means something stay as built.
+priv fn yaml_ordered_map(path: str) -> bool {
+    let parts = path.split("\n")
+    parts.len() == 4 && parts[1] == "\"services\"" && parts[3] == "\"depends_on\"" ||
+        parts.len() == 4 && parts[1] == "\"tooling\"" && (parts[3] is "\"flags\"" | "\"args\"")
+}
+
+priv struct YamlMember { key: str, value: std.json.Value, order: Option<u64> }
+
+priv fn LayoutWriter.members(w: LayoutWriter, value: std.json.Value, path: str) -> Vec<YamlMember> fails { YamlError } {
+    let .Object { keys, values } = value else { return [] }
+    if keys.len() != values.len() { fail YamlError { message: "YAML requires matching object keys and values." } }
+    let authored: Vec<YamlMember> = []
+    let added: Vec<YamlMember> = []
+    let ordered = yaml_ordered_map(path)
+    for i in 0..keys.len() {
+        let order = w.layout.at(yaml_key_path(path, keys[i])).order
+        let member = YamlMember { key: keys[i].clone(), value: values[i].clone(), order }
+        if ordered || order.is_some() { authored.push(member) } else { added.push(member) }
+    }
+    if ordered { return authored }
+    authored.sort_by({ a, b => (a.order ?? 0).cmp(b.order ?? 0) })
+    added.sort_by({ a, b => a.key.cmp(b.key) })
+    // Added one-line values join the authored ones before the first nested value; added nested values go last.
+    let split = authored.find_index { member => yaml_nested(member.value) } ?? authored.len()
+    let out: Vec<YamlMember> = []
+    for i in 0..split { out.push(authored[i].clone()) }
+    for member in added { if !yaml_nested(member.value) { out.push(member.clone()) } }
+    for i in split..authored.len() { out.push(authored[i].clone()) }
+    for member in added { if yaml_nested(member.value) { out.push(member.clone()) } }
+    out
+}
+
+priv fn LayoutWriter.map(mut w: LayoutWriter, value: std.json.Value, pad: str, path: str) fails { YamlError } {
+    for member in w.members(value, path)? { w.entry(member, pad, path)? }
+}
+
+priv fn LayoutWriter.entry(mut w: LayoutWriter, member: YamlMember, pad: str, path: str) fails { YamlError } {
+    let at = yaml_key_path(path, member.key)
+    let notes = w.layout.at(at)
+    if path.is_empty() && w.layout.root_spaced && notes.order.is_none() && yaml_nested(member.value) { w.block([""], pad) }
+    w.block(notes.above, pad)
+    w.member(member.value, "$pad${yaml_key(member.key)}:", pad, at, "")?
+}
+
+priv fn LayoutWriter.scalar(w: LayoutWriter, value: std.json.Value) -> str fails { YamlError } {
+    match value {
+        .Str(s) => if (w.redactor.is_some() && s == "[redacted]") || yaml_plain(s, false) { s.clone() } else { yaml_quote(s, false) },
+        .Number(_) => yaml_decimal(value)?,
+        _ => value.encode(),
+    }
+}
+
+// `pad` indents the member itself, so what is inside it goes two columns further.
+priv fn LayoutWriter.member(mut w: LayoutWriter, value: std.json.Value, prefix: str, pad: str, path: str, extra: str) fails { YamlError } {
+    if pad.len() > 512 { fail YamlError { message: "YAML nesting exceeds 256 levels." } }
+    let notes = w.layout.at(path)
+    let inline = "${w.suffix(notes)}$extra"
+    let nested = "$pad  "
+    match value {
+        .List(items) => {
+            if items.len() == 0 { w.lines.push("$prefix []$inline") }
+            else {
+                let commented = notes.below.any { line => !line.is_empty() }
+                for i in 0..items.len() { if w.layout.at(yaml_item_path(path, i)).commented() { commented = true } }
+                let compact: Option<str> = if commented { .None } else { yaml_compact_list(value, "$prefix ")? }
+                if compact is .Some(line) { w.lines.push("$prefix $line$inline") }
+                else {
+                    w.lines.push("$prefix$inline")
+                    for i in 0..items.len() { w.item(items[i], nested, yaml_item_path(path, i))? }
+                }
+            }
+        },
+        .Object { .. } => {
+            if value.len() == 0 { w.lines.push("$prefix {}$inline") }
+            else {
+                w.lines.push("$prefix$inline")
+                w.map(value, nested, path)?
+            }
+        },
+        .Str(text) => {
+            if yaml_block_text(text, nested) is .Some(block) {
+                let lines = block.split("\n")
+                w.lines.push("$prefix ${lines[0]}$inline")
+                for i in 1..lines.len() { w.lines.push(lines[i].clone()) }
+            } else { w.lines.push("$prefix ${w.scalar(value)?}$inline") }
+        },
+        _ => w.lines.push("$prefix ${w.scalar(value)?}$inline"),
+    }
+    let container = (value.is_object() || value.is_array()) && value.len() > 0
+    w.block(notes.below, if container { nested } else { pad.clone() })
+}
+
+priv fn LayoutWriter.item(mut w: LayoutWriter, value: std.json.Value, pad: str, path: str) fails { YamlError } {
+    let notes = w.layout.at(path)
+    w.block(notes.above, pad)
+    if value.is_array() { fail YamlError { message: "A Landofile list item cannot be a list." } }
+    if !value.is_object() { w.member(value, "$pad-", pad, path, "")?; return }
+    let members = w.members(value, path)?
+    let inner = "$pad  "
+    if members.is_empty() { w.lines.push("$pad- {}${w.suffix(notes)}") }
+    for i in 0..members.len() {
+        if i > 0 { w.entry(members[i], inner, path)?; continue }
+        let at = yaml_key_path(path, members[0].key)
+        w.block(w.layout.at(at).above, pad)
+        w.member(members[0].value, "$pad- ${yaml_key(members[0].key)}:", inner, at, w.suffix(notes))?
+    }
+    w.block(notes.below, if members.is_empty() { pad.clone() } else { inner })
+}
+
+// The document without its final newline.
+priv fn yaml_with_layout(value: std.json.Value, layout: YamlLayout, redactor: Option<Redactor>) -> str fails { YamlError } {
+    let w = LayoutWriter { layout: layout.clone(), redactor: redactor.clone() }
+    let document = layout.at("")
+    w.block(document.above, "")
+    if document.inline is .Some(line) { w.lines.push(w.comment(line)) }
+    // A blank line keeps a comment on the document from reading as one on the first key.
+    if !document.above.is_empty() || document.inline.is_some() { w.block([""], "") }
+    w.map(value, "", "")?
+    w.block(document.below, "")
+    while w.lines.len() > 0 && w.lines[w.lines.len() - 1].is_empty() { w.lines.truncate(w.lines.len() - 1) }
+    std.text.join(w.lines, "\n")
+}
+
+pub fn yaml_compact_document(value: std.json.Value, layout: YamlLayout) -> str fails { YamlError } {
+    yaml_with_layout(value, layout, .None)?
+}
+
+pub fn yaml_redacted_preview(redactor: Redactor, value: std.json.Value, layout: YamlLayout) -> str fails { YamlError } {
+    let .Ok(safe) = try redactor.landofile_preview(value) else {
+        fail YamlError { message: "Cannot safely redact the Landofile preview." }
+    }
+    yaml_with_layout(safe, layout, .Some(redactor.clone()))?
+}
+
+test "authored keys keep their order and added keys join them by shape" {
+    let value = std.json.Value.parse(r#"{"b":1,"a":{"x":1},"c":2,"n":{"y":[{"run":"x","as":"y"}]}}"#)?
+    let layout = yaml_layout()
+    layout.add(yaml_key_path("", "c"), YamlNotes { above: ["# about c"], inline: .Some("# end") }, true)
+    layout.add(yaml_key_path("", "a"), YamlNotes { above: [""] }, true)
+    layout.add(yaml_key_path(yaml_key_path("", "a"), "x"), YamlNotes { below: ["# last"] }, false)
+    assert yaml_compact_document(value, layout)? ==
+        "# about c\nc: 2 # end\nb: 1\n\na:\n  x: 1\n  # last\n\n\"n\":\n  \"y\":\n    - as: \"y\"\n      run: x"
+}

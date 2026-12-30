@@ -156,7 +156,8 @@ pub fn write_secret_file(path: str, content: str, mode: u32) -> Result<(), CaErr
 }
 
 pub fn chmod_path(path: str, mode: u32) -> bool needs { std.sys.Fs, std.os.Libc } {
-    if std.os.target() is .Windows { return true }
+    // std would only set the read-only flag there and report success.
+    if std.os.target() is .Windows { return false }
     let fd = match try std.sys.Fs.open(path, .Read) {
         .Ok(v) => v,
         .Err(_) => return false,
@@ -175,7 +176,9 @@ pub fn ensure_directory(path: str, mode: u32) -> Result<(), CaError> needs { std
         .Ok(_) => {},
         .Err(_) => return .Err(ca_error("Unable to create directory ${path}.", "Make sure its parent is writable by the current user, then retry.")),
     }
-    if std.os.target() is .Windows { return .Ok(()) }
+    if std.os.target() is .Windows {
+        return .Err(ca_error("Lando cannot restrict access to ${path} on Windows yet.", "Use the TypeScript build of Lando on Windows."))
+    }
     if !chmod_path(path, mode) { return .Err(ca_error("Unable to set permissions on ${path}.", "Make sure ${path} is owned by the current user, then retry.")) }
     .Ok(())
 }

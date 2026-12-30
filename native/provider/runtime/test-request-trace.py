@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 from request_attribution import Attribution, PhaseAttribution
 from request_compare import compare_phases
 from request_engine import Engine
-from request_trace import Json, Request, Symbols, normalize
+from request_trace import Json, Request, Symbols, container_id, normalize
 
 
 def post(path: str, body: Json) -> Request:
@@ -74,6 +74,25 @@ def records_network_attachment() -> None:
         assert inspect["NetworkSettings"]["Networks"] == {}
 
 
+def reports_container_mounts() -> None:
+    body = {"HostConfig": {
+        "Binds": ["/host/helper:/run/lando/helper:ro", "/host/app:/app", "data:/var/lib:rw"],
+        "Mounts": [{"Type": "bind", "Source": "/host/ca.pem", "Target": "/etc/ca.pem", "ReadOnly": True}],
+    }}
+    with TemporaryDirectory() as directory, Engine(str(Path(directory) / "engine.sock")) as engine:
+        engine.request("POST", "/v1.43/containers/create?name=web", json.dumps(body).encode())
+
+        inspect = json.loads(engine.request("GET", "/v1.43/containers/web/json", b"").body)
+
+        assert inspect["Mounts"] == [
+            {"Type": "bind", "Source": "/host/helper", "Destination": "/run/lando/helper", "RW": False},
+            {"Type": "bind", "Source": "/host/app", "Destination": "/app", "RW": True},
+            {"Type": "volume", "Name": "data", "Source": "/engine/volumes/data/_data",
+             "Destination": "/var/lib", "RW": True},
+            {"Type": "bind", "Source": "/host/ca.pem", "Destination": "/etc/ca.pem", "RW": False},
+        ]
+
+
 def attributes_safeguards_without_hiding_other_changes() -> None:
     create = {**post("/v1.43/containers/create", {}), "query": "name=web"}
     volume = volumes(
@@ -83,7 +102,7 @@ def attributes_safeguards_without_hiding_other_changes() -> None:
     )[0]
     observed: Request = {"method": "GET", "path": "/v1.43/volumes/one", "query": "", "bodyBase64": ""}
     start_by_name = post("/v1.43/containers/web/start", None)
-    container = sha256(b"/web").hexdigest()
+    container = container_id("web", 1)
     start_by_id = post(f"/v1.43/containers/{container}/start", None)
     bridge = post("/v1.43/networks/create", {"Name": "shared"})
     bridge_id = sha256(b"shared").hexdigest()
@@ -104,6 +123,26 @@ def attributes_safeguards_without_hiding_other_changes() -> None:
     assert phases.compare([changed_volume], [observed], {}) == Attribution(
         0, 0, 1, 0, {"reference: POST /volumes/create": 1},
     )
+
+    other = {**post("/v1.43/containers/create", {}), "query": "name=db"}
+    stops = [post(f"/v1.43/containers/{container_id(name, 1)}/stop", None) for name in ("web", "db")]
+    phases = PhaseAttribution()
+    assert not phases.compare([create, other], [create, other], {}).order_only
+    assert phases.compare(stops, stops[::-1], {}).order_only
+    assert not phases.compare(stops, [stops[1], stops[1]], {}).order_only
+    assert not phases.compare(stops, stops[:1], {}).order_only
+    symbols, swapped = Symbols(), Symbols()
+    normalize([create, other], {}, symbols)
+    normalize([other, create], {}, swapped)
+    assert normalize(stops, {}, symbols) == normalize(stops, {}, swapped) != normalize(stops[::-1], {}, swapped)
+    again = post(f"/v1.43/containers/{container_id('web', 2)}/start", None)
+    recreated, stale = Symbols(), Symbols()
+    assert normalize([create, create, again], {}, recreated) != normalize([create, create, start_by_id], {}, stale)
+    phases = PhaseAttribution()
+    assert phases.compare([create, start_by_name], [create, start_by_id], {}) == Attribution(1, 0, 0, 0, {})
+    assert phases.compare([create, start_by_name], [create, again], {}) == Attribution(1, 0, 0, 0, {})
+    changed = {**post("/v1.43/containers/create", {"Image": "other"}), "query": "name=db"}
+    assert not phases.compare([create, other], [changed, create], {}).order_only
 
 
 def main() -> None:
@@ -155,8 +194,15 @@ def main() -> None:
     assert normalize([publish("30000")], dynamic) == normalize([publish("31000")], dynamic)
     assert normalize([publish("30000")], {}) != normalize([publish("31000")], {})
     assert normalize([publish("65536")], dynamic).invalid
+    def supervised(nonce: str, *command: str) -> Request:
+        return post("/v1.44/containers/web/exec", {"Cmd": ["/helper", "exec-run", "--nonce", nonce, "--", *command]})
+
+    assert normalize([supervised("a" * 32, "true")], {}) == normalize([supervised("b" * 32, "true")], {})
+    assert normalize([supervised("a" * 32, "true")], {}) != normalize([supervised("a" * 32, "false")], {})
+    assert normalize([supervised("a" * 31, "true")], {}).invalid
     compare_writes_and_reads()
     records_network_attachment()
+    reports_container_mounts()
     attributes_safeguards_without_hiding_other_changes()
     print("Wire identity normalization preserves format, identity reuse and request order")
 

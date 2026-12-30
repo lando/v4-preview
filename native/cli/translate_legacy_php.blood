@@ -26,7 +26,7 @@ priv fn php_append_selector(service: str) -> Option<str> {
     .Some("services.$service.extensions[+]")
 }
 
-priv fn legacy_php_review(site: LegacyTypeAt, version: str) -> Option<TranslateDiagnostic> {
+fn legacy_php_review(service: str, version: str, appendable: bool) -> Option<TranslateDiagnostic> {
     let loaded = planner.php_loaded_extensions(version)
     let missing: Vec<str> = []
     let unavailable: Vec<str> = []
@@ -36,9 +36,9 @@ priv fn legacy_php_review(site: LegacyTypeAt, version: str) -> Option<TranslateD
         else if !(version == "8.6" && name == "imap") { missing.push(name.clone()) }
     }
     if missing.is_empty() && unavailable.is_empty() { return .None }
-    let appendSelector: Option<str> = if missing.is_empty() { .None } else { php_append_selector(site.service) }
+    let appendSelector: Option<str> = if missing.is_empty() || !appendable { .None } else { php_append_selector(service) }
     let steps: Vec<str> = []
-    let key = "services.${site.service}"
+    let key = "services.${service}"
     if !missing.is_empty() {
         if appendSelector.is_none() { steps.push("Check the effective configuration with lando app:config before editing.") }
         steps.push("Under $key, keep existing entries and add only what you need from extensions: [${std.text.join(missing, ", ")}].")
@@ -48,53 +48,12 @@ priv fn legacy_php_review(site: LegacyTypeAt, version: str) -> Option<TranslateD
     }
     if version == "8.6" && unavailable.contains("imap") { steps.push("IMAP was also absent from the Lando 3 image for this version.") }
     .Some(TranslateDiagnostic {
-        kind: "needs-review", sourceId: site.file.clone(), keyPath: ["services", site.service.clone(), "type"], span: site.span,
-        message: "${site.service} (PHP $version): review PHP extensions after conversion.", remediation: std.text.join(steps, " "),
+        kind: "needs-review", sourceId: "", keyPath: [],
+        message: "${service} (PHP $version): review PHP extensions after conversion.", remediation: std.text.join(steps, " "),
         compatibility: .Some(LegacyPhpCompatibility {
-            service: site.service.clone(), phpVersion: version.clone(), configured: [], missing, uncertain: [], unavailable, appendSelector,
+            service: service.clone(), phpVersion: version.clone(), configured: [], missing, uncertain: [], unavailable, appendSelector,
         }),
     })
-}
-
-fn lower_literal_php(doc: config.Document, parsed: config.ParsedSource, input: CatalogServiceInput) -> Option<CatalogServiceTranslation> {
-    let node = doc.nodes[input.index]
-    let type = doc.get(input.index, "type") ?? return .None
-    let location = parsed.entry(type) ?? return .None
-    let site = LegacyTypeAt {
-        file: input.file.clone(), service: input.name.clone(), authored: doc.nodes[type].text.clone(), span: legacy_span(location),
-    }
-    let selected = select_legacy_type(site)
-    let version = selected.type.strip_prefix("php:") ?? return .None
-    let output = landofile.json_object()
-    let via = "apache"
-    for i in 0..node.keys.len() {
-        let key = node.keys[i]
-        let field = doc.nodes[node.children[i]]
-        if !field.directive.is_empty() { return .None }
-        let value: std.json.Value = match key {
-            "type" => .Str(selected.type.clone()),
-            "via" => {
-                if field.kind != .String || !(field.text is "apache" | "cli" | "fpm") { return .None }
-                via = field.text.clone()
-                .Str(via.clone())
-            },
-            "webroot" => {
-                if field.kind != .String || field.text.contains("{{") || field.text.starts_with("/") { return .None }
-                .Str(field.text.clone())
-            },
-            "xdebug" => {
-                if field.kind != .Bool { return .None }
-                .Bool(field.text == "true")
-            },
-            _ => return .None,
-        }
-        output = landofile.object_put(output, key, value)
-    }
-    if via == "apache" { output = landofile.object_put(output, "allowOverride", .Bool(true)) }
-    let notes: Vec<TranslateDiagnostic> = []
-    if selected.note is .Some(note) { notes.push(note) }
-    if legacy_php_review(site, version) is .Some(review) { notes.push(review) }
-    .Some(CatalogServiceTranslation { output, notes, change: selected.change })
 }
 
 fn legacy_php_review_key(review: LegacyPhpCompatibility) -> str {
@@ -113,7 +72,7 @@ fn legacy_php_review_text(entries: Vec<TranslateDiagnostic>) -> str {
     for entry in entries {
         let .Some(other) = entry.compatibility else { continue }
         if !services.contains(other.service) { services.push(other.service.clone()) }
-        let location = "${entry.sourceId}:${std.text.join(entry.keyPath, ".")}"
+        let location = "${entry.sourceId}:${legacy_diagnostic_path(entry)}"
         if !locations.contains(location) { locations.push(location) }
         if example.is_empty() { continue }
         if other.appendSelector is .Some(selector) && php_append_selector(other.service) == .Some(selector.clone()) {
@@ -133,7 +92,7 @@ fn legacy_php_review_text(entries: Vec<TranslateDiagnostic>) -> str {
         for command in commands { body.push("\n#     $command") }
     }
     if !manual.is_empty() {
-        body.push("\n#   For ${std.text.join(manual, ", ")}, check lando app:config and append needed names to extensions.")
+        body.push("\n#   ${if commands.is_empty() { "" } else { "  " }}For ${std.text.join(manual, ", ")}, check lando app:config and append needed names to extensions.")
     }
     body
 }

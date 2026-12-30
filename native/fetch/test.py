@@ -63,7 +63,8 @@ commonName=supplied
     openssl(*ca, "-gencrl", "-out", "root.crl")
     for name, issuer in [("server", "root"), ("wrong", "root"), ("expired", "root"),
                          ("chain", "middle"), ("self", "server")]:
-        names = "DNS:wrong.test" if name == "wrong" else "DNS:localhost,IP:127.0.0.1,DNS:mirror.test,DNS:update.lando.dev"
+        names = ("DNS:wrong.test" if name == "wrong" else
+                 "DNS:localhost,IP:127.0.0.1,DNS:mirror.test,DNS:registry.npmjs.org,DNS:update.lando.dev")
         (root / "server.ext").write_text(f"subjectAltName={names}\nextendedKeyUsage=serverAuth\n")
         signer = ["-signkey", "server.key"] if name == "self" else [
             "-CA", f"{issuer}.pem", "-CAkey", f"{issuer}.key", "-CAcreateserial"]

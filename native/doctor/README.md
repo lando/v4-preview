@@ -152,6 +152,8 @@ named by advisory findings.
 
 From `native/`, run `bash acceptance/oracle/doctor-live.sh <idle-disposable-engine-home> <reference-lando> <native-lando>` to compare JSON checks and skips, text stdout/stderr, and exit status for all eleven scenarios; differences fail the run and raw captures stay in the supplied home.
 
-Run `bash acceptance/oracle/doctor-ownership.sh dist/lando` for the privileged
-repair fixture. It uses a disposable user and mount namespace and fake `sudo`;
-it requires subordinate UID and GID mappings.
+Run `python3 -B acceptance/oracle/doctor-fix.py <reference-lando> <native-lando>`
+to compare every directory and ownership repair: question, answer, warning,
+result, files left behind, and a second run. The ownership cases use a
+disposable user and mount namespace with a stand-in `sudo`; they need
+subordinate UID and GID mappings.

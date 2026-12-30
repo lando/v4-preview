@@ -584,7 +584,20 @@ const runCompiledCli = async (
         }
 
         const previewsLifecycle = isLifecyclePreview(entry.id, parsed.success.input.flags);
-        if (previewsLifecycle && trustsProject) {
+        const canApproveWorkspace =
+          entry.id === "apps:workspace:create" || entry.id === "apps:workspace:start";
+        const nothingToTrust = previewsLifecycle
+          ? {
+              conflict: "--dry-run, which saves no approval",
+              remediation: "If the project is not approved yet, review it with `lando app:trust` first.",
+            }
+          : canApproveWorkspace && parsed.success.input.flags.request !== undefined
+            ? {
+                conflict: "--request, which asks for no approval",
+                remediation: "If the workspace needs approval, the retry names the command that asks for it.",
+              }
+            : undefined;
+        if (nothingToTrust !== undefined && trustsProject) {
           await runCompiledCommand(
             Effect.fail(
               new CommandInputValidationError({
@@ -592,9 +605,8 @@ const runCompiledCli = async (
                 field: "trust-project",
                 kind: "flag",
                 reason: "conflict",
-                message: `lando ${entry.id.slice("app:".length)}: --trust-project cannot be combined with --dry-run, which saves no approval.`,
-                remediation:
-                  "Remove --trust-project. If the project is not approved yet, review it with `lando app:trust` first.",
+                message: `lando ${entry.id.replace(/^apps?:/u, "")}: --trust-project cannot be combined with ${nothingToTrust.conflict}.`,
+                remediation: `Remove --trust-project. ${nothingToTrust.remediation}`,
               }),
             ),
             Layer.empty,
@@ -647,12 +659,15 @@ const runCompiledCli = async (
           return;
         }
 
+        // It finds the project and the workspace folder itself, wherever in the checkout it runs.
+        if (canApproveWorkspace && trustsProject) prompt.trustedRoots = new Set();
         if (
-          entry.meta.bootstrap === "app" ||
-          entry.id === "app:config" ||
-          entry.id === "app:config:lint" ||
-          entry.id === "app:includes:update" ||
-          entry.id === "app:includes:verify"
+          entry.meta.appIndependent !== true &&
+          (entry.meta.bootstrap === "app" ||
+            entry.id === "app:config" ||
+            entry.id === "app:config:lint" ||
+            entry.id === "app:includes:update" ||
+            entry.id === "app:includes:verify")
         ) {
           // What routing reviewed under --trust-project is not reviewed, and so approved, a second time.
           if (

@@ -6,15 +6,40 @@ struct TranslatePosition { line: u64, column: u64 }
 @derive(Copy, std.Json)
 struct TranslateSpan { start: TranslatePosition, end: TranslatePosition }
 
-@derive(std.Json)
 struct TranslateDiagnostic {
     kind: str,
     sourceId: str,
-    keyPath: Vec<str>,
-    span: TranslateSpan,
+    keyPath: Vec<landofile.PathPart>,
+    span: Option<TranslateSpan> = .None,
     message: str,
     remediation: str,
-    @std.Json(omit_empty) compatibility: Option<LegacyPhpCompatibility> = .None,
+    compatibility: Option<LegacyPhpCompatibility> = .None,
+}
+
+fn translation_notes_json(notes: Vec<TranslateDiagnostic>) -> Vec<std.json.Value> {
+    [translation_note_json(note) for note in notes]
+}
+
+priv fn translation_note_json(note: TranslateDiagnostic) -> std.json.Value {
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("kind", note.kind)
+    out.field_str("sourceId", note.sourceId)
+    out.field("keyPath", landofile.path_json(note.keyPath))
+    out.field_opt("span", note.span)
+    out.field_str("message", note.message)
+    out.field_str("remediation", note.remediation)
+    out.field_opt("compatibility", note.compatibility)
+    out.end_object()
+    json_value(out.finish())
+}
+
+priv fn legacy_segments(path: Vec<landofile.PathPart>) -> Vec<str> {
+    path.map { part => match part { .Key(key) => key.clone(), .Index(i) => "$i" } }
+}
+
+fn legacy_diagnostic_path(note: TranslateDiagnostic) -> str {
+    std.text.join(legacy_segments(note.keyPath), ".")
 }
 
 fn legacy_span(range: config.SourceRange) -> TranslateSpan {
@@ -27,43 +52,45 @@ fn legacy_span(range: config.SourceRange) -> TranslateSpan {
 fn dropped_plugin_setting(file: str, key: str, range: config.SourceRange) -> TranslateDiagnostic {
     let setting = if key == "plugins" { "plugin pins" } else { "plugin directories" }
     TranslateDiagnostic {
-        kind: "dropped", sourceId: file.clone(), keyPath: [key.clone()], span: legacy_span(range),
+        kind: "dropped", sourceId: file.clone(), keyPath: [.Key(key.clone())], span: .Some(legacy_span(range)),
         message: "Per-app Lando 3 $setting have no Lando 4 target.",
         remediation: "Install the Lando 4 equivalent of each plugin by hand; Lando 4 does not load plugins from the Landofile.",
     }
 }
 
-fn all_comments_dropped(comments: Vec<config.SourceRange>, dropped: Vec<config.SourceRange>) -> bool {
-    let owned = Set.new<u64>()
-    for range in dropped {
-        let above = range.start.line
-        for i in 0..comments.len() {
-            let index = comments.len() - 1 - i
-            let comment = comments[index]
-            let line = comment.start.line
-            if comment.start.offset > range.start.offset && line <= range.end.line && range.start.column == 1 {
-                owned.insert(index)
-            } else if line + 1 == above && comment.start.column == range.start.column {
-                owned.insert(index)
-                above = line
-            }
+// Numbers go before text.
+priv fn compare_key_paths(left: Vec<landofile.PathPart>, right: Vec<landofile.PathPart>) -> Ordering {
+    for i in 0..std.num.min(left.len(), right.len()) {
+        if left[i] is .Index(a) {
+            if !(right[i] is .Index(_)) { return .Less }
+            if right[i] is .Index(b) && a != b { return a.cmp(b) }
+        } else {
+            if right[i] is .Index(_) { return .Greater }
+            let a = path_step(left[i])
+            let b = path_step(right[i])
+            if a != b { return a.cmp(b) }
         }
     }
-    owned.len() == comments.len()
+    left.len().cmp(right.len())
 }
 
 fn order_legacy_diagnostics(left: TranslateDiagnostic, right: TranslateDiagnostic) -> Ordering {
-    let l = left.span.start
-    let r = right.span.start
+    let .Some(left_span) = left.span else { return if right.span.is_none() { compare_key_paths(left.keyPath, right.keyPath) } else { .Less } }
+    let .Some(right_span) = right.span else { return .Greater }
+    let l = left_span.start
+    let r = right_span.start
     if l.line != r.line { return l.line.cmp(r.line) }
     if l.column != r.column { return l.column.cmp(r.column) }
-    std.text.join(left.keyPath, ".").cmp(std.text.join(right.keyPath, "."))
+    compare_key_paths(left.keyPath, right.keyPath)
 }
 
 fn public_translation_diagnostics(entries: Vec<TranslateDiagnostic>, redactor: ui.Redactor) -> Vec<TranslateDiagnostic> {
     entries.map { entry => TranslateDiagnostic {
         kind: entry.kind.clone(), sourceId: redactor.text(entry.sourceId),
-        keyPath: entry.keyPath.map { key => redactor.text(key) }, span: entry.span,
+        keyPath: entry.keyPath.map { part => match part {
+            .Key(key) => landofile.PathPart.Key(redactor.text(key)),
+            .Index(index) => landofile.PathPart.Index(index),
+        } }, span: entry.span,
         message: redactor.text(entry.message), remediation: redactor.text(entry.remediation),
         compatibility: entry.compatibility.clone().map { move review => LegacyPhpCompatibility {
             _tag: review._tag.clone(), service: redactor.text(review.service), phpVersion: review.phpVersion.clone(),
@@ -93,8 +120,9 @@ priv fn sibling_notes(entries: Vec<TranslateDiagnostic>, kind: str) -> Vec<Diagn
     let indexed = Map.new<str, u64>()
     for diagnostic in entries {
         if diagnostic.kind != kind { continue }
-        let length = diagnostic.keyPath.len()
-        let parent: Vec<str> = if length == 0 { [] } else { diagnostic.keyPath.slice(0, length - 1) }
+        let path = legacy_segments(diagnostic.keyPath)
+        let length = path.len()
+        let parent: Vec<str> = if length == 0 { [] } else { path.slice(0, length - 1) }
         let location: Option<Vec<str>> = if length == 0 { .None } else { .Some(parent.clone()) }
         let group = if diagnostic.compatibility is .Some(review) { legacy_php_review_key(review) }
         else { std.json.encode(DiagnosticGroupKey {
@@ -102,7 +130,7 @@ priv fn sibling_notes(entries: Vec<TranslateDiagnostic>, kind: str) -> Vec<Diagn
             message: diagnostic.message.clone(), remediation: diagnostic.remediation.clone(),
         }) }
         let index = indexed.get(group) ?? groups.len()
-        let leaf = diagnostic.keyPath.get_cloned(if length == 0 { 0 } else { length - 1 })
+        let leaf = path.get_cloned(if length == 0 { 0 } else { length - 1 })
         if index == groups.len() {
             indexed.insert(group, index)
             let leaves: Vec<str> = []
@@ -135,7 +163,7 @@ fn legacy_diagnostics_text(diagnostics: Vec<TranslateDiagnostic>) -> str {
                 let segments = group.parent.clone()
                 segments.push("{${std.text.join(group.leaves, ", ")}}")
                 std.text.join(segments, ".")
-            } else { std.text.join(item.keyPath, ".") }
+            } else { legacy_diagnostic_path(item) }
             let location = "${item.sourceId}:$path"
             body.push("\n# $glyph [$kind] ${item.message} ($location)")
             if kind != "rewritten" && kind != "generated" && !item.remediation.is_empty() {

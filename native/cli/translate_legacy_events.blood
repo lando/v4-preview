@@ -1,0 +1,135 @@
+namespace lando
+
+priv fn is_lifecycle_event(event: str) -> bool {
+    let name = event.strip_prefix("pre-") ?? event.strip_prefix("post-") ?? return false
+    name is "init" | "start" | "stop" | "restart" | "rebuild" | "destroy"
+}
+
+// Where Lando 3 ran a command that names no service.
+priv fn LegacyApp.event_service(app: LegacyApp) -> str {
+    let authored = app.authored()
+    let api3: Vec<(str, str)> = []
+    let primary: Option<str> = .None
+    for name in landofile.object_keys(authored) {
+        let service = legacy_field(authored, name)
+        if !service.is_object() { continue }
+        let api = legacy_field(service, "api").encode()
+        if api is "null" | "3" { api3.push((name.clone(), legacy_field_text(service, "type") ?? "")) }
+        if primary.is_none() && api == "4" && legacy_field(service, "primary").encode() == "true" { primary = .Some(name.clone()) }
+    }
+    let recipe: Vec<str> = if app.recipe is .Some(found) { landofile.object_keys(found.services) } else { [] }
+    if (api3.any { item => item.0 == "appserver" && item.1 != "compose" }) || recipe.contains("appserver") { return "appserver" }
+    if primary is .Some(name) { return name }
+    if !recipe.is_empty() { return recipe[0].clone() }
+    for (name, type) in api3 { if type != "compose" { return name.clone() } }
+    if (api3.any { item => item.0 == "appserver" }) || api3.is_empty() { return "appserver" }
+    api3[0].0.clone()
+}
+
+// A step of a lifecycle event, with what changes about where it runs.
+priv fn LegacyApp.lifecycle_step(mut app: LegacyApp, event: str, service: str, path: Vec<str>, step: std.json.Value) -> std.json.Value {
+    match event {
+        "pre-start" | "post-stop" => {
+            app.note("needs-review", path,
+                "Lando 3 started $service to run this command; Lando 4 runs it in a one-off container of $service (ephemeral: true), with the same image, mounts, environment, and user, but without $service's own process or its peers.",
+                "If the command needs a running $service or another service, such as a database, move it to ${if event == "pre-start" { "post-start" } else { "pre-stop" }}.")
+            return landofile.object_put(step, "ephemeral", .Bool(true))
+        },
+        "post-destroy" => app.note("needs-review", path,
+            "Lando 3 started $service to run this command; Lando 4 runs post-destroy after removing $service, so the step fails.",
+            "Move the command to pre-destroy, or set service: \":host\" if it does not need the container."),
+        "pre-stop" | "pre-restart" | "pre-rebuild" | "pre-destroy" => app.note("needs-review", path,
+            "Lando 3 started $service to run this command; Lando 4 skips the step with a warning when $service is not running.",
+            "Start the app before ${event[4..]} when this step must run, or set service: \":host\" if it does not need the container."),
+        _ => (),
+    }
+    step.clone()
+}
+
+priv fn event_command(value: std.json.Value) -> std.json.Value {
+    if value.is_array() && legacy_texts(value) is .Some(words) { .Str(std.text.join(words, " ")) } else { value.clone() }
+}
+
+fn LegacyApp.lower_events(mut app: LegacyApp) {
+    let value = landofile.object_get(app.doc, "events") ?? return
+    if !is_legacy_map(value) {
+        app.note("dropped", ["events"], "Events must be an inline mapping.", "List commands under each event name.")
+        return
+    }
+    let tools: Vec<str> = if app.recipe is .Some(recipe) { recipe.tools.clone() } else { [] }
+    let fallback = app.event_service()
+    for event in landofile.object_keys(value) {
+        let steps = legacy_field(value, event)
+        let path: Vec<str> = ["events", event.clone()]
+        let tool = event.strip_prefix("pre-") ?? event.strip_prefix("post-") ?? ""
+        let tool = tool.clone()
+        let lifecycle = is_lifecycle_event(event)
+        let converted = app.task_services.find { item => item.0 == tool }
+        let bracketed = !lifecycle && !tool.is_empty() && (converted.is_some() || tools.contains(tool))
+        if !lifecycle && !bracketed {
+            if tool is "db-import" | "db-export" {
+                let command = tool.replace("-", ":")
+                app.note_later("dropped", path, "Lando 4 runs no app steps around lando $command, so $event can't be converted.",
+                    "Put these commands in a tooling task, and run it ${if event.starts_with("pre-") { "before" } else { "after" }} lando $command.")
+            } else {
+                app.note_later("dropped", path,
+                    "$event is not a Lando 4 lifecycle event and brackets no tooling task in this app, so Lando 4 would reject it.",
+                    "Move these commands into a tooling task, or attach them to a lifecycle event.")
+            }
+            continue
+        }
+        if !steps.is_array() {
+            app.note("unsupported", path, "An event must be a list of commands.", "Rewrite the event as a list before converting.")
+            continue
+        }
+        if bracketed || tool == "restart" {
+            app.note("rewritten", path, if bracketed { "$event runs around the $tool tooling task." } else { "$event runs around lando restart." },
+                "Review the event's commands and their order.")
+        }
+        let task_service: Option<str> = if converted is .Some(item) { item.1 } else { .None }
+        let inherits = bracketed && (task_service.is_some() || tools.contains(tool))
+        let out: Vec<std.json.Value> = []
+        let items = legacy_items(steps)
+        for i in 0..items.len() {
+            let item = items[i].clone()
+            let at = step_path(path, "$i")
+            if is_legacy_map(item) {
+                let names = landofile.object_keys(item)
+                if names.is_empty() {
+                    app.note("unsupported", at, "A {service: command} step must map one service to one command.",
+                        "Rewrite the step as one command string before converting.")
+                    continue
+                }
+                let service = names[0].clone()
+                match app.text(event_command(legacy_field(item, service)), step_path(at, service)) {
+                    .Text(cmd) => {
+                        for n in 1..names.len() {
+                            app.note("dropped", step_path(at, names[n]),
+                                "Lando 3 ran only the first service of a {service: command} step and ignored this one.",
+                                "Add a separate step for this service if it should run.")
+                        }
+                        let step = landofile.object_put(single_key("cmd", .Str(cmd)), "service", .Str(service.clone()))
+                        out.push(if lifecycle { app.lifecycle_step(event, service, at, step) } else { step })
+                    },
+                    .Refused => (),
+                    .NotText => app.note("unsupported", at, "A {service: command} step must map one service to one command.",
+                        "Rewrite the step as one command string before converting."),
+                }
+                continue
+            }
+            match app.text(item, at) {
+                .Text(cmd) => {
+                    if inherits { out.push(single_key("cmd", .Str(cmd))); continue }
+                    app.note("generated", at, "Lando 3 ran this command in $fallback; the step now names that service.",
+                        "Review the service this step runs in.")
+                    let step = landofile.object_put(single_key("cmd", .Str(cmd)), "service", .Str(fallback.clone()))
+                    out.push(if lifecycle { app.lifecycle_step(event, fallback, at, step) } else { step })
+                },
+                .Refused => (),
+                .NotText => app.note("unsupported", at, "An event step must be a command string or a {service: command} entry.",
+                    "Rewrite the step as a command string before converting."),
+            }
+        }
+        if !out.is_empty() { app.events = landofile.object_put(app.events, event, value_list(out)) }
+    }
+}

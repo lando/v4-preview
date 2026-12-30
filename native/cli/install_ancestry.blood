@@ -1,7 +1,6 @@
 namespace lando
 
 fn safe_install_ancestry(base: str) -> bool needs { std.os.Libc, state.StateHost } {
-    if std.os.target() is .Windows { return true }
     let uid = std.os.current_euid() ?? return false
     let current = std.path.parent(base) ?? return false
     loop {

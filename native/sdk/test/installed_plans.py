@@ -140,6 +140,9 @@ def mail(cli: Shell) -> None:
         assert standalone[key] == service[key]
     info = json.loads(cli.run("info", "--format=json", status=1))
     assert info["error"]["_tag"] == "ProviderUnavailableError"
+    refused = json.loads(cli.run("start", "--dry-run", "--format=json", status=1))["envelope"]
+    assert refused["error"]["_tag"] == "HostApprovalRequiredError"
+    cli.run("app:trust")
     start = json.loads(cli.run("start", "--dry-run", "--format=json"))["envelope"]["result"]
     assert start["services"] == [{"service": "mail", "action": "unknown"}]
     (cli.cwd / ".lando.local.yml").write_text(
@@ -244,7 +247,8 @@ def worker_plan(cli: Shell) -> None:
     assert plan["services"]["web"]["environment"]["RELEASE"] == "v4.1"
     assert plan["routes"][0]["backend"]["port"] == 8080
     cli.refuse("PluginCapabilityError", "info")
-    cli.run("start", "--dry-run", "--format=json", "--allow-file=release-web:release.txt")
+    denied = json.loads(cli.run("start", "--dry-run", "--format=json", status=1))["envelope"]
+    assert denied["error"]["_tag"] == "PluginCapabilityError"
     first = cli.cwd
     cli.cwd = first.parent / "second"
     cli.cwd.mkdir()

@@ -111,7 +111,7 @@ fn read_install(file: str) -> Option<RecordedInstall> needs { std.sys.Fs, state.
     if record.nlink != 1 || (record.mode & 0o022) != 0 { fail .UnsafeRecord }
     let fd = std.sys.Fs.open(file, .ReadNonBlockNoFollow) ?? fail .Invalid
     defer std.sys.Fs.close_quiet(move fd)
-    if state.StateHost.fd_owner(std.os.Fd.borrow(fd).raw_fd()) != 0 { fail .Invalid }
+    if state.fd_owner(fd, file) != 0 { fail .Invalid }
     let raw = std.sys.Fs.read_regular_bounded_fd(fd, 1_048_576) ?? fail .Invalid
     let observed = std.sys.Fs.stat_fd(fd) ?? fail .Invalid
     if !same_install_file(record, observed) || record.changed.ns != observed.changed.ns { fail .Invalid }

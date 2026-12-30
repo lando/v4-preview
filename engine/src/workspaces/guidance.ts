@@ -1,3 +1,4 @@
+import { shellArg } from "@lando/paths/shell-quote";
 import type { WorkspaceReceipt } from "@lando/sdk/schema";
 import type { TargetFailure } from "./state.ts";
 
@@ -35,7 +36,7 @@ const bindingAction = "Check the machine binding and host offer.";
 const admissionGuidance = {
   "over-budget": [
     "The workspace claim exceeds the remaining budget.",
-    "Stop a workspace you don't need with `lando workspace:stop <name>` (`lando workspace:list` shows them), or create a smaller one with --cpus and --memory.",
+    "Stop a workspace you don't need with `lando workspace:stop <name>` (`lando workspace:list` shows them), or create this one with a smaller --cpus and --memory.",
   ],
   "host-pressure": [
     "The target does not have enough available memory for this claim.",
@@ -143,6 +144,9 @@ const removalProof =
   "It continues an interrupted deletion step only if it proves that nothing of it still runs. " +
   "It does not repeat steps proven complete.";
 
+const statusCommand = (receipt: WorkspaceReceipt) =>
+  `lando workspace:status ${shellArg(receipt.workspace?.name ?? receipt.workspaceId)}`;
+
 export const remediationForReceipt = (
   receipt: WorkspaceReceipt | undefined,
   fallback: string,
@@ -153,8 +157,11 @@ export const remediationForReceipt = (
     receipt?.next.length === 1 &&
     receipt.next[0]?.kind === "inspect" &&
     (receipt.delivery === "unknown" || (receipt.delivery === "unfinished" && receipt.method !== "remove"))
-  )
+  ) {
+    if (receipt.machine?.alias === "local")
+      return `${prefix}Run \`${statusCommand(receipt)}\` and use only the actions it offers.`;
     return `${prefix}Run workspace:status on the same target and use only the actions it offers.`;
+  }
   if (receipt?.method !== "remove" || receipt.delivery !== "unfinished") return fallback;
   const recovery = receipt.next.some(({ kind }) => kind === "resume")
     ? "If status still offers resume, use it only for the original removal request."
@@ -164,12 +171,15 @@ export const remediationForReceipt = (
 
 export const uncertainRemediation = (value: WorkspaceReceipt) => {
   const local = value.machine?.alias === "local";
+  const subject = shellArg(value.workspace?.name ?? value.workspaceId);
+  if (local && value.method === "stop" && value.delivery === "unfinished")
+    return `Run \`lando workspace:stop ${subject}\` again to finish stopping it.`;
   const finish = value.next.some(({ kind, id }) => kind === "supersede" && id === "apps:workspace:start");
   if (finish && value.workspace !== undefined)
     return local
       ? `Run \`lando workspace:start ${value.workspace.name}\` to finish it.`
       : `Run \`lando workspace:start ${value.workspace.name}\` to finish the partial workspace. Do not run this request on another machine.`;
-  if (local) return "Run workspace:status and use only the actions it offers.";
+  if (local) return `Run \`${statusCommand(value)}\`, then use only the commands it offers.`;
   const warning = "Do not run this request on another machine.";
   return remediationForReceipt(
     value,
@@ -245,7 +255,9 @@ const failureGuidance = (failure: TargetFailure, receipt?: WorkspaceReceipt): re
       ) {
         return [
           "This workspace has no checkout to start.",
-          "Remove the workspace with workspace:remove, then use workspace:create to make a new checkout.",
+          receipt.machine?.alias === "local"
+            ? "Create another workspace with a different name."
+            : "Remove the workspace with workspace:remove, then use workspace:create to make a new checkout.",
         ];
       }
       if (failure.reason === "name-in-use" && receipt?.delivery === "unfinished") {
@@ -254,10 +266,55 @@ const failureGuidance = (failure: TargetFailure, receipt?: WorkspaceReceipt): re
           `Move that folder away on the host, then run \`lando workspace:create --request ${receipt.requestId}\`.`,
         ];
       }
+      if (
+        receipt?.machine?.alias === "local" &&
+        (failure.reason === "stale" || failure.reason === "invalid-state")
+      ) {
+        return [
+          requestGuidance[failure.reason][0],
+          failure.reason === "stale"
+            ? `Run \`${statusCommand(receipt)}\`, then make a new request instead of retrying this one.`
+            : `Run \`${statusCommand(receipt)}\` and use only the commands it offers.`,
+        ];
+      }
       return requestGuidance[failure.reason];
     case "admission":
+      if (receipt?.machine?.alias === "local") {
+        if (failure.reason === "in-progress")
+          return [
+            "Lando is still working on this request.",
+            `${inProgressAction}, then run \`${statusCommand(receipt)}\` to check the workspace.`,
+          ];
+        if (failure.reason === "busy")
+          return [
+            admissionGuidance.busy[0],
+            `${busyAction}, then run \`${statusCommand(receipt)}\` to check the workspace.`,
+          ];
+      }
+      if (failure.reason === "budget-unknown" && receipt?.machine?.alias === "local")
+        return [
+          admissionGuidance["budget-unknown"][0],
+          "Check that the host reports its CPU count and has at least 512MiB of physical memory, then retry.",
+        ];
+      if (receipt?.machine?.alias === "local" && receipt.method === "start") {
+        if (failure.reason === "over-budget")
+          return [
+            admissionGuidance["over-budget"][0],
+            "Run `lando workspace:list` to find an idle workspace to stop, then try starting again.",
+          ];
+        if (failure.reason === "host-pressure")
+          return [
+            "This host does not have enough available memory for this workspace.",
+            "Free host memory, or run `lando workspace:list` to find an idle workspace to stop.",
+          ];
+      }
       return admissionGuidance[failure.reason];
     case "start":
+      if (receipt?.machine?.alias === "local" && failure.reason === "start-failed")
+        return [
+          startGuidance["start-failed"][0],
+          `Run \`${statusCommand(receipt)}\` and check the app's startup diagnostics.`,
+        ];
       return failure.reason === "approval-required"
         ? approvalGuidance(receipt)
         : startGuidance[failure.reason];

@@ -1,0 +1,39 @@
+namespace ops
+
+const URL_APP: str = "name: urls
+services:
+  web:
+    type: node:22
+    routes:
+      - {hostname: first.lndo.site, scheme: http}
+      - {hostname: secure.lndo.site, scheme: both, pathPrefix: /shop}
+    environment:
+      SITE: '{{ service.url }}'
+      ORIGIN: '{{ service.origin }}'
+  reader:
+    type: node:22
+    environment:
+      FROM_WEB: '{{ services.web.scheme }}://{{ services.web.hostname }}:{{ services.web.publicPort }}'
+"
+
+test "a recorded URL gives back every fact its consumers read" {
+    assert recorded_facts("https://secure.lndo.site:4443/shop") is .Some(facts) && facts.hostname == "secure.lndo.site" &&
+        facts.origin == "https://secure.lndo.site:4443" && facts.public_port == "4443" && facts.url == "https://secure.lndo.site:4443/shop"
+    assert recorded_facts("http://first.lndo.site") is .Some(facts) && facts.public_port == "80" && facts.origin == "http://first.lndo.site"
+    assert recorded_facts("tcp://first.lndo.site").is_none()
+}
+
+test "environment and evidence use the matching published authority, including its fallback port" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
+        let (_, desired) = planned("route-bind", URL_APP)?
+        let proof = bind_route_urls(desired, [("http", "first.lndo.site", 8080), ("http", "secure.lndo.site", 8080),
+            ("https", "other.lndo.site", 443), ("https", "SECURE.lndo.site", 4443)])?
+        assert proof.bindings.lookup("web") is .Some(web) && web.environment.lookup("SITE") == .Some("https://secure.lndo.site:4443/shop") &&
+            web.environment.lookup("ORIGIN") == .Some("https://secure.lndo.site:4443")
+        assert proof.bindings.lookup("reader") is .Some(reader) && reader.environment.lookup("FROM_WEB") == .Some("https://secure.lndo.site:4443") &&
+            reader.evidence.get_view("web") is .Some(url) && url.as_str() == .Some("https://secure.lndo.site:4443/shop")
+        proof.verify([("https", "secure.lndo.site", 4443)])?
+        assert (try proof.verify([("https", "secure.lndo.site", 443)])) is .Err(.RouteUrl { reason: "authority-changed", service: "web", .. })
+        assert (try bind_route_urls(desired, [("http", "secure.lndo.site", 80)])) is .Err(.RouteUrl { reason: "router-unsupported", .. })
+    }
+}

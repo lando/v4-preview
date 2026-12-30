@@ -16,6 +16,16 @@ pub fn open_managed_observation(paths: state.Paths, cancel: CancelToken) -> Chec
     engine
 }
 
+/// Whether the engine replies at all. A stuck one accepts connections and says nothing.
+pub fn engine_replies(engine: CheckedEngine, cancel: CancelToken) -> bool
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    match try get(engine.client, "/_ping", engineapi.Control { cancel_fd: cancel.cancel_fd, deadline_ms: 60_000 }, "engine.ping") {
+        .Err(.Transport { reason: .Timeout, .. }) => false,
+        .Err(error) => fail error,
+        .Ok(_) => true,
+    }
+}
+
 pub struct InstallationContainer {
     pub app: str
     pub run: ServiceObservation

@@ -197,6 +197,25 @@ pub fn acquire_ports(held: state.RouterMutation, paths: RoutePaths, lists: PortL
     }
 }
 
+/// Record that the port helper answers on 80 and 443 and forwards here.
+pub fn record_port_helper(held: state.RouterMutation, paths: RoutePaths, lists: PortLists, http: u64, https: u64)
+    needs { std.sys.Fs } fails { PortError } {
+    let previous = read_acquisition(paths)?
+    let record: Vec<state.Field> = [
+        state.Field { key: "httpPort", value: .Num("80") }, state.Field { key: "httpsPort", value: .Num("443") },
+        state.Field { key: "bindHttpPort", value: .Num("$http") }, state.Field { key: "bindHttpsPort", value: .Num("$https") },
+        state.Field { key: "fingerprint", value: lists_json(lists) },
+    ]
+    if previous is .Some(value) && value.get("appliedFingerprint") is .Some(applied) {
+        record.push(state.Field { key: "appliedFingerprint", value: applied.clone() })
+    }
+    record.push(state.Field { key: "engine", value: .Obj([state.Field { key: "providerId", value: .Str("lando") }]) })
+    record.push(state.Field { key: "helperInstalled", value: .Bool(true) })
+    record.push(state.Field { key: "socketsActive", value: .Bool(true) })
+    record.push(state.Field { key: "mode", value: .Str("socket-helper") })
+    publish_acquisition(held, paths, .Obj(record))?
+}
+
 /// Every port of `scheme` that was tried and why it cannot be used. The engine's
 /// refusal counts before what this host says.
 fn PortProbe.failures(mut probe: PortProbe, scheme: str, ports: Vec<u64>, by_engine: Map<u64, str>) -> Vec<state.Json> needs { std.sys.Net } {
@@ -313,7 +332,7 @@ pub fn confirm_router(held: state.RouterMutation, paths: RoutePaths, ports: Trae
         if !answers(probe_host(ports.bind_address), port) {
             fail PortError {
                 tag: "ProxySetupError", message: "The Traefik router is running, but nothing answers on port $port of this host.",
-                remediation: "Run `lando setup` with the complete Lando CLI to repair the router's port forwarding, then retry.",
+                remediation: "Run `lando setup` to repair the router's port forwarding, then retry.",
             }
         }
     }

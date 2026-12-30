@@ -6,7 +6,9 @@ Package {
         common: Link { c_sources: [] }
     }
     deps: [
+        Dep { name: "acquire", caps: [], allow_ffi: true }
         Dep { name: "plan", caps: [] }
+        Dep { name: "events", caps: [.Clock] }
         Dep { name: "ui", caps: [.Env, .Stdio] }
         Dep { name: "sql", caps: [.Fs, .Env, .Clock, .Process] }
         Dep { name: "overlays", caps: [] }
@@ -18,6 +20,7 @@ Package {
         Dep { name: "engineapi", caps: [.Net] }
         Dep { name: "fetch", caps: [], allow_ffi: true }
         Dep { name: "setup", caps: [.Fs, .Env, .Process, .Clock, .Net, .Random, .Stdio], allow_ffi: true }
+        Dep { name: "globalapp", caps: [.Fs, .Env, .Stdio, .Clock, .Process, .Net, .Random], allow_ffi: true }
         Dep { name: "router", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }
         Dep { name: "helper-payload", caps: [], allow_ffi: true }
     ]

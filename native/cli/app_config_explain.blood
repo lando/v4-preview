@@ -21,8 +21,8 @@ fn app_config_explain(id: str, inv: Invocation) -> support.Response
         })
     }
     let canonical = try { landofile.read_canonical_yaml(root)? } catch {
-        landofile.Error { tag, message, remediation, path, file, layer, line, column, expression } =>
-            return landofile_failure(id, inv, landofile.Error { tag, message, remediation, path, file, layer, line, column, expression }),
+        landofile.Error { tag, message, remediation, path, file, layer, line, column, expression, transaction } =>
+            return landofile_failure(id, inv, landofile.Error { tag, message, remediation, path, file, layer, line, column, expression, transaction }),
         std.sys.IoError { .. } => return not_implemented(id, inv),
     }
     let .Ok(shown) = try ui.redactor([]).value(canonical) else { return not_implemented(id, inv) }

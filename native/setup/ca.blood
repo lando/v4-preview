@@ -108,7 +108,7 @@ fn ensure_ca_locked(root: str) -> Result<(), Failure>
     clear_ca_stage(dir, stage)
 }
 
-fn clear_ca_stage(dir: state.OwnedDir, stage: str) -> Result<(), Failure> needs { std.sys.Fs, std.os.Libc } {
+fn clear_ca_stage(dir: state.OwnedDir, stage: str) -> Result<(), Failure> needs { std.sys.Fs, std.os.Libc, state.StateHost } {
     if state.remove_file(dir, ROOT_CERT.clone()).is_err() || state.remove_file(dir, ROOT_KEY.clone()).is_err() {
         return .Err(ca_failure("Could not remove the staged local CA files."))
     }

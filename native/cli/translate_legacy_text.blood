@@ -1,0 +1,264 @@
+namespace lando
+
+// Lando 4 reads `{{` and `${` in a Landofile as its own syntax, so every text of a service is rewritten once.
+// Lando 3 gave some settings to Compose, which filled in `$NAME` from the computer that Lando ran on.
+// Where a text has a part, or what follows its start, when it has it at all.
+fn text_find(text: str, part: str) -> Option<u64> {
+    let at: Option<u64> = try text.find(part)
+    at
+}
+
+fn text_rfind(text: str, part: str) -> Option<u64> {
+    let at: Option<u64> = try text.rfind(part)
+    at
+}
+
+fn text_after(text: str, start: str) -> Option<str> { if text.starts_with(start) { .Some(text[start.len()..].clone()) } else { .None } }
+
+priv struct ComposeText { names: Vec<str> = [], nested: Vec<str> = [] }
+
+fn is_word_byte(byte: u8) -> bool { std.text.is_ascii_alnum(byte) || byte == '_' }
+
+priv fn word_end(text: str, at: u64) -> u64 {
+    let end = at
+    while end < text.len() && is_word_byte(text.byte(end)) { end += 1 }
+    end
+}
+
+// A variable reference inside the default of another one, which Lando 4 can't read.
+priv fn nested_reference(text: str) -> Option<str> {
+    for start in 0..text.len() {
+        if start + 2 >= text.len() || text.byte(start) != '$' || text.byte(start + 1) != '{' { continue }
+        let at = word_end(text, start + 2)
+        if at == start + 2 { continue }
+        if at < text.len() && text.byte(at) == ':' { at += 1 }
+        if at >= text.len() || !(text.byte(at) is '-' | '?' | '+') { continue }
+        let run = at + 1
+        at = run
+        while at < text.len() && !(text.byte(at) is '{' | '}') { at += 1 }
+        if at >= text.len() || text.byte(at) == '}' || at == run || text.byte(at - 1) != '$' { continue }
+        let closed = 0u64
+        at += 1
+        while at < text.len() && closed < 2 && text.byte(at) != '{' {
+            if text.byte(at) == '}' { closed += 1 }
+            at += 1
+        }
+        if closed == 2 { return .Some(text[start..at].clone()) }
+    }
+    .None
+}
+
+priv fn ComposeText.reference(mut held: ComposeText, name: str, operator: str, argument: str) -> str {
+    if !held.names.contains(name) { held.names.push(name.clone()) }
+    let fallback = argument.replace("\\", "\\\\").replace("'", "\\'")
+    // Compose stopped when a variable marked with `?` was missing, and left any other one empty.
+    if operator is "+" | ":+" {
+        let missing = if operator == "+" { "null" } else { "''" }
+        return "{{ ne(default(env.$name, $missing), $missing) ? '$fallback' : '' }}"
+    }
+    if operator.ends_with("?") { "{{ env.$name }}" } else { "{{ default(env.$name, '$fallback') }}" }
+}
+
+priv fn ComposeText.convert(mut held: ComposeText, text: str) -> str {
+    if nested_reference(text) is .Some(found) {
+        held.nested.push(found)
+        return expression_literal(text)
+    }
+    let out = ""
+    let plain = ""
+    let at = 0u64
+    while at < text.len() {
+        if text.byte(at) != '$' {
+            let end = at
+            while end < text.len() && text.byte(end) != '$' { end += 1 }
+            plain.push(text[at..end])
+            at = end
+            continue
+        }
+        let next = at + 1
+        if next < text.len() && text.byte(next) == '$' { plain.push("$$"); at += 2; continue }
+        let braced = next < text.len() && text.byte(next) == '{'
+        let start = if braced { next + 1 } else { next }
+        let end = word_end(text, start)
+        let name = text[start..end].clone()
+        let operator = ""
+        let argument = ""
+        let valid = !name.is_empty() && !std.text.is_ascii_digit(name.byte(0))
+        if valid && braced {
+            let cur = end
+            if cur < text.len() && text.byte(cur) != '}' {
+                if text.byte(cur) == ':' { cur += 1 }
+                if cur < text.len() && (text.byte(cur) is '-' | '?' | '+') {
+                    operator = text[end..cur + 1].clone()
+                    let from = cur + 1
+                    cur = from
+                    while cur < text.len() && !(text.byte(cur) is '$' | '{' | '}') { cur += 1 }
+                    argument = text[from..cur].clone()
+                } else { valid = false }
+            }
+            valid = valid && cur < text.len() && text.byte(cur) == '}'
+            end = cur + 1
+        }
+        if !valid { plain.push("$$"); at = next; continue }
+        out.push(expression_literal(plain))
+        plain = ""
+        out.push(held.reference(name, operator, argument))
+        at = end
+    }
+    out.push(expression_literal(plain))
+    out
+}
+
+priv fn ComposeText.map(mut held: ComposeText, value: std.json.Value, skip: u64) -> std.json.Value {
+    match value {
+        .Str(text) => {
+            let from = std.num.min(skip, text.len())
+            .Str("${text[..from]}${held.convert(text[from..].clone())}")
+        },
+        .List(items) => {
+            let out: Vec<std.json.Value> = []
+            for i in 0..items.len() { out.push(held.map(items[i], skip)) }
+            .List(move out.items)
+        },
+        .Object { keys, values } => {
+            let out = landofile.json_object()
+            for i in 0..keys.len() {
+                out = landofile.object_put(out, keys[i], held.map(values[i], if keys[i] == "source" { skip } else { 0 }))
+            }
+            out
+        },
+        _ => value.clone(),
+    }
+}
+
+fn plain_text_value(value: std.json.Value) -> std.json.Value {
+    match value {
+        .Str(text) => .Str(expression_literal(text)),
+        .List(items) => {
+            let out: Vec<std.json.Value> = []
+            for i in 0..items.len() { out.push(plain_text_value(items[i])) }
+            .List(move out.items)
+        },
+        .Object { keys, values } => {
+            let out = landofile.json_object()
+            for i in 0..keys.len() { out = landofile.object_put(out, keys[i], plain_text_value(values[i])) }
+            out
+        },
+        _ => value.clone(),
+    }
+}
+
+// How much of a volume source names a folder that Compose filled in, `$PWD` or `$HOME`.
+priv fn shell_directory(source: str) -> u64 {
+    for name in ["PWD", "HOME"] {
+        for spelling in ["$$$name", "$${$name}"] {
+            if source.starts_with(spelling) && (source.len() == spelling.len() || source.byte(spelling.len()) == '/') {
+                return spelling.len()
+            }
+        }
+    }
+    0
+}
+
+struct VolumeText { source: Option<str> = .None, rest: str = "" }
+
+// The source and the rest of a short volume entry.
+priv fn short_volume(text: str) -> VolumeText {
+    let from = 0u64
+    if text.len() > 2 && std.text.is_ascii_alpha(text.byte(0)) && text.byte(1) == ':' && (text.byte(2) is '\\' | '/') { from = 2 }
+    if text_find(text[from..], ":") is .Some(at) {
+        return VolumeText { source: .Some(text[..from + at].clone()), rest: text[from + at + 1..].clone() }
+    }
+    VolumeText {}
+}
+
+fn volume_source(entry: std.json.Value) -> Option<str> {
+    if entry is .Str(text) { return short_volume(text).source }
+    if legacy_field_text(entry, "type") != .Some("bind") { return .None }
+    legacy_field_text(entry, "source")
+}
+
+fn volume_target(entry: std.json.Value) -> str {
+    let target = if entry is .Str(text) {
+        let short = short_volume(text)
+        if short.source.is_some() { short.rest.split(":")[0].clone() } else { text.clone() }
+    } else { legacy_field_text(entry, "target") ?? "" }
+    if target.is_empty() { return "" }
+    let path = landofile.normalize_path(target)
+    if path.len() > 1 && path.ends_with("/") { path[..path.len() - 1].clone() } else { path }
+}
+
+// `$PWD` and `$HOME` with the spelling Lando 4 has for each.
+fn without_shell_directory(entry: std.json.Value) -> Option<std.json.Value> {
+    let source = volume_source(entry) ?? return .None
+    let length = shell_directory(source)
+    if length == 0 { return .None }
+    let start = if source[..length].contains("PWD") { "." } else { "~" }
+    if entry is .Str(text) { return .Some(.Str("$start${text[length..]}")) }
+    .Some(landofile.object_put(entry, "source", .Str("$start${source[length..]}")))
+}
+
+priv fn is_compose_setting(key: str) -> bool {
+    key is "command" | "creds" | "entrypoint" | "environment" | "image" | "labels" | "path" | "ports" | "user" | "volumes" | "working_dir"
+}
+
+// A command that holds nothing is no command.
+priv fn is_empty_command(key: str, value: std.json.Value) -> bool {
+    if !(key is "command" | "entrypoint") { return false }
+    match value { .Null => true, .Str(text) => text.is_empty(), .List(items) => items.len() == 0, _ => false }
+}
+
+priv fn LegacyService.compose_text(mut s: LegacyService, value: std.json.Value, path: Vec<str>) -> std.json.Value {
+    let held = ComposeText {}
+    let out = if path[path.len() - 1] == "volumes" && value is .List(items) {
+        let list: Vec<std.json.Value> = []
+        for i in 0..items.len() {
+            let source = volume_source(items[i]) ?? ""
+            list.push(held.map(items[i], shell_directory(source)))
+        }
+        std.json.Value.List(move list.items)
+    } else { held.map(value, 0) }
+    if !held.nested.is_empty() {
+        s.note("needs-review", path,
+            "Lando 3 filled in ${std.text.join(held.nested, ", ")} from your computer. Lando 4 can't read a variable inside another one's default, so this stays as written.",
+            "Write the value itself, or name one variable.")
+    }
+    if !held.names.is_empty() {
+        let list = std.text.join([("$$$name") for name in held.names], ", ")
+        s.note("rewritten", path,
+            "Lando 3 filled in $list from your computer, not from the container, so this reads ${if held.names.len() == 1 { "it" } else { "them" }} from env.",
+            "If you meant a variable of the container, write $$NAME there instead.")
+    }
+    out
+}
+
+// The service with its text as Lando 4 has to write it.
+fn LegacyService.convert_text(mut s: LegacyService, service: std.json.Value) -> std.json.Value {
+    let out = landofile.json_object()
+    let api4 = legacy_field(service, "api").encode() == "4"
+    for key in landofile.object_keys(service) {
+        let value = legacy_field(service, key)
+        if is_empty_command(key, value) { continue }
+        let script = api4 && (key == "image" || (value is .Str(text) && text.contains("\n")))
+        let next = if (key is "overrides" | "services") && value.is_object() {
+            let nested = landofile.json_object()
+            for name in landofile.object_keys(value) {
+                let item = legacy_field(value, name)
+                if is_empty_command(name, item) { continue }
+                nested = landofile.object_put(nested, name, s.compose_text(item, [key.clone(), name.clone()]))
+            }
+            nested
+        } else if is_compose_setting(key) && !script { s.compose_text(value, [key.clone()]) }
+        else { plain_text_value(value) }
+        out = landofile.object_put(out, key, next)
+    }
+    out
+}
+
+test "a variable that Compose filled in reads env" {
+    let held = ComposeText {}
+    assert held.convert("a $${B:-c'd} $$E $$$$F {{ $$1") == "a {{ default(env.B, 'c\\'d') }} {{ default(env.E, '') }} $$F {{{{ $$1"
+    assert held.names == ["B", "E"]
+    assert nested_reference("x $${A:-$${B}} y") == .Some("$${A:-$${B}}")
+    assert volume_target(.Str("./a:/b/:ro")) == "/b"
+}

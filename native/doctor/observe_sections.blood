@@ -73,7 +73,7 @@ fn system_trusts_root(root_pem: str, host: state.Host) -> bool needs { std.sys.F
 }
 
 pub fn observe_certs(paths: state.Paths, host: state.Host, env: state.Env, fix: bool) -> CertsFacts
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
     let binary_name = if host is .Win32 { "mkcert.exe" } else { "mkcert" }
     let binary = join_path(paths.bin_dir.clone(), binary_name.clone())
     let version_marker = join_path(paths.bin_dir.clone(), ".mkcert.version")
@@ -150,51 +150,36 @@ fn host_agent_socket(env: state.Env, config_tree: state.Json) -> (str, Option<st
 }
 
 pub fn observe_subsystems(config_tree: state.Json, paths: state.Paths, host: state.Host, env: state.Env,
-    options: DoctorOptions, version: str) -> SectionResult needs { std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Net, std.sys.Dns,
-    std.sys.Poll, engineapi.UnixConnector, std.sys.Clock, std.sys.Process, state.StateHost } {
+    options: DoctorOptions, version: str, mut repairs: Vec<Repair>) -> SectionResult needs { acquire.Sources, std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Net, std.sys.Dns,
+    std.sys.Poll, engineapi.UnixConnector, std.sys.Clock, std.sys.Process, state.StateHost, std.sys.Random,
+    events.Sink, helper_payload.HelperPayload, router.CertificateCrypto } {
     let findings: Vec<Finding> = []
     let skipped = Vec.new<Skip>()
-    let port_helper = config_bool(config_tree.clone(), ["router", "portHelper"].to_vec()) ?? true
-    let default_router = config_str(config_tree.clone(), ["defaultRouter"].to_vec())
-    let mut_router_unavailable: Option<RouterUnavailable> = .None
-    if default_router is .Some(id) && id != "traefik" {
-        mut_router_unavailable = .Some(RouterUnavailable {
+    let idle = setup.prove_managed_idle(paths)
+    let ends = ends_in(doctor_budget(env).section_ms)
+    if config_str(config_tree.clone(), ["defaultRouter"].to_vec()) is .Some(id) && id != "traefik" {
+        findings.push(at("subsystems", router_check(RouterFacts { fix: options.fix, unavailable: .Some(RouterUnavailable {
             message: "RouterService is not selected.",
             remediation: "Install and select the bundled Traefik router plugin, then run `lando setup` to provision the global app.",
             proxy_id: id.clone(),
-        })
-    }
-    let idle = setup.prove_managed_idle(paths)
-    let ends = ends_in(doctor_budget(env).section_ms)
-    let runtime = managed_runtime(paths, ends)
-    if mut_router_unavailable.is_some() {
-        findings.push(at("subsystems", router_subsystem_check(RouterFacts {
-            fix: options.fix, unavailable: mut_router_unavailable, port_helper,
-        })))
+        }) })))
     } else if idle {
         skipped.push(Skip { section: "subsystems", check: .Some("router"),
             reason: "Provider lando holding the global app is idle; readiness was not inspected." })
     } else {
-        let facts = RouterFacts { fix: options.fix, port_helper }
-        match router_runtime_state(paths, runtime, version, ends) {
-            .Observed(value) => {
-                facts.state = .Some(value.clone())
-                let finding = router_subsystem_check(facts)
-                for field in router_acquisition_context(paths, value == "running") { finding.context.push(field.clone()) }
-                if options.fix && finding.status != "pass" {
-                    skipped.push(Skip { section: "subsystems", check: .Some("router.setup"),
-                        reason: "Not available: native doctor cannot provision the global router." })
+        match observe_router(paths, config_tree, version, ends) {
+            .Observed(facts) => {
+                facts.fix = options.fix
+                let finding = router_check(facts)
+                if options.fix && finding.status != "pass" && finding.recovery == .Some("automatic") {
+                    if facts.cleanup {
+                        skipped.push(Skip { section: "subsystems", check: .Some("router.setup"),
+                            reason: "Not available: native doctor cannot remove the port helper." })
+                    } else { repairs.push(.Router) }
                 }
                 findings.push(at("subsystems", finding))
             },
-            .Absent => {
-                facts.state = .Some("stopped")
-                if options.fix {
-                    skipped.push(Skip { section: "subsystems", check: .Some("router.setup"),
-                        reason: "Not available: native doctor cannot provision the global router." })
-                }
-                findings.push(at("subsystems", router_subsystem_check(facts)))
-            },
+            .Absent => {},
             .NotPorted(reason) => skipped.push(unchecked("subsystems", "router", reason)),
         }
     }
@@ -203,22 +188,15 @@ pub fn observe_subsystems(config_tree: state.Json, paths: state.Paths, host: sta
         skipped.push(Skip { section: "subsystems", check: .Some("ssh-sidecar"),
             reason: "Provider lando holding the global app is idle; readiness was not inspected." })
     } else if mode == "managed" {
-        match managed_ssh_facts(paths, runtime, options.fix, version, ends) {
+        let seen = managed_ssh_facts(paths, managed_runtime(paths, ends), options.fix, version, ends)
+        if seen is .Absent { seen = .Observed(SshFacts { fix: options.fix }) }
+        match seen {
             .Observed(facts) => {
-                let finding = ssh_subsystem_check(facts)
-                if options.fix && finding.status != "pass" {
-                    skipped.push(Skip { section: "subsystems", check: .Some("ssh.setup"),
-                        reason: "Not available: native doctor cannot provision the global SSH sidecar." })
-                }
-                findings.push(at("subsystems", finding))
+                let ready = facts.upstream_reachable && facts.delivery != "none"
+                let settled = if options.fix && !ready { repair_ssh(paths, env, version) } else { facts }
+                findings.push(at("subsystems", ssh_subsystem_check(settled)))
             },
-            .Absent => {
-                if options.fix {
-                    skipped.push(Skip { section: "subsystems", check: .Some("ssh.setup"),
-                        reason: "Not available: native doctor cannot provision the global SSH sidecar." })
-                }
-                findings.push(at("subsystems", ssh_subsystem_check(SshFacts { fix: options.fix })))
-            },
+            .Absent => {},
             .NotPorted(reason) => skipped.push(unchecked("subsystems", "ssh", reason)),
         }
     } else {
@@ -720,7 +698,7 @@ fn gitignore_covers(content: str, name: str) -> bool {
     ignored
 }
 
-pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts needs { std.sys.Fs, std.os.Libc } {
+pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
     let home = env.get("HOME") ?? env.get("USERPROFILE") ?? ""
     let path_env = env.get("PATH") ?? env.get("Path") ?? ""
     if home.is_empty() || path_env.is_empty() {
@@ -797,8 +775,8 @@ pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts 
     let mut_refusal: Option<str> = .None
     let mut_mode: Option<str> = .None
     let mut_target_path: Option<str> = .None
-    let (uid, own_gid) = read_uid_gid()
-    if ancestry_refusal(mut_path, uid, own_gid) is .Some(refusal) {
+    let (uid, _) = read_uid_gid()
+    if ancestry_refusal(mut_path, uid) is .Some(refusal) {
         return GitIgnoreFacts { status: "unsafe", reason: refusal.reason, path: refusal.path, mode: refusal.mode,
             kind: .Some("directory") }
     }
@@ -826,7 +804,7 @@ pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts 
             else if stat.uid != uid { mut_refusal = .Some("foreign-owner") }
             else if stat.mode & 0o200 == 0 { mut_refusal = .Some("read-only") }
             else if stat.mode & 0o7000 != 0 { mut_refusal = .Some("special-mode-bits") }
-            else if write_access_reason(stat.mode, stat.gid, own_gid) is .Some(reason) {
+            else if write_access_reason(stat, uid) is .Some(reason) {
                 mut_refusal = .Some(reason.clone())
             }
             if mut_refusal is .Some(_) { mut_target_path = .Some(mut_path.clone()) }
@@ -881,35 +859,44 @@ pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts 
 
 // ---------- lando-roots: seed root and web report ----------
 
-fn privacy_refusal(path: str, uid: u64, own_gid: u64, kind: str) -> Option<PermissionRefusal> needs { std.os.Libc } {
-    if ancestry_refusal(path, uid, own_gid) is .Some(refusal) { return .Some(refusal) }
+/// Why Lando would not keep private files in this directory, reached without links.
+fn own_directory_refusal(path: str, uid: u64) -> Option<PermissionRefusal> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
     let .Some(stat) = lstat_host(path.clone()) else { return .None }
     if stat.kind == "symlink" { return .Some(PermissionRefusal { reason: "symlink", path: path.clone(), mode: .None }) }
-    if stat.kind != "dir" && kind == "directory" {
-        return .Some(PermissionRefusal { reason: "not-directory", path: path.clone(), mode: .Some(format_mode(stat.mode)) })
-    }
-    if stat.uid != uid {
-        return .Some(PermissionRefusal { reason: "foreign-owner", path: path.clone(), mode: .Some(format_mode(stat.mode)) })
-    }
-    if write_access_reason(stat.mode, stat.gid, own_gid) is .Some(reason) {
-        return .Some(PermissionRefusal { reason, path: path.clone(), mode: .Some(format_mode(stat.mode)) })
-    }
-    .None
+    let reason = if stat.kind != "dir" { "not-directory" }
+        else if stat.uid != uid { "foreign-owner" }
+        else { write_access_reason(stat, uid) ?? return .None }
+    .Some(PermissionRefusal { reason, path: path.clone(), mode: .Some(format_mode(stat.mode)) })
 }
 
-pub fn observe_seed_root(paths: state.Paths, options: DoctorOptions) -> SeedRootFacts needs { std.sys.Fs, std.os.Libc } {
+/// The data root's own fault comes before one above it.
+fn seed_root_refusal(root: str, uid: u64) -> Option<PermissionRefusal> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
+    let real = (try std.sys.Fs.resolve(root)).ok() ?? root
+    if own_directory_refusal(real, uid) is .Some(refusal) { return .Some(refusal) }
+    walk_refusal(root, uid)
+}
+
+fn report_cache_refusal(cache: str, uid: u64) -> Option<PermissionRefusal> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
+    match setup.walk_private_folders(cache, uid.to_u32()) {
+        .Private(real) => own_directory_refusal(real, uid),
+        .Missing => .None,
+        .Refused(_) => walk_refusal(cache, uid),
+    }
+}
+
+pub fn observe_seed_root(paths: state.Paths, options: DoctorOptions) -> SeedRootFacts needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
     let root = paths.roots.user_data_root.clone()
-    let (uid, own_gid) = read_uid_gid()
+    let (uid, _) = read_uid_gid()
     let seed = join_path(join_path(root.clone(), "db-admin"), "key.v1")
     let seed_exists = exists_path(seed.clone())
-    let refusal = privacy_refusal(root.clone(), uid, own_gid, "directory")
+    let refusal = seed_root_refusal(root, uid)
     SeedRootFacts { path: root, refusal, seed_exists, fix_enabled: options.fix }
 }
 
-pub fn observe_web_report(paths: state.Paths, options: DoctorOptions) -> WebReportFacts needs { std.sys.Fs, std.os.Libc } {
+pub fn observe_web_report(paths: state.Paths, options: DoctorOptions) -> WebReportFacts needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
     let cache = paths.roots.user_cache_root.clone()
     let report = join_path(cache.clone(), "web-reports")
-    let (uid, own_gid) = read_uid_gid()
+    let (uid, _) = read_uid_gid()
     if !cache.starts_with("/") {
         return WebReportFacts {
             path: report,
@@ -917,7 +904,7 @@ pub fn observe_web_report(paths: state.Paths, options: DoctorOptions) -> WebRepo
             fix_enabled: options.fix,
         }
     }
-    if privacy_refusal(cache.clone(), uid, own_gid, "directory") is .Some(refusal) {
+    if report_cache_refusal(cache, uid) is .Some(refusal) {
         return WebReportFacts { path: report, refusal: .Some(refusal), fix_enabled: options.fix }
     }
     let .Some(child) = lstat_host(report.clone()) else {

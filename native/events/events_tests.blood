@@ -1,0 +1,86 @@
+namespace events
+
+
+test "payloads keep the reference's names and key order" {
+    let app = AppRef { kind: .User, id: "odd-life", root: .Some("/apps/oddlife") }
+    let at = 1798668600656
+    assert timestamp(at) == "2026-12-30T22:10:00.656Z"
+    assert Event.PreAppStart { app, provider: "lando" }.payload(at) ==
+        r#"{"_tag":"pre-app-start","eventName":"pre-app-start","appRef":{"kind":"user","id":"odd-life","root":"/apps/oddlife"},"providerId":"lando","timestamp":"2026-12-30T22:10:00.656Z"}"#
+    assert Event.TaskComplete { task: "job", summary: .Some("job · unreachable"), disposition: .None, outcome: .Some(.Warn), duration_ms: .Some(2753) }.payload(at) ==
+        r#"{"_tag":"task.complete","taskId":"job","summary":"job · unreachable","outcome":"warn","durationMs":2753,"timestamp":"2026-12-30T22:10:00.656Z"}"#
+    assert Event.BuildStepSkip { scratch: false, app: "global", service: "traefik", provider: "lando", phase: .Artifact, build_key: "39b9", cached: true, reason: .UpToDate }.payload(at) ==
+        r#"{"_tag":"build-step-skip","eventName":"build-step-skip","appRef":{"kind":"user","id":"global"},"serviceName":"traefik","providerId":"lando","phase":"artifact","buildKey":"39b9","cached":true,"reason":"up-to-date","timestamp":"2026-12-30T22:10:00.656Z"}"#
+    assert Event.PostHttpCall { origin: "https://job.odd-life.lndo.site:4443", method: .Some("GET"), status: .Some(502), caller: .Some("url-scanner"),
+        on_behalf_of: .None, succeeded: true, duration_ms: .Some(359), failure_detail: .None }.payload(at) ==
+        r#"{"_tag":"post-http-call","eventName":"post-http-call","urlOrigin":"https://job.odd-life.lndo.site:4443","method":"GET","status":502,"callerId":"url-scanner","outcome":"success","durationMs":359,"timestamp":"2026-12-30T22:10:00.656Z"}"#
+    assert Event.Warn { warning: Warning { body: "No helper.", code: .Some("LANDO_ROUTER_HELPER_UNAVAILABLE"), remediation: .Some("Run `lando setup`."),
+        context: [("httpPort", "8000")] } }.payload(at) ==
+        r#"{"_tag":"message.warn","body":"No helper.","code":"LANDO_ROUTER_HELPER_UNAVAILABLE","remediation":"Run `lando setup`.","context":{"httpPort":"8000"},"timestamp":"2026-12-30T22:10:00.656Z"}"#
+}
+
+test "a tree that ran to its end settles every declared child and counts them" {
+    let seen = std.sync.Shared.new_mutex(Vec.new<str>())
+    provide { Sink.Memory(seen), std.sys.Clock.Fixed } {
+        let tree = Tree.open(TreeSpec { parent: "start-routes-app", label: "Routes app", prefixed: true,
+            children: [Child { id: "apply", label: "Apply routes" }, Child { id: "check", label: "Check routes" }] })
+        tree.start("apply")
+        tree.start("apply")
+        tree.complete("apply", .None)
+        tree.complete("apply", .Some("again"))
+        tree.succeed("app routes applied")
+        tree.succeed("twice")
+    }
+    let lines = seen.with_mutex { lines => lines.clone() }
+    seen.release_mutex()
+    let at = r#""timestamp":"1970-01-01T00:00:00.000Z"}"#
+    assert lines == [
+        "{\"_tag\":\"task.tree.start\",\"parentId\":\"start-routes-app\",\"label\":\"Routes app\",\"children\":[{\"id\":\"start-routes-app:apply\",\"label\":\"Apply routes\"},{\"id\":\"start-routes-app:check\",\"label\":\"Check routes\"}],$at",
+        "{\"_tag\":\"task.start\",\"taskId\":\"start-routes-app:apply\",\"parentId\":\"start-routes-app\",\"label\":\"Apply routes\",$at",
+        "{\"_tag\":\"task.complete\",\"taskId\":\"start-routes-app:apply\",\"durationMs\":0,$at",
+        "{\"_tag\":\"task.start\",\"taskId\":\"start-routes-app:check\",\"parentId\":\"start-routes-app\",\"label\":\"Check routes\",$at",
+        "{\"_tag\":\"task.complete\",\"taskId\":\"start-routes-app:check\",\"durationMs\":0,$at",
+        "{\"_tag\":\"task.tree.complete\",\"parentId\":\"start-routes-app\",\"summary\":\"app routes applied\",\"succeeded\":2,\"failed\":0,\"durationMs\":0,$at",
+    ]
+}
+
+test "a tree that broke off fails only what was running" {
+    let seen = std.sync.Shared.new_mutex(Vec.new<str>())
+    provide { Sink.Memory(seen), std.sys.Clock.Fixed } {
+        let tree = Tree.open(TreeSpec { parent: "apply-app", label: "Apply app", mode: .Some(.List),
+            children: [Child { id: "web", label: "Apply service web" }, Child { id: "db", label: "Apply service db" }] })
+        tree.start("web")
+        tree.detail("web", .Stderr, "pulling")
+        tree.break_off("app apply interrupted", true)
+        tree.detail("web", .Stdout, "late")
+    }
+    let lines = seen.with_mutex { lines => lines.clone() }
+    seen.release_mutex()
+    assert lines.len() == 5
+    assert lines[2].starts_with(r#"{"_tag":"task.detail","taskId":"web","stream":"stderr","line":"pulling","#)
+    assert lines[3].starts_with(r#"{"_tag":"task.fail","taskId":"web","summary":"app apply interrupted","durationMs":0,"#)
+    assert lines[4].starts_with(r#"{"_tag":"task.tree.complete","parentId":"apply-app","summary":"app apply interrupted","succeeded":0,"failed":1,"durationMs":0,"outcome":"interrupted","#)
+}
+
+test "plain lines read as the reference narrates them" {
+    let job = "start-scan-odd-life:http:job:https://job.odd-life.lndo.site:4443/"
+    assert Event.TreeStart { parent: "p", label: "Global services odd-life", children: [Child { id: "a", label: "A" }], mode: .None }.line() ==
+        .Some("▼ Global services odd-life (1 step)")
+    assert Event.TaskStart { task: "web", parent: .Some("p"), label: "Build web", transcript: .None }.line() == .Some("[web] start: Build web")
+    assert Event.TaskDetail { task: job.clone(), stream: .Stderr, line: "attempt 1/3: HTTP 502" }.line() == .Some("[$job] ! attempt 1/3: HTTP 502")
+    assert Event.TaskComplete { task: job.clone(), summary: .Some("job · unreachable: HTTP 502 from the router"), disposition: .None,
+        outcome: .Some(.Warn), duration_ms: .Some(2649) }.line() == .Some("[$job] ⚠ complete: job · unreachable: HTTP 502 from the router (2.6s)")
+    assert Event.TaskComplete { task: "t", summary: .None, disposition: .None, outcome: .None, duration_ms: .Some(1250) }.line() == .Some("[t] ✓ complete (1.3s)")
+    assert Event.TaskComplete { task: "t", summary: .Some("cache (ready)"), disposition: .None, outcome: .None, duration_ms: .None }.line() ==
+        .Some("[t] ✓ complete: cache (ready)")
+    assert Event.TaskFail { task: "web", summary: .Some("Build web failed"), exit_code: .Some(2), remediation: .Some("Retry."), duration_ms: .Some(805) }.line() ==
+        .Some("[web] ✗ fail: Build web failed (exit 2) (805ms)\n[web]   ↳ Retry.")
+    assert Event.TreeComplete { parent: "p", summary: .Some("odd-life checked · 1 unreachable"), succeeded: 2, failed: 0, duration_ms: .Some(2600), outcome: .None }.line() ==
+        .Some("▶ odd-life checked · 1 unreachable (2 ✓ · 0 ✗) (2.6s)")
+    assert Event.TreeComplete { parent: "p", summary: .None, succeeded: 0, failed: 1, duration_ms: .None, outcome: .Some(.Failure) }.line() == .Some("▶ failed (0 ✓ · 1 ✗)")
+    assert Event.Warn { warning: Warning { body: "No helper.", remediation: .Some("Run `lando setup`.") } }.line() == .Some("⚠ No helper. Run `lando setup`.")
+    assert Event.ImagePull { reference: "node:22", stream: .Some("Copying blob sha256:0aF3"), current: .None, total: .None }.line() == .None
+    assert Event.ImagePull { reference: "node:22", stream: .Some("Writing manifest"), current: .Some(3), total: .Some(9) }.line() ==
+        .Some("↓ Pulling node:22: Writing manifest (3/9)")
+    assert Event.PreInit { app: AppRef { kind: .User, id: "a" } }.line() == .None
+}

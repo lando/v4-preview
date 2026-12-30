@@ -1,12 +1,14 @@
 namespace state
 
 pub extern service StateHost {
-    fn fd_owner(fd: i32) -> i64 = "lando_state_fd_owner_v1"
-    fn fd_dir_access(fd: i32, mode: u32) -> i64 = "lando_state_fd_dir_access_v1"
+    fn posix_owner(fd: i32) -> i64 = "lando_state_fd_owner_v1"
+    fn posix_dir_access(fd: i32, mode: u32, mut gid: u32) -> i64 = "lando_state_fd_dir_access_v1"
+    fn path_access(path: std.ffi.CStr, volume: u64, low: u64, high: u64) -> i64 = "lando_state_path_access_v1"
+    fn publish_owned(fd: i32, stamp: DirectoryStamp, name: [u8], bytes: [u8], mode: u32) -> i32 = "lando_state_publish_owned_v1"
+    fn remove_owned(fd: i32, stamp: DirectoryStamp, name: [u8]) -> i32 = "lando_state_remove_owned_v1"
     fn write_access(mode: u32, gid: u32, owner: u32, caller: u32) -> u32 = "lando_state_write_access_v1"
     fn app_lock_enter(key: [u8]) -> i32 = "lando_state_app_lock_enter_v1"
     fn app_lock_leave(key: [u8]) = "lando_state_app_lock_leave_v1"
-    fn consent_owner(fd: i32) -> i64 = "lando_state_consent_owner_v1"
     fn consent_mode(fd: i32) -> i64 = "lando_state_consent_mode_v1"
     fn managed_mode(fd: i32, mode: u32) -> i64 = "lando_state_managed_mode_v1"
     fn repair_owner(root: std.ffi.CStr, path: std.ffi.CStr, storage: std.ffi.CStr,
@@ -14,6 +16,36 @@ pub extern service StateHost {
     fn account(mut out: [u8]) -> i64 = "lando_state_account_v1"
 }
 
+
+// Windows modes are made up from the read-only flag, so there the access list
+// of the file with this identity answers for owner and permissions together.
+priv fn windows_access(path: str, info: std.sys.Stat) -> i64 needs { StateHost } {
+    provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(path) ?? return -1
+        StateHost.path_access(name, info.dev, info.inode, info.inode_hi)
+    }
+}
+
+/// 0 for an open file of this user, -2 for somebody else's, otherwise unproven.
+/// On Windows a file that others may write is unproven too.
+pub fn fd_owner(fd: std.os.Fd, path: str) -> i64 needs { std.sys.Fs, StateHost } {
+    if std.os.target() is .Windows {
+        let access = windows_access(path, std.sys.Fs.stat_fd(fd) ?? return -1)
+        return if access > 0 { -1 } else { access }
+    }
+    StateHost.posix_owner(std.os.Fd.borrow(fd).raw_fd())
+}
+
+/// Whether an open file is this user's alone.
+pub fn private_file(fd: std.os.Fd, path: str, info: std.sys.Stat) -> bool needs { std.sys.Fs, StateHost } {
+    (std.os.target() is .Windows || (info.mode & 63u16) == 0) && fd_owner(fd, path) == 0
+}
+
+/// 0 for an open directory only this user can write, otherwise why not.
+fn fd_dir_access(fd: std.os.Fd, path: str, info: std.sys.Stat, mut gid: u32) -> i64 needs { StateHost } {
+    if std.os.target() is .Windows { return windows_access(path, info) }
+    StateHost.posix_dir_access(std.os.Fd.borrow(fd).raw_fd(), (info.mode & 0o7777).to_u32(), mut gid)
+}
 
 @derive(Copy, Eq, Show)
 pub enum LockMode { Shared, Exclusive }
@@ -112,8 +144,7 @@ fn path_exists(path: str) -> bool needs { std.sys.Fs } {
 fn sentinel_ok(info: std.sys.Stat) -> bool {
     if !(info.kind is .File) { return false }
     if info.nlink != 1 { return false }
-    if (info.mode & 63u16) != 0 { return false }
-    true
+    std.os.target() is .Windows || (info.mode & 63u16) == 0
 }
 
 fn same_inode(info: std.sys.Stat, dev: u64, inode: u64, inode_hi: u64) -> bool {
@@ -278,12 +309,11 @@ fn attempt(path: str, record: LockRecord, options: LockOptions) -> OpenSend need
         close_quiet(fd)
         return OpenSend.Replaced
     }
-    if !sentinel_ok(held) || (created && (held.mode & 63u16) != 0) {
+    if !sentinel_ok(held) {
         close_quiet(fd)
         return OpenSend.Failed(LockError.Unsafe { path: path.clone(), defect: "not a private regular file with one link" })
     }
-    let raw = std.os.Fd.borrow(fd).raw_fd()
-    match StateHost.fd_owner(raw) {
+    match fd_owner(fd, path) {
         0 => {},
         -2 => {
             close_quiet(fd)

@@ -123,6 +123,9 @@ const PNPM = "/usr/local/lib/lando/package-managers/pnpm/";
 })();
 "#### }
 
+// Checks an npm package of pnpm or Yarn and writes its launchers.
+fn node_manager_publisher() -> str { r####"const fs = require("node:fs"); const path = require("node:path"); const [root, manager, family, version, env] = process.argv.slice(1); const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")); if (pkg.name !== manager || pkg.version !== version) throw new Error("Unexpected package identity"); const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'"; const binaries = family === "pnpm" ? ["pnpm", "pnpx"] : ["yarn", "yarnpkg"]; for (const binary of binaries) {   const declared = pkg.bin?.[binary];   if (typeof declared !== "string") throw new Error("Missing package bin: " + binary);   const entry = path.resolve(root, declared);   if (!entry.startsWith(root + "/") || fs.realpathSync(entry) !== entry || !fs.statSync(entry).isFile()) throw new Error("Invalid package bin: " + binary);   const target = "/usr/local/bin/" + binary;   const berry = manager === "@yarnpkg/cli-dist" ? "unset COREPACK_ROOT\nexport YARN_YARN_PATH=" + quote(path.join(root, "bin/yarn.js")) + "\n" : "";   fs.rmSync(target, { force: true });   fs.writeFileSync(target, "#!/bin/sh\n" + env + berry + "exec /usr/local/bin/node " + quote(entry) + " \"$@\"\n", { flag: "wx", mode: 0o755 }); } const smoke = require("node:child_process").spawnSync("/usr/local/bin/" + family, ["--version"], { cwd: "/", stdio: "inherit" }); if (smoke.error) throw smoke.error; process.exitCode = smoke.status ?? 1;"#### }
+
 pub fn adminer_plugin() -> str { r####"<?php
 namespace Adminer;
 
@@ -1409,6 +1412,8 @@ pub fn data_type_default_artifact(id: str) -> Option<str> {
         _ => .None,
     }
 }
+
+fn catalog_type_ids() -> Vec<str> { [r####"adminer"####, r####"adminer:6"####, r####"apache"####, r####"compose"####, r####"desktop"####, r####"dotnet"####, r####"dotnet:10.0"####, r####"dotnet:11.0"####, r####"dotnet:8.0"####, r####"dotnet:9.0"####, r####"elasticsearch"####, r####"elasticsearch:8"####, r####"go:1.26"####, r####"go:1.27"####, r####"lando"####, r####"localstack"####, r####"mailhog"####, r####"mailpit"####, r####"mariadb"####, r####"meilisearch"####, r####"meilisearch:1"####, r####"memcached"####, r####"minio"####, r####"mongodb"####, r####"mssql"####, r####"mssql:2019"####, r####"mssql:2022"####, r####"mysql"####, r####"nginx"####, r####"node"####, r####"node:22"####, r####"node:24"####, r####"node:26"####, r####"node:lts"####, r####"opensearch"####, r####"opensearch:2"####, r####"php:8.1"####, r####"php:8.2"####, r####"php:8.3"####, r####"php:8.4"####, r####"php:8.5"####, r####"php:8.6"####, r####"phpmyadmin"####, r####"phpmyadmin:5"####, r####"phpmyadmin:latest"####, r####"postgres"####, r####"python:3.11"####, r####"python:3.12"####, r####"python:3.13"####, r####"python:3.14"####, r####"python:3.15"####, r####"rabbitmq"####, r####"rabbitmq:3"####, r####"rabbitmq:4"####, r####"redis"####, r####"ruby:3.3"####, r####"ruby:3.4"####, r####"ruby:4.0"####, r####"ruby:4.1"####, r####"solr"####, r####"solr:9"####, r####"static"####, r####"static:caddy"####, r####"static:nginx"####, r####"tomcat"####, r####"tomcat:10"####, r####"tomcat:11"####, r####"tomcat:9"####, r####"valkey"####, r####"varnish"####, r####"varnish:6"####, r####"varnish:7"####, r####"xhgui"####] }
 
 pub fn catalog_type(id: str) -> Option<CatalogType> {
     match id {

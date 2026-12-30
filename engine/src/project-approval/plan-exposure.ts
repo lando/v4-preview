@@ -238,12 +238,18 @@ export const firedEventNeeds = Effect.fnUntraced(function* (
 
 export const requireFiredEvents = Effect.fnUntraced(function* (
   plan: AppPlan,
-  { exposes, container }: Pick<Effect.Success<ReturnType<typeof firedEventNeeds>>, "exposes" | "container">,
+  {
+    exposes,
+    container,
+    mode = "ask",
+  }: Pick<Effect.Success<ReturnType<typeof firedEventNeeds>>, "exposes" | "container"> & {
+    readonly mode?: "ask" | "check";
+  },
   grants: readonly ApprovalGrant[],
 ) {
-  if (exposes !== undefined) return yield* requireProjectExposures({ ...exposes, plan }, "ask", grants);
+  if (exposes !== undefined) return yield* requireProjectExposures({ ...exposes, plan }, mode, grants);
   const needed = container ? [...grants, ...(yield* planEnvironmentGrants(plan))] : grants;
-  if (needed.length > 0) yield* requireApprovals(yield* projectRequest(String(plan.root), needed), "ask");
+  if (needed.length > 0) yield* requireApprovals(yield* projectRequest(String(plan.root), needed), mode);
 });
 
 export const requirePlanEnvironment = Effect.fnUntraced(function* (plan: AppPlan, mode: "ask" | "check") {

@@ -261,8 +261,15 @@ fn bound_subcommand(id: str, token: str) -> bool {
     false
 }
 
+fn takes_verbs(id: str) -> bool {
+    let .Some(spec) = load_spec(id) else { return false }
+    spec.args.any({ arg => arg.name == "subcommand" && !arg.options.is_empty() })
+}
+
+// `app:config set` gives the family a verb; `app config set` spells out one longer command.
 fn absorb_subcommands(mut inv: Invocation) {
     if inv.command.is_empty() { return }
+    let family = takes_verbs(canonical(inv.command))
     let token = inv.command.clone()
     let taken = 0u64
     let best = ""
@@ -272,11 +279,10 @@ fn absorb_subcommands(mut inv: Invocation) {
         let current = if best.is_empty() { canonical(inv.command) } else { canonical(best) }
         let next = inv.rest[i]
         let bound = !current.is_empty() && bound_subcommand(current, next)
+        if family && !bound { break }
         token = "$token:$next"
         if !canonical(token).is_empty() {
-            if bound && owner.is_empty() {
-                owner = if best.is_empty() { inv.command.clone() } else { best.clone() }
-            }
+            if family { owner = inv.command.clone() }
             taken = i + 1
             best = token.clone()
         }

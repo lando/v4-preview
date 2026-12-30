@@ -146,16 +146,18 @@ fn entrypoint_argv(command: Option<plan.CommandSpec>) -> Option<Vec<str>> {
 
 fn env_json(service: plan.ServicePlan) -> str {
     let pairs = Vec.new<(str, str)>()
-    let env = env_of_service(service)
-    for pair in env {
-        if pair.0 == "LANDO_HOST_IP" { continue }
-        if is_proxy_env(pair.0) { continue }
-        if pair.0 == "SSH_AUTH_SOCK" && ssh_overlay(service) { continue }
+    for (key, value) in service.environment.entries() {
+        if key == "LANDO_HOST_IP" || is_proxy_env(key) { continue }
+        let .String(text) = value else {
+            if environment_descriptor_json(value) is .Some(descriptor) { pairs.push((key.clone(), descriptor)) }
+            continue
+        }
+        if key == "SSH_AUTH_SOCK" && ssh_overlay(service) { continue }
         if gpg_overlay(service) && (
-            pair.0 == "GNUPGHOME" && pair.1 == "/tmp/lando-gnupg" ||
-            pair.0 == "LANDO_GPG_AGENT_SOCKET" || pair.0 == "LANDO_GPG_KEYRING"
+            key == "GNUPGHOME" && text == "/tmp/lando-gnupg" ||
+            key == "LANDO_GPG_AGENT_SOCKET" || key == "LANDO_GPG_KEYRING"
         ) { continue }
-        pairs.push((pair.0.clone(), cj_str(pair.1)))
+        pairs.push((key.clone(), cj_str(text)))
     }
     cj_obj(mut pairs)
 }
@@ -285,11 +287,12 @@ fn knobs_json(service: plan.ServicePlan, supervised: bool) -> str fails { Failur
         let fields = std.json.decode<Map<str, std.json.Value>>(compose.encode()) catch {
             _ => fail Failure.InvalidPlan { message: "Service ${service.name} has invalid Compose runtime settings.".clone() },
         }
-        let supported: Vec<str> = ["restart", "cap_add", "cap_drop", "shm_size", "labels", "stop_signal", "stop_grace_period"]
+        let supported: Vec<str> = ["restart", "cap_add", "cap_drop", "shm_size", "stop_signal", "stop_grace_period"]
         let keys = fields.keys_view()
         for i in 0..keys.len() {
             let key = keys[i]
-            if key.starts_with("x-") { continue }
+            // Labels are part of the identity already.
+            if key.starts_with("x-") || key == "labels" { continue }
             if (key == "stop_signal" || key == "stop_grace_period") && supervised { continue }
             if !supported.contains(key) {
                 fail Failure.Unsupported { feature: "Compose runtime knob ${key}".clone() }
@@ -325,25 +328,11 @@ fn number_value(value: f64) -> std.json.Value {
     if value == truncated.to_f64() { .from_i64(truncated) } else { .from_f64(value) }
 }
 
-fn readiness_command(service: plan.ServicePlan, probe: plan.HealthcheckPlan) -> Option<std.json.Value> {
-    match probe.kind {
-        .Command { command, .. } => {
-            let items = std.buf.new<std.json.Value>()
-            for part in command_argv(command) { std.buf.push(mut items, .Str { value: part.clone() }) }
-            .Some(std.json.Value.List(items))
-        },
-        .None { .. } => Option.None,
-        .Http { url, command, .. } => Option.None,
-        .Tcp { command, .. } => Option.None,
-    }
-}
-
-fn readiness_projection_json(service: plan.ServicePlan) -> Option<str> fails { Failure } {
+fn readiness_projection_json(plan: plan.AppPlanBase, service: plan.ServicePlan) -> Option<str> fails { Failure } {
     let probe = match service.readiness {
         .Some(value) => value,
         .None => return Option.None,
     }
-    if probe.kind is .None { return .None }
     let builder = std.json.object()
     let kind = match probe.kind {
         .Command { .. } => "command",
@@ -352,10 +341,11 @@ fn readiness_projection_json(service: plan.ServicePlan) -> Option<str> fails { F
         .None { .. } => "none",
     }
     std.json.ObjectBuilder.push(mut builder, "kind", .Str { value: kind })
-    let command = readiness_command(service.clone(), probe.clone())
-    match command {
-        .Some(value) => std.json.ObjectBuilder.push(mut builder, "command", value),
-        .None => {},
+    let argv = probe_argv(plan, service, probe)?
+    if !argv.is_empty() {
+        let items = std.buf.new<std.json.Value>()
+        for part in argv { std.buf.push(mut items, .Str { value: part.clone() }) }
+        std.json.ObjectBuilder.push(mut builder, "command", std.json.Value.List(items))
     }
     std.json.ObjectBuilder.push(mut builder, "intervalSeconds", number_value(probe.interval_seconds))
     std.json.ObjectBuilder.push(mut builder, "timeoutSeconds", number_value(probe.timeout_seconds))
@@ -372,22 +362,22 @@ fn readiness_projection_json(service: plan.ServicePlan) -> Option<str> fails { F
         .Some(value) => std.json.ObjectBuilder.push(mut builder, "user", .Str { value: value.clone() }),
         .None => {},
     }
-    let target: Option<plan.HealthcheckPlanTarget> = match probe.kind {
-        .Command { target, .. } => target,
-        .Http { target, .. } => target,
-        .Tcp { .. } => Option.None,
-        .None { target, .. } => target,
+    let (target, url, port): (Option<(plan.Port, plan.HealthcheckPlanTargetTransport)>, Option<str>, Option<plan.Port>) = match probe.kind {
+        .Command { target, url, port, .. } => (target.clone().map({ move item => (item.port, item.transport) }), url.clone(), port),
+        .Http { target, url, port, .. } => (target.clone().map({ move item => (item.port, item.transport) }), .Some(url.as_str().to_owned()), port),
+        .Tcp { dial: .Port { port }, url, .. } => (.None, url.clone(), .Some(port)),
+        .Tcp { dial: .Listener { listener, fallback_port }, url, .. } => (.Some((listener.port, .Tcp)), url.clone(), fallback_port),
+        .None { target, url, port, .. } => (target.clone().map({ move item => (item.port, item.transport) }), url.clone(), port),
     }
-    match target {
-        .Some(item) => {
-            let spec = std.json.object()
-            std.json.ObjectBuilder.push(mut spec, "port", .from_u64(item.port.number().to_u64()))
-            let transport = match item.transport { .Tcp => "tcp", .Udp => "udp" }
-            std.json.ObjectBuilder.push(mut spec, "transport", .Str { value: transport })
-            std.json.ObjectBuilder.push(mut builder, "target", std.json.ObjectBuilder.finish(spec))
-        },
-        .None => {},
+    if target is .Some((number, protocol)) {
+        let spec = std.json.object()
+        std.json.ObjectBuilder.push(mut spec, "port", .from_u64(number.number().to_u64()))
+        let transport = match protocol { .Tcp => "tcp", .Udp => "udp" }
+        std.json.ObjectBuilder.push(mut spec, "transport", .Str { value: transport })
+        std.json.ObjectBuilder.push(mut builder, "target", std.json.ObjectBuilder.finish(spec))
     }
+    if url is .Some(value) { std.json.ObjectBuilder.push(mut builder, "url", .Str { value }) }
+    if port is .Some(value) { std.json.ObjectBuilder.push(mut builder, "port", .from_u64(value.number().to_u64())) }
     .Some(canonical_json_value(std.json.ObjectBuilder.finish(builder)))
 }
 
@@ -438,7 +428,7 @@ fn create_projection_json(plan: plan.AppPlanBase, service: plan.ServicePlan, lab
         let value = parse_json(hc) ?? fail Failure.InvalidJson { operation: "healthcheck.encode" }
         pairs.push(("healthcheck", canonical_json_value(value)))
     }
-    match readiness_projection_json(service)? {
+    match readiness_projection_json(plan, service)? {
         .Some(value) => pairs.push(("readiness", value)),
         .None => {},
     }
@@ -467,7 +457,7 @@ fn create_identity(plan: plan.AppPlanBase, service: plan.ServicePlan)
 }
 
 fn validate_create_identity(service: plan.ServicePlan) fails { Failure } {
-    if service.environment.len() != env_of_service(service).len() {
+    if service.environment.entries().any({ entry => entry.1 is .RouteText(_) }) {
         fail Failure.InvalidPlan { message: "Service ${service.name} has unresolved environment values.".clone() }
     }
     if service.parked.is_some() || service.dotenv.is_some() ||

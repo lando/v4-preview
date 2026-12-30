@@ -14,7 +14,7 @@ fn show_legacy_preview(id: str, inv: Invocation, path: str, sources: Vec<landofi
     for output in plan.targets {
         let content = "$TRANSLATE_HEADER\n"
         if output.document.len() > 0 {
-            let .Ok(yaml) = try ui.yaml_redacted_preview(redactor, output.document) else {
+            let .Ok(yaml) = try ui.yaml_redacted_preview(redactor, output.document, output.layout) else {
                 return not_implemented(id, inv)
             }
             content.push(yaml)
@@ -35,9 +35,9 @@ fn show_translation_preview(id: str, inv: Invocation, path: str, sources: Vec<la
     let content = if preview.targets.len() == 1 { preview.targets[0].content.clone() } else {
         std.text.join(["# ${target.path}\n${target.content.trim_end()}" for target in preview.targets], "\n\n")
     }
-    let fallback = if content.is_empty() { "# Already Lando 4, nothing to convert" } else { content.clone() }
     let diagnostics = legacy_diagnostics_text(preview.diagnostics)
-    if !diagnostics.is_empty() { fallback = "${fallback.trim_end()}\n$diagnostics" }
+    let fallback = if !content.is_empty() || !diagnostics.is_empty() { content.clone() } else { "# Already Lando 4, nothing to convert" }
+    if !diagnostics.is_empty() { fallback = if fallback.is_empty() { diagnostics } else { "${fallback.trim_end()}\n$diagnostics" } }
     if !preview.deletions.is_empty() {
         fallback = "${fallback.trim_end()}\n# deletions: ${std.text.join([entry.sourceId.clone() for entry in preview.deletions], ", ")}"
     }
@@ -50,7 +50,7 @@ fn show_translation_preview(id: str, inv: Invocation, path: str, sources: Vec<la
     out.field("files", [source.name.clone() for source in sources])
     out.field_str("content", content)
     out.field("targets", preview.targets)
-    out.field("diagnostics", preview.diagnostics)
+    out.field("diagnostics", translation_notes_json(preview.diagnostics))
     out.field("deletions", preview.deletions)
     out.end_object()
     let .Ok(payload) = try std.json.Value.parse(out.finish()) else { return not_implemented(id, inv) }
