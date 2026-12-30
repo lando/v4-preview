@@ -69,7 +69,7 @@ fn unpack_helper(arch: str, target: str) needs { std.sys.Fs, std.sys.Process, he
     if bytes.len() != archive.size || std.enc.hex_str(std.crypto.sha256(bytes.view_of())) != archive.digest { fail damaged }
     let unwritable = HelperUnavailable { message: "Lando could not write the container helper to $target." }
     let parent = std.path.parent(target) catch { _ => fail unwritable }
-    std.sys.Fs.make_dir_all(parent) catch { _ => fail unwritable }
+    state.make_dirs(parent) catch { _ => fail unwritable }
     // Two starts can unpack at once, so each writes its own file and renames it.
     let staged = "$target.${std.sys.Process.pid()}"
     std.sys.Fs.write(staged, bytes) catch { _ => fail unwritable }

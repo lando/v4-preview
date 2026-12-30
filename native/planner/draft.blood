@@ -24,6 +24,7 @@ pub struct PlannerContext {
     // Whether services use the user's own SSH agent, and its GPG agent.
     pub host_ssh_agent: bool = false,
     pub gpg_forward: bool = false,
+    pub isolation: Option<WorktreeIsolation> = .None,
 }
 
 pub struct FeatureSpec {
@@ -35,7 +36,8 @@ pub struct FeatureSpec {
 pub struct Family {
     pub id: str,
     pub base: str,
-    pub claims: fn() -> Vec<str>,
+    // The settings of `READ_OR_REFUSED` that this type reads.
+    pub reads: Vec<str> = [],
     pub resolve: fn(PlannerContext, ServiceConfig, mut ServiceDraft) -> std.Result<(), Issue>,
 }
 
@@ -96,6 +98,9 @@ pub struct EndpointSpec {
     pub publication: Option<plan.EndpointPlanPublishedPublication> = .None,
 }
 
+// A Unix socket the service listens on, and its place among the endpoints.
+pub struct SocketSpec { pub at: u64, pub path: str, pub name: Option<str> = .None }
+
 pub struct ToolingTaskSpec {
     pub name: str,
     pub cmd: Vec<str> = [],
@@ -155,7 +160,11 @@ pub struct ServiceDraft {
     pub routes: Option<Vec<RouteConfig>> = .None,
     // What the type and features declare. Authored endpoints replace all of it.
     pub endpoints: Vec<EndpointSpec> = [],
+    pub php_mail_port: Option<plan.Port> = .None,
+    // What app features have put into `environment`.
+    pub wired_environment: Map<str, str> = Map.new<str, str>(),
     pub listeners: Vec<EndpointSpec> = [],
+    pub sockets: Vec<SocketSpec> = [],
     pub healthcheck: Option<plan.HealthcheckPlan> = .None,
     pub readiness: Option<plan.HealthcheckPlan> = .None,
     pub readiness_source: Option<plan.ServicePlanReadinessSource> = .None,
@@ -186,7 +195,6 @@ pub struct ServiceDraft {
     pub dependency_environments: Vec<DependencyEnvIntent> = [],
     pub init: Option<bool> = .Some(true),
     pub dotenv: Option<plan.ServiceDotenvPlan> = .None,
-    pub used_fields: Vec<str> = [],
     pub custom_image: bool = false,
     // Edges a feature needs, after the ones the Landofile writes.
     pub depends_on: Vec<plan.DependencyPlan> = [],
@@ -285,26 +293,6 @@ pub fn object_str(raw: std.json.Value, key: str) -> Option<str> {
     }
 }
 
-pub fn use_field(mut draft: ServiceDraft, field: str) {
-    for item in draft.used_fields.clone() {
-        if item == field { return }
-    }
-    draft.used_fields.push(field.clone())
-}
-
-pub fn mark_core_consumed_fields(mut draft: ServiceDraft) {
-    for field in [
-        "type", "image", "command", "entrypoint", "port", "appMount", "routes",
-        "depends_on", "build", "user", "working_dir", "projectUser", "mounts",
-        "ports", "environment", "storage", "volumes", "home", "tls",
-        "dotenv", "endpoints", "scanner", "readiness", "healthcheck", "from", "schedule", "sqlite", "extraArgs", "configFiles", "init", "pull_policy", "expose", "tmpfs", "configs", "secrets", "networks", "outboundProxy", "hostnames",
-    ] {
-        use_field(mut draft, field)
-    }
-    for knob in compose_knobs() { use_field(mut draft, knob) }
-    for field in compose_fields() { use_field(mut draft, field) }
-}
-
 pub fn env_text(mut draft: ServiceDraft, key: str, value: str) {
     draft.environment.insert(key.clone(), .String { value: value.clone() })
 }
@@ -368,23 +356,26 @@ pub fn passthrough_bind(source: str, target: str, read_only: bool) -> plan.Mount
     } }
 }
 
-pub fn planner_context(document: Document, loaded: landofile.LoadScoped, move host: HostFacts, move config: PlanConfig, router_enabled: bool) -> PlannerContext {
+pub fn planner_context(document: Document, loaded: landofile.LoadScoped, move host: HostFacts, move config: PlanConfig, router_enabled: bool, move isolation: Option<WorktreeIsolation>) -> PlannerContext {
     let app_name = document.name
     let data_name = if config.data_name.is_empty() { app_name.clone() } else { config.data_name.clone() }
     // Every Lando data root has a global app, so its volumes also carry the root's mark.
     let data_slug = if config.global { "global-${data_root_token(config.data_root)}" } else { normalize_app_slug(data_name, loaded.root) }
     let provider = document.provider.clone() ?? config.host_provider
-    let capabilities = config.capabilities
-    if provider == "docker" { capabilities.project_user_mapping = "unsupported" }
+    let capabilities = provider_capabilities(provider, config.engine)
     PlannerContext {
         host, app_root: loaded.root.clone(), data_root: config.data_root,
         app_name: app_name.clone(), slug: normalize_app_slug(app_name.clone(), loaded.root.clone()),
         data_slug, data_name,
         repo_group_key: config.repo_group_key, source: loaded.entry_file.clone(), resolved_at: config.resolved_at,
-        files: config.files, capabilities, provider, router_enabled, global: config.global,
+        files: config.files, capabilities, provider, router_enabled, global: config.global, isolation,
         configs: document.configs.clone(), secrets: document.secrets.clone(),
-        host_ssh_agent: object_str(document.ssh_agent ?? json_null(), "mode") == .Some("host"),
-        gpg_forward: object_field(document.gpg_agent ?? json_null(), "forward") == .Some(.Bool { value: true }),
+        host_ssh_agent: match object_str(document.ssh_agent ?? json_null(), "mode") {
+            .Some(mode) => mode == "host", .None => config.agents.ssh == .Host,
+        },
+        gpg_forward: match object_field(document.gpg_agent ?? json_null(), "forward") {
+            .Some(.Bool { value }) => value, _ => config.agents.gpg,
+        },
     }
 }
 

@@ -1,0 +1,55 @@
+namespace lando
+
+enum CatalogPublication {
+    NoPublication,
+    Dropped(TranslateDiagnostic),
+    Published { port: str, note: TranslateDiagnostic },
+}
+
+fn legacy_tcp_port(written: config.Node) -> Option<u64> {
+    match written.kind {
+        .Number => {
+            let number = std.num.parse_f64(written.text) ?? 0.0
+            if number > 0.0 && number <= 65535.0 && number == number.trunc() { .Some(number.to_u64()) }
+            else { .None }
+        },
+        .String => {
+            for i in 0..written.text.len() { if !std.text.is_ascii_digit(written.text.byte(i)) { return .None } }
+            let number = std.num.parse_u64(written.text) ?? return .None
+            if number > 0 && number <= 65535 { .Some(number) } else { .None }
+        },
+        .Object | .Array | .Bool | .Null => .None,
+    }
+}
+
+fn lower_catalog_publication(doc: config.Document, parsed: config.ParsedSource, input: CatalogServiceInput) -> Option<CatalogPublication> {
+    let index = doc.get(input.index, "portforward") ?? return .Some(.NoPublication)
+    let written = doc.nodes[index]
+    if !written.directive.is_empty() { return .None }
+    if written.kind == .Bool && written.text == "false" { return .Some(.NoPublication) }
+    let type = doc.get(input.index, "type") ?? return .None
+    let spelling = doc.nodes[type].text.split(":")[0]
+    let family = if spelling == "mongo" { "mongodb" } else { spelling.clone() }
+    if !(family is "redis" | "memcached" | "mysql" | "mariadb" | "postgres" | "mongodb" | "mssql" | "elasticsearch" | "solr" | "apache" | "nginx") {
+        return .None
+    }
+    let span = parsed.entry(index) ?? return .None
+    let note = TranslateDiagnostic {
+        kind: "rewritten", sourceId: input.file.clone(),
+        keyPath: ["services", input.name.clone(), "portforward"], span: legacy_span(span),
+        message: "Rewrote portforward as a ports publication.",
+        remediation: "Review the generated service fields before starting the app.",
+    }
+    let entry = planner.builtins().find { row => row.id == family }
+    let target: Option<u64> = if entry is .Some(row) { row.defaultPort } else { .None }
+    let host = legacy_tcp_port(written)
+    if target.is_none() || (written.kind != .Bool && host.is_none()) {
+        note.kind = "dropped"
+        note.message = if target.is_none() { "Port forwarding has no catalog container port to publish." }
+            else { "Port forwarding requires true or a numeric host port." }
+        note.remediation = "Configure the equivalent behavior by hand in the generated service if needed."
+        return .Some(.Dropped(note))
+    }
+    let .Some(port) = target else { return .None }
+    .Some(.Published { port: if host is .Some(n) { "$n:$port" } else { "$port" }, note })
+}

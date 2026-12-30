@@ -115,13 +115,14 @@ fn ensure_services(engine: CheckedEngine, locked: state.AppMutation, prepared: P
     let merged = merge_record(stored, encoded_record(record)?)?
     let recorded = stored is .Some(raw) && state.json_eq(with_recorded_times(merged, raw), raw)
     let settled = recorded && !steps.view_of().any({ step => !(step.change is .Kept) })
-    if !settled {
+    let shared_network: Option<OwnedNetwork> = if !settled {
         write_ownership(locked, plan, record_engine(engine, locked.installation()), previous)?
-        ensure_networks(client, plan, control)?
+        let shared = ensure_networks(client, plan, control)?
         ensure_volumes(client, plan, control)?
-    }
+        shared
+    } else { .None }
     for step in steps {
-        let id = run_step(client, plan, step, control, mut trace)?
+        let id = run_step(client, plan, step, shared_network, control, mut trace)?
         // The record is what says a running service was seen ready, so one it does not describe is asked.
         if !(step.change is .Kept) || !recorded { wait_service_ready(client, plan, step.service, id, control, mut trace)? }
         outcome.services.push(EnsuredService { name: step.service.name.clone(), change: step.change })
@@ -197,7 +198,8 @@ fn rename_container(client: Client, id: str, name: str, control: engineapi.Contr
 
 /// Bring one service up and return its container. Each change is noted before it
 /// is asked for, because an answer that never came may still have happened.
-fn run_step(client: Client, plan: plan.AppPlanBase, step: EnsureStep, control: engineapi.Control, mut trace: EnsureTrace)
+fn run_step(client: Client, plan: plan.AppPlanBase, step: EnsureStep, shared_network: Option<OwnedNetwork>,
+    control: engineapi.Control, mut trace: EnsureTrace)
     -> str needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random } fails { Failure } {
     let service = step.service.name.clone()
     if step.change is .Replaced && step.container is .Some(old) {
@@ -220,14 +222,8 @@ fn run_step(client: Client, plan: plan.AppPlanBase, step: EnsureStep, control: e
     trace.undo.push((service, .Remove { name: step.name.clone() }))
     let id = create_container(client, step.name, request, control)?
     seed_service_environment(client, step.service, id, control)?
+    connect_service_networks(client, plan, step.service.name, id, shared_network, control)?
     start_container(client, id, control)?
-    if client.runtime.dialect is .Docker {
-        for attachment in service_attachments(plan, step.service.name) {
-            if attachment.name != (app_network_name(plan) ?? "") {
-                ensure_network_connection(client, attachment.name, id, attachment.aliases, control)?
-            }
-        }
-    }
     id
 }
 

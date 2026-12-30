@@ -123,10 +123,10 @@ priv fn unpack(tar: std.os.Fd, root: str) needs { std.sys.Fs } fails { Failure }
         if parts.contains("..") || parts.len() > 256 { fail .ExtractFailed }
         let path = std.path.join(root, std.text.join(parts, "/"))
         if kind == '5' || ((kind == '0' || kind == 0) && name.ends_with("/")) {
-            std.sys.Fs.make_dir_all(path) ?? fail .ExtractFailed
+            state.make_dirs(path) ?? fail .ExtractFailed
             continue
         }
-        std.sys.Fs.make_dir_all(std.path.parent(path) ?? fail .ExtractFailed) ?? fail .ExtractFailed
+        state.make_dirs(std.path.parent(path) ?? fail .ExtractFailed) ?? fail .ExtractFailed
         if kind == '2' {
             if target.is_empty() { target = text(header[157..257])? }
             let _ = segments(target)?

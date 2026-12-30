@@ -6,6 +6,11 @@ if [[ ! -f ../core/container-helper/dist/linux-x64/lando-container-helper ]]; th
     export LANDO_NATIVE_WITHOUT_HELPER=1
 fi
 ./build.sh
+clang -std=c11 -Wall -Wextra -Werror -DLANDO_TEST_PRIVATE_WRITE \
+    state/test-private-write.c state/private_write.c -o .local/test-private-write
+.local/test-private-write
+clang -std=gnu11 -Wall -Wextra -Werror cli/test-signals.c cli/signals.c -o .local/test-signals
+.local/test-signals
 .local/blood/blood --frozen lint
 BLOOD_NO_VERDICT_CACHE=1 .local/blood/blood --frozen test --release
 python3 -B trust/test-review.py dist/lando
@@ -16,9 +21,13 @@ if [[ $(uname -s) == Linux ]]; then
     reference=()
     if [[ -n ${LANDO_SETUP_REFERENCE:-} ]]; then reference=("$LANDO_SETUP_REFERENCE"); fi
     bash setup/test-sudo-pty.sh "${reference[@]}"
+    if [[ ${#reference[@]} != 0 ]]; then bash setup/test-setup-order.sh "${reference[@]}"; fi
     if [[ ${LANDO_TEST_HOST_UNDO:-} == 1 ]]; then bash setup/test-user-manager.sh; fi
     if [[ -n ${LANDO_SETUP_MIRROR:-} ]]; then
         bash setup/test-setup-purge.sh "$LANDO_SETUP_MIRROR"
+        if [[ ${LANDO_TEST_SETUP_RECOVERY:-} == 1 ]]; then
+            bash setup/test-setup-recovery.sh "$LANDO_SETUP_MIRROR"
+        fi
     else
         printf '%s\n' 'Offline setup-to-purge comparison needs LANDO_SETUP_MIRROR.'
     fi
@@ -37,6 +46,7 @@ python3 -B -m unittest acquire.test acquire.test_npm acquire.test_git
 python3 -B test-maintenance.py dist/lando
 if [[ $(uname -s) == Linux ]]; then bash setup/test-purge-ignore.sh dist/lando; fi
 python3 -B acceptance/oracle/cli.py check dist/lando
+python3 -B test-command-frames.py dist/lando
 python3 smoke.py "$@"
 python3 test-cli-diff.py "$@"
 python3 test-cli-signals.py "$@"

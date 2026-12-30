@@ -58,16 +58,18 @@ fn plugin_state(paths: Paths, plugin_id: str) -> str {
     join_for(.Linux, [paths.roots.user_data_root.clone(), "plugin-state", plugin_id.clone()])
 }
 
+pub const APPLIED_PLAN_VERSION: u64 = 28
+
 pub fn applied_plan_bucket(paths: Paths, provider_plugin: str, app_id: str) -> Bucket {
     let path = join_for(.Linux, [
         plugin_state(paths, provider_plugin), "applied-plans", "${app_id}.json",
     ])
-    make_bucket(path, "applied-plans/${app_id}.json".clone(), 28, .Json, .Some(384), true, .Fail, .Fail, false)
+    make_bucket(path, "applied-plans/${app_id}.json".clone(), APPLIED_PLAN_VERSION, .Json, .Some(384), true, .Fail, .Fail, false)
 }
 
 pub fn applied_plans_record_bucket(paths: Paths, provider_plugin: str) -> Bucket {
     let path = join_for(.Linux, [plugin_state(paths, provider_plugin), "applied-plans.json"])
-    make_bucket(path, "applied-plans.json", 28, .Json, .Some(384), true, .Fail, .Fail, false)
+    make_bucket(path, "applied-plans.json", APPLIED_PLAN_VERSION, .Json, .Some(384), true, .Fail, .Fail, false)
 }
 
 pub fn resource_ownership_bucket(paths: Paths, provider_plugin: str, owner_key: str) -> Bucket {
@@ -75,6 +77,11 @@ pub fn resource_ownership_bucket(paths: Paths, provider_plugin: str, owner_key: 
         plugin_state(paths, provider_plugin), "resource-ownership", "${owner_key}.json",
     ])
     make_bucket(path, "resource-ownership/${owner_key}.json".clone(), 4, .Json, .Some(384), true, .Fail, .Fail, false)
+}
+
+pub fn tunnel_registry(paths: Paths) -> Bucket {
+    let key = "tunnels/registry.bin"
+    make_bucket(join_for(.Linux, [paths.roots.user_data_root.clone(), key.clone()]), key, 3, .Binary, .None, true, .Fail, .Fail, false)
 }
 
 pub fn app_build_results_bucket(paths: Paths, owner: str) -> Bucket {

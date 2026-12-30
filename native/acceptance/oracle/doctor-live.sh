@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Pass an idle, disposable Lando home provisioned with the managed Linux bundle.
+# Pass an idle engine home that `new-engine.sh NAME` made, which prints its path.
 lab=$(realpath -- "${1:?disposable engine home}")
 reference=$(realpath -- "${2:?reference binary}")
 native=$(realpath -- "${3:?native binary}")
-case "$lab" in /tmp/opencode/bl-eng-*) ;; *) exit 2 ;; esac
-[[ $lab != /tmp/opencode/bl-eng-fresh2 ]] || exit 2
+[[ ${lab%/*} = "$HOME/.local/opt/bl/e" ]] || { echo 'Not an engine home made by new-engine.sh.' >&2; exit 2; }
 [[ -d "$lab/apps" && -x $reference && -x $native && ${reference##*/} = lando && ${native##*/} = lando ]] || exit 2
 data=$lab/.local/share/lando
 socket=$data/runtime/run/podman.sock
@@ -133,7 +132,7 @@ PY
     fi
 }
 
-start() { run "$reference" start --format=json > "$out/start-$1.json"; }
+start_app() { run "$reference" start --format=json > "$out/start-$1.json"; }
 engine() {
     [[ -S $socket && ! -L $socket && -f "$data/runtime/run/podman.pid.launch.json" ]] || return 2
     env -i PATH=/usr/bin:/bin curl --silent --show-error --fail --max-time 25 \
@@ -141,12 +140,12 @@ engine() {
 }
 api() { engine "http://localhost/v6.0.0/$1" "${@:2}"; }
 
-start healthy
+start_app healthy
 compare healthy
 
 run "$reference" stop --format=json > "$out/app-stop.json"
 compare service-stopped
-start resumed
+start_app resumed
 
 container=$(api 'containers/json' | python3 -B -c \
     'import json,sys; print(next(r["Id"] for r in json.load(sys.stdin) if r["Labels"].get("dev.lando.app") == sys.argv[1] and r["Labels"].get("dev.lando.service") == "web"))' "$app")
@@ -173,7 +172,7 @@ mv -- "$out/route.yml" "$route"
 
 run "$reference" global:stop --service=traefik --format=json > "$out/router-stop.json"
 compare traefik-stopped
-start router-resumed
+start_app router-resumed
 
 cert="$dynamic/certs/$owner.crt"
 cp -- "$cert" "$out/route.crt"

@@ -21,8 +21,9 @@ fn apache_serves_tls(config: ServiceConfig) -> bool {
 // An authored APACHE_DOCUMENT_ROOT wins over `webroot`.
 fn apache_document_root(name: str, config: ServiceConfig, webroot: str) -> std.Result<str, Issue> {
     let .Some(authored) = config.environment.lookup("APACHE_DOCUMENT_ROOT") else { return .Ok(webroot.clone()) }
-    let text = raw_string(authored) ?? ""
-    if text.is_empty() || text.contains("{{") { return .Err(unsupported_setting(["services", name.clone(), "environment", "APACHE_DOCUMENT_ROOT"])) }
+    let .Some(text) = raw_string(authored) else {
+        return .Err(apache_issue(name, ["environment", "APACHE_DOCUMENT_ROOT"], "This setting requires literal text at plan time.", "Set APACHE_DOCUMENT_ROOT to text without secrets or public addresses."))
+    }
     if text.contains("\n") || text.contains("\r") {
         return .Err(apache_issue(name, ["environment", "APACHE_DOCUMENT_ROOT"], "Apache webroot must not contain line breaks.", "Use a single-line container path."))
     }
@@ -104,7 +105,7 @@ fn apache_family_resolve(_ctx: PlannerContext, config: ServiceConfig, mut draft:
     let reference = service_reference(config)
     if reference != "apache" { return .Err(unsupported_issue("service type ${reference}", "Use type: apache.")) }
     let owned = apache_owns_launcher(config)
-    if !owned && config.allow_override is .Some(_) { return .Err(unused_allow_override(draft.name)) }
+    if !owned && config.allow_override is .Some(_) { return .Err(unread_setting(draft.name, "allowOverride", "php")) }
     let port = require_port(draft.name, (config.port ?? 80u64).to_i64())?
     let webroot = resolve_webroot(draft.name, "Apache", config.webroot, config)?
     apache_document_root(draft.name, config, webroot)?
@@ -121,8 +122,6 @@ fn apache_family_resolve(_ctx: PlannerContext, config: ServiceConfig, mut draft:
     .Ok(())
 }
 
-fn apache_claims() -> Vec<str> { ["allowOverride", "tls", "webroot"] }
-
 pub fn apache_family() -> Family {
-    Family { id: "apache", base: "lando", claims: apache_claims, resolve: apache_family_resolve }
+    Family { id: "apache", base: "lando", reads: ["allowOverride", "webroot"], resolve: apache_family_resolve }
 }

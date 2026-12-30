@@ -1,0 +1,7 @@
+name: app-settings
+remotes: { live: { source: acquia } }
+sync: { files: { path: web/files } }
+volumes: { data: {} }
+agentEnv: { deny: [TOKEN] }
+services:
+  web: { type: node:22, outboundProxy: { inherit: false } }

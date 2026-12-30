@@ -97,5 +97,5 @@ priv fn plugin_trust_input(document: landofile.LoadScoped, project: sdk_planning
         let owners = project.owners.get_view(source) ?? continue
         changes.insert(name.clone(), service_review(service, owners, mask)?)
     }
-    trust.ProjectInput { document: document.clone(), plan: project.desired.clone(), plugin_services: changes }
+    trust.ProjectInput { document: document.clone(), plan: project.desired.clone(), agents: project.agents.clone(), plugin_services: changes }
 }

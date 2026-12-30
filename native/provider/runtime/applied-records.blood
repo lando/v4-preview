@@ -15,6 +15,21 @@ fn state_failure(operation: str, error: state.StoreError) -> Failure {
     Failure.State { operation: operation.clone(), message: error.message.clone(), remediation: error.remediation.clone() }
 }
 
+// container-runtime/src/applied-state-read.ts unreadableAppliedStateError.
+fn unreadable_record(provider: str, id: str, error: state.StoreError) -> Failure {
+    let detail = " Found an unreadable version, expected v${state.APPLIED_PLAN_VERSION}; invalid at envelope."
+    let shared = provider == "podman"
+    let recovery = if id == "global" { "`lando global:destroy --yes`" } else { "`lando destroy --keep-data`" }
+    Failure.State {
+        operation: "applied-plan.read",
+        message: "The applied provider state file \"${error.path}\" is unreadable; refusing to mutate runtime resources.$detail${
+            if shared { " This file contains state for several apps; no app in this record can be safely mutated." } else { "" }}",
+        remediation: "Restore \"${error.path}\" from backup; or, accepting that unflushed accelerated sync changes may be lost, move it aside and rerun $recovery, which then cleans up by ownership labels.${
+            if shared { " Moving this file aside affects every app in the record." } else { "" }}",
+        detail,
+    }
+}
+
 fn invalid_record(operation: str) -> Failure {
     Failure.State {
         operation: operation.clone(),
@@ -44,6 +59,7 @@ pub fn read_applied_plan(paths: state.Paths, provider: str, id: str) -> Option<p
     let value = match applied_bucket(paths, provider, id)?.read() {
         .Ok(.Some(found)) => found,
         .Ok(.None) => return .None,
+        .Err(error) if error.reason == "decode" => fail unreadable_record(provider, id, error),
         .Err(error) => fail state_failure("applied-plan.read", error),
     }
     let slot = applied_slot(value, provider, id)? ?? return .None

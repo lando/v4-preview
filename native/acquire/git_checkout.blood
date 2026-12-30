@@ -66,7 +66,7 @@ priv fn checkout_tree(mut state: Checkout, storage: std.os.Fd, dir: str, hash: s
 
 priv fn checkout(pack: [u8], commit: str, entry: Entry) needs { std.sys.Fs, fetch.Native } fails { Failure } {
     let root = std.path.join(std.path.join(entry.stage, "entry"), "tree")
-    std.sys.Fs.make_dir_all(root) ?? fail .Cache
+    state.make_dirs(root) ?? fail .Cache
     let storage = spool(entry.stage, "objects")?
     defer std.sys.Fs.close_quiet(move storage)
     let objects = read_pack(pack, storage)?

@@ -26,9 +26,7 @@ fn resolve_phpmyadmin(_ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     .Ok(())
 }
 
-fn phpmyadmin_claims() -> Vec<str> { ["creds", "hosts"] }
-
-pub fn phpmyadmin_family() -> Family { Family { id: "phpmyadmin", base: "lando", claims: phpmyadmin_claims, resolve: resolve_phpmyadmin } }
+pub fn phpmyadmin_family() -> Family { Family { id: "phpmyadmin", base: "lando", reads: ["creds"], resolve: resolve_phpmyadmin } }
 
 fn phpmyadmin_hosts(config: ServiceConfig) -> Option<Vec<str>> {
     match config.hosts {

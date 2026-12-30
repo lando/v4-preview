@@ -122,6 +122,8 @@ def descriptions(rows, reference):
     empty = rows["empty"]
     for fmt in ("json", "text"):
         description(empty, fmt, reference, files=(".lando.yml",))
+    description(rows["eleventy"], "json", reference, boundary=False, files=(".lando.yml",),
+                content="name: existing-project\nservices:\n  site: {type: compose, image: nginx:stable}\n")
     # A lone TypeScript Landofile takes the host approval path before preparation.
     refusals = [
         {"boundary": False}, {"files": (".lando.yml",), "content": "name: synthetic-private\n"},

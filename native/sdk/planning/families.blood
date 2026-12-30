@@ -5,8 +5,6 @@ fn invalid_defaults(name: str) -> planner.Issue {
         "The installed defaults conflict with the service.", "Check the selected plugin's features and settings.")
 }
 
-priv fn claims() -> Vec<str> { [] }
-
 // Declarative defaults were applied during resolution so sibling facts and
 // launcher lowering can see them. There is no second guest application.
 priv fn resolved_feature(_ctx: planner.PlannerContext, mut _draft: planner.ServiceDraft) {}
@@ -40,11 +38,12 @@ fn declarations(types: Vec<sdk.TypeDef>) -> Map<str, planner.Family> fails { sdk
             if parent.base != def.base { fail .Manifest }
             parent
         } else if def.extends.is_empty() {
-            planner.Family { id: def.id.clone(), base: def.base.clone(), claims, resolve: standalone }
+            planner.Family { id: def.id.clone(), base: def.base.clone(),
+                resolve: standalone }
         } else {
             let parent = planner.family_for(def.extends) ?? fail .Manifest
             if parent.base != def.base { fail .Manifest }
-            planner.Family { id: def.id.clone(), base: parent.base, claims: parent.claims, resolve: parent.resolve }
+            planner.Family { id: def.id.clone(), base: parent.base, reads: parent.reads, resolve: parent.resolve }
         }
         for version in def.versions { installed.insert("${def.id}:$version", family.clone()) }
         installed.insert(def.id.clone(), family)
@@ -54,7 +53,7 @@ fn declarations(types: Vec<sdk.TypeDef>) -> Map<str, planner.Family> fails { sdk
 
 // Defaults fill missing authored settings before the parent interprets them.
 // Keep generated environment out of the authored keys recorded by lando.env.
-priv fn fill(defaults: sdk.ServiceDefaults, mut draft: planner.ServiceDraft) -> std.Result<(), planner.Issue> {
+priv fn fill(defaults: sdk.ServiceDefaults, slug: str, mut draft: planner.ServiceDraft) -> std.Result<(), planner.Issue> {
     if draft.config.command.is_none() && !defaults.command.is_empty() {
         draft.config.command = .Some(planner.json_str_array(defaults.command))
     }
@@ -72,9 +71,13 @@ priv fn fill(defaults: sdk.ServiceDefaults, mut draft: planner.ServiceDraft) -> 
     if draft.config.app_mount.is_none() && defaults.appMount is .Some(mount) {
         draft.config.app_mount = .Some(std.json.Value.parse(std.json.encode(mount)) ?? return .Err(invalid_defaults(draft.name)))
     }
-    if draft.config.storage.is_empty() {
+    if draft.config.storage.is_empty() && draft.stores.is_empty() {
         for store in defaults.storage {
-            draft.config.storage.push(std.json.Value.parse(std.json.encode(store)) ?? return .Err(invalid_defaults(draft.name)))
+            if store.kind == "service-data" {
+                planner.add_service_volume(mut draft, slug, store.store, store.target)
+            } else {
+                draft.config.storage.push(std.json.Value.parse(std.json.encode(store)) ?? return .Err(invalid_defaults(draft.name)))
+            }
         }
     }
     for dep in defaults.depends_on {
@@ -126,7 +129,7 @@ fn resolve_service(ctx: planner.PlannerContext, family: planner.Family, seed: pl
     if viewed.defaults is .Some(values) { layers.push(values.clone()) }
     for feature in viewed.serviceFeatures { layers.push(feature.defaults.clone()) }
     for feature in viewed.appFeatures { layers.push(feature.defaults.clone()) }
-    for layer in layers { fill(layer, mut draft)? }
+    for layer in layers { fill(layer, ctx.data_slug, mut draft)? }
     let index = types.find_index { def => def.id == viewed.typeId }
     if index is .Some(i) {
         let def = types[i]
@@ -153,5 +156,11 @@ fn resolve_service(ctx: planner.PlannerContext, family: planner.Family, seed: pl
         draft.features.push(planner.feature_spec(feature.id, 600, resolved_feature))
     }
     for layer in layers { contribute(layer, mut draft)? }
+    if index is .Some(i) && types[i].phpMail is .Some(name) {
+        planner.check_mail_host(draft.name)?
+        let endpoint = draft.endpoints.find_index { entry => entry.name == name && entry.protocol == "tcp" && entry.primary }
+            ?? return .Err(invalid_defaults(draft.name))
+        draft.php_mail_port = .Some(draft.endpoints[endpoint].port)
+    }
     .Ok(draft)
 }

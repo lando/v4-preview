@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include "pinned.h"
 #include "ordinary.h"
+#include "../state/private_write.h"
 
 uint64_t lando_admit(void) {
 #ifdef LANDO_HANDLES
@@ -34,6 +35,11 @@ static int local(int fd) {
 // Resolve each component from the namespace root. A sticky shared
 // ancestor is allowed only under the same administrative owner as /.
 enum directory_use { COMPLETION, PLUGIN_READ, PLUGIN_SYSTEM, PLUGIN_WRITE };
+
+static int plugin_write_private(const struct stat *st) {
+    return lando_state_write_access_v1(st->st_mode, st->st_gid, st->st_uid, st->st_uid) == LANDO_WRITE_PRIVATE;
+}
+
 static int walk_directories(const uint8_t *path, size_t len, int missing, enum directory_use use) {
     if (!path || len < 2 || len > 4095 || path[0] != '/' || path[len-1] == '/' ||
         memchr(path, 0, len) || !lando_admit()) return -1;
@@ -70,12 +76,10 @@ static int walk_directories(const uint8_t *path, size_t len, int missing, enum d
         if (!local(fd) || fstat(fd, &st)) goto fail;
         int admin = st.st_uid == root.st_uid || st.st_uid == 0;
         if (!admin && st.st_uid != geteuid()) goto fail;
-        // Plugin roots can live under group projects. Every component is
-        // owner-checked; neither the store nor its parent may be shared.
-        int project = use != COMPLETION && next && strchr(next, '/') &&
-            st.st_uid == geteuid() && st.st_gid == getegid() && !(st.st_mode & 002);
-        if ((st.st_mode & 022) && !(admin && (st.st_mode & S_ISVTX)) && !project) goto fail;
-        if (!next && (missing || (use != PLUGIN_SYSTEM && st.st_uid != geteuid()) || (st.st_mode & 022))) goto fail;
+        int private = use != COMPLETION && st.st_uid == geteuid()
+            ? plugin_write_private(&st) : !(st.st_mode & 022);
+        if (!private && !(admin && (st.st_mode & S_ISVTX))) goto fail;
+        if (!next && (missing || (use != PLUGIN_SYSTEM && st.st_uid != geteuid()) || !private)) goto fail;
         part = next;
     }
     return fd;

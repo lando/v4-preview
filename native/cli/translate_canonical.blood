@@ -3,7 +3,7 @@ namespace lando
 // The generic YAML emitter does not retain authored comments, directives or
 // sequence layout. Admit only the subset for which preview preserves the tree
 // and every authored layout decision.
-fn plan_canonical_preview(root: str, sources: Vec<landofile.TranslationSource>) -> Option<TranslatePlan>
+fn plan_canonical_preview(root: str, sources: Vec<landofile.TranslationSource>) -> Option<TranslationPreview>
     needs { std.sys.Fs, std.sys.Env } {
     let files: Vec<str> = []
     let layers: Vec<str> = []
@@ -33,5 +33,5 @@ fn plan_canonical_preview(root: str, sources: Vec<landofile.TranslationSource>) 
     if targets.is_empty() { return .None }
     let .Ok(doc) = try landofile.compile_contents(files, layers, bodies, std.path.file_name(root) ?? root.clone()) else { return .None }
     if !doc.issues.is_empty() { return .None }
-    .Some(TranslatePlan { targets })
+    .Some(TranslationPreview { translator: "lando4", targets })
 }

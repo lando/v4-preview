@@ -61,6 +61,4 @@ fn resolve_localstack(_ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     .Ok(())
 }
 
-fn localstack_claims() -> Vec<str> { [] }
-
-pub fn localstack_family() -> Family { Family { id: "localstack", base: "lando", claims: localstack_claims, resolve: resolve_localstack } }
+pub fn localstack_family() -> Family { Family { id: "localstack", base: "lando", resolve: resolve_localstack } }

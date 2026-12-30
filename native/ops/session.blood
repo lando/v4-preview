@@ -42,7 +42,7 @@ pub fn recover_activation(request: Request, command: str)
 }
 
 fn open_session(request: Request, command: str, mutates: bool) -> AppSession
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
     require_supported_host(command, mutates)?
     let paths = installation()?
     let root = app_root(request.cwd, paths)?
@@ -87,11 +87,13 @@ fn observe_root(root: str) -> trust.ProjectRoot needs { std.sys.Fs } fails { Fai
 }
 
 fn load_project(command: str, root: trust.ProjectRoot, paths: state.Paths) -> trust.ProjectInput
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
     read_project(root, paths) catch { refusal => fail match refusal {
-        .Unread(.Blocked { gaps }) => blocked_landofile(command, root.path(), gaps),
-        .Unread(.Invalid { issues }) => invalid_landofile(root.path(), issues),
-        .Unread(.Ready(_)) => invalid_landofile(root.path(), []),
+        .Unread(report) => match report.outcome {
+            .Blocked { gaps } => blocked_landofile(command, root.path(), gaps),
+            .Invalid { issues } => invalid_landofile(root.path(), issues, report.validation_issues),
+            .Ready(_) => invalid_landofile(root.path(), [], []),
+        },
         .NeedsPlugins { .. } => Failure.Plan { message: "This app requires a selected plugin plan.", remediation: "Review the app with `lando plugin:plan --full`." },
         .Unplanned { issue, .. } => plan_failure(command, issue),
         .Host { failure, .. } => failure.clone(),
@@ -125,7 +127,7 @@ fn blocked_landofile(command: str, root: str, gaps: Vec<landofile.Gap>) -> Failu
     .NotPorted { command: command.clone(), feature }
 }
 
-fn invalid_landofile(root: str, issues: Vec<landofile.Issue>) -> Failure {
+fn invalid_landofile(root: str, issues: Vec<landofile.Issue>, validation: Vec<landofile.Issue>) -> Failure {
     if issues.is_empty() {
         return .Landofile {
             tag: "LandofileValidationError", message: "The Landofile at $root is not valid.",
@@ -133,36 +135,22 @@ fn invalid_landofile(root: str, issues: Vec<landofile.Issue>) -> Failure {
         }
     }
     let issue = issues[0]
+    let expressions: Vec<landofile.Issue> = []
+    for item in issues { if item.expression_validation() is .Some(detail) { expressions.push(detail) } }
+    if !expressions.is_empty() {
+        let message = if issue.tag == "LandofileParseError" { issue.message.clone() }
+            else { "${landofile.format_path(issue.path)}: ${issue.message}" }
+        return .Landofile { tag: "LandofileValidationError", message,
+            remediation: issue.suggestion.clone(), file: issue.file.clone(), validation: expressions }
+    }
     .Landofile {
         tag: if issue.tag.is_empty() { "LandofileValidationError" } else { issue.tag.clone() },
         message: issue.message.clone(),
         remediation: if issue.suggestion.is_empty() { "Fix the Landofile, then retry." } else { issue.suggestion.clone() },
         file: issue.file.clone(),
+        validation: validation.clone(),
+        location: if issue.tag == "LandofileParseError" && issue.line != 0 { .Some(issue.clone()) } else { .None },
     }
-}
-
-// Files the planner reads to pick package managers, versions and mounts.
-/// The app's files that this document's plan depends on. A config file reached
-/// through a symlink is left out, and the planner then refuses the app.
-pub fn project_files(root: str, document: planner.Document) -> Map<str, planner.FileFact> needs { std.sys.Fs } {
-    let files = Map.new<str, planner.FileFact>()
-    for name in planner.FAMILY_FILES {
-        if project_file(std.path.join(root, name)) is .Some(fact) { files.insert(name.clone(), fact) }
-    }
-    for name in planner.config_file_paths(document) {
-        let path = std.path.join(root, name)
-        if (std.sys.Fs.resolve(path) ?? "") != path { continue }
-        if project_file(path) is .Some(fact) { files.insert(name.clone(), fact) }
-    }
-    files
-}
-
-fn project_file(path: str) -> Option<planner.FileFact> needs { std.sys.Fs } {
-    let bytes = std.sys.Fs.read(path) ?? return .None
-    .Some(planner.FileFact {
-        present: true, text: std.bytes.to_str(bytes.view_of()) ?? "",
-        sha256: std.enc.hex_str(std.crypto.sha256(bytes.view_of())),
-    })
 }
 
 fn AppSession.engine_selection(session: AppSession, readiness: provider_runtime.Readiness) -> provider_runtime.EngineSelection {

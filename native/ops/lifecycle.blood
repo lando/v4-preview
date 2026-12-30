@@ -133,7 +133,7 @@ fn AppSession.activate_locked(session: AppSession, how: Activation, engine: prov
     let result = provide { router.RunningOverlays(started) } {
         try session.activate_projected(base, how, engine, lock, move applied, move before, serves_routes)
     }
-    if !(result is .Ok(.Done(_))) {
+    if !(result is .Ok(.Done(_)) | .Ok(.Broke(StartFailure { error: .GpgHome { .. }, .. }))) {
         if (try started.rollback()) is .Err(error) { fail worker_failure(error) }
     }
     result?
@@ -230,6 +230,7 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
         .Ok(value) => value,
         .Err(error) => fail provider_failure(error, "apply"),
     }
+    if session.project.agents.gpg { seed_gpg_home(change, session.cancel)? }
     let after = observe_app(change.engine, record.id, record_root(record), session.cancel)?
     let up = services_up(record, after)
     let served = if whole { record.clone() } else { only_routes(record, up) }

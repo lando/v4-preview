@@ -55,8 +55,12 @@ priv fn apply_translation_plan(root: str, data: str, plan: TranslatePlan, source
     if !(sources.any { source => source.name == ".lando.recipe.yml" }) {
         conditions.push(state.ManagedCondition { path: ".lando.recipe.yml", digest: .None })
     }
+    if (plan.diagnostics.any { diagnostic => diagnostic.compatibility.is_some() }) {
+        conditions.push(state.ManagedCondition { path: "composer.json", digest: .None })
+    }
     let targets: Vec<state.ManagedTarget> = []
-    for target in plan.targets {
+    for output in plan.targets {
+        let target = output.target
         let path = std.path.file_name(target.path) ?? fail state.ManagedFileError.Unsafe(target.path.clone())
         let before = expect_translation_source(root, path, sources)?
         let bytes = std.bytes.of_str(target.content)
@@ -82,8 +86,8 @@ priv fn apply_translation_plan(root: str, data: str, plan: TranslatePlan, source
     result
 }
 
-priv fn render_written_translation(receipt: WrittenTranslation, plan: TranslatePlan) -> str {
-    let annotations = legacy_diagnostics_text(plan.diagnostics)
+priv fn render_written_translation(receipt: WrittenTranslation, diagnostics: Vec<TranslateDiagnostic>, deletions: Vec<TranslateDeletion>) -> str {
+    let annotations = legacy_diagnostics_text(diagnostics)
     let text: Vec<str> = []
     if receipt.written.is_empty() && receipt.removed.is_empty() {
         text.push(if annotations.is_empty() { "# Already Lando 4, nothing to convert" } else { "# Nothing converted" })
@@ -93,14 +97,14 @@ priv fn render_written_translation(receipt: WrittenTranslation, plan: TranslateP
     for path in receipt.written { text.push("# $path: wrote lando4 Landofile layer.") }
     for path in receipt.removed { text.push("# $path: removed translated source.") }
     if !annotations.is_empty() { text.push(annotations.clone()) }
-    if !plan.deletions.is_empty() {
-        text.push("# deletions: ${std.text.join([entry.sourceId.clone() for entry in plan.deletions], ", ")}")
+    if !deletions.is_empty() {
+        text.push("# deletions: ${std.text.join([entry.sourceId.clone() for entry in deletions], ", ")}")
     }
     let plural = if receipt.backups.len() == 1 { "" } else { "s" }
     text.push("# Receipt: ${receipt.written.len()} written, ${receipt.removed.len()} removed, ${receipt.backups.len()} backup$plural")
     for path in receipt.backups { text.push("# backup: $path") }
-    let review = (plan.diagnostics.filter { item => item.kind == "needs-review" }).len()
-    let dropped = (plan.diagnostics.filter { item => item.kind == "dropped" }).len()
+    let review = (diagnostics.filter { item => item.kind == "needs-review" }).len()
+    let dropped = (diagnostics.filter { item => item.kind == "dropped" }).len()
     text.push("# Review: $review needs-review, $dropped dropped")
     text.push("# Next: lando app:config:lint")
     std.text.join(text, "\n")
@@ -120,6 +124,7 @@ fn write_legacy_translation(id: str, inv: Invocation, path: str, data: str, plan
         }),
         error => return app_load_failure(id, inv, root, landofile.managed_load_error(root, error)),
     }
+    let diagnostics = public_translation_diagnostics(plan.diagnostics, ui.redactor(shell_secrets(std.sys.Env.vars())))
     let out = std.json.Writer.new()
     out.begin_object()
     out.field_str("mode", "write")
@@ -128,9 +133,9 @@ fn write_legacy_translation(id: str, inv: Invocation, path: str, data: str, plan
     out.field("written", receipt.written)
     out.field("backups", receipt.backups)
     out.field("removed", receipt.removed)
-    out.field("diagnostics", plan.diagnostics)
+    out.field("diagnostics", diagnostics)
     out.field("deletions", plan.deletions)
     out.end_object()
     let .Ok(payload) = try std.json.Value.parse(out.finish()) else { return not_implemented(id, inv) }
-    safe_config_result(id, inv, payload, render_written_translation(receipt, plan))
+    safe_config_result(id, inv, payload, render_written_translation(receipt, diagnostics, plan.deletions))
 }

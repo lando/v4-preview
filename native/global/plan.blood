@@ -13,7 +13,6 @@ pub struct PlanRequestInput {
     pub host: planner.HostFacts,
     @std.Json(rename: "resolvedAt")
     pub resolved_at: Option<str> = Option.None,
-    pub capabilities: Option<planner.Capabilities> = Option.None,
 }
 
 pub struct GlobalError {
@@ -165,13 +164,6 @@ fn resolved_at(ctx: PlanRequestInput) -> str needs { std.sys.Clock } {
     }
 }
 
-fn global_capabilities(ctx: PlanRequestInput) -> planner.Capabilities {
-    match ctx.capabilities {
-        .Some(value) => value.clone(),
-        .None => planner.Capabilities {},
-    }
-}
-
 fn load_scoped(root: str) -> std.Result<landofile.LoadScoped, GlobalError> needs { std.sys.Fs, std.sys.Env, state.StateHost } {
     let report = landofile.load(.OnDisk { root: root.clone() })
     match report.outcome {
@@ -289,8 +281,7 @@ pub fn build_global_plan(input: PlanRequestInput) -> std.Result<GlobalPlanData, 
         .Ok(value) => value,
         .Err(err) => return .Err(err),
     }
-    let capabilities = global_capabilities(input.clone())
-    let resolved = resolve_global_services(policy, capabilities.clone(), input.data_root.clone(), input.home.clone())
+    let resolved = resolve_global_services(policy, planner.Capabilities {}, input.data_root.clone(), input.home.clone())
     let loaded = match load_scoped(input.root.clone()) {
         .Ok(value) => value,
         .Err(err) => return .Err(err),
@@ -318,7 +309,6 @@ pub fn build_global_plan(input: PlanRequestInput) -> std.Result<GlobalPlanData, 
         repo_group_key: Option.None,
         resolved_at: resolved_at(input.clone()),
         files: Map.new<str, planner.FileFact>(),
-        capabilities: capabilities.clone(),
         global: true,
     }
     match planner.resolve_plan(scoped, input.host.clone(), config) {

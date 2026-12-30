@@ -143,11 +143,11 @@ fn app_config_translate(id: str, inv: Invocation) -> support.Response
     if selected == "lando4" {
         if write { return not_implemented(id, inv) }
         let .Some(plan) = plan_canonical_preview(root, sources) else { return not_implemented(id, inv) }
-        return show_translation_preview(id, inv, path, sources, plan, selected)
+        return show_translation_preview(id, inv, path, sources, plan)
     }
     match plan_legacy_preview(root, sources) {
         .Ready(plan) => if write { write_legacy_translation(id, inv, path, paths.roots.user_data_root, plan, sources) }
-            else { show_translation_preview(id, inv, path, sources, plan, selected) },
+            else { show_legacy_preview(id, inv, path, sources, move plan) },
         .RecipeRefused(error) => show_legacy_recipe_refusal(id, inv, error),
         .Unported(file) => cli_failure(id, inv, cli_report(id, ui.Failure {
             code: "NativeTranslationUnsupportedError",

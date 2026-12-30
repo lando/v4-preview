@@ -170,6 +170,17 @@ describe("PHP extensions", () => {
     expect(command).toContain("--ini-name docker-php-ext-zz-event.ini event");
   });
 
+  test("compile brotli's APCu serializer only when APCu is chosen beside it", async () => {
+    // Given / When
+    const both = await extensionsCommand({ extensions: ["brotli", "apcu"] });
+    const alone = await extensionsCommand({ extensions: ["brotli"] });
+    // Then
+    const built = positions(both, "docker-php-ext-enable apcu", "--enable-apcu");
+    expect(built).toEqual(ascending(built));
+    expect(alone).toContain("docker-php-ext-enable brotli");
+    expect(alone).not.toContain("apcu");
+  });
+
   test("take an extension from PHP's source or from PECL, depending on the version", async () => {
     expect(await extensionsCommand({ type: "php:8.3", extensions: ["imap"] })).toContain(
       'docker-php-ext-install -j"$(nproc)" imap',

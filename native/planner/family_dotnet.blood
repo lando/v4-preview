@@ -4,10 +4,6 @@ const DOTNET_DEFAULT_VERSION: str = "10.0"
 const DOTNET_NUGET_STORE: str = "lando-cache-nuget"
 const DOTNET_NUGET_TARGET: str = "/root/.nuget/packages"
 
-fn dotnet_claims() -> Vec<str> {
-    ["tls"]
-}
-
 fn dotnet_version_of(reference: str) -> Option<str> {
     if reference == "dotnet" { return .Some(DOTNET_DEFAULT_VERSION.clone()) }
     if !reference.starts_with("dotnet:") { return .None }
@@ -74,5 +70,5 @@ fn dotnet_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
 }
 
 pub fn dotnet_family() -> Family {
-    Family { id: "dotnet", base: "lando", claims: dotnet_claims, resolve: dotnet_family_resolve }
+    Family { id: "dotnet", base: "lando", resolve: dotnet_family_resolve }
 }

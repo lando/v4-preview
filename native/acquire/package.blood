@@ -1,5 +1,8 @@
 Package {
     name: "acquire"
     caps: []
-    deps: [Dep { name: "fetch", caps: [], allow_ffi: true }]
+    deps: [
+        Dep { name: "fetch", caps: [], allow_ffi: true }
+        Dep { name: "state", caps: [], allow_ffi: true }
+    ]
 }

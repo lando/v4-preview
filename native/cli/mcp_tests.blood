@@ -1,0 +1,49 @@
+namespace lando
+
+test "MCP serves files, pipes and sockets but not devices, directories or closed descriptors" {
+    for mode in [33188u16, 4480u16, 49663u16] { assert mcp_carries_frames(mode) }
+    for mode in [8630u16, 16877u16, 25008u16, 0u16] { assert !mcp_carries_frames(mode) }
+}
+
+test "MCP deny overrides both default and explicit grants and never-allowed tools fail before serving" {
+    let catalog = mcp_catalog(McpPolicy { allow: ["app:open", "app:exec"], deny: ["app:exec"] })?
+    assert catalog.tools.any({ tool => tool.name == "app:open" })
+    assert !catalog.tools.any({ tool => tool.name == "app:exec" })
+    assert !catalog.listing.tools.any({ row => row.id == "app:exec" })
+    assert (try mcp_catalog(McpPolicy { allow: ["meta:templates:trust"] })) is .Err(_)
+    assert (try mcp_catalog(McpPolicy { allow: ["app:config:set"] })) is .Err(_)
+}
+
+test "MCP rejects caller consent, hidden flags and mistyped selections before dispatch" {
+    provide { std.sys.SystemFs } {
+        let catalog = mcp_catalog(McpPolicy {})?
+        let tool = for tool in catalog.tools { if tool.name == "app:start" { break tool.clone() } } else { fail std.NotFound {} }
+        for item in [
+            ("{\"yes\":true}", "yes"),
+            ("{\"flags\":{\"trust-project\":true}}", "flags.trust-project"),
+            ("{\"flags\":{\"restore-point\":\"latest\"}}", "flags.restore-point"),
+            ("{\"flags\":{\"service\":\"web\"}}", "flags.service"),
+            ("{\"appPath\":false}", "appPath"),
+        ] {
+            let input = state.parse_json(item.0) ?? fail std.NotFound {}
+            let bound = try bind_call(tool, input)
+            assert bound is .Err(error) && error.path == item.1
+        }
+    }
+}
+
+test "MCP cannot route a grant by name or turn exec arguments into dispatcher consent" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let catalog = mcp_catalog(McpPolicy {})?
+        let server = McpConnection { tools: catalog.tools.clone() }
+        let denial = server.reply(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"app:trust","arguments":{"yes":true}}}"#) ?? fail std.NotFound {}
+        let response = state.parse_json(denial) ?? fail std.NotFound {}
+        assert response.get_path(["error", "code"]) is .Some(.Num("-32602"))
+        let tool = for tool in catalog.tools { if tool.name == "app:exec" { break tool.clone() } } else { fail std.NotFound {} }
+        let input = state.parse_json(r#"{"flags":{"service":"web"},"args":{"command":["echo","--trust-project","--yes"]}}"#) ?? fail std.NotFound {}
+        let call = bind_call(tool, input)?
+        let inv = parse(call.argv, ui.Host {})
+        assert !inv.trust_project && inv.format == "json" && canonical(inv.command) == "app:exec"
+        assert parse_command(load_spec("app:exec") ?? fail std.NotFound {}, inv.rest).positionals == ["echo", "--trust-project", "--yes"]
+    }
+}

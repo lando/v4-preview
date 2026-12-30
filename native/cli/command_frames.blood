@@ -1,0 +1,194 @@
+namespace lando
+
+priv struct CommandFrames {
+    id: str,
+    argv: Vec<str>,
+    args: std.json.Value,
+    flags: std.json.Value,
+    cwd: str,
+    invocation_id: str,
+    started_ms: i64,
+    redactor: ui.Redactor,
+}
+
+fn framed_output(id: str, inv: Invocation) -> bool {
+    if inv.help || inv.version || inv.json_list || inv.has_jq || !inv.fields.is_empty() { return false }
+    inv.format == "ndjson" || inv.format == "json" && (load_spec(id) is .Some(spec) && spec.streaming)
+}
+
+priv fn argv_flag(token: str) -> bool {
+    if !token.starts_with("-") { return false }
+    let i = if token.starts_with("--") { 2u64 } else { 1u64 }
+    i < token.len() && std.text.is_ascii_alpha(token.byte(i))
+}
+
+priv fn argv_summary(argv: Vec<str>) -> Vec<str> {
+    let result: Vec<str> = []
+    let i = 0u64
+    while i < argv.len() {
+        let token = argv[i]
+        i += 1
+        if token == "--" {
+            result.push("--")
+            let count = argv.len() - i
+            if count > 0 { result.push("[redacted] ($count passthrough ${if count == 1 { "arg" } else { "args" }})") }
+            break
+        }
+        if !argv_flag(token) { result.push("[redacted]"); continue }
+        if (try token.find("=")) is .Ok(at) { result.push("${token[..at]}=[redacted]"); continue }
+        result.push(token.clone())
+        if i < argv.len() && !argv_flag(argv[i]) {
+            result.push("[redacted]")
+            i += 1
+        }
+    }
+    result
+}
+
+priv fn safe_flag(def: FlagSpec, value: str) -> Option<std.json.Value> {
+    if def.kind == "boolean" { return .Some(.Bool(value == "true")) }
+    if def.value_type == "integer" {
+        let number: Option<i64> = try std.num.parse_i64(value)
+        if number is .Some(value) { return .Some(json_value(std.json.encode(value))) }
+    } else if def.options.contains(value) { return .Some(.Str(value.clone())) }
+    .None
+}
+
+priv fn flags_summary(spec: CommandSpec, input: CommandInput, inv: Invocation, mut tokens: Vec<str>) -> std.json.Value {
+    let flags = std.json.object()
+    for entry in input.flags {
+        for def in spec.flags {
+            if entry.name != def.name { continue }
+            let secret = def.sensitive || ui.secret_field(def.name)
+            let safe = std.buf.new<std.json.Value>()
+            for value in entry.values {
+                if secret { tokens.push(value.clone()) }
+                else if safe_flag(def, value) is .Some(item) { safe.push(item) }
+            }
+            let value = if safe.len() == entry.values.len() && def.multiple { std.json.Value.List(safe) }
+                else if def.multiple { std.json.Value.Str("[redacted] (${entry.values.len()} values)") }
+                else if safe.len() == 1 { safe[0].clone() }
+                else { std.json.Value.Str("[redacted]") }
+            flags.push(def.name.clone(), value)
+            break
+        }
+    }
+    flags.push("format", .Str(inv.format.clone()))
+    if !spec.plugin_stream && inv.format == "json" { flags.push("json", .Bool(true)) }
+    flags.push("renderer", .Str(inv.policy.renderer.clone()))
+    flags.push("color", .Str(inv.policy.color.clone()))
+    flags.push("log-level", .Str(inv.policy.level.clone()))
+    if spec.plugin_stream && inv.format == "json" { flags.push("json", .Bool(true)) }
+    if inv.trace { flags.push("trace", .Bool(true)) }
+    if !inv.deprecation_warnings { flags.push("no-deprecation-warnings", .Bool(true)) }
+    flags.finish()
+}
+
+priv fn args_summary(spec: CommandSpec, input: CommandInput, argv: Vec<str>, mut tokens: Vec<str>) -> std.json.Value {
+    let result = std.json.object()
+    let count = input.positionals.len()
+    // The exec separator following a positional service is not a command word.
+    if spec.positional_service {
+        for i in 0..argv.len() {
+            if argv[i] != "--" { continue }
+            if parse_command(spec, argv.slice(0, i)).positionals.len() == 1 { count -= 1 }
+            break
+        }
+    }
+    for i in 0..spec.args.len() {
+        let def = spec.args[i]
+        if def.sensitive || ui.secret_field(def.name) {
+            let end = if def.multiple { input.positionals.len() } else { std.num.min(i + 1, input.positionals.len()) }
+            for n in i..end { tokens.push(input.positionals[n].clone()) }
+        }
+        if def.multiple {
+            result.push(def.name.clone(), .Str("[redacted] (${count - std.num.min(i, count)} values)"))
+            break
+        }
+        if i < count { result.push(def.name.clone(), .Str("[redacted]")) }
+    }
+    result.finish()
+}
+
+priv struct FrameDelivery {
+    result: bool = false,
+    lifecycle: Option<CommandFrames> = .None,
+}
+
+fn command_frames(id: str, inv: Invocation) -> FrameDelivery
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if !framed_output(id, inv) { return FrameDelivery {} }
+    let early = FrameDelivery { result: inv.format == "ndjson" }
+    if !inv.error.is_empty() { return early }
+    let spec = load_spec(id) ?? return early
+    if !spec.streaming || !format_allowed(spec, inv.format) { return early }
+    let input = parse_command(spec, inv.rest)
+    if !input.error.is_empty() || input_rejected_before_lifecycle(spec, input) { return early }
+    if spec.strict && input.positionals.len() > spec.args.len() && !spec.args.any({ arg => arg.multiple }) { return early }
+    for i in 0..spec.args.len() {
+        if spec.args[i].stdio == "stdout" && input.positionals.get_cloned(i) == .Some("-") { return FrameDelivery {} }
+    }
+    let result_only = FrameDelivery { result: true }
+    if spec.lifecycle_preview && is_set(input, "dry-run") { return result_only }
+    let cwd = std.sys.Fs.resolve(".") ?? return result_only
+    let invocation_id = (std.Uuid.v4() ?? return result_only).text().replace("-", "")
+    let tokens: Vec<str> = []
+    let args = args_summary(spec, input, inv.rest, mut tokens)
+    let flags = flags_summary(spec, input, inv, mut tokens)
+    FrameDelivery { result: true, lifecycle: .Some(CommandFrames { id: id.clone(), cwd, invocation_id,
+        argv: argv_summary(inv.rest), args, flags, redactor: ui.redactor(tokens),
+        started_ms: std.sys.Clock.wall().ns / 1_000_000 }) }
+}
+
+priv struct FrameCompletion {
+    status: u8,
+    failure: Option<str>,
+}
+
+priv fn command_event(stream: CommandFrames, completion: Option<FrameCompletion>, ms: i64) -> Option<str> {
+    let phase = if completion is .Some(outcome) { if outcome.failure.is_some() { "error" } else { "run" } } else { "init" }
+    let tag = "cli-${stream.id}-$phase"
+    let date = std.time.format_rfc3339(std.time.Timestamp { ns: (ms - ms % 1000) * 1_000_000 })
+    let fraction = "${1000 + ms % 1000}"
+    let payload = std.json.Writer.new()
+    payload.begin_object()
+    payload.field_str("_tag", tag)
+    payload.field_str("commandId", stream.id)
+    payload.field("argv", stream.argv)
+    payload.field("args", stream.args)
+    payload.field("flags", stream.flags)
+    payload.field_str("cwd", stream.cwd)
+    payload.field_str("invocationId", stream.invocation_id)
+    payload.field_str("timestamp", "${date[..19]}.${fraction[1..]}Z")
+    if completion is .Some(outcome) {
+        payload.field_u64("exitCode", outcome.status.to_u64())
+        payload.field_i64("durationMs", std.num.max(0, ms - stream.started_ms))
+        payload.field_opt("failureTag", outcome.failure)
+    }
+    payload.end_object()
+    (try stream.redactor.event(tag, json_value(payload.finish()))).ok()
+}
+
+fn init_frame(stream: CommandFrames) -> Option<str> {
+    command_event(stream, .None, stream.started_ms)
+}
+
+fn finish_frames(mut response: support.Response, stream: FrameDelivery)
+    needs { std.sys.Clock } {
+    if !stream.result || response.silent || response.stderr { return }
+    let value = std.json.Value.parse(response.text) ?? return
+    let envelope = if json_text(.Some(value.clone()), "_tag") == "result" { value.get("envelope") ?? return } else { value }
+    if json_text(.Some(envelope.clone()), "apiVersion") != "v4" { return }
+    let ok = (envelope.get("ok") ?? .Null).as_bool() ?? return
+    if stream.lifecycle is .Some(frames) {
+        let failure: Option<str> = if !ok {
+            let tag = json_text((try envelope.get("error")).ok(), "_tag")
+            .Some(if tag.is_empty() { "Failure" } else { tag })
+        } else if response.status != 0 { .Some("LandoCommandError") } else { .None }
+        let completion = FrameCompletion { status: response.status, failure }
+        if command_event(frames, .Some(completion), std.sys.Clock.wall().ns / 1_000_000) is .Some(event) {
+            response.events = joined([event], response.events)
+        }
+    }
+    response.text = ui.result_value_frame(envelope)
+}

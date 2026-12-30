@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isErrnoCode } from "@lando/sdk/errno";
 import { Effect, Schema } from "effect";
 import {
@@ -178,6 +178,25 @@ const findLocation = Effect.fnUntraced(function* (root: string) {
 
 export const openGitWorktree = Effect.fnUntraced(function* (host: InertGitHost, root: string) {
   return yield* openGitWorktreeAt(host, yield* findLocation(root));
+});
+
+export const enclosingCheckout = Effect.fnUntraced(function* (root: string) {
+  let current = yield* gitFs(
+    () => realpath(root),
+    "The app root could not be inspected.",
+    "not-a-repository",
+  );
+  while (true) {
+    const entry = yield* gitFs(
+      () => optionalStat(join(current, ".git")),
+      "The checkout's Git entry could not be inspected.",
+      "not-a-repository",
+    );
+    if (entry !== undefined) return current;
+    const parent = dirname(current);
+    if (parent === current) return undefined;
+    current = parent;
+  }
 });
 
 export const pinGitWorktree = (host: InertGitHost, root: string) =>

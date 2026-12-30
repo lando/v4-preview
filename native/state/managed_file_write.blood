@@ -139,7 +139,7 @@ fn verify_managed_targets(location: ManagedLocation, entries: Vec<ManagedEntry>)
 pub fn run_managed_batch(location: ManagedLocation, batch: ManagedBatch) -> ManagedReceipt
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } fails { ManagedFileError } {
     let managed_root = std.path.join(location.boundary, "managed-files")
-    std.sys.Fs.make_dir_all(location.boundary) ?? fail .Io(location.boundary.clone())
+    make_dirs(location.boundary) ?? fail .Io(location.boundary.clone())
     ensure_managed_dir(managed_root)?
     ensure_managed_dir(location.dir)?
     let lock = lock_managed(location)?
