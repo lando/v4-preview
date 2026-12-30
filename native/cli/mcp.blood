@@ -106,10 +106,46 @@ fn mcp_catalog(policy: McpPolicy) -> McpCatalog fails { McpInputError } {
     catalog
 }
 
+fn mcp_failure(error: ui.TaggedError, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    let extra = Vec.new<ui.Detail>()
+    for field in error.extra {
+        if field.1 is .Str(value) { extra.push(ui.Detail { key: field.0.clone(), value: value.clone() }) }
+    }
+    text_failure(inv, cli_report("meta:mcp", ui.Failure {
+        code: error.tag.clone(), body: error.message.clone(), remediation: error.remediation.clone(), extra,
+    }), 1)
+}
+
+/// Whether the protocol can use this standard stream: a file, a pipe or a socket.
+fn mcp_endpoint(stream: i32) -> bool needs { std.sys.Fs } {
+    let fd = std.os.from_raw(stream)
+    let stat = try std.sys.Fs.stat_fd(fd)
+    let _ = std.os.into_raw(move fd)
+    stat is .Ok(found) && mcp_carries_frames(found.mode)
+}
+
+fn mcp_carries_frames(mode: u16) -> bool { (mode & 61440u16) is 32768u16 | 4096u16 | 49152u16 }
+
 fn mcp(inv: Invocation) -> support.Response
     needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Poll, HostSignals } {
-    let input = parse_command(load_spec("meta:mcp") ?? return unsupported(inv), inv.rest)
-    if !input.positionals.is_empty() { return argument_error("meta:mcp", inv.command, input.positionals[0], inv) }
+    let spec = load_spec("meta:mcp") ?? return unsupported(inv)
+    let input = parse_command(spec, inv.rest)
+    if !input.positionals.is_empty() { return argument_error("meta:mcp", "mcp", input.positionals[0], inv) }
+    if refused_output("meta:mcp", spec, inv) is .Some(refusal) { return refusal }
+    let listing = is_set(input, "list")
+    if !listing {
+        // Standard output belongs to the protocol, so these go to stderr in every format.
+        if inv.format != "text" {
+            return mcp_failure(ui.TaggedError { tag: "McpTransportError",
+                message: "MCP serve mode cannot use command-result machine output.",
+                remediation: "Remove --format, or add --list to inspect the MCP catalog as machine output." }, inv)
+        }
+        if !mcp_endpoint(0) || !mcp_endpoint(1) {
+            return mcp_failure(ui.TaggedError { tag: "McpTransportError",
+                message: "MCP serve mode requires usable non-TTY stdin and stdout descriptors.",
+                remediation: "Launch `lando mcp` from an MCP client with stdin and stdout connected as pipes." }, inv)
+        }
+    }
     let sources = state.read_sources(state.current_host(), state.Env.from_process(), state.RootOverrides {}, true, true)
     if sources.has_errors() || sources.has_env_rejections() || !sources.valid_installation() { return unsupported(inv) }
     let raw = sources.tree.get("mcp") ?? state.Json.Obj([])
@@ -118,28 +154,18 @@ fn mcp(inv: Invocation) -> support.Response
     for id in input.values("deny") { policy.deny.push(id.clone()) }
     let catalog = match try mcp_catalog(policy) {
         .Err(error) => {
-            if inv.format == "text" { return support.failure(ui.redactor([]).text(error.message), 1) }
-            return support.Response { text: error.envelope("meta:mcp"), status: 1 }
+            let tagged = error.tagged()
+            if !is_machine(inv) { return mcp_failure(tagged, inv) }
+            return machine_output(ui.Envelope { command: "meta:mcp", outcome: .Failure(ui.CommandFailure { error: tagged }) }, 1, inv)
         },
         .Ok(value) => value,
     }
-    if is_set(input, "list") {
-        if inv.format != "text" && inv.format != "json" { return unsupported_format("meta:mcp", inv) }
-        let lines: Vec<str> = [if catalog.tools.is_empty() { "(no MCP tools)" } else { "tool\tsource\tdestructive\tsummary" }]
-        for row in catalog.listing.tools {
-            let marker = if row.destructive { "destructive" } else { "-" }
-            lines.push("${row.id}\t${row.source}\t$marker\t${row.summary}")
-        }
-        for d in catalog.listing.diagnostics { lines.push("${d.tag}: ${d.message}") }
-        return completed("meta:mcp", std.json.encode(catalog.listing), std.text.join(lines, "\n"), [], inv)
+    if !listing { return support.Response { text: "", silent: true, status: mcp_serve(catalog.tools) } }
+    let lines: Vec<str> = [if catalog.tools.is_empty() { "(no MCP tools)" } else { "tool\tsource\tdestructive\tsummary" }]
+    for row in catalog.listing.tools {
+        let marker = if row.destructive { "destructive" } else { "-" }
+        lines.push("${row.id}\t${row.source}\t$marker\t${row.summary}")
     }
-    if inv.format != "text" {
-        let error = McpDiagnostic { tag: "McpTransportError", message: "MCP serve mode cannot use command-result machine output.",
-            remediation: "Remove --format, or add --list to inspect the MCP catalog as machine output." }
-        return support.Response { text: support.envelope("meta:mcp", false, std.json.encode(error)), status: 1 }
-    }
-    if std.sys.Stdio.is_tty(0) || std.sys.Stdio.is_tty(1) {
-        return support.failure("MCP serve mode requires usable non-TTY stdin and stdout descriptors.", 1)
-    }
-    support.Response { text: "", silent: true, status: mcp_serve(catalog.tools) }
+    for d in catalog.listing.diagnostics { lines.push("${d.tag}: ${d.message}") }
+    completed("meta:mcp", std.json.encode(catalog.listing), std.text.join(lines, "\n"), [], inv)
 }
