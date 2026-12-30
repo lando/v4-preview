@@ -114,11 +114,11 @@ priv fn destroy_preview_json(preview: ops.DestroyPreview, counts: SavedCounts) -
 }
 
 priv fn shown_names(names: Vec<str>) -> str {
-    if names.is_empty() { return "none".clone() }
+    if names.is_empty() { return "none" }
     std.text.join([ui.escape_diagnostic(name) for name in names], ", ")
 }
 
-priv fn shown_count(count: Option<u64>) -> str { match count { .Some(value) => "$value", .None => "unknown".clone() } }
+priv fn shown_count(count: Option<u64>) -> str { match count { .Some(value) => "$value", .None => "unknown" } }
 
 priv fn destroy_preview_text(preview: ops.DestroyPreview, counts: SavedCounts) -> str {
     let volumes = "app and service data volumes (including databases)"
