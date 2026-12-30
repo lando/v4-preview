@@ -946,7 +946,8 @@ pub fn observe_legacy_catalogs(paths: state.Paths) -> LegacyCatalogsFacts needs 
     LegacyCatalogsFacts { paths: found, error: .None }
 }
 
-pub fn observe_filesystem_watch(host: state.Host, env: state.Env) -> FilesystemWatchFacts needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+pub fn observe_filesystem_watch(host: state.Host, env: state.Env) -> FilesystemWatchFacts
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc } {
     let platform = host_platform_name(host)
     let mut_watches = "unavailable:ENOENT"
     let mut_instances = "unavailable:ENOENT"
@@ -963,9 +964,9 @@ pub fn observe_filesystem_watch(host: state.Host, env: state.Env) -> FilesystemW
     let allocation_stage = "complete"
     let errno = "none"
     let cleanup = "complete"
-    match try std.sys.Fs.make_dir_all(probe.clone()) {
+    match try std.sys.Fs.create_dir_mode(probe, 0o700) {
         .Ok(_) => {
-            if (try std.sys.Fs.remove_tree(probe.clone())).is_err() {
+            if (try std.os.rmdir(probe)).is_err() {
                 return FilesystemWatchFacts {
                     platform, max_user_watches: mut_watches, max_user_instances: mut_instances,
                     max_queued_events: mut_queue, allocation_stage: "cleanup",
@@ -975,10 +976,17 @@ pub fn observe_filesystem_watch(host: state.Host, env: state.Env) -> FilesystemW
             }
         },
         .Err(error) => {
-            let code = if error.kind is .Denied { "EACCES" }
-                else if error.kind is .NotFound { "ENOENT" }
-                else if error.kind is .Exists { "EEXIST" }
-                else { "UNKNOWN" }
+            let code = match error.kind {
+                .Denied => "EACCES",
+                .NotPermitted => "EPERM",
+                .NotFound => "ENOENT",
+                .NotDir => "ENOTDIR",
+                .Exists => "EEXIST",
+                .Other { code } if code == std.os.ENOSPC => "ENOSPC",
+                .Other { code } if code == std.os.EMFILE => "EMFILE",
+                .Other { code } if code == std.os.ENFILE => "ENFILE",
+                _ => "UNKNOWN",
+            }
             return FilesystemWatchFacts {
                 platform, max_user_watches: mut_watches, max_user_instances: mut_instances,
                 max_queued_events: mut_queue, allocation_stage: "setup",

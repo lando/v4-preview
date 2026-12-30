@@ -1,5 +1,30 @@
 namespace config
 
+test "legacy detection reads a standalone anchor and leaves the tagged command opaque" {
+    let content = r#"x-service:
+  &default-service
+    ports:
+      - 3000/http
+    overrides:
+      working_dir: /app
+services:
+  web:
+    << : *default-service
+    command: !load ./scripts/start.sh
+"#
+    let doc = document()
+    let root = match try parse_legacy(mut doc, ".lando.yml", "canonical", content) {
+        .Ok(id) => id,
+        .Err(error) => { std.test.fail_msg("${error.line}:${error.column}: ${error.message}"); return },
+    }
+    let services = doc.get(root, "services") ?? 0
+    let web = doc.get(services, "web") ?? 0
+    let command = doc.get(web, "command") ?? 0
+    assert doc.nodes[command].directive == "!load"
+    assert doc.get(web, "ports").is_some()
+    assert (try parse(mut doc, ".lando.yml", "canonical", content)).is_err()
+}
+
 test "scalar spelling, empty maps, explicit overrides and quoted text" {
     let doc = Document {}
     let root = parse(mut doc, "a", "base", "a: !override false\nb: !override 015\nc: !override 'false'\nd: !override null\ne:\nf: [yes, off, 0.25, 0008]\n")?

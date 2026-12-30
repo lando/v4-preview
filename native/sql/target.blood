@@ -1,0 +1,99 @@
+namespace sql
+
+pub enum Target {
+    Server { service: str, reference: str, family: plan.DatabaseConnectionFamily },
+    Sqlite { service: str, reference: str, path: str },
+}
+
+pub enum TargetError {
+    SqlServiceNotFound { service: Option<str>, available: Vec<str> },
+    SqlServiceAmbiguous { available: Vec<str> },
+}
+
+pub enum ConnectionError {
+    PlanReplanRequired { service: str },
+    SqlCredentialTarget { service: str, family: plan.DatabaseConnectionFamily },
+}
+
+priv fn family(reference: str) -> Option<plan.DatabaseConnectionFamily> {
+    match reference.split(":")[0] {
+        "mysql" => .Some(.Mysql),
+        "mariadb" => .Some(.Mariadb),
+        "postgres" | "postgresql" => .Some(.Postgres),
+        "mongodb" | "mongo" => .Some(.Mongodb),
+        "mssql" => .Some(.Mssql),
+        _ => .None,
+    }
+}
+
+priv fn cloned(service: plan.ServicePlan) -> bool {
+    let provenance = service.provenance.clone() ?? return false
+    let stamp = provenance.get_cloned("clonedBy") ?? return false
+    let from = stamp.get("from") ?? return false
+    let .Str(name) = from else { return false }
+    !name.is_empty()
+}
+
+priv fn candidates(service: plan.ServicePlan) -> Vec<Target> {
+    if cloned(service) { return [] }
+    let name = service.name.clone()
+    let reference = service.r#type.clone()
+    let out: Vec<Target> = []
+    let backend: Option<plan.DatabaseConnectionFamily> = if service.database is .Some(.Connection { value }) {
+        .Some(value.family)
+    } else { family(reference) }
+    if backend is .Some(family) { out.push(.Server { service: name.clone(), reference: reference.clone(), family }) }
+    if service.database is .Some(.Sqlite { value }) {
+        let path = std.text.join(value.path.split("/").filter { part => part != "" && part != "." }, "/")
+        out.push(.Sqlite { service: name, reference, path })
+    }
+    out
+}
+
+pub fn Target.name(target: Target) -> str {
+    match target {
+        .Server { service, .. } | .Sqlite { service, .. } => service.clone(),
+    }
+}
+
+pub fn select(topology: plan.AppPlanBase, requested: Option<str>) -> Result<Target, TargetError> {
+    let available: Vec<str> = []
+    let matches: Vec<Target> = []
+    for key in topology.services.keys_view() {
+        let service = topology.services.get_cloned(key) ?? continue
+        for item in candidates(service) {
+            let name = item.name()
+            available.push(name.clone())
+            if requested.is_none() || requested == .Some(name) { matches.push(item.clone()) }
+        }
+    }
+    available.sort()
+    if matches.len() == 1 { return .Ok(matches[0].clone()) }
+    if matches.is_empty() { return .Err(.SqlServiceNotFound { service: requested.clone(), available }) }
+    .Err(.SqlServiceAmbiguous { available })
+}
+
+priv fn reserved(family: plan.DatabaseConnectionFamily) -> Vec<str> {
+    match family {
+        .Mysql | .Mariadb => ["mysql", "information_schema", "performance_schema", "sys"],
+        .Postgres => ["template0", "template1"],
+        .Mongodb => ["admin", "config", "local"],
+        .Mssql => ["master", "model", "msdb", "tempdb"],
+    }
+}
+
+// Connection data is taken from the already-selected, applied service, never
+// guessed from image defaults or substituted from the current host environment.
+pub fn connection(service: plan.ServicePlan) -> Result<plan.DatabaseConnection, ConnectionError> {
+    let .Some(.Connection { value }) = service.database else {
+        return .Err(.PlanReplanRequired { service: service.name.clone() })
+    }
+    .Ok(value.clone())
+}
+
+pub fn writable(service: str, connection: plan.DatabaseConnection) -> Result<(), ConnectionError> {
+    if reserved(connection.family).contains(std.text.ascii_lower_str(connection.creds.database)) {
+        return .Err(.SqlCredentialTarget { service: service.clone(), family: connection.family })
+    }
+    .Ok(())
+}

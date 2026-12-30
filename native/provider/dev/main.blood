@@ -368,7 +368,7 @@ fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: Opt
                         stdin_done = true
                     }
                 }
-                match try provider_runtime.ExecStream.read(mut stream, 65536) {
+                match try provider_runtime.ExecStream.read(mut stream, 4096) {
                     .Ok(.Data(chunk)) => {
                         let text = std.bytes.to_str(chunk.bytes.view_of()) ?? ""
                         if chunk.channel == "stderr" { stderr.push(text) } else { stdout.push(text) }

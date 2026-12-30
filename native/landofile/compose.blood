@@ -340,7 +340,7 @@ priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, fil
             file: first.file.clone(),
             layer: first.layer.clone(),
         }
-        let validation_issues = [Issue.from_error(Error.from_config(issue)) for issue in report.issues]
+        let validation_issues = [validation_issue(doc, named, issue) for issue in report.issues]
         return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps,
             issues: [aggregate], validation_issues }
     }
@@ -417,7 +417,7 @@ pub fn env_from_names(names: Vec<str>) -> Scope needs { std.sys.Env } {
 }
 
 pub fn compile_contents(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str) -> Document needs { std.sys.Env, std.sys.Fs } fails { Error } {
-    let doc = config.document()
+    let doc = config.marked_document()
     let roots: Vec<u64> = []
     let names: Vec<str> = []
     let sources: Vec<AuthoredSource> = []

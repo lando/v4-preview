@@ -33,6 +33,7 @@ if [[ $(uname -s) == Linux ]]; then
     python3 -B acceptance/oracle/doctor.py check dist/lando
     python3 -B acceptance/oracle/init.py check dist/lando
     python3 -B acceptance/oracle/migrate.py dist/lando
+    python3 -B -m acceptance.oracle.translate_detect dist/lando
     python3 -B acceptance/oracle/init-skills.py dist/lando
     python3 -B acceptance/oracle/init-terminal.py dist/lando
     python3 -B acceptance/oracle/init-recovery.py dist/lando

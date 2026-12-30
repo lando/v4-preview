@@ -8,6 +8,7 @@ Package {
     deps: [
         Dep { name: "plan", caps: [] }
         Dep { name: "ui", caps: [.Env, .Stdio] }
+        Dep { name: "sql", caps: [.Fs, .Env, .Clock, .Process] }
         Dep { name: "overlays", caps: [] }
         Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
         Dep { name: "landofile", caps: [.Fs, .Env, .Stdio, .Clock, .Process], allow_ffi: true }
