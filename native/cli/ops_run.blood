@@ -320,10 +320,13 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
     let status: u8 = match error { .Cancelled => 130, .NotPorted { .. } => 2, _ => 1 }
     let message = match error { .Provider { .. } | .ProviderUnavailable { .. } => engine_text(error.message()), _ => error.message() }
     let fields = error.fields()
+    let issues: Option<Vec<std.json.Value>> = if error is .Landofile { validation, .. } && !validation.is_empty() {
+        .Some(validation.map { issue => issue.validation_json() })
+    } else { .None }
     let wanted: Vec<trust.ApprovalItem> = match error { .HostApproval { refusal, .. } => refusal.items.clone(), _ => [] }
     if is_machine(inv) {
         if !wanted.is_empty() { fields.push(("items", approval_items(wanted))) }
-        let tagged = ui.TaggedError { tag: error.tag(), message, remediation: error.remediation(), extra: fields }
+        let tagged = ui.TaggedError { tag: error.tag(), message, remediation: error.remediation(), issues, extra: fields }
         return machine_output(id, ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error: tagged }) }, status, inv)
     }
     let extra = Vec.new<ui.Detail>()
@@ -340,6 +343,8 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
                 extra.push(ui.Detail { key: "kind", value: json_text(.Some(field.1.clone()), "kind") })
             },
             .List(items) => for i in 0..items.len() { if field.0 == "steps" && items[i] is .Str(step) { steps.push(step.clone()) } },
+            .Number(number) if field.0 is "line" | "column" =>
+                extra.push(ui.Detail { key: field.0.clone(), value: number.text.clone() }),
             _ => {},
         }
     }
@@ -350,7 +355,8 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
     }
     let cache = match try ops.installation() { .Ok(paths) => paths.roots.user_cache_root, .Err(_) => "" }
     let reply = text_failure(inv, ui.Report {
-        primary: ui.Failure { code: error.tag(), body: message.clone(), remediation: error.remediation(), extra },
+        primary: ui.Failure { code: error.tag(), body: message.clone(), remediation: error.remediation(), extra,
+            structured: ui.StructuredDetails { issues } },
         command_id: id.clone(), steps,
         logs_dir: if cache.is_empty() { "Unavailable" } else { "$cache/logs" }, cache_dir: if cache.is_empty() { "Unavailable" } else { cache },
     }, status)

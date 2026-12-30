@@ -1,0 +1,19 @@
+namespace landofile
+
+test "validation retains authored columns and enclosing source paths" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        let text = "name: demo\nservices:\n  web.api:\n    endpoints: [{port: 8080}, {kind: internal, port: 8081}]\n"
+        let report = compile_contents([".lando.yml"], ["canonical"], [text], "demo")?
+        assert report.validation_issues.len() == 2
+        let bad_endpoint = report.validation_issues[0]
+        assert bad_endpoint.kind is .Some(.Value)
+        assert bad_endpoint.line == 4 && bad_endpoint.column == 17
+        let missing = report.validation_issues[1]
+        assert missing.kind is .Some(.Missing)
+        assert missing.suggestion == "Add the required \"protocol\" field."
+        let wire = missing.validation_json()
+        assert (wire.get("path") ?? .Null).encode() == r#"["services","web.api","endpoints",1,"protocol"]"#
+        let source = wire.get("source") ?? .Null
+        assert (source.get("path") ?? .Null).encode() == r#"["services","web.api","endpoints",1]"#
+    }
+}

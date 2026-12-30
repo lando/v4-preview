@@ -187,7 +187,7 @@ priv fn constraints(row: Vec<str>, start: u64, text: str, length: u64) -> str {
         } else if rule == "upload" && !upload_path(text) {
             return "Use a webroot-relative directory with safe path segments."
         } else if rule == "endpoint" && !endpoint_text(text) {
-            return "Expected protocol:port or name=protocol:port (for example, ui=http:8080), or an endpoint object with kind: internal or kind: published."
+            return ENDPOINT_EXPECTATION
         } else if rule == "extension" && (!identifier_chars(text,"_-") || !letter(text.byte(0))) {
             return "Expected a name beginning with a letter and containing only letters, digits, underscores or hyphens."
         } else if rule == "header" && !identifier_chars(text,"-") {
@@ -233,6 +233,18 @@ priv fn constraints(row: Vec<str>, start: u64, text: str, length: u64) -> str {
 
 priv fn schema_id(token: str) -> u64 { std.num.parse_u64(token) ?? 0 }
 
+const ENDPOINT_EXPECTATION: str = "Expected protocol:port or name=protocol:port (for example, ui=http:8080), or an endpoint object with kind: internal or kind: published."
+
+priv fn union_expectation(row: str) -> Option<str> {
+    let cells = row.split(" ")
+    match cells[0] {
+        "String" | "Number" | "Boolean" | "Null" | "Array" => .Some(std.text.ascii_lower_str(cells[0])),
+        "Literal" => .Some(std.json.encode(cells[1])),
+        "Constant" => .Some(cells[1].clone()),
+        _ => .None,
+    }
+}
+
 priv fn visit_shape(doc: Document, id: u64, rows: Vec<str>, index: u64, path: str, mut report: Diagnostics) {
     if report.truncated { return }
     match try check_shape(doc,id,rows,index,path,mut report) {
@@ -244,6 +256,15 @@ priv fn visit_shape(doc: Document, id: u64, rows: Vec<str>, index: u64, path: st
 // An unresolved branch cannot be discarded as a mismatch. A later
 // alternative could decode the same authored input differently.
 priv fn check_union(doc: Document, id: u64, rows: Vec<str>, row: Vec<str>, index: u64, path: str, mut report: Diagnostics) fails { Diagnostic } {
+    let node = doc.nodes[id]
+    let endpoint = false
+    for i in 1..row.len() { if rows[schema_id(row[i])] == "String endpoint" { endpoint = true; break } }
+    if endpoint {
+        let kind = if doc.get(id, "kind") is .Some(field) { doc.nodes[field].text.clone() } else { "" }
+        if node.kind != .String && !(node.kind == .Object && (kind is "internal" | "published")) {
+            fail issue(node, path, ENDPOINT_EXPECTATION, "Fix each listed value.")
+        }
+    }
     let best = Diagnostics {}
     let score: u64 = 0
     for i in 1..row.len() {
@@ -272,6 +293,17 @@ priv fn check_union(doc: Document, id: u64, rows: Vec<str>, row: Vec<str>, index
             score = rank
         }
     }
+    if score == 1 {
+        let expectations: Vec<str> = []
+        let complete = true
+        for i in 1..row.len() {
+            let .Some(expected) = union_expectation(rows[schema_id(row[i])]) else { complete = false; break }
+            if !expectations.contains(expected) { expectations.push(expected) }
+        }
+        if complete && expectations.len() > 1 {
+            fail issue(node, path, "Expected ${std.text.join(expectations, " | ")}", "Fix each listed value.")
+        }
+    }
     report.append(move best)
 }
 
@@ -288,12 +320,6 @@ priv fn check_object(doc: Document, id: u64, rows: Vec<str>, row: Vec<str>, inde
         }
     }
     let i = 1u64
-    while i < row.len() {
-        if row[i] == "req" && doc.get(id,row[i+1]).is_none() {
-            report.record(issue(node, member_path(path,row[i+1]),"Missing key","Supply the required field."))
-        }
-        i += 3
-    }
     for j in 0..node.keys.len() {
         if report.truncated { return }
         let key = node.keys[j]
@@ -321,6 +347,13 @@ priv fn check_object(doc: Document, id: u64, rows: Vec<str>, row: Vec<str>, inde
         } else {
             visit_shape(doc,child,rows,schema_id(row[i+2]),at,mut report)
         }
+    }
+    i = 1
+    while i < row.len() {
+        if row[i] == "req" && doc.get(id,row[i+1]).is_none() {
+            report.record(issue(node, member_path(path,row[i+1]),"Missing key","Supply the required field."))
+        }
+        i += 3
     }
     if !report.truncated && report.issues.len() == before {
         object_checks(doc,id,index,path)?

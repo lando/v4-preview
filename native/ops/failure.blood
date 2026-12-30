@@ -5,7 +5,11 @@ namespace ops
 pub enum Failure {
     NotPorted { command: str, feature: str },
     LandofileNotFound { cwd: str, stopped_at: str, marker: bool },
-    Landofile { tag: str, message: str, remediation: str, file: str },
+    Landofile {
+        tag: str, message: str, remediation: str, file: str,
+        validation: Vec<landofile.Issue> = [],
+        location: Option<landofile.Issue> = .None,
+    },
     Plan { message: str, remediation: str },
     /// The project asks for something on this computer that the user has not allowed.
     /// `declined` when the user just read the list and said no.
@@ -173,7 +177,14 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
             out.push(("dataVersion", finding.finish()))
         },
         .LandofileNotFound { cwd, .. } => out.push(("cwd", text_value(cwd))),
-        .Landofile { file, .. } => if !file.is_empty() { out.push(("file", text_value(file))) },
+        .Landofile { file, location, .. } => {
+            if location is .Some(issue) {
+                out.push(("filePath", text_value(file)))
+                out.push(("layer", text_value(landofile.layer_name(issue.layer))))
+                out.push(("line", std.json.Value.from_u64(issue.line)))
+                if issue.column != 0 { out.push(("column", std.json.Value.from_u64(issue.column))) }
+            } else if !file.is_empty() { out.push(("file", text_value(file))) }
+        },
         .HostApproval { refusal, .. } => out.push(("appRoot", text_value(refusal.app_root))),
         .State { path, .. } => if !path.is_empty() { out.push(("path", text_value(path))) },
         .AppState { reason, detail, .. } => {

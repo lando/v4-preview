@@ -152,6 +152,20 @@ fn as_load_error(issue: landofile.Issue) -> landofile.Error {
         layer: landofile.layer_name(issue.layer), line: issue.line, column: issue.column }
 }
 
+fn report_landofile_issues(id: str, inv: Invocation, summary: landofile.Issue, issues: Vec<landofile.Issue>) -> support.Response
+    needs { std.sys.Fs, std.sys.Env } {
+    let validate = canonical(inv.command) == "app:config:validate"
+    let file = if validate { issues[0].file.clone() } else { summary.file.clone() }
+    cli_failure(id, inv, cli_report(id, ui.Failure {
+        code: if validate { "LandofileWriteValidationError" } else { summary.tag.clone() },
+        body: if validate { "The resulting config failed validation for $file." } else { summary.message.clone() },
+        remediation: if validate { "Fix the reported issue(s), then retry the write. The file was left unchanged." }
+            else { summary.suggestion.clone() },
+        structured: ui.StructuredDetails { issues: .Some(issues.map { issue => issue.validation_json() }) },
+        extra: [ui.Detail { key: "file", value: file.clone() }],
+    }), 1)
+}
+
 fn reserved_app_failure(id: str, inv: Invocation, slug: str) -> Option<support.Response>
     needs { std.sys.Fs, std.sys.Env } {
     if !reserved_app_slug(slug) { return .None }

@@ -26,7 +26,7 @@ priv fn review_input(paths: state.Paths, root: trust.ProjectRoot) -> Result<trus
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
     match try ops.read_project(root, paths) {
         .Ok(input) => .Ok(input),
-        .Err(.Unread(outcome)) => .Err(trust.load_refusal(root, std.path.join(root.path(), ".lando.yml"), outcome)),
+        .Err(.Unread(report)) => .Err(trust.load_refusal(root, std.path.join(root.path(), ".lando.yml"), report.outcome)),
         .Err(.NeedsPlugins { document }) => .Err(.Project(trust.HostApprovalRequired {
             app_root: root.path(), items: [trust.ApprovalItem { kind: "plan-exposure", file: document.entry_file.clone() }],
             message: "Lando could not review the selected plugin plan.",
