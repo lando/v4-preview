@@ -160,13 +160,13 @@ priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, h
             session.recheck_approval()?
             ActivationHooks.before_apply(desired)?
             let urls = values.urls.clone()
-            let prepared = session.prepare_projected(desired, engine, lock, selection, urls)?
+            let waiting = session.prepare_projected(desired, engine, lock, selection, urls)?
             let delivered = values.secrets.clone() ?? {
-                let created = prepared.created_secret_readers(session.cancel) catch { error => fail provider_failure(error, "apply") }
+                let created = waiting.created_secret_readers(session.cancel) catch { error => fail provider_failure(error, "apply") }
                 let vault = values.vault.clone()
                 vault.resolve(values.readers.filter { reader => created.contains(reader.name) })?
             }
-            prepared.deliver(move delivered)
+            let prepared = waiting.deliver(move delivered)
             let (checked, bound) = provider_runtime.bind_retained_images(prepared, open) catch {
                 error => fail provider_failure(error, "volume.version"),
             }
@@ -186,7 +186,7 @@ priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, h
 }
 
 priv fn AppSession.prepare_projected(session: AppSession, desired: plan.AppPlan, engine: provider_runtime.CheckedEngine,
-    lock: state.AppMutation, selection: Vec<str>, urls: PreparedRouteUrls) -> provider_runtime.PreparedApply
+    lock: state.AppMutation, selection: Vec<str>, urls: PreparedRouteUrls) -> provider_runtime.AwaitingSecrets
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random,
         engineapi.UnixConnector, state.StateHost, provider_runtime.ImageProgress } fails { Failure } {
     let access: Option<trust.BuildSecretAccess> = if desired.services.keys_view().any({ name =>
@@ -199,7 +199,7 @@ priv fn AppSession.prepare_projected(session: AppSession, desired: plan.AppPlan,
         }
     } else { .None }
     let executable = plan.admit(desired.clone()) catch { plan.AdmissionError { issues } => fail inadmissible(issues) }
-    match try provider_runtime.prepare(engine, lock, executable, selection, session.cancel, move access, urls.bindings) {
+    match try provider_runtime.prepare_awaiting_secrets(engine, lock, executable, selection, session.cancel, move access, urls.bindings) {
         .Ok(value) => value,
         .Err(error) => fail provider_failure(error, "apply"),
     }

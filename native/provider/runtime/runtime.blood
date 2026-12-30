@@ -1138,6 +1138,30 @@ pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.E
     move secrets: Option<trust.BuildSecretAccess>, route_urls: Map<str, RouteBindings> = Map.new<str, RouteBindings>())
     -> PreparedApply needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock,
         std.sys.Env, std.sys.Process, state.StateHost, ImageProgress } fails { Failure } {
+    // Nobody hands this apply any secret text, so it is refused while nothing has changed.
+    let planned = desired.desired().topology()
+    for name in planned.services.keys_view() {
+        if !selection.is_empty() && !selection.contains(name) { continue }
+        let service = planned.services.lookup(name) ?? continue
+        if !secret_variables(service).is_empty() {
+            fail Failure.InvalidPlan { message: "Service ${service.name} has unresolved environment values." }
+        }
+    }
+    realize_images(engine, locked, desired, selection, token, move secrets, route_urls)?
+}
+
+/// Prepare an apply whose new containers read a secret store. It cannot run before `deliver`.
+pub fn prepare_awaiting_secrets(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan, selection: Vec<str>,
+    token: CancelToken, move secrets: Option<trust.BuildSecretAccess>, route_urls: Map<str, RouteBindings>)
+    -> AwaitingSecrets needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock,
+        std.sys.Env, std.sys.Process, state.StateHost, ImageProgress } fails { Failure } {
+    AwaitingSecrets { prepared: realize_images(engine, locked, desired, selection, token, move secrets, route_urls)? }
+}
+
+fn realize_images(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan, selection: Vec<str>, token: CancelToken,
+    move secrets: Option<trust.BuildSecretAccess>, route_urls: Map<str, RouteBindings>)
+    -> PreparedApply needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock,
+        std.sys.Env, std.sys.Process, state.StateHost, ImageProgress } fails { Failure } {
     let client = engine_client(engine, token)?
     let current = desired.desired().to_owned()
     let topology = desired.desired().topology()
