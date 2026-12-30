@@ -784,6 +784,7 @@ describe("platform build path selection", () => {
     "git/src/workspace-repository.ts",
     "git/src/worktree-pin.ts",
     "git/test/inert-fixture.ts",
+    "git/test/inert-worktree.test.ts",
     "git/test/project-config-programs.test.ts",
     "git/test/support.ts",
     "state-store/src/native-lock.ts",
