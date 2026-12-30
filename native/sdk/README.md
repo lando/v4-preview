@@ -91,7 +91,7 @@ lando info --format=json
 Look for `"active":true` in the inventory. The plan shows `web` using
 `nginx:alpine` on port 80 and `preview` overriding it with `nginx:stable`
 on 8080. `plugin:plan --full` shows the redacted plan. `--contributions`
-shows only the defaults behind it. Start previews and info for selected
+shows only the defaults behind it. JSON start previews and JSON info for selected
 apps describe desired state, not running containers.
 
 To use another scope, pass `--scope=app` or `--scope=system` to `plugin:add`,
@@ -136,8 +136,33 @@ Check the report for `v4.2`. Each invocation still needs both `--allow-request`
 flags. In the plan, `extensions["@lando/sdk/post-start"]` shows `seed` as
 unapproved. Review its service and argv before granting the separate
 `post-start` effect with the same `--effects` syntax. Replan to check
-`approved`. Approval doesn't run the task. This build refuses service
-execution, including `garden:version`, until the provider can verify the target.
+`approved`. Approval doesn't run the task.
+
+## Run actions in a service
+
+The demo above needs no engine. For live actions, use a Linux x64 build
+with the container helper and a managed Lando engine. Review any script
+the action calls: approving `./bin/seed` approves that command, not the
+contents of a file in your checkout. The demo doesn't supply that script.
+
+* **Post-start tasks:** `lando start` refuses an unapproved selection before
+  applying it. Each selected task runs once on every start or restart, even
+  when Lando keeps the containers. Make `seed` safe to repeat. If it fails,
+  Lando skips later tasks and reports failure without undoing the start.
+* **Command inputs:** after starting the app, grant the `garden:version`
+  effect from `lando plugin:list`. Run `lando garden:version --allow-request=nginx`
+  to read `nginx -v` from `web`. The grant alone doesn't authorize a read
+  on every invocation.
+* **Tooling:** find the command in `extensions["@lando/sdk/tooling"]` in
+  `lando plugin:plan --full`. Review its owner, service, argv, user and
+  directory. Grant that entry's `effect` with `--effects` on the owner's
+  `plugin:trust` command, then invoke the tool without extra arguments.
+
+Lando checks the running service against the applied plan. If the app
+definition or plugin changes, review the new plan and grants before
+starting again. Each action has a 32 KiB limit across stdout and stderr
+and shares the invocation's two seconds of SDK time. Image pulls don't
+count against that time.
 
 ## Develop against a checkout
 
@@ -185,4 +210,6 @@ See [the contract](CONTRACT.md) for limits and host responsibilities,
 [the plan tests](test/installed_plans.py) for expected service behavior.
 [The MailHog release test](test/author.py) packages a data-only type,
 adds `mail:flush` tooling and checks the seed grant across two apps.
+The [live test](test/live.py) sends a message over SMTP, empties the inbox
+with `lando mail:flush` and checks that a second start adds one message.
 The [v1 experiments](LEGACY.md) are separate from the installed API.

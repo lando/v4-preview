@@ -4,15 +4,16 @@
 
 `x-lando-plugins` selects registered package names after Landofile layer
 resolution. Selection grants no authority. The same `landofile.load` and
-`sdk_planning.plan_project` path feeds `plugin:plan`, JSON start dry runs and
-JSON info. Raw field claims and type references are checked before guest code.
+`sdk_planning.plan_project` path feeds `plugin:plan`, JSON start dry runs,
+JSON info and live activation through `ops.Request.planned`. Raw field
+claims and type references are checked before guest code.
 Authored fields win, then the type defaults, its requested features in order,
 then matching app defaults. Environment keys and dependency names fill gaps;
 duplicate tooling within a service and conflicting listeners are errors.
 The SDK passes typed service config and load-scoped facts to `planner.plan_app`.
 Only the planner orders built-in features and decides routes, publication,
-tooling precedence, secrets and admission. Selected apps report desired state,
-not runtime observations, until ops can verify placement.
+tooling precedence, secrets and admission. JSON previews and JSON info for
+selected apps report desired state. Neither authorizes service execution.
 
 Use data first, then one synchronous JavaScript function in a fresh supervised
 process. Do not import npm modules, run lifecycle scripts or load guest code
@@ -31,10 +32,11 @@ and syscall filters, 8 MiB VM heap, 256 KiB stack, 100,000 dispatches, 20 ms
 cooperative CPU, 250 ms cooperative wall, 500 ms supervised wall, one-second
 hard CPU and 128 MiB address-space limits. No weaker in-process fallback.
 The host budgets one command or plan across all packages: 16 workers,
-32 broker effects, 512 KiB for source, input, output and reserved read
-limits combined, and two seconds from dispatch. Check the deadline between
-operations and reserve a full worker window before spawn. This is admission
-control, not preemption of blocking host I/O.
+32 broker effects, 512 KiB for source, input, output and reserved reads
+and captures combined, and two seconds of SDK time. Native apply, including
+image pulls, doesn't consume or reset the remaining allowance. Check the
+deadline between operations and reserve a full worker window before spawn.
+This is admission control, not preemption of blocking host I/O.
 On macOS the required boundary is a fresh process, resource limits, closed
 descriptors and a deny-default sandbox profile before receiving guest bytes.
 On Windows it is a suspended child in a kill-on-close job (memory, CPU and one
@@ -93,20 +95,39 @@ exact set of request IDs as keys, with string, `{name,services}` or
 with JSON format. It neither installs nor grants the package. It never
 falls back to real inputs.
 
+### Service execution
+
 `postStart` declares named `{id,exec:{service,argv}}` tasks. Select them
 in order with `x-lando-post-start: ["owner#id"]` (at most 16, no repeats).
 The service must exist. `extensions["@lando/sdk/post-start"]` describes
 the selection, owner digest, argv, current approval and `onFailure: "stop"`.
-An unapproved task is visible so its action can be reviewed. It cannot run.
-After start, ops must reload the app for each `sdk.run_post_start` call.
-The SDK rediscovers the active package, compares the digest and exact action,
-and checks that task's grant. Stop at the first refusal, provider failure or
-nonzero exit and fail the operation; do not undo the start or run later tasks.
-The shipped CLI does not yet execute tasks or command service argv.
-Keep `sdk.UnboundServices` until the provider accepts a `VerifiedAppliedTarget`
-under the app lock, verifies engine placement, checks a grant bound to the
-concrete target and action and caps capture while streaming. An applied JSON
-record, a socket path or truncation after capture cannot meet that contract.
+`ops.ActivationHooks` checks the selection and task grants before apply.
+After apply, still under the app lock, run each task once in order on every
+start or restart, even when the provider kept the containers. Reload the app
+for each `sdk.run_post_start` call. Rediscover the active package, compare
+the digest and exact action, and check the grant again. A refusal, provider
+failure or nonzero task exit fails the operation and skips later tasks
+without rolling back the start.
+
+`extensions["@lando/sdk/tooling"]` lists only plugin actions that won
+planning. Each entry identifies the owner, service, argv, optional user and
+directory, and an `effect` digest. Reject additional arguments. The current
+action must match the applied entry and the applied plan's effective tooling
+and provenance. Tooling and command inputs use `ops.with_applied` to acquire
+the app lock independently of start. All three paths compare the current
+selection with `extensions["@lando/sdk/activation"]` in the applied record.
+
+`ops.AppliedSession.execute` verifies the applied target under the lock.
+`provider_runtime.open_verified_exec` checks the managed engine, ownership,
+running state, read-only helper mount and create fingerprint before opening
+the supervised stream by container ID. There is no general `app:exec` fallback.
+Reserve 32 KiB per action for stdout and stderr combined. Stop the stream on
+overflow or timeout. Decode complete UTF-8 channels and redact patterns and
+known secret literals from applied environment, dotenv and database fields
+before returning output to a worker or the CLI. Refuse secret files and
+unresolved environment or password values.
+
+### Package boundaries
 
 No guest OS callbacks, secret resolution, stdio, async jobs, arbitrary paths
 or environment. A directory or a tar/tar.gz (including npm's `package/`
@@ -145,9 +166,11 @@ nor the old `plugin-trust.yml` authoring-root list can authorize execution.
 `native-plugin-consent.json` bucket. Each grant requires `--digest` for
 the reviewed package. Add `--app` for activation at the current absolute
 project root. Add `--effects` as well to approve one action there. The
-effect digest binds the kind, subject (command, resolver or task) and
-complete declared request, including any byte limit or argv. The store
-checks prerequisites and observes the registration again under its lock.
+effect digest binds the kind, subject and complete request, including any
+byte limit or argv. Service execution also binds the app root, installation,
+resolved document and plugin and task selections. Tooling binds the winning
+action, including its user and directory. The store checks prerequisites
+and observes the registration and execution target again under its lock.
 Before each worker and broker effect, rediscover the active registration.
 Check the effect grant before the action. A resolver read also requires
 `--allow-file=TYPE:PATH` for this invocation. Revocation blocks new calls
