@@ -35,7 +35,6 @@ fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Res
     if id == "meta:recipes:describe" { return .Some(recipes(id, inv)) }
     if id == "meta:templates:describe" { return .Some(describe_template(inv, host)) }
     if id == "meta:templates:trust" { return .Some(template_trust_list(id, inv)) }
-    if id == "apps:scratch:list" { return .Some(scratch_list(id, inv)) }
     if id == "app:config" { return .Some(app_config_read(id, inv)) }
     if id == "app:config:set" { return .Some(app_config_mutation(id, inv)) }
     if id == "app:config:unset" { return .Some(app_config_mutation(id, inv)) }

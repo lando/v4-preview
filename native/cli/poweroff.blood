@@ -56,9 +56,9 @@ priv enum ScratchAdmission {
 priv fn admit_poweroff_scratch(paths: state.Paths, observed: Vec<str>, keep: bool) -> ScratchAdmission
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
     let ids = observed.clone()
-    let entries = match read_scratch_registry(paths) { .Ok(found) => found, .Err(reason) => return unreadable_scratch(paths, reason) }
+    let entries = match state.scratch_registry(paths).list() { .Ok(found) => found, .Err(error) => return unreadable_scratch(paths, error.reason) }
     for entry in entries {
-        if entry.id.is_empty() || !std.path.is_abs(entry.rootPath) || !(entry.isolate is "full" | "baked" | "cwd") { return unreadable_scratch(paths, "decode") }
+        if entry.id.is_empty() || !std.path.is_abs(entry.root_path) || !(entry.isolate is "full" | "baked" | "cwd") { return unreadable_scratch(paths, "decode") }
         if !ids.contains(entry.id) { ids.push(entry.id.clone()) }
     }
     if keep || ids.is_empty() { return .Kept(ids.len()) }

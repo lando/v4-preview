@@ -13,6 +13,8 @@ struct Site {
     wanted: Vec<str>,
     /// The plan made with the app's plugins, if it uses any and they answered.
     planned: Option<(trust.ProjectRoot, trust.ProjectInput)> = .None,
+    /// Set when the folder is a scratch app's managed root.
+    scratch: Option<str> = .None,
 }
 
 /// Whether the app's own event steps ran, or why they did not.
@@ -102,7 +104,7 @@ fn Site.planned(site: Site) -> Option<plan.AppPlan>
 /// Everything of this folder's apps on the engine, as records later steps can act on.
 fn Site.remains(site: Site, engine: provider_runtime.CheckedEngine, provider: str) -> Vec<provider_runtime.AppRemains>
     needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } fails { Failure } {
-    match try provider_runtime.remains_at(engine, site.paths, provider, site.root, site.cancel) {
+    match try provider_runtime.remains_at(engine, site.paths, provider, site.root, site.scratch, site.cancel) {
         .Ok(found) => found,
         .Err(error) => fail provider_failure(error, "resource-ownership"),
     }
@@ -122,6 +124,7 @@ fn Site.record_of(site: Site, provider: str, left: provider_runtime.AppRemains) 
         metadata: plan.PlanMetadata { resolved_at: plan.ResolvedAt { epoch_milliseconds: std.sys.Clock.wall().ns / 1_000_000 }, source: "orphan-teardown", runtime: .V4 },
         extensions: Map.new<str, std.json.Value>(),
     }
+    if site.scratch is .Some(id) && id == left.app { record.extensions.insert(SCRATCH.clone(), scratch_extension(id, site.root, id)) }
     with_leftovers(record, left)
 }
 
@@ -192,7 +195,7 @@ fn names_hooks(root: str) -> bool needs { std.sys.Fs } {
 /// The same lock under the app's own id, which the engine calls check.
 fn hold_app<T>(paths: state.Paths, record: plan.AppliedAppPlan, act: (state.AppMutation) -> Result<T, Failure>) -> T
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
-    let app = state.AppRef { id: record.id.clone(), root: record_root(record), kind: "user", name: record.name.clone() }
+    let app = state.AppRef { id: record.id.clone(), root: record_root(record), kind: lock_kind(record.topology()), name: record.name.clone() }
     match state.with_app_mutation(paths, app, act) {
         .Ok(done) => done?,
         .Err(error) => fail lock_failure(error),
