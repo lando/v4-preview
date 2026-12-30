@@ -478,9 +478,7 @@ fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutatio
     let paths = lock.installation()
     // A purge removes only what was listed for approval, so it stops nothing beyond that.
     let down = stop_containers(engine, lock, record, scope is .App { .. }, cancel)?
-    if !(scope is .Purge) {
-        if (try router.stop_workers(lock.app, paths.roots.user_data_root, .Retire)) is .Err(error) { fail worker_failure(error) }
-    }
+    let unstopped = if scope is .Purge { [] } else { retire_app_workers(lock.app, paths) }
     let runs = observe_app(engine, record.id, record_root(record), cancel)?
     let (_, endings) = shutdown_facts(record, down, runs)
     // Removing the containers also retires the applied record, so routes go first.
@@ -507,6 +505,7 @@ fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutatio
     if scope is .App { .. } { let _ = remove_prepared_files(record, paths)? }
     let changed = had_record || withdrawn || removed.containers + removed.networks + removed.volumes > 0
     let warnings = shutdown_warnings(endings)
+    for warning in unstopped { warnings.push(warning.clone()) }
     let destroyed = Vec.new<str>()
     for receipt in down.receipts { destroyed.push(receipt.service.clone()) }
     Completed {

@@ -37,30 +37,14 @@ fn worker_failure(error: router.WorkerError) -> Failure {
         .Overlay(.DebuggerUnavailable(_)) => worker_provider_failure(
             "The debugger host for this app is unavailable.",
             "Check the app's debugger host configuration, then retry."),
-        .Launch => worker_provider_failure(
-            "The detached host-proxy worker could not start or report readiness.",
-            "Run `lando doctor` to check the host-proxy socket and app run directory, then retry."),
-        .Delivery => worker_provider_failure(
-            "Lando could not publish files for the app's host integrations.",
-            "Check disk space and that the app's worker directories are writable, then retry."),
-        .UnsafeState => worker_provider_failure(
-            "Lando could not safely access the app's worker state.",
-            "Inspect the worker directories with `lando doctor`. Ensure they are owned by you and are not symlinks, then retry."),
-        .Lock => worker_provider_failure(
-            "Lando could not lock the app's worker state.",
-            "Wait for any other Lando commands for this app to finish, then retry."),
-        .Identity => worker_provider_failure(
-            "The worker did not report the identity Lando expected.",
-            "Run `lando doctor` to inspect the app's worker state, then retry."),
+        .HostProxy { message, socket, remediation } => .HostProxy { message: message.clone(), socket: socket.clone(), remediation: remediation.clone() },
+        .AgentRelay { gpg, message, remediation } => .AgentRelay { gpg, message: message.clone(), remediation: remediation.clone() },
         .Shutdown => worker_provider_failure(
             "The host-proxy worker did not exit after termination.",
             "Stop its owning session before retrying."),
-        .RelayState => worker_provider_failure(
-            "Unable to safely manage the agent relay worker.",
-            "Inspect the app's relay worker state and stop its owning session before retrying."),
-        .RelayLaunch => worker_provider_failure(
-            "Unable to start the SSH agent relay worker.",
-            "Run `lando doctor` to check agent forwarding before retrying."),
+        _ => worker_provider_failure(
+            "Lando could not publish files for the app's host integrations.",
+            "Check disk space and that the app's worker directories are writable, then retry."),
     }
 }
 
@@ -103,7 +87,7 @@ fn AppSession.overlay_config(session: AppSession, engine: provider_runtime.Check
     let ready_global: Option<plan.AppliedAppPlan> = if needs_managed_ssh(session.desired) { session.ready_agent(engine)? } else { .None }
     router.OverlayConfig {
         allowed_schemes: proxy_schemes(sources.tree.get("hostProxy") ?? state.Json.Obj([])) ?? [],
-        data_root: session.paths.roots.user_data_root.clone(), home: state.resolve_host_home(env),
+        data_root: session.paths.roots.user_data_root.clone(), home: state.resolve_host_home(env), logs_dir: session.paths.logs_dir.clone(),
         agents: if agents.ssh == .Host || agents.gpg || ready_global.is_some() { .BindDirectory } else { .Unsupported },
         ready_global,
         ssh: if agents.ssh == .Host { .ApprovedHost(agents.ssh_socket.clone()) } else { .Managed },
@@ -112,9 +96,27 @@ fn AppSession.overlay_config(session: AppSession, engine: provider_runtime.Check
     }
 }
 
-fn stop_app_workers(record: plan.AppliedAppPlan, paths: state.Paths, cleanup: router.WorkerCleanup)
+/// Workers are the least of what a stop or destroy does, so one that cannot be
+/// proven keeps its record and the command goes on. A proven worker that
+/// survives even SIGKILL is a fault.
+fn stop_app_workers(record: plan.AppliedAppPlan, paths: state.Paths)
     needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost }
     fails { Failure } {
     let app = state.AppRef { id: record.id.clone(), root: record.root.clone() }
-    if (try router.stop_workers(app, paths.roots.user_data_root, cleanup)) is .Err(error) { fail worker_failure(error) }
+    for left in router.stop_workers(app, paths.roots.user_data_root, .Stop) {
+        if left.error is .Shutdown { fail worker_failure(left.error) }
+    }
+}
+
+/// Removes an app's workers for good and says which ones may still run.
+fn retire_app_workers(app: state.AppRef, paths: state.Paths) -> Vec<Warning>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost } {
+    router.stop_workers(app, paths.roots.user_data_root, .Retire).map { left =>
+        Warning {
+            code: "LANDO_WORKER_NOT_STOPPED",
+            message: "Could not stop the ${left.worker} worker for ${app.id}, so its record was kept.",
+            remediation: "Run the same command again. If the warning repeats, end the process named in ${left.record}.",
+            context: [("app", app.id.clone()), ("root", app.root.clone()), ("worker", left.worker.clone()), ("record", left.record.clone())],
+        }
+    }
 }

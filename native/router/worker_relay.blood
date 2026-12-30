@@ -95,7 +95,7 @@ priv fn serve_relay(listener: std.os.Fd, input: WorkerInput)
     let control = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
     defer std.sys.Net.close_quiet(move control)
     let record = WorkerRecord {
-        input: input.clone(), pid: std.sys.Process.pid().to_u64(), port: std.sys.Net.local_port(control)?,
+        input: input.clone(), pid: std.sys.Process.pid().to_u64(), port: std.sys.Net.local_port(control)?, version: 2,
     }
     let poll = std.sys.Poll.open()?
     defer std.sys.Poll.close(mut poll) ?? ()

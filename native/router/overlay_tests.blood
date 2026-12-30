@@ -26,7 +26,7 @@ test "start observes the ready global store, private proxy generation and only e
             app: app.id.clone(), session: "canary-private-session", token: "canary-private-token",
         })?
         let config = OverlayConfig {
-            data_root: dir.path.clone(), home: dir.path.clone(), agents: .BindDirectory,
+            data_root: dir.path.clone(), home: dir.path.clone(), logs_dir: "/tmp/unused", agents: .BindDirectory,
             proxy: .Published { helper_digest: "abc123", transport: .Local },
             ready_global: .Some(plan.applied_record(move global, .None)),
             debugger_host: .Some("192.0.2.11"),
@@ -60,7 +60,7 @@ test "GPG approval and capability checks precede probing and disabled forwarding
         web.extensions.insert("@lando/core/gpg-agent", std.json.Value.parse(r#"{"forward":true}"#)?)
         app.services.insert("web", move web)
         let config = OverlayConfig {
-            data_root: dir.path.clone(), home: dir.path.clone(), agents: .Unsupported, proxy: .Unsupported,
+            data_root: dir.path.clone(), home: dir.path.clone(), logs_dir: "/tmp/unused", agents: .Unsupported, proxy: .Unsupported,
         }
         provide { engineapi.UnixConnector.Live, StartOverlays(config) } {
             assert (try overlays.observe(app)) is .Err(.ApprovalRequired(.Gpg))
@@ -83,7 +83,7 @@ test "host SSH needs approval and an explicit missing socket never falls through
         let app = plan.decode(std.sys.Fs.read_text("plan/fixtures/hugo.json")?)?
         app.set_ssh_agent(plan.SshAgent { mode: .Host })?
         let config = OverlayConfig {
-            data_root: dir.path.clone(), home: dir.path.clone(), agents: .BindDirectory, proxy: .Unsupported,
+            data_root: dir.path.clone(), home: dir.path.clone(), logs_dir: "/tmp/unused", agents: .BindDirectory, proxy: .Unsupported,
         }
         provide { engineapi.UnixConnector.Live, StartOverlays(config) } {
             assert (try overlays.observe(app)) is .Err(.ApprovalRequired(.Ssh))

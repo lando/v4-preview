@@ -59,14 +59,21 @@ pub fn start_workers(app: plan.AppPlan, config: OverlayConfig, helper: Option<Co
                 .Proxy => proxy.clone(),
             }
             let .Some(spec) = wanted else {
-                stop_one(site, .Stop, .None)?
+                // A worker the app no longer needs does not hold up its start.
+                if (try stop_one(site, .Stop, .None)) is .Err(.Shutdown) { fail site.start_failure(config.logs_dir, .Shutdown) }
                 continue
             }
-            if start_one(site, app.provider, spec)? is .Some(id) { started.acquired.push((site.clone(), id)) }
+            let acquired = match try start_one(site, app.provider, spec, config.logs_dir) {
+                .Ok(id) => id,
+                .Err(error) => fail site.start_failure(config.logs_dir, error),
+            }
+            if acquired is .Some(id) { started.acquired.push((site.clone(), id)) }
             match feature {
                 .Gpg => export_keyring(site)?,
                 .Ssh => {},
-                .Proxy => started.facts.proxy = published_proxy(site.directory(), config.proxy) ?? fail WorkerError.Delivery,
+                .Proxy => started.facts.proxy = published_proxy(site.directory(), config.proxy) ?? fail WorkerError.HostProxy {
+                    message: "Cannot read the generation of the host-proxy container directory.", socket: site.directory(),
+                    remediation: "Start the app again so Lando can recreate its host-proxy session." },
             }
         }
     }
@@ -80,7 +87,7 @@ pub fn start_workers(app: plan.AppPlan, config: OverlayConfig, helper: Option<Co
 priv fn export_keyring(site: WorkerSite)
     needs { std.sys.Fs, std.sys.Process, std.os.Libc } fails { WorkerError } {
     let directory = site.keyring()
-    let _ = worker_dir(directory, 0o711, true)?
+    worker_dir(directory, 0o711)?
     for item in [("--export", "pubring.gpg"), ("--export-ownertrust", "otrust.txt")] {
         let cmd = std.sys.command("gpg")
         cmd.args = ["--batch", item.0.clone()]
@@ -101,43 +108,63 @@ priv fn WorkerRecord.publish_credentials(record: WorkerRecord, site: WorkerSite)
 priv fn prepare_worker(mut child: std.sys.IoChild, site: WorkerSite, input: WorkerInput)
     needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Poll, engineapi.UnixConnector,
         std.sys.Net, std.os.Libc } fails { WorkerError } {
-    child.write_all(std.json.encode(input)) ?? fail .Launch
+    if (try child.write_all(std.json.encode(input))).is_err() {
+        fail startup("Unable to deliver detached worker startup payload.")
+    }
     child.close_stdin()
     // The worker reports only its loopback port (zero for the Unix proxy).
     let ready = std.bytes.Bytes.new()
-    let until = std.perf.now_ns() + 5_000_000_000
+    let until = std.perf.now_ns() + 15_000_000_000
     loop {
         let now = std.perf.now_ns()
-        if now >= until || (child.read_stdout_within(mut ready, until - now) ?? 0) == 0 { fail .Launch }
-        if ready.len() > 6 { fail .Launch }
+        let read = if now >= until { 0u64 } else {
+            child.read_stdout_within(mut ready, until - now) ?? fail startup("Detached worker readiness timed out or could not be read.")
+        }
+        if read == 0 {
+            fail startup(if std.perf.now_ns() >= until { "Detached worker readiness timed out or could not be read." }
+                else { "Detached worker stdout closed before readiness." })
+        }
+        if ready.len() > 6 { fail startup(UNREADABLE_FRAME) }
         if ready.view_of()[ready.len() - 1] == '\n' { break }
     }
-    let port = std.num.parse_u64((ready.to_str() ?? fail .Launch).trim()) ?? fail .Launch
-    if port > 65535 || (port == 0) != (site.feature == .Proxy) { fail .Launch }
-    let record = WorkerRecord { input: input.clone(), pid: child.pid().to_u64(), port: port.to_u16() }
-    record.verify(site)?
+    let port = std.num.parse_u64((ready.to_str() ?? fail startup(UNREADABLE_FRAME)).trim()) ?? fail startup(UNREADABLE_FRAME)
+    if port > 65535 || (port == 0) != (site.feature == .Proxy) { fail startup(UNREADABLE_FRAME) }
+    let record = WorkerRecord { input: input.clone(), pid: child.pid().to_u64(), port: port.to_u16(),
+        version: if site.feature == .Proxy { 4 } else { 2 } }
+    record.verify(site) ?? fail startup("Detached ${site.label()} worker startup failed.")
     if site.feature == .Proxy { record.publish_credentials(site)? }
-    if atomic_replace("${site.directory()}/worker.json", record.encode(site), 0o600).is_err() { fail .Delivery }
+    if atomic_replace(site.record_path(), record.encode(site), 0o600).is_err() { fail .Publish }
 }
 
-priv fn spawn_worker(site: WorkerSite, input: WorkerInput, exe: str)
+priv const UNREADABLE_FRAME: str = "Detached worker returned an invalid readiness frame."
+
+priv fn startup(message: str) -> WorkerError { .Launch(.Startup(message.clone())) }
+
+priv fn spawn_worker(site: WorkerSite, input: WorkerInput, exe: str, logs: str)
     needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Poll, engineapi.UnixConnector,
         std.sys.Net, std.os.Libc } fails { WorkerError } {
     let cmd = std.sys.command(exe)
     cmd.args = [if site.feature == .Proxy { PROXY_COMMAND } else { RELAY_COMMAND }, "--app-id", input.app.clone()]
     cmd.env = .Some(worker_environment(site))
     std.sys.in_dir(mut cmd, input.root)
+    let (log, from) = site.open_log(logs)?
     let child = std.sys.spawn_io(cmd, .{
-        stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: false, detached: true,
-    }) ?? fail .Launch
+        stdin: .Pipe, stdout: .Capture, stderr: .File { path: log.clone(), append: true }, own_group: true, reset_sigpipe: false, detached: true,
+    }) ?? fail startup("Detached ${site.label()} worker startup failed.")
     if (try prepare_worker(mut child, site, input)) is .Err(error) {
+        // A worker that already left says more than the pipe it broke.
+        let exit: Option<std.sys.Exit> = if error is .Launch(_) { child.wait_within(1_000_000_000) ?? .None } else { .None }
         child.abort()
+        if exit is .Some(status) {
+            let code: Option<i32> = match status { .Code { code } => .Some(code.to_i32()), _ => .None }
+            fail .Launch(.Exited { code, stderr: worker_stderr(log, from) })
+        }
         fail error
     }
     if child.detach() is .Err(error) {
         let std.sys.IoDetachError { child: failed, error: _ } = error
         failed.abort()
-        fail .Launch
+        fail startup("Detached ${site.label()} worker startup failed.")
     }
 }
 
@@ -161,7 +188,7 @@ priv fn worker_environment(site: WorkerSite) -> Vec<str> needs { std.sys.Env } {
 }
 
 priv fn worker_token() -> str needs { std.sys.Random } fails { WorkerError } {
-    let .Ok(value) = make_host_proxy_token() else { fail .Launch }
+    let .Ok(value) = make_host_proxy_token() else { fail startup("Unable to generate secure random bytes.") }
     value
 }
 
@@ -176,14 +203,14 @@ priv fn install_shim(site: WorkerSite, helper: ContainerHelperArtifact)
     if write_atomic_bytes(path, bytes.view_of(), 0o755).is_err() { fail .Delivery }
 }
 
-priv fn start_one(site: WorkerSite, provider: str, spec: WorkerStart) -> Option<str>
+priv fn start_one(site: WorkerSite, provider: str, spec: WorkerStart, logs: str) -> Option<str>
     needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Poll, engineapi.UnixConnector,
         std.sys.Net, std.os.Libc, state.StateHost } fails { WorkerError } {
     let lock = site.claim()?
     defer lock.release()
-    let _ = site.prepare(true)?
-    let exe = std.sys.Process.self_path() ?? fail .Launch
-    let stat = std.sys.Fs.stat(exe) ?? fail .Launch
+    let unknown = "Detached ${site.label()} worker startup failed."
+    let exe = std.sys.Process.self_path() ?? fail startup(unknown)
+    let stat = std.sys.Fs.stat(exe) ?? fail startup(unknown)
     let entry = "$exe:${stat.dev}:${stat.inode}:${stat.len}:${stat.modified.ns}:${stat.changed.ns}"
     let (upstream, shim, mount, schemes): (str, str, Option<WorkerMount>, Vec<str>) = match spec {
         .Relay(path) => (path.clone(), "", .None, []),
@@ -193,34 +220,75 @@ priv fn start_one(site: WorkerSite, provider: str, spec: WorkerStart) -> Option<
         provider.clone(), upstream.clone(), entry, shim, std.json.encode(mount),
         std.json.encode(worker_environment(site)), std.json.encode(schemes)]
     let digest = sha256_hex(std.json.encode(configuration))
-    let current = site.read_claim()?
-    if current is .Some(record) && record.alive() {
-        if record.input.digest == digest && record.input.provider == provider &&
-            owned_mode(site.endpoint()) == .Some(0xc000 | 0o666) &&
-            (try record.verify(site)).is_ok() {
-            if spec is .Proxy { helper, .. } {
-                install_shim(site, helper)?
-                record.publish_credentials(site)?
-            }
-            return .None
+    let current: Option<WorkerRecord> = if site.feature == .Proxy { site.read_record() ?? .None } else { site.relay_record()? }
+    if current is .Some(record) && process_alive(record.pid) && record.input.digest == digest && record.input.provider == provider &&
+        site.private_directories() && owned_mode(site.endpoint()) == .Some(0xc000 | 0o666) && (try record.verify(site)).is_ok() {
+        if spec is .Proxy { helper, .. } {
+            install_shim(site, helper)?
+            record.publish_credentials(site)?
         }
-        record.shutdown(site)?
+        return .None
     }
-    site.clear(.Stop)?
+    if site.feature == .Proxy {
+        if site.proxy_claim() is .Some(worker) && worker.names(site.app) { worker.stop()? }
+        site.clear(.Stop)?
+    } else {
+        if current is .Some(record) { record.stop_relay(site)? }
+        site.drop_session() ?? fail .RelayState
+    }
+    site.prepare()?
     if spec is .Proxy { helper, .. } {
         if ensure_host_proxy_container_directory(site.directory()).is_err() { fail .Delivery }
         install_shim(site, helper)?
     }
     let input = WorkerInput {
         app: site.app.id.clone(), root: site.app.root.clone(), provider: provider.clone(), data: site.data.clone(),
-        kind: site.kind(), upstream, digest, session: (std.Uuid.v4() ?? fail .Launch).text(),
+        kind: site.kind(), upstream, digest, session: (std.Uuid.v4() ?? fail startup(unknown)).text(),
         control: worker_token()?, token: if site.feature == .Proxy { worker_token()? } else { "" },
         mount, schemes,
     }
-    if (try spawn_worker(site, input, exe)) is .Err(error) {
-        site.clear(.Stop)?
-        if site.feature != .Proxy && (error is .Launch | .Identity) { fail .RelayLaunch }
+    if (try spawn_worker(site, input, exe, logs)) is .Err(error) {
+        let _ = try site.clear(.Stop)
         fail error
     }
     .Some(input.session)
+}
+
+/// What the user reads when this worker cannot start.
+priv fn WorkerSite.start_failure(site: WorkerSite, logs: str, error: WorkerError) -> WorkerError {
+    let log = site.log_path(logs)
+    let crash = "Inspect $log for the worker crash."
+    let text: Option<str> = match error {
+        .Launch(.Exited { code, stderr }) => {
+            let status = if code is .Some(value) { "exitCode=$value" } else { "exitCode=unknown" }
+            let said = if stderr.is_empty() { "" } else { " stderr: $stderr" }
+            .Some("Detached ${site.label()} worker exited before readiness. $status.$said Log: $log")
+        },
+        .Launch(.Startup(message)) => .Some("$message Log: $log"),
+        .Launch(.Log) => .Some("Unable to open private detached worker log: $log"),
+        _ => .None,
+    }
+    if site.feature != .Proxy {
+        let gpg = site.feature == .Gpg
+        if text is .Some(message) { return .AgentRelay { gpg, message, remediation: crash } }
+        if error is .RelayState | .Lock(_) {
+            return .AgentRelay { gpg, message: "Unable to safely manage the agent relay worker.",
+                remediation: "Inspect the app's relay worker state and stop its owning session before retrying." }
+        }
+        return .AgentRelay { gpg, message: "Unable to start the SSH agent relay worker.",
+            remediation: "Inspect the agent-relay worker log and run lando doctor before retrying." }
+    }
+    if text is .Some(message) { return .HostProxy { message, socket: site.record_path(), remediation: crash } }
+    match error {
+        .Publish => .HostProxy { message: "Failed to write host-proxy worker state.", socket: site.record_path(),
+            remediation: "Inspect or remove the host-proxy worker state directory, then retry." },
+        .Lock(message) => .HostProxy { message: message.clone(), socket: site.record_path(),
+            remediation: "Inspect the detached host-proxy worker startup failure." },
+        .Shutdown => .HostProxy { message: "Host-proxy worker ${site.app.id} did not exit after termination.", socket: site.record_path(),
+            remediation: "Inspect the detached host-proxy worker startup failure." },
+        .UnsafeState | .Delivery | .Identity => .HostProxy {
+            message: "Lando could not prepare the host-proxy worker directory ${site.directory()}.", socket: site.record_path(),
+            remediation: "Inspect or remove the host-proxy worker state directory, then retry." },
+        _ => error.clone(),
+    }
 }

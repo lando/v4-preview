@@ -1,0 +1,149 @@
+namespace router
+
+// Every removal here starts from an opened directory of this app and never
+// follows a link out of it, so what a link points to stays.
+
+/// The entries of one directory by their raw names, which need not be UTF-8.
+priv fn raw_names(dir: std.os.DirFd) -> Vec<std.bytes.Bytes> needs { std.os.Libc } fails { WorkerError } {
+    let names = Vec.new<std.bytes.Bytes>()
+    let cursor = std.os.DirCursor.new()
+    let buf = std.bytes.Bytes.new()
+    loop {
+        let next = std.os.DirCursor.next(mut cursor, dir, mut buf, 16384) ?? fail .UnsafeState
+        let .Some(entry) = next else { break }
+        let name = std.bytes.Bytes.new()
+        name.push_bytes(buf.view_range(entry.name_off, entry.name_off + entry.name_len))
+        let text = name.to_str() ?? ""
+        if text != "." && text != ".." { names.push(name) }
+    }
+    names
+}
+
+priv fn remove_entry(dir: std.os.DirFd, name: [u8]) needs { std.os.Libc } fails { WorkerError } {
+    let stat = match try dir.fstatat_bytes(name, std.os.AT_SYMLINK_NOFOLLOW) {
+        .Ok(stat) => stat,
+        .Err(error) => { if error.code == std.os.ENOENT { return }; fail .Delivery },
+    }
+    let removed = if (std.sys.stat_mode(stat) & 0xf000) == 0x4000 { try dir.remove_tree_at_bytes(name) }
+        else { try dir.unlink_at_bytes(name, 0) }
+    if removed is .Err(error) && error.code != std.os.ENOENT { fail .Delivery }
+}
+
+/// Empties a real directory except for `keep`. Anything else at that path is left alone.
+priv fn empty_directory(path: str, keep: Vec<str>) needs { std.os.Libc } fails { WorkerError } {
+    let mode = owned_mode(path) ?? return
+    if (mode & 0xf000) != 0x4000 { return }
+    let dir = std.os.DirFd.open_dir_nofollow(path) ?? fail .UnsafeState
+    defer std.os.DirFd.close_quiet(move dir)
+    for name in raw_names(dir)? {
+        if keep.contains(name.to_str() ?? "") { continue }
+        remove_entry(dir, name.view_of())?
+    }
+}
+
+/// The app's whole worker directory, or the link someone put in its place.
+priv fn WorkerSite.remove(site: WorkerSite) needs { std.os.Libc } fails { WorkerError } {
+    let path = site.directory()
+    let parent = std.os.DirFd.open_dir_nofollow(std.path.parent(path) ?? "/") ?? fail .UnsafeState
+    defer std.os.DirFd.close_quiet(move parent)
+    remove_entry(parent, std.bytes.of_str(std.path.file_name(path) ?? fail .UnsafeState))?
+}
+
+fn WorkerSite.private_directories(site: WorkerSite) -> bool needs { std.os.Libc } {
+    owned_mode(site.directory()) == .Some(0x4000 | site.mode()) && owned_mode(site.bound()) == .Some(0x4000 | 0o711)
+}
+
+/// A container binds the generation's directory, so one that others could
+/// have changed is not kept.
+priv fn WorkerSite.keeps_binds(site: WorkerSite) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if !site.private_directories() { return false }
+    let path = "${site.bound()}/$HOST_PROXY_GENERATION_NAME"
+    match try std.sys.Fs.lstat(path) {
+        .Err(std.sys.IoError { kind: .NotFound, .. }) => true,
+        .Err(_) => false,
+        .Ok(_) => ((owned_mode(path) ?? 0) & 0xf000) == 0x8000 && read_generation(site.bound()).is_ok(),
+    }
+}
+
+/// What is left once the worker is gone. Stopped containers bind the socket
+/// directory, the keyring and the shim, so `.Stop` keeps those in place.
+fn WorkerSite.clear(site: WorkerSite, cleanup: WorkerCleanup) needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
+    if cleanup is .Retire || (site.feature == .Proxy && !site.keeps_binds()) {
+        site.remove()?
+        return
+    }
+    if site.feature == .Proxy {
+        empty_directory(site.directory(), [HOST_PROXY_CONTAINER_DIRECTORY_NAME, "lando", "lando.exe"])?
+        empty_directory(site.bound(), [HOST_PROXY_GENERATION_NAME])?
+        return
+    }
+    let keep = Vec.new<str>()
+    for path in [site.bound(), site.keyring()] {
+        // Only a directory can be bound; a link here is not one Lando made.
+        if ((owned_mode(path) ?? 0) & 0xf000) == 0x4000 { keep.push(std.path.file_name(path) ?? "") }
+    }
+    empty_directory(site.directory(), keep)?
+    empty_directory(site.bound(), [])?
+}
+
+/// A relay start replaces the socket and the record and leaves the rest.
+fn WorkerSite.drop_session(site: WorkerSite) needs { std.os.Libc } fails { WorkerError } {
+    for path in [site.bound(), site.directory()] {
+        if ((owned_mode(path) ?? continue) & 0xf000) != 0x4000 { continue }
+        let dir = std.os.DirFd.open_dir_nofollow(path) ?? fail .UnsafeState
+        defer std.os.DirFd.close_quiet(move dir)
+        let name = if path == site.directory() { "worker.json" } else { site.socket_name() }
+        if (try dir.unlink_at(name, 0)) is .Err(error) && error.code != std.os.ENOENT { fail .UnsafeState }
+    }
+}
+
+/// Opens the file a detached worker keeps writing to after its parent left.
+fn WorkerSite.open_log(site: WorkerSite, logs: str) -> (str, u64)
+    needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
+    let path = site.log_path(logs)
+    if ensure_directory_exists(logs).is_none() { fail .Launch(.Log) }
+    let flags = std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_APPEND | std.os.O_CREAT | std.os.O_WRONLY | std.os.O_CLOEXEC
+    let fd = std.os.open_bytes(path, flags, 0o600) ?? fail .Launch(.Log)
+    defer std.os.close_quiet(move fd)
+    let mode = owned_mode(path) ?? fail .Launch(.Log)
+    if (mode & 0xf000) != 0x8000 { fail .Launch(.Log) }
+    std.os.fchmod(fd.borrow().raw_fd(), 0o600) ?? fail .Launch(.Log)
+    let size = std.sys.Fs.size(fd) ?? fail .Launch(.Log)
+    if size > 1048576 {
+        std.sys.Fs.truncate(fd, 0) ?? fail .Launch(.Log)
+        size = 0
+    }
+    (path, size)
+}
+
+priv fn ensure_directory_exists(path: str) -> Option<()> needs { std.sys.Fs } {
+    if (try std.sys.Fs.lstat(path)).is_ok() { return .Some(()) }
+    state.make_dirs(std.path.parent(path) ?? "/") ?? return .None
+    match try std.sys.Fs.create_dir_mode(path, 0o700) {
+        .Ok(_) | .Err(std.sys.IoError { kind: .Exists, .. }) => .Some(()),
+        .Err(_) => .None,
+    }
+}
+
+fn WorkerSite.log_path(site: WorkerSite, logs: str) -> str {
+    let id = ""
+    for c in site.app.id.chars() {
+        let word = c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 95 || c == 46 || c == 45
+        id.push(if word { std.text.from_scalar(c) } else { "_" })
+    }
+    "$logs/${site.label()}-worker-$id-${app_root_fingerprint(site.app.root)}.log"
+}
+
+/// The last lines a worker wrote since it was started. Older lines belong to
+/// other sessions.
+fn worker_stderr(path: str, from: u64) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576 + 65536) ?? return ""
+    if from >= bytes.len() { return "" }
+    let start = if bytes.len() - from > 4096 { bytes.len() - 4096 } else { from }
+    let lines = Vec.new<str>()
+    for line in std.sys.decode_utf8_lossy(bytes.view_range(start, bytes.len()).to_vec()).split("\n") {
+        if !line.is_empty() { lines.push(line.clone()) }
+    }
+    while lines.len() > 8 { let _ = lines.try_remove(0) }
+    std.text.join(lines, "\n")
+}

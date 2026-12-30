@@ -14,6 +14,8 @@ pub enum Failure {
     /// The project asks for something on this computer that the user has not allowed.
     /// `declined` when the user just read the list and said no.
     HostApproval { refusal: trust.HostApprovalRequired, declined: bool = false },
+    HostProxy { message: str, socket: str, remediation: str },
+    AgentRelay { gpg: bool, message: str, remediation: str },
     AgentUnavailable { tag: str, message: str, remediation: str, reason: str, socket: Option<str> },
     GpgHome { service: str },
     Web(WebError),
@@ -66,6 +68,8 @@ pub fn Failure.tag(failure: Failure) -> str {
         .HostApproval { .. } => "HostApprovalRequiredError",
         .AgentUnavailable { tag, .. } => tag.clone(),
         .GpgHome { .. } => "GpgAgentTransportError",
+        .HostProxy { .. } => "HostProxyTransportUnavailableError",
+        .AgentRelay { gpg, .. } => if gpg { "GpgAgentTransportError" } else { "SshAgentTransportError" },
         .Web(error) => error.tag(),
         .State { .. } => "StateStoreError",
         .Locked { .. } => "AppLockTimeoutError",
@@ -103,6 +107,7 @@ pub fn Failure.message(failure: Failure) -> str {
         .GpgHome { service } => "Unable to prepare the GPG home for service $service.",
         .Web(error) => error.message.clone(),
         .RouteUrl { message, .. } => message.clone(),
+        .HostProxy { message, .. } | .AgentRelay { message, .. } |
         .AgentUnavailable { message, .. } | .Landofile { message, .. } | .Plan { message, .. } |
         .State { message, .. } | .Locked { message, .. } | .ProviderUnavailable { message, .. } |
         .EngineUnreachable { message, .. } |
@@ -142,6 +147,7 @@ pub fn Failure.remediation(failure: Failure) -> str {
         .GpgHome { .. } => "Install gpg in the service image, ensure the service user can write GNUPGHOME, and retry start.",
         .Web(error) => error.remediation.clone(),
         .RouteUrl { remediation, .. } => remediation.clone(),
+        .HostProxy { remediation, .. } | .AgentRelay { remediation, .. } |
         .AgentUnavailable { remediation, .. } | .Landofile { remediation, .. } | .Plan { remediation, .. } | .State { remediation, .. } |
         .Locked { remediation, .. } | .ProviderUnavailable { remediation, .. } |
         .Provider { remediation, .. } | .Certificate { remediation, .. } | .Routes { remediation, .. } |
@@ -239,6 +245,18 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
             if socket is .Some(path) { out.push(("socketPath", text_value(path))) }
         },
         .GpgHome { .. } => out.push(("stage", text_value("worker"))),
+        .HostProxy { socket, .. } => out.push(("socketPath", text_value(socket))),
+        .AgentRelay { gpg, message, remediation } => {
+            out.push(("stage", text_value("worker")))
+            if gpg {
+                let cause = std.json.object()
+                cause.push("message", text_value(message))
+                cause.push("stage", text_value("worker"))
+                cause.push("remediation", text_value(remediation))
+                cause.push("_tag", text_value("SshAgentTransportError"))
+                out.push(("cause", cause.finish()))
+            }
+        },
         .Web(error) => return error.fields(),
         .RouteUrl { service, reason, consumers, .. } => {
             out.push(("reason", text_value(reason)))
