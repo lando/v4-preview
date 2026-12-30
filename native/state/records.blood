@@ -124,6 +124,11 @@ pub fn host_change_receipts_bucket(paths: Paths) -> Bucket {
     bucket
 }
 
+pub fn read_host_change_receipts(bucket: Bucket) -> Result<Option<Json>, StoreError>
+    needs { std.sys.Fs, std.sys.Clock, StateHost } {
+    read_unlocked(bucket)
+}
+
 pub fn setup_state_path(paths: Paths) -> str {
     join_for(.Linux, [paths.roots.user_data_root.clone(), "providers", "provider-lando", "setup-state.json"])
 }

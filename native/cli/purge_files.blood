@@ -151,7 +151,9 @@ fn purge_item_step(paths: state.Paths, path: str, dir: bool) -> str fails { Purg
             !dir && (rel is "runtime/config/containers.conf" | "runtime/config/registries.conf" | "runtime/config/containers/policy.json") ||
             !dir && rel.starts_with("runtime/bin/") && (rel[12..] is ".runtime-installed-version" | "systemd-run" |
                 "podman" | "pasta" | "passt" | "fuse-overlayfs" | "rootlessport" | "catatonit" |
-                "gvproxy" | "conmon" | "crun" | "netavark" | "aardvark-dns") ||
+                "gvproxy" | "conmon" | "crun" | "netavark" | "aardvark-dns" | "nft" | ".nft.version") ||
+            dir && (rel is "runtime/lib" | "runtime/lib/nft") ||
+            !dir && rel.starts_with("runtime/lib/nft/") && setup.managed_nft_payload_name(rel[16..]) ||
             rel.starts_with("runtime/storage/") ||
             dir && (rel is "runtime/run/networks" | "runtime/run/networks/rootless-netns" | "runtime/run/overlay" |
                 "runtime/run/overlay-containers" | "runtime/run/overlay-layers" | "runtime/run/overlay-locks") ||
@@ -172,9 +174,10 @@ fn purge_item_step(paths: state.Paths, path: str, dir: bool) -> str fails { Purg
         if !dir && (path == "$base/runtime-generation.json" || path == "$base/runtime-shutdown.json") { return "user-data-root" }
         fail purge_block("running-apps", "Cannot verify provider ownership or engine claims at $path. Resolve them before purging.")
     }
-    if dir && (rel is "providers" | "plugin-state" | "setup" | "uninstall" | "operation-locks") { return "user-data-root" }
+    if dir && (rel is "providers" | "plugin-state" | "setup" | "uninstall" | "operation-locks" | "host-changes") { return "user-data-root" }
     if rel == "operation-locks/source-cache-${std.enc.hex_str(std.crypto.sha256("$cache/sources"))}.lck" && !dir { return "user-data-root" }
-    if !dir && (rel is "uninstall/report.json" | "setup/readiness.json") { return "user-data-root" }
+    if !dir && (rel is "uninstall/report.json" | "setup/readiness.json" | "host-changes/receipts" |
+        "host-changes/receipts.lck") { return "user-data-root" }
     fail reject
 }
 

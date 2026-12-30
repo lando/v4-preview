@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import pty
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -48,6 +49,10 @@ case "$*" in
                 interrupt write-anchor;;
             /usr/bin/chmod) chmod 0644 "$HOME/anchor.pem"; interrupt chmod-anchor;;
             /usr/sbin/update-ca-certificates) touch "$HOME/refreshed"; interrupt refresh;;
+            /usr/bin/rm)
+                test "$*" = "-n -- /usr/bin/rm -f -- /usr/local/share/ca-certificates/lando-local-ca.crt"
+                test "$(readlink /proc/self/ns/mnt)" != "$LANDO_FIXTURE_OUTER_MOUNT"
+                exec /usr/bin/rm -f -- /usr/local/share/ca-certificates/lando-local-ca.crt;;
             *) exit 99;;
         esac;;
 esac
@@ -158,6 +163,33 @@ for step in ("write-anchor", "chmod-anchor", "refresh"):
                 )
                 entries = json.loads(reference.stdout)["result"]["steps"]
                 assert any(row["id"].endswith(":trust-system-store") for row in entries), reference.stdout
+            if step == "write-anchor" and sig == "KILL" and os.environ.get("LANDO_TEST_HOST_UNDO") == "1":
+                with TemporaryDirectory(dir="/tmp/opencode", prefix="bl-trust-undo-") as undo_dir:
+                    undo_home = Path(undo_dir)
+                    undo_record = undo_home / record.relative_to(home)
+                    undo_record.parent.mkdir(parents=True)
+                    shutil.copy2(record, undo_record)
+                    shutil.copy2(home / "anchor.pem", undo_home / "anchor.pem")
+                    shutil.copy2(home / "sudo", undo_home / "sudo")
+                    (undo_home / "ticket").touch()
+                    undo_env = {
+                        "HOME": undo_dir, "PATH": f"{undo_dir}:/usr/bin:/bin", "LANDO_TELEMETRY": "0",
+                        "LANDO_FIXTURE_OUTER_MOUNT": os.readlink("/proc/self/ns/mnt"), "LANDO_FIXTURE_PID": "0",
+                    }
+                    undone = subprocess.run(
+                        ["unshare", "--user", "--map-root-user", "--mount", "--propagation", "private", "bash", "-ec", """
+                            test "$(readlink /proc/self/ns/mnt)" != "$LANDO_FIXTURE_OUTER_MOUNT"
+                            mount -t tmpfs tmpfs /usr/local/share/ca-certificates
+                            dest=/usr/local/share/ca-certificates/lando-local-ca.crt
+                            cp "$HOME/anchor.pem" "$dest"
+                            "$1" uninstall --purge --yes --undo ca-mkcert:trust-system-store --format=json
+                            test ! -e "$dest"
+                            test ! -e "$HOME/.local/share/lando/host-changes/receipts"
+                        """, "bash", sys.argv[1]],
+                        env=undo_env, check=False, timeout=20, capture_output=True,
+                    )
+                    assert undone.returncode == 0, (undone.stdout, undone.stderr)
+                    print("Uninstall undid the interrupted system-trust write")
             (home / "interrupt-at").unlink()
             status, output = drive(home, ())
             assert status == 0, (step, sig, status, output)

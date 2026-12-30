@@ -42,6 +42,10 @@ fn nft_library(name: str) -> bool {
     false
 }
 
+pub fn managed_nft_payload_name(name: str) -> bool {
+    !name.contains("/") && (name == "nft" || nft_library(name))
+}
+
 fn nft_members(bytes: [u8]) -> Vec<NftMember> fails { tar.Error } {
     let reader = tar.Reader.new()
     reader.push(bytes)

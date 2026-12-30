@@ -31,7 +31,7 @@ fn receipt_id(row: state.Json) -> Option<str> { row.get("id").and_then({ move id
 
 fn receipt_entry(bucket: state.Bucket, id: str) -> Result<Option<state.Json>, Failure>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
-    let result = bucket.read().and_then({ move current => receipt_rows(current) })
+    let result = state.read_host_change_receipts(bucket).and_then({ move current => receipt_rows(current) })
     match result {
         .Ok(rows) => {
             for row in rows {

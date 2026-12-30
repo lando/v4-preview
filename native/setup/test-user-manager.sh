@@ -13,6 +13,7 @@ test "$(readlink /proc/self/ns/mnt)" != "${2:?pass the outer mount namespace}"
 
 mount -t tmpfs -o mode=0755 tmpfs /run/user
 mount -t tmpfs -o mode=0755 tmpfs /etc/systemd/system
+mount -t tmpfs -o mode=0755 tmpfs /var/lib/systemd/linger
 home=$(mktemp -d /tmp/opencode/bl-linger.XXXXXXXX)
 mkdir "$home/bin"
 cat > "$home/bin/systemctl" <<'SH'
@@ -24,9 +25,13 @@ SH
 cat > "$home/bin/loginctl" <<'SH'
 #!/bin/sh
 set -eu
-test "$*" = "enable-linger root"
-mkdir -p /run/user/0/systemd
-touch /run/user/0/systemd/private
+case "$*" in
+    'enable-linger root')
+        mkdir -p /run/user/0/systemd
+        touch /run/user/0/systemd/private /var/lib/systemd/linger/root;;
+    'disable-linger root') rm -- /var/lib/systemd/linger/root;;
+    *) exit 99;;
+esac
 SH
 cat > "$home/bin/sudo" <<'SH'
 #!/bin/sh
@@ -39,9 +44,10 @@ shift 2
 case "$*" in
     '/usr/bin/install -d -m 0755 /etc/systemd/system/user@.service.d'|\
     '/usr/bin/tee /etc/systemd/system/user@.service.d/delegate.conf'|\
-    '/usr/bin/chmod 0644 /etc/systemd/system/user@.service.d/delegate.conf') exec "$@";;
+    '/usr/bin/chmod 0644 /etc/systemd/system/user@.service.d/delegate.conf'|\
+    '/usr/bin/rm -f -- /etc/systemd/system/user@.service.d/delegate.conf') exec "$@";;
     '/usr/bin/systemctl daemon-reload') exit 0;;
-    '/usr/bin/loginctl enable-linger root') exec loginctl enable-linger root;;
+    '/usr/bin/loginctl enable-linger root'|'/usr/bin/loginctl disable-linger root') exec loginctl "$2" "$3";;
     *) exit 99;;
 esac
 SH
@@ -87,3 +93,19 @@ diff - "$home/writes" <<'EXPECTED'
 -n -- /usr/bin/loginctl enable-linger root
 EXPECTED
 printf 'Delegation before separately approved lingering: passed\n'
+
+drop=/etc/systemd/system/user@.service.d/delegate.conf
+printf '# changed after setup\n' >> "$drop"
+status=0
+run "$PWD/dist/lando" uninstall --yes --purge --undo all --format=json > "$home/refused.json" || status=$?
+test "$status" = 1
+test -e /var/lib/systemd/linger/root
+grep -qx '# changed after setup' "$drop"
+test -e "$home/.local/share/lando/host-changes/receipts"
+printf '[Service]\nDelegate=cpu cpuset io memory pids\n' > "$drop"
+
+run "$PWD/dist/lando" uninstall --yes --purge --undo all --format=json > "$home/undone.json"
+test ! -e /var/lib/systemd/linger/root
+test ! -e "$drop"
+test ! -e "$home/.local/share/lando"
+printf 'Separate undo refuses changed ownership and completes with a verified receipt: passed\n'
