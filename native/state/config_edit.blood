@@ -166,11 +166,22 @@ pub fn unset_config(paths: Paths, key_path: Vec<str>) -> Result<Json, ConfigEdit
 }
 
 pub fn config_view(sources: Sources) -> Json {
-    sources.tree.clone()
+    resolve_installation_view(sources.tree.clone())
 }
 
 pub fn config_get(sources: Sources, key_path: Vec<str>) -> ColdSetting {
-    sources.setting(key_path)
+    let view = resolve_installation_view(sources.tree.clone())
+    match sources.setting(key_path.clone()) {
+        ColdSetting.Known { .. } => {
+            let value = view.get_path(key_path.clone())
+            if value.is_none() {
+                return ColdSetting.Absent
+            }
+            let origin = sources.origin_at(key_path.clone())
+            ColdSetting.Known { value: value ?? Json.Null, origin, path: key_path.clone() }
+        },
+        other => other,
+    }
 }
 
 test "yaml emits nested maps and sequences that reparse" {

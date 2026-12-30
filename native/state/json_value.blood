@@ -194,6 +194,48 @@ pub fn parse_json(text: str) -> Option<Json> {
     .Some(value)
 }
 
+fn padding(level: u64) -> str {
+    let out = ""
+    for _ in 0..level * 2 { out.push(" ") }
+    out
+}
+
+pub fn encode_json_pretty(value: Json) -> str { encode_pretty(value, 0) }
+
+fn encode_pretty(value: Json, level: u64) -> str {
+    match value {
+        Json.Obj(fields) => {
+            if fields.is_empty() { return "{}" }
+            let out = "{\n"
+            for i in 0..fields.len() {
+                out.push(padding(level + 1))
+                out.push(std.json.encode(fields[i].key.clone()))
+                out.push(": ")
+                out.push(encode_pretty(fields[i].value.clone(), level + 1))
+                if i + 1 < fields.len() { out.push(",") }
+                out.push("\n")
+            }
+            out.push(padding(level))
+            out.push("}")
+            out
+        },
+        Json.List(items) => {
+            if items.is_empty() { return "[]" }
+            let out = "[\n"
+            for i in 0..items.len() {
+                out.push(padding(level + 1))
+                out.push(encode_pretty(items[i].clone(), level + 1))
+                if i + 1 < items.len() { out.push(",") }
+                out.push("\n")
+            }
+            out.push(padding(level))
+            out.push("]")
+            out
+        },
+        other => encode_json(other),
+    }
+}
+
 pub fn encode_json(value: Json) -> str {
     match value {
         Json.Null => "null",
