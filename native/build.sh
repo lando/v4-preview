@@ -10,8 +10,5 @@ python3 configure.py
 mkdir -p dist/licenses/blood
 "$blood" --frozen build lando.main --release -o dist/lando
 cp "$toolchain"/{LICENSE,THIRD-PARTY-NOTICES.md,UNICODE-LICENSE.txt} dist/licenses/blood/
-mkdir -p dist/licenses/mbedtls
-cp .local/fetch/LICENSE dist/licenses/mbedtls/
-cp .local/fetch/tf-psa-crypto/LICENSE dist/licenses/mbedtls/TF-PSA-Crypto-LICENSE
-python3 -c 'from doctor_source import install_doctor_notice; from pathlib import Path; install_doctor_notice(Path.cwd(), Path("dist/licenses/llhttp"))'
+python3 -B -c 'from fetch.stage import install_notices; from pathlib import Path; install_notices(Path.cwd(), Path("dist/licenses"))'
 wc -c dist/lando

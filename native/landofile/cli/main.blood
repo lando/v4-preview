@@ -1,6 +1,6 @@
-namespace landofile
+namespace landofile_cli
 
-priv fn layer_name(layer: Layer) -> str {
+priv fn layer_name(layer: landofile.Layer) -> str {
     match layer {
         .Base => "base",
         .Dist => "dist",
@@ -11,12 +11,12 @@ priv fn layer_name(layer: Layer) -> str {
     }
 }
 
-priv fn issue_error(issue: Issue) -> Error {
-    Error {
+priv fn issue_error(issue: landofile.Issue) -> landofile.Error {
+    landofile.Error {
         tag: issue.tag.clone(),
         message: issue.message.clone(),
         remediation: issue.suggestion.clone(),
-        path: format_path(issue.path),
+        path: landofile.format_path(issue.path),
         file: issue.file.clone(),
         layer: layer_name(issue.layer),
         line: issue.line,
@@ -24,21 +24,64 @@ priv fn issue_error(issue: Issue) -> Error {
     }
 }
 
-priv fn fail_json(err: Error) -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln(std.json.encode(err))
+priv fn json_path(path: Vec<landofile.PathPart>) -> str {
+    let out = "["
+    for i in 0..path.len() {
+        if i > 0 { out.push(",") }
+        match path[i] {
+            .Key(key) => out.push(std.json.encode(key)),
+            .Index(n) => out.push("$n"),
+        }
+    }
+    out.push("]")
+    out
+}
+
+priv fn encode_issue(issue: landofile.Issue) -> str {
+    let out = "{\"_tag\":"
+    out.push(std.json.encode(issue.tag))
+    out.push(",\"message\":")
+    out.push(std.json.encode(issue.message))
+    if !issue.file.is_empty() {
+        out.push(",\"file\":")
+        out.push(std.json.encode(issue.file))
+    }
+    if issue.path.len() > 0 {
+        out.push(",\"path\":")
+        out.push(json_path(issue.path))
+    }
+    if issue.line > 0 {
+        let line = issue.line
+        out.push(",\"line\":$line")
+    }
+    if issue.column > 0 {
+        let column = issue.column
+        out.push(",\"column\":$column")
+    }
+    if !issue.suggestion.is_empty() {
+        out.push(",\"remediation\":")
+        out.push(std.json.encode(issue.suggestion))
+    }
+    out.push("}")
+    out
+}
+
+priv fn fail_json(err: landofile.Error) -> u8 needs { std.sys.Stdio } {
+    let issue = landofile.Issue.from_error(err)
+    std.sys.Stdio.eprintln(encode_issue(issue))
     if err.tag == "Unsupported" || err.tag == "LandofileTypeScriptUnsupportedError" ||
         err.tag == "LandofileRemoteIncludeUnsupportedError" { 2 } else { 1 }
 }
 
-priv fn fail_issues(file: str, issues: Vec<Issue>) -> u8 needs { std.sys.Stdio } {
+priv fn fail_issues(file: str, issues: Vec<landofile.Issue>) -> u8 needs { std.sys.Stdio } {
     if issues.len() == 1 { return fail_json(issue_error(issues[0])) }
     let n = issues.len()
-    let body = "{\"tag\":\"LandofileLoadError\",\"message\":\"Landofile loading failed with $n problems.\",\"file\":"
+    let body = "{\"_tag\":\"LandofileLoadError\",\"message\":\"Landofile loading failed with $n problems.\",\"file\":"
     body.push(std.json.encode(file))
     body.push(",\"failures\":[")
     for i in 0..n {
         if i > 0 { body.push(",") }
-        body.push(std.json.encode(issue_error(issues[i])))
+        body.push(encode_issue(issues[i]))
     }
     body.push("],\"remediation\":\"Fix each listed failure, then rerun the command.\"}")
     std.sys.Stdio.eprintln(body)
@@ -54,7 +97,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio
         std.sys.Stdio.eprintln("Usage: landofile load DIRECTORY")
         return 2
     }
-    let report = load(.OnDisk { root: args[1].clone() })
+    let report = landofile.load(.OnDisk { root: args[1].clone() })
     match report.outcome {
         .Ready(scoped) => {
             std.sys.Stdio.write_out("${scoped.document.encode()}\n")?

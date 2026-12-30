@@ -1,0 +1,226 @@
+namespace setup
+
+pub struct Outcome {
+    pub ok: bool,
+    pub text: str,
+}
+
+// Typed setup failure. Variants map to the reference provider error tags.
+pub enum Failure {
+    Unavailable { message: str, remediation: str }
+    BundleChecksum { message: str, remediation: str }
+    RuntimeExtract { message: str, remediation: str }
+    RuntimeLaunch { message: str, remediation: str }
+    SocketUnreachable { message: str, remediation: str }
+    PodmanVersion { message: str, remediation: str }
+    Configuration { message: str, remediation: str }
+    ShutdownLock { message: str, remediation: str }
+    ShutdownInventory
+    ShutdownBusy { containers: Vec<str> }
+    UnportedSetup { features: Vec<str> }
+}
+
+pub fn Failure.tag(failure: Failure) -> str {
+    match failure {
+        .Unavailable { .. } => "ProviderUnavailableError"
+        .BundleChecksum { .. } => "ProviderBundleChecksumError"
+        .RuntimeExtract { .. } => "ProviderRuntimeExtractError"
+        .RuntimeLaunch { .. } => "RuntimeLaunchError"
+        .SocketUnreachable { .. } => "PodmanSocketUnreachableError"
+        .PodmanVersion { .. } => "PodmanVersionUnsupportedError"
+        .Configuration { .. } => "ProviderUnavailableError"
+        .ShutdownLock { .. } => "RuntimeShutdownLockError"
+        .ShutdownInventory => "RuntimeShutdownInventoryError"
+        .ShutdownBusy { .. } => "RuntimeShutdownBusyError"
+        .UnportedSetup { .. } => "NativeSetupUnsupportedError"
+    }
+}
+
+pub fn Failure.message(failure: Failure) -> str {
+    match failure {
+        .Unavailable { message, .. } | .BundleChecksum { message, .. } |
+        .RuntimeExtract { message, .. } | .RuntimeLaunch { message, .. } |
+        .SocketUnreachable { message, .. } | .PodmanVersion { message, .. } |
+        .Configuration { message, .. } | .ShutdownLock { message, .. } => message.clone(),
+        .ShutdownInventory => "The managed runtime was left running because its container inventory could not be read.",
+        .ShutdownBusy { containers } => "The managed runtime was left running: ${std.text.join(containers, ", ")}.",
+        .UnportedSetup { features } => "Native setup does not implement ${std.text.join(features, ", ")}. Nothing was changed.",
+    }
+}
+
+pub fn Failure.remediation(failure: Failure) -> str {
+    match failure {
+        .Unavailable { remediation, .. } | .BundleChecksum { remediation, .. } |
+        .RuntimeExtract { remediation, .. } | .RuntimeLaunch { remediation, .. } |
+        .SocketUnreachable { remediation, .. } | .PodmanVersion { remediation, .. } |
+        .Configuration { remediation, .. } | .ShutdownLock { remediation, .. } => remediation.clone(),
+        .ShutdownInventory => "Restore access to the managed runtime API, then retry `lando poweroff`.",
+        .ShutdownBusy { .. } => "Stop the named containers through their owning app or provider, then retry `lando poweroff`.",
+        .UnportedSetup { .. } => "Use the reference CLI for these setup steps.",
+    }
+}
+
+fn unavailable(message: str, remediation: str) -> Failure {
+    Failure.Unavailable { message: message.clone(), remediation: remediation.clone() }
+}
+
+fn bundle_checksum(message: str, remediation: str) -> Failure {
+    Failure.BundleChecksum { message: message.clone(), remediation: remediation.clone() }
+}
+
+fn extract_failure(message: str, remediation: str) -> Failure {
+    Failure.RuntimeExtract { message: message.clone(), remediation: remediation.clone() }
+}
+
+fn launch_failure(message: str, remediation: str) -> Failure {
+    Failure.RuntimeLaunch { message: message.clone(), remediation: remediation.clone() }
+}
+
+fn socket_failure(message: str, remediation: str) -> Failure {
+    Failure.SocketUnreachable { message: message.clone(), remediation: remediation.clone() }
+}
+
+fn config_failure(message: str, remediation: str) -> Failure {
+    Failure.Configuration { message: message.clone(), remediation: remediation.clone() }
+}
+
+pub struct BundlePin {
+    pub platform: str,
+    pub url: str,
+    pub sha256: str,
+    pub filename: str,
+    pub size_bytes: u64,
+}
+
+pub const RUNTIME_VERSION: str = "0.1.9"
+const BUNDLE_BASE: str = "https://github.com/lando/v4-preview/releases/download/runtime-v0.1.9"
+
+pub fn bundle_pin(arch: str) -> Option<BundlePin> {
+    if arch == "x64" {
+        return .Some(BundlePin {
+            platform: "linux-x64",
+            url: "${BUNDLE_BASE}/lando-runtime-linux-x64.tar.gz",
+            sha256: "8751ab7c984c40c2b067b76493a0f645ad87787ace8b5c8d906f252a9ed5dc9e",
+            filename: "lando-runtime-linux-x64.tar.gz",
+            size_bytes: 47393736,
+        })
+    }
+    if arch == "arm64" {
+        return .Some(BundlePin {
+            platform: "linux-arm64",
+            url: "${BUNDLE_BASE}/lando-runtime-linux-arm64.tar.gz",
+            sha256: "428387f19beb481a30c75b397e4d50c47168200b929ee8c8af40462b49a68430",
+            filename: "lando-runtime-linux-arm64.tar.gz",
+            size_bytes: 43556103,
+        })
+    }
+    .None
+}
+
+pub fn arch_name() -> str {
+    match std.os.host_arch_raw() {
+        .Some(.X86_64) => "x64",
+        .Some(.Aarch64) => "arm64",
+        .None => "unknown",
+    }
+}
+
+pub fn sha256_hex(bytes: Vec<u8>) -> str {
+    std.enc.hex_32(std.crypto.sha256(bytes.view_of()))
+}
+
+pub struct SetupOptions {
+    pub provider: str = "lando"
+    pub arch: str = ""
+    pub skip_install_ca: bool = false
+    pub skip_proxy: bool = false
+    pub skip_shell_integration: bool = false
+}
+
+/// Planning output. Only `approve_setup` turns it into approval to mutate the host.
+pub struct SetupPlan {
+    pub provider: str
+    pub platform: str
+    pub arch: str
+    pub bundle: BundlePin
+    pub socket_path: str
+    pub runtime_bin_dir: str
+    pub runtime_dir: str
+    pub private_runtime_dir: str
+    pub runtime_base: str
+    pub elevation: str
+    pub skipped: Vec<str>
+    pub changes: Vec<str>
+    priv paths: state.Paths
+}
+
+pub fn SetupPlan.paths(plan: SetupPlan) -> state.Paths { plan.paths.clone() }
+
+pub struct ApprovedSetupPlan {
+    priv plan: SetupPlan
+}
+
+pub fn approve_setup(plan: SetupPlan) -> ApprovedSetupPlan {
+    ApprovedSetupPlan { plan: plan.clone() }
+}
+
+@derive(Copy, Eq, Show)
+pub enum ManagedTargetKind { Linux, Wsl, MacOSMachine, WindowsMachine, External }
+
+/// A selected runtime target. Its paths stay private so callers cannot fabricate
+/// a target naming a different installation than the one they resolved.
+pub struct ManagedTarget {
+    priv kind: ManagedTargetKind
+    priv paths: state.Paths
+}
+
+pub fn ManagedTarget.linux(paths: state.Paths) -> ManagedTarget {
+    ManagedTarget { kind: .Linux, paths: paths.clone() }
+}
+
+pub fn ManagedTarget.wsl(paths: state.Paths) -> ManagedTarget {
+    ManagedTarget { kind: .Wsl, paths: paths.clone() }
+}
+
+pub fn ManagedTarget.macos_machine(paths: state.Paths) -> ManagedTarget {
+    ManagedTarget { kind: .MacOSMachine, paths: paths.clone() }
+}
+
+pub fn ManagedTarget.windows_machine(paths: state.Paths) -> ManagedTarget {
+    ManagedTarget { kind: .WindowsMachine, paths: paths.clone() }
+}
+
+pub fn ManagedTarget.external(paths: state.Paths) -> ManagedTarget {
+    ManagedTarget { kind: .External, paths: paths.clone() }
+}
+
+pub fn ManagedTarget.kind(target: ManagedTarget) -> ManagedTargetKind { target.kind }
+
+pub fn ManagedTarget.for_host(paths: state.Paths, host: state.Host, external: bool) -> ManagedTarget {
+    if external { return ManagedTarget.external(paths) }
+    match host {
+        .Linux => ManagedTarget.linux(paths),
+        .Wsl => ManagedTarget.wsl(paths),
+        .Darwin => ManagedTarget.macos_machine(paths),
+        .Win32 => ManagedTarget.windows_machine(paths),
+    }
+}
+
+pub struct ReadyRuntime {
+    pub provider: str
+    pub runtime_bundle_version: str
+    pub runtime_bin_dir: str
+    pub socket_path: str
+    pub pid: Option<u32>
+    pub container_cgroups: str
+    pub podman_version: str
+    pub adopted: bool
+}
+
+pub struct ShutdownResult {
+    pub state: str
+    pub pid: Option<u32>
+    pub quiescent: bool
+    pub running_containers: Option<u64>
+    pub warning: Option<str>
+}

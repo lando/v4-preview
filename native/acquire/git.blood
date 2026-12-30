@@ -83,7 +83,7 @@ priv fn advertisement(data: [u8], reference: str) -> Advertisement fails { Failu
 }
 
 priv fn git_http(input: Git, endpoint: str, method: fetch.Method) -> std.bytes.Bytes
-    needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots }
+    needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.TlsRoots }
     fails { Failure } {
     let base = std.text.strip_suffix(input.url, "/") ?? input.url.clone()
     let headers = Vec.new<fetch.Header>()
@@ -96,8 +96,8 @@ priv fn git_http(input: Git, endpoint: str, method: fetch.Method) -> std.bytes.B
     source_bytes(request, if post { .GitPack } else { .GitAdvertisement })?
 }
 
-priv fn fetch_git(input: Git, ad: Advertisement, tree: str)
-    needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots }
+priv fn fetch_git(input: Git, ad: Advertisement, entry: Entry)
+    needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.TlsRoots }
     fails { Failure } {
     // Smart HTTP v0, no sideband: NAK is followed by the raw pack.
     let want = "want ${ad.commit}${ad.options}\n"
@@ -114,12 +114,12 @@ priv fn fetch_git(input: Git, ad: Advertisement, tree: str)
         if line == "NAK\n" { break }
         if !ad.shallow || !(line.is_empty() || line.starts_with("shallow ")) { fail .GitProtocol }
     }
-    checkout(data[at..], ad.commit, tree)?
+    checkout(data[at..], ad.commit, entry)?
 }
 
 priv fn git_snapshot(input: Git) -> Snapshot
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, std.sys.Net,
-        std.sys.Poll, std.sys.Env, std.sys.Dns, std.sys.TlsRoots } fails { Failure } {
+        std.sys.Poll, std.sys.Env, std.sys.TlsRoots } fails { Failure } {
     if !literal(input.reference) { fail .InvalidLocator }
     let url = std.url.parse(input.url) ?? fail .InvalidLocator
     if url.scheme == "ssh" { fail .GitHostAccessRequired }
@@ -153,8 +153,6 @@ priv fn git_snapshot(input: Git) -> Snapshot
         let refs = git_http(input, "info/refs?service=git-upload-pack", .Get)?
         advertisement(refs.view_of(), input.reference)?
     }
-    let tree = std.path.join(std.path.join(e.stage, "entry"), "tree")
-    std.sys.Fs.make_dir_all(tree) ?? fail .Cache
-    fetch_git(input, ad, tree)?
+    fetch_git(input, ad, e)?
     publish(e, input.url, .Some(index))?
 }

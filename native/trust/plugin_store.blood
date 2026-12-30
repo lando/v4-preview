@@ -1,0 +1,117 @@
+namespace trust
+
+fn scope_text(scope: PluginScope) -> str {
+    match scope { .System => "system", .User => "user", .App => "app" }
+}
+
+fn decode_plugin_row(row: state.Json) -> Option<PluginRecord> {
+    let identity = row.get("plugin") ?? return .None
+    let scope: PluginScope = match string_at(identity, "scope") ?? return .None {
+        "system" => .System, "user" => .User, "app" => .App,
+        _ => return .None,
+    }
+    let plugin = PluginIdentity {
+        name: string_at(identity, "name") ?? return .None,
+        root: string_at(identity, "root") ?? return .None,
+        link: string_at(identity, "link") ?? return .None,
+        scope, digest: digest_from_hex(string_at(row, "digest") ?? return .None) ?? return .None,
+    }
+    match string_at(row, "kind") ?? return .None {
+        "review" => .Some(.Review(plugin)),
+        "activation" => .Some(.Activation { plugin, app_root: string_at(row, "appRoot") ?? return .None }),
+        "effects" => .Some(.Effects {
+            plugin, app_root: string_at(row, "appRoot") ?? return .None,
+            effects_digest: digest_from_hex(string_at(row, "effectsDigest") ?? return .None) ?? return .None,
+        }),
+        _ => .None,
+    }
+}
+
+fn plugin_identity(row: PluginRecord) -> PluginIdentity {
+    match row {
+        .Review(p) | .Activation { plugin: p, .. } | .Effects { plugin: p, .. } => p.clone(),
+    }
+}
+
+fn encode_plugin_row(row: PluginRecord) -> state.Json {
+    let plugin = plugin_identity(row)
+    let fields: Vec<state.Field> = [
+        state.Field { key: "plugin", value: .Obj([
+            put("name", plugin.name), put("scope", scope_text(plugin.scope)),
+            put("root", plugin.root), put("link", plugin.link),
+        ]) },
+        put("digest", plugin.digest.text()),
+    ]
+    match row {
+        .Review(_) => fields.push(put("kind", "review")),
+        .Activation { app_root, .. } => {
+            fields.push(put("kind", "activation"))
+            fields.push(put("appRoot", app_root))
+        },
+        .Effects { app_root, effects_digest, .. } => {
+            fields.push(put("kind", "effects"))
+            fields.push(put("appRoot", app_root))
+            fields.push(put("effectsDigest", effects_digest.text()))
+        },
+    }
+    .Obj(fields)
+}
+
+fn decode_plugin(bucket: state.Bucket, previous: Option<state.Json>) -> Result<Vec<PluginRecord>, state.StoreError> {
+    let .Some(value) = previous else { return .Ok([]) }
+    let .List(items) = value else { return .Err(corrupt(bucket)) }
+    let out: Vec<PluginRecord> = []
+    for row in items {
+        let .Some(parsed) = decode_plugin_row(row) else { return .Err(corrupt(bucket)) }
+        out.push(parsed)
+    }
+    .Ok(out)
+}
+
+pub fn read_plugins(paths: state.Paths) -> Result<Vec<PluginRecord>, state.StoreError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let bucket = state.plugin_consent_bucket(paths)
+    decode_plugin(bucket, bucket.read()?)
+}
+
+pub fn check_plugin(paths: state.Paths, request: PluginRecord) -> Decision
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let rows: Records = match read_plugins(paths) { .Ok(rows) => .Plugin(rows), .Err(error) => .Unavailable(error) }
+    decide(.Plugin(request.clone()), rows)
+}
+
+pub fn approve_plugin(paths: state.Paths, intent: PluginIntent, observe: () -> Option<PluginRecord>) -> Result<(), Refusal>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let bucket = state.plugin_consent_bucket(paths)
+    let stale = false
+    let result = bucket.update { previous =>
+        let rows = decode_plugin(bucket, previous)?
+        if observe() != .Some(intent.requested.clone()) ||
+            !plugin_prerequisites(intent.missing).all({ grant => rows.contains(grant) }) {
+            stale = true
+            .Ok(.Keep)
+        } else if rows.contains(intent.missing) { .Ok(.Keep) }
+        else {
+            rows.push(intent.missing.clone())
+            .Ok(.Set(.List(rows.map { row => encode_plugin_row(row) })))
+        }
+    }
+    if stale { return .Err(.ChangedPlugin) }
+    match result { .Ok(_) => .Ok(()), .Err(error) => .Err(.PluginStore(error)) }
+}
+
+pub fn revoke_plugin(paths: state.Paths, registration: PluginIdentity) -> Result<(), state.StoreError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let bucket = state.plugin_consent_bucket(paths)
+    let _ = bucket.update { previous =>
+        let rows = decode_plugin(bucket, previous)?
+        let kept = rows.filter { row =>
+            let id = plugin_identity(row)
+            id.name != registration.name || id.scope != registration.scope || id.root != registration.root
+        }
+        if kept.len() == rows.len() { .Ok(.Keep) }
+        else if kept.is_empty() { .Ok(.Remove) }
+        else { .Ok(.Set(.List(kept.map { row => encode_plugin_row(row) }))) }
+    }?
+    .Ok(())
+}

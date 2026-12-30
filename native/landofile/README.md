@@ -3,7 +3,8 @@
 `load(input) -> LoadReport` is the native disk-to-document entry. Ops and
 planner consume the report; they do not parse YAML, merge layers, or evaluate
 load-phase expressions themselves. The CLI `landofile load DIRECTORY` prints
-the document JSON on success and a tagged error on refusal.
+the document JSON on success and a tagged error on refusal. Its entrypoint
+is `landofile_cli.main`; library consumers depend only on `landofile`.
 
 Replacement and candidate inputs are blocked until those write workflows
 land. On-disk load reads `.lando.yml` and overlay layers under the app root.

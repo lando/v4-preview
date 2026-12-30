@@ -1,0 +1,860 @@
+namespace setup
+
+@derive(std.Json)
+struct LaunchRecord {
+    pid: u32
+    env: Map<str, str>
+    @std.Json(omit_empty) runtimeBundleVersion: Option<str> = .None
+    @std.Json(omit_empty) containerCgroups: Option<str> = .None
+    @std.Json(omit_empty) configReadAt: Option<i64> = .None
+}
+
+@derive(std.Json)
+struct ContainerRow {
+    @std.Json(omit_empty) Id: Option<str> = .None
+    Names: Vec<str> = []
+    @std.Json(omit_empty) State: Option<str> = .None
+}
+
+struct Inventory {
+    running: u64
+    blockers: Vec<str>
+}
+
+fn allowed_host_env() -> Vec<(str, str)> needs { std.sys.Env } {
+    let out = Vec.new<(str, str)>()
+    for pair in state.Env.from_process().vars() {
+        let key = pair.0.clone()
+        let keep = key == "HOME" || key == "USER" || key == "LOGNAME" || key == "LANG" ||
+            key == "LANGUAGE" || key == "TZ" || key == "TMPDIR" || key == "HTTP_PROXY" ||
+            key == "HTTPS_PROXY" || key == "NO_PROXY" || key == "ALL_PROXY" || key == "http_proxy" ||
+            key == "https_proxy" || key == "no_proxy" || key == "all_proxy" ||
+            key == "SSL_CERT_FILE" || key == "SSL_CERT_DIR" || key == "REGISTRY_AUTH_FILE" ||
+            key == "DOCKER_CONFIG" || key.starts_with("LC_")
+        if keep { out.push((key, pair.1.clone())) }
+    }
+    out
+}
+
+fn overlay_env(paths: state.Paths, private_dir: str, host_path: str) -> Vec<(str, str)> {
+    let out = Vec.new<(str, str)>()
+    out.push(("CONTAINERS_CONF", "${paths.runtime_config_dir}/containers.conf".clone()))
+    out.push(("CONTAINERS_REGISTRIES_CONF", "${paths.runtime_config_dir}/registries.conf".clone()))
+    out.push(("XDG_CONFIG_HOME", paths.runtime_config_dir.clone()))
+    out.push(("DISABLE_HC_SYSTEMD", "true"))
+    out.push(("LANDO_MANAGED_CONFIG_REVISION", "2-native-init"))
+    out.push(("PODMAN_SERVICE_HEALTHCHECKS", "1"))
+    out.push(("XDG_RUNTIME_DIR", private_dir.clone()))
+    out.push(("PATH", if host_path.is_empty() { paths.runtime_bin_dir.clone() }
+        else { "${paths.runtime_bin_dir}:$host_path".clone() }))
+    out
+}
+
+fn build_child_env(paths: state.Paths, private_dir: str, host_path: str) -> Vec<str> needs { std.sys.Env } {
+    let out = Vec.new<str>()
+    for pair in allowed_host_env() {
+        if pair.0 == "XDG_RUNTIME_DIR" { continue }
+        out.push("${pair.0}=${pair.1}")
+    }
+    for pair in overlay_env(paths.clone(), private_dir.clone(), host_path.clone()) {
+        out.push("${pair.0}=${pair.1}")
+    }
+    out
+}
+
+fn build_scope_env(child: Vec<str>, user_runtime: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    for pair in child {
+        if pair.starts_with("XDG_RUNTIME_DIR=") { continue }
+        out.push(pair.clone())
+    }
+    out.push("XDG_RUNTIME_DIR=$user_runtime".clone())
+    out
+}
+
+fn env_map(paths: state.Paths, private_dir: str, host_path: str) -> Map<str, str> {
+    let out = Map.new<str, str>()
+    for pair in overlay_env(paths, private_dir, host_path) {
+        out.insert(pair.0.clone(), pair.1.clone())
+    }
+    out
+}
+
+fn map_get(map: Map<str, str>, key: str) -> Option<str> {
+    match map.lookup(key) { .Some(value) => .Some(value.clone()), .None => .None }
+}
+
+fn path_prefix(value: str) -> str {
+    let parts = value.clone().split(":")
+    if parts.is_empty() { return "" }
+    parts[0].clone()
+}
+
+fn same_launch_env(recorded: Map<str, str>, expected: Vec<(str, str)>) -> bool {
+    if recorded.len() != expected.len() { return false }
+    for pair in expected {
+        let .Some(got) = recorded.lookup(pair.0.clone()) else { return false }
+        if pair.0 == "PATH" {
+            if path_prefix(got.clone()) != path_prefix(pair.1.clone()) { return false }
+        } else if got != pair.1 {
+            return false
+        }
+    }
+    true
+}
+
+fn read_launch_record(paths: state.Paths) -> Option<LaunchRecord> needs { std.sys.Fs } {
+    let .Some(text) = read_owned_text(paths.runtime_run_dir.clone(), "podman.pid.launch.json", 1_048_576) else {
+        return .None
+    }
+    let .Ok(record) = try std.json.decode<LaunchRecord>(text) else { return .None }
+    .Some(record)
+}
+
+fn recorded_pid(paths: state.Paths) -> Option<u32> needs { std.sys.Fs } {
+    let .Some(raw) = read_owned_text(paths.runtime_run_dir.clone(), "podman.pid", 128) else { return .None }
+    let text = raw.trim().clone()
+    if text.is_empty() { return .None }
+    let parsed: Option<u64> = try { .Some(std.num.parse_u64(text)?) } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+    let .Some(pid) = parsed else { return .None }
+    if pid == 0 || pid > 4294967295u64 { return .None }
+    .Some(pid.to_u32())
+}
+
+fn launch_record_matches(paths: state.Paths, pid: u32, private_dir: str, host_path: str, expected_version: str) -> bool
+    needs { std.sys.Fs } {
+    let .Some(record) = read_launch_record(paths.clone()) else { return false }
+    if record.pid != pid { return false }
+    if record.runtimeBundleVersion != .Some(expected_version.clone()) { return false }
+    same_launch_env(record.env.clone(), overlay_env(paths, private_dir, host_path))
+}
+
+fn recorded_cgroups(paths: state.Paths, pid: u32) -> Option<str> needs { std.sys.Fs } {
+    let .Some(record) = read_launch_record(paths) else { return .None }
+    if record.pid != pid { return .None }
+    match record.containerCgroups { .Some(value) => .Some(value), .None => .None }
+}
+
+fn is_owned_pid(paths: state.Paths, pid: u32, private_dir: str, uid: u64) -> bool needs { std.sys.Fs } {
+    if !process_alive(pid.to_u64()) { return false }
+    if process_real_uid(pid.to_u64()) != .Some(uid) { return false }
+    let .Some(argv) = process_argv(pid.to_u64()) else { return false }
+    is_managed_launch_argv(argv, paths, private_dir)
+}
+
+fn runtime_is_owned(paths: state.Paths, pid: u32, private_dir: str, uid: u64, host_path: str, expected_version: str) -> bool
+    needs { std.sys.Fs } {
+    if !is_owned_pid(paths.clone(), pid, private_dir.clone(), uid) { return false }
+    launch_record_matches(paths, pid, private_dir, host_path, expected_version)
+}
+
+fn find_owned_pids(paths: state.Paths, private_dir: str, uid: u64) -> Vec<u32> needs { std.sys.Fs } {
+    let out = Vec.new<u32>()
+    let seen = Set.new<u32>()
+    let recorded = recorded_pid(paths.clone())
+    if recorded is .Some(pid) {
+        if is_owned_pid(paths.clone(), pid, private_dir.clone(), uid) || is_service_pid(paths.clone(), pid, uid) {
+            if seen.insert(pid) { out.push(pid) }
+        }
+    }
+    for pid in scan_service_pids(paths, private_dir, uid) {
+        if seen.insert(pid) { out.push(pid) }
+    }
+    out
+}
+
+fn is_service_pid(paths: state.Paths, pid: u32, uid: u64) -> bool needs { std.sys.Fs } {
+    if !process_alive(pid.to_u64()) { return false }
+    if process_real_uid(pid.to_u64()) != .Some(uid) { return false }
+    let .Some(argv) = process_argv(pid.to_u64()) else { return false }
+    is_managed_service_argv(argv, paths)
+}
+
+fn ping_socket_until(paths: state.Paths, deadline_ms: u64) -> bool
+    needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let endpoint = engineapi.Endpoint.Unix { path: paths.provider_socket_path.clone() }
+    let control = engineapi.Control { deadline_ms }
+    let request = engineapi.Request { method: .Get, path: "/v6.0.0/libpod/_ping", control }
+    match try engineapi.request(endpoint, request) {
+        .Ok(response) => response.status == 200,
+        .Err(_) => false,
+    }
+}
+
+fn ping_socket(paths: state.Paths) -> bool needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    ping_socket_until(paths, 1500)
+}
+
+fn container_inventory(paths: state.Paths) -> Option<Inventory>
+    needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let endpoint = engineapi.Endpoint.Unix { path: paths.provider_socket_path.clone() }
+    let control = engineapi.Control { deadline_ms: 10000 }
+    let request = engineapi.Request { method: .Get, path: "/v6.0.0/libpod/containers/json?all=true", control }
+    let response = match try engineapi.request(endpoint, request) {
+        .Ok(value) => value,
+        .Err(_) => return .None,
+    }
+    if response.status < 200 || response.status >= 300 { return .None }
+    let .Ok(body) = try std.bytes.to_str(response.body.clone()) else { return .None }
+    let .Ok(rows) = try std.json.decode<Vec<ContainerRow>>(body) else { return .None }
+    let running = 0u64
+    let blockers = Vec.new<str>()
+    for row in rows {
+        let low = std.text.ascii_lower_str(row.State ?? "")
+        if low == "exited" || low == "stopped" || low == "dead" { continue }
+        if low == "running" || low == "paused" { running += 1 }
+        let status = if low == "running" || low == "paused" || low == "created" { low } else { "unknown state" }
+        let name = row.Names.get_cloned(0) ?? row.Id.clone() ?? "unidentified container"
+        blockers.push("${std.json.encode(name)} ($status)")
+    }
+    blockers.sort()
+    .Some(Inventory { running, blockers })
+}
+
+fn count_running_containers(paths: state.Paths) -> Option<u64>
+    needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    match container_inventory(paths) { .Some(value) => .Some(value.running), .None => .None }
+}
+
+fn require_runtime_quiescent_for_replacement(paths: state.Paths) -> Result<(), Failure>
+    needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    match container_inventory(paths) {
+        .Some(value) if value.running == 0 => .Ok(()),
+        .Some(value) => .Err(unavailable(
+            "${value.running} containers from the previous Lando runtime are still running or paused. Lando keeps their data; it needs them stopped to replace the runtime.",
+            "Run `lando poweroff`, then rerun the command.",
+        )),
+        .None => .Err(unavailable(
+            "Lando could not read the previous runtime's container inventory. Lando keeps its data; it needs its containers stopped to replace the runtime.",
+            "Run `lando poweroff`, then rerun the command.",
+        )),
+    }
+}
+
+// --- runtime generation and shutdown receipts ---------------------------------
+
+fn read_generation_marker(paths: state.Paths) -> Result<Option<str>, Failure>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let bucket = state.runtime_generation_bucket(paths)
+    let value = match state.Bucket.read(bucket) {
+        .Ok(value) => value,
+        .Err(error) => return .Err(unavailable(error.message.clone(), error.remediation.clone())),
+    }
+    match value {
+        .None => .Ok(.None),
+        .Some(state.Json.Str(text)) => .Ok(.Some(text.clone())),
+        .Some(_) => .Err(unavailable(
+            "The Lando runtime generation marker is invalid.",
+            "Remove the runtime-generation state file and retry the command.",
+        )),
+    }
+}
+
+fn set_generation_marker(paths: state.Paths, generation: str) -> Result<(), Failure>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let bucket = state.runtime_generation_bucket(paths)
+    match state.Bucket.mutate(bucket, { _current => state.Change.Set(state.Json.Str(generation.clone())) }) {
+        .Ok(_) => .Ok(()),
+        .Err(error) => .Err(unavailable(error.message.clone(), error.remediation.clone())),
+    }
+}
+
+fn shutdown_transitions() -> state.Transitions {
+    let edges = Vec.new<state.Edge>()
+    edges.push(state.Edge {
+        operation: "admit",
+        from: ["absent", "admitted", "stopped", "superseded"],
+        to: .Some("admitted"),
+        settled_in: Vec.new<str>(),
+    })
+    edges.push(state.Edge {
+        operation: "quiesce",
+        from: ["admitted"],
+        to: .Some("stopped"),
+        settled_in: ["absent", "stopped", "superseded"],
+    })
+    match state.define_transitions(edges) {
+        .Ok(value) => value,
+        .Err(_) => state.Transitions { edges: Vec.new<state.Edge>() },
+    }
+}
+
+fn receipt_state(value: Option<state.Json>) -> str {
+    let .Some(json) = value else { return "absent" }
+    let .Some(state_value) = json.get("state") else { return "absent" }
+    state_value.as_str_value() ?? "absent"
+}
+
+fn receipt_generation_value(value: Option<state.Json>, generation: str) -> str {
+    let .Some(json) = value else { return "absent" }
+    let .Some(gen_value) = json.get("generation") else { return "absent" }
+    let stored = gen_value.as_str_value() ?? ""
+    if stored != generation { return "superseded" }
+    let current = match json.get("state") {
+        .Some(value) => value.as_str_value() ?? "absent",
+        .None => "absent",
+    }
+    current
+}
+
+fn receipt_with_state(current: Option<state.Json>, new_state: str) -> Option<state.Json> {
+    let .Some(json) = current else { return .None }
+    let fields = Vec.new<state.Field>()
+    let found = false
+    if json is state.Json.Obj(existing) {
+        for field in existing {
+            if field.key == "state" {
+                fields.push(state.Field { key: "state", value: state.Json.Str(new_state.clone()) })
+                found = true
+            } else {
+                fields.push(field.clone())
+            }
+        }
+    }
+    if !found {
+        fields.push(state.Field { key: "state", value: state.Json.Str(new_state.clone()) })
+    }
+    .Some(state.Json.Obj(fields))
+}
+
+fn admit_runtime(paths: state.Paths) -> Result<(), Failure>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, state.StateHost } {
+    let boot_id = read_boot_id()?
+    let uuid = match try std.Uuid.v4() {
+        .Ok(value) => value,
+        .Err(_) => return .Err(unavailable("Could not create a runtime admission generation.", "Retry the command.")),
+    }
+    let generation = uuid.text()
+    let bucket = state.runtime_shutdown_bucket(paths)
+    let transitions = shutdown_transitions()
+    let gen = generation.clone()
+    let boot = boot_id.clone()
+    let outcome = match state.Bucket.transition(bucket, transitions, "admit",
+        { current => receipt_state(current) },
+        { _to, _current => .Some(state.Json.Obj([
+            state.Field { key: "generation", value: state.Json.Str(gen.clone()) },
+            state.Field { key: "bootId", value: state.Json.Str(boot.clone()) },
+            state.Field { key: "state", value: state.Json.Str("admitted") },
+        ])) }) {
+        .Ok(value) => value,
+        .Err(error) => return .Err(unavailable(error.message.clone(), error.remediation.clone())),
+    }
+    match outcome {
+        .Written { .. } | .Keep { .. } => .Ok(()),
+        .Illegal { from, to, accepts } => .Err(unavailable(
+            state.illegal_transition_message("The runtime shutdown receipt", "admit", from, to, accepts),
+            "Remove the provider runtime state file and retry the command.",
+        )),
+    }
+}
+
+fn quiesce_runtime(paths: state.Paths, generation: str) -> Result<(), Failure>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let bucket = state.runtime_shutdown_bucket(paths)
+    let transitions = shutdown_transitions()
+    let gen = generation.clone()
+    let outcome = match state.Bucket.transition(bucket, transitions, "quiesce",
+        { current => receipt_generation_value(current, gen.clone()) },
+        { _to, current => receipt_with_state(current, "stopped") }) {
+        .Ok(value) => value,
+        .Err(error) => return .Err(unavailable(error.message.clone(), error.remediation.clone())),
+    }
+    match outcome {
+        .Written { .. } | .Keep { .. } => .Ok(()),
+        .Illegal { from, to, accepts } => .Err(unavailable(
+            state.illegal_transition_message("The runtime shutdown receipt", "quiesce", from, to, accepts),
+            "Remove the provider runtime state file and retry the command.",
+        )),
+    }
+}
+
+fn receipt_generation_before_shutdown(paths: state.Paths) -> Option<str>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let bucket = state.runtime_shutdown_bucket(paths)
+    let value = match state.Bucket.read(bucket) { .Ok(value) => value, .Err(_) => return .None }
+    let .Some(json) = value else { return .None }
+    let .Some(gen_value) = json.get("generation") else { return .None }
+    let generation = gen_value.as_str_value() ?? ""
+    if generation.is_empty() { return .None } else { .Some(generation) }
+}
+
+// --- stale runtime reaping ----------------------------------------------------
+
+fn valid_reset_layout(paths: state.Paths) -> bool {
+    let pairs = [
+        (paths.runtime_run_dir.clone(), "run"),
+        (paths.runtime_storage_dir.clone(), "storage"),
+        (paths.runtime_config_dir.clone(), "config"),
+        (paths.provider_socket_path.clone(), "podman.sock"),
+        (paths.provider_pid_path.clone(), "podman.pid"),
+    ]
+    for pair in pairs {
+        if !std.path.is_abs(pair.0.clone()) || !std.path.is_normalized(pair.0.clone()) || std.path.is_root(pair.0.clone()) {
+            return false
+        }
+        let .Ok(name) = try std.path.file_name(pair.0.clone()) else { return false }
+        if name != pair.1 { return false }
+    }
+    let runtime = paths.runtime_dir.clone()
+    if paths.runtime_run_dir == runtime || paths.runtime_storage_dir == runtime || paths.runtime_config_dir == runtime {
+        return false
+    }
+    if (try std.path.parent(paths.runtime_run_dir.clone())) != .Ok(runtime.clone()) { return false }
+    if (try std.path.parent(paths.runtime_storage_dir.clone())) != .Ok(runtime.clone()) { return false }
+    if (try std.path.parent(paths.runtime_config_dir.clone())) != .Ok(runtime) { return false }
+    if (try std.path.parent(paths.provider_socket_path.clone())) != .Ok(paths.runtime_run_dir.clone()) { return false }
+    if (try std.path.parent(paths.provider_pid_path.clone())) != .Ok(paths.runtime_run_dir.clone()) { return false }
+    true
+}
+
+fn reset_run_root(paths: state.Paths) -> Result<(), Failure> needs { std.sys.Fs, std.os.Libc, state.StateHost } {
+    match probe_path(paths.runtime_run_dir.clone()) {
+        .Missing => {},
+        .Present(st) => {
+            if !(st.kind is .Dir) || st.kind is .Symlink {
+                return .Err(unavailable(
+                    "The runtime run directory ${paths.runtime_run_dir} is not a directory.",
+                    "Remove the unsafe runtime run path and retry the command.",
+                ))
+            }
+            remove_tree_quiet(paths.runtime_run_dir.clone())
+        },
+        .Failed => return .Err(unavailable(
+            "Could not inspect the runtime run directory ${paths.runtime_run_dir}.",
+            "Check permissions on the Lando runtime directory and retry the command.",
+        )),
+    }
+    match try std.sys.Fs.create_dir_mode(paths.runtime_run_dir.clone(), 448) {
+        .Ok(_) => .Ok(()),
+        .Err(_) => .Err(unavailable(
+            "Could not create the runtime run directory ${paths.runtime_run_dir}.",
+            "Verify the Lando runtime directory is writable and retry the command.",
+        )),
+    }
+}
+
+fn apply_generation_state(paths: state.Paths, marker: Option<str>) -> Result<(), Failure>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, state.StateHost } {
+    let current = runtime_generation()?
+    if marker == .Some(current.clone()) {
+        let _ = remove_owned(paths.runtime_run_dir.clone(), "podman.sock")?
+        let _ = remove_owned(paths.runtime_run_dir.clone(), "podman.pid")?
+        let _ = remove_owned(paths.runtime_run_dir.clone(), "podman.pid.launch.json")?
+        match try std.sys.Fs.list(paths.runtime_run_dir.clone()) {
+            .Ok(entries) => {
+                for entry in entries {
+                    if entry.kind is .File && entry.name.starts_with(".") && entry.name.contains(".blood-tmp-") {
+                        remove_quiet(state.join_for(.Linux, [paths.runtime_run_dir.clone(), entry.name.clone()]))
+                    }
+                }
+            },
+            .Err(_) => {},
+        }
+        return .Ok(())
+    }
+    if !valid_reset_layout(paths.clone()) {
+        return .Err(unavailable(
+            "Refusing to reset an unsafe Lando runtime path layout.",
+            "Inspect the Lando runtime directory before retrying.",
+        ))
+    }
+    reset_run_root(paths.clone())?
+    set_generation_marker(paths, current)
+}
+
+fn terminate_pid(pid: u32) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let _ = try std.sys.Process.kill(pid.to_u64(), 15)
+    let waited = 0u64
+    while waited < 15000 {
+        if !process_alive(pid.to_u64()) { return true }
+        std.sys.Clock.sleep(std.time.millis(100))
+        waited += 100
+    }
+    !process_alive(pid.to_u64())
+}
+
+fn reap_stale_runtime(paths: state.Paths, private_dir: str, uid: u64) -> Result<(), Failure>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.os.Libc, state.StateHost } {
+    let marker = read_generation_marker(paths.clone())?
+    let pids = find_owned_pids(paths.clone(), private_dir.clone(), uid)
+    for pid in pids {
+        let terminated = terminate_pid(pid)
+        if !terminated {
+            return .Err(unavailable(
+                "Managed Lando runtime service PID ${pid.to_u64()} did not terminate.",
+                "Stop the managed runtime service, then retry the command.",
+            ))
+        }
+    }
+    apply_generation_state(paths, marker)
+}
+
+// --- launch and readiness -----------------------------------------------------
+
+fn systemd_version(systemd_run: str) -> u64 needs { std.sys.Process, std.sys.Env } {
+    let args = Vec.new<str>()
+    args.push("--version")
+    match run_capture(systemd_run, args, 5_000_000_000) {
+        .Some(output) => {
+            for line in output.stdout.lines() {
+                if line.starts_with("systemd ") {
+                    let rest = line[8..line.len()].trim().clone()
+                    let digits = ""
+                    for b in std.bytes.of_str(rest) {
+                        if b >= 48u8 && b <= 57u8 { digits.push_char(std.text.Char(b.to_u32())) } else { break }
+                    }
+                    let parsed: Option<u64> = try { .Some(std.num.parse_u64(digits)?) } catch {
+                        std.Malformed { .. } => .None,
+                        std.Overflow { .. } => .None,
+                    }
+                    let .Some(version) = parsed else { return 0 }
+                    return version
+                }
+            }
+            0
+        },
+        .None => 0,
+    }
+}
+
+fn record_launch(paths: state.Paths, pid: u32, private_dir: str, host_path: str, bundle_version: str) -> Result<(), Failure>
+    needs { std.sys.Fs, state.StateHost } {
+    let record = LaunchRecord {
+        pid,
+        env: env_map(paths.clone(), private_dir.clone(), host_path.clone()),
+        runtimeBundleVersion: .Some(bundle_version.clone()),
+    }
+    let encoded = std.json.encode(record)
+    publish_owned(paths.runtime_run_dir.clone(), 448, "podman.pid.launch.json",
+        std.bytes.of_str(encoded), 384)?
+    match publish_owned(paths.runtime_run_dir.clone(), 448, "podman.pid",
+        std.bytes.of_str(std.text.show(pid.to_u64())), 384) {
+        .Ok(_) => .Ok(()),
+        .Err(error) => {
+            let _ = remove_owned(paths.runtime_run_dir.clone(), "podman.pid.launch.json")
+            .Err(error)
+        },
+    }
+}
+
+fn record_service_placement(paths: state.Paths, pid: u32, placement: str) -> Result<(), Failure>
+    needs { std.sys.Fs, state.StateHost } {
+    let .Some(original) = read_launch_record(paths.clone()) else {
+        return .Err(unavailable(
+            "No launch record exists for runtime service PID ${pid.to_u64()}.",
+            "Retry the command after the runtime launches cleanly.",
+        ))
+    }
+    let record = original.clone()
+    if record.pid != pid {
+        return .Err(unavailable(
+            "The runtime launch record does not match PID ${pid.to_u64()}.",
+            "Retry the command after the runtime launches cleanly.",
+        ))
+    }
+    record.containerCgroups = .Some(placement.clone())
+    let encoded = std.json.encode(record)
+    publish_owned(paths.runtime_run_dir.clone(), 448, "podman.pid.launch.json",
+        std.bytes.of_str(encoded), 384)
+}
+
+fn cleanup_launch_files(paths: state.Paths) needs { std.sys.Fs, state.StateHost } {
+    let _ = remove_owned(paths.runtime_run_dir.clone(), "podman.sock")
+    let _ = remove_owned(paths.runtime_run_dir.clone(), "podman.pid")
+    let _ = remove_owned(paths.runtime_run_dir.clone(), "podman.pid.launch.json")
+}
+
+fn wait_for_readiness(paths: state.Paths, pid: u32, private_dir: str, uid: u64, log_path: str) -> Result<(), Failure>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let started = std.sys.Clock.now()
+    let budget_ns = 45_000_000_000u64
+    loop {
+        if ping_socket_until(paths, 1500) {
+            if is_owned_pid(paths, pid, private_dir, uid) { return .Ok(()) }
+        }
+        if !process_alive(pid.to_u64()) {
+            return .Err(socket_failure(
+                "The managed Podman service exited before becoming ready. Inspect $log_path.",
+                "Inspect the runtime service log and rerun `lando setup`.",
+            ))
+        }
+        let elapsed = std.sys.Clock.now() - started
+        if elapsed >= budget_ns {
+            return .Err(socket_failure(
+                "The Lando runtime service did not become reachable at ${paths.provider_socket_path}. Inspect $log_path.",
+                "Inspect the runtime service log and rerun `lando setup`.",
+            ))
+        }
+        std.sys.Clock.sleep(std.time.millis(500))
+    }
+    .Ok(())
+}
+
+pub struct Launched {
+    pub pid: u32
+    pub container_cgroups: str
+}
+
+fn launch_runtime(paths: state.Paths, private_dir: str, uid: u64, bundle_version: str) -> Result<Launched, Failure>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Unix, std.sys.Net,
+        std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost } {
+    ensure_runtime_layout(paths.clone())?
+    let host_path = host_value("PATH")
+    let child_env = build_child_env(paths.clone(), private_dir.clone(), host_path.clone())
+    let podman = podman_argv(paths.clone())
+    let scope_base = delegated_scope_base(uid)
+    let cmd = std.sys.command("")
+    let env = Vec.new<str>()
+    let scope_selected = false
+    if scope_base is .Some(user_runtime) {
+        let .Some(systemd_run) = host_systemd_run() else {
+            return .Err(launch_failure(
+                "Lando starts its runtime in a delegated systemd user scope, and systemd-run is not installed.",
+                "Install systemd and a POSIX shell at /bin/sh, then retry.",
+            ))
+        }
+        scope_selected = true
+        cmd = std.sys.command(systemd_run.clone())
+        std.sys.arg(mut cmd, "--user")
+        std.sys.arg(mut cmd, "--scope")
+        std.sys.arg(mut cmd, "--quiet")
+        std.sys.arg(mut cmd, "--collect")
+        std.sys.arg(mut cmd, "-p")
+        std.sys.arg(mut cmd, "Delegate=yes")
+        if systemd_version(systemd_run.clone()) >= 254 {
+            std.sys.arg(mut cmd, "--expand-environment=no")
+        }
+        std.sys.arg(mut cmd, "--description=Lando managed Podman runtime")
+        std.sys.arg(mut cmd, "--")
+        std.sys.arg(mut cmd, "/bin/sh")
+        std.sys.arg(mut cmd, "-c")
+        std.sys.arg(mut cmd, SCOPE_SH_SCRIPT.clone())
+        std.sys.arg(mut cmd, "lando-podman-scope")
+        std.sys.arg(mut cmd, private_dir.clone())
+        for arg in podman.clone() { std.sys.arg(mut cmd, arg) }
+        env = build_scope_env(child_env, user_runtime)
+    } else {
+        cmd = std.sys.command("${paths.runtime_bin_dir}/podman".clone())
+        for i in 1..podman.len() { std.sys.arg(mut cmd, podman[i].clone()) }
+        env = child_env
+    }
+    std.sys.in_dir(mut cmd, paths.runtime_run_dir.clone())
+    cmd.env = .Some(env)
+    admit_runtime(paths.clone())?
+    let log_path = state.join_for(.Linux, [paths.runtime_run_dir.clone(), "service.log"])
+    let options = std.sys.SpawnOptions {
+        stdin: .Null,
+        stdout: .File { path: log_path.clone(), append: false },
+        stderr: .File { path: log_path.clone(), append: true },
+        own_group: true,
+        reset_sigpipe: true,
+        detached: true,
+    }
+    let child = match try std.sys.spawn_io(cmd, options) {
+        .Ok(child) => child,
+        .Err(_) => return .Err(launch_failure(
+            "Failed to launch the Lando runtime service.",
+            "Run `lando doctor` to inspect the runtime, then rerun the command.",
+        )),
+    }
+    let pid = match child.detach() {
+        .Ok(pid) => pid,
+        .Err(detach_error) => {
+            let std.sys.IoDetachError { child: failed_child, error: _ } = detach_error
+            failed_child.abort()
+            return .Err(launch_failure(
+                "Failed to detach the Lando runtime service.",
+                "Run `lando doctor` to inspect the runtime, then rerun the command.",
+            ))
+        },
+    }
+    let pid32 = pid
+    match record_launch(paths.clone(), pid32, private_dir.clone(), host_path, bundle_version.clone()) {
+        .Ok(_) => {},
+        .Err(failure) => {
+            let _ = terminate_pid(pid32)
+            return .Err(failure)
+        },
+    }
+    match wait_for_readiness(paths.clone(), pid32, private_dir.clone(), uid, log_path.clone()) {
+        .Ok(_) => {},
+        .Err(failure) => {
+            let _ = terminate_pid(pid32)
+            cleanup_launch_files(paths.clone())
+            return .Err(failure)
+        },
+    }
+    let placement = observe_cgroup_placement(pid.to_u64(), uid)
+    if scope_selected && placement != "delegated" {
+        let _ = terminate_pid(pid32)
+        cleanup_launch_files(paths.clone())
+        return .Err(launch_failure(
+            "The Lando runtime service did not start in a delegated systemd user scope, so containers would not get their own cgroups.",
+            "Run `lando doctor` to inspect the runtime placement and your systemd user manager, then rerun the command.",
+        ))
+    }
+    match record_service_placement(paths.clone(), pid32, placement.clone()) {
+        .Ok(_) => {},
+        .Err(failure) => {
+            let _ = terminate_pid(pid32)
+            cleanup_launch_files(paths.clone())
+            return .Err(failure)
+        },
+    }
+    .Ok(Launched { pid: pid32, container_cgroups: placement })
+}
+
+fn inspect_healthy(paths: state.Paths, private_dir: str, host_path: str, uid: u64, expected_version: str) -> Option<u32>
+    needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    if !ping_socket(paths.clone()) { return .None }
+    let .Some(pid) = recorded_pid(paths.clone()) else { return .None }
+    if !runtime_is_owned(paths, pid, private_dir, uid, host_path, expected_version) { return .None }
+    .Some(pid)
+}
+
+fn adopt_healthy_generation(paths: state.Paths) -> Result<bool, Failure>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let current = runtime_generation()?
+    let marker = read_generation_marker(paths.clone())?
+    match marker {
+        .Some(value) => if value == current { .Ok(true) } else { .Ok(false) },
+        .None => {
+            set_generation_marker(paths, current.clone())?
+            .Ok(true)
+        },
+    }
+}
+
+fn needs_delegated_relaunch(paths: state.Paths, pid: u32, uid: u64) -> bool
+    needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.os.Libc } {
+    let .Some(_) = delegated_scope_base(uid) else { return false }
+    if recorded_cgroups(paths.clone(), pid) == .Some("delegated") { return false }
+    count_running_containers(paths) == .Some(0)
+}
+
+// --- shutdown -----------------------------------------------------------------
+
+fn private_dir_from_launch_record(paths: state.Paths) -> Option<str> needs { std.sys.Fs } {
+    let .Some(record) = read_launch_record(paths.clone()) else { return .None }
+    let .Some(value) = record.env.lookup("XDG_RUNTIME_DIR") else { return .None }
+    if !std.path.is_abs(value.clone()) { return .None }
+    let canonical = canonicalize_missing_path(paths.runtime_dir.clone())
+    let expected = private_dir_for(canonical.clone(), "/")
+    let expected_name = std.path.file_name(expected.clone()) ?? return .None
+    let .Ok(name) = try std.path.file_name(value.clone()) else { return .None }
+    if name != expected_name { return .None }
+    .Some(value.clone())
+}
+
+fn terminate_managed_pause(private_dir: str, uid: u64) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let pause_pid_path = state.join_for(.Linux, [private_dir.clone(), "libpod", "tmp", "pause.pid"])
+    let ns_path = state.join_for(.Linux, [private_dir.clone(), "libpod", "tmp", "ns_handles"])
+    if !path_exists(pause_pid_path.clone()) {
+        remove_tree_quiet(ns_path)
+        return true
+    }
+    let .Some(raw) = read_text_optional(pause_pid_path.clone()) else { return false }
+    let text = raw.trim().clone()
+    let parsed: Option<u64> = try { .Some(std.num.parse_u64(text)?) } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+    let .Some(pid) = parsed else {
+        remove_quiet(pause_pid_path)
+        remove_tree_quiet(ns_path)
+        return false
+    }
+    if pid == 0 || !process_alive(pid) {
+        remove_quiet(pause_pid_path)
+        remove_tree_quiet(ns_path)
+        return true
+    }
+    if process_real_uid(pid) != .Some(uid) { return false }
+    let our_ns = try std.sys.Fs.read_link("/proc/self/ns/user")
+    let their_ns = try std.sys.Fs.read_link("/proc/$pid/ns/user")
+    if our_ns.is_err() || their_ns.is_err() { return false }
+    let .Ok(ours) = our_ns else { return false }
+    let .Ok(theirs) = their_ns else { return false }
+    if ours == theirs { return false }
+    let .Some(bytes) = read_bytes_optional("/proc/$pid/environ") else { return false }
+    let .Ok(environ) = try std.bytes.to_str(bytes) else { return false }
+    let has_pause = false
+    let has_private = false
+    let start = 0u64
+    let i = 0u64
+    while i <= environ.len() {
+        if i == environ.len() || environ.byte(i) == 0u8 {
+            let item = environ[start..i].clone()
+            if item == "_PODMAN_PAUSE=1" { has_pause = true }
+            if item == "XDG_RUNTIME_DIR=$private_dir" { has_private = true }
+            start = i + 1
+        }
+        i += 1
+    }
+    if !has_pause || !has_private { return false }
+    match try std.sys.Process.kill(pid, 9) {
+        .Ok(_) => {
+            remove_quiet(pause_pid_path)
+            remove_tree_quiet(ns_path)
+            true
+        },
+        .Err(_) => false,
+    }
+}
+
+fn teardown_runtime(paths: state.Paths, private_dir: str, uid: u64) -> Result<ShutdownResult, Failure>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Unix, std.sys.Net,
+        std.sys.Poll, std.os.Libc, state.StateHost } {
+    let .Some(recorded) = recorded_pid(paths.clone()) else {
+        return .Ok(ShutdownResult { state: "idle", pid: .None, quiescent: false, running_containers: .None, warning: .None })
+    }
+    if !process_alive(recorded.to_u64()) || !(is_owned_pid(paths.clone(), recorded, private_dir.clone(), uid) ||
+        is_service_pid(paths.clone(), recorded, uid)) {
+        return .Ok(ShutdownResult { state: "idle", pid: .None, quiescent: false, running_containers: .None, warning: .None })
+    }
+    let .Some(inventory) = container_inventory(paths.clone()) else { return .Err(.ShutdownInventory) }
+    if !inventory.blockers.is_empty() { return .Err(.ShutdownBusy { containers: inventory.blockers.clone() }) }
+    let exited = terminate_pid(recorded)
+    if !exited {
+        return .Ok(ShutdownResult {
+            state: "running",
+            pid: .Some(recorded),
+            quiescent: false,
+            running_containers: .Some(0),
+            warning: .None,
+        })
+    }
+    let _ = remove_owned(paths.runtime_run_dir.clone(), "podman.sock")
+    let _ = remove_owned(paths.runtime_run_dir.clone(), "podman.pid")
+    let selected: Option<str> = match private_dir_from_launch_record(paths.clone()) {
+        .Some(value) => Option.Some(value),
+        .None => match resolve_runtime_base(paths.clone()) {
+            .Ok(pair) => Option.Some(pair.1.clone()),
+            .Err(_) => Option.None,
+        },
+    }
+    let .Some(private) = selected else {
+        return .Ok(ShutdownResult {
+            state: "stopped", pid: .Some(recorded), quiescent: false, running_containers: .Some(0),
+            warning: .Some("Skipped private pause cleanup because no usable private runtime directory base was found."),
+        })
+    }
+    let base = match try std.path.parent(private.clone()) { .Ok(value) => value, .Err(_) => "" }
+    if base.is_empty() || prove_runtime_base(base.clone(), uid) != .Ok(base.clone()) {
+        return .Ok(ShutdownResult {
+            state: "stopped", pid: .Some(recorded), quiescent: false, running_containers: .Some(0),
+            warning: .Some("Skipped private pause cleanup because the selected runtime base is no longer usable."),
+        })
+    }
+    let cleaned = terminate_managed_pause(private, uid)
+    .Ok(ShutdownResult {
+        state: "stopped",
+        pid: .Some(recorded),
+        quiescent: cleaned,
+        running_containers: .Some(0),
+        warning: .None,
+    })
+}

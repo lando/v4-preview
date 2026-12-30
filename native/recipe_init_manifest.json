@@ -1,0 +1,2433 @@
+[
+  {
+    "id": "node-postgres",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nrecipe:\n  id: node-postgres\n  options: {}\n  producer:\n    contentDigest: sha256:8fe0a4244a42a30a39c870d96e110f29a96c60b49455efe5e5093c70df013f11\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-node-postgres\"\n    recipeId: node-postgres\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  database:\n    type: postgres\n  web:\n    command: [node, /app/server.js]\n    depends_on: [database]\n    ports: [3000:3000]\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: node:lts\n    volumes: [./:/app]\n",
+    "options": {},
+    "defaults": {},
+    "prompts": [],
+    "messages": [
+      {
+        "text": "Run 'lando start' inside the new app directory to bring it up."
+      }
+    ],
+    "files": [
+      {
+        "src": "templates/package.json.tmpl",
+        "dest": "package.json",
+        "content": "{\n  \"name\": \"{{ app.name }}\",\n  \"scripts\": {\n    \"start\": \"node server.js\"\n  }\n}\n"
+      },
+      {
+        "src": "assets/server.js",
+        "dest": "server.js",
+        "content": "\"use strict\";\nconst http = require(\"http\");\n\nconst server = http.createServer(function (req, res) {\n  const home = req.url === \"/\" || req.url.startsWith(\"/?\");\n  if (home && (req.method === \"GET\" || req.method === \"HEAD\")) {\n    res.setHeader(\"Vary\", \"Accept\");\n    if (acceptsHtml(req.headers.accept)) {\n      res.writeHead(200, { \"Content-Type\": \"text/html; charset=utf-8\" });\n      return res.end(welcomePage());\n    }\n  }\n  res.writeHead(200, { \"Content-Type\": \"text/plain\" });\n  res.end(\"Hello from Lando\\n\");\n});\n\nconst port = Number(process.env.PORT || 3000);\nserver.listen(port, function () {\n  console.log(\"Listening on port \" + port);\n});\n\nlet closing = false;\nconst shutdown = function () {\n  if (closing) return;\n  closing = true;\n  server.close(function () { process.exit(0); });\n  setTimeout(function () { process.exit(0); }, 5000).unref();\n};\nprocess.on(\"SIGTERM\", shutdown);\nprocess.on(\"SIGINT\", shutdown);\n\nfunction acceptsHtml(accept = \"\") {\n  // Commas and semicolons inside quoted parameters aren't separators.\n  const ranges = accept.replace(/\"(?:[^\"\\\\]|\\\\.)*\"/g, \"_\");\n  if (ranges.includes('\"')) return false;\n  return ranges.split(\",\").some(function (range) {\n    const [type, ...params] = range.toLowerCase().split(\";\");\n    if (type.trim() !== \"text/html\") return false;\n    return params.every(function (param) {\n      const [name, value] = param.split(\"=\");\n      if (name.trim() !== \"q\") return true;\n      const weight = Number(value);\n      return weight > 0 && weight <= 1;\n    });\n  });\n}\n\nfunction welcomePage() {\n  return \"<!doctype html>\\n<html lang=\\\"en\\\">\\n<head>\\n  <meta charset=\\\"utf-8\\\">\\n  <meta name=\\\"viewport\\\" content=\\\"width=device-width, initial-scale=1\\\">\\n  <title>Hello from Lando</title>\\n  <style>\\n    :root {\\n      color-scheme: light dark;\\n      --paper: hsl(224 19% 97%);\\n      --ink: hsl(224 14% 16%);\\n      --text: hsl(224 7% 36%);\\n      --pink: #df4090;\\n      --accent: color-mix(in srgb, var(--pink) 70%, var(--ink));\\n      --rule: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);\\n      scrollbar-color: var(--text) var(--paper);\\n    }\\n    @media (prefers-color-scheme: dark) {\\n      :root { --paper: #0f172a; --ink: hsl(224 20% 94%); --text: hsl(224 6% 77%); }\\n    }\\n    ::selection { color: var(--ink); background: color-mix(in srgb, var(--pink) 25%, var(--paper)); }\\n    body {\\n      box-sizing: border-box; min-height: 100dvh; margin: 0; padding: 2rem 1.5rem;\\n      display: grid; place-items: center; background: var(--paper); color: var(--text);\\n      font: 1.125rem/1.6 ui-sans-serif, system-ui, sans-serif; overflow-wrap: anywhere;\\n    }\\n    main { width: min(100%, 38rem); min-width: 0; }\\n    header { max-width: 38rem; margin-inline: auto; text-align: center; text-wrap: balance; }\\n    .scene { display: block; width: 100%; fill: var(--ink); margin-inline: auto; }\\n    @media (prefers-reduced-motion: no-preference) {\\n      .arrive { animation: arrive .6s ease-out; }\\n      @keyframes arrive { from { transform: translate(-18px, 8px); } }\\n    }\\n    p { margin: 0; text-wrap: pretty; }\\n    .status { margin-top: .5rem; font-weight: 600; font-variant-numeric: tabular-nums; }\\n    h1, h2, strong { color: var(--ink); }\\n    h1, h2 { line-height: 1.2; text-wrap: balance; }\\n    h1 { margin: .5rem 0 1rem; font-size: clamp(2rem, 8vw, 3rem); letter-spacing: -.04em; }\\n    h2 { margin: 0 0 1rem; font-size: 1.5rem; letter-spacing: -.02em; }\\n    section { margin-top: 1.5rem; padding-top: 1.5rem; border-top: var(--rule); }\\n    code { display: inline-block; max-width: 100%; font: 700 1.125rem/1.6 ui-monospace, monospace; color: var(--accent); }\\n    a { color: var(--accent); text-underline-offset: .2em; }\\n    a:hover { color: var(--ink); }\\n    a:active { text-decoration-thickness: .16em; }\\n    a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }\\n    section a { display: block; width: fit-content; min-width: 44px; min-height: 44px; box-sizing: border-box; padding-block: .5rem; }\\n    section a + a, section li + li { margin-top: .5rem; }\\n    @media (max-width: 38rem) { body { padding-inline: 1rem; font-size: 1.0625rem; } }\\n    \\n    @media (max-height: 32rem) {\\n      body { padding-block: 1rem; }\\n      .scene { max-width: 16rem; }\\n      .status { margin-top: 0; }\\n      h1 { font-size: 2rem; margin-block: .5rem; }\\n      h2 { margin-bottom: .5rem; }\\n      section { margin-top: 1rem; padding-top: 1rem; }\\n    }\\n  </style>\\n</head>\\n<body>\\n  <main>\\n    <header>\\n      <svg class=\\\"scene\\\" viewBox=\\\"0 0 640 256\\\" aria-hidden=\\\"true\\\">\\n      <g transform=\\\"rotate(-12 320 128)\\\">\\n        <g stroke=\\\"currentColor\\\" fill=\\\"none\\\" stroke-opacity=\\\".55\\\" stroke-width=\\\"2\\\">\\n          <path d=\\\"M24 128a296 88 0 0 1 592 0\\\" stroke-dasharray=\\\"6 8\\\"/>\\n          <path d=\\\"M24 128a296 88 0 0 0 592 0\\\"/>\\n        </g>\\n        <circle cx=\\\"50\\\" cy=\\\"164\\\" r=\\\"13\\\" stroke=\\\"var(--pink)\\\" stroke-width=\\\"2\\\" fill=\\\"var(--paper)\\\"/>\\n        <circle cx=\\\"50\\\" cy=\\\"164\\\" r=\\\"7\\\" fill=\\\"var(--pink)\\\"/>\\n        <circle cx=\\\"370\\\" cy=\\\"215\\\" r=\\\"5\\\" fill=\\\"var(--pink)\\\"/>\\n      </g>\\n      <path transform=\\\"translate(83 79)\\\" d=\\\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\\\"/>\\n      <path fill=\\\"var(--pink)\\\" transform=\\\"translate(112 57) scale(.6)\\\" d=\\\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\\\"/>\\n      <path transform=\\\"translate(541 194) scale(.8)\\\" d=\\\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\\\"/>\\n      <g transform=\\\"rotate(-12 320 128)\\\">\\n        <path stroke=\\\"currentColor\\\" stroke-width=\\\"2\\\" d=\\\"M44 128H596\\\"/>\\n        <circle cx=\\\"113\\\" cy=\\\"128\\\" r=\\\"15\\\"/>\\n        <circle cx=\\\"187\\\" cy=\\\"128\\\" r=\\\"32\\\"/>\\n        <path fill=\\\"var(--paper)\\\" d=\\\"M174 105a26 26 0 0 0 26 46q-31 0-26-46\\\"/>\\n        <circle cx=\\\"465\\\" cy=\\\"128\\\" r=\\\"42\\\" fill=\\\"var(--paper)\\\" stroke=\\\"var(--ink)\\\" stroke-width=\\\"5\\\"/>\\n        <path d=\\\"M465 86a42 42 0 0 1 0 84q28-42 0-84\\\"/>\\n        <path d=\\\"M425 140Q472 123 508 123\\\" fill=\\\"none\\\" stroke=\\\"var(--pink)\\\" stroke-width=\\\"6\\\"/>\\n        <circle cx=\\\"554\\\" cy=\\\"128\\\" r=\\\"12\\\" fill=\\\"var(--pink)\\\"/>\\n      </g>\\n      <g transform=\\\"translate(249.75 57.75)\\\">\\n        <g class=\\\"planet arrive\\\">\\n          <circle cx=\\\"70.25\\\" cy=\\\"70.25\\\" r=\\\"70.25\\\" fill=\\\"var(--paper)\\\"/>\\n          <path fill=\\\"var(--pink)\\\" d=\\\"M70.25,0A70.25,70.25,0,1,0,140.5,70.25,70.34,70.34,0,0,0,70.25,0Zm0,8.92a61.36,61.36,0,0,1,57.46,39.85c-4.53-2.69-13.49-3.54-25-2.58-1.26.1-2.72,1,.06,1.21,3.3.24,8.22,1.31,9.6,4.12,2.68,5.47-7.53,9-11,10.78v0c-.11-.44-.23-.88-.36-1.33A32.11,32.11,0,1,0,39.44,79.12c.13.44.27.87.42,1.31l0,0c-3.83.36-14.33,2.9-15-3.15-.36-3.11,3.19-6.67,5.84-8.66,2.23-1.67.52-1.64-.6-1C19.75,73,12.62,78.62,10.34,83.36A61.32,61.32,0,0,1,70.25,8.92Zm0,122.66A61.34,61.34,0,0,1,12.61,91.25c5.64,3.52,18.62,4,34.94,1.54A32.12,32.12,0,0,0,101.63,76.9c14.91-6.69,25.5-14,28.48-20a61.34,61.34,0,0,1-59.86,74.69Z\\\"/>\\n        </g>\\n      </g>\\n    </svg>\\n      <p class=\\\"status\\\">Node.js + Postgres starter</p>\\n      <h1>Hello from Lando</h1>\\n      <p>Your Node.js server is serving this page.</p>\\n    </header>\\n    <section>\\n      <h2>Make it yours</h2>\\n      <p>Edit <code>server.js</code> to change this page. Run <code>lando restart</code> in your project directory, then reload the page.</p>\\n    </section>\\n  </main>\\n</body>\\n</html>\\n\";\n}\n"
+      }
+    ]
+  },
+  {
+    "id": "toolbox",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nprimary: toolbox\nrecipe:\n  id: toolbox\n  options: {}\n  producer:\n    contentDigest: sha256:210160dd7968a1235e8582bc55fad9537d785168b7afa4cdfd9d1fce0fe70c5c\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-toolbox\"\n    recipeId: toolbox\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  toolbox:\n    command: \"sleep infinity\"\n    image: debian:12.15-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c\n    type: lando\n",
+    "options": {},
+    "defaults": {},
+    "prompts": [],
+    "messages": [
+      {
+        "text": "Run `lando start` to boot the toolbox service, or run one-shot tools against it."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "empty",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nrecipe:\n  id: empty\n  options: {}\n  producer:\n    contentDigest: sha256:b30a73d2e3c5b6c1c8923aac91cc172b2af40c08056c5da70915314c3be70639\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-empty\"\n    recipeId: empty\n    sourceKind: bundled\n  version: 0.1.0\n",
+    "options": {},
+    "defaults": {},
+    "prompts": [],
+    "messages": [
+      {
+        "text": "Edit the generated .lando.yml to declare services for your stack."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "astro",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nrecipe:\n  id: astro\n  options: {}\n  producer:\n    contentDigest: sha256:b2966ef6bb9a966477a50d575f9736fd9d9d83a551ffbbab5b8f33aba2d2632d\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-astro\"\n    recipeId: astro\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  web:\n    environment:\n      ASTRO_TELEMETRY_DISABLED: \"1\"\n    port: 4321\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: \"node:{{ recipe.node }}\"\ntooling:\n  astro:\n    cmd: [\":node-local\", astro]\n    description: \"Run the Astro CLI inside the web service.\"\n    service: web\n    wrapper: true\n  dev:\n    cmd:\n      - :node-local\n      - astro\n      - dev\n      - --host\n      - 0.0.0.0\n      - --port\n      - \"4321\"\n      - --allowed-hosts\n      - \"{{ services.web.hostname }}\"\n    description: \"Run the Astro dev server on the address Lando publishes.\"\n    service: web\n    wrapper: true\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: '{{ ne(recipe.database, \"none\") }}'\n    config:\n      services:\n        database:\n          type: \"{{ recipe.database }}\"\n        web:\n          depends_on: [database]\n",
+    "options": {
+      "node": {
+        "kind": "enum",
+        "values": [
+          "lts",
+          "22",
+          "24",
+          "26"
+        ]
+      },
+      "database": {
+        "kind": "enum",
+        "values": [
+          "none",
+          "postgres",
+          "mariadb"
+        ]
+      }
+    },
+    "defaults": {
+      "node": "lts",
+      "database": "none"
+    },
+    "prompts": [
+      {
+        "message": "Node version",
+        "name": "node",
+        "type": "select",
+        "default": "lts",
+        "choices": [
+          "lts",
+          "22",
+          "24",
+          "26"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Content-source database",
+        "name": "database",
+        "type": "select",
+        "default": "none",
+        "choices": [
+          "none",
+          "postgres",
+          "mariadb"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "text": "Run 'lando start' inside the new app directory to bring Astro up."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "sveltekit",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nrecipe:\n  id: sveltekit\n  options: {}\n  producer:\n    contentDigest: sha256:20c13b9d7756862cc928b8ecbb82e488c5a98e2ad378eaafadf8db66589db52a\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-sveltekit\"\n    recipeId: sveltekit\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  web:\n    environment:\n      SVELTEKIT_ADAPTER: \"{{ recipe.adapter }}\"\n    port: 5173\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: \"node:{{ recipe.node }}\"\ntooling:\n  dev:\n    cmd:\n      - :node-local\n      - vite\n      - dev\n      - --host\n      - 0.0.0.0\n      - --port\n      - \"5173\"\n      - --strictPort\n    description: \"Run the Vite dev server on the address Lando publishes.\"\n    service: web\n    wrapper: true\n  svelte:\n    cmd: [\":node-local\", svelte-kit]\n    description: \"Run the Svelte CLI inside the web service.\"\n    service: web\n    wrapper: true\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: '{{ ne(recipe.database, \"none\") }}'\n    config:\n      services:\n        database:\n          type: \"{{ recipe.database }}\"\n        web:\n          depends_on: [database]\n",
+    "options": {
+      "node": {
+        "kind": "enum",
+        "values": [
+          "lts",
+          "22",
+          "24",
+          "26"
+        ]
+      },
+      "adapter": {
+        "kind": "enum",
+        "values": [
+          "node",
+          "auto"
+        ]
+      },
+      "database": {
+        "kind": "enum",
+        "values": [
+          "none",
+          "postgres",
+          "mariadb"
+        ]
+      }
+    },
+    "defaults": {
+      "node": "lts",
+      "adapter": "node",
+      "database": "none"
+    },
+    "prompts": [
+      {
+        "message": "Node version",
+        "name": "node",
+        "type": "select",
+        "default": "lts",
+        "choices": [
+          "lts",
+          "22",
+          "24",
+          "26"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "SvelteKit adapter",
+        "name": "adapter",
+        "type": "select",
+        "default": "node",
+        "choices": [
+          "node",
+          "auto"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Database",
+        "name": "database",
+        "type": "select",
+        "default": "none",
+        "choices": [
+          "none",
+          "postgres",
+          "mariadb"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "text": "Run 'lando start' inside the new app directory to bring SvelteKit up."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "nextjs",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nrecipe:\n  id: nextjs\n  options: {}\n  producer:\n    contentDigest: sha256:ec82589862d0e27dca604e670f19966561588e2bbba9b7e5856e669f41329226\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-nextjs\"\n    recipeId: nextjs\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  web:\n    environment:\n      NEXTAUTH_PROVIDER: \"{{ recipe.auth }}\"\n    port: 3000\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: \"node:{{ recipe.node }}\"\ntooling:\n  next:\n    cmd: [\":node-local\", next]\n    description: \"Run the Next.js CLI inside the web service.\"\n    service: web\n    wrapper: true\n  nextjs-scaffold:\n    arguments: false\n    cmd: |-\n      set -eu\n      fail() { echo \"$1\" >&2; exit 1; }\n      app_root=/app\n      if printenv LANDO_NEXTJS_APP_ROOT >/dev/null 2>&1; then app_root=$(printenv LANDO_NEXTJS_APP_ROOT); fi\n      app_root=$(cd \"$app_root\" && pwd -P) || fail \"Next.js scaffold requires an existing app root.\"\n      lock_dir=\"$app_root/.lando-nextjs-scaffold-lock\"\n      lock_owned=0\n      staging_root=\n      cleanup() { if test -n \"$staging_root\"; then rm -rf -- \"$staging_root\"; fi; if test \"$lock_owned\" -eq 1; then rmdir -- \"$lock_dir\"; fi; }\n      trap cleanup EXIT\n      trap 'exit 1' HUP INT TERM\n      mkdir -- \"$lock_dir\" 2>/dev/null || fail \"Next.js scaffold cannot acquire $lock_dir; another invocation may be running. Wait for it to finish. If a previous invocation was interrupted, remove the empty lock directory yourself before retrying.\"\n      lock_owned=1\n      if test -e \"$app_root/package.json\" || test -L \"$app_root/package.json\"; then fail \"Next.js scaffold refuses an existing package.json. Install its dependencies through the package manager it declares instead, for example lando npm install, lando pnpm install, or lando yarn install.\"; fi\n      staging_parent=$(printenv TMPDIR 2>/dev/null || true); if test -z \"$staging_parent\"; then staging_parent=/tmp; fi\n      if printenv LANDO_NEXTJS_STAGING_ROOT >/dev/null 2>&1; then staging_parent=$(printenv LANDO_NEXTJS_STAGING_ROOT); fi\n      staging_parent=$(cd \"$staging_parent\" && pwd -P) || fail \"Next.js scaffold requires an existing temporary directory.\"\n      case \"$staging_parent/\" in \"$app_root/\"*) fail \"Next.js scaffold staging must be outside the app root. Set TMPDIR to a directory outside /app.\";; esac\n      staging_root=$(mktemp -d \"$staging_parent/lando-nextjs.XXXXXX\") || fail \"Unable to create a Next.js scaffold staging directory.\"\n      project=\"$staging_root/nextjs-app\"\n      if ! npx --yes create-next-app@16.4.6 \"$project\" --yes --skip-install --disable-git --use-npm --ts --eslint --no-tailwind --app --no-src-dir --import-alias \"@/*\" --no-react-compiler --empty; then fail \"Next.js generation failed; app files were not changed. Check network access and rerun lando nextjs-scaffold.\"; fi\n      test -f \"$project/package.json\" && test -d \"$project/app\" || fail \"Next.js generation did not produce package.json and app/. App files were not changed.\"\n      # Preflight every top-level publication target before copying anything.\n      for source in \"$project\"/* \"$project\"/.[!.]* \"$project\"/..?*; do\n        if ! test -e \"$source\" && ! test -L \"$source\"; then continue; fi\n        entry=$(basename -- \"$source\")\n        case \"$entry\" in .git|node_modules) continue;; .lando.yml|vendor|tmp) fail \"Next.js generator produced protected path $entry. App files were not changed.\";; esac\n        target=\"$app_root/$entry\"\n        if test -e \"$target\" || test -L \"$target\"; then fail \"Next.js scaffold cannot publish $entry because $target already exists. Move the conflicting path yourself or use a fresh app directory, then rerun lando nextjs-scaffold. App files were not changed.\"; fi\n      done\n      for source in \"$project\"/* \"$project\"/.[!.]* \"$project\"/..?*; do\n        if ! test -e \"$source\" && ! test -L \"$source\"; then continue; fi\n        entry=$(basename -- \"$source\")\n        case \"$entry\" in .git|node_modules) continue;; esac\n        target=\"$app_root/$entry\"\n        if test -e \"$target\" || test -L \"$target\"; then fail \"Next.js scaffold stopped because $target appeared during publication. Partial sources were retained; inspect the conflicting path before retrying. Dependency installation was not started.\"; fi\n        if ! cp -R -T --no-clobber -- \"$source\" \"$target\"; then fail \"Next.js scaffold copy failed at $entry; partial sources were retained. Inspect the app directory before retrying; no existing files were overwritten.\"; fi\n      done\n      # Install only in the real app root, preserving the node_modules volume.\n      cd \"$app_root\"\n      if ! npm install; then fail \"Next.js sources were created, but dependency installation failed. Fix the npm error and rerun lando npm install.\"; fi\n      echo \"Next.js sources and dependencies are ready. Run lando next dev.\"\n    description: \"Scaffold a Next.js app and install dependencies in the mounted app root.\"\n    service: web\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: '{{ ne(recipe.database, \"none\") }}'\n    config:\n      services:\n        database:\n          type: \"{{ recipe.database }}\"\n        web:\n          depends_on: [database]\n",
+    "options": {
+      "node": {
+        "kind": "enum",
+        "values": [
+          "lts",
+          "22",
+          "24",
+          "26"
+        ]
+      },
+      "database": {
+        "kind": "enum",
+        "values": [
+          "none",
+          "postgres",
+          "mariadb"
+        ]
+      },
+      "auth": {
+        "kind": "enum",
+        "values": [
+          "none",
+          "nextauth",
+          "clerk"
+        ]
+      }
+    },
+    "defaults": {
+      "node": "lts",
+      "database": "postgres",
+      "auth": "none"
+    },
+    "prompts": [
+      {
+        "message": "Node version",
+        "name": "node",
+        "type": "select",
+        "default": "lts",
+        "choices": [
+          "lts",
+          "22",
+          "24",
+          "26"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Database",
+        "name": "database",
+        "type": "select",
+        "default": "postgres",
+        "choices": [
+          "none",
+          "postgres",
+          "mariadb"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Auth helper",
+        "name": "auth",
+        "type": "select",
+        "default": "none",
+        "choices": [
+          "none",
+          "nextauth",
+          "clerk"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "text": "This recipe creates Lando configuration only. Inside the new app directory, run 'lando start', then 'lando nextjs-scaffold' to create Next.js sources and install dependencies, then 'lando next dev' to run the dev server."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "lamp",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nprimary: appserver\nrecipe:\n  id: lamp\n  options: {}\n  producer:\n    contentDigest: sha256:185404f1609acb6fc2855bad6a4a23a55172109d046e4afd7be59e658cdad951\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-lamp\"\n    recipeId: lamp\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  appserver:\n    allowOverride: true\n    composer: \"{{ recipe.composer }}\"\n    depends_on: [database]\n    port: 80\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: \"php:{{ recipe.php }}\"\n    webroot: \"{{ recipe.webroot }}\"\n  database:\n    type: \"{{ recipe.database }}\"\ntooling:\n  php:\n    cmds: [php]\n    description: \"Run the PHP CLI inside the appserver service.\"\n    service: appserver\n    wrapper: true\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: \"{{ ne(recipe.composer, false) }}\"\n    config:\n      tooling:\n        create-project:\n          args:\n            package:\n              description: \"Composer package to create, for example laravel/laravel.\"\n              required: true\n            version:\n              description: \"Optional Composer version or constraint.\"\n          cmd: lando-create-project\n          description: \"Create a Composer project in the mounted app root.\"\n          flags:\n            no-scripts:\n              boolean: true\n              description: \"Skip the project's Composer hooks and install scripts.\"\n          service: appserver\n",
+    "options": {
+      "php": {
+        "kind": "enum",
+        "values": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      "database": {
+        "kind": "enum",
+        "values": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ]
+      },
+      "composer": {
+        "kind": "enum",
+        "values": [
+          "2",
+          "2.7.7",
+          false
+        ]
+      },
+      "webroot": {
+        "kind": "string",
+        "pattern": "^[A-Za-z0-9._/-]+$"
+      }
+    },
+    "defaults": {
+      "php": "8.5",
+      "database": "mariadb:11.4",
+      "composer": "2",
+      "webroot": "."
+    },
+    "prompts": [
+      {
+        "message": "PHP version",
+        "name": "php",
+        "type": "select",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Database",
+        "name": "database",
+        "type": "select",
+        "default": "mariadb:11.4",
+        "choices": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Composer version",
+        "name": "composer",
+        "type": "select",
+        "default": "2",
+        "choices": [
+          "2",
+          "2.7.7",
+          false
+        ],
+        "constraints": [
+          {
+            "when": "{{ semver.satisfies(join([options.php, \"0\"], \".\"), \">=8.5.0\") }}",
+            "exclude": [
+              "2.7.7"
+            ],
+            "message": "Composer \"2.7.7\" cannot run on PHP {{ options.php }}. Set composer: \"2\" (2.10.2) or a newer exact pin."
+          }
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "PHP webroot",
+        "name": "webroot",
+        "type": "text",
+        "default": ".",
+        "validate": {
+          "valueType": "string",
+          "pattern": "^[A-Za-z0-9._/-]+$",
+          "message": "Webroot must be a path relative to the app root, such as web, or an absolute container path."
+        }
+      }
+    ],
+    "messages": [
+      {
+        "text": "Run 'lando start' inside the new app directory to bring the LAMP stack up."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "lemp",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nprimary: appserver\nrecipe:\n  id: lemp\n  options: {}\n  producer:\n    contentDigest: sha256:69d9c05669bb0d5ba5b3c8d211f05c9f70b821453202d357be420b5c79f175b2\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-lemp\"\n    recipeId: lemp\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  appserver:\n    depends_on: [database]\n    type: \"php:{{ recipe.php }}\"\n    via: fpm\n    webroot: \".\"\n  database:\n    type: mariadb\n  web:\n    backend: appserver\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: nginx\n    webroot: \".\"\ntooling:\n  create-project:\n    args:\n      package:\n        description: \"Composer package to create, for example laravel/laravel.\"\n        required: true\n      version:\n        description: \"Optional Composer version or constraint.\"\n    cmd: lando-create-project\n    description: \"Create a Composer project in the mounted app root.\"\n    flags:\n      no-scripts:\n        boolean: true\n        description: \"Skip the project's Composer hooks and install scripts.\"\n    service: appserver\n  php:\n    cmds: [php]\n    description: \"Run the PHP CLI inside the appserver service.\"\n    service: appserver\n    wrapper: true\n",
+    "options": {
+      "php": {
+        "kind": "enum",
+        "values": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      }
+    },
+    "defaults": {
+      "php": "8.5"
+    },
+    "prompts": [
+      {
+        "message": "PHP version",
+        "name": "php",
+        "type": "select",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "text": "Run 'lando start' inside the new app directory to bring the LEMP stack up."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "joomla",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nprimary: appserver\nrecipe:\n  id: joomla\n  options: {}\n  producer:\n    contentDigest: sha256:9359b8803d05a195524fc31a5ee36f0d499c859cd13c828190799e3e57351c3a\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-joomla\"\n    recipeId: joomla\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  appserver:\n    allowOverride: true\n    composer: \"{{ recipe.composer }}\"\n    depends_on: [database]\n    port: 80\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: \"php:{{ recipe.php }}\"\n    uploadDirs: [images]\n    webroot: \"{{ recipe.webroot }}\"\n  database:\n    type: \"{{ recipe.database }}\"\ntooling:\n  joomla:\n    cmd: [\":php-local\", cli/joomla.php]\n    description: \"Run the Joomla CLI inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  php:\n    cmds: [php]\n    description: \"Run the PHP CLI inside the appserver service.\"\n    service: appserver\n    wrapper: true\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: \"{{ ne(recipe.composer, false) }}\"\n    config:\n      tooling:\n        create-project:\n          args:\n            package:\n              description: \"Composer package to create, for example laravel/laravel.\"\n              required: true\n            version:\n              description: \"Optional Composer version or constraint.\"\n          cmd: lando-create-project\n          description: \"Create a Composer project in the mounted app root.\"\n          flags:\n            no-scripts:\n              boolean: true\n              description: \"Skip the project's Composer hooks and install scripts.\"\n          service: appserver\n",
+    "options": {
+      "php": {
+        "kind": "enum",
+        "values": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      "database": {
+        "kind": "enum",
+        "values": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ]
+      },
+      "composer": {
+        "kind": "enum",
+        "values": [
+          "2",
+          "2.7.7",
+          false
+        ]
+      },
+      "webroot": {
+        "kind": "string",
+        "pattern": "^[A-Za-z0-9._/-]+$"
+      }
+    },
+    "defaults": {
+      "php": "8.5",
+      "database": "mariadb:11.4",
+      "composer": "2",
+      "webroot": "."
+    },
+    "prompts": [
+      {
+        "message": "PHP version",
+        "name": "php",
+        "type": "select",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Database",
+        "name": "database",
+        "type": "select",
+        "default": "mariadb:11.4",
+        "choices": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Composer version",
+        "name": "composer",
+        "type": "select",
+        "default": "2",
+        "choices": [
+          "2",
+          "2.7.7",
+          false
+        ],
+        "constraints": [
+          {
+            "when": "{{ semver.satisfies(join([options.php, \"0\"], \".\"), \">=8.5.0\") }}",
+            "exclude": [
+              "2.7.7"
+            ],
+            "message": "Composer \"2.7.7\" cannot run on PHP {{ options.php }}. Set composer: \"2\" (2.10.2) or a newer exact pin."
+          }
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "PHP webroot",
+        "name": "webroot",
+        "type": "text",
+        "default": ".",
+        "validate": {
+          "valueType": "string",
+          "pattern": "^[A-Za-z0-9._/-]+$",
+          "message": "Webroot must be a path relative to the app root, such as web, or an absolute container path."
+        }
+      }
+    ],
+    "messages": [
+      {
+        "text": "Run 'lando start' inside the new app directory to bring the LAMP stack up."
+      },
+      {
+        "text": "Run 'lando start' inside the new app directory to bring Joomla up."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "drupal",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nprimary: appserver\nrecipe:\n  id: drupal\n  options: {}\n  producer:\n    contentDigest: sha256:3832debbf9e90f1b0d75ae96e9787fcef23f88a3cf925f3769c95a8d30f79455\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-drupal\"\n    recipeId: drupal\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  appserver:\n    build:\n      app:\n        - run: 'lando-drupal-scaffold {{ recipe.drupal }} \"$LANDO_WEBROOT\" --testing={{ recipe.testing }}'\n    composer: \"{{ recipe.composer }}\"\n    depends_on: [database]\n    type: \"php:{{ recipe.php }}\"\n    webroot: \"{{ recipe.webroot }}\"\n  database:\n    type: \"{{ recipe.database }}\"\ntooling:\n  composer:\n    cmds: [composer]\n    description: \"Run Composer inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  dr:\n    cmd: [\":drupal-local\", dr]\n    description: \"Run dr inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  drush:\n    cmd: [\":drupal-local\", drush]\n    description: \"Run Drush inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  phpcbf:\n    cmd: [\":drupal-local\", phpcbf]\n    description: \"Run phpcbf inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  phpcs:\n    cmd: [\":drupal-local\", phpcs]\n    description: \"Run PHP_CodeSniffer inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  phpstan:\n    cmd: [\":drupal-local\", phpstan]\n    description: \"Run PHPStan inside the appserver service.\"\n    service: appserver\n    wrapper: true\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: '{{ eq(recipe.webserver, \"apache\") }}'\n    config:\n      services:\n        appserver:\n          allowOverride: true\n          port: 80\n          routes:\n            - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n          uploadDirs: [\"sites/*/files\"]\n  - when: '{{ eq(recipe.webserver, \"nginx\") }}'\n    config:\n      services:\n        appserver:\n          via: fpm\n        edge:\n          backend: appserver\n          routes:\n            - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n          type: nginx\n          uploadDirs: [\"sites/*/files\"]\n          webroot: \"{{ recipe.webroot }}\"\n  - when: \"{{ recipe.cron }}\"\n    config:\n      services:\n        appserver:\n          environment:\n            DRUSH_OPTIONS_URI: '{{ eq(recipe.webserver, \"nginx\") ? services.edge.url : services.appserver.url }}'\n          schedule:\n            - every: \"@hourly\"\n              name: drupal-cron\n              run: \"cd /app && exec vendor/bin/drush cron\"\n              user: www-data\n  - when: \"{{ recipe.testing }}\"\n    config:\n      services:\n        appserver:\n          depends_on: [database, chrome]\n          environment:\n            BROWSERTEST_OUTPUT_DIRECTORY: '{{ path.resolve(\"/app\", recipe.webroot) }}/sites/simpletest/browser_output'\n            MINK_DRIVER_ARGS_WEBDRIVER: '[\"chrome\", {\"browserName\":\"chrome\",\"goog:chromeOptions\":{\"w3c\":true,\"args\":[\"--headless=new\",\"--disable-gpu\",\"--no-sandbox\"]}}, \"http://chrome:4444\"]'\n            SIMPLETEST_BASE_URL: '{{ eq(recipe.webserver, \"nginx\") ? \"http://edge\" : \"http://appserver\" }}:{{ eq(recipe.webserver, \"nginx\") ? services.edge.port : service.port }}'\n            SIMPLETEST_DB: '{{ startsWith(recipe.database, \"postgres\") ? \"pgsql\" : \"mysql\" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}'\n        chrome:\n          appMount: false\n          healthcheck:\n            command: [/opt/bin/check-grid.sh]\n            intervalSeconds: 5\n            kind: command\n            retries: 24\n          home: false\n          image: selenium/standalone-chromium:155.0-20261010\n          shm_size: 2gb\n          type: compose\n      tooling:\n        phpunit:\n          cmd:\n            - /app/vendor/bin/phpunit\n            - -c\n            - '{{ path.resolve(\"/app\", recipe.webroot) }}/core'\n          description: \"Run Drupal PHPUnit tests as the web server user, from your current directory.\"\n          service: appserver\n          user: www-data\n          wrapper: true\n",
+    "options": {
+      "drupal": {
+        "kind": "enum",
+        "values": [
+          "11",
+          "12"
+        ]
+      },
+      "php": {
+        "kind": "enum",
+        "values": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      "webserver": {
+        "kind": "enum",
+        "values": [
+          "apache",
+          "nginx"
+        ]
+      },
+      "database": {
+        "kind": "enum",
+        "values": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7",
+          "postgres:18",
+          "postgres:19",
+          "postgres:17",
+          "postgres:16"
+        ]
+      },
+      "composer": {
+        "kind": "enum",
+        "values": [
+          "2",
+          "2.7.7"
+        ]
+      },
+      "webroot": {
+        "kind": "string",
+        "pattern": "^[A-Za-z0-9._/-]+$"
+      },
+      "testing": {
+        "kind": "boolean"
+      },
+      "cron": {
+        "kind": "boolean"
+      }
+    },
+    "defaults": {
+      "drupal": "11",
+      "php": "8.5",
+      "webserver": "apache",
+      "database": "mariadb:11.4",
+      "composer": "2",
+      "webroot": "web",
+      "testing": false,
+      "cron": false
+    },
+    "prompts": [
+      {
+        "message": "Drupal major version",
+        "name": "drupal",
+        "type": "select",
+        "default": "11",
+        "choices": [
+          "11",
+          "12"
+        ],
+        "validate": {
+          "valueType": "choice",
+          "message": "Choose a supported Drupal major: 11 or 12."
+        }
+      },
+      {
+        "message": "PHP version",
+        "name": "php",
+        "type": "select",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ],
+        "constraints": [
+          {
+            "when": "{{ or(eq(options.drupal, \"11\"), startsWith(options.drupal, \"11.\")) }}",
+            "exclude": [
+              "8.1",
+              "8.2"
+            ],
+            "message": "Drupal 11 needs PHP 8.3 or newer."
+          },
+          {
+            "when": "{{ or(eq(options.drupal, \"12\"), startsWith(options.drupal, \"12.\")) }}",
+            "exclude": [
+              "8.1",
+              "8.2",
+              "8.3",
+              "8.4"
+            ],
+            "message": "Drupal 12 needs PHP 8.5 or newer."
+          }
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Web server",
+        "name": "webserver",
+        "type": "select",
+        "default": "apache",
+        "choices": [
+          "apache",
+          "nginx"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Database",
+        "name": "database",
+        "type": "select",
+        "default": "mariadb:11.4",
+        "choices": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7",
+          "postgres:18",
+          "postgres:19",
+          "postgres:17",
+          "postgres:16"
+        ],
+        "constraints": [
+          {
+            "when": "{{ or(eq(options.drupal, \"12\"), startsWith(options.drupal, \"12.\")) }}",
+            "exclude": [
+              "postgres:17",
+              "postgres:16"
+            ],
+            "message": "Drupal 12 needs PostgreSQL 18 or newer."
+          }
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Composer version",
+        "name": "composer",
+        "type": "select",
+        "default": "2",
+        "choices": [
+          "2",
+          "2.7.7"
+        ],
+        "constraints": [
+          {
+            "when": "{{ semver.satisfies(join([options.php, \"0\"], \".\"), \">=8.5.0\") }}",
+            "exclude": [
+              "2.7.7"
+            ],
+            "message": "Composer \"2.7.7\" cannot run on PHP {{ options.php }}. Set composer: \"2\" (2.10.2) or a newer exact pin."
+          }
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "PHP webroot (for a new scaffold, use a directory name such as web or docroot)",
+        "name": "webroot",
+        "type": "text",
+        "default": "web",
+        "validate": {
+          "valueType": "string",
+          "pattern": "^[A-Za-z0-9._/-]+$",
+          "message": "Enter a PHP webroot path. For a new scaffold, use one directory name such as web or docroot."
+        }
+      },
+      {
+        "message": "Add PHPUnit and browser testing?",
+        "name": "testing",
+        "type": "confirm",
+        "default": false,
+        "validate": {
+          "valueType": "boolean"
+        }
+      },
+      {
+        "message": "Run Drupal cron every hour?",
+        "name": "cron",
+        "type": "confirm",
+        "default": false,
+        "validate": {
+          "valueType": "boolean"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "text": "Run 'lando start' to start the stack and scaffold Drupal with project-local Drush."
+      },
+      {
+        "text": "lando phpunit cannot run on Drupal 12 yet: Drupal 12 release packages leave out core/tests. Follow https://github.com/lando/v4-preview/issues/3596.",
+        "when": "{{ and(or(eq(options.drupal, \"12\"), startsWith(options.drupal, \"12.\")), options.testing) }}"
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "eleventy",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nprimary: builder\nrecipe:\n  id: eleventy\n  options: {}\n  producer:\n    contentDigest: sha256:67c417552c044d61b0f56ab1ad21ba7c4b0ca21ed28332c67c21c6541853bc7d\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-eleventy\"\n    recipeId: eleventy\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  builder:\n    command: [\":node-install-run\", start]\n    port: 8080\n    type: node:lts\n  web:\n    appMount:\n      target: /app\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: static:nginx\n    webroot: _site\ntooling:\n  eleventy:\n    cmd: [\":node-local\", eleventy]\n    description: \"Run the Eleventy CLI inside the builder service.\"\n    service: builder\n    wrapper: true\n",
+    "options": {},
+    "defaults": {},
+    "prompts": [],
+    "messages": [
+      {
+        "text": "Run 'lando start' inside the new app directory to serve the Eleventy site."
+      }
+    ],
+    "files": [
+      {
+        "src": "templates/package.json.tmpl",
+        "dest": "package.json",
+        "content": "{\n  \"name\": \"{{ app.name }}\",\n  \"private\": true,\n  \"scripts\": {\n    \"start\": \"eleventy --serve --port 8080\",\n    \"build\": \"eleventy\"\n  },\n  \"devDependencies\": {\n    \"@11ty/eleventy\": \"^3.1.2\"\n  }\n}\n"
+      }
+    ]
+  },
+  {
+    "id": "jekyll",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nprimary: builder\nrecipe:\n  id: jekyll\n  options: {}\n  producer:\n    contentDigest: sha256:1297f69ec979999a118e9e5ca2e7c83741d8c95fd6f5e6f975f2a8ea5a68cd44\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-jekyll\"\n    recipeId: jekyll\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  builder:\n    build:\n      artifact:\n        - \"apt-get update && apt-get install -y --no-install-recommends build-essential libssl-dev zlib1g-dev\"\n    command: \"bundle exec jekyll serve --host 0.0.0.0 --port {{ service.port }}\"\n    framework: none\n    port: 4000\n    type: ruby:3.3\n  web:\n    appMount:\n      target: /app\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: static:nginx\n    webroot: _site\ntooling:\n  bundle:\n    cmds: [bundle]\n    description: \"Run Bundler inside the builder service.\"\n    service: builder\n    whenStopped: park\n    wrapper: true\n  jekyll:\n    cmds:\n      - \"bundle exec jekyll\"\n    description: \"Run the Jekyll CLI inside the builder service.\"\n    service: builder\n    whenStopped: park\n    wrapper: true\n",
+    "options": {},
+    "defaults": {},
+    "prompts": [],
+    "messages": [
+      {
+        "text": "Inside the new app directory, create the site and install its gems with 'lando bundle' and 'lando jekyll', which work before the first start, then run 'lando start' to serve the Jekyll site."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "hugo",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nprimary: builder\nrecipe:\n  id: hugo\n  options: {}\n  producer:\n    contentDigest: sha256:537ca547413144ee5021fa7ac01731482b0a75ea289a3b22403530acbae750c7\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-hugo\"\n    recipeId: hugo\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  builder:\n    build:\n      artifact:\n        - \"apt-get update && apt-get install -y --no-install-recommends ca-certificates curl tar gzip && rm -rf /var/lib/apt/lists/*\"\n        - \"set -eu; case \\\"$(dpkg --print-architecture)\\\" in amd64) arch=amd64; checksum=0163f5c3deddac1f494a1629ddc40c65d18de9d5794facd98f7f96ac2c7d8957 ;; arm64) arch=arm64; checksum=c73eaba13738754b50de4d07606670d5c0cd2eaaf2057af657cec9efd3b01876 ;; *) printf '%s\\\\n' 'Unsupported Hugo Linux architecture' >&2; exit 1 ;; esac; archive=\\\"hugo_extended_0.167.0_linux-$arch.tar.gz\\\"; work=\\\"$(mktemp -d)\\\"; trap 'rm -rf \\\"$work\\\"' EXIT; curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 30 \\\"https://github.com/gohugoio/hugo/releases/download/v0.167.0/$archive\\\" -o \\\"$work/$archive\\\"; printf '%s  %s\\\\n' \\\"$checksum\\\" \\\"$work/$archive\\\" | sha256sum --check --strict -; tar -xzf \\\"$work/$archive\\\" -C \\\"$work\\\" hugo; install -m 0755 \\\"$work/hugo\\\" /usr/local/bin/hugo; hugo version\"\n    command: \"hugo server --bind 0.0.0.0 --port {{ service.port }}\"\n    port: 1313\n    type: node:lts\n  web:\n    appMount:\n      target: /app\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: static:nginx\n    webroot: public\ntooling:\n  hugo:\n    cmds: [hugo]\n    description: \"Run the Hugo CLI inside the builder service.\"\n    service: builder\n    wrapper: true\n",
+    "options": {},
+    "defaults": {},
+    "prompts": [],
+    "messages": [
+      {
+        "text": "Run 'lando start' inside the new app directory to serve the Hugo site."
+      }
+    ],
+    "files": [
+      {
+        "src": "assets/hugo.toml.tmpl",
+        "dest": "hugo.toml",
+        "content": "baseURL = '/'\nlocale = 'en-us'\ntitle = '{{ app.name }}'\n"
+      },
+      {
+        "src": "assets/archetypes/default.md",
+        "dest": "archetypes/default.md",
+        "content": "+++\ntitle = '{{ replace .File.ContentBaseName \"-\" \" \" | title }}'\ndate = '{{ .Date }}'\ndraft = false\n+++\n"
+      },
+      {
+        "src": "assets/content/_index.md",
+        "dest": "content/_index.md",
+        "content": "+++\ntitle = 'Welcome'\n+++\n\nYour Hugo site is ready. Add your first post:\n\n`lando hugo new content posts/hello.md`\n"
+      },
+      {
+        "src": "assets/layouts/baseof.html",
+        "dest": "layouts/baseof.html",
+        "content": "<!doctype html>\n<html lang=\"{{ site.Language.Locale }}\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>{{ .Title }} | {{ site.Title }}</title>\n</head>\n<body>\n  <header><a href=\"{{ site.Home.RelPermalink }}\">{{ site.Title }}</a></header>\n  <main>{{ block \"main\" . }}{{ end }}</main>\n</body>\n</html>\n"
+      },
+      {
+        "src": "assets/layouts/home.html",
+        "dest": "layouts/home.html",
+        "content": "<!doctype html>\n<html lang=\"{{ site.Language.Locale }}\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>{{ .Title }} | {{ site.Title }}</title>\n  <style>\n    :root {\n      color-scheme: light dark;\n      --paper: hsl(224 19% 97%);\n      --ink: hsl(224 14% 16%);\n      --text: hsl(224 7% 36%);\n      --pink: #df4090;\n      --accent: color-mix(in srgb, var(--pink) 70%, var(--ink));\n      --rule: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);\n      scrollbar-color: var(--text) var(--paper);\n    }\n    @media (prefers-color-scheme: dark) {\n      :root { --paper: #0f172a; --ink: hsl(224 20% 94%); --text: hsl(224 6% 77%); }\n    }\n    ::selection { color: var(--ink); background: color-mix(in srgb, var(--pink) 25%, var(--paper)); }\n    body {\n      box-sizing: border-box; min-height: 100dvh; margin: 0; padding: 2rem 1.5rem;\n      display: grid; place-items: center; background: var(--paper); color: var(--text);\n      font: 1.125rem/1.6 ui-sans-serif, system-ui, sans-serif; overflow-wrap: anywhere;\n    }\n    main { width: min(100%, 38rem); min-width: 0; }\n    header { max-width: 38rem; margin-inline: auto; text-align: center; text-wrap: balance; }\n    .scene { display: block; width: 100%; fill: var(--ink); margin-inline: auto; }\n    @media (prefers-reduced-motion: no-preference) {\n      .arrive { animation: arrive .6s ease-out; }\n      @keyframes arrive { from { transform: translate(-18px, 8px); } }\n    }\n    p { margin: 0; text-wrap: pretty; }\n    .status { margin-top: .5rem; font-weight: 600; font-variant-numeric: tabular-nums; }\n    h1, h2, strong { color: var(--ink); }\n    h1, h2 { line-height: 1.2; text-wrap: balance; }\n    h1 { margin: .5rem 0 1rem; font-size: clamp(2rem, 8vw, 3rem); letter-spacing: -.04em; }\n    h2 { margin: 0 0 1rem; font-size: 1.5rem; letter-spacing: -.02em; }\n    section { margin-top: 1.5rem; padding-top: 1.5rem; border-top: var(--rule); }\n    code { display: inline-block; max-width: 100%; font: 700 1.125rem/1.6 ui-monospace, monospace; color: var(--accent); }\n    a { color: var(--accent); text-underline-offset: .2em; }\n    a:hover { color: var(--ink); }\n    a:active { text-decoration-thickness: .16em; }\n    a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }\n    section a { display: block; width: fit-content; min-width: 44px; min-height: 44px; box-sizing: border-box; padding-block: .5rem; }\n    section a + a, section li + li { margin-top: .5rem; }\n    @media (max-width: 38rem) { body { padding-inline: 1rem; font-size: 1.0625rem; } }\n    ul { padding-left: 1.5rem; margin: 0; }\n    @media (max-width: 38rem) { header code { display: inline; } }\n    @media (max-height: 32rem) {\n      body { padding-block: 1rem; }\n      .scene { max-width: 16rem; }\n      .status { margin-top: 0; }\n      h1 { font-size: 2rem; margin-block: .5rem; }\n      h2 { margin-bottom: .5rem; }\n      section { margin-top: 1rem; padding-top: 1rem; }\n    }\n  </style>\n</head>\n<body>\n  <main>\n    <header>\n      <svg class=\"scene\" viewBox=\"0 0 640 256\" aria-hidden=\"true\">\n      <g transform=\"rotate(-12 320 128)\">\n        <g stroke=\"currentColor\" fill=\"none\" stroke-opacity=\".55\" stroke-width=\"2\">\n          <path d=\"M24 128a296 88 0 0 1 592 0\" stroke-dasharray=\"6 8\"/>\n          <path d=\"M24 128a296 88 0 0 0 592 0\"/>\n        </g>\n        <circle cx=\"50\" cy=\"164\" r=\"13\" stroke=\"var(--pink)\" stroke-width=\"2\" fill=\"var(--paper)\"/>\n        <circle cx=\"50\" cy=\"164\" r=\"7\" fill=\"var(--pink)\"/>\n        <circle cx=\"370\" cy=\"215\" r=\"5\" fill=\"var(--pink)\"/>\n      </g>\n      <path transform=\"translate(83 79)\" d=\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\"/>\n      <path fill=\"var(--pink)\" transform=\"translate(112 57) scale(.6)\" d=\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\"/>\n      <path transform=\"translate(541 194) scale(.8)\" d=\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\"/>\n      <g transform=\"rotate(-12 320 128)\">\n        <path stroke=\"currentColor\" stroke-width=\"2\" d=\"M44 128H596\"/>\n        <circle cx=\"113\" cy=\"128\" r=\"15\"/>\n        <circle cx=\"187\" cy=\"128\" r=\"32\"/>\n        <path fill=\"var(--paper)\" d=\"M174 105a26 26 0 0 0 26 46q-31 0-26-46\"/>\n        <circle cx=\"465\" cy=\"128\" r=\"42\" fill=\"var(--paper)\" stroke=\"var(--ink)\" stroke-width=\"5\"/>\n        <path d=\"M465 86a42 42 0 0 1 0 84q28-42 0-84\"/>\n        <path d=\"M425 140Q472 123 508 123\" fill=\"none\" stroke=\"var(--pink)\" stroke-width=\"6\"/>\n        <circle cx=\"554\" cy=\"128\" r=\"12\" fill=\"var(--pink)\"/>\n      </g>\n      <g transform=\"translate(249.75 57.75)\">\n        <g class=\"planet arrive\">\n          <circle cx=\"70.25\" cy=\"70.25\" r=\"70.25\" fill=\"var(--paper)\"/>\n          <path fill=\"var(--pink)\" d=\"M70.25,0A70.25,70.25,0,1,0,140.5,70.25,70.34,70.34,0,0,0,70.25,0Zm0,8.92a61.36,61.36,0,0,1,57.46,39.85c-4.53-2.69-13.49-3.54-25-2.58-1.26.1-2.72,1,.06,1.21,3.3.24,8.22,1.31,9.6,4.12,2.68,5.47-7.53,9-11,10.78v0c-.11-.44-.23-.88-.36-1.33A32.11,32.11,0,1,0,39.44,79.12c.13.44.27.87.42,1.31l0,0c-3.83.36-14.33,2.9-15-3.15-.36-3.11,3.19-6.67,5.84-8.66,2.23-1.67.52-1.64-.6-1C19.75,73,12.62,78.62,10.34,83.36A61.32,61.32,0,0,1,70.25,8.92Zm0,122.66A61.34,61.34,0,0,1,12.61,91.25c5.64,3.52,18.62,4,34.94,1.54A32.12,32.12,0,0,0,101.63,76.9c14.91-6.69,25.5-14,28.48-20a61.34,61.34,0,0,1-59.86,74.69Z\"/>\n        </g>\n      </g>\n    </svg>\n      <p class=\"status\">Hugo · {{ site.Title }}</p>\n      <h1>{{ .Title }}</h1>\n      {{ .Content }}\n    </header>\n    <section>\n      <h2>Edit your home page</h2>\n      <p>Change <code>content/_index.md</code> to make this page yours.</p>\n    </section>\n    {{ if site.RegularPages }}\n    <section>\n      <h2>Pages</h2>\n      <ul>\n        {{ range site.RegularPages }}\n        <li><a href=\"{{ .RelPermalink }}\">{{ .Title }}</a></li>\n        {{ end }}\n      </ul>\n    </section>\n    {{ end }}\n  </main>\n</body>\n</html>\n"
+      },
+      {
+        "src": "assets/layouts/single.html",
+        "dest": "layouts/single.html",
+        "content": "{{ define \"main\" }}\n<article>\n  <h1>{{ .Title }}</h1>\n  {{ .Content }}\n</article>\n{{ end }}\n"
+      },
+      {
+        "src": "assets/layouts/list.html",
+        "dest": "layouts/list.html",
+        "content": "{{ define \"main\" }}\n<h1>{{ .Title }}</h1>\n{{ .Content }}\n<ul>\n{{ range .Pages }}\n  <li><a href=\"{{ .RelPermalink }}\">{{ .Title }}</a></li>\n{{ end }}\n</ul>\n{{ end }}\n"
+      }
+    ]
+  },
+  {
+    "id": "wordpress",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nprimary: appserver\nrecipe:\n  id: wordpress\n  options: {}\n  producer:\n    contentDigest: sha256:dfdcca0aaeb5711562dfd06d26193feaa1b73a5337890e6d4115f3a434c8681b\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-wordpress\"\n    recipeId: wordpress\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  appserver:\n    allowOverride: true\n    depends_on: [database]\n    environment:\n      WP_HOME: \"{{ service.url }}\"\n    framework: wordpress\n    port: 80\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: \"php:{{ recipe.php }}\"\n    uploadDirs: [wp-content/uploads]\n  database:\n    type: mariadb\ntooling:\n  create-project:\n    args:\n      package:\n        description: \"Composer package to create, for example laravel/laravel.\"\n        required: true\n      version:\n        description: \"Optional Composer version or constraint.\"\n    cmd: lando-create-project\n    description: \"Create a Composer project in the mounted app root.\"\n    flags:\n      no-scripts:\n        boolean: true\n        description: \"Skip the project's Composer hooks and install scripts.\"\n    service: appserver\n  wp:\n    cmds: [wp]\n    description: \"Run WP-CLI inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  wp-config:\n    cmd: \"printf '%s\\\\n' \\\"define( 'WP_HOME', getenv( 'WP_HOME' ) );\\\" \\\"define( 'WP_SITEURL', getenv( 'WP_HOME' ) );\\\" \\\"define( 'DISABLE_WP_CRON', (bool) getenv( 'DISABLE_WP_CRON' ) );\\\" | wp config create --dbname=\\\"$DB_NAME\\\" --dbuser=\\\"$DB_USER\\\" --dbpass=\\\"$DB_PASSWORD\\\" --dbhost=\\\"$DB_HOST\\\" --extra-php \\\"$@\\\"\"\n    description: \"Create wp-config.php with Lando's database settings and site URL.\"\n    env:\n      DB_HOST: \"database:{{ services.database.port }}\"\n      DB_NAME: \"{{ services.database.creds.database }}\"\n      DB_PASSWORD: \"{{ services.database.creds.password }}\"\n      DB_USER: \"{{ services.database.creds.user }}\"\n    service: appserver\n    wrapper: true\n  wp-install:\n    cmd:\n      - wp\n      - core\n      - install\n      - \"--url={{ services.appserver.url }}\"\n    description: \"Install WordPress at the URL Lando publishes.\"\n    service: appserver\n    wrapper: true\n  wp-replace-url:\n    args:\n      from:\n        description: \"URL the imported database uses.\"\n        required: true\n    cmd:\n      - wp\n      - search-replace\n      - \"{{ args.from }}\"\n      - \"{{ services.appserver.url }}\"\n      - --all-tables\n      - \"--skip-columns=guid\"\n    description: \"Replace an imported site URL with the one Lando publishes.\"\n    service: appserver\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: \"{{ recipe.cron }}\"\n    config:\n      services:\n        appserver:\n          environment:\n            DISABLE_WP_CRON: \"true\"\n          schedule:\n            - every: \"*/5 * * * *\"\n              name: wp-cron\n              run: [wp, cron, event, run, --due-now]\n              user: www-data\n  - when: \"{{ recipe.redis }}\"\n    config:\n      services:\n        appserver:\n          depends_on: [cache]\n          extensions: [redis]\n        cache:\n          type: redis\n",
+    "options": {
+      "php": {
+        "kind": "enum",
+        "values": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      "redis": {
+        "kind": "boolean"
+      },
+      "cron": {
+        "kind": "boolean"
+      }
+    },
+    "defaults": {
+      "php": "8.5",
+      "redis": false,
+      "cron": false
+    },
+    "prompts": [
+      {
+        "message": "PHP version",
+        "name": "php",
+        "type": "select",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Add a Redis cache service?",
+        "name": "redis",
+        "type": "confirm",
+        "default": false,
+        "validate": {
+          "valueType": "boolean"
+        }
+      },
+      {
+        "message": "Run WordPress cron every five minutes?",
+        "name": "cron",
+        "type": "confirm",
+        "default": false,
+        "validate": {
+          "valueType": "boolean"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "text": "Inside the new app directory, run 'lando start', 'lando wp core download', and 'lando wp-config'. Then run 'lando wp-install' with --title, --admin_user, and --admin_email."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "bedrock",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nprimary: appserver\nrecipe:\n  id: bedrock\n  options: {}\n  producer:\n    contentDigest: sha256:134991fb57336023e2906a50cce30e5e14db99aeb1c530eb2beb3a7d8b09b5eb\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-bedrock\"\n    recipeId: bedrock\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  appserver:\n    allowOverride: true\n    depends_on: [database]\n    dotenv:\n      seed: .env.example\n      values:\n        DATABASE_URL: \"\"\n        DB_HOST: \"database:{{ services.database.port }}\"\n        DB_NAME: \"{{ services.database.creds.database }}\"\n        DB_USER: \"{{ services.database.creds.user }}\"\n        WP_ENV: development\n    environment:\n      DB_PASSWORD: \"{{ services.database.creds.password }}\"\n      WP_HOME: \"{{ service.url }}\"\n      WP_SITEURL: \"{{ service.url }}/wp\"\n    framework: wordpress\n    port: 80\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: \"php:{{ recipe.php }}\"\n    uploadDirs: [app/uploads]\n    webroot: web\n  database:\n    type: mariadb\ntooling:\n  create-project:\n    args:\n      package:\n        description: \"Composer package to create, for example laravel/laravel.\"\n        required: true\n      version:\n        description: \"Optional Composer version or constraint.\"\n    cmd: lando-create-project\n    description: \"Create a Composer project in the mounted app root.\"\n    flags:\n      no-scripts:\n        boolean: true\n        description: \"Skip the project's Composer hooks and install scripts.\"\n    service: appserver\n  wp:\n    cmds: [wp]\n    description: \"Run WP-CLI inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  wp-install:\n    cmd:\n      - wp\n      - core\n      - install\n      - \"--url={{ services.appserver.url }}\"\n    description: \"Install WordPress at the URL Lando publishes.\"\n    service: appserver\n    wrapper: true\n  wp-replace-url:\n    args:\n      from:\n        description: \"URL the imported database uses.\"\n        required: true\n    cmd:\n      - wp\n      - search-replace\n      - \"{{ args.from }}\"\n      - \"{{ services.appserver.url }}\"\n      - --all-tables\n      - \"--skip-columns=guid\"\n    description: \"Replace an imported site URL with the one Lando publishes.\"\n    service: appserver\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: \"{{ recipe.cron }}\"\n    config:\n      services:\n        appserver:\n          dotenv:\n            values:\n              DISABLE_WP_CRON: true\n          schedule:\n            - every: \"*/5 * * * *\"\n              name: wp-cron\n              run: [wp, cron, event, run, --due-now]\n              user: www-data\n  - when: \"{{ recipe.redis }}\"\n    config:\n      services:\n        appserver:\n          depends_on: [cache]\n          extensions: [redis]\n        cache:\n          type: redis\n",
+    "options": {
+      "php": {
+        "kind": "enum",
+        "values": [
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      "redis": {
+        "kind": "boolean"
+      },
+      "cron": {
+        "kind": "boolean"
+      }
+    },
+    "defaults": {
+      "php": "8.5",
+      "redis": false,
+      "cron": false
+    },
+    "prompts": [
+      {
+        "message": "PHP version",
+        "name": "php",
+        "type": "select",
+        "default": "8.5",
+        "choices": [
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Add a Redis cache service?",
+        "name": "redis",
+        "type": "confirm",
+        "default": false,
+        "validate": {
+          "valueType": "boolean"
+        }
+      },
+      {
+        "message": "Run WordPress cron every five minutes?",
+        "name": "cron",
+        "type": "confirm",
+        "default": false,
+        "validate": {
+          "valueType": "boolean"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "text": "For a new site, run 'lando create-project roots/bedrock', then 'lando start'. In an existing checkout, run 'lando start', then 'lando composer install'. Then run 'lando wp-install' with --title, --admin_user, and --admin_email."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "laravel",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nprimary: appserver\nrecipe:\n  id: laravel\n  options: {}\n  producer:\n    contentDigest: sha256:52f0f6157a9cb812b1af715593bc8a07496b80514f56f946c29ea6d612a0e016\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-laravel\"\n    recipeId: laravel\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  appserver:\n    allowOverride: true\n    composer: \"{{ recipe.composer }}\"\n    dotenv:\n      seed: .env.example\n      values:\n        DB_CONNECTION: sqlite\n    port: 80\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: \"php:{{ recipe.php }}\"\n    uploadDirs: [storage]\n    webroot: \"{{ recipe.webroot }}\"\n  node:\n    endpoints: []\n    type: node:22\ntooling:\n  artisan:\n    cmd: [\":php-local\", artisan]\n    description: \"Run a Laravel Artisan command inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  create-project:\n    args:\n      package:\n        description: \"Composer package to create, for example laravel/laravel.\"\n        required: true\n      version:\n        description: \"Optional Composer version or constraint.\"\n    cmd: lando-create-project\n    description: \"Create a Composer project in the mounted app root.\"\n    flags:\n      no-scripts:\n        boolean: true\n        description: \"Skip the project's Composer hooks and install scripts.\"\n    service: appserver\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: \"{{ recipe.worker }}\"\n    config:\n      services:\n        worker:\n          command: \"php artisan queue:work\"\n          from: appserver\n          restart: unless-stopped\n  - when: \"{{ recipe.scheduler }}\"\n    config:\n      services:\n        appserver:\n          schedule:\n            - every: \"* * * * *\"\n              name: laravel-scheduler\n              run: [php, /app/artisan, schedule:run]\n              user: www-data\n  - when: '{{ eq(recipe.database, \"sqlite\") }}'\n    config:\n      services:\n        appserver:\n          appMount:\n            target: /app\n          sqlite:\n            path: database/database.sqlite\n  - when: '{{ ne(recipe.database, \"sqlite\") }}'\n    config:\n      services:\n        appserver:\n          depends_on: [database]\n          dotenv:\n            values:\n              DB_CONNECTION: '{{ startsWith(recipe.database, \"postgres:\") ? \"pgsql\" : \"mysql\" }}'\n              DB_DATABASE: \"{{ services.database.creds.database }}\"\n              DB_HOST: database\n              DB_PORT: \"{{ services.database.port }}\"\n              DB_USERNAME: \"{{ services.database.creds.user }}\"\n          environment:\n            DB_PASSWORD: \"{{ services.database.creds.password }}\"\n        database:\n          type: \"{{ recipe.database }}\"\n  - when: \"{{ recipe.redis }}\"\n    config:\n      services:\n        appserver:\n          depends_on: [cache]\n          dotenv:\n            values:\n              REDIS_HOST: cache\n          extensions: [redis]\n        cache:\n          type: redis\n",
+    "options": {
+      "php": {
+        "kind": "enum",
+        "values": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      "database": {
+        "kind": "enum",
+        "values": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "postgres:18",
+          "postgres:19",
+          "postgres:17",
+          "postgres:16",
+          "postgres:15",
+          "sqlite",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ]
+      },
+      "composer": {
+        "kind": "enum",
+        "values": [
+          "2",
+          "2.7.7"
+        ]
+      },
+      "webroot": {
+        "kind": "string",
+        "pattern": "^[A-Za-z0-9._/-]+$"
+      },
+      "redis": {
+        "kind": "boolean"
+      },
+      "worker": {
+        "kind": "boolean"
+      },
+      "scheduler": {
+        "kind": "boolean"
+      }
+    },
+    "defaults": {
+      "php": "8.5",
+      "database": "mariadb:11.4",
+      "composer": "2",
+      "webroot": "public",
+      "redis": false,
+      "worker": false,
+      "scheduler": false
+    },
+    "prompts": [
+      {
+        "message": "PHP version",
+        "name": "php",
+        "type": "select",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Database",
+        "name": "database",
+        "type": "select",
+        "default": "mariadb:11.4",
+        "choices": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "postgres:18",
+          "postgres:19",
+          "postgres:17",
+          "postgres:16",
+          "postgres:15",
+          "sqlite",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Composer version",
+        "name": "composer",
+        "type": "select",
+        "default": "2",
+        "choices": [
+          "2",
+          "2.7.7"
+        ],
+        "constraints": [
+          {
+            "when": "{{ semver.satisfies(join([options.php, \"0\"], \".\"), \">=8.5.0\") }}",
+            "exclude": [
+              "2.7.7"
+            ],
+            "message": "Composer \"2.7.7\" cannot run on PHP {{ options.php }}. Set composer: \"2\" (2.10.2) or a newer exact pin."
+          }
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "PHP webroot",
+        "name": "webroot",
+        "type": "text",
+        "default": "public",
+        "validate": {
+          "valueType": "string",
+          "pattern": "^[A-Za-z0-9._/-]+$",
+          "message": "Webroot must be a path relative to the app root, such as web, or an absolute container path."
+        }
+      },
+      {
+        "message": "Add a Redis cache service?",
+        "name": "redis",
+        "type": "confirm",
+        "default": false,
+        "validate": {
+          "valueType": "boolean"
+        }
+      },
+      {
+        "message": "Add a queue worker service?",
+        "name": "worker",
+        "type": "confirm",
+        "default": false,
+        "validate": {
+          "valueType": "boolean"
+        }
+      },
+      {
+        "message": "Run Laravel's task scheduler every minute?",
+        "name": "scheduler",
+        "type": "confirm",
+        "default": false,
+        "validate": {
+          "valueType": "boolean"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "text": "Run 'lando start' inside the new app directory to bring Laravel up. With a queue worker, run 'lando create-project laravel/laravel' before that start so the worker does not start before the code exists."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "symfony",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nprimary: appserver\nrecipe:\n  id: symfony\n  options: {}\n  producer:\n    contentDigest: sha256:74e805c7b2c5aa3f95b6a85a29f3e675036a062549840675c97db61e77534229\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-symfony\"\n    recipeId: symfony\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  appserver:\n    allowOverride: true\n    composer: \"{{ recipe.composer }}\"\n    depends_on: [database]\n    environment:\n      DATABASE_URL: '{{ services.database.connectionUrl }}?serverVersion={{ split(recipe.database, \":\")[1] }}{{ startsWith(recipe.database, \"postgres:\") ? \"&charset=utf8\" : startsWith(recipe.database, \"mariadb:\") ? \".0-MariaDB&charset=utf8mb4\" : \".0&charset=utf8mb4\" }}'\n    framework: symfony\n    port: 80\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: \"php:{{ recipe.php }}\"\n    webroot: \"{{ recipe.webroot }}\"\n  database:\n    type: \"{{ recipe.database }}\"\ntooling:\n  console:\n    cmd: [\":php-local\", bin/console]\n    description: \"Run the Symfony console inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  create-project:\n    args:\n      package:\n        description: \"Composer package to create, for example laravel/laravel.\"\n        required: true\n      version:\n        description: \"Optional Composer version or constraint.\"\n    cmd: lando-create-project\n    description: \"Create a Composer project in the mounted app root.\"\n    flags:\n      no-scripts:\n        boolean: true\n        description: \"Skip the project's Composer hooks and install scripts.\"\n    service: appserver\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: \"{{ recipe.redis }}\"\n    config:\n      services:\n        appserver:\n          depends_on: [cache]\n          environment:\n            REDIS_URL: \"{{ services.cache.connectionUrl }}\"\n          extensions: [redis]\n        cache:\n          type: redis\n",
+    "options": {
+      "php": {
+        "kind": "enum",
+        "values": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      "database": {
+        "kind": "enum",
+        "values": [
+          "postgres:18",
+          "postgres:19",
+          "postgres:17",
+          "postgres:16",
+          "postgres:15",
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ]
+      },
+      "composer": {
+        "kind": "enum",
+        "values": [
+          "2",
+          "2.7.7"
+        ]
+      },
+      "webroot": {
+        "kind": "string",
+        "pattern": "^[A-Za-z0-9._/-]+$"
+      },
+      "redis": {
+        "kind": "boolean"
+      }
+    },
+    "defaults": {
+      "php": "8.5",
+      "database": "postgres:18",
+      "composer": "2",
+      "webroot": "public",
+      "redis": false
+    },
+    "prompts": [
+      {
+        "message": "PHP version",
+        "name": "php",
+        "type": "select",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Database",
+        "name": "database",
+        "type": "select",
+        "default": "postgres:18",
+        "choices": [
+          "postgres:18",
+          "postgres:19",
+          "postgres:17",
+          "postgres:16",
+          "postgres:15",
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Composer version",
+        "name": "composer",
+        "type": "select",
+        "default": "2",
+        "choices": [
+          "2",
+          "2.7.7"
+        ],
+        "constraints": [
+          {
+            "when": "{{ semver.satisfies(join([options.php, \"0\"], \".\"), \">=8.5.0\") }}",
+            "exclude": [
+              "2.7.7"
+            ],
+            "message": "Composer \"2.7.7\" cannot run on PHP {{ options.php }}. Set composer: \"2\" (2.10.2) or a newer exact pin."
+          }
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "PHP webroot",
+        "name": "webroot",
+        "type": "text",
+        "default": "public",
+        "validate": {
+          "valueType": "string",
+          "pattern": "^[A-Za-z0-9._/-]+$",
+          "message": "Webroot must be a path relative to the app root, such as web, or an absolute container path."
+        }
+      },
+      {
+        "message": "Add a Redis cache service?",
+        "name": "redis",
+        "type": "confirm",
+        "default": false,
+        "validate": {
+          "valueType": "boolean"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "text": "Run 'lando start' inside the new app directory to bring Symfony up."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "backdrop",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nprimary: appserver\nrecipe:\n  id: backdrop\n  options: {}\n  producer:\n    contentDigest: sha256:684c5a0bfcd2183a716166287103da22ce95ea2a904c13edb051513466314198\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-backdrop\"\n    recipeId: backdrop\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  appserver:\n    allowOverride: true\n    composer: \"{{ recipe.composer }}\"\n    depends_on: [database]\n    environment:\n      BACKDROP_SETTINGS: '{\"databases\":{\"default\":{\"default\":{\"driver\":\"mysql\",\"database\":\"{{ services.database.creds.database }}\",\"username\":\"{{ services.database.creds.user }}\",\"password\":\"{{ services.database.creds.password }}\",\"host\":\"database\",\"port\":3306}}}}'\n    port: 80\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: \"php:{{ recipe.php }}\"\n    uploadDirs: [files]\n    webroot: \"{{ recipe.webroot }}\"\n  database:\n    type: \"{{ recipe.database }}\"\ntooling:\n  bee:\n    cmds: [bee]\n    description: \"Run Bee inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  php:\n    cmds: [php]\n    description: \"Run the PHP CLI inside the appserver service.\"\n    service: appserver\n    wrapper: true\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: \"{{ ne(recipe.composer, false) }}\"\n    config:\n      tooling:\n        create-project:\n          args:\n            package:\n              description: \"Composer package to create, for example laravel/laravel.\"\n              required: true\n            version:\n              description: \"Optional Composer version or constraint.\"\n          cmd: lando-create-project\n          description: \"Create a Composer project in the mounted app root.\"\n          flags:\n            no-scripts:\n              boolean: true\n              description: \"Skip the project's Composer hooks and install scripts.\"\n          service: appserver\n",
+    "options": {
+      "php": {
+        "kind": "enum",
+        "values": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      "database": {
+        "kind": "enum",
+        "values": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ]
+      },
+      "composer": {
+        "kind": "enum",
+        "values": [
+          "2",
+          "2.7.7",
+          false
+        ]
+      },
+      "webroot": {
+        "kind": "string",
+        "pattern": "^[A-Za-z0-9._/-]+$"
+      }
+    },
+    "defaults": {
+      "php": "8.5",
+      "database": "mariadb:11.4",
+      "composer": "2",
+      "webroot": "."
+    },
+    "prompts": [
+      {
+        "message": "PHP version",
+        "name": "php",
+        "type": "select",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Database",
+        "name": "database",
+        "type": "select",
+        "default": "mariadb:11.4",
+        "choices": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Composer version",
+        "name": "composer",
+        "type": "select",
+        "default": "2",
+        "choices": [
+          "2",
+          "2.7.7",
+          false
+        ],
+        "constraints": [
+          {
+            "when": "{{ semver.satisfies(join([options.php, \"0\"], \".\"), \">=8.5.0\") }}",
+            "exclude": [
+              "2.7.7"
+            ],
+            "message": "Composer \"2.7.7\" cannot run on PHP {{ options.php }}. Set composer: \"2\" (2.10.2) or a newer exact pin."
+          }
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "PHP webroot",
+        "name": "webroot",
+        "type": "text",
+        "default": ".",
+        "validate": {
+          "valueType": "string",
+          "pattern": "^[A-Za-z0-9._/-]+$",
+          "message": "Webroot must be a path relative to the app root, such as web, or an absolute container path."
+        }
+      }
+    ],
+    "messages": [
+      {
+        "text": "Run 'lando start' inside the new app directory to bring the LAMP stack up."
+      },
+      {
+        "text": "Run 'lando start' inside the new app directory to bring Backdrop up."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "craft",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nprimary: appserver\nrecipe:\n  id: craft\n  options: {}\n  producer:\n    contentDigest: sha256:922fd4cbb52d8b1c621bc00aa68f7ea3ddfd1a6725e30ba1367917290afcc715\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-craft\"\n    recipeId: craft\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  appserver:\n    allowOverride: true\n    composer: \"{{ recipe.composer }}\"\n    depends_on: [database]\n    dotenv:\n      seed: .env.example.dev\n      values:\n        CRAFT_ALLOW_ADMIN_CHANGES: true\n        CRAFT_DB_DATABASE: \"{{ services.database.creds.database }}\"\n        CRAFT_DB_DRIVER: mysql\n        CRAFT_DB_PORT: \"{{ services.database.port }}\"\n        CRAFT_DB_SERVER: database\n        CRAFT_DB_USER: \"{{ services.database.creds.user }}\"\n        CRAFT_DEV_MODE: true\n        CRAFT_DISALLOW_ROBOTS: true\n        CRAFT_ENVIRONMENT: dev\n    environment:\n      CRAFT_DB_PASSWORD: \"{{ services.database.creds.password }}\"\n      PRIMARY_SITE_URL: \"{{ service.url }}\"\n    port: 80\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: \"php:{{ recipe.php }}\"\n    uploadDirs: [cpresources]\n    webroot: \"{{ recipe.webroot }}\"\n  database:\n    type: \"{{ recipe.database }}\"\ntooling:\n  craft:\n    cmd: [\":php-local\", craft]\n    description: \"Run the Craft CLI inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  craft-install:\n    cmd:\n      - :php-local\n      - craft\n      - install\n      - \"--site-url={{ services.appserver.url }}\"\n      - \"--interactive=0\"\n    description: \"Install Craft at the URL Lando publishes.\"\n    service: appserver\n    wrapper: true\n  php:\n    cmds: [php]\n    description: \"Run the PHP CLI inside the appserver service.\"\n    service: appserver\n    wrapper: true\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: \"{{ ne(recipe.composer, false) }}\"\n    config:\n      tooling:\n        create-project:\n          args:\n            package:\n              description: \"Composer package to create, for example laravel/laravel.\"\n              required: true\n            version:\n              description: \"Optional Composer version or constraint.\"\n          cmd: lando-create-project\n          description: \"Create a Composer project in the mounted app root.\"\n          flags:\n            no-scripts:\n              boolean: true\n              description: \"Skip the project's Composer hooks and install scripts.\"\n          service: appserver\n",
+    "options": {
+      "php": {
+        "kind": "enum",
+        "values": [
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      "database": {
+        "kind": "enum",
+        "values": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ]
+      },
+      "composer": {
+        "kind": "enum",
+        "values": [
+          "2",
+          "2.7.7"
+        ]
+      },
+      "webroot": {
+        "kind": "string",
+        "pattern": "^[A-Za-z0-9._/-]+$"
+      }
+    },
+    "defaults": {
+      "php": "8.5",
+      "database": "mariadb:11.4",
+      "composer": "2",
+      "webroot": "web"
+    },
+    "prompts": [
+      {
+        "message": "PHP version",
+        "name": "php",
+        "type": "select",
+        "default": "8.5",
+        "choices": [
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Database",
+        "name": "database",
+        "type": "select",
+        "default": "mariadb:11.4",
+        "choices": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Composer version",
+        "name": "composer",
+        "type": "select",
+        "default": "2",
+        "choices": [
+          "2",
+          "2.7.7"
+        ],
+        "constraints": [
+          {
+            "when": "{{ semver.satisfies(join([options.php, \"0\"], \".\"), \">=8.5.0\") }}",
+            "exclude": [
+              "2.7.7"
+            ],
+            "message": "Composer \"2.7.7\" cannot run on PHP {{ options.php }}. Set composer: \"2\" (2.10.2) or a newer exact pin."
+          }
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "PHP webroot",
+        "name": "webroot",
+        "type": "text",
+        "default": "web",
+        "validate": {
+          "valueType": "string",
+          "pattern": "^[A-Za-z0-9._/-]+$",
+          "message": "Webroot must be a path relative to the app root, such as web, or an absolute container path."
+        }
+      }
+    ],
+    "messages": [
+      {
+        "text": "Run 'lando start' inside the new app directory to bring the LAMP stack up."
+      },
+      {
+        "text": "After start, run 'lando create-project craftcms/craft \"^5\"' and answer Craft's setup prompts. Without a terminal, add --no-scripts, then run 'lando craft-install'."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "node-api",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nprimary: api\nrecipe:\n  id: node-api\n  options: {}\n  producer:\n    contentDigest: sha256:3c7455614097e1a96139730fb2e6e82f8b15d77a18309e8b3071f44b455031de\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-node-api\"\n    recipeId: node-api\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  api:\n    environment:\n      API_FRAMEWORK: \"{{ recipe.framework }}\"\n    port: 3000\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: \"node:{{ recipe.node }}\"\ntooling:\n  node:\n    cmds: [node]\n    description: \"Run Node inside the api service.\"\n    service: api\n    wrapper: true\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: '{{ ne(recipe.database, \"none\") }}'\n    config:\n      services:\n        api:\n          depends_on: [database]\n          environment:\n            DATABASE_URL: \"{{ services.database.connectionUrl }}\"\n        database:\n          type: \"{{ recipe.database }}\"\n",
+    "options": {
+      "node": {
+        "kind": "enum",
+        "values": [
+          "lts",
+          "22",
+          "24",
+          "26"
+        ]
+      },
+      "framework": {
+        "kind": "enum",
+        "values": [
+          "express",
+          "fastify",
+          "hono"
+        ]
+      },
+      "database": {
+        "kind": "enum",
+        "values": [
+          "postgres",
+          "none"
+        ]
+      }
+    },
+    "defaults": {
+      "node": "lts",
+      "framework": "express",
+      "database": "postgres"
+    },
+    "prompts": [
+      {
+        "message": "Node version",
+        "name": "node",
+        "type": "select",
+        "default": "lts",
+        "choices": [
+          "lts",
+          "22",
+          "24",
+          "26"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "API framework",
+        "name": "framework",
+        "type": "select",
+        "default": "express",
+        "choices": [
+          "express",
+          "fastify",
+          "hono"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Database",
+        "name": "database",
+        "type": "select",
+        "default": "postgres",
+        "choices": [
+          "postgres",
+          "none"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "text": "Run 'lando start' inside the new app directory to bring the Node API up."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "mean",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nprimary: api\nrecipe:\n  id: mean\n  options: {}\n  producer:\n    contentDigest: sha256:507872cb6b1ae7eeda2941088bc76d1913295ef7a6317e818906c6515da65c41\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-mean\"\n    recipeId: mean\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  api:\n    command: [\":node-install-run\", start]\n    depends_on: [database]\n    environment:\n      MONGO_URL: \"{{ services.database.connectionUrl }}\"\n    port: 3000\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: \"node:{{ recipe.node }}\"\n  database:\n    type: mongodb\ntooling:\n  node:\n    cmds: [node]\n    description: \"Run Node inside the api service.\"\n    service: api\n    wrapper: true\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: \"{{ recipe.redis }}\"\n    config:\n      services:\n        api:\n          depends_on: [cache]\n          environment:\n            REDIS_URL: \"{{ services.cache.connectionUrl }}\"\n        cache:\n          type: redis\n",
+    "options": {
+      "node": {
+        "kind": "enum",
+        "values": [
+          "lts",
+          "22",
+          "24",
+          "26"
+        ]
+      },
+      "redis": {
+        "kind": "boolean"
+      }
+    },
+    "defaults": {
+      "node": "lts",
+      "redis": false
+    },
+    "prompts": [
+      {
+        "message": "Node version",
+        "name": "node",
+        "type": "select",
+        "default": "lts",
+        "choices": [
+          "lts",
+          "22",
+          "24",
+          "26"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Add a Redis cache service?",
+        "name": "redis",
+        "type": "confirm",
+        "default": false,
+        "validate": {
+          "valueType": "boolean"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "text": "Run 'lando start' inside the new app directory to bring the MEAN stack up."
+      }
+    ],
+    "files": [
+      {
+        "src": "templates/package.json.tmpl",
+        "dest": "package.json",
+        "content": "{\n  \"name\": \"{{ app.name }}\",\n  \"private\": true,\n  \"scripts\": {\n    \"start\": \"node server.js\"\n  },\n  \"dependencies\": {\n    \"express\": \"^4.21.2\"\n  }\n}\n"
+      },
+      {
+        "src": "templates/server.js.tmpl",
+        "dest": "server.js",
+        "content": "\"use strict\";\nconst express = require(\"express\");\n\nconst app = express();\nconst port = Number(process.env.PORT || 3000);\n\napp.get(\"/\", function (req, res) {\n  res.vary(\"Accept\");\n  if (acceptsHtml(req.headers.accept)) return res.type(\"text/html\").send(welcomePage());\n  res.type(\"text/plain\").send(\"Hello from Lando\\n\");\n});\n\nconst server = app.listen(port, function () {\n  console.log(\"Listening on port \" + port);\n});\n\nlet closing = false;\nconst shutdown = function () {\n  if (closing) return;\n  closing = true;\n  server.close(function () { process.exit(0); });\n  setTimeout(function () { process.exit(0); }, 5000).unref();\n};\nprocess.on(\"SIGTERM\", shutdown);\nprocess.on(\"SIGINT\", shutdown);\n\nfunction acceptsHtml(accept = \"\") {\n  // Commas and semicolons inside quoted parameters aren't separators.\n  const ranges = accept.replace(/\"(?:[^\"\\\\]|\\\\.)*\"/g, \"_\");\n  if (ranges.includes('\"')) return false;\n  return ranges.split(\",\").some(function (range) {\n    const [type, ...params] = range.toLowerCase().split(\";\");\n    if (type.trim() !== \"text/html\") return false;\n    return params.every(function (param) {\n      const [name, value] = param.split(\"=\");\n      if (name.trim() !== \"q\") return true;\n      const weight = Number(value);\n      return weight > 0 && weight <= 1;\n    });\n  });\n}\n\nfunction welcomePage() {\n  return \"<!doctype html>\\n<html lang=\\\"en\\\">\\n<head>\\n  <meta charset=\\\"utf-8\\\">\\n  <meta name=\\\"viewport\\\" content=\\\"width=device-width, initial-scale=1\\\">\\n  <title>Hello from Lando</title>\\n  <style>\\n    :root {\\n      color-scheme: light dark;\\n      --paper: hsl(224 19% 97%);\\n      --ink: hsl(224 14% 16%);\\n      --text: hsl(224 7% 36%);\\n      --pink: #df4090;\\n      --accent: color-mix(in srgb, var(--pink) 70%, var(--ink));\\n      --rule: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);\\n      scrollbar-color: var(--text) var(--paper);\\n    }\\n    @media (prefers-color-scheme: dark) {\\n      :root { --paper: #0f172a; --ink: hsl(224 20% 94%); --text: hsl(224 6% 77%); }\\n    }\\n    ::selection { color: var(--ink); background: color-mix(in srgb, var(--pink) 25%, var(--paper)); }\\n    body {\\n      box-sizing: border-box; min-height: 100dvh; margin: 0; padding: 2rem 1.5rem;\\n      display: grid; place-items: center; background: var(--paper); color: var(--text);\\n      font: 1.125rem/1.6 ui-sans-serif, system-ui, sans-serif; overflow-wrap: anywhere;\\n    }\\n    main { width: min(100%, 38rem); min-width: 0; }\\n    header { max-width: 38rem; margin-inline: auto; text-align: center; text-wrap: balance; }\\n    .scene { display: block; width: 100%; fill: var(--ink); margin-inline: auto; }\\n    @media (prefers-reduced-motion: no-preference) {\\n      .arrive { animation: arrive .6s ease-out; }\\n      @keyframes arrive { from { transform: translate(-18px, 8px); } }\\n    }\\n    p { margin: 0; text-wrap: pretty; }\\n    .status { margin-top: .5rem; font-weight: 600; font-variant-numeric: tabular-nums; }\\n    h1, h2, strong { color: var(--ink); }\\n    h1, h2 { line-height: 1.2; text-wrap: balance; }\\n    h1 { margin: .5rem 0 1rem; font-size: clamp(2rem, 8vw, 3rem); letter-spacing: -.04em; }\\n    h2 { margin: 0 0 1rem; font-size: 1.5rem; letter-spacing: -.02em; }\\n    section { margin-top: 1.5rem; padding-top: 1.5rem; border-top: var(--rule); }\\n    code { display: inline-block; max-width: 100%; font: 700 1.125rem/1.6 ui-monospace, monospace; color: var(--accent); }\\n    a { color: var(--accent); text-underline-offset: .2em; }\\n    a:hover { color: var(--ink); }\\n    a:active { text-decoration-thickness: .16em; }\\n    a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }\\n    section a { display: block; width: fit-content; min-width: 44px; min-height: 44px; box-sizing: border-box; padding-block: .5rem; }\\n    section a + a, section li + li { margin-top: .5rem; }\\n    @media (max-width: 38rem) { body { padding-inline: 1rem; font-size: 1.0625rem; } }\\n    \\n    @media (max-height: 32rem) {\\n      body { padding-block: 1rem; }\\n      .scene { max-width: 16rem; }\\n      .status { margin-top: 0; }\\n      h1 { font-size: 2rem; margin-block: .5rem; }\\n      h2 { margin-bottom: .5rem; }\\n      section { margin-top: 1rem; padding-top: 1rem; }\\n    }\\n  </style>\\n</head>\\n<body>\\n  <main>\\n    <header>\\n      <svg class=\\\"scene\\\" viewBox=\\\"0 0 640 256\\\" aria-hidden=\\\"true\\\">\\n      <g transform=\\\"rotate(-12 320 128)\\\">\\n        <g stroke=\\\"currentColor\\\" fill=\\\"none\\\" stroke-opacity=\\\".55\\\" stroke-width=\\\"2\\\">\\n          <path d=\\\"M24 128a296 88 0 0 1 592 0\\\" stroke-dasharray=\\\"6 8\\\"/>\\n          <path d=\\\"M24 128a296 88 0 0 0 592 0\\\"/>\\n        </g>\\n        <circle cx=\\\"50\\\" cy=\\\"164\\\" r=\\\"13\\\" stroke=\\\"var(--pink)\\\" stroke-width=\\\"2\\\" fill=\\\"var(--paper)\\\"/>\\n        <circle cx=\\\"50\\\" cy=\\\"164\\\" r=\\\"7\\\" fill=\\\"var(--pink)\\\"/>\\n        <circle cx=\\\"370\\\" cy=\\\"215\\\" r=\\\"5\\\" fill=\\\"var(--pink)\\\"/>\\n      </g>\\n      <path transform=\\\"translate(83 79)\\\" d=\\\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\\\"/>\\n      <path fill=\\\"var(--pink)\\\" transform=\\\"translate(112 57) scale(.6)\\\" d=\\\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\\\"/>\\n      <path transform=\\\"translate(541 194) scale(.8)\\\" d=\\\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\\\"/>\\n      <g transform=\\\"rotate(-12 320 128)\\\">\\n        <path stroke=\\\"currentColor\\\" stroke-width=\\\"2\\\" d=\\\"M44 128H596\\\"/>\\n        <circle cx=\\\"113\\\" cy=\\\"128\\\" r=\\\"15\\\"/>\\n        <circle cx=\\\"187\\\" cy=\\\"128\\\" r=\\\"32\\\"/>\\n        <path fill=\\\"var(--paper)\\\" d=\\\"M174 105a26 26 0 0 0 26 46q-31 0-26-46\\\"/>\\n        <circle cx=\\\"465\\\" cy=\\\"128\\\" r=\\\"42\\\" fill=\\\"var(--paper)\\\" stroke=\\\"var(--ink)\\\" stroke-width=\\\"5\\\"/>\\n        <path d=\\\"M465 86a42 42 0 0 1 0 84q28-42 0-84\\\"/>\\n        <path d=\\\"M425 140Q472 123 508 123\\\" fill=\\\"none\\\" stroke=\\\"var(--pink)\\\" stroke-width=\\\"6\\\"/>\\n        <circle cx=\\\"554\\\" cy=\\\"128\\\" r=\\\"12\\\" fill=\\\"var(--pink)\\\"/>\\n      </g>\\n      <g transform=\\\"translate(249.75 57.75)\\\">\\n        <g class=\\\"planet arrive\\\">\\n          <circle cx=\\\"70.25\\\" cy=\\\"70.25\\\" r=\\\"70.25\\\" fill=\\\"var(--paper)\\\"/>\\n          <path fill=\\\"var(--pink)\\\" d=\\\"M70.25,0A70.25,70.25,0,1,0,140.5,70.25,70.34,70.34,0,0,0,70.25,0Zm0,8.92a61.36,61.36,0,0,1,57.46,39.85c-4.53-2.69-13.49-3.54-25-2.58-1.26.1-2.72,1,.06,1.21,3.3.24,8.22,1.31,9.6,4.12,2.68,5.47-7.53,9-11,10.78v0c-.11-.44-.23-.88-.36-1.33A32.11,32.11,0,1,0,39.44,79.12c.13.44.27.87.42,1.31l0,0c-3.83.36-14.33,2.9-15-3.15-.36-3.11,3.19-6.67,5.84-8.66,2.23-1.67.52-1.64-.6-1C19.75,73,12.62,78.62,10.34,83.36A61.32,61.32,0,0,1,70.25,8.92Zm0,122.66A61.34,61.34,0,0,1,12.61,91.25c5.64,3.52,18.62,4,34.94,1.54A32.12,32.12,0,0,0,101.63,76.9c14.91-6.69,25.5-14,28.48-20a61.34,61.34,0,0,1-59.86,74.69Z\\\"/>\\n        </g>\\n      </g>\\n    </svg>\\n      <p class=\\\"status\\\">MEAN starter</p>\\n      <h1>Hello from Lando</h1>\\n      <p>Your Express server is serving this page.</p>\\n    </header>\\n    <section>\\n      <h2>Make it yours</h2>\\n      <p>Edit <code>server.js</code> to change this page. Run <code>lando restart</code> in your project directory, then reload the page.</p>\\n    </section>\\n  </main>\\n</body>\\n</html>\\n\";\n}\n"
+      }
+    ]
+  },
+  {
+    "id": "django",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nrecipe:\n  id: django\n  options: {}\n  producer:\n    contentDigest: sha256:7d5d37d78fd7bfbc2ab711fd761f4880875bbfbb5ca410645e2bbaf371ec1bfe\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-django\"\n    recipeId: django\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  cache:\n    type: redis\n  web:\n    depends_on: [cache]\n    environment:\n      DATABASE_URL: \"{{ services.database.connectionUrl }}\"\n      REDIS_URL: \"{{ services.cache.connectionUrl }}\"\n    framework: django\n    port: 8000\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: python:3.12\ntooling:\n  django:\n    cmds:\n      - \"python manage.py\"\n    description: \"Run the Django management script inside the web service.\"\n    service: web\n    wrapper: true\n  pip:\n    cmds:\n      - \"python -m pip\"\n    description: \"Run pip in the shared Python environment.\"\n    service: web\n    wrapper: true\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: \"{{ recipe.celery }}\"\n    config:\n      services:\n        worker:\n          command: \"celery -A config worker --loglevel=info\"\n          from: web\n          restart: unless-stopped\n  - when: '{{ eq(recipe.database, \"postgres\") }}'\n    config:\n      services:\n        database:\n          type: postgres\n        web:\n          depends_on: [database, cache]\n  - when: '{{ eq(recipe.database, \"sqlite\") }}'\n    config:\n      services:\n        web:\n          appMount:\n            target: /app\n          environment:\n            DATABASE_URL: sqlite:////app/db.sqlite3\n          sqlite:\n            path: db.sqlite3\n",
+    "options": {
+      "database": {
+        "kind": "enum",
+        "values": [
+          "postgres",
+          "sqlite"
+        ]
+      },
+      "celery": {
+        "kind": "boolean"
+      }
+    },
+    "defaults": {
+      "database": "postgres",
+      "celery": false
+    },
+    "prompts": [
+      {
+        "message": "Database",
+        "name": "database",
+        "type": "select",
+        "default": "postgres",
+        "choices": [
+          "postgres",
+          "sqlite"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Add a Celery worker service?",
+        "name": "celery",
+        "type": "confirm",
+        "default": false,
+        "validate": {
+          "valueType": "boolean"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "text": "Run 'lando start' inside the new app directory to start the containers. With Celery, install Django with 'lando pip' before that start so the worker stays down until the project exists. Once Django is installed, run 'lando django runserver 0.0.0.0:8000' to serve the app."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "drupal-cms",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nprimary: appserver\nrecipe:\n  id: drupal-cms\n  options: {}\n  producer:\n    contentDigest: sha256:772245e127925008f93f9b9c9e53f107559fa0db3f9c85aabd2891850a8f39d1\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-drupal-cms\"\n    recipeId: drupal-cms\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  appserver:\n    build:\n      app:\n        - run: 'lando-drupal-cms-scaffold \"$LANDO_WEBROOT\" --testing={{ recipe.testing }}'\n      artifact:\n        - run: \"apt-get update && apt-get install -y --no-install-recommends git\"\n          user: root\n    composer: \"{{ recipe.composer }}\"\n    depends_on: [database]\n    environment:\n      LANDO_DRUPAL_CMS_DB_URL: '{{ startsWith(recipe.database, \"postgres\") ? \"pgsql\" : \"mysql\" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}'\n    type: \"php:{{ recipe.php }}\"\n    webroot: \"{{ recipe.webroot }}\"\n  database:\n    type: \"{{ recipe.database }}\"\ntooling:\n  composer:\n    cmds: [composer]\n    description: \"Run Composer inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  dr:\n    cmd: [\":drupal-local\", dr]\n    description: \"Run dr inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  drupal-cms-install:\n    arguments: false\n    cmd: |-\n      lando_root=$(pwd -P) && lando_public=\"$LANDO_WEBROOT/sites/default/files\" && case \"$lando_public\" in \"$lando_root\"/*) : ;; *) echo \"Drupal public files must be inside the project.\" >&2; exit 1 ;; esac && test \"$(realpath -m -- \"$lando_public\")\" = \"$lando_public\" || { echo \"Drupal public files path must not contain a symlink or escape the project.\" >&2; exit 1; } && lando_path=$lando_public && while test \"$lando_path\" != \"$lando_root\"; do test ! -L \"$lando_path\" || { echo \"Drupal public files path must not contain a symlink: $lando_path\" >&2; exit 1; }; lando_path=$(dirname -- \"$lando_path\"); done && mkdir -p -- \"$lando_public\" && vendor/bin/drush site:install recipes/drupal_cms_starter --db-url=\"$LANDO_DRUPAL_CMS_DB_URL\" -y && vendor/bin/drush php:eval 'if (!\\Drupal::service(\"file.htaccess_writer\")->write(\"public://\", FALSE)) { throw new \\RuntimeException(\"Could not protect the Drupal public files directory.\"); }' && if test \"$LANDO_HOST_OS\" = win32; then\n        lando_mount_owner=$(stat -c %u:%g -- \"$lando_root\") || { echo \"Drupal app mount owner could not be read.\" >&2; exit 1; }\n        case \"$lando_mount_owner\" in *[!0-9:]*|:*|*:|*:*:*) echo \"Drupal app mount has invalid uid:gid ownership.\" >&2; exit 1;; esac\n        lando_mount_uid=$(printf \"%s\" \"$lando_mount_owner\" | cut -d: -f1)\n        lando_mount_gid=$(printf \"%s\" \"$lando_mount_owner\" | cut -d: -f2)\n        if test \"$lando_mount_uid\" -ne 0 && test \"$lando_mount_gid\" -ne 0; then\n          lando_worker_user=$APACHE_RUN_USER\n          test -n \"$lando_worker_user\" || lando_worker_user=www-data\n          lando_worker_group=$APACHE_RUN_GROUP\n          test -n \"$lando_worker_group\" || lando_worker_group=www-data\n          lando_worker_uid=$(id -u \"$lando_worker_user\") || { echo \"Drupal PHP worker user is unavailable.\" >&2; exit 1; }\n          lando_worker_gid=$(getent group \"$lando_worker_group\" | cut -d: -f3)\n          test -n \"$lando_worker_gid\" || { echo \"Drupal PHP worker group is unavailable.\" >&2; exit 1; }\n          if test \"$lando_worker_user\" = www-data && test \"$lando_worker_group\" = www-data; then\n            test \"$lando_worker_uid:$lando_worker_gid\" = \"$lando_mount_owner\" || { echo \"Drupal PHP worker does not own the Windows app mount.\" >&2; exit 1; }\n          fi\n          chown -hR -P -- \"$lando_worker_user:$lando_worker_group\" \"$lando_public\"\n        fi\n      fi && :\n    description: \"Install Drupal CMS 2 with the drupal_cms_starter recipe, replacing any existing site database.\"\n    destructive: true\n    dir: /app\n    service: appserver\n  drush:\n    cmd: [\":drupal-local\", drush]\n    description: \"Run Drush inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  phpcbf:\n    cmd: [\":drupal-local\", phpcbf]\n    description: \"Run phpcbf inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  phpcs:\n    cmd: [\":drupal-local\", phpcs]\n    description: \"Run PHP_CodeSniffer inside the appserver service.\"\n    service: appserver\n    wrapper: true\n  phpstan:\n    cmd: [\":drupal-local\", phpstan]\n    description: \"Run PHPStan inside the appserver service.\"\n    service: appserver\n    wrapper: true\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: '{{ eq(recipe.webserver, \"apache\") }}'\n    config:\n      services:\n        appserver:\n          allowOverride: true\n          port: 80\n          routes:\n            - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n          uploadDirs: [\"sites/*/files\"]\n  - when: '{{ eq(recipe.webserver, \"nginx\") }}'\n    config:\n      services:\n        appserver:\n          via: fpm\n        edge:\n          backend: appserver\n          routes:\n            - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n          type: nginx\n          uploadDirs: [\"sites/*/files\"]\n          webroot: \"{{ recipe.webroot }}\"\n  - when: \"{{ recipe.cron }}\"\n    config:\n      services:\n        appserver:\n          environment:\n            DRUSH_OPTIONS_URI: '{{ eq(recipe.webserver, \"nginx\") ? services.edge.url : services.appserver.url }}'\n          schedule:\n            - every: \"@hourly\"\n              name: drupal-cron\n              run: \"cd /app && exec vendor/bin/drush cron\"\n              user: www-data\n  - when: \"{{ recipe.testing }}\"\n    config:\n      services:\n        appserver:\n          depends_on: [database, chrome]\n          environment:\n            BROWSERTEST_OUTPUT_DIRECTORY: '{{ path.resolve(\"/app\", recipe.webroot) }}/sites/simpletest/browser_output'\n            MINK_DRIVER_ARGS_WEBDRIVER: '[\"chrome\", {\"browserName\":\"chrome\",\"goog:chromeOptions\":{\"w3c\":true,\"args\":[\"--headless=new\",\"--disable-gpu\",\"--no-sandbox\"]}}, \"http://chrome:4444\"]'\n            SIMPLETEST_BASE_URL: '{{ eq(recipe.webserver, \"nginx\") ? \"http://edge\" : \"http://appserver\" }}:{{ eq(recipe.webserver, \"nginx\") ? services.edge.port : service.port }}'\n            SIMPLETEST_DB: '{{ startsWith(recipe.database, \"postgres\") ? \"pgsql\" : \"mysql\" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}'\n        chrome:\n          appMount: false\n          healthcheck:\n            command: [/opt/bin/check-grid.sh]\n            intervalSeconds: 5\n            kind: command\n            retries: 24\n          home: false\n          image: selenium/standalone-chromium:155.0-20261010\n          shm_size: 2gb\n          type: compose\n      tooling:\n        phpunit:\n          cmd:\n            - /app/vendor/bin/phpunit\n            - -c\n            - '{{ path.resolve(\"/app\", recipe.webroot) }}/core'\n          description: \"Run Drupal PHPUnit tests as the web server user, from your current directory.\"\n          service: appserver\n          user: www-data\n          wrapper: true\n",
+    "options": {
+      "php": {
+        "kind": "enum",
+        "values": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      "webserver": {
+        "kind": "enum",
+        "values": [
+          "apache",
+          "nginx"
+        ]
+      },
+      "database": {
+        "kind": "enum",
+        "values": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7",
+          "postgres:18",
+          "postgres:19",
+          "postgres:17",
+          "postgres:16"
+        ]
+      },
+      "composer": {
+        "kind": "enum",
+        "values": [
+          "2",
+          "2.7.7"
+        ]
+      },
+      "webroot": {
+        "kind": "string",
+        "pattern": "^[A-Za-z0-9._/-]+$"
+      },
+      "testing": {
+        "kind": "boolean"
+      },
+      "cron": {
+        "kind": "boolean"
+      }
+    },
+    "defaults": {
+      "php": "8.5",
+      "webserver": "apache",
+      "database": "mariadb:11.4",
+      "composer": "2",
+      "webroot": "web",
+      "testing": false,
+      "cron": false
+    },
+    "prompts": [
+      {
+        "message": "PHP version",
+        "name": "php",
+        "type": "select",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Web server",
+        "name": "webserver",
+        "type": "select",
+        "default": "apache",
+        "choices": [
+          "apache",
+          "nginx"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Database",
+        "name": "database",
+        "type": "select",
+        "default": "mariadb:11.4",
+        "choices": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7",
+          "postgres:18",
+          "postgres:19",
+          "postgres:17",
+          "postgres:16"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Composer version",
+        "name": "composer",
+        "type": "select",
+        "default": "2",
+        "choices": [
+          "2",
+          "2.7.7"
+        ],
+        "constraints": [
+          {
+            "when": "{{ semver.satisfies(join([options.php, \"0\"], \".\"), \">=8.5.0\") }}",
+            "exclude": [
+              "2.7.7"
+            ],
+            "message": "Composer \"2.7.7\" cannot run on PHP {{ options.php }}. Set composer: \"2\" (2.10.2) or a newer exact pin."
+          }
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "PHP webroot (for a new scaffold, use a directory name such as web or docroot)",
+        "name": "webroot",
+        "type": "text",
+        "default": "web",
+        "validate": {
+          "valueType": "string",
+          "pattern": "^[A-Za-z0-9._/-]+$",
+          "message": "Enter a PHP webroot path. For a new scaffold, use one directory name such as web or docroot."
+        }
+      },
+      {
+        "message": "Add PHPUnit and browser testing?",
+        "name": "testing",
+        "type": "confirm",
+        "default": false,
+        "validate": {
+          "valueType": "boolean"
+        }
+      },
+      {
+        "message": "Run Drupal cron every hour?",
+        "name": "cron",
+        "type": "confirm",
+        "default": false,
+        "validate": {
+          "valueType": "boolean"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "text": "Run 'lando start' to scaffold Drupal CMS, then install with 'lando drupal-cms-install'."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "drupal-contrib",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nevents:\n  post-start:\n    - task: drupal-contrib-sync\nlando: \"^4\"\nname: lando-native-name-marker\nprimary: appserver\nrecipe:\n  id: drupal-contrib\n  options: {}\n  producer:\n    contentDigest: sha256:5a7b0485280c00fd0f1bf9ccfc8194b22b92edd3a5b708e3627508a42415fe5a\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-drupal-contrib\"\n    recipeId: drupal-contrib\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  appserver:\n    appMount:\n      target: \"/app/web/{{ recipe.type }}s/custom/{{ recipe.project }}\"\n    composer: \"{{ recipe.composer }}\"\n    depends_on: [database, chrome]\n    environment:\n      BROWSERTEST_OUTPUT_DIRECTORY: /app/web/sites/simpletest/browser_output\n      MINK_DRIVER_ARGS_WEBDRIVER: '[\"chrome\", {\"browserName\":\"chrome\",\"goog:chromeOptions\":{\"w3c\":true,\"args\":[\"--headless=new\",\"--disable-gpu\",\"--no-sandbox\"]}}, \"http://chrome:4444\"]'\n      SIMPLETEST_BASE_URL: '{{ eq(recipe.webserver, \"nginx\") ? \"http://edge\" : \"http://appserver\" }}:{{ eq(recipe.webserver, \"nginx\") ? services.edge.port : service.port }}'\n      SIMPLETEST_DB: '{{ startsWith(recipe.database, \"postgres\") ? \"pgsql\" : \"mysql\" }}://{{ url.encodeComponent(services.database.creds.user) }}:{{ url.encodeComponent(services.database.creds.password) }}@database:{{ services.database.port }}/{{ url.encodeComponent(services.database.creds.database) }}'\n    mounts: [site:/app]\n    type: \"php:{{ recipe.php }}\"\n    webroot: /app/web\n    working_dir: /app\n  chrome:\n    appMount: false\n    healthcheck:\n      command: [/opt/bin/check-grid.sh]\n      intervalSeconds: 5\n      kind: command\n      retries: 24\n    home: false\n    image: selenium/standalone-chromium:155.0-20261010\n    shm_size: 2gb\n    type: compose\n  database:\n    type: \"{{ recipe.database }}\"\ntooling:\n  composer:\n    cmds: [composer]\n    description: \"Run Composer for the scaffolded Drupal site in /app.\"\n    dir: /app\n    service: appserver\n    wrapper: true\n  dr:\n    cmd: [\":drupal-local\", dr]\n    description: \"Run dr for the scaffolded Drupal site in /app.\"\n    dir: /app\n    service: appserver\n    wrapper: true\n  drupal-contrib-sync:\n    arguments: false\n    cmd:\n      - lando-drupal-contrib-sync\n      - \"{{ recipe.type }}\"\n      - \"{{ recipe.project }}\"\n      - \"{{ recipe.drupal }}\"\n    description: \"Build or update the Drupal site in /app to match .lando.yml and the extension's composer.json.\"\n    dir: /app\n    service: appserver\n  drush:\n    cmd: [\":drupal-local\", drush]\n    description: \"Run Drush for the scaffolded Drupal site in /app.\"\n    dir: /app\n    service: appserver\n    wrapper: true\n  phpcbf:\n    cmd: [\":drupal-local\", phpcbf]\n    description: \"Run phpcbf with Drupal Coder from your current directory.\"\n    service: appserver\n    wrapper: true\n  phpcs:\n    cmd: [\":drupal-local\", phpcs]\n    description: \"Run PHP_CodeSniffer with Drupal Coder from your current directory.\"\n    service: appserver\n    wrapper: true\n  phpstan:\n    cmd: [\":drupal-local\", phpstan]\n    description: \"Run PHPStan from your current directory.\"\n    service: appserver\n    wrapper: true\n  phpunit:\n    cmd: [/app/vendor/bin/phpunit, -c, /app/web/core]\n    description: \"Run Drupal PHPUnit tests as the web server user, from your current directory.\"\n    service: appserver\n    user: www-data\n    wrapper: true\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: '{{ eq(recipe.webserver, \"apache\") }}'\n    config:\n      services:\n        appserver:\n          allowOverride: true\n          port: 80\n          routes:\n            - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n          uploadDirs: [\"sites/*/files\"]\n  - when: '{{ eq(recipe.webserver, \"nginx\") }}'\n    config:\n      services:\n        appserver:\n          via: fpm\n        edge:\n          appMount:\n            target: \"/app/web/{{ recipe.type }}s/custom/{{ recipe.project }}\"\n          backend: appserver\n          mounts: [site:/app:ro]\n          routes:\n            - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n          type: nginx\n          uploadDirs: [\"sites/*/files\"]\n          webroot: /app/web\n",
+    "options": {
+      "project": {
+        "kind": "string",
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "type": {
+        "kind": "enum",
+        "values": [
+          "module",
+          "theme",
+          "profile"
+        ]
+      },
+      "drupal": {
+        "kind": "string",
+        "pattern": "^[0-9]+(\\.[0-9]+)?$"
+      },
+      "php": {
+        "kind": "enum",
+        "values": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      "webserver": {
+        "kind": "enum",
+        "values": [
+          "apache",
+          "nginx"
+        ]
+      },
+      "database": {
+        "kind": "enum",
+        "values": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7",
+          "postgres:18",
+          "postgres:19",
+          "postgres:17",
+          "postgres:16"
+        ]
+      },
+      "composer": {
+        "kind": "enum",
+        "values": [
+          "2",
+          "2.7.7"
+        ]
+      }
+    },
+    "defaults": {
+      "project": "example",
+      "type": "module",
+      "drupal": "11",
+      "php": "8.5",
+      "webserver": "apache",
+      "database": "mariadb:11.4",
+      "composer": "2"
+    },
+    "prompts": [
+      {
+        "message": "Extension machine name",
+        "name": "project",
+        "type": "text",
+        "default": "example",
+        "validate": {
+          "valueType": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "message": "Machine name must match the root *.info.yml, such as my_module."
+        }
+      },
+      {
+        "message": "Extension type",
+        "name": "type",
+        "type": "select",
+        "default": "module",
+        "choices": [
+          "module",
+          "theme",
+          "profile"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Drupal version (major, or major.minor such as 11.4)",
+        "name": "drupal",
+        "type": "text",
+        "default": "11",
+        "validate": {
+          "valueType": "string",
+          "pattern": "^[0-9]+(\\.[0-9]+)?$",
+          "message": "Enter a Drupal version as major or major.minor, such as 11 or 11.4."
+        }
+      },
+      {
+        "message": "PHP version",
+        "name": "php",
+        "type": "select",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ],
+        "constraints": [
+          {
+            "when": "{{ or(eq(options.drupal, \"11\"), startsWith(options.drupal, \"11.\")) }}",
+            "exclude": [
+              "8.1",
+              "8.2"
+            ],
+            "message": "Drupal 11 needs PHP 8.3 or newer."
+          },
+          {
+            "when": "{{ or(eq(options.drupal, \"12\"), startsWith(options.drupal, \"12.\")) }}",
+            "exclude": [
+              "8.1",
+              "8.2",
+              "8.3",
+              "8.4"
+            ],
+            "message": "Drupal 12 needs PHP 8.5 or newer."
+          }
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Web server",
+        "name": "webserver",
+        "type": "select",
+        "default": "apache",
+        "choices": [
+          "apache",
+          "nginx"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Database",
+        "name": "database",
+        "type": "select",
+        "default": "mariadb:11.4",
+        "choices": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7",
+          "postgres:18",
+          "postgres:19",
+          "postgres:17",
+          "postgres:16"
+        ],
+        "constraints": [
+          {
+            "when": "{{ or(eq(options.drupal, \"12\"), startsWith(options.drupal, \"12.\")) }}",
+            "exclude": [
+              "postgres:17",
+              "postgres:16"
+            ],
+            "message": "Drupal 12 needs PostgreSQL 18 or newer."
+          }
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Composer version",
+        "name": "composer",
+        "type": "select",
+        "default": "2",
+        "choices": [
+          "2",
+          "2.7.7"
+        ],
+        "constraints": [
+          {
+            "when": "{{ semver.satisfies(join([options.php, \"0\"], \".\"), \">=8.5.0\") }}",
+            "exclude": [
+              "2.7.7"
+            ],
+            "message": "Composer \"2.7.7\" cannot run on PHP {{ options.php }}. Set composer: \"2\" (2.10.2) or a newer exact pin."
+          }
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "text": "lando phpunit cannot run on Drupal 12 yet: Drupal 12 release packages leave out core/tests. Follow https://github.com/lando/v4-preview/issues/3596.",
+        "when": "{{ or(eq(options.drupal, \"12\"), startsWith(options.drupal, \"12.\")) }}"
+      },
+      {
+        "text": "Run 'lando start' from the extension root. The first start builds the Drupal site around your extension, which takes a few minutes."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "wordpress-plugin",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nevents:\n  post-start:\n    - task: wordpress-plugin-sync\nlando: \"^4\"\nname: lando-native-name-marker\nprimary: appserver\nrecipe:\n  id: wordpress-plugin\n  options: {}\n  producer:\n    contentDigest: sha256:ffd1fe07e9e3a00a0c51f6ea06a2cd18777888d2d78027ae4a0a91d17b654c5c\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-wordpress-plugin\"\n    recipeId: wordpress-plugin\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  appserver:\n    appMount:\n      target: \"/app/wp-content/{{ recipe.type }}s/{{ recipe.slug }}\"\n    composer: \"{{ recipe.composer }}\"\n    depends_on: [database]\n    environment:\n      LANDO_SITE_URL: \"{{ services.appserver.url }}\"\n      WORDPRESS_DB_HOST: \"database:{{ services.database.port }}\"\n      WORDPRESS_DB_IDENTITY: \"{{ recipe.database }}\"\n      WORDPRESS_DB_NAME: \"{{ services.database.creds.database }}\"\n      WORDPRESS_DB_PASSWORD: \"{{ services.database.creds.password }}\"\n      WORDPRESS_DB_USER: \"{{ services.database.creds.user }}\"\n    framework: wordpress\n    mounts: [site:/app]\n    type: \"php:{{ recipe.php }}\"\n    webroot: /app\n    working_dir: /app\n  database:\n    type: \"{{ recipe.database }}\"\ntooling:\n  phpunit:\n    cmd: [\":php-local\", phpunit]\n    description: \"Run PHPUnit from your current directory using the checkout's phpunit.xml.dist.\"\n    service: appserver\n    wrapper: true\n  wordpress-plugin-sync:\n    arguments: false\n    cmd:\n      - /run/lando/helper/engines/lando-container-helper\n      - wordpress-plugin-sync\n      - \"{{ recipe.type }}\"\n      - \"{{ recipe.slug }}\"\n      - \"{{ recipe.wordpress }}\"\n    description: \"Build or update the WordPress site in /app to match .lando.yml and the plugin or theme checkout.\"\n    dir: /app\n    service: appserver\n  wp:\n    cmds: [wp]\n    description: \"Run WP-CLI for the WordPress site in /app.\"\n    dir: /app\n    service: appserver\n    wrapper: true\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: '{{ eq(recipe.webserver, \"apache\") }}'\n    config:\n      services:\n        appserver:\n          allowOverride: true\n          port: 80\n          routes:\n            - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n          uploadDirs: [wp-content/uploads]\n  - when: '{{ eq(recipe.webserver, \"nginx\") }}'\n    config:\n      services:\n        appserver:\n          environment:\n            LANDO_SITE_URL: \"{{ services.edge.url }}\"\n          via: fpm\n        edge:\n          appMount:\n            target: \"/app/wp-content/{{ recipe.type }}s/{{ recipe.slug }}\"\n          backend: appserver\n          mounts: [site:/app:ro]\n          routes:\n            - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n          type: nginx\n          uploadDirs: [wp-content/uploads]\n          webroot: /app\n",
+    "options": {
+      "slug": {
+        "kind": "string",
+        "pattern": "^[a-z][a-z0-9_-]*$"
+      },
+      "type": {
+        "kind": "enum",
+        "values": [
+          "plugin",
+          "theme"
+        ]
+      },
+      "wordpress": {
+        "kind": "string",
+        "pattern": "^(latest|[0-9]+(?:\\.[0-9]+){0,2})$"
+      },
+      "php": {
+        "kind": "enum",
+        "values": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ]
+      },
+      "webserver": {
+        "kind": "enum",
+        "values": [
+          "apache",
+          "nginx"
+        ]
+      },
+      "database": {
+        "kind": "enum",
+        "values": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ]
+      },
+      "composer": {
+        "kind": "enum",
+        "values": [
+          "2",
+          "2.7.7"
+        ]
+      }
+    },
+    "defaults": {
+      "slug": "example",
+      "type": "plugin",
+      "wordpress": "latest",
+      "php": "8.5",
+      "webserver": "apache",
+      "database": "mariadb:11.4",
+      "composer": "2"
+    },
+    "prompts": [
+      {
+        "message": "Plugin or theme slug",
+        "name": "slug",
+        "type": "text",
+        "default": "example",
+        "validate": {
+          "valueType": "string",
+          "pattern": "^[a-z][a-z0-9_-]*$",
+          "message": "Slug must match the plugin or theme directory, such as my-plugin."
+        }
+      },
+      {
+        "message": "Extension type",
+        "name": "type",
+        "type": "select",
+        "default": "plugin",
+        "choices": [
+          "plugin",
+          "theme"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "WordPress version",
+        "name": "wordpress",
+        "type": "text",
+        "default": "latest",
+        "validate": {
+          "valueType": "string",
+          "pattern": "^(latest|[0-9]+(?:\\.[0-9]+){0,2})$"
+        }
+      },
+      {
+        "message": "PHP version",
+        "name": "php",
+        "type": "select",
+        "default": "8.5",
+        "choices": [
+          "8.1",
+          "8.2",
+          "8.3",
+          "8.4",
+          "8.5",
+          "8.6"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Web server",
+        "name": "webserver",
+        "type": "select",
+        "default": "apache",
+        "choices": [
+          "apache",
+          "nginx"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Database",
+        "name": "database",
+        "type": "select",
+        "default": "mariadb:11.4",
+        "choices": [
+          "mariadb:11.4",
+          "mariadb:11.8",
+          "mariadb:10.11",
+          "mysql:8.0",
+          "mysql:8.4",
+          "mysql:9.7"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      },
+      {
+        "message": "Composer version",
+        "name": "composer",
+        "type": "select",
+        "default": "2",
+        "choices": [
+          "2",
+          "2.7.7"
+        ],
+        "constraints": [
+          {
+            "when": "{{ semver.satisfies(join([options.php, \"0\"], \".\"), \">=8.5.0\") }}",
+            "exclude": [
+              "2.7.7"
+            ],
+            "message": "Composer \"2.7.7\" cannot run on PHP {{ options.php }}. Set composer: \"2\" (2.10.2) or a newer exact pin."
+          }
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "text": "Run 'lando start' from the plugin or theme root. The first start downloads WordPress, which takes a few minutes. When WordPress is installed, wordpress-plugin-sync prints the generated admin password."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "fastapi",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nrecipe:\n  id: fastapi\n  options: {}\n  producer:\n    contentDigest: sha256:be588f57ff5dd35908d78eab0028bc89af4b5afde2ee1794e788c59494000638\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-fastapi\"\n    recipeId: fastapi\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  cache:\n    type: redis\n  database:\n    type: postgres\n  web:\n    depends_on: [database, cache]\n    framework: fastapi\n    port: 8000\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: python:3.12\ntooling:\n  pip:\n    cmds: [pip]\n    description: \"Run pip inside the web service.\"\n    service: web\n    wrapper: true\n  uvicorn:\n    cmds: [uvicorn]\n    description: \"Run uvicorn inside the web service.\"\n    service: web\n    wrapper: true\n",
+    "options": {},
+    "defaults": {},
+    "prompts": [],
+    "messages": [
+      {
+        "text": "Run 'lando start' inside the new app directory to bring FastAPI up."
+      }
+    ],
+    "files": []
+  },
+  {
+    "id": "rails",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nrecipe:\n  id: rails\n  options: {}\n  producer:\n    contentDigest: sha256:d56b7de996d46b0a98ab1d9550b4173c30f169d5b10d934b0fdd4e28edd23a77\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-rails\"\n    recipeId: rails\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  cache:\n    type: redis\n  web:\n    build:\n      artifact:\n        - \"apt-get update && apt-get install -y --no-install-recommends build-essential git libpq-dev libyaml-dev\"\n        - \"gem install rails --no-document\"\n    depends_on: [cache]\n    environment:\n      RAILS_LOG_TO_STDOUT: \"true\"\n      REDIS_URL: \"{{ services.cache.connectionUrl }}\"\n    framework: rails\n    port: 3000\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: ruby:3.3\n    webroot: public\ntooling:\n  bundle:\n    cmds: [bundle]\n    description: \"Run Bundler inside the web service.\"\n    service: web\n    wrapper: true\n  rails:\n    cmds: [rails]\n    description: \"Run the Rails CLI inside the web service.\"\n    service: web\n    wrapper: true\n  rake:\n    cmd: [\":ruby-local\", rake]\n    description: \"Run Rake inside the web service.\"\n    service: web\n    wrapper: true\n\n# Edit the recipe options above to switch these entries on or off at the next start.\n# Matching entries override the settings above them.\nvariants:\n  - when: '{{ eq(recipe.database, \"postgres\") }}'\n    config:\n      services:\n        database:\n          creds:\n            database: app_development\n          type: postgres\n        web:\n          depends_on: [database, cache]\n          environment:\n            PGHOST: database\n            PGPASSWORD: \"{{ services.database.creds.password }}\"\n            PGPORT: \"{{ services.database.port }}\"\n            PGUSER: \"{{ services.database.creds.user }}\"\n  - when: '{{ eq(recipe.database, \"sqlite\") }}'\n    config:\n      services:\n        web:\n          appMount:\n            target: /app\n          sqlite:\n            path: storage/development.sqlite3\n",
+    "options": {
+      "database": {
+        "kind": "enum",
+        "values": [
+          "postgres",
+          "sqlite"
+        ]
+      }
+    },
+    "defaults": {
+      "database": "postgres"
+    },
+    "prompts": [
+      {
+        "message": "Database",
+        "name": "database",
+        "type": "select",
+        "default": "postgres",
+        "choices": [
+          "postgres",
+          "sqlite"
+        ],
+        "validate": {
+          "valueType": "choice"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "text": "Run 'lando start' inside the new app directory to start the containers. Once Rails is installed, run 'lando rails server -b 0.0.0.0' to serve the app."
+      }
+    ],
+    "files": [
+      {
+        "src": "assets/Gemfile",
+        "dest": "Gemfile",
+        "content": "source \"https://rubygems.org\"\n"
+      }
+    ]
+  },
+  {
+    "id": "node-ts",
+    "source": "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\nlando: \"^4\"\nname: lando-native-name-marker\nrecipe:\n  id: node-ts\n  options: {}\n  producer:\n    contentDigest: sha256:92de813763e1d26ddc38436d10ef4ff87a1c48f96f4498b3a5bc440e9b3feb45\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-node-ts\"\n    recipeId: node-ts\n    sourceKind: bundled\n  version: 0.1.0\nservices:\n  web:\n    environment:\n      LOG_LEVEL: '{{ default(env.LOG_LEVEL, \"info\") }}'\n    routes:\n      - hostname: \"{{ app.name }}.{{ router.defaultDomain }}\"\n    type: 'node:{{ default(env.LANDO_NODE_VERSION, \"lts\") }}'\n",
+    "options": {},
+    "defaults": {},
+    "prompts": [],
+    "messages": [
+      {
+        "text": "Open the generated Landofile to customize its environment expressions before running 'lando start'."
+      }
+    ],
+    "files": []
+  }
+]

@@ -1,0 +1,28 @@
+namespace trust
+
+pub struct EnvironmentRead { pub name: str, pub item: ApprovalItem }
+
+fn environment_exempt(name: str) -> bool {
+    match name {
+        "USER" | "LOGNAME" | "HOME" | "UID" | "GID" | "LANG" | "LC_ALL" | "TZ" | "PWD" | "SHELL" | "TERM" |
+        "CI" | "CI_PIPELINE_ID" | "CI_JOB_ID" | "CI_COMMIT_SHA" | "GITHUB_RUN_ID" | "GITHUB_RUN_NUMBER" |
+        "GITHUB_RUN_ATTEMPT" | "GITHUB_SHA" => true,
+        _ => false,
+    }
+}
+
+pub fn environment_grants(present_names: Set<str>, reads: Vec<EnvironmentRead>) -> Vec<ProjectGrant> {
+    let present = present_names.items_view()
+    let any = for name in present { if !environment_exempt(name) { break true } } else { false }
+    let seen = Set.new<str>()
+    let grants: Vec<ProjectGrant> = []
+    for read in reads {
+        let name = read.name.clone()
+        if !(if name == "*" { any } else { !environment_exempt(name) && present_names.contains(name) }) ||
+            !seen.insert(name.clone()) { continue }
+        let grant = ProjectGrant { scope: "environment:$name", first: exposure_digest(.Str(name.clone())), item: read.item.clone() }
+        if name == "*" { return [grant] }
+        grants.push(grant)
+    }
+    grants
+}

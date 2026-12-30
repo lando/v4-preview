@@ -119,6 +119,31 @@ def create_case(destination, options, machine_name, binaries):
         assert all(row == rows[0] for row in rows[1:]), (args, rows)
 
 
+def named_fastapi_case(native: Path) -> None:
+    answer = json.loads((ROOT / "acceptance/oracle/init-fastapi-child.json").read_bytes())
+    expected = answer["stdout"]
+    body = json.loads(expected)["result"]["preview"]["landofile"].encode()
+    receipts: set[str] = set()
+    for _ in range(2):
+        fixture = Fixture()
+        with fixture as folder:
+            app = Path(folder) / "project"
+            app.mkdir()
+            args = ["init", "child", "--recipe=fastapi", "--yes", "--format=json"]
+            proc = fixture.run(native, app, args)
+            assert (proc.returncode, proc.stderr) == (answer["code"], answer["stderr"].encode()), proc
+            receipt_id = json.loads(proc.stdout)["result"]["receipt"]["id"]
+            assert UUID(receipt_id).version == 4 and str(UUID(receipt_id)) == receipt_id
+            assert receipt_id not in receipts
+            receipts.add(receipt_id)
+            actual = proc.stdout.decode().replace(receipt_id, "<UUIDv4>", 1).replace(str(app), "<PROJECT>", 1)
+            assert actual == expected
+            assert snapshot(app) == {
+                "child": (answer["modes"]["child"], None),
+                "child/.lando.yml": (answer["modes"]["child/.lando.yml"], body),
+            }
+
+
 def native_controls(native):
     fixture = Fixture()
     with fixture as folder:
@@ -149,7 +174,7 @@ def native_controls(native):
         for args in (
             create + ["--add"], create + ["--trust"], create + ["--start"],
             create[:2] + ["../sample-module"] + create[3:],
-            init[:1] + ["child"] + init[2:], init + ["--recipe=./fastapi"],
+            init + ["--recipe=./fastapi"],
         ):
             invoke(fixture, native, app, args, 2)
             assert snapshot(app) == {}
@@ -194,5 +219,7 @@ if __name__ == "__main__":
     native_controls(native)
     if oracle:
         assert not os.listdir("/tmp")
+    else:
+        named_fastapi_case(native)
     scope = "exact compiled comparisons" if oracle else "native fixtures"
     print(f"8 stock init/repeat and 3 Drupal create/dry-run {scope} plus refusal and collision controls passed")

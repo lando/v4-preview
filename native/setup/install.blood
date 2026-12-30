@@ -1,0 +1,439 @@
+namespace setup
+
+pub struct PrivateStage {
+    priv root: str
+    priv bin: str
+}
+
+pub struct VerifiedBundle {
+    pub version: str
+    pub digest: str
+    priv stage: PrivateStage
+}
+
+pub struct PublishedRuntime {
+    priv backup: Option<str>
+    priv stage_root: str
+}
+
+fn remove_tree_quiet(path: str) needs { std.sys.Fs } {
+    let removed: Option<()> = try { std.sys.Fs.remove_tree(path.clone())?; .Some(()) } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    let _ = removed
+}
+
+fn remove_quiet(path: str) needs { std.sys.Fs } {
+    let removed: Option<()> = try { std.sys.Fs.remove(path.clone())?; .Some(()) } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    let _ = removed
+}
+
+pub fn create_private_stage(paths: state.Paths, label: str) -> Result<PrivateStage, Failure>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let _ = ensure_owned_directory(paths.runtime_dir.clone(), 493)?
+    let nonce = "${std.sys.Process.pid()}-${std.sys.Clock.wall().ns}"
+    let root = state.join_for(.Linux, [paths.runtime_dir.clone(), ".stage-${label}-${nonce}"])
+    match try std.sys.Fs.create_dir_mode(root.clone(), 448) {
+        .Ok(_) => {},
+        .Err(_) => return .Err(extract_failure("Could not create an exclusive staging directory.", "Verify the Lando runtime directory is writable.")),
+    }
+    errdefer remove_tree_quiet(root.clone())
+    let info = match try std.sys.Fs.lstat(root.clone()) {
+        .Ok(info) => info,
+        .Err(_) => return .Err(extract_failure("Staging directory could not be inspected.", "Check permissions on the Lando runtime directory.")),
+    }
+    if !(info.kind is .Dir) || (info.mode & 63u16) != 0 {
+        return .Err(extract_failure("Staging directory is not owner-only.", "Remove the unsafe staging entry and retry."))
+    }
+    let bin = state.join_for(.Linux, [root.clone(), "bin"])
+    match try std.sys.Fs.create_dir_mode(bin.clone(), 493) {
+        .Ok(_) => {},
+        .Err(_) => return .Err(extract_failure("Could not create the runtime bin staging directory.", "Verify the Lando runtime directory is writable.")),
+    }
+    .Ok(PrivateStage { root, bin })
+}
+
+fn copy_file(src: str, dst: str, mode: u32) -> Result<(), Failure> needs { std.sys.Fs } {
+    let bytes = match try std.sys.Fs.read(src.clone()) {
+        .Ok(bytes) => bytes,
+        .Err(_) => return .Err(extract_failure("Could not read an extracted runtime file.", "Retry `lando setup`.")),
+    }
+    let fd = match try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(dst.clone()), .CreateNew, mode) {
+        .Ok(fd) => fd,
+        .Err(_) => return .Err(extract_failure("Could not write a staged runtime file.", "Verify the runtime directory is writable.")),
+    }
+    let write = try std.sys.Fs.write_all(fd, bytes.view_of())
+    let _ = try std.sys.Fs.close(move fd)
+    if write is .Err {
+        return .Err(extract_failure("Could not finish writing a staged runtime file.", "Check free disk space and retry."))
+    }
+    .Ok(())
+}
+
+fn copy_tree(src: str, dst: str, depth: u64) -> Result<(), Failure> needs { std.sys.Fs } {
+    if depth > 64 { return .Err(extract_failure("Runtime bundle tree is too deep.", "The runtime bundle appears unsafe.")) }
+    let entries = match try std.sys.Fs.list(src.clone()) {
+        .Ok(entries) => entries,
+        .Err(_) => return .Err(extract_failure("Could not list an extracted runtime directory.", "Retry `lando setup`.")),
+    }
+    for entry in entries {
+        let from = state.join_for(.Linux, [src.clone(), entry.name.clone()])
+        let to = state.join_for(.Linux, [dst.clone(), entry.name.clone()])
+        let info = match try std.sys.Fs.lstat(from.clone()) {
+            .Ok(info) => info,
+            .Err(_) => return .Err(extract_failure("Could not inspect an extracted runtime entry.", "Retry `lando setup`.")),
+        }
+        match info.kind {
+            .Dir => {
+                match try std.sys.Fs.create_dir_mode(to.clone(), 493) {
+                    .Ok(_) => {},
+                    .Err(_) => return .Err(extract_failure("Could not create a staged runtime directory.", "Verify the runtime directory is writable.")),
+                }
+                match copy_tree(from.clone(), to, depth + 1) {
+                    .Ok(_) => {},
+                    .Err(error) => return .Err(error),
+                }
+            },
+            .File => {
+                let mode = if (info.mode & 73u16) != 0 { 493u32 } else { 420u32 }
+                match copy_file(from.clone(), to, mode) {
+                    .Ok(_) => {},
+                    .Err(error) => return .Err(error),
+                }
+            },
+            _ => return .Err(extract_failure("Runtime bundle contains a link or special file.", "The runtime bundle appears unsafe.")),
+        }
+    }
+    .Ok(())
+}
+
+fn write_stage_file(path: str, content: str, mode: u32) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path.clone()), .CreateNew, mode) {
+        .Ok(fd) => {
+            let written = try std.sys.Fs.write_all(fd, std.bytes.of_str(content))
+            let _ = try std.sys.Fs.close(move fd)
+            written is .Ok
+        },
+        .Err(_) => false,
+    }
+}
+
+fn acquire_failure(error: acquire.Failure) -> Failure {
+    let message = match error {
+        .ChecksumMismatch | .FetchFailed(fetch.Failure.Checksum) => "Runtime bundle SHA-256 mismatch.",
+        .FetchFailed(fetch.Failure.SizeMismatch) => "Runtime bundle size mismatch.",
+        .FetchFailed(fetch.Failure.Cancelled) => "The runtime bundle download was cancelled.",
+        .FetchFailed(fetch.Failure.Status(code)) => "Could not download the runtime bundle (HTTP $code).",
+        .FetchFailed(fetch.Failure.CertificateInvalid) => "The runtime bundle server certificate is not trusted.",
+        .ExtractFailed => "Runtime bundle extraction failed.",
+        _ => "Could not acquire the runtime bundle.",
+    }
+    match error {
+        .ChecksumMismatch | .FetchFailed(fetch.Failure.Checksum) | .FetchFailed(fetch.Failure.SizeMismatch) =>
+            bundle_checksum(message, "Retry `lando setup`; report the release artifact URL and observed checksum."),
+        _ => extract_failure(message, "Check network access and the release artifact, then rerun `lando setup`."),
+    }
+}
+
+// Acquires the verified archive through the shared source store, copies its verified
+// tree into this operation's private stage while the snapshot lease is still held,
+// and keeps no caller-visible handle to unverified archive bytes.
+pub fn acquire_candidate(pin: BundlePin, paths: state.Paths, deadline_ms: u64) -> Result<VerifiedBundle, Failure>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost, acquire.Sources } {
+    let stage = create_private_stage(paths.clone(), "candidate")?
+    errdefer remove_tree_quiet(stage.root.clone())
+    let input = acquire.Input {
+        store: acquire.Store {
+            user_cache_root: paths.roots.user_cache_root.clone(),
+            user_data_root: paths.roots.user_data_root.clone(),
+        },
+        url: pin.url.clone(),
+        sha256: pin.sha256.clone(),
+        control: fetch.Control { deadline_ms },
+        offline: false,
+    }
+    let snapshot = match try acquire.Sources.archive(input) {
+        .Ok(value) => value,
+        .Err(error) => return .Err(acquire_failure(error)),
+    }
+    defer acquire.Sources.release(move snapshot)
+    let bundle_root = state.join_for(.Linux, [snapshot.root.clone(), "bin"])
+    let bin_lstat = match try std.sys.Fs.lstat(bundle_root.clone()) {
+        .Ok(info) => info,
+        .Err(_) => return .Err(extract_failure("Runtime bundle is missing its bin directory.", "Retry `lando setup` with the pinned artifact.")),
+    }
+    if !(bin_lstat.kind is .Dir) || bin_lstat.kind is .Symlink {
+        return .Err(extract_failure("Runtime bundle bin entry is not a real directory.", "The runtime bundle appears unsafe."))
+    }
+    match copy_tree(bundle_root, stage.bin.clone(), 0) {
+        .Ok(_) => {},
+        .Err(error) => return .Err(error),
+    }
+    let podman = state.join_for(.Linux, [stage.bin.clone(), "podman"])
+    let podman_lstat = match try std.sys.Fs.lstat(podman.clone()) {
+        .Ok(info) => info,
+        .Err(_) => return .Err(extract_failure("Runtime bundle is missing the podman entrypoint.", "Retry `lando setup` with the pinned artifact.")),
+    }
+    if !(podman_lstat.kind is .File) || (podman_lstat.mode & 73u16) == 0 {
+        return .Err(extract_failure("Runtime bundle podman entrypoint is not executable.", "Retry `lando setup` with the pinned artifact."))
+    }
+    let marker = state.join_for(.Linux, [stage.bin.clone(), ".runtime-installed-version"])
+    if !write_stage_file(marker, RUNTIME_VERSION.clone(), 420) {
+        return .Err(extract_failure("Could not record the installed runtime version.", "Verify the Lando runtime directory is writable."))
+    }
+    .Ok(VerifiedBundle { version: RUNTIME_VERSION.clone(), digest: pin.sha256.clone(), stage })
+}
+
+pub fn publish_candidate(bundle: VerifiedBundle, paths: state.Paths) -> Result<PublishedRuntime, Failure>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    errdefer remove_tree_quiet(bundle.stage.root.clone())
+    let backup = state.join_for(.Linux, [paths.runtime_dir.clone(), "bin.previous-${std.sys.Process.pid()}-${std.sys.Clock.wall().ns}"])
+    let had_old = match try std.sys.Fs.lstat(paths.runtime_bin_dir.clone()) {
+        .Ok(info) => {
+            if !(info.kind is .Dir) || info.kind is .Symlink {
+                return .Err(extract_failure("The installed runtime directory is not a real directory.", "Remove the unsafe runtime path and retry `lando setup`."))
+            }
+            true
+        },
+        .Err(error) => if error.kind is .NotFound { false } else {
+            return .Err(extract_failure("Could not inspect the installed runtime directory.", "Check permissions on the Lando runtime directory."))
+        },
+    }
+    if had_old {
+        match try std.sys.Fs.rename(paths.runtime_bin_dir.clone(), backup.clone()) {
+            .Ok(_) => {},
+            .Err(_) => return .Err(extract_failure("Could not stage the previous runtime installation.", "Verify the Lando runtime directory is writable.")),
+        }
+    }
+    errdefer {
+        if had_old { let _ = try std.sys.Fs.rename(backup.clone(), paths.runtime_bin_dir.clone()) }
+    }
+    match try std.sys.Fs.rename(bundle.stage.bin.clone(), paths.runtime_bin_dir.clone()) {
+        .Ok(_) => {},
+        .Err(_) => return .Err(extract_failure("Could not publish the new runtime installation.", "Retry `lando setup`.")),
+    }
+    .Ok(PublishedRuntime {
+        backup: if had_old { .Some(backup) } else { .None },
+        stage_root: bundle.stage.root.clone(),
+    })
+}
+
+pub fn commit_publish(published: PublishedRuntime) needs { std.sys.Fs } {
+    if published.backup is .Some(backup) { remove_tree_quiet(backup) }
+    remove_tree_quiet(published.stage_root.clone())
+}
+
+pub fn rollback_publish(published: PublishedRuntime, paths: state.Paths) -> bool needs { std.sys.Fs } {
+    remove_tree_quiet(paths.runtime_bin_dir.clone())
+    let restored = if published.backup is .Some(backup) {
+        match try std.sys.Fs.rename(backup.clone(), paths.runtime_bin_dir.clone()) {
+            .Ok(_) => true,
+            .Err(_) => false,
+        }
+    } else {
+        true
+    }
+    remove_tree_quiet(published.stage_root.clone())
+    restored
+}
+
+fn write_containers_conf(paths: state.Paths) -> Result<(), Failure> needs { std.sys.Fs, state.StateHost } {
+    let _ = ensure_owned_directory(paths.runtime_config_dir.clone(), 493)?
+    let containers_dir = state.join_for(.Linux, [paths.runtime_config_dir.clone(), "containers"])
+    let _ = ensure_owned_directory(containers_dir.clone(), 493)?
+    let bin = paths.runtime_bin_dir.clone()
+    let body = "[containers]\n"
+    body.push("init_path = \"$bin/catatonit\"\n")
+    body.push("cgroups = \"no-conmon\"\n")
+    body.push("log_driver = \"k8s-file\"\n")
+    body.push("[engine]\n")
+    body.push("cgroup_manager = \"cgroupfs\"\n")
+    body.push("events_logger = \"file\"\n")
+    body.push("healthcheck_events = false\n")
+    body.push("helper_binaries_dir = [\"$bin\"]\n")
+    body.push("conmon_path = [\"$bin/conmon\"]\n")
+    body.push("runtime = \"crun\"\n")
+    body.push("[engine.runtimes]\n")
+    body.push("crun = [\"$bin/crun\"]\n")
+    body.push("[network]\n")
+    body.push("default_host_ips = [\"127.0.0.1\", \"::1\"]\n")
+    publish_owned(paths.runtime_config_dir.clone(), 493, "containers.conf",
+        std.bytes.of_str(body), 384)?
+    let policy = "{\n  \"default\": [\n    {\n      \"type\": \"insecureAcceptAnything\"\n    }\n  ],\n  \"transports\": {\n    \"docker-daemon\": {\n      \"\": [\n        {\n          \"type\": \"insecureAcceptAnything\"\n        }\n      ]\n    }\n  }\n}\n"
+    publish_owned(containers_dir, 493, "policy.json", std.bytes.of_str(policy), 384)?
+    publish_owned(paths.runtime_config_dir.clone(), 493, "registries.conf",
+        std.bytes.of_str("unqualified-search-registries = [\"docker.io\"]\n"), 384)?
+    let shim = "#!/bin/sh\nwhile [ \"$#\" -gt 0 ]; do\n  case \"$1\" in\n    --)\n      shift\n      break\n      ;;\n    --scope|--user|--system|--quiet|-q|--collect|--wait|--remain-after-exit|--no-block|--pipe|--pty|--same-dir)\n      shift\n      ;;\n    --unit|--slice|--uid|--gid|--description|--property|-p|--service-type|--working-directory|--setenv)\n      shift\n      if [ \"$#\" -gt 0 ]; then\n        shift\n      fi\n      ;;\n    --unit=*|--slice=*|--uid=*|--gid=*|--description=*|--property=*|--service-type=*|--working-directory=*|--setenv=*)\n      shift\n      ;;\n    -*)\n      shift\n      ;;\n    *)\n      break\n      ;;\n  esac\ndone\nexec \"$@\"\n"
+    publish_owned(paths.runtime_bin_dir.clone(), 493, "systemd-run", std.bytes.of_str(shim), 493)?
+    .Ok(())
+}
+
+fn podman_version(paths: state.Paths) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let podman = state.join_for(.Linux, [paths.runtime_bin_dir.clone(), "podman"])
+    let args = Vec.new<str>()
+    args.push("--version")
+    match run_capture(podman, args, 10_000_000_000) {
+        .Some(output) => {
+            let line = output.stdout.trim().clone()
+            let parts = line.split(" ")
+            if parts.len() >= 3 { return parts[2].clone() }
+            line
+        },
+        .None => "",
+    }
+}
+
+fn setup_state_body(podman: str, pin: BundlePin, socket: str, runtime_bin_dir: str) -> str {
+    let out = "{\n"
+    out.push("  \"podmanVersion\": ${std.json.encode(podman)},\n")
+    out.push("  \"runtimeBundleVersion\": ${std.json.encode(RUNTIME_VERSION.clone())},\n")
+    out.push("  \"runtimeBundleSha256\": ${std.json.encode(pin.sha256.clone())},\n")
+    out.push("  \"runtimeBinDir\": ${std.json.encode(runtime_bin_dir)},\n")
+    out.push("  \"socketPath\": ${std.json.encode(socket)}\n")
+    out.push("}\n")
+    out
+}
+
+pub fn write_setup_state(paths: state.Paths, podman: str, pin: BundlePin) -> Result<(), Failure>
+    needs { std.sys.Fs, state.StateHost } {
+    let parent = state.join_for(.Linux, [paths.roots.user_data_root.clone(), "providers", "provider-lando"])
+    let body = setup_state_body(podman, pin, paths.provider_socket_path.clone(), paths.runtime_bin_dir.clone())
+    publish_owned(parent, 493, "setup-state.json", std.bytes.of_str(body), 384)
+}
+
+fn iso_utc_now() -> str needs { std.sys.Clock } {
+    let wall = std.sys.Clock.wall()
+    let ms = wall.ns / 1_000_000
+    let days = ms / 86400000
+    let rem = ms % 86400000
+    let date = std.time.civil_from_days(days)
+    let clock = std.time.utc(std.time.Timestamp { ns: rem * 1_000_000 }).time
+    let time = std.time.format_time(clock)
+    let fraction = "${1000 + rem % 1000}"
+    "${std.time.format_date(date)}T$time.${fraction[1..4]}Z".clone()
+}
+
+enum SetupReadiness { Applying, Failed, Ready(ReadyRuntime) }
+
+fn write_readiness(paths: state.Paths, result: SetupReadiness) -> Result<(), Failure>
+    needs { std.sys.Fs, std.sys.Clock, state.StateHost } {
+    let parent = state.join_for(.Linux, [paths.roots.user_data_root.clone(), "setup"])
+    let status = match result { .Applying => "in-progress", .Failed => "failed", .Ready(_) => "ready" }
+    let doc = std.json.Writer.new()
+    doc.begin_object()
+    doc.field_str("status", status)
+    doc.field_str("providerId", "lando")
+    doc.field_str("updatedAt", iso_utc_now())
+    doc.key("steps")
+    doc.begin_array()
+    match result {
+        .Applying => {},
+        .Failed => readiness_step(mut doc, "provider", ("failed", "Managed runtime setup did not finish. Rerun `lando setup` to resume.")),
+        .Ready(_) => {
+            readiness_step(mut doc, "provider", ("satisfied", "Provider lando setup completed."))
+            readiness_step(mut doc, "ca", ("skipped", "Certificate authority trust installation skipped by --skip-install-ca."))
+            readiness_step(mut doc, "proxy", ("skipped", "Router setup skipped by --skip-proxy."))
+            readiness_step(mut doc, "shell", ("skipped", "Shell integration skipped by --skip-shell-integration."))
+            readiness_step(mut doc, "file-sync", ("satisfied", "Native bind mounts satisfy file-sync setup."))
+        },
+    }
+    doc.end_array()
+    if result is .Ready(runtime) {
+        doc.key("runtimeService")
+        doc.begin_object()
+        doc.field_bool("running", true)
+        doc.field_str("socketPath", runtime.socket_path.clone())
+        if runtime.pid is .Some(pid) { doc.field_u64("pid", pid.to_u64()) }
+        doc.field_str("runtimeVersion", runtime.podman_version.clone())
+        doc.end_object()
+    }
+    doc.end_object()
+    let text = doc.finish()
+    publish_owned(parent, 493, "readiness.json", std.bytes.of_str("$text\n"), 420)
+}
+
+fn readiness_step(mut doc: std.json.Writer, id: str, result: (str, str)) {
+    doc.begin_object()
+    doc.field_str("id", id.clone())
+    doc.field_str("status", result.0.clone())
+    doc.field_str("evidence", result.1.clone())
+    doc.end_object()
+}
+
+fn installed_runtime_version(paths: state.Paths) -> Option<str> needs { std.sys.Fs } {
+    let .Some(raw) = read_owned_text(paths.runtime_bin_dir.clone(), ".runtime-installed-version", 4096) else {
+        return .None
+    }
+    let value = raw.trim().clone()
+    if value.is_empty() { .None } else { .Some(value) }
+}
+
+fn podman_entrypoint_ready(paths: state.Paths) -> bool needs { std.sys.Fs } {
+    let podman = state.join_for(.Linux, [paths.runtime_bin_dir.clone(), "podman"])
+    match try std.sys.Fs.lstat(podman) {
+        .Ok(info) => info.kind is .File && (info.mode & 73u16) != 0,
+        .Err(_) => false,
+    }
+}
+
+fn runtime_dir_entries(paths: state.Paths) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
+    let entries = Vec.new<std.sys.DirEntry>()
+    match try std.sys.Fs.list(paths.runtime_dir.clone()) {
+        .Ok(list) => for entry in list { entries.push(entry.clone()) },
+        .Err(_) => {},
+    }
+    entries
+}
+
+fn cleanup_stale_stages(paths: state.Paths) needs { std.sys.Fs } {
+    for entry in runtime_dir_entries(paths.clone()) {
+        if entry.kind is .Dir && entry.name.starts_with(".stage-") {
+            remove_tree_quiet(state.join_for(.Linux, [paths.runtime_dir.clone(), entry.name.clone()]))
+        }
+    }
+}
+
+fn cleanup_old_backups(paths: state.Paths) needs { std.sys.Fs } {
+    for entry in runtime_dir_entries(paths.clone()) {
+        if entry.kind is .Dir && entry.name.starts_with("bin.previous-") {
+            remove_tree_quiet(state.join_for(.Linux, [paths.runtime_dir.clone(), entry.name.clone()]))
+        }
+    }
+}
+
+fn recover_missing_runtime(paths: state.Paths) -> Result<(), Failure> needs { std.sys.Fs } {
+    match try std.sys.Fs.lstat(paths.runtime_bin_dir.clone()) {
+        .Ok(_) => return .Ok(()),
+        .Err(error) => if !(error.kind is .NotFound) {
+            return .Err(extract_failure(
+                "Could not inspect the installed runtime directory.",
+                "Check permissions on the Lando runtime directory and retry `lando setup`.",
+            ))
+        },
+    }
+    let best = ""
+    let best_ns = -1i64
+    for entry in runtime_dir_entries(paths.clone()) {
+        if entry.kind is .Dir && entry.name.starts_with("bin.previous-") {
+            let candidate = state.join_for(.Linux, [paths.runtime_dir.clone(), entry.name.clone()])
+            let stamp = match try std.sys.Fs.lstat(candidate.clone()) {
+                .Ok(info) => info.modified.ns,
+                .Err(_) => continue,
+            }
+            if stamp > best_ns {
+                best_ns = stamp
+                best = candidate.clone()
+            }
+        }
+    }
+    if best.is_empty() { return .Ok(()) }
+    match try std.sys.Fs.rename(best.clone(), paths.runtime_bin_dir.clone()) {
+        .Ok(_) => .Ok(()),
+        .Err(_) => .Err(extract_failure(
+            "Could not restore the previous runtime installation.",
+            "Check permissions on the Lando runtime directory and retry `lando setup`.",
+        )),
+    }
+}

@@ -69,23 +69,7 @@ priv fn read_landofile_text(path: str) -> str needs { std.sys.Fs } fails { std.s
     utf8_lossy(std.sys.Fs.read(path)?)
 }
 
-pub fn discover(start: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
-    let dir = start.clone()
-    loop (n: u64 = 0) {
-        let entries = std.sys.Fs.list(dir)?
-        for layer in layer_names() {
-            let stem = layer_stem(layer)
-            if present(entries, "$stem.yml") || present(entries, "$stem.ts") { return .Some(dir.clone()) }
-        }
-        if present(entries, ".lando.stop") { return .None }
-        let .Ok(parent) = try std.path.parent(dir) else { return .None }
-        if parent == dir || n == 64 { return .None }
-        dir = parent
-        continue(n + 1)
-    }
-}
-
-pub fn load_directory(root: str) -> Document needs { std.sys.Fs, std.sys.Env } fails { Error, std.sys.IoError } {
+priv fn load_directory(root: str) -> Document needs { std.sys.Fs, std.sys.Env } fails { Error, std.sys.IoError } {
     let entries = std.sys.Fs.list(root)?
     let files: Vec<str> = []
     let layers: Vec<str> = []
@@ -115,13 +99,6 @@ pub fn load_directory(root: str) -> Document needs { std.sys.Fs, std.sys.Env } f
     let loaded = compile_contents(files, layers, contents, name)?
     loaded.root = root.clone()
     loaded
-}
-
-pub fn load_from(start: str) -> Document needs { std.sys.Fs, std.sys.Env } fails { Error, std.sys.IoError } {
-    let .Some(root) = discover(start)? else {
-        fail Error.syntax(start, "Could not find a Landofile from $start.", "Run this command from an app directory.")
-    }
-    load_directory(root)?
 }
 
 pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env } {

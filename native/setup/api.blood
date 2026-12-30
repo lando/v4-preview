@@ -1,0 +1,382 @@
+namespace setup
+
+fn lock_failure(error: state.LockError) -> Failure {
+    let message = state.LockError.message(error.clone())
+    unavailable(message, "Wait for the other Lando runtime operation to finish, then retry.")
+}
+
+fn plan_changes(plan: SetupPlan) -> Vec<str> {
+    let changes = Vec.new<str>()
+    let cache = "${plan.paths.roots.user_data_root}/providers/provider-lando/runtime-bundle/${plan.bundle.filename}".clone()
+    changes.push("download ${plan.bundle.url} -> $cache".clone())
+    changes.push("verify SHA-256 ${plan.bundle.sha256} and ${plan.bundle.size_bytes} bytes".clone())
+    changes.push("extract runtime bundle into ${plan.runtime_bin_dir}".clone())
+    changes.push("write ${plan.paths.runtime_config_dir}/containers.conf, registries.conf, containers/policy.json and ${plan.runtime_bin_dir}/systemd-run (0755)".clone())
+    changes.push("create ${plan.paths.runtime_run_dir} (0700), ${plan.paths.runtime_storage_dir}, ${plan.paths.runtime_config_dir}".clone())
+    changes.push("create private runtime directory ${plan.private_runtime_dir} (0700)".clone())
+    changes.push("launch ${plan.runtime_bin_dir}/podman through the managed service scope with --root ${plan.paths.runtime_storage_dir} --runroot ${plan.paths.runtime_run_dir} --config ${plan.paths.runtime_config_dir} unix://${plan.socket_path}".clone())
+    changes.push("write ${plan.paths.provider_pid_path}, ${plan.paths.provider_pid_path}.launch.json, ${state.setup_state_path(plan.paths.clone())}, plugin state markers and readiness.json".clone())
+    changes
+}
+
+pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<SetupPlan, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    if options.provider != "lando" {
+        return .Err(config_failure(
+            "Native setup implements only the lando managed provider; requested provider is ${options.provider}.",
+            "Pass --provider=lando or use the reference CLI for another provider.",
+        ))
+    }
+    match installation.host {
+        .Linux => {},
+        _ => return .Err(unavailable(
+            "Native managed runtime setup is implemented for Linux only.",
+            "Use the reference CLI on this platform.",
+        )),
+    }
+    if !(std.os.target() is .Linux) {
+        return .Err(unavailable(
+            "Native managed runtime setup is implemented for Linux only.",
+            "Use the reference CLI on this platform.",
+        ))
+    }
+    let features = Vec.new<str>()
+    if !options.skip_install_ca { features.push("system certificate trust installation") }
+    if !options.skip_proxy { features.push("proxy ports and private DNS") }
+    if !options.skip_shell_integration { features.push("SSH agent and shell profile integration") }
+    if !features.is_empty() { return .Err(.UnportedSetup { features }) }
+    let arch = if options.arch.is_empty() { arch_name() } else { options.arch.clone() }
+    let .Some(pin) = bundle_pin(arch.clone()) else {
+        return .Err(bundle_checksum(
+            "No pinned runtime bundle for linux-$arch.", "Run setup on Linux x64 or arm64.",
+        ))
+    }
+    let base_pair = match resolve_runtime_base(installation.clone()) {
+        .Ok(value) => value,
+        .Err(failure) => return .Err(failure),
+    }
+    let base = base_pair.0.clone()
+    let private_dir = base_pair.1.clone()
+    let uid = current_uid()?
+    let elevation = if path_exists("/run/user/$uid/systemd/private".clone()) {
+        "none (launches in a delegated systemd --user scope)"
+    } else {
+        "one administrative step: enable a systemd user manager (loginctl enable-linger) before launch"
+    }
+    let skipped = Vec.new<str>()
+    skipped.push("certificate authority trust")
+    skipped.push("proxy")
+    skipped.push("shell integration")
+    let plan = SetupPlan {
+        provider: "lando",
+        platform: pin.platform.clone(),
+        arch,
+        bundle: pin,
+        socket_path: installation.provider_socket_path.clone(),
+        runtime_bin_dir: installation.runtime_bin_dir.clone(),
+        runtime_dir: installation.runtime_dir.clone(),
+        private_runtime_dir: private_dir,
+        runtime_base: base,
+        elevation,
+        skipped,
+        changes: Vec.new<str>(),
+        paths: installation.clone(),
+    }
+    let final_plan = SetupPlan {
+        provider: plan.provider.clone(),
+        platform: plan.platform.clone(),
+        arch: plan.arch.clone(),
+        bundle: plan.bundle.clone(),
+        socket_path: plan.socket_path.clone(),
+        runtime_bin_dir: plan.runtime_bin_dir.clone(),
+        runtime_dir: plan.runtime_dir.clone(),
+        private_runtime_dir: plan.private_runtime_dir.clone(),
+        runtime_base: plan.runtime_base.clone(),
+        elevation: plan.elevation.clone(),
+        skipped: plan.skipped.clone(),
+        changes: plan_changes(plan.clone()),
+        paths: plan.paths.clone(),
+    }
+    .Ok(final_plan)
+}
+
+fn ready_from_launch(paths: state.Paths, bundle_version: str, podman: str, pid: u32, cgroups: str, adopted: bool) -> ReadyRuntime {
+    ReadyRuntime {
+        provider: "lando",
+        runtime_bundle_version: bundle_version.clone(),
+        runtime_bin_dir: paths.runtime_bin_dir.clone(),
+        socket_path: paths.provider_socket_path.clone(),
+        pid: .Some(pid),
+        container_cgroups: cgroups.clone(),
+        podman_version: podman.clone(),
+        adopted,
+    }
+}
+
+fn adopt_existing_setup(paths: state.Paths, pin: BundlePin, private_dir: str, uid: u64, host_path: str)
+    -> Result<ReadyRuntime, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net,
+        std.sys.Poll, state.StateHost } {
+    write_containers_conf(paths.clone())?
+    let podman = podman_version(paths.clone())
+    let .Some(pid) = inspect_healthy(paths.clone(), private_dir, host_path, uid, RUNTIME_VERSION.clone()) else {
+        return .Err(launch_failure(
+            "The installed runtime stopped answering during setup.",
+            "Retry `lando setup`.",
+        ))
+    }
+    let cgroups = recorded_cgroups(paths.clone(), pid) ?? "shared"
+    let runtime = ready_from_launch(paths.clone(), RUNTIME_VERSION.clone(), podman.clone(), pid, cgroups, true)
+    write_setup_state(paths.clone(), podman.clone(), pin)?
+    .Ok(runtime)
+}
+
+fn apply_locked(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
+        std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources } {
+    let paths = plan.paths.clone()
+    let uid = current_uid()?
+    prepare_private_dir(plan.runtime_base.clone(), plan.private_runtime_dir.clone(), uid)?
+    ensure_runtime_layout(paths.clone())?
+    cleanup_stale_stages(paths.clone())
+    recover_missing_runtime(paths.clone())?
+    let host_path = host_value("PATH")
+    let installed = installed_runtime_version(paths.clone())
+    let entrypoint = podman_entrypoint_ready(paths.clone())
+    if installed == .Some(RUNTIME_VERSION.clone()) && entrypoint {
+        let generation_ok = adopt_healthy_generation(paths.clone())?
+        if generation_ok {
+            let healthy_pid = inspect_healthy(paths.clone(), plan.private_runtime_dir.clone(), host_path.clone(), uid, RUNTIME_VERSION.clone())
+            if healthy_pid is .Some(pid) {
+                if !needs_delegated_relaunch(paths.clone(), pid, uid) {
+                    let adopted = adopt_existing_setup(paths.clone(), plan.bundle, plan.private_runtime_dir, uid, host_path)?
+                    cleanup_old_backups(paths)
+                    return .Ok(adopted)
+                }
+            }
+        }
+    }
+    if recorded_pid(paths.clone()) is .Some(pid) {
+        if process_alive(pid.to_u64()) &&
+            (is_owned_pid(paths.clone(), pid, plan.private_runtime_dir.clone(), uid) ||
+             is_service_pid(paths.clone(), pid, uid)) {
+            require_runtime_quiescent_for_replacement(paths.clone())?
+        }
+    }
+    reap_stale_runtime(paths.clone(), plan.private_runtime_dir.clone(), uid)?
+    let mut_published: Option<PublishedRuntime> = .None
+    if !(installed == .Some(RUNTIME_VERSION.clone()) && entrypoint) {
+        let bundle = acquire_candidate(plan.bundle.clone(), paths.clone(), 180_000)?
+        let published = publish_candidate(bundle, paths.clone())?
+        mut_published = .Some(published)
+    }
+    match write_containers_conf(paths.clone()) {
+        .Ok(_) => {},
+        .Err(failure) => {
+            if mut_published is .Some(published) {
+                let _ = rollback_publish(published.clone(), paths.clone())
+            }
+            return .Err(failure)
+        },
+    }
+    let launched = match launch_runtime(paths.clone(), plan.private_runtime_dir.clone(), uid, RUNTIME_VERSION.clone()) {
+        .Ok(value) => value,
+        .Err(failure) => {
+            if mut_published is .Some(published) {
+                let _ = rollback_publish(published.clone(), paths.clone())
+            }
+            return .Err(failure)
+        },
+    }
+    if mut_published is .Some(published) {
+        commit_publish(published)
+    }
+    cleanup_old_backups(paths.clone())
+    let podman = podman_version(paths.clone())
+    let runtime = ready_from_launch(paths.clone(), RUNTIME_VERSION.clone(), podman.clone(), launched.pid,
+        launched.container_cgroups.clone(), false)
+    write_setup_state(paths.clone(), podman.clone(), plan.bundle)?
+    .Ok(runtime)
+}
+
+fn record_setup(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
+        std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources } {
+    write_readiness(plan.paths, .Applying)?
+    match apply_locked(plan) {
+        .Ok(runtime) => {
+            write_readiness(plan.paths, .Ready(runtime.clone()))?
+            .Ok(runtime)
+        },
+        .Err(error) => {
+            let _ = write_readiness(plan.paths, .Failed)
+            .Err(error)
+        },
+    }
+}
+
+pub fn apply_setup(approved: ApprovedSetupPlan) -> Result<ReadyRuntime, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
+        std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources } {
+    let plan = approved.plan.clone()
+    let nft_found = for directory in host_value("PATH").split(":") {
+        if !directory.starts_with("/") { continue }
+        if (try std.sys.Fs.stat(std.path.join(directory, "nft"))) is .Ok(info) &&
+            info.kind is .File && (info.mode & 73u16) != 0 { break true }
+    } else { false }
+    if !nft_found { return .Err(.UnportedSetup { features: ["managed nftables helper provisioning (no executable nft on PATH)"] }) }
+    match state.with_provider_launch_lock(plan.paths.clone(), { => record_setup(plan) }) {
+        .Ok(result) => result,
+        .Err(error) => .Err(lock_failure(error)),
+    }
+}
+
+fn ensure_linux_locked(paths: state.Paths) -> Result<ReadyRuntime, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
+        std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost } {
+    if path_exists(paths.runtime_dir.clone()) {
+        cleanup_stale_stages(paths.clone())
+        recover_missing_runtime(paths.clone())?
+    }
+    let installed = installed_runtime_version(paths.clone())
+    let .Some(installed_version) = installed else {
+        return .Err(unavailable(
+            "The managed runtime bundle is not installed.",
+            "Run `lando setup` to install the managed runtime.",
+        ))
+    }
+    if !podman_entrypoint_ready(paths.clone()) {
+        return .Err(unavailable(
+            "The managed runtime bundle is not installed.",
+            "Run `lando setup` to install the managed runtime.",
+        ))
+    }
+    let (base, private_dir) = match resolve_runtime_base(paths.clone()) {
+        .Ok(pair) => (pair.0.clone(), pair.1.clone()),
+        .Err(failure) => return .Err(failure),
+    }
+    let uid = current_uid()?
+    prepare_private_dir(base, private_dir.clone(), uid)?
+    ensure_runtime_layout(paths.clone())?
+    write_containers_conf(paths.clone())?
+    let host_path = host_value("PATH")
+    let podman = podman_version(paths.clone())
+    if adopt_healthy_generation(paths.clone())? {
+        if inspect_healthy(paths.clone(), private_dir.clone(), host_path.clone(), uid, installed_version.clone()) is .Some(pid) {
+            if !needs_delegated_relaunch(paths.clone(), pid, uid) {
+                let cgroups = recorded_cgroups(paths.clone(), pid) ?? "shared"
+                cleanup_old_backups(paths.clone())
+                return .Ok(ready_from_launch(paths.clone(), installed_version, podman, pid, cgroups, true))
+            }
+        }
+    }
+    if recorded_pid(paths.clone()) is .Some(pid) {
+        if process_alive(pid.to_u64()) &&
+            (is_owned_pid(paths.clone(), pid, private_dir.clone(), uid) ||
+             is_service_pid(paths.clone(), pid, uid)) {
+            require_runtime_quiescent_for_replacement(paths.clone())?
+        }
+    }
+    reap_stale_runtime(paths.clone(), private_dir.clone(), uid)?
+    let launched = launch_runtime(paths.clone(), private_dir, uid, installed_version.clone())?
+    cleanup_old_backups(paths.clone())
+    .Ok(ready_from_launch(paths.clone(), installed_version, podman, launched.pid,
+        launched.container_cgroups.clone(), false))
+}
+
+pub fn ensure_ready(target: ManagedTarget) -> Result<ReadyRuntime, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
+        std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost } {
+    let paths = target.paths.clone()
+    match ManagedTarget.kind(target.clone()) {
+        .Linux => match state.with_provider_launch_lock(paths.clone(), { => ensure_linux_locked(paths.clone()) }) {
+            .Ok(result) => result,
+            .Err(error) => .Err(lock_failure(error)),
+        },
+        .External => {
+            if !ping_socket(paths.clone()) {
+                return .Err(socket_failure(
+                    "The external Podman API socket is not reachable at ${paths.provider_socket_path}.",
+                    "Start or repair the external container engine and retry.",
+                ))
+            }
+            .Ok(ReadyRuntime {
+                provider: "lando",
+                runtime_bundle_version: "",
+                runtime_bin_dir: "",
+                socket_path: paths.provider_socket_path.clone(),
+                pid: .None,
+                container_cgroups: "shared",
+                podman_version: "",
+                adopted: true,
+            })
+        },
+        .Wsl => .Err(unavailable(
+            "Native ensure_ready does not implement the WSL managed runtime.",
+            "Use the reference CLI for WSL targets.",
+        )),
+        .MacOSMachine => .Err(unavailable(
+            "Native ensure_ready does not implement the macOS Podman machine.",
+            "Use the reference CLI on macOS.",
+        )),
+        .WindowsMachine => .Err(unavailable(
+            "Native ensure_ready does not implement the Windows Podman machine.",
+            "Use the reference CLI on Windows.",
+        )),
+    }
+}
+
+fn shutdown_locked(paths: state.Paths) -> Result<ShutdownResult, Failure>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Unix, std.sys.Net,
+        std.sys.Poll, std.os.Libc, state.StateHost } {
+    let uid = current_uid()?
+    let private_dir = match private_dir_from_launch_record(paths.clone()) {
+        .Some(value) => value,
+        .None => match resolve_runtime_base(paths.clone()) {
+            .Ok(pair) => pair.1.clone(),
+            .Err(_) => "",
+        },
+    }
+    let before = receipt_generation_before_shutdown(paths.clone())
+    let result = teardown_runtime(paths.clone(), private_dir, uid)?
+    if result.quiescent && before is .Some(generation) {
+        let _ = quiesce_runtime(paths.clone(), generation)
+    }
+    .Ok(result)
+}
+
+pub fn shutdown(target: ManagedTarget) -> Result<ShutdownResult, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
+        std.sys.Poll, std.os.Libc, state.StateHost } {
+    let paths = target.paths.clone()
+    match ManagedTarget.kind(target.clone()) {
+        .Linux => {
+            match state.with_provider_launch_lock(paths.clone(), { => shutdown_locked(paths.clone()) }) {
+                .Ok(result) => result,
+                .Err(error) => .Err(Failure.ShutdownLock {
+                    message: "The managed runtime was not stopped. ${error.message()}",
+                    remediation: error.remediation(),
+                }),
+            }
+        },
+        .External => .Ok(ShutdownResult {
+            state: "idle",
+            pid: .None,
+            quiescent: false,
+            running_containers: .None,
+            warning: .Some("External runtime targets are not owned or stopped by Lando."),
+        }),
+        .Wsl => .Err(unavailable(
+            "Native shutdown does not implement the WSL managed runtime.",
+            "Use the reference CLI for WSL targets.",
+        )),
+        .MacOSMachine => .Err(unavailable(
+            "Native shutdown does not implement the macOS Podman machine.",
+            "Use the reference CLI on macOS.",
+        )),
+        .WindowsMachine => .Err(unavailable(
+            "Native shutdown does not implement the Windows Podman machine.",
+            "Use the reference CLI on Windows.",
+        )),
+    }
+}
