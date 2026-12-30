@@ -52,11 +52,13 @@ class QualificationTests(unittest.TestCase):
             staged = root / ".local/app/input.blood"
             source = root / "app/package.blood"
             other = staged.with_name("package.lock")
-            for path in (staged, source, other):
+            publish = root / ".local/templates/publish.c"
+            for path in (staged, source, other, publish):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b"one\r\ntwo\n")
             product.normalize_generated(root)
             self.assertEqual(staged.read_bytes(), b"one\ntwo\n")
+            self.assertEqual(publish.read_bytes(), b"one\ntwo\n")
             for path in (source, other):
                 self.assertEqual(path.read_bytes(), b"one\r\ntwo\n")
 
