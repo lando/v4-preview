@@ -3,6 +3,14 @@ namespace trust
 pub struct ProjectInput {
     pub document: landofile.LoadScoped
     pub plan: plan.AppPlan
+    pub plugin_services: Map<str, PluginService> = Map.new<str, PluginService>()
+}
+
+// Reopen the sources without invoking a plugin under the project approval lock.
+pub fn ProjectInput.refresh(input: ProjectInput) -> Option<ProjectInput> needs { std.sys.Fs, std.sys.Env, state.StateHost } {
+    let .Ready(document) = landofile.load(.OnDisk { root: input.document.root.clone() }).outcome else { return .None }
+    if document.document != input.document.document { return .None }
+    .Some(ProjectInput { document, plan: input.plan.clone(), plugin_services: input.plugin_services.clone() })
 }
 
 pub struct ObservedFacts {

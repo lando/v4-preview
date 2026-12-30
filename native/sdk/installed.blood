@@ -79,19 +79,6 @@ priv fn valid_root(root: str) -> bool {
     true
 }
 
-priv fn valid_identity(name: str, version: str) -> bool {
-    if name.len() > 96 || !name.starts_with("@") || version.len() > 32 { return false }
-    let parts = name[1..].clone().split("/")
-    if parts.len() != 2 || !token(parts[0]) || !token(parts[1]) { return false }
-    let numbers = version.split(".")
-    if numbers.len() != 3 { return false }
-    for number in numbers {
-        if number.is_empty() || (number.len() > 1 && number.starts_with("0")) { return false }
-        for c in number.chars() { if c < 48 || c > 57 { return false } }
-    }
-    true
-}
-
 priv fn read_descriptor(source: InstalledSource, row: Registration, npm: bool) -> Observed fails { DiscoveryError } {
     for item in source.packages {
         if item.path != row.path { continue }

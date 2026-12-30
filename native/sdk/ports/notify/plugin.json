@@ -1,0 +1,8 @@
+{
+  "api": 3,
+  "name": "@outside/notify-lando",
+  "version": "1.0.0",
+  "capabilities": [],
+  "entry": "index.js",
+  "commandTerminal": true
+}

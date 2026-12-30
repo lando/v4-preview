@@ -146,13 +146,15 @@ and failure diagnostics.
 
 `--product` exports tracked HEAD, runs root configuration and normalizes
 generated CLI, config, configcli and discovery sources to LF. It requires Git and
-network access for one dependency. Before online fetch, the driver checks
-the root and standalone config locks and config manifest against reviewed
-SHA-256 pins. Only that standalone manifest and lock are used to fetch
-`pkg/yaml` at `anomalyco/blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d`
-into a new temporary cache. It rechecks the fetched lock, then verifies the
-workspace and builds `lando.main` frozen and offline with that cache.
-Dependency changes require explicit pin review.
+network access for two dependencies. The driver checks the root and
+standalone config locks, both forms of the config manifest and the SDK
+manifest against reviewed SHA-256 pins. Only the staged config and SDK
+manifests and the root lock enter the temporary fetch workspace. It fetches
+`pkg/yaml` and `pkg/tar` at `anomalyco/blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d`
+into an empty cache, checks the lock again, then verifies and builds the full
+workspace frozen and offline. Dependency changes require explicit pin review.
+Linux x64 builds also compile the pinned local QuickJS archive and install
+its notices under `licenses/quickjs`. Other targets do not enable the worker.
 
 The installed CLI runs in an empty synthetic home without inherited PATH.
 Version, version help and the complete Bash response for `lando star`

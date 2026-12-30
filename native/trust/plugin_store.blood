@@ -100,18 +100,38 @@ pub fn approve_plugin(paths: state.Paths, intent: PluginIntent, observe: () -> O
     match result { .Ok(_) => .Ok(()), .Err(error) => .Err(.PluginStore(error)) }
 }
 
+priv fn same_registration(row: PluginRecord, registration: PluginIdentity) -> bool {
+    let id = plugin_identity(row)
+    id.name == registration.name && id.scope == registration.scope && id.root == registration.root
+}
+
 pub fn revoke_plugin(paths: state.Paths, registration: PluginIdentity) -> Result<(), state.StoreError>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
     let bucket = state.plugin_consent_bucket(paths)
     let _ = bucket.update { previous =>
         let rows = decode_plugin(bucket, previous)?
-        let kept = rows.filter { row =>
-            let id = plugin_identity(row)
-            id.name != registration.name || id.scope != registration.scope || id.root != registration.root
-        }
+        let kept = rows.filter { row => !same_registration(row, registration) }
         if kept.len() == rows.len() { .Ok(.Keep) }
         else if kept.is_empty() { .Ok(.Remove) }
         else { .Ok(.Set(.List(kept.map { row => encode_plugin_row(row) }))) }
     }?
+    .Ok(())
+}
+
+// Revocation must be durable before publication. A grant written between the
+// two locks cancels publication, including when both digests are identical.
+pub fn publish_revoked(paths: state.Paths, registration: PluginIdentity, publish: () -> ()) -> Result<(), Refusal>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    if revoke_plugin(paths, registration) is .Err(error) { return .Err(.PluginStore(error)) }
+    let bucket = state.plugin_consent_bucket(paths)
+    let granted = false
+    let result = bucket.update { previous =>
+        let rows = decode_plugin(bucket, previous)?
+        granted = rows.any({ row => same_registration(row, registration) })
+        if !granted { publish() }
+        .Ok(.Keep)
+    }
+    if result is .Err(error) { return .Err(.PluginStore(error)) }
+    if granted { return .Err(.ChangedPlugin) }
     .Ok(())
 }

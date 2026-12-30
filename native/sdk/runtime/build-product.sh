@@ -1,34 +1,32 @@
 #!/usr/bin/env bash
-# Build an opt-in Linux CLI from the current committed tree, outside the checkout.
 set -euo pipefail
+cd -- "$(dirname -- "$0")/../.."
 umask 077
-[[ $# == 2 && $(uname -sm) == "Linux x86_64" ]] || {
-    echo 'Usage on Linux x86_64: build-product.sh PINNED_ARCHIVE NEW_OUTPUT_DIRECTORY' >&2
-    exit 2
-}
-archive=$(realpath -e -- "$1")
-output=$(realpath -m -- "$2")
-root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
-case "$output/" in "$root/"*) echo 'Choose an output outside the source checkout.' >&2; exit 2;; esac
-toolchain=$(realpath -e "$root/native/.local/blood")
 rev=f0fd61a8dcbd85ab6cacd6fb48bef919c0bb6930
 digest=d7a3db3e6713b6a379b1a4b982d849fef71138f808c184633a2ed5d8250c2890
-stage=$(mktemp -d)
+engine=$PWD/cli/sdk_engine
+[[ ! -L $engine ]] || exit 1
+mkdir -p "$engine"
+stage=$(mktemp -d "$engine/build.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
-cp -- "$archive" "$stage/quickjs.tar.gz"
-echo "$digest  $stage/quickjs.tar.gz" | sha256sum -c -
-tar --no-same-owner -xzf "$stage/quickjs.tar.gz" -C "$stage"
-mkdir "$stage/product"
-git -C "$root" archive --format=tar HEAD | tar -xf - -C "$stage/product"
-src=$stage/quickjs-$rev
-cmp "$src/LICENSE" "$stage/product/prototypes/blood/plugin/QUICKJS-LICENSE"
-engine=$stage/product/native/cli/sdk_engine
-mkdir "$engine"
-python3 - "$src/quickjs.c" "$stage/product/native/cli/package.blood" <<'PY'
+if [[ $(uname -m) != x86_64 || ${1:-linux-x64} != linux-x64 || ${LANDO_BUILD_SDK_ENGINE:-on} == off ]]; then
+    ar rcs "$stage/libquickjs.a"
+    mv -T "$stage/libquickjs.a" "$engine/libquickjs.a"
+    rm -f "$engine/enabled.h"
+    exit 0
+fi
+echo "$digest  vendor/quickjs.tar.gz" | sha256sum --check --status
+key=$({ sha256sum sdk/runtime/build-product.sh; printf '%s' "${BLOOD_CC:-clang}"; } | sha256sum)
+if [[ ! -f $engine/enabled.h || ! -f $engine/libquickjs.a || $(<"$engine/enabled.h") != "/* $key */" ]]; then
+    tar --no-same-owner -xzf vendor/quickjs.tar.gz -C "$stage"
+    src=$stage/quickjs-$rev
+    echo "598fd7fc928e4350abce36e337ba5a1346923c5c692f5be92c3d8e29ddd7c18d  $src/LICENSE" | sha256sum --check --status
+    python3 - "$src/quickjs.c" <<'PY'
 from pathlib import Path
+import re
 import sys
 
-source, manifest = map(Path, sys.argv[1:])
+source = Path(sys.argv[1])
 body = source.read_text()
 patch = {
     "#if !DIRECT_DISPATCH\n#define SWITCH(pc)": (
@@ -45,33 +43,28 @@ for before, after in patch.items():
         raise SystemExit(f"QuickJS dispatch seam differs from pin: {before}")
     body = body.replace(before, after)
 source.write_text(body)
-body = manifest.read_text()
-# Replace only the reviewed CLI common link stanza in the disposable
-# build. Preserve all FFI symbols, sources, target stanzas and dependencies.
-common = ('        common: Link { c_sources: ["names.c", "raw_observation.c", '
-          '"completion_lookup.c", "worktree_git.c", "doctor_host.c", "sdk_eval.c", "config_edit.c"] }')
-lines = body.splitlines(keepends=True)
-matching = [i for i, line in enumerate(lines) if line == common + "\n"]
-if len(matching) != 1:
-    raise SystemExit("Review the CLI common link configuration")
-lines[matching[0]] = common[:-2] + ', lib_dirs: ["sdk_engine"], libs: ["quickjs", "m"] }\n'
-manifest.write_text("".join(lines))
+units = ["quickjs", "dtoa", "libregexp", "libunicode", "cutils"]
+notices = set()
+for path in [*(source.parent / (u + ".c") for u in units), *source.parent.glob("*.h")]:
+    notices.update(re.findall(r"Copyright \(c\).*", path.read_text()))
+source.with_name("COPYRIGHTS").write_text("\n".join(sorted(notices)) + "\n")
 PY
-(
-    cd "$engine"
-    clang -Os -D_GNU_SOURCE "-DCONFIG_VERSION=\"$(cat "$src/VERSION")\"" \
-        -ffunction-sections -fdata-sections -c "$src"/{quickjs,dtoa,libregexp,libunicode,cutils}.c
-    ar rcs libquickjs.a quickjs.o dtoa.o libregexp.o libunicode.o cutils.o
-    cp "$src/quickjs.h" .
-    printf '/* Built from the verified QuickJS archive. */\n' >enabled.h
-)
-mkdir -p "$stage/product/native/.local"
-ln -s "$toolchain" "$stage/product/native/.local/blood"
-bash "$stage/product/native/build.sh"
-dist=$stage/product/native/dist
-mkdir "$dist/licenses/quickjs"
-cp "$src/LICENSE" "$dist/licenses/quickjs/LICENSE"
-printf 'QuickJS revision %s\nArchive SHA-256 %s\nLocal modification: per-bytecode dispatch fuel hook.\n' \
-    "$rev" "$digest" >"$dist/licenses/quickjs/NOTICE"
-mkdir -- "$output"
-cp -R "$dist/." "$output/"
+    (
+        cd "$stage"
+        "${BLOOD_CC:-clang}" -Os -D_GNU_SOURCE "-DCONFIG_VERSION=\"$(cat "$src/VERSION")\"" \
+            -ffunction-sections -fdata-sections -c "$src"/{quickjs,dtoa,libregexp,libunicode,cutils}.c
+        ar rcs libquickjs.a quickjs.o dtoa.o libregexp.o libunicode.o cutils.o
+        mv -t "$engine" libquickjs.a "$src/quickjs.h" "$src/LICENSE" "$src/COPYRIGHTS"
+        printf '/* %s */\n' "$key" > enabled.h
+        mv -T enabled.h "$engine/enabled.h"
+    )
+fi
+notices=${2:-dist/licenses/quickjs}
+mkdir -p "$notices"
+cp "$engine"/{LICENSE,COPYRIGHTS} "$notices/"
+printf 'QuickJS revision %s\nArchive SHA-256 %s\nLocal modification: dispatch fuel hook.\n' \
+    "$rev" "$digest" >"$notices/NOTICE"
+if [[ $# == 2 ]]; then
+    chmod 755 "$notices"
+    chmod 644 "$notices"/{LICENSE,COPYRIGHTS,NOTICE}
+fi

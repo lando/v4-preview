@@ -869,3 +869,17 @@ fn teardown_runtime(paths: state.Paths, private_dir: str, uid: u64) -> Result<Sh
         warning: .None,
     })
 }
+
+/// Podman keeps two notes that belong to a running engine: the names its DNS
+/// server answers, and how often each container's files are mounted. A restart of
+/// the computer clears neither, because Lando's run directory is on disk. A name
+/// left over keeps the DNS server alive through `lando poweroff`, so the next
+/// engine asks a server on a network that is gone. A count left over makes every
+/// later stop leave a mount process behind.
+fn forget_dead_engine(paths: state.Paths) needs { std.sys.Fs } {
+    // Without any process of this runtime, nothing runs and nothing is mounted.
+    if managed_pids(paths) is .Some(pids) && pids.is_empty() {
+        let _ = try std.sys.Fs.remove_tree("${paths.runtime_run_dir}/networks/aardvark-dns")
+        let _ = try std.sys.Fs.remove("${paths.runtime_run_dir}/overlay-layers/mountpoints.json")
+    }
+}

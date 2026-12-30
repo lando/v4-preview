@@ -1,0 +1,78 @@
+namespace lando
+
+priv fn project_args(inv: Invocation, mut grants: Vec<str>) -> Option<Vec<str>> {
+    let selected = Vec.new<str>()
+    let i = 0u64
+    let dry_run = false
+    while i < inv.rest.len() {
+        let arg = inv.rest[i]
+        i += 1
+        if arg == "--dry-run" && !dry_run { dry_run = true }
+        else if arg.starts_with("--allow-file=") {
+            let grant = arg[13..].clone()
+            if !grant.contains(":") || grants.contains(grant) { return .None }
+            grants.push(grant)
+        } else if arg == "--service" || arg == "-s" {
+            if i >= inv.rest.len() { return .None }
+            if selected.len() <= 256 { selected.push(inv.rest[i].clone()) }
+            i += 1
+        } else if arg.starts_with("--service=") {
+            if selected.len() <= 256 { selected.push(arg[10..].clone()) }
+        } else { return .None }
+    }
+    if !dry_run || selected.len() > 256 { .None } else { .Some(selected) }
+}
+
+// The selection API needs the admitted graph, not a second parse of the
+// Landofile. In particular an inherited type may have a different family id.
+priv fn selection_graph(desired: plan.AppPlan) -> planner.Plan fails { sdk.PluginError } {
+    let services: Vec<planner.PlannedService> = []
+    for name in desired.services.keys_view() {
+        let service = desired.services.get_view(name) ?? fail .Document
+        let edges: Vec<planner.Dependency> = []
+        for edge in service.depends_on {
+            let condition = match edge.condition {
+                .ServiceStarted => "service_started",
+                .ServiceHealthy => "service_healthy",
+                .ServiceCompletedSuccessfully => "service_completed_successfully",
+            }
+            edges.push(planner.Dependency { service: edge.service.clone(), condition, required: edge.required })
+        }
+        services.push(planner.PlannedService {
+            config: planner.Service { name: name.clone(), reference: service.r#type.clone() },
+            typeId: service.service_type_id.clone() ?? service.r#type.clone(), dependsOn: edges,
+            plannedPort: match service.planned_port { .Some(port) => .Some(planner.port_number(port)), .None => .None },
+            artifact: match service.artifact { .Some(.Ref(image)) => image.r#ref.clone(), _ => "" },
+            readyProbe: service.readiness.is_some(),
+        })
+    }
+    planner.Plan { name: desired.name.clone(), primary: desired.primary_service.clone() ?? "", services }
+}
+
+priv fn project_operation(inv: Invocation) -> Option<support.Response>
+    needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport,
+        ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } {
+    if inv.help || inv.version || inv.format != "json" || !inv.error.is_empty() { return .None }
+    let id = canonical(inv.command)
+    let grants: Vec<str> = []
+    let .Some(requested) = project_args(inv, mut grants) else { return .None }
+    let graph: Option<planner.Plan> = .None
+    if (try plugin_roots()) is .Ok(base) && base.app.is_some() && (try project_source(move base)) is .Ok((roots, loaded)) {
+        let result = try desired_project(roots, loaded, grants)
+        if result is .Ok(project) { graph = try selection_graph(project.desired) }
+        // This preview shows desired state only and never claims to have inspected a container.
+        if !roots.selected.is_empty() || !roots.tasks.is_empty() {
+            if result is .Err(error) { return .Some(plugin_failure(id, inv, error)) }
+            let .Some(desired) = graph else { return .Some(unsupported(inv)) }
+            let selection: Option<Vec<str>> = try planner.select(desired, .Start, requested)
+            let .Some(names) = selection else { return .Some(unsupported(inv)) }
+            let order: Option<Vec<str>> = try planner.select(desired, .Start, names)
+            if names.is_empty() || order.is_none() { return .Some(unsupported(inv)) }
+            let app = std.json.encode(desired.name)
+            let rows = ["{\"service\":${std.json.encode(name)},\"action\":\"unknown\"}" for name in names]
+            return .Some(start_preview_frame("{\"dryRun\":true,\"app\":$app,\"operation\":\"start\",\"runtime\":\"not-observed\",\"services\":[${std.text.join(rows, ",")}],\"imageBuilds\":[],\"removed\":[],\"volumesLeftUnused\":[],\"secrets\":[],\"notes\":[]}", true))
+        }
+    }
+    if start_preview_invocation(inv) is .Some(request) { return start_preview(request, graph) }
+    .None
+}

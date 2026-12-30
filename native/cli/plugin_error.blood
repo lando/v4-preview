@@ -1,0 +1,65 @@
+namespace lando
+
+priv fn broker_status(count: u64) -> str {
+    if count == 0 { "Plugin operation refused; nothing changed." }
+    else { "Plugin operation failed after effect $count started. Check its results before retrying." }
+}
+
+priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError, progress: Option<u64> = .None) -> support.Response {
+    let extra = Vec.new<(str, std.json.Value)>()
+    let remedy = match error {
+        .MissingNativeManifest(name) => {
+            extra.push(("pluginName", .Str(name.clone())))
+            "$name has no plugin.json. Port the TypeScript package using native/sdk/README.md#port-a-typescript-plugin."
+        },
+        .Malformed { line, column } => {
+            extra.push(("line", std.json.Value.from_u64(line)))
+            extra.push(("column", std.json.Value.from_u64(column)))
+            "Fix plugin.json at line $line, column $column. Run `lando plugin:schema` to check field names and types."
+        },
+        .InvalidField(field) => {
+            let (path, hint) = match field {
+                .Identity => ("name/version", "Use a lowercase name or @scope/name and a numeric version like 1.0.0."),
+                .Contributions => ("contributions", "Declare between 1 and 64 commands, types, features or tasks."),
+                .Entry => ("entry", "Set entry to index.js and provide that file for commands or workers. Omit both for data-only packages."),
+                .Commands => ("commands", "Give each command a unique ID like herbs:hello and a printable ASCII summary of 1 to 256 bytes."),
+                .Requests => ("requests", "Declare each request once and reference its ID only once per command."),
+                .Flags => ("commands.flags", "Use unique lowercase flag names other than allow-request."),
+                .Keys => ("keys", "Remove duplicate keys. Limit objects to 32 fields and nesting to 16 levels."),
+            }
+            extra.push(("field", .Str(path.clone())))
+            "Fix plugin.json ($path). $hint"
+        },
+        .Manifest => "Check plugin.json and index.js against the native plugin contract.",
+        .Archive => "Use an intact tar or tar.gz with regular files and safe relative paths.",
+        .UnsupportedApi => "Use native plugin API 3.",
+        .Capability => "Review plugin:list. For a supported request, use plugin:trust NAME --digest=SHA256 --app=ROOT --effects=EFFECT_SHA256.",
+        .Remote => "Use a local package, npm:NAME@VERSION, an HTTPS Git URL@COMMIT or an HTTPS archive with --sha256=HEX.",
+        .Storage => "Check plugin roots, file ownership, permissions, links and size limits.",
+        .ConcurrentChange => "The registration or its bytes changed. Review plugin:list before retrying.",
+        .Missing => "Check the name and scope with plugin:list.",
+        .AlreadyInstalled => "Remove or unlink the existing registration first.",
+        .WrongKind => "Use plugin:unlink for a link or plugin:remove for a copy.",
+        .Scope => "Check the scope and roots. Links require user scope.",
+        .Untrusted => "Review plugin:list. Run plugin:trust NAME --digest=SHA256, then repeat with --app=ROOT to activate the selected package.",
+        .Collision => "Remove the conflicting contribution or choose a different name.",
+        .Arguments => if id.ends_with("plugin:test") { "Use plugin:test [PATH] --command=ID [--inputs=JSON] [-- ARGS...]." }
+            else { "Check command help and the argument size limit." },
+        .Engine => "Use a Linux x64 build with the supervised plugin worker.",
+        .Execution => "Check the running service with lando info or the worker with lando plugin:test.",
+        .Limit => "Reduce plugin CPU time, memory use or output size.",
+        .Document => "Check .lando.yml, the selected service types and their trust status.",
+    }
+    let tag = if error is .Malformed { .. } | .InvalidField(_) { "PluginManifestError" }
+        else if error is .MissingNativeManifest(_) { "PluginMissingNativeManifestError" }
+        else { "${error}Error".replace("PluginError.", "Plugin") }
+    let message = if progress is .Some(count) {
+        extra.push(("effectsStarted", std.json.Value.from_u64(count)))
+        broker_status(count)
+    } else { "Plugin operation refused." }
+    if inv.format == "text" { return support.failure("$tag: $message $remedy", 2) }
+    let doc = ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure {
+        error: ui.TaggedError { tag, message, remediation: remedy, extra },
+    }) }
+    support.Response { text: ui.json_envelope(doc), status: 2 }
+}

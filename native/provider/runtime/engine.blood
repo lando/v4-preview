@@ -30,6 +30,16 @@ struct EngineObservation {
     identity: EngineIdentity
     generation: str
     server_version: Option<str> = .None
+    docker_gateway_priority: bool = false
+}
+
+fn supports_gateway_priority(headers: Map<str, str>) -> bool {
+    let version = headers.lookup("api-version") ?? return false
+    let parts = version.split(".")
+    if parts.len() != 2 { return false }
+    let major = std.num.parse_u64(parts[0]) ?? return false
+    let minor = std.num.parse_u64(parts[1]) ?? return false
+    major > 1 || (major == 1 && minor >= 48)
 }
 
 fn identity_fingerprint(parts: Vec<str>) -> str {
@@ -88,7 +98,8 @@ fn read_engine_identity(client: Client, control: engineapi.Control)
                 let parts = Vec.new<str>()
                 parts.push("docker")
                 parts.push(id.clone())
-                EngineObservation { identity: EngineIdentity { fingerprint: identity_fingerprint(parts), endpoint }, generation: id }
+                EngineObservation { identity: EngineIdentity { fingerprint: identity_fingerprint(parts), endpoint }, generation: id,
+                    docker_gateway_priority: supports_gateway_priority(response.headers) }
             }
         },
     }
@@ -125,6 +136,7 @@ pub fn open_engine(move runtime: Runtime, expected: Option<EngineIdentity>, toke
         },
         .None => {},
     }
+    client.docker_gateway_priority = observed.docker_gateway_priority
     CheckedEngine { client, identity: observed.identity, generation: observed.generation,
         server_version: observed.server_version }
 }
@@ -139,7 +151,9 @@ fn engine_client(engine: CheckedEngine, token: CancelToken)
     if observed.identity.fingerprint != engine.identity.fingerprint || observed.generation != engine.generation {
         fail placement_refused(engine.identity, observed.identity)
     }
-    engine.client.clone()
+    let client = engine.client.clone()
+    client.docker_gateway_priority = observed.docker_gateway_priority
+    client
 }
 
 pub fn check_managed_api(paths: state.Paths, token: CancelToken) -> u64
