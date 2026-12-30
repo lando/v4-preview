@@ -215,7 +215,7 @@ fn service_names(document: Document) -> Vec<str> {
     names
 }
 
-pub fn plan_app(loaded: LoadScoped, facts: HostFacts, config: PlanConfig) -> plan.AppPlanBase fails { Issue } {
+pub fn plan_app(move loaded: LoadScoped, move facts: HostFacts, move config: PlanConfig) -> plan.AppPlanBase fails { Issue } {
     let request = PlanRequest {
         document: loaded.document, host: facts, app_root: config.app_root, data_root: config.data_root,
         data_name: config.data_name, repo_group_key: config.repo_group_key, resolved_at: config.resolved_at,
