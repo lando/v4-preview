@@ -52,7 +52,7 @@ fn prove_dir(path: str) -> Result<OwnedDir, StoreError> needs { std.sys.Fs, Stat
     if opened.dev != info.dev || opened.inode != info.inode || opened.inode_hi != info.inode_hi || opened.kind != .Dir {
         return .Err(io_error("path", canonical.clone(), "Owned directory identity changed.", "Retry after the directory is stable."))
     }
-    let access = StateHost.fd_dir_access(std.os.Fd.borrow(fd).raw_fd(), info.mode.to_u32())
+    let access = fd_dir_access(fd, canonical, info)
     match access {
         0 => {},
         -2 => return .Err(io_error("path", canonical.clone(), "Owned directory is not owned by this user.", "Use a directory owned by your account.")),

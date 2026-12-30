@@ -164,7 +164,7 @@ fn read_consent_bytes(path: str) -> Result<Option<Vec<u8>>, StoreError> needs { 
     let .Ok(opened) = try std.sys.Fs.stat_fd(fd) else { return .Err(consent_read_error(path)) }
     consent_stat(path, opened)?
     if opened != named { return .Err(consent_access_error(path, "The approval file changed while opening it.")) }
-    match StateHost.consent_owner(std.os.Fd.borrow(fd).raw_fd()) {
+    match fd_owner(fd, path) {
         0 => {},
         -2 => return .Err(consent_access_error(path, "The approval file belongs to another user.")),
         _ => return .Err(consent_access_error(path, "Could not verify the approval file owner.")),

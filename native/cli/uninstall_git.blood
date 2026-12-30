@@ -131,7 +131,7 @@ fn ignore_content(path: str, base: str) -> Option<str> needs { std.sys.Fs, std.s
             if st.kind != .File || st.nlink != 1 || (st.mode & 0o7222) != 0o200 { return .None }
             let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? return .None
             defer std.sys.Fs.close_quiet(move fd)
-            if state.StateHost.fd_owner(std.os.Fd.borrow(fd).raw_fd()) != 0 { return .None }
+            if state.fd_owner(fd, path) != 0 { return .None }
             if !same_install_file(st, std.sys.Fs.stat_fd(fd) ?? return .None) { return .None }
             let bytes = std.sys.Fs.read_regular_bounded_fd(fd, 1_048_576) ?? return .None
             let text = bytes.to_str() ?? return .None

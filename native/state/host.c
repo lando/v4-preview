@@ -11,16 +11,102 @@
 #endif
 
 #if defined(_WIN32)
-int64_t lando_state_fd_owner_v1(int32_t fd) { (void)fd; return 0; }
-int64_t lando_state_fd_dir_access_v1(int32_t fd, uint32_t mode) {
-    (void)fd;
-    return lando_state_write_access_v1(mode, UINT32_MAX, UINT32_MAX, UINT32_MAX);
+#include <windows.h>
+#include <aclapi.h>
+#include <string.h>
+
+/* A Blood descriptor is an index into its own table here, so nothing can be asked of one. */
+int64_t lando_state_fd_owner_v1(int32_t fd) { (void)fd; return -1; }
+int64_t lando_state_fd_dir_access_v1(int32_t fd, uint32_t mode) { (void)fd; (void)mode; return -1; }
+
+struct token_sids {
+    union { TOKEN_USER info; unsigned char bytes[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE]; } user;
+    union { TOKEN_OWNER info; unsigned char bytes[sizeof(TOKEN_OWNER) + SECURITY_MAX_SID_SIZE]; } owner;
+};
+
+static int read_token(struct token_sids *sids) {
+    HANDLE token;
+    DWORD size;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return 0;
+    int ok = GetTokenInformation(token, TokenUser, &sids->user, sizeof sids->user, &size) &&
+        GetTokenInformation(token, TokenOwner, &sids->owner, sizeof sids->owner, &size);
+    CloseHandle(token);
+    return ok;
 }
-int64_t lando_state_consent_owner_v1(int32_t fd) { (void)fd; return -1; }
+
+/* What one entry of the access list lets somebody else do to the file. */
+static int64_t entry_access(const ACE_HEADER *header, const struct token_sids *me) {
+    const DWORD writes = FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES |
+        FILE_DELETE_CHILD | DELETE | WRITE_DAC | WRITE_OWNER | GENERIC_WRITE | GENERIC_ALL | MAXIMUM_ALLOWED;
+    /* Entries that only new children inherit say nothing about this file. */
+    if (header->AceFlags & INHERIT_ONLY_ACE) return LANDO_WRITE_PRIVATE;
+    /* Denials can only take rights away. Ignoring them never admits anybody. */
+    if (header->AceType == ACCESS_DENIED_ACE_TYPE) return LANDO_WRITE_PRIVATE;
+    if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) return LANDO_WRITE_UNPROVEN;
+    const ACCESS_ALLOWED_ACE *ace = (const ACCESS_ALLOWED_ACE *)header;
+    PSID sid = (PSID)&ace->SidStart;
+    if (!(ace->Mask & writes) || EqualSid(sid, me->user.info.User.Sid) || EqualSid(sid, me->owner.info.Owner) ||
+        IsWellKnownSid(sid, WinLocalSystemSid) || IsWellKnownSid(sid, WinBuiltinAdministratorsSid) ||
+        IsWellKnownSid(sid, WinCreatorOwnerRightsSid)) return LANDO_WRITE_PRIVATE;
+    if (IsWellKnownSid(sid, WinWorldSid) || IsWellKnownSid(sid, WinAuthenticatedUserSid) ||
+        IsWellKnownSid(sid, WinBuiltinUsersSid)) return LANDO_WRITE_WORLD;
+    return LANDO_WRITE_SHARED;
+}
+
+static int same_file(HANDLE file, uint64_t volume, uint64_t low, uint64_t high) {
+    FILE_ID_INFO id;
+    uint64_t parts[2];
+    if (!GetFileInformationByHandleEx(file, FileIdInfo, &id, sizeof id)) return 0;
+    memcpy(parts, &id.FileId, sizeof parts);
+    return id.VolumeSerialNumber == volume && parts[0] == low && parts[1] == high;
+}
+
+static int64_t handle_access(HANDLE file) {
+    PSECURITY_DESCRIPTOR found = NULL;
+    PSID owner = NULL;
+    PACL list = NULL;
+    struct token_sids me;
+    if (!read_token(&me) || GetSecurityInfo(file, SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, NULL, &list, NULL, &found) != ERROR_SUCCESS)
+        return -1;
+    int64_t result = LANDO_WRITE_PRIVATE;
+    if (!owner) result = -1;
+    /* What an elevated process creates belongs to its token's owner, the Administrators group. */
+    else if (!EqualSid(owner, me.user.info.User.Sid) && !EqualSid(owner, me.owner.info.Owner)) result = -2;
+    else if (!list) result = LANDO_WRITE_WORLD;
+    else for (DWORD i = 0; i < list->AceCount && result == LANDO_WRITE_PRIVATE; i++) {
+        void *entry;
+        result = GetAce(list, i, &entry) ? entry_access(entry, &me) : -1;
+    }
+    LocalFree(found);
+    return result;
+}
+
+/* Who may change the file at `path`, provided it is still the one with this identity. */
+int64_t lando_state_path_access_v1(const char *path, uint64_t volume, uint64_t low, uint64_t high) {
+    wchar_t wide[32768 + 4] = L"\\\\?\\";
+    int drive = path[0] && path[1] == ':';
+    wchar_t *name = drive ? wide + 4 : wide;
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, name, 32768)) return -1;
+    /* The long-path prefix turns off the usual slash conversion. */
+    for (wchar_t *c = name; *c; c++) if (*c == L'/') *c = L'\\';
+    HANDLE file = CreateFileW(wide, READ_CONTROL | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (file == INVALID_HANDLE_VALUE) return -1;
+    int64_t result = same_file(file, volume, low, high) ? handle_access(file) : -1;
+    CloseHandle(file);
+    return result;
+}
+
 int64_t lando_state_consent_mode_v1(int32_t fd) { (void)fd; return -1; }
 int64_t lando_state_managed_mode_v1(int32_t fd, uint32_t mode) { (void)fd; (void)mode; return -1; }
 int64_t lando_state_account_v1(unsigned char *out, size_t cap) { (void)out; (void)cap; return -1; }
 #else
+int64_t lando_state_path_access_v1(const char *path, uint64_t volume, uint64_t low, uint64_t high) {
+    (void)path; (void)volume; (void)low; (void)high;
+    return -1;
+}
 #include <pwd.h>
 #include <stdio.h>
 #include <sys/stat.h>
@@ -41,9 +127,6 @@ int64_t lando_state_fd_dir_access_v1(int32_t fd, uint32_t mode) {
         after.st_uid != st.st_uid || after.st_gid != st.st_gid || after.st_mode != st.st_mode)
         return -1;
     return access;
-}
-int64_t lando_state_consent_owner_v1(int32_t fd) {
-    return lando_state_fd_owner_v1(fd);
 }
 int64_t lando_state_consent_mode_v1(int32_t fd) {
     return fchmod(fd, 0600);
