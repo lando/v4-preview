@@ -1,0 +1,10 @@
+name: json-values
+services:
+  web:
+    type: node:22
+    environment: "{{ load('data.json') }}"
+  worker:
+    type: node:22
+    environment:
+      INLINE: '{{ json(fromJson("{\"a\": 1, \"b\": {\"c\": 1, \"c\": 2.0}, \"a\": 3}")) }}'
+      REPEATED: '{{ fromJson("{\"a\": 1, \"a\": \"last\"}").a }}'

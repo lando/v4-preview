@@ -319,12 +319,12 @@ fn found_image(base: str, artifact: plan.ArtifactRef, observed: ImageInspect) ->
 }
 
 fn local_image(client: Client, service: plan.ServicePlan, artifact: plan.ArtifactRef, control: engineapi.Control)
-    -> RealizedImage needs { ImageProgress, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> RealizedImage needs { events.Sink, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let base = image_base(artifact)
     let image = inspect_image(client, base, control)?
     let stale: Option<StaleImage> = .None
     if asks_registry(client, service, artifact, image.is_some()) {
-        ImageProgress.image(service.name, .Pulling)
+        events.Sink.emit(.ImagePull { reference: base.clone(), stream: .None, current: .None, total: .None })
         let pulled = try pull_image(client, base, control)
         if pulled is .Err(error) {
             let final = image.is_none() || service.pull_policy is .Some(.Always)
@@ -337,11 +337,6 @@ fn local_image(client: Client, service: plan.ServicePlan, artifact: plan.Artifac
     let found = found_image(base, artifact, observed)
     found.stale = stale
     found
-}
-
-/// The steps that make an image out of the one the service names.
-fn image_steps(service: plan.ServicePlan) -> Vec<BuildStep> fails { Failure } {
-    features_of(service)?.buildSteps.filter { step => step.phase != "app" }
 }
 
 /// What this installation labels and names its built images with.
@@ -369,7 +364,7 @@ fn artifact_build(client: Client, records: BuildRecords, plan: plan.AppPlanBase,
         artifact_json(.Some(.Ref { value: local.artifact.clone() }))
     }
     let store = build_store(records.paths)?
-    let key_text = artifact_build_key(client.runtime.core_version, plan, service, input)?
+    let key_text = artifact_build_key(client.runtime.core_version, plan, service, input, artifact_steps(service)?)?
     let tag = "lando-build-${store}-${component(service.provider, 64)}-${component(service.name, 128)}-${key_text[0..24]}"
     ArtifactBuild {
         tag: tag.clone(), store: store.clone(),
@@ -408,8 +403,8 @@ fn reusable_build(client: Client, records: BuildRecords, service: plan.ServicePl
 fn ensure_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, service: plan.ServicePlan,
     context: Option<BuildContext>, control: engineapi.Control, mut secrets: Option<trust.BuildSecretAccess>)
     -> RealizedImage needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock,
-        std.sys.Random, std.sys.Env, std.sys.Process, state.StateHost, ImageProgress } fails { Failure } {
-    let build_steps = image_steps(service)?
+        std.sys.Random, std.sys.Env, std.sys.Process, state.StateHost, events.Sink, acquire.Sources } fails { Failure } {
+    let build_steps = artifact_steps(service)?
     let source: Option<RealizedImage> = .None
     if context.is_some() {
         if !build_steps.is_empty() {
@@ -432,7 +427,8 @@ fn ensure_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, s
         keep_build(records, build.receipt)?
         return found
     }
-    ImageProgress.image(service.name, .Building)
+    let leases = Vec.new_linear<acquire.Snapshot>()
+    defer leases.drain_with { move snapshot => acquire.Sources.release(move snapshot) }
     let labels = "{\"${BUILD_STORE_LABEL}\":\"${build.store}\"}"
     let query: Vec<(str, str)> = [("t", tag.clone()), ("labels", labels), ("forcerm", "true")]
     let payload = if context is .Some(snapshot) {
@@ -446,7 +442,14 @@ fn ensure_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, s
         context_build_payload(snapshot, service, mut secrets, mut query)?
     } else {
         let local = source ?? fail invalid_record("artifact.source")
-        let (_, bytes) = derived_build(client, local.reference, build_steps)?
+        let bytes = derived_build(client.runtime, service, local, build_steps, control, mut leases) catch {
+            failure => {
+                if failure is .ArtifactBuild { message, .. } {
+                    let _ = try write_build_transcript(build.receipt.transcriptPath, "Error: $message\n")
+                }
+                fail failure
+            }
+        }
         query.push(("dockerfile", "Dockerfile"))
         bytes
     }
@@ -574,85 +577,3 @@ fn repo_digest(image: ImageInspect, reference: str) -> Option<str> {
     }
     first
 }
-
-fn load_acquisition(client: Client, acquisition: Acquisition) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {
-    if acquisition.kind != "file" {
-        fail Failure.InvalidPlan {
-            message: "Unsupported build acquisition kind ${acquisition.kind}.".clone(),
-        }
-    }
-    let root = match client.runtime.acquisition_root {
-        .Some(value) => value,
-        .None => fail Failure.InvalidPlan {
-            message: "Build acquisition ${acquisition.contextName} requires an acquisition source.".clone(),
-        },
-    }
-    let path = "${root}/${acquisition.sha256}"
-    let bytes = match try std.sys.Fs.read(path) {
-        .Ok(value) => value,
-        .Err(_) => fail Failure.InvalidPlan {
-            message: "Required build acquisition ${acquisition.contextName} is unavailable in the acquisition store.".clone(),
-        },
-    }
-    let digest = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
-    if digest != acquisition.sha256 {
-        fail Failure.InvalidPlan {
-            message: "Build acquisition ${acquisition.contextName} failed its sha256 verification.".clone(),
-        }
-    }
-    bytes
-}
-
-
-fn derived_build(client: Client, base: str, steps: Vec<BuildStep>) -> (str, Vec<u8>) needs { std.sys.Fs } fails { Failure } {
-    let tar = Tar.new()
-    let text = "FROM ${base}\n"
-    let active = ""
-    let index = 0u64
-    for step in steps {
-        match step.user {
-            .Some(user) => {
-                if user != active {
-                    text.push("USER ${user}\n")
-                    active = user.clone()
-                }
-            },
-            .None => {},
-        }
-        for acquisition in step.acquisitions {
-            let name = "acq-${index}"
-            index += 1
-            if acquisition.kind == "file" {
-                let bytes = load_acquisition(client, acquisition)?
-                let mode = if acquisition.executable { 493u64 } else { 420u64 }
-                tar.add_bytes_owner(name, bytes.view_of(), mode, 0, 0)
-                text.push("COPY [${q(name)}, ${q(acquisition.path)}]\n")
-            } else {
-                fail Failure.InvalidPlan {
-                    message: "Unsupported build acquisition kind ${acquisition.kind}.".clone(),
-                }
-            }
-        }
-        match step.command {
-            .Some(command) => match command {
-                .Str { value } => text.push("RUN ${value}\n"),
-                .List { .. } => {
-                    let argv = Vec.new<str>()
-                    let n = command.len()
-                    for i in 0..n {
-                        if command.at_view(i) is .Some(item) {
-                            if item.as_str() is .Some(part) { argv.push(part) }
-                        }
-                    }
-                    text.push("RUN ${std.json.encode(argv)}\n")
-                },
-                _ => {},
-            },
-            .None => {},
-        }
-    }
-    tar.add("Dockerfile", text.clone(), 420)
-    (text, tar.finish())
-}
-
-// --- Container create ---------------------------------------------------------

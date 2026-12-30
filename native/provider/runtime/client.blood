@@ -14,6 +14,7 @@ pub enum Failure {
     Http { operation: str, status: u64, body: std.Redacted<str> },
     ImagePull { operation: str, image: str, status: u64, cause: str },
     ImageTransfer { operation: str },
+    ArtifactBuild { provider: str, service: str, message: str, remediation: str },
     MongoVersion { app: str, service: str, image: str, version: Option<str> },
     Refused { message: str },
     MissingService { service: str },
@@ -23,7 +24,8 @@ pub enum Failure {
     Unsupported { feature: str },
     Publication(UnfinishedPublication),
     /// `detail` is the part of `message` that says what was wrong with the record, when known.
-    State { operation: str, message: str, remediation: str, detail: str = "" },
+    /// `newer`: a later Lando wrote the record.
+    State { operation: str, message: str, remediation: str, detail: str = "", newer: bool = false },
 }
 
 pub struct Runtime {
@@ -32,7 +34,6 @@ pub struct Runtime {
     pub data_root: str = ""
     pub cache_root: str = ""
     pub helper_root: Option<str> = .None
-    pub acquisition_root: Option<str> = .None
     pub core_version: str = "4.0.0-dev+native"
     pub docker_api_version: str = ""
     /// Ignore what earlier runs built: get images again, build again and replace every container.
@@ -40,11 +41,10 @@ pub struct Runtime {
 }
 
 pub fn Runtime.new(dialect: Dialect, socket: str, data_root: str, cache_root: str,
-    helper_root: Option<str>, acquisition_root: Option<str>) -> Runtime {
+    helper_root: Option<str>) -> Runtime {
     Runtime {
         dialect, socket: socket.clone(), data_root: data_root.clone(),
         cache_root: cache_root.clone(), helper_root: helper_root.clone(),
-        acquisition_root: acquisition_root.clone(),
     }
 }
 
@@ -376,7 +376,7 @@ fn tar_header(member: TarMember, size: u64, context: bool) -> std.bytes.Bytes {
     fill_octal(mut mtime, 0)
     for i in 0..12 { header.set(136 + i, mtime.byte(i)) }
     for i in 0..8 { header.set(148 + i, 32) }
-    header.set(156, 48)
+    header.set(156, if member.name.ends_with("/") { 53 } else { 48 })
     if member.link is .Some(target) {
         header.set(156, 50)
         for i in 0..target.len() { header.set(157 + i, target.byte(i)) }

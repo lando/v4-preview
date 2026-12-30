@@ -104,7 +104,7 @@ priv fn ConfigWrite.text(w: ConfigWrite) -> str {
     if w.local { w.source.local.clone() } else { w.source.canonical.clone() }
 }
 
-priv struct Candidate {
+struct Candidate {
     verb: str,
     body: str,
     key: str = "",
@@ -299,20 +299,40 @@ priv fn write_key_summary(w: ConfigWrite, candidate: Candidate, changed: bool, m
         out.end_object()
         note = "\nThis key $mode absent from the resolved Landofile."
     }
+    "${key_write_text(w.file, candidate, changed, w.dry)}$note"
+}
+
+/// What `set` or `unset` did to one key.
+fn key_write_text(file: str, candidate: Candidate, changed: bool, dry: bool) -> str {
+    let key = candidate.key
+    let unset = candidate.verb == "unset"
     let value = candidate.value ?? .Null
     let kind = match value {
         .Str(_) => "text", .Bool(_) => "boolean", .Number(_) => "number",
         .List(_) => "list", .Object { .. } => "map", .Null => "null",
     }
-    let shown = "${value.encode()} ($kind)"
+    let shown = "${short_value(value.encode())} ($kind)"
     let text = if !changed { "$key ${if unset { "was not present" } else { "is already set to $shown" }} (no change)" }
         else {
             let action = if unset { "unset $key" } else { "set $key = $shown" }
-            if w.dry { "would $action (dry run)" } else { action }
+            if dry { "would $action (dry run)" } else { action }
         }
     let also = if changed && candidate.paths.len() > 1 {
         let paths = [path.clone() for path in candidate.paths if path != key]
         "\n${if candidate.paths.contains(key) { "Also changes" } else { "Changed paths:" }} ${std.text.join(paths, ", ")}."
     } else { "" }
-    "${w.file}: $text.$also$note"
+    "$file: $text.$also"
+}
+
+priv fn short_value(text: str) -> str {
+    if text.len() <= 160 { return text.clone() }
+    let out = ""
+    let count = 0u64
+    let cut = ""
+    for c in text.chars() {
+        if count == 157 { cut = out.clone() }
+        out.push_scalar(c)
+        count += 1
+    }
+    if count > 160 { "$cut..." } else { out }
 }

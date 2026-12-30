@@ -38,7 +38,6 @@ priv fn private_install_group(uid: u32, gid: u32) -> bool needs { std.sys.Proces
 }
 
 fn safe_install_ancestry(base: str) -> bool needs { std.os.Libc, std.sys.Process, state.StateHost } {
-    if std.os.target() is .Windows { return true }
     let uid = std.os.current_euid() ?? return false
     let current = std.path.parent(base) ?? return false
     loop {

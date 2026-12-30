@@ -1,0 +1,509 @@
+namespace lando
+
+// What Lando 3 ran when a file left a setting out. An app relies on these without saying so.
+priv struct LegacyDefaults {
+    creds: std.json.Value = .Null,
+    environment: std.json.Value,
+    ports: Vec<str> = [],
+    // `allowOverride`, `cores`, `dbClient` and `hosts`.
+    settings: std.json.Value,
+}
+
+fn is_mail_server(service: std.json.Value) -> bool { type_of(service) == "mailpit" }
+fn is_mysql(service: std.json.Value) -> bool { type_of(service) is "mysql" | "mariadb" }
+fn is_database_family(id: str) -> bool { id is "mysql" | "mariadb" | "postgres" | "mongodb" | "mssql" }
+
+priv fn database_variables(family: str) -> Vec<(str, Vec<str>)> {
+    match family {
+        "mysql" => [("user", ["MYSQL_USER"]), ("password", ["MYSQL_PASSWORD"]), ("database", ["MYSQL_DATABASE"]), ("rootPassword", ["MYSQL_ROOT_PASSWORD"])],
+        "mariadb" => [("user", ["MYSQL_USER", "MARIADB_USER"]), ("password", ["MYSQL_PASSWORD", "MARIADB_PASSWORD"]),
+            ("database", ["MYSQL_DATABASE", "MARIADB_DATABASE"]), ("rootPassword", ["MYSQL_ROOT_PASSWORD", "MARIADB_ROOT_PASSWORD"])],
+        "postgres" => [("user", ["POSTGRES_USER"]), ("password", ["POSTGRES_PASSWORD"]), ("database", ["POSTGRES_DB"])],
+        "mongodb" => [("user", ["MONGO_INITDB_ROOT_USERNAME"]), ("password", ["MONGO_INITDB_ROOT_PASSWORD"]), ("database", ["MONGO_INITDB_DATABASE"])],
+        "mssql" => [("rootPassword", ["SA_PASSWORD", "MSSQL_SA_PASSWORD"])],
+        _ => [],
+    }
+}
+
+// What the image's own variables already set, which Lando 4 reads as creds.
+priv fn native_members(family: str, environment: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for (member, names) in database_variables(family) {
+        if (names.any { name => landofile.object_has(environment, name) }) { out.push(member.clone()) }
+    }
+    if family == "mssql" && !out.is_empty() { out.push("password") }
+    out
+}
+
+priv fn listener_port(id: str) -> Option<u64> {
+    let facts = legacy_type_facts(id) ?? return .None
+    if facts.port.is_some() { facts.port } else { facts.http }
+}
+
+fn authored_service(app: LegacyApp, name: str) -> std.json.Value { legacy_field(app.authored(), app.legacy_name(name)) }
+
+priv fn LegacyApp.sets_forward(app: LegacyApp, name: str) -> bool { landofile.object_has(authored_service(app, name), "portforward") }
+
+priv fn text_map(pairs: Vec<(str, str)>) -> std.json.Value {
+    let out = landofile.json_object()
+    for (key, value) in pairs { out = landofile.object_put(out, key, .Str(value.clone())) }
+    out
+}
+
+// The services of the app, with every mail server listing whom it hears from.
+fn LegacyApp.world(app: LegacyApp) -> std.json.Value {
+    let out = landofile.json_object()
+    for name in app.names() {
+        if app.authored_away(name) && !app.is_recipe_name(name) { continue }
+        let service = app.effective(name)
+        let own = legacy_field(app.patch(name), "mailFrom")
+        if is_mail_server(service) && own.encode() != "false" {
+            let senders: Vec<str> = []
+            for sender in legacy_texts(legacy_field(service, "mailFrom")) ?? ["appserver"] {
+                let told = app.new_name(sender)
+                if !senders.contains(told) { senders.push(told) }
+            }
+            service = landofile.object_put(service, "mailFrom", text_list(senders))
+        }
+        out = landofile.object_put(out, name, service)
+    }
+    out
+}
+
+fn LegacyApp.authored_away(app: LegacyApp, name: str) -> bool {
+    landofile.object_has(app.authored(), app.legacy_name(name)) && authored_service(app, name).encode() is "null" | "false"
+}
+
+fn has_own_image(service: std.json.Value) -> bool { has_program(service) }
+
+priv fn LegacyApp.database_defaults(app: LegacyApp, name: str, service: std.json.Value, mut out: LegacyDefaults) {
+    let family = type_of(service)
+    if !is_database_family(family) { return }
+    let named: Option<str> = if name == "database" && app.recipe is .Some(found) { .Some(found.legacy.clone()) } else { .None }
+    let user = named.clone() ?? family.clone()
+    let database = named.clone() ?? "database"
+    let login: Vec<(str, str)> = match family {
+        "mysql" | "mariadb" => [("user", user.clone()), ("password", user), ("database", database)],
+        // Lando 3 ignored any other user, and took connections without a password.
+        "postgres" => [("user", "postgres"), ("database", database)],
+        // SQL Server refuses a recipe's name as a password, so only the type's own ever worked.
+        "mssql" => [("password", "he11oTHERE")],
+        _ => [],
+    }
+    let native = native_members(family, legacy_field(service, "environment"))
+    if !login.is_empty() { out.creds = text_map(login.filter { pair => !native.contains(pair.0) }) }
+    if family == "postgres" && !native.contains("password") { out.environment = landofile.object_put(out.environment, "POSTGRES_HOST_AUTH_METHOD", .Str("trust")) }
+    // Lando 3 published a recipe's own database, so database apps on the host could connect.
+    if named.is_some() && !app.sets_forward(name) {
+        let own = legacy_field(service, "port")
+        let port = if own is .Null { if listener_port(family) is .Some(number) { "$number" } else { "" } } else { legacy_string(own) }
+        if !port.is_empty() { out.ports = [port] }
+    }
+}
+
+priv fn leading_version(text: str, parts: u64) -> str {
+    let end = version_digits(text, 0)
+    if end == 0 { return "" }
+    if end + 1 < text.len() && text.byte(end) == '.' {
+        let next = version_digits(text, end + 1)
+        if next > end + 1 { return text[..next].clone() }
+    }
+    if parts == 2 { "" } else { text[..end].clone() }
+}
+
+// The version whose client Lando 4 picks for a database, when something tells it one.
+priv fn client_version(service: std.json.Value) -> Option<str> {
+    if !(legacy_field(legacy_field(service, "build"), "context") is .Null) { return .None }
+    let type = legacy_string(legacy_field(service, "type"))
+    let tag: Option<str> = if text_find(type, ":") is .Some(at) { .Some(type[at + 1..].clone()) } else { .None }
+    if legacy_field(service, "image") is .Str(image) {
+        let reference = planner.canonical_image_reference(image)
+        for id in ["mysql", "mariadb"] {
+            let rest = reference.strip_prefix("docker.io/library/$id:") ?? continue
+            let series = leading_version(rest.clone(), 2)
+            if !series.is_empty() { return .Some(series) }
+            // A tag such as `lts` moves from one version to the next.
+            return if id == "mysql" { .None } else { tag }
+        }
+    }
+    tag
+}
+
+priv struct ClientServer { id: str, version: Option<str>, undecided: bool }
+
+// The database client PHP gets where Lando 4 can't choose one. The newest one works with older servers too.
+priv fn client_for(world: std.json.Value) -> Option<str> {
+    let servers: Vec<ClientServer> = []
+    for name in landofile.object_keys(world) {
+        let service = legacy_field(world, name)
+        if !is_mysql(service) { continue }
+        let id = type_of(service)
+        let known = client_version(service)
+        let image = landofile.object_get(service, "image") ?? legacy_field(service, "type")
+        let text = legacy_string(image)
+        let version: Option<str> = known.clone()
+        if version.is_none() {
+            for i in 0..text.len() {
+                if text.byte(i) != ':' { continue }
+                let found = leading_version(text[i + 1..].clone(), 1)
+                if !found.is_empty() { version = .Some(found); break }
+            }
+        }
+        let shipped = if known is .Some(own) { legacy_v4_versions(id).contains(own) } else { id == "mariadb" }
+        servers.push(ClientServer { id: id.clone(), version, undecided: has_own_image(service) && !shipped })
+    }
+    let mysql = servers.filter { server => server.id == "mysql" }
+    let mixed = false
+    for server in mysql { if server.version != mysql[0].version { mixed = true } }
+    let chosen = if mixed || (mysql.any { server => server.undecided }) { mysql } else { servers.filter { server => server.id == "mariadb" && server.undecided } }
+    let first = chosen.get(0) ?? return .None
+    let id = first.id.clone()
+    let wanted = ""
+    for server in chosen {
+        if server.version.clone() is .Some(version) && (wanted.is_empty() || compare_version_numbers(version, wanted) == .Greater) { wanted = version.clone() }
+    }
+    let shipped = legacy_v4_versions(id)
+    shipped.sort_by({ a, b => compare_version_numbers(a, b) })
+    if shipped.is_empty() { return .None }
+    if wanted.is_empty() { return .Some("$id:${shipped[0]}") }
+    let version = (shipped.find { item => compare_version_numbers(item, wanted) != .Less }) ?? shipped[shipped.len() - 1].clone()
+    .Some("$id:$version")
+}
+
+// Lando 3's phpMyAdmin signed in as root, so it showed every database whatever the app's own login was.
+priv fn admin_login(service: std.json.Value, world: std.json.Value, mut out: LegacyDefaults) {
+    let hosts = legacy_field(service, "hosts")
+    let named = landofile.object_has(service, "hosts")
+    let databases = (landofile.object_keys(world).filter { name => is_mysql(legacy_field(world, name)) }).len()
+    let root = text_map([("user", "root"), ("password", "")])
+    if (!named || hosts.encode() == "[\"database\"]") && databases == 0 {
+        out.settings = landofile.object_put(out.settings, "hosts", text_list(["database"]))
+        out.creds = root
+        return
+    }
+    let list: Vec<str> = if named { legacy_texts(hosts) ?? [] } else { ["database"] }
+    let host = list.get_cloned(0) ?? "undefined"
+    let target = legacy_field(world, host)
+    if !is_database_family(type_of(target)) {
+        // Another host still has whatever login Lando 3 used. Without a name, Lando 4 finds the app's own databases.
+        if named { out.creds = root } else if databases > 1 { out.creds = landofile.object_put(root, "password", .Str(planner.DATA_DEFAULT_PASSWORD)) }
+        return
+    }
+    let environment = legacy_field(target, "environment")
+    let password = landofile.object_get(legacy_field(target, "creds"), "rootPassword") ?? landofile.object_get(environment, "MYSQL_ROOT_PASSWORD") ??
+        landofile.object_get(environment, "MARIADB_ROOT_PASSWORD") ?? .Str(planner.DATA_DEFAULT_PASSWORD)
+    out.creds = landofile.object_put(root, "password", .Str(legacy_string(password)))
+}
+
+// Lando 3's Apache read .htaccess files. Lando 4 refuses the setting for a server it does not configure.
+priv fn reads_htaccess(service: std.json.Value) -> bool {
+    if has_own_image(service) || landofile.object_has(service, "command") || landofile.object_has(service, "entrypoint") { return false }
+    legacy_field(service, "via").encode() is "null" | "\"apache\""
+}
+
+fn has_own_php_settings(service: std.json.Value) -> bool {
+    landofile.object_has(legacy_field(service, "configFiles"), "php") ||
+        (legacy_items(legacy_field(service, "mounts")).any { mount => legacy_string(legacy_field(mount, "target")).starts_with("/usr/local/etc/php/") })
+}
+
+// The mail server's address on the services Lando 3's Mailpit told. The last of two mail servers won.
+priv fn mail_defaults(name: str, service: std.json.Value, world: std.json.Value) -> Vec<(str, str)> {
+    if !landofile.object_has(service, "type") { return [] }
+    let host = ""
+    for other in landofile.object_keys(world) {
+        let server = legacy_field(world, other)
+        let senders = legacy_field(server, "mailFrom")
+        if is_mail_server(server) && senders.encode() != "false" && (legacy_texts(senders) ?? ["appserver"]).contains(name) { host = other.clone() }
+    }
+    let own = legacy_field(legacy_field(service, "environment"), "MAIL_HOST")
+    if host.is_empty() || (!(own is .Null) && own.encode() != "\"$host\"") { return [] }
+    let port = legacy_field(legacy_field(world, host), "port")
+    [("MAIL_HOST", host), ("MAIL_PORT", if port is .Null { "1025" } else { legacy_string(port) })]
+}
+
+priv fn LegacyApp.defaults_of(app: LegacyApp, name: str, service: std.json.Value, world: std.json.Value) -> LegacyDefaults {
+    let out = LegacyDefaults { environment: landofile.json_object(), settings: landofile.json_object() }
+    let id = type_of(service)
+    match id {
+        "php" => {
+            if reads_htaccess(service) { out.settings = landofile.object_put(out.settings, "allowOverride", .Bool(true)) }
+            if !has_own_image(service) && client_for(world) is .Some(client) { out.settings = landofile.object_put(out.settings, "dbClient", .Str(client)) }
+            // A copy of Lando 3's own file reads this.
+            if has_own_php_settings(service) { out.environment = landofile.object_put(out.environment, "PHP_MEMORY_LIMIT", .Str("1G")) }
+        },
+        "apache" => { if reads_htaccess(service) { out.settings = landofile.object_put(out.settings, "allowOverride", .Bool(true)) } },
+        "phpmyadmin" => admin_login(service, world, mut out),
+        // Apps connect to this core.
+        "solr" => { out.settings = landofile.object_put(out.settings, "cores", text_list(["lando"])) },
+        "elasticsearch" => { out.environment = landofile.object_put(out.environment, "ES_JAVA_OPTS", .Str("-Xms1025m -Xmx1025m")) },
+        _ => app.database_defaults(name, service, mut out),
+    }
+    if id is "php" | "node" && has_own_image(service) { out.environment = landofile.object_put(out.environment, "PATH", .Str(std.text.join(legacy_path(id), ":"))) }
+    for (key, value) in mail_defaults(name, service, world) { out.environment = landofile.object_put(out.environment, key, .Str(value.clone())) }
+    out
+}
+
+// A note about a setting the app has, or about the recipe that has it instead.
+priv fn LegacyApp.default_note(mut app: LegacyApp, kind: str, name: str, about: str, message: str, remediation: str) {
+    let legacy = app.legacy_name(name)
+    let place: Vec<str> = ["recipe"]
+    let paths: Vec<Vec<str>> = [["services", legacy.clone(), "overrides", about.clone()], ["services", legacy.clone(), about.clone()], ["services", legacy.clone()]]
+    for path in paths {
+        if app.wrote(path) { place = path.clone(); break }
+    }
+    app.note(kind, place, message, remediation)
+}
+
+priv fn LegacyApp.review_login(mut app: LegacyApp, name: str, patch: std.json.Value, service: std.json.Value, creds: std.json.Value) {
+    let family = type_of(service)
+    if !is_database_family(family) { return }
+    if family == "mongodb" {
+        app.default_note("needs-review", name, "creds", "Lando 3 ran $name without a login. Lando 4 always gives MongoDB one.",
+            "Add the login to the app's MongoDB connection, with authSource=admin. lando info $name shows it, and services.$name.creds changes it.")
+        return
+    }
+    let written = landofile.object_keys(creds).any { member => !landofile.object_has(legacy_field(patch, "creds"), member) }
+    let kept = "Kept the login Lando 3 gave $name where this app sets none."
+    let change = "To use another login, change services.$name.creds."
+    if family is "mysql" | "mariadb" && !native_members(family, legacy_field(service, "environment")).contains("rootPassword") {
+        app.default_note("needs-review", name, "creds",
+            "${if written { "$kept " } else { "" }}Its root user had no password in Lando 3, and has the password ${planner.DATA_DEFAULT_PASSWORD} in Lando 4.",
+            "If the app or a script signs in as root, give it that password.${if written { " $change" } else { "" }}")
+    } else if written { app.default_note("generated", name, "creds", kept, change) }
+}
+
+priv fn word_at(text: str, at: u64) -> str {
+    let end = at
+    while end < text.len() && is_word_byte(text.byte(end)) { end += 1 }
+    text[at..end].clone()
+}
+
+priv fn skip_space(text: str, at: u64) -> u64 { std.text.skip_bytes(text, at, { byte => std.text.is_ascii_space(byte) }) }
+
+// Whether a command installs the app's own packages.
+priv fn installs_packages(text: str) -> bool {
+    for i in 0..text.len() {
+        if i > 0 && is_word_byte(text.byte(i - 1)) { continue }
+        let tool = word_at(text, i)
+        if !(tool is "npm" | "yarn" | "pnpm" | "bun") { continue }
+        let after = i + tool.len()
+        let next = skip_space(text, after)
+        if next > after {
+            let verb = word_at(text, next)
+            if verb is "install" | "ci" | "i" {
+                let rest = text[next + verb.len()..]
+                let global = false
+                for flag in ["-g", "--global"] {
+                    let from = 0u64
+                    while text_find(rest[from..], flag) is .Some(found) {
+                        let at = from + found
+                        let end = at + flag.len()
+                        if at > 0 && std.text.is_ascii_space(rest.byte(at - 1)) && (end == rest.len() || !is_word_byte(rest.byte(end))) { global = true }
+                        from = end
+                    }
+                }
+                if !global { return true }
+            }
+        }
+        if tool is "yarn" | "pnpm" && (next == text.len() || text.byte(next) is '"' | ';' | '&' | '|') { return true }
+    }
+    false
+}
+
+priv fn names_yarn(text: str) -> bool {
+    for i in 0..text.len() { if (i == 0 || !is_word_byte(text.byte(i - 1))) && word_at(text, i) == "yarn" { return true } }
+    false
+}
+
+priv fn without_yarn(type: str) -> bool {
+    let version = type.strip_prefix("node:") ?? return false
+    if version.starts_with("lts") { return true }
+    if version.len() < 2 || !std.text.is_ascii_digit(version.byte(1)) { return false }
+    (version.byte(0) == '2' && version.byte(1) >= '6') || (version.byte(0) >= '3' && version.byte(0) <= '9')
+}
+
+// What a Node.js service's own commands miss in Lando 4.
+priv fn LegacyApp.review_node_commands(mut app: LegacyApp, name: str, patch: std.json.Value) {
+    let commands: Vec<str> = []
+    for value in [legacy_field(legacy_field(patch, "build"), "prepare"), legacy_field(legacy_field(patch, "build"), "app"), legacy_field(patch, "command")] {
+        if value.is_array() { for step in legacy_items(value) { commands.push(step.encode()) } } else if !(value is .Null) { commands.push(value.encode()) }
+    }
+    if landofile.object_has(patch, "command") && legacy_field(patch, "appMount").encode() != "false" && !(commands.any { text => installs_packages(text) }) {
+        app.default_note("needs-review", name, "command",
+            "Lando 4 keeps $name's node_modules in its own volume, which starts empty, not in the project folder.",
+            "If the app has packages, install them before $name starts, for example with npm ci under services.$name.build.prepare.")
+    }
+    if without_yarn(legacy_string(legacy_field(patch, "type"))) && !landofile.object_has(legacy_field(patch, "globals"), "yarn") && (commands.any { text => names_yarn(text) }) {
+        app.default_note("needs-review", name, "command", "$name runs yarn, which Node.js 26 and later images don't include.",
+            "Name the Yarn version as packageManager in package.json, or add yarn to services.$name.globals.")
+    }
+    if (commands.any { text => text.contains("/var/www") }) {
+        app.default_note("needs-review", name, "command", "Lando 3 kept $name's files in /var/www across rebuilds. Lando 4 doesn't.",
+            "Use a folder under /app, or a volume mounted at /var/www in services.$name.volumes.")
+    }
+}
+
+priv fn names_host_port(port: std.json.Value) -> bool { if port is .Str(text) { text.contains(":") } else { landofile.object_has(port, "published") } }
+
+// Adds what Lando 3 ran under what the app sets.
+priv fn follow_defaults(patch: std.json.Value, below: std.json.Value, id: str, after: LegacyDefaults, forwarded: Option<u64>) -> std.json.Value {
+    let out = patch.clone()
+    let other = landofile.object_has(below, "type") && type_of(below) != id
+    let read = legacy_creds_members(id)
+    for (key, next) in [("creds", legacy_map(after.creds)), ("environment", after.environment.clone())] {
+        let held = legacy_map(legacy_field(below, key))
+        let own = legacy_map(legacy_field(patch, key))
+        let members = landofile.object_keys(next)
+        for member in landofile.object_keys(held) { if !members.contains(member) { members.push(member.clone()) } }
+        let changed = landofile.json_object()
+        let gone = !has_items(own)
+        let count = 0u64
+        for member in members {
+            if landofile.object_has(own, member) || same_value(legacy_field(held, member), legacy_field(next, member)) { continue }
+            let unread = other && key == "creds" && !read.contains(member)
+            if !unread && landofile.object_has(held, member) { continue }
+            if landofile.object_has(next, member) { gone = false }
+            if landofile.object_has(held, member) { count += 1 }
+            changed = landofile.object_put(changed, member, landofile.object_get(next, member) ?? reset_value())
+        }
+        if !has_items(changed) { continue }
+        if gone && count == landofile.object_keys(held).len() { out = landofile.object_put(out, key, reset_value()); continue }
+        for member in landofile.object_keys(own) { changed = landofile.object_put(changed, member, legacy_field(own, member)) }
+        out = landofile.object_put(out, key, changed)
+    }
+    for key in landofile.object_keys(after.settings) {
+        if !landofile.object_has(patch, key) && !landofile.object_has(below, key) { out = landofile.object_put(out, key, legacy_field(after.settings, key)) }
+    }
+    // Lando 3 published `portforward` in one place only.
+    let held = legacy_items(legacy_field(below, "ports"))
+    let ports: Vec<std.json.Value> = []
+    let all: Vec<std.json.Value> = []
+    for port in after.ports {
+        let number = legacy_port(.Str(port.clone())) ?? 0
+        if !(held.any { entry => names_host_port(entry) && targets_port(value_list([entry.clone()]), number) }) { all.push(.Str(port.clone())) }
+    }
+    for port in held { if forwarded.is_none() || !targets_port(value_list([port.clone()]), forwarded ?? 0) { all.push(port.clone()) } }
+    for port in legacy_items(legacy_field(patch, "ports")) { all.push(port.clone()) }
+    for port in all { if port.is_object() || !(ports.any { entry => same_value(entry, port) }) { ports.push(port.clone()) } }
+    let now = legacy_items(landofile.object_get(patch, "ports") ?? legacy_field(below, "ports"))
+    if !same_value(value_list(ports), value_list(now)) { out = landofile.object_put(out, "ports", if ports.is_empty() { reset_value() } else { value_list(ports) }) }
+    out
+}
+
+// Lando 3 let the image's own variables win over `creds`. Lando 4 takes one or the other.
+priv fn LegacyApp.without_second_login(mut app: LegacyApp, name: str, patch: std.json.Value, service: std.json.Value, below: std.json.Value) -> std.json.Value {
+    let family = type_of(service)
+    if !is_database_family(family) { return patch.clone() }
+    let own = legacy_field(patch, "creds")
+    let held = legacy_field(below, "creds")
+    let members = native_members(family, legacy_field(service, "environment")).filter { member =>
+        (landofile.object_has(own, member) || landofile.object_has(held, member)) && !is_directive(legacy_field(own, member))
+    }
+    if members.is_empty() { return patch.clone() }
+    if (members.any { member => landofile.object_has(legacy_field(service, "creds"), member) }) {
+        app.default_note("needs-review", name, "creds",
+            "The environment of $name sets its login too, and Lando 3 used that, so creds.${std.text.join(members, " and creds.")} went.",
+            "To set the login in one place, move it from services.$name.environment to services.$name.creds.")
+    }
+    let creds = legacy_map(own)
+    for member in members {
+        creds = landofile.object_remove(creds, member)
+        if landofile.object_has(held, member) { creds = landofile.object_put(creds, member, reset_value()) }
+    }
+    if has_items(creds) { landofile.object_put(patch, "creds", creds) } else { landofile.object_remove(patch, "creds") }
+}
+
+// A service's settings with what Lando 3 ran, under what the app sets.
+priv fn LegacyApp.with_defaults(mut app: LegacyApp, name: str, world: std.json.Value) {
+    let patch = app.patch(name)
+    let below = app.below(name)
+    let service = legacy_field(world, name)
+    let after = app.defaults_of(name, service, world)
+    let id = type_of(service)
+    if id == "php" && !has_own_php_settings(service) && landofile.object_has(legacy_field(patch, "environment"), "PHP_MEMORY_LIMIT") {
+        app.default_note("needs-review", name, "environment", "Lando 3's PHP settings read PHP_MEMORY_LIMIT on $name. Lando 4's don't, and its limit is 1G.",
+            "If the app needs another limit, set memory_limit under services.$name.ini, or in a PHP settings file.")
+    }
+    if id == "php" && has_own_php_settings(patch) && landofile.object_has(service, "ini") { app.unported = true }
+    if !id.is_empty() {
+        app.review_login(name, patch, service, after.creds)
+        if id == "node" { app.review_node_commands(name, patch) }
+    }
+    let forwarded: Option<u64> = .None
+    if app.sets_forward(name) {
+        forwarded = legacy_port(legacy_field(below, "port"))
+        if forwarded.is_none() { forwarded = listener_port(type_of(below)) }
+    }
+    app.keep_defaults(name, patch, below, id, after, forwarded, service)
+}
+
+priv fn LegacyApp.keep_defaults(mut app: LegacyApp, name: str, patch: std.json.Value, below: std.json.Value, id: str, after: LegacyDefaults,
+    forwarded: Option<u64>, service: std.json.Value) {
+    let settled = follow_defaults(patch, below, id, after, forwarded)
+    let added = landofile.object_keys(after.settings).filter { key => !landofile.object_has(patch, key) && !landofile.object_has(below, key) }
+    if added.contains("dbClient") {
+        app.default_note("needs-review", name, "type",
+            "Gave $name the ${legacy_string(legacy_field(after.settings, "dbClient"))} client, because Lando 4 can't tell which one this app's database images need.",
+            "If the app runs database commands in $name and they fail, set another version in services.$name.dbClient, or false for none.")
+    }
+    if added.contains("hosts") {
+        app.default_note("needs-review", name, "hosts", "$name looks for a service called database, as in Lando 3, and this app has no MySQL or MariaDB there.",
+            "List the database's host under services.$name.hosts, or remove $name.")
+    }
+    app.set(name, app.without_second_login(name, settled, service, below))
+}
+
+fn LegacyApp.lando3_defaults(mut app: LegacyApp) {
+    let world = app.world()
+    let names = landofile.object_keys(app.services)
+    for name in ["appserver", "api", "database"] { if app.is_recipe_name(name) && has_items(app.below(name)) && !names.contains(name) { names.push(name.clone()) } }
+    let known = app.names()
+    for server in landofile.object_keys(world) {
+        let service = legacy_field(world, server)
+        if !is_mail_server(service) { continue }
+        for sender in legacy_texts(legacy_field(service, "mailFrom")) ?? [] { if known.contains(sender) && !names.contains(sender) { names.push(sender.clone()) } }
+    }
+    for name in names {
+        if app.authored_away(name) && !landofile.object_has(app.services, name) && !app.is_recipe_name(name) { continue }
+        let had = landofile.object_has(app.services, name)
+        app.with_defaults(name, world)
+        if !had && !has_items(app.patch(name)) { app.services = landofile.object_remove(app.services, name) }
+    }
+    app.mail_senders(world)
+}
+
+// Lando 4 only tells PHP services. The others have the address as variables.
+priv fn LegacyApp.mail_senders(mut app: LegacyApp, world: std.json.Value) {
+    let told: Vec<str> = []
+    let names = landofile.object_keys(world)
+    for n in 0..names.len() {
+        let name = names[names.len() - 1 - n].clone()
+        let server = legacy_field(world, name)
+        let patch = app.patch(name)
+        let own = landofile.object_get(patch, "mailFrom")
+        let held = own ?? legacy_field(app.below(name), "mailFrom")
+        if !is_mail_server(server) || (if own is .Some(value) { value.encode() == "false" } else { false }) { continue }
+        let senders = legacy_texts(legacy_field(server, "mailFrom")) ?? []
+        let taken = senders.filter { sender => told.contains(sender) }
+        for sender in senders { told.push(sender.clone()) }
+        let place: Vec<str> = ["services", app.legacy_name(name)]
+        if !taken.is_empty() {
+            let both = std.text.join(taken, " and ")
+            app.note("needs-review", place,
+                "Two mail servers catch the mail of $both. It went to the last one in Lando 3, and does here, so $name no longer does.",
+                "To use $name instead, list $both under services.$name.mailFrom, and not on the other one.")
+        }
+        // Mailpit can only set up PHP in an image Lando made.
+        let php = senders.filter { sender => !taken.contains(sender) && type_of(legacy_field(world, sender)) == "php" && !has_own_image(legacy_field(world, sender)) }
+        if own.is_some() {
+            for sender in senders {
+                if landofile.object_has(world, sender) { continue }
+                app.note_later("needs-review", place, "$name should catch the mail of $sender, and no file converted so far has a service by that name.",
+                    "If another file adds it, set MAIL_HOST: $name and MAIL_PORT under services.$sender.environment there.")
+            }
+        }
+        if held is .Null && !(names.any { sender => type_of(legacy_field(world, sender)) == "php" && !php.contains(sender) }) { continue }
+        let listed: std.json.Value = if php.is_empty() { .Bool(false) } else { text_list(php) }
+        if listed.encode() != held.encode() { app.set(name, landofile.object_put(patch, "mailFrom", listed)) }
+    }
+}

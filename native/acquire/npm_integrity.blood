@@ -51,14 +51,14 @@ priv fn verify_dist(dist: Dist, data: std.bytes.Bytes) needs { fetch.Native } fa
             }
             if kind is .Some(k) {
                 let bytes = fetch.checksum(k, data.view_of()) ?? fail .Cache
-                if std.enc.base64_str(bytes.view_of(), .Standard) != pair.after { fail .IntegrityMismatch }
+                if std.enc.base64_str(bytes.view_of(), .Standard) != pair.after { fail .RegistryIntegrity(pair.before.clone()) }
                 return
             }
         }
     }
     let .Some(sum) = dist.shasum else { fail .IntegrityMissing }
     if sum.trim().is_empty() { fail .IntegrityMissing }
-    if checksum_hex(.LegacySha1, data)? != std.text.ascii_lower_str(sum.trim()) { fail .IntegrityMismatch }
+    if checksum_hex(.LegacySha1, data)? != std.text.ascii_lower_str(sum.trim()) { fail .RegistryShasum }
 }
 
 priv fn verify_tarball(record: NpmRecord, integrity: Option<Integrity>) fails { Failure } {

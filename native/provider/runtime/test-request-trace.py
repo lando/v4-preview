@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 from request_attribution import Attribution, PhaseAttribution
 from request_compare import compare_phases
 from request_engine import Engine
-from request_trace import Json, Request, Symbols, normalize
+from request_trace import Json, Request, Symbols, container_id, normalize
 
 
 def post(path: str, body: Json) -> Request:
@@ -102,7 +102,7 @@ def attributes_safeguards_without_hiding_other_changes() -> None:
     )[0]
     observed: Request = {"method": "GET", "path": "/v1.43/volumes/one", "query": "", "bodyBase64": ""}
     start_by_name = post("/v1.43/containers/web/start", None)
-    container = sha256(b"/web").hexdigest()
+    container = container_id("web", 1)
     start_by_id = post(f"/v1.43/containers/{container}/start", None)
     bridge = post("/v1.43/networks/create", {"Name": "shared"})
     bridge_id = sha256(b"shared").hexdigest()
@@ -125,7 +125,7 @@ def attributes_safeguards_without_hiding_other_changes() -> None:
     )
 
     other = {**post("/v1.43/containers/create", {}), "query": "name=db"}
-    stops = [post(f"/v1.43/containers/{sha256(name).hexdigest()}/stop", None) for name in (b"/web", b"/db")]
+    stops = [post(f"/v1.43/containers/{container_id(name, 1)}/stop", None) for name in ("web", "db")]
     phases = PhaseAttribution()
     assert not phases.compare([create, other], [create, other], {}).order_only
     assert phases.compare(stops, stops[::-1], {}).order_only
@@ -135,6 +135,12 @@ def attributes_safeguards_without_hiding_other_changes() -> None:
     normalize([create, other], {}, symbols)
     normalize([other, create], {}, swapped)
     assert normalize(stops, {}, symbols) == normalize(stops, {}, swapped) != normalize(stops[::-1], {}, swapped)
+    again = post(f"/v1.43/containers/{container_id('web', 2)}/start", None)
+    recreated, stale = Symbols(), Symbols()
+    assert normalize([create, create, again], {}, recreated) != normalize([create, create, start_by_id], {}, stale)
+    phases = PhaseAttribution()
+    assert phases.compare([create, start_by_name], [create, start_by_id], {}) == Attribution(1, 0, 0, 0, {})
+    assert phases.compare([create, start_by_name], [create, again], {}) == Attribution(1, 0, 0, 0, {})
     changed = {**post("/v1.43/containers/create", {"Image": "other"}), "query": "name=db"}
     assert not phases.compare([create, other], [changed, create], {}).order_only
 

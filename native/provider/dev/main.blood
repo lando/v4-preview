@@ -1,15 +1,12 @@
 namespace provider_dev
 
-layer ImageProgress: provider_runtime.ImageProgress needs { std.sys.Stdio } {
-    fn image(service: str, stage: provider_runtime.ImageStage) -> () {
-        let name = match stage { .Pulling => "pulling", .Building => "building", .Ready => "ready" }
-        std.sys.Stdio.eprintln("image $name: $service")
-    }
-    fn note(text: str) -> () { std.sys.Stdio.eprintln(text) }
+layer Progress: events.Sink needs { std.sys.Stdio } {
+    fn emit(event: events.Event) -> () { if event.line() is .Some(text) { std.sys.Stdio.eprintln(text) } }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Signals, std.os.Libc } {
-    provide { state.StateHost, engineapi.UnixConnector.Live, ImageProgress } {
+    provide { state.StateHost, engineapi.UnixConnector.Live, Progress,
+        std.sys.TlsRoots.Live, std.sys.Dns.Live, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live } {
     let args = std.os.args()
     if args.len() < 3 {
         std.sys.Stdio.eprintln("usage: provider_dev <plan.json> <socket> <prepare|apply|restart|stop|destroy|remove|exec|logs|inspect|observe|restart-running> [options] [-- command...]")
@@ -22,7 +19,6 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
     let mut_services = Vec.new<str>()
     let cache_flag: Option<str> = .None
     let helper_flag: Option<str> = .None
-    let acquisition_flag: Option<str> = .None
     let follow = false
     let timestamps = false
     let tail: Option<i64> = .None
@@ -34,7 +30,6 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
     let command = Vec.new<str>()
     let cache = cache_flag
     let helper = helper_flag
-    let acquisition = acquisition_flag
     let tail_option = tail
     let user_option = user_flag
     let cwd_option = cwd_flag
@@ -52,8 +47,6 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
             cache = .Some(arg[13..].clone())
         } else if arg.starts_with("--helper-bin=") {
             helper = .Some(arg[13..].clone())
-        } else if arg.starts_with("--acquisition-root=") {
-            acquisition = .Some(arg[19..].clone())
         } else if arg.starts_with("--tail=") {
             let parsed = std.num.parse_i64(arg[7..]) ?? -1
             if parsed >= 0 { tail_option = .Some(parsed) }
@@ -126,7 +119,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
         .Some(identity) => identity.data_root ?? "",
         .None => "",
     }
-    let runtime = provider_runtime.Runtime.new(dialect, socket, data_root, runtime_cache, helper_root, acquisition)
+    let runtime = provider_runtime.Runtime.new(dialect, socket, data_root, runtime_cache, helper_root)
     runtime.docker_api_version = std.sys.Env.var("DOCKER_API_VERSION") ?? ""
     if std.sys.Env.var("LANDO_CORE_VERSION") is .Some(version) { runtime.core_version = version }
 
@@ -226,7 +219,7 @@ fn lock_failure(error: state.LockError) -> u8 needs { std.sys.Stdio } {
 fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: Option<plan.ExecutablePlan>,
     plan: plan.AppliedAppPlan, token: provider_runtime.CancelToken, services: Vec<str>, command: Vec<str>, follow: bool,
     timestamps: bool, tail: Option<i64>, remove_volumes: bool, user: Option<str>,
-    cwd: Option<str>, stdin: Vec<u8>) -> u8 needs { std.sys.Stdio, std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Env, std.sys.Process, state.StateHost, provider_runtime.ImageProgress } {
+    cwd: Option<str>, stdin: Vec<u8>) -> u8 needs { std.sys.Stdio, std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Env, std.sys.Process, state.StateHost, acquire.Sources, events.Sink } {
     match action {
         action if action == "prepare" || action == "apply" || action == "restart" => {
             let .Some(desired) = executable else {
@@ -266,6 +259,15 @@ fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: Opt
                         provider_runtime.stop(engine, locked, target, token)?
                     }
                     if stopped is .Err(error) { return report_failure("restart", error) }
+                }
+                if std.sys.Env.var("LANDO_PROVIDER_DEV_SECRET") is .Some(text) {
+                    let held = provider_runtime.no_secret_environment()
+                    for service in plan.services.values_view() {
+                        let values = Map.new<str, str>()
+                        for (key, value) in service.environment.entries() { if value is .SecretRef(_) { values.insert(key.clone(), text.clone()) } }
+                        held.bind(service.name, move values)
+                    }
+                    prepared.deliver(move held)
                 }
                 let report = match try provider_runtime.apply(locked, prepared, token) {
                     .Ok(value) => value,

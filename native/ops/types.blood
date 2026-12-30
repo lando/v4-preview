@@ -134,6 +134,9 @@ pub struct StartResult {
     pub services_removed: Option<Vec<str>> = .None,
     @std.Json(rename: "servicesStayedDown", omit_empty)
     pub services_stayed_down: Option<Vec<str>> = .None,
+    /// Empty when no started service has a URL to check; absent when Lando did not check the ones there are.
+    @std.Json(omit_empty)
+    pub checks: Option<Vec<std.json.Value>> = .None,
 }
 
 @derive(std.Json)

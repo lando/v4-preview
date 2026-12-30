@@ -22,7 +22,7 @@ fn node_artifact(version: str) -> str {
     "node:${version}"
 }
 
-fn apply_node_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
+fn apply_node_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     let .Some(version) = node_selected_version(draft.plan_type.clone()) else { return }
     let stock_artifact = node_artifact(version)
     let image = draft.config.image.clone()
@@ -52,7 +52,10 @@ fn apply_node_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
         variables: ["PORT"],
     } })
     if draft.config.user is .Some(user) { draft.user = .Some(user.clone()) }
-    if draft.config.globals is .Some(globals) && npm_globals_step(draft.name, globals) is .Ok(.Some(step)) { add_build_step(mut draft, step) }
+    let manager: Option<NodeManager> = .None
+    if stock && node_manager(ctx, draft.name, draft.config) is .Ok(found) { manager = found }
+    if draft.config.globals is .Some(globals) && npm_globals_step(draft.name, globals, manager) is .Ok(.Some(step)) { add_build_step(mut draft, step) }
+    if manager is .Some(found) && found.installed() { add_build_step(mut draft, found.build_step()) }
     add_endpoint(mut draft, EndpointSpec { protocol: "http", port, name: draft.name.clone(), primary: true })
 }
 
@@ -82,7 +85,7 @@ fn is_npm_version(version: str) -> bool {
 
 // Packages from `globals` go into the image. The accepted names and versions
 // hold no character a shell reads.
-fn npm_globals_step(service: str, globals: std.json.Value) -> std.Result<Option<BuildStepSpec>, Issue> {
+fn npm_globals_step(service: str, globals: std.json.Value, manager: Option<NodeManager>) -> std.Result<Option<BuildStepSpec>, Issue> {
     let path: Vec<str> = ["services", service.clone(), "globals"]
     let .Object { keys, values } = globals else {
         return .Err(validation_issue(path, "Unsupported npm globals ${globals.encode()}.",
@@ -101,6 +104,17 @@ fn npm_globals_step(service: str, globals: std.json.Value) -> std.Result<Option<
                 "Use a version, range, or dist-tag such as \"1.22.4\", \"^17.0.0\", or \"latest\"."))
         }
         packages.push((names[i].clone(), version))
+    }
+    // The package manager's own step installs it, so a second version cannot win.
+    if manager is .Some(found) && found.installed() {
+        for package in packages {
+            if package.0 == found.name && package.1 != found.version {
+                return .Err(validation_issue(append_str_path(path, found.name),
+                    "globals installs ${found.name}@${package.1}, but ${found.source_path} ${found.source_field} pins ${found.name}@${found.version}.",
+                    "Remove globals.${found.name}; ${found.source_field} in ${found.source_path} owns that version."))
+            }
+        }
+        packages = packages.filter { package => package.0 != found.name }
     }
     if packages.is_empty() { return .Ok(.None) }
     let sorted = php_sorted_package_pairs(packages)
@@ -137,28 +151,24 @@ fn apply_node_package_cache_feature(_ctx: PlannerContext, mut draft: ServiceDraf
     if concat_env_values(options) is .Some(value) { draft.environment.insert("NODE_OPTIONS", value.clone()) }
 }
 
-fn node_local_launcher() -> LauncherSpec {
-    LauncherSpec { name: ":node-local", argv: ["npm", "exec", "--no", "--"] }
+fn node_local_launcher(manager: str) -> LauncherSpec {
+    LauncherSpec { name: ":node-local", argv: match manager { "pnpm" => ["pnpm", "exec"], "yarn" => ["yarn", "run"], _ => ["npm", "exec", "--no", "--"] } }
 }
 
-fn node_install_run_launcher() -> LauncherSpec {
-    LauncherSpec { name: ":node-install-run", argv: [
-        "sh", "-c",
-        "npm install --no-audit --no-fund || exit $$?\nscript=$$1\nshift\nexec npm run \"$$script\" -- \"$$@\"",
-        "node-install-run",
-    ] }
+// npm needs `--` before the script's arguments, or it reads them as its own.
+fn node_install_run_launcher(manager: str) -> LauncherSpec {
+    let install = if manager == "npm" { "npm install --no-audit --no-fund" } else { "$manager install" }
+    let run = if manager == "npm" { "npm run \"$$script\" --" } else { "$manager run \"$$script\"" }
+    LauncherSpec { name: ":node-install-run", argv: ["sh", "-c", "$install || exit $$?\nscript=$$1\nshift\nexec $run \"$$@\"", "node-install-run"] }
 }
 
-fn node_tooling_tasks(service: str) -> Vec<ToolingTaskSpec> {
-    let tasks = Vec.new<ToolingTaskSpec>()
-    for command in ["npm", "npx"] {
-        tasks.push(ToolingTaskSpec {
-            name: command.clone(), cmd: [command.clone()],
-            description: "Run ${command} inside the ${service} service.",
-            wrapper: true, when_stopped: .Some("park"),
-        })
-    }
-    tasks
+fn node_tooling_tasks(service: str, manager: str) -> Vec<ToolingTaskSpec> {
+    let commands: Vec<str> = match manager { "pnpm" => ["pnpm", "pnpx"], "yarn" => ["yarn"], "bun" => [], _ => ["npm", "npx"] }
+    commands.map { command => ToolingTaskSpec {
+        name: command.clone(), cmd: [command.clone()],
+        description: "Run ${command} inside the ${service} service.",
+        wrapper: true, when_stopped: .Some("park"),
+    } }
 }
 
 fn node_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
@@ -182,33 +192,37 @@ fn node_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     draft.app_mount_target = .Some("/app")
     draft.app_mount_read_only = .Some(false)
     let stock = !draft.custom_image
-    draft.app_mount_excludes = if stock { node_modules_folders(draft.config) } else { ["node_modules"] }
     lang_validate_listener(draft.name, draft.config, ["PORT"], port_number(port))?
-    if stock { check_node_project(ctx, draft)? }
-    else {
+    let manager: Option<NodeManager> = .None
+    draft.app_mount_excludes = ["node_modules"]
+    if stock {
+        check_node_project(ctx, draft)?
+        manager = node_manager(ctx, draft.name, draft.config)?
+        let pnp = if manager is .Some(found) { uses_yarn_pnp(ctx, draft.name, draft.config, found)? } else { false }
+        draft.app_mount_excludes = if pnp { [] } else { node_modules_folders(draft.config) }
+    } else {
         let field = if draft.config.package_root is .Some(_) { "packageRoot" } else if draft.config.package_cache is .Some(_) { "packageCache" } else { "" }
         if !field.is_empty() {
             return .Err(validation_issue(["services", draft.name.clone(), field.clone()],
                 "Service ${draft.name} owns its toolchain through a custom image or build, so ${field} is not allowed.", "Remove ${field} or use a catalog Node type."))
         }
     }
-    if draft.config.globals is .Some(globals) { let _ = npm_globals_step(draft.name, globals)? }
-    add_launcher(mut draft, node_local_launcher())
-    if stock {
-        add_launcher(mut draft, node_install_run_launcher())
-    }
+    if draft.config.globals is .Some(globals) { let _ = npm_globals_step(draft.name, globals, manager)? }
+    let manager_name = if manager is .Some(found) { found.name.clone() } else { "npm" }
+    add_launcher(mut draft, node_local_launcher(manager_name))
+    if stock && manager_name != "bun" { add_launcher(mut draft, node_install_run_launcher(manager_name)) }
     prepare_authored_process(port_number(port), mut draft)?
     draft.features.push(feature_spec("service-lando.node", 600, apply_node_feature))
     if stock && draft.config.package_cache != .Some(false) {
         draft.features.push(feature_spec("service-lando.node-package-cache", 750, apply_node_package_cache_feature))
     }
     if stock {
-        for task in node_tooling_tasks(draft.name.clone()) { add_tooling_task(mut draft, task) }
+        for task in node_tooling_tasks(draft.name, manager_name) { add_tooling_task(mut draft, task) }
     }
     let provenance_fields = Vec.new<(str, std.json.Value)>()
     provenance_fields.push(("artifact", json_str(node_artifact(version))))
     provenance_fields.push(("files", if stock { node_files_provenance(ctx, draft.config) } else { json_array([]) }))
-    if stock { provenance_fields.push(("packageManager", json_null())) }
+    if stock { provenance_fields.push(("packageManager", if manager is .Some(found) { found.provenance() } else { json_null() })) }
     let provenance = Map.new<str, std.json.Value>()
     provenance.insert("node", json_object(provenance_fields))
     draft.provenance = .Some(provenance)

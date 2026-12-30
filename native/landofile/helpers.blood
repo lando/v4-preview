@@ -291,22 +291,9 @@ priv fn read_boolean(value: std.json.Value) -> std.json.Value {
     }
 }
 
-priv fn plain_numbers(value: std.json.Value) -> std.json.Value {
-    match value {
-        .Number(_) => json_number(value.as_f64() ?? 0.0),
-        .List(items) => json_array(items.view_of().to_vec().map { item => plain_numbers(item) }),
-        .Object { keys, values } => {
-            let (names, found) = (std.buf.new<str>(), std.buf.new<std.json.Value>())
-            for i in 0..keys.len() { names.push(keys[i].clone()); found.push(plain_numbers(values[i])) }
-            .Object { keys: move names, values: move found }
-        },
-        _ => value.clone(),
-    }
-}
-
 priv fn Call.decoded(call: Call) -> std.json.Value fails { Error } {
     call.takes(1, 1)?
-    match try std.json.Value.parse(call.text(0)?) { .Ok(value) => plain_numbers(value), .Err(_) => fail helper_err(call.name, "Value could not be decoded as JSON.") }
+    read_json(call.text(0)?) ?? fail helper_err(call.name, "Value could not be decoded as JSON.")
 }
 
 priv fn Call.unencoded(call: Call) -> str fails { Error } {
@@ -321,7 +308,7 @@ priv fn shell_word(text: str) -> str {
     "'${text.replace("'", "'\\''")}'"
 }
 
-priv fn normalize_path(path: str) -> str {
+pub fn normalize_path(path: str) -> str {
     let parts: Vec<str> = []
     let absolute = path.starts_with("/")
     for part in path.split("/") {

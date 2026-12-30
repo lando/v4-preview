@@ -47,7 +47,7 @@ struct ExpectedImage {
 /// Whether a refresh of this service's image runs a build.
 fn builds_image(service: plan.ServicePlan) -> bool fails { Failure } {
     match service.artifact {
-        .Some(.Ref { value }) => !(value.origin is .Some(.Build)) && !image_steps(service)?.is_empty(),
+        .Some(.Ref { value }) => !(value.origin is .Some(.Build)) && !artifact_steps(service)?.is_empty(),
         _ => true,
     }
 }
@@ -92,7 +92,7 @@ pub fn forecast(engine: CheckedEngine, paths: state.Paths, request: ForecastRequ
     let control = control_of(token)
     let topology = request.desired.topology()
     check_build_secrets(client, topology)?
-    let names = topology.services.keys().filter { name => request.selection.is_empty() || request.selection.contains(name) }
+    let names = if request.selection.is_empty() { topology.services.keys() } else { request.selection.clone() }
     let (sources, contexts) = image_inputs(topology, names, .None)?
     let current = request.desired.clone()
     lower_route_urls(mut topology, mut current, request.route_urls)
@@ -136,6 +136,32 @@ pub fn forecast(engine: CheckedEngine, paths: state.Paths, request: ForecastRequ
         if row.change is .Replaced { reason } && reason == "config" { row.changed_settings = changed_settings(request.record, topology, planned)? }
         out.services.push(row)
     }
+    forecast_idle_jobs(topology, mut out.services)?
     if client.runtime.refresh { out.builds = refreshed_builds(topology, names)? }
     out
+}
+
+/// A dependency job starts again only with a service that uses it.
+fn forecast_idle_jobs(topology: plan.AppPlanBase, mut rows: Vec<ServiceForecast>) fails { Failure } {
+    for i in 0..rows.len() {
+        let again = rows[i].change is .Started | .Undecided { running: false, .. }
+        if !again { continue }
+        let service = topology.services.lookup(rows[i].name) ?? continue
+        let consumers = dependency_consumers(service)? ?? continue
+        let needed = false
+        let open = Vec.new<str>()
+        for row in rows {
+            if !consumers.contains(row.name) { continue }
+            match row.change {
+                .Kept => {},
+                .Undecided { running, open: facts } => {
+                    if !running { needed = true }
+                    for fact in facts { if !open.contains(fact) { open.push(fact.clone()) } }
+                },
+                _ => needed = true,
+            }
+        }
+        if needed { continue }
+        rows[i].change = if open.is_empty() { .Kept } else { .Undecided { running: true, open } }
+    }
 }

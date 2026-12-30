@@ -2,9 +2,13 @@ Package {
     name: "provider_runtime"
     caps: [.Fs, .Net, .Random, .Clock, .Env, .Process]
     deps: [
+        Dep { name: "acquire", caps: [], allow_ffi: true }
+        Dep { name: "config", caps: [] }
+        Dep { name: "fetch", caps: [], allow_ffi: true }
         Dep { name: "engineapi", caps: [.Net] }
         Dep { name: "provider", caps: [] }
         Dep { name: "plan", caps: [] }
+        Dep { name: "events", caps: [.Clock] }
         Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
         Dep { name: "helper-payload", caps: [], allow_ffi: true }
         Dep { name: "trust", caps: [.Fs, .Env, .Clock, .Process] }

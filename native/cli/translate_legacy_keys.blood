@@ -1,0 +1,175 @@
+namespace lando
+
+// Finds the keys that Lando 3 did not know, so the notes can say that they never did anything.
+
+@derive(Copy, Eq)
+priv enum LegacyShape {
+    // Any key can be here, or conversion says itself what it does with them.
+    Open,
+    App, Services, Tasks, Routes, RouteList, Service,
+    Task, Route, Middlewares, Middleware,
+    Scanner, Healthcheck, Xdebug, Creds,
+    Mounts, Mount, Image, Contexts, Context, Steps, Step, Certs, Security, Api4Build,
+}
+
+priv const API3_KEYS: [str; 48] = [
+    "api", "build", "build_as_root", "build_internal", "build_as_root_internal", "run", "run_as_root", "run_internal", "run_as_root_internal",
+    "config", "overrides", "scanner", "ssl", "sslExpose", "sport", "app_mount", "moreHttpPorts", "meUser", "home", "healthcheck", "entrypoint",
+    "ports", "scripts", "working_dir", "dataHome", "refreshCerts", "info", "supported", "supportedIgnore", "pinPairs", "scriptsDir", "type",
+    "webroot", "volumes", "image", "user", "via", "composer_version", "composer", "xdebug", "db_client", "path", "dataDir", "environment",
+    "portforward", "creds", "authentication", "port",
+]
+
+priv const API3_MORE: [str; 14] = [
+    "command", "globals", "password", "persist", "mem", "plugins", "core", "mailFrom", "maxMessages", "hogfrom", "hosts", "backends", "backend", "backend_port",
+]
+
+priv const API4_KEYS: [str; 32] = [
+    "api", "type", "primary", "image", "mounts", "mount", "storage", "persistent-storage", "appMount", "appmount", "app-mount", "certs", "security",
+    "endpoints", "healthcheck", "hostnames", "packages", "build", "user", "command", "entrypoint", "working_dir", "tty", "stdin_open",
+    "environment", "ports", "volumes", "networks", "labels", "overrides", "scanner", "home",
+]
+
+// Settings the Lando 3 builders used for themselves, which a Landofile could still change.
+fn is_builder_internal(key: str) -> bool {
+    key is "confSrc" | "defaultFiles" | "finalFiles" | "gen2" | "legacy" | "nginxServiceType" | "patchesSupported" | "phpServer" |
+        "remoteFiles" | "renderArch" | "renderTemplate" | "scriptsDir" | "sources" | "startScript" | "suffix"
+}
+
+// Whether the settings of a service have this one.
+fn is_legacy_setting(key: str) -> bool { has_name(API3_KEYS, key) || has_name(API3_MORE, key) || key is "services" | "networks" }
+
+// The keys a map of this shape has. Nothing when it takes any.
+priv fn shape_keys(shape: LegacyShape) -> Option<Vec<str>> {
+    let text = match shape {
+        .App => "name recipe config services tooling events proxy compose excludes env_file keys plugins pluginDirs volumes networks landoFile preLandoFiles postLandoFiles",
+        .Task => "service cmd description dir env user level options usage examples interactive disabled stdio positionals",
+        .Route => "hostname port pathname middlewares",
+        .Middleware => "name key value",
+        .Scanner => "okCodes timeout retry path delay maxRedirects",
+        .Healthcheck => "command cmd user retry delay",
+        .Xdebug => "mode start_with_request client_port config",
+        .Creds => "user password database",
+        .Mount => "source src target destination dest type owner permissions perms user group content contents include exclude includes excludes read_only readOnly scope instructions",
+        .Image => "imagefile dockerfile tag buildx buildkit ssh args context groups steps",
+        .Context => "source src target destination dest owner user group permissions perms instructions",
+        .Step => "instructions group weight user",
+        .Certs => "cert key",
+        .Security => "ca cas certificate-authority certificate-authorities",
+        .Api4Build => "image app dockerfile",
+        _ => return .None,
+    }
+    .Some(text.split(" "))
+}
+
+priv struct KeyFinder { out: Vec<Vec<str>> = [] }
+
+priv fn field_shape(shape: LegacyShape, key: str) -> LegacyShape {
+    match shape {
+        .App => match key { "services" => .Services, "tooling" => .Tasks, "proxy" => .Routes, _ => .Open },
+        .Services => .Service,
+        .Tasks => .Task,
+        .Routes => .RouteList,
+        .Route => if key == "middlewares" { .Middlewares } else { .Open },
+        .Image => match key { "context" => .Contexts, "steps" => .Steps, _ => .Open },
+        _ => .Open,
+    }
+}
+
+// A service by its API. An API Lando 3 didn't have knows two keys.
+priv fn known_service_key(service: std.json.Value, key: str) -> Option<LegacyShape> {
+    let api = if landofile.object_has(service, "api") { legacy_field(service, "api").encode() } else { "3" }
+    let type = landofile.object_get(service, "type")
+    let name = legacy_text(type.clone())
+    let raw = name is .Some("lando" | "compose")
+    if api is "3" | "null" {
+        let known = has_name(API3_KEYS, key) || has_name(API3_MORE, key)
+        if raw {
+            known = key is "services" | "networks" || (has_name(API3_KEYS, key) && !(key is "via" | "composer_version" | "composer" | "xdebug" | "db_client" |
+                "path" | "dataDir" | "environment" | "portforward" | "creds" | "authentication" | "port"))
+        }
+        if !known { return .None }
+        return .Some(match key {
+            "scanner" => .Scanner, "healthcheck" => .Healthcheck, "xdebug" => if raw { .Open } else { .Xdebug }, "creds" => if raw { .Open } else { .Creds }, _ => .Open,
+        })
+    }
+    if api == "4" && (type.is_none() || name is .Some("lando" | "l337")) {
+        if !has_name(API4_KEYS, key) { return .None }
+        return .Some(match key {
+            "scanner" => .Scanner, "healthcheck" => .Healthcheck, "image" => .Image, "certs" => .Certs, "security" => .Security, "build" => .Api4Build,
+            "mounts" | "mount" | "storage" | "persistent-storage" => .Mounts,
+            "appMount" | "appmount" | "app-mount" => .Mount,
+            _ => .Open,
+        })
+    }
+    if key is "api" | "type" { .Some(.Open) } else { .None }
+}
+
+// Whether Lando 3 may have used a service key that isn't known here.
+fn may_read_legacy_key(service: std.json.Value, key: str) -> bool {
+    let api = if landofile.object_has(service, "api") { legacy_field(service, "api").encode() } else { "3" }
+    let type = landofile.object_get(service, "type")
+    // Lando 3 gave an `l337` service to Compose whole.
+    if api == "4" { return legacy_text(type) == .Some("l337") }
+    if api != "3" { return false }
+    // Without a type, it can change a Compose service from an earlier file.
+    if type.is_none() && key == "services" { return true }
+    if is_builder_internal(key) { return true }
+    // Only a plugin knows what its own type reads.
+    if type is .Some(.Str(name)) { !is_legacy_builder(legacy_type_id(name)) } else { false }
+}
+
+priv fn KeyFinder.visit(mut finder: KeyFinder, value: std.json.Value, path: Vec<str>, shape: LegacyShape) {
+    if legacy_tag(value).is_some() { return }
+    if value is .List(items) {
+        let item: LegacyShape = match shape {
+            .RouteList => .Route, .Middlewares => .Middleware, .Mounts => .Mount, .Contexts => .Context, .Steps => .Step, _ => return,
+        }
+        for i in 0..items.len() { finder.visit(items[i], step_path(path, "$i"), item) }
+        return
+    }
+    let .Object { keys, values } = value else { return }
+    let own: LegacyShape = if shape == .Contexts { .Context } else { shape }
+    if own is .Open | .RouteList | .Middlewares | .Mounts | .Steps { return }
+    let known = shape_keys(own)
+    for i in 0..keys.len() {
+        let at = step_path(path, keys[i])
+        if own == .Service {
+            if known_service_key(value, keys[i]) is .Some(next) { finder.visit(values[i], at, next) }
+            else if !may_read_legacy_key(value, keys[i]) { finder.out.push(at) }
+            continue
+        }
+        if own == .App && keys[i].starts_with("x-") { continue }
+        if known is .Some(names) && !names.contains(keys[i]) { finder.out.push(at); continue }
+        finder.visit(values[i], at, field_shape(own, keys[i]))
+    }
+}
+
+// The keys that Lando 3 certainly ignored.
+fn legacy_unknown_keys(app: std.json.Value) -> Vec<Vec<str>> {
+    let finder = KeyFinder {}
+    finder.visit(app, [], .App)
+    finder.out.clone()
+}
+
+fn unknown_key_notes(source: LegacySource) -> Vec<TranslateDiagnostic> {
+    let notes: Vec<TranslateDiagnostic> = []
+    for path in legacy_unknown_keys(source.value) {
+        if path.len() == 1 && legacy_disposition(path[0]).is_some() { continue }
+        let note = source.note("dropped", path, "", "")
+        let shown = landofile.format_path(note.keyPath)
+        note.message = "$shown is not a Lando 3 key and was ignored by Lando 3 as well."
+        note.remediation = "Remove $shown, or author the Lando 4 value you intended."
+        notes.push(note)
+    }
+    notes
+}
+
+test "keys that Lando 3 did not know are found at every level" {
+    let source = r#"{"nope":1,"x-own":{"a":1},"config":{"any":1},"services":{"web":{"type":"php","colour":1,"confSrc":"x","scanner":{"retry":1,"speed":2},"creds":{"pin":1},"overrides":{"any":1}},
+        "own":{"type":"mine","odd":1},"four":{"api":4,"colour":1,"mounts":[{"source":"a","mode":1}],"image":{"steps":[{"when":1}]}}},
+        "tooling":{"db":{"host":"x","options":{"a":{"b":1}}}},"proxy":{"web":["a",{"hostname":"b","tls":1,"middlewares":[{"name":"c","kind":1}]}]}}"#
+    let .Ok(app) = try std.json.Value.parse(source) else { assert false; return }
+    let found = std.text.join([std.text.join(path, ".") for path in legacy_unknown_keys(app)], " ")
+    assert found == "nope services.web.colour services.web.scanner.speed services.web.creds.pin services.four.colour services.four.mounts.0.mode services.four.image.steps.0.when tooling.db.host proxy.web.1.tls proxy.web.1.middlewares.0.kind"
+}

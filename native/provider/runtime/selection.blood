@@ -58,7 +58,7 @@ pub fn select_engine(input: EngineSelection, env: state.Env, cancel: CancelToken
         _ => fail .NotInstalled { provider: provider.clone() },
     }
     let runtime = Runtime.new(dialect, socket, input.paths.roots.user_data_root,
-        input.paths.roots.user_cache_root, .None, .None)
+        input.paths.roots.user_cache_root, .None)
     runtime.core_version = input.core_version.clone()
     runtime.refresh = input.refresh
     if dialect is .Docker {

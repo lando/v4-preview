@@ -1,0 +1,804 @@
+namespace lando
+
+// One Lando 3 service on its way to Lando 4. Each step reads `service` and adds to `patch` and `notes`.
+struct LegacyService {
+    // The name in Lando 4, and the one the file has.
+    name: str,
+    legacy: str,
+    // What the file has, and the same with its text as Lando 4 writes it.
+    authored: std.json.Value,
+    service: std.json.Value,
+    patch: std.json.Value,
+    // What the recipe already gives the service.
+    inherited: std.json.Value,
+    // The type without its version, and the version it runs in Lando 4.
+    id: str = "",
+    version: Option<str> = .None,
+    notes: Vec<TranslateDiagnostic> = [],
+    change: Option<LegacyVersionChange> = .None,
+    // Services that this one adds.
+    companions: Vec<(str, std.json.Value)> = [],
+    volumes: std.json.Value = .Null,
+    // The ports its routes name. A route that names none is `.None`.
+    routed: Vec<Option<u64>> = [],
+    used_by_others: bool = false,
+    // Lando 4 has no such service, so the file can't be written.
+    blocked: bool = false,
+    // Native conversion doesn't cover a setting yet.
+    unported: bool = false,
+}
+
+fn legacy_field(value: std.json.Value, key: str) -> std.json.Value { landofile.object_get(value, key) ?? .Null }
+
+fn is_text(value: std.json.Value) -> bool { value is .Str(_) }
+
+fn has_name(names: [str], name: str) -> bool {
+    for item in names { if item == name { return true } }
+    false
+}
+
+fn legacy_text(value: Option<std.json.Value>) -> Option<str> {
+    if value is .Some(.Str(text)) { .Some(text.clone()) } else { .None }
+}
+
+fn legacy_word(value: std.json.Value) -> Option<str> { if value is .Str(text) { .Some(text.clone()) } else { .None } }
+
+fn legacy_field_text(value: std.json.Value, key: str) -> Option<str> { legacy_word(legacy_field(value, key)) }
+
+// A value as JavaScript's `String()` writes it.
+fn legacy_string(value: std.json.Value) -> str {
+    match value {
+        .Str(text) => text.clone(),
+        .Number(_) => landofile.json_number(value.as_f64() ?? 0.0).encode(),
+        .List(items) => {
+            let out: Vec<str> = []
+            for i in 0..items.len() { out.push(if items[i] is .Null { "" } else { legacy_string(items[i]) }) }
+            std.text.join(out, ",")
+        },
+        .Object { .. } => "[object Object]",
+        _ => value.encode(),
+    }
+}
+
+// One text or a list of them.
+fn legacy_texts(value: std.json.Value) -> Option<Vec<str>> {
+    match value {
+        .Str(text) => .Some([text.clone()]),
+        .List(items) => {
+            let out: Vec<str> = []
+            for i in 0..items.len() { let .Str(text) = items[i] else { return .None }; out.push(text.clone()) }
+            .Some(out)
+        },
+        _ => .None,
+    }
+}
+
+fn legacy_items(value: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if value is .List(items) { for i in 0..items.len() { out.push(items[i].clone()) } }
+    out
+}
+
+fn text_list(items: Vec<str>) -> std.json.Value {
+    let out: Vec<std.json.Value> = [std.json.Value.Str(item.clone()) for item in items]
+    .List(move out.items)
+}
+
+fn value_list(items: Vec<std.json.Value>) -> std.json.Value {
+    let out = items.clone()
+    .List(move out.items)
+}
+
+fn single_key(key: str, value: std.json.Value) -> std.json.Value {
+    landofile.object_put(landofile.json_object(), key, value.clone())
+}
+
+fn legacy_port(value: std.json.Value) -> Option<u64> {
+    let port = match value {
+        .Str(text) => {
+            if text.is_empty() || std.text.skip_bytes(text, 0, { byte => std.text.is_ascii_digit(byte) }) != text.len() { return .None }
+            std.num.parse_u64(text) ?? return .None
+        },
+        .Number(_) => {
+            let number = value.as_f64() ?? return .None
+            if number != number.trunc() || number < 1.0 || number > 65535.0 { return .None }
+            number.to_u64()
+        },
+        _ => return .None,
+    }
+    if port > 0 && port <= 65535 { .Some(port) } else { .None }
+}
+
+fn LegacyService.has(s: LegacyService, key: str) -> bool { landofile.object_has(s.service, key) }
+fn LegacyService.get(s: LegacyService, key: str) -> std.json.Value { legacy_field(s.service, key) }
+fn LegacyService.override(s: LegacyService, key: str) -> std.json.Value { legacy_field(s.get("overrides"), key) }
+fn LegacyService.put(mut s: LegacyService, key: str, value: std.json.Value) {
+    s.patch = landofile.object_put(s.patch, key, value.clone())
+}
+
+// Merges the way conversion joins the parts of a service: maps by key, build steps and mounts one after another.
+fn LegacyService.merge(mut s: LegacyService, value: std.json.Value) { s.patch = merge_wire(s.patch, value) }
+
+fn merge_wire(left: std.json.Value, right: std.json.Value) -> std.json.Value {
+    let out = left.clone()
+    for key in landofile.object_keys(right) {
+        let next = legacy_field(right, key)
+        let held = legacy_field(left, key)
+        if (key is "mounts" | "artifact" | "app") && held.is_array() && next.is_array() {
+            let items = legacy_items(held)
+            for item in legacy_items(next) { items.push(item.clone()) }
+            next = value_list(items)
+        } else if held.is_object() && next.is_object() { next = merge_wire(held, next) }
+        out = landofile.object_put(out, key, next)
+    }
+    out
+}
+
+fn LegacyService.wrote(s: LegacyService, path: Vec<str>) -> bool { legacy_at(s.authored, path).is_some() }
+
+// The app looks up who wrote the setting.
+fn LegacyService.note(mut s: LegacyService, kind: str, path: Vec<str>, message: str, remediation: str) {
+    let keys: Vec<landofile.PathPart> = [.Key("services"), .Key(s.legacy.clone())]
+    for step in path { keys.push(.Key(step.clone())) }
+    s.notes.push(TranslateDiagnostic {
+        kind: kind.clone(), sourceId: "", keyPath: keys, message: message.clone(), remediation: remediation.clone(),
+    })
+}
+
+priv const BY_HAND: str = "Configure the equivalent behavior by hand in the generated service if needed."
+priv const REVIEW_FIELDS: str = "Review the generated service fields before starting the app."
+
+fn LegacyService.own_image(s: LegacyService) -> bool {
+    let build = s.get("build")
+    (reads_legacy_image(s.id) && !(s.get("image") is .Null)) || !(s.override("image") is .Null) ||
+        !(s.override("build") is .Null) || !(legacy_field(build, "context") is .Null)
+}
+
+priv fn LegacyService.type_note(mut s: LegacyService) {
+    let written = legacy_field_text(s.service, "type") ?? return
+    let path: Vec<str> = ["type"]
+    let spelling = written.split(":")[0].clone()
+    if spelling == "mailhog" {
+        if !s.has("hogfrom") && !s.has("mailFrom") && !s.has("sendFrom") { s.put("mailFrom", .Bool(false)) }
+        s.note("needs-review", path, "Lando 4 replaces MailHog with Mailpit. Both catch mail on SMTP port 1025.",
+            "Switch scripts that call the MailHog API to Mailpit's API. Replace any MH_* settings with their Mailpit equivalents.")
+    } else if spelling != s.id { s.note("rewritten", path, "Renamed $spelling to ${s.id}.", REVIEW_FIELDS) }
+}
+
+priv fn target_ranges(entries: std.json.Value) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for entry in legacy_items(entries) {
+        let written = if entry.is_object() { legacy_string(legacy_field(entry, "target")) } else { legacy_string(entry) }
+        let port = written.split("/")[0].clone()
+        if text_rfind(port, ":") is .Some(at) { port = port[at + 1..].clone() }
+        let ends = port.split("-")
+        let first = std.num.parse_u64(ends[0]) ?? continue
+        let last = if ends.len() > 1 { std.num.parse_u64(ends[1]) ?? continue } else { first }
+        out.push((first, last))
+    }
+    out
+}
+
+fn targets_port(entries: std.json.Value, port: u64) -> bool {
+    target_ranges(entries).any { range => range.0 <= port && port <= range.1 }
+}
+
+@derive(Copy)
+struct ReachedPort { port: u64, used: bool }
+
+priv fn LegacyService.forwards(s: LegacyService) -> bool {
+    s.has("portforward") && !(s.get("portforward") is .Bool(on) && !on)
+}
+
+priv fn LegacyService.publishes(s: LegacyService, port: u64) -> bool {
+    targets_port(s.override("ports"), port) || targets_port(legacy_field(s.inherited, "ports"), port)
+}
+
+// Where Lando 3 reached a server whose file names no port. Routes and `portforward` went to port 80.
+fn LegacyService.reached(s: LegacyService, catalog: Option<u64>) -> ReachedPort {
+    let named = s.routed.clone()
+    if s.forwards() { named.push(.None) }
+    if named.len() > 0 && named[0] is .Some(only) && (named.all { port => port == .Some(only) }) { return ReachedPort { port: only, used: true } }
+    if named.is_empty() && !s.publishes(80) && catalog is .Some(port) && s.publishes(port) { return ReachedPort { port, used: true } }
+    ReachedPort { port: 80, used: !named.is_empty() || s.used_by_others || s.publishes(80) }
+}
+
+enum ListenPort {
+    Literal(u64),
+    // Lando 3 sent traffic to `keeps`. Only a port to write is `port`.
+    Unused { keeps: u64, port: Option<u64> },
+    Conflict(u64),
+    Dynamic,
+    Malformed,
+}
+
+struct ListenAssignment { variable: str, path: Vec<str>, raw: str, kind: ListenPort }
+
+priv fn assignment_of(value: std.json.Value, name: str) -> Option<(str, Option<str>)> {
+    if value.is_array() {
+        let items = legacy_items(value)
+        let found: Option<(str, Option<str>)> = .None
+        for i in 0..items.len() {
+            let .Str(text) = items[i] else { continue }
+            let at: Option<u64> = try text.find("=")
+            if at is .Some(end) && text[..end] == name { found = .Some(("$i", .Some(text[end + 1..].clone()))) }
+            else if at.is_none() && text == name { found = .Some(("$i", .None)) }
+        }
+        return found
+    }
+    let item = landofile.object_get(value, name) ?? return .None
+    .Some((name.clone(), if item is .Null | .List(_) | .Object { .. } { .None } else { .Some(legacy_string(item)) }))
+}
+
+priv fn LegacyService.reaches(s: LegacyService, port: u64) -> bool {
+    s.routed.contains(.Some(port)) || targets_port(s.override("ports"), port) || targets_port(s.get("ports"), port)
+}
+
+// An app that sets `PORT` itself. Lando 3 ignored it and used the service's port, or 80.
+priv fn LegacyService.elsewhere(s: LegacyService, value: u64, reached: ReachedPort) -> Option<ListenPort> {
+    let authored = legacy_port(s.get("port"))
+    let keeps = authored ?? reached.port
+    if value == keeps || s.reaches(value) || targets_port(s.get("moreHttpPorts"), value) { return .None }
+    let is_reached = authored.is_some() || !landofile.object_keys(s.inherited).is_empty() || reached.used || s.reaches(keeps)
+    if is_reached { .Some(.Unused { keeps, port: .Some(keeps) }) } else { .None }
+}
+
+priv fn LegacyService.listen_port(s: LegacyService, reached: Option<ReachedPort>) -> Option<ListenAssignment> {
+    let facts = legacy_type_facts(s.id) ?? return .None
+    let variable = facts.variable ?? return .None
+    let paths: Vec<Vec<str>> = [["overrides", "environment"], ["environment"]]
+    for base in paths {
+        let environment = if base.len() == 2 { s.override("environment") } else { s.get("environment") }
+        let (cell, value) = assignment_of(environment, variable) ?? continue
+        let raw = value ?? "an unresolved assignment"
+        let path = base.clone()
+        path.push(cell)
+        let port = legacy_port(.Str(raw.clone()))
+        let kind: ListenPort = if raw.contains("$$") || raw.contains("{{") { .Dynamic } else if port is .Some(port) {
+            let other: Option<ListenPort> = if reached is .Some(at) { s.elsewhere(port, at) } else { .None }
+            if other is .Some(found) { found }
+            else if s.has("port") && legacy_port(s.get("port")) != .Some(port) { .Conflict(port) }
+            else { .Literal(port) }
+        } else { .Malformed }
+        return .Some(ListenAssignment { variable, path, raw: raw.clone(), kind })
+    }
+    .None
+}
+
+priv fn LegacyService.forward(mut s: LegacyService, authored: Option<ListenAssignment>, catalog: Option<u64>) {
+    if !s.forwards() { return }
+    let requested = s.get("portforward")
+    let published = if is_fixed_port(s.id) { Option<u64>.None } else { legacy_port(s.get("port")) }
+    if published.is_none() && authored is .Some(found) {
+        published = match found.kind { .Literal(port) => .Some(port), .Unused { port, .. } => port, _ => .None }
+    }
+    if published.is_none() {
+        published = if landofile.object_has(s.inherited, "port") { legacy_port(legacy_field(s.inherited, "port")) } else { catalog }
+    }
+    let host = legacy_port(requested)
+    let path: Vec<str> = ["portforward"]
+    if published.is_none() || (!requested.is_bool() && host.is_none()) {
+        s.note("dropped", path, if published.is_none() { "Port forwarding has no catalog container port to publish." }
+            else { "Port forwarding requires true or a numeric host port." }, BY_HAND)
+        return
+    }
+    let port = published ?? return
+    s.put("ports", text_list([if host is .Some(n) { "$n:$port" } else { "$port" }]))
+    s.note("rewritten", path, "Rewrote portforward as a ports publication.", REVIEW_FIELDS)
+}
+
+priv fn is_truthy(value: std.json.Value) -> bool {
+    match value {
+        .Null => false,
+        .Bool(on) => on,
+        .Str(text) => !text.is_empty(),
+        .Number(_) => value.as_f64() != .Some(0.0),
+        _ => true,
+    }
+}
+
+priv fn LegacyService.ssl(mut s: LegacyService) {
+    let ssl = s.get("ssl")
+    if !is_truthy(ssl) {
+        for key in ["sport", "sslExpose"] {
+            if s.has(key) {
+                s.note("dropped", [key.clone()], "Lando 3 ignored this SSL setting because ssl was falsy.",
+                    "If you need HTTPS, enable SSL, or add an address under services.<name>.routes in Lando 4.")
+            }
+        }
+        if ssl is .Bool(_) { s.put("tls", single_key("cert", .Bool(false))) }
+        return
+    }
+    s.put("tls", single_key("cert", .Bool(true)))
+    let published = !(s.get("sslExpose") is .Bool(on) && !on)
+    // Lando 3's Node.js read a number as the port that the app itself serves HTTPS on.
+    if s.id == "node" && ssl is .Number(_) && legacy_port(ssl) is .Some(port) {
+        s.note("rewritten", ["ssl"],
+            "Lando 3's node service served HTTPS on port $port with its certificates; declared an HTTPS endpoint on that port.",
+            "Keep the app serving TLS on that port with the Lando certificates.")
+        let endpoint = single_key("kind", .Str(if published { "published" } else { "internal" }))
+        endpoint = landofile.object_put(endpoint, "protocol", .Str("https"))
+        endpoint = landofile.object_put(endpoint, "port", landofile.json_u64(port))
+        if published { endpoint = landofile.object_put(endpoint, "publication", landofile.json_object()) }
+        s.put("endpoints", value_list([endpoint]))
+        return
+    }
+    if published {
+        let sport = s.get("sport")
+        s.note("needs-review", ["ssl"],
+            "Lando 3 published container port ${if sport is .Null { "443" } else { legacy_string(sport) }} for SSL. Certificates or ports: alone do not configure a TLS listener in Lando 4; HTTPS uses the routes of the service.",
+            "Add an address under services.<name>.routes, or configure a TLS listener explicitly before publishing its port.")
+    }
+}
+
+// Reads a map or a list of assignments. The last one of a name wins.
+fn LegacyService.assignments(mut s: LegacyService, value: std.json.Value, path: Vec<str>, bare: Option<str>) -> std.json.Value {
+    let out = landofile.json_object()
+    let invalid: Vec<str> = []
+    let whole = false
+    if value.is_array() {
+        let items = legacy_items(value)
+        for i in 0..items.len() {
+            let .Str(text) = items[i] else { invalid.push("$i"); continue }
+            let at: Option<u64> = try text.find("=")
+            if at is .Some(end) && end > 0 { out = landofile.object_put(landofile.object_remove(out, text[..end].clone()), text[..end].clone(), .Str(text[end + 1..].clone())) }
+            else if at.is_none() && !text.is_empty() && bare is .Some(empty) { out = landofile.object_put(out, text, .Str(empty.clone())) }
+            else { invalid.push("$i") }
+        }
+    } else if value.is_object() {
+        for name in landofile.object_keys(value) {
+            let item = legacy_field(value, name)
+            if name.is_empty() || item is .Null | .List(_) | .Object { .. } { invalid.push(name.clone()) }
+            else { out = landofile.object_put(out, name, .Str(legacy_string(item))) }
+        }
+    } else { whole = true }
+    let message = "This entry requires an explicit scalar value; inherited host values are not converted."
+    let remediation = "Supply an explicit KEY=value assignment or scalar mapping value before converting."
+    if whole { s.note("dropped", path, message, remediation) }
+    for cell in invalid {
+        let at = path.clone()
+        at.push(cell.clone())
+        s.note("dropped", at, message, remediation)
+    }
+    out
+}
+
+// Lando 4 sets the host's address itself.
+fn LegacyService.environment(mut s: LegacyService, value: std.json.Value, path: Vec<str>) -> std.json.Value {
+    let out = s.assignments(value, path, .None)
+    if assignment_of(value, "LANDO_HOST_IP") is .Some((cell, _)) && landofile.object_has(out, "LANDO_HOST_IP") {
+        let at = path.clone()
+        at.push(cell)
+        s.note("rewritten", at, "Removed LANDO_HOST_IP: Lando 4 sets it to host.lando.internal whenever the provider can reach the host.",
+            "Read $$LANDO_HOST_IP inside the container instead of setting it; it is absent when the host is unreachable.")
+        return landofile.object_remove(out, "LANDO_HOST_IP")
+    }
+    out
+}
+
+priv fn LegacyService.creds(mut s: LegacyService) {
+    let creds = landofile.object_get(s.service, "creds") ?? return
+    if !creds.is_object() {
+        s.note("unsupported", ["creds"], "Legacy credentials must be a mapping to convert.",
+            "Author credentials under creds: as literal text in the generated service.")
+        return
+    }
+    let members = legacy_creds_members(s.id)
+    let out = landofile.json_object()
+    for key in landofile.object_keys(creds) {
+        let value = legacy_field(creds, key)
+        let path: Vec<str> = ["creds", key.clone()]
+        if (value is .Null || value.encode() == "\"\"") && key == "password" && members.contains(key) {
+            out = landofile.object_put(out, key, .Str(planner.DATA_DEFAULT_PASSWORD))
+            s.note("needs-review", path,
+                "This login had no password in Lando 3. Lando 4's databases always have one, so ${s.name} gets ${planner.DATA_DEFAULT_PASSWORD}.",
+                "Add it to the app's connection to ${s.name}. To use another one, change services.${s.name}.creds.password.")
+            continue
+        }
+        if value is .Null { continue }
+        if !members.contains(key) {
+            s.note("dropped", path, "Lando 3 ignored creds.$key on ${s.id}.",
+                "Configure the intended credentials by hand on an appropriate Lando 4 service.")
+        } else if value.is_array() || value.is_object() {
+            s.note("unsupported", path, "Credential member $key must be literal text and cannot be converted.",
+                "Author this credential as literal text in the generated service.")
+        } else { out = landofile.object_put(out, key, .Str(legacy_string(value))) }
+    }
+    if !landofile.object_keys(out).is_empty() { s.put("creds", out) }
+}
+
+// Lando 3 put `/app/` before every webroot, so `/web` was the project's `web`.
+fn legacy_webroot(value: std.json.Value) -> std.json.Value {
+    let .Str(webroot) = value else { return value.clone() }
+    if !webroot.starts_with("/") || webroot == "/app" || webroot.starts_with("/app/") { return value.clone() }
+    let start = 0u64
+    while start < webroot.len() && webroot.byte(start) == '/' { start += 1 }
+    .Str(if start == webroot.len() { "." } else { webroot[start..].clone() })
+}
+
+priv fn LegacyService.webroot(mut s: LegacyService) {
+    let path: Vec<str> = ["webroot"]
+    if s.id == "tomcat" {
+        let written = legacy_field_text(s.service, "webroot") ?? "."
+        if s.has("webroot") && !is_text(s.get("webroot")) { s.unported = true; return }
+        let start = 0u64
+        while start < written.len() && written.byte(start) == '/' { start += 1 }
+        let webapps = landofile.normalize_path("${written[start..]}/webapps")
+        if written[start..].is_empty() { webapps = "webapps" }
+        s.put("webroot", .Str("$webapps/ROOT"))
+        s.note("needs-review", if s.has("webroot") { path } else { ["type"] },
+            "Lando 4 serves only the ROOT webapp at /; other webapps or WAR files under $webapps are not deployed.",
+            "Review the generated webroot and configure any other webapps or WAR deployments by hand.")
+        return
+    }
+    if !s.has("webroot") { return }
+    if s.id is "compose" | "lando" {
+        s.note("dropped", path, "Lando 3 ignored webroot on a ${s.id} service, and Lando 4 takes it on services that serve files.",
+            "Remove webroot. Set the folder in the server's own configuration.")
+    } else if !serves_files(s.id) {
+        s.note("dropped", path, "Lando 3 only told ${s.name} this folder as LANDO_WEBROOT. Lando 4 takes webroot on services that serve files.",
+            "If something in ${s.name} reads LANDO_WEBROOT, set it under services.${s.name}.environment.")
+    } else { s.put("webroot", legacy_webroot(s.get("webroot"))) }
+}
+
+priv fn LegacyService.port(mut s: LegacyService, listen: Option<ListenAssignment>, fallback: Option<u64>) {
+    let facts = legacy_type_facts(s.id) ?? LegacyTypeFacts {}
+    if legacy_port(s.get("port")) is .Some(port) {
+        if !is_fixed_port(s.id) { s.put("port", landofile.json_u64(port)); return }
+        let moved = if listen is .Some(found) && found.kind is .Literal(value) { value == port } else { false }
+        if facts.port != .Some(port) && !moved {
+            s.note("dropped", ["port"],
+                "Lando 3 left ${s.id} on port ${facts.port ?? 0} whatever this said. Lando 4 would move it.",
+                "To move the server on purpose, set services.${s.name}.port, and the port in the app's connection settings.")
+        }
+    } else if fallback is .Some(port) {
+        s.put("port", landofile.json_u64(port))
+        s.note("generated", ["type"],
+            if port == 80 { "Set port $port on ${s.name}, which Lando 3 used when a file named none." }
+            else { "Set port $port on ${s.name}, the only port its routes name." },
+            "Lando 4 also passes the port to the app as ${facts.variable ?? "PORT"}. If the app listens elsewhere, change services.${s.name}.port.")
+    } else if s.has("port") {
+        s.note("dropped", ["port"], "This value is not a TCP port number; Lando 3 never ran a server there.", BY_HAND)
+    }
+}
+
+fn LegacyService.mount_disabled(s: LegacyService) -> bool {
+    s.get("app_mount").encode() is "false" | "\"disabled\"" | "\"off\""
+}
+
+// Nothing is mounted at /app, so only the service's own container keeps what a build step writes there.
+fn LegacyService.keeps_app(s: LegacyService, volumes: std.json.Value) -> bool {
+    if !s.mount_disabled() { return false }
+    for list in [volumes.clone(), s.get("volumes")] {
+        for entry in legacy_items(list) { let target = volume_target(entry); if target == "/app" || target.starts_with("/app/") { return false } }
+    }
+    true
+}
+
+priv fn LegacyService.app_mount(mut s: LegacyService) {
+    if s.mount_disabled() {
+        s.put("appMount", .Bool(false))
+        s.note("rewritten", ["app_mount"], "Rewrote disabled app_mount as appMount: false.", REVIEW_FIELDS)
+    } else if legacy_field_text(s.service, "app_mount") is .Some(text) && text is "cached" | "delegated" | "consistent" {
+        s.note("dropped", ["app_mount"], "Mount consistency hints have no Lando 4 appMount setting.", BY_HAND)
+    }
+}
+
+priv fn has_assignment(environment: std.json.Value, name: str) -> bool { assignment_of(environment, name) is .Some((_, .Some(_))) || (environment.is_object() && landofile.object_has(environment, name)) }
+
+priv fn all_digits(text: str) -> bool {
+    !text.is_empty() && std.text.skip_bytes(text, 0, { byte => std.text.is_ascii_digit(byte) }) == text.len()
+}
+
+priv fn LegacyService.memory(mut s: LegacyService) {
+    let search = s.id is "elasticsearch" | "opensearch"
+    for key in ["mem", "plugins"] {
+        if !s.has(key) { continue }
+        let path: Vec<str> = [key.clone()]
+        let mem = s.get("mem")
+        if key == "plugins" && search {
+            s.blocked = true
+            s.note("unsupported", path, "Lando 4 cannot install ${s.id} plugins.",
+                "Lando 4 has no catalog plugin installation; build a custom image that installs them and set image:, or keep the app on Lando 3.")
+        } else if key == "mem" && s.id == "memcached" {
+            let valid = mem is .Number(_) || (mem is .Str(text) && all_digits(text))
+            let authored = !(s.override("command") is .Null)
+            if valid && !authored {
+                let port = legacy_port(legacy_field(s.patch, "port")) ?? 11211
+                s.put("command", text_list(["memcached", "-p", "$port", "-m", legacy_string(mem)]))
+                s.note("rewritten", path, "mem moved to the memcached command's -m option.", "Review the generated command.")
+            } else {
+                s.note("dropped", path, if valid { "The authored command takes precedence over mem." } else { "mem requires a number or digit-string." },
+                    if valid { "Keep the authored command and add -m ${legacy_string(mem)} to command." }
+                    else { "Set a numeric memory size in MiB with -m in command." })
+            }
+        } else if key == "mem" && search {
+            let variable = if s.id == "elasticsearch" { "ES_JAVA_OPTS" } else { "OPENSEARCH_JAVA_OPTS" }
+            let text = legacy_word(mem) ?? ""
+            let valid = text.len() > 1 && all_digits(text[..text.len() - 1].clone()) && (text.byte(text.len() - 1) is 'k' | 'm' | 'g' | 'K' | 'M' | 'G')
+            if valid && !has_assignment(s.get("environment"), variable) {
+                s.merge(single_key("environment", single_key(variable, .Str("-Xms$text -Xmx$text"))))
+                s.note("rewritten", path, "mem moved to environment.$variable.", "Review the heap sizes in $variable.")
+            } else {
+                s.note("dropped", path, if valid { "The authored $variable takes precedence over mem." } else { "Search heap memory requires an explicit unit." },
+                    if valid { "Set -Xms and -Xmx in the authored $variable." }
+                    else { "Give a unit like 1024m and set -Xms1024m -Xmx1024m in environment.$variable." })
+            }
+        } else { s.note("dropped", path, "$key is not an option of ${s.id} in Lando 3 or Lando 4.", "Remove $key.") }
+    }
+}
+
+priv fn whole_number(value: std.json.Value) -> Option<u64> {
+    if !(value is .Number(_)) { return .None }
+    let number = value.as_f64() ?? return .None
+    if number < 0.0 || number != number.trunc() { .None } else { .Some(number.to_u64()) }
+}
+
+priv fn LegacyService.drop_scanner(mut s: LegacyService, key: str, message: str, remediation: str) {
+    s.note("dropped", if key.is_empty() { ["scanner"] } else { ["scanner", key.clone()] }, message, remediation)
+}
+
+fn LegacyService.scanner(mut s: LegacyService) {
+    let value = landofile.object_get(s.service, "scanner") ?? return
+    if value is .Bool(on) {
+        if on { s.drop_scanner("", "scanner: true is the Lando 4 default.", "Nothing to set: Lando 4 scans published URLs after start.") }
+        else { s.put("scanner", value) }
+        return
+    }
+    if !value.is_object() {
+        s.drop_scanner("", "Scanner must be false or a settings mapping.", "Set scanner: false or scanner settings by hand.")
+        return
+    }
+    let out = landofile.json_object()
+    let path = legacy_field(value, "path")
+    if path is .Str(text) { out = landofile.object_put(out, "path", .Str(if text.starts_with("/") { text.clone() } else { "/$text" })) }
+    else if landofile.object_has(value, "path") { s.drop_scanner("path", "Scanner path must be a plain string.", "Set scanner.path to a path such as /health.") }
+    let codes = legacy_field(value, "okCodes")
+    if codes.is_array() {
+        let kept: Vec<std.json.Value> = []
+        let items = legacy_items(codes)
+        for i in 0..items.len() {
+            let code = whole_number(items[i]) ?? 0
+            if code >= 100 && code <= 599 { kept.push(items[i].clone()) }
+            else { s.note("dropped", ["scanner", "okCodes", "$i"], "Scanner okCodes must be HTTP status codes.", "Use codes from 100 to 599.") }
+        }
+        out = landofile.object_put(out, "okCodes", value_list(kept))
+    } else if landofile.object_has(value, "okCodes") {
+        s.drop_scanner("okCodes", "Scanner okCodes must be a list of HTTP status codes.", "Use codes from 100 to 599.")
+    }
+    if landofile.object_has(value, "delay") {
+        s.drop_scanner("delay", "Lando 3 waited this long between tries. Lando 4 sets the wait itself.",
+            "Raise scanner.retries if the service needs longer to come up.")
+    }
+    let retry = whole_number(legacy_field(value, "retry"))
+    let retries: Option<u64> = if retry is .Some(count) { .Some(std.num.min(count, 20)) } else { .None }
+    if retries is .Some(count) { out = landofile.object_put(out, "retries", landofile.json_u64(count)) }
+    else if landofile.object_has(value, "retry") { s.drop_scanner("retry", "Scanner retry must be a non-negative integer.", "Set scanner.retries by hand.") }
+    let timeout = whole_number(legacy_field(value, "timeout"))
+    let bounded = false
+    if timeout is .Some(wait) && wait > 0 {
+        // Lando 3 bounded each attempt, and Lando 4 bounds all of them together.
+        out = landofile.object_put(out, "timeoutMs", landofile.json_u64(std.num.min(wait * ((retries ?? 2) + 1), 600000)))
+        bounded = true
+    } else if landofile.object_has(value, "timeout") {
+        s.drop_scanner("timeout", "Scanner timeout must be a positive integer.", "Set scanner.timeoutMs by hand.")
+    }
+    if landofile.object_has(value, "maxRedirects") {
+        s.drop_scanner("maxRedirects", "Lando 4 has no scanner redirect limit.",
+            "Add the redirect status codes the service returns to scanner.okCodes instead.")
+    }
+    if retries.is_some() || bounded {
+        let capped = (retry ?? 0) > 20
+        s.note(if timeout.is_some() || capped { "needs-review" } else { "rewritten" }, ["scanner"],
+            "Rewrote scanner retry as retries${if capped { " capped at 20" } else { "" }} and the per-attempt timeout as one deadline covering every attempt.",
+            "Review scanner.retries and scanner.timeoutMs in the generated service.")
+    }
+    s.put("scanner", out)
+}
+
+fn LegacyService.home(mut s: LegacyService) {
+    let value = landofile.object_get(s.service, "home") ?? return
+    let path: Vec<str> = ["home"]
+    if value is .Bool(on) {
+        if on {
+            s.note("dropped", path, "home: true is the Lando 4 default.",
+                "Nothing to set: Lando 4 keeps the service user's home when it knows where that home is.")
+        } else {
+            s.note("rewritten", path, "Kept home persistence disabled.", "Review home in the generated service.")
+            s.put("home", value)
+        }
+        return
+    }
+    let written: Option<std.json.Value> = if value.is_object() { landofile.object_get(value, "path") } else { .Some(value.clone()) }
+    let folder = legacy_text(written) ?? ""
+    if folder.starts_with("/") {
+        s.note("rewritten", path, "Rewrote home as home.path $folder.", "Review home in the generated service.")
+        s.put("home", single_key("path", .Str(folder)))
+        return
+    }
+    s.note("dropped", path, "Home must be false or an absolute container path.",
+        "Set home: false or home.path to an absolute container path by hand.")
+}
+
+fn LegacyService.more_http_ports(mut s: LegacyService) {
+    if !s.has("moreHttpPorts") { return }
+    s.note("dropped", ["moreHttpPorts"], "Lando 3 treated these extra ports as HTTP when it listed and scanned URLs.",
+        "Declare each extra HTTP port as an endpoint on the service, and route it by hand if needed.")
+}
+
+fn LegacyService.me_user(mut s: LegacyService) {
+    let user = legacy_field_text(s.service, "meUser") ?? return
+    s.put("user", .Str(user))
+    s.note("rewritten", ["meUser"], "Rewrote meUser as the service user.", "Review user in the generated service.")
+}
+
+fn value_leaves(value: std.json.Value, path: Vec<str>) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    if legacy_tag(value).is_none() {
+        if value is .List(items) { for i in 0..items.len() { for leaf in value_leaves(items[i], step_path(path, "$i")) { out.push(leaf.clone()) } } }
+        if value is .Object { keys, values } { for i in 0..keys.len() { for leaf in value_leaves(values[i], step_path(path, keys[i])) { out.push(leaf.clone()) } } }
+    }
+    if out.is_empty() { [path.clone()] } else { out }
+}
+
+priv fn LegacyService.no_rule(mut s: LegacyService, path: Vec<str>) {
+    let at: Vec<str> = ["services", s.legacy.clone()]
+    for step in path { at.push(step.clone()) }
+    let app = single_key("services", single_key(s.legacy, s.authored))
+    s.note("dropped", path, "Conversion has no rule for ${landofile.format_path(legacy_value_path(app, at))}, so it was left out.",
+        "Configure this setting by hand in Lando 4, and report it so conversion can handle it.")
+}
+
+// The settings that every type shares.
+fn LegacyService.common(mut s: LegacyService) -> Option<ListenAssignment> {
+    let facts = legacy_type_facts(s.id) ?? LegacyTypeFacts {}
+    s.type_note()
+    if legacy_type_facts(s.id).is_none() {
+        let image = s.override("image")
+        if image is .Str(name) && !name.is_empty() {
+            s.put("type", .Str("compose"))
+            s.put("image", image)
+            s.note("needs-review", ["type"],
+                if s.id.is_empty() { "This service names no type, so it became a Compose service that runs its image." }
+                else { "Service type ${s.id} uses a Compose fallback with its explicit image." },
+                "Review the Compose service and its image before starting the app.")
+        } else {
+            s.blocked = true
+            s.note("unsupported", [], "Service ${s.name} has no image to convert.",
+                "Add the service's Lando 3 type, such as type: php:8.3, or an image to this service, then convert again.")
+        }
+        for path in value_leaves(s.get("type"), ["type"]) { if path.len() > 1 { s.no_rule(path) } }
+    } else if s.has("type") && !(s.id is "compose" | "lando") {
+        let selected = select_legacy_type(LegacyTypeAt {
+            service: s.name.clone(), legacy: s.legacy.clone(), authored: legacy_string(s.get("type")), own_image: s.own_image(),
+        })
+        s.put("type", .Str(selected.type.clone()))
+        if text_find(selected.type.clone(), ":") is .Some(at) { s.version = .Some(selected.type[at + 1..].clone()) }
+        if selected.note is .Some(note) { s.notes.push(note) }
+        s.change = selected.change
+    }
+    let reached: Option<ReachedPort> = if is_legacy_server(s.id) { .Some(s.reached(facts.port)) } else { .None }
+    let listen = s.listen_port(reached)
+    let fallback: Option<u64> = .None
+    if reached is .Some(at) && at.used && listen.is_none() && !s.has("port") && !landofile.object_has(s.inherited, "port") && facts.port != .Some(at.port) {
+        fallback = .Some(at.port)
+    }
+    s.forward(listen, if fallback.is_some() { fallback } else { facts.port })
+    s.ssl()
+    if s.has("environment") { s.put("environment", s.environment(s.get("environment"), ["environment"])) }
+    if s.has("user") { s.put("user", s.get("user")) }
+    if s.has("command") && ((s.id is "node" | "python" | "ruby" | "go" | "dotnet" | "solr") || !is_legacy_builder(s.id)) {
+        let command = s.get("command")
+        s.put("command", if command is .List(items) && is_legacy_builder(s.id) {
+            let parts: Vec<str> = []
+            for i in 0..items.len() { parts.push(legacy_string(items[i])) }
+            std.json.Value.Str(std.text.join(parts, " && "))
+        } else { command.clone() })
+    }
+    s.creds()
+    s.me_user()
+    s.webroot()
+    s.port(listen, fallback)
+    s.app_mount()
+    s.config_files()
+    s.more_http_ports()
+    s.memory()
+    s.scanner()
+    s.home()
+    listen
+}
+
+// Lando 4 sets the variable from `port`, so an authored one goes. It runs last, or a merge would bring it back.
+fn LegacyService.apply_listen_port(mut s: LegacyService, listen: Option<ListenAssignment>) {
+    let found = listen ?? return
+    if s.blocked { return }
+    let variable = found.variable
+    let raw = found.raw
+    let message = ""
+    let remediation = "Set port: to the TCP port the server should listen on and remove $variable."
+    match found.kind {
+        .Literal(_) | .Unused { .. } => {
+            let port: Option<u64> = match found.kind { .Literal(value) => .Some(value), .Unused { port, .. } => port, _ => .None }
+            let environment = landofile.object_remove(legacy_field(s.patch, "environment"), variable)
+            s.patch = if landofile.object_keys(environment).is_empty() { landofile.object_remove(s.patch, "environment") }
+                else { landofile.object_put(s.patch, "environment", environment) }
+            if port is .Some(value) && !landofile.object_has(s.patch, "port") { s.put("port", landofile.json_u64(value)) }
+            if found.kind is .Unused { keeps, .. } {
+                s.note("needs-review", found.path,
+                    "Removed $variable $raw. ${if port.is_none() { "Lando 3 ignored it, and this service already listens" } else { "Lando 3 ignored it and reached this service" }} on port $keeps. Lando 4 sets $variable from port:.",
+                    "If the app listens on $raw, set services.${s.name}.port to $raw.")
+            } else {
+                s.note("needs-review", found.path, "Moved $variable to port: ${port ?? 0}; Lando 4 sets $variable from port:.",
+                    "Lando 3 itself never read $variable; if it only pointed clients in this container at another server, remove port: and configure that connection instead.")
+            }
+            return
+        },
+        .Dynamic => { message = "Conversion cannot resolve $variable ($raw) to a port; set port: explicitly." },
+        .Malformed => { message = "$variable is $raw, not a TCP port number; Lando 4 sets $variable from port:." },
+        .Conflict(port) => {
+            message = "$variable is $port, but port: is ${legacy_string(s.get("port"))}; Lando 4 sets $variable from port:."
+            remediation = "Keep one value: set port: to the port the server should listen on and remove $variable."
+        },
+    }
+    s.note("unsupported", found.path, message, remediation)
+}
+
+fn LegacyService.lower(mut s: LegacyService) {
+    let written = s.service.clone()
+    if s.has("api") && s.get("api").encode() != "3" { s.unported = true; return }
+    let type = legacy_field_text(written, "type")
+    s.id = legacy_type_id(type ?? legacy_field_text(s.inherited, "type") ?? "")
+    let shipped = legacy_type_facts(s.id).is_some()
+    if (!shipped && !landofile.object_keys(s.inherited).is_empty()) || (s.has("services") && type.is_none() && !(s.id is "compose" | "lando")) { s.unported = true; return }
+    let ignored = legacy_unknown_keys(single_key("services", single_key("own", written)))
+    for key in landofile.object_keys(written) {
+        // A plugin may have read it.
+        if may_read_legacy_key(written, key) && !is_legacy_setting(key) && (s.id is "compose" | "lando" || !is_builder_internal(key)) { s.unported = true; return }
+    }
+    for path in ignored { if path.len() == 3 { s.service = landofile.object_remove(s.service, path[2]) } }
+    if (type ?? "").starts_with("mailhog") { s.without_mailhog() }
+    s.service = s.convert_text(s.service)
+    let held = s.notes.clone()
+    s.notes = []
+    let overrides = s.compose_fields(s.get("overrides"), ["overrides"])
+    let override_notes = s.notes.clone()
+    s.notes = held
+    if s.id is "compose" | "lando" { s.raw(overrides, override_notes); return }
+    let listen = s.common()
+    s.type_options()
+    if s.id == "php" { s.php_options() }
+    s.health_check(overrides)
+    s.build_hooks(s.keeps_app(legacy_field(overrides, "volumes")))
+    s.builder_options(false, overrides, override_notes)
+    s.apply_listen_port(listen)
+    s.built_image_name()
+}
+
+// Mailpit can't run MailHog's own image and command.
+priv fn LegacyService.without_mailhog(mut s: LegacyService) {
+    s.service = s.without_program(s.service.clone(), [])
+    if s.get("overrides").is_object() { s.service = landofile.object_put(s.service, "overrides", s.without_program(s.get("overrides"), ["overrides"])) }
+}
+
+priv fn LegacyService.without_program(mut s: LegacyService, value: std.json.Value, parent: Vec<str>) -> std.json.Value {
+    let out = value.clone()
+    for key in landofile.object_keys(value) {
+        if !(key is "image" | "build" | "command" | "entrypoint") || (key == "build" && parent.is_empty()) { continue }
+        let path = parent.clone()
+        path.push(key.clone())
+        s.note("dropped", path, "$key ran MailHog, and Lando 4 runs Mailpit in its place.", "Remove it, or set one that runs Mailpit.")
+        out = landofile.object_remove(out, key)
+    }
+    out
+}
+
+// In Compose, `image` beside `build` only names the result.
+fn LegacyService.built_image_name(mut s: LegacyService) {
+    if legacy_field(legacy_field(s.patch, "build"), "context") is .Null { return }
+    let image = legacy_field_text(s.patch, "image") ?? return
+    s.patch = landofile.object_remove(s.patch, "image")
+    let path: Vec<str> = ["image"]
+    for section in ["overrides", "services"] { if s.wrote([section.clone(), "image"]) { path = [section.clone(), "image"]; break } }
+    s.note("dropped", path, "Beside build, this only named the image Lando 3 built. Lando 4 names it itself, so $image is not used.",
+        "To run that image instead of building one, set image and remove build.")
+}

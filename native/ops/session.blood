@@ -17,6 +17,8 @@ pub struct AppSession {
     pub wanted: Vec<str> = [],
     /// Set for a rebuild, which reuses nothing that was built or created before.
     pub refresh: bool = false,
+    /// Why the managed SSH agent does not run although this app wants it.
+    agent_problem: Option<(str, str)> = .None,
     /// Set when the app is a scratch app, whose Landofile is read as that app.
     pub scratch: Option<ScratchShape> = .None,
     /// What this command alone may do, besides what is saved for the project.

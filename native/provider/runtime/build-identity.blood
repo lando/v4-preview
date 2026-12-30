@@ -82,25 +82,49 @@ fn artifact_source_rows(service: plan.ServicePlan) -> Vec<std.json.Value> {
     out
 }
 
-fn artifact_key_step(step: std.json.Value) -> str fails { Failure } {
-    let pairs = Vec.new<(str, str)>()
-    for key in ["id", "phase", "command", "user", "dependsOn", "buildKeyInputs"] {
-        if step.get_view(key) is .Some(value) { pairs.push((key.clone(), canonical_json_value(value))) }
+// The key precedes acquisition. A mirror cannot change pinned bytes; a
+// floating Git ref, unlike a commit, needs its repository in the key.
+priv fn acquisition_key(input: plan.ServiceBuildAcquisition) -> str fails { Failure } {
+    match input {
+        .File(file) => cj_obj(mut [
+            ("kind", q("file")), ("contextName", q(file.context_name)), ("sha256", q(file.sha256)),
+            ("path", q(file.path)), ("executable", cj_bool(file.executable)),
+        ]),
+        .Npm(_) => canonical_json_value(parse_json(plan.encode_build_acquisition(input)) ?? fail invalid_record("artifact.npm")),
+        .Git(git) => {
+            let fields: Vec<(str, str)> = [("kind", q("git")), ("contextName", q(git.context_name)), ("destination", q(git.destination))]
+            let revision = git.r#ref ?? "HEAD"
+            if acquire.full_sha(revision) {
+                fields.push(("commit", q(std.text.ascii_lower_str(revision))))
+            } else {
+                fields.push(("url", q(git.url)))
+                fields.push(("ref", q(revision)))
+            }
+            cj_obj(mut fields)
+        },
     }
-    if step.get_view("laterStepEnvironment").is_some() || step.get_view("caFiles").is_some() {
+}
+
+priv fn artifact_key_step(step: plan.ServiceBuildStep) -> str fails { Failure } {
+    let command = match step.command {
+        .Shell(text) => q(text),
+        .Argv(argv) => std.json.encode(argv),
+    }
+    let pairs: Vec<(str, str)> = [("phase", q(step.phase)), ("command", command)]
+    if step.id is .Some(id) { pairs.push(("id", q(id))) }
+    if step.user is .Some(user) { pairs.push(("user", q(user))) }
+    if step.depends_on is .Some(deps) { pairs.push(("dependsOn", std.json.encode(deps))) }
+    if step.build_key_inputs is .Some(inputs) {
+        let fields = Vec.new<(str, str)>()
+        inputs.for_each { name, value => fields.push((name.clone(), canonical_json_value(value))) }
+        pairs.push(("buildKeyInputs", cj_obj(mut fields)))
+    }
+    if step.later_step_environment.is_some() || step.ca_files.is_some() {
         fail Failure.Unsupported { feature: "Artifact build step environment or CA files" }
     }
-    if step.get_view("acquisitions") is .Some(acquisitions) {
+    if step.acquisitions is .Some(acquisitions) {
         let projected = Vec.new<str>()
-        for i in 0..acquisitions.len() {
-            let item = acquisitions.at_view(i) ?? fail invalid_record("artifact.acquisition")
-            if jstr(item, "kind") != .Some("file") { fail Failure.Unsupported { feature: "Non-file build acquisition" } }
-            let fields = Vec.new<(str, str)>()
-            for key in ["kind", "sha256", "contextName", "path", "executable"] {
-                if item.get_view(key) is .Some(value) { fields.push((key.clone(), canonical_json_value(value))) }
-            }
-            projected.push(cj_obj(mut fields))
-        }
+        for item in acquisitions { projected.push(acquisition_key(item)?) }
         pairs.push(("acquisitions", json_array(projected)))
     }
     cj_obj(mut pairs)
@@ -143,9 +167,10 @@ fn build_secret_identity(app_plan: plan.AppPlanBase, secret: plan.BuildSecretPla
     canonical_json_value(encoded)
 }
 
-fn artifact_build_key(version: str, plan: plan.AppPlanBase, service: plan.ServicePlan, artifact_input: str) -> str fails { Failure } {
+fn artifact_build_key(version: str, plan: plan.AppPlanBase, service: plan.ServicePlan, artifact_input: str,
+    build_steps: Vec<plan.ServiceBuildStep>) -> str fails { Failure } {
     let steps = Vec.new<str>()
-    for step in artifact_source_rows(service) { steps.push(artifact_key_step(step)?) }
+    for step in build_steps { steps.push(artifact_key_step(step)?) }
     let sources = Vec.new<(str, str)>()
     if service.extensions.lookup("@lando/core/service-features") is .Some(features) &&
         features.get_view("configSources") is .Some(values) {

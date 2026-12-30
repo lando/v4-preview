@@ -1,0 +1,548 @@
+namespace lando
+
+priv const COMPOSE_NORMALIZED: [str; 21] = [
+    "networks", "build", "command", "pull_policy", "depends_on", "entrypoint", "env_file", "environment", "expose", "healthcheck",
+    "image", "init", "configs", "secrets", "ports", "user", "volumes", "tmpfs", "working_dir", "name", "type",
+]
+priv const COMPOSE_PRESERVED: [str; 23] = [
+    "cap_add", "cap_drop", "deploy", "devices", "dns", "dns_opt", "dns_search", "extra_hosts", "gpus", "group_add", "labels",
+    "logging", "platform", "privileged", "profiles", "read_only", "restart", "security_opt", "shm_size", "stop_grace_period",
+    "stop_signal", "sysctls", "ulimits",
+]
+priv const COMPOSE_REJECTED: [str; 52] = [
+    "annotations", "attach", "blkio_config", "cgroup", "cgroup_parent", "container_name", "cpu_count", "cpu_percent", "cpu_period",
+    "cpu_quota", "cpu_rt_period", "cpu_rt_runtime", "cpu_shares", "cpus", "cpuset", "credential_spec", "develop",
+    "device_cgroup_rules", "domainname", "extends", "external_links", "hostname", "ipc", "isolation", "label_file", "links",
+    "mac_address", "mem_limit", "mem_reservation", "mem_swappiness", "memswap_limit", "models", "network_mode",
+    "oom_kill_disable", "oom_score_adj", "pid", "pids_limit", "post_start", "pre_start", "pre_stop", "provider",
+    "pull_refresh_after", "runtime", "scale", "stdin_open", "storage_opt", "tty", "umask", "use_api_socket", "userns_mode",
+    "uts", "volumes_from",
+]
+
+// Whether the shape of a runtime setting is one that Lando 4's schema takes. The schema's own message is not ported.
+priv fn is_plain_knob(key: str, value: std.json.Value) -> bool {
+    match key {
+        "privileged" | "read_only" | "init" => value.is_bool(),
+        "cap_add" | "cap_drop" | "devices" | "security_opt" | "extra_hosts" | "dns" | "dns_opt" | "dns_search" | "group_add" | "profiles" =>
+            value.is_array() && legacy_texts(value).is_some(),
+        "platform" | "restart" | "shm_size" | "stop_signal" | "stop_grace_period" => is_text(value),
+        "logging" => value.is_object() && (landofile.object_keys(value).all { name => name is "driver" | "options" }),
+        "labels" | "sysctls" => value.is_object(),
+        "deploy" | "gpus" | "ulimits" => false,
+        _ => true,
+    }
+}
+
+priv fn LegacyService.reject_field(mut s: LegacyService, key: str, path: Vec<str>) {
+    s.blocked = true
+    if key == "build.ssh" { s.unported = true; return }
+    s.note("unsupported", path, "Compose field $key cannot be converted to Lando 4.",
+        "This field shapes container execution and has no Lando 4 equivalent, so the service is not converted. Author an equivalent service by hand.")
+}
+
+priv fn LegacyService.drop_field(mut s: LegacyService, path: Vec<str>) {
+    s.note("dropped", path, "This Compose field or value has no supported Lando 4 representation.",
+        "Set an explicit supported value in the generated service before starting it.")
+}
+
+priv fn LegacyService.rewrite_field(mut s: LegacyService, path: Vec<str>, target: str) {
+    s.note("rewritten", path, "Converted this Compose field to $target.", "Review $target in the generated service.")
+}
+
+fn step_path(path: Vec<str>, step: str) -> Vec<str> {
+    let out = path.clone()
+    out.push(step.clone())
+    out
+}
+
+struct SplitAround { argv: Vec<str>, truncated: bool }
+
+// Splits a command, keeping each expression that conversion wrote whole.
+fn split_legacy_command(text: str) -> Option<SplitAround> {
+    let plain = ""
+    let tokens: Vec<str> = []
+    let at = 0u64
+    while at < text.len() {
+        let rest = text[at..]
+        let opened = ["{{ env.", "{{ default(env.", "{{ ne(default(env."].any({ start => rest.starts_with(start) })
+        if opened && text_find(rest, "}}") is .Some(end) {
+            plain.push("\u{e000}${tokens.len()}\u{e001}")
+            tokens.push(rest[..end + 2].clone())
+            at += end + 2
+            continue
+        }
+        let next = std.text.decode_char(text, at)
+        plain.push_scalar(next.c)
+        at += next.len
+    }
+    let split = planner.split_compose_command(plain) ?? return .None
+    let argv = split.argv.map { word =>
+        let out = word.clone()
+        for i in 0..tokens.len() { out = out.replace("\u{e000}$i\u{e001}", tokens[i]) }
+        out
+    }
+    .Some(SplitAround { argv, truncated: split.truncated })
+}
+
+priv fn LegacyService.compose_command(mut s: LegacyService, key: str, value: std.json.Value, path: Vec<str>) -> Option<std.json.Value> {
+    let .Str(text) = value else {
+        if legacy_texts(value).is_some() { return .Some(value.clone()) }
+        s.blocked = true
+        s.note("unsupported", path, "Every word of $key has to be text, and Compose refused this one.",
+            "Quote numbers, and remove words that hold nothing.")
+        return .None
+    }
+    let split = split_legacy_command(text)
+    if split is .Some(found) {
+        if found.truncated {
+            s.note("needs-review", path, "Compose $key stops at an unquoted shell operator, so only the arguments before it were kept; the rest never ran.",
+                "To run the whole script, replace the argument list with an explicit shell, such as [sh, -c, <script>].")
+        } else {
+            s.note("rewritten", path, "Split scalar Compose $key into arguments to preserve execution without a shell.",
+                "Keep the explicit argument list to preserve Compose execution without a shell.")
+        }
+        return .Some(text_list(found.argv))
+    }
+    s.blocked = true
+    s.note("unsupported", path, "Compose $key has malformed shell-word syntax and cannot be converted.",
+        "Balance quotes and escapes, or supply an explicit argument list before translating.")
+    .None
+}
+
+priv fn LegacyService.compose_build(mut s: LegacyService, value: std.json.Value, path: Vec<str>) -> Option<std.json.Value> {
+    if is_text(value) { s.rewrite_field(path, "build.context"); return .Some(single_key("context", value)) }
+    if !value.is_object() { s.drop_field(path); return .None }
+    let out = landofile.json_object()
+    for key in landofile.object_keys(value) {
+        let item = legacy_field(value, key)
+        let at = step_path(path, key)
+        match key {
+            "args" => { out = landofile.object_put(out, key, s.assignments(item, at, .None)) },
+            "context" | "dockerfile" | "dockerfile_inline" | "target" | "secrets" => { out = landofile.object_put(out, key, item) },
+            "additional_contexts" | "cache_from" | "cache_to" | "entitlements" | "extra_hosts" | "isolation" | "labels" | "network" |
+                "no_cache" | "no_cache_filter" | "platforms" | "privileged" | "provenance" | "pull" | "sbom" | "shm_size" | "ssh" |
+                "tags" | "ulimits" => s.reject_field("build.$key", at),
+            _ => s.drop_field(at),
+        }
+    }
+    .Some(out)
+}
+
+// A published port of 0 asks for any free one, which Lando 4 spells by leaving it out.
+priv fn random_port(entry: str) -> Option<str> {
+    let zero = entry.rfind(":") ?? return .None
+    let head = entry[..zero]
+    if head == "0" { return .Some(entry[zero + 1..].clone()) }
+    let address = head.strip_suffix(":0") ?? return .None
+    .Some("$address::${entry[zero + 1..]}")
+}
+
+priv fn LegacyService.compose_list(mut s: LegacyService, key: str, value: std.json.Value, path: Vec<str>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    let items = legacy_items(value)
+    for i in 0..items.len() {
+        let entry = items[i].clone()
+        let at = step_path(path, "$i")
+        if key == "ports" {
+            if entry is .Str(text) && random_port(text) is .Some(port) {
+                s.rewrite_field(at, "ports with an omitted random host port")
+                entry = .Str(port)
+            } else if entry.is_object() && legacy_string(legacy_field(entry, "published")) == "0" {
+                s.rewrite_field(step_path(at, "published"), "ports with an omitted random host port")
+                entry = landofile.object_remove(entry, "published")
+            }
+        } else if without_shell_directory(entry) is .Some(spelled) {
+            s.note("rewritten", at, "Compose filled in $$PWD and $$HOME. This now starts at the app root for $$PWD, or ~ for $$HOME.",
+                "Check the source if you ran lando from a directory below the app root.")
+            entry = spelled
+        }
+        out.push(entry)
+    }
+    for i in 0..items.len() {
+        if !items[i].is_object() { continue }
+        for name in landofile.object_keys(items[i]) {
+            if (key == "volumes" && name is "consistency" | "image") || (key == "ports" && name == "mode") || name.starts_with("x-") {
+                s.reject_field("$key.$name", step_path(step_path(path, "$i"), name))
+            }
+        }
+    }
+    value_list(out)
+}
+
+// The Compose settings of `overrides` or `services`.
+fn LegacyService.compose_fields(mut s: LegacyService, value: std.json.Value, base: Vec<str>) -> std.json.Value {
+    let out = landofile.json_object()
+    if value is .Null { return out }
+    if !value.is_object() { s.drop_field(base); return out }
+    for key in landofile.object_keys(value) {
+        let item = legacy_field(value, key)
+        let path = step_path(base, key)
+        if item is .Null { continue }
+        if key == "extra_hosts" && item.encode().contains("host.lando.internal") {
+            item = s.without_host_alias(item, path) ?? continue
+        }
+        if has_name(COMPOSE_REJECTED, key) { s.reject_field(key, path); continue }
+        let preserved = has_name(COMPOSE_PRESERVED, key) || key.starts_with("x-")
+        if !preserved && !has_name(COMPOSE_NORMALIZED, key) { s.drop_field(path); continue }
+        if preserved {
+            s.note("needs-review", path, "Compose field $key is preserved but only realized when the selected provider supports it.",
+                if key is "gpus" | "deploy" { "No shipped provider realizes this field today. Configure an alternative before relying on it." }
+                else { "Confirm the selected provider supports this field before relying on it." })
+        }
+        let next: std.json.Value = match key {
+            "command" | "entrypoint" => s.compose_command(key, item, path) ?? continue,
+            "environment" => s.environment(item, path),
+            "labels" => s.assignments(item, path, .Some("")),
+            "build" => s.compose_build(item, path) ?? continue,
+            "volumes" | "ports" if item.is_array() => s.compose_list(key, item, path),
+            _ => item,
+        }
+        if !is_plain_knob(key, next) || (key == "networks" && item.is_object()) || key is "configs" | "secrets" { s.unported = true }
+        out = landofile.object_put(out, key, next)
+    }
+    out
+}
+
+priv fn LegacyService.without_host_alias(mut s: LegacyService, value: std.json.Value, path: Vec<str>) -> Option<std.json.Value> {
+    let message = "Removed host.lando.internal: Lando 4 adds it, with LANDO_HOST_IP, whenever the provider can reach the host."
+    let remediation = "Use host.lando.internal or $$LANDO_HOST_IP inside the container; check for LANDO_HOST_IP on providers that cannot reach the host."
+    if value.is_object() {
+        let key = landofile.object_keys(value).find({ name => std.text.ascii_lower_str(name) == "host.lando.internal" }) ?? return .Some(value.clone())
+        s.note("rewritten", step_path(path, key), message, remediation)
+        let rest = landofile.object_remove(value, key)
+        return if landofile.object_keys(rest).is_empty() { .None } else { .Some(rest) }
+    }
+    let kept: Vec<std.json.Value> = []
+    let items = legacy_items(value)
+    for i in 0..items.len() {
+        let name = std.text.ascii_lower_str(legacy_string(items[i]).trim())
+        if name.starts_with("host.lando.internal") && (name.len() == 19 || (name.byte(19) is ':' | '=' | ' ' | '\t')) {
+            s.note("rewritten", step_path(path, "$i"), message, remediation)
+        } else { kept.push(items[i].clone()) }
+    }
+    if kept.is_empty() { .None } else { .Some(value_list(kept)) }
+}
+
+priv fn bind_mount(source: str, target: str) -> std.json.Value {
+    let mount = landofile.object_put(single_key("type", .Str("bind")), "source", .Str(source.clone()))
+    landofile.object_put(landofile.object_put(mount, "target", .Str(target.clone())), "readOnly", .Bool(true))
+}
+
+priv const APACHE_CONF: str = "/usr/local/apache2/conf/httpd.conf"
+
+// An app's own web server file. Lando 4 starts its web servers with settings of its own.
+priv fn LegacyService.web_server_file(mut s: LegacyService, key: str, source: str) {
+    let path: Vec<str> = ["config", key.clone()]
+    let via = legacy_field_text(s.service, "via") ?? ""
+    if s.id == "php" && !s.has("via") && legacy_field_text(s.inherited, "via") == .Some("fpm") { s.unported = true; return }
+    if s.id == "nginx" || (s.id == "php" && (via == "nginx" || via.starts_with("nginx:"))) {
+        let service = if s.id == "nginx" { s.name.clone() } else { "${s.name}-nginx" }
+        if key == "server" {
+            s.note("needs-review", path,
+                "Lando 4 starts nginx with its own main configuration, so this file isn't mounted and none of it applies.",
+                "Put the settings you still need, such as gzip or add_header, in a file of their own and mount it on $service at /etc/nginx/conf.d/extra.conf. Leave out what Lando sets itself, such as keepalive_timeout: nginx doesn't start when a setting is there twice.")
+            return
+        }
+        let certs = "/etc/lando/certs/leaf/${service.replace(".", "%2E")}"
+        let php = if s.id == "nginx" { "" } else { "${s.name}:9000 for fpm:9000; /etc/nginx/fastcgi_params for fastcgi_params; " }
+        s.note("needs-review", path,
+            "Lando 4's own nginx server block answers the app's URLs, so this file isn't mounted and none of it applies.",
+            "Mount it on $service at /etc/nginx/conf.d/default.conf once it says: listen 80 default_server; your web root, such as /app/web, for {{LANDO_WEBROOT}}; ${php}and, with tls.cert: true on $service, $certs.crt and $certs.key for the files in /certs.")
+        return
+    }
+    if s.id == "php" && key == "server" {
+        s.note("dropped", path, "Lando 3 had no server file for PHP with Apache, so nothing read this one.", "No action is needed.")
+        return
+    }
+    if s.id == "apache" && (!(s.override("image") is .Null) || !(s.override("build") is .Null)) {
+        s.note("needs-review", path,
+            "Lando 3 mounted this file where its own Apache image read it. This service has another image, so it isn't mounted and none of it applies.",
+            "Mount it where the service's own image reads it.")
+        return
+    }
+    if key == "server" {
+        s.note("needs-review", path, "Lando 4 starts Apache with its own httpd.conf, so this file isn't mounted and none of it applies.",
+            "Put the settings you still need in a file of their own, such as conf/extra.conf, and load it with a build.artifact step that runs as root: echo \"Include /app/conf/extra.conf\" >> $APACHE_CONF")
+        return
+    }
+    let target = if s.id == "php" { "/etc/apache2/sites-enabled/000-default.conf" } else { "/usr/local/apache2/conf/extra/httpd-vhosts.conf" }
+    // Turns on what Lando 3's Apache had and Lando 4's leaves off.
+    let load = if s.id == "php" { "if command -v a2enmod >/dev/null; then a2enmod headers expires; fi" } else {
+        "if [ -f $APACHE_CONF ]; then sed -i 's|^#\\(Include conf/extra/httpd-vhosts.conf\\)|\\1|; s|^#\\(LoadModule expires_module\\)|\\1|' $APACHE_CONF; fi"
+    }
+    if s.id == "apache" && is_truthy(s.get("ssl")) {
+        s.note("needs-review", path,
+            "Mounted vhosts read-only at $target. Lando 4 has no certificate in /certs, and Apache doesn't start when the file names one.",
+            "Remove the <VirtualHost> on port 443 from the file, if it has one. Lando's router serves HTTPS for the app's URLs.")
+    } else {
+        s.note("rewritten", path, "Mounted vhosts read-only at $target. Lando's router serves HTTPS for it, as in Lando 3, so tls.cert is false.", REVIEW_FIELDS)
+    }
+    s.merge(single_key("mounts", value_list([bind_mount(source, target)])))
+    s.merge(single_key("build", single_key("artifact", value_list([build_step(load, .Some("root"))]))))
+}
+
+priv fn is_outside_app(source: str) -> bool {
+    if source.starts_with("~") || source.starts_with("/") || source.starts_with("\\") { return true }
+    if source.len() > 2 && std.text.is_ascii_alpha(source.byte(0)) && source.byte(1) == ':' && (source.byte(2) is '/' | '\\') { return true }
+    let path = landofile.normalize_path(source.replace("\\", "/"))
+    path == ".." || path.starts_with("../")
+}
+
+fn LegacyService.config_files(mut s: LegacyService) {
+    let config = landofile.object_get(s.service, "config") ?? return
+    if !config.is_object() { return }
+    let files = landofile.json_object()
+    let targets: Vec<str> = []
+    let server_files: Vec<(str, str)> = []
+    for key in landofile.object_keys(config) {
+        let value = legacy_field(config, key)
+        let path: Vec<str> = ["config", key.clone()]
+        let web = key is "server" | "vhosts"
+        if s.id == "php" && web && s.get("via").encode() == "\"cli\"" {
+            s.note("dropped", path, "Lando 3 ran no web server with via: cli, so nothing read this file.", "No action is needed.")
+            continue
+        }
+        let text = legacy_word(value) ?? ""
+        let inline = text.contains("\n")
+        if web && s.id is "php" | "apache" | "nginx" && is_text(value) && !inline { server_files.push((key.clone(), text.clone())); s.web_server_file(key, text); continue }
+        let mounted: Option<str> = if key.starts_with("/") { .Some(key.clone()) }
+            else if s.id == "php" && key == "php" && (!(s.override("image") is .Null) || !(s.override("build") is .Null) || is_outside_app(text)) {
+                .Some("/usr/local/etc/php/conf.d/zzz-lando-my-custom.ini")
+            } else if s.id == "php" && key == "pool" { .Some("/usr/local/etc/php-fpm.d/zz-lando.conf") }
+            else if s.id == "phpmyadmin" && key == "config" { .Some("/etc/phpmyadmin/config.user.inc.php") } else { .None }
+        let slot = legacy_config_slot(s.id, key)
+        if is_text(value) && !inline && mounted is .Some(target) {
+            s.merge(single_key("mounts", value_list([bind_mount(text, target)])))
+            s.note("rewritten", path, "Mounted $key read-only at $target.", REVIEW_FIELDS)
+        } else if is_text(value) && !inline && slot is .Some(name) {
+            files = landofile.object_put(files, name, value)
+            if legacy_config_target(s.id, name) is .Some(target) { targets.push(target) }
+        } else {
+            s.note("dropped", path, if inline { "Lando 3 wrote this text to a file for $key. Conversion does not create files." }
+                else if mounted.is_some() || slot.is_some() { "Config slot requires a host path string." }
+                else { "Config slot $key has no Lando 4 mapping for ${s.id}." }, BY_HAND)
+        }
+    }
+    if landofile.object_keys(files).is_empty() { return }
+    s.put("configFiles", files)
+    s.note("rewritten", ["config"], if targets.is_empty() { "Rewrote config slots to the ${s.id} service's configFiles." }
+        else { "Rewrote config slots to configFiles, mounted at ${std.text.join(targets, ", ")}." }, REVIEW_FIELDS)
+}
+
+// The PATH each Lando 3 builder set, without PHP's /helpers, which Lando 4 doesn't mount.
+fn legacy_path(id: str) -> Vec<str> {
+    let system = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"]
+    let before: Vec<str> = match id {
+        "php" => ["/app/vendor/bin", "/app/bin"],
+        "node" => ["/app/node_modules/.bin", "/var/www/.npm-global/bin"],
+        "python" => ["/var/www/.local/bin"],
+        _ => [],
+    }
+    for i in 0..system.len() {
+        if id == "ruby" && i == 2 { before.push("/usr/local/bundle/bin") }
+        before.push(system[i].clone())
+    }
+    match id {
+        "php" => before.push("/var/www/.composer/vendor/bin"),
+        "mssql" => { before.push("/opt/mssql-tools/bin"); before.push("/opt/mssql-tools18/bin") },
+        _ => (),
+    }
+    before
+}
+
+priv const DROPPED_OPTIONS: [(str, str, str); 9] = [
+    ("scripts", "Lando 3 mounted these files at /scripts and ran them every time the container started.",
+        "Run each script from a post-start event, or from build.app if once per build is enough."),
+    ("working_dir", "Lando 3 ran this service's tooling from here. The service itself still started in its own directory.",
+        "Set dir on the tooling tasks that need it."),
+    ("dataHome", "This named the volume Lando 3 kept /var/www in. Lando 4 names its volumes itself.", "Remove dataHome."),
+    ("dataDir", "This was where Lando 3 mounted the data volume in the container.",
+        "To keep files at another path, mount a named volume there under volumes."),
+    ("refreshCerts", "Lando 3 updated the container's CA certificates every time it started.",
+        "If the service needs it, run update-ca-certificates from a post-start event."),
+    ("info", "Lando 3 added these values to lando info.", "Remove info. Lando 4 has no setting for extra values."),
+    ("supported", "Lando 3 accepted each version listed here beside the ones it supported.",
+        "Choose a version Lando 4 supports, or set the image to run."),
+    ("supportedIgnore", "This made Lando 3 accept any version.", "Choose a version Lando 4 supports, or set the image to run."),
+    ("pinPairs", "Lando 3 ran the image listed here for the service's version.", "Set that image on the service."),
+]
+
+priv fn LegacyService.ignores(s: LegacyService, key: str) -> bool {
+    if key == "image" { return !reads_legacy_image(s.id) }
+    if key == "command" && s.id == "php" {
+        let via = legacy_field_text(s.service, "via") ?? ""
+        if via.starts_with("nginx") || (!s.has("via") && legacy_field_text(s.inherited, "via") == .Some("fpm")) { return true }
+    }
+    if !is_legacy_builder(s.id) { return false }
+    match key {
+        "volumes" => !(s.id is "php" | "node" | "python" | "ruby" | "dotnet"),
+        "path" => !(s.id is "php" | "node" | "python" | "ruby" | "dotnet" | "mssql"),
+        "dataDir" => s.id != "solr",
+        "command" => !(s.id is "node" | "python" | "ruby" | "go" | "dotnet" | "solr" | "php" | "phpmyadmin"),
+        _ => false,
+    }
+}
+
+// Lando 3 gave Compose the type's own settings, then the service's, then `overrides`, and a list kept all of them.
+fn LegacyService.builder_options(mut s: LegacyService, raw: bool, overrides: std.json.Value, override_notes: Vec<TranslateDiagnostic>) {
+    let earlier = legacy_items(legacy_field(s.patch, "ports"))
+    for key in ["image", "volumes", "path", "dataDir", "command"] {
+        if !s.has(key) || (raw && key is "volumes" | "image") || !s.ignores(key) { continue }
+        s.note("dropped", [key.clone()], "Lando 3 ignored $key on ${s.id}.", "Remove $key, or set up what you intended on the generated service.")
+    }
+    for (key, message, remediation) in DROPPED_OPTIONS { if s.has(key) && !s.ignores(key) { s.note("dropped", [key.clone()], message, remediation) } }
+    for key in landofile.object_keys(s.service) {
+        if !raw && is_builder_internal(key) {
+            s.note("dropped", [key.clone()], "$key changed how the Lando 3 plugin built this service. Lando 4 builds it another way.",
+                "Set up the behavior you need on the generated service.")
+        }
+    }
+    if s.has("path") && !s.ignores("path") {
+        if s.get("path").is_array() && legacy_texts(s.get("path")) is .Some(authored) {
+            let entries = authored.clone()
+            let defaults = legacy_path(s.id)
+            for i in authored.len()..std.num.max(authored.len(), defaults.len()) { entries.push(defaults[i].clone()) }
+            s.merge(single_key("environment", single_key("PATH", .Str(std.text.join(entries, ":")))))
+            s.note("rewritten", ["path"], "path became the PATH variable. As in Lando 3, its entries replace the default ones by position.",
+                "Review PATH under environment in the generated service.")
+        } else {
+            s.note("dropped", ["path"], "path must be a list of directories to convert.", "Set PATH under environment in the generated service.")
+        }
+    }
+    let fields = landofile.json_object()
+    for key in ["image", "entrypoint", "ports", "command"] {
+        if !s.has(key) || (raw && key == "image") || s.ignores(key) || (key == "command" && !(s.id is "php" | "phpmyadmin")) { continue }
+        let value = s.get(key)
+        if key == "command" && s.id == "php" && value.is_array() { value = .Str(std.text.join([legacy_string(word) for word in legacy_items(value)], " ")) }
+        fields = landofile.object_put(fields, key, value)
+    }
+    let lowered = s.compose_fields(fields, [])
+    let ports = legacy_items(legacy_field(lowered, "ports"))
+    for port in legacy_items(legacy_field(overrides, "ports")) { ports.push(port.clone()) }
+    // These served their pages on port 80 in Lando 3 and on another port in Lando 4.
+    if s.id is "tomcat" | "mailpit" {
+        let web = if s.id == "tomcat" { 8080u64 } else { 8025 }
+        let changed = false
+        for i in 0..ports.len() {
+            let entry = ports[i].clone()
+            if entry is .Str(text) {
+                let plain = text.strip_suffix("/tcp") ?? text.clone()
+                if plain == "80" || plain.ends_with(":80") {
+                    ports[i] = .Str("${plain[..plain.len() - 2]}$web${text[plain.len()..]}")
+                    changed = true
+                }
+            } else if legacy_port(entry) == .Some(80) { ports[i] = landofile.json_u64(web); changed = true }
+            else if entry.is_object() && legacy_port(legacy_field(entry, "target")) == .Some(80) && (legacy_field_text(entry, "protocol") ?? "tcp") == "tcp" {
+                ports[i] = landofile.object_put(entry, "target", landofile.json_u64(web))
+                changed = true
+            }
+        }
+        if changed {
+            s.note("rewritten", if s.has("ports") { ["ports"] } else { ["overrides", "ports"] },
+                "The web server listened on port 80 in Lando 3, and listens on $web in Lando 4. The host port is the same.",
+                "Use port $web in anything else that reaches this service on port 80.")
+        }
+    }
+    s.merge(lowered)
+    for note in override_notes { s.notes.push(note.clone()) }
+    s.merge(overrides)
+    if s.has("volumes") && !raw && !s.ignores("volumes") { s.builder_volumes(legacy_items(legacy_field(overrides, "volumes"))) }
+    if !ports.is_empty() {
+        let all: Vec<std.json.Value> = []
+        for port in earlier { if !(all.any { held => held.encode() == port.encode() }) { all.push(port.clone()) } }
+        for port in ports { if port.is_object() || !(all.any { held => held.encode() == port.encode() }) { all.push(port.clone()) } }
+        s.put("ports", value_list(all))
+    }
+}
+
+priv fn LegacyService.builder_volumes(mut s: LegacyService, overrides: Vec<std.json.Value>) {
+    let authored = s.get("volumes")
+    if !authored.is_array() {
+        s.note("dropped", ["volumes"], "Lando 3 read volumes on this service only as a list.", "List each mount under volumes.")
+        return
+    }
+    let raw = legacy_items(authored)
+    let entries = legacy_items(legacy_field(s.compose_fields(single_key("volumes", authored), []), "volumes"))
+    let kept: Vec<std.json.Value> = []
+    for i in 0..entries.len() {
+        let target = volume_target(entries[i])
+        let source = volume_source(raw[i]) ?? ""
+        let relative = if is_text(raw[i]) { source.starts_with(".") } else {
+            !source.is_empty() && !(source.byte(0) is '/' | '~' | '$' | '\\') && !(source.len() > 1 && std.text.is_ascii_alpha(source.byte(0)) && source.byte(1) == ':')
+        }
+        if relative {
+            s.note("dropped", ["volumes", "$i"],
+                "Lando 3 read this relative source from its own directory under ~/.lando/compose, not from your app, so it was left out.",
+                if target == "/app" && !s.mount_disabled() { "Nothing to set if you meant your app: Lando 4 mounts it at /app." }
+                else { "If you meant a path in your app, mount it at $target under volumes. Lando 4 reads a relative source from the app root." })
+            continue
+        }
+        let later = overrides.any { entry => volume_target(entry) == target }
+        for j in i + 1..entries.len() { if volume_target(entries[j]) == target { later = true } }
+        if later {
+            s.note("dropped", ["volumes", "$i"], "A later entry mounts something else at $target, and Lando 3 used that one.",
+                "Nothing to set, unless you meant another path in the container.")
+            continue
+        }
+        kept.push(entries[i].clone())
+    }
+    for entry in overrides { kept.push(entry.clone()) }
+    s.put("volumes", value_list(kept))
+}
+
+// `type: compose` and `type: lando`, which hold a Compose service under `services`.
+fn LegacyService.raw(mut s: LegacyService, overrides: std.json.Value, override_notes: Vec<TranslateDiagnostic>) {
+    let nested_notes = s.notes.clone()
+    s.notes = []
+    let nested = s.compose_fields(s.get("services"), ["services"])
+    let field_notes = s.notes.clone()
+    s.notes = nested_notes
+    let service = s.service.clone()
+    s.service = landofile.object_remove(landofile.object_remove(landofile.object_remove(service, "config"), "meUser"), "volumes")
+    let _ = s.common()
+    s.service = service
+    for note in field_notes { s.notes.push(note.clone()) }
+    s.merge(nested)
+    s.health_check(overrides)
+    s.put("type", .Str("compose"))
+    if s.has("image") {
+        let inside = !(legacy_field(s.get("services"), "image") is .Null) || !(legacy_field(s.get("services"), "build") is .Null) ||
+            !(s.override("image") is .Null) || !(s.override("build") is .Null)
+        if inside {
+            s.note("dropped", ["image"], "Lando 3 ignored this top-level image on API 3 services; the nested image or build takes precedence.",
+                "Keep the image or build from services or overrides in the converted service.")
+        } else if s.get("image") is .Str(image) {
+            s.put("image", .Str(image.clone()))
+            s.note("needs-review", ["image"],
+                "Lando 3 read this image spelling only with api: 4; API 3 read image under services or overrides. Conversion used the top-level image because no nested image or build was set.",
+                "Confirm the converted Compose service uses the image you intended.")
+        } else { s.unported = true; return }
+    }
+    s.me_user()
+    if s.get("config").is_object() {
+        for key in landofile.object_keys(s.get("config")) {
+            s.note("unsupported", ["config", key.clone()], "Raw inline file contents have no Lando 4 target.",
+                "Create the file yourself and configure an explicit mount; conversion does not read referenced files.")
+        }
+    }
+    s.volumes = landofile.json_object()
+    for key in ["volumes", "networks"] {
+        let entries = s.get(key)
+        if !entries.is_object() { continue }
+        let out = landofile.json_object()
+        for name in landofile.object_keys(entries) {
+            let value = legacy_field(entries, name)
+            out = landofile.object_put(out, name, if value is .Null { landofile.json_object() } else { value })
+        }
+        s.volumes = landofile.object_put(s.volumes, key, out)
+    }
+    if landofile.object_has(nested, "depends_on") && landofile.object_has(overrides, "depends_on") { s.unported = true }
+    s.builder_options(true, overrides, override_notes)
+    s.build_hooks(s.keeps_app(.Null))
+    s.built_image_name()
+}
+
+test "a command keeps its expressions whole" {
+    let split = split_legacy_command("run {{ default(env.A, 'b c') }} x") ?? fail std.NotFound {}
+    assert split.argv == ["run", "{{ default(env.A, 'b c') }}", "x"]
+}

@@ -208,6 +208,8 @@ priv fn install_shim(site: WorkerSite, helper: ContainerHelperArtifact)
 priv fn start_one(site: WorkerSite, provider: str, spec: WorkerStart, logs: str) -> Option<str>
     needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Poll, engineapi.UnixConnector,
         std.sys.Net, std.os.Libc, state.StateHost } fails { WorkerError } {
+    // Refused before anything is replaced, so the app keeps what it had.
+    if site.unbindable(std.os.linux()) is .Some(error) { fail error }
     let lock = site.claim()?
     defer lock.release()
     let unknown = "Detached ${site.label()} worker startup failed."
@@ -262,6 +264,7 @@ priv fn start_one(site: WorkerSite, provider: str, spec: WorkerStart, logs: str)
 
 /// What the user reads when this worker cannot start.
 priv fn WorkerSite.start_failure(site: WorkerSite, logs: str, error: WorkerError) -> WorkerError {
+    if error is .HostProxy { .. } | .AgentRelay { .. } { return error.clone() }
     let log = site.log_path(logs)
     let crash = "Inspect $log for the worker crash."
     let text: Option<str> = match error {

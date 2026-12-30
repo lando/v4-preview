@@ -34,8 +34,8 @@ processes, execute hooks, or verify the behavior of an engine. The oracle
 checkout is linked read-only. `--lifecycle` records restart, stop, destroy
 with data kept, and destroy, using the engine state from an earlier apply.
 These are provider operations, not comparisons of CLI hooks or route serving.
-The sandbox disables IP networking and seeds only
-the Lando-owned certificate bind sources; it cannot fetch remote build inputs.
+The sandbox disables IP networking. Use `--pinned-file-cache` with a verified
+`sources/file` directory to seed the same source cache on both sides.
 
 The output contains each command's result, the exact ordered method, path,
 query and base64 body, and a normalized diff. Each side assigns a symbol to
@@ -83,11 +83,10 @@ pub struct Runtime {
     pub data_root: str = ""
     pub cache_root: str = ""
     pub helper_root: Option<str> = .None
-    pub acquisition_root: Option<str> = .None
     pub core_version: str = "4.0.0-dev+native"
 }
 pub fn Runtime.new(dialect: Dialect, socket: str, data_root: str, cache_root: str,
-    helper_root: Option<str>, acquisition_root: Option<str>) -> Runtime
+    helper_root: Option<str>) -> Runtime
 
 pub struct EngineIdentity { pub fingerprint: str, pub endpoint: str }
 pub struct CheckedEngine { /* resolved endpoint, dialect, fingerprint, generation */ }
@@ -109,6 +108,7 @@ pub enum Failure {
     Transport { operation: str, reason: engineapi.Failure },
     Http { operation: str, status: u64 },
     ImageTransfer { operation: str },
+    ArtifactBuild { provider: str, service: str, message: str, remediation: str },
     Refused { message: str },
     MissingService { service: str },
     Io { operation: str, path: str },
@@ -282,7 +282,8 @@ and `reconcile_app_networks` take `state.AppMutation` from
 std.sys.Poll, std.sys.Random, std.sys.Clock }` as they use the engine; they
 must not acquire or release the app lock. Build acquisition needs
 `acquire.Sources` (the narrow `acquire` service published by the net owner:
-`Sources.file/archive/release` returning a linear `Snapshot`). `observe`,
+`Sources.file`, `Sources.git` and `Sources.exact_npm` return linear snapshots
+held until the build finishes, then consumed by `Sources.release`). `observe`,
 `exec_command` and the log stream need `{ std.sys.Fs, std.sys.Unix, std.sys.Net,
 std.sys.Poll }` and `exec_command` also `{ std.sys.Clock }`.
 
@@ -292,7 +293,9 @@ std.sys.Poll }` and `exec_command` also `{ std.sys.Clock }`.
   ownership predicates.
 - `client.blood`: engine HTTP request wrappers, label decoding, helper
   directory preparation, tar writer.
-- `resources.blood`: network/volume ensure, image inspect/pull, derived builds.
+- `resources.blood`: network/volume ensure, image inspect/pull and build dispatch.
+- `build-inputs.blood` and `build-pack.blood`: acquire sources after an image
+  cache miss, verify the bytes in the upload and emit each step's `COPY` instructions.
 - `lower.blood`: pure lowering of `plan.AppPlanBase` plus image facts and
   prepared file copies to typed create requests (no engine I/O), plus the
   create fingerprint and healthcheck encoding.

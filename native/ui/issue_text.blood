@@ -37,7 +37,7 @@ priv fn issue_source_name(source: std.json.Value) -> Option<str> {
     } else { .None }
 }
 
-priv fn issue_line(value: std.json.Value) -> Option<str> {
+pub fn issue_line(value: std.json.Value) -> Option<str> {
     let where = issue_path(value.get("path") ?? .Null) ?? return .None
     let message = issue_string(value, "message") ?? return .None
     let source = value.get("source") ?? .Null

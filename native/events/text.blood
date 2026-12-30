@@ -1,0 +1,72 @@
+namespace events
+
+priv fn duration_suffix(ms: Option<u64>) -> str {
+    let .Some(value) = ms else { return "" }
+    if value < 1000 { return " (${value}ms)" }
+    // JS toFixed(1) rounds the binary value of the seconds, so 1.15 rounds down and 1.25 up.
+    let seconds = value.to_f64() / 1000.0
+    let whole = seconds.to_u64()
+    let scale = 1u64 << 52
+    let fraction = ((seconds - whole.to_f64()) * scale.to_f64()).to_u64()
+    let tenths = (fraction * 10 + scale / 2) / scale
+    " (${whole + tenths / 10}.${tenths % 10}s)"
+}
+
+/// A warning as one notice: remediation follows on the same line unless the body has several.
+pub fn Warning.notice(warning: Warning) -> str {
+    let .Some(hint) = warning.remediation else { return warning.body.clone() }
+    let gap = if warning.body.contains("\r") || warning.body.contains("\n") { "\n" } else { " " }
+    "${warning.body}$gap$hint"
+}
+
+priv fn copies_layer(step: str) -> bool {
+    let lower = std.text.ascii_lower_str(step)
+    for prefix in ["copying blob sha256:", "copying config sha256:"] {
+        if lower.len() <= prefix.len() || !lower.starts_with(prefix) { continue }
+        for at in prefix.len()..lower.len() { if !std.text.is_ascii_hexdigit(lower.byte(at)) { return false } }
+        return true
+    }
+    false
+}
+
+/// The line a plain reader gets for this event, or none for an event only machines read.
+pub fn Event.line(event: Event) -> Option<str> {
+    .Some(match event {
+        .Info { body } => "ℹ $body",
+        .Warn { warning } => "⚠ ${warning.notice()}",
+        .Error { body, remediation } => match remediation { .Some(hint) => "✗ $body\n  ↳ $hint", .None => "✗ $body" },
+        .TreeStart { label, children, .. } => "▼ $label (${children.len()} ${if children.len() == 1 { "step" } else { "steps" }})",
+        .TaskStart { task, label, .. } => "[$task] start: $label",
+        .TaskDetail { task, stream, line } => if stream == .Stderr { "[$task] ! $line" } else { "[$task] $line" },
+        .TaskComplete { task, summary, outcome, duration_ms, .. } => {
+            let glyph = match outcome { .Some(.Info) => "•", .Some(.Warn) => "⚠", .None => "✓" }
+            let tail = match summary { .Some(text) => ": $text", .None => "" }
+            "[$task] $glyph complete$tail${duration_suffix(duration_ms)}"
+        },
+        .TaskFail { task, summary, exit_code, remediation, duration_ms } => {
+            let tail = match summary { .Some(text) => ": $text", .None => "" }
+            let exit = match exit_code { .Some(code) => " (exit $code)", .None => "" }
+            let main = "[$task] ✗ fail$tail$exit${duration_suffix(duration_ms)}"
+            match remediation { .Some(hint) => "$main\n[$task]   ↳ $hint", .None => main }
+        },
+        .TreeComplete { summary, succeeded, failed, duration_ms, outcome, .. } => {
+            // An unsummarized failed tree must not read as complete.
+            let label = summary ?? match outcome { .Some(.Failure) => "failed", .Some(.Interrupted) => "interrupted", .None => "complete" }
+            "▶ $label ($succeeded ✓ · $failed ✗)${duration_suffix(duration_ms)}"
+        },
+        .ImagePull { reference, stream, current, total } => {
+            let step = (stream ?? "").trim()
+            // The engine's own bookkeeping lines say nothing a reader can use.
+            if step is "Starting to pull artifact" | "Pulling artifact" | "Artifact pulled successfully" | "Artifact already exists" ||
+                copies_layer(step) { return .None }
+            let message = if step.is_empty() { "" } else { ": $step" }
+            let progress = match (current, total) {
+                (.Some(done), .Some(all)) => " ($done/$all)",
+                (.Some(done), .None) => " ($done)",
+                _ => "",
+            }
+            "↓ Pulling $reference$message$progress"
+        },
+        _ => return .None,
+    })
+}
