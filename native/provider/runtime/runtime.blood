@@ -1048,16 +1048,15 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, records: BuildRecords,
         if owned_container_id(verified) != container_id {
             fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
         }
-        let running = current.State is .Some(state) && state.Running
-        if !running {
-            start_container(client, container_id, control)?
-            report.started.push(service.name.clone())
-        }
-        // Connect remaining Docker networks.
         for attachment in service_attachments(plan, service.name) {
             if client.runtime.dialect is .Docker && attachment.name != (app_network_name(plan) ?? "") {
                 ensure_network_connection(client, attachment.name, container_id, attachment.aliases, control)?
             }
+        }
+        let running = current.State is .Some(state) && state.Running
+        if !running {
+            start_container(client, container_id, control)?
+            report.started.push(service.name.clone())
         }
         // App-phase build steps run inside the started container with the
         // same identity a user command gets.

@@ -1,16 +1,21 @@
 """Process-level provider runtime tests against a scripted engine socket."""
+from base64 import b64decode
 import copy
 import hashlib
+from io import BytesIO
 import json
 import os
 import socket
 import subprocess
 import sys
 import tempfile
+from tarfile import open as open_tar
 import threading
 import time
 from pathlib import Path
+from urllib.parse import parse_qs
 
+from request_engine import Engine
 from test_managed import run_managed_checks
 
 HERE = Path(__file__).resolve().parent
@@ -443,6 +448,78 @@ def run_exec(probe, plan, engine, argv, stdin_text=None, stdin_file=None):
     args.append("--")
     args.extend(argv)
     return subprocess.run(args, capture_output=True, text=True, timeout=30)
+
+
+def wire_selection(probe, check):
+    for dialect in ("docker", "podman"):
+        with tempfile.TemporaryDirectory(dir="/tmp") as root:
+            plan = load_plan(root)
+            docker = dialect == "docker"
+            plan["provider"] = plan["services"]["web"]["provider"] = "docker" if docker else "lando"
+            plan["networking"] = {
+                "perAppBridge": {"name": "lando-app", "driver": "bridge"},
+                "sharedNetworkMembership": {"name": "lando_bridge_wire", "aliases": {"web": ["web.app.internal"]}},
+            }
+            plan["stores"] = [{"name": "lando-app-data", "scope": "app", "kind": "data"}]
+            plan["services"]["web"]["mounts"] = [
+                {"type": "volume", "store": "lando-app-data", "target": "/data", "readOnly": False},
+            ]
+            path = Path(root) / "plan.json"
+            path.write_text(json.dumps(plan))
+            socket = Path(root) / "e.sock"
+            with Engine(str(socket)) as engine:
+                worker = threading.Thread(target=engine.serve_forever, kwargs={"poll_interval": 0.01})
+                worker.start()
+                try:
+                    cmd = [str(probe), str(path), str(socket), "apply", *(["--docker"] if docker else [])]
+                    cold = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                    warm = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                finally:
+                    engine.shutdown()
+                    worker.join()
+            if cold.returncode or warm.returncode or engine.unhandled:
+                check(f"{dialect} wire apply and reuse", False,
+                      f"{cold.stderr.strip()} {warm.stderr.strip()} {engine.unhandled}")
+                continue
+            writes = [(row["method"], row["path"].split("/", 2)[2], parse_qs(row["query"]),
+                       b64decode(row["bodyBase64"])) for row in engine.requests if row["method"] != "GET"]
+            pull_path = "images/create" if docker else "libpod/images/pull"
+            pull_query = {"fromImage": ["test/image"], "tag": ["1"]} if docker else {
+                "reference": ["test/image:1"], "pullProgress": ["true"],
+            }
+            creates = [row for row in writes if row[1] == "containers/create"]
+            check(f"{dialect} wire apply and reuse",
+                  [row[:3] for row in writes if row[1] == pull_path] == [("POST", pull_path, pull_query)] and
+                  len(creates) == 1 and creates[0][2] == {"name": ["lando-app--web"]} and
+                  json.loads(creates[0][3])["Image"] == "test/image:1" and
+                  json.loads(cold.stdout)["created"] == ["web"] and json.loads(warm.stdout)["reused"] == ["web"],
+                  str([(method, path, query) for method, path, query, _ in writes]))
+            starts = [i for i, row in enumerate(writes) if row[1].endswith("/start")]
+            archives = [i for i, row in enumerate(writes) if row[1].endswith("/archive")]
+            attachments = [i for i, row in enumerate(writes) if row[1].endswith("/connect")]
+            snapshot = b""
+            if len(archives) == 1:
+                method, _, query, payload = writes[archives[0]]
+                if method == "PUT" and query == {"path": ["/etc"]}:
+                    with open_tar(fileobj=BytesIO(payload)) as tar:
+                        entry = tar.extractfile("lando-service-environment")
+                        if entry is not None:
+                            snapshot = entry.read()
+            if docker:
+                aliased = bool(attachments) and json.loads(writes[attachments[0]][3]).get("EndpointConfig") == {
+                    "Aliases": ["web.app.internal"],
+                }
+            else:
+                aliased = len(creates) == 1 and json.loads(creates[0][3]).get(
+                    "NetworkingConfig", {},
+                ).get("EndpointsConfig", {}).get("lando_bridge_wire") == {"Aliases": ["web.app.internal"]}
+            check(f"{dialect} wire publishes attachments before first start",
+                  len(starts) == len(archives) == 1 and archives[0] < starts[0] and
+                  aliased and (attachments[0] < starts[0] if docker else not attachments) and
+                  b"LANDO=ON" in snapshot.splitlines() and
+                  sum(row[1] == "volumes/create" for row in writes) == 1 and
+                  sum(row[1].endswith("networks/create") for row in writes) == 2,
+                  str([(method, path) for method, path, _, _ in writes]))
 
 
 def main():
@@ -878,6 +955,8 @@ def main():
 
     if sys.platform == "linux":
         run_managed_checks(probe, load_plan, check)
+    if sys.argv[1:] == ["--with-request-selection"]:
+        wire_selection(probe, check)
     build.cleanup()
     print(f"provider runtime process tests: {passed} passed, {failed} failed")
     return 1 if failed else 0
