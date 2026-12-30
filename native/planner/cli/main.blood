@@ -84,7 +84,7 @@ fn plan_request(move request: AppRequest) -> str needs { std.sys.Fs, std.sys.Env
         resolved_at: request.resolvedAt, files: request.files, capabilities: request.capabilities,
     }
     match planner.resolve_plan(loaded, move request.host, move config) {
-        .Ok(admitted) => plan.encode(plan.ExecutablePlan.desired(admitted)),
+        .Ok(project) => plan.encode(project.executable.desired()),
         .Err(issue) => fail issue,
     }
 }

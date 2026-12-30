@@ -91,7 +91,11 @@ fn load_project(command: str, root: str, paths: state.Paths) -> trust.ProjectInp
         .Err(issue) => fail plan_failure(command, issue),
     }
     let has_events = document.events is .Some(value) && !(value is .Null)
-    let base = match try planner.plan_app(scoped, host_facts()?, planner.PlanConfig {
+    let agents = match agent_defaults() {
+        .Ok(value) => value, .Err(issue) => fail plan_failure(command, issue),
+    }
+    let resolved = match planner.resolve_plan(scoped, host_facts()?, planner.PlanConfig {
+        agents,
         data_root: paths.roots.user_data_root.clone(), data_name: document.name.clone(),
         resolved_at: iso_now(), files: project_files(root, document),
     }) {
@@ -99,8 +103,9 @@ fn load_project(command: str, root: str, paths: state.Paths) -> trust.ProjectInp
         .Err(issue) => fail plan_failure(command, issue),
     }
     if has_events { fail .NotPorted { command: command.clone(), feature: "The Landofile setting events" } }
-    if base.provider != PROVIDER_ID { fail .NotPorted { command: command.clone(), feature: "A provider other than lando" } }
-    trust.ProjectInput { document: scoped, plan: executable(base) }
+    let desired = resolved.executable.desired().to_owned()
+    if desired.provider != PROVIDER_ID { fail .NotPorted { command: command.clone(), feature: "A provider other than lando" } }
+    trust.ProjectInput { document: scoped, plan: desired, agents: resolved.agents }
 }
 
 fn plan_failure(command: str, issue: planner.Issue) -> Failure {
@@ -143,18 +148,6 @@ fn invalid_landofile(root: str, issues: Vec<landofile.Issue>) -> Failure {
         message: issue.message.clone(),
         remediation: if issue.suggestion.is_empty() { "Fix the Landofile, then retry." } else { issue.suggestion.clone() },
         file: issue.file.clone(),
-    }
-}
-
-fn executable(move base: plan.AppPlanBase) -> plan.AppPlan {
-    plan.AppPlan {
-        value_model: base.value_model, id: base.id, name: base.name, slug: base.slug, root: base.root,
-        identity: base.identity, provider: base.provider, services: base.services,
-        primary_service: base.primary_service, routes: base.routes, networking: base.networking,
-        stores: base.stores, file_sync: base.file_sync, file_sync_policy: base.file_sync_policy,
-        committed_literal_digests: base.committed_literal_digests, metadata: base.metadata,
-        extensions: base.extensions, router: base.router, r#requires: base.r#requires,
-        events: Map.new<str, Vec<plan.EventStepPlan>>(),
     }
 }
 

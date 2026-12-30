@@ -8,21 +8,21 @@ enum Attempt {
 }
 
 pub fn start(request: Request, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Completed<StartResult>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { StartFailure } {
     activate(request, "app:start", false, ask)?
 }
 
 pub fn restart(request: Request, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Completed<StartResult>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { StartFailure } {
     activate(request, "app:restart", true, ask)?
 }
 
 fn activate(request: Request, command: str, stop_first: bool, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Completed<StartResult>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { StartFailure } {
     match try attempt(request, command, stop_first, ask) {
@@ -35,7 +35,7 @@ fn activate(request: Request, command: str, stop_first: bool, ask: (str, Vec<tru
 /// Everything that can refuse runs before the first change: the plan, the
 /// user's approval, the helper, the engine, the global services and the local CA.
 fn attempt(request: Request, command: str, stop_first: bool, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Attempt
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { Failure } {
     let session = open_session(request, command, true)?
@@ -58,7 +58,7 @@ fn attempt(request: Request, command: str, stop_first: bool, ask: (str, Vec<trus
 
 fn AppSession.activate_locked(session: AppSession, command: str, stop_first: bool, engine: provider_runtime.CheckedEngine,
     lock: state.AppMutation, serves_routes: bool, helper: router.ContainerHelperArtifact) -> Attempt
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
         std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { Failure } {
     // Another command may have changed the app while this one waited for the lock.
@@ -76,7 +76,7 @@ fn AppSession.activate_locked(session: AppSession, command: str, stop_first: boo
     let result = provide { router.RunningOverlays(started) } {
         try session.activate_projected(base, engine, lock, move applied, serves_routes, stop_first)
     }
-    if !(result is .Ok(.Done(_))) {
+    if !(result is .Ok(.Done(_)) | .Ok(.Broke(StartFailure { error: .GpgHome { .. }, .. }))) {
         if (try started.rollback()) is .Err(error) { fail worker_failure(error) }
     }
     result?
@@ -137,6 +137,7 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
         .Ok(value) => value,
         .Err(error) => fail provider_failure(error, "apply"),
     }
+    if session.project.agents.gpg { seed_gpg_home(change, session.cancel)? }
     if !record.routes.is_empty() {
         if change.serves_routes { publish_routes(record, session.paths)? }
     } else { let _ = withdraw_routes(record, session.paths)? }

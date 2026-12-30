@@ -180,13 +180,7 @@ fn collect_exposures(input: ProjectInput, source: state.Json, facts: ObservedFac
         secret_refs(input, authored, key_path(["services", name.clone()]), mut out, mut seen_secrets)
     }
     for grant in environment_grants(facts.names, reads) { out.push(.Grant(grant.clone())) }
-    for kind in ["sshAgent", "gpgAgent"] {
-        let setting = source.get(kind) ?? state.Json.Null
-        if string_at(setting, "mode") == .Some("host") || setting.get("forward") == .Some(.Bool(true)) {
-            out.push(unreviewable(item_at(input, "agent-forwarding", key_path([kind.clone()])),
-                "Could not verify the host agent socket and forwarding settings."))
-        }
-    }
+    for grant in agent_exposures(input, source, facts) { out.push(grant.clone()) }
     let inherited_proxy = for variable in ["http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY"] {
         if facts.names.contains(variable) { break true }
     } else { false }

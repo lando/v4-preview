@@ -39,11 +39,25 @@ fn require_supported_host(command: str, mutates: bool) needs { std.sys.Env, std.
     if !mutates { return }
     let state.Json.Obj(fields) = sources.tree else { return }
     for field in fields {
+        if field.key == "sshAgent" || field.key == "gpgAgent" { continue }
         if field.key == "router" && published_ports_only(field.value) { continue }
         if !one_of(INERT_SETTINGS, field.key) {
             fail .NotPorted { command: command.clone(), feature: "The global setting ${field.key}" }
         }
     }
+}
+
+pub fn agent_defaults() -> Result<plan.AgentIntent, planner.Issue> needs { std.sys.Env, std.sys.Fs } {
+    let sources = state.read_sources(state.current_host(), state.Env.from_process(), state.RootOverrides {}, true, true)
+    if sources.has_errors() { return .Err(planner.unsupported_setting(["config.yml"])) }
+    let settings = std.json.object()
+    for field in ["sshAgent", "gpgAgent"] {
+        if sources.tree.get(field) is .Some(value) {
+            let raw = std.json.Value.parse(state.encode_json(value)) ?? return .Err(planner.unsupported_setting([field.clone()]))
+            settings.push(field, raw)
+        }
+    }
+    planner.agent_settings(settings.finish(), plan.AgentIntent {})
 }
 
 // Global activation owns port acquisition. User apps use the router's actual

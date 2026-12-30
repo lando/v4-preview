@@ -155,6 +155,7 @@ pub struct Document {
 
 // What planning observes besides the Landofile and the host.
 pub struct PlanConfig {
+    pub agents: plan.AgentIntent = plan.AgentIntent {},
     pub data_root: str,
     pub data_name: str = "",
     pub repo_group_key: Option<str> = .None,

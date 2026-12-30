@@ -72,6 +72,13 @@ check() {
     grep -q allowlist response
 }
 check
+# Replacing the extra socket after approval must not expose the unrestricted agent.
+mv "$GNUPGHOME/S.gpg-agent.extra" "$GNUPGHOME/saved-extra"
+ln -s S.gpg-agent "$GNUPGHOME/S.gpg-agent.extra"
+reply=$(timeout 4 gpg-connect-agent --raw-socket "$gpg/S.gpg-agent" 'GETINFO restricted' /bye 2>/dev/null || :)
+[[ -z $reply ]]
+mv -T "$GNUPGHOME/saved-extra" "$GNUPGHOME/S.gpg-agent.extra"
+check
 jq 'del(.events)' projected > topology
 jq '.root += "/other"' topology > foreign
 [[ $(configure topology) == 200 && $(configure foreign) == 503 ]]

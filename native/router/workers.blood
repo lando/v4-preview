@@ -36,8 +36,8 @@ priv fn export_keyring(site: WorkerSite)
         let cmd = std.sys.command("gpg")
         cmd.args = ["--batch", item.0.clone()]
         cmd.timeout_ns = 30_000_000_000
-        let output = std.sys.run_bytes(cmd, 67108864) ?? fail .Delivery
-        if output.truncated || !(output.status is .Code { code: 0 }) { fail .Delivery }
+        let output = std.sys.run_bytes(cmd, 67108864) ?? fail .KeyringExport
+        if output.truncated || !(output.status is .Code { code: 0 }) { fail .KeyringExport }
         if write_atomic_bytes("$directory/${item.1}", output.stdout.view_of(), 0o644).is_err() { fail .Delivery }
     }
 }
@@ -45,9 +45,9 @@ priv fn export_keyring(site: WorkerSite)
 /// Called under the app mutation lock. A volume comes from the already-ready
 /// global service; only a local socket needs an app-owned relay.
 pub fn start_workers(app: plan.AppPlan, config: OverlayConfig, helper: Option<ContainerHelperArtifact>) -> StartedWorkers
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random, std.os.Libc, std.sys.Unix, engineapi.UnixConnector,
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random, std.os.Libc, engineapi.UnixConnector,
         std.sys.Net, std.sys.Poll, state.StateHost } fails { WorkerError } {
-    let found = match try discover_overlays(app, config) {
+    let found = match try discover_overlays(app, config, true) {
         .Ok(value) => value, .Err(error) => fail .Overlay(error),
     }
     let owner = state.AppRef { id: app.id.clone(), root: app.root.clone() }

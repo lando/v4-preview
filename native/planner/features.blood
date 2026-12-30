@@ -76,8 +76,9 @@ pub fn base_features(base: str) -> Vec<FeatureSpec> {
     list
 }
 
-pub fn compose_feature_list(base: str, family_features: Vec<FeatureSpec>) -> Vec<FeatureSpec> {
+pub fn compose_feature_list(base: str, family_features: Vec<FeatureSpec>, gpg: bool) -> Vec<FeatureSpec> {
     let list = Vec.new<FeatureSpec>()
+    if base == "lando" && gpg { list.push(FeatureSpec { id: "lando.gpg-agent", priority: 1210, apply: feature_gpg_agent }) }
     for feature in base_features(base) { list.push(feature.clone()) }
     for feature in family_features { list.push(feature.clone()) }
     list.sort_by { left, right =>
@@ -168,9 +169,8 @@ pub fn feature_security(_ctx: PlannerContext, mut draft: ServiceDraft) {
     draft.trust_step_index = draft.build_steps.len()
 }
 
-pub fn feature_ssh_agent(_ctx: PlannerContext, mut draft: ServiceDraft) {
-    extension_set(mut draft, "@lando/core/ssh-agent",
-        json_object([("mode", json_str("sidecar"))]))
+pub fn feature_ssh_agent(ctx: PlannerContext, mut draft: ServiceDraft) {
+    extension_set(mut draft, "@lando/core/ssh-agent", ssh_extension(ctx.agents))
 }
 
 pub fn feature_host_proxy(_ctx: PlannerContext, mut draft: ServiceDraft) {

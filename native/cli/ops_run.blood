@@ -43,7 +43,7 @@ layer AppImageProgress: provider_runtime.ImageProgress needs { std.sys.Stdio } {
 
 fn ops_command(id: str, inv: Invocation) -> support.Response
     needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio,
-        std.sys.Unix, engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
+        engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
     let streams = id == "app:start" || id == "app:exec"
     let served = inv.format == "text" || inv.format == "json" || inv.format == "ndjson" && streams || inv.format == "table" && id == "apps:list"
     if !served { return not_ported(id, "--format=${inv.format}", inv) }

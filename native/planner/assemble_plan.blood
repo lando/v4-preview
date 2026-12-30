@@ -1,7 +1,7 @@
 namespace planner
 
 fn apply_features(ctx: PlannerContext, mut draft: ServiceDraft) {
-    let ordered = compose_feature_list(draft.base.clone(), draft.features.clone())
+    let ordered = compose_feature_list(draft.base, draft.features, ctx.agents.gpg)
     draft.features = ordered
     for feature in draft.features.clone() {
         let apply = feature.apply
@@ -754,7 +754,7 @@ fn service_names(document: Document) -> Vec<str> {
 
 pub fn plan_app(loaded: landofile.LoadScoped, move facts: HostFacts, move config: PlanConfig) -> plan.AppPlanBase fails { Issue } {
     match resolve_plan(loaded, move facts, move config) {
-        .Ok(admitted) => plan.AppPlan.topology(plan.ExecutablePlan.desired(admitted)),
+        .Ok(project) => plan.AppPlan.topology(project.executable.desired()),
         .Err(issue) => fail issue,
     }
 }
@@ -801,11 +801,12 @@ fn refuse_unused_fields(raw: std.json.Value, drafts: Vec<ServiceDraft>) -> std.R
     .Ok(())
 }
 
-pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move config: PlanConfig) -> std.Result<plan.ExecutablePlan, Issue> {
+pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move config: PlanConfig) -> std.Result<ResolvedProject, Issue> {
     let document = typed_document(loaded)?
     validate_claims(loaded.document, document)?
     check_service_references(document, loaded.pending)?
     let ctx = planner_context(document.name, loaded, move host, move config)
+    ctx.agents = agent_settings(loaded.document, ctx.agents.clone())?
     let origins = authored_origins(loaded.origins)
     let resolved_at = match parse_resolved_at(ctx.resolved_at.clone()) {
         .Ok(value) => value,
@@ -900,8 +901,8 @@ pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move con
     let file_sync_policy = build_file_sync_policy(services)
     let networking = build_networking(ctx.clone(), all_drafts.clone())
     let extensions = Map.new<str, std.json.Value>()
-    extensions.insert("@lando/core/ssh-agent", json_object([("mode", json_str("sidecar"))]))
-    extensions.insert("@lando/core/gpg-agent", json_object([("forward", json_bool(false))]))
+    extensions.insert("@lando/core/ssh-agent", ssh_extension(ctx.agents))
+    extensions.insert("@lando/core/gpg-agent", gpg_extension(ctx.agents))
     extensions.insert("@lando/core/effective-tooling", effective_tooling_value(tooling, origins, document, drafts))
     extensions.insert("@lando/core/invocation-authority", invocation_authority_value(ctx, document, loaded.pending, tooling)?)
     let metadata = plan.PlanMetadata { resolved_at, source: ctx.source.clone(), runtime: .V4 }
@@ -936,5 +937,5 @@ pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move con
             "Correct the planner output before admission.",
         )),
     }
-    .Ok(admitted)
+    .Ok(ResolvedProject { executable: admitted, agents: ctx.agents.clone() })
 }

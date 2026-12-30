@@ -4,7 +4,7 @@ namespace router
 pub enum WorkerCleanup { Stop, Retire }
 
 @derive(Eq, Show)
-pub enum WorkerError { Overlay(overlays.Error), UnsafeState, Lock, Launch, Identity, Shutdown, Delivery }
+pub enum WorkerError { Overlay(overlays.Error), UnsafeState, Lock, Launch, Identity, Shutdown, Delivery, KeyringExport }
 
 struct WorkerSite {
     priv app: state.AppRef

@@ -91,7 +91,7 @@ pub fn stop_workers(app: state.AppRef, data_root: str, cleanup: WorkerCleanup)
     if failure is .Some(error) { fail error }
 }
 
-priv fn stop_recorded_worker(data: str, name: str)
+priv fn stop_recorded_worker(data: str, name: str, agent_root: Option<str>)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, state.StateHost } fails { WorkerError } {
     let directory = "$data/run/$name"
@@ -103,6 +103,7 @@ priv fn stop_recorded_worker(data: str, name: str)
         id: json_string(obj, "appId") ?? fail .Identity,
         root: json_string(obj, "appRoot") ?? fail .Identity,
     }
+    if agent_root is .Some(root) && root != app.root { return }
     let feature = if name.ends_with("-ssh-agent") { overlays.Feature.Ssh }
         else if name.ends_with("-gpg-agent") { overlays.Feature.Gpg } else { overlays.Feature.Proxy }
     let site = WorkerSite { app, data: data.clone(), feature }
@@ -116,6 +117,19 @@ priv fn stop_recorded_worker(data: str, name: str)
 pub fn stop_all_workers(data_root: str)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, state.StateHost } fails { WorkerError } {
+    stop_recorded(data_root, .None)?
+}
+
+/// Revocation must work even when the project has been renamed or no longer parses.
+pub fn revoke_agents(data_root: str, app_root: str)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
+        std.sys.Poll, state.StateHost } fails { WorkerError } {
+    stop_recorded(data_root, .Some(app_root.clone()))?
+}
+
+priv fn stop_recorded(data_root: str, agent_root: Option<str>)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
+        std.sys.Poll, state.StateHost } fails { WorkerError } {
     if !data_root.starts_with("/") { fail .UnsafeState }
     let directory = "$data_root/run"
     if !worker_dir(directory, 0o700, false)? { return }
@@ -123,7 +137,8 @@ pub fn stop_all_workers(data_root: str)
     let failure: Option<WorkerError> = .None
     for name in names {
         if name == "tunnels" { continue }
-        if (try stop_recorded_worker(data_root, name)) is .Err(error) { failure = .Some(error) }
+        if agent_root.is_some() && !name.ends_with("-ssh-agent") && !name.ends_with("-gpg-agent") { continue }
+        if (try stop_recorded_worker(data_root, name, agent_root)) is .Err(error) { failure = .Some(error) }
     }
     if failure is .Some(error) { fail error }
 }

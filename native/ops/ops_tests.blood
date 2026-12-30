@@ -197,3 +197,28 @@ test "what the project does later does not stop a start" {
         session_of(paths, desired.root)?.require_approval("app:start", .Unavailable, { _, _ => .No })?
     }
 }
+
+test "agent approval binds both socket selections and revocation invalidates a running command" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, state.StateHost } {
+        let document = "$DATABASE_APP\nsshAgent: {mode: host, socket: /agent-one}\ngpgAgent: {forward: true, socket: /extra}\n"
+        let (paths, desired) = planned("agents", document)?
+        let session = session_of(paths, desired.root)?
+        let asked = Vec.new<trust.ApprovalItem>()
+        session.require_approval("app:start", .Ask, { _, items => { asked = items.clone(); .Yes } })?
+        assert asked.len() == 2
+        let ssh = asked[0].clone()
+        let gpg = asked[1].clone()
+        assert ssh.kind == "agent-forwarding" && state.encode_json(.List(ssh.path)) == r#"["sshAgent","mode"]"#
+        assert gpg.kind == "agent-forwarding" && state.encode_json(.List(gpg.path)) == r#"["gpgAgent","forward"]"#
+        assert ssh.detail[2].contains("/agent-one") && gpg.detail[2].contains("/extra")
+        assert !plan.encode(desired).contains("/agent-one") && !plan.encode(desired).contains("/extra")
+        session.recheck_approval()?
+        std.sys.write_text("${desired.root}/.lando.yml", document.replace("/agent-one", "/agent-two"))?
+        let changed = session_of(paths, desired.root)?
+        let denied = try changed.require_approval("app:start", .Unavailable, { _, _ => .Yes })
+        assert denied is .Err(.HostApproval { refusal, .. }) && refusal.items.len() == 1 && refusal.items[0].changed
+        std.sys.write_text("${desired.root}/.lando.yml", document)?
+        assert trust.revoke_project(paths, session.pin).is_ok()
+        assert (try session.recheck_approval()) is .Err(.HostApproval { .. })
+    }
+}

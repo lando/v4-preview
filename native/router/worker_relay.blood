@@ -21,14 +21,13 @@ fn RelayPair.close(move pair: RelayPair) needs { std.sys.Net } {
     std.sys.Net.close_quiet(move agent)
 }
 
-priv fn accept_pair(listener: std.os.Fd, path: str, id: u64) -> RelayPair
-    needs { std.sys.Net, std.sys.Unix } fails { std.sys.IoError } {
+priv fn accept_pair(listener: std.os.Fd, input: WorkerInput, id: u64) -> RelayPair
+    needs { std.sys.Net, std.sys.Unix, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
     let local = std.sys.Unix.accept(listener)?
     errdefer std.sys.Net.close_quiet(move local)
-    let upstream = std.sys.Unix.connect(path)?
+    let upstream = std.os.unix_connect_nonblocking(input.upstream)?
     errdefer std.sys.Net.close_quiet(move upstream)
     std.sys.Net.set_nonblocking(local, true)?
-    std.sys.Net.set_nonblocking(upstream, true)?
     RelayPair {
         id, local: RelayEnd { fd: local, pending: std.bytes.Bytes.new() },
         upstream: RelayEnd { fd: upstream, pending: std.bytes.Bytes.new() },
@@ -93,7 +92,7 @@ priv fn identify_relay(listener: std.os.Fd, record: WorkerRecord)
 }
 
 priv fn serve_relay(listener: std.os.Fd, input: WorkerInput)
-    needs { std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.Unix, std.sys.Stdio } fails { std.sys.IoError } {
+    needs { std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.Unix, std.sys.Stdio, std.os.Libc } fails { std.sys.IoError } {
     let control = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
     defer std.sys.Net.close_quiet(move control)
     let record = WorkerRecord {
@@ -120,7 +119,16 @@ priv fn serve_relay(listener: std.os.Fd, input: WorkerInput)
                     std.sys.Net.close_quiet(std.sys.Unix.accept(listener)?)
                     continue
                 }
-                let pair = accept_pair(listener, input.upstream, next) ?? continue
+                let pair = accept_pair(listener, input, next) ?? continue
+                // The socket may have been replaced since start. Check the very
+                // connection being handed over and replace its consumed greeting.
+                if input.kind == "gpg" {
+                    if !((probe_agent(pair.upstream.fd, .Gpg) ?? .Failed) is .Ready) ||
+                        (try std.sys.Net.send(pair.local.fd, "OK\n")).is_err() {
+                        pair.close()
+                        continue
+                    }
+                }
                 next += 2
                 if (try std.sys.Poll.register_fd(mut poll, pair.local.fd.borrow(), .{ raw: pair.id }, read)).is_err() ||
                     (try std.sys.Poll.register_fd(mut poll, pair.upstream.fd.borrow(), .{ raw: pair.id + 1 }, read)).is_err() {

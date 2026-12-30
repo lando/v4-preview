@@ -54,7 +54,7 @@ CASES: Final = (
     Review("secret-reference", BASE + "    environment: {TOKEN: '${secret:reference-proof}'}\n", native_refusal=True),
     Review("environment", BASE + '    environment: {A: "{{ env.TRUST_PROOF_ENV }}"}\n', native_refusal=True),
     Review("readiness", BASE + "    readiness: {target: host, command: [echo, ok]}\n", native_refusal=True),
-    Review("agent", BASE + "sshAgent: {mode: host}\n", native_refusal=True),
+    Review("agent", BASE + "sshAgent: {mode: host}\n"),
     Review("typescript", typescript=True, native_refusal=True),
     Review("git", BASE + "includes: [{source: 'git+ssh://git@example.test/team/assets.git', path: sample.yml}]\n",
            git_check=True, native_refusal=True),

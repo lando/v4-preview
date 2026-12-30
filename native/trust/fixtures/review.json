@@ -1444,28 +1444,31 @@
     },
     "native": {
       "json": {
-        "status": 1,
+        "status": 0,
         "stderr": "",
-        "error": {
-          "_tag": "HostApprovalRequiredError",
-          "message": "Native Lando does not support `sshAgent` yet, so it approved nothing.",
-          "remediation": "Use the reference Lando CLI to review this setting.",
+        "result": {
           "appRoot": "$ROOT/apps/project",
+          "action": "approved",
           "items": [
             {
-              "kind": "plan-exposure",
+              "kind": "agent-forwarding",
               "file": "$ROOT/apps/project/.lando.yml",
               "path": [
-                "sshAgent"
+                "sshAgent",
+                "mode"
+              ],
+              "detail": [
+                "Let the app's services sign in with your SSH keys",
+                "  They can sign in as you, but can't copy the keys."
               ]
             }
           ]
         }
       },
       "text": {
-        "status": 1,
-        "stdout": "",
-        "stderr": "Native Lando does not support `sshAgent` yet, so it approved nothing.\nUse the reference Lando CLI to review this setting.\n"
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let the app's services sign in with your SSH keys\n    They can sign in as you, but can't copy the keys.\n    from .lando.yml, sshAgent.mode\n",
+        "stderr": ""
       }
     }
   },

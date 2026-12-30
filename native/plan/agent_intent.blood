@@ -1,0 +1,10 @@
+namespace plan
+
+// Socket paths belong to a command's review and discovery, never to the stored plan.
+@derive(Eq)
+pub struct AgentIntent {
+    pub ssh: SshAgentMode = .Sidecar
+    pub ssh_socket: Option<str> = .None
+    pub gpg: bool = false
+    pub gpg_socket: Option<str> = .None
+}

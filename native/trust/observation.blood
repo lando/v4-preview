@@ -3,6 +3,7 @@ namespace trust
 pub struct ProjectInput {
     pub document: landofile.LoadScoped
     pub plan: plan.AppPlan
+    pub agents: plan.AgentIntent = plan.AgentIntent {}
 }
 
 pub struct ObservedFacts {
@@ -114,6 +115,13 @@ pub fn observe_project(root: ProjectRoot, input: ProjectInput) -> Result<Observe
     for pair in std.sys.Env.vars() { let _ = names.insert(pair.0.clone()) }
     let paths = Map.new<str, PhysicalPath>()
     for use in path_uses(input) { paths.insert(use.source.clone(), physical_path(use.source)) }
+    if tree(input) is .Some(source) {
+        for field in ["sshAgent", "gpgAgent"] {
+            if source.get_path([field.clone(), "socket"]) is .Some(.Str(path)) {
+                paths.insert(path.clone(), physical_path(absolute(path, canonical)))
+            }
+        }
+    }
     if tree(input) is .Some(document) && document.get("events") is .Some(events) {
         for event in fields(events) {
             for step in array(.Some(event.value.clone())) {

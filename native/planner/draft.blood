@@ -3,6 +3,7 @@ namespace planner
 // One service draft extended by features and family resolvers, then finalized into plan types.
 
 pub struct PlannerContext {
+    pub agents: plan.AgentIntent,
     pub host: HostFacts,
     pub app_root: str,
     pub data_root: str,
@@ -360,7 +361,7 @@ pub fn planner_context(app_name: str, loaded: landofile.LoadScoped, move host: H
         app_name: app_name.clone(), slug: normalize_app_slug(app_name.clone(), loaded.root.clone()),
         data_slug: normalize_app_slug(data_name.clone(), loaded.root.clone()), data_name,
         repo_group_key: config.repo_group_key, source: loaded.entry_file.clone(), resolved_at: config.resolved_at,
-        files: config.files, capabilities: config.capabilities,
+        files: config.files, capabilities: config.capabilities, agents: config.agents,
     }
 }
 

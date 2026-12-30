@@ -1,0 +1,48 @@
+namespace ops
+
+fn ssh_failure(reason: str, socket: Option<str>, owner: Option<str>) -> Failure {
+    let message = match reason {
+        "socket-missing" => "The configured SSH agent socket is unavailable.",
+        "socket-not-socket" => "The configured SSH agent socket is not a socket.",
+        "socket-owner-mismatch" => "The configured SSH agent socket is owned by ${owner ?? "another user"}, not the current user.",
+        "env-socket-dangling" => "The shell's SSH_AUTH_SOCK points at a socket that no longer exists.",
+        _ => "No host SSH agent was found.",
+    }
+    let remediation = match reason {
+        "socket-not-socket" => "Set sshAgent.socket to an SSH agent socket path.",
+        "socket-owner-mismatch" => "Point sshAgent.socket at an SSH agent socket owned by your user.",
+        "env-socket-dangling" => "The shell's agent socket points at one that no longer exists (common after VS Code or SSH reconnects). Open a new terminal, then restart the app.",
+        _ => "Start your SSH agent and set sshAgent.socket or SSH_AUTH_SOCK to its socket path.",
+    }
+    .AgentUnavailable { tag: "SshAgentUnavailableError", message, remediation, reason: reason.clone(), socket: socket.clone() }
+}
+
+fn gpg_failure(reason: str, socket: Option<str>) -> Failure {
+    let message = if reason == "unrestricted-socket" {
+        "The configured GPG agent socket is not the restricted extra socket."
+    } else { "The host GPG agent is unavailable." }
+    let remediation = if reason == "gpg-missing" {
+        "Install GnuPG, run `gpgconf --launch gpg-agent`, and set gpgAgent.socket to the restricted extra socket if needed."
+    } else {
+        "Point gpgAgent.socket at the restricted extra socket reported by `gpgconf --list-dirs agent-extra-socket`, or run `gpgconf --launch gpg-agent` and retry."
+    }
+    .AgentUnavailable { tag: "GpgAgentUnavailableError", message, remediation, reason: reason.clone(), socket: socket.clone() }
+}
+
+const SEED_GPG_HOME: str = r#"set -e
+command -v gpg >/dev/null 2>&1
+mkdir -p -m 700 "$GNUPGHOME"
+cp "$LANDO_GPG_KEYRING/pubring.gpg" "$GNUPGHOME/pubring.gpg"
+gpg --batch --import-ownertrust "$LANDO_GPG_KEYRING/otrust.txt"
+ln -sf "$LANDO_GPG_AGENT_SOCKET" "$GNUPGHOME/S.gpg-agent""#
+
+fn seed_gpg_home(change: Change, cancel: provider_runtime.CancelToken)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
+    for service in change.record.services.values_view() {
+        if !overlays.eligible(service, .Gpg) { continue }
+        let failure = Failure.GpgHome { service: service.name.clone() }
+        let result = provider_runtime.exec_command(change.engine, change.record, service.name,
+            ["sh", "-c", SEED_GPG_HOME], provider_runtime.ExecOptions {}, cancel) ?? fail failure
+        if result.exit_code != 0 { fail failure }
+    }
+}

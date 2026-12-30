@@ -1,0 +1,50 @@
+namespace trust
+
+// The project owns only the fields it supplied. The grant also binds their
+// effective meaning, including a socket inherited from the user's settings.
+fn agent_exposures(input: ProjectInput, source: state.Json, facts: ObservedFacts) -> Vec<DiscoveredApproval> {
+    let out = Vec.new<DiscoveredApproval>()
+    for feature in [overlays.Feature.Ssh, .Gpg] {
+        let ssh = feature == .Ssh
+        let field = if ssh { "sshAgent" } else { "gpgAgent" }
+        let key = if ssh { "mode" } else { "forward" }
+        let .Some(setting) = source.get(field) else { continue }
+        let enabled = if ssh { input.agents.ssh == .Host } else { input.agents.gpg }
+        if !enabled || !(input.plan.services.values_view().any { service => overlays.eligible(service, feature) }) { continue }
+        let authored = string_at(setting, "socket")
+        let activation = setting.get(key)
+        if activation.is_none() && authored.is_none() { continue }
+        let path = key_path([field.clone(), if activation.is_some() { key.clone() } else { "socket" }])
+        let item = item_at(input, "agent-forwarding", path)
+        if unsettled(input, key_path([field.clone()])) || (authored is .Some(text) && templated(text)) {
+            out.push(unreviewable(item, "Could not verify the host agent socket and forwarding settings."))
+            continue
+        }
+        item.detail = if ssh {
+            ["Let the app's services sign in with your SSH keys", "  They can sign in as you, but can't copy the keys."]
+        } else {
+            ["Let the app's services sign and decrypt with your GPG keys",
+                "  They can sign as you and read what is encrypted for you, but can't copy the keys."]
+        }
+        let values = Vec.new<state.Json>()
+        if activation is .Some(value) { values.push(value.clone()) }
+        let intent = [state.Field { key, value: if ssh { .Str("host") } else { .Bool(true) } }].to_vec()
+        if (if ssh { input.agents.ssh_socket } else { input.agents.gpg_socket }) is .Some(name) {
+            intent.push(put("socket", name))
+            item.detail.push("  This uses the agent at ${shown(name)}.")
+        }
+        let links = Vec.new<(str, str)>()
+        if authored is .Some(name) {
+            values.push(.Str(name.clone()))
+            if facts.paths.lookup(name) is .Some(.Resolved(target)) && name != target {
+                links.push((name.clone(), target.clone()))
+                item.detail.push("  ${shown(name)} leads to ${shown(target)}.")
+            }
+        }
+        values.push(.Obj(intent))
+        out.push(.Grant(ProjectGrant {
+            scope: "agent-forwarding:${state.encode_json(.List(path))}", item, first: exposure_digest(.List(values), links),
+        }))
+    }
+    out
+}

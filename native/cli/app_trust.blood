@@ -44,11 +44,14 @@ priv fn review_input(paths: state.Paths, root: trust.ProjectRoot) -> Result<trus
         }))
     }
     let config = planner.PlanConfig {
+        agents: match ops.agent_defaults() {
+            .Ok(value) => value, .Err(issue) => return .Err(planner_trust_refusal(document, issue)),
+        },
         data_root: paths.roots.user_data_root.clone(), data_name: decoded.name.clone(),
         resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()), files: ops.project_files(path, decoded),
     }
     match planner.resolve_plan(document, facts, config) {
-        .Ok(admitted) => .Ok(trust.ProjectInput { document, plan: admitted.desired().to_owned() }),
+        .Ok(project) => .Ok(trust.ProjectInput { document, plan: project.executable.desired().to_owned(), agents: project.agents }),
         .Err(issue) => .Err(planner_trust_refusal(document, issue)),
     }
 }
@@ -88,7 +91,8 @@ priv fn review_host(paths: state.Paths, root: trust.ProjectRoot, inv: Invocation
 }
 
 fn app_trust(inv: Invocation) -> support.Response
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost, std.os.Libc,
+        engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let .Some(action) = trust_action(inv.rest) else {
         return trust_error("CommandInputValidationError", "Expected list or revoke without --revoke.",
             "Run `lando app:trust list` to audit approvals or `lando app:trust revoke` in the project to remove them.",
@@ -127,7 +131,13 @@ fn app_trust(inv: Invocation) -> support.Response
     }
     if action == .Revoke {
         return match trust.revoke_project(paths, root) {
-            .Ok(_) => render_trust_result(.Project { root: root.path(), revoked: true, items: [] }, inv),
+            .Ok(_) => {
+                if (try router.revoke_agents(paths.roots.user_data_root, root.path())).is_err() {
+                    return trust_error("StateStoreError", "Approval was revoked, but Lando could not stop the project's agent relays.",
+                        "Stop the app and check its worker state with `lando doctor`.", [], inv)
+                }
+                render_trust_result(.Project { root: root.path(), revoked: true, items: [] }, inv)
+            },
             .Err(refusal) => render_trust_refusal(refusal, inv),
         }
     }

@@ -78,6 +78,17 @@ fn AppSession.require_approval(session: AppSession, command: str, consent: Conse
 /// began. Call it immediately before each step that uses what was allowed.
 fn AppSession.recheck_approval(session: AppSession)
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let current: Result<plan.AgentIntent, planner.Issue> = match agent_defaults() {
+        .Ok(defaults) => planner.agent_settings(session.project.document.document, defaults),
+        .Err(issue) => .Err(issue),
+    }
+    if !(current is .Ok(agents) && agents == session.project.agents) {
+        fail .HostApproval { refusal: trust.HostApprovalRequired {
+            app_root: session.root.clone(), items: [trust.ApprovalItem { kind: "agent-forwarding", file: session.project.document.entry_file.clone() }],
+            message: "The agent settings changed during this command.",
+            remediation: "Review the new agent settings and retry the command.",
+        } }
+    }
     match trust.check_operation(session.paths, trust.OperationCheck {
         root: session.pin.clone(), input: session.project.clone(), operation: activation_reach(),
     }) {
