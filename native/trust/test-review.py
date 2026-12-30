@@ -55,6 +55,8 @@ CASES: Final = (
     Review("environment", BASE + '    environment: {A: "{{ env.TRUST_PROOF_ENV }}"}\n', native_refusal=True),
     Review("readiness", BASE + "    readiness: {target: host, command: [echo, ok]}\n", native_refusal=True),
     Review("agent", BASE + "sshAgent: {mode: host}\n"),
+    Review("agent-declared", "name: sample\nservices:\n  web: {type: compose, image: alpine:3.21}\n"
+           "sshAgent: {mode: host, socket: '{root}/agent.sock'}\n"),
     Review("typescript", typescript=True, native_refusal=True),
     Review("git", BASE + "includes: [{source: 'git+ssh://git@example.test/team/assets.git', path: sample.yml}]\n",
            git_check=True, native_refusal=True),
@@ -73,6 +75,13 @@ def observe(binary: Path, case: Review, must_refuse: bool = False) -> ReviewAnsw
     """Give every command a fresh home; capture both channels before replacing only temp roots."""
     with TemporaryDirectory(prefix=f"trust-{case.name}-") as directory:
         root = Path(directory).resolve()
+        socket = root / "agent.sock"
+        if socket.is_symlink() or socket.exists() or socket.resolve() != socket:
+            raise SystemExit("Expected an unused private agent socket path")
+        tools = root / "bin"
+        tools.mkdir()
+        for program in ("gpgconf", "ssh-add", "ssh", "gpg", "gpg-connect-agent"):
+            (tools / program).symlink_to("/usr/bin/false")
         app = root / "apps" / "project"
         app.mkdir(parents=True)
         outside = root / "outside"
@@ -92,10 +101,13 @@ def observe(binary: Path, case: Review, must_refuse: bool = False) -> ReviewAnsw
         for mode in ("json", "text"):
             home = root / f"home-{mode}"
             home.mkdir()
+            gpg = home / "gnupg"
+            gpg.mkdir(mode=0o700)
             command = ("start",) if case.git_check else ("app:trust",)
             run = subprocess.run(
                 [binary, *command, f"--format={mode}"], cwd=app, stdin=subprocess.DEVNULL,
-                env={"HOME": str(home), "TERM": "dumb", "PATH": "/usr/bin:/bin", "LANDO_TELEMETRY": "0",
+                env={"HOME": str(home), "TERM": "dumb", "PATH": f"{tools}:/usr/bin:/bin", "LANDO_TELEMETRY": "0",
+                     "SSH_AUTH_SOCK": str(socket), "GNUPGHOME": str(gpg), "XDG_RUNTIME_DIR": str(home),
                      "TRUST_PROOF_ENV": "synthetic-reference-value"},
                 check=False, capture_output=True, text=True, timeout=25,
             )

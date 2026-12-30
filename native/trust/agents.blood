@@ -2,7 +2,7 @@ namespace trust
 
 // The project owns only the fields it supplied. The grant also binds their
 // effective meaning, including a socket inherited from the user's settings.
-fn agent_exposures(input: ProjectInput, source: state.Json, facts: ObservedFacts) -> Vec<DiscoveredApproval> {
+fn agent_exposures(input: ProjectInput, source: state.Json, facts: ObservedFacts, operation: Operation) -> Vec<DiscoveredApproval> {
     let out = Vec.new<DiscoveredApproval>()
     for feature in [overlays.Feature.Ssh, .Gpg] {
         let ssh = feature == .Ssh
@@ -10,7 +10,9 @@ fn agent_exposures(input: ProjectInput, source: state.Json, facts: ObservedFacts
         let key = if ssh { "mode" } else { "forward" }
         let .Some(setting) = source.get(field) else { continue }
         let enabled = if ssh { input.agents.ssh == .Host } else { input.agents.gpg }
-        if !enabled || !(input.plan.services.values_view().any { service => overlays.eligible(service, feature) }) { continue }
+        if !enabled { continue }
+        // Review discloses the project setting. Only planned consumers require it at execution.
+        if !(operation is .Review) && !(input.plan.services.values_view().any { service => overlays.eligible(service, feature) }) { continue }
         let authored = string_at(setting, "socket")
         let activation = setting.get(key)
         if activation.is_none() && authored.is_none() { continue }

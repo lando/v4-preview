@@ -1503,6 +1503,68 @@
       }
     }
   },
+  "agent-declared": {
+    "reference": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "agent-forwarding",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "sshAgent",
+                "mode"
+              ],
+              "detail": [
+                "Let the app's services sign in with your SSH keys",
+                "  They can sign in as you, but can't copy the keys.",
+                "  This uses the agent at $ROOT/agent.sock."
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let the app's services sign in with your SSH keys\n    They can sign in as you, but can't copy the keys.\n    This uses the agent at $ROOT/agent.sock.\n    from .lando.yml, sshAgent.mode\n",
+        "stderr": ""
+      }
+    },
+    "native": {
+      "json": {
+        "status": 0,
+        "stderr": "",
+        "result": {
+          "appRoot": "$ROOT/apps/project",
+          "action": "approved",
+          "items": [
+            {
+              "kind": "agent-forwarding",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "sshAgent",
+                "mode"
+              ],
+              "detail": [
+                "Let the app's services sign in with your SSH keys",
+                "  They can sign in as you, but can't copy the keys.",
+                "  This uses the agent at $ROOT/agent.sock."
+              ]
+            }
+          ]
+        }
+      },
+      "text": {
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Let the app's services sign in with your SSH keys\n    They can sign in as you, but can't copy the keys.\n    This uses the agent at $ROOT/agent.sock.\n    from .lando.yml, sshAgent.mode\n",
+        "stderr": ""
+      }
+    }
+  },
   "typescript": {
     "reference": {
       "json": {
