@@ -22,11 +22,7 @@ fn search_transport_port(name: str, environment: Map<str, std.json.Value>, fallb
 }
 
 fn apply_elasticsearch_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
-<<<<<<< HEAD
     let port = match draft.planned_port { .Some(value) => port_number(value), .None => ELASTICSEARCH_DEFAULT_PORT }
-=======
-    let port = draft_port_number(draft, ELASTICSEARCH_DEFAULT_PORT)
->>>>>>> 1b732d1f66
     let transport = match search_transport_port(draft.name.clone(), draft.config.environment.clone(), ELASTICSEARCH_DEFAULT_TRANSPORT) {
         .Ok(value) => value, .Err(_) => ELASTICSEARCH_DEFAULT_TRANSPORT,
     }
@@ -73,32 +69,19 @@ fn elasticsearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut
     draft.plan_type = "elasticsearch"
     draft.service_type_id = reference_type.type_id.clone()
     draft.base = "lando"
-<<<<<<< HEAD
     match require_port(draft.name.clone(), port.to_i64()) {
         .Ok(checked) => draft.planned_port = .Some(checked),
         .Err(issue) => return .Err(issue),
     }
     draft.app_mount_target = .None
     draft.image_identity = data_identity_prepared("elasticsearch", [("elasticsearch", "/usr/share/elasticsearch")], ["elasticsearch"])
-=======
-    let planned = match require_port(name.clone(), port.to_i64()) {
-        .Ok(value) => value, .Err(issue) => return .Err(issue),
-    }
-    draft.planned_port = .Some(planned)
-    draft.app_mount_target = .None
-    draft.image_identity = data_home_identity(reference_type.clone(), draft.config.image.clone(), data_identity_prepared("elasticsearch".clone(), [("elasticsearch".clone(), "/usr/share/elasticsearch".clone())], ["elasticsearch".clone()]))
->>>>>>> 1b732d1f66
     let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
         return .Err(validation_issue(["services", name.clone(), "type"],
             "Elasticsearch has no artifact for this reference.", "Choose a supported Elasticsearch version."))
     }
     draft.artifact = .Some(ref_artifact(ref_value))
     add_endpoint(mut draft, EndpointSpec {
-<<<<<<< HEAD
         protocol: "tcp", port: take_port(draft), name: name.clone(), primary: true,
-=======
-        protocol: "tcp".clone(), port: planned, name: name.clone(), primary: true,
->>>>>>> 1b732d1f66
     })
     prepare_authored_process(port, mut draft)
     register_data_features(mut draft, ELASTICSEARCH_FEATURE_ID.clone(), apply_elasticsearch_feature)
@@ -109,11 +92,7 @@ fn elasticsearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut
 fn elasticsearch_types() -> Vec<TypeDef> { data_type_defs("elasticsearch".clone(), ELASTICSEARCH_DEFAULT_PORT, data_identity_prepared("elasticsearch".clone(), [("elasticsearch".clone(), "/usr/share/elasticsearch".clone())], ["elasticsearch".clone()])) }
 fn elasticsearch_claims() -> Vec<str> { ["extraArgs".clone()] }
 pub fn elasticsearch_family() -> Family {
-<<<<<<< HEAD
     Family { id: "elasticsearch", types: elasticsearch_types, claims: elasticsearch_claims, resolve: elasticsearch_family_resolve }
-=======
-    Family { id: "elasticsearch".clone(), types: elasticsearch_types, claims: elasticsearch_claims, resolve: elasticsearch_family_resolve }
->>>>>>> 1b732d1f66
 }
 
 

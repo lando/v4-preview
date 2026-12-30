@@ -258,11 +258,7 @@ fn mysql_log_sources(family: str) -> Vec<plan.LogSource> {
 
 fn mysql_feature_apply(ctx: PlannerContext, mut draft: ServiceDraft) {
     let family = draft.plan_type.clone()
-<<<<<<< HEAD
     let port = match draft.planned_port { .Some(value) => port_number(value), .None => 3306u64 }
-=======
-    let port = draft_port_number(draft, 3306)
->>>>>>> 1b732d1f66
     let .Some(.Connection { value: connection }) = draft.database.clone() else { return }
     let creds = connection.creds
     set_lando_db_env(mut draft, creds.clone(), port)
@@ -357,7 +353,6 @@ fn mysql_family_resolve_common(ctx: PlannerContext, mut draft: ServiceDraft, fam
     }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
     let port = draft.config.port ?? 3306
-<<<<<<< HEAD
     match assert_port_variable(name.clone(), draft.config.environment.clone(), "MYSQL_TCP_PORT", port,
         if family == "mariadb" { "MariaDB" } else { "MySQL" },
         if family == "mysql" { [(33060u64, "X Protocol listener")] } else { [] }) {
@@ -365,18 +360,6 @@ fn mysql_family_resolve_common(ctx: PlannerContext, mut draft: ServiceDraft, fam
     }
     if family == "mysql" {
         match assert_port_reservation(name.clone(), port, "MySQL", [(33060u64, "X Protocol listener")]) {
-=======
-    let mysql_reserved: Vec<(u64, str)> = if family == "mysql" {
-        [(33060u64, "X Protocol listener".clone())]
-    } else { [] }
-    match assert_port_variable(name.clone(), draft.config.environment.clone(), "MYSQL_TCP_PORT".clone(), port,
-        if family == "mariadb" { "MariaDB".clone() } else { "MySQL".clone() },
-        mysql_reserved.clone()) {
-        .Some(issue) => return .Err(issue), .None => {},
-    }
-    if family == "mysql" {
-        match assert_port_reservation(name.clone(), port, "MySQL".clone(), mysql_reserved) {
->>>>>>> 1b732d1f66
             .Some(issue) => return .Err(issue), .None => {},
         }
     }
@@ -403,17 +386,10 @@ fn mysql_family_resolve_common(ctx: PlannerContext, mut draft: ServiceDraft, fam
     draft.plan_type = family.clone()
     draft.service_type_id = reference_type.type_id.clone()
     draft.base = "lando"
-<<<<<<< HEAD
     match require_port(draft.name.clone(), port.to_i64()) {
         .Ok(checked) => draft.planned_port = .Some(checked),
         .Err(issue) => return .Err(issue),
     }
-=======
-    let planned = match require_port(name.clone(), port.to_i64()) {
-        .Ok(value) => value, .Err(issue) => return .Err(issue),
-    }
-    draft.planned_port = .Some(planned)
->>>>>>> 1b732d1f66
     draft.app_mount_target = .None
     draft.image_identity = data_home_identity(reference_type.clone(), draft.config.image.clone(), data_root_identity([]))
     let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
@@ -430,17 +406,10 @@ fn mysql_family_resolve_common(ctx: PlannerContext, mut draft: ServiceDraft, fam
     }
     normalize_database_environment(mut draft, family.clone(), creds.clone())
     draft.database = .Some(.Connection { value: plan.DatabaseConnection {
-<<<<<<< HEAD
         family: if family == "mariadb" { .Mariadb } else { .Mysql }, creds, port: take_port(draft),
     } })
     add_endpoint(mut draft, EndpointSpec {
         protocol: "tcp", port: take_port(draft), name: name.clone(), primary: true,
-=======
-        family: if family == "mariadb" { .Mariadb } else { .Mysql }, creds, port: planned,
-    } })
-    add_endpoint(mut draft, EndpointSpec {
-        protocol: "tcp".clone(), port: planned, name: name.clone(), primary: true,
->>>>>>> 1b732d1f66
     })
     if catalog_database_source(draft.config.clone(), reference_type.type_id.clone(), family.clone(),
         reference_type.pinned_image.clone(), reference_type.default_image.clone(), ref_value) is .Some(source) {

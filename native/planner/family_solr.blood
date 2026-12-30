@@ -71,11 +71,7 @@ fn solr_stop_port(name: str, config: ServiceConfig, port: u64) -> std.Result<u64
 }
 
 fn apply_solr_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
-<<<<<<< HEAD
     let port = match draft.planned_port { .Some(value) => port_number(value), .None => SOLR_DEFAULT_PORT }
-=======
-    let port = draft_port_number(draft, SOLR_DEFAULT_PORT)
->>>>>>> 1b732d1f66
     let config = draft.config.clone()
     let cores = config.cores.clone()
     let config_dir: Option<str> = match config.config_files.clone() { .Some(files) => files.dir, .None => .None }
@@ -83,11 +79,7 @@ fn apply_solr_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     if config.command is .Some(_) {
         draft.command = draft.authored_command.clone()
         draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-<<<<<<< HEAD
             daemon: "Solr", port: take_port(draft), setting: "-p ${port}".clone(),
-=======
-            daemon: "Solr".clone(), port: port_value(port), setting: "-p ${port}".clone(),
->>>>>>> 1b732d1f66
         } })
     } else if cores.len() == 0 {
         draft.command = .Some(.Argv { value: ["solr-foreground", "-p", "${port}".clone()] })
@@ -151,44 +143,26 @@ fn solr_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
         .Ok(value) => value, .Err(issue) => return .Err(issue),
     }
     if stop > 0 {
-<<<<<<< HEAD
         match assert_port_reservation(name.clone(), port, "Solr", [(stop, "loopback stop listener (STOP_PORT)")]) {
-=======
-        let reserved: Vec<(u64, str)> = [(stop, "loopback stop listener (STOP_PORT)".clone())]
-        match assert_port_reservation(name.clone(), port, "Solr".clone(), reserved) {
->>>>>>> 1b732d1f66
             .Some(issue) => return .Err(issue), .None => {},
         }
     }
     draft.plan_type = "solr"
     draft.service_type_id = reference_type.type_id.clone()
     draft.base = "lando"
-<<<<<<< HEAD
     match require_port(draft.name.clone(), port.to_i64()) {
         .Ok(checked) => draft.planned_port = .Some(checked),
         .Err(issue) => return .Err(issue),
     }
     draft.app_mount_target = .None
     draft.image_identity = data_identity_prepared("solr", [("solr", "/home/solr")], ["solr"])
-=======
-    let planned = match require_port(name.clone(), port.to_i64()) {
-        .Ok(value) => value, .Err(issue) => return .Err(issue),
-    }
-    draft.planned_port = .Some(planned)
-    draft.app_mount_target = .None
-    draft.image_identity = data_home_identity(reference_type.clone(), draft.config.image.clone(), data_identity_prepared("solr".clone(), [("solr".clone(), "/home/solr".clone())], ["solr".clone()]))
->>>>>>> 1b732d1f66
     let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
         return .Err(validation_issue(["services", name.clone(), "type"],
             "Solr has no artifact for this reference.", "Choose a supported Solr version."))
     }
     draft.artifact = .Some(ref_artifact(ref_value))
     add_endpoint(mut draft, EndpointSpec {
-<<<<<<< HEAD
         protocol: "http", port: take_port(draft), name: name.clone(), primary: true,
-=======
-        protocol: "http".clone(), port: planned, name: name.clone(), primary: true,
->>>>>>> 1b732d1f66
     })
     prepare_authored_process(port, mut draft)
     register_data_features(mut draft, SOLR_FEATURE_ID.clone(), apply_solr_feature)
@@ -199,11 +173,7 @@ fn solr_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
 fn solr_types() -> Vec<TypeDef> { data_type_defs("solr".clone(), SOLR_DEFAULT_PORT, data_identity_prepared("solr".clone(), [("solr".clone(), "/home/solr".clone())], ["solr".clone()])) }
 fn solr_claims() -> Vec<str> { ["cores".clone(), "configFiles".clone(), "extraArgs".clone()] }
 pub fn solr_family() -> Family {
-<<<<<<< HEAD
     Family { id: "solr", types: solr_types, claims: solr_claims, resolve: solr_family_resolve }
-=======
-    Family { id: "solr".clone(), types: solr_types, claims: solr_claims, resolve: solr_family_resolve }
->>>>>>> 1b732d1f66
 }
 
 

@@ -7,11 +7,7 @@ fn mysql_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
 fn mysql_types() -> Vec<TypeDef> { data_type_defs("mysql".clone(), 3306, data_root_identity([])) }
 fn mysql_claims() -> Vec<str> { ["creds".clone(), "cnf".clone(), "configFiles".clone(), "extraArgs".clone()] }
 pub fn mysql_family() -> Family {
-<<<<<<< HEAD
     Family { id: "mysql", types: mysql_types, claims: mysql_claims, resolve: mysql_family_resolve }
-=======
-    Family { id: "mysql".clone(), types: mysql_types, claims: mysql_claims, resolve: mysql_family_resolve }
->>>>>>> 1b732d1f66
 }
 
 

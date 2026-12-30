@@ -26,11 +26,7 @@ HOME="$probe_home" mongosh --quiet --norc "mongodb://$host:$LANDO_PROBE_PORT/adm
 }
 
 fn apply_mongodb_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
-<<<<<<< HEAD
     let port = match draft.planned_port { .Some(value) => port_number(value), .None => MONGODB_DEFAULT_PORT }
-=======
-    let port = draft_port_number(draft, MONGODB_DEFAULT_PORT)
->>>>>>> 1b732d1f66
     let .Some(.Connection { value: connection }) = draft.database.clone() else { return }
     let creds = connection.creds
     set_lando_db_env(mut draft, creds.clone(), port)
@@ -49,11 +45,7 @@ fn apply_mongodb_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
         draft.command = .Some(.Argv { value: argv })
     } else if (server_config || config.port is .Some(_)) && process_owned {
         draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-<<<<<<< HEAD
             daemon: "MongoDB", port: take_port(draft), setting: "--port ${port}".clone(),
-=======
-            daemon: "MongoDB".clone(), port: port_value(port), setting: "--port ${port}".clone(),
->>>>>>> 1b732d1f66
         } })
     }
     if config.command is .Some(_) { draft.command = draft.authored_command.clone() }
@@ -92,17 +84,10 @@ fn mongodb_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
     draft.plan_type = "mongodb"
     draft.service_type_id = reference_type.type_id.clone()
     draft.base = "lando"
-<<<<<<< HEAD
     match require_port(draft.name.clone(), port.to_i64()) {
         .Ok(checked) => draft.planned_port = .Some(checked),
         .Err(issue) => return .Err(issue),
     }
-=======
-    let planned = match require_port(name.clone(), port.to_i64()) {
-        .Ok(value) => value, .Err(issue) => return .Err(issue),
-    }
-    draft.planned_port = .Some(planned)
->>>>>>> 1b732d1f66
     draft.app_mount_target = .None
     draft.image_identity = data_home_identity(reference_type.clone(), draft.config.image.clone(), data_root_identity([]))
     let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
@@ -117,17 +102,10 @@ fn mongodb_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
     }
     normalize_database_environment(mut draft, "mongodb", creds.clone())
     draft.database = .Some(.Connection { value: plan.DatabaseConnection {
-<<<<<<< HEAD
         family: .Mongodb, creds, port: take_port(draft),
     } })
     add_endpoint(mut draft, EndpointSpec {
         protocol: "tcp", port: take_port(draft), name: name.clone(), primary: true,
-=======
-        family: .Mongodb, creds, port: planned,
-    } })
-    add_endpoint(mut draft, EndpointSpec {
-        protocol: "tcp".clone(), port: planned, name: name.clone(), primary: true,
->>>>>>> 1b732d1f66
     })
     if catalog_database_source(draft.config.clone(), reference_type.type_id.clone(), "mongodb",
         reference_type.pinned_image.clone(), reference_type.default_image.clone(), ref_value) is .Some(source) {
@@ -141,11 +119,7 @@ fn mongodb_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
 fn mongodb_types() -> Vec<TypeDef> { data_type_defs("mongodb".clone(), MONGODB_DEFAULT_PORT, data_root_identity([])) }
 fn mongodb_claims() -> Vec<str> { ["creds".clone(), "configFiles".clone(), "extraArgs".clone()] }
 pub fn mongodb_family() -> Family {
-<<<<<<< HEAD
     Family { id: "mongodb", types: mongodb_types, claims: mongodb_claims, resolve: mongodb_family_resolve }
-=======
-    Family { id: "mongodb".clone(), types: mongodb_types, claims: mongodb_claims, resolve: mongodb_family_resolve }
->>>>>>> 1b732d1f66
 }
 
 
