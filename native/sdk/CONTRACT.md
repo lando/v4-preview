@@ -93,6 +93,10 @@ and `features` (IDs from this package's `serviceFeatures`). Defaults can set
 process, environment, endpoints, storage, app mount, probes, dependencies,
 tooling and launchers. They can bind a parent connection's typed password
 to an environment field, not read its value.
+For a standalone type, `phpMail` names a primary TCP endpoint declared by
+the resolved family, for example `"phpMail": "smtp"`. Missing, non-primary
+and non-TCP endpoints fail planning. An alias or extension cannot override
+this declaration. A Mailpit alias inherits its native wiring.
 There are no guest fields for peer facts, log sources or certificate intent.
 A worker resolver gets the service name, app name, data name, `host.{os,arch}`,
 `service.{type,port,environment}` and only authorized declared files. It
@@ -153,7 +157,7 @@ The service must exist. `extensions["@lando/sdk/post-start"]` describes
 the selection, owner digest, argv, current approval and `onFailure: "stop"`.
 `ops.ActivationHooks` checks the selection and task grants before apply.
 After apply, still under the app lock, run each task once in order on every
-start or restart, even when the provider kept the containers. Reload the app
+start, restart or rebuild, even when the provider kept the containers. Reload the app
 for each `sdk.run_post_start` call. Rediscover the active package, compare
 the digest and exact action, and check the grant again. A refusal, provider
 failure or nonzero task exit fails the operation and skips later tasks
@@ -297,6 +301,31 @@ that a guest should get host authority. Unsupported kinds fail at decode.
 
 ### Decisions that stay native
 
+* **Pre-YAML templates:** only the host can select an engine before parsing
+  a layer. A package selected by the resulting YAML cannot be trusted to
+  produce that YAML. No registry search, worker call or implicit access to
+  host environment variables occurs at this point. A command can render
+  explicit text with explicit context, but its output is not loaded as a
+  project. An unsupported whole-file directive blocks the load.
+* **Resolved neighbors:** service resolvers run once before the planner
+  settles references. Replaying a worker on each pass would repeat reads and
+  make the result depend on traversal order. App features select authored
+  names and type IDs, not inferred PHP membership or database credentials.
+  Cross-service wiring uses host-owned rules over resolved drafts. An argv
+  or environment default cannot interpolate a neighbor's configuration.
+* **Lifecycle phases:** `resolve` computes defaults without applying them.
+  `before_apply` is a repeatable host check, not an action. `post-start`
+  runs selected tasks after apply and route publication on start, restart
+  and rebuild, under the app lock. `command-terminal` observes one outer
+  outcome after the operation, including stop and destroy. Neither a
+  preview nor a failed preflight runs tasks. No guest pre-stop, destroy,
+  rollback or recovery callbacks can hold cleanup hostage.
+* **Datasets and SQL:** a broker result is one bounded UTF-8 message,
+  not a byte stream. The host owns source and destination selection,
+  credentials, verification, backpressure, cancellation, staging, cleanup
+  and publication. A dump, restore or dataset transfer cannot use a worker
+  as a pipe or treat a partial capture as a complete artifact. API 3 offers
+  no streaming or snapshot-participant registration.
 * **Schedule:** a post-start task is one bounded action. Scheduler supervision
   owns long-lived sidecars, user-specific state, time zones, overlap policy,
   job limits and cancellation. A worker must not outlive its invocation.
@@ -307,9 +336,12 @@ that a guest should get host authority. Unsupported kinds fail at decode.
 * **Providers:** engine selection, ownership proofs, locks, transport,
   cancellation and cleanup must remain with the host. A guest must never
   receive a daemon socket or turn an unverified plan into an exec target.
-* **Mailpit:** the example describes the receiving service. `mailFrom`
+* **Mailpit:** the example declares its receiving endpoint. `mailFrom`
   chooses resolved PHP senders (all by default, none for `false`, or named
   PHP services). Each sender needs proof of its base family before a pinned
   `msmtp` build step can run as root. A replacement build can invalidate
   that proof. Sender validation, dependency wiring and build keys therefore
-  belong to native PHP planning, not a guest sibling selector.
+  belong to native PHP planning, not a guest sibling selector. The receiver's
+  package appears in the service approval for each affected sender, including
+  when the receiver uses an alias. No worker receives a sender's environment,
+  image provenance or build commands.
