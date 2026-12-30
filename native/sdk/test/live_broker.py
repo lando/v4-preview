@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-from .live import App, WEB, disposable_home
+from .live import App, WEB, app_name, disposable_home
 
 
 def broker(app: App, package: Path) -> None:
@@ -95,12 +95,11 @@ if __name__ == "__main__":
     home = disposable_home()
     if len(sys.argv) != 2:
         sys.exit("Usage: python3 -B -m sdk.test.live_broker BINARY")
-    # Leave room for the host proxy socket under the engine's data root.
-    base = Path(tempfile.mkdtemp(prefix="b", dir=home / "apps"))
+    base = Path(tempfile.mkdtemp(prefix="broker", dir=home / "apps"))
     print(base, flush=True)
-    config = f"name: {base.name.replace('_', 'x')}\nx-lando-plugins: [sequence]\nservices:\n{WEB}    user: '0:0'\n"
+    config = f"x-lando-plugins: [sequence]\nservices:\n{WEB}    user: '0:0'\n"
     binary = Path(sys.argv[1]).resolve(strict=True)
-    broker(App(binary, base / "app", config), base / "package")
+    broker(App(binary, base / "app", f"name: {app_name(base, 'b')}\n{config}"), base / "package")
     print("Live plugin broker passed")
-    guest = config.replace("type: lando", "type: guest").replace("name: b", "name: g")
+    guest = f"name: {app_name(base, 'g')}\n" + config.replace("type: lando", "type: guest")
     unavailable(App(binary, base / "guest", guest), base / "receiver")

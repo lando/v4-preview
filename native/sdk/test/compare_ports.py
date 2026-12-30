@@ -15,7 +15,7 @@ import sys
 import tempfile
 from typing import Final, TypeAlias
 
-from .live import App, disposable_home
+from .live import App, app_name, disposable_home
 from .native_plugins import SDK, Shell
 from .ports import bundle_mustache
 
@@ -131,7 +131,7 @@ def compare(root: Path, bun: Path, packages: tuple[Path, ...]) -> None:
     oracle = json.loads(subprocess.check_output([bun, SDK / "test/render-oracle.ts"], timeout=30))
     for kind, path in (("reference", sys.argv[2]), ("native", sys.argv[1])):
         native = kind == "native"
-        name = root.name.replace("_", "x") + kind
+        name = app_name(root, kind[0])
         service = "outside-mailpit" if native else "mailpit"
         config = (SELECTION if native else "") + f"name: {name}\nservices:\n  mail:\n    type: {service}\n"
         app = App(Path(path).resolve(strict=True), root / kind, config)
