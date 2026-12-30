@@ -151,7 +151,7 @@ fn project_files(root: str) -> Map<str, planner.FileFact> needs { std.sys.Fs } {
 
 /// Connect to the engine that holds this app, and refuse a different one.
 fn AppSession.engine(session: AppSession, helper: Option<str>) -> provider_runtime.CheckedEngine
-    needs { std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
     let expected: Option<provider_runtime.EngineIdentity> = match session.applied {
         .Some(record) => match record.engine_identity {
             .Some(id) => .Some(provider_runtime.EngineIdentity { fingerprint: id.fingerprint.clone(), endpoint: id.endpoint.clone() }),
@@ -164,7 +164,7 @@ fn AppSession.engine(session: AppSession, helper: Option<str>) -> provider_runti
 
 fn open_engine(paths: state.Paths, version: str, helper: Option<str>, expected: Option<provider_runtime.EngineIdentity>,
     cancel: provider_runtime.CancelToken) -> provider_runtime.CheckedEngine
-    needs { std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
     let runtime = provider_runtime.Runtime.new(.Podman, paths.provider_socket_path,
         paths.roots.user_data_root, paths.roots.user_cache_root, helper, .None)
     runtime.core_version = version.clone()

@@ -174,7 +174,7 @@ with open("cli/catalog.blood", "w") as out:
 # Only reviewed command owners may contribute routes. Libraries cannot opt in.
 RESERVED = {
     "meta:version", "help", "meta:completion", "__internal:complete", "experimental:config:fold",
-    "app:config", "app:config:validate", "app:config:lint", "meta:recipes:list", "meta:recipes:describe", "meta:templates:describe", "apps:create", "apps:init",
+    "app:config", "app:config:validate", "app:config:lint", "app:trust", "meta:recipes:list", "meta:recipes:describe", "meta:templates:describe", "apps:create", "apps:init",
     "app:start", "app:stop", "app:restart", "app:destroy", "app:info", "app:exec", "apps:list",
 }
 
@@ -208,13 +208,14 @@ def write_handlers():
         ("app:config:explain", "app_config_explain(id, inv)"),
         ("app:config:validate", "app_config_validate(id, inv)"),
         ("app:config:lint", "lint(inv)"),
+        ("app:trust", "app_trust(inv)"),
         ("experimental:config:fold", "fold(inv)"),
     ]
     with open("cli/handlers.blood", "w") as out:
         print("namespace lando\n", file=out)
         print("""fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs {
     EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
-    std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, acquire.Sources, state.StateHost } {""", file=out)
+    std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, acquire.Sources, state.StateHost, fetch.CertificateCrypto } {""", file=out)
         for command_id, call in rows:
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
         print("    .None\n}\n", file=out)
