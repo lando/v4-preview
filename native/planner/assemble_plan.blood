@@ -6,6 +6,19 @@ struct RoutePass {
     hosts: Map<str, str>,
 }
 
+fn select_cert_endpoint(draft: ServiceDraft) -> Option<EndpointSpec> {
+    let .Some(_) = draft.generated_certificate_port else { return .None }
+    let active = match draft.config.tls.clone() {
+        .Some(raw) => match json_field(raw, "cert") { .Some(.Bool { value }) => value, _ => false },
+        .None => false,
+    }
+    if !active { return .None }
+    for endpoint in draft.endpoints.clone() {
+        if endpoint.protocol == "https" { return .Some(endpoint.clone()) }
+    }
+    .None
+}
+
 fn apply_features(ctx: PlannerContext, mut draft: ServiceDraft) {
     let ordered = compose_feature_list(draft.base.clone(), draft.features.clone())
     draft.features = ordered
@@ -51,47 +64,55 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
     let hosts = Map.new<str, str>()
     for draft in drafts {
         let endpoint = select_http_endpoint(draft.clone())
+        let cert_endpoint = select_cert_endpoint(draft.clone())
+        let internal_alias = "${draft.name}.${ctx.slug}.internal".clone()
         let selected: Option<RouteInfo> = .None
+        let hostnames = Vec.new<str>()
         if draft.config.routes.len() > 0 {
-            let target_protocol: Option<plan.RouteBackendProtocol> = match endpoint.clone() {
-                .Some(target) => .Some(backend_protocol(target.protocol)),
-                .None => .None,
-            }
-            let target_port: Option<plan.Port> = match endpoint {
-                .Some(target) => .Some(target.port),
-                .None => .None,
-            }
             for route in draft.config.routes {
-                let hostname = evaluate_route_template(route.hostname.clone(), ctx)
+                let hostname = evaluate_route_template(route.hostname.clone(), ctx.clone())
                 let scheme = scheme_from_text(route.scheme.clone())
-                let .Some(protocol) = target_protocol else { continue }
-                let .Some(port) = target_port else { continue }
+                let target: Option<EndpointSpec> = if route.scheme == "http" {
+                    endpoint.clone()
+                } else {
+                    match cert_endpoint.clone() { .Some(value) => .Some(value), .None => endpoint.clone() }
+                }
+                let .Some(target) = target else { continue }
+                let use_cert = scheme == .Https && cert_endpoint.is_some()
+                let protocol: plan.RouteBackendProtocol = if use_cert { .Https } else { backend_protocol(target.protocol) }
                 let prefix: Option<str> = if route.path_prefix.is_empty() { .None } else { .Some(route.path_prefix.clone()) }
                 let priority = route_priority(hostname.clone(), route.path_prefix.clone())
+                let backend = plan.RouteBackend {
+                    service: draft.name.clone(), protocol, port: target.port,
+                    host: if use_cert { .Some(internal_alias.clone()) } else { .None },
+                    tls: if use_cert { .Some(plan.RouteBackendTls { ca_id: "mkcert".clone(), server_name: internal_alias.clone() }) } else { .None },
+                }
                 let index = routes.len()
                 routes.push(plan.RoutePlan {
                     priority: .Some(priority), hostname: hostname.clone(), scheme,
-                    service: draft.name.clone(), path_prefix: prefix,
-                    backend: plan.RouteBackend {
-                        service: draft.name.clone(), protocol, port,
-                    },
+                    service: draft.name.clone(), path_prefix: prefix, backend: backend.clone(),
                 })
+                hostnames.push(hostname.clone())
                 match selected {
                     .Some(existing) => {
                         let indexes = existing.indexes.clone()
                         indexes.push(index)
-                        selected = .Some(RouteInfo { hostname: existing.hostname.clone(), indexes })
+                        selected = .Some(RouteInfo { hostname: existing.hostname.clone(), indexes, hostnames: hostnames.clone() })
                     },
                     .None => {
                         let indexes = Vec.new<u64>()
                         indexes.push(index)
-                        selected = .Some(RouteInfo { hostname: hostname.clone(), indexes })
+                        selected = .Some(RouteInfo { hostname: hostname.clone(), indexes, hostnames: hostnames.clone() })
                         hosts.insert(draft.name.clone(), hostname)
                     },
                 }
             }
+            if selected is .Some(info) {
+                selected = .Some(RouteInfo { hostname: info.hostname.clone(), indexes: info.indexes.clone(), hostnames: hostnames.clone() })
+            }
         } else {
-            match endpoint {
+            let target: Option<EndpointSpec> = match cert_endpoint.clone() { .Some(value) => .Some(value), .None => endpoint.clone() }
+            match target {
                 .Some(target) => {
                     let hostname = default_route_hostname(draft.name.clone(), ctx.slug.clone(), "lndo.site")
                     let index = routes.len()
@@ -100,19 +121,22 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
                     } else {
                         .Some(.String { value: target.name.clone() })
                     }
+                    let use_cert = cert_endpoint.is_some()
+                    let protocol: plan.RouteBackendProtocol = if use_cert { .Https } else { backend_protocol(target.protocol) }
+                    let backend = plan.RouteBackend {
+                        service: draft.name.clone(), protocol, port: target.port,
+                        host: if use_cert { .Some(internal_alias.clone()) } else { .None },
+                        tls: if use_cert { .Some(plan.RouteBackendTls { ca_id: "mkcert".clone(), server_name: internal_alias.clone() }) } else { .None },
+                    }
                     let priority = route_priority(hostname.clone(), "")
                     routes.push(plan.RoutePlan {
                         priority: .Some(priority), hostname: hostname.clone(), scheme: .Https,
-                        service: draft.name.clone(), endpoint: endpoint_field,
-                        backend: plan.RouteBackend {
-                            service: draft.name.clone(),
-                            protocol: backend_protocol(target.protocol),
-                            port: target.port,
-                        },
+                        service: draft.name.clone(), endpoint: endpoint_field, backend: backend.clone(),
                     })
+                    hostnames.push(hostname.clone())
                     let indexes = Vec.new<u64>()
                     indexes.push(index)
-                    selected = .Some(RouteInfo { hostname: hostname.clone(), indexes })
+                    selected = .Some(RouteInfo { hostname: hostname.clone(), indexes, hostnames: hostnames.clone() })
                     hosts.insert(draft.name.clone(), hostname)
                 },
                 .None => {},
@@ -260,6 +284,7 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
             .Ok(()) => {},
             .Err(issue) => return .Err(issue),
         }
+        apply_route_certificate_defaults(mut draft)
         apply_features(ctx, mut draft)
         drafts[i] = draft
     }

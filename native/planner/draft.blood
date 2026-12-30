@@ -69,6 +69,9 @@ pub struct BuildStepSpec {
     pub user: Option<str> = .None,
     pub advisory: Option<AdvisorySpec> = .None,
     pub nested_command: bool = false,
+    pub build_key_inputs: Option<Map<str, std.json.Value>> = .None,
+    pub acquisitions: Vec<plan.ServiceBuildAcquisition> = [],
+    pub depends_on: Vec<str> = [],
 }
 
 pub struct EndpointSpec {
@@ -85,6 +88,7 @@ pub struct ToolingTaskSpec {
     pub description: str,
     pub wrapper: bool = false,
     pub when_stopped: Option<str> = .None,
+    pub user: Option<str> = .None,
 }
 
 pub struct LauncherSpec {
@@ -121,6 +125,8 @@ pub struct ServiceDraft {
     pub resolved_webroot: Option<str> = .None,
     pub resolved_document_root: Option<str> = .None,
     pub planned_port: Option<plan.Port> = .None,
+    pub generated_certificate_port: Option<plan.Port> = .None,
+    pub certs: Option<plan.CertificatePlan> = .None,
     pub app_mount_target: Option<str> = .None,
     pub app_mount_read_only: Option<bool> = .None,
     pub app_mount_excludes: Vec<str> = [],
@@ -136,6 +142,7 @@ pub struct ServiceDraft {
     pub database: Option<plan.ServiceDatabase> = .None,
     pub data_version: Option<plan.ServiceDataVersion> = .None,
     pub key_value_endpoint: Option<plan.KeyValueEndpoint> = .None,
+    pub log_sources: Vec<plan.LogSource> = [],
     pub init: bool = true,
 }
 
