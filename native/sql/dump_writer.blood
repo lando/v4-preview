@@ -1,0 +1,88 @@
+namespace sql
+
+@derive(Copy)
+pub enum DumpWriteError { CompressionLevel, Write, Empty, Truncated }
+
+@derive(Copy)
+enum Codec {
+    Plain,
+    Gzip { level: u8 },
+    Zstd,
+}
+
+pub struct DumpWriter {
+    priv codec: Codec,
+    priv family: plan.DatabaseConnectionFamily,
+    priv edges: DumpEdges,
+    priv archive: MongoArchive,
+    priv mysql: MysqlPreamble,
+    priv size: u64,
+}
+
+pub fn DumpWriter.new(format: ExportFormat, level: Option<i64>, family: plan.DatabaseConnectionFamily)
+    -> DumpWriter fails { DumpWriteError } {
+    let codec: Codec = match format.compression {
+        .Plain => .Plain,
+        .Gzip => {
+            let n = level ?? 6
+            if n < 0 || n > 9 { fail .CompressionLevel }
+            .Gzip { level: n.to_u8() }
+        },
+        .Zstd => {
+            // The Blood encoder does not offer selectable zstd levels.
+            if level.is_some() { fail .CompressionLevel }
+            .Zstd
+        },
+    }
+    DumpWriter { codec, family, edges: DumpEdges.new(), archive: MongoArchive {}, mysql: MysqlPreamble {}, size: 0 }
+}
+
+pub fn DumpWriter.set_mysql_defaults(mut writer: DumpWriter, defaults: MysqlDefaults) {
+    writer.mysql.defaults = .Some(defaults.clone())
+}
+
+pub fn DumpWriter.push(mut writer: DumpWriter, fd: std.os.Fd, bytes: [u8])
+    needs { std.sys.Fs } fails { DumpWriteError } {
+    if bytes.len == 0 { return }
+    writer.edges.push(bytes)
+    if writer.family == .Mongodb { writer.archive.push(bytes) }
+    write_mysql(mut writer, fd, bytes)?
+}
+
+fn write_chunk(mut writer: DumpWriter, fd: std.os.Fd, bytes: [u8])
+    needs { std.sys.Fs } fails { DumpWriteError } {
+    if bytes.len == 0 { return }
+    match writer.codec {
+        .Plain => {
+            std.sys.Fs.write_all(fd, bytes) ?? fail .Write
+            writer.size += bytes.len
+        },
+        .Gzip { level } => {
+            // A gzip stream can contain consecutive members. Keep compression
+            // memory bounded by the provider's input chunk size.
+            let encoded = std.compress.gzip.compress_level(bytes, level)
+            std.sys.Fs.write_all(fd, encoded) ?? fail .Write
+            writer.size += encoded.len()
+        },
+        .Zstd => {
+            let encoded = std.compress.zstd.compress(bytes)
+            std.sys.Fs.write_all(fd, encoded) ?? fail .Write
+            writer.size += encoded.len()
+        },
+    }
+}
+
+pub fn DumpWriter.finish(writer: DumpWriter) -> u64 fails { DumpWriteError } {
+    match writer.edges.verdict(writer.family) {
+        .Empty => fail .Empty,
+        .Truncated => fail .Truncated,
+        .Unrecognized => match writer.family {
+            .Mysql | .Mariadb | .Postgres => fail .Truncated,
+            .Mongodb | .Mssql => {},
+        },
+        .Complete => {},
+    }
+    if writer.family == .Mongodb && !writer.archive.complete() { fail .Truncated }
+    if writer.mysql.defaults.is_some() { fail .Truncated }
+    writer.size
+}

@@ -1,7 +1,30 @@
 # Native SQL surface
 
-Inventory of the reference `@lando/sql` plugin (`plugins/sql`) before any native
-code. Native lives in this package and talks to the database through the
+## Engine-free decisions
+
+`select` chooses a server or SQLite file from an app plan. `connection` reads
+the applied service's database facts; it never guesses a port or login.
+`writable` refuses a reserved database before an import, reset, or logical
+seed. `client` returns the command and its credential environment separately.
+Secret references remain typed bindings until execution.
+
+`compression` reads the outer import signature, and `format` identifies binary
+payloads after decompression. Detecting a PostgreSQL custom archive does not
+make it loadable: the reference import uses plain SQL through `psql`, not
+`pg_restore`. SQL Server uses native `.bak` through its backup/restore command.
+`export_format` chooses file compression by suffix and checks stdout flags and
+level ranges without touching the destination.
+
+The stored answers in `fixtures/` were captured from reference revision
+`3d5eeee8da`: `plugins/sql/src/{target,families,compression,sqlite-header,mssql}.ts`
+and `sdk/src/database-creds/`. The client cases cover MySQL 8.4/9.7, MariaDB
+10.3/11.4, PostgreSQL 16/18, MongoDB 8, and SQL Server 2022, with synthetic
+credentials and names that exercise quoting. MariaDB probes tool names in
+the actual service, and MySQL probes for the dump option added in 9.7.
+The engine-free package does not register commands or change database data.
+## Reference inventory
+
+The reference surface is owned by `@lando/sql` (`plugins/sql`). Native talks to the database through the
 provider `open_exec` stream. It never buffers a dump in memory. Credentials stay
 in the service environment, never on argv, in logs, or in error payloads.
 
@@ -133,6 +156,17 @@ Export of MySQL/MariaDB routines the app user cannot `SHOW CREATE` is a
 `DataTransferError` with a specific remediation (do not leak the routine body).
 
 ## Streaming and files
+
+Native file export uses literal credentials and the exact applied service plan.
+It supports MariaDB, MySQL, PostgreSQL and MongoDB server dumps. The destination
+is private and staged beside the output file. A checked client exit and dump
+completion precede publication. Existing files require confirmation; a file
+that appears during a new export is never replaced. Client stderr is not
+forwarded, since it can contain credentials and dump data.
+
+Stdout, SQLite, SQL Server backup export and selectable zstd levels are
+explicitly refused by this native implementation. Import is not routed until
+physical-volume recovery and locking are available.
 
 - Dump bytes come from `open_exec` stdout as a stream. Do not collect the dump into a `Vec`/`Buffer`.
 - File export: write `<name>.tmp-<id>` in the destination directory, fsync, rename to `<name>` on success. On cancel or failure, unlink the temp. Never leave a partial file at the user-facing name.

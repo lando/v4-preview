@@ -1,0 +1,149 @@
+namespace sql
+
+const MAX_BSON: u64 = 16 * 1024 * 1024 + 64 * 1024
+const ARCHIVE_MAGIC: u32 = 0x8199e26d
+const BLOCK_END: u32 = 0xffffffff
+
+@derive(Copy, Eq)
+enum ArchivePhase { Magic, Header, Prelude, Namespace, Body, Invalid }
+
+struct ArchiveHeader {
+    version: Option<str> = .None,
+    database: Option<str> = .None,
+    collection: Option<str> = .None,
+    kind: Option<str> = .None,
+    eof: Option<bool> = .None,
+}
+
+struct MongoArchive {
+    phase: ArchivePhase = .Magic,
+    prefix: std.bytes.Bytes = std.bytes.Bytes.new(),
+    header: std.bytes.Bytes = std.bytes.Bytes.new(),
+    remaining: u64 = 0,
+    eof_block: bool = false,
+    pending: Set<str> = Set.new<str>(),
+    aliases: Map<str, str> = Map.new<str, str>(),
+}
+
+priv fn word_at(bytes: [u8], at: u64) -> u64 {
+    bytes[at].to_u64() + (bytes[at + 1].to_u64() << 8) +
+        (bytes[at + 2].to_u64() << 16) + (bytes[at + 3].to_u64() << 24)
+}
+
+priv fn archive_header(bytes: [u8]) -> Option<ArchiveHeader> {
+    let end = bytes.len - 1
+    if bytes[end] != 0 { return .None }
+    let header = ArchiveHeader {}
+    let keys = Set.new<str>()
+    let at = 4u64
+    while at < end {
+        let kind = bytes[at]
+        at += 1
+        let start = at
+        while at < end && bytes[at] != 0 { at += 1 }
+        if at == end { return .None }
+        let key = std.text.from_utf8_slice(bytes[start..at]) ?? return .None
+        if !keys.insert(key.clone()) { return .None }
+        at += 1
+        let width = match kind {
+            2 => {
+                if end - at < 4 { return .None }
+                let length = word_at(bytes, at)
+                at += 4
+                if length == 0 || length > end - at || bytes[at + length - 1] != 0 { return .None }
+                let value = std.text.from_utf8_slice(bytes[at..at + length - 1]) ?? return .None
+                match key {
+                    "version" => header.version = .Some(value),
+                    "db" => header.database = .Some(value),
+                    "collection" => header.collection = .Some(value),
+                    "type" => header.kind = .Some(value),
+                    _ => {},
+                }
+                length
+            },
+            8 => {
+                if at == end || bytes[at] > 1 { return .None }
+                if key == "EOF" { header.eof = .Some(bytes[at] == 1) }
+                1u64
+            },
+            16 => 4u64,
+            1 | 9 | 17 | 18 => 8u64,
+            10 => 0u64,
+            3 | 4 => {
+                if end - at < 4 { return .None }
+                let length = word_at(bytes, at)
+                if length < 5 { return .None }
+                length
+            },
+            _ => return .None,
+        }
+        if width > end - at { return .None }
+        at += width
+    }
+    .Some(header)
+}
+
+priv fn observe_header(mut archive: MongoArchive) -> bool {
+    let value = archive_header(archive.header.view_of()) ?? return false
+    if archive.phase == .Header {
+        archive.phase = .Prelude
+        return value.version.is_some()
+    }
+    let db = value.database ?? return false
+    let collection = value.collection ?? return false
+    if collection.is_empty() { return false }
+    let name = "$db.$collection"
+    if archive.phase == .Prelude {
+        let _ = archive.pending.insert(name.clone())
+        if value.kind == .Some("timeseries") {
+            archive.aliases.insert("$db.system.buckets.$collection", name)
+        }
+    } else {
+        let eof = value.eof ?? return false
+        let key = archive.aliases.lookup(name) ?? name
+        archive.eof_block = eof
+        if eof { let _ = archive.pending.remove(key) }
+        else { let _ = archive.pending.insert(key) }
+        archive.phase = .Body
+    }
+    true
+}
+
+// Keep metadata records and the pending namespace set, never the collection documents.
+fn MongoArchive.push(mut archive: MongoArchive, bytes: [u8]) {
+    let at = 0u64
+    while at < bytes.len && archive.phase != .Invalid {
+        if archive.remaining > 0 {
+            let next = at + std.num.min(archive.remaining, bytes.len - at)
+            if archive.phase != .Body { archive.header.push_bytes(bytes[at..next]) }
+            archive.remaining -= next - at
+            at = next
+            if archive.remaining == 0 {
+                let valid = if archive.phase == .Body { bytes[at - 1] == 0 } else { observe_header(mut archive) }
+                archive.header.clear()
+                if !valid { archive.phase = .Invalid }
+            }
+            continue
+        }
+        let next = at + std.num.min(4 - archive.prefix.len(), bytes.len - at)
+        archive.prefix.push_bytes(bytes[at..next])
+        at = next
+        if archive.prefix.len() != 4 { continue }
+        let word = std.bytes.load_u32_le(archive.prefix, 0)
+        if archive.phase == .Magic {
+            archive.phase = if word == ARCHIVE_MAGIC { .Header } else { .Invalid }
+        } else if word == BLOCK_END {
+            archive.phase = if archive.phase == .Prelude || archive.phase == .Body { .Namespace } else { .Invalid }
+        } else if word < 5 || word.to_u64() > MAX_BSON || (archive.phase == .Body && archive.eof_block) {
+            archive.phase = .Invalid
+        } else {
+            archive.remaining = word.to_u64() - 4
+            if archive.phase != .Body { archive.header.push_bytes(archive.prefix.view_of()) }
+        }
+        archive.prefix.clear()
+    }
+}
+
+fn MongoArchive.complete(archive: MongoArchive) -> bool {
+    archive.phase == .Namespace && archive.prefix.len() == 0 && archive.remaining == 0 && archive.pending.len() == 0
+}

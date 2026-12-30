@@ -55,7 +55,7 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
     if (id == "app:info" || id == "apps:list") && !input.positionals.is_empty() {
         return argument_error(id, if id == "app:info" { "info" } else { "list" }, input.positionals[0], inv)
     }
-    if id != "app:exec" && !input.positionals.is_empty() { return not_ported(id, "An argument", inv) }
+    if id != "app:exec" && id != "db:export" && !input.positionals.is_empty() { return not_ported(id, "An argument", inv) }
     let request = ops.Request {
         version: version(), consent: approval_consent(inv),
         services: if id == "app:info" { [] } else { input.values("service") },
@@ -95,6 +95,7 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
             .Err(error) => ops_failure(id, error, "", inv),
         },
         "app:exec" => executed(id, request, input, inv),
+        "db:export" => exported_database(request, input, inv),
         _ => match try ops.list(request, ops.ListFilter {
             path: first_value(input, "path") ?? "", statuses: input.values("status"),
             scratch: is_set(input, "all") || is_set(input, "include-scratch"),

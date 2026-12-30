@@ -101,7 +101,7 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
         return not_implemented(id, inv)
     }
     if key == "app:start" || key == "app:stop" || key == "app:restart" || key == "app:rebuild" ||
-        key == "app:destroy" || key == "app:info" || key == "apps:list" {
+        key == "app:destroy" || key == "app:info" || key == "apps:list" || key == "db:export" {
         return ops_command(key, inv)
     }
     if route(key, args) is .Some(status) { return status }

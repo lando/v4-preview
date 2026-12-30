@@ -1,0 +1,58 @@
+namespace sql
+
+@derive(Copy, Eq)
+pub enum ExportPublicationError {
+    DestinationNotFile,
+    ConfirmationRequired,
+    DestinationChanged,
+    WriteFailed,
+    ProducerFailed,
+}
+
+pub struct ExportDestination {
+    priv path: str,
+    priv previous: Option<std.sys.Stat>,
+}
+
+priv fn entry_at(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { ExportPublicationError } {
+    match try std.sys.Fs.lstat(path) {
+        .Ok(stat) => if stat.kind == .File { .Some(stat) } else { fail .DestinationNotFile },
+        .Err(error) => if error.kind == .NotFound { .None } else { fail .WriteFailed },
+    }
+}
+
+pub fn inspect_export(path: str) -> ExportDestination needs { std.sys.Fs } fails { ExportPublicationError } {
+    ExportDestination { path: path.clone(), previous: entry_at(path)? }
+}
+
+pub fn ExportDestination.overwrites(destination: ExportDestination) -> bool { destination.previous.is_some() }
+
+// `produce` returns only after it checked both the dump format and the client
+// exit. Until then the complete output name is never published.
+pub fn publish_export(destination: ExportDestination, confirmed: bool, produce: (std.os.Fd) -> Option<u64>)
+    -> u64 needs { std.sys.Fs } fails { ExportPublicationError } {
+    if destination.overwrites() && !confirmed { fail .ConfirmationRequired }
+    let path = destination.path
+    let parent = std.path.parent(path) ?? fail .WriteFailed
+    std.sys.Fs.make_dir_all(parent) ?? fail .WriteFailed
+    let file = std.sys.AtomicFile.create(path, 0o600) ?? fail .WriteFailed
+    let (staged, fd) = file.into_parts()
+    defer { std.sys.Fs.remove_os(staged) ?? () }
+    let produced = produce(fd)
+    let synced = produced.is_some() && (try std.sys.Fs.sync(fd, .Ordered)).is_ok()
+    let closed = (try std.sys.Fs.close(move fd)).is_ok()
+    let size = produced ?? fail .ProducerFailed
+    if !synced || !closed { fail .WriteFailed }
+    let target = std.path.OsPath.from_str(path)
+    if destination.previous.is_none() {
+        match try std.sys.Fs.link_os(staged, target) {
+            .Ok(_) => {},
+            .Err(error) => if error.kind == .Exists { fail .DestinationChanged } else { fail .WriteFailed },
+        }
+    } else {
+        if (try entry_at(path)) != .Ok(destination.previous) { fail .DestinationChanged }
+        std.sys.Fs.rename_os(staged, target) ?? fail .WriteFailed
+    }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(parent)) ?? fail .WriteFailed
+    size
+}

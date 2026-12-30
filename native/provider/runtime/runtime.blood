@@ -58,6 +58,7 @@ struct ImageConfig {
     Entrypoint: Option<Vec<str>> = .None
     User: Option<str> = .None
     Labels: Option<Map<str, str>> = .None
+    Env: Option<Vec<str>> = .None
 }
 
 @derive(std.Json)

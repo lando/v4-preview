@@ -1,0 +1,70 @@
+namespace sql
+
+pub const MYSQL_DEFAULTS_LIMIT: u64 = 131
+const PREAMBLE_LIMIT: u64 = 4096
+
+pub struct MysqlDefaults {
+    priv charset: str,
+    priv collation: str,
+}
+
+priv fn mysql_identifier(word: str) -> bool {
+    if word.is_empty() || word.len() > 64 || std.text.ascii_upper_str(word) == "NULL" { return false }
+    for i in 0..word.len() {
+        let b = word.byte(i)
+        if !((b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || (i > 0 && b >= 48 && b <= 57)) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn mysql_defaults(row: [u8]) -> Option<MysqlDefaults> {
+    let text = std.text.from_utf8_slice(row) ?? return .None
+    if text.len() > MYSQL_DEFAULTS_LIMIT || !text.ends_with("\n") { return .None }
+    let line = text[..text.len() - if text.ends_with("\r\n") { 2u64 } else { 1u64 }].clone()
+    let fields = line.split("\t")
+    if fields.len() != 2 || !mysql_identifier(fields[0]) || !mysql_identifier(fields[1]) { return .None }
+    .Some(MysqlDefaults { charset: fields[0].clone(), collation: fields[1].clone() })
+}
+
+struct MysqlPreamble {
+    defaults: Option<MysqlDefaults> = .None,
+    bytes: std.bytes.Bytes = std.bytes.Bytes.new(),
+    line_start: u64 = 0,
+    signature: bool = false,
+}
+
+// Buffer only the comment preamble. Once the defaults are inserted, the SQL body is opaque.
+fn write_mysql(mut writer: DumpWriter, fd: std.os.Fd, bytes: [u8])
+    needs { std.sys.Fs } fails { DumpWriteError } {
+    let defaults = writer.mysql.defaults.clone() ?? return write_chunk(mut writer, fd, bytes)?
+    for i in 0..bytes.len {
+        if writer.mysql.bytes.len() == PREAMBLE_LIMIT { fail .Truncated }
+        writer.mysql.bytes.push_bytes(bytes[i..i + 1])
+        if bytes[i] != 10 { continue }
+        let end = writer.mysql.bytes.len()
+        let line = std.text.from_utf8_slice(writer.mysql.bytes.view_of()[writer.mysql.line_start..end - 1]) ?? fail .Truncated
+        let line = if line.ends_with("\r") { line[..line.len() - 1].clone() } else { line.clone() }
+        if !writer.mysql.signature {
+            let sandbox = r#"/*M!999999\- enable the sandbox mode */"#
+            let compat = r#"/*!999999\- enable the sandbox mode */"#
+            if !(writer.mysql.line_start == 0 &&
+                (line == sandbox || line == "$sandbox " || line == compat || line == "$compat ")) {
+                if !line.starts_with("-- MySQL dump ") && !line.starts_with("-- MariaDB dump ") { fail .Truncated }
+                writer.mysql.signature = true
+            }
+        } else if line.is_empty() {
+            let newline = if end >= 2 && writer.mysql.bytes.byte(end - 2) == 13 { "\r\n" } else { "\n" }
+            let header = writer.mysql.bytes.clone()
+            writer.mysql = MysqlPreamble {}
+            write_chunk(mut writer, fd, header.view_of())?
+            let alter = "ALTER DATABASE CHARACTER SET ${defaults.charset} COLLATE ${defaults.collation};$newline"
+            write_chunk(mut writer, fd, std.bytes.of_str(alter))?
+            return write_chunk(mut writer, fd, bytes[i + 1..bytes.len])?
+        } else if line != "--" && !line.starts_with("-- ") {
+            fail .Truncated
+        }
+        writer.mysql.line_start = end
+    }
+}

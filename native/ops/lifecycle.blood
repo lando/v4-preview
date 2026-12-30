@@ -103,7 +103,8 @@ fn AppSession.activate_locked(session: AppSession, how: Activation, engine: prov
     let applied = applied_at(how.command(), session.paths, session.desired)?
     if applied is .Some(record) { refuse_unported_changes(how.command(), record, session.desired)? }
     let before = observe_app(engine, session.desired.id, desired_root(session.desired), session.cancel)?
-    session.refuse_unknown_data(how, engine, applied, before)?
+    // Without a record the version check below reads the volumes themselves.
+    if applied is .Some(_) { session.refuse_unknown_data(how, engine, applied, before)? }
     // Preparing pulls and builds images, which can read a folder outside the project.
     session.recheck_approval()?
     let base = prepare_certificates(session.desired.clone(), session.paths)?
@@ -132,6 +133,35 @@ priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, h
     let facts = overlays.observe(base) catch { error => fail worker_failure(.Overlay(error)) }
     let desired = overlays.project(base, facts) catch { error => fail worker_failure(.Overlay(error)) }
     let record = plan.applied_record(desired.clone(), .Some(recorded_identity(engine)))
+    let retained: Option<plan.AppPlanBase> = if applied.is_none() { .Some(record.topology()) } else { .None }
+    let done: Result<Attempt, Failure> = .Err(.Cancelled)
+    provider_runtime.with_retained_data(engine, lock, retained, session.cancel, { reads =>
+        done = try {
+            admit_retained_versions(record.topology(), reads.filter { read => read.evidence is .Unknown(_) })?
+            session.recheck_approval()?
+            let prepared = session.prepare_projected(desired, engine, lock, selection)?
+            let (checked, bound) = provider_runtime.bind_retained_images(prepared, reads) catch {
+                error => fail provider_failure(error, "volume.version"),
+            }
+            admit_retained_versions(record.topology(), bound)?
+            let change = Change { engine: engine.clone(), lock: lock.clone(), record: record.clone(),
+                previous: applied.clone(), before: before.clone(), serves_routes, how, selection: selection.clone() }
+            match try session.apply(change, checked) {
+                .Ok(value) => {
+                    if facts.ssh.is_none() && needs_managed_ssh(base) { value.warnings.push(agent_unavailable()) }
+                    .Done(value)
+                },
+                .Err(error) => .Broke(StartFailure { error, left: .Some(session.remaining(engine, change.record)) }),
+            }
+        }
+    }) catch { error => fail provider_failure(error, "volume.version") }
+    done?
+}
+
+priv fn AppSession.prepare_projected(session: AppSession, desired: plan.AppPlan, engine: provider_runtime.CheckedEngine,
+    lock: state.AppMutation, selection: Vec<str>) -> provider_runtime.PreparedApply
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random,
+        engineapi.UnixConnector, state.StateHost, provider_runtime.ImageProgress } fails { Failure } {
     let access: Option<trust.BuildSecretAccess> = if desired.services.keys_view().any({ name =>
         let service = desired.services.get_view(name) ?? return false
         !(service.build_secrets ?? []).is_empty()
@@ -141,18 +171,10 @@ priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, h
             .Err(refusal) => fail trust_failure(refusal),
         }
     } else { .None }
-    let executable = plan.admit(desired) catch { plan.AdmissionError { issues } => fail inadmissible(issues) }
-    let prepared = match try provider_runtime.prepare(engine, lock, executable, selection, session.cancel, move access) {
+    let executable = plan.admit(desired.clone()) catch { plan.AdmissionError { issues } => fail inadmissible(issues) }
+    match try provider_runtime.prepare(engine, lock, executable, selection, session.cancel, move access) {
         .Ok(value) => value,
         .Err(error) => fail provider_failure(error, "apply"),
-    }
-    let change = Change { engine: engine.clone(), lock: lock.clone(), record, previous: applied, before, serves_routes, how, selection }
-    match try session.apply(change, prepared) {
-        .Ok(value) => {
-            if facts.ssh.is_none() && needs_managed_ssh(base) { value.warnings.push(agent_unavailable()) }
-            .Done(value)
-        },
-        .Err(error) => .Broke(StartFailure { error, left: .Some(session.remaining(engine, change.record)) }),
     }
 }
 

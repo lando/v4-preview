@@ -8,6 +8,7 @@ pub enum Failure {
     Transport { operation: str, reason: engineapi.Failure },
     /// `body` is the engine's answer as sent. It can hold secrets, so mask it before anyone sees it.
     Http { operation: str, status: u64, body: std.Redacted<str> },
+    ImagePull { operation: str, image: str, status: u64, cause: str },
     ImageTransfer { operation: str },
     Refused { message: str },
     MissingService { service: str },

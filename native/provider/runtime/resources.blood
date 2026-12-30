@@ -278,7 +278,12 @@ fn pull_image(client: Client, reference: str, control: engineapi.Control)
     }
     if stream.status != 200 {
         let status = stream.status
-        fail Failure.Http { operation: "image.pull", status, body: std.Redacted.new(stream_to_text(move stream)?) }
+        let reason = match read_image_pull_error(move stream) {
+            .Ok(text) => text,
+            .Err(.Cancelled) => fail transport("image.pull", .Cancelled),
+            .Err(_) => "",
+        }
+        fail image_pull_failure(reference, status, reason)
     }
     let text = match try stream_to_text(move stream) {
         .Ok(value) => value,
@@ -290,7 +295,7 @@ fn pull_image(client: Client, reference: str, control: engineapi.Control)
         if parse_json(line.trim()) is .Some(value) {
             if jstr(value, "error") is .Some(message) {
                 if !message.is_empty() {
-                    fail Failure.ImageTransfer { operation: "image.pull" }
+                    fail image_pull_failure(reference, 200, message)
                 }
             }
         }
@@ -300,6 +305,7 @@ fn pull_image(client: Client, reference: str, control: engineapi.Control)
 struct RealizedImage {
     reference: str,
     artifact: plan.ArtifactRef,
+    id: Option<str> = .None,
     config: Option<ImageConfig> = .None,
     context_digest: Option<str> = .None,
     stale: Option<StaleImage> = .None,
@@ -337,7 +343,7 @@ fn local_image(client: Client, service: plan.ServicePlan, artifact: plan.Artifac
     if source.origin.is_none() && source.digest.is_none() {
         source.digest = repo_digest(observed, artifact.r#ref)
     }
-    RealizedImage { reference: base, artifact: source, config: observed.Config, stale }
+    RealizedImage { reference: base, artifact: source, id: .Some(observed.Id), config: observed.Config, stale }
 }
 
 fn ensure_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, service: plan.ServicePlan,
