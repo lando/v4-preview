@@ -11,7 +11,7 @@ fn valid_lando_name(name: str) -> bool {
 
 // The lando- prefix leaves 57 bytes of a DNS label. Delay each separator
 // until its next word fits, equivalent to trimming after truncation.
-fn reserved_slug(name: str) -> str {
+pub fn reserved_slug(name: str) -> str {
     let words = std.text.Builder.with_capacity(57)
     let separator = false
     for i in 0..name.len() {

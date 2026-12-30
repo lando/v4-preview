@@ -8,7 +8,7 @@ Package {
     }
     deps: [
         Dep { name: "templates", caps: [.Stdio], allow_ffi: true }
-        Dep { name: "landofile", caps: [.Env, .Fs, .Stdio] }
+        Dep { name: "landofile", caps: [.Env, .Fs] }
         Dep { name: "planner", caps: [] }
         Dep { name: "sdk", caps: [] }
         Dep { name: "selection", caps: [] }

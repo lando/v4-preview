@@ -31,6 +31,7 @@ class Case(TypedDict):
     recipe: str
     name: str
     argv: list[str]
+    seed: str
 
 
 class Entry(TypedDict):
@@ -94,7 +95,12 @@ def cases() -> list[Case]:
             args.extend(f"--answer={answer}" for answer in options.split())
             for fmt in ("json", "text"):
                 rows.append({"recipe": recipe, "name": f"{recipe}/{scenario}/{fmt}",
-                             "argv": [*args, f"--format={fmt}"]})
+                             "argv": [*args, f"--format={fmt}"], "seed": ""})
+    for scenario, seed in (("nonempty", "keep.txt"), ("scaffold-present", "hugo.toml"),
+                           ("landofile-present", ".lando.yml")):
+        for fmt in ("json", "text"):
+            rows.append({"recipe": "hugo", "name": f"hugo/{scenario}/{fmt}", "seed": seed,
+                         "argv": ["init", ".", "--recipe=hugo", "--name=shop", "--yes", f"--format={fmt}"]})
     return rows
 
 
@@ -117,12 +123,18 @@ def invoke(binary: Path, case: Case, scratch: Path) -> Run:
         home = root / "home"
         cwd.mkdir()
         home.mkdir()
+        project = cwd / "project"
+        working_directory = cwd
+        if case["seed"]:
+            project.mkdir()
+            (project / case["seed"]).write_bytes(b"preserve existing bytes\n")
+            working_directory = project
         env = {
             "HOME": str(home), "PATH": "/usr/bin:/bin", "TMPDIR": str(root),
             "LANG": "C.UTF-8", "NO_COLOR": "1", "LANDO_PROVIDER": "disabled",
             "LANDO_CONFIG__TELEMETRY__ENABLED": "false",
         }
-        proc = subprocess.run([binary, *case["argv"]], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+        proc = subprocess.run([binary, *case["argv"]], cwd=working_directory, env=env, stdin=subprocess.DEVNULL,
                               capture_output=True, timeout=25)
         stdout, stderr = proc.stdout.decode(), proc.stderr.decode()
         receipt_id = None
@@ -182,7 +194,8 @@ def check(binary: Path) -> int:
         print(f"FIXED {key}: remove it from init-known.txt")
     fully_equal = {row["recipe"] for row in cases()
                    if all(key in matching for key in found if key.startswith(row["recipe"] + "/"))}
-    print(f"Init: {len(fully_equal)}/{len(found) // 8} recipes equal; "
+    recipe_count = len({case["recipe"] for case in cases()})
+    print(f"Init: {len(fully_equal)}/{recipe_count} recipes equal; "
           f"{len(matching)}/{len(found)} cases equal, {len(refused)} refused, {len(wrong)} wrong")
     return int(bool(wrong or fixed or refused != known))
 
