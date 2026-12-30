@@ -45,17 +45,17 @@ fn apply_node_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
         true
     }
     if draft.authored_entrypoint is .Some(entrypoint) { draft.entrypoint = .Some(entrypoint.clone()) }
-    let port = draft.planned_port ?? NODE_DEFAULT_PORT
-    env_text(mut draft, "PORT", "${port}")
+    let .Some(port) = draft.planned_port else { return }
+    env_text(mut draft, "PORT", "${port_number(port)}")
     draft.route_hostname_env_keys.push(NODE_VITE_ENV.clone())
     draft.listener_authority = .Some(.Application { value: plan.ListenerAuthorityApplication {
-        daemon: "Node.js", port: port.to_i64(),
+        daemon: "Node.js", port,
         keep_alive: if keep_alive { .Some(.Yes) } else { .None },
         variables: ["PORT"],
     } })
     let authored_user: Option<str> = match draft.config.user { .Some(value) => .Some(value.clone()), .None => .None }
     if authored_user is .Some(user) { draft.user = .Some(user.clone()) }
-    add_endpoint(mut draft, EndpointSpec { protocol: "http", port: port.to_i64(), name: draft.name.clone(), primary: true })
+    add_endpoint(mut draft, EndpointSpec { protocol: "http", port, name: draft.name.clone(), primary: true })
 }
 
 fn app_mount_disabled_for_node(config: ServiceConfig) -> bool {
@@ -147,7 +147,11 @@ fn node_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     draft.plan_type = reference.clone()
     draft.service_type_id = reference.clone()
     draft.base = "lando"
-    let port = draft.config.port ?? NODE_DEFAULT_PORT
+    let raw = draft.config.port ?? NODE_DEFAULT_PORT
+    let port = match require_port(draft.name.clone(), raw.to_i64()) {
+        .Ok(value) => value,
+        .Err(issue) => return .Err(issue),
+    }
     draft.planned_port = .Some(port)
     draft.app_mount_target = .Some("/app")
     draft.app_mount_read_only = .Some(false)
@@ -158,7 +162,7 @@ fn node_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     draft.image_identity = ImageIdentity { default_user: "root", homes }
     let launchers = node_launchers()
     for launcher in launchers.clone() { add_launcher(mut draft, launcher) }
-    prepare_authored_process(port, mut draft)
+    prepare_authored_process(port_number(port), mut draft)
     draft.features.push(feature_spec("service-lando.node", 600, apply_node_feature))
     if draft.config.package_cache != .Some(false) {
         draft.features.push(feature_spec("service-lando.node-package-cache", 750, apply_node_package_cache_feature))

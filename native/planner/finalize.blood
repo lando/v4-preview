@@ -1,6 +1,6 @@
 namespace planner
 
-pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Option<RouteInfo>, local_ca: bool, resolved_at: plan.ResolvedAt) -> plan.ServicePlan {
+pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Option<RouteInfo>, local_ca: bool, resolved_at: plan.ResolvedAt) -> std.Result<plan.ServicePlan, Issue> {
     if ctx.capabilities.host_reachability != "none" {
         env_text(mut draft, "LANDO_HOST_IP", "host.lando.internal")
         add_host_alias(mut draft, "host.lando.internal", "host-gateway")
@@ -171,7 +171,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
     }
     let route_refs = Vec.new<plan.RouteRef>()
     if route is .Some(info) {
-        for index in info.indexes.clone() { route_refs.push(plan.RouteRef { index: index.to_f64() }) }
+        for index in info.indexes.clone() { route_refs.push(plan.RouteRef { index }) }
     }
     let endpoints = Vec.new<plan.EndpointPlan>()
     for spec in draft.endpoints.clone() { endpoints.push(endpoint_plan(spec)) }
@@ -198,15 +198,25 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
             },
             _ => continue,
         }
+        let container = match require_named_port(
+            ["services".clone(), draft.name.clone(), "ports".clone()], container_port.to_i64()) {
+            .Ok(value) => value,
+            .Err(issue) => return .Err(issue),
+        }
+        let published = match require_named_port(
+            ["services".clone(), draft.name.clone(), "ports".clone()], host_port.to_i64()) {
+            .Ok(value) => value,
+            .Err(issue) => return .Err(issue),
+        }
         for published_for in draft.endpoints.clone() {
-            if published_for.port != container_port.to_i64() { continue }
+            if published_for.port != container { continue }
             let protocol: plan.EndpointPlanPublishedProtocol = if published_for.protocol == "https" { .Https } else if published_for.protocol == "http" { .Http } else if published_for.protocol == "udp" { .Udp } else { .Tcp }
             let scan: Option<plan.EndpointScan> = if published_for.protocol == "http" || published_for.protocol == "https" {
                 .Some(plan.EndpointScan { path: .Some("/"), ok_codes: .Some([]) })
             } else { .None }
             endpoints.push(.Published { value: plan.EndpointPlanPublished {
-                protocol, port: container_port.to_i64(),
-                publication: plan.EndpointPlanPublishedPublication { host_port: .Some(host_port.to_i64()) },
+                protocol, port: container,
+                publication: plan.EndpointPlanPublishedPublication { host_port: .Some(published) },
                 name: .Some(published_for.name.clone()),
                 primary: if published_for.primary { .Some(.Yes) } else { .None },
                 scan,
@@ -215,16 +225,13 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
     }
     let depends_on = Vec.new<plan.DependencyPlan>()
     for edge in draft.config.depends_on.clone() { depends_on.push(dependency_plan(edge)) }
-    let planned_port: Option<i64> = match draft.planned_port {
-        .Some(port) => .Some(port.to_i64()),
-        .None => .None,
-    }
+    let planned_port = draft.planned_port
     let source = if ctx.source.is_empty() { "${ctx.app_root}/.lando.yml".clone() } else { ctx.source.clone() }
     let metadata = plan.PlanMetadata { resolved_at, source, runtime: .V4 }
     let scanner_enabled = match draft.config.scanner { .Some(.Bool { value: false }) => false, _ => true }
     let scanner = plan.ScanPlan { enabled: scanner_enabled, path: "/", ok_codes: [], retries: 2, timeout_ms: 20000 }
     let init: Option<bool> = if draft.init { .Some(true) } else { .None }
-    plan.ServicePlan {
+    .Ok(plan.ServicePlan {
         name: draft.name.clone(),
         r#type: draft.plan_type.clone(),
         service_type_id: .Some(draft.service_type_id.clone()),
@@ -259,5 +266,5 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         provenance: draft.provenance.clone(),
         extensions: draft.extensions.clone(),
         database: draft.database.clone(),
-    }
+    })
 }

@@ -205,7 +205,19 @@ fn check_ports(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
                         return .Err(unsupported_setting(append_str_path(entry_path, ks[k])))
                     }
                     if ks[k] == "target" || ks[k] == "published" {
-                        match vs[k] { .Number { .. } => {}, _ => return .Err(unsupported_setting(append_str_path(entry_path, ks[k]))) }
+                        match vs[k] {
+                            .Number { value } => {
+                                let n = std.num.parse_i64(value.text.clone()) ?? 0i64
+                                if n < 1 || n > 65535 {
+                                    return .Err(validation_issue(
+                                        append_str_path(entry_path, ks[k]),
+                                        "Expected a value between 1 and 65535".clone(),
+                                        "Fix each listed value.".clone(),
+                                    ))
+                                }
+                            },
+                            _ => return .Err(unsupported_setting(append_str_path(entry_path, ks[k]))),
+                        }
                     } else {
                         match vs[k] {
                             .Str { value } => if value != "tcp" && value != "udp" { return .Err(unsupported_setting(append_str_path(entry_path, ks[k]))) },
@@ -345,7 +357,21 @@ pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
                 } else if field == "image" || field == "user" || field == "working_dir" {
                     match fvs[k] { .Str { .. } => {}, _ => return .Err(unsupported_setting(path)) }
                 } else if field == "port" {
-                    match fvs[k] { .Number { .. } => {}, _ => return .Err(unsupported_setting(path)) }
+                    match fvs[k] {
+                        .Number { value } => {
+                            let n = std.num.parse_i64(value.text.clone()) ?? 0i64
+                            if n < 1 || n > 65535 {
+                                let owned = Vec.new<str>()
+                                for item in path { owned.push(item.clone()) }
+                                return .Err(validation_issue(
+                                    owned,
+                                    "Expected a value between 1 and 65535".clone(),
+                                    "Fix each listed value.".clone(),
+                                ))
+                            }
+                        },
+                        _ => return .Err(unsupported_setting(path)),
+                    }
                 } else if field == "environment" {
                     match fvs[k] {
                         .Object { keys: ekeys, values: evals } => {
