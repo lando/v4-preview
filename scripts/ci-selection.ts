@@ -54,6 +54,7 @@ export const CI_JOB_TIERS: Readonly<Record<string, CiTier>> = {
       .map((id) => [id, "broad" as const]),
   ),
   "provider-integration-linux-x64-runner": "providers",
+  "php-extension-builds-linux-x64": "providers",
   "guide-scenarios-linux-arm64": "merge-queue",
   "guide-scenarios-windows-x64": "guides",
   "build-windows-x64": "windows-app",

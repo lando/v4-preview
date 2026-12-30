@@ -125,7 +125,7 @@ Ready pull requests select the highest profile needed by their changed paths:
 | `docs` | Markdown/MDX under `docs/`, except `docs/guides/`; site files under `docs/public/`, `docs/src/`, and `docs/test/` | Linux static checks and the docs build |
 | `guides` | Anything under `docs/guides/`, including fixtures, and `landofile/test/fixtures/golden-corpus-digests.json` | Docs work plus Linux and Windows x64 guide scenarios, Linux guide fixture parity tests, live Linux `@smoke` plus changed guides' e2e scenarios, and their build prerequisites |
 | `runtime` | Other code, recipes, tests, configuration, lockfiles, and unknown paths | Guide work plus the complete unit shards, isolation regressions, and performance budgets |
-| `providers` | Provider and container-runtime paths, service-lando, provider contracts, `.github/workflows/ci.yml`, local actions, or CI selection and runner scripts | Runtime work plus live Linux x64 provider integration |
+| `providers` | Provider and container-runtime paths, service-lando, provider contracts, `.github/workflows/ci.yml`, local actions, or CI selection and runner scripts | Runtime work plus live Linux x64 provider integration, and builds of the PHP extensions the change affects |
 
 Mixed changes select the highest profile: `docs`, `guides`, `runtime`, then `providers`. An empty comparison selects `runtime`; unavailable comparison history selects `providers`. A Git command failure fails selection. Deleted and renamed paths count too. The path rules live in `scripts/ci-selection.ts`. `bun test --changed` is a local convenience, not the merge gate.
 
@@ -603,18 +603,23 @@ bun run update:php-extensions
 
 The updater verifies every committed tarball against its SHA-256 checksum first. For each extension and PHP version it then picks the newest release PECL marks stable whose own PHP range allows that version. It never moves a pin backwards. It writes `plugins/service-lando/src/services/php-extension-pins.json` only if a pin changes.
 
-With Docker running, build the changed pins locally:
+With Docker running, build what you changed, or name the builds yourself:
 
 ```bash
+bun run scripts/check-php-extensions-build.ts --changed-since origin/main
 bun run scripts/check-php-extensions-build.ts 8.3:redis 8.4:redis,igbinary
 bun run scripts/check-php-extensions-build.ts 8.6:all
 ```
 
-Each argument is one image build that runs Lando's own install command, then fails if an extension does not load, loads at another version, or makes PHP print a startup warning. `<version>:all` builds every extension that PHP version supports in one image. It also compares the extensions the image loads before that with the table in `php-extension-catalog.ts`.
+Each argument is one image build that runs Lando's own install command, then fails if an extension does not load, loads at another version, calls a function PHP does not have, or makes PHP print a startup warning. `<version>:all` builds every extension that PHP version supports in one image. It also compares the extensions the image loads before that with the table in `php-extension-catalog.ts`.
+
+`--changed-since` builds the pins that differ from that revision. If the recipes or the install command changed, it also builds everything on the oldest, default, and newest PHP versions. The `php-extension-builds-linux-x64` CI job runs it on every `providers` pull request, and finishes in seconds when nothing about PHP extensions changed.
 
 The daily `php-extensions-bump` workflow builds only changed pins, on Linux x64 and Linux arm64 runners, before it opens or updates the PR. It does not auto-merge. If a new release does not build on one PHP version, the workflow fails and files a `php-extensions-bump automation failure` issue. Record that release under `broken` in the pins file, as `"<extension>": { "<php version>": "<release>" }`, in a normal PR. The updater then keeps the current pin for that PHP version until PECL has something newer.
 
 To add an extension, add its recipe to `php-extension-catalog.ts`, run the updater, and build it on every PHP version. Leave out a version it does not build on. For a PECL extension, record the release under `broken`, delete the extension's entry under `extensions`, and run the updater again.
+
+A new PHP version often drops names that PECL releases still use. If PHP kept the same thing under another name, add the pair to `RENAMED_MACROS` in `php-pecl-build.ts`, which fixes every extension at once. If one release needs a real source change that its project has already made, put a small edit in that recipe's `patch`. It applies only to the release it names, so it stops applying when the pin moves. Otherwise leave that PHP version out.
 
 The nightly `php-extensions` job builds the whole catalog on the oldest, default, and newest PHP versions on both architectures. On every PHP version it also checks that the image loads exactly the extensions the catalog says it does.
 

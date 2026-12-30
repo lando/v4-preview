@@ -190,6 +190,21 @@ describe("PHP extensions", () => {
     expect(String(pecl?.command)).not.toContain("docker-php-ext-install");
   });
 
+  test("compile releases that use names PHP 8.6 removed, and fix the ones that need more", async () => {
+    // Given / When
+    const [old, current] = await Promise.all(
+      ["8.5", "8.6"].map((version) =>
+        extensionsCommand({ type: `php:${version}`, extensions: ["igbinary", "memcached", "pcov"] }),
+      ),
+    );
+    // Then
+    expect(current?.match(/-DXtOffsetOf=offsetof/gu)).toHaveLength(3);
+    const fixed = positions(String(current), "ZSTR_VAL(&)", "/tmp/memcached-", "ZSTR_VAL(save_path)");
+    expect(fixed).toEqual(ascending(fixed));
+    expect(old).not.toContain("-DXtOffsetOf");
+    expect(old).not.toContain("ZSTR_VAL");
+  });
+
   test.skipIf(process.platform === "win32")(
     "name the extension in the last line of a failed build",
     async () => {

@@ -13,6 +13,13 @@ export interface PhpExtensionRecipe {
   readonly configure?: (version: SupportedPhpVersion) => ReadonlyArray<string>;
   /** Where the PECL release keeps the extension's source, when not at its top level. */
   readonly sourceDir?: string;
+  /** A source fix one release needs on some PHP versions. A newer pin leaves it unused. */
+  readonly patch?: {
+    readonly release: string;
+    readonly php: ReadonlyArray<SupportedPhpVersion>;
+    /** Shell command run in the unpacked source. */
+    readonly command: string;
+  };
   /** Extensions it cannot load without. Lando installs them too. */
   readonly requires?: ReadonlyArray<string>;
   /** Extensions it can be compiled against, with the `./configure` argument that turns each one on. */
@@ -38,7 +45,14 @@ const RECIPES = {
   },
   gettext: { core: ALL },
   gmp: { core: ALL, apt: ["libgmp-dev"] },
-  igbinary: {},
+  igbinary: {
+    // PHP 8.6 made this setting a zend_string. Fixed upstream in igbinary#419, not released yet.
+    patch: {
+      release: "3.2.17RC1",
+      php: ["8.6"],
+      command: `sed -i 's/PG(unserialize_callback_func)/(& ? ZSTR_VAL(&) : "")/' src/php7/igbinary.c`,
+    },
+  },
   imagick: { apt: ["libmagickwand-dev"] },
   // PHP 8.4 moved imap out of its source tree.
   imap: {
@@ -55,6 +69,12 @@ const RECIPES = {
   memcached: {
     apt: ["libmemcached-dev", "zlib1g-dev"],
     integrates: { igbinary: "--enable-memcached-igbinary", msgpack: "--enable-memcached-msgpack" },
+    // PHP 8.6 passes session handlers a zend_string. Fixed upstream in php-memcached#580, not released yet.
+    patch: {
+      release: "3.4.0",
+      php: ["8.6"],
+      command: "sed -i 's/\\([( ]\\)save_path\\([,)]\\)/\\1ZSTR_VAL(save_path)\\2/' php_memcached_session.c",
+    },
   },
   // It uses SASL and zstd whenever their headers are there, so another extension's packages must not decide.
   mongodb: { apt: ["libsasl2-dev", "libssl-dev", "libzstd-dev"] },

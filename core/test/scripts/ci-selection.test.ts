@@ -568,7 +568,11 @@ describe("CI selection", () => {
         "process-signal-tests-darwin",
         "perf-budget-linux-x64",
       ];
-      const providers = [...runtime, "provider-integration-linux-x64-runner"];
+      const providers = [
+        ...runtime,
+        "provider-integration-linux-x64-runner",
+        "php-extension-builds-linux-x64",
+      ];
       // Linux arm64 guide scenarios run for architecture-sensitive changes or in the merge queue.
       const linuxArm64Guides = ["container-helper-arm64", "guide-scenarios-linux-arm64"];
       const windowsApp = [

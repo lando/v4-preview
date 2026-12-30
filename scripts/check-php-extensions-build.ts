@@ -1,5 +1,7 @@
 import { resolve } from "node:path";
+import { Schema } from "effect";
 import {
+  DEFAULT_PHP_VERSION,
   SUPPORTED_PHP_VERSIONS,
   type SupportedPhpVersion,
   phpImageFor,
@@ -14,11 +16,49 @@ import {
 import { phpExtensionsBuildStep } from "../plugins/service-lando/src/services/php-extensions.ts";
 import { phpPrerequisitesCommand } from "../plugins/service-lando/src/services/php-prerequisites.ts";
 import { type PhpBuildCheck, parseSupportedPhpVersion, runPhpBuildChecks } from "./php-build-check.ts";
-import { PHP_EXTENSION_PINS_PATH, readPhpExtensionPins } from "./php-extension-pins.ts";
+import {
+  PHP_EXTENSION_PINS_PATH,
+  PhpExtensionPins,
+  changedPhpExtensionPins,
+  readPhpExtensionPins,
+} from "./php-extension-pins.ts";
 
 const USAGE = `Usage: bun run scripts/check-php-extensions-build.ts <php>:<extension>[,<extension>]... | <php>:all | all
+       bun run scripts/check-php-extensions-build.ts --changed-since <revision>
 Each argument is one image build. "all" builds every extension that PHP version supports on top of
-Lando's own PHP layer, and compares the extensions that layer already loads with the catalog.`;
+Lando's own PHP layer, and compares the extensions that layer already loads with the catalog.
+"--changed-since" builds the pins changed since a revision. If how extensions build changed, it
+builds "all" on the oldest, default, and newest PHP versions too.`;
+
+/** Files that decide how every extension builds, or how this check judges the result. */
+const BUILD_SOURCES: ReadonlySet<string> = new Set([
+  "plugins/service-lando/src/services/default-images.ts",
+  "plugins/service-lando/src/services/php-extension-catalog.ts",
+  "plugins/service-lando/src/services/php-extensions.ts",
+  "plugins/service-lando/src/services/php-pecl-build.ts",
+  "scripts/check-php-extensions-build.ts",
+  "scripts/php-build-check.ts",
+]);
+
+/** The builds that cover a change, as arguments to this script. */
+export const changedBuildTargets = (change: {
+  readonly paths: ReadonlyArray<string>;
+  readonly before: PhpExtensionPins;
+  readonly after: PhpExtensionPins;
+}): ReadonlyArray<string> => {
+  const full = change.paths.some((path) => BUILD_SOURCES.has(path))
+    ? SUPPORTED_PHP_VERSIONS.filter(
+        (php, index, all) => index === 0 || index === all.length - 1 || php === DEFAULT_PHP_VERSION,
+      )
+    : [];
+  const pins = Map.groupBy(changedPhpExtensionPins(change.before, change.after), ({ php }) => php);
+  return [
+    ...full.map((php) => `${php}:all`),
+    ...[...pins]
+      .filter(([php]) => !full.some((covered) => covered === php))
+      .map(([php, changes]) => `${php}:${changes.map(({ name }) => name).join(",")}`),
+  ];
+};
 
 /** A PHP array literal of strings. Every value here is a catalog name or a pinned version. */
 const phpList = (values: Iterable<string>): string => JSON.stringify([...values]);
@@ -34,7 +74,8 @@ const verifySource = (input: {
   });
   return `
 $problems = [];
-$startup = shell_exec("php -d display_errors=stderr -d display_startup_errors=1 -m 2>&1 >/dev/null");
+// Without LD_BIND_NOW a function PHP does not have goes unnoticed until the extension calls it.
+$startup = shell_exec("LD_BIND_NOW=1 php -d display_errors=stderr -d display_startup_errors=1 -m 2>&1 >/dev/null");
 if (trim((string) $startup) !== "") { $problems[] = "PHP printed at startup: " . $startup; }
 foreach (${phpList(input.names)} as $name) {
   if (!extension_loaded($name)) { $problems[] = "$name is not loaded"; }
@@ -77,13 +118,31 @@ const checkFor = (argument: string): PhpBuildCheck => {
   };
 };
 
+const git = (...args: ReadonlyArray<string>): string => {
+  const result = Bun.spawnSync(["git", ...args], { cwd: resolve(import.meta.dirname, "..") });
+  if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr.toString()}`);
+  return result.stdout.toString();
+};
+
 if (import.meta.main) {
   const args = process.argv.slice(2);
-  if (args.length === 0) throw new TypeError(USAGE);
   // A proposed pin becomes shell and PHP text below, so refuse one that is not a plain version first.
-  await readPhpExtensionPins(resolve(import.meta.dirname, "..", PHP_EXTENSION_PINS_PATH));
-  const targets = args.flatMap((argument) =>
-    argument === "all" ? SUPPORTED_PHP_VERSIONS.map((php) => `${php}:all`) : [argument],
-  );
+  const pins = await readPhpExtensionPins(resolve(import.meta.dirname, "..", PHP_EXTENSION_PINS_PATH));
+  const [option, revision] = args;
+  if (args.length === 0 || (option === "--changed-since" && (revision === undefined || args.length > 2)))
+    throw new TypeError(USAGE);
+  const targets =
+    option === "--changed-since" && revision !== undefined
+      ? changedBuildTargets({
+          paths: git("diff", "--name-only", revision, "--").trimEnd().split("\n"),
+          before: Schema.decodeUnknownSync(PhpExtensionPins)(
+            JSON.parse(git("show", `${revision}:${PHP_EXTENSION_PINS_PATH}`)),
+          ),
+          after: pins,
+        })
+      : args.flatMap((argument) =>
+          argument === "all" ? SUPPORTED_PHP_VERSIONS.map((php) => `${php}:all`) : [argument],
+        );
+  if (targets.length === 0) process.stdout.write("No PHP extension build changed.\n");
   await runPhpBuildChecks(targets.map(checkFor));
 }

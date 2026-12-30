@@ -1574,6 +1574,26 @@ jobs:
         with:
           job-index: ${{ strategy.job-index }}
 
+  # Finishes at once unless the change affects how a PHP extension builds.
+  php-extension-builds-linux-x64:
+    needs: [selection]
+    if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'providers') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - uses: ./.github/actions/setup-ci
+        with:
+          timing: 'true'
+      - name: Build the PHP extensions this change affects
+        run: bun run scripts/check-php-extensions-build.ts --changed-since HEAD^1
+      - name: Report job timing
+        if: always()
+        run: |
+          echo "::notice title=ci-timing::php-extension-builds-linux-x64 completed in $(($(date +%s)-CI_JOB_STARTED_AT))s (timeout cap: 45m)"
+
   provider-integration-windows-x64:
     needs: [selection, build-windows-x64, runtime-bundle-win32-x64, container-helper]
     if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.windows_app_changes == 'true') && needs['build-windows-x64'].result == 'success' && needs['runtime-bundle-win32-x64'].result == 'success' && needs['container-helper'].result == 'success' }}
@@ -1702,7 +1722,7 @@ jobs:
           job-index: ${{ strategy.job-index }}
 
   ci:
-    needs: [selection, static-checks-platform, docs-build, schema-snapshot, library-and-recipe-tests, container-helper, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64, runtime-bundle-linux-arm64, guide-scenarios-linux-x64-runner, guide-e2e-linux-x64-runner, unit-tests-linux-x64-shard, test-isolation-linux-x64, process-signal-tests-darwin, perf-budget-linux-x64, runtime-bundle-win32-x64, build-darwin-arm64, guide-scenarios-darwin-arm64, provider-integration-darwin-arm64, build-darwin-x64, guide-scenarios-darwin-x64, provider-integration-darwin-x64, build-linux-arm64, guide-scenarios-linux-arm64, provider-integration-linux-arm64, build-windows-x64, guide-scenarios-windows-x64, provider-integration-windows-x64, build-windows-arm64, guide-scenarios-windows-arm64, provider-integration-windows-arm64, provider-integration-linux-x64-runner]
+    needs: [selection, static-checks-platform, docs-build, schema-snapshot, library-and-recipe-tests, container-helper, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64, runtime-bundle-linux-arm64, guide-scenarios-linux-x64-runner, guide-e2e-linux-x64-runner, unit-tests-linux-x64-shard, test-isolation-linux-x64, process-signal-tests-darwin, perf-budget-linux-x64, runtime-bundle-win32-x64, build-darwin-arm64, guide-scenarios-darwin-arm64, provider-integration-darwin-arm64, build-darwin-x64, guide-scenarios-darwin-x64, provider-integration-darwin-x64, build-linux-arm64, guide-scenarios-linux-arm64, provider-integration-linux-arm64, build-windows-x64, guide-scenarios-windows-x64, provider-integration-windows-x64, build-windows-arm64, guide-scenarios-windows-arm64, provider-integration-windows-arm64, provider-integration-linux-x64-runner, php-extension-builds-linux-x64]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -1750,7 +1770,7 @@ jobs:
         run: bun run scripts/ci-skip-report.ts --results "$RUNNER_TEMP/test-results" --changed-since HEAD^1
 
   report-failure:
-    needs: [selection, static-checks-platform, docs-build, schema-snapshot, library-and-recipe-tests, container-helper, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64, runtime-bundle-linux-arm64, guide-scenarios-linux-x64-runner, guide-e2e-linux-x64-runner, unit-tests-linux-x64-shard, test-isolation-linux-x64, process-signal-tests-darwin, perf-budget-linux-x64, runtime-bundle-win32-x64, build-darwin-arm64, guide-scenarios-darwin-arm64, provider-integration-darwin-arm64, build-darwin-x64, guide-scenarios-darwin-x64, provider-integration-darwin-x64, build-linux-arm64, guide-scenarios-linux-arm64, provider-integration-linux-arm64, build-windows-x64, guide-scenarios-windows-x64, provider-integration-windows-x64, build-windows-arm64, guide-scenarios-windows-arm64, provider-integration-windows-arm64, provider-integration-linux-x64-runner, deploy-docs, ci]
+    needs: [selection, static-checks-platform, docs-build, schema-snapshot, library-and-recipe-tests, container-helper, container-helper-arm64, build-linux-x64, runtime-bundle-linux-x64, runtime-bundle-linux-arm64, guide-scenarios-linux-x64-runner, guide-e2e-linux-x64-runner, unit-tests-linux-x64-shard, test-isolation-linux-x64, process-signal-tests-darwin, perf-budget-linux-x64, runtime-bundle-win32-x64, build-darwin-arm64, guide-scenarios-darwin-arm64, provider-integration-darwin-arm64, build-darwin-x64, guide-scenarios-darwin-x64, provider-integration-darwin-x64, build-linux-arm64, guide-scenarios-linux-arm64, provider-integration-linux-arm64, build-windows-x64, guide-scenarios-windows-x64, provider-integration-windows-x64, build-windows-arm64, guide-scenarios-windows-arm64, provider-integration-windows-arm64, provider-integration-linux-x64-runner, php-extension-builds-linux-x64, deploy-docs, ci]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
