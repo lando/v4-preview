@@ -83,7 +83,8 @@ priv fn blank_line(content: str, line_index: u64) -> str {
     out
 }
 
-priv fn detect_engine(content: str) -> Option<(str, u64)> {
+/// The template engine a Landofile names for itself, and the line that does.
+pub fn detect_engine(content: str) -> Option<(str, u64)> {
     let line = 0u64
     let i = 0u64
     while i < content.len() {

@@ -17,6 +17,10 @@ fn validation_issue(doc: config.Document, root: u64, diagnostic: config.Diagnost
         else { "Remove the unknown key ${std.json.encode(key)}; it is not part of the canonical Landofile schema." }
     } else if leaf is .Some(.Key(key)) && issue.kind is .Some(.Missing) {
         "Add the required ${std.json.encode(key)} field."
+    } else if issue.path.len() == 1 && leaf is .Some(.Key(key)) && issue.kind is .Some(.Type) &&
+        (key is "services" | "networks" | "volumes" | "secrets" | "configs" || key.starts_with("x-")) &&
+        !issue.message.starts_with("Expected undefined") {
+        "The top-level Compose key \"$key\" is accepted, but this value does not match Lando's supported schema-backed subset. Use only the supported shape for $key."
     } else { "" }
     if issue.message.starts_with("Expected a valid container image reference") {
         issue.kind = .Some(.Value)
