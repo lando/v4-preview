@@ -2,7 +2,7 @@ namespace router
 
 
 test "setup creates a shared root once and never replaces an existing one" {
-    provide { std.sys.Host, std.os.Libc, OpenSslCli } {
+    provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto } {
         let dir = create_temp_dir("router-cert-root-")?
         defer remove_temp_dir(dir)
         let first = ensure_root(dir.path, "tester", "host")?
@@ -14,7 +14,7 @@ test "setup creates a shared root once and never replaces an existing one" {
 }
 
 test "issued leaves cover names, usages and lifetime and verify against the shared root" {
-    provide { std.sys.Host, std.os.Libc, OpenSslCli } {
+    provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto } {
         let dir = create_temp_dir("router-cert-issue-")?
         defer remove_temp_dir(dir)
         let root = ensure_root(dir.path, "tester", "host")?
@@ -43,12 +43,12 @@ test "issued leaves cover names, usages and lifetime and verify against the shar
         let root2 = ensure_root(dir2.path, "tester", "host")?
         assert !certificate_pair_is_current(material.clone(), names.clone(), now, LEAF_RENEWAL_MARGIN_MS, Option.Some(root2.clone()))
         // Issuance itself rejects nothing; the checked result verifies.
-        assert CertificateCrypto.verify(material.certificate.clone(), root.clone())
+        assert CertificateCrypto.verify(material.certificate.clone(), root.clone(), now)
     }
 }
 
 test "prepare reuses a current pair without issuance and reissues expired or wrong-name pairs" {
-    provide { std.sys.Host, std.os.Libc, OpenSslCli } {
+    provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto } {
         let dir = create_temp_dir("router-cert-prepare-")?
         defer remove_temp_dir(dir)
         let root = ensure_root(dir.path, "tester", "host")?
@@ -104,7 +104,7 @@ test "service leaf paths follow the readable stem plus name digest" {
 }
 
 test "genuinely expired pair is reissued while a current pair is reused" {
-    provide { std.sys.Host, std.os.Libc, OpenSslCli } {
+    provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto } {
         let dir = create_temp_dir("router-cert-expired-")?
         defer remove_temp_dir(dir)
         let root = ensure_root(dir.path, "tester", "host")?

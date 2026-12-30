@@ -341,7 +341,7 @@ pub fn certificate_pair_is_current(pair: CertificateMaterial, names: Vec<str>, n
     for name in names {
         if !covers_name(insp, name) { return false }
     }
-    if root is .Some(root_pem) && !CertificateCrypto.verify(pair.certificate, root_pem) { return false }
+    if root is .Some(root_pem) && !CertificateCrypto.verify(pair.certificate, root_pem, now_ms) { return false }
     CertificateCrypto.key_matches(pair.certificate, pair.private_key)
 }
 
