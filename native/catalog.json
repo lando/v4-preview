@@ -571,6 +571,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "archiveBytes",
         "createdAt",
@@ -608,6 +610,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "checkpoints"
       ],
@@ -690,6 +694,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "removed"
       ],
@@ -747,6 +753,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "removed"
       ],
@@ -840,6 +848,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "checkpoint",
         "recovery",
@@ -1044,6 +1054,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "branch",
         "connections",
@@ -1200,6 +1212,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [],
       "destructive": true,
       "deprecation": null,
@@ -1225,6 +1239,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "worktrees"
       ],
@@ -1252,6 +1268,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "appRoot",
         "entries",
@@ -1300,6 +1318,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "appRoot",
         "entries",
@@ -1329,6 +1349,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "appRoot",
         "entries",
@@ -1357,6 +1379,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "appCommandCachePath",
@@ -1417,6 +1441,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "action",
         "appRoot",
@@ -1466,6 +1492,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "checks",
@@ -1671,6 +1699,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "affectedPaths",
         "app",
@@ -1731,6 +1761,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": true,
       "result_keys": [
         "default",
         "description",
@@ -1800,6 +1832,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "affectedPaths",
         "app",
@@ -1848,6 +1882,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "bounds",
         "comparison",
@@ -1880,6 +1916,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "file",
@@ -1968,6 +2006,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "blocked",
         "committed",
@@ -2085,6 +2125,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "affectedPaths",
         "app",
@@ -2243,6 +2285,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "backups",
         "content",
@@ -2330,6 +2374,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "affectedPaths",
         "app",
@@ -2378,6 +2424,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "affectedPaths",
         "app",
@@ -2572,6 +2620,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "builtImages",
@@ -2714,8 +2764,10 @@
         "ndjson"
       ],
       "streaming": false,
-      "tail": "none",
+      "tail": "command",
       "strict": false,
+      "positional_service": true,
+      "cold": false,
       "result_keys": [
         "app",
         "command",
@@ -2795,6 +2847,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "checkMode",
         "drift",
@@ -2828,6 +2882,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "entries",
         "failures",
@@ -2932,6 +2988,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "agentEnv",
         "app",
@@ -3111,6 +3169,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "lines"
@@ -3223,6 +3283,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "launch",
@@ -3373,6 +3435,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "artifacts",
         "changed",
@@ -3527,6 +3591,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "artifacts",
         "changed",
@@ -3671,6 +3737,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "checks",
@@ -3752,6 +3820,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "config",
@@ -3800,6 +3870,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [],
       "destructive": false,
       "deprecation": null,
@@ -3843,6 +3915,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [],
       "destructive": false,
       "deprecation": null,
@@ -3915,6 +3989,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "config",
@@ -3992,6 +4068,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "env",
         "message",
@@ -4051,6 +4129,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "env",
         "message",
@@ -4172,6 +4252,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "checks",
@@ -4286,6 +4368,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "detached",
@@ -4341,6 +4425,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [],
       "destructive": false,
       "deprecation": null,
@@ -4450,6 +4536,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "provider",
         "sessionId"
@@ -4551,6 +4639,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "cwd",
@@ -4684,8 +4774,10 @@
         "ndjson"
       ],
       "streaming": false,
-      "tail": "none",
+      "tail": "command",
       "strict": false,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "command",
@@ -4846,6 +4938,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "checks",
@@ -4907,6 +5001,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "containers",
@@ -4942,6 +5038,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "stores",
@@ -5008,6 +5106,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "containersRemoved",
@@ -5095,6 +5195,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "checks",
@@ -5255,6 +5357,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "builtImages",
         "candidates",
@@ -5535,6 +5639,8 @@
       "streaming": false,
       "tail": "none",
       "strict": false,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "addTo",
         "answers",
@@ -5905,6 +6011,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "agentSkills",
         "answers",
@@ -6035,6 +6143,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "appliedStateIssues",
         "apps",
@@ -6121,6 +6231,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "apps",
         "backgroundServices",
@@ -6199,6 +6311,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "credentialChanges",
@@ -6265,6 +6379,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "candidates",
         "errors",
@@ -6307,6 +6423,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "created",
@@ -6344,6 +6462,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [],
       "destructive": false,
       "deprecation": null,
@@ -6472,6 +6592,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "lines"
@@ -6620,8 +6742,10 @@
         "ndjson"
       ],
       "streaming": false,
-      "tail": "none",
+      "tail": "command",
       "strict": false,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "command",
         "exitCode",
@@ -7026,6 +7150,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "detached",
         "handle",
@@ -7085,6 +7211,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "credentialChanges",
@@ -7114,6 +7242,8 @@
       "streaming": false,
       "tail": "all",
       "strict": false,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "exitCode"
       ],
@@ -7161,6 +7291,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": true,
       "result_keys": [],
       "destructive": false,
       "deprecation": null,
@@ -7328,6 +7460,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": true,
       "result_keys": [
         "affectedPaths",
         "changed",
@@ -7565,6 +7699,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": true,
       "result_keys": [
         "checks",
         "page",
@@ -7597,6 +7733,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [],
       "destructive": false,
       "deprecation": null,
@@ -7744,6 +7882,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "affectedPaths",
         "app",
@@ -7805,6 +7945,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": true,
       "result_keys": [
         "default",
         "description",
@@ -7875,6 +8017,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "affectedPaths",
         "app",
@@ -7988,6 +8132,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "affectedPaths",
         "app",
@@ -8067,6 +8213,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "affectedPaths",
         "app",
@@ -8116,6 +8264,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "affectedPaths",
         "app",
@@ -8238,6 +8388,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "builtImages",
@@ -8338,6 +8490,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "contributions",
         "dist",
@@ -8423,6 +8577,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "contributions",
         "dist",
@@ -8480,6 +8636,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "agentEnv",
         "app",
@@ -8514,6 +8672,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "diagnostics",
         "retainedPolicies",
@@ -8636,6 +8796,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "lines"
@@ -8683,6 +8845,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "credentialChanges",
@@ -8750,6 +8914,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "contributions",
         "dist",
@@ -8787,6 +8953,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "credentialChanges",
@@ -8835,6 +9003,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "credentialChanges",
@@ -8884,6 +9054,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "diagnostics",
@@ -8937,6 +9109,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "app",
         "containers",
@@ -9042,6 +9216,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "diagnostics",
         "omittedDiagnosticCount",
@@ -9102,6 +9278,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "entry",
         "gitCommit",
@@ -9135,6 +9313,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "entrypoints",
         "exitCode",
@@ -9176,6 +9356,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "linkedPath",
         "pluginName",
@@ -9295,6 +9477,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "dryRun",
         "exitCode",
@@ -9379,6 +9563,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "pluginName",
         "removed",
@@ -9407,6 +9593,8 @@
       "streaming": false,
       "tail": "none",
       "strict": false,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "argv",
         "exitCode",
@@ -9458,6 +9646,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "kind",
         "pluginName",
@@ -9498,6 +9688,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "kind",
         "path"
@@ -9555,6 +9747,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "action",
         "pluginName",
@@ -9634,6 +9828,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "conflicts",
         "description",
@@ -9694,6 +9890,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "templates"
       ],
@@ -9751,6 +9949,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "addTo",
         "approval",
@@ -9849,6 +10049,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "receipts",
         "revoked",
@@ -10045,6 +10247,8 @@
       "streaming": false,
       "tail": "none",
       "strict": false,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "answers",
         "approval",
@@ -10087,6 +10291,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": true,
       "result_keys": [
         "recipes"
       ],
@@ -10164,6 +10370,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "conflicts",
         "files",
@@ -10440,6 +10648,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "caInheritConfigured",
         "changes",
@@ -10508,6 +10718,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": true,
       "result_keys": [],
       "destructive": false,
       "deprecation": null,
@@ -10570,6 +10782,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "providers",
         "prune",
@@ -10656,6 +10870,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "cutoff",
         "entries",
@@ -10799,6 +11015,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": true,
       "result_keys": [
         "dryRun",
         "engines",
@@ -10871,6 +11089,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": true,
       "result_keys": [
         "fromVersion",
         "nextCommands",
@@ -11000,6 +11220,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "coreBlocked",
         "coreFailure",
@@ -11037,6 +11259,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": true,
       "result_keys": [
         "bun",
         "core",
@@ -11077,6 +11301,8 @@
       "streaming": false,
       "tail": "all",
       "strict": false,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "exitCode",
         "spec"
@@ -11123,6 +11349,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "runs",
         "service",
@@ -11223,6 +11451,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "callees",
         "callers",
@@ -11307,6 +11537,8 @@
       "streaming": true,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "accelerated",
         "databaseLeftStopped",
@@ -11443,6 +11675,8 @@
       "streaming": true,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "accelerated",
         "databaseLeftStopped",
@@ -11550,6 +11784,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "accelerated",
         "databaseLeftStopped",
@@ -11653,6 +11889,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "family",
         "restoreMatch",
@@ -11810,6 +12048,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "accelerated",
         "databaseLeftStopped",
@@ -11924,6 +12164,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "accelerated",
         "databaseLeftStopped",
@@ -12010,6 +12252,8 @@
       "streaming": true,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "accelerated",
         "databaseLeftStopped",
@@ -12126,6 +12370,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "adminAdoption",
         "changedMembers",
@@ -12261,6 +12507,8 @@
       "streaming": true,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "accelerated",
         "databaseLeftStopped",
@@ -12328,6 +12576,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "jobs"
       ],
@@ -12385,6 +12635,8 @@
       "streaming": true,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "exitCode",
         "name",
@@ -12452,6 +12704,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "assessment",
         "complete",
@@ -12777,6 +13031,8 @@
       "streaming": false,
       "tail": "none",
       "strict": true,
+      "positional_service": false,
+      "cold": false,
       "result_keys": [
         "assessment",
         "event",

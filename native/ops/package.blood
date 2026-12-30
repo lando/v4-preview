@@ -1,4 +1,5 @@
 Package {
     name: "ops"
     caps: []
+    deps: [Dep { name: "plan", caps: [] }]
 }

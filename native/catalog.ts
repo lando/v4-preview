@@ -121,8 +121,12 @@ const metaById = new Map(
       args,
       formats,
       streaming: emitsFrames(source),
-      tail: source.tail ?? "none",
+      tail:
+        source.tail ??
+        (source.strict === false && source.args?.command !== undefined ? "command" : "none"),
       strict: source.strict !== false,
+      positional_service: source.positionalService === true,
+      cold: source.bootstrap === "none",
       result_keys: resultKeys(entry.id),
       destructive: source.destructive !== undefined && source.destructive !== false,
       deprecation: deprecation === undefined ? null : {

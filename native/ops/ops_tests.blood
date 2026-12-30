@@ -1,27 +1,16 @@
 namespace ops
 
-test "unimplemented ops name the command" {
-    provide { Unimplemented } {
-        let err = try Ops.start(StartRequest { dry_run: true })
-        assert err is .Err(.NotImplemented { command: "app:start" })
-        let listed = try Ops.list()
-        assert listed is .Err(.NotImplemented { command: "apps:list" })
-    }
+test "unported lifecycle functions refuse by command id" {
+    let err = try start(Target {}, StartOptions { dry_run: true })
+    assert err is .Err(NotPorted { command: "app:start", .. })
+    let listed = try list()
+    assert listed is .Err(NotPorted { command: "apps:list", .. })
+    let intent = plan_destroy(Target { id: "site" }, DestroyOptions { volumes: true })
+    assert intent.app == "site" && intent.volumes
+    assert (try preview_destroy(intent)) is .Err(NotPorted { command: "app:destroy", .. })
+    assert (try destroy(intent, Approval { yes: true })) is .Err(NotPorted { command: "app:destroy", .. })
 }
 
-test "recorded layer returns the fixture body" {
-    provide { Recorded("app:start", "{\"app\":\"site\"}") } {
-        let result = Ops.start(StartRequest { dry_run: true })?
-        assert result.command == "app:start" && result.body == "{\"app\":\"site\"}"
-    }
-}
-
-test "event frames match the reference NDJSON shape" {
-    let encoded = frame("cli-app:start-init", "{\"commandId\":\"app:start\"}")
-    assert encoded.starts_with("{\"_tag\":\"event\",\"event\":\"cli-app:start-init\"")
-    assert encoded.contains("\"commandId\":\"app:start\"")
-    provide { Discard } {
-        Events.publish("cli-app:start-init", "{\"commandId\":\"app:start\"}")
-        assert Events.take().is_empty()
-    }
+test "cancel never layer is idle" {
+    provide { Never } { assert !Cancel.requested() && Cancel.name().is_empty() }
 }

@@ -16,18 +16,11 @@ fn unsupported(inv: Invocation) -> support.Response {
 }
 
 fn canonical(token: str) -> str {
-    for row in aliases().lines() {
-        let names = row.split(" ")
-        if names.contains(token) { return names[0].clone() }
-    }
-    ""
+    spelling_owner(token)
 }
 
 fn finish(inv: Invocation, move response: support.Response) -> support.Response {
     if inv.json_list && inv.has_jq { return version_conflict(inv) }
-    if inv.has_jq && response.status == 0 && response.text.starts_with("{\"apiVersion\"") {
-        return apply_jq(response.text, inv)
-    }
     response
 }
 
@@ -58,6 +51,9 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
             inv.json_list || !inv.fields.is_empty()) { return unsupported(inv) }
         return selection_error(inv)
     }
+    if inv.json_list && !inv.help && !inv.has_jq && (inv.version || canonical(inv.command) == "meta:version") {
+        return present(.Keys(schema_keys("meta:version")), inv)
+    }
     if inv.command == "help" && inv.version {
         for arg in args {
             if arg == "--" { break }
@@ -66,9 +62,12 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
     }
     if metadata_help(args, inv, host, observation) is .Some(answer) { return answer }
     if inv.command == "experimental:config:fold" { return fold(inv) }
-    if inv.help && inv.rest.is_empty() && !inv.command.is_empty() && inv.command != "help" &&
-        inv.format == "text" {
+    if inv.help && !inv.command.is_empty() && inv.command != "help" && inv.format == "text" {
         return help(inv.command, inv, host)
+    }
+    if inv.help && !inv.command.is_empty() && inv.command != "help" &&
+        (inv.format == "json" || inv.format == "yaml") {
+        return machine_help(inv.command, inv)
     }
     let id = canonical(inv.command)
     if id == "meta:version" || inv.version && !inv.help && (inv.command.is_empty() || !id.is_empty()) {
@@ -117,6 +116,7 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty } {
     let args = std.os.args()
+    provide { HostSignals } { HostSignals.install() }
     if args == ["__internal:sdk-worker-v1"] {
         return provide { SdkEvaluator } { SdkEvaluator.worker().to_u8() }
     }
@@ -187,6 +187,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
     } else { .None }
     let response = special ?? installed ?? declared ?? provide { EnvironmentNames, RawObservation, WorktreeGit } {
         dispatch(args, host, .None)
+    }
+    let caught = provide { HostSignals } { HostSignals.take() }
+    if caught != 0 {
+        response = interrupted(signal_name(caught), inv)
     }
     let terminal = ui.committer()
     if response.silent { return terminal.commit([], response.status) }

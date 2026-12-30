@@ -1,5 +1,19 @@
 namespace lando
 
+extern service HostSignals {
+    fn install() -> u32 = "lando_install_signals"
+    fn take() -> u32 = "lando_take_signal"
+}
+
+fn signal_name(code: u32) -> str {
+    match code {
+        2 => "SIGINT",
+        15 => "SIGTERM",
+        1 => "SIGHUP",
+        _ => "",
+    }
+}
+
 priv fn interruption_status(name: str) -> u8 {
     match name {
         "SIGINT" => 130,
@@ -9,7 +23,7 @@ priv fn interruption_status(name: str) -> u8 {
     }
 }
 
-priv fn interrupted(name: str, inv: Invocation) -> support.Response {
+fn interrupted(name: str, inv: Invocation) -> support.Response {
     let status = interruption_status(name)
     if inv.format == "json" || inv.format == "ndjson" || inv.format == "yaml" {
         let error = "{\"_tag\":\"CommandInterruptedError\",\"message\":\"Command interrupted.\",\"remediation\":\"Run the command again when ready.\",\"signal\":${std.json.encode(name)}}"

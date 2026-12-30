@@ -156,6 +156,15 @@ with open("cli/catalog.blood", "w") as out:
             raise SystemExit("Unsafe control character in command metadata")
         print(f'    if id == {literal(command_id)} {{ return {literal(data)} }}', file=out)
     print('    ""\n}', file=out)
+    spellings = []
+    for command_id, spec in (catalog.get("commandsMeta") or {}).items():
+        for spelling in spec.get("spellings") or [command_id]:
+            spellings.append((spelling, command_id))
+    spellings.sort()
+    print("fn spelling_owner(token: str) -> str {", file=out)
+    for spelling, command_id in spellings:
+        print(f'    if token == {literal(spelling)} {{ return {literal(command_id)} }}', file=out)
+    print('    ""\n}', file=out)
     print('fn help_topics() -> str { ' + literal(" ".join(catalog["pages"])) + ' }', file=out)
     print('fn fixed_aliases() -> str { ' + literal(" ".join(catalog["fixed"])) + ' }', file=out)
 

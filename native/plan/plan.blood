@@ -1,0 +1,44 @@
+namespace plan
+
+/// Closed records reject unknown and duplicate fields rather than dropping them.
+/// Extensions and provenance retain their open JSON payloads; use the typed
+/// extension readers when consuming known extensions. Paths use bracketed JSON
+/// keys and indices, starting at `$`.
+pub fn decode(text: str) -> AppPlan fails { DecodeError } { decode_wire<AppPlan>(text)? }
+
+/// Emits the SDK's ISO timestamp wire format. Maps keep their insertion order;
+/// callers editing an existing map can use shift_remove to keep the rest ordered.
+pub fn encode(plan: AppPlan) -> str {
+    let w = std.json.Writer.new()
+    Wire.write(plan, mut w)
+    std.json.Writer.finish(move w)
+}
+
+pub enum ServiceDatabase {
+    Connection { value: DatabaseConnection },
+    NonSqlCreds { value: ServiceCreds },
+    Sqlite { value: SqliteTargetConfig },
+}
+
+priv fn read_database(n: std.json.DocNode) -> Option<ServiceDatabase> fails { DecodeError } {
+    if n.get("sqlite").is_some() {
+        if n.get("connection").is_some() { fail at_key(error(.InvalidValue, "exclusive database field"), "connection") }
+        if n.get("nonSqlCreds").is_some() { fail at_key(error(.InvalidValue, "exclusive database field"), "nonSqlCreds") }
+        return .Some(.Sqlite(read_key<SqliteTargetConfig>(n, "sqlite")?))
+    }
+    if n.get("nonSqlCreds").is_some() {
+        if n.get("connection").is_some() { fail at_key(error(.InvalidValue, "exclusive database field"), "nonSqlCreds") }
+        return .Some(.NonSqlCreds(read_key<ServiceCreds>(n, "nonSqlCreds")?))
+    }
+    if n.get("connection").is_some() { return .Some(.Connection(read_key<DatabaseConnection>(n, "connection")?)) }
+    .None
+}
+
+priv fn write_database(mut w: std.json.Writer, db: Option<ServiceDatabase>) {
+    match db {
+        .None => (),
+        .Some(.Connection(value)) => write_key(mut w, "connection", value),
+        .Some(.NonSqlCreds(value)) => write_key(mut w, "nonSqlCreds", value),
+        .Some(.Sqlite(value)) => write_key(mut w, "sqlite", value),
+    }
+}
