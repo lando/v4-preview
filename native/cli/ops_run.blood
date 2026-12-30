@@ -170,6 +170,7 @@ fn preview_conflict(id: str, inv: Invocation) -> support.Response {
             ui.Detail { key: "kind", value: "flag" }, ui.Detail { key: "reason", value: "conflict" }] } }
     text_failure(inv, report, 2)
 }
+
 /// Run a command in a service and leave with its exit code.
 fn executed(id: str, request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, engineapi.UnixConnector, state.StateHost } {
