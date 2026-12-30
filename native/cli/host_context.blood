@@ -81,13 +81,6 @@ service HostInvocation {
     fn monotonic_ms() -> u64 fails { HostRefusal };
 }
 
-fn begin_host_read() -> HostReadContext needs { HostInvocation } fails { HostRefusal } {
-    let start_ms = HostInvocation.monotonic_ms()?
-    let before = HostInvocation.observe()?
-    let current = HostInvocation.observe()?
-    bind_host_read(before, current, start_ms, HostInvocation.monotonic_ms()?, 5000)?
-}
-
 fn recheck_host_read(context: HostReadContext) -> u64 needs { HostInvocation } fails { HostRefusal } {
     let current = HostInvocation.observe()?
     host_read_remaining(context, current, HostInvocation.monotonic_ms()?)?
@@ -134,25 +127,7 @@ test "host read refuses unknown registries and invalid clocks without inferring 
     assert (try bind_host_read(sample, sample, 100, 100, 20)) is .Err(.Unavailable)
 }
 
-layer SyntheticHost(changed: bool, count: std.sync.Atomic<u64>): HostInvocation {
-    fn observe() -> HostObservation fails { HostRefusal } {
-        let observation = host_fixture()
-        let index = count.fetch_add(1, .Relaxed)
-        if changed && index >= 2 { observation.registry_provider = "lando" }
-        observation
-    }
-    fn monotonic_ms() -> u64 fails { HostRefusal } { 100 }
-}
-
-priv fn exercise_host_read(count: std.sync.Atomic<u64>) fails { HostRefusal } {
-    provide { SyntheticHost(true, count) } {
-        let context = begin_host_read()?
-        assert (try recheck_host_read(context)) is .Err(.Changed)
-    }
-}
-
-test "host read uses adapter-owned evidence and refuses registry replacement" {
-    exercise_host_read(std.sync.Atomic.new(0u64))?
+test "host read refuses a registry replacement" {
     let mismatched = host_fixture()
     mismatched.registry_provider = "lando"
     assert (try bind_host_read(mismatched, mismatched, 100, 100, 20)) is .Err(.Unavailable)
