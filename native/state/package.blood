@@ -1,6 +1,7 @@
 Package {
     name: "state"
-    caps: [.Fs, .Env, .Clock, .Process]
+    caps: []
+    test_caps: [.Fs, .Env, .Clock, .Process]
     ffi: Ffi {
         symbols: ["lando_state_fd_owner_v1", "lando_state_app_lock_enter_v1", "lando_state_app_lock_leave_v1", "lando_state_consent_owner_v1", "lando_state_consent_mode_v1", "lando_state_account_v1", "lando_state_managed_mode_v1", "lando_state_repair_owner_v1", "lando_state_write_access_v1", "lando_state_fd_dir_access_v1"]
         common: Link { c_sources: ["host.c", "single_file.c", "private_write.c"] }
