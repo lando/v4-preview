@@ -7,6 +7,7 @@ Package {
         common: Link { c_sources: ["names.c", "raw_observation.c", "completion_lookup.c", "worktree_git.c", "doctor_host.c", "sdk_eval.c", "config_edit.c", "signals.c"] }
     }
     deps: [
+        Dep { name: "acquire", caps: [], allow_ffi: true }
         Dep { name: "templates", caps: [.Stdio], allow_ffi: true }
         Dep { name: "landofile", caps: [.Env, .Fs] }
         Dep { name: "planner", caps: [] }

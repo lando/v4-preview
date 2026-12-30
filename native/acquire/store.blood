@@ -64,6 +64,12 @@ priv fn sources_root(store: Store) -> str needs { std.sys.Fs } fails { Failure }
     std.sys.Fs.resolve(sources) ?? fail .Cache
 }
 
+pub fn prepare_leases(store: Store) -> str needs { std.sys.Fs } fails { Failure } {
+    let leases = std.path.join(sources_root(store)?, ".leases")
+    directory(leases, 0o700)?
+    leases
+}
+
 priv fn prepare(store: Store, kind: Kind, id: str) -> Entry
     needs { std.sys.Fs, std.sys.Process, std.sys.Random, fetch.Native } fails { Failure } {
     if id.len() != (if kind == .Git { 40u64 } else { 64u64 }) { fail .InvalidLocator }
@@ -71,11 +77,10 @@ priv fn prepare(store: Store, kind: Kind, id: str) -> Entry
         let c = id.byte(i)
         if !std.text.is_ascii_digit(c) && !(c >= 'a' && c <= 'f') { fail .InvalidLocator }
     }
-    let root = sources_root(store)?
+    let leases = prepare_leases(store)?
+    let root = std.path.parent(leases) ?? fail .Cache
     std.sys.Fs.make_dir_all(store.user_data_root) ?? fail .Cache
-    let leases = std.path.join(root, ".leases")
     let locks = std.path.join(store.user_data_root, "operation-locks")
-    directory(leases, 0o700)?
     directory(locks, 0o700)?
     let name = match kind { .File => "file", .Archive => "archive", .Git => "git" }
     let parent = std.path.join(root, name)

@@ -5,11 +5,12 @@
 # ///
 # Run: python3 -B init.py generate /absolute/path/to/reference/lando
 #      python3 -B init.py check /absolute/path/to/native/lando
-"""Compare the compiled init surfaces, including the complete project tree."""
+"""Compare the compiled init surfaces, including project and sampled HOME trees."""
 from __future__ import annotations
 
 import base64
 import concurrent.futures
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-from typing import Final, TypedDict
+from typing import Final, NotRequired, TypedDict
 from uuid import UUID
 
 HERE: Final = Path(__file__).resolve().parent
@@ -32,6 +33,8 @@ class Case(TypedDict):
     name: str
     argv: list[str]
     seed: str
+    home_app: NotRequired[str]
+    setup: NotRequired[str]
 
 
 class Entry(TypedDict):
@@ -46,11 +49,13 @@ class Answer(TypedDict):
     stdout: str
     stderr: str
     files: list[Entry]
+    home: NotRequired[list[Entry]]
 
 
 class Run(TypedDict):
     answer: Answer
     receipt: str | None
+    generation: str | None
 
 
 # Recipes with no declared options still exercise distinct names, and reject
@@ -101,6 +106,23 @@ def cases() -> list[Case]:
         for fmt in ("json", "text"):
             rows.append({"recipe": "hugo", "name": f"hugo/{scenario}/{fmt}", "seed": seed,
                          "argv": ["init", ".", "--recipe=hugo", "--name=shop", "--yes", f"--format={fmt}"]})
+    for name, recipe, setup, app, flags in (
+        ("current", "rails", "", ".", ["--format=json"]),
+        ("dist-layer", "rails", "dist", ".", ["--format=json"]),
+        ("linked-scaffold-parent", "node-api", "link", ".", ["--format=json"]),
+        ("read-only", "hugo", "read-only", ".", ["--format=json"]),
+        ("existing-landofile", "empty", "landofile", ".", ["--format=json"]),
+        ("empty-separated", "empty", "", ".", ["--name", "", "--format=json"]),
+        ("long-name", "empty", "", ".", ["--name", "n" * 300, "--format=json"]),
+        ("invalid-name", "empty", "", ".", ["--name", "My Ünï App!!", "--format=json"]),
+        ("ignored-answer", "rails", "", ".", ["--answer", "noequals", "--format=json"]),
+        ("unattended", "hugo", "", ".", ["--no-interactive", "--format=json"]),
+        ("nested", "empty", "", "a/b c/d", ["a/b c/d", "--format=json"]),
+        ("yaml", "empty", "", ".", ["--format=yaml"]),
+        ("unknown-projection", "rails", "", ".", ["--json=recipe,destination"]),
+    ):
+        rows.append({"recipe": recipe, "name": f"{recipe}/home/{name}", "seed": "",
+                     "setup": setup, "home_app": app, "argv": ["init", f"--recipe={recipe}", *flags]})
     return rows
 
 
@@ -109,11 +131,31 @@ def snapshot(root: Path) -> list[Entry]:
     if root.is_dir():
         for path in [root, *sorted(root.rglob("*"))]:
             info = path.lstat()
-            assert stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode), path
-            content = base64.b64encode(path.read_bytes()).decode("ascii") if stat.S_ISREG(info.st_mode) else None
+            assert stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode), path
+            content = (f"link:{os.readlink(path)}" if stat.S_ISLNK(info.st_mode)
+                       else base64.b64encode(path.read_bytes()).decode("ascii") if stat.S_ISREG(info.st_mode) else None)
             found.append({"path": path.relative_to(root).as_posix(),
                           "mode": stat.S_IMODE(info.st_mode), "content": content})
     return found
+
+
+def home_snapshot(home: Path, app: Path) -> tuple[list[Entry], str | None]:
+    """Normalize only a verified path-derived key and a valid generation UUID."""
+    root = app.resolve()
+    prefix = ".local/share/lando/managed-files"
+    slug = re.sub(r"[^A-Za-z0-9._-]", "-", root.name)
+    key = f"{prefix}/{slug}-{hashlib.sha256(os.fsencode(root)).hexdigest()}"
+    entries = snapshot(home)
+    generation = None
+    for entry in entries:
+        if entry["path"] == f"{key}/generation":
+            body = (home / entry["path"]).read_text(encoding="ascii")
+            generation = body.removesuffix("\n")
+            assert body == f"{UUID(generation)}\n" and UUID(generation).version == 4
+            entry["content"] = "<UUIDv4>\n"
+        if entry["path"] == key or entry["path"].startswith(f"{key}/"):
+            entry["path"] = entry["path"].replace(key, f"{prefix}/<APP-KEY>", 1)
+    return entries, generation
 
 
 def invoke(binary: Path, case: Case, scratch: Path) -> Run:
@@ -129,17 +171,40 @@ def invoke(binary: Path, case: Case, scratch: Path) -> Run:
             project.mkdir()
             (project / case["seed"]).write_bytes(b"preserve existing bytes\n")
             working_directory = project
+        match case.get("setup"):
+            case "dist":
+                (cwd / ".lando.dist.yml").write_bytes(b"name: preserve\n")
+            case "link":
+                (cwd / "src").symlink_to("../home", target_is_directory=True)
+            case "landofile":
+                (cwd / ".lando.yml").write_bytes(b"name: preserve\n")
+            case "read-only":
+                cwd.chmod(0o555)
+            case "" | None:
+                pass
+            case invalid:
+                raise AssertionError(invalid)
         env = {
             "HOME": str(home), "PATH": "/usr/bin:/bin", "TMPDIR": str(root),
             "LANG": "C.UTF-8", "NO_COLOR": "1", "LANDO_PROVIDER": "disabled",
             "LANDO_CONFIG__TELEMETRY__ENABLED": "false",
         }
-        proc = subprocess.run([binary, *case["argv"]], cwd=working_directory, env=env, stdin=subprocess.DEVNULL,
-                              capture_output=True, timeout=25)
+        try:
+            proc = subprocess.run([binary, *case["argv"]], cwd=working_directory, env=env, stdin=subprocess.DEVNULL,
+                                  capture_output=True, timeout=25)
+            files = snapshot(cwd if "home_app" in case else project)
+        finally:
+            if case.get("setup") == "read-only":
+                cwd.chmod(0o755)
         stdout, stderr = proc.stdout.decode(), proc.stderr.decode()
         receipt_id = None
-        if proc.returncode == 0 and case["name"].endswith("/json"):
+        if proc.returncode == 0 and "--format=json" in case["argv"]:
             receipt_id = json.loads(stdout)["result"]["receipt"]["id"]
+        if proc.returncode == 0 and "--format=yaml" in case["argv"]:
+            match = re.search(r"(?m)^    id: ([0-9a-f-]+)$", stdout)
+            assert match is not None, stdout
+            receipt_id = match[1]
+        if receipt_id is not None:
             assert UUID(receipt_id).version == 4 and str(UUID(receipt_id)) == receipt_id, case["name"]
             assert stdout.count(receipt_id) == 1, case["name"]
             stdout = stdout.replace(receipt_id, "<UUIDv4>", 1)
@@ -147,12 +212,16 @@ def invoke(binary: Path, case: Case, scratch: Path) -> Run:
             # Progress timestamps measure this invocation, not a recipe result.
             stderr = re.sub(r"(?m)^((?:\[render\] ✓ complete|▶ Initialized)[^\n]*) "
                             r"\((?:\d+ms|\d+(?:\.\d+)?s)\)$", r"\1 (<elapsed>)", stderr)
-        return {"receipt": receipt_id, "answer": {
+        answer: Answer = {
             "argv": case["argv"], "code": proc.returncode,
             "stdout": stdout.replace(str(cwd), "<CWD>").replace(str(home), "<HOME>"),
             "stderr": stderr.replace(str(cwd), "<CWD>").replace(str(home), "<HOME>"),
-            "files": snapshot(cwd / "project"),
-        }}
+            "files": files,
+        }
+        generation = None
+        if "home_app" in case:
+            answer["home"], generation = home_snapshot(home, cwd / case["home_app"])
+        return {"receipt": receipt_id, "generation": generation, "answer": answer}
 
 
 def collect(binary: Path) -> dict[str, Answer]:
@@ -162,8 +231,8 @@ def collect(binary: Path) -> dict[str, Answer]:
         scratch = Path(directory)
         with concurrent.futures.ThreadPoolExecutor(6) as pool:
             found = list(pool.map(lambda row: invoke(binary, row, scratch), rows))
-    receipts = [run["receipt"] for run in found if run["receipt"] is not None]
-    assert len(receipts) == len(set(receipts)), "Initialization reused a receipt UUID"
+    ids = [value for run in found for value in (run["receipt"], run["generation"]) if value is not None]
+    assert len(ids) == len(set(ids)), "Initialization reused a receipt or generation UUID"
     return {row["name"]: run["answer"] for row, run in zip(rows, found, strict=True)}
 
 

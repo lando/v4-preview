@@ -415,7 +415,10 @@ uint64_t lando_template_publish_owned_v1(const uint8_t *destination, size_t size
 }
 
 #if defined(__linux__)
-enum { INIT_PACKET_LIMIT = 1048576, INIT_SKIPPED = 16, INIT_OTHER_JOURNAL = 17 };
+enum {
+    INIT_PACKET_LIMIT = 1048576, INIT_SKIPPED = 16, INIT_OTHER_JOURNAL = 17,
+    INIT_PERMISSION = 18, INIT_INVALID_PATH = 19,
+};
 static const char init_journal[] = "native-init.plan";
 
 static int open_init_directory(const char *path, mode_t mode) {
@@ -426,6 +429,7 @@ static int open_init_directory(const char *path, mode_t mode) {
         if (size > NAME_MAX || !size || (size == 1 && part[0] == '.') ||
             (size == 2 && !memcmp(part, "..", 2))) {
             close(fd);
+            errno = size > NAME_MAX ? ENAMETOOLONG : EINVAL;
             return -1;
         }
         char name[NAME_MAX + 1] = {0};
@@ -478,7 +482,8 @@ static bool scaffold_present(int root, struct file *files, size_t count, bool *p
     return true;
 }
 
-static bool apply_init_packet(int root, const char *path, struct file *files, size_t count, bool recovering) {
+static bool apply_init_packet(int root, const char *path, struct file *files, size_t count,
+                              bool recovering, bool *published) {
     struct stat st;
     for (size_t i = 0; i < count; i++) {
         if (!init_directory_current(path, root) || !fstatat(root, ".lando.ts", &st, AT_SYMLINK_NOFOLLOW) ||
@@ -494,6 +499,7 @@ static bool apply_init_packet(int root, const char *path, struct file *files, si
                 ok = write_data(fd, files[i].data, files[i].len) && init_directory_current(path, root) &&
                     (dir == root || same_directory(root, files[i].dir, dir)) &&
                     !linkat(fd, "", dir, files[i].name, AT_EMPTY_PATH);
+                if (ok) *published = true;
                 close(fd);
             }
         }
@@ -522,6 +528,23 @@ static bool clear_init_journal(int state, int journal) {
         !unlinkat(state, init_journal, 0) && !fsync(state);
 }
 
+static bool init_generation(int state) {
+    uint8_t token[37];
+    if (!random_uuid(token)) return false;
+    token[36] = '\n';
+    char pending[sizeof "generation." + 36];
+    snprintf(pending, sizeof pending, "generation.%.*s", 36, (const char *)token);
+    int fd = openat(state, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600);
+    if (fd < 0) return false;
+    bool linked = write_mode(fd, token, sizeof token, 0600) &&
+        !linkat(fd, "", state, pending, AT_EMPTY_PATH);
+    close(fd);
+    if (!linked) return false;
+    if (!renameat(state, pending, state, "generation")) return true;
+    unlinkat(state, pending, 0);
+    return false;
+}
+
 static bool recover_init(int root, const char *path, int state, int journal, struct init_anchor expected) {
     struct stat st;
     struct init_anchor anchor;
@@ -535,8 +558,10 @@ static bool recover_init(int root, const char *path, int state, int journal, str
     if (!packet) return false;
     struct file files[MAX_FILES] = {0};
     size_t count = exact_bytes(journal, packet, length) ? parse(packet, length, files, true) : 0;
+    bool published = false;
     bool ok = count && !*files[count - 1].dir && !strcmp(files[count - 1].name, ".lando.yml") &&
-        apply_init_packet(root, path, files, count, true) && clear_init_journal(state, journal);
+        apply_init_packet(root, path, files, count, true, &published) &&
+        init_generation(state) && clear_init_journal(state, journal);
     free(packet);
     return ok;
 }
@@ -555,28 +580,40 @@ uint64_t lando_template_init_batch_v1(const uint8_t *target, size_t target_len,
     memcpy(state_path, store, store_len);
     if (memchr(target, 0, target_len) || memchr(store, 0, store_len)) return TARGET;
     int root = open_init_directory(path, 0755);
-    if (root < 0) return TARGET;
+    if (root < 0) return errno == ENAMETOOLONG ? INIT_INVALID_PATH : TARGET;
     uint64_t result = TARGET;
     int state = -1, journal = -1;
     struct stat st;
     if (flock(root, LOCK_EX) || !init_directory_current(path, root) || fstat(root, &st)) goto done;
     struct init_anchor anchor = { 1, st.st_dev, st.st_ino };
-    state = open_init_directory(state_path, 0700);
-    if (state < 0 || !init_directory_current(state_path, state) || fstat(state, &st) ||
-        st.st_uid != geteuid() || (st.st_mode & 0077)) goto done;
-    result = INIT_OTHER_JOURNAL;
-    if (!fstatat(state, "transaction.json", &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT) goto done;
-    journal = openat(state, init_journal, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    if (journal >= 0) {
-        if (!recover_init(root, path, state, journal, anchor)) goto done;
-        close(journal);
-        journal = -1;
-    } else if (errno != ENOENT) goto done;
+    state = open_init_directory(state_path, 0);
+    if (state >= 0) {
+        if (!init_directory_current(state_path, state) || fstat(state, &st) ||
+            st.st_uid != geteuid() || (st.st_mode & 0077)) goto done;
+        result = INIT_OTHER_JOURNAL;
+        if (!fstatat(state, "transaction.json", &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT) goto done;
+        journal = openat(state, init_journal, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+        if (journal >= 0) {
+            if (!recover_init(root, path, state, journal, anchor)) goto done;
+            close(journal);
+            journal = -1;
+        } else if (errno != ENOENT) goto done;
+    } else if (errno != ENOENT) {
+        if (errno == ENAMETOOLONG) result = INIT_INVALID_PATH;
+        goto done;
+    }
     result = marker(root);
     if (result != OK) goto done;
     bool skipped = false;
     result = PLAN;
     if (!scaffold_present(root, files, count, &skipped)) goto done;
+    result = IO;
+    if (state < 0) state = open_init_directory(state_path, 0700);
+    if (state < 0 || !init_directory_current(state_path, state) || fstat(state, &st) ||
+        st.st_uid != geteuid() || (st.st_mode & 0077)) goto done;
+    if (mkdirat(state, "staging", 0700) && errno != EEXIST) goto done;
+    if (fstatat(state, "staging", &st, AT_SYMLINK_NOFOLLOW) || !S_ISDIR(st.st_mode) ||
+        st.st_uid != geteuid() || (st.st_mode & 0077)) goto done;
     if (skipped) {
         packet = (const uint8_t *)files[count - 1].name;
         length = strlen(files[count - 1].name) + files[count - 1].len + 2;
@@ -594,8 +631,13 @@ uint64_t lando_template_init_batch_v1(const uint8_t *target, size_t target_len,
         !linkat(journal, "", state, init_journal, AT_EMPTY_PATH) && !fsync(state);
     free(staged);
     if (!prepared) goto done;
-    if (!apply_init_packet(root, path, skipped ? &files[count - 1] : files, skipped ? 1 : count, false) ||
-        !clear_init_journal(state, journal)) goto done;
+    bool published = false;
+    if (!apply_init_packet(root, path, skipped ? &files[count - 1] : files, skipped ? 1 : count, false, &published)) {
+        if (errno == EACCES || errno == EPERM) result = INIT_PERMISSION;
+        if (!published && !clear_init_journal(state, journal)) result = INIT_OTHER_JOURNAL;
+        goto done;
+    }
+    if (!init_generation(state) || !clear_init_journal(state, journal)) goto done;
     result = skipped ? INIT_SKIPPED : OK;
 done:
     if (journal >= 0) close(journal);

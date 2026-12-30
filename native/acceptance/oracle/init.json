@@ -5962,5 +5962,1122 @@
     "content": "cHJlc2VydmUgZXhpc3RpbmcgYnl0ZXMK"
    }
   ]
+ },
+ "rails/home/current": {
+  "argv": [
+   "init",
+   "--recipe=rails",
+   "--format=json"
+  ],
+  "code": 0,
+  "stdout": "{\"apiVersion\":\"v4\",\"command\":\"apps:init\",\"ok\":true,\"result\":{\"appName\":\"work\",\"directory\":\"<CWD>\",\"answers\":{\"name\":\"work\",\"database\":\"postgres\"},\"messages\":[\"Run 'lando start' inside the new app directory to start the containers. Once Rails is installed, run 'lando rails server -b 0.0.0.0' to serve the app.\"],\"skippedScaffold\":[],\"preview\":{\"landofile\":\"# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\\nlando: \\\"^4\\\"\\nname: work\\nrecipe:\\n  id: rails\\n  options:\\n    database: postgres # postgres or sqlite\\n  producer:\\n    contentDigest: sha256:d56b7de996d46b0a98ab1d9550b4173c30f169d5b10d934b0fdd4e28edd23a77\\n    manifestVersion: 0.1.0\\n    packageName: \\\"@lando/recipe-rails\\\"\\n    recipeId: rails\\n    sourceKind: bundled\\n  version: 0.1.0\\nservices:\\n  cache:\\n    type: redis\\n  web:\\n    build:\\n      artifact:\\n        - \\\"apt-get update && apt-get install -y --no-install-recommends build-essential git libpq-dev libyaml-dev\\\"\\n        - \\\"gem install rails --no-document\\\"\\n    depends_on: [cache]\\n    environment:\\n      RAILS_LOG_TO_STDOUT: \\\"true\\\"\\n      REDIS_URL: \\\"{{ services.cache.connectionUrl }}\\\"\\n    framework: rails\\n    port: 3000\\n    routes:\\n      - hostname: \\\"{{ app.name }}.{{ router.defaultDomain }}\\\"\\n    type: ruby:3.3\\n    webroot: public\\ntooling:\\n  bundle:\\n    cmds: [bundle]\\n    description: \\\"Run Bundler inside the web service.\\\"\\n    service: web\\n    wrapper: true\\n  rails:\\n    cmds: [rails]\\n    description: \\\"Run the Rails CLI inside the web service.\\\"\\n    service: web\\n    wrapper: true\\n  rake:\\n    cmd: [\\\":ruby-local\\\", rake]\\n    description: \\\"Run Rake inside the web service.\\\"\\n    service: web\\n    wrapper: true\\n\\n# Edit the recipe options above to switch these entries on or off at the next start.\\n# Matching entries override the settings above them.\\nvariants:\\n  - when: '{{ eq(recipe.database, \\\"postgres\\\") }}'\\n    config:\\n      services:\\n        database:\\n          creds:\\n            database: app_development\\n          type: postgres\\n        web:\\n          depends_on: [database, cache]\\n          environment:\\n            PGHOST: database\\n            PGPASSWORD: \\\"{{ services.database.creds.password }}\\\"\\n            PGPORT: \\\"{{ services.database.port }}\\\"\\n            PGUSER: \\\"{{ services.database.creds.user }}\\\"\\n  - when: '{{ eq(recipe.database, \\\"sqlite\\\") }}'\\n    config:\\n      services:\\n        web:\\n          appMount:\\n            target: /app\\n          sqlite:\\n            path: storage/development.sqlite3\\n\",\"outputs\":[{\"destination\":\".lando.yml\",\"mode\":420,\"digest\":\"sha256:d3ab31582b702951bcac4372426736f11f930740414b4d2b7c2348bd2045ff46\",\"bytes\":2109},{\"destination\":\"Gemfile\",\"mode\":420,\"digest\":\"sha256:2626800dfc7a9e4fdff7441d002834a4d510dc727c23f3100c3a7b07e77e764d\",\"bytes\":30}],\"messages\":[\"Run 'lando start' inside the new app directory to start the containers. Once Rails is installed, run 'lando rails server -b 0.0.0.0' to serve the app.\"],\"conflicts\":[],\"skippedScaffold\":[]},\"receipt\":{\"id\":\"<UUIDv4>\",\"written\":[\".lando.yml\",\"Gemfile\"],\"removed\":[],\"backups\":[],\"created\":[{\"path\":\".lando.yml\",\"digest\":\"d3ab31582b702951bcac4372426736f11f930740414b4d2b7c2348bd2045ff46\",\"mode\":420},{\"path\":\"Gemfile\",\"digest\":\"2626800dfc7a9e4fdff7441d002834a4d510dc727c23f3100c3a7b07e77e764d\",\"mode\":420}]}},\"warnings\":[],\"deprecations\":[]}\n",
+  "stderr": "",
+  "files": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".lando.yml",
+    "mode": 420,
+    "content": "IyB5YW1sLWxhbmd1YWdlLXNlcnZlcjogJHNjaGVtYT1odHRwczovL2xhbmRvLmdpdGh1Yi5pby92NC1wcmV2aWV3L3NjaGVtYXMvbGFuZG9maWxlLnNjaGVtYS5qc29uCmxhbmRvOiAiXjQiCm5hbWU6IHdvcmsKcmVjaXBlOgogIGlkOiByYWlscwogIG9wdGlvbnM6CiAgICBkYXRhYmFzZTogcG9zdGdyZXMgIyBwb3N0Z3JlcyBvciBzcWxpdGUKICBwcm9kdWNlcjoKICAgIGNvbnRlbnREaWdlc3Q6IHNoYTI1NjpkNTZiN2RlOTk2ZDQ2YjBhOThhYjFkOTU1MGI0MTczYzMwZjE2OWQ1YjEwZDkzNGIwZmRkNGUyOGVkZDIzYTc3CiAgICBtYW5pZmVzdFZlcnNpb246IDAuMS4wCiAgICBwYWNrYWdlTmFtZTogIkBsYW5kby9yZWNpcGUtcmFpbHMiCiAgICByZWNpcGVJZDogcmFpbHMKICAgIHNvdXJjZUtpbmQ6IGJ1bmRsZWQKICB2ZXJzaW9uOiAwLjEuMApzZXJ2aWNlczoKICBjYWNoZToKICAgIHR5cGU6IHJlZGlzCiAgd2ViOgogICAgYnVpbGQ6CiAgICAgIGFydGlmYWN0OgogICAgICAgIC0gImFwdC1nZXQgdXBkYXRlICYmIGFwdC1nZXQgaW5zdGFsbCAteSAtLW5vLWluc3RhbGwtcmVjb21tZW5kcyBidWlsZC1lc3NlbnRpYWwgZ2l0IGxpYnBxLWRldiBsaWJ5YW1sLWRldiIKICAgICAgICAtICJnZW0gaW5zdGFsbCByYWlscyAtLW5vLWRvY3VtZW50IgogICAgZGVwZW5kc19vbjogW2NhY2hlXQogICAgZW52aXJvbm1lbnQ6CiAgICAgIFJBSUxTX0xPR19UT19TVERPVVQ6ICJ0cnVlIgogICAgICBSRURJU19VUkw6ICJ7eyBzZXJ2aWNlcy5jYWNoZS5jb25uZWN0aW9uVXJsIH19IgogICAgZnJhbWV3b3JrOiByYWlscwogICAgcG9ydDogMzAwMAogICAgcm91dGVzOgogICAgICAtIGhvc3RuYW1lOiAie3sgYXBwLm5hbWUgfX0ue3sgcm91dGVyLmRlZmF1bHREb21haW4gfX0iCiAgICB0eXBlOiBydWJ5OjMuMwogICAgd2Vicm9vdDogcHVibGljCnRvb2xpbmc6CiAgYnVuZGxlOgogICAgY21kczogW2J1bmRsZV0KICAgIGRlc2NyaXB0aW9uOiAiUnVuIEJ1bmRsZXIgaW5zaWRlIHRoZSB3ZWIgc2VydmljZS4iCiAgICBzZXJ2aWNlOiB3ZWIKICAgIHdyYXBwZXI6IHRydWUKICByYWlsczoKICAgIGNtZHM6IFtyYWlsc10KICAgIGRlc2NyaXB0aW9uOiAiUnVuIHRoZSBSYWlscyBDTEkgaW5zaWRlIHRoZSB3ZWIgc2VydmljZS4iCiAgICBzZXJ2aWNlOiB3ZWIKICAgIHdyYXBwZXI6IHRydWUKICByYWtlOgogICAgY21kOiBbIjpydWJ5LWxvY2FsIiwgcmFrZV0KICAgIGRlc2NyaXB0aW9uOiAiUnVuIFJha2UgaW5zaWRlIHRoZSB3ZWIgc2VydmljZS4iCiAgICBzZXJ2aWNlOiB3ZWIKICAgIHdyYXBwZXI6IHRydWUKCiMgRWRpdCB0aGUgcmVjaXBlIG9wdGlvbnMgYWJvdmUgdG8gc3dpdGNoIHRoZXNlIGVudHJpZXMgb24gb3Igb2ZmIGF0IHRoZSBuZXh0IHN0YXJ0LgojIE1hdGNoaW5nIGVudHJpZXMgb3ZlcnJpZGUgdGhlIHNldHRpbmdzIGFib3ZlIHRoZW0uCnZhcmlhbnRzOgogIC0gd2hlbjogJ3t7IGVxKHJlY2lwZS5kYXRhYmFzZSwgInBvc3RncmVzIikgfX0nCiAgICBjb25maWc6CiAgICAgIHNlcnZpY2VzOgogICAgICAgIGRhdGFiYXNlOgogICAgICAgICAgY3JlZHM6CiAgICAgICAgICAgIGRhdGFiYXNlOiBhcHBfZGV2ZWxvcG1lbnQKICAgICAgICAgIHR5cGU6IHBvc3RncmVzCiAgICAgICAgd2ViOgogICAgICAgICAgZGVwZW5kc19vbjogW2RhdGFiYXNlLCBjYWNoZV0KICAgICAgICAgIGVudmlyb25tZW50OgogICAgICAgICAgICBQR0hPU1Q6IGRhdGFiYXNlCiAgICAgICAgICAgIFBHUEFTU1dPUkQ6ICJ7eyBzZXJ2aWNlcy5kYXRhYmFzZS5jcmVkcy5wYXNzd29yZCB9fSIKICAgICAgICAgICAgUEdQT1JUOiAie3sgc2VydmljZXMuZGF0YWJhc2UucG9ydCB9fSIKICAgICAgICAgICAgUEdVU0VSOiAie3sgc2VydmljZXMuZGF0YWJhc2UuY3JlZHMudXNlciB9fSIKICAtIHdoZW46ICd7eyBlcShyZWNpcGUuZGF0YWJhc2UsICJzcWxpdGUiKSB9fScKICAgIGNvbmZpZzoKICAgICAgc2VydmljZXM6CiAgICAgICAgd2ViOgogICAgICAgICAgYXBwTW91bnQ6CiAgICAgICAgICAgIHRhcmdldDogL2FwcAogICAgICAgICAgc3FsaXRlOgogICAgICAgICAgICBwYXRoOiBzdG9yYWdlL2RldmVsb3BtZW50LnNxbGl0ZTMK"
+   },
+   {
+    "path": "Gemfile",
+    "mode": 420,
+    "content": "c291cmNlICJodHRwczovL3J1YnlnZW1zLm9yZyIK"
+   }
+  ],
+  "home": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources/.leases",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/in-use.lck",
+    "mode": 384,
+    "content": ""
+   },
+   {
+    "path": ".local/share/lando/managed-files",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>/generation",
+    "mode": 384,
+    "content": "<UUIDv4>\n"
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>/staging",
+    "mode": 448,
+    "content": null
+   }
+  ]
+ },
+ "rails/home/dist-layer": {
+  "argv": [
+   "init",
+   "--recipe=rails",
+   "--format=json"
+  ],
+  "code": 0,
+  "stdout": "{\"apiVersion\":\"v4\",\"command\":\"apps:init\",\"ok\":true,\"result\":{\"appName\":\"work\",\"directory\":\"<CWD>\",\"answers\":{\"name\":\"work\",\"database\":\"postgres\"},\"messages\":[\"Run 'lando start' inside the new app directory to start the containers. Once Rails is installed, run 'lando rails server -b 0.0.0.0' to serve the app.\"],\"skippedScaffold\":[],\"preview\":{\"landofile\":\"# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\\nlando: \\\"^4\\\"\\nname: work\\nrecipe:\\n  id: rails\\n  options:\\n    database: postgres # postgres or sqlite\\n  producer:\\n    contentDigest: sha256:d56b7de996d46b0a98ab1d9550b4173c30f169d5b10d934b0fdd4e28edd23a77\\n    manifestVersion: 0.1.0\\n    packageName: \\\"@lando/recipe-rails\\\"\\n    recipeId: rails\\n    sourceKind: bundled\\n  version: 0.1.0\\nservices:\\n  cache:\\n    type: redis\\n  web:\\n    build:\\n      artifact:\\n        - \\\"apt-get update && apt-get install -y --no-install-recommends build-essential git libpq-dev libyaml-dev\\\"\\n        - \\\"gem install rails --no-document\\\"\\n    depends_on: [cache]\\n    environment:\\n      RAILS_LOG_TO_STDOUT: \\\"true\\\"\\n      REDIS_URL: \\\"{{ services.cache.connectionUrl }}\\\"\\n    framework: rails\\n    port: 3000\\n    routes:\\n      - hostname: \\\"{{ app.name }}.{{ router.defaultDomain }}\\\"\\n    type: ruby:3.3\\n    webroot: public\\ntooling:\\n  bundle:\\n    cmds: [bundle]\\n    description: \\\"Run Bundler inside the web service.\\\"\\n    service: web\\n    wrapper: true\\n  rails:\\n    cmds: [rails]\\n    description: \\\"Run the Rails CLI inside the web service.\\\"\\n    service: web\\n    wrapper: true\\n  rake:\\n    cmd: [\\\":ruby-local\\\", rake]\\n    description: \\\"Run Rake inside the web service.\\\"\\n    service: web\\n    wrapper: true\\n\\n# Edit the recipe options above to switch these entries on or off at the next start.\\n# Matching entries override the settings above them.\\nvariants:\\n  - when: '{{ eq(recipe.database, \\\"postgres\\\") }}'\\n    config:\\n      services:\\n        database:\\n          creds:\\n            database: app_development\\n          type: postgres\\n        web:\\n          depends_on: [database, cache]\\n          environment:\\n            PGHOST: database\\n            PGPASSWORD: \\\"{{ services.database.creds.password }}\\\"\\n            PGPORT: \\\"{{ services.database.port }}\\\"\\n            PGUSER: \\\"{{ services.database.creds.user }}\\\"\\n  - when: '{{ eq(recipe.database, \\\"sqlite\\\") }}'\\n    config:\\n      services:\\n        web:\\n          appMount:\\n            target: /app\\n          sqlite:\\n            path: storage/development.sqlite3\\n\",\"outputs\":[{\"destination\":\".lando.yml\",\"mode\":420,\"digest\":\"sha256:d3ab31582b702951bcac4372426736f11f930740414b4d2b7c2348bd2045ff46\",\"bytes\":2109},{\"destination\":\"Gemfile\",\"mode\":420,\"digest\":\"sha256:2626800dfc7a9e4fdff7441d002834a4d510dc727c23f3100c3a7b07e77e764d\",\"bytes\":30}],\"messages\":[\"Run 'lando start' inside the new app directory to start the containers. Once Rails is installed, run 'lando rails server -b 0.0.0.0' to serve the app.\"],\"conflicts\":[],\"skippedScaffold\":[]},\"receipt\":{\"id\":\"<UUIDv4>\",\"written\":[\".lando.yml\",\"Gemfile\"],\"removed\":[],\"backups\":[],\"created\":[{\"path\":\".lando.yml\",\"digest\":\"d3ab31582b702951bcac4372426736f11f930740414b4d2b7c2348bd2045ff46\",\"mode\":420},{\"path\":\"Gemfile\",\"digest\":\"2626800dfc7a9e4fdff7441d002834a4d510dc727c23f3100c3a7b07e77e764d\",\"mode\":420}]}},\"warnings\":[],\"deprecations\":[]}\n",
+  "stderr": "",
+  "files": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".lando.dist.yml",
+    "mode": 420,
+    "content": "bmFtZTogcHJlc2VydmUK"
+   },
+   {
+    "path": ".lando.yml",
+    "mode": 420,
+    "content": "IyB5YW1sLWxhbmd1YWdlLXNlcnZlcjogJHNjaGVtYT1odHRwczovL2xhbmRvLmdpdGh1Yi5pby92NC1wcmV2aWV3L3NjaGVtYXMvbGFuZG9maWxlLnNjaGVtYS5qc29uCmxhbmRvOiAiXjQiCm5hbWU6IHdvcmsKcmVjaXBlOgogIGlkOiByYWlscwogIG9wdGlvbnM6CiAgICBkYXRhYmFzZTogcG9zdGdyZXMgIyBwb3N0Z3JlcyBvciBzcWxpdGUKICBwcm9kdWNlcjoKICAgIGNvbnRlbnREaWdlc3Q6IHNoYTI1NjpkNTZiN2RlOTk2ZDQ2YjBhOThhYjFkOTU1MGI0MTczYzMwZjE2OWQ1YjEwZDkzNGIwZmRkNGUyOGVkZDIzYTc3CiAgICBtYW5pZmVzdFZlcnNpb246IDAuMS4wCiAgICBwYWNrYWdlTmFtZTogIkBsYW5kby9yZWNpcGUtcmFpbHMiCiAgICByZWNpcGVJZDogcmFpbHMKICAgIHNvdXJjZUtpbmQ6IGJ1bmRsZWQKICB2ZXJzaW9uOiAwLjEuMApzZXJ2aWNlczoKICBjYWNoZToKICAgIHR5cGU6IHJlZGlzCiAgd2ViOgogICAgYnVpbGQ6CiAgICAgIGFydGlmYWN0OgogICAgICAgIC0gImFwdC1nZXQgdXBkYXRlICYmIGFwdC1nZXQgaW5zdGFsbCAteSAtLW5vLWluc3RhbGwtcmVjb21tZW5kcyBidWlsZC1lc3NlbnRpYWwgZ2l0IGxpYnBxLWRldiBsaWJ5YW1sLWRldiIKICAgICAgICAtICJnZW0gaW5zdGFsbCByYWlscyAtLW5vLWRvY3VtZW50IgogICAgZGVwZW5kc19vbjogW2NhY2hlXQogICAgZW52aXJvbm1lbnQ6CiAgICAgIFJBSUxTX0xPR19UT19TVERPVVQ6ICJ0cnVlIgogICAgICBSRURJU19VUkw6ICJ7eyBzZXJ2aWNlcy5jYWNoZS5jb25uZWN0aW9uVXJsIH19IgogICAgZnJhbWV3b3JrOiByYWlscwogICAgcG9ydDogMzAwMAogICAgcm91dGVzOgogICAgICAtIGhvc3RuYW1lOiAie3sgYXBwLm5hbWUgfX0ue3sgcm91dGVyLmRlZmF1bHREb21haW4gfX0iCiAgICB0eXBlOiBydWJ5OjMuMwogICAgd2Vicm9vdDogcHVibGljCnRvb2xpbmc6CiAgYnVuZGxlOgogICAgY21kczogW2J1bmRsZV0KICAgIGRlc2NyaXB0aW9uOiAiUnVuIEJ1bmRsZXIgaW5zaWRlIHRoZSB3ZWIgc2VydmljZS4iCiAgICBzZXJ2aWNlOiB3ZWIKICAgIHdyYXBwZXI6IHRydWUKICByYWlsczoKICAgIGNtZHM6IFtyYWlsc10KICAgIGRlc2NyaXB0aW9uOiAiUnVuIHRoZSBSYWlscyBDTEkgaW5zaWRlIHRoZSB3ZWIgc2VydmljZS4iCiAgICBzZXJ2aWNlOiB3ZWIKICAgIHdyYXBwZXI6IHRydWUKICByYWtlOgogICAgY21kOiBbIjpydWJ5LWxvY2FsIiwgcmFrZV0KICAgIGRlc2NyaXB0aW9uOiAiUnVuIFJha2UgaW5zaWRlIHRoZSB3ZWIgc2VydmljZS4iCiAgICBzZXJ2aWNlOiB3ZWIKICAgIHdyYXBwZXI6IHRydWUKCiMgRWRpdCB0aGUgcmVjaXBlIG9wdGlvbnMgYWJvdmUgdG8gc3dpdGNoIHRoZXNlIGVudHJpZXMgb24gb3Igb2ZmIGF0IHRoZSBuZXh0IHN0YXJ0LgojIE1hdGNoaW5nIGVudHJpZXMgb3ZlcnJpZGUgdGhlIHNldHRpbmdzIGFib3ZlIHRoZW0uCnZhcmlhbnRzOgogIC0gd2hlbjogJ3t7IGVxKHJlY2lwZS5kYXRhYmFzZSwgInBvc3RncmVzIikgfX0nCiAgICBjb25maWc6CiAgICAgIHNlcnZpY2VzOgogICAgICAgIGRhdGFiYXNlOgogICAgICAgICAgY3JlZHM6CiAgICAgICAgICAgIGRhdGFiYXNlOiBhcHBfZGV2ZWxvcG1lbnQKICAgICAgICAgIHR5cGU6IHBvc3RncmVzCiAgICAgICAgd2ViOgogICAgICAgICAgZGVwZW5kc19vbjogW2RhdGFiYXNlLCBjYWNoZV0KICAgICAgICAgIGVudmlyb25tZW50OgogICAgICAgICAgICBQR0hPU1Q6IGRhdGFiYXNlCiAgICAgICAgICAgIFBHUEFTU1dPUkQ6ICJ7eyBzZXJ2aWNlcy5kYXRhYmFzZS5jcmVkcy5wYXNzd29yZCB9fSIKICAgICAgICAgICAgUEdQT1JUOiAie3sgc2VydmljZXMuZGF0YWJhc2UucG9ydCB9fSIKICAgICAgICAgICAgUEdVU0VSOiAie3sgc2VydmljZXMuZGF0YWJhc2UuY3JlZHMudXNlciB9fSIKICAtIHdoZW46ICd7eyBlcShyZWNpcGUuZGF0YWJhc2UsICJzcWxpdGUiKSB9fScKICAgIGNvbmZpZzoKICAgICAgc2VydmljZXM6CiAgICAgICAgd2ViOgogICAgICAgICAgYXBwTW91bnQ6CiAgICAgICAgICAgIHRhcmdldDogL2FwcAogICAgICAgICAgc3FsaXRlOgogICAgICAgICAgICBwYXRoOiBzdG9yYWdlL2RldmVsb3BtZW50LnNxbGl0ZTMK"
+   },
+   {
+    "path": "Gemfile",
+    "mode": 420,
+    "content": "c291cmNlICJodHRwczovL3J1YnlnZW1zLm9yZyIK"
+   }
+  ],
+  "home": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources/.leases",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/in-use.lck",
+    "mode": 384,
+    "content": ""
+   },
+   {
+    "path": ".local/share/lando/managed-files",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>/generation",
+    "mode": 384,
+    "content": "<UUIDv4>\n"
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>/staging",
+    "mode": 448,
+    "content": null
+   }
+  ]
+ },
+ "node-api/home/linked-scaffold-parent": {
+  "argv": [
+   "init",
+   "--recipe=node-api",
+   "--format=json"
+  ],
+  "code": 0,
+  "stdout": "{\"apiVersion\":\"v4\",\"command\":\"apps:init\",\"ok\":true,\"result\":{\"appName\":\"work\",\"directory\":\"<CWD>\",\"answers\":{\"name\":\"work\",\"node\":\"lts\",\"framework\":\"express\",\"database\":\"postgres\"},\"messages\":[\"Run 'lando start' inside the new app directory to bring the Node API up.\"],\"skippedScaffold\":[],\"preview\":{\"landofile\":\"# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\\nlando: \\\"^4\\\"\\nname: work\\nprimary: api\\nrecipe:\\n  id: node-api\\n  options:\\n    database: postgres # postgres or none\\n    framework: express # express, fastify or hono\\n    node: lts # lts, \\\"22\\\", \\\"24\\\" or \\\"26\\\"\\n  producer:\\n    contentDigest: sha256:3c7455614097e1a96139730fb2e6e82f8b15d77a18309e8b3071f44b455031de\\n    manifestVersion: 0.1.0\\n    packageName: \\\"@lando/recipe-node-api\\\"\\n    recipeId: node-api\\n    sourceKind: bundled\\n  version: 0.1.0\\nservices:\\n  api:\\n    environment:\\n      API_FRAMEWORK: \\\"{{ recipe.framework }}\\\"\\n    port: 3000\\n    routes:\\n      - hostname: \\\"{{ app.name }}.{{ router.defaultDomain }}\\\"\\n    type: \\\"node:{{ recipe.node }}\\\"\\ntooling:\\n  node:\\n    cmds: [node]\\n    description: \\\"Run Node inside the api service.\\\"\\n    service: api\\n    wrapper: true\\n\\n# Edit the recipe options above to switch these entries on or off at the next start.\\n# Matching entries override the settings above them.\\nvariants:\\n  - when: '{{ ne(recipe.database, \\\"none\\\") }}'\\n    config:\\n      services:\\n        api:\\n          depends_on: [database]\\n          environment:\\n            DATABASE_URL: \\\"{{ services.database.connectionUrl }}\\\"\\n        database:\\n          type: \\\"{{ recipe.database }}\\\"\\n\",\"outputs\":[{\"destination\":\".lando.yml\",\"mode\":420,\"digest\":\"sha256:b5b30a740ade53edc6c9c8828528b953d2ae76031e69392dab6875e8911e0f8e\",\"bytes\":1276}],\"messages\":[\"Run 'lando start' inside the new app directory to bring the Node API up.\"],\"conflicts\":[],\"skippedScaffold\":[]},\"receipt\":{\"id\":\"<UUIDv4>\",\"written\":[\".lando.yml\"],\"removed\":[],\"backups\":[],\"created\":[{\"path\":\".lando.yml\",\"digest\":\"b5b30a740ade53edc6c9c8828528b953d2ae76031e69392dab6875e8911e0f8e\",\"mode\":420}]}},\"warnings\":[],\"deprecations\":[]}\n",
+  "stderr": "",
+  "files": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".lando.yml",
+    "mode": 420,
+    "content": "IyB5YW1sLWxhbmd1YWdlLXNlcnZlcjogJHNjaGVtYT1odHRwczovL2xhbmRvLmdpdGh1Yi5pby92NC1wcmV2aWV3L3NjaGVtYXMvbGFuZG9maWxlLnNjaGVtYS5qc29uCmxhbmRvOiAiXjQiCm5hbWU6IHdvcmsKcHJpbWFyeTogYXBpCnJlY2lwZToKICBpZDogbm9kZS1hcGkKICBvcHRpb25zOgogICAgZGF0YWJhc2U6IHBvc3RncmVzICMgcG9zdGdyZXMgb3Igbm9uZQogICAgZnJhbWV3b3JrOiBleHByZXNzICMgZXhwcmVzcywgZmFzdGlmeSBvciBob25vCiAgICBub2RlOiBsdHMgIyBsdHMsICIyMiIsICIyNCIgb3IgIjI2IgogIHByb2R1Y2VyOgogICAgY29udGVudERpZ2VzdDogc2hhMjU2OjNjNzQ1NTYxNDA5N2UxYTk2MTM5NzMwZmIyZTZlODJmOGIxNWQ3N2ExODMwOWU4YjMwNzFmNDRiNDU1MDMxZGUKICAgIG1hbmlmZXN0VmVyc2lvbjogMC4xLjAKICAgIHBhY2thZ2VOYW1lOiAiQGxhbmRvL3JlY2lwZS1ub2RlLWFwaSIKICAgIHJlY2lwZUlkOiBub2RlLWFwaQogICAgc291cmNlS2luZDogYnVuZGxlZAogIHZlcnNpb246IDAuMS4wCnNlcnZpY2VzOgogIGFwaToKICAgIGVudmlyb25tZW50OgogICAgICBBUElfRlJBTUVXT1JLOiAie3sgcmVjaXBlLmZyYW1ld29yayB9fSIKICAgIHBvcnQ6IDMwMDAKICAgIHJvdXRlczoKICAgICAgLSBob3N0bmFtZTogInt7IGFwcC5uYW1lIH19Lnt7IHJvdXRlci5kZWZhdWx0RG9tYWluIH19IgogICAgdHlwZTogIm5vZGU6e3sgcmVjaXBlLm5vZGUgfX0iCnRvb2xpbmc6CiAgbm9kZToKICAgIGNtZHM6IFtub2RlXQogICAgZGVzY3JpcHRpb246ICJSdW4gTm9kZSBpbnNpZGUgdGhlIGFwaSBzZXJ2aWNlLiIKICAgIHNlcnZpY2U6IGFwaQogICAgd3JhcHBlcjogdHJ1ZQoKIyBFZGl0IHRoZSByZWNpcGUgb3B0aW9ucyBhYm92ZSB0byBzd2l0Y2ggdGhlc2UgZW50cmllcyBvbiBvciBvZmYgYXQgdGhlIG5leHQgc3RhcnQuCiMgTWF0Y2hpbmcgZW50cmllcyBvdmVycmlkZSB0aGUgc2V0dGluZ3MgYWJvdmUgdGhlbS4KdmFyaWFudHM6CiAgLSB3aGVuOiAne3sgbmUocmVjaXBlLmRhdGFiYXNlLCAibm9uZSIpIH19JwogICAgY29uZmlnOgogICAgICBzZXJ2aWNlczoKICAgICAgICBhcGk6CiAgICAgICAgICBkZXBlbmRzX29uOiBbZGF0YWJhc2VdCiAgICAgICAgICBlbnZpcm9ubWVudDoKICAgICAgICAgICAgREFUQUJBU0VfVVJMOiAie3sgc2VydmljZXMuZGF0YWJhc2UuY29ubmVjdGlvblVybCB9fSIKICAgICAgICBkYXRhYmFzZToKICAgICAgICAgIHR5cGU6ICJ7eyByZWNpcGUuZGF0YWJhc2UgfX0iCg=="
+   },
+   {
+    "path": "src",
+    "mode": 511,
+    "content": "link:../home"
+   }
+  ],
+  "home": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources/.leases",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/in-use.lck",
+    "mode": 384,
+    "content": ""
+   },
+   {
+    "path": ".local/share/lando/managed-files",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>/generation",
+    "mode": 384,
+    "content": "<UUIDv4>\n"
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>/staging",
+    "mode": 448,
+    "content": null
+   }
+  ]
+ },
+ "hugo/home/read-only": {
+  "argv": [
+   "init",
+   "--recipe=hugo",
+   "--format=json"
+  ],
+  "code": 1,
+  "stdout": "{\"apiVersion\":\"v4\",\"command\":\"apps:init\",\"ok\":false,\"error\":{\"_tag\":\"RecipeInitCommitError\",\"message\":\"Recipe static publication failed (commit/io). Filesystem error: permission-denied. Published files were not rolled back.\",\"remediation\":\"Review the listed files and backups, resolve any conflict, then retry the command.\",\"reason\":\"io\",\"phase\":\"commit\",\"cause\":{\"reason\":\"io\",\"_tag\":\"ManagedFileTransactionError\",\"message\":\"Filesystem error: permission-denied.\",\"remediation\":\"Review the listed files and backups, resolve any conflict, then retry the command.\"}},\"warnings\":[],\"deprecations\":[]}\n",
+  "stderr": "",
+  "files": [
+   {
+    "path": ".",
+    "mode": 365,
+    "content": null
+   }
+  ],
+  "home": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources/.leases",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/in-use.lck",
+    "mode": 384,
+    "content": ""
+   },
+   {
+    "path": ".local/share/lando/managed-files",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>/staging",
+    "mode": 448,
+    "content": null
+   }
+  ]
+ },
+ "empty/home/existing-landofile": {
+  "argv": [
+   "init",
+   "--recipe=empty",
+   "--format=json"
+  ],
+  "code": 1,
+  "stdout": "{\"apiVersion\":\"v4\",\"command\":\"apps:init\",\"ok\":false,\"error\":{\"_tag\":\"InitTargetExistsError\",\"message\":\"Init target already has a Landofile: <CWD>/.lando.yml\",\"remediation\":\"Remove the existing Landofile or choose a different directory.\",\"path\":\"<CWD>/.lando.yml\"},\"warnings\":[],\"deprecations\":[]}\n",
+  "stderr": "",
+  "files": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".lando.yml",
+    "mode": 420,
+    "content": "bmFtZTogcHJlc2VydmUK"
+   }
+  ],
+  "home": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources/.leases",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/in-use.lck",
+    "mode": 384,
+    "content": ""
+   }
+  ]
+ },
+ "empty/home/empty-separated": {
+  "argv": [
+   "init",
+   "--recipe=empty",
+   "--name",
+   "",
+   "--format=json"
+  ],
+  "code": 2,
+  "stdout": "{\"apiVersion\":\"v4\",\"command\":\"apps:init\",\"ok\":false,\"error\":{\"_tag\":\"MalformedCliFlagValueError\",\"message\":\"--name has a malformed value.\",\"remediation\":\"Supply a non-empty value for --name.\",\"flag\":\"name\",\"issue\":\"empty\"},\"warnings\":[],\"deprecations\":[]}\n",
+  "stderr": "",
+  "files": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   }
+  ],
+  "home": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   }
+  ]
+ },
+ "empty/home/long-name": {
+  "argv": [
+   "init",
+   "--recipe=empty",
+   "--name",
+   "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+   "--format=json"
+  ],
+  "code": 1,
+  "stdout": "{\"apiVersion\":\"v4\",\"command\":\"apps:init\",\"ok\":false,\"error\":{\"_tag\":\"ManagedFileTransactionError\",\"message\":\"A filesystem operation failed during the managed-file transaction.\",\"remediation\":\"Review the listed files and backups, resolve any conflict, then retry the command.\",\"reason\":\"io\",\"phase\":\"inspect\",\"path\":\"\",\"detail\":\"Filesystem error: invalid-path.\"},\"warnings\":[],\"deprecations\":[]}\n",
+  "stderr": "",
+  "files": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   }
+  ],
+  "home": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources/.leases",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/in-use.lck",
+    "mode": 384,
+    "content": ""
+   }
+  ]
+ },
+ "empty/home/invalid-name": {
+  "argv": [
+   "init",
+   "--recipe=empty",
+   "--name",
+   "My Ünï App!!",
+   "--format=json"
+  ],
+  "code": 1,
+  "stdout": "{\"apiVersion\":\"v4\",\"command\":\"apps:init\",\"ok\":false,\"error\":{\"_tag\":\"PromptValidationError\",\"message\":\"Invalid value for prompt \\\"name\\\": App name must be lowercase kebab-case.\",\"remediation\":\"Update --answer name=<value> with a value that satisfies the recipe constraint.\",\"promptName\":\"name\",\"promptType\":\"text\",\"issue\":\"App name must be lowercase kebab-case.\"},\"warnings\":[],\"deprecations\":[]}\n",
+  "stderr": "",
+  "files": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   }
+  ],
+  "home": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources/.leases",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/in-use.lck",
+    "mode": 384,
+    "content": ""
+   }
+  ]
+ },
+ "rails/home/ignored-answer": {
+  "argv": [
+   "init",
+   "--recipe=rails",
+   "--answer",
+   "noequals",
+   "--format=json"
+  ],
+  "code": 0,
+  "stdout": "{\"apiVersion\":\"v4\",\"command\":\"apps:init\",\"ok\":true,\"result\":{\"appName\":\"work\",\"directory\":\"<CWD>\",\"answers\":{\"name\":\"work\",\"database\":\"postgres\"},\"messages\":[\"Run 'lando start' inside the new app directory to start the containers. Once Rails is installed, run 'lando rails server -b 0.0.0.0' to serve the app.\"],\"skippedScaffold\":[],\"preview\":{\"landofile\":\"# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\\nlando: \\\"^4\\\"\\nname: work\\nrecipe:\\n  id: rails\\n  options:\\n    database: postgres # postgres or sqlite\\n  producer:\\n    contentDigest: sha256:d56b7de996d46b0a98ab1d9550b4173c30f169d5b10d934b0fdd4e28edd23a77\\n    manifestVersion: 0.1.0\\n    packageName: \\\"@lando/recipe-rails\\\"\\n    recipeId: rails\\n    sourceKind: bundled\\n  version: 0.1.0\\nservices:\\n  cache:\\n    type: redis\\n  web:\\n    build:\\n      artifact:\\n        - \\\"apt-get update && apt-get install -y --no-install-recommends build-essential git libpq-dev libyaml-dev\\\"\\n        - \\\"gem install rails --no-document\\\"\\n    depends_on: [cache]\\n    environment:\\n      RAILS_LOG_TO_STDOUT: \\\"true\\\"\\n      REDIS_URL: \\\"{{ services.cache.connectionUrl }}\\\"\\n    framework: rails\\n    port: 3000\\n    routes:\\n      - hostname: \\\"{{ app.name }}.{{ router.defaultDomain }}\\\"\\n    type: ruby:3.3\\n    webroot: public\\ntooling:\\n  bundle:\\n    cmds: [bundle]\\n    description: \\\"Run Bundler inside the web service.\\\"\\n    service: web\\n    wrapper: true\\n  rails:\\n    cmds: [rails]\\n    description: \\\"Run the Rails CLI inside the web service.\\\"\\n    service: web\\n    wrapper: true\\n  rake:\\n    cmd: [\\\":ruby-local\\\", rake]\\n    description: \\\"Run Rake inside the web service.\\\"\\n    service: web\\n    wrapper: true\\n\\n# Edit the recipe options above to switch these entries on or off at the next start.\\n# Matching entries override the settings above them.\\nvariants:\\n  - when: '{{ eq(recipe.database, \\\"postgres\\\") }}'\\n    config:\\n      services:\\n        database:\\n          creds:\\n            database: app_development\\n          type: postgres\\n        web:\\n          depends_on: [database, cache]\\n          environment:\\n            PGHOST: database\\n            PGPASSWORD: \\\"{{ services.database.creds.password }}\\\"\\n            PGPORT: \\\"{{ services.database.port }}\\\"\\n            PGUSER: \\\"{{ services.database.creds.user }}\\\"\\n  - when: '{{ eq(recipe.database, \\\"sqlite\\\") }}'\\n    config:\\n      services:\\n        web:\\n          appMount:\\n            target: /app\\n          sqlite:\\n            path: storage/development.sqlite3\\n\",\"outputs\":[{\"destination\":\".lando.yml\",\"mode\":420,\"digest\":\"sha256:d3ab31582b702951bcac4372426736f11f930740414b4d2b7c2348bd2045ff46\",\"bytes\":2109},{\"destination\":\"Gemfile\",\"mode\":420,\"digest\":\"sha256:2626800dfc7a9e4fdff7441d002834a4d510dc727c23f3100c3a7b07e77e764d\",\"bytes\":30}],\"messages\":[\"Run 'lando start' inside the new app directory to start the containers. Once Rails is installed, run 'lando rails server -b 0.0.0.0' to serve the app.\"],\"conflicts\":[],\"skippedScaffold\":[]},\"receipt\":{\"id\":\"<UUIDv4>\",\"written\":[\".lando.yml\",\"Gemfile\"],\"removed\":[],\"backups\":[],\"created\":[{\"path\":\".lando.yml\",\"digest\":\"d3ab31582b702951bcac4372426736f11f930740414b4d2b7c2348bd2045ff46\",\"mode\":420},{\"path\":\"Gemfile\",\"digest\":\"2626800dfc7a9e4fdff7441d002834a4d510dc727c23f3100c3a7b07e77e764d\",\"mode\":420}]}},\"warnings\":[],\"deprecations\":[]}\n",
+  "stderr": "",
+  "files": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".lando.yml",
+    "mode": 420,
+    "content": "IyB5YW1sLWxhbmd1YWdlLXNlcnZlcjogJHNjaGVtYT1odHRwczovL2xhbmRvLmdpdGh1Yi5pby92NC1wcmV2aWV3L3NjaGVtYXMvbGFuZG9maWxlLnNjaGVtYS5qc29uCmxhbmRvOiAiXjQiCm5hbWU6IHdvcmsKcmVjaXBlOgogIGlkOiByYWlscwogIG9wdGlvbnM6CiAgICBkYXRhYmFzZTogcG9zdGdyZXMgIyBwb3N0Z3JlcyBvciBzcWxpdGUKICBwcm9kdWNlcjoKICAgIGNvbnRlbnREaWdlc3Q6IHNoYTI1NjpkNTZiN2RlOTk2ZDQ2YjBhOThhYjFkOTU1MGI0MTczYzMwZjE2OWQ1YjEwZDkzNGIwZmRkNGUyOGVkZDIzYTc3CiAgICBtYW5pZmVzdFZlcnNpb246IDAuMS4wCiAgICBwYWNrYWdlTmFtZTogIkBsYW5kby9yZWNpcGUtcmFpbHMiCiAgICByZWNpcGVJZDogcmFpbHMKICAgIHNvdXJjZUtpbmQ6IGJ1bmRsZWQKICB2ZXJzaW9uOiAwLjEuMApzZXJ2aWNlczoKICBjYWNoZToKICAgIHR5cGU6IHJlZGlzCiAgd2ViOgogICAgYnVpbGQ6CiAgICAgIGFydGlmYWN0OgogICAgICAgIC0gImFwdC1nZXQgdXBkYXRlICYmIGFwdC1nZXQgaW5zdGFsbCAteSAtLW5vLWluc3RhbGwtcmVjb21tZW5kcyBidWlsZC1lc3NlbnRpYWwgZ2l0IGxpYnBxLWRldiBsaWJ5YW1sLWRldiIKICAgICAgICAtICJnZW0gaW5zdGFsbCByYWlscyAtLW5vLWRvY3VtZW50IgogICAgZGVwZW5kc19vbjogW2NhY2hlXQogICAgZW52aXJvbm1lbnQ6CiAgICAgIFJBSUxTX0xPR19UT19TVERPVVQ6ICJ0cnVlIgogICAgICBSRURJU19VUkw6ICJ7eyBzZXJ2aWNlcy5jYWNoZS5jb25uZWN0aW9uVXJsIH19IgogICAgZnJhbWV3b3JrOiByYWlscwogICAgcG9ydDogMzAwMAogICAgcm91dGVzOgogICAgICAtIGhvc3RuYW1lOiAie3sgYXBwLm5hbWUgfX0ue3sgcm91dGVyLmRlZmF1bHREb21haW4gfX0iCiAgICB0eXBlOiBydWJ5OjMuMwogICAgd2Vicm9vdDogcHVibGljCnRvb2xpbmc6CiAgYnVuZGxlOgogICAgY21kczogW2J1bmRsZV0KICAgIGRlc2NyaXB0aW9uOiAiUnVuIEJ1bmRsZXIgaW5zaWRlIHRoZSB3ZWIgc2VydmljZS4iCiAgICBzZXJ2aWNlOiB3ZWIKICAgIHdyYXBwZXI6IHRydWUKICByYWlsczoKICAgIGNtZHM6IFtyYWlsc10KICAgIGRlc2NyaXB0aW9uOiAiUnVuIHRoZSBSYWlscyBDTEkgaW5zaWRlIHRoZSB3ZWIgc2VydmljZS4iCiAgICBzZXJ2aWNlOiB3ZWIKICAgIHdyYXBwZXI6IHRydWUKICByYWtlOgogICAgY21kOiBbIjpydWJ5LWxvY2FsIiwgcmFrZV0KICAgIGRlc2NyaXB0aW9uOiAiUnVuIFJha2UgaW5zaWRlIHRoZSB3ZWIgc2VydmljZS4iCiAgICBzZXJ2aWNlOiB3ZWIKICAgIHdyYXBwZXI6IHRydWUKCiMgRWRpdCB0aGUgcmVjaXBlIG9wdGlvbnMgYWJvdmUgdG8gc3dpdGNoIHRoZXNlIGVudHJpZXMgb24gb3Igb2ZmIGF0IHRoZSBuZXh0IHN0YXJ0LgojIE1hdGNoaW5nIGVudHJpZXMgb3ZlcnJpZGUgdGhlIHNldHRpbmdzIGFib3ZlIHRoZW0uCnZhcmlhbnRzOgogIC0gd2hlbjogJ3t7IGVxKHJlY2lwZS5kYXRhYmFzZSwgInBvc3RncmVzIikgfX0nCiAgICBjb25maWc6CiAgICAgIHNlcnZpY2VzOgogICAgICAgIGRhdGFiYXNlOgogICAgICAgICAgY3JlZHM6CiAgICAgICAgICAgIGRhdGFiYXNlOiBhcHBfZGV2ZWxvcG1lbnQKICAgICAgICAgIHR5cGU6IHBvc3RncmVzCiAgICAgICAgd2ViOgogICAgICAgICAgZGVwZW5kc19vbjogW2RhdGFiYXNlLCBjYWNoZV0KICAgICAgICAgIGVudmlyb25tZW50OgogICAgICAgICAgICBQR0hPU1Q6IGRhdGFiYXNlCiAgICAgICAgICAgIFBHUEFTU1dPUkQ6ICJ7eyBzZXJ2aWNlcy5kYXRhYmFzZS5jcmVkcy5wYXNzd29yZCB9fSIKICAgICAgICAgICAgUEdQT1JUOiAie3sgc2VydmljZXMuZGF0YWJhc2UucG9ydCB9fSIKICAgICAgICAgICAgUEdVU0VSOiAie3sgc2VydmljZXMuZGF0YWJhc2UuY3JlZHMudXNlciB9fSIKICAtIHdoZW46ICd7eyBlcShyZWNpcGUuZGF0YWJhc2UsICJzcWxpdGUiKSB9fScKICAgIGNvbmZpZzoKICAgICAgc2VydmljZXM6CiAgICAgICAgd2ViOgogICAgICAgICAgYXBwTW91bnQ6CiAgICAgICAgICAgIHRhcmdldDogL2FwcAogICAgICAgICAgc3FsaXRlOgogICAgICAgICAgICBwYXRoOiBzdG9yYWdlL2RldmVsb3BtZW50LnNxbGl0ZTMK"
+   },
+   {
+    "path": "Gemfile",
+    "mode": 420,
+    "content": "c291cmNlICJodHRwczovL3J1YnlnZW1zLm9yZyIK"
+   }
+  ],
+  "home": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources/.leases",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/in-use.lck",
+    "mode": 384,
+    "content": ""
+   },
+   {
+    "path": ".local/share/lando/managed-files",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>/generation",
+    "mode": 384,
+    "content": "<UUIDv4>\n"
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>/staging",
+    "mode": 448,
+    "content": null
+   }
+  ]
+ },
+ "hugo/home/unattended": {
+  "argv": [
+   "init",
+   "--recipe=hugo",
+   "--no-interactive",
+   "--format=json"
+  ],
+  "code": 0,
+  "stdout": "{\"apiVersion\":\"v4\",\"command\":\"apps:init\",\"ok\":true,\"result\":{\"appName\":\"work\",\"directory\":\"<CWD>\",\"answers\":{\"name\":\"work\"},\"messages\":[\"Run 'lando start' inside the new app directory to serve the Hugo site.\"],\"skippedScaffold\":[],\"preview\":{\"landofile\":\"# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\\nlando: \\\"^4\\\"\\nname: work\\nprimary: builder\\nrecipe:\\n  id: hugo\\n  options: {}\\n  producer:\\n    contentDigest: sha256:537ca547413144ee5021fa7ac01731482b0a75ea289a3b22403530acbae750c7\\n    manifestVersion: 0.1.0\\n    packageName: \\\"@lando/recipe-hugo\\\"\\n    recipeId: hugo\\n    sourceKind: bundled\\n  version: 0.1.0\\nservices:\\n  builder:\\n    build:\\n      artifact:\\n        - \\\"apt-get update && apt-get install -y --no-install-recommends ca-certificates curl tar gzip && rm -rf /var/lib/apt/lists/*\\\"\\n        - \\\"set -eu; case \\\\\\\"$(dpkg --print-architecture)\\\\\\\" in amd64) arch=amd64; checksum=0163f5c3deddac1f494a1629ddc40c65d18de9d5794facd98f7f96ac2c7d8957 ;; arm64) arch=arm64; checksum=c73eaba13738754b50de4d07606670d5c0cd2eaaf2057af657cec9efd3b01876 ;; *) printf '%s\\\\\\\\n' 'Unsupported Hugo Linux architecture' >&2; exit 1 ;; esac; archive=\\\\\\\"hugo_extended_0.167.0_linux-$arch.tar.gz\\\\\\\"; work=\\\\\\\"$(mktemp -d)\\\\\\\"; trap 'rm -rf \\\\\\\"$work\\\\\\\"' EXIT; curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 30 \\\\\\\"https://github.com/gohugoio/hugo/releases/download/v0.167.0/$archive\\\\\\\" -o \\\\\\\"$work/$archive\\\\\\\"; printf '%s  %s\\\\\\\\n' \\\\\\\"$checksum\\\\\\\" \\\\\\\"$work/$archive\\\\\\\" | sha256sum --check --strict -; tar -xzf \\\\\\\"$work/$archive\\\\\\\" -C \\\\\\\"$work\\\\\\\" hugo; install -m 0755 \\\\\\\"$work/hugo\\\\\\\" /usr/local/bin/hugo; hugo version\\\"\\n    command: \\\"hugo server --bind 0.0.0.0 --port {{ service.port }}\\\"\\n    port: 1313\\n    type: node:lts\\n  web:\\n    appMount:\\n      target: /app\\n    routes:\\n      - hostname: \\\"{{ app.name }}.{{ router.defaultDomain }}\\\"\\n    type: static:nginx\\n    webroot: public\\ntooling:\\n  hugo:\\n    cmds: [hugo]\\n    description: \\\"Run the Hugo CLI inside the builder service.\\\"\\n    service: builder\\n    wrapper: true\\n\",\"outputs\":[{\"destination\":\".lando.yml\",\"mode\":420,\"digest\":\"sha256:93fb371a73d047c28cfd602f7dd1fb84e2b2697173e77f0d5d8674ec813bf7e9\",\"bytes\":1863},{\"destination\":\"hugo.toml\",\"mode\":420,\"digest\":\"sha256:c5fda968fabc7794d483df508befaa17b09538d4c1544d5be25a0c176a54e9f0\",\"bytes\":46},{\"destination\":\"archetypes/default.md\",\"mode\":420,\"digest\":\"sha256:c78209decb618c9f0b524c66995449a163ae0d1d3f927fff6af141899c5f0821\",\"bytes\":105},{\"destination\":\"content/_index.md\",\"mode\":420,\"digest\":\"sha256:219cee088e2fc0196f68c7c4d76cb95feea92248987e217a11cd22f3eaf3cc09\",\"bytes\":114},{\"destination\":\"layouts/baseof.html\",\"mode\":420,\"digest\":\"sha256:9585224c304fe84a2a8b26f54a97492156b70ebdf7a101578e1a004df4f302c5\",\"bytes\":364},{\"destination\":\"layouts/home.html\",\"mode\":420,\"digest\":\"sha256:bcf5559d19460a30e9762244abfe521ccbf66f79fd165f410ee895ed6aaacd0d\",\"bytes\":5849},{\"destination\":\"layouts/single.html\",\"mode\":420,\"digest\":\"sha256:1fe36015540869e211b39b3d6f94a0edf43216ec293fcebeee725de4162a1202\",\"bytes\":92},{\"destination\":\"layouts/list.html\",\"mode\":420,\"digest\":\"sha256:4366001fc30f64988b9250fb917f4b786ecf89bca6a7286ca91e07c31e5d09ad\",\"bytes\":165}],\"messages\":[\"Run 'lando start' inside the new app directory to serve the Hugo site.\"],\"conflicts\":[],\"skippedScaffold\":[]},\"receipt\":{\"id\":\"<UUIDv4>\",\"written\":[\".lando.yml\",\"archetypes/default.md\",\"content/_index.md\",\"hugo.toml\",\"layouts/baseof.html\",\"layouts/home.html\",\"layouts/list.html\",\"layouts/single.html\"],\"removed\":[],\"backups\":[],\"created\":[{\"path\":\".lando.yml\",\"digest\":\"93fb371a73d047c28cfd602f7dd1fb84e2b2697173e77f0d5d8674ec813bf7e9\",\"mode\":420},{\"path\":\"archetypes/default.md\",\"digest\":\"c78209decb618c9f0b524c66995449a163ae0d1d3f927fff6af141899c5f0821\",\"mode\":420},{\"path\":\"content/_index.md\",\"digest\":\"219cee088e2fc0196f68c7c4d76cb95feea92248987e217a11cd22f3eaf3cc09\",\"mode\":420},{\"path\":\"hugo.toml\",\"digest\":\"c5fda968fabc7794d483df508befaa17b09538d4c1544d5be25a0c176a54e9f0\",\"mode\":420},{\"path\":\"layouts/baseof.html\",\"digest\":\"9585224c304fe84a2a8b26f54a97492156b70ebdf7a101578e1a004df4f302c5\",\"mode\":420},{\"path\":\"layouts/home.html\",\"digest\":\"bcf5559d19460a30e9762244abfe521ccbf66f79fd165f410ee895ed6aaacd0d\",\"mode\":420},{\"path\":\"layouts/list.html\",\"digest\":\"4366001fc30f64988b9250fb917f4b786ecf89bca6a7286ca91e07c31e5d09ad\",\"mode\":420},{\"path\":\"layouts/single.html\",\"digest\":\"1fe36015540869e211b39b3d6f94a0edf43216ec293fcebeee725de4162a1202\",\"mode\":420}]}},\"warnings\":[],\"deprecations\":[]}\n",
+  "stderr": "",
+  "files": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".lando.yml",
+    "mode": 420,
+    "content": "IyB5YW1sLWxhbmd1YWdlLXNlcnZlcjogJHNjaGVtYT1odHRwczovL2xhbmRvLmdpdGh1Yi5pby92NC1wcmV2aWV3L3NjaGVtYXMvbGFuZG9maWxlLnNjaGVtYS5qc29uCmxhbmRvOiAiXjQiCm5hbWU6IHdvcmsKcHJpbWFyeTogYnVpbGRlcgpyZWNpcGU6CiAgaWQ6IGh1Z28KICBvcHRpb25zOiB7fQogIHByb2R1Y2VyOgogICAgY29udGVudERpZ2VzdDogc2hhMjU2OjUzN2NhNTQ3NDEzMTQ0ZWU1MDIxZmE3YWMwMTczMTQ4MmIwYTc1ZWEyODlhM2IyMjQwMzUzMGFjYmFlNzUwYzcKICAgIG1hbmlmZXN0VmVyc2lvbjogMC4xLjAKICAgIHBhY2thZ2VOYW1lOiAiQGxhbmRvL3JlY2lwZS1odWdvIgogICAgcmVjaXBlSWQ6IGh1Z28KICAgIHNvdXJjZUtpbmQ6IGJ1bmRsZWQKICB2ZXJzaW9uOiAwLjEuMApzZXJ2aWNlczoKICBidWlsZGVyOgogICAgYnVpbGQ6CiAgICAgIGFydGlmYWN0OgogICAgICAgIC0gImFwdC1nZXQgdXBkYXRlICYmIGFwdC1nZXQgaW5zdGFsbCAteSAtLW5vLWluc3RhbGwtcmVjb21tZW5kcyBjYS1jZXJ0aWZpY2F0ZXMgY3VybCB0YXIgZ3ppcCAmJiBybSAtcmYgL3Zhci9saWIvYXB0L2xpc3RzLyoiCiAgICAgICAgLSAic2V0IC1ldTsgY2FzZSBcIiQoZHBrZyAtLXByaW50LWFyY2hpdGVjdHVyZSlcIiBpbiBhbWQ2NCkgYXJjaD1hbWQ2NDsgY2hlY2tzdW09MDE2M2Y1YzNkZWRkYWMxZjQ5NGExNjI5ZGRjNDBjNjVkMThkZTlkNTc5NGZhY2Q5OGY3Zjk2YWMyYzdkODk1NyA7OyBhcm02NCkgYXJjaD1hcm02NDsgY2hlY2tzdW09YzczZWFiYTEzNzM4NzU0YjUwZGU0ZDA3NjA2NjcwZDVjMGNkMmVhYWYyMDU3YWY2NTdjZWM5ZWZkM2IwMTg3NiA7OyAqKSBwcmludGYgJyVzXFxuJyAnVW5zdXBwb3J0ZWQgSHVnbyBMaW51eCBhcmNoaXRlY3R1cmUnID4mMjsgZXhpdCAxIDs7IGVzYWM7IGFyY2hpdmU9XCJodWdvX2V4dGVuZGVkXzAuMTY3LjBfbGludXgtJGFyY2gudGFyLmd6XCI7IHdvcms9XCIkKG1rdGVtcCAtZClcIjsgdHJhcCAncm0gLXJmIFwiJHdvcmtcIicgRVhJVDsgY3VybCAtLWZhaWwgLS1zaWxlbnQgLS1zaG93LWVycm9yIC0tbG9jYXRpb24gLS1wcm90byAnPWh0dHBzJyAtLXRsc3YxLjIgLS1yZXRyeSAzIC0tcmV0cnktYWxsLWVycm9ycyAtLWNvbm5lY3QtdGltZW91dCAzMCAtLXNwZWVkLWxpbWl0IDEwMjQgLS1zcGVlZC10aW1lIDMwIFwiaHR0cHM6Ly9naXRodWIuY29tL2dvaHVnb2lvL2h1Z28vcmVsZWFzZXMvZG93bmxvYWQvdjAuMTY3LjAvJGFyY2hpdmVcIiAtbyBcIiR3b3JrLyRhcmNoaXZlXCI7IHByaW50ZiAnJXMgICVzXFxuJyBcIiRjaGVja3N1bVwiIFwiJHdvcmsvJGFyY2hpdmVcIiB8IHNoYTI1NnN1bSAtLWNoZWNrIC0tc3RyaWN0IC07IHRhciAteHpmIFwiJHdvcmsvJGFyY2hpdmVcIiAtQyBcIiR3b3JrXCIgaHVnbzsgaW5zdGFsbCAtbSAwNzU1IFwiJHdvcmsvaHVnb1wiIC91c3IvbG9jYWwvYmluL2h1Z287IGh1Z28gdmVyc2lvbiIKICAgIGNvbW1hbmQ6ICJodWdvIHNlcnZlciAtLWJpbmQgMC4wLjAuMCAtLXBvcnQge3sgc2VydmljZS5wb3J0IH19IgogICAgcG9ydDogMTMxMwogICAgdHlwZTogbm9kZTpsdHMKICB3ZWI6CiAgICBhcHBNb3VudDoKICAgICAgdGFyZ2V0OiAvYXBwCiAgICByb3V0ZXM6CiAgICAgIC0gaG9zdG5hbWU6ICJ7eyBhcHAubmFtZSB9fS57eyByb3V0ZXIuZGVmYXVsdERvbWFpbiB9fSIKICAgIHR5cGU6IHN0YXRpYzpuZ2lueAogICAgd2Vicm9vdDogcHVibGljCnRvb2xpbmc6CiAgaHVnbzoKICAgIGNtZHM6IFtodWdvXQogICAgZGVzY3JpcHRpb246ICJSdW4gdGhlIEh1Z28gQ0xJIGluc2lkZSB0aGUgYnVpbGRlciBzZXJ2aWNlLiIKICAgIHNlcnZpY2U6IGJ1aWxkZXIKICAgIHdyYXBwZXI6IHRydWUK"
+   },
+   {
+    "path": "archetypes",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": "archetypes/default.md",
+    "mode": 420,
+    "content": "KysrCnRpdGxlID0gJ3t7IHJlcGxhY2UgLkZpbGUuQ29udGVudEJhc2VOYW1lICItIiAiICIgfCB0aXRsZSB9fScKZGF0ZSA9ICd7eyAuRGF0ZSB9fScKZHJhZnQgPSBmYWxzZQorKysK"
+   },
+   {
+    "path": "content",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": "content/_index.md",
+    "mode": 420,
+    "content": "KysrCnRpdGxlID0gJ1dlbGNvbWUnCisrKwoKWW91ciBIdWdvIHNpdGUgaXMgcmVhZHkuIEFkZCB5b3VyIGZpcnN0IHBvc3Q6CgpgbGFuZG8gaHVnbyBuZXcgY29udGVudCBwb3N0cy9oZWxsby5tZGAK"
+   },
+   {
+    "path": "hugo.toml",
+    "mode": 420,
+    "content": "YmFzZVVSTCA9ICcvJwpsb2NhbGUgPSAnZW4tdXMnCnRpdGxlID0gJ3dvcmsnCg=="
+   },
+   {
+    "path": "layouts",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": "layouts/baseof.html",
+    "mode": 420,
+    "content": "PCFkb2N0eXBlIGh0bWw+CjxodG1sIGxhbmc9Int7IHNpdGUuTGFuZ3VhZ2UuTG9jYWxlIH19Ij4KPGhlYWQ+CiAgPG1ldGEgY2hhcnNldD0idXRmLTgiPgogIDxtZXRhIG5hbWU9InZpZXdwb3J0IiBjb250ZW50PSJ3aWR0aD1kZXZpY2Utd2lkdGgsIGluaXRpYWwtc2NhbGU9MSI+CiAgPHRpdGxlPnt7IC5UaXRsZSB9fSB8IHt7IHNpdGUuVGl0bGUgfX08L3RpdGxlPgo8L2hlYWQ+Cjxib2R5PgogIDxoZWFkZXI+PGEgaHJlZj0ie3sgc2l0ZS5Ib21lLlJlbFBlcm1hbGluayB9fSI+e3sgc2l0ZS5UaXRsZSB9fTwvYT48L2hlYWRlcj4KICA8bWFpbj57eyBibG9jayAibWFpbiIgLiB9fXt7IGVuZCB9fTwvbWFpbj4KPC9ib2R5Pgo8L2h0bWw+Cg=="
+   },
+   {
+    "path": "layouts/home.html",
+    "mode": 420,
+    "content": "PCFkb2N0eXBlIGh0bWw+CjxodG1sIGxhbmc9Int7IHNpdGUuTGFuZ3VhZ2UuTG9jYWxlIH19Ij4KPGhlYWQ+CiAgPG1ldGEgY2hhcnNldD0idXRmLTgiPgogIDxtZXRhIG5hbWU9InZpZXdwb3J0IiBjb250ZW50PSJ3aWR0aD1kZXZpY2Utd2lkdGgsIGluaXRpYWwtc2NhbGU9MSI+CiAgPHRpdGxlPnt7IC5UaXRsZSB9fSB8IHt7IHNpdGUuVGl0bGUgfX08L3RpdGxlPgogIDxzdHlsZT4KICAgIDpyb290IHsKICAgICAgY29sb3Itc2NoZW1lOiBsaWdodCBkYXJrOwogICAgICAtLXBhcGVyOiBoc2woMjI0IDE5JSA5NyUpOwogICAgICAtLWluazogaHNsKDIyNCAxNCUgMTYlKTsKICAgICAgLS10ZXh0OiBoc2woMjI0IDclIDM2JSk7CiAgICAgIC0tcGluazogI2RmNDA5MDsKICAgICAgLS1hY2NlbnQ6IGNvbG9yLW1peChpbiBzcmdiLCB2YXIoLS1waW5rKSA3MCUsIHZhcigtLWluaykpOwogICAgICAtLXJ1bGU6IDFweCBzb2xpZCBjb2xvci1taXgoaW4gc3JnYiwgdmFyKC0taW5rKSAxOCUsIHRyYW5zcGFyZW50KTsKICAgICAgc2Nyb2xsYmFyLWNvbG9yOiB2YXIoLS10ZXh0KSB2YXIoLS1wYXBlcik7CiAgICB9CiAgICBAbWVkaWEgKHByZWZlcnMtY29sb3Itc2NoZW1lOiBkYXJrKSB7CiAgICAgIDpyb290IHsgLS1wYXBlcjogIzBmMTcyYTsgLS1pbms6IGhzbCgyMjQgMjAlIDk0JSk7IC0tdGV4dDogaHNsKDIyNCA2JSA3NyUpOyB9CiAgICB9CiAgICA6OnNlbGVjdGlvbiB7IGNvbG9yOiB2YXIoLS1pbmspOyBiYWNrZ3JvdW5kOiBjb2xvci1taXgoaW4gc3JnYiwgdmFyKC0tcGluaykgMjUlLCB2YXIoLS1wYXBlcikpOyB9CiAgICBib2R5IHsKICAgICAgYm94LXNpemluZzogYm9yZGVyLWJveDsgbWluLWhlaWdodDogMTAwZHZoOyBtYXJnaW46IDA7IHBhZGRpbmc6IDJyZW0gMS41cmVtOwogICAgICBkaXNwbGF5OiBncmlkOyBwbGFjZS1pdGVtczogY2VudGVyOyBiYWNrZ3JvdW5kOiB2YXIoLS1wYXBlcik7IGNvbG9yOiB2YXIoLS10ZXh0KTsKICAgICAgZm9udDogMS4xMjVyZW0vMS42IHVpLXNhbnMtc2VyaWYsIHN5c3RlbS11aSwgc2Fucy1zZXJpZjsgb3ZlcmZsb3ctd3JhcDogYW55d2hlcmU7CiAgICB9CiAgICBtYWluIHsgd2lkdGg6IG1pbigxMDAlLCAzOHJlbSk7IG1pbi13aWR0aDogMDsgfQogICAgaGVhZGVyIHsgbWF4LXdpZHRoOiAzOHJlbTsgbWFyZ2luLWlubGluZTogYXV0bzsgdGV4dC1hbGlnbjogY2VudGVyOyB0ZXh0LXdyYXA6IGJhbGFuY2U7IH0KICAgIC5zY2VuZSB7IGRpc3BsYXk6IGJsb2NrOyB3aWR0aDogMTAwJTsgZmlsbDogdmFyKC0taW5rKTsgbWFyZ2luLWlubGluZTogYXV0bzsgfQogICAgQG1lZGlhIChwcmVmZXJzLXJlZHVjZWQtbW90aW9uOiBuby1wcmVmZXJlbmNlKSB7CiAgICAgIC5hcnJpdmUgeyBhbmltYXRpb246IGFycml2ZSAuNnMgZWFzZS1vdXQ7IH0KICAgICAgQGtleWZyYW1lcyBhcnJpdmUgeyBmcm9tIHsgdHJhbnNmb3JtOiB0cmFuc2xhdGUoLTE4cHgsIDhweCk7IH0gfQogICAgfQogICAgcCB7IG1hcmdpbjogMDsgdGV4dC13cmFwOiBwcmV0dHk7IH0KICAgIC5zdGF0dXMgeyBtYXJnaW4tdG9wOiAuNXJlbTsgZm9udC13ZWlnaHQ6IDYwMDsgZm9udC12YXJpYW50LW51bWVyaWM6IHRhYnVsYXItbnVtczsgfQogICAgaDEsIGgyLCBzdHJvbmcgeyBjb2xvcjogdmFyKC0taW5rKTsgfQogICAgaDEsIGgyIHsgbGluZS1oZWlnaHQ6IDEuMjsgdGV4dC13cmFwOiBiYWxhbmNlOyB9CiAgICBoMSB7IG1hcmdpbjogLjVyZW0gMCAxcmVtOyBmb250LXNpemU6IGNsYW1wKDJyZW0sIDh2dywgM3JlbSk7IGxldHRlci1zcGFjaW5nOiAtLjA0ZW07IH0KICAgIGgyIHsgbWFyZ2luOiAwIDAgMXJlbTsgZm9udC1zaXplOiAxLjVyZW07IGxldHRlci1zcGFjaW5nOiAtLjAyZW07IH0KICAgIHNlY3Rpb24geyBtYXJnaW4tdG9wOiAxLjVyZW07IHBhZGRpbmctdG9wOiAxLjVyZW07IGJvcmRlci10b3A6IHZhcigtLXJ1bGUpOyB9CiAgICBjb2RlIHsgZGlzcGxheTogaW5saW5lLWJsb2NrOyBtYXgtd2lkdGg6IDEwMCU7IGZvbnQ6IDcwMCAxLjEyNXJlbS8xLjYgdWktbW9ub3NwYWNlLCBtb25vc3BhY2U7IGNvbG9yOiB2YXIoLS1hY2NlbnQpOyB9CiAgICBhIHsgY29sb3I6IHZhcigtLWFjY2VudCk7IHRleHQtdW5kZXJsaW5lLW9mZnNldDogLjJlbTsgfQogICAgYTpob3ZlciB7IGNvbG9yOiB2YXIoLS1pbmspOyB9CiAgICBhOmFjdGl2ZSB7IHRleHQtZGVjb3JhdGlvbi10aGlja25lc3M6IC4xNmVtOyB9CiAgICBhOmZvY3VzLXZpc2libGUgeyBvdXRsaW5lOiAzcHggc29saWQgdmFyKC0tYWNjZW50KTsgb3V0bGluZS1vZmZzZXQ6IDNweDsgfQogICAgc2VjdGlvbiBhIHsgZGlzcGxheTogYmxvY2s7IHdpZHRoOiBmaXQtY29udGVudDsgbWluLXdpZHRoOiA0NHB4OyBtaW4taGVpZ2h0OiA0NHB4OyBib3gtc2l6aW5nOiBib3JkZXItYm94OyBwYWRkaW5nLWJsb2NrOiAuNXJlbTsgfQogICAgc2VjdGlvbiBhICsgYSwgc2VjdGlvbiBsaSArIGxpIHsgbWFyZ2luLXRvcDogLjVyZW07IH0KICAgIEBtZWRpYSAobWF4LXdpZHRoOiAzOHJlbSkgeyBib2R5IHsgcGFkZGluZy1pbmxpbmU6IDFyZW07IGZvbnQtc2l6ZTogMS4wNjI1cmVtOyB9IH0KICAgIHVsIHsgcGFkZGluZy1sZWZ0OiAxLjVyZW07IG1hcmdpbjogMDsgfQogICAgQG1lZGlhIChtYXgtd2lkdGg6IDM4cmVtKSB7IGhlYWRlciBjb2RlIHsgZGlzcGxheTogaW5saW5lOyB9IH0KICAgIEBtZWRpYSAobWF4LWhlaWdodDogMzJyZW0pIHsKICAgICAgYm9keSB7IHBhZGRpbmctYmxvY2s6IDFyZW07IH0KICAgICAgLnNjZW5lIHsgbWF4LXdpZHRoOiAxNnJlbTsgfQogICAgICAuc3RhdHVzIHsgbWFyZ2luLXRvcDogMDsgfQogICAgICBoMSB7IGZvbnQtc2l6ZTogMnJlbTsgbWFyZ2luLWJsb2NrOiAuNXJlbTsgfQogICAgICBoMiB7IG1hcmdpbi1ib3R0b206IC41cmVtOyB9CiAgICAgIHNlY3Rpb24geyBtYXJnaW4tdG9wOiAxcmVtOyBwYWRkaW5nLXRvcDogMXJlbTsgfQogICAgfQogIDwvc3R5bGU+CjwvaGVhZD4KPGJvZHk+CiAgPG1haW4+CiAgICA8aGVhZGVyPgogICAgICA8c3ZnIGNsYXNzPSJzY2VuZSIgdmlld0JveD0iMCAwIDY0MCAyNTYiIGFyaWEtaGlkZGVuPSJ0cnVlIj4KICAgICAgPGcgdHJhbnNmb3JtPSJyb3RhdGUoLTEyIDMyMCAxMjgpIj4KICAgICAgICA8ZyBzdHJva2U9ImN1cnJlbnRDb2xvciIgZmlsbD0ibm9uZSIgc3Ryb2tlLW9wYWNpdHk9Ii41NSIgc3Ryb2tlLXdpZHRoPSIyIj4KICAgICAgICAgIDxwYXRoIGQ9Ik0yNCAxMjhhMjk2IDg4IDAgMCAxIDU5MiAwIiBzdHJva2UtZGFzaGFycmF5PSI2IDgiLz4KICAgICAgICAgIDxwYXRoIGQ9Ik0yNCAxMjhhMjk2IDg4IDAgMCAwIDU5MiAwIi8+CiAgICAgICAgPC9nPgogICAgICAgIDxjaXJjbGUgY3g9IjUwIiBjeT0iMTY0IiByPSIxMyIgc3Ryb2tlPSJ2YXIoLS1waW5rKSIgc3Ryb2tlLXdpZHRoPSIyIiBmaWxsPSJ2YXIoLS1wYXBlcikiLz4KICAgICAgICA8Y2lyY2xlIGN4PSI1MCIgY3k9IjE2NCIgcj0iNyIgZmlsbD0idmFyKC0tcGluaykiLz4KICAgICAgICA8Y2lyY2xlIGN4PSIzNzAiIGN5PSIyMTUiIHI9IjUiIGZpbGw9InZhcigtLXBpbmspIi8+CiAgICAgIDwvZz4KICAgICAgPHBhdGggdHJhbnNmb3JtPSJ0cmFuc2xhdGUoODMgNzkpIiBkPSJNMC0xNVEyLTIgMTMgMFEyIDIgMCAxNVEtMiAyLTEzIDBRLTItMiAwLTE1Ii8+CiAgICAgIDxwYXRoIGZpbGw9InZhcigtLXBpbmspIiB0cmFuc2Zvcm09InRyYW5zbGF0ZSgxMTIgNTcpIHNjYWxlKC42KSIgZD0iTTAtMTVRMi0yIDEzIDBRMiAyIDAgMTVRLTIgMi0xMyAwUS0yLTIgMC0xNSIvPgogICAgICA8cGF0aCB0cmFuc2Zvcm09InRyYW5zbGF0ZSg1NDEgMTk0KSBzY2FsZSguOCkiIGQ9Ik0wLTE1UTItMiAxMyAwUTIgMiAwIDE1US0yIDItMTMgMFEtMi0yIDAtMTUiLz4KICAgICAgPGcgdHJhbnNmb3JtPSJyb3RhdGUoLTEyIDMyMCAxMjgpIj4KICAgICAgICA8cGF0aCBzdHJva2U9ImN1cnJlbnRDb2xvciIgc3Ryb2tlLXdpZHRoPSIyIiBkPSJNNDQgMTI4SDU5NiIvPgogICAgICAgIDxjaXJjbGUgY3g9IjExMyIgY3k9IjEyOCIgcj0iMTUiLz4KICAgICAgICA8Y2lyY2xlIGN4PSIxODciIGN5PSIxMjgiIHI9IjMyIi8+CiAgICAgICAgPHBhdGggZmlsbD0idmFyKC0tcGFwZXIpIiBkPSJNMTc0IDEwNWEyNiAyNiAwIDAgMCAyNiA0NnEtMzEgMC0yNi00NiIvPgogICAgICAgIDxjaXJjbGUgY3g9IjQ2NSIgY3k9IjEyOCIgcj0iNDIiIGZpbGw9InZhcigtLXBhcGVyKSIgc3Ryb2tlPSJ2YXIoLS1pbmspIiBzdHJva2Utd2lkdGg9IjUiLz4KICAgICAgICA8cGF0aCBkPSJNNDY1IDg2YTQyIDQyIDAgMCAxIDAgODRxMjgtNDIgMC04NCIvPgogICAgICAgIDxwYXRoIGQ9Ik00MjUgMTQwUTQ3MiAxMjMgNTA4IDEyMyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ2YXIoLS1waW5rKSIgc3Ryb2tlLXdpZHRoPSI2Ii8+CiAgICAgICAgPGNpcmNsZSBjeD0iNTU0IiBjeT0iMTI4IiByPSIxMiIgZmlsbD0idmFyKC0tcGluaykiLz4KICAgICAgPC9nPgogICAgICA8ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgyNDkuNzUgNTcuNzUpIj4KICAgICAgICA8ZyBjbGFzcz0icGxhbmV0IGFycml2ZSI+CiAgICAgICAgICA8Y2lyY2xlIGN4PSI3MC4yNSIgY3k9IjcwLjI1IiByPSI3MC4yNSIgZmlsbD0idmFyKC0tcGFwZXIpIi8+CiAgICAgICAgICA8cGF0aCBmaWxsPSJ2YXIoLS1waW5rKSIgZD0iTTcwLjI1LDBBNzAuMjUsNzAuMjUsMCwxLDAsMTQwLjUsNzAuMjUsNzAuMzQsNzAuMzQsMCwwLDAsNzAuMjUsMFptMCw4LjkyYTYxLjM2LDYxLjM2LDAsMCwxLDU3LjQ2LDM5Ljg1Yy00LjUzLTIuNjktMTMuNDktMy41NC0yNS0yLjU4LTEuMjYuMS0yLjcyLDEsLjA2LDEuMjEsMy4zLjI0LDguMjIsMS4zMSw5LjYsNC4xMiwyLjY4LDUuNDctNy41Myw5LTExLDEwLjc4djBjLS4xMS0uNDQtLjIzLS44OC0uMzYtMS4zM0EzMi4xMSwzMi4xMSwwLDEsMCwzOS40NCw3OS4xMmMuMTMuNDQuMjcuODcuNDIsMS4zMWwwLDBjLTMuODMuMzYtMTQuMzMsMi45LTE1LTMuMTUtLjM2LTMuMTEsMy4xOS02LjY3LDUuODQtOC42NiwyLjIzLTEuNjcuNTItMS42NC0uNi0xQzE5Ljc1LDczLDEyLjYyLDc4LjYyLDEwLjM0LDgzLjM2QTYxLjMyLDYxLjMyLDAsMCwxLDcwLjI1LDguOTJabTAsMTIyLjY2QTYxLjM0LDYxLjM0LDAsMCwxLDEyLjYxLDkxLjI1YzUuNjQsMy41MiwxOC42Miw0LDM0Ljk0LDEuNTRBMzIuMTIsMzIuMTIsMCwwLDAsMTAxLjYzLDc2LjljMTQuOTEtNi42OSwyNS41LTE0LDI4LjQ4LTIwYTYxLjM0LDYxLjM0LDAsMCwxLTU5Ljg2LDc0LjY5WiIvPgogICAgICAgIDwvZz4KICAgICAgPC9nPgogICAgPC9zdmc+CiAgICAgIDxwIGNsYXNzPSJzdGF0dXMiPkh1Z28gwrcge3sgc2l0ZS5UaXRsZSB9fTwvcD4KICAgICAgPGgxPnt7IC5UaXRsZSB9fTwvaDE+CiAgICAgIHt7IC5Db250ZW50IH19CiAgICA8L2hlYWRlcj4KICAgIDxzZWN0aW9uPgogICAgICA8aDI+RWRpdCB5b3VyIGhvbWUgcGFnZTwvaDI+CiAgICAgIDxwPkNoYW5nZSA8Y29kZT5jb250ZW50L19pbmRleC5tZDwvY29kZT4gdG8gbWFrZSB0aGlzIHBhZ2UgeW91cnMuPC9wPgogICAgPC9zZWN0aW9uPgogICAge3sgaWYgc2l0ZS5SZWd1bGFyUGFnZXMgfX0KICAgIDxzZWN0aW9uPgogICAgICA8aDI+UGFnZXM8L2gyPgogICAgICA8dWw+CiAgICAgICAge3sgcmFuZ2Ugc2l0ZS5SZWd1bGFyUGFnZXMgfX0KICAgICAgICA8bGk+PGEgaHJlZj0ie3sgLlJlbFBlcm1hbGluayB9fSI+e3sgLlRpdGxlIH19PC9hPjwvbGk+CiAgICAgICAge3sgZW5kIH19CiAgICAgIDwvdWw+CiAgICA8L3NlY3Rpb24+CiAgICB7eyBlbmQgfX0KICA8L21haW4+CjwvYm9keT4KPC9odG1sPgo="
+   },
+   {
+    "path": "layouts/list.html",
+    "mode": 420,
+    "content": "e3sgZGVmaW5lICJtYWluIiB9fQo8aDE+e3sgLlRpdGxlIH19PC9oMT4Ke3sgLkNvbnRlbnQgfX0KPHVsPgp7eyByYW5nZSAuUGFnZXMgfX0KICA8bGk+PGEgaHJlZj0ie3sgLlJlbFBlcm1hbGluayB9fSI+e3sgLlRpdGxlIH19PC9hPjwvbGk+Cnt7IGVuZCB9fQo8L3VsPgp7eyBlbmQgfX0K"
+   },
+   {
+    "path": "layouts/single.html",
+    "mode": 420,
+    "content": "e3sgZGVmaW5lICJtYWluIiB9fQo8YXJ0aWNsZT4KICA8aDE+e3sgLlRpdGxlIH19PC9oMT4KICB7eyAuQ29udGVudCB9fQo8L2FydGljbGU+Cnt7IGVuZCB9fQo="
+   }
+  ],
+  "home": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources/.leases",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/in-use.lck",
+    "mode": 384,
+    "content": ""
+   },
+   {
+    "path": ".local/share/lando/managed-files",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>/generation",
+    "mode": 384,
+    "content": "<UUIDv4>\n"
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>/staging",
+    "mode": 448,
+    "content": null
+   }
+  ]
+ },
+ "empty/home/nested": {
+  "argv": [
+   "init",
+   "--recipe=empty",
+   "a/b c/d",
+   "--format=json"
+  ],
+  "code": 0,
+  "stdout": "{\"apiVersion\":\"v4\",\"command\":\"apps:init\",\"ok\":true,\"result\":{\"appName\":\"d\",\"directory\":\"<CWD>/a/b c/d\",\"answers\":{\"name\":\"d\"},\"messages\":[\"Edit the generated .lando.yml to declare services for your stack.\"],\"skippedScaffold\":[],\"preview\":{\"landofile\":\"# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\\nlando: \\\"^4\\\"\\nname: d\\nrecipe:\\n  id: empty\\n  options: {}\\n  producer:\\n    contentDigest: sha256:b30a73d2e3c5b6c1c8923aac91cc172b2af40c08056c5da70915314c3be70639\\n    manifestVersion: 0.1.0\\n    packageName: \\\"@lando/recipe-empty\\\"\\n    recipeId: empty\\n    sourceKind: bundled\\n  version: 0.1.0\\n\",\"outputs\":[{\"destination\":\".lando.yml\",\"mode\":420,\"digest\":\"sha256:2efd1ecaec8f7b1bc0d496a70affe6b6b436e3d020bfa2560718e8040c6f2611\",\"bytes\":381}],\"messages\":[\"Edit the generated .lando.yml to declare services for your stack.\"],\"conflicts\":[],\"skippedScaffold\":[]},\"receipt\":{\"id\":\"<UUIDv4>\",\"written\":[\".lando.yml\"],\"removed\":[],\"backups\":[],\"created\":[{\"path\":\".lando.yml\",\"digest\":\"2efd1ecaec8f7b1bc0d496a70affe6b6b436e3d020bfa2560718e8040c6f2611\",\"mode\":420}]}},\"warnings\":[],\"deprecations\":[]}\n",
+  "stderr": "",
+  "files": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": "a",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": "a/b c",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": "a/b c/d",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": "a/b c/d/.lando.yml",
+    "mode": 420,
+    "content": "IyB5YW1sLWxhbmd1YWdlLXNlcnZlcjogJHNjaGVtYT1odHRwczovL2xhbmRvLmdpdGh1Yi5pby92NC1wcmV2aWV3L3NjaGVtYXMvbGFuZG9maWxlLnNjaGVtYS5qc29uCmxhbmRvOiAiXjQiCm5hbWU6IGQKcmVjaXBlOgogIGlkOiBlbXB0eQogIG9wdGlvbnM6IHt9CiAgcHJvZHVjZXI6CiAgICBjb250ZW50RGlnZXN0OiBzaGEyNTY6YjMwYTczZDJlM2M1YjZjMWM4OTIzYWFjOTFjYzE3MmIyYWY0MGMwODA1NmM1ZGE3MDkxNTMxNGMzYmU3MDYzOQogICAgbWFuaWZlc3RWZXJzaW9uOiAwLjEuMAogICAgcGFja2FnZU5hbWU6ICJAbGFuZG8vcmVjaXBlLWVtcHR5IgogICAgcmVjaXBlSWQ6IGVtcHR5CiAgICBzb3VyY2VLaW5kOiBidW5kbGVkCiAgdmVyc2lvbjogMC4xLjAK"
+   }
+  ],
+  "home": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources/.leases",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/in-use.lck",
+    "mode": 384,
+    "content": ""
+   },
+   {
+    "path": ".local/share/lando/managed-files",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>/generation",
+    "mode": 384,
+    "content": "<UUIDv4>\n"
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>/staging",
+    "mode": 448,
+    "content": null
+   }
+  ]
+ },
+ "empty/home/yaml": {
+  "argv": [
+   "init",
+   "--recipe=empty",
+   "--format=yaml"
+  ],
+  "code": 0,
+  "stdout": "apiVersion: v4\ncommand: apps:init\nok: true\nresult:\n  appName: work\n  directory: <CWD>\n  answers:\n    name: work\n  messages:\n    - \"Edit the generated .lando.yml to declare services for your stack.\"\n  skippedScaffold: []\n  preview:\n    landofile: \"# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\\nlando: \\\"^4\\\"\\nname: work\\nrecipe:\\n  id: empty\\n  options: {}\\n  producer:\\n    contentDigest: sha256:b30a73d2e3c5b6c1c8923aac91cc172b2af40c08056c5da70915314c3be70639\\n    manifestVersion: 0.1.0\\n    packageName: \\\"@lando/recipe-empty\\\"\\n    recipeId: empty\\n    sourceKind: bundled\\n  version: 0.1.0\\n\"\n    outputs:\n      - destination: .lando.yml\n        mode: 420\n        digest: sha256:bbdcbb4bd52323d57709551eb70092ebceae1dea1df929196da3146fc48b118f\n        bytes: 384\n    messages:\n      - \"Edit the generated .lando.yml to declare services for your stack.\"\n    conflicts: []\n    skippedScaffold: []\n  receipt:\n    id: <UUIDv4>\n    written:\n      - .lando.yml\n    removed: []\n    backups: []\n    created:\n      - path: .lando.yml\n        digest: bbdcbb4bd52323d57709551eb70092ebceae1dea1df929196da3146fc48b118f\n        mode: 420\nwarnings: []\ndeprecations: []\n",
+  "stderr": "",
+  "files": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".lando.yml",
+    "mode": 420,
+    "content": "IyB5YW1sLWxhbmd1YWdlLXNlcnZlcjogJHNjaGVtYT1odHRwczovL2xhbmRvLmdpdGh1Yi5pby92NC1wcmV2aWV3L3NjaGVtYXMvbGFuZG9maWxlLnNjaGVtYS5qc29uCmxhbmRvOiAiXjQiCm5hbWU6IHdvcmsKcmVjaXBlOgogIGlkOiBlbXB0eQogIG9wdGlvbnM6IHt9CiAgcHJvZHVjZXI6CiAgICBjb250ZW50RGlnZXN0OiBzaGEyNTY6YjMwYTczZDJlM2M1YjZjMWM4OTIzYWFjOTFjYzE3MmIyYWY0MGMwODA1NmM1ZGE3MDkxNTMxNGMzYmU3MDYzOQogICAgbWFuaWZlc3RWZXJzaW9uOiAwLjEuMAogICAgcGFja2FnZU5hbWU6ICJAbGFuZG8vcmVjaXBlLWVtcHR5IgogICAgcmVjaXBlSWQ6IGVtcHR5CiAgICBzb3VyY2VLaW5kOiBidW5kbGVkCiAgdmVyc2lvbjogMC4xLjAK"
+   }
+  ],
+  "home": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources/.leases",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/in-use.lck",
+    "mode": 384,
+    "content": ""
+   },
+   {
+    "path": ".local/share/lando/managed-files",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>/generation",
+    "mode": 384,
+    "content": "<UUIDv4>\n"
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>/staging",
+    "mode": 448,
+    "content": null
+   }
+  ]
+ },
+ "rails/home/unknown-projection": {
+  "argv": [
+   "init",
+   "--recipe=rails",
+   "--json=recipe,destination"
+  ],
+  "code": 1,
+  "stdout": "{\"apiVersion\":\"v4\",\"command\":\"apps:init\",\"ok\":false,\"error\":{\"_tag\":\"JsonProjectionError\",\"message\":\"Unknown projection key.\",\"remediation\":\"Pass a key from the command result.\",\"reason\":\"unknown_key\",\"keys\":[\"recipe\",\"destination\"],\"available\":[\"appName\",\"directory\",\"answers\",\"messages\",\"skippedScaffold\",\"preview\",\"receipt\",\"agentSkills\"]},\"warnings\":[],\"deprecations\":[]}\n",
+  "stderr": "",
+  "files": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".lando.yml",
+    "mode": 420,
+    "content": "IyB5YW1sLWxhbmd1YWdlLXNlcnZlcjogJHNjaGVtYT1odHRwczovL2xhbmRvLmdpdGh1Yi5pby92NC1wcmV2aWV3L3NjaGVtYXMvbGFuZG9maWxlLnNjaGVtYS5qc29uCmxhbmRvOiAiXjQiCm5hbWU6IHdvcmsKcmVjaXBlOgogIGlkOiByYWlscwogIG9wdGlvbnM6CiAgICBkYXRhYmFzZTogcG9zdGdyZXMgIyBwb3N0Z3JlcyBvciBzcWxpdGUKICBwcm9kdWNlcjoKICAgIGNvbnRlbnREaWdlc3Q6IHNoYTI1NjpkNTZiN2RlOTk2ZDQ2YjBhOThhYjFkOTU1MGI0MTczYzMwZjE2OWQ1YjEwZDkzNGIwZmRkNGUyOGVkZDIzYTc3CiAgICBtYW5pZmVzdFZlcnNpb246IDAuMS4wCiAgICBwYWNrYWdlTmFtZTogIkBsYW5kby9yZWNpcGUtcmFpbHMiCiAgICByZWNpcGVJZDogcmFpbHMKICAgIHNvdXJjZUtpbmQ6IGJ1bmRsZWQKICB2ZXJzaW9uOiAwLjEuMApzZXJ2aWNlczoKICBjYWNoZToKICAgIHR5cGU6IHJlZGlzCiAgd2ViOgogICAgYnVpbGQ6CiAgICAgIGFydGlmYWN0OgogICAgICAgIC0gImFwdC1nZXQgdXBkYXRlICYmIGFwdC1nZXQgaW5zdGFsbCAteSAtLW5vLWluc3RhbGwtcmVjb21tZW5kcyBidWlsZC1lc3NlbnRpYWwgZ2l0IGxpYnBxLWRldiBsaWJ5YW1sLWRldiIKICAgICAgICAtICJnZW0gaW5zdGFsbCByYWlscyAtLW5vLWRvY3VtZW50IgogICAgZGVwZW5kc19vbjogW2NhY2hlXQogICAgZW52aXJvbm1lbnQ6CiAgICAgIFJBSUxTX0xPR19UT19TVERPVVQ6ICJ0cnVlIgogICAgICBSRURJU19VUkw6ICJ7eyBzZXJ2aWNlcy5jYWNoZS5jb25uZWN0aW9uVXJsIH19IgogICAgZnJhbWV3b3JrOiByYWlscwogICAgcG9ydDogMzAwMAogICAgcm91dGVzOgogICAgICAtIGhvc3RuYW1lOiAie3sgYXBwLm5hbWUgfX0ue3sgcm91dGVyLmRlZmF1bHREb21haW4gfX0iCiAgICB0eXBlOiBydWJ5OjMuMwogICAgd2Vicm9vdDogcHVibGljCnRvb2xpbmc6CiAgYnVuZGxlOgogICAgY21kczogW2J1bmRsZV0KICAgIGRlc2NyaXB0aW9uOiAiUnVuIEJ1bmRsZXIgaW5zaWRlIHRoZSB3ZWIgc2VydmljZS4iCiAgICBzZXJ2aWNlOiB3ZWIKICAgIHdyYXBwZXI6IHRydWUKICByYWlsczoKICAgIGNtZHM6IFtyYWlsc10KICAgIGRlc2NyaXB0aW9uOiAiUnVuIHRoZSBSYWlscyBDTEkgaW5zaWRlIHRoZSB3ZWIgc2VydmljZS4iCiAgICBzZXJ2aWNlOiB3ZWIKICAgIHdyYXBwZXI6IHRydWUKICByYWtlOgogICAgY21kOiBbIjpydWJ5LWxvY2FsIiwgcmFrZV0KICAgIGRlc2NyaXB0aW9uOiAiUnVuIFJha2UgaW5zaWRlIHRoZSB3ZWIgc2VydmljZS4iCiAgICBzZXJ2aWNlOiB3ZWIKICAgIHdyYXBwZXI6IHRydWUKCiMgRWRpdCB0aGUgcmVjaXBlIG9wdGlvbnMgYWJvdmUgdG8gc3dpdGNoIHRoZXNlIGVudHJpZXMgb24gb3Igb2ZmIGF0IHRoZSBuZXh0IHN0YXJ0LgojIE1hdGNoaW5nIGVudHJpZXMgb3ZlcnJpZGUgdGhlIHNldHRpbmdzIGFib3ZlIHRoZW0uCnZhcmlhbnRzOgogIC0gd2hlbjogJ3t7IGVxKHJlY2lwZS5kYXRhYmFzZSwgInBvc3RncmVzIikgfX0nCiAgICBjb25maWc6CiAgICAgIHNlcnZpY2VzOgogICAgICAgIGRhdGFiYXNlOgogICAgICAgICAgY3JlZHM6CiAgICAgICAgICAgIGRhdGFiYXNlOiBhcHBfZGV2ZWxvcG1lbnQKICAgICAgICAgIHR5cGU6IHBvc3RncmVzCiAgICAgICAgd2ViOgogICAgICAgICAgZGVwZW5kc19vbjogW2RhdGFiYXNlLCBjYWNoZV0KICAgICAgICAgIGVudmlyb25tZW50OgogICAgICAgICAgICBQR0hPU1Q6IGRhdGFiYXNlCiAgICAgICAgICAgIFBHUEFTU1dPUkQ6ICJ7eyBzZXJ2aWNlcy5kYXRhYmFzZS5jcmVkcy5wYXNzd29yZCB9fSIKICAgICAgICAgICAgUEdQT1JUOiAie3sgc2VydmljZXMuZGF0YWJhc2UucG9ydCB9fSIKICAgICAgICAgICAgUEdVU0VSOiAie3sgc2VydmljZXMuZGF0YWJhc2UuY3JlZHMudXNlciB9fSIKICAtIHdoZW46ICd7eyBlcShyZWNpcGUuZGF0YWJhc2UsICJzcWxpdGUiKSB9fScKICAgIGNvbmZpZzoKICAgICAgc2VydmljZXM6CiAgICAgICAgd2ViOgogICAgICAgICAgYXBwTW91bnQ6CiAgICAgICAgICAgIHRhcmdldDogL2FwcAogICAgICAgICAgc3FsaXRlOgogICAgICAgICAgICBwYXRoOiBzdG9yYWdlL2RldmVsb3BtZW50LnNxbGl0ZTMK"
+   },
+   {
+    "path": "Gemfile",
+    "mode": 420,
+    "content": "c291cmNlICJodHRwczovL3J1YnlnZW1zLm9yZyIK"
+   }
+  ],
+  "home": [
+   {
+    "path": ".",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".cache/lando/sources/.leases",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando",
+    "mode": 493,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/in-use.lck",
+    "mode": 384,
+    "content": ""
+   },
+   {
+    "path": ".local/share/lando/managed-files",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>",
+    "mode": 448,
+    "content": null
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>/generation",
+    "mode": 384,
+    "content": "<UUIDv4>\n"
+   },
+   {
+    "path": ".local/share/lando/managed-files/<APP-KEY>/staging",
+    "mode": 448,
+    "content": null
+   }
+  ]
  }
 }
