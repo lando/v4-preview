@@ -224,9 +224,8 @@ pub fn db_snapshot(request: Request, asked: DbSnapshotRequest) -> DbSnapshotResu
     let captured: Result<(), Failure> = .Err(.Cancelled)
     session.mutate { locked =>
         captured = try {
-            let record = applied_at(command, session.paths, session.desired)? ?? fail .Provider {
-                message: "This app has no applied database plan.", operation: command.clone(), remediation: "Run `lando start` first.",
-            }
+            let record = applied_at(command, session.paths, session.desired)? ??
+                fail .NoAppliedDatabasePlan { app: session.desired.name.clone() }
             let target = database_target(record, asked.service, command)?
             if record.provider != "lando" {
                 fail .NotPorted { command: command.clone(), feature: "Database snapshot capture on an external engine" }

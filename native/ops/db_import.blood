@@ -84,7 +84,7 @@ priv fn pg_import_locked(session: AppSession, locked: state.AppMutation, asked: 
     -> DbImportResult needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
         std.sys.Env, std.sys.Process, std.sys.Clock, state.StateHost, fetch.Native } fails { Failure } {
     let record = applied_at(DB_IMPORT, session.paths, session.desired)? ??
-        fail import_error("This app has no applied database plan. Run `lando start` first.")
+        fail .NoAppliedDatabasePlan { app: session.desired.name.clone() }
     let import = pg_import_target(record, asked.service)?
     let service = import.target.service
     if asked.file == "-" { fail .NotPorted { command: DB_IMPORT, feature: "Importing from standard input" } }
