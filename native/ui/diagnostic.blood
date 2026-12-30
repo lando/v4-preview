@@ -20,6 +20,9 @@ pub struct AdditionalError {
     pub failure: Failure
 }
 
+@derive(Copy)
+pub enum ReportLayout { Full, Inline, Notice }
+
 pub struct Report {
     pub primary: Failure
     pub command_id: str
@@ -28,6 +31,7 @@ pub struct Report {
     pub logs_dir: str = "Unavailable"
     pub cache_dir: str = "Unavailable"
     pub usage: bool = false
+    pub layout: ReportLayout = .Full
     pub additional: Vec<AdditionalError> = []
     // The non-interactive confirmation path supplies its already bounded display steps.
     pub steps: Vec<str> = []
@@ -141,6 +145,16 @@ priv fn report_detail(mut out: str, line: str, dim: bool) {
 pub fn text_report(report: Report, style: ReportStyle) -> str {
     let primary = report.primary
     let out = report_text(primary.body)
+    match report.layout {
+        .Inline => return "$out ${report_text(primary.remediation)}",
+        .Notice => {
+            for field in primary.extra {
+                if leading(field.key) { out.push("\n${report_leading(field.value, style.columns)}") }
+            }
+            return "$out\n${report_text(primary.remediation)}"
+        },
+        .Full => {},
+    }
     explain(mut out, primary, report.steps, style)
     for other in report.additional {
         let failure = other.failure

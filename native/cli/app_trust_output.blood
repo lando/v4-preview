@@ -134,13 +134,16 @@ fn render_trust_refusal(refusal: trust.Refusal, inv: Invocation) -> support.Resp
     match refusal {
         .Project(error) => {
             if inv.format == "" || inv.format == "text" {
-                let redactor = ui.redactor([])
-                let lines: Vec<str> = [ui.escape_diagnostic(redactor.text(error.message))]
+                let items: Vec<str> = []
                 for item in error.items {
-                    if !item.detail.is_empty() { lines.push(human_item(item, error.app_root)) }
+                    if !item.detail.is_empty() { items.push(human_item(item, error.app_root)) }
                 }
-                lines.push(ui.escape_diagnostic(redactor.text(error.remediation)))
-                return support.failure(std.text.join(lines, "\n"), 1)
+                let extra: Vec<ui.Detail> = if items.is_empty() { [] } else {
+                    [ui.Detail { key: "items", value: std.text.join(items, "\n") }]
+                }
+                return text_failure(inv, ui.Report { command_id: "app:trust", layout: .Notice,
+                    primary: ui.Failure { code: "HostApprovalRequiredError", body: error.message.clone(),
+                        remediation: error.remediation.clone(), extra } }, 1)
             }
             trust_error("HostApprovalRequiredError", error.message, error.remediation,
                 [trust_text("appRoot", error.app_root), state.Field { key: "items", value: item_list(error.items) }], inv)

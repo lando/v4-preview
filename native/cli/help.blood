@@ -62,8 +62,18 @@ fn help(token: str, inv: Invocation, host: ui.Host) -> support.Response needs { 
             let columns = if host.stdout_tty { stdout_columns() } else { 0 }
             support.line(ui.help(catalog_page(page, token, id), inv.policy, host, columns))
         }
-        .Err(_) => support.failure("Invalid embedded help catalog.", 1),
+        .Err(_) => embedded_metadata_failure("cli:help", inv, "Invalid embedded help catalog."),
     }
+}
+
+fn embedded_metadata_failure(id: str, inv: Invocation, message: str) -> support.Response {
+    let remediation = "Reinstall Lando from a verified release and retry."
+    if is_machine(inv) {
+        return predispatch_error(id, inv, move ui.TaggedError { tag: "EmbeddedMetadataError",
+            message: message.clone(), remediation }, 1)
+    }
+    text_failure(inv, ui.Report { command_id: id.clone(), usage: true,
+        primary: ui.Failure { code: "EmbeddedMetadataError", body: message.clone(), remediation } }, 1)
 }
 
 priv fn help_rows(rows: Vec<sdk.HelpTerm>) -> Vec<ui.HelpRow> {

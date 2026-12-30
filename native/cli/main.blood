@@ -12,7 +12,9 @@ fn unsupported(inv: Invocation) -> support.Response {
         let text = if inv.format == "json" { ui.json_envelope(doc) } else { ui.result_frame(doc) }
         return support.Response { text, status: 2 }
     }
-    support.failure("$message Use the complete Lando CLI.", 2)
+    text_failure(inv, ui.Report { command_id: "cli:native", layout: .Inline,
+        primary: ui.Failure { code: "NativeUnsupportedError", body: message,
+            remediation: "Use the complete Lando CLI." } }, 2)
 }
 
 fn canonical(token: str) -> str {
