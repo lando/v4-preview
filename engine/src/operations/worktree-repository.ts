@@ -7,9 +7,9 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { AppWorktreeError } from "@lando/sdk/errors";
 import { type AbsolutePath, COMMAND_WARNING_CODES } from "@lando/sdk/schema";
 import { ProcessRunner, RuntimeCwd } from "@lando/sdk/services";
-import { withAdvisoryLockUsing } from "@lando/state-store/lock";
+import { ADVISORY_LOCK_SUFFIX, acquireAdvisoryLockAt } from "@lando/state-store/lock";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect } from "effect";
+import { Effect, Scope } from "effect";
 import {
   ProjectApprovalRootPin,
   pinProjectApprovalRoot,
@@ -63,21 +63,26 @@ export const withWorktreeRepository = Effect.fnUntraced(function* <A, E, R>(
   reviewed: WorktreeRepository,
   body: (repository: WorktreeRepository) => Effect.Effect<A, E, R>,
 ) {
-  const access = yield* PrivateFileAccessService;
-  return yield* withAdvisoryLockUsing(access, { resource: "the Git worktree repository", wait: "operation" })(
-    resolve(reviewed.commonDir, "lando-worktrees"),
+  const privateFileAccess = yield* PrivateFileAccessService;
+  // Name the lock file itself: a lock on a target would follow a link at that name out of the Git folder.
+  const lock = acquireAdvisoryLockAt(
+    resolve(reviewed.commonDir, `lando-worktrees${ADVISORY_LOCK_SUFFIX}`),
     "app-worktree",
-    Effect.gen(function* () {
-      const current = yield* readWorktreeRepository();
-      if (current.commonDir !== reviewed.commonDir || current.checkout.path !== reviewed.checkout.path)
-        return yield* new AppWorktreeError({
-          reason: "repository-changed",
-          path: reviewed.cwd,
-          message: "The calling worktree or its repository changed.",
-          remediation: "Check the worktree and run the command again.",
-        });
-      return yield* body(current);
-    }),
+    { resource: "the Git worktree repository", wait: "operation", privateFileAccess },
+  );
+  const locked = Effect.gen(function* () {
+    const current = yield* readWorktreeRepository();
+    if (current.commonDir !== reviewed.commonDir || current.checkout.path !== reviewed.checkout.path)
+      return yield* new AppWorktreeError({
+        reason: "repository-changed",
+        path: reviewed.cwd,
+        message: "The calling worktree or its repository changed.",
+        remediation: "Check the worktree and run the command again.",
+      });
+    return yield* body(current);
+  });
+  return yield* Effect.scopedWith((scope) =>
+    lock.pipe(Effect.provideService(Scope.Scope, scope), Effect.andThen(locked)),
   );
 });
 

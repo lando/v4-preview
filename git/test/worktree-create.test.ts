@@ -1670,6 +1670,56 @@ fixture(
 );
 
 fixture(
+  "fails when the beside-destination build folder was swapped during read-tree and put back",
+  async ({ parent, root, git, host, run }) => {
+    const path = join(parent, "restored-build");
+    const build = buildFolderFor(path, root);
+    const aside = join(parent, "aside-build");
+    const outside = join(parent, "outside-build");
+    await mkdir(outside);
+    const copySpy = spyOn(replacedAccess, "inheritAccess").mockResolvedValue(false);
+    let swapped = false;
+    try {
+      const exit = await run(
+        Effect.exit(gitAddWorktree(host, { root, path, branch: "restored-build" })),
+        (runner) => ({
+          ...runner,
+          run: (request) =>
+            Effect.gen(function* () {
+              if (swapped || !request.args.includes("read-tree")) return yield* runner.run(request);
+              swapped = true;
+              yield* Effect.promise(async () => {
+                await rename(build, aside);
+                await symlink(outside, build, "dir");
+              });
+              const result = yield* runner.run(request);
+              yield* Effect.promise(async () => {
+                await fs.unlink(build);
+                await rename(aside, build);
+              });
+              return result;
+            }),
+        }),
+      );
+      expect(swapped).toBe(true);
+      expect(exit._tag).toBe("Failure");
+      if (exit._tag !== "Failure") return;
+      expect(failureOutcomeFromCause(exit.cause).error).toMatchObject({
+        _tag: "AppWorktreeError",
+        reason: "changed",
+      });
+    } finally {
+      copySpy.mockRestore();
+    }
+    expect(await exists(path)).toBe(false);
+    expect(await exists(build)).toBe(false);
+    expect(await git(root, "branch", "--list", "restored-build")).toBe("");
+    expect(await readdir(join(root, ".git", "worktrees")).catch(() => [])).toEqual([]);
+  },
+  ["linux", "darwin"],
+);
+
+fixture(
   "two creates at one empty path leave exactly one winner across ten rounds",
   async ({ parent, root, git, host, run }) => {
     for (let round = 0; round < 10; round++) {

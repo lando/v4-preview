@@ -7,7 +7,7 @@ import { advanceProvision } from "@lando/engine/testing/state-store";
 import { composeFileContent } from "@lando/managed-file/marker";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { type ConfirmSpec, EventService, HostEnvironment, InteractionService } from "@lando/sdk/services";
-import { withAdvisoryLockUsing } from "@lando/state-store/lock";
+import { acquireAdvisoryLockAt } from "@lando/state-store/lock";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Deferred, Effect, Fiber } from "effect";
 import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
@@ -226,16 +226,15 @@ test("worktree destroy recovers a stranded folder before confirmation and under 
             const lockedSignal = yield* Deferred.make<void>();
             const release = yield* Deferred.make<void>();
             const lockFiber = yield* Effect.forkChild(
-              withAdvisoryLockUsing(access, {
-                resource: "the Git worktree repository",
-                wait: "operation",
-              })(
-                resolve(worktree.root, ".git", "lando-worktrees"),
-                "app-worktree",
-                Effect.gen(function* () {
-                  yield* Deferred.succeed(lockedSignal, undefined);
-                  yield* Deferred.await(release);
-                }),
+              Effect.scoped(
+                acquireAdvisoryLockAt(resolve(worktree.root, ".git", "lando-worktrees.lck"), "app-worktree", {
+                  resource: "the Git worktree repository",
+                  wait: "operation",
+                  privateFileAccess: access,
+                }).pipe(
+                  Effect.andThen(Deferred.succeed(lockedSignal, undefined)),
+                  Effect.andThen(Deferred.await(release)),
+                ),
               ).pipe(Effect.result),
             );
             yield* Deferred.await(lockedSignal);

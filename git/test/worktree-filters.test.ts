@@ -59,7 +59,7 @@ fixture(
     const target = await run(gitAddWorktree(host, { root, path, branch: "next" }), (runner) => ({
       ...runner,
       run: (request) =>
-        request.args.includes("ls-files")
+        request.args.includes("ls-files") && !request.args.includes("--deleted")
           ? Effect.fail(
               new ProcessExecError({ cmd: "git", message: "capture limit", remediation: "fixture" }),
             )

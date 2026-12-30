@@ -250,7 +250,7 @@ export const gitAddWorktree = Effect.fnUntraced(function* <E = never>(
       );
 
       return yield* Effect.gen(function* () {
-        const { destinationParent, buildParent, buildDirectory } = yield* Effect.uninterruptible(
+        const { destinationParent, buildParent, buildDirectory, beside } = yield* Effect.uninterruptible(
           Effect.gen(function* () {
             const destinationParent = yield* openDestinationParent(path, handles, createdParents);
             cleanupDestinationParent = destinationParent;
@@ -287,14 +287,13 @@ export const gitAddWorktree = Effect.fnUntraced(function* <E = never>(
                   [buildParent, buildName] = [mirror, "checkout"];
               }
             }
+            const beside = buildParent === foldersParent;
             const made = buildParent.makeDirectory(buildName, 0o777);
-            const buildDirectory = yield* buildParent === foldersParent
-              ? made.pipe(Effect.catch(fail))
-              : made;
+            const buildDirectory = yield* beside ? made.pipe(Effect.catch(fail)) : made;
             handles.push(buildDirectory);
             builtIdentity = buildDirectory.identity;
             cleanupFoldersParent = buildParent;
-            return { destinationParent, buildParent, buildDirectory };
+            return { destinationParent, buildParent, buildDirectory, beside };
           }),
         );
 
@@ -334,6 +333,14 @@ export const gitAddWorktree = Effect.fnUntraced(function* <E = never>(
           indexSource: join(view.dir, "index"),
         });
         yield* buildDirectory.writeFile(".git", `gitdir: ${admin.path.replaceAll(sep, "/")}\n`, 0o666);
+
+        // Git writes into a folder beside the destination by path, so files can land elsewhere when it is swapped.
+        if (beside && (yield* gitOutput(view.git, ["ls-files", "--deleted", "-z"])) !== "")
+          return yield* worktreeProblem(path, {
+            reason: "changed",
+            message: "Files are missing from the new worktree because its build folder changed.",
+            remediation: "Check that no other program changes the destination's parent folder, then retry.",
+          });
 
         yield* Effect.uninterruptible(
           Effect.gen(function* () {
