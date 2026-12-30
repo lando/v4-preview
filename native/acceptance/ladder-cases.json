@@ -1,0 +1,523 @@
+{
+  "schema": 1,
+  "recipe_source": "recipes",
+  "cases": [
+    {
+      "name": "ext/adminer--adminer-multiple",
+      "source": "docs/guides/adminer/fixtures/adminer-multiple",
+      "kind": "fixture",
+      "tags": [
+        "adminer",
+        "mariadb",
+        "multi-service",
+        "postgres"
+      ]
+    },
+    {
+      "name": "ext/apache--apache-demo",
+      "source": "docs/guides/apache/fixtures/apache-demo",
+      "kind": "fixture",
+      "tags": [
+        "apache"
+      ]
+    },
+    {
+      "name": "ext/app-checkpoints--shop",
+      "source": "docs/guides/app-checkpoints/fixtures/shop",
+      "kind": "fixture",
+      "tags": [
+        "multi-service",
+        "postgres",
+        "redis"
+      ]
+    },
+    {
+      "name": "ext/app-lifecycle--app-lifecycle-restarts",
+      "source": "docs/guides/app-lifecycle/fixtures/app-lifecycle-restarts",
+      "kind": "fixture",
+      "tags": [
+        "lando"
+      ]
+    },
+    {
+      "name": "ext/backdrop-workflow--backdrop-dev",
+      "source": "docs/guides/backdrop-workflow/fixtures/backdrop-dev",
+      "kind": "fixture",
+      "tags": [
+        "compose",
+        "mailpit",
+        "mariadb:11.4",
+        "multi-service",
+        "php:8.3",
+        "routes",
+        "tooling"
+      ]
+    },
+    {
+      "name": "ext/build-steps--build-steps-catalog-image",
+      "source": "docs/guides/build-steps/fixtures/build-steps-catalog-image",
+      "kind": "fixture",
+      "tags": [
+        "multi-service",
+        "node:22",
+        "php:8.4",
+        "redis"
+      ]
+    },
+    {
+      "name": "ext/build-steps--build-steps-catalog-image-live",
+      "source": "docs/guides/build-steps/fixtures/build-steps-catalog-image-live",
+      "kind": "fixture",
+      "tags": [
+        "compose",
+        "lando",
+        "multi-service",
+        "redis"
+      ]
+    },
+    {
+      "name": "ext/bun-shell-scripts--scripts-demo",
+      "source": "docs/guides/bun-shell-scripts/fixtures/scripts-demo",
+      "kind": "fixture",
+      "tags": [
+        "static",
+        "tooling"
+      ]
+    },
+    {
+      "name": "ext/cache-refresh--cache-refresh-demo",
+      "source": "docs/guides/cache-refresh/fixtures/cache-refresh-demo",
+      "kind": "fixture",
+      "tags": [
+        "node:lts",
+        "tooling"
+      ]
+    },
+    {
+      "name": "ext/config-lint--config-lint-command-input",
+      "source": "docs/guides/config-lint/fixtures/config-lint-command-input",
+      "kind": "fixture",
+      "tags": [
+        "events",
+        "postgres:17",
+        "tooling"
+      ]
+    },
+    {
+      "name": "ext/config-translate--layered-app",
+      "source": "docs/guides/config-translate/fixtures/layered-app",
+      "kind": "fixture",
+      "tags": [
+        "node:lts",
+        "overrides"
+      ]
+    },
+    {
+      "name": "ext/corporate-network-trust--ca-keeps-public-roots",
+      "source": "docs/guides/corporate-network-trust/fixtures/ca-keeps-public-roots",
+      "kind": "fixture",
+      "tags": [
+        "python:3.15"
+      ]
+    },
+    {
+      "name": "ext/db-import-export--collation-dumps",
+      "source": "docs/guides/db-import-export/fixtures/collation-dumps",
+      "kind": "fixture",
+      "tags": [
+        "mariadb:10.11",
+        "multi-service",
+        "mysql:8.4"
+      ]
+    },
+    {
+      "name": "ext/desktop--desktop-demo",
+      "source": "docs/guides/desktop/fixtures/desktop-demo",
+      "kind": "fixture",
+      "tags": [
+        "desktop"
+      ]
+    },
+    {
+      "name": "ext/dotenv-files--dotenv-existing",
+      "source": "docs/guides/dotenv-files/fixtures/dotenv-existing",
+      "kind": "fixture",
+      "tags": [
+        "envfile",
+        "mariadb:11.4",
+        "multi-service",
+        "php:8.4"
+      ]
+    },
+    {
+      "name": "ext/dotnet--dotnet-demo",
+      "source": "docs/guides/dotnet/fixtures/dotnet-demo",
+      "kind": "fixture",
+      "tags": [
+        "dotnet"
+      ]
+    },
+    {
+      "name": "ext/elasticsearch--elasticsearch-transport-moved",
+      "source": "docs/guides/elasticsearch/fixtures/elasticsearch-transport-moved",
+      "kind": "fixture",
+      "tags": [
+        "elasticsearch"
+      ]
+    },
+    {
+      "name": "ext/expressions--expressions-service-creds",
+      "source": "docs/guides/expressions/fixtures/expressions-service-creds",
+      "kind": "fixture",
+      "tags": [
+        "multi-service",
+        "node:22",
+        "postgres:16"
+      ]
+    },
+    {
+      "name": "ext/fastapi-workflow--venv-and-env",
+      "source": "docs/guides/fastapi-workflow/fixtures/venv-and-env",
+      "kind": "fixture",
+      "tags": [
+        "multi-service",
+        "postgres",
+        "python:3.12",
+        "redis",
+        "routes",
+        "tooling"
+      ]
+    },
+    {
+      "name": "ext/file-sync-excludes--git-any-user",
+      "source": "docs/guides/file-sync-excludes/fixtures/git-any-user",
+      "kind": "fixture",
+      "tags": [
+        "compose"
+      ]
+    },
+    {
+      "name": "ext/jekyll-workflow--serve-built-site",
+      "source": "docs/guides/jekyll-workflow/fixtures/serve-built-site",
+      "kind": "fixture",
+      "tags": [
+        "compose",
+        "multi-service",
+        "routes",
+        "ruby:3.3",
+        "static:nginx",
+        "tooling"
+      ]
+    },
+    {
+      "name": "ext/localstack--localstack-dns-moved",
+      "source": "docs/guides/localstack/fixtures/localstack-dns-moved",
+      "kind": "fixture",
+      "tags": [
+        "localstack"
+      ]
+    },
+    {
+      "name": "ext/magento--mageos",
+      "source": "docs/guides/magento/fixtures/mageos",
+      "kind": "fixture",
+      "tags": [
+        "mariadb",
+        "multi-service",
+        "opensearch",
+        "php:8.4",
+        "tooling"
+      ]
+    },
+    {
+      "name": "ext/mailpit--mailhog-legacy",
+      "source": "docs/guides/mailpit/fixtures/mailhog-legacy",
+      "kind": "fixture",
+      "tags": [
+        "mailhog"
+      ]
+    },
+    {
+      "name": "ext/mariadb--mariadb-pinned",
+      "source": "docs/guides/mariadb/fixtures/mariadb-pinned",
+      "kind": "fixture",
+      "tags": [
+        "mariadb:10.11"
+      ]
+    },
+    {
+      "name": "ext/meilisearch--meilisearch-demo",
+      "source": "docs/guides/meilisearch/fixtures/meilisearch-demo",
+      "kind": "fixture",
+      "tags": [
+        "meilisearch",
+        "multi-service",
+        "node:22",
+        "tooling"
+      ]
+    },
+    {
+      "name": "ext/memcached--memcached-port",
+      "source": "docs/guides/memcached/fixtures/memcached-port",
+      "kind": "fixture",
+      "tags": [
+        "memcached"
+      ]
+    },
+    {
+      "name": "ext/migrating-recipes--includes-app",
+      "source": "docs/guides/migrating-recipes/fixtures/includes-app",
+      "kind": "fixture",
+      "tags": [
+        "includes",
+        "multi-service",
+        "php:{{ recipe.php }}",
+        "tooling",
+        "{{ recipe.database }}"
+      ]
+    },
+    {
+      "name": "ext/minio--custom-listeners",
+      "source": "docs/guides/minio/fixtures/custom-listeners",
+      "kind": "fixture",
+      "tags": [
+        "minio",
+        "routes"
+      ]
+    },
+    {
+      "name": "ext/mongodb--mongodb-demo",
+      "source": "docs/guides/mongodb/fixtures/mongodb-demo",
+      "kind": "fixture",
+      "tags": [
+        "mongodb"
+      ]
+    },
+    {
+      "name": "ext/mssql--mssql-demo",
+      "source": "docs/guides/mssql/fixtures/mssql-demo",
+      "kind": "fixture",
+      "tags": [
+        "mssql"
+      ]
+    },
+    {
+      "name": "ext/mysql--mysql-exact-release",
+      "source": "docs/guides/mysql/fixtures/mysql-exact-release",
+      "kind": "fixture",
+      "tags": [
+        "mysql:8.0"
+      ]
+    },
+    {
+      "name": "ext/node-prisma--prisma-demo",
+      "source": "docs/guides/node-prisma/fixtures/prisma-demo",
+      "kind": "fixture",
+      "tags": [
+        "multi-service",
+        "node:24",
+        "postgres:18"
+      ]
+    },
+    {
+      "name": "ext/node--node-inference",
+      "source": "docs/guides/node/fixtures/node-inference",
+      "kind": "fixture",
+      "tags": [
+        "node"
+      ]
+    },
+    {
+      "name": "ext/php-customization--extra-extension-pie",
+      "source": "docs/guides/php-customization/fixtures/extra-extension-pie",
+      "kind": "fixture",
+      "tags": [
+        "compose",
+        "php:8.6"
+      ]
+    },
+    {
+      "name": "ext/php-version-matrix--php-81",
+      "source": "docs/guides/php-version-matrix/fixtures/php-81",
+      "kind": "fixture",
+      "tags": [
+        "php:8.1"
+      ]
+    },
+    {
+      "name": "ext/php-version-matrix--php-82",
+      "source": "docs/guides/php-version-matrix/fixtures/php-82",
+      "kind": "fixture",
+      "tags": [
+        "php:8.2"
+      ]
+    },
+    {
+      "name": "ext/php-version-matrix--php-85",
+      "source": "docs/guides/php-version-matrix/fixtures/php-85",
+      "kind": "fixture",
+      "tags": [
+        "php:8.5"
+      ]
+    },
+    {
+      "name": "ext/phpmyadmin--phpmyadmin-demo",
+      "source": "docs/guides/phpmyadmin/fixtures/phpmyadmin-demo",
+      "kind": "fixture",
+      "tags": [
+        "multi-service",
+        "mysql",
+        "phpmyadmin"
+      ]
+    },
+    {
+      "name": "ext/planetscale--planetscale-demo",
+      "source": "docs/guides/planetscale/fixtures/planetscale-demo",
+      "kind": "fixture",
+      "tags": [
+        "envfile",
+        "multi-service",
+        "mysql",
+        "node:22",
+        "tooling"
+      ]
+    },
+    {
+      "name": "ext/postgres--postgres-19",
+      "source": "docs/guides/postgres/fixtures/postgres-19",
+      "kind": "fixture",
+      "tags": [
+        "postgres:19"
+      ]
+    },
+    {
+      "name": "ext/rabbitmq--rabbitmq-demo",
+      "source": "docs/guides/rabbitmq/fixtures/rabbitmq-demo",
+      "kind": "fixture",
+      "tags": [
+        "rabbitmq"
+      ]
+    },
+    {
+      "name": "ext/route-shorthand--route-shorthand-layered",
+      "source": "docs/guides/route-shorthand/fixtures/route-shorthand-layered",
+      "kind": "fixture",
+      "tags": [
+        "node:22",
+        "overrides",
+        "routes"
+      ]
+    },
+    {
+      "name": "ext/ruby--ruby-demo",
+      "source": "docs/guides/ruby/fixtures/ruby-demo",
+      "kind": "fixture",
+      "tags": [
+        "ruby:3.3"
+      ]
+    },
+    {
+      "name": "ext/solr10--solr10-demo",
+      "source": "docs/guides/solr10/fixtures/solr10-demo",
+      "kind": "fixture",
+      "tags": [
+        "solr",
+        "tooling"
+      ]
+    },
+    {
+      "name": "ext/ssh--login-path",
+      "source": "docs/guides/ssh/fixtures/login-path",
+      "kind": "fixture",
+      "tags": [
+        "compose",
+        "go:1.27",
+        "multi-service"
+      ]
+    },
+    {
+      "name": "ext/static--static-caddy-demo",
+      "source": "docs/guides/static/fixtures/static-caddy-demo",
+      "kind": "fixture",
+      "tags": [
+        "static:caddy"
+      ]
+    },
+    {
+      "name": "ext/task-events--build-body-fails",
+      "source": "docs/guides/task-events/fixtures/build-body-fails",
+      "kind": "fixture",
+      "tags": [
+        "events",
+        "node:22",
+        "tooling"
+      ]
+    },
+    {
+      "name": "ext/tomcat--tomcat-demo",
+      "source": "docs/guides/tomcat/fixtures/tomcat-demo",
+      "kind": "fixture",
+      "tags": [
+        "tomcat"
+      ]
+    },
+    {
+      "name": "ext/valkey--valkey-port",
+      "source": "docs/guides/valkey/fixtures/valkey-port",
+      "kind": "fixture",
+      "tags": [
+        "valkey"
+      ]
+    },
+    {
+      "name": "ext/varnish--varnish-demo",
+      "source": "docs/guides/varnish/fixtures/varnish-demo",
+      "kind": "fixture",
+      "tags": [
+        "multi-service",
+        "nginx",
+        "varnish"
+      ]
+    },
+    {
+      "name": "ext/verbosity-and-debug--quiet-progress-demo",
+      "source": "docs/guides/verbosity-and-debug/fixtures/quiet-progress-demo",
+      "kind": "fixture",
+      "tags": [
+        "nginx"
+      ]
+    },
+    {
+      "name": "ext/wait-for-your-app--disabled",
+      "source": "docs/guides/wait-for-your-app/fixtures/disabled",
+      "kind": "fixture",
+      "tags": [
+        "multi-service",
+        "node:22",
+        "overrides"
+      ]
+    },
+    {
+      "name": "ext/xhprof-xhgui--xhprof-demo",
+      "source": "docs/guides/xhprof-xhgui/fixtures/xhprof-demo",
+      "kind": "fixture",
+      "tags": [
+        "multi-service",
+        "php:8.3",
+        "xhgui"
+      ]
+    },
+    {
+      "name": "ext/starter-static-site",
+      "source": "starters/static-site",
+      "kind": "starter",
+      "files_subdir": "files",
+      "landofile_source": "docs/guides/static/fixtures/static-demo/.lando.yml",
+      "tags": [
+        "static",
+        "starter",
+        "routes"
+      ]
+    }
+  ]
+}

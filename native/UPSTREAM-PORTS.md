@@ -2,37 +2,45 @@
 
 The merge brings TypeScript main at `60e23e3d291560c759132309bcd944f490513622`
 into Blood at `5503958d84a4dd0e51918c5b352dfe505235ff39`. The fork is
-`c16b33879e8ca98fe96f3db559b0d62e00a046ca`. These 26 upstream changes are
-reference behavior. The TypeScript merge gives them no native parity credit.
+`c16b33879e8ca98fe96f3db559b0d62e00a046ca`. These 32 upstream changes are
+reference behavior, and the column names which reach a user today. The later main at `3d5eeee8da178a94c7a7262958d070185e12e5f9` adds the six
+Workspace rows at the end; the planned `apps:workspace:*` CLI is not wired.
+The TypeScript merge gives them no native parity credit.
 
-| Upstream | Behavior or maintenance | Native owner and acceptance |
-|---|---|---|
-| #4390 | Nightly install coverage and failure reporting | Platform and acceptance. Port coverage/reporting when native distribution qualifies. |
-| #4415 | Report all missing build secrets | Config and App. Aggregate names safely before activation and test that values stay out of errors. |
-| #4393 | Shared install, update and rollback path | Platform. Verify convergence, interrupted writes and rollback with synthetic installs. |
-| #4395 | Separate uninstall plan from execution | Platform. Test read-only planning and execution against a disposable install. |
-| #4398 | Refuse uninstall while in use | Platform and SDK. Check live lease and stale lease behavior before removal. |
-| #4399 | Typed uninstall errors | SDK. Map stable errors to CLI diagnostics and test both. |
-| #4447 | Retry Windows replacement/removal during antivirus holds | Platform. Verify bounded retries on a Windows runner. |
-| #4444 | Keep Mutagen test daemon alive on Ubuntu 26.04 | Platform and acceptance. Reuse the runner controls for native sync qualification. |
-| #4430 | Prevent project Git config from launching host programs | Platform and App. Prove safe Git invocation with inert hostile-config fixtures. |
-| #4418 | Accept post-command trust flag and scope saved consent | CLI and SDK. Cover placement, durable scope and refusal before execution. |
-| #4419 | Prompt for increased host access and support Podman seccomp profiles | Provider, CLI and UI. Verify consent transitions and provider-specific profile mapping. |
-| #4421 | Read a named-pipe env file once with a one-minute bound | Platform and Config. Test timeouts, single read, and bounded input consumption. |
-| #4422 | Skip consent on access reduction and report changes since approval | SDK and UI. Test reductions, increases and typed diffs of approvals. |
-| #4423 | Report invalid build folders before activation | App and Config. Check ordering and refusal before provider effects. |
-| #4424 | Resolve full-fork external inputs from the app's read locations | App and Platform. Cover relative inputs and containment with synthetic forks. |
-| #4427 | Consent scoped to named environment inputs | Config, SDK and UI. Check per-name approval, scope growth and redacted diagnostics. |
-| #4428 | Consent scoped to named secrets | Config, SDK and UI. Check independent secret approval and denied reads using canaries. |
-| #4409 | Track live Workspace use and recover abandoned staging | Platform and App. Verify locks and journal replay with interruption fixtures. |
-| #4456 | Engine-bound image identity, publication and volume removal guards | Provider. Test identity changes, cross-engine refusals and guarded volume deletion. |
-| #4457 | Coordinated multi-store checkpoints | App and Provider. Verify consistent capture, restore and partial failure recovery. |
-| #4459 | Isolated seeded Git worktree apps | App and Platform. Wired app:worktree:* is separate from internal Workspace APIs. Verify provider-free create without start, list the uninitialized app, and preserve the source. |
-| #4460 | Read-only previews for app and worktree destruction | App, CLI and UI. Wired --dry-run. Compare plan and refusal outputs with filesystem snapshots. |
-| #4461 | Journaled missing-root cleanup with backup holds | App, Provider and Platform. Test crash recovery and hold enforcement before cleanup. |
-| #4435 | Create standalone Workspace repositories | Platform and App. Internal Git library operation. Test independent history and safe initialization at the library boundary. |
-| #4436 | Move Workspace commits between repositories | Platform and App. Internal Git library operation. Verify bounded transfer and refusal with synthetic repositories. |
-| #4469 | Inspect a Workspace and export a patch | Platform and App. Internal Git library operations. Test status and patch output at the library boundary. Planned workspace:status/export commands are unwired and have no CLI parity case. |
+| Upstream | User-visible today | Behavior or maintenance | Native owner and acceptance |
+|---|---|---|---|
+| #4390 | no - CI and nightly install reporting | Nightly install coverage and failure reporting | Platform and acceptance. Port coverage/reporting when native distribution qualifies. |
+| #4415 | yes - aggregate missing build-secret errors | Report all missing build secrets | Config and App. Aggregate names safely before activation and test that values stay out of errors. |
+| #4393 | yes - install, update and rollback behavior | Shared install, update and rollback path | Platform. Verify convergence, interrupted writes and rollback with synthetic installs. |
+| #4395 | no - engine uninstall planning split | Separate uninstall plan from execution | Platform. Test read-only planning and execution against a disposable install. |
+| #4398 | yes - uninstall refusal while in use | Refuse uninstall while in use | Platform and SDK. Check live lease and stale lease behavior before removal. |
+| #4399 | yes - typed uninstall failures reach the CLI | Typed uninstall errors | SDK. Map stable errors to CLI diagnostics and test both. |
+| #4447 | yes - Windows replace/remove retry behavior | Retry Windows replacement/removal during antivirus holds | Platform. Verify bounded retries on a Windows runner. |
+| #4444 | no - Mutagen daemon test fixture | Keep Mutagen test daemon alive on Ubuntu 26.04 | Platform and acceptance. Reuse the runner controls for native sync qualification. |
+| #4430 | yes - safe host Git invocation and file scoping | Prevent project Git config from launching host programs | Platform and App. Prove safe Git invocation with inert hostile-config fixtures. |
+| #4418 | yes - --trust-project placement and saved consent | Accept post-command trust flag and scope saved consent | CLI and SDK. Cover placement, durable scope and refusal before execution. |
+| #4419 | yes - host-access consent and Podman seccomp profiles | Prompt for increased host access and support Podman seccomp profiles | Provider, CLI and UI. Verify consent transitions and provider-specific profile mapping. |
+| #4421 | yes - bounded named-pipe env-file reads | Read a named-pipe env file once with a one-minute bound | Platform and Config. Test timeouts, single read, and bounded input consumption. |
+| #4422 | yes - consent reduction and change reporting | Skip consent on access reduction and report changes since approval | SDK and UI. Test reductions, increases and typed diffs of approvals. |
+| #4423 | yes - invalid build-folder diagnostics | Report invalid build folders before activation | App and Config. Check ordering and refusal before provider effects. |
+| #4424 | yes - full-fork external input resolution | Resolve full-fork external inputs from the app's read locations | App and Platform. Cover relative inputs and containment with synthetic forks. |
+| #4427 | yes - per-name environment consent | Consent scoped to named environment inputs | Config, SDK and UI. Check per-name approval, scope growth and redacted diagnostics. |
+| #4428 | yes - per-name secret consent | Consent scoped to named secrets | Config, SDK and UI. Check independent secret approval and denied reads using canaries. |
+| #4409 | no - engine Workspace staging internals | Track live Workspace use and recover abandoned staging | Platform and App. Verify locks and journal replay with interruption fixtures. |
+| #4456 | yes - guarded volume removal and image identity | Engine-bound image identity, publication and volume removal guards | Provider. Test identity changes, cross-engine refusals and guarded volume deletion. |
+| #4457 | yes - app:checkpoint:* commands | Coordinated multi-store checkpoints | App and Provider. Verify consistent capture, restore and partial failure recovery. |
+| #4459 | yes - app:worktree:* commands and runtime.worktrees | Isolated seeded Git worktree apps | App and Platform. Wired app:worktree:* is separate from internal Workspace APIs. Verify provider-free create without start, list the uninitialized app, and preserve the source. |
+| #4460 | yes - destroy --dry-run previews | Read-only previews for app and worktree destruction | App, CLI and UI. Wired --dry-run. Compare plan and refusal outputs with filesystem snapshots. |
+| #4461 | yes - apps:gc and missing-root cleanup recovery | Journaled missing-root cleanup with backup holds | App, Provider and Platform. Test crash recovery and hold enforcement before cleanup. |
+| #4435 | no - internal Workspace Git library | Create standalone Workspace repositories | Platform and App. Internal Git library operation. Test independent history and safe initialization at the library boundary. |
+| #4436 | no - internal Workspace Git library | Move Workspace commits between repositories | Platform and App. Internal Git library operation. Verify bounded transfer and refusal with synthetic repositories. |
+| #4469 | no - internal Workspace Git library (commands unwired) | Inspect a Workspace and export a patch | Platform and App. Internal Git library operations. Test status and patch output at the library boundary. Planned workspace:status/export commands are unwired and have no CLI parity case. |
+| #4412 | no - SDK Workspace receipts and failure contracts | Workspace recovery receipts and owner failure contracts | SDK and App. Verify receipt placement, denial codes, replay eligibility and owner failure preservation with synthetic Workspace failures; no CLI surface yet. |
+| #4416 | no - internal state-store lock reads | Lock-free Workspace repository reads | Platform. Test existing shared sentinel reads without creating or waiting for a lock, empty sentinels, and Windows ACL classification. |
+| #4433 | no - internal engine Workspace journaling | Journaled Workspace target operations and recovery | App and Platform. Recover interrupted target requests, removed tombstones and removal stop failures across Workspace fixtures. |
+| #4450 | no - internal engine Workspace client state | Frozen Workspace request tracking and lost-reply recovery | Platform and SDK. Restart the Workspace client mid-request, recover the reply, reject contradictory removal receipts and verify persisted-state round trips. |
+| #4451 | no - Workspace recovery tests and contributor docs | Cross-ledger Workspace recovery proofs and adapter obligations | Acceptance and Platform. Run the dual-ledger recovery suites and repository adapter contract checks against synthetic stores. |
+| #4453 | no - engine and SDK Workspace internals | Per-Workspace engine repositories and one removal path | Platform. Verify independent Workspace repositories, repository adoption, deletion and refusal paths at the engine boundary. |
 
 ## Reference qualification
 
