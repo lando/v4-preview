@@ -1,5 +1,10 @@
 namespace lando
 
+test "MCP serves files, pipes and sockets but not devices, directories or closed descriptors" {
+    for mode in [33188u16, 4480u16, 49663u16] { assert mcp_carries_frames(mode) }
+    for mode in [8630u16, 16877u16, 25008u16, 0u16] { assert !mcp_carries_frames(mode) }
+}
+
 test "MCP deny overrides both default and explicit grants and never-allowed tools fail before serving" {
     let catalog = mcp_catalog(McpPolicy { allow: ["app:open", "app:exec"], deny: ["app:exec"] })?
     assert catalog.tools.any({ tool => tool.name == "app:open" })

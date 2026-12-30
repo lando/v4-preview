@@ -1,0 +1,46 @@
+namespace landofile
+
+test "validation retains authored columns and enclosing source paths" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        let text = "name: demo\nservices:\n  web.api:\n    endpoints: [{port: 8080}, {kind: internal, port: 8081}]\n"
+        let report = compile_contents([".lando.yml"], ["canonical"], [text], "demo")?
+        assert report.validation_issues.len() == 2
+        let bad_endpoint = report.validation_issues[0]
+        assert bad_endpoint.kind is .Some(.Value)
+        assert bad_endpoint.line == 4 && bad_endpoint.column == 17
+        let missing = report.validation_issues[1]
+        assert missing.kind is .Some(.Missing)
+        assert missing.suggestion == "Add the required \"protocol\" field."
+        let wire = missing.validation_json()
+        assert (wire.get("path") ?? .Null).encode() == r#"["services","web.api","endpoints",1,"protocol"]"#
+        let source = wire.get("source") ?? .Null
+        assert (source.get("path") ?? .Null).encode() == r#"["services","web.api","endpoints",1]"#
+    }
+}
+
+test "unknown keys and invalid include containers keep their distinct diagnostics" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        let unknown = compile_contents([".lando.yml"], ["canonical"], ["name: demo\nprot: true\n"], "demo")?
+        assert unknown.issues[0].message == "Landofile contains unknown keys (1 issue)."
+        assert unknown.validation_issues[0].kind is .Some(.Unexpected)
+        let bad_include = compile_contents([".lando.yml"], ["canonical"], ["name: demo\nincludes: null\n"], "demo")?
+        assert bad_include.issues[0].tag == "LandofileValidationError"
+        assert bad_include.validation_issues.len() == 1
+        let detail = bad_include.validation_issues[0]
+        assert detail.kind is .Some(.Type)
+        assert (detail.validation_json().get("path") ?? .Null).encode() == r#"["includes"]"#
+    }
+}
+
+test "invalid environment bindings do not expose their supplied values" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        let text = "name: demo\nservices:\n  web:\n    environment:\n      TOKEN: {unrecognized: synthetic-private}\n"
+        let report = compile_contents([".lando.yml"], ["canonical"], [text], "demo")?
+        assert report.validation_issues.len() == 1
+        let issue = report.validation_issues[0]
+        assert issue.kind is .Some(.Value)
+        let wire = issue.validation_json()
+        assert (wire.get("path") ?? .Null).encode() == r#"["services","web","environment","TOKEN"]"#
+        assert !wire.encode().contains("synthetic-private")
+    }
+}

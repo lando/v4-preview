@@ -117,6 +117,15 @@ fn predispatch_error(id: str, inv: Invocation, move error: ui.TaggedError, statu
     machine_output(ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error }) }, status, inv)
 }
 
+fn command_refusal(id: str, inv: Invocation, move failure: ui.Failure) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    if !is_machine(inv) { return text_failure(inv, cli_report(id, failure), 1) }
+    let extra: Vec<(str, std.json.Value)> = [("commandId", .Str(id.clone()))]
+    for field in failure.extra { extra.push((field.key.clone(), .Str(field.value.clone()))) }
+    predispatch_error(id, inv, move ui.TaggedError {
+        tag: failure.code, message: failure.body, remediation: failure.remediation, extra,
+    }, 1)
+}
+
 fn validate_catalog_input(spec: CommandSpec, input: CommandInput, inv: Invocation) -> Option<support.Response>
     needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let id = spec.id

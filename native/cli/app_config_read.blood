@@ -152,9 +152,9 @@ fn app_config_read(id: str, inv: Invocation) -> support.Response
     match report.outcome {
         .Ready(scoped) => resolved_app_config(id, inv, req, paths, scoped, report.authored_sources),
         .Invalid { issues } => {
-            let details = if report.validation_issues.is_empty() { issues } else { report.validation_issues }
-            let .Some(issue) = details.get_view(0) else { return not_implemented(id, inv) }
-            app_load_failure(id, inv, root, as_load_error(issue))
+            let .Some(summary) = issues.get_view(0) else { return not_implemented(id, inv) }
+            if !report.validation_issues.is_empty() { return report_landofile_issues(id, inv, summary, report.validation_issues) }
+            app_load_failure(id, inv, root, as_load_error(summary))
         },
         .Blocked { .. } => not_implemented(id, inv),
     }
@@ -189,13 +189,20 @@ fn app_config_validate(id: str, inv: Invocation) -> support.Response
             safe_config_result(command, inv, result.finish(), "$file: valid.")
         },
         .Invalid { issues } => {
-            let details = if report.validation_issues.is_empty() { issues } else { report.validation_issues }
-            let .Some(issue) = details.get_view(0) else { return not_implemented(id, inv) }
-            if landofile.format_path(issue.path) != "lando" {
-                let previous = authored(id, inv)
-                if previous.status == 1 { return previous }
+            let .Some(summary) = issues.get_cloned(0) else { return not_implemented(id, inv) }
+            if report.validation_issues.get_view(0) is .Some(issue) {
+                let path = landofile.format_path(issue.path)
+                if path == "lando" || path.ends_with(".every") {
+                    return app_load_failure(command, inv, root, as_load_error(issue))
+                }
+                let guarded = authored(id, inv)
+                if guarded.status == 1 { return guarded }
+                return report_landofile_issues(command, inv, summary, report.validation_issues)
             }
-            app_load_failure(command, inv, root, as_load_error(issue))
+            let expressions: Vec<landofile.Issue> = []
+            for issue in issues { if issue.expression_validation() is .Some(detail) { expressions.push(detail) } }
+            if !expressions.is_empty() { return report_landofile_issues(command, inv, summary, expressions) }
+            app_load_failure(command, inv, root, as_load_error(summary))
         },
         .Blocked { .. } => not_implemented(id, inv),
     }

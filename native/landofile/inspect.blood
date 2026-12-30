@@ -2,14 +2,89 @@ namespace landofile
 
 fn validation_issue(doc: config.Document, root: u64, diagnostic: config.Diagnostic) -> Issue {
     let issue = Issue.from_error(Error.from_config(diagnostic))
-    if diagnostic.path != "name" || diagnostic.message != "Expected string" { return issue }
-    issue.suggestion = "Set a name, or remove `name:` to use the name of the app's folder."
-    if doc.get(root, "name") is .Some(id) && doc.nodes[id].written is .Some(written) &&
-        doc.direct_key(written) is .Some(mark) {
-        issue.line = mark.line
-        issue.column = mark.column
+    let leaf = issue.path.get_view(issue.path.len().saturating_sub(1))
+    issue.kind = .Some(match diagnostic.message {
+        "Expected no excess property" => .Unexpected,
+        "Missing key" => .Missing,
+        "An ini value must be text, a number, a boolean, or a non-empty list of those." => .Type,
+        _ => if diagnostic.message.starts_with("Expected ") && !diagnostic.message.starts_with("Expected \"") &&
+            !diagnostic.message.starts_with("Expected a value ") { .Type } else { .Value },
+    })
+    issue.suggestion = if diagnostic.path == "name" && (diagnostic.message is "Expected string" | "The app name is empty.") {
+        "Set a name, or remove `name:` to use the name of the app's folder."
+    } else if leaf is .Some(.Key(key)) && issue.kind is .Some(.Unexpected) {
+        if diagnostic.remediation.starts_with("Did you mean ") { diagnostic.remediation.clone() }
+        else { "Remove the unknown key ${std.json.encode(key)}; it is not part of the canonical Landofile schema." }
+    } else if leaf is .Some(.Key(key)) && issue.kind is .Some(.Missing) {
+        "Add the required ${std.json.encode(key)} field."
+    } else { "" }
+    if issue.message.starts_with("Expected a valid container image reference") {
+        issue.kind = .Some(.Value)
+        issue.reason = "image.invalid-reference"
+        issue.suggestion = "Use a lowercase repository name with an optional :tag or @digest, such as \"nginx:1.27\" or \"ghcr.io/org/app:latest\"."
+    }
+    if issue.path.len() >= 3 && issue.path[0] is .Key("services") && issue.path[2] is .Key(setting) {
+        if setting == "configFiles" && issue.path.len() <= 4 && !(issue.kind is .Some(.Missing)) {
+            issue.suggestion = "configFiles takes server, dir, or php, each a path in your app. To mount a Compose config by name, use configs."
+        } else if setting == "tls" && issue.kind is .Some(.Type) {
+            let path = format_path(issue.path[2..].to_vec())
+            issue.suggestion = match path {
+                "tls" => "Write tls as a block. Set tls.cert to true or false for this service's own certificate, and list CAs it trusts under tls.ca.certs.",
+                "tls.cert" => "Set cert to true, false, or a block with file and key.",
+                "tls.ca" => "Write ca as a block, with the CA certificates this service trusts listed under certs.",
+                "tls.ca.certs" => "Write certs as a list with one entry for each CA certificate.",
+                _ => issue.suggestion.clone(),
+            }
+        }
+    }
+    for count in 0..issue.path.len() {
+        let selected = issue.path[..issue.path.len() - count]
+        if node_at_issue_path(doc, root, selected) is .Some(id) {
+            let node = doc.nodes[id]
+            issue.authored_path = selected.to_vec()
+            if issue.message.starts_with("Expected protocol:port") {
+                issue.kind = .Some(if node.kind is .Object | .String { .Value } else { .Type })
+            } else if issue.message.starts_with("Expected \"") && node.kind != .String {
+                issue.kind = .Some(.Type)
+            }
+            if count == 0 && node.kind == .Null && issue.path.len() >= 2 && leaf is .Some(.Key(key)) &&
+                issue.path[issue.path.len() - 2] is .Key(field) && field == "environment" {
+                let name = std.json.encode(key)
+                issue.kind = .Some(.Type)
+                issue.reason = "environment.null-value"
+                issue.message = "For environment key $name, supply a concrete value; use an empty string for an empty value."
+                let identifier = !key.is_empty() && ident_start(key.byte(0))
+                for at in 0..key.len() {
+                    if !ident_part(key.byte(at)) { identifier = false; break }
+                }
+                let literal = if identifier { key.clone() } else { name.clone() }
+                issue.suggestion = "Write $literal: \"\" for a literal empty value."
+                if identifier && !(key is "__proto__" | "prototype" | "constructor") {
+                    issue.suggestion.push(" Use {{ env.$key }} to read the host value.")
+                }
+            }
+            if node.written is .Some(written) && doc.authored_key(written) is .Some(mark) {
+                issue.line = mark.line
+                issue.column = mark.column
+            } else {
+                issue.line = node.line
+                issue.column = node.column
+            }
+            break
+        }
     }
     issue
+}
+
+priv fn node_at_issue_path(doc: config.Document, root: u64, path: [PathPart]) -> Option<u64> {
+    let id = root
+    for part in path {
+        id = match part {
+            .Key(key) => doc.get(id, key) ?? return .None,
+            .Index(index) => doc.nodes[id].children.get_cloned(index) ?? return .None,
+        }
+    }
+    .Some(id)
 }
 
 pub struct AuthoredLayer {

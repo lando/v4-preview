@@ -189,7 +189,8 @@ export const reconcileRecord = Effect.fnUntraced(function* (
         };
       }
       if (operation === undefined) return { _tag: "Keep", result: undefined };
-      const next = yield* move(workspace, operation);
+      const moved = yield* move(workspace, operation);
+      const next = operation === "adopt" ? (({ reason: _reason, ...rest }) => rest)(moved) : moved;
       const updated = {
         ...(operation === "adopt"
           ? refreshExpiry(next, now)
