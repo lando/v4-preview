@@ -622,10 +622,7 @@ pub fn image_is(image: str, prefix: str) -> bool {
 }
 
 pub fn has_known_launcher(config: ServiceConfig, repository: str, extra_repositories: Vec<str>) -> bool {
-    match config.build.clone() {
-        .Some(build) => if object_field(build, "context") is .Some(_) { return false },
-        .None => {},
-    }
+    if has_build_context(config) { return false }
     let .Some(image) = config.image.clone() else { return true }
     if is_official_image(image.clone(), repository) { return true }
     let repo = canonical_image_repository(image)
@@ -886,10 +883,7 @@ pub fn official_image_series(image: str, repository: str, depth: u64) -> Option<
 }
 
 pub fn database_client_version_provenance(config: ServiceConfig, repository: str) -> Option<Map<str, std.json.Value>> {
-    match config.build.clone() {
-        .Some(build) => if object_field(build, "context") is .Some(_) { return .None },
-        .None => {},
-    }
+    if has_build_context(config) { return .None }
     let depth: u64 = if repository == "mariadb" || repository == "mysql" { 2 } else { 1 }
     let value: Option<str> = match config.image.clone() {
         .Some(image) => match official_image_series(image.clone(), repository.clone(), depth) {

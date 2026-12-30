@@ -24,7 +24,7 @@ fn image_lacks_shell(draft: ServiceDraft) -> bool {
 }
 
 fn is_server_setting(field: str) -> bool {
-    match field { "ports" | "expose" | "healthcheck" | "stop_signal" => true, _ => false }
+    match field { "healthcheck" | "stop_signal" => true, _ => false }
 }
 
 // The parent's server gets no probe or port settings in a clone. A worker stops
@@ -79,14 +79,17 @@ fn clone_draft(ctx: PlannerContext, parent: ServiceDraft, request: CloneRequest)
     draft.build_steps = clone_build_steps(parent, request)
     draft.trust_step_index = draft.build_steps.len() + 1
     draft.config.endpoints = .None
-    draft.config.routes = .Some([])
+    draft.routes = .Some([])
+    draft.listeners = []
     draft.config.ports = []
+    draft.config.expose = []
     draft.config.healthcheck = .None
     draft.config.readiness = .None
     draft.config.scanner = .None
     draft.config.dotenv = .None
     draft.config.sqlite = .None
     draft.config.schedule = []
+    for (network, _) in parent.config.networks.entries() { draft.config.networks.insert(network.clone(), NetworkAttachment {}) }
     draft.config.mail_from = .None
     draft.endpoints = []
     draft.log_sources = []
@@ -134,6 +137,10 @@ fn worker_draft(ctx: PlannerContext, name: str, config: ServiceConfig, drafts: V
     let path: Vec<str> = ["services", name.clone(), "command"]
     for parent in drafts {
         if parent.name != (config.from ?? "") { continue }
+        if !build_scripts(parent.config, "prepare").is_empty() {
+            return .Err(validation_issue(["services", name.clone(), "from"], "The parent uses build.prepare, which cannot prepare this derived service independently.",
+                "Move image setup to the parent's build.artifact or give this service its own build."))
+        }
         let command = command_from_value(config.command, draft_port_number(parent, 0))
         let argv: Vec<str> = match command {
             .Some(.Shell { value }) => ["sh", "-c", value.clone()],

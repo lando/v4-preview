@@ -39,10 +39,8 @@ fn apply_node_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
         false
     } else {
         draft.command = .Some(.Argv { value: ["node", "-e", NODE_DEFAULT_COMMAND.clone()] })
-        if draft.authored_entrypoint is .None {
-            draft.entrypoint = .Some(.Argv { value: [] })
-        }
-        true
+        if draft.authored_entrypoint is .None { draft.entrypoint = .Some(.Argv { value: [] }) }
+        draft.authored_entrypoint is .None || draft.authored_entrypoint is .Some(.Argv { value }) && value.is_empty()
     }
     if draft.authored_entrypoint is .Some(entrypoint) { draft.entrypoint = .Some(entrypoint.clone()) }
     let .Some(port) = draft.planned_port else { return }
