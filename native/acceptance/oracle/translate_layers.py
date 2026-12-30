@@ -109,14 +109,14 @@ def verify_catalog_versions(binaries: tuple[Path, ...], root: Path) -> None:
         "services:\n"
         "  password: {type: redis:6, password: sandbox-password}\n"
         "  worker: {type: node:23}\n"
-        "  patch: {type: redis:7.4}\n"
+        "  patch: {type: redis:7.4, portforward: 16379}\n"
         "plugins : {example: 1}\n"
     )
     expected = (
         f"{HEADER}name: legacy-cache\nservices:\n"
         "  password:\n    type: redis:7\n    creds:\n      password: sandbox-password\n"
         "  worker:\n    type: node:24\n"
-        "  patch:\n    type: redis:7\n"
+        "  patch:\n    type: redis:7\n    ports: [16379:6379]\n"
     )
     _ = landofile.write_text(source)
     landofile.chmod(0o640)
@@ -131,6 +131,9 @@ def verify_catalog_versions(binaries: tuple[Path, ...], root: Path) -> None:
         }),
         ("needs-review", ["services", "patch", "type"], {
             "start": {"line": 5, "column": 11}, "end": {"line": 5, "column": 26},
+        }),
+        ("rewritten", ["services", "patch", "portforward"], {
+            "start": {"line": 5, "column": 28}, "end": {"line": 5, "column": 46},
         }),
         ("dropped", ["plugins"], {
             "start": {"line": 6, "column": 1}, "end": {"line": 6, "column": 23},

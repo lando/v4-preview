@@ -33,10 +33,21 @@ fn lower_literal_catalog(doc: config.Document, parsed: config.ParsedSource, inpu
         })
     }
     if selected.note is .Some(note) { notes.push(note) }
+    let publication = lower_catalog_publication(doc, parsed, input) ?? return .None
+    match publication {
+        .NoPublication => (),
+        .Dropped(note) => notes.push(note),
+        .Published { port, note } => {
+            let ports: Vec<std.json.Value> = [.Str(port)]
+            output = landofile.object_put(output, "ports", .List(move ports.items))
+            notes.push(note)
+        },
+    }
+    let basic = node.keys.all { key => key is "type" | "portforward" }
     match family {
         "apache" | "dotnet" | "elasticsearch" | "go" | "localstack" | "meilisearch" | "memcached" |
         "nginx" | "node" | "opensearch" | "python" | "rabbitmq" | "ruby" | "solr" | "valkey" => {
-            if node.keys != ["type"] { return .None }
+            if !basic { return .None }
             if family == "apache" {
                 output = landofile.object_put(output, "allowOverride", .Bool(true))
             } else if family == "elasticsearch" {
@@ -53,7 +64,7 @@ fn lower_literal_catalog(doc: config.Document, parsed: config.ParsedSource, inpu
                 let value = doc.nodes[node.children[i]]
                 if !value.directive.is_empty() { return .None }
                 match key {
-                    "type" => (),
+                    "type" | "portforward" => (),
                     "password" => {
                         if value.kind != .String || value.text.contains("{{") { return .None }
                         let creds = landofile.object_put(landofile.json_object(), "password", .Str(value.text.clone()))
@@ -68,7 +79,7 @@ fn lower_literal_catalog(doc: config.Document, parsed: config.ParsedSource, inpu
             }
         },
         "mariadb" | "mongo" | "mongodb" | "mssql" | "mysql" | "postgres" => {
-            if node.keys != ["type"] { return .None }
+            if !basic { return .None }
             let defaults = legacy_database_defaults(family, input.name) ?? return .None
             if defaults.creds is .Some(creds) { output = landofile.object_put(output, "creds", creds) }
             if defaults.environment is .Some(env) { output = landofile.object_put(output, "environment", env) }
