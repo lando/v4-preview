@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
+"""Exercise native conversion of name layers and an embedded Compose service."""
+from __future__ import annotations
+
+import json
+import hashlib
+import sys
+import tempfile
+from pathlib import Path
+from typing import Final
+
+from .init import snapshot
+from .translate_detect import App, check, run
+
+SOURCES: Final = (
+    (".lando.base.yml", "name: old-base\n"),
+    (".lando.dist.yml", "name: old-dist\n"),
+    (".lando.recipe.yml", "name: old-recipe\n"),
+    (".lando.yml", "name: old-demo\nservices:\n  cache:\n    type: compose\n    services:\n      image: redis:7\n"),
+    (".lando.local.yml", "name: old-local\n"),
+)
+DELETED: Final = ".lando.recipe.yml"
+HEADER: Final = "# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json\n"
+TARGETS: Final = (
+    ("base", ".lando.base.yml", f"{HEADER}name: old-base\n"),
+    ("dist", ".lando.dist.yml", f"{HEADER}name: old-recipe\n"),
+    ("canonical", ".lando.yml", f"{HEADER}name: old-demo\nservices:\n  cache:\n    type: compose\n    image: redis:7\n"),
+    ("local", ".lando.local.yml", f"{HEADER}name: old-local\n"),
+)
+
+
+def seed(app: Path) -> None:
+    app.mkdir()
+    for name, content in SOURCES:
+        path = app / name
+        _ = path.write_text(content)
+        path.chmod(0o640)
+
+
+def committed(app: Path) -> None:
+    for _, name, yaml in TARGETS:
+        target = app / name
+        assert target.read_bytes() == yaml.encode()
+        assert target.stat().st_mode & 0o777 == 0o640
+    assert not (app / DELETED).exists()
+    for name, initial in SOURCES:
+        backup = app / backup_name(name, initial)
+        assert backup.read_bytes() == initial.encode()
+        assert backup.stat().st_mode & 0o777 == 0o600
+
+
+def backup_name(name: str, initial: str) -> str:
+    return f"{name}.bak.{hashlib.sha256(initial.encode()).hexdigest()}"
+
+
+def verify_write(binaries: tuple[Path, ...], root: Path) -> None:
+    observed: tuple[int, bytes, bytes] | None = None
+    for index, binary in enumerate(binaries):
+        home = root / f"home-write-{index}"
+        home.mkdir()
+        app = App(root / "app-write", home)
+        seed(app.root)
+        result = run(binary, app, ("--from", "lando3", "--write"))
+        assert result.returncode == 0 and not result.stderr, result
+        assert json.loads(result.stdout)["result"]["written"] == sorted(str(app.root / name) for _, name, _ in TARGETS)
+        ordered = [entry for entry in SOURCES if entry[0] != DELETED]
+        ordered.extend(entry for entry in SOURCES if entry[0] == DELETED)
+        assert json.loads(result.stdout)["result"]["backups"] == [
+            str(app.root / backup_name(name, initial)) for name, initial in ordered
+        ]
+        assert json.loads(result.stdout)["result"]["removed"] == [str(app.root / DELETED)]
+        committed(app.root)
+        assert not list(home.rglob("transaction.json")), result
+        actual = (result.returncode, result.stdout, result.stderr)
+        if observed is not None:
+            assert actual == observed, (actual, observed)
+        observed = actual
+        for path in app.root.iterdir():
+            path.unlink()
+        app.root.rmdir()
+
+
+def refuse_removal_link(binaries: tuple[Path, ...], root: Path) -> None:
+    app = App(root / "app-link", root / "home-link")
+    app.home.mkdir()
+    seed(app.root)
+    _ = (app.root / DELETED).rename(app.root / "keep.yml")
+    (app.root / DELETED).symlink_to("keep.yml")
+    before = snapshot(app.root)
+    for binary in binaries:
+        rejected = run(binary, app, ("--from", "lando3", "--write"))
+        assert rejected.returncode == 1, rejected
+        assert json.loads(rejected.stdout)["error"]["_tag"] == "ConfigTranslateError", rejected
+        assert DELETED in json.loads(rejected.stdout)["error"]["message"], rejected
+        assert snapshot(app.root) == before and not list(app.home.rglob("transaction.json"))
+
+
+def verify(binaries: tuple[Path, ...]) -> None:
+    with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="translate-layers-") as tmp:
+        root = Path(tmp)
+        app = App(root / "app", root / "home")
+        app.home.mkdir()
+        seed(app.root)
+        preview = check(binaries, app, ("--from", "lando3"))
+        assert preview.returncode == 0, preview
+        assert json.loads(preview.stdout)["result"]["targets"] == [
+            {"layer": layer, "path": str(app.root / name), "content": yaml} for layer, name, yaml in TARGETS
+        ]
+        assert json.loads(preview.stdout)["result"]["diagnostics"] == []
+        assert json.loads(preview.stdout)["result"]["deletions"] == [{
+            "sourceId": DELETED,
+            "reason": "Folded into .lando.dist.yml; the legacy recipe layer is no longer loaded.",
+        }]
+        text = check(binaries, app, ("--from", "lando3", "--format=text"))
+        assert text.returncode == 0, text
+        expected = "\n\n".join(f"# {app.root / name}\n{yaml.rstrip()}" for _, name, yaml in TARGETS)
+        assert text.stdout.decode() == f"{expected}\n# deletions: {DELETED}\n"
+        verify_write(binaries, root)
+        refuse_removal_link(binaries, root)
+    print("Converted and wrote four ordered layers, preserved bytes and modes, and refused symlink removal")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit("Usage: python3 -B -m acceptance.oracle.translate_layers NATIVE [REFERENCE]")
+    verify(tuple(Path(path).resolve(strict=True) for path in sys.argv[1:]))
