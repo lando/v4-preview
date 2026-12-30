@@ -1008,7 +1008,7 @@ fn ApplyScope.untouched(scope: ApplyScope, service: plan.ServicePlan) -> Option<
 }
 
 fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, records: BuildRecords, control: engineapi.Control,
-    images: Map<str, RealizedImage>, secrets: SecretEnvironment, mut created_ids: Vec<str>)
+    images: Map<str, RealizedImage>, secrets: SecretEnvironment, recorded: Map<str, plan.ServicePlan>, mut created_ids: Vec<str>)
     -> (ApplyReport, Map<str, plan.ServicePlan>) needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
         std.sys.Clock, std.sys.Process, state.StateHost }
     fails { Failure } {
@@ -1087,7 +1087,7 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
             let (user, env) = app_step_identity(service, step.clone(), command)
             let attempt = AppBuildAttempt {
                 service: service.name.clone(), step: step_id.clone(), container: container_id.clone(),
-                key: app_build_key(client.runtime.core_version, prepared_service, step_id,
+                key: app_build_key(client.runtime.core_version, with_route_expressions(prepared_service, recorded.lookup(service.name)), step_id,
                     app_build_command(step, command, env), user),
             }
             if !client.runtime.refresh && app_build_cached(records, attempt)? { continue }
@@ -1228,7 +1228,8 @@ pub fn apply(locked: state.AppMutation, prepared: PreparedApply, token: CancelTo
     ensure_volumes(client, plan, control)?
     let created_ids = Vec.new<str>()
     match try {
-        let (report, realized) = apply_services(client, plan, scope, build_records(locked, plan), control, prepared.images, prepared.secrets, mut created_ids)?
+        let (report, realized) = apply_services(client, plan, scope, build_records(locked, plan), control, prepared.images, prepared.secrets,
+            prepared.record.services, mut created_ids)?
         let record = prepared.record.clone()
         record_route_urls(prepared, mut realized)
         record.services = realized
