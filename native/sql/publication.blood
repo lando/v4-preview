@@ -34,7 +34,7 @@ pub fn publish_export(destination: ExportDestination, confirmed: bool, produce: 
     if destination.overwrites() && !confirmed { fail .ConfirmationRequired }
     let path = destination.path
     let parent = std.path.parent(path) ?? fail .WriteFailed
-    std.sys.Fs.make_dir_all(parent) ?? fail .WriteFailed
+    state.make_dirs(parent) ?? fail .WriteFailed
     let file = std.sys.AtomicFile.create(path, 0o600) ?? fail .WriteFailed
     let (staged, fd) = file.into_parts()
     defer { std.sys.Fs.remove_os(staged) ?? () }

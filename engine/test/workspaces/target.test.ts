@@ -252,7 +252,7 @@ test("reconciles an orphaned in-flight marker without repeating a checkout that 
         workspaceId: create.workspaceId,
         requestId: create.requestId,
       });
-      expect(status.workspace).toMatchObject({ state: "creating", generation: 1 });
+      expect(status.workspace).toMatchObject({ state: "partial", generation: 1 });
       expect((yield* h.run(create)).workspace).toMatchObject({ state: "running", generation: 1 });
       expect([...h.checkouts]).toEqual(["one"]);
     }),

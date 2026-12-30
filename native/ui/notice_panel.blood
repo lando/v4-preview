@@ -1,0 +1,24 @@
+namespace ui
+
+/// A warning on a terminal, in a box no wider than 100 columns.
+pub fn warning_panel(warning: Warning, color: bool, columns: u64) -> str {
+    let label = "WARNING"
+    let accent = if color { "\x1b[33m" } else { "" }
+    let terminal = if columns == 0 { 80u64 } else { columns }
+    let width = std.num.max(1u64, std.num.min(100u64, terminal - 1))
+    let narrow = width < label.len() + 3
+    let lines: Vec<str> = [if narrow { "$accent\x1b[1m${truncate_width(label, width)}\x1b[0m" } else { "$accent\x1b[1m╭─ $label\x1b[0m" }]
+    for paragraph in warning_notice(warning).lines() {
+        for line in panel_wrap(escape_diagnostic(paragraph), if narrow { width } else { width - 2 }) {
+            lines.push(if narrow { line.clone() } else { "$accent│\x1b[0m $line" })
+        }
+    }
+    if !narrow { lines.push("$accent╰─\x1b[0m") }
+    std.text.join(lines, "\n")
+}
+
+test "a warning box wraps its text and keeps to the terminal" {
+    let warning = Warning { body: "Lando skipped this change.", remediation: .Some("Run it yourself.") }
+    assert warning_panel(warning, false, 24) == "\x1b[1m╭─ WARNING\x1b[0m\n│\x1b[0m Lando skipped this\n│\x1b[0m change. Run it\n│\x1b[0m yourself.\n╰─\x1b[0m"
+    assert warning_panel(Warning { body: "a b" }, false, 9) == "\x1b[1mWARNING\x1b[0m\na b"
+}

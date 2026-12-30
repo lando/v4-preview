@@ -340,27 +340,36 @@ fn completed(id: str, payload: str, text: str, warnings: Vec<ops.Warning>, inv: 
 }
 
 fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
-    let status: u8 = match error { .Cancelled => 130, .NotPorted { .. } => 2, _ => 1 }
+    let status: u8 = match error {
+        .Cancelled => 130, .NotPorted { .. } => 2, .Global { error: found } => if found.tag == "NativeUnsupportedError" { 2 } else { 1 }, _ => 1,
+    }
     let message = match error { .Provider { .. } | .ProviderUnavailable { .. } => engine_text(error.message()), _ => error.message() }
     let body = message.clone()
     if error is .SecretsUnavailable { failures } {
         for failure in failures { body.push("\n${std.text.join(failure.services, ", ")}: ${failure.message} ${failure.remediation}") }
     }
     let fields = error.fields()
+    let issues: Option<Vec<std.json.Value>> = if error is .Landofile { validation, .. } && !validation.is_empty() {
+        .Some(validation.map { issue => issue.validation_json() })
+    } else { .None }
     let wanted: Vec<trust.ApprovalItem> = match error { .HostApproval { refusal, .. } => refusal.items.clone(), _ => [] }
     if is_machine(inv) {
         if !wanted.is_empty() { fields.push(("items", approval_items(wanted))) }
-        let tagged = ui.TaggedError { tag: error.tag(), message, remediation: error.remediation(), extra: fields }
+        let tagged = ui.TaggedError { tag: error.tag(), message, remediation: error.remediation(), issues, extra: fields }
         return machine_output(ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error: tagged }) }, status, inv)
     }
     let extra = Vec.new<ui.Detail>()
     let steps = Vec.new<str>()
     for field in fields {
-        if error is .Web(_) && field.0 == "app" { continue }
+        if field.0 == "app" && error is .Web(_) | .NoAppliedDatabasePlan { .. } { continue }
         match field.1 {
             .Str(value) => if field.0 != "commandId" { extra.push(ui.Detail { key: field.0.clone(), value: value.clone() }) },
-            .Number(value) => if field.0 == "exitCode" && error is .DatabaseImportExit { .. } {
-                extra.push(ui.Detail { key: field.0.clone(), value: std.json.Value.Number(value.clone()).encode() })
+            .Number(value) => {
+                if field.0 is "line" | "column" {
+                    extra.push(ui.Detail { key: field.0.clone(), value: value.text.clone() })
+                } else if field.0 == "exitCode" && error is .DatabaseImportExit { .. } {
+                    extra.push(ui.Detail { key: field.0.clone(), value: std.json.Value.Number(value.clone()).encode() })
+                }
             },
             .Object { .. } => if field.0 == "cause" {
                 extra.push(ui.Detail { key: "cause", value: json_text(.Some(field.1.clone()), "_tag") })
@@ -383,7 +392,8 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
     }
     let cache = match try ops.installation() { .Ok(paths) => paths.roots.user_cache_root, .Err(_) => "" }
     let reply = text_failure(inv, ui.Report {
-        primary: ui.Failure { code: error.tag(), body, remediation: error.remediation(), extra },
+        primary: ui.Failure { code: error.tag(), body, remediation: error.remediation(), extra,
+            structured: ui.StructuredDetails { issues } },
         command_id: id.clone(), steps,
         logs_dir: if cache.is_empty() { "Unavailable" } else { "$cache/logs" }, cache_dir: if cache.is_empty() { "Unavailable" } else { cache },
     }, status)

@@ -1,10 +1,11 @@
 namespace lando
 
 struct PluginRegistry { url: str, bearer: Option<str> = .None }
+priv struct PluginNpmConfig { file: str, settings: Map<str, str> }
 
 // Only the user's npm configuration can supply credentials. In particular,
 // never read the project's .npmrc or forward a bare token to an arbitrary URL.
-fn plugin_registry(name: str, opts: PluginOptions) -> PluginRegistry
+priv fn plugin_npm_config() -> PluginNpmConfig
     needs { std.sys.Env, std.sys.Fs } fails { acquire.Failure } {
     let env = state.Env.from_process()
     let home = state.resolve_host_home(env)
@@ -32,12 +33,72 @@ fn plugin_registry(name: str, opts: PluginOptions) -> PluginRegistry
         let raw = key[11..].clone()
         config.insert(if raw.starts_with("//") { raw.clone() } else { std.text.ascii_lower_str(raw) }, value.clone())
     }
-    let url = config.lookup("registry") ?? "https://registry.npmjs.org/"
+    PluginNpmConfig { file, settings: config }
+}
+
+priv fn npm_registry_url(config: PluginNpmConfig, name: str, override: Option<str>) -> str fails { acquire.Failure } {
+    if override is .Some(url) { return url.clone() }
     if name.starts_with("@") {
         let scope = std.text.split_once(name, "/") ?? fail .InvalidLocator
-        if config.lookup("${scope.before}:registry") is .Some(selected) { url = selected.clone() }
+        if config.settings.lookup("${scope.before}:registry") is .Some(selected) { return selected.clone() }
     }
-    if opts.registry is .Some(selected) { url = selected.clone() }
+    config.settings.lookup("registry") ?? "https://registry.npmjs.org/"
+}
+
+priv fn npm_setting(raw: str) -> Option<str> needs { std.sys.Env } {
+    let value = if raw.starts_with(r#"${"#) && raw.ends_with("}") {
+        state.Env.from_process().get_non_empty(raw[2..raw.len()-1]) ?? return .None
+    } else { raw.clone() }
+    if value.is_empty() || value.contains(r#"${"#) || value.contains("\r") || value.contains("\n") || value.contains("\0") { return .None }
+    .Some(value)
+}
+
+priv fn npm_decoded(value: str) -> Option<str> {
+    let bytes = std.enc.base64_decode_vec(value, .Standard) ?? return .None
+    let text = std.bytes.to_str(bytes) ?? return .None
+    if text.is_empty() || text.contains("\r") || text.contains("\n") || text.contains("\0") { return .None }
+    .Some(text)
+}
+
+// Check authority locally. Publication never hands a credential to the guest or a transport.
+priv fn npm_can_publish(config: PluginNpmConfig, host: str, base: str) -> bool needs { std.sys.Env } {
+    let path = base.clone()
+    while !path.is_empty() {
+        let key = "$host$path"
+        if config.settings.lookup("$key:_authToken") is .Some(raw) && npm_setting(raw).is_some() { return true }
+        if config.settings.lookup("$key:_auth") is .Some(raw) && npm_setting(raw) is .Some(auth) &&
+            npm_decoded(auth) is .Some(pair) && pair.contains(":") && !pair.starts_with(":") { return true }
+        if config.settings.lookup("$key:username") is .Some(raw) && npm_setting(raw) is .Some(user) && !user.contains(":") &&
+            config.settings.lookup("$key:_password") is .Some(encoded) && npm_setting(encoded) is .Some(value) &&
+            npm_decoded(value).is_some() { return true }
+        if path.ends_with("/") { path = path[..path.len()-1].clone() }
+        else {
+            let slash = std.text.rfind(path, "/") ?? break
+            path = path[..slash+1].clone()
+        }
+    }
+    false
+}
+
+priv fn npm_redactor(config: PluginNpmConfig) -> ui.Redactor needs { std.sys.Env } {
+    let tokens: Vec<str> = []
+    for (key, raw) in config.settings.entries() {
+        if !key.starts_with("//") || !(key.ends_with(":_authToken") || key.ends_with(":_auth") ||
+            key.ends_with(":_password") || key.ends_with(":username")) { continue }
+        let value = npm_setting(raw) ?? continue
+        tokens.push(value.clone())
+        if (key.ends_with(":_auth") || key.ends_with(":_password")) && npm_decoded(value) is .Some(decoded) {
+            tokens.push(decoded.clone())
+            if key.ends_with(":_auth") && (try std.text.split_once(decoded, ":")) is .Ok(pair) { tokens.push(pair.after.clone()) }
+        }
+    }
+    ui.redactor(tokens)
+}
+
+fn plugin_registry(name: str, opts: PluginOptions) -> PluginRegistry
+    needs { std.sys.Env, std.sys.Fs } fails { acquire.Failure } {
+    let config = plugin_npm_config()?
+    let url = npm_registry_url(config, name, opts.registry)?
     if opts.offline { return PluginRegistry { url } }
     let parsed = std.url.parse(url) ?? fail .InvalidLocator
     if parsed.scheme != "https" || parsed.host.is_empty() || !parsed.userinfo.is_empty() ||
@@ -45,11 +106,8 @@ fn plugin_registry(name: str, opts: PluginOptions) -> PluginRegistry
     let host = std.text.strip_prefix(parsed.origin(), "https:") ?? fail .InvalidLocator
     let path = if parsed.path.ends_with("/") { parsed.path.clone() } else { "${parsed.path}/" }
     while !path.is_empty() {
-        if config.lookup("$host$path:_authToken") is .Some(raw) {
-            let token = if raw.starts_with(r#"${"#) && raw.ends_with("}") {
-                env.get_non_empty(raw[2..raw.len()-1]) ?? fail .InvalidLocator
-            } else { raw.clone() }
-            if token.is_empty() || token.contains(r#"${"#) || token.contains("\r") || token.contains("\n") { fail .InvalidLocator }
+        if config.settings.lookup("$host$path:_authToken") is .Some(raw) {
+            let token = npm_setting(raw) ?? fail .InvalidLocator
             return PluginRegistry { url, bearer: .Some(token) }
         }
         let slash = std.text.rfind(path[..path.len()-1], "/") ?? break

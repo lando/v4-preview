@@ -1,0 +1,146 @@
+{
+  "routers": {
+    "lando-fallback-http@file": {
+      "entryPoints": [
+        "web",
+        "web-published"
+      ],
+      "service": "traefik-diagnostics",
+      "rule": "PathPrefix(\"/\")",
+      "priority": 1,
+      "observability": {
+        "accessLogs": true,
+        "metrics": true,
+        "tracing": true,
+        "traceVerbosity": "minimal"
+      },
+      "status": "enabled",
+      "using": [
+        "web",
+        "web-published"
+      ]
+    },
+    "lando-fallback-https@file": {
+      "entryPoints": [
+        "websecure",
+        "websecure-published"
+      ],
+      "service": "traefik-diagnostics",
+      "rule": "PathPrefix(\"/\")",
+      "priority": 1,
+      "tls": {},
+      "observability": {
+        "accessLogs": true,
+        "metrics": true,
+        "tracing": true,
+        "traceVerbosity": "minimal"
+      },
+      "status": "enabled",
+      "using": [
+        "websecure",
+        "websecure-published"
+      ]
+    },
+    "route-a5048ae27f0ba9dd017e41cdfc2c14c8d6bfd32562e97b12e967d782f8935388-global-0-https@file": {
+      "entryPoints": [
+        "websecure",
+        "websecure-published"
+      ],
+      "service": "route-a5048ae27f0ba9dd017e41cdfc2c14c8d6bfd32562e97b12e967d782f8935388-global-0",
+      "rule": "Host(\"mailpit.lndo.site\")",
+      "priority": 65540,
+      "tls": {},
+      "observability": {
+        "accessLogs": true,
+        "metrics": true,
+        "tracing": true,
+        "traceVerbosity": "minimal"
+      },
+      "status": "enabled",
+      "using": [
+        "websecure",
+        "websecure-published"
+      ]
+    },
+    "route-a5048ae27f0ba9dd017e41cdfc2c14c8d6bfd32562e97b12e967d782f8935388-global-0-upgrade@file": {
+      "entryPoints": [
+        "web",
+        "web-published"
+      ],
+      "middlewares": [
+        "route-a5048ae27f0ba9dd017e41cdfc2c14c8d6bfd32562e97b12e967d782f8935388-global-https-upgrade@file"
+      ],
+      "service": "noop@internal",
+      "rule": "Host(\"mailpit.lndo.site\")",
+      "priority": 2,
+      "observability": {
+        "accessLogs": true,
+        "metrics": true,
+        "tracing": true,
+        "traceVerbosity": "minimal"
+      },
+      "status": "enabled",
+      "using": [
+        "web",
+        "web-published"
+      ]
+    }
+  },
+  "middlewares": {
+    "route-a5048ae27f0ba9dd017e41cdfc2c14c8d6bfd32562e97b12e967d782f8935388-global-https-upgrade@file": {
+      "redirectScheme": {
+        "scheme": "https",
+        "port": "4433"
+      },
+      "status": "enabled",
+      "usedBy": [
+        "route-a5048ae27f0ba9dd017e41cdfc2c14c8d6bfd32562e97b12e967d782f8935388-global-0-upgrade@file"
+      ]
+    }
+  },
+  "services": {
+    "route-a5048ae27f0ba9dd017e41cdfc2c14c8d6bfd32562e97b12e967d782f8935388-global-0@file": {
+      "loadBalancer": {
+        "servers": [
+          {
+            "url": "http://mailpit.global.internal:8025"
+          }
+        ],
+        "strategy": "wrr",
+        "passHostHeader": true,
+        "responseForwarding": {
+          "flushInterval": "100ms"
+        }
+      },
+      "status": "enabled",
+      "usedBy": [
+        "route-a5048ae27f0ba9dd017e41cdfc2c14c8d6bfd32562e97b12e967d782f8935388-global-0-https@file"
+      ],
+      "serverStatus": {
+        "http://mailpit.global.internal:8025": "UP"
+      }
+    },
+    "traefik-diagnostics@file": {
+      "loadBalancer": {
+        "servers": [
+          {
+            "url": "http://traefik-diagnostics.global.internal:8080"
+          }
+        ],
+        "strategy": "wrr",
+        "passHostHeader": true,
+        "responseForwarding": {
+          "flushInterval": "100ms"
+        }
+      },
+      "status": "enabled",
+      "usedBy": [
+        "lando-fallback-http@file",
+        "lando-fallback-https@file"
+      ],
+      "serverStatus": {
+        "http://traefik-diagnostics.global.internal:8080": "UP"
+      }
+    }
+  }
+}

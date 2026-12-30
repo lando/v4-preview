@@ -70,10 +70,22 @@ pub fn run_worker(args: Vec<str>) -> u8
     }
     if owned_mode("${site.data}/run") != .Some(0x4000 | 0o700) ||
         owned_mode(site.directory()) != .Some(0x4000 | site.mode()) || owned_mode(site.bound()) != .Some(0x4000 | 0o711) { return 2 }
-    let listener = std.sys.Unix.listen_with_mode(site.endpoint(), 128, SOCKET_MODE) ?? return 1
+    let listener = site.listen() ?? return 1
     defer std.sys.Net.close_quiet(move listener)
     if owned_mode(site.endpoint()) != .Some(0xc000 | 0o666) { return 1 }
     if feature == .Proxy { return proxy_loop(listener, input) }
     serve_relay(listener, input) ?? return 1
     0
+}
+
+priv fn WorkerSite.listen(site: WorkerSite) -> std.os.Fd
+    needs { std.sys.Unix, std.os.Libc } fails { WorkerError } {
+    // Blood binds in a private staging directory before publishing the socket
+    // at its final mode. Shorten the bind address before it adds that suffix.
+    if std.os.linux() {
+        let dir = std.os.DirFd.open_dir_nofollow(site.bound()) ?? fail .Launch
+        defer std.os.DirFd.close_quiet(move dir)
+        return std.sys.Unix.listen_with_mode("/proc/self/fd/${dir.raw_fd()}/${site.socket_name()}", 128, SOCKET_MODE) ?? fail .Launch
+    }
+    std.sys.Unix.listen_with_mode(site.endpoint(), 128, SOCKET_MODE) ?? fail .Launch
 }

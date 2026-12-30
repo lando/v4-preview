@@ -1,0 +1,45 @@
+namespace state
+
+// The owner migrates v1 in memory. Only an accepted write publishes v2,
+// under the same lock as the read; previews must not create a sentinel.
+pub enum ManifestDecision { Accept(Json), Replay(str), Invalid }
+
+pub fn update_manifest(paths: Paths, persist: bool, decide: (Envelope) -> ManifestDecision)
+    -> Result<Option<str>, StoreError> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, StateHost } {
+    let key = "update-manifest-state.json"
+    let path = join_for(paths.host, [paths.roots.user_data_root.clone(), key.clone()])
+    let bucket = make_bucket(path, key, 2, .Json, .Some(0o600), true, .Fail, .Fail, false)
+    bucket.spec.require_consent_owner = true
+    if !persist { return manifest_decision(bucket, decide, false) }
+    let lock = acquire_bucket_lock(bucket)?
+    defer lock.release()
+    manifest_decision(bucket, decide, true)
+}
+
+priv fn manifest_decision(bucket: Bucket, decide: (Envelope) -> ManifestDecision, persist: bool)
+    -> Result<Option<str>, StoreError> needs { std.sys.Fs, StateHost } {
+    match decide(manifest_frame(bucket)?) {
+        .Invalid => .Err(decode_error(bucket.path, "Invalid update manifest freshness state.")),
+        .Replay(cached) => .Ok(.Some(cached.clone())),
+        .Accept(data) => {
+            if persist { write_unlocked(bucket, data)? }
+            .Ok(.None)
+        },
+    }
+}
+
+priv fn manifest_frame(bucket: Bucket) -> Result<Envelope, StoreError> needs { std.sys.Fs, StateHost } {
+    let path = bucket.path
+    let .Some(bytes) = read_consent_bytes(path)? else {
+        return .Ok(Envelope { version: bucket.spec.version, written_by: "", data: .Obj([]) })
+    }
+    let frame = read_envelope(bytes, path, true)?
+    if frame.version != 1 && frame.version != bucket.spec.version {
+        return .Err(StoreError { reason: "version", path: path.clone(),
+            message: if frame.version > bucket.spec.version { "State file was written by a newer Lando." }
+                else { "State envelope version is not supported." },
+            remediation: "Leave the file in place and use a compatible Lando version.",
+            stored_version: frame.version, supported_version: bucket.spec.version })
+    }
+    .Ok(frame)
+}

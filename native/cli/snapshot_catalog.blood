@@ -64,11 +64,11 @@ fn gc_entries(dir: str) -> Vec<str> needs { std.sys.Fs, state.StateHost } fails 
 // Legacy indexes and current sidecars both pin engine images. A broken
 // catalog is not an empty catalog, including when re-read after confirmation.
 fn snapshot_catalog(paths: state.Paths) -> SnapshotCatalog needs { std.sys.Fs, state.StateHost } fails { CatalogError } {
-    let dir = paths.snapshots_dir
-    let error = CatalogError { path: dir.clone() }
-    let .Ok(real) = state.canonical_missing_app_root(dir) else { fail error }
-    if real != dir { fail error }
-    let catalog = SnapshotCatalog { identity: planner.sha256_hex(real) }
+    let error = CatalogError { path: paths.snapshots_dir.clone() }
+    // The data root may be relative or sit behind a link. The catalog itself may not be a link.
+    if (install_stat(paths.snapshots_dir) ?? fail error) is .Some(info) && info.kind != .Dir { fail error }
+    let .Ok(dir) = state.canonical_missing_app_root(paths.snapshots_dir) else { fail error }
+    let catalog = SnapshotCatalog { identity: planner.sha256_hex(dir) }
     for owner in gc_entries(dir)? {
         let base = "$dir/$owner"
         let entry = std.sys.Fs.lstat(base) ?? fail error

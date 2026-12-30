@@ -9,6 +9,16 @@ pub enum EnsuredChange { Kept, Started, Created, Replaced }
 pub struct EnsuredService {
     pub name: str,
     pub change: EnsuredChange,
+    pub image: ImageUse,
+}
+
+/// Where a service's image came from: a registry, an earlier build or this one.
+@derive(Copy, Eq)
+pub enum ImageUse { Referenced, Reused, Built }
+
+fn image_use(image: RealizedImage) -> ImageUse {
+    if !(image.artifact.origin is .Some(.Build)) { return .Referenced }
+    if image.built { .Built } else { .Reused }
 }
 
 pub struct EnsureOutcome {
@@ -54,6 +64,8 @@ struct EnsureStep {
     /// The container there now.
     container: Option<str>,
     running: bool,
+    /// Its health check, if it has one, passes.
+    healthy: bool = true,
 }
 
 /// Start the services `prepared` holds and record them next to what the app
@@ -115,16 +127,17 @@ fn ensure_services(engine: CheckedEngine, locked: state.AppMutation, prepared: P
     let merged = merge_record(stored, encoded_record(record)?)?
     let recorded = stored is .Some(raw) && state.json_eq(with_recorded_times(merged, raw), raw)
     let settled = recorded && !steps.view_of().any({ step => !(step.change is .Kept) })
-    if !settled {
+    let shared_network: Option<OwnedNetwork> = if !settled {
         write_ownership(locked, plan, record_engine(engine, locked.installation()), previous)?
-        ensure_networks(client, plan, control)?
+        let shared = ensure_networks(client, plan, control)?
         ensure_volumes(client, plan, control)?
-    }
+        shared
+    } else { .None }
     for step in steps {
-        let id = run_step(client, plan, step, prepared.secrets, control, mut trace)?
+        let id = run_step(client, plan, step, prepared.secrets, shared_network, control, mut trace)?
         // The record is what says a running service was seen ready, so one it does not describe is asked.
-        if !(step.change is .Kept) || !recorded { wait_service_ready(client, plan, step.service, id, control, mut trace)? }
-        outcome.services.push(EnsuredService { name: step.service.name.clone(), change: step.change })
+        if !(step.change is .Kept) || !recorded || !step.healthy { wait_service_ready(client, plan, step.service, id, control, mut trace)? }
+        outcome.services.push(EnsuredService { name: step.service.name.clone(), change: step.change, image: image_use(step.image) })
     }
     if !recorded { write_merged(locked, bucket, stored, merged)? }
     // From here the new containers are the known good ones. A previous one that
@@ -165,6 +178,7 @@ fn plan_step(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, 
     if inspect_container(client, name, control)? is .Some(found) {
         step.container = .Some(owned_container_id(verify_container_owned(plan, service.name, found)?))
         step.running = found.State is .Some(state) && state.Running
+        step.healthy = !(found.State is .Some(state) && state.Health is .Some(health) && health.Status != "healthy")
         step.change = if !created_from(found, step.identity) || client.runtime.refresh { .Replaced }
             else if step.running { .Kept } else { .Started }
     }
@@ -206,7 +220,8 @@ fn rename_container(client: Client, id: str, name: str, control: engineapi.Contr
 
 /// Bring one service up and return its container. Each change is noted before it
 /// is asked for, because an answer that never came may still have happened.
-fn run_step(client: Client, plan: plan.AppPlanBase, step: EnsureStep, secrets: SecretEnvironment, control: engineapi.Control, mut trace: EnsureTrace)
+fn run_step(client: Client, plan: plan.AppPlanBase, step: EnsureStep, secrets: SecretEnvironment, shared_network: Option<OwnedNetwork>,
+    control: engineapi.Control, mut trace: EnsureTrace)
     -> str needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random } fails { Failure } {
     let service = step.service.name.clone()
     if step.change is .Replaced && step.container is .Some(old) {
@@ -230,14 +245,8 @@ fn run_step(client: Client, plan: plan.AppPlanBase, step: EnsureStep, secrets: S
     trace.undo.push((service, .Remove { name: step.name.clone() }))
     let id = create_container(client, step.name, request, control)?
     seed_service_environment(client, created, id, control)?
+    connect_service_networks(client, plan, step.service.name, id, shared_network, control)?
     start_container(client, id, control)?
-    if client.runtime.dialect is .Docker {
-        for attachment in service_attachments(plan, step.service.name) {
-            if attachment.name != (app_network_name(plan) ?? "") {
-                ensure_network_connection(client, attachment.name, id, attachment.aliases, control)?
-            }
-        }
-    }
     id
 }
 

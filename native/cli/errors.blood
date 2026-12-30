@@ -74,6 +74,12 @@ fn command_projection_error(id: str, inv: Invocation, keys: Vec<str>, reason: st
     let command = id.clone()
     if reason == "non_object_result" {
         message = "Command result is not an object."
+        for field in inv.fields {
+            if field.contains(".") {
+                message = "Cannot project \"${diagnostic_token(field)}\": intermediate value is not an object."
+                break
+            }
+        }
         remedy = "Omit result keys or use a command whose result is an object."
     } else if reason == "duplicate_key" {
         message = "Duplicate projection key."
@@ -250,13 +256,6 @@ fn not_implemented(id: str, inv: Invocation) -> support.Response {
             remedy: if id == "meta:bun" { "Run `bun` directly." } else { "Run `bun x` directly." },
         }.emit(inv)
     }
-    if id == "meta:update" {
-        return Diagnostic {
-            command: id.clone(), tag: "NotImplementedError", key: "commandId", detail: id.clone(),
-            message: "Command meta:update is not implemented. Native updates require signed release manifests and offline Sigstore verification.",
-            remedy: "Use the installer that manages this copy, or install a verified release manually. No files were changed.",
-        }.emit(inv)
-    }
     let plan: Option<UnavailableNotice> = Option.None
     if load_spec(id) is .Some(spec) { plan = spec.unavailable }
     let message = if plan is .Some(row) { "Command $id is not implemented. ${row.summary}" }
@@ -277,6 +276,10 @@ fn argument_error(command: str, usage: str, token: str, inv: Invocation) -> supp
         let detail = diagnostic_token(arg[..end].clone())
         return flag_error(command, detail, inv)
     }
+    unexpected_argument(command, usage, token, inv)
+}
+
+fn unexpected_argument(command: str, usage: str, token: str, inv: Invocation) -> support.Response {
     Diagnostic {
         command: command.clone(), tag: "InvalidCliInvocationError",
         message: "Unexpected argument: ${diagnostic_token(token)}", remedy: "Example: lando $usage",

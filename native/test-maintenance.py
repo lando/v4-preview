@@ -29,6 +29,48 @@ def command(home: Path, *args: str, status: int = 0) -> str:
     return run.stdout
 
 
+def unusable_data_root(home: Path) -> None:
+    """Commands that only read need neither a lock nor a writable data root."""
+    project = home / "project"
+    project.mkdir()
+    (project / ".lando.yml").write_text("name: shop\nservices:\n  web:\n    type: node:22\n")
+    (home / "file").write_text("x")
+    for name in ("sealed", "open"):
+        (home / name).mkdir()
+    (home / "sealed").chmod(0o555)
+
+    def read(root: str, *args: str) -> tuple[int, dict[str, object]]:
+        run = subprocess.run(
+            [Path(sys.argv[1]).resolve(), *args, "--format=json"], cwd=project,
+            env={"HOME": str(home / "open"), "PATH": "/usr/bin:/bin", "LANDO_TELEMETRY": "0",
+                 "LANDO_USER_DATA_ROOT": root, "LANDO_USER_CACHE_ROOT": str(home / "open/cache")},
+            capture_output=True, text=True, timeout=10,
+        )
+        return run.returncode, json.loads(run.stdout)
+
+    reads = (["app:config"], ["app:config", "get", "name"], ["app:config:validate"], ["app:config:explain"],
+             ["app:config:lint"], ["app:config:translate"], ["meta:sources:gc"])
+    for root in (str(home / "sealed"), str(home / "sealed/data"), str(home / "missing"), "relative"):
+        for args in reads:
+            status, answer = read(root, *args)
+            assert status == 0 and answer["ok"] is True, (root, args, answer)
+
+    root = str(home / "file")
+    status, answer = read(root, "app:config:explain")
+    assert status == 0, answer
+    status, answer = read(root, "app:config")
+    assert status == 1 and {key: answer["error"][key] for key in ("_tag", "reason", "phase", "path", "detail")} == {
+        "_tag": "ManagedFileTransactionError", "reason": "io", "phase": "inspect", "path": "",
+        "detail": "Filesystem error: invalid-path."}, answer
+    status, answer = read(root, "app:config:translate")
+    assert status == 1 and answer["error"]["message"] == "Translation inspect/io: ", answer
+    status, answer = read(root, "app:config:lint")
+    violation, = answer["result"]["violations"]
+    assert status == 1 and violation["reason"] == "ManagedFileTransactionError", answer
+    assert [skip["stage"] for skip in answer["result"]["skipped"]] == ["resolve", "planning"], answer
+    (home / "sealed").chmod(0o755)
+
+
 def dispatcher_lock(home: Path) -> None:
     sentinel = home / ".local/share/lando/in-use.lck"
     command(home, "version")
@@ -275,6 +317,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as root:
         dispatcher_lock(Path(root).resolve())
     print("Ordinary dispatch respects installation contention; help and version remain unlocked")
+    with tempfile.TemporaryDirectory() as root:
+        unusable_data_root(Path(root).resolve())
+    print("Read commands need neither a lock nor a writable data root")
     with tempfile.TemporaryDirectory() as root:
         sources(Path(root).resolve())
     print("Source cache preview, age, leases, lockfile pins and prune passed")

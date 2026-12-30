@@ -1002,6 +1002,7 @@ fn preflight(client: Client, plan: plan.AppPlanBase) needs { std.sys.Fs } fails 
 struct ApplyScope {
     selection: Vec<str>,
     previous: Option<plan.AppliedAppPlan>,
+    shared_network: Option<OwnedNetwork>,
 }
 
 /// What to record for a service this apply leaves alone.
@@ -1076,11 +1077,7 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
         if owned_container_id(verified) != container_id {
             fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
         }
-        for attachment in service_attachments(plan, service.name) {
-            if client.runtime.dialect is .Docker && attachment.name != (app_network_name(plan) ?? "") {
-                ensure_network_connection(client, attachment.name, container_id, attachment.aliases, control)?
-            }
-        }
+        connect_service_networks(client, plan, service.name, container_id, scope.shared_network, control)?
         let running = current.State is .Some(state) && state.Running
         if !running {
             start_container(client, container_id, control)?
@@ -1233,9 +1230,9 @@ pub fn apply(locked: state.AppMutation, prepared: PreparedApply, token: CancelTo
         verify_record_placement(engine, record)?
     }
     write_ownership(locked, plan, record_engine(engine, paths), previous)?
-    let scope = ApplyScope { selection: prepared.selection.clone(), previous }
     let control = control_of(token)
-    ensure_networks(client, plan, control)?
+    let shared_network = ensure_networks(client, plan, control)?
+    let scope = ApplyScope { selection: prepared.selection.clone(), previous, shared_network }
     ensure_volumes(client, plan, control)?
     let created_ids = Vec.new<str>()
     match try {

@@ -11,6 +11,8 @@ pub enum ManagedFileError {
     Unsafe(str),
     Changed(str),
     Io(str),
+    /// Why a file of the transaction could not be inspected.
+    Filesystem(str),
     Permission(str),
     Journal(str),
     Locked(str),
@@ -39,7 +41,7 @@ fn managed_resolve_data(path: str) -> str needs { std.sys.Fs } fails { ManagedFi
     match try std.sys.Fs.resolve(path) {
         .Ok(physical) => physical,
         .Err(err) => {
-            if !(err.kind is .NotFound) { fail .Io(path.clone()) }
+            if !(err.kind is .NotFound) { fail .Filesystem(file_io_reason(err.kind)) }
             if managed_stat(path)?.is_some() { fail .Unsafe(path.clone()) }
             let parent = std.path.parent(path) ?? fail .Io(path.clone())
             let name = std.path.file_name(path) ?? fail .Io(path.clone())
@@ -50,7 +52,22 @@ fn managed_resolve_data(path: str) -> str needs { std.sys.Fs } fails { ManagedFi
 
 fn managed_stat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { ManagedFileError } {
     try { .Some(std.sys.Fs.lstat(path)?) } catch {
-        error => if error.kind is .NotFound { .None } else { fail .Io(path.clone()) },
+        error => if error.kind is .NotFound { .None } else { fail .Filesystem(file_io_reason(error.kind)) },
+    }
+}
+
+// `fileIoReason` in sdk/src/errors/errno.ts, for the errors an inspection can meet.
+fn file_io_reason(kind: std.sys.IoKind) -> str {
+    match kind {
+        .Denied | .NotPermitted => "permission-denied",
+        .NotFound => "not-found",
+        .NotDir | .IsDir | .Exists => "invalid-path",
+        .Other { code } => {
+            if code == std.os.ELOOP || code == std.os.ENAMETOOLONG { "invalid-path" }
+            else if code == std.os.EIO { "io" }
+            else { "unknown" }
+        },
+        _ => "unknown",
     }
 }
 
@@ -205,7 +222,7 @@ fn read_managed_generation(location: ManagedLocation) -> Option<str> needs { std
     if !managed_state_present(location)? { return .None }
     let path = std.path.join(location.dir, "generation")
     try { .Some(std.bytes.to_str(std.sys.Fs.read_regular_bounded_nofollow(path, 64)?.view_of()) ?? fail .Journal(path.clone())) } catch {
-        std.sys.IoError { kind, .. } => if kind is .NotFound { .None } else { fail .Io(path.clone()) },
+        std.sys.IoError { kind, .. } => if kind is .NotFound { .None } else { fail .Filesystem(file_io_reason(kind)) },
         _ => ?,
     }
 }

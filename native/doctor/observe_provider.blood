@@ -374,11 +374,11 @@ fn private_runtime_dir_name(canonical_runtime_dir: str) -> str {
 }
 
 pub fn observe_managed_runtime_dir(provider_id: str, host: state.Host, paths: state.Paths,
-    env: state.Env) -> ManagedRuntimeDirFacts needs { std.sys.Fs, std.os.Libc } {
+    env: state.Env) -> ManagedRuntimeDirFacts needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
     let family = host_platform_family(host)
     let runtime_dir = paths.runtime_dir.clone()
     let canonical = canonicalize_runtime_dir(runtime_dir)
-    let (uid, own_gid) = read_uid_gid()
+    let (uid, _) = read_uid_gid()
     let rejected: Vec<RuntimeBaseRejected> = []
     let base: Option<str> = .None
     let private_dir: Option<str> = .None
@@ -387,7 +387,7 @@ pub fn observe_managed_runtime_dir(provider_id: str, host: state.Host, paths: st
     for candidate in candidates {
         if base is .Some(_) { break }
         if candidate.is_empty() { continue }
-        if ancestry_refusal(candidate, uid, own_gid) is .Some(refusal) {
+        if ancestry_refusal(candidate, uid) is .Some(refusal) {
             rejected.push(RuntimeBaseRejected { path: refusal.path, reason: refusal.reason, mode: refusal.mode })
             continue
         }
@@ -412,7 +412,7 @@ pub fn observe_managed_runtime_dir(provider_id: str, host: state.Host, paths: st
             rejected.push(RuntimeBaseRejected { path: resolved.clone(), reason: "foreign-owner", mode: .Some(mode_text) })
             continue
         }
-        if write_access_reason(stat.mode, stat.gid, own_gid) is .Some(reason) {
+        if write_access_reason(stat, uid) is .Some(reason) {
             rejected.push(RuntimeBaseRejected { path: resolved.clone(), reason, mode: .Some(mode_text) })
             continue
         }
@@ -833,15 +833,7 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         findings.push(at("provider", runtime_service_check(facts, recorded)))
     }
     if facts.available && facts.state != "idle" {
-        let ends = ends_in(budget.probe_ms)
-        let umask: Observation<ExecUmaskFacts> = if facts.state == "running" && docker is .Some((_, endpoint)) {
-            match try provider_runtime.docker_has_running_containers(endpoint.socket_path, provider_runtime.CancelToken.before(ends)) {
-                .Ok(true) => observe_umask(paths, facts, version, ends),
-                .Ok(false) => .Absent,
-                .Err(_) => .NotPorted("The Docker container inventory could not be read."),
-            }
-        } else { observe_umask(paths, facts, version, ends) }
-        match umask {
+        match observe_umask(paths, facts, version, ends_in(budget.probe_ms)) {
             .Observed(umask) => findings.push(at("provider", exec_umask_check(umask))),
             .Absent => findings.push(at("provider", exec_umask_check(ExecUmaskFacts {
                 engine_version: facts.runtime_version.clone(), exec_umask: "unprobed", effective_exec_umask: "unprobed",

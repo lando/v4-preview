@@ -257,7 +257,7 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
         RouterView.Receipt { served: receipt }
     } else {
         if served.routes.is_empty() { let _ = withdraw_routes(record, session.paths)? }
-        view_router(session.paths, record_owner(record), change.serves_routes)?
+        view_router(session.paths, record, change.serves_routes)
     }
     let started = Vec.new<StartedService>()
     for name in record.services.keys_view() {
@@ -277,16 +277,18 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
         services_stayed_down: if down.is_empty() { Option.None } else { Option.Some(down) },
     }
     let warnings = start_warnings(served, change.serves_routes)
-    for stale in outcome.stale {
-        let cause = provider_failure(stale.error, "apply")
-        warnings.push(Warning {
-            code: "LANDO_ARTIFACT_REFRESH_FAILED",
-            message: "Couldn't refresh ${stale.image}, so ${stale.service} uses the local copy. ${cause.message()}",
-            remediation: "Rebuild again once the registry is reachable to pick up updated images.",
-            context: [("service", stale.service.clone()), ("artifact", stale.image.clone()), ("cause", cause.tag())],
-        })
-    }
+    for stale in outcome.stale { warnings.push(stale_warning(stale)) }
     Completed { value: result, warnings }
+}
+
+fn stale_warning(stale: provider_runtime.StaleImage) -> Warning {
+    let cause = provider_failure(stale.error, "apply")
+    Warning {
+        code: "LANDO_ARTIFACT_REFRESH_FAILED",
+        message: "Couldn't refresh ${stale.image}, so ${stale.service} uses the local copy. ${cause.message()}",
+        remediation: "Rebuild again once the registry is reachable to pick up updated images.",
+        context: [("service", stale.service.clone()), ("artifact", stale.image.clone()), ("cause", cause.tag())],
+    }
 }
 
 fn started_service(record: plan.AppliedAppPlan, service: plan.ServicePlan, before: Option<provider_runtime.ServiceObservation>,

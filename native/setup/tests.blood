@@ -225,3 +225,36 @@ test "a stopped runtime is idle only after a shutdown by Lando or a restart of t
         let _ = try std.sys.Fs.remove_tree(root)
     }
 }
+
+priv layer SizeProbe(seen: view std.cell.Cell<Option<u64>>): acquire.Sources needs { acquire.Sources } {
+    fn file(input: acquire.Input) -> acquire.Snapshot fails { acquire.Failure } { fail .Cache }
+    fn archive(input: acquire.Input) -> acquire.Snapshot fails { acquire.Failure } { fail .Cache }
+    fn archive_retrying(input: acquire.Input, history: view std.cell.Cell<fetch.RetryHistory>) -> acquire.Snapshot
+        fails { acquire.Failure } {
+        seen.set(input.size)
+        fail .FetchFailed(.SizeMismatch)
+    }
+    fn exact_npm(input: acquire.ExactNpm) -> acquire.Snapshot fails { acquire.Failure } { fail .Cache }
+    fn git(input: acquire.Git) -> acquire.Snapshot fails { acquire.Failure } { fail .Cache }
+    fn release(move snapshot: acquire.Snapshot) { acquire.Sources.release(move snapshot) }
+}
+
+test "runtime bundle size is pinned for the built-in artifact and unchecked for an override" {
+    provide { std.sys.Host, std.os.Libc, state.StateHost, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live } {
+        let dir = std.test.TempDir.with_prefix("lando-bundle-size")?
+        defer { dir.close_quiet() }
+        let root = std.sys.Fs.resolve(dir.path())?
+        let paths = state.paths_for(state.Roots { user_conf_root: "$root/conf", user_cache_root: "$root/cache",
+            user_data_root: "$root/data", system_plugin_root: "$root/system" }, .Linux)
+        std.sys.Fs.make_dir_all(paths.roots.user_data_root)?
+        let .Some(pin) = bundle_pin("x64") else { assert false; return }
+        let seen = std.cell.Cell.new(Option<u64>.None)
+        let pinned = provide { SizeProbe(seen) } { acquire_candidate(pin, paths, 1000) }
+        assert pinned is .Err(.BundleChecksum { message, .. }) && message == "Runtime bundle size mismatch."
+        assert seen.get() == .Some(pin.size_bytes)
+        pin.size_bytes = 0
+        let _ = provide { SizeProbe(seen) } { acquire_candidate(pin, paths, 1000) }
+        assert seen.get().is_none()
+        assert std.sys.Fs.list(paths.runtime_dir)?.is_empty()
+    }
+}

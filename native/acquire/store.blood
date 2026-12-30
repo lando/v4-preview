@@ -56,14 +56,8 @@ priv fn directory(path: str, mode: u32) needs { std.sys.Fs } fails { Failure } {
     if stat.kind != .Dir { fail .Cache }
 }
 
-priv fn absolute_roots(store: Store) -> bool {
-    let flavor = std.path.host_flavor()
-    std.path.is_abs_in(flavor, store.user_cache_root) && std.path.is_abs_in(flavor, store.user_data_root)
-}
-
 priv fn sources_root(store: Store) -> str needs { std.sys.Fs } fails { Failure } {
-    if !absolute_roots(store) { fail .Cache }
-    std.sys.Fs.make_dir_all(store.user_cache_root) ?? fail .Cache
+    state.make_dirs(store.user_cache_root) ?? fail .Cache
     let sources = std.path.join(store.user_cache_root, "sources")
     directory(sources, 0o755)?
     std.sys.Fs.resolve(sources) ?? fail .Cache
@@ -80,7 +74,7 @@ priv fn prepare(store: Store, kind: Kind, id: str) -> Entry
     if !hex_id(id, if kind == .Git { 40 } else { 64 }) { fail .InvalidLocator }
     let leases = prepare_source_leases(store)?
     let root = std.path.parent(leases) ?? fail .Cache
-    std.sys.Fs.make_dir_all(store.user_data_root) ?? fail .Cache
+    state.make_dirs(store.user_data_root) ?? fail .Cache
     let locks = std.path.join(store.user_data_root, "operation-locks")
     directory(locks, 0o700)?
     let name = match kind { .File => "file", .Archive => "archive", .Git => "git" }
@@ -231,11 +225,11 @@ priv fn acquire_input(input: Input, kind: Kind, retry: bool, history: view std.c
     if input.offline { fail .OfflineMiss }
     let stage = std.path.join(e.stage, "entry")
     let tree = std.path.join(stage, "tree")
-    std.sys.Fs.make_dir_all(tree) ?? fail .Cache
+    state.make_dirs(tree) ?? fail .Cache
     let download = fetch.Download {
         url: input.url.clone(), sha256: e.id.clone(), trust: input.trust.clone(), control: input.control,
         directory: if kind == .File { tree.clone() } else { e.stage.clone() }, filename: "file",
-        retry,
+        size: input.size, retry,
     }
     let blob = match try fetch.Downloader.download_observed(download, history) {
         .Ok(v) => v,

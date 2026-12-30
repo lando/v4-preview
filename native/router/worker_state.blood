@@ -91,8 +91,16 @@ priv fn retire_empty(path: str) needs { std.sys.Fs, std.os.Libc } fails { Worker
 
 fn WorkerSite.clear(site: WorkerSite, cleanup: WorkerCleanup) needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
     unlink_owned(site.endpoint(), 0xc000)?
-    if site.feature == .Proxy { unlink_owned("${site.bound()}/$HOST_PROXY_CREDENTIALS_NAME", 0x8000)? }
-    unlink_owned("${site.directory()}/worker.json", 0x8000)?
+    if site.feature == .Proxy {
+        unlink_owned("${site.bound()}/$HOST_PROXY_CREDENTIALS_NAME", 0x8000)?
+        // The private directory is ours; unlink the claim without following
+        // a symlink or trusting the record's metadata.
+        let dir = std.os.DirFd.open_dir_nofollow(site.directory()) ?? fail .UnsafeState
+        defer std.os.DirFd.close_quiet(move dir)
+        if (try dir.unlink_at("worker.json", 0)) is .Err(error) && error.code != std.os.ENOENT { fail .Delivery }
+    } else {
+        unlink_owned("${site.directory()}/worker.json", 0x8000)?
+    }
     if cleanup is .Retire {
         if site.feature == .Proxy {
             unlink_owned("${site.bound()}/$HOST_PROXY_GENERATION_NAME", 0x8000)?
@@ -108,13 +116,21 @@ fn WorkerSite.clear(site: WorkerSite, cleanup: WorkerCleanup) needs { std.sys.Fs
     }
 }
 
+fn WorkerSite.read_claim(site: WorkerSite) -> Option<WorkerRecord>
+    needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
+    match try site.read_record() {
+        .Ok(record) => record,
+        .Err(_) => if site.feature == .Proxy { .None } else { fail .RelayState },
+    }
+}
+
 priv fn stop_one(site: WorkerSite, cleanup: WorkerCleanup, session: Option<str>)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, state.StateHost } fails { WorkerError } {
     let lock = site.claim()?
     defer lock.release()
     if !site.prepare(false)? { return }
-    let current = site.read_record()?
+    let current = site.read_claim()?
     if session is .Some(id) && !(current is .Some(r) && r.input.session == id) { return }
     if current is .Some(record) { record.shutdown(site)? }
     site.clear(cleanup)?

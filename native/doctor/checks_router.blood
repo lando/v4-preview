@@ -1,0 +1,213 @@
+namespace doctor
+
+pub struct RouterUnavailable {
+    pub message: str
+    pub remediation: str
+    pub proxy_id: str = "unavailable"
+}
+
+struct RouterPort { port: u64, reason: Option<str>, by_engine: bool }
+
+/// The ports the router last settled on, and why they are not the preferred ones.
+struct RouterSelection { mode: str, http: RouterPort, https: RouterPort }
+
+struct RouterFacts {
+    pub fix: bool = false
+    pub unavailable: Option<RouterUnavailable> = .None
+    pub state: Option<str> = .None
+    pub port_helper: bool = true
+    pub selection: Option<RouterSelection> = .None
+    /// This installation's port helper is still there although the setting turns it off.
+    pub cleanup: bool = false
+}
+
+const ROUTER_DOWN: str = "The HTTPS router is not running. Run `lando setup` to provision and start the global app with Traefik."
+const ROUTER_RESTORE: str = "Run `lando setup` in a terminal, then run `lando doctor` to check the router."
+const ROUTER_URL_HINT: str = "Run lando info in the app to see its URL."
+
+enum RouterRemedy {
+    /// `--fix` repairs it as `offer` says; `failed` is the advice when it could not.
+    Automatic { offer: str, failed: str },
+    Manual(str),
+}
+
+fn router_selection(paths: state.Paths) -> Option<RouterSelection> needs { std.sys.Fs } {
+    let root = acquisition_file(paths) ?? return .None
+    if !valid_acquisition_state(root) { return .None }
+    let mode = json_field_str(root, "mode") ?? return .None
+    let reasons = root.get_view("fallbackReasons") ?? .Null
+    let refused = root.get_view("refusedBy") ?? .Null
+    // Lando needs its port helper only because the host refused the port.
+    let denied: Option<str> = if mode == "needs-helper" { .Some("permission-denied") } else { .None }
+    let ports = [RouterPort {
+        port: std_json_u64(root, "${scheme}Port") ?? 0,
+        reason: if json_field_str(reasons, scheme) is .Some(reason) { .Some(reason) } else { denied.clone() },
+        by_engine: json_field_str(refused, scheme) == .Some("engine"),
+    } for scheme in ["http", "https"]]
+    .Some(RouterSelection { mode: if mode == "socket-helper" { "helper" } else { mode }, http: ports[0].clone(), https: ports[1].clone() })
+}
+
+fn selection_context(selection: Option<RouterSelection>) -> Vec<(str, ContextValue)> {
+    let context = Vec.new<(str, ContextValue)>()
+    let .Some(found) = selection else { return context }
+    context.push(kv("acquisitionMode", found.mode.clone()))
+    if found.mode != "fallback" { return context }
+    context.push(kv("httpPort", "${found.http.port}"))
+    context.push(kv("httpsPort", "${found.https.port}"))
+    if found.http.reason is .Some(reason) { context.push(kv("httpFallbackReason", reason.clone())) }
+    if found.https.reason is .Some(reason) { context.push(kv("httpsFallbackReason", reason.clone())) }
+    if found.http.by_engine { context.push(kv("httpRefusedBy", "engine")) }
+    if found.https.by_engine { context.push(kv("httpsRefusedBy", "engine")) }
+    context
+}
+
+/// Whether these fallback ports are something the user should look at. A host
+/// that may not bind the preferred ports is ordinary.
+fn fallback_needs_attention(selection: RouterSelection, port_helper: bool) -> bool {
+    if selection.mode != "fallback" { return false }
+    let reasons: [Option<str>; 2] = [selection.http.reason.clone(), selection.https.reason.clone()]
+    reasons.any { reason => reason is .Some(why) && why != "permission-denied" && (port_helper || why != "retained") }
+}
+
+fn explain_fallback(port: RouterPort, protocol: str) -> str {
+    let why = port.reason ?? return ""
+    if why == "permission-denied" && port.by_engine { return "The container engine refused to publish the preferred $protocol port. " }
+    match why {
+        "occupied" => "The preferred $protocol port is in use by another program. ",
+        "permission-denied" => "Binding the preferred $protocol port was denied. ",
+        "retained" => "The preferred $protocol port was free when Lando last checked, but Lando kept its previous selection. ",
+        _ => "Lando could not determine why the preferred $protocol port was unavailable. ",
+    }
+}
+
+fn router_remedy(facts: RouterFacts, running: bool) -> RouterRemedy {
+    if facts.cleanup {
+        return .Automatic {
+            offer: "Port helper cleanup is pending. Run `lando doctor --fix` to approve removal.",
+            failed: "Port helper cleanup is pending. Run `lando setup` in a terminal and approve removal.",
+        }
+    }
+    if facts.selection is .Some(found) {
+        if found.mode == "needs-helper" && facts.port_helper {
+            return .Automatic {
+                offer: "URLs carry :${found.http.port}/:${found.https.port}; run lando doctor --fix to enable 80/443 (admin access may be requested)",
+                failed: ROUTER_RESTORE.clone(),
+            }
+        }
+        if fallback_needs_attention(found, facts.port_helper) {
+            let reasons = [(found.http.reason ?? "").clone(), (found.https.reason ?? "").clone()]
+            let steps = Vec.new<str>()
+            if (reasons[0] == "occupied" || reasons[1] == "occupied") { steps.push("free any occupied preferred ports") }
+            if (reasons[0] == "unknown" || reasons[1] == "unknown") { steps.push("check whether the unverified preferred ports can be bound") }
+            let first = if steps.is_empty() { "" } else { "${std.text.join(steps, " and ")}, then " }
+            return .Manual("${explain_fallback(found.http, "HTTP")}${explain_fallback(found.https, "HTTPS")}Lando ${if running { "is serving on" } else { "last selected" }} HTTP :${found.http.port} and HTTPS :${found.https.port}. $ROUTER_URL_HINT To switch back to the preferred ports, ${first}run lando setup.")
+        }
+    }
+    .Automatic {
+        offer: "The HTTPS router is not running. Run `lando doctor --fix` to re-provision Traefik routing through the global app.",
+        failed: ROUTER_DOWN.clone(),
+    }
+}
+
+fn router_context(facts: RouterFacts, running: bool) -> Vec<(str, ContextValue)> {
+    let context: Vec<(str, ContextValue)> = [
+        kv("subsystem", "router"), kv("subsystemId", "traefik"), kv("ready", bool_text(running)),
+    ]
+    if !facts.port_helper { context.push(kv("portHelper", "disabled")) }
+    if facts.cleanup { context.push(kv("portHelperCleanup", "pending")) }
+    if facts.state is .Some(state) { context.push(kv("state", state.clone())) }
+    context
+}
+
+fn router_check(facts: RouterFacts) -> Finding {
+    if facts.unavailable is .Some(unavailable) {
+        let context: Vec<(str, ContextValue)> = [
+            kv("subsystem", "router"), kv("subsystemId", "traefik"), kv("ready", "false"), kv("routerId", unavailable.proxy_id.clone()),
+        ]
+        if facts.fix { context.push(kv("fixOutcome", "skipped-manual")) }
+        return with_recovery(warn_check("router", context, [manual("${unavailable.message} ${unavailable.remediation}")]), "manual")
+    }
+    let running = facts.state == .Some("running")
+    let context = router_context(facts, running)
+    for field in selection_context(facts.selection) { context.push(field.clone()) }
+    let mode = if facts.selection is .Some(found) { found.mode.clone() } else { "" }
+    match router_remedy(facts, running) {
+        .Manual(advice) => {
+            if facts.fix { context.push(kv("fixOutcome", "skipped-manual")) }
+            with_recovery(warn_check("router", context, [manual_cmd(advice, "lando setup")]), "manual")
+        },
+        .Automatic { offer, .. } => {
+            if running && !facts.cleanup && !(facts.port_helper && mode == "needs-helper") {
+                if mode == "fallback" { context.push(kv("urlHint", ROUTER_URL_HINT.clone())) }
+                return with_recovery(pass_check("router", context), "automatic")
+            }
+            with_recovery(warn_check("router", context, [automatic_cmd(offer, "lando doctor --fix")]), "automatic")
+        },
+    }
+}
+
+fn set_context(mut context: Vec<(str, ContextValue)>, key: str, value: str) {
+    for i in 0..context.len() { if context[i].0 == key { context[i] = kv(key, value); return } }
+    context.push(kv(key, value))
+}
+
+/// The router's finding after `--fix`: `error` is why its setup failed, and
+/// `after` what doctor sees now.
+fn repaired_router_check(before: RouterFacts, after: RouterFacts, error: Option<str>) -> Finding {
+    let was_running = before.state == .Some("running")
+    let live = after.state == .Some("running")
+    let advice = match router_remedy(before, was_running) { .Automatic { failed, .. } => failed.clone(), .Manual(text) => text.clone() }
+    let down = !live && (!before.port_helper || (after.selection is .Some(now) && now.mode == "fallback"))
+    let high = before.port_helper && after.selection is .Some(now) && (now.mode == "needs-helper" ||
+        (now.mode == "fallback" && ((before.selection is .Some(old) && old.mode == "needs-helper") || fallback_needs_attention(now, true))))
+    let problem: Option<str> = if error is .Some(message) { .Some(message.clone()) }
+        else if down { .Some("Router is not running after setup.") }
+        else if high { .Some("Router is still serving on high ports after setup.") }
+        else { .None }
+    let context = router_context(RouterFacts { state: if problem.is_none() { .None } else { before.state.clone() }, port_helper: before.port_helper },
+        was_running || problem.is_none())
+    context.push(kv("fixOutcome", if problem.is_none() { "recovered" } else { "failed" }))
+    context.push(kv("fixCommand", "router.setup"))
+    context.push(kv("fixExitCode", if problem.is_none() { "0" } else { "1" }))
+    if problem is .Some(message) { context.push(kv("fixError", ui.redactor([]).text(message))) }
+    let selection = if after.selection.is_some() { after.selection.clone() } else { before.selection.clone() }
+    for field in selection_context(selection) { context.push(field.clone()) }
+    if after.state is .Some(state) { set_context(mut context, "state", state) }
+    let solutions: Vec<Solution> = if problem.is_none() { [] } else { [manual_cmd(advice, "lando setup")] }
+    if after.selection is .Some(now) && now.mode == "fallback" {
+        set_context(mut context, "state", after.state ?? "unknown")
+        set_context(mut context, "ready", bool_text(live))
+        match router_remedy(RouterFacts { port_helper: before.port_helper, selection: after.selection.clone() }, live) {
+            .Manual(text) => solutions = [manual_cmd(text, "lando setup")],
+            // Ports the host may not bind need no remedy once the router serves other ones.
+            .Automatic { .. } => if live { context.push(kv("urlHint", ROUTER_URL_HINT.clone())); solutions = [] },
+        }
+    }
+    let finding = if problem.is_none() { pass_check("router", context) } else { warn_check("router", context, []) }
+    finding.solutions = solutions
+    with_recovery(finding, "automatic")
+}
+
+fn sample_router(mode: str, reason: str) -> RouterFacts {
+    let why: Option<str> = if reason.is_empty() { .None } else { .Some(reason.clone()) }
+    RouterFacts { state: .Some("running"), selection: .Some(RouterSelection {
+        mode: mode.clone(), http: RouterPort { port: 8080, reason: why, by_engine: false },
+        https: RouterPort { port: 8443, reason: .None, by_engine: false },
+    }) }
+}
+
+test "the router's ports decide what doctor says about it" {
+    assert router_check(sample_router("direct", "")).status == "pass"
+    assert router_check(sample_router("fallback", "permission-denied")).status == "pass"
+    let taken = router_check(sample_router("fallback", "occupied"))
+    assert taken.status == "warn" && taken.solutions[0].kind == "manual"
+    assert taken.solutions[0].description == "The preferred HTTP port is in use by another program. Lando is serving on HTTP :8080 and HTTPS :8443. Run lando info in the app to see its URL. To switch back to the preferred ports, free any occupied preferred ports, then run lando setup."
+    let helper = router_check(sample_router("needs-helper", "permission-denied"))
+    assert helper.status == "warn" && helper.solutions[0].kind == "automatic"
+
+    let down = sample_router("direct", "")
+    down.state = .Some("stopped")
+    assert repaired_router_check(down, sample_router("direct", ""), .None).status == "pass"
+    assert repaired_router_check(down, down, .Some("Traefik ingress setup failed.")).status == "warn"
+    assert repaired_router_check(down, sample_router("fallback", "occupied"), .None).status == "warn"
+}

@@ -6,7 +6,8 @@
                               RECIPES is a directory with one app per bundled recipe
 
 A difference listed in corpus-known.txt is allowed. An unlisted difference fails, and so does a
-listed case that no longer differs, so the list only shrinks.
+listed case that no longer differs, so the list only shrinks. A folder of cases/ that corpus.json does
+not hold as it is now fails too.
 """
 import json
 import os
@@ -139,14 +140,16 @@ def app_files(root):
     return {str(p.relative_to(root)): p.read_text(encoding="utf-8") for p in sorted(root.rglob("*")) if p.is_file()}
 
 
-def collect(recipes):
-    cases = {}
-    for app in sorted(Path(recipes).iterdir()):
-        cases[f"recipe/{app.name}"] = {"files": app_files(app)}
-    for app in sorted((HERE / "cases").iterdir()):
-        cases[f"case/{app.name}"] = {"files": app_files(app)}
+def loader_cases():
+    cases = {f"case/{app.name}": {"files": app_files(app)} for app in sorted((HERE / "cases").iterdir())}
     for name in ["env-set", "bound-secrets"]:
         cases[f"case/{name}"]["env"] = {"MY_VAR": "set"}
+    return cases
+
+
+def collect(recipes):
+    cases = {f"recipe/{app.name}": {"files": app_files(app)} for app in sorted(Path(recipes).iterdir())}
+    cases |= loader_cases()
     seen = set()
     pages = sorted({p for pattern in SOURCES for p in REPO.glob(pattern) if "node_modules" not in p.parts})
     for page in pages:
@@ -175,6 +178,11 @@ def generate(recipes):
 
 def check(binary):
     cases = json.loads(STORE.read_text(encoding="utf-8"))
+    stored = {name: {key: case[key] for key in case if key != "answer"} for name, case in cases.items() if name.startswith("case/")}
+    written = loader_cases()
+    stale = sorted(name for name in stored.keys() | written.keys() if stored.get(name) != written.get(name))
+    if stale:
+        sys.exit(f"corpus.json is out of date for {', '.join(stale)}: run corpus.py generate, then plans.py generate")
     found = each(cases, lambda app, env: native(str(Path(binary).resolve()), app, env))
     differs = {name for name, case in cases.items() if found[name] != case["answer"]}
     for name in sorted(differs - KNOWN.keys()):

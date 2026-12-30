@@ -13,8 +13,8 @@ priv struct ToolingSite {
 
 priv fn ToolingSite.note(site: ToolingSite, kind: str, message: str, remediation: str) -> TranslateDiagnostic {
     TranslateDiagnostic {
-        kind: kind.clone(), sourceId: site.file.clone(), keyPath: ["tooling", site.name.clone()],
-        span: site.span, message: message.clone(), remediation: remediation.clone(),
+        kind: kind.clone(), sourceId: site.file.clone(), keyPath: [.Key("tooling"), .Key(site.name.clone())],
+        span: .Some(site.span), message: message.clone(), remediation: remediation.clone(),
     }
 }
 
@@ -81,8 +81,8 @@ fn lower_literal_tooling(doc: config.Document, parsed: config.ParsedSource, file
             if key is "user" | "disabled" {
                 let site = parsed.entry(field_id) ?? return .None
                 notes.push(TranslateDiagnostic {
-                    kind: "rewritten", sourceId: file.clone(), keyPath: ["tooling", name.clone(), key.clone()],
-                    span: legacy_span(site),
+                    kind: "rewritten", sourceId: file.clone(), keyPath: [.Key("tooling"), .Key(name.clone()), .Key(key.clone())],
+                    span: .Some(legacy_span(site)),
                     message: if key == "user" { "user moved to the task user." } else { "disabled moved to the task." },
                     remediation: if key == "user" { "Review the task user." } else { "Review the disabled task." },
                 })

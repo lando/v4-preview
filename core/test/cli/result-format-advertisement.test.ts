@@ -30,6 +30,7 @@ const TABLE_COMMANDS = [
   "app:storage:list",
   "apps:list",
   "apps:scratch:list",
+  "apps:workspace:list",
   "meta:config",
   "meta:global:config",
   "meta:global:config:describe",

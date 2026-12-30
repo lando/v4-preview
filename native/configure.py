@@ -204,6 +204,9 @@ def write_handlers():
     rows = [
         ("meta:version", "print_version(inv, host)"),
         ("meta:completion", "completion_script(inv)"),
+        ("meta:events:follow", "events_follow(id, inv)"),
+        ("meta:plugin:unlink", "unlink_plugin(id, inv)"),
+        ("meta:plugin:publish", "publish_plugin(id, inv)"),
         ("meta:shellenv", "shellenv(inv)"),
         ("app:cache:refresh", "refresh_app_cache(inv)"),
         ("app:checkpoint:list", "checkpoint_command(id, inv)"),
@@ -216,8 +219,8 @@ def write_handlers():
         ("meta:global:config", "global_config(id, inv)"),
         ("meta:global:config:validate", "global_config(id, inv)"),
         ("meta:global:list", "global_list(inv)"),
-        ("meta:global:status", "global_status(inv)"),
-        ("meta:global:info", "global_info(inv)"),
+        ("meta:global:status", "observed_global(id, inv)"),
+        ("meta:global:info", "observed_global(id, inv)"),
         ("meta:global:start", "global_start(inv)"),
         ("meta:global:stop", "global_stop(inv)"),
         ("meta:global:restart", "global_restart(inv)"),
@@ -241,6 +244,12 @@ def write_handlers():
         ("app:config:lint", "lint(inv)"),
         ("app:remote:list", "app_remote(id, inv)"),
         ("app:remote:add", "app_remote(id, inv)"),
+        ("app:remote:remove", "app_remote(id, inv)"),
+        ("app:remote:test", "app_remote(id, inv)"),
+        ("app:remote:setup", "app_remote(id, inv)"),
+        ("app:remote:env:list", "app_remote(id, inv)"),
+        ("app:pull", "app_remote(id, inv)"),
+        ("app:push", "app_remote(id, inv)"),
         ("app:agent:skills:install", "app_skills(id, inv)"),
         ("app:agent:skills:update", "app_skills(id, inv)"),
         ("app:agent:skills:remove", "app_skills(id, inv)"),
@@ -253,7 +262,7 @@ def write_handlers():
         print("""fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs {
     ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker,
     EnvironmentNames, HostSignals, CompletionSymbols, ConfigEditFiles, templates.Publication, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
-    engineapi.UnixConnector, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc, std.sys.Stdio, acquire.Sources, state.StateHost, fetch.Native, fetch.CertificateCrypto, router.CertificateCrypto,
+    engineapi.UnixConnector, std.sys.Unix, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc, std.sys.Stdio, acquire.Sources, state.StateHost, fetch.Native, fetch.CertificateCrypto, router.CertificateCrypto, router.RouteProof,
     helper_payload.HelperPayload } {""", file=out)
         for command_id, call in rows:
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
