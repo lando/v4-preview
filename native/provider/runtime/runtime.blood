@@ -1015,7 +1015,7 @@ fn ApplyScope.untouched(scope: ApplyScope, service: plan.ServicePlan) -> Option<
 }
 
 fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, records: BuildRecords, control: engineapi.Control,
-    images: Map<str, RealizedImage>, mut created_ids: Vec<str>)
+    images: Map<str, RealizedImage>, secrets: SecretEnvironment, mut created_ids: Vec<str>)
     -> (ApplyReport, Map<str, plan.ServicePlan>) needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
         std.sys.Clock, std.sys.Process, state.StateHost }
     fails { Failure } {
@@ -1060,10 +1060,11 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
                 owned_container_id(owned)
             },
             .None => {
-                let request = build_container_request(client, plan, prepared_service, image, identity)?
+                let created = secrets.creation(prepared_service)?
+                let request = build_container_request(client, plan, created, image, identity)?
                 let id = create_container(client, name, request, control)?
                 created_ids.push(id.clone())
-                seed_service_environment(client, prepared_service, id, control)?
+                seed_service_environment(client, created, id, control)?
                 report.created.push(service.name.clone())
                 id
             },
@@ -1145,7 +1146,8 @@ fn image_source(plan: plan.AppPlanBase, service: str) -> str fails { Failure } {
 /// Get everything `desired` needs before anything of the app changes: images are
 /// pulled or built here. `selection` limits this and the apply to those services.
 pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan, selection: Vec<str>, token: CancelToken,
-    move secrets: Option<trust.BuildSecretAccess>, route_urls: Map<str, RouteBindings> = Map.new<str, RouteBindings>())
+    move secrets: Option<trust.BuildSecretAccess>, route_urls: Map<str, RouteBindings> = Map.new<str, RouteBindings>(),
+    move environment: SecretEnvironment = SecretEnvironment {})
     -> PreparedApply needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock,
         std.sys.Env, std.sys.Process, state.StateHost, ImageProgress } fails { Failure } {
     let client = engine_client(engine, token)?
@@ -1213,7 +1215,8 @@ pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.E
         images.insert(name.clone(), image)
         ImageProgress.image(name, .Ready)
     }
-    PreparedApply { engine: engine.clone(), plan: topology, record: plan.applied_record(current, identity), selection: selection.clone(), images }
+    PreparedApply { engine: engine.clone(), plan: topology, record: plan.applied_record(current, identity), selection: selection.clone(), images,
+        secrets: environment }
 }
 
 pub fn apply(locked: state.AppMutation, prepared: PreparedApply, token: CancelToken)
@@ -1237,7 +1240,7 @@ pub fn apply(locked: state.AppMutation, prepared: PreparedApply, token: CancelTo
     ensure_volumes(client, plan, control)?
     let created_ids = Vec.new<str>()
     match try {
-        let (report, realized) = apply_services(client, plan, scope, build_records(locked, plan), control, prepared.images, mut created_ids)?
+        let (report, realized) = apply_services(client, plan, scope, build_records(locked, plan), control, prepared.images, prepared.secrets, mut created_ids)?
         let record = prepared.record.clone()
         record_route_urls(prepared, mut realized)
         record.services = realized
