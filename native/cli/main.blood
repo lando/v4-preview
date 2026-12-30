@@ -133,6 +133,7 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc } {
     let args = std.os.args()
+    provide { HostSignals } { HostSignals.seal() }
     if router.worker_command(args) { return router.run_worker(args) }
     provide { HostSignals } { HostSignals.install() }
     if args == ["__internal:sdk-worker-v1"] {
