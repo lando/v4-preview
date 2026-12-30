@@ -154,6 +154,7 @@ pub struct ServiceDraft {
     pub routes: Option<Vec<RouteConfig>> = .None,
     // What the type and features declare. Authored endpoints replace all of it.
     pub endpoints: Vec<EndpointSpec> = [],
+    pub php_mail_port: Option<plan.Port> = .None,
     pub listeners: Vec<EndpointSpec> = [],
     pub healthcheck: Option<plan.HealthcheckPlan> = .None,
     pub readiness: Option<plan.HealthcheckPlan> = .None,
