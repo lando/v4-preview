@@ -374,11 +374,11 @@ fn private_runtime_dir_name(canonical_runtime_dir: str) -> str {
 }
 
 pub fn observe_managed_runtime_dir(provider_id: str, host: state.Host, paths: state.Paths,
-    env: state.Env) -> ManagedRuntimeDirFacts needs { std.sys.Fs, std.os.Libc } {
+    env: state.Env) -> ManagedRuntimeDirFacts needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
     let family = host_platform_family(host)
     let runtime_dir = paths.runtime_dir.clone()
     let canonical = canonicalize_runtime_dir(runtime_dir)
-    let (uid, own_gid) = read_uid_gid()
+    let (uid, _) = read_uid_gid()
     let rejected: Vec<RuntimeBaseRejected> = []
     let base: Option<str> = .None
     let private_dir: Option<str> = .None
@@ -387,7 +387,7 @@ pub fn observe_managed_runtime_dir(provider_id: str, host: state.Host, paths: st
     for candidate in candidates {
         if base is .Some(_) { break }
         if candidate.is_empty() { continue }
-        if ancestry_refusal(candidate, uid, own_gid) is .Some(refusal) {
+        if ancestry_refusal(candidate, uid) is .Some(refusal) {
             rejected.push(RuntimeBaseRejected { path: refusal.path, reason: refusal.reason, mode: refusal.mode })
             continue
         }
@@ -412,7 +412,7 @@ pub fn observe_managed_runtime_dir(provider_id: str, host: state.Host, paths: st
             rejected.push(RuntimeBaseRejected { path: resolved.clone(), reason: "foreign-owner", mode: .Some(mode_text) })
             continue
         }
-        if write_access_reason(stat.mode, stat.gid, own_gid) is .Some(reason) {
+        if write_access_reason(stat, uid) is .Some(reason) {
             rejected.push(RuntimeBaseRejected { path: resolved.clone(), reason, mode: .Some(mode_text) })
             continue
         }

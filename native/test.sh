@@ -59,6 +59,7 @@ python3 test-recipes.py "$@"
 if [[ $(uname -s) == Linux ]]; then
     python3 -B acceptance/oracle/doctor.py check dist/lando
     python3 -B acceptance/oracle/doctor-privacy.py dist/lando
+    python3 -B acceptance/oracle/doctor-write-access.py dist/lando dist/setupcaller
     if [[ $(uname -m) == x86_64 && ${LANDO_BUILD_SDK_ENGINE:-on} != off ]]; then
         python3 -B sdk/test/native_plugins.py dist/lando
         python3 -B -m sdk.test.installed_plans dist/lando

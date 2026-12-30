@@ -80,6 +80,15 @@ pub fn apply_groups(ctx: EnsureRuntimeContext, lock: state.AppMutation, loaded: 
     }
 }
 
+/// Send the router behind the port helper just installed: it publishes the two
+/// ports the helper forwards to, and URLs carry 80 and 443.
+pub fn adopt_port_helper(ctx: EnsureRuntimeContext, http: u64, https: u64)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } fails { GlobalError } {
+    let lists = router_settings(ctx)?
+    let routes = router.route_paths(ctx.paths.global_app_root)
+    with_router(ctx.paths, { held => try router.record_port_helper(held, routes, lists, http, https) })?
+}
+
 /// Start `services` of a loaded plan. The router gets its host ports first, and
 /// other ones when the engine turns those down.
 fn apply_global(ctx: EnsureRuntimeContext, lock: state.AppMutation, loaded: LoadedGlobal, services: Vec<str>, lists: router.PortLists)
