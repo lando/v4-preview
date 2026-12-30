@@ -26,9 +26,7 @@ def author(cli: Shell) -> None:
     assert not cli.registry.exists()
 
 
-def release(cli: Shell) -> None:
-    """Install a third-party release from outside both apps. No SDK import or JS entry."""
-    root = cli.cwd.parent / "publisher"
+def publish(root: Path) -> Path:
     root.mkdir()
     owner = "@outside/mailhog"
     manifest = root / "plugin.json"
@@ -46,33 +44,64 @@ def release(cli: Shell) -> None:
         }],
         "appFeatures": [{
             "id": "mail.tools", "selectors": {"names": ["web"]},
-            "defaults": {"tooling": [{"name": "mail:flush", "cmd": flush, "user": "1000", "dir": "/app"}]},
+            "defaults": {"tooling": [
+                {"name": "mail:flush", "cmd": flush, "user": "1000", "dir": "/app"},
+                {"name": "mail:messages", "cmd": ["curl", "-fsS", "http://mail:8025/api/v2/messages"]},
+            ]},
         }],
         "postStart": [{"id": "seed", "exec": seed}],
     }))
     package = root / "mailhog.tgz"
+    with tarfile.open(package, "w:gz", format=tarfile.USTAR_FORMAT) as archive:
+        archive.add(manifest, "plugin.json")
+    return package
+
+
+def release(cli: Shell) -> None:
+    """Install a third-party release from outside both apps. No SDK import or JS entry."""
+    root = cli.cwd.parent / "publisher"
+    package = publish(root)
+    manifest = root / "plugin.json"
+    owner = "@outside/mailhog"
     first = cli.cwd
     web = "  web: {type: compose, image: 'curlimages/curl:8.12.1'}\n"
     (first / ".lando.yml").write_text(
         f'name: first\nx-lando-plugins: ["{owner}"]\nx-lando-post-start: ["{owner}#seed"]\n'
         f"services:\n{web}  mail: {{type: outside-mailhog}}\n"
     )
-    with tarfile.open(package, "w:gz", format=tarfile.USTAR_FORMAT) as archive:
-        archive.add(manifest, "plugin.json")
     cli.install(package)
     plan = ("plugin:plan", "--full")
     pending = json.loads(cli.run(*plan))
     tasks = "@lando/sdk/post-start"
     tools = "@lando/core/effective-tooling"
     task, = pending["extensions"][tasks]
-    assert not task["approved"] and task["exec"] == seed
+    assert not task["approved"] and task["exec"] == {"service": "web", "argv": ["/app/bin/seed", "mail"]}
     cli.allow(owner, "seed")
     desired = json.loads(cli.run(*plan))
-    assert desired["services"]["mail"]["artifact"]["ref"] == image
+    assert desired["services"]["mail"]["artifact"]["ref"] == "docker.io/mailhog/mailhog:v1.0.1"
+    flush = ["curl", "-fsS", "-X", "DELETE", "http://mail:8025/api/v1/messages"]
     assert desired["extensions"][tools]["tasks"]["mail:flush"] == {
         "service": "web", "cmd": flush, "user": "1000", "dir": "/app",
     }
     assert desired["extensions"][tasks] == [{**task, "approved": True}]
+    tool = desired["extensions"]["@lando/sdk/tooling"]["mail:flush"]
+    assert tool["owner"] == owner and tool["exec"] == {"service": "web", "argv": flush}
+    cli.refuse("PluginCapabilityError", "mail:flush")
+    grant = ("plugin:trust", owner, f"--digest={task['digest']}", f"--app={first}", f"--effects={tool['effect']}")
+    cli.run(*grant)
+    cli.refuse("PluginArgumentsError", "mail:flush", "extra")
+    app = first / ".lando.yml"
+    original = app.read_text()
+    app.write_text(original.replace("8.12.1", "8.12.0"))
+    cli.refuse("PluginCapabilityError", *grant)
+    cli.refuse("PluginCapabilityError", "mail:flush")
+    assert not json.loads(cli.run(*plan))["extensions"][tasks][0]["approved"]
+    app.write_text(original)
+    local = first / ".lando.local.yml"
+    (first / "selection").write_text(f'x-lando-plugins: ["{owner}"]\n')
+    local.symlink_to("selection")
+    cli.refuse("PluginDocumentError", *plan)
+    local.unlink()
     cli.run("start", "--dry-run", "--format=json")
     cli.cwd = first.parent / "second"
     cli.cwd.mkdir()

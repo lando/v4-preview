@@ -8,25 +8,26 @@ pub struct PluginEffect {
     pub digest: str = ""
 }
 
-priv fn effect(kind: str, subject: str, request: DeclaredRequest) -> PluginEffect {
+priv fn effect(kind: str, subject: str, request: DeclaredRequest, target: str) -> PluginEffect {
     let item = PluginEffect { kind: kind.clone(), subject: subject.clone(), request: request.clone() }
-    item.digest = std.enc.hex_str(std.crypto.sha256(std.json.encode(item)))
+    let prefix = if request.exec.is_some() { target.clone() } else { "" }
+    item.digest = std.enc.hex_str(std.crypto.sha256("$prefix${std.json.encode(item)}"))
     item
 }
 
 priv fn package_effects(package: PackageSnapshot) -> Vec<PluginEffect> {
     let effects: Vec<PluginEffect> = []
     for task in package.manifest.postStart {
-        effects.push(effect("post-start", task.id, task_request(task)))
+        effects.push(effect("post-start", task.id, task_request(task), package.target))
     }
     for def in package.manifest.serviceTypes {
         for file in def.projectFiles {
-            effects.push(effect("resolve", def.id, DeclaredRequest { id: file.path.clone(), read: .Some(file.clone()) }))
+            effects.push(effect("resolve", def.id, DeclaredRequest { id: file.path.clone(), read: .Some(file.clone()) }, ""))
         }
     }
     for command in package.manifest.commands {
         for request in package.manifest.requests {
-            if command.requests.contains(request.id) { effects.push(effect("command", command.id, request)) }
+            if command.requests.contains(request.id) { effects.push(effect("command", command.id, request, package.target)) }
         }
     }
     effects
@@ -35,8 +36,8 @@ priv fn package_effects(package: PackageSnapshot) -> Vec<PluginEffect> {
 priv fn authorized(owner: RequestOwner, kind: str, request: DeclaredRequest)
     -> bool needs { PluginStore } fails { PluginError } {
     let plugin = owner.registration ?? fail .Capability
-    let item = effect(kind, owner.command, request)
-    PluginStore.approved(plugin, .Effects { app: owner.project.clone(), digest: item.digest })?
+    let item = effect(kind, owner.command, request, owner.target)
+    PluginStore.approved(plugin, .Effects { app: owner.project.clone(), digest: item.digest, target: owner.target.clone() })?
 }
 
 pub fn RequestOwner.require_effect(owner: RequestOwner, kind: str, request: DeclaredRequest)

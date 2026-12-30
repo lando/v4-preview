@@ -12,7 +12,7 @@ pub service PluginStore {
 pub enum Approval {
     Review,
     Activation(str),
-    Effects { app: str, digest: str },
+    Effects { app: str, digest: str, target: str },
 }
 
 @derive(Copy, Eq, Show)
@@ -164,6 +164,7 @@ pub fn edit_plugin(roots: PluginRoots, edit: Edit) needs { PluginStore } fails {
                 },
             }
             if approval is .Effects { digest: effect, .. } {
+                package.target = roots.execution_target()
                 if (package_effects(package).find_index { item => item.digest == effect }).is_none() { fail .Capability }
             }
             PluginStore.approve(key, approval)?

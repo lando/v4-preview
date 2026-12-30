@@ -32,7 +32,8 @@ fn not_ported(id: str, feature: str, inv: Invocation) -> support.Response needs 
 }
 
 fn ops_command(id: str, inv: Invocation) -> support.Response
-    needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio,
+    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, ops.ActivationHooks,
+        HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio,
         std.sys.Unix, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
     let streams = id == "app:start" || id == "app:exec"
     let served = inv.format == "text" || inv.format == "json" || inv.format == "ndjson" && streams || inv.format == "table" && id == "apps:list"
@@ -51,6 +52,18 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
             message: "Lando could not read the current directory.", path: ".", remediation: "Change to a directory that exists, then retry.",
         }, "", inv),
         cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() },
+    }
+    if id != "apps:list" && (try plugin_roots()) is .Ok(base) && base.app.is_some() &&
+        (try project_roots(move base)) is .Ok(roots) && (!roots.selected.is_empty() || !roots.tasks.is_empty()) {
+        match try desired_project(roots, []) {
+            .Ok(project) => {
+                if id == "app:start" || id == "app:restart" {
+                    for task in project.tasks { if !task.approved { return plugin_failure(id, inv, .Capability) } }
+                }
+                request.planned = .Some(project.desired)
+            },
+            .Err(error) => return plugin_failure(id, inv, error),
+        }
     }
     match id {
         "app:start" => started(id, "ready", "Start", "start", try ops.start(request), inv),

@@ -25,7 +25,17 @@ fn open_session(request: Request, command: str, mutates: bool) -> AppSession
     require_supported_host(command, mutates)?
     let paths = installation()?
     let root = app_root(request.cwd)?
-    let desired = plan_app(command, root, paths)?
+    let desired = match request.planned {
+        .None => plan_app(command, root, paths)?,
+        .Some(value) => {
+            if value.root != root || value.provider != PROVIDER_ID || !value.events.is_empty() ||
+                !(value.identity is .Some(identity) && identity.app_root == root &&
+                    identity.data_root == .Some(paths.roots.user_data_root.clone())) {
+                fail .NotPorted { command: command.clone(), feature: "An incompatible project plan" }
+            }
+            value.clone()
+        },
+    }
     let applied = applied_at(command, paths, desired)?
     AppSession { root, paths, desired, applied, cancel: request.cancel, version: request.version.clone() }
 }
@@ -60,6 +70,10 @@ fn plan_app(command: str, root: str, paths: state.Paths) -> plan.AppPlan
         .Ready(value) => value,
         .Blocked { gaps } => fail blocked_landofile(command, root, gaps),
         .Invalid { issues } => fail invalid_landofile(root, issues),
+    }
+    if landofile.object_get(scoped.document, "x-lando-plugins").is_some() ||
+        landofile.object_get(scoped.document, "x-lando-post-start").is_some() {
+        fail .Plan { message: "This app requires a selected plugin plan.", remediation: "Review the app with `lando plugin:plan --full`." }
     }
     let document = std.json.decode<planner.Document>(scoped.document.encode()) catch {
         std.json.Bad { field, expected, .. } => fail .Landofile {

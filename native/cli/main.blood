@@ -34,7 +34,7 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
 }
 
 fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
-    ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec,
+    ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, ops.ActivationHooks,
     WorktreeGit, EnvironmentNames, HostSignals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
     helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof,
@@ -148,7 +148,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     let response = special ?? provide { EnvironmentNames, HostSignals, WorktreeGit, state.StateHost, ProjectReader, InstalledRegistry, PluginStorage,
         std.sys.TlsRoots.Live, std.sys.Dns.Live, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live,
         helper_payload.EmbeddedPayload, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, router.TraefikProof,
-        SdkEvaluator, InvocationBudget(budget), SupervisedWorker, sdk.UnboundServices } {
+        SdkEvaluator, InvocationBudget(budget), SupervisedWorker, ProjectServices, ProjectActivation } {
         dispatch(args, host)
     }
     let caught = provide { HostSignals } { HostSignals.take() }

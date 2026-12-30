@@ -25,8 +25,16 @@ priv fn plugin_project(root: str, path: str, limit: u64) -> Option<str>
     .Some(std.bytes.to_str(bytes) ?? fail .Document)
 }
 
-// A digest check after parsing is too late to keep a FIFO from blocking.
+// The Landofile reader opens the resolved path with no-follow. Reject
+// redirection before that open, even if the link stays inside the app.
 priv layer ProjectSources(move root: str): std.sys.Fs needs { std.sys.Fs, ProjectReader } {
+    fn resolve(path: str) -> str fails { std.sys.IoError } {
+        let physical = std.sys.Fs.resolve(path)?
+        if physical != path || !physical.starts_with("$root/") {
+            fail std.sys.IoError { kind: .Denied, path: path.clone() }
+        }
+        physical
+    }
     fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
         let prefix = "$root/"
         if path.starts_with(prefix) {

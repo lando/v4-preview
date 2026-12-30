@@ -25,7 +25,7 @@ priv fn consent_record(key: sdk.PluginRegistration, grant: sdk.Approval) -> trus
     match grant {
         .Review => .Review(plugin),
         .Activation(app) => .Activation { plugin, app_root: app.clone() },
-        .Effects { app, digest } => .Effects { plugin, app_root: app.clone(),
+        .Effects { app, digest, .. } => .Effects { plugin, app_root: app.clone(),
             effects_digest: trust.digest_from_hex(digest) ?? fail .Arguments },
     }
 }
@@ -36,6 +36,7 @@ priv fn observe_consent(key: sdk.PluginRegistration, grant: sdk.Approval) -> Opt
     if !(grant is .Review) {
         let .Ok(project) = try project_roots(roots.clone()) else { return .None }
         if !project.selected.contains(key.name) { return .None }
+        if grant is .Effects { target, .. } && project.execution_target() != target { return .None }
         let app = match grant {
             .Review => return .None,
             .Activation(app) | .Effects { app, .. } => app.clone(),

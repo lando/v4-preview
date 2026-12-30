@@ -53,6 +53,6 @@ pub fn run_post_start(roots: PluginRoots, planned: PlannedTask)
     let (owner, task) = selected_task(plugins, planned.name)?
     if owner.digest != planned.digest || task.exec != planned.exec { fail .ConcurrentChange }
     owner.require_effect("post-start", task_request(task))?
-    let output = ServiceExec.run(owner.project, owner, task.exec)?
+    let output = ServiceExec.run(owner.service_action("post-start", task_request(task))?)?
     if output.exitCode != 0 { fail .Execution }
 }

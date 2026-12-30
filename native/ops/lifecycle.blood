@@ -8,21 +8,21 @@ enum Attempt {
 }
 
 pub fn start(request: Request) -> Completed<StartResult>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix,
+    needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost }
     fails { StartFailure } {
     activate(request, "app:start", false)?
 }
 
 pub fn restart(request: Request) -> Completed<StartResult>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix,
+    needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost }
     fails { StartFailure } {
     activate(request, "app:restart", true)?
 }
 
 fn activate(request: Request, command: str, stop_first: bool) -> Completed<StartResult>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix,
+    needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost }
     fails { StartFailure } {
     match try attempt(request, command, stop_first) {
@@ -35,7 +35,7 @@ fn activate(request: Request, command: str, stop_first: bool) -> Completed<Start
 /// Everything that can refuse runs before the first change: the plan, the
 /// helper, the engine, the global services and the local CA.
 fn attempt(request: Request, command: str, stop_first: bool) -> Attempt
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix,
+    needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost }
     fails { Failure } {
     let session = open_session(request, command, true)?
@@ -57,12 +57,13 @@ fn attempt(request: Request, command: str, stop_first: bool) -> Attempt
 
 fn AppSession.activate_locked(session: AppSession, command: str, stop_first: bool, engine: provider_runtime.CheckedEngine,
     lock: state.AppMutation, serves_routes: bool) -> Attempt
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix,
+    needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix,
         std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost }
     fails { Failure } {
     // Another command may have changed the app while this one waited for the lock.
     let applied = applied_at(command, session.paths, session.desired)?
     if applied is .Some(record) { refuse_unported_changes(command, record, session.desired)? }
+    ActivationHooks.before_apply(session.desired)?
     let desired = prepare_certificates(session.desired.clone(), session.paths)?
     let record = plan.applied_record(desired.clone(), .Some(recorded_identity(engine)))
     let executable = plan.admit(desired) catch { plan.AdmissionError { issues } => fail inadmissible(issues) }
@@ -90,10 +91,11 @@ struct Change {
 }
 
 fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runtime.PreparedApply) -> Completed<StartResult>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix,
+    needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix,
         std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost }
     fails { Failure } {
     let record = change.record
+    let applying = std.sys.Clock.now()
     if change.stop_first { let _ = stop_containers(change.engine, change.lock, change.previous ?? record, session.cancel)? }
     let outcome = match try provider_runtime.apply(change.engine, change.lock, prepared, session.cancel) {
         .Ok(value) => value,
@@ -109,6 +111,8 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
         let service = record.services.lookup(name) ?? continue
         started.push(started_service(record, service, change.before.lookup(name), after.lookup(name), outcome, view))
     }
+    ActivationHooks.after_start(session.desired, AppliedSession { engine: change.engine.clone(),
+        lock: change.lock.clone(), cancel: session.cancel }, std.sys.Clock.now() - applying)?
     let result = StartResult { app: record.name.clone(), services_started: started }
     Completed { value: result, warnings: start_warnings(record, change.serves_routes) }
 }

@@ -69,6 +69,7 @@ priv struct PackageSnapshot {
     digest: str
     registration: Option<PluginRegistration> = .None
     project: str = ""
+    target: str = ""
 }
 
 priv fn distinct_keys(value: std.json.Cursor, depth: u64) -> bool fails { std.json.Bad } {

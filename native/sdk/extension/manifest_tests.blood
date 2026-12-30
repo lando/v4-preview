@@ -17,7 +17,7 @@ priv layer FixtureStore(files: view PluginFiles, trusted: bool, effects: bool): 
 }
 
 priv layer FailedTask: ServiceExec {
-    fn run(root: str, owner: RequestOwner, request: ServiceArgv) -> ServiceOutput {
+    fn run(action: ServiceAction) -> ServiceOutput {
         ServiceOutput { exitCode: 23, stdout: "", stderr: "" }
     }
 }

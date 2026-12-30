@@ -100,7 +100,7 @@ priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> s
                     .None => .Review,
                     .Some(app) => match opts.effects {
                         .None => .Activation(app.clone()),
-                        .Some(digest) => .Effects { app: app.clone(), digest: digest.clone() },
+                        .Some(digest) => .Effects { app: app.clone(), digest: digest.clone(), target: roots.execution_target() },
                     },
                 }
                 .Grant { digest: opts.digest.clone() ?? fail .Arguments, approval }
@@ -109,7 +109,15 @@ priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> s
         }
     } else { fail .Arguments }
     let name = words[words.len()-1].clone()
-    sdk.edit_plugin(roots, sdk.Edit { name: name.clone(), scope: opts.scope, action })?
+    let edit = sdk.Edit { name: name.clone(), scope: opts.scope, action }
+    match try sdk.edit_plugin(roots, edit) {
+        .Ok(_) => {},
+        .Err(.Capability) => {
+            let digest = opts.effects ?? fail .Capability
+            desired_project(roots, [])?.approve_tool(edit, digest)?
+        },
+        .Err(error) => fail error,
+    }
     std.json.encode(name)
 }
 
@@ -130,7 +138,7 @@ priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError) -> supp
         .Collision => "Remove the conflicting contribution or choose a different name.",
         .Arguments => "Check command help and the argument size limit.",
         .Engine => "Use a Linux x64 build with the supervised plugin worker.",
-        .Execution => "Check the worker step and its structured result with plugin:test.",
+        .Execution => "Check the running service with lando info or the worker with lando plugin:test.",
         .Limit => "Reduce plugin CPU time, memory use or output size.",
         .Document => "Check .lando.yml, the selected service types and their trust status.",
     }
@@ -173,7 +181,17 @@ priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option
     let roots = project_roots(plugin_roots()?)?
     let plugins = selected_plugins(roots, .Project)?
     if target == "--all" { return .Some(observed_catalog_page(plugins, inv, host)) }
-    let .Some(command) = plugins.command(target)? else { return .None }
+    let .Some(command) = plugins.command(target)? else {
+        if plugins.list().is_empty() || inv.help || inv.command == "help" || inv.json_list { return .None }
+        let project = desired_project(roots, [])?
+        let .Some(tool) = project.tools.get_view(target) else { return .None }
+        if !inv.rest.is_empty() { fail .Arguments }
+        let result = sdk.ServiceExec.run(tool)?
+        let text = if inv.format == "json" { support.envelope(target, result.exitCode == 0, std.json.encode(result)) }
+            else { result.stdout.clone() }
+        return .Some(support.Response { text, silent: text.is_empty(), status: result.exitCode.to_u8(),
+            notice: if inv.format == "text" { result.stderr.clone() } else { "" } })
+    }
     if inv.command == "help" || inv.help || inv.json_list {
         if inv.format == "json" {
             return .Some(support.line(support.envelope("cli:help", true, std.json.encode(command))))
@@ -215,7 +233,7 @@ fn plugin_request(inv: Invocation, host: ui.Host) -> Option<support.Response>
     let indirect = inv.command == "help" || inv.help && inv.command.is_empty()
     if indirect && inv.rest.len() != 1 { return .None }
     let token = if indirect { inv.rest[0].clone() } else { inv.command.clone() }
-    if !token.contains(":") && !(indirect && token == "--all" && inv.format == "text") { return .None }
+    if token.is_empty() || token.starts_with("-") && !(indirect && token == "--all" && inv.format == "text") { return .None }
     let id = canonical(token)
     let target = if id.starts_with("plugin:") && !page_data(id).is_empty() {
         if indirect || inv.help { return .None }

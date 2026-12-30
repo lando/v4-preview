@@ -25,13 +25,14 @@ pub struct RequestOwner {
     pub command: str
     priv registration: Option<PluginRegistration> = .None
     priv project: str = ""
+    priv target: str = ""
 }
 
 pub fn RequestOwner.installed(owner: RequestOwner) -> bool { owner.registration.is_some() }
 
 priv fn request_owner(package: PackageSnapshot, command: str) -> RequestOwner {
     RequestOwner { name: package.manifest.name.clone(), digest: package.digest.clone(),
-        command: command.clone(), registration: package.registration.clone(), project: package.project.clone() }
+        command: command.clone(), registration: package.registration.clone(), project: package.project.clone(), target: package.target.clone() }
 }
 
 @derive(std.Json)
@@ -43,13 +44,7 @@ pub struct ServiceOutput { pub exitCode: i64, pub stdout: str, pub stderr: str }
 pub struct ProjectInfo { pub name: str, pub services: Vec<str> }
 
 pub service ServiceExec {
-    fn run(root: str, owner: RequestOwner, request: ServiceArgv) -> ServiceOutput fails { PluginError };
-}
-
-pub layer UnboundServices: ServiceExec {
-    fn run(root: str, owner: RequestOwner, request: ServiceArgv) -> ServiceOutput fails { PluginError } {
-        fail .Capability
-    }
+    fn run(action: ServiceAction) -> ServiceOutput fails { PluginError };
 }
 
 pub service PluginBroker {

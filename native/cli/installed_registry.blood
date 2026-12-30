@@ -35,23 +35,21 @@ priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { 
     fn perform(owner: sdk.RequestOwner, request: sdk.DeclaredRequest) -> std.json.Value fails { sdk.PluginError } {
         recheck_owner(owner)?
         owner.require_effect("command", request)?
-        let action = sdk.host_action(request)?
-        PluginBudget.spend(.Effect(match action {
-            .Read(file) => file.maxBytes,
-            .AppInfo => 0u64,
-            .Exec(_) => 32768u64,
-        }))?
-        match action {
-            .Read(file) => .Str(ui.redactor([]).text(plugin_project(roots.project, file.path, file.maxBytes)? ?? fail .Document)),
+        match sdk.host_action(request)? {
+            .Read(file) => {
+                PluginBudget.spend(.Effect(file.maxBytes))?
+                .Str(ui.redactor([]).text(plugin_project(roots.project, file.path, file.maxBytes)? ?? fail .Document))
+            },
             .AppInfo => {
+                PluginBudget.spend(.Effect(0))?
                 let doc = plugin_document(roots)?
                 let .Str(name) = doc.get("name") ?? fail .Document else { fail .Document }
                 let services = doc.get("services") ?? fail .Document
                 let result = sdk.ProjectInfo { name, services: landofile.object_keys(services) }
                 std.json.decode<std.json.Value>(std.json.encode(result)) ?? fail .Document
             },
-            .Exec(run) => {
-                let result = sdk.ServiceExec.run(roots.project, owner, run)?
+            .Exec(_) => {
+                let result = sdk.ServiceExec.run(owner.service_action("command", request)?)?
                 std.json.Value.parse(std.json.encode(result)) ?? fail .Execution
             },
         }
