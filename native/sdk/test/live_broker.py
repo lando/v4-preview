@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-from .live import App, WEB
+from .live import App, WEB, disposable_home
 
 
 def broker(app: App, package: Path) -> None:
@@ -48,39 +48,59 @@ def broker(app: App, package: Path) -> None:
         app.run("plugin:remove", owner)
 
 
-def revoked(app: App, package: Path) -> None:
-    """Enable with the lifecycle owner's applied-only lookup."""
+def unavailable(app: App, package: Path) -> None:
+    """Observation and cleanup survive loss of the desired plan; execution must not."""
     package.mkdir()
     (package / "plugin.json").write_text(json.dumps({
         "name": "sequence", "api": 3, "version": "1.0.0", "capabilities": [], "entry": "index.js",
         "serviceTypes": [{"id": "guest", "base": "lando", "worker": True,
                           "artifacts": {"default": "docker.io/curlimages/curl:8.12.1"}}],
     }))
-    (package / "index.js").write_text("() => ({defaults:{}})")
-    digest = json.loads(app.run("plugin:add", package))["digest"]
-    try:
-        app.grant("sequence", digest)
-        app.run("start", "--trust-project")
-        app.run("plugin:trust", "revoke", "sequence")
-        assert json.loads(app.run("stop", "--format=json"))["result"]["servicesStopped"] == ["web"]
-        app.run("start", error="PluginUntrustedError")
-        app.run("destroy", "--yes", "--format=json")
-    finally:
-        app.run("plugin:remove", "sequence")
+    entry = package / "index.js"
+    entry.write_text("() => ({defaults:{}})")
+    for change, tag in (("revoke", "PluginUntrustedError"), ("remove", "PluginMissingError"),
+                        ("damage", "PluginManifestError")):
+        linked = change == "damage"
+        digest = json.loads(app.run("plugin:link" if linked else "plugin:add", package))["digest"]
+        removed = False
+        try:
+            app.grant("sequence", digest)
+            app.run("start", "--trust-project")
+            match change:
+                case "revoke":
+                    app.run("plugin:trust", "revoke", "sequence")
+                case "remove":
+                    app.run("plugin:remove", "sequence")
+                    removed = True
+                case "damage":
+                    entry.write_bytes(b"\0")
+            info = json.loads(app.run("info", "--format=json"))["result"]
+            web, = info["services"]
+            assert (web["service"], web["status"]) == ("web", "running")
+            assert "planned" not in info["fileSync"] and not info["fileSync"]["pendingChange"]
+            assert "applied" in info["fileSync"]
+            app.run("exec", "--format=json", "web", "--", "id", error=tag)
+            assert json.loads(app.run("stop", "--format=json"))["result"]["servicesStopped"] == ["web"]
+            refusal = json.loads(app.run("start", error=tag))["error"]
+            assert refusal["pluginName"] == "sequence", refusal
+            destroyed = json.loads(app.run("destroy", "--keep-data", "--yes", "--format=json"))["result"]
+            assert destroyed["servicesDestroyed"] == ["web"] and not destroyed["dataVolumesRemoved"]
+            print(f"Live plugin {change} passed")
+        finally:
+            if not removed:
+                app.run("plugin:unlink" if linked else "plugin:remove", "sequence")
 
 
 if __name__ == "__main__":
-    home = Path.home().resolve(strict=True)
-    if home.parent != Path("/tmp/opencode") or not home.name.startswith("bl-eng-") or not __debug__:
-        sys.exit("Run only in a disposable managed engine home with assertions enabled.")
-    if len(sys.argv) not in (2, 3) or sys.argv[2:] not in ([], ["--revoked"]):
-        sys.exit("Usage: python3 -B -m sdk.test.live_broker BINARY [--revoked]")
-    base = Path(tempfile.mkdtemp(prefix="broker", dir=home / "apps"))
+    home = disposable_home()
+    if len(sys.argv) != 2:
+        sys.exit("Usage: python3 -B -m sdk.test.live_broker BINARY")
+    # Leave room for the host proxy socket under the engine's data root.
+    base = Path(tempfile.mkdtemp(prefix="b", dir=home / "apps"))
     print(base, flush=True)
     config = f"name: {base.name.replace('_', 'x')}\nx-lando-plugins: [sequence]\nservices:\n{WEB}    user: '0:0'\n"
-    scenario = broker
-    if sys.argv[2:]:
-        config = config.replace("type: lando", "type: guest")
-        scenario = revoked
-    scenario(App(Path(sys.argv[1]).resolve(strict=True), base / "app", config), base / "package")
-    print(f"Live plugin {scenario.__name__} passed")
+    binary = Path(sys.argv[1]).resolve(strict=True)
+    broker(App(binary, base / "app", config), base / "package")
+    print("Live plugin broker passed")
+    guest = config.replace("type: lando", "type: guest").replace("name: b", "name: g")
+    unavailable(App(binary, base / "guest", guest), base / "receiver")

@@ -50,7 +50,7 @@ fn doctor_ndjson(report: doctor.Report, completion: doctor.Completion) -> str {
 }
 
 fn doctor(id: str, inv: Invocation) -> support.Response needs {
-    fetch.Native,
+    fetch.Native, ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker,
     std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio,
     std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost } {
     let .Some(spec) = load_spec("meta:doctor") else { return not_implemented(id, inv) }
@@ -92,7 +92,9 @@ fn doctor(id: str, inv: Invocation) -> support.Response needs {
         deprecations: doctor_flag_true(input, "deprecations"),
         all: doctor_flag_true(input, "all"),
     }
-    let full = doctor.collect(version(), options.clone())
+    PluginBudget.pause_for_lifecycle()
+    let full = provide { InstalledChecks } { doctor.collect(version(), options.clone()) }
+    PluginBudget.resume()
     let progress = if inv.format == "text" && !inv.has_jq && !inv.json_list && inv.fields.is_empty() {
         (try doctor.render_progress(full)).ok() ?? ""
     } else { "" }

@@ -10,7 +10,33 @@ import subprocess
 import sys
 import tempfile
 
+from .doctor_checks import shadow
 from .native_plugins import SDK, Shell
+
+
+def meilisearch(cli: Shell) -> None:
+    app = cli.cwd / ".lando.yml"
+    config = ('name: myapp\nx-lando-plugins: ["@outside/meilisearch"]\nservices:\n'
+              '  search:\n    type: outside-meilisearch:1\n    port: 7701\n')
+    app.write_text(config)
+    cli.install(SDK / "ports/meilisearch")
+    plan = ("plugin:plan", "--full")
+    result = json.loads(cli.run(*plan))
+    search = result["services"]["search"]
+    data, = [mount for mount in search["mounts"] if mount["target"] == "/meili_data"]
+    assert data["origin"] == "service" and not data["readOnly"], data
+    assert data["store"].endswith("-myapp--search--meilisearch-data"), data
+    assert result["routes"][0]["backend"] == {"service": "search", "protocol": "http", "port": 7701}
+    assert search["healthcheck"]["command"] == ["sh", "-c", "curl -sf http://localhost:7701/health"]
+    assert search["environment"]["MEILI_HTTP_ADDR"] == "0.0.0.0:7701"
+    assert search["artifact"]["ref"] == "getmeili/meilisearch:v1.11"
+    app.write_text(config + '    environment: {MEILI_HTTP_ADDR: "[::]:07701"}\n')
+    cli.refuse("PluginCapabilityError", *plan)
+    cli.allow("@outside/meilisearch", "MEILI_HTTP_ADDR")
+    assert json.loads(cli.run(*plan))["services"]["search"]["environment"]["MEILI_HTTP_ADDR"] == "[::]:07701"
+    for bind in ("0.0.0.0:7702", "127.0.0.1:7701", ":65536"):
+        app.write_text(config + f'    environment: {{MEILI_HTTP_ADDR: "{bind}"}}\n')
+        cli.refuse("PluginDocumentError", *plan)
 
 
 def mailpit(cli: Shell) -> None:
@@ -180,7 +206,7 @@ def notify(cli: Shell) -> None:
 
 
 if __name__ == "__main__":
-    for check in (mailpit, php_mail, invalid_mail_endpoint, mustache, notify):
+    for check in (mailpit, php_mail, invalid_mail_endpoint, mustache, notify, meilisearch, shadow):
         with tempfile.TemporaryDirectory() as tmp:
             check(Shell(Path(tmp), Path(sys.argv[1]).resolve(strict=True)))
             print(f"Outside package {check.__name__} passed")

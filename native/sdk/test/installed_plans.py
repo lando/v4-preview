@@ -93,6 +93,9 @@ def resolver(cli: Shell) -> None:
         cli.refuse("PluginCapabilityError", *inspect)
         cli.allow("@garden/release", "release.txt")
         cli.refuse(tag, *inspect)
+    (root / "index.js").unlink()
+    missing = json.loads(cli.run("info", "--format=json", status=1))["error"]
+    assert (missing["_tag"], missing["pluginName"]) == ("PluginManifestError", "@garden/release")
     cli.run("plugin:unlink", "@garden/release")
 
 

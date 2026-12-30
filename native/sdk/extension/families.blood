@@ -134,7 +134,7 @@ priv fn validate_defaults(edit: ServiceDefaults) fails { PluginError } {
         if endpoint.port is .Some(port) && !valid_port(port) { fail .Manifest }
     }
     for store in edit.storage {
-        if !token(store.store) || !destination(store.target) || store.kind != "data" { fail .Manifest }
+        if !token(store.store) || !destination(store.target) || !among(store.kind, ["data", "service-data"]) { fail .Manifest }
     }
     if edit.appMount is .Some(mount) && !destination(mount.target) { fail .Manifest }
     if edit.healthcheck is .Some(probe) {
