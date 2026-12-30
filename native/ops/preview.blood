@@ -167,6 +167,7 @@ fn AppSession.forecast(session: AppSession, how: Activation, engine: provider_ru
         .Ok(value) => .Some(value),
         .Err(_) => .None,
     }
+    let record = session.applied.clone().map { move applied => with_recorded_urls(applied) }
     let open = Map.new<str, Vec<str>>()
     for name in base.services.keys_view() {
         let service = base.services.lookup(name) ?? continue
@@ -177,8 +178,9 @@ fn AppSession.forecast(session: AppSession, how: Activation, engine: provider_ru
         if !missing.is_empty() { open.insert(name.clone(), missing) }
     }
     match try provider_runtime.forecast(engine.clone().with_helper(directory), session.paths, provider_runtime.ForecastRequest {
-        desired, selection: selection.clone(), record: session.applied.clone(), stops_first: how != .Start, open,
-        pending: certificates.files.clone(), route_urls: urls.map({ move value => value.bindings }) ?? Map.new(),
+        selection: selection.clone(), stops_first: how != .Start, open,
+        pending: certificates.files.clone(), route_urls: match urls { .Some(value) => value.bindings, .None => recorded_route_bindings(desired, record) },
+        desired, record,
     }, session.cancel) {
         .Ok(value) => value,
         .Err(error) => fail provider_failure(error, "apply"),
