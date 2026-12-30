@@ -1,0 +1,79 @@
+namespace lando
+
+priv fn missing_package_argument(target: str, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    let id = "meta:$target"
+    let field = if target == "plugin:add" { "spec" } else { "name" }
+    let message = "$id requires a plugin $field argument."
+    let remedy = if target == "plugin:add" { "Pass a local package, npm:NAME@VERSION, an HTTPS Git URL@COMMIT or a pinned HTTPS archive." }
+        else { "Pass the plugin name, e.g. `lando plugin:remove @lando/plugin-php`." }
+    let report = cli_report(id, ui.Failure { code: "CommandInputValidationError", body: message, remediation: remedy,
+        extra: [ui.Detail { key: "target", value: id.clone() }, ui.Detail { key: "field", value: field },
+            ui.Detail { key: "kind", value: "arg" }, ui.Detail { key: "reason", value: "required" }] })
+    cli_failure(id, inv, report, 2)
+}
+
+priv fn source_refusal(id: str, inv: Invocation, error: acquire.Failure) -> support.Response {
+    let remedy = match error {
+        .InvalidLocator => return plugin_failure(id, inv, .Remote),
+        .ChecksumMismatch | .IntegrityMismatch => "Check the published integrity and the exact version. The package was not installed.",
+        .IntegrityMissing => "Choose a package version with registry integrity metadata.",
+        .OfflineMiss => "Acquire this exact source online before using --offline.",
+        .Cache => "Check the source cache permissions and free disk space.",
+        .FetchFailed(reason) => fetch.remediation(reason),
+        .ExtractFailed => "Check that the archive contains a safe package tree.",
+        .VersionNotFound => "Check the npm package name, version and registry.",
+        .GitProtocol | .GitHostAccessRequired => "Check the HTTPS repository URL and full Git commit.",
+    }
+    let message = "Could not acquire the plugin."
+    let reason = std.text.show(error).replace("Failure.", "")
+    if inv.format == "text" { return support.failure("$message $reason: $remedy", 2) }
+    let doc = ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure {
+        error: ui.TaggedError { tag: "PluginSourceError", message, reason: .Some(reason), remediation: remedy },
+    }) }
+    support.Response { text: ui.json_envelope(doc), status: 2 }
+}
+
+@derive(std.Json)
+priv struct PluginRemoval { pluginName: str, removed: bool, trustStatus: str }
+
+priv fn remove_package(roots: sdk.PluginRoots, opts: PluginOptions, inv: Invocation) -> support.Response
+    needs { sdk.PluginStore } fails { sdk.PluginError } {
+    let name = opts.words[0].clone()
+    if !sdk.valid_plugin_name(name) { fail .Arguments }
+    let receipt = PluginRemoval { pluginName: name.clone(), removed: false, trustStatus: "none" }
+    match try sdk.observe_registration(roots, opts.scope, name) {
+        .Ok(key) => {
+            if !key.link.is_empty() { fail .WrongKind }
+            if sdk.PluginStore.approved(key, .Review)? { receipt.trustStatus = "revoked" }
+            let _ = sdk.edit_plugin(roots, sdk.Edit { name: name.clone(), scope: opts.scope, action: .Remove })?
+            receipt.removed = true
+        },
+        .Err(.Missing) => {},
+        .Err(error) => fail error,
+    }
+    if inv.format == "json" { return support.line(support.envelope("meta:plugin:remove", true, std.json.encode(receipt))) }
+    let text = if receipt.removed { "removed: $name" } else { "not-installed: $name (no-op)" }
+    if receipt.trustStatus == "revoked" { text.push("\ntrust: revoked (Trust grant revoked.)") }
+    support.line(text)
+}
+
+priv fn package_request(target: str, inv: Invocation, opts: PluginOptions) -> support.Response
+    needs { acquire.Sources, sdk.PluginStore, InstalledRegistry, std.sys.Fs, std.sys.Env, std.sys.Clock,
+        std.sys.Process, state.StateHost } fails { sdk.PluginError } {
+    if target != "plugin:update" && opts.words.is_empty() { return missing_package_argument(target, inv) }
+    if opts.words.len() != (if target == "plugin:update" { 2u64 } else { 1u64 }) { fail .Arguments }
+    let paths = consent_paths()?
+    let lock = match in_use(paths) {
+        .Ok(value) => value,
+        .Err(error) => return in_use_failure(target, inv, error),
+    }
+    defer lock.release()
+    let roots = plugin_roots()?
+    if target == "plugin:remove" { return remove_package(roots, opts, inv)? }
+    let installed = install_package(roots, opts) catch {
+        PluginSourceError { reason } => return source_refusal(target, inv, reason),
+        _ => ?,
+    }
+    let result = std.json.encode(installed)
+    support.line(if inv.format == "json" { support.envelope(target, true, result) } else { result })
+}

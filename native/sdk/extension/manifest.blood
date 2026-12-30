@@ -48,6 +48,28 @@ priv struct Manifest {
 
 priv fn plugin_api() -> u64 { 3 }
 
+pub fn valid_plugin_name(name: str) -> bool {
+    if !name.starts_with("@") { return name.len() + "@local/".len() <= 96 && token(name) }
+    if name.len() > 96 { return false }
+    let parts = name[1..].clone().split("/")
+    parts.len() == 2 && token(parts[0]) && token(parts[1])
+}
+
+priv fn valid_identity(name: str, version: str) -> bool {
+    name.starts_with("@") && valid_plugin_name(name) && valid_plugin_version(version)
+}
+
+priv fn valid_plugin_version(version: str) -> bool {
+    if version.len() > 32 { return false }
+    let numbers = version.split(".")
+    if numbers.len() != 3 { return false }
+    for number in numbers {
+        if number.is_empty() || (number.len() > 1 && number.starts_with("0")) { return false }
+        for c in number.chars() { if c < 48 || c > 57 { return false } }
+    }
+    true
+}
+
 pub fn manifest_schema() -> std.json.Value {
     let schema = std.json.object()
     if Manifest.json_schema() is .Object { keys, values } {
@@ -127,10 +149,9 @@ priv fn snapshot(files: PluginFiles) -> PackageSnapshot fails { PluginError } {
     }
     if item.api != plugin_api() { fail .UnsupportedApi }
     if !item.capabilities.is_empty() { fail .Capability }
-    let identity = if item.name.starts_with("@") { item.name.clone() } else { "@local/${item.name}" }
     let count = item.commands.len() + item.serviceTypes.len() + item.postStart.len() +
         item.serviceFeatures.len() + item.appFeatures.len() + (if item.commandTerminal { 1 } else { 0 })
-    if !valid_identity(identity, item.version) || (!item.name.starts_with("@") && !token(item.name)) {
+    if !valid_plugin_name(item.name) || !valid_plugin_version(item.version) {
         fail .InvalidField(.Identity)
     }
     if count == 0 || count > 64 { fail .InvalidField(.Contributions) }

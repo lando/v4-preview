@@ -34,7 +34,7 @@ priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError, progres
         .Archive => "Use an intact tar or tar.gz with regular files and safe relative paths.",
         .UnsupportedApi => "Use native plugin API 3.",
         .Capability => "Review plugin:list. For a supported request, use plugin:trust NAME --digest=SHA256 --app=ROOT --effects=EFFECT_SHA256.",
-        .Remote => "Network installation is unavailable. Supply a local directory or tarball.",
+        .Remote => "Use a local package, npm:NAME@VERSION, an HTTPS Git URL@COMMIT or an HTTPS archive with --sha256=HEX.",
         .Storage => "Check plugin roots, file ownership, permissions, links and size limits.",
         .ConcurrentChange => "The registration or its bytes changed. Review plugin:list before retrying.",
         .Missing => "Check the name and scope with plugin:list.",

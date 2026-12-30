@@ -1,68 +1,5 @@
 namespace lando
 
-@derive(Copy)
-priv enum PlanOutput { Images, Contributions, Full }
-
-priv struct PluginOptions {
-    scope: sdk.PluginScope = .User
-    digest: Option<str> = .None
-    app: Option<str> = .None
-    effects: Option<str> = .None
-    command: Option<str> = .None
-    inputs: Option<str> = .None
-    words: Vec<str> = []
-    argv: Vec<str> = []
-    output: PlanOutput = .Images
-    files: Vec<str> = []
-}
-
-priv fn plugin_options(id: str, rest: Vec<str>) -> PluginOptions fails { sdk.PluginError } {
-    let opts = PluginOptions {}
-    let scoped = false
-    let passthrough = false
-    for word in rest {
-        if passthrough { opts.argv.push(word.clone()); continue }
-        if word == "--" && id == "plugin:test" { passthrough = true; continue }
-        if id == "plugin:test" && word.starts_with("--command=") && opts.command.is_none() {
-            opts.command = .Some(word[10..].clone())
-            continue
-        }
-        if id == "plugin:test" && word.starts_with("--inputs=") && opts.inputs.is_none() {
-            opts.inputs = .Some(word[9..].clone())
-            continue
-        }
-        if id == "plugin:plan" && (word == "--contributions" || word == "--full") && opts.output is .Images {
-            opts.output = if word == "--full" { .Full } else { .Contributions }
-            continue
-        }
-        if id == "plugin:plan" && word.starts_with("--allow-file=") {
-            let grant = word[13..].clone()
-            if !grant.contains(":") || opts.files.contains(grant) { fail .Arguments }
-            opts.files.push(grant)
-            continue
-        }
-        if id == "plugin:trust" && word.starts_with("--app=") && opts.app.is_none() {
-            opts.app = .Some(word[6..].clone())
-        } else if id == "plugin:trust" && word.starts_with("--effects=") && opts.effects.is_none() {
-            opts.effects = .Some(word[10..].clone())
-        } else if id == "plugin:trust" && word.starts_with("--digest=") && opts.digest.is_none() {
-            if word.len() != 73 { fail .Arguments }
-            opts.digest = .Some(word[9..].clone())
-        } else if word.starts_with("--scope=") && !scoped &&
-            (id == "plugin:add" || id == "plugin:remove" || id == "plugin:trust") {
-            scoped = true
-            opts.scope = match word {
-                "--scope=user" => .User,
-                "--scope=app" => .App,
-                "--scope=system" => .System,
-                _ => fail .Scope,
-            }
-        } else if word.starts_with("-") || word.is_empty() { fail .Arguments }
-        else { opts.words.push(word.clone()) }
-    }
-    opts
-}
-
 priv fn local_package(raw: str) -> str needs { std.sys.Fs } fails { sdk.PluginError } {
     if std.path.is_abs(raw) { return std.path.normalize(raw) }
     if raw.contains(":") || raw.starts_with("@") || raw.ends_with(".git") { fail .Remote }
@@ -80,17 +17,16 @@ priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> s
         if id == "plugin:trust" { rows.retain { row => row.trusted } }
         return std.json.encode(rows)
     }
-    if id == "plugin:add" && words.len() == 1 || id == "plugin:link" && words.len() <= 1 {
+    if id == "plugin:link" && words.len() <= 1 {
         let path = local_package(words.get(0) ?? ".")?
         return std.json.encode(sdk.install_plugin(roots, sdk.Install {
-            path, scope: opts.scope, link: id == "plugin:link",
+            path, scope: opts.scope, link: true,
         })?)
     }
     let action: sdk.PluginEdit = if id == "plugin:trust" && words.len() == 2 && words[0] == "revoke" {
         .Revoke
     } else if words.len() == 1 {
         match id {
-            "plugin:remove" => .Remove,
             "plugin:unlink" => .Unlink,
             "plugin:trust" => {
                 let approval: sdk.Approval = match opts.app {
@@ -122,7 +58,7 @@ priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> s
 }
 
 priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option<support.Response>
-    needs { sdk.PluginStore, sdk.PluginWorker, PluginBudget, sdk.ServiceExec, std.sys.Env, std.sys.Fs, ProjectReader, InstalledRegistry, std.sys.Clock, state.StateHost } fails { sdk.PluginError } {
+    needs { acquire.Sources, std.sys.Process, sdk.PluginStore, sdk.PluginWorker, PluginBudget, sdk.ServiceExec, std.sys.Env, std.sys.Fs, ProjectReader, InstalledRegistry, std.sys.Clock, state.StateHost } fails { sdk.PluginError } {
     if target.starts_with("plugin:") && !page_data(target).is_empty() {
         let opts = match try plugin_options(target, inv.rest) {
             .Ok(options) => options,
@@ -158,6 +94,9 @@ priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option
             let ok = outcome is .Success(_)
             let text = if inv.format == "json" { support.envelope(inv.command, ok, result) } else { result }
             return .Some(support.Response { text, status: if ok { 0 } else { 2 } })
+        }
+        if target is "plugin:add" | "plugin:update" | "plugin:remove" {
+            return .Some(package_request(target, inv, opts)?)
         }
         let roots = plugin_roots()?
         if target == "plugin:plan" {
@@ -233,7 +172,7 @@ priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option
 }
 
 fn plugin_request(inv: Invocation, host: ui.Host) -> Option<support.Response>
-    needs { sdk.PluginStore, sdk.PluginWorker, PluginBudget, sdk.ServiceExec, std.sys.Env, std.sys.Fs, ProjectReader, InstalledRegistry, std.sys.Clock, state.StateHost } {
+    needs { acquire.Sources, std.sys.Process, sdk.PluginStore, sdk.PluginWorker, PluginBudget, sdk.ServiceExec, std.sys.Env, std.sys.Fs, ProjectReader, InstalledRegistry, std.sys.Clock, state.StateHost } {
     if inv.version || !inv.fields.is_empty() || inv.format != "text" && inv.format != "json" { return .None }
     let indirect = inv.command == "help" || inv.help && inv.command.is_empty()
     if indirect && inv.rest.len() != 1 { return .None }

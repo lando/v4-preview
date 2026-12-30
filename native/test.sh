@@ -15,6 +15,7 @@ python3 -B engineapi/test.py
 if [[ $(uname -s) == Linux ]]; then
     python3 -B test-doctor-host.py dist/lando
     python3 -B provider/runtime/test-gc.py dist/lando
+    python3 -B -m acquire.test_plugins dist/lando
 fi
 .local/blood/blood --frozen build landofile_cli.main --release -o dist/landofile
 python3 -B provider/runtime/test.py

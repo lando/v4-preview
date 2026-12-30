@@ -1,5 +1,8 @@
 namespace sdk
 
+pub const PLUGIN_ARCHIVE_PATHS: u64 = 4096
+pub const PLUGIN_EXPANDED_BYTES: u64 = 8388608
+
 // Diagnostic only. Never treat package.json as a native manifest or echo
 // untrusted package metadata (including paths and arbitrary script text).
 pub fn missing_manifest(metadata: str) -> PluginError {
@@ -18,7 +21,7 @@ pub fn missing_manifest(metadata: str) -> PluginError {
 pub fn archive_files(input: [u8]) -> PluginFiles fails { PluginError } {
     if input.len() < 2 || input.len() > 4194304 { fail .Archive }
     if input[0] == 31 && input[1] == 139 {
-        let expanded = std.compress.gzip.decompress(input, 8388608) ?? fail .Archive
+        let expanded = std.compress.gzip.decompress(input, PLUGIN_EXPANDED_BYTES) ?? fail .Archive
         return tar_files(expanded)?
     }
     tar_files(input)?
@@ -26,8 +29,8 @@ pub fn archive_files(input: [u8]) -> PluginFiles fails { PluginError } {
 
 priv fn tar_files(bytes: [u8]) -> PluginFiles fails { PluginError } {
     let options = tar.Options.extract()
-    options.max_tracked_paths = 4096
-    options.max_entry_bytes = 8388608
+    options.max_tracked_paths = PLUGIN_ARCHIVE_PATHS
+    options.max_entry_bytes = PLUGIN_EXPANDED_BYTES
     let reader = tar.Reader.with_options(options)
     reader.push(bytes)
     let files = PluginFiles { manifest: "" }
