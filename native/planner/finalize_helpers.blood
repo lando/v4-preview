@@ -14,19 +14,6 @@ fn plan_env_get(env: Map<str, plan.EnvironmentValue>, key: str) -> Option<str> {
     }
 }
 
-fn has_build_context(config: ServiceConfig) -> bool {
-    match config.build.clone() {
-        .Some(.Object { keys, .. }) => {
-            let ks = keys.view_of()
-            for i in 0..ks.len() {
-                if ks[i] == "context" { return true }
-            }
-            false
-        },
-        _ => false,
-    }
-}
-
 fn target_depth(target: str) -> u64 {
     let depth = 0u64
     for part in target.split("/") {
@@ -138,56 +125,6 @@ fn build_step_value(step: BuildStepSpec) -> std.json.Value {
     json_object(fields)
 }
 
-pub fn authored_build_steps(config: ServiceConfig, planned_user: Option<str>) -> Vec<BuildStepSpec> {
-    let steps = Vec.new<BuildStepSpec>()
-    let .Some(.Object { keys, values }) = config.build else { return steps }
-    let ks = keys.view_of()
-    let vs = values.view_of()
-    for i in 0..ks.len() {
-        let kind = if ks[i] == "artifact" { "artifact" } else if ks[i] == "app" { "app" } else { continue }
-        let phase = if kind == "artifact" { "build" } else { "app" }
-        match vs[i] {
-            .List { items } => {
-                let xs = items.view_of()
-                for j in 0..xs.len() {
-                    match xs[j] {
-                        .Str { value: script } => {
-                            steps.push(BuildStepSpec {
-                                id: "authored-${kind}:${j + 1}".clone(), phase: phase.clone(),
-                                command: .Argv { value: ["sh", "-c", script.clone()] },
-                                user: if kind == "artifact" { planned_user.clone() } else { .None },
-                                nested_command: kind == "app",
-                            })
-                        },
-                        .Object { keys: skeys, values: svals } => {
-                            let sks = skeys.view_of()
-                            let svs = svals.view_of()
-                            let run = ""
-                            let user: Option<str> = .None
-                            for k in 0..sks.len() {
-                                if sks[k] == "run" {
-                                    if svs[k] is .Str { value: text } { run = text.clone() }
-                                } else if sks[k] == "user" {
-                                    if svs[k] is .Str { value: text } { user = .Some(text.clone()) }
-                                }
-                            }
-                            if run.is_empty() { continue }
-                            let effective_user: Option<str> = match user { .Some(value) => .Some(value), .None => config.user.clone() }
-                            steps.push(BuildStepSpec {
-                                id: "authored-${kind}:${j + 1}".clone(), phase: phase.clone(),
-                                command: .Argv { value: ["sh", "-c", run.clone()] },
-                                user: effective_user, nested_command: kind == "app",
-                            })
-                        },
-                        _ => {},
-                    }
-                }
-            },
-            _ => {},
-        }
-    }
-    steps
-}
 
 fn commands_equal(a: plan.CommandSpec, b: plan.CommandSpec) -> bool {
     match a {
@@ -223,7 +160,7 @@ fn runs_authored(authored: Option<plan.CommandSpec>, planned: Option<plan.Comman
 }
 
 fn has_command_supervision(draft: ServiceDraft) -> bool {
-    draft.base == "lando" && draft.init &&
+    draft.base == "lando" && draft.init == .Some(true) &&
         (runs_authored(draft.authored_command, draft.command) || draft.clone_of is .Some(clone) && !clone.companion)
 }
 

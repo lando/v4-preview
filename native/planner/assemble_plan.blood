@@ -55,19 +55,19 @@ fn build_stores(slug: str, drafts: Vec<ServiceDraft>, services: Map<str, plan.Se
     stores
 }
 
-fn build_file_sync_policy(services: Map<str, plan.ServicePlan>) -> plan.FileSyncPolicy {
+fn build_file_sync_policy(services: Map<str, plan.ServicePlan>, drafts: Vec<ServiceDraft>) -> plan.FileSyncPolicy {
     let policies = Map.new<str, plan.FileSyncServicePolicy>()
-    let any_mounted = false
+    let overall: plan.FileSyncPolicyReason = .AbsentAppMount
     for (name, service) in services.entries() {
-        let mounted = has_app_mount(service.mounts)
-        any_mounted = any_mounted || mounted
-        policies.insert(name.clone(), if mounted {
-            plan.FileSyncServicePolicy { mode: .Ordinary, reason: .NativeProvider }
-        } else {
-            plan.FileSyncServicePolicy { mode: .Absent, reason: .AbsentAppMount }
-        })
+        if !has_app_mount(service.mounts) {
+            policies.insert(name.clone(), plan.FileSyncServicePolicy { mode: .Absent, reason: .AbsentAppMount })
+            continue
+        }
+        let opted_out = drafts.any { draft => draft.name == name && object_field(draft.config.app_mount ?? json_null(), "accelerate") is .Some(.Bool { value: false }) }
+        policies.insert(name.clone(), plan.FileSyncServicePolicy { mode: .Ordinary, reason: if opted_out { .ServiceOptOut } else { .NativeProvider } })
+        if !opted_out { overall = .NativeProvider } else if overall is .AbsentAppMount { overall = .ServiceOptOut }
     }
-    plan.FileSyncPolicy { reason: if any_mounted { .NativeProvider } else { .AbsentAppMount }, services: policies }
+    plan.FileSyncPolicy { reason: overall, services: policies }
 }
 
 fn build_networking(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> Option<plan.NetworkingPlan> {
@@ -760,8 +760,8 @@ pub fn plan_app(loaded: landofile.LoadScoped, move facts: HostFacts, move config
 }
 
 // A public HTTPS address or a generated certificate needs the local authority.
-fn planned_local_ca(routes: Vec<plan.RoutePlan>, drafts: Vec<ServiceDraft>) -> bool {
-    routes.any { route => !(route.scheme is .Http) } || drafts.any { draft => has_generated_certificate(draft) }
+fn planned_local_ca(ctx: PlannerContext, routes: Vec<plan.RoutePlan>, drafts: Vec<ServiceDraft>) -> bool {
+    ctx.router_enabled && routes.any({ route => !(route.scheme is .Http) }) || drafts.any { draft => has_generated_certificate(draft) }
 }
 
 fn field_is_used(used: Vec<str>, field: str) -> bool {
@@ -802,10 +802,11 @@ fn refuse_unused_fields(raw: std.json.Value, drafts: Vec<ServiceDraft>) -> std.R
 }
 
 pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move config: PlanConfig) -> std.Result<plan.ExecutablePlan, Issue> {
-    let document = typed_document(loaded)?
-    validate_claims(loaded.document, document)?
-    check_service_references(document, loaded.pending)?
-    let ctx = planner_context(document.name, loaded, move host, move config)
+    let resolved = identity_scoped(loaded)
+    let document = typed_document(loaded.entry_file, resolved)?
+    validate_claims(resolved, document)?
+    check_service_references(document, resolved, loaded.pending)?
+    let ctx = planner_context(document.name, loaded, move host, move config, router_enabled(resolved))
     let origins = authored_origins(loaded.origins)
     let resolved_at = match parse_resolved_at(ctx.resolved_at.clone()) {
         .Ok(value) => value,
@@ -817,8 +818,8 @@ pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move con
         if config.from is .Some(_) { continue }
         let reference = service_reference(config.clone())
         let draft = ServiceDraft {
-            name: name.clone(), config, plan_type: reference.clone(),
-            service_type_id: reference, base: "lando", features: [],
+            name: name.clone(), config: config.clone(), plan_type: reference.clone(),
+            service_type_id: reference, base: "lando", features: [], routes: authored_routes(name, config.routes)?,
         }
         drafts.push(draft)
     }
@@ -830,7 +831,8 @@ pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move con
             .Err(issue) => return .Err(issue),
         }
         check_own_port(loaded.pending, draft)?
-        apply_route_certificate_defaults(mut draft)
+        apply_route_certificate_defaults(ctx, mut draft)
+        if draft.config.init is .Some(authored) { draft.init = .Some(authored) }
         drafts[i] = draft
     }
     let facts = build_service_facts(drafts.clone())
@@ -849,17 +851,19 @@ pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move con
         resolve_config_sources(ctx, mut draft)?
         apply_features(ctx, mut draft)
         append_extra_args(mut draft)?
+        apply_compose_build(ctx, mut draft)?
         for step in authored_build_steps(draft.config, draft.user) { add_build_step(mut draft, step) }
         drafts[i] = draft
     }
     declare_app_endpoints(ctx, mut drafts)
+    for draft in mut drafts { settle_listeners(mut draft)? }
     let routes = compute_routes(ctx, drafts)?
-    let local_ca = planned_local_ca(routes, drafts)
+    let local_ca = planned_local_ca(ctx, routes, drafts)
     apply_app_features(ctx, mut drafts)?
-    let raw_services = raw_field(loaded.document, "services") ?? json_object([])
+    let raw_services = raw_field(resolved, "services") ?? json_object([])
     for draft in mut drafts {
         drop_launcher_identity(mut draft)
-        compose_extension(raw_field(raw_services, draft.name) ?? json_object([]), mut draft)
+        compose_extension(ctx, raw_field(raw_services, draft.name) ?? json_object([]), mut draft)?
     }
     add_cloned_services(ctx, document, mut drafts)?
     let dep_groups = prepare_dependency_environments(ctx, mut drafts)?
@@ -893,17 +897,26 @@ pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move con
         let value = pair.1.clone()
         services.insert(key, value)
     }
-    validate_dependency_plans(services)?
     let all_drafts = drafts.clone()
     for draft in finish.drafts.clone() { all_drafts.push(draft.clone()) }
+    for draft in add_prepare_jobs(drafts, mut services)? { all_drafts.push(draft.clone()) }
+    validate_dependency_plans(services)?
+    check_route_urls(ctx, services, routes)?
     let stores = build_stores(ctx.data_slug, all_drafts.clone(), services.clone())
-    let file_sync_policy = build_file_sync_policy(services)
+    let file_sync_policy = build_file_sync_policy(services, all_drafts)
     let networking = build_networking(ctx.clone(), all_drafts.clone())
     let extensions = Map.new<str, std.json.Value>()
     extensions.insert("@lando/core/ssh-agent", json_object([("mode", json_str("sidecar"))]))
     extensions.insert("@lando/core/gpg-agent", json_object([("forward", json_bool(false))]))
     extensions.insert("@lando/core/effective-tooling", effective_tooling_value(tooling, origins, document, drafts))
-    extensions.insert("@lando/core/invocation-authority", invocation_authority_value(ctx, document, loaded.pending, tooling)?)
+    extensions.insert("@lando/core/invocation-authority", invocation_authority_value(document, loaded.pending, tooling)?)
+    let compose: Vec<(str, std.json.Value)> = []
+    if resolved is .Object { keys, values } {
+        let names = keys.view_of()
+        let entries = values.view_of()
+        for i in 0..names.len() { if is_plan_extension(names[i]) { compose.push((names[i].clone(), entries[i].clone())) } }
+    }
+    if !compose.is_empty() { extensions.insert("compose", json_object(compose)) }
     let metadata = plan.PlanMetadata { resolved_at, source: ctx.source.clone(), runtime: .V4 }
     let identity = plan.AppIdentity {
         app_root: ctx.app_root.clone(), data_root: .Some(ctx.data_root.clone()),
@@ -913,8 +926,8 @@ pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move con
     }
     let primary = primary_service_name(document.clone())
     let has_routes = routes.len() > 0
-    let router = plan.RouterPlan { enabled: true, id: if has_routes { .Some("traefik") } else { .None } }
-    let plan_requires: Option<plan.GlobalRequirements> = if has_routes {
+    let router = plan.RouterPlan { enabled: ctx.router_enabled, id: if ctx.router_enabled && has_routes { .Some("traefik") } else { .None } }
+    let plan_requires: Option<plan.GlobalRequirements> = if ctx.router_enabled && has_routes {
         .Some(plan.GlobalRequirements { global_services: ["traefik"] })
     } else { .None }
     let app_plan = plan.AppPlan {

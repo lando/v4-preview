@@ -104,9 +104,21 @@ fn dep_artifact_json(artifact: Option<plan.Artifact>) -> std.json.Value {
             match value.digest { .Some(digest) => fields.push(("digest", json_str(digest))), .None => {} }
             json_object(fields)
         },
-        .Build { .. } => json_object([("kind", json_str("build"))]),
-        .InlineBuild { .. } => json_object([("kind", json_str("inline-build"))]),
+        .Build { value } => dep_build_json(value.context, value.args, value.target, "spec", value.spec),
+        .InlineBuild { value } => dep_build_json(value.context, value.args, value.target, "specInline", .Some(value.spec_inline.clone())),
     }
+}
+
+fn dep_build_json(context: str, args: Option<Map<str, str>>, target: Option<str>, spec_key: str, spec: Option<str>) -> std.json.Value {
+    let fields: Vec<(str, std.json.Value)> = [("kind", json_str("build")), ("context", json_str(context))]
+    if args is .Some(entries) {
+        let pairs: Vec<(str, std.json.Value)> = []
+        for (name, value) in entries.entries() { pairs.push((name.clone(), json_str(value))) }
+        fields.push(("args", json_object(pairs)))
+    }
+    if target is .Some(stage) { fields.push(("target", json_str(stage))) }
+    if spec is .Some(text) { fields.push((spec_key.clone(), json_str(text))) }
+    json_object(fields)
 }
 
 fn dep_step_json(step: BuildStepSpec, default_user: str) -> std.json.Value {
@@ -148,14 +160,14 @@ fn dep_artifact_key(draft: ServiceDraft) -> std.json.Value {
     ])
 }
 
-fn dep_build_key(group_kind: str, identity: std.json.Value, target: str, source: str, owner: str, artifact_sha: str, mapping: Option<str>) -> std.json.Value {
+fn dep_build_key(group_kind: str, identity: std.json.Value, target: str, source: str, owner: str, artifact_sha: str, mapping: Option<str>, platform: std.json.Value) -> std.json.Value {
     json_object([
         ("artifact", json_str(artifact_sha)),
         ("identity", identity.clone()),
         ("kind", json_str(group_kind)),
         ("mapping", if mapping is .Some(value) { json_str(value) } else { json_null() }),
         ("owner", json_str(owner)),
-        ("platform", json_null()),
+        ("platform", platform.clone()),
         ("source", json_str(source)),
         ("target", json_str(target)),
     ])
@@ -201,7 +213,8 @@ pub fn prepare_dependency_environments(ctx: PlannerContext, mut drafts: Vec<Serv
             } else { ".." }
             let artifact_sha = sha256_hex(canonical_json(dep_artifact_key(draft.clone())))
             let key_value = dep_build_key(intent.kind.clone(), intent.identity.clone(), target.clone(), source.clone(), owner.clone(), artifact_sha,
-                if project is .Some(_) { .Some("keep-id") } else { .None })
+                if project is .Some(_) { .Some("keep-id") } else { .None },
+                object_field(draft.extensions.lookup("compose") ?? json_null(), "platform") ?? json_null())
             let key = canonical_json(key_value.clone())
             let digest = sha256_hex(key.clone())
             let store = "lando-${segment(ctx.data_slug, 58)}--env--${segment(intent.kind, 32)}-${digest[0..16]}"
@@ -401,7 +414,7 @@ pub fn finish_dependency_environments(ctx: PlannerContext, groups: Vec<DepEnvGro
             .None => {},
         }
         let extensions = Map.new<str, std.json.Value>()
-        extensions.insert("compose", json_object([("restart", json_str("no"))]))
+        extensions.insert("compose", job_compose(rep.extensions))
         extensions.insert("@lando/core/service-features", json_object([
             ("buildSteps", json_array(build_steps)),
         ]))
@@ -425,19 +438,12 @@ pub fn finish_dependency_environments(ctx: PlannerContext, groups: Vec<DepEnvGro
             ("feature", json_str("@lando/core/dependency-environment")),
             ("from", json_str(first.clone())),
         ]))
-        let project_user: Option<plan.ServiceProjectUser> = match rep.project_user.clone() {
-            .Some(user) => match rep.extensions.lookup("@lando/container-runtime/project-user-mapping") {
-                .Some(.Str { value }) => if value == "image-renumber" { .None } else { .Some(user) },
-                _ => .Some(user),
-            },
-            .None => .None,
-        }
         let job = plan.ServicePlan {
             name: job_name.clone(), r#type: rep.r#type.clone(), service_type_id: .None,
             provider: rep.provider.clone(), artifact: rep.artifact.clone(), pull_policy: rep.pull_policy,
             command: .Some(.Argv { value: argv }), entrypoint: .Some(.Argv { value: [] }), init: .Some(true),
             environment, user: .Some("root"), process_user: .User { value: plan.ServiceProcessUserUser { user: "root" } },
-            project_user, project_user_explanation: .None, home: .None,
+            project_user: rep.project_user.clone(), project_user_explanation: .None, home: .None,
             working_directory: .Some(app_bind.target.clone()), document_root: .None,
             mounts: dep_order_mounts(job_mounts), endpoints: [], planned_port: .None, routes: [], depends_on: [],
             healthcheck: .Some(plan.HealthcheckPlan {
@@ -458,8 +464,10 @@ pub fn finish_dependency_environments(ctx: PlannerContext, groups: Vec<DepEnvGro
             .Some(store) => stores.push(store),
             .None => {},
         }
+        let parent_mount: Option<std.json.Value> = .None
+        for draft in drafts { if draft.name == first { parent_mount = draft.config.app_mount.clone() } }
         extra_drafts.push(ServiceDraft {
-            name: job_name.clone(), config: ServiceConfig {}, plan_type: rep.r#type.clone(),
+            name: job_name.clone(), config: ServiceConfig { app_mount: parent_mount }, plan_type: rep.r#type.clone(),
             service_type_id: "", base: "lando", features: [], stores,
             app_mount: .Some(AppMountSpec {
                 source: app_bind.source.clone(), target: app_bind.target.clone(),

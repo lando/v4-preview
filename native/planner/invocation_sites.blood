@@ -102,24 +102,24 @@ fn template_json(template: landofile.Template) -> Option<std.json.Value> {
 }
 
 // The routes the app asks for, so an approval covers what the text will read.
-fn route_captures(ctx: PlannerContext, template: landofile.Template, document: Document) -> std.json.Value {
+fn route_captures(template: landofile.Template, document: Document) -> std.Result<std.json.Value, Issue> {
     let captures = Map.new<str, std.json.Value>()
     for piece in template.pieces {
         if piece is .Code(expr) && route_read(expr) is .Some((service, _)) {
-            let routes = if document.services.lookup(service) is .Some(config) { config.routes ?? [] } else { [] }
+            let routes = authored_routes(service, if document.services.lookup(service) is .Some(config) { config.routes } else { .None })? ?? []
             captures.insert(json_str_array(["route", service.clone()]).encode(), if routes.is_empty() { json_null() } else {
                 json_array(routes.map { route => json_array([
-                    json_str(evaluate_route_template(route.hostname.clone(), ctx)),
+                    json_str(route.hostname),
                     if route.scheme.is_empty() { json_null() } else { json_str(route.scheme) },
                     if route.path_prefix.is_empty() { json_null() } else { json_str(route.path_prefix) },
                 ]) })
             })
         }
     }
-    json_map(captures)
+    .Ok(json_map(captures))
 }
 
-fn site_json(ctx: PlannerContext, site: landofile.Site, document: Document) -> std.Result<std.json.Value, Issue> {
+fn site_json(site: landofile.Site, document: Document) -> std.Result<std.json.Value, Issue> {
     let words = path_words(site.destination)
     let .Some(template) = template_json(site.template) else {
         return .Err(Issue {
@@ -132,7 +132,7 @@ fn site_json(ctx: PlannerContext, site: landofile.Site, document: Document) -> s
     .Ok(json_object([
         ("id", json_str(source.encode())), ("path", path_json(site.destination)), ("source", source),
         ("template", template), ("expression", json_str(string_at(document, site.destination) ?? "")),
-        ("captures", route_captures(ctx, site.template, document)),
+        ("captures", route_captures(site.template, document)?),
     ]))
 }
 
@@ -210,7 +210,7 @@ fn refuse_unread_text(value: std.json.Value, path: Vec<landofile.PathPart>, site
     .Ok(())
 }
 
-pub fn invocation_authority_value(ctx: PlannerContext, document: Document, pending: Vec<landofile.Site>, tooling: AppTooling) -> std.Result<std.json.Value, Issue> {
+pub fn invocation_authority_value(document: Document, pending: Vec<landofile.Site>, tooling: AppTooling) -> std.Result<std.json.Value, Issue> {
     let sites = Vec.new<landofile.Site>()
     let read = Set.new<str>()
     for site in pending {
@@ -221,10 +221,10 @@ pub fn invocation_authority_value(ctx: PlannerContext, document: Document, pendi
     refuse_unread_text(json_map(document.tooling), [.Key("tooling")], read)?
     if document.events is .Some(events) { refuse_unread_text(events, [.Key("events")], read)? }
     let out = Vec.new<std.json.Value>()
-    for site in sites { if site.destination[0] is .Key("events") { out.push(site_json(ctx, site, document)?) } }
+    for site in sites { if site.destination[0] is .Key("events") { out.push(site_json(site, document)?) } }
     for name in tooling.names {
         for site in sites {
-            if site.destination[0] is .Key("tooling") && site.destination[1] is .Key(task) && task == name { out.push(site_json(ctx, site, document)?) }
+            if site.destination[0] is .Key("tooling") && site.destination[1] is .Key(task) && task == name { out.push(site_json(site, document)?) }
         }
     }
     .Ok(json_object([("sites", json_array(out)), ("environmentSites", json_array([]))]))

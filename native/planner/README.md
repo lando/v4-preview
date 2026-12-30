@@ -45,6 +45,21 @@ Installed plugins use the same `Family`/`FeatureSpec`/`ServiceDraft` contract. K
 
 After family resolution and feature application, `assemble_plan.blood` derives routes, networking, stores, file-sync policy, effective tooling, provenance, launchers and invocation sites from the finished drafts in one pass each. Families never write a `ServicePlan` and never teach the app assembler about their type.
 
+## Where each rule lives
+
+| Rule | File |
+| --- | --- |
+| Route shorthand, objects, filters and their validation | `route_input.blood` |
+| Endpoints, published and exposed ports, listeners a route implies | `endpoint_plans.blood` |
+| Compose runtime settings, labels and `x-` fields | `compose_knobs.blood` |
+| Mounts, volumes, tmpfs, excludes and includes | `service_mounts.blood` |
+| Compose builds, `build` scripts, `pull_policy`, prepare jobs | `image_builds.blood` |
+| Which services an expression may read | `service_references.blood` |
+
+A setting or value no rule covers is refused by name. Nothing is skipped.
+
+Planning reads no files. For each path a mount excludes, the caller passes a `PlanConfig.files` entry under the path relative to the app root, with `present` true when a file is there or above it. Without that entry the plan is refused. The caller also asks for host approval: a bind mount outside the app plans like any other.
+
 ## Checks
 
 ```sh
