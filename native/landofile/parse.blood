@@ -302,7 +302,9 @@ pub fn parse_template(text: str) -> Template fails { Error } {
             continue
         }
         if text.matches_at(i, "$${") {
-            fail Error.unsupported("", "", "$${ } shell parameters in Landofile values need the remaining expression surface.")
+            pieces.push(.Text("$${"))
+            i += 3
+            continue
         }
         let start = i
         i += 1

@@ -70,22 +70,32 @@ priv fn decoded_root(mut doc: config.Document, id: u64) -> u64 fails { Error } {
     }
 }
 
-priv fn refuse_includes(doc: config.Document, id: u64, file: str) fails { Error } {
-    let .Some(inc) = doc.get(id, "includes") else { return }
-    let node = doc.nodes[inc]
-    if node.kind == .Array {
-        for child in node.children {
-            let item = doc.nodes[child]
-            let source = if item.kind == .String { item.text.clone() }
-                else if doc.get(child, "source") is .Some(src) { doc.nodes[src].text.clone() }
-                else { "" }
-            if source.starts_with("http://") || source.starts_with("https://") || source.starts_with("git+") ||
-                source.starts_with("npm:") || source.starts_with("github:") {
-                fail Error.remote_include(file, source)
-            }
-        }
+priv fn remote_source(source: str) -> bool {
+    source.starts_with("http://") || source.starts_with("https://") || source.starts_with("git+") ||
+        source.starts_with("npm:") || source.starts_with("github:")
+}
+
+priv fn include_entry_source(doc: config.Document, id: u64) -> str {
+    let item = doc.nodes[id]
+    if item.kind == .String { return item.text.clone() }
+    if doc.get(id, "source") is .Some(src) { return doc.nodes[src].text.clone() }
+    ""
+}
+
+priv fn resolve_include(file: str, source: str) -> str {
+    if source.starts_with("/") { return source.clone() }
+    let rest = if source.starts_with("./") { source[2..source.len()].clone() } else { source.clone() }
+    let .Ok(dir) = try std.path.parent(file) else { return rest }
+    if dir.is_empty() { return rest }
+    "$dir/$rest"
+}
+
+priv fn read_include(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => fail Error.syntax(path, "Invalid encoding.", "Use UTF-8."),
+        std.sys.IoError { .. } => fail Error.syntax(path, "Could not read include $path.",
+            "Check that the include path exists and is readable."),
     }
-    fail Error.unsupported(file, "includes", "Local includes are parsed but not yet acquired in this slice.")
 }
 
 priv fn recipe_from_arena(doc: config.Document, id: u64) -> Scope {
@@ -126,14 +136,41 @@ priv fn apply_variants(mut doc: config.Document, body: u64, variants: u64, scope
     out
 }
 
-priv fn compose_source(mut doc: config.Document, root: u64, file: str, env: Scope) -> u64 fails { Error } {
-    refuse_includes(doc, root, file)?
+priv fn compose_source(mut doc: config.Document, root: u64, file: str, layer: str, env: Scope, depth: u64) -> u64 needs { std.sys.Fs } fails { Error } {
+    if depth > 32 {
+        fail Error.unsupported(file, "includes", "Landofile includes exceed the maximum depth of 32.")
+    }
+    let includes = doc.get(root, "includes")
     let variants = doc.get(root, "variants")
-    let body = if variants.is_some() { drop_key(mut doc, root, "variants") } else { root }
-    let scope = recipe_from_arena(doc, body)
+    let body = root
+    if variants.is_some() { body = drop_key(mut doc, body, "variants") }
+    if includes.is_some() { body = drop_key(mut doc, body, "includes") }
+    let started = false
+    let out = body
+    if includes is .Some(inc) {
+        if doc.nodes[inc].kind != .Array {
+            fail Error.unsupported(file, "includes", "includes must be a list of local paths.")
+        }
+        let items = doc.nodes[inc].children.clone()
+        for child in items {
+            let source = include_entry_source(doc, child)
+            if source.is_empty() {
+                fail Error.unsupported(file, "includes", "Each include needs a source path.")
+            }
+            if remote_source(source) { fail Error.remote_include(file, source) }
+            let path = resolve_include(file, source)
+            let content = read_include(path)?
+            let parsed = parsed_root(mut doc, path, layer, content)?
+            let fragment = compose_source(mut doc, parsed, path, layer, env, depth + 1)?
+            out = if started { merged(mut doc, out, fragment)? } else { fragment }
+            started = true
+        }
+        if started { out = merged(mut doc, out, body)? }
+    }
+    let scope = recipe_from_arena(doc, out)
     scope.env = env.env.clone()
-    if variants is .Some(id) { return apply_variants(mut doc, body, id, scope, file)? }
-    body
+    if variants is .Some(id) { return apply_variants(mut doc, out, id, scope, file)? }
+    out
 }
 
 priv fn layer_digest(content: str) -> str {
@@ -160,18 +197,18 @@ priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, fil
     }
 }
 
-pub fn compile_yaml(file: str, content: str, folder: str, env: Scope) -> Document fails { Error } {
+pub fn compile_yaml(file: str, content: str, folder: str, env: Scope) -> Document needs { std.sys.Fs } fails { Error } {
     if file.ends_with(".ts") { fail Error.typescript(file) }
     let doc = config.document()
     let parsed = parsed_root(mut doc, file, "canonical", content)?
-    let composed = compose_source(mut doc, parsed, file, env)?
+    let composed = compose_source(mut doc, parsed, file, "canonical", env, 0)?
     let digest = layer_digest(content)
     finish(mut doc, composed, env, folder, file,
         move [AuthoredSource { file: file.clone(), layer: .Canonical, digest: digest.clone() }],
         move [.LocalFile { path: file.clone(), digest }])?
 }
 
-pub fn compile_layers(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str, env: Scope) -> Document fails { Error } {
+pub fn compile_layers(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str, env: Scope) -> Document needs { std.sys.Fs } fails { Error } {
     let doc = config.document()
     let current = 0u64
     let started = false
@@ -180,7 +217,7 @@ pub fn compile_layers(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, fol
     for i in 0..contents.len() {
         if files[i].ends_with(".ts") { fail Error.typescript(files[i]) }
         let parsed = parsed_root(mut doc, files[i], layers[i], contents[i])?
-        let overlay = compose_source(mut doc, parsed, files[i], env)?
+        let overlay = compose_source(mut doc, parsed, files[i], layers[i], env, 0)?
         let digest = layer_digest(contents[i])
         sources.push(AuthoredSource { file: files[i].clone(), layer: Layer.from_name(layers[i]), digest: digest.clone() })
         deps.push(.LocalFile { path: files[i].clone(), digest })
@@ -202,7 +239,7 @@ pub fn env_from_names(names: Vec<str>) -> Scope needs { std.sys.Env } {
     Scope { env }
 }
 
-pub fn compile_contents(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str) -> Document needs { std.sys.Env } fails { Error } {
+pub fn compile_contents(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str) -> Document needs { std.sys.Env, std.sys.Fs } fails { Error } {
     let doc = config.document()
     let roots: Vec<u64> = []
     let names: Vec<str> = []
@@ -222,7 +259,7 @@ pub fn compile_contents(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, f
     let current = 0u64
     let started = false
     for i in 0..roots.len() {
-        let overlay = compose_source(mut doc, roots[i], files[i], env)?
+        let overlay = compose_source(mut doc, roots[i], files[i], layers[i], env, 0)?
         current = if started { merged(mut doc, current, overlay)? } else { overlay }
         started = true
     }
