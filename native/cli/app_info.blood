@@ -102,7 +102,33 @@ priv fn info_desired_rows(plan: app.Plan, id: str, observed: Vec<provider.AppSer
     result
 }
 
-fn app_info() -> support.Response needs { CompletionSymbols, DoctorHost, std.sys.Env, std.sys.Fs, provider.Transport } {
+@derive(Eq)
+priv struct InfoStockObservation {
+    boundary: StartBoundary,
+    source: StartSource,
+    state: StartStateObservation,
+}
+
+priv fn info_stock_observation(location: StartLocation, data: str, runtime: str, content: str)
+    -> Option<InfoStockObservation> needs { CompletionSymbols, StartStateSymbols, std.sys.Env, std.sys.Fs } {
+    if runtime == data || runtime.starts_with("$data/") || data.starts_with("$runtime/") { return .None }
+    let .Some(boundary) = start_preview_boundary(location) else { return .None }
+    if boundary.data != data { return .None }
+    let .Some(source) = start_preview_capture(location.root) else { return .None }
+    if source.text != content || !literal_layer(source.text) { return .None }
+    let doc = config.document()
+    let .Ok(item) = try config.parse(mut doc, "", "canonical", source.text) else { return .None }
+    let .Some(shape) = start_preview_shape(doc, item, location) else { return .None }
+    let .Some(target) = start_stock_target(shape, location.root) else { return .None }
+    if target.node_type != "node:22" { return .None }
+    // Passing no endpoint admits only unstamped records. This path cannot
+    // turn a record's placement stamp into selected-endpoint authority.
+    let .Some(state) = start_state(data, .Some(target), .None) else { return .None }
+    if state.recorded == .DataRootAbsent { return .None }
+    .Some(InfoStockObservation { boundary, source, state })
+}
+
+fn app_info() -> support.Response needs { CompletionSymbols, DoctorHost, StartStateSymbols, std.sys.Env, std.sys.Fs, provider.Transport } {
     let refused = unsupported(Invocation { command: "app:info", format: "json" })
     let started = DoctorHost.monotonic()
     if started == 0 { return refused }
@@ -141,6 +167,16 @@ fn app_info() -> support.Response needs { CompletionSymbols, DoctorHost, std.sys
     let .Ok(parent) = try std.path.parent(data) else { return refused }
     let .Ok(canonical) = try std.sys.Fs.resolve(parent) else { return refused }
     if parent != canonical { return refused }
+    let desired = info_desired_plan(source.text, app)
+    let .Ok(project_parent) = try std.path.parent(root) else { return refused }
+    let location = StartLocation { root: root.clone(), parent: project_parent }
+    let stock: Option<InfoStockObservation> = if podman && data_present == 1 && selected.source == .Env &&
+        CompletionSymbols.directory("$data/plugin-state", 1) != 1 &&
+        desired is .Some(plan) && plan.services.len() == 1 && plan.services[0].typeId == "node:22" {
+        if location.parent != parent { return refused }
+        let .Some(first) = info_stock_observation(location, data, runtime, source.text) else { return refused }
+        .Some(first)
+    } else { .None }
     let buffer = [0u8; 108]
     let size = DoctorHost.app_open(runtime, mut buffer, if podman { 1u8 } else { 0u8 })
     if size == 0 || size > buffer.len() { return unavailable }
@@ -162,6 +198,7 @@ fn app_info() -> support.Response needs { CompletionSymbols, DoctorHost, std.sys
         return refused
     }
     if CompletionSymbols.directory(data, 0) != data_present { return unavailable }
+    if stock.is_some() && info_stock_observation(location, data, runtime, source.text) != stock { return refused }
     let .Some(current) = info_observation(source, origin, id) else { return unavailable }
     if (try host_read_remaining(context, current, DoctorHost.monotonic())).is_err() { return unavailable }
     let .Ok(observation) = observed else {
@@ -171,14 +208,18 @@ fn app_info() -> support.Response needs { CompletionSymbols, DoctorHost, std.sys
     if !(observation.source is .SelectedEndpoint) { return unavailable }
     let .Listed(rows) = observation.result else { return unavailable }
     for row in rows { if !app.services.contains(row.service) { return unavailable } }
-    if data_present == 0 && CompletionSymbols.directory(data, 1) == 1 {
-        if info_desired_plan(source.text, app) is .Some(plan) {
+    let desired_allowed = data_present == 0 && CompletionSymbols.directory(data, 1) == 1 ||
+        stock is .Some(first) && first.state.recorded == .MatchingStockRecord
+    if desired_allowed {
+        if desired is .Some(plan) {
             let name = std.json.encode(plan.name)
             let services = std.json.encode(info_desired_rows(plan, id, rows))
             if preview_roots(root, true) != .Some(roots.clone()) || read_destroy_source(root) != .Some(source.clone()) {
                 return refused
             }
-            if CompletionSymbols.directory(data, 1) != 1 { return unavailable }
+            if stock.is_some() {
+                if info_stock_observation(location, data, runtime, source.text) != stock { return refused }
+            } else if CompletionSymbols.directory(data, 1) != 1 { return unavailable }
             let .Some(final) = info_observation(source, origin, id) else { return unavailable }
             if (try host_read_remaining(context, final, DoctorHost.monotonic())).is_err() { return unavailable }
             let body = "{\"app\":$name,\"providerId\":\"$id\",\"observationSource\":\"selected-endpoint\",\"services\":$services}"

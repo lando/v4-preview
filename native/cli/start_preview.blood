@@ -326,13 +326,13 @@ fn start_preview() -> support.Response needs { EnvironmentNames, CompletionSymbo
     let ordered: Option<app.StartOrder> = try desired.startOrder()
     let .Some(order) = ordered else { return unsupported(inv) }
     let endpoint = "${offline.runtime}/podman/podman.sock"
-    let .Some(recorded) = start_state(data_root, start_stock_target(shape, location.root), endpoint) else { return unsupported(inv) }
+    let .Some(recorded) = start_state(data_root, start_stock_target(shape, location.root), .Some(endpoint.clone())) else { return unsupported(inv) }
     // Compare complete bounded observations again before reporting. This
     // detects changes between samples, without claiming an atomic snapshot.
     if start_preview_boundary(location) != .Some(boundary) ||
         start_preview_capture(location.root) != .Some(source) ||
         start_preview_offline(names) != .Some(offline) ||
-        start_state(data_root, start_stock_target(shape, location.root), endpoint) != .Some(recorded) { return unsupported(inv) }
+        start_state(data_root, start_stock_target(shape, location.root), .Some(endpoint.clone())) != .Some(recorded) { return unsupported(inv) }
     let rows = Vec.new<str>()
     for name in order.declaration { rows.push("{\"service\":${std.json.encode(name)},\"action\":\"unknown\"}") }
     let app = std.json.encode(shape.name)

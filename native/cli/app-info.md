@@ -42,9 +42,21 @@ In a multi-service project, `web` is primary when declared, and otherwise
 no service is primary. A listed service retains its projected
 runtime state. A declared service omitted by the filtered list has
 `runtimeObserved: false` and `status: unknown`. TypeScript inspects those
-services by canonical name and can distinguish a confirmed 404. Existing
-data roots and other static types keep the narrower selected list until
-applied-state and planner evidence support a larger projection.
+services by canonical name and can distinguish a confirmed 404. Other static types keep the narrower selected list.
+
+An existing data root can also qualify desired metadata for a single
+stock `node:22` service with explicit Podman selection. When a plugin-state
+chain is present, the isolated startup boundary and bounded v28 reader must
+match the bounded stock record structure for this project, data root and
+service. This check does not compare complete plans.
+Missing and empty records keep the narrower selected list. Uncertain,
+foreign or stamped records refuse this profile before connecting. The
+source, boundary and opaque record are resampled after the transport.
+Matching samples provide change detection, with the same observational
+race limitation as socket rechecks. The matching record narrows admission
+only. Service metadata comes from the current authored project, and
+runtime status comes from the selected endpoint. The result exposes
+neither receipt content nor applied-state ownership.
 
 The comparison uses upstream `60e23e3d291560c759132309bcd944f490513622`
 with frozen Bun dependencies and generated CLI modules. Build the reference
@@ -63,3 +75,9 @@ An unlisted service remains unknown without runtime evidence. The
 TypeScript fixture returns a 404 for its per-service inspection, which
 produces stopped there. Native does not emit TypeScript's planned
 connections, routes, mounts or file sync fields.
+
+Pass `--stock-writer <executable>` with the compiled pinned upstream
+`upstream-ts/write-stock-node.ts` to also test actual planner-generated
+v28 records. The additional cases compare the same existing public
+metadata and listed status fields, assert zero requests for invalid
+records and test byte-identical receipt replacement during the read.

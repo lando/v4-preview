@@ -2,6 +2,7 @@
 import argparse
 import http.server
 import json
+import os
 from pathlib import Path
 import socketserver
 import subprocess
@@ -16,7 +17,7 @@ DATABASE_APP = {"database": "postgres:17"}
 NO_WEB_APP = {"cache": "redis:7", "database": "postgres:17"}
 
 
-def invoke(binary, kind, provider, state, services, *, existing_data=False):
+def invoke(binary, kind, provider, state, services, *, existing_data=False, producer=None, control=None):
     with tempfile.TemporaryDirectory(prefix="info-compare-") as tmp:
         root = Path(tmp)
         app, data, runtime = (root / name for name in ("app", "data", "runtime"))
@@ -30,8 +31,36 @@ def invoke(binary, kind, provider, state, services, *, existing_data=False):
         )).encode()
         listed_service = next(iter(services)) if "web" not in services else "web"
         (app / ".lando.yml").write_bytes(authored)
+        receipt = data / "plugin-state/@lando/provider-podman/applied-plans.json"
+        if producer:
+            assert provider == "podman" and existing_data and services == {"web": "node:22"}
+            if control in {"record-absent", "empty", "split-parent"}:
+                receipt.parent.mkdir(mode=0o700, parents=True)
+                if control != "record-absent":
+                    receipt.write_text('{"version":28,"data":{}}')
+                    receipt.chmod(0o600)
+            else:
+                owner = app
+                if control == "foreign":
+                    owner = root / "foreign"
+                    owner.mkdir(mode=0o700)
+                    (owner / ".lando.yml").write_bytes(authored)
+                args = [producer, owner, data, "oracle", "web", "22"]
+                if control in {"placed", "other-endpoint", "lock-entry", "bad-router"}:
+                    args.append(control)
+                written = subprocess.run(args, cwd=owner, env={}, capture_output=True, timeout=30)
+                assert (written.returncode, written.stdout, written.stderr) == (0, os.fsencode(receipt) + b"\n", b""), written
+                if control in {"shadow", "package"}:
+                    (app / ("node_modules" if control == "shadow" else "package.json")).touch()
         path = runtime / ("podman/podman.sock" if provider == "podman" else "docker.sock")
         trace = []
+        connections = []
+
+        class Server(socketserver.UnixStreamServer):
+            def get_request(self):
+                request = super().get_request()
+                connections.append(request[1])
+                return request
         labels = {"dev.lando.app": "oracle", "dev.lando.app-root": str(app),
                   "dev.lando.data-root": str(data), "dev.lando.service": listed_service}
         row = {"Id": "a" * 64, "State": state, "Names": [f"/lando-oracle--{listed_service}"], "Labels": labels}
@@ -49,6 +78,11 @@ def invoke(binary, kind, provider, state, services, *, existing_data=False):
 
             def do_GET(self):
                 trace.append(self.path)
+                if control == "replace" and len(trace) == 1:
+                    alternate = receipt.with_suffix(".replacement")
+                    alternate.write_bytes(receipt.read_bytes())
+                    alternate.chmod(0o600)
+                    alternate.replace(receipt)
                 route = self.path.split("?")[0]
                 code = 200
                 if route.endswith("/libpod/info"):
@@ -88,11 +122,19 @@ def invoke(binary, kind, provider, state, services, *, existing_data=False):
                     "DOCKER_HOST": "unix://" + str(path)}
         else:
             env["XDG_RUNTIME_DIR"] = str(runtime)
+        if control == "split-parent":
+            other_parent = root / "different"
+            other_parent.mkdir(mode=0o700)
+            (other_parent / ".lando.stop").touch()
+            data.rename(other_parent / "data")
+            for key in ("CONF", "CACHE", "DATA"):
+                env[f"LANDO_USER_{key}_ROOT"] = str(other_parent / key.lower())
+            env["LANDO_SYSTEM_PLUGIN_ROOT"] = str(other_parent / "plugins")
         def snapshot():
             return {str(p.relative_to(root)): (p.lstat().st_mode, p.lstat().st_ino,
                     p.read_bytes() if p.is_file() else None) for p in root.rglob("*")}
 
-        with socketserver.UnixStreamServer(str(path), Peer) as server:
+        with Server(str(path), Peer) as server:
             path.chmod(0o600)
             before = snapshot()
             worker = threading.Thread(target=server.serve_forever)
@@ -103,6 +145,16 @@ def invoke(binary, kind, provider, state, services, *, existing_data=False):
             finally:
                 server.shutdown()
                 worker.join()
+        if control in {"placed", "other-endpoint", "foreign", "lock-entry", "bad-router", "shadow", "package", "split-parent", "replace"}:
+            assert result.returncode == 2 and not result.stderr, (control, result)
+            assert json.loads(result.stdout)["error"]["_tag"] == "NativeUnsupportedError"
+            assert os.fsencode(root) not in result.stdout
+            assert b"oracle" not in result.stdout and b"EngineCanary" not in result.stdout
+            if control == "replace":
+                assert len(trace) == 3 and snapshot()[str(receipt.relative_to(root))][2] == before[str(receipt.relative_to(root))][2]
+            else:
+                assert not connections and not trace and snapshot() == before
+            return None, trace
         assert result.returncode == 0 and not result.stderr, result
         value = json.loads(result.stdout)["result"]
         if kind == "native":
@@ -187,9 +239,35 @@ def check(native, reference):
     print("Unlisted services stayed unknown; TypeScript inspected them and reported stopped. Native wrote no fixture files.")
 
 
+def check_stock(native, reference, producer):
+    project = {"web": "node:22"}
+    for state in (None, "running", "exited"):
+        truth, _ = invoke(reference, "ts", "podman", state, project, existing_data=True, producer=producer)
+        result, _ = invoke(native, "native", "podman", state, project, existing_data=True, producer=producer)
+        assert truth["app"] == result["app"] == "oracle"
+        check_projection_keys(result, "podman")
+        (upstream,), (row,) = truth["services"], result["services"]
+        assert {key: upstream[key] for key in METADATA_FIELDS} == {key: row[key] for key in METADATA_FIELDS}
+        assert row["runtimeObserved"] == (state is not None)
+        assert upstream["status"] == ("running" if state == "running" else "stopped")
+        assert row["status"] == (upstream["status"] if state is not None else "unknown")
+    for control in ("record-absent", "empty"):
+        result, _ = invoke(native, "native", "podman", None, project, existing_data=True,
+                           producer=producer, control=control)
+        assert result == {"providerId": "podman", "observationSource": "selected-endpoint", "services": []}
+    controls = ("placed", "other-endpoint", "foreign", "lock-entry", "bad-router", "shadow", "package", "split-parent", "replace")
+    for control in controls:
+        invoke(native, "native", "podman", None, project, existing_data=True, producer=producer, control=control)
+    print("Three authentic stock v28 read comparisons, two legacy empty/absent controls, eight zero-connect refusals and one in-flight replacement refusal.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("native", type=Path)
     parser.add_argument("reference", type=Path)
+    parser.add_argument("--stock-writer", type=Path)
     args = parser.parse_args()
-    check(str(args.native.resolve(strict=True)), str(args.reference.resolve(strict=True)))
+    native, reference = (str(path.resolve(strict=True)) for path in (args.native, args.reference))
+    check(native, reference)
+    if args.stock_writer:
+        check_stock(native, reference, str(args.stock_writer.resolve(strict=True)))

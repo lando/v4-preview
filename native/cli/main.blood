@@ -181,7 +181,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
     let response = if destroy_preview_args(args) {
         provide { CompletionSymbols } { destroy_preview() }
     } else if app_info_args(args) {
-        provide { CompletionSymbols, DoctorHost, provider.Transport } { app_info() }
+        provide { CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport } { app_info() }
     } else if doctor_args(args) {
         provide { EnvironmentNames, DoctorHost, provider.Transport } {
             doctor_request(args) ?? unsupported(Invocation { format: "json" })

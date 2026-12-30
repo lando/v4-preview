@@ -320,7 +320,7 @@ priv fn receipt_engine(node: std.json.Cursor, endpoint: str) -> bool {
     true
 }
 
-priv fn receipt_record(frame: str, path: str, target: StockStartTarget, endpoint: str) -> bool {
+priv fn receipt_record(frame: str, path: str, target: StockStartTarget, endpoint: Option<str>) -> bool {
     let cursor = std.json.Cursor.new(std.bytes.of_str(frame).view_of())
     let .Ok(.Some(receipt)) = try cursor.next_doc() else { return false }
     if !((try cursor.next_doc()) is .Ok(.None)) || !((try receipt_unique(receipt, 0)) is .Ok(true)) {
@@ -341,7 +341,8 @@ priv fn receipt_record(frame: str, path: str, target: StockStartTarget, endpoint
         "services", "primaryService", "routes", "networking", "stores", "fileSync",
         "fileSyncPolicy", "metadata", "extensions", "router"]
     if receipt_get(plan, "engineIdentity") is .Some(engine) {
-        if !receipt_engine(engine, endpoint) { return false }
+        let .Some(expected) = endpoint else { return false }
+        if !receipt_engine(engine, expected) { return false }
         keys.push("engineIdentity")
     }
     if !receipt_keys(plan, keys) || !receipt_number(plan, "valueModel", 1) || !receipt_text(plan, "id", target.name) ||
@@ -363,7 +364,7 @@ priv fn receipt_record(frame: str, path: str, target: StockStartTarget, endpoint
 
 // The shared receipt is byte-pinned only for comparison. Its projection
 // certifies no leftover recorded service or data store in this profile.
-fn start_state(path: str, stock: Option<StockStartTarget>, endpoint: str) -> Option<StartStateObservation> needs { StartStateSymbols } {
+fn start_state(path: str, stock: Option<StockStartTarget>, endpoint: Option<str>) -> Option<StartStateObservation> needs { StartStateSymbols } {
     let stamp = [0u8; 560]
     let body = [0u8; 32768]
     let size = StartStateSymbols.record(std.bytes.of_str(path), mut stamp, mut body)
