@@ -1,0 +1,330 @@
+namespace landofile
+
+priv fn drop_key(mut doc: config.Document, id: u64, key: str) -> u64 {
+    let node = doc.nodes[id].clone()
+    let keys: Vec<str> = []
+    let children: Vec<u64> = []
+    for i in 0..node.keys.len() {
+        if node.keys[i] == key { continue }
+        keys.push(node.keys[i].clone())
+        children.push(node.children[i])
+    }
+    node.keys = keys
+    node.children = children
+    doc.add(move node)
+}
+
+priv fn strip_excluded(mut doc: config.Document, id: u64) -> u64 {
+    let node = doc.nodes[id].clone()
+    if node.kind != .Object { return id }
+    let keys: Vec<str> = []
+    let children: Vec<u64> = []
+    for i in 0..node.keys.len() {
+        let key = node.keys[i]
+        if key == "name" || key == "lando" || key == "recipe" || key == "includes" || key == "variants" { continue }
+        keys.push(key.clone())
+        children.push(node.children[i])
+    }
+    node.keys = keys
+    node.children = children
+    doc.add(move node)
+}
+
+priv fn ensure_name(mut doc: config.Document, id: u64, folder: str) -> u64 {
+    if doc.get(id, "name").is_some() { return id }
+    let node = doc.nodes[id].clone()
+    let child = blank(node.clone(), .String)
+    child.text = folder.clone()
+    let cid = doc.add(move child)
+    let keys: Vec<str> = ["name"]
+    let children: Vec<u64> = [cid]
+    for i in 0..node.keys.len() {
+        keys.push(node.keys[i].clone())
+        children.push(node.children[i])
+    }
+    node.keys = keys
+    node.children = children
+    doc.add(move node)
+}
+
+priv fn mapped(err: config.Diagnostic) -> Error { Error.from_config(err) }
+
+priv fn parsed_root(mut doc: config.Document, file: str, layer: str, content: str) -> u64 fails { Error } {
+    try { config.parse(mut doc, file, layer, content)? } catch {
+        config.Diagnostic { tag, file, layer, line, column, path, message, remediation } =>
+            fail mapped(config.Diagnostic { tag, file, layer, line, column, path, message, remediation }),
+    }
+}
+
+priv fn merged(mut doc: config.Document, base: u64, overlay: u64) -> u64 fails { Error } {
+    try { config.merge(mut doc, base, overlay)? } catch {
+        config.Diagnostic { tag, file, layer, line, column, path, message, remediation } =>
+            fail mapped(config.Diagnostic { tag, file, layer, line, column, path, message, remediation }),
+    }
+}
+
+priv fn decoded_root(mut doc: config.Document, id: u64) -> u64 fails { Error } {
+    try { config.decode(mut doc, id)? } catch {
+        config.Diagnostic { tag, file, layer, line, column, path, message, remediation } =>
+            fail mapped(config.Diagnostic { tag, file, layer, line, column, path, message, remediation }),
+    }
+}
+
+priv fn remote_source(source: str) -> bool {
+    source.starts_with("http://") || source.starts_with("https://") || source.starts_with("git+") ||
+        source.starts_with("npm:") || source.starts_with("github:")
+}
+
+priv fn include_entry_source(doc: config.Document, id: u64) -> str {
+    let item = doc.nodes[id]
+    if item.kind == .String { return item.text.clone() }
+    if doc.get(id, "source") is .Some(src) { return doc.nodes[src].text.clone() }
+    ""
+}
+
+priv fn resolve_include(file: str, source: str) -> str {
+    if source.starts_with("/") { return source.clone() }
+    let rest = if source.starts_with("./") { source[2..source.len()].clone() } else { source.clone() }
+    let .Ok(dir) = try std.path.parent(file) else { return rest }
+    if dir.is_empty() { return rest }
+    "$dir/$rest"
+}
+
+priv fn read_include(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => fail Error.syntax(path, "Invalid encoding.", "Use UTF-8."),
+        std.sys.IoError { .. } => fail Error.syntax(path, "Could not read include $path.",
+            "Check that the include path exists and is readable."),
+    }
+}
+
+priv fn recipe_from_arena(doc: config.Document, id: u64) -> Scope {
+    let scope = Scope {}
+    let .Some(recipe) = doc.get(id, "recipe") else { return scope }
+    let .Some(options) = doc.get(recipe, "options") else { return scope }
+    scope.recipe = from_config(doc, options)
+    scope.has_recipe = true
+    scope
+}
+
+priv fn when_true_node(doc: config.Document, id: u64, scope: Scope, file: str, path: str) -> bool fails { Error } {
+    let node = doc.nodes[id]
+    if node.kind == .Bool { return node.text == "true" }
+    if node.kind == .String {
+        if !has_opener(node.text) { return false }
+        let result = eval_template(parse_template(node.text)?, scope)?
+        if as_bool(result) is .Some(b) { return b }
+        fail Error.expression(file, path, node.text, "$path is not true or false.",
+            "Return true or false; use boolean() to convert environment text.")
+    }
+    false
+}
+
+priv fn apply_variants(mut doc: config.Document, body: u64, variants: u64, scope: Scope, file: str) -> u64 fails { Error } {
+    if doc.nodes[variants].kind != .Array { return body }
+    let items = doc.nodes[variants].children.clone()
+    let out = body
+    for i in 0..items.len() {
+        let entry = items[i]
+        let selected = if doc.get(entry, "when") is .Some(when) {
+            when_true_node(doc, when, scope, file, "variants[$i].when")?
+        } else { true }
+        if !selected { continue }
+        let .Some(config_id) = doc.get(entry, "config") else { continue }
+        out = merged(mut doc, out, strip_excluded(mut doc, config_id))?
+    }
+    out
+}
+
+priv fn check_variants(doc: config.Document, id: u64, file: str) fails { Error } {
+    if doc.nodes[id].kind != .Array {
+        fail Error.validation(file, "variants", "Expected array", "Use a sequence.")
+    }
+    let items = doc.nodes[id].children.clone()
+    for i in 0..items.len() {
+        let entry = items[i]
+        let node = doc.nodes[entry]
+        if node.kind != .Object {
+            fail Error.validation(file, "variants[$i]", "Expected object", "Use a mapping with when and config.")
+        }
+        let keys = node.keys.clone()
+        let has_config = false
+        for key in keys {
+            if key == "config" { has_config = true }
+            else if key != "when" {
+                fail Error {
+                    tag: "LandofileValidationError",
+                    message: "Expected no excess property",
+                    remediation: "Remove the unknown key \"$key\"; it is not part of the canonical Landofile schema.",
+                    path: "variants[$i].$key",
+                    file: file.clone(),
+                    layer: node.layer.clone(),
+                    line: node.line,
+                    column: node.column,
+                }
+            }
+        }
+        if !has_config {
+            fail Error {
+                tag: "LandofileValidationError",
+                message: "Missing key",
+                remediation: "Add the required \"config\" field.",
+                path: "variants[$i].config",
+                file: file.clone(),
+                layer: node.layer.clone(),
+                line: node.line,
+                column: node.column,
+            }
+        }
+    }
+}
+
+priv fn compose_source(mut doc: config.Document, root: u64, file: str, layer: str, env: Scope, depth: u64) -> u64 needs { std.sys.Fs } fails { Error } {
+    if depth > 32 {
+        fail Error.unsupported(file, "includes", "Landofile includes exceed the maximum depth of 32.")
+    }
+    let includes = doc.get(root, "includes")
+    let variants = doc.get(root, "variants")
+    if variants is .Some(id) { check_variants(doc, id, file)? }
+    let body = root
+    if variants.is_some() { body = drop_key(mut doc, body, "variants") }
+    if includes.is_some() { body = drop_key(mut doc, body, "includes") }
+    let started = false
+    let out = body
+    if includes is .Some(inc) {
+        if doc.nodes[inc].kind != .Array {
+            fail Error.unsupported(file, "includes", "includes must be a list of local paths.")
+        }
+        let items = doc.nodes[inc].children.clone()
+        for child in items {
+            let source = include_entry_source(doc, child)
+            if source.is_empty() {
+                fail Error.unsupported(file, "includes", "Each include needs a source path.")
+            }
+            if remote_source(source) { fail Error.remote_include(file, source) }
+            let path = resolve_include(file, source)
+            let content = read_include(path)?
+            let parsed = parsed_root(mut doc, path, layer, content)?
+            let fragment = compose_source(mut doc, parsed, path, layer, env, depth + 1)?
+            out = if started { merged(mut doc, out, fragment)? } else { fragment }
+            started = true
+        }
+        if started { out = merged(mut doc, out, body)? }
+    }
+    let scope = recipe_from_arena(doc, out)
+    scope.env = env.env.clone()
+    if variants is .Some(id) { return apply_variants(mut doc, out, id, scope, file)? }
+    out
+}
+
+priv fn layer_digest(content: str) -> str {
+    "sha256:${std.enc.hex_str(std.crypto.sha256(content))}"
+}
+
+priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, file: str, move sources: Vec<AuthoredSource>, move deps: Vec<Dependency>) -> Document fails { Error } {
+    let scope = recipe_from_arena(doc, root)
+    scope.env = env.env.clone()
+    let pending: Vec<Site> = []
+    let issues: Vec<Error> = []
+    let evaluated = eval_sites(mut doc, root, scope, [], mut pending, mut issues)?
+    if issues.len() > 0 {
+        return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps, issues }
+    }
+    let named = ensure_name(mut doc, evaluated, folder)
+    let report = config.Diagnostics {}
+    let decoded = config.inspect(mut doc, named, mut report)
+    for item in report.issues { issues.push(Error.from_config(item)) }
+    if issues.len() > 0 || decoded.is_none() {
+        return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps, issues }
+    }
+    let ordered = config.order_fields(mut doc, decoded ?? named)
+    let origins = Origins {}
+    collect_origins(doc, ordered, [], mut origins)
+    Document {
+        value: from_config(doc, ordered),
+        root: folder.clone(),
+        file: file.clone(),
+        origins,
+        pending,
+        sources,
+        dependencies: deps,
+    }
+}
+
+priv fn require_clean(move doc: Document) -> Document fails { Error } {
+    if doc.issues.len() > 0 { fail doc.issues[0].clone() }
+    doc
+}
+
+priv fn compile_yaml(file: str, content: str, folder: str, env: Scope) -> Document needs { std.sys.Fs } fails { Error } {
+    if file.ends_with(".ts") { fail Error.typescript(file) }
+    let doc = config.document()
+    let parsed = parsed_root(mut doc, file, "canonical", content)?
+    let composed = compose_source(mut doc, parsed, file, "canonical", env, 0)?
+    let digest = layer_digest(content)
+    require_clean(move finish(mut doc, composed, env, folder, file,
+        move [AuthoredSource { file: file.clone(), layer: .Canonical, digest: digest.clone() }],
+        move [.LocalFile { path: file.clone(), digest }])?)?
+}
+
+priv fn compile_layers(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str, env: Scope) -> Document needs { std.sys.Fs } fails { Error } {
+    let doc = config.document()
+    let current = 0u64
+    let started = false
+    let sources: Vec<AuthoredSource> = []
+    let deps: Vec<Dependency> = []
+    for i in 0..contents.len() {
+        if files[i].ends_with(".ts") { fail Error.typescript(files[i]) }
+        let parsed = parsed_root(mut doc, files[i], layers[i], contents[i])?
+        let overlay = compose_source(mut doc, parsed, files[i], layers[i], env, 0)?
+        let digest = layer_digest(contents[i])
+        sources.push(AuthoredSource { file: files[i].clone(), layer: Layer.from_name(layers[i]), digest: digest.clone() })
+        deps.push(.LocalFile { path: files[i].clone(), digest })
+        current = if started { merged(mut doc, current, overlay)? } else { overlay }
+        started = true
+    }
+    if !started {
+        fail Error.syntax(folder, "No eligible Landofile layer found at $folder.", "Specify a directory containing a Landofile.")
+    }
+    let file = if files.len() > 0 { files[files.len()-1].clone() } else { folder.clone() }
+    require_clean(move finish(mut doc, current, env, folder, file, move sources, move deps)?)?
+}
+
+pub fn env_from_names(names: Vec<str>) -> Scope needs { std.sys.Env } {
+    let env = json_object()
+    for name in names {
+        if std.sys.Env.var(name) is .Some(v) { env = object_put(env, name, json_str(v)) }
+    }
+    Scope { env }
+}
+
+pub fn compile_contents(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str) -> Document needs { std.sys.Env, std.sys.Fs } fails { Error } {
+    let doc = config.document()
+    let roots: Vec<u64> = []
+    let names: Vec<str> = []
+    let sources: Vec<AuthoredSource> = []
+    let deps: Vec<Dependency> = []
+    for i in 0..contents.len() {
+        if files[i].ends_with(".ts") { fail Error.typescript(files[i]) }
+        let parsed = parsed_root(mut doc, files[i], layers[i], contents[i])?
+        collect_env_node(doc, parsed, mut names)?
+        roots.push(parsed)
+        let digest = layer_digest(contents[i])
+        sources.push(AuthoredSource { file: files[i].clone(), layer: Layer.from_name(layers[i]), digest: digest.clone() })
+        deps.push(.LocalFile { path: files[i].clone(), digest })
+    }
+    for name in names { deps.push(.HostEnvironment { name: name.clone() }) }
+    let env = env_from_names(names)
+    let current = 0u64
+    let started = false
+    for i in 0..roots.len() {
+        let overlay = compose_source(mut doc, roots[i], files[i], layers[i], env, 0)?
+        current = if started { merged(mut doc, current, overlay)? } else { overlay }
+        started = true
+    }
+    if !started {
+        fail Error.syntax(folder, "No eligible Landofile layer found at $folder.", "Specify a directory containing a Landofile.")
+    }
+    let file = if files.len() > 0 { files[files.len()-1].clone() } else { folder.clone() }
+    finish(mut doc, current, env, folder, file, move sources, move deps)?
+}

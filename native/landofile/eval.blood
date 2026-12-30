@@ -1,0 +1,570 @@
+namespace landofile
+
+pub struct Scope {
+    pub env: std.json.Value = json_object(),
+    pub recipe: std.json.Value = json_object(),
+    pub has_recipe: bool = false,
+}
+
+pub fn Scope.from_env(names: Vec<str>, values: Vec<str>) -> Scope {
+    let env = json_object()
+    for i in 0..names.len() { env = object_put(env, names[i], json_str(values[i].clone())) }
+    Scope { env }
+}
+
+priv fn missing(name: str) -> Error {
+    Error.expression("", "", name, "Missing value \"$name\".", "Supply the missing context value.")
+}
+
+priv fn helper_err(name: str, message: str) -> Error {
+    Error.expression("", "", name, message, "Fix the {{ }} expression.")
+}
+
+priv fn lookup(scope: Scope, head: str) -> Option<std.json.Value> {
+    match head {
+        "env" => .Some(scope.env.clone()),
+        "recipe" => if scope.has_recipe { .Some(scope.recipe.clone()) } else { .None },
+        _ => .None,
+    }
+}
+
+priv fn index_value(value: std.json.Value, seg: Seg, scope: Scope) -> std.json.Value fails { Error } {
+    match seg {
+        .Prop(name) | .Key(name) => object_get(value, name) ?? json_null(),
+        .Index(n) => {
+            if n < 0 { return json_null() }
+            list_at(value, n.to_u64()) ?? json_null()
+        },
+        .Dyn(expr) => {
+            let key = eval_expr(std.Box.get(expr), scope)?
+            if key is .Str(s) { return object_get(value, s) ?? json_null() }
+            if key.as_i64() is .Some(i) {
+                if i < 0 { return json_null() }
+                return list_at(value, i.to_u64()) ?? json_null()
+            }
+            json_null()
+        },
+    }
+}
+
+priv fn walk_path(scope: Scope, head: str, segs: Vec<Seg>) -> std.json.Value fails { Error } {
+    if head.contains(".") {
+        let parts = head.split(".")
+        if parts.len() == 2 && (parts[0] == "path" || parts[0] == "url" || parts[0] == "semver" || parts[0] == "fs") {
+            fail helper_err(head, "Namespaced function \"$head\" must be called.")
+        }
+    }
+    let .Some(start) = lookup(scope, head) else { fail missing(head) }
+    let cur = start
+    for seg in segs { cur = index_value(cur, seg, scope)? }
+    cur
+}
+
+priv fn unavailable(value: std.json.Value) -> bool { value.is_null() }
+
+priv fn as_string(name: str, value: std.json.Value) -> str fails { Error } {
+    if value is .Str(s) { return s.clone() }
+    if value.is_number() || value is .Bool(_) { return as_text(value) }
+    fail helper_err(name, "Helper \"$name\" expected a string.")
+}
+
+priv fn as_array(name: str, value: std.json.Value) -> std.json.Value fails { Error } {
+    if value.is_array() { return value.clone() }
+    fail helper_err(name, "Helper \"$name\" expected an array.")
+}
+
+priv fn compare_text(a: std.json.Value, b: std.json.Value) -> i64 {
+    let left = as_text(a)
+    let right = as_text(b)
+    if left < right { return -1 }
+    if left > right { return 1 }
+    0
+}
+
+priv fn encode_component(s: str) -> str {
+    let out = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' ||
+            c == '-' || c == '_' || c == '.' || c == '~' {
+            out.push(s[i..i+1].clone())
+        } else {
+            let hi = c / 16
+            let lo = c % 16
+            let hex = "0123456789ABCDEF"
+            out.push("%")
+            out.push(hex[hi..hi+1].clone())
+            out.push(hex[lo..lo+1].clone())
+        }
+    }
+    out
+}
+
+priv fn posix_join(parts: Vec<str>) -> str {
+    if parts.is_empty() { return "" }
+    let out = parts[0].clone()
+    for i in 1..parts.len() {
+        let next = parts[i]
+        if next.starts_with("/") { out = next.clone(); continue }
+        if out.ends_with("/") { out.push(next) } else { out.push("/$next") }
+    }
+    out
+}
+
+priv fn call_helper(name: str, args: Vec<std.json.Value>, scope: Scope) -> std.json.Value fails { Error } {
+    match name {
+        "__array" => {
+            let list = json_list()
+            for a in args { list = list_push(list, a.clone()) }
+            list
+        },
+        "__object" => {
+            let obj = json_object()
+            let i = 0u64
+            while i + 1 < args.len() {
+                obj = object_put(obj, as_text(args[i]), args[i+1].clone())
+                i += 2
+            }
+            obj
+        },
+        "eq" => {
+            if args.len() != 2 { fail helper_err(name, "eq takes 2 arguments.") }
+            json_bool(args[0] == args[1])
+        },
+        "ne" => {
+            if args.len() != 2 { fail helper_err(name, "ne takes 2 arguments.") }
+            json_bool(args[0] != args[1])
+        },
+        "lt" => {
+            if args.len() != 2 { fail helper_err(name, "lt takes 2 arguments.") }
+            json_bool(compare_text(args[0], args[1]) < 0)
+        },
+        "gt" => {
+            if args.len() != 2 { fail helper_err(name, "gt takes 2 arguments.") }
+            json_bool(compare_text(args[0], args[1]) > 0)
+        },
+        "le" => {
+            if args.len() != 2 { fail helper_err(name, "le takes 2 arguments.") }
+            json_bool(compare_text(args[0], args[1]) <= 0)
+        },
+        "ge" => {
+            if args.len() != 2 { fail helper_err(name, "ge takes 2 arguments.") }
+            json_bool(compare_text(args[0], args[1]) >= 0)
+        },
+        "and" => {
+            if args.len() != 2 { fail helper_err(name, "and takes 2 arguments.") }
+            json_bool(truthy(args[0]) && truthy(args[1]))
+        },
+        "or" => {
+            if args.len() != 2 { fail helper_err(name, "or takes 2 arguments.") }
+            json_bool(truthy(args[0]) || truthy(args[1]))
+        },
+        "not" => {
+            if args.len() != 1 { fail helper_err(name, "not takes 1 argument.") }
+            json_bool(!truthy(args[0]))
+        },
+        "default" => {
+            if args.len() != 2 { fail helper_err(name, "default takes 2 arguments.") }
+            if unavailable(args[0]) { args[1].clone() } else { args[0].clone() }
+        },
+        "startsWith" => {
+            if args.len() != 2 { fail helper_err(name, "startsWith takes 2 arguments.") }
+            json_bool(as_string(name, args[0])?.starts_with(as_string(name, args[1])?))
+        },
+        "endsWith" => {
+            if args.len() != 2 { fail helper_err(name, "endsWith takes 2 arguments.") }
+            json_bool(as_string(name, args[0])?.ends_with(as_string(name, args[1])?))
+        },
+        "contains" => {
+            if args.len() != 2 { fail helper_err(name, "contains takes 2 arguments.") }
+            if args[0] is .Str(hay) && args[1] is .Str(needle) {
+                return json_bool(hay.contains(needle))
+            }
+            if args[0] is .List(items) {
+                for i in 0..items.len() { if items[i] == args[1] { return json_bool(true) } }
+                return json_bool(false)
+            }
+            if args[0].is_object() && args[1] is .Str(key) { return json_bool(object_has(args[0], key)) }
+            fail helper_err(name, "Helper \"contains\" expected a string, array, or object collection.")
+        },
+        "lower" => {
+            if args.len() != 1 { fail helper_err(name, "lower takes 1 argument.") }
+            json_str(as_string(name, args[0])?.lower())
+        },
+        "upper" => {
+            if args.len() != 1 { fail helper_err(name, "upper takes 1 argument.") }
+            json_str(std.text.ascii_upper_str(as_string(name, args[0])?))
+        },
+        "trim" => {
+            if args.len() != 1 { fail helper_err(name, "trim takes 1 argument.") }
+            json_str(as_string(name, args[0])?.trim())
+        },
+        "split" => {
+            if args.len() != 2 && args.len() != 3 { fail helper_err(name, "split takes 2 or 3 arguments.") }
+            let parts = as_string(name, args[0])?.split(as_string(name, args[1])?)
+            let list = json_list()
+            let limit = if args.len() == 3 { args[2].as_u64() ?? parts.len() } else { parts.len() }
+            for i in 0..parts.len() {
+                if i >= limit { break }
+                list = list_push(list, json_str(parts[i].clone()))
+            }
+            list
+        },
+        "join" => {
+            if args.len() != 2 { fail helper_err(name, "join takes 2 arguments.") }
+            let arr = as_array(name, args[0])?
+            let sep = as_string(name, args[1])?
+            let out = ""
+            for i in 0..list_len(arr) {
+                if i > 0 { out.push(sep) }
+                out.push(as_text(list_at(arr, i) ?? json_null()))
+            }
+            json_str(out)
+        },
+        "replace" => {
+            if args.len() != 3 { fail helper_err(name, "replace takes 3 arguments.") }
+            json_str(as_string(name, args[0])?.replace(as_string(name, args[1])?, as_string(name, args[2])?))
+        },
+        "length" => {
+            if args.len() != 1 { fail helper_err(name, "length takes 1 argument.") }
+            if args[0] is .Str(s) { return json_u64(s.len()) }
+            json_u64(args[0].len())
+        },
+        "concat" => {
+            let out = ""
+            for a in args { out.push(as_text(a)) }
+            json_str(out)
+        },
+        "boolean" => {
+            if args.len() != 1 { fail helper_err(name, "boolean takes 1 argument.") }
+            if as_bool(args[0]) is .Some(b) { json_bool(b) } else { json_null() }
+        },
+        "number" => {
+            if args.len() != 1 { fail helper_err(name, "number takes 1 argument.") }
+            if args[0].is_number() { return args[0].clone() }
+            if args[0] is .Str(s) {
+                let t = s.trim()
+                let .Ok(n) = try std.json.Value.parse(t) else { return json_null() }
+                if n.is_number() { return n }
+            }
+            json_null()
+        },
+        "get" => {
+            if args.len() != 2 { fail helper_err(name, "get takes 2 arguments.") }
+            if args[1] is .Str(k) { return object_get(args[0], k) ?? json_null() }
+            if args[1].as_u64() is .Some(i) { return list_at(args[0], i) ?? json_null() }
+            json_null()
+        },
+        "url.encodeComponent" => {
+            if args.len() != 1 { fail helper_err(name, "url.encodeComponent takes 1 argument.") }
+            json_str(encode_component(as_string(name, args[0])?))
+        },
+        "path.join" => {
+            let parts: Vec<str> = []
+            for a in args { parts.push(as_string(name, a)?) }
+            json_str(posix_join(parts))
+        },
+        "path.resolve" => {
+            let parts: Vec<str> = []
+            for a in args { parts.push(as_string(name, a)?) }
+            json_str(posix_join(parts))
+        },
+        "path.dirname" => {
+            if args.len() != 1 { fail helper_err(name, "path.dirname takes 1 argument.") }
+            let p = as_string(name, args[0])?
+            let slash = p.rfind("/") ?? 0
+            if slash == 0 && !p.starts_with("/") { return json_str(".") }
+            json_str(if slash == 0 { "/" } else { p[0..slash].clone() })
+        },
+        "path.basename" => {
+            if args.len() != 1 { fail helper_err(name, "path.basename takes 1 argument.") }
+            let p = as_string(name, args[0])?
+            let slash = p.rfind("/") ?? 0
+            json_str(if p.contains("/") { p[slash+1..p.len()].clone() } else { p.clone() })
+        },
+        "path.extname" => {
+            if args.len() != 1 { fail helper_err(name, "path.extname takes 1 argument.") }
+            let p = as_string(name, args[0])?
+            let dot = p.rfind(".") ?? p.len()
+            json_str(if dot == 0 || dot == p.len() { "" } else { p[dot..p.len()].clone() })
+        },
+        _ => fail helper_err(name, "Unknown helper \"$name\"."),
+    }
+}
+
+pub fn eval_expr(expr: Expr, scope: Scope) -> std.json.Value fails { Error } {
+    match expr {
+        .Literal(v) => v.clone(),
+        .Path { head, segs } => walk_path(scope, head, segs)?,
+        .Call { callee, args } => {
+            let values: Vec<std.json.Value> = []
+            for a in args { values.push(eval_expr(a, scope)?) }
+            call_helper(callee, values, scope)?
+        },
+        .Cond { pred, yes, no } => {
+            if truthy(eval_expr(std.Box.get(pred), scope)?) {
+                eval_expr(std.Box.get(yes), scope)?
+            } else {
+                eval_expr(std.Box.get(no), scope)?
+            }
+        },
+    }
+}
+
+pub fn eval_template(tpl: Template, scope: Scope) -> std.json.Value fails { Error } {
+    if tpl.whole && tpl.pieces.len() == 1 {
+        if tpl.pieces[0] is .Code(expr) { return eval_expr(expr, scope)? }
+    }
+    let out = ""
+    for piece in tpl.pieces {
+        match piece {
+            .Text(s) => out.push(s),
+            .Code(expr) => out.push(as_text(eval_expr(expr, scope)?)),
+            .Shell { name, .. } => fail helper_err(name, "Shell parameters do not run in {{ }} evaluation."),
+        }
+    }
+    json_str(out)
+}
+
+pub fn recipe_reads(expr: Expr) -> bool {
+    match expr {
+        .Literal(_) => false,
+        .Path { head, segs } => {
+            if head == "recipe" { return true }
+            for seg in segs {
+                if seg is .Dyn(inner) && recipe_reads(std.Box.get(inner)) { return true }
+            }
+            false
+        },
+        .Call { args, .. } => {
+            for a in args { if recipe_reads(a) { return true } }
+            false
+        },
+        .Cond { pred, yes, no } =>
+            recipe_reads(std.Box.get(pred)) || recipe_reads(std.Box.get(yes)) || recipe_reads(std.Box.get(no)),
+    }
+}
+
+pub fn template_reads_recipe(tpl: Template) -> bool {
+    for piece in tpl.pieces {
+        if piece is .Code(expr) && recipe_reads(expr) { return true }
+    }
+    false
+}
+
+pub fn deferred_scopes(expr: Expr) -> bool {
+    match expr {
+        .Literal(_) => false,
+        .Path { head, .. } => head == "app" || head == "router" || head == "service" || head == "services" ||
+            invoke_scope(head) || head == "secrets",
+        .Call { args, .. } => {
+            for a in args { if deferred_scopes(a) { return true } }
+            false
+        },
+        .Cond { pred, yes, no } =>
+            deferred_scopes(std.Box.get(pred)) || deferred_scopes(std.Box.get(yes)) ||
+                deferred_scopes(std.Box.get(no)),
+    }
+}
+
+pub fn template_deferred(tpl: Template) -> bool {
+    for piece in tpl.pieces {
+        if piece is .Code(expr) && deferred_scopes(expr) { return true }
+    }
+    false
+}
+
+priv fn load_scope(head: str) -> bool { head == "recipe" || head == "env" }
+
+priv fn invoke_scope(head: str) -> bool {
+    head == "vars" || head == "args" || head == "flags" || head == "event" ||
+        head == "item" || head == "key" || head == "raw" || head == "task"
+}
+
+priv fn expr_load_only(expr: Expr) -> bool {
+    match expr {
+        .Literal(_) => true,
+        .Path { head, segs } => {
+            if !load_scope(head) { return false }
+            for seg in segs {
+                if seg is .Dyn(inner) && !expr_load_only(std.Box.get(inner)) { return false }
+            }
+            true
+        },
+        .Call { args, .. } => {
+            for a in args { if !expr_load_only(a) { return false } }
+            true
+        },
+        .Cond { pred, yes, no } =>
+            expr_load_only(std.Box.get(pred)) && expr_load_only(std.Box.get(yes)) &&
+                expr_load_only(std.Box.get(no)),
+    }
+}
+
+pub fn template_load_only(tpl: Template) -> bool {
+    for piece in tpl.pieces {
+        match piece {
+            .Text(_) => {},
+            .Code(expr) => if !expr_load_only(expr) { return false },
+            .Shell { .. } => return false,
+        }
+    }
+    true
+}
+
+pub fn template_has_shell(tpl: Template) -> bool {
+    for piece in tpl.pieces {
+        if piece is .Shell { .. } { return true }
+    }
+    false
+}
+
+pub fn first_shell(tpl: Template) -> Option<Piece> {
+    for piece in tpl.pieces {
+        if piece is .Shell { .. } { return .Some(piece.clone()) }
+    }
+    .None
+}
+
+pub fn executable_path(path: Vec<PathPart>) -> bool {
+    if path.is_empty() { return false }
+    if path[0] is .Key("events") {
+        return path.len() >= 3 && path[1] is .Key(_) && path[2] is .Index(_)
+    }
+    if path[0] is .Key("includes") {
+        return path.len() >= 3 && path[2] is .Key("vars")
+    }
+    if path[0] is .Key("tooling") {
+        if path.len() < 2 { return true }
+        if path.len() < 3 { return true }
+        if path[2] is .Key(k) {
+            return k == "cmd" || k == "cmds" || k == "service" || k == "dir" || k == "user" ||
+                k == "env" || k == "vars" || k == "if"
+        }
+        return true
+    }
+    if path[0] is .Key("toolingDefaults") {
+        if path.len() < 2 { return true }
+        if path[1] is .Key(k) {
+            return k == "cmd" || k == "cmds" || k == "service" || k == "dir" || k == "user" ||
+                k == "env" || k == "vars" || k == "if"
+        }
+    }
+    false
+}
+
+priv fn known_scope(head: str) -> bool {
+    load_scope(head) || invoke_scope(head) || head == "app" || head == "router" || head == "service" ||
+        head == "services" || head == "secrets" || head == "host" || head == "paths" || head == "global" ||
+        head == "plugin" || head == "info" || head == "globalServices" || head == "sources" ||
+        head == "generates" || head == "checksum" || head == "timestamp" || head == "answers" ||
+        head == "destination" || head == "cwd"
+}
+
+priv fn collect_heads(expr: Expr, mut heads: Vec<str>) {
+    match expr {
+        .Literal(_) => {},
+        .Path { head, segs } => {
+            if !heads.contains(head) { heads.push(head.clone()) }
+            for seg in segs {
+                if seg is .Dyn(inner) { collect_heads(std.Box.get(inner), mut heads) }
+            }
+        },
+        .Call { args, .. } => { for a in args { collect_heads(a, mut heads) } },
+        .Cond { pred, yes, no } => {
+            collect_heads(std.Box.get(pred), mut heads)
+            collect_heads(std.Box.get(yes), mut heads)
+            collect_heads(std.Box.get(no), mut heads)
+        },
+    }
+}
+
+pub fn template_heads(tpl: Template) -> Vec<str> {
+    let heads: Vec<str> = []
+    for piece in tpl.pieces {
+        if piece is .Code(expr) { collect_heads(expr, mut heads) }
+    }
+    heads
+}
+
+pub fn admitted_head(head: str, path: Vec<PathPart>) -> bool {
+    if load_scope(head) || head == "app" || head == "router" || head == "services" { return true }
+    if head == "service" { return true }
+    if invoke_scope(head) { return executable_path(path) }
+    false
+}
+
+priv fn env_seg(seg: Seg, mut names: Vec<str>) {
+    match seg {
+        .Prop(n) | .Key(n) => {
+            if !names.contains(n) { names.push(n.clone()) }
+        },
+        .Dyn(inner) => collect_env_names(std.Box.get(inner), mut names),
+        .Index(_) => {},
+    }
+}
+
+pub fn collect_env_names(expr: Expr, mut names: Vec<str>) {
+    match expr {
+        .Literal(_) => {},
+        .Path { head, segs } => {
+            if head == "env" && segs.len() > 0 { env_seg(segs[0], mut names) }
+            for seg in segs {
+                if seg is .Dyn(inner) { collect_env_names(std.Box.get(inner), mut names) }
+            }
+        },
+        .Call { args, .. } => {
+            for a in args { collect_env_names(a, mut names) }
+        },
+        .Cond { pred, yes, no } => {
+            collect_env_names(std.Box.get(pred), mut names)
+            collect_env_names(std.Box.get(yes), mut names)
+            collect_env_names(std.Box.get(no), mut names)
+        },
+    }
+}
+
+pub fn template_env_names(tpl: Template, mut names: Vec<str>) {
+    for piece in tpl.pieces {
+        if piece is .Code(expr) { collect_env_names(expr, mut names) }
+    }
+}
+
+priv fn first_deferred_phase(expr: Expr) -> Phase {
+    match expr {
+        .Literal(_) => .Load,
+        .Path { head, segs } => {
+            if invoke_scope(head) { return .Invoke }
+            if head == "app" || head == "router" || head == "secrets" { return .Identity }
+            if head == "service" || head == "services" { return .Service }
+            for seg in segs {
+                if seg is .Dyn(inner) {
+                    let phase = first_deferred_phase(std.Box.get(inner))
+                    if !(phase is .Load) { return phase }
+                }
+            }
+            .Load
+        },
+        .Call { args, .. } => {
+            for a in args {
+                let phase = first_deferred_phase(a)
+                if !(phase is .Load) { return phase }
+            }
+            .Load
+        },
+        .Cond { pred, yes, no } => {
+            let phase = first_deferred_phase(std.Box.get(pred))
+            if !(phase is .Load) { return phase }
+            phase = first_deferred_phase(std.Box.get(yes))
+            if !(phase is .Load) { return phase }
+            first_deferred_phase(std.Box.get(no))
+        },
+    }
+}
+
+pub fn template_phase(tpl: Template) -> Phase {
+    for piece in tpl.pieces {
+        if piece is .Code(expr) && deferred_scopes(expr) { return first_deferred_phase(expr) }
+    }
+    .Load
+}

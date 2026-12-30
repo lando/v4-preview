@@ -49,8 +49,12 @@ priv fn service_list(mut doc: Document, id: u64, field: str) -> u64 fails { Diag
         if field == "depends_on" {
             if input.kind == .Array { out.children.push(wrap(mut doc, item, "service")) }
             else {
-                let entry = move node
+                let entry = blank_like(node, .Object)
                 put_child(mut entry, "service", atom(mut doc, item, .String, input.keys[i]))
+                for k in 0..node.keys.len() {
+                    if node.keys[k] == "service" { continue }
+                    put_child(mut entry, node.keys[k], node.children[k])
+                }
                 out.children.push(doc.add(move entry))
             }
         } else if field == "networks" {

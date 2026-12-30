@@ -1,0 +1,132 @@
+namespace landofile
+
+@derive(Copy, Eq, Show)
+pub enum TokenKind { Ident, Number, String, Symbol, Eof }
+
+pub struct Token {
+    pub kind: TokenKind,
+    pub text: str = "",
+    pub line: u64 = 1,
+    pub column: u64 = 1,
+}
+
+pub struct Cursor {
+    pub source: str,
+    pub index: u64 = 0,
+    pub line: u64 = 1,
+    pub column: u64 = 1,
+}
+
+pub fn Cursor.at(c: Cursor) -> Option<u8> {
+    if c.index < c.source.len() { .Some(c.source.byte(c.index)) } else { .None }
+}
+
+pub fn Cursor.peek(c: Cursor, n: u64) -> Option<u8> {
+    let i = c.index + n
+    if i < c.source.len() { .Some(c.source.byte(i)) } else { .None }
+}
+
+pub fn Cursor.starts(c: Cursor, s: str) -> bool { c.source.matches_at(c.index, s) }
+
+pub fn Cursor.advance(mut c: Cursor, n: u64) {
+    let end = c.index + n
+    while c.index < end && c.index < c.source.len() {
+        let b = c.source.byte(c.index)
+        if b == '\r' && c.peek(1) is .Some('\n') {
+            c.index += 2
+            c.line += 1
+            c.column = 1
+            continue
+        }
+        c.index += 1
+        if b == '\n' || b == '\r' {
+            c.line += 1
+            c.column = 1
+        } else { c.column += 1 }
+    }
+}
+
+pub fn Cursor.slice(c: Cursor, start: u64, end: u64) -> str { c.source[start..end].clone() }
+
+fn ident_start(b: u8) -> bool {
+    b == '_' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z'
+}
+
+fn ident_part(b: u8) -> bool { ident_start(b) || b >= '0' && b <= '9' }
+
+fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+fn skip_space(mut c: Cursor) {
+    while c.at() is .Some(b) {
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' { c.advance(1) } else { return }
+    }
+}
+
+pub fn Cursor.next_token(mut c: Cursor) -> Token fails { Error } {
+    skip_space(mut c)
+    let line = c.line
+    let column = c.column
+    let .Some(b) = c.at() else { return Token { kind: .Eof, line, column } }
+    if ident_start(b) {
+        let start = c.index
+        c.advance(1)
+        while c.at() is .Some(p) && ident_part(p) { c.advance(1) }
+        return Token { kind: .Ident, text: c.slice(start, c.index), line, column }
+    }
+    if digit(b) || b == '-' && c.peek(1) is .Some(n) && digit(n) {
+        let start = c.index
+        if b == '-' { c.advance(1) }
+        while c.at() is .Some(p) && digit(p) { c.advance(1) }
+        if c.at() is .Some('.') && c.peek(1) is .Some(n) && digit(n) {
+            c.advance(1)
+            while c.at() is .Some(p) && digit(p) { c.advance(1) }
+        }
+        return Token { kind: .Number, text: c.slice(start, c.index), line, column }
+    }
+    if b == '"' || b == '\'' {
+        let quote = b
+        c.advance(1)
+        let text = ""
+        while c.at() is .Some(ch) {
+            if ch == quote {
+                c.advance(1)
+                return Token { kind: .String, text, line, column }
+            }
+            if ch == '\\' {
+                c.advance(1)
+                let .Some(esc) = c.at() else {
+                    fail Error.syntax("", "Unterminated string literal in expression.", "Close the string.")
+                }
+                match esc {
+                    '"' | '\'' | '\\' | '/' => { text.push(c.source[c.index..c.index+1].clone()); c.advance(1) },
+                    'n' => { text.push("\n"); c.advance(1) },
+                    't' => { text.push("\t"); c.advance(1) },
+                    'r' => { text.push("\r"); c.advance(1) },
+                    _ => fail Error.syntax("", "Invalid escape in expression string.",
+                        "Write \\\\ for a literal backslash, or use a supported JSON escape."),
+                }
+                continue
+            }
+            text.push(c.source[c.index..c.index+1].clone())
+            c.advance(1)
+        }
+        fail Error.syntax("", "Unterminated string literal in expression.", "Close the string.")
+    }
+    if c.starts("??") {
+        fail Error.syntax("", "The ?? operator is not supported in Landofile expressions.",
+            "Use default(value, fallback) for a missing value.")
+    }
+    for sym in ["||", "&&", "==", "!=", "<=", ">="] {
+        if c.starts(sym) {
+            c.advance(sym.len())
+            return Token { kind: .Symbol, text: sym.clone(), line, column }
+        }
+    }
+    let one = c.source[c.index..c.index+1].clone()
+    if "<>!?:|.,()[]{}".contains(one) {
+        c.advance(1)
+        return Token { kind: .Symbol, text: one, line, column }
+    }
+    fail Error.syntax("", "Unexpected token \"$one\" in expression.",
+        "Fix the {{ }} expression, or write {{{{ to keep {{ as text.")
+}
