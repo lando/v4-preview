@@ -1,0 +1,270 @@
+namespace provider_runtime
+
+@derive(std.Json)
+struct ResourceReceipt {
+    nativeName: str,
+    appId: str,
+    appRoot: str,
+    @std.Json(omit_empty) dataRoot: Option<str> = .None,
+    ownerKey: str,
+    providerId: str,
+    kind: str,
+    @std.Json(omit_empty) service: Option<str> = .None,
+    @std.Json(omit_empty) role: Option<str> = .None,
+    @std.Json(omit_empty) scratchId: Option<str> = .None,
+    @std.Json(omit_empty) volumeClass: Option<str> = .None,
+    @std.Json(omit_empty) volumeScope: Option<str> = .None,
+    @std.Json(omit_empty) volumeInstance: Option<str> = .None,
+    @std.Json(omit_empty) identityDigest: Option<str> = .None,
+}
+
+@derive(std.Json)
+struct ReceiptGroup {
+    @std.Json(omit_empty) engine: Option<EngineIdentity> = .None,
+    resources: Vec<ResourceReceipt>,
+    @std.Json(omit_empty) adoptions: Option<Vec<std.json.Value>> = .None,
+}
+
+@derive(std.Json)
+struct ReceiptInventory {
+    appRoot: str,
+    ownerKey: str,
+    providerId: str,
+    appIds: Vec<str>,
+    groups: Vec<ReceiptGroup>,
+}
+
+fn record_engine(engine: CheckedEngine, paths: state.Paths) -> Option<EngineIdentity> {
+    // The reference does not attribute managed Podman receipts to an engine.
+    if engine.client.runtime.dialect is .Podman && engine.identity.endpoint == paths.provider_socket_path {
+        .None
+    } else {
+        .Some(engine.identity.clone())
+    }
+}
+
+fn resource_digest(resource: ResourceReceipt) -> str {
+    let identity = ResourceReceipt { identityDigest: .None, volumeInstance: .None, ..resource.clone() }
+    let value = std.json.Value.parse(std.json.encode(identity)) ?? .Null
+    sha256_hex(canonical_json_value(value))
+}
+
+fn receipt_owner(plan: plan.AppPlanBase) -> ResourceReceipt {
+    ResourceReceipt {
+        nativeName: "", kind: "", appId: plan.id.clone(), appRoot: app_root(plan),
+        dataRoot: data_root(plan), ownerKey: owner_key(plan), providerId: plan.provider.clone(),
+    }
+}
+
+fn sign_receipt(move receipt: ResourceReceipt) -> ResourceReceipt {
+    receipt.identityDigest = .Some(resource_digest(receipt))
+    receipt
+}
+
+fn network_receipt(plan: plan.AppPlanBase, name: str, role: Option<str>) -> ResourceReceipt {
+    let scratch = plan.extensions.lookup("@lando/core/scratch")
+    let id: Option<str> = if scratch is .Some(value) && jstr(value, "id") == .Some(plan.id.clone()) { .Some(plan.id.clone()) } else { .None }
+    sign_receipt(ResourceReceipt {
+        nativeName: name.clone(), kind: "network", role: role.clone(), scratchId: id, ..receipt_owner(plan)
+    })
+}
+
+fn plan_receipts(plan: plan.AppPlanBase) -> Vec<ResourceReceipt> {
+    let out = Vec.new<ResourceReceipt>()
+    plan.services.for_each { _, service =>
+        out.push(sign_receipt(ResourceReceipt {
+            nativeName: container_name(plan, service.name), kind: "container", service: .Some(service.name.clone()),
+            ..receipt_owner(plan)
+        }))
+    }
+    if app_network_name(plan) is .Some(name) {
+        out.push(network_receipt(plan, name, .None))
+    }
+    if plan.networking is .Some(net) && net.authored_networks is .Some(networks) {
+        for network in networks {
+            if !network.external { out.push(network_receipt(plan, network.name, .Some("authored"))) }
+        }
+    }
+    for store in plan.stores {
+        out.push(sign_receipt(ResourceReceipt {
+            nativeName: store.name.clone(), kind: "volume", appId: data_id(plan),
+            volumeClass: .Some(if store.kind is .Some(.Cache) { "cache" } else { "data" }),
+            volumeScope: .Some(match store.scope { .App => "app", .Service => "service", .Global => "global" }),
+            ..receipt_owner(plan)
+        }))
+    }
+    out
+}
+
+fn receipt_app_ids(groups: Vec<ReceiptGroup>) -> Vec<str> {
+    let ids = Vec.new<str>()
+    for group in groups {
+        for receipt in group.resources {
+            if !ids.contains(receipt.appId) { ids.push(receipt.appId.clone()) }
+        }
+    }
+    ids
+}
+
+fn receipt_slot(receipt: ResourceReceipt) -> str {
+    if receipt.kind == "network" {
+        return json_array([q(receipt.kind), q(receipt.appId), q(receipt.nativeName), std.json.encode(receipt.role)])
+    }
+    receipt.identityDigest.clone() ?? ""
+}
+
+fn same_receipt_group(a: Option<EngineIdentity>, b: Option<EngineIdentity>) -> bool {
+    match (a, b) {
+        (.None, .None) => true,
+        (.Some(left), .Some(right)) => left.fingerprint == right.fingerprint,
+        (.None, .Some(_)) | (.Some(_), .None) => false,
+    }
+}
+
+fn checked_inventory(raw: state.Json, desired: plan.AppPlanBase) -> ReceiptInventory fails { Failure } {
+    let record = std.json.decode<ReceiptInventory>(state.encode_json(raw)) catch {
+        _ => fail invalid_record("resource-ownership.decode"),
+    }
+    if record.appRoot != app_root(desired) || record.ownerKey != owner_key(desired) || record.providerId != desired.provider {
+        fail invalid_record("resource-ownership.identity")
+    }
+    let app_ids = receipt_app_ids(record.groups)
+    if app_ids.len() != record.appIds.len() || (record.appIds.any { id => !app_ids.contains(id) }) {
+        fail invalid_record("resource-ownership.appIds")
+    }
+    for group in record.groups {
+        for receipt in group.resources {
+            let valid_kind = match receipt.kind {
+                "container" => receipt.service.is_some(),
+                "network" => receipt.scratchId.is_none() || receipt.scratchId == .Some(receipt.appId.clone()),
+                "volume" => receipt.volumeClass.is_some() && receipt.volumeScope.is_some(),
+                _ => false,
+            }
+            if !valid_kind || receipt.appRoot != record.appRoot || receipt.ownerKey != record.ownerKey ||
+                receipt.providerId != record.providerId || receipt.identityDigest != .Some(resource_digest(receipt)) {
+                fail invalid_record("resource-ownership.receipt")
+            }
+        }
+    }
+    record
+}
+
+fn merge_receipts(mut inventory: ReceiptInventory, engine: Option<EngineIdentity>, additions: Vec<ResourceReceipt>)
+    fails { Failure } {
+    let resources = Map.new<str, ResourceReceipt>()
+    let group_index = inventory.groups.len()
+    for i in 0..inventory.groups.len() {
+        if same_receipt_group(inventory.groups[i].engine, engine) {
+            group_index = i
+            for receipt in inventory.groups[i].resources { resources.insert(receipt_slot(receipt), receipt.clone()) }
+            break
+        }
+    }
+    for receipt in additions {
+        let slot = receipt_slot(receipt)
+        if resources.get_view(slot.clone()) is .Some(current) {
+            if current.scratchId.is_some() && current.scratchId != receipt.scratchId {
+                fail invalid_record("resource-ownership.scratch")
+            }
+            if current.volumeInstance.is_some() && receipt.volumeInstance.is_none() { continue }
+        }
+        resources.insert(slot, receipt.clone())
+    }
+    let rows = Vec.new<ResourceReceipt>()
+    resources.for_each { _, resource => rows.push(resource.clone()) }
+    if rows.is_empty() { return }
+    if group_index == inventory.groups.len() {
+        inventory.groups.push(ReceiptGroup { engine: engine.clone(), resources: rows })
+    } else {
+        inventory.groups[group_index].resources = rows
+    }
+    inventory.appIds = receipt_app_ids(inventory.groups)
+}
+
+fn ownership_bucket(locked: state.AppMutation, plan: plan.AppPlanBase) -> state.Bucket fails { Failure } {
+    if plan.root != app_root(plan) || owner_key(plan) != sha256_hex("owner\0${plan.root}") {
+        fail invalid_record("resource-ownership.owner")
+    }
+    state.resource_ownership_bucket(locked.installation(), provider_plugin(plan.provider)?, owner_key(plan))
+}
+
+fn write_ownership(locked: state.AppMutation, plan: plan.AppPlanBase, engine: Option<EngineIdentity>,
+    previous: Option<plan.AppliedAppPlan>)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let bucket = ownership_bucket(locked, plan)?
+    let additions = plan_receipts(plan)
+    if previous is .Some(record) {
+        for receipt in move plan_receipts(record.topology()) { additions.push(move receipt) }
+    }
+    let failure: Option<Failure> = .None
+    let settled = bucket.mutate { current =>
+        let next = try { add_ownership(current, plan, engine, additions)? }
+        match move next {
+            .Err(error) => { failure = .Some(error); state.Change.Keep },
+            .Ok(value) => if current == .Some(value.clone()) { .Keep } else { .Set(value) },
+        }
+    }
+    if failure is .Some(error) { fail error }
+    if settled is .Err(error) { fail state_failure("resource-ownership.write", error) }
+}
+
+fn add_ownership(current: Option<state.Json>, plan: plan.AppPlanBase, engine: Option<EngineIdentity>,
+    receipts: Vec<ResourceReceipt>) -> state.Json fails { Failure } {
+    let inventory = if current is .Some(raw) { checked_inventory(raw, plan)? } else {
+        ReceiptInventory { appRoot: app_root(plan), ownerKey: owner_key(plan), providerId: plan.provider.clone(), appIds: [], groups: [] }
+    }
+    merge_receipts(mut inventory, engine, receipts)?
+    state.parse_json(std.json.encode(inventory)) ?? fail invalid_record("resource-ownership.encode")
+}
+
+fn verify_ownership_record(locked: state.AppMutation, plan: plan.AppPlanBase)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    match ownership_bucket(locked, plan)?.read() {
+        .Ok(.None) => {},
+        .Ok(.Some(raw)) => { let _record = checked_inventory(raw, plan)? },
+        .Err(error) => fail state_failure("resource-ownership.read", error),
+    }
+}
+
+fn retain_after_remove(inventory: ReceiptInventory, removed: Set<str>, engine: Option<EngineIdentity>,
+    plan: plan.AppPlanBase) -> Vec<ReceiptGroup> {
+    let groups = Vec.new<ReceiptGroup>()
+    for group in inventory.groups {
+        if group.engine.is_some() && !same_receipt_group(group.engine, engine) {
+            groups.push(group.clone())
+            continue
+        }
+        let kept = [item.clone() for item in group.resources if
+            !removed.contains(receipt_slot(item)) || (item.dataRoot.is_some() && item.dataRoot != data_root(plan))]
+        if !kept.is_empty() || (group.adoptions.is_some() && !(group.adoptions ?? []).is_empty()) {
+            groups.push(ReceiptGroup { resources: kept, ..group.clone() })
+        }
+    }
+    groups
+}
+
+fn retire_ownership(locked: state.AppMutation, plan: plan.AppPlanBase, engine: Option<EngineIdentity>, volumes: bool)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let removed = Set.new<str>()
+    for receipt in plan_receipts(plan) {
+        if receipt.kind == "volume" && (!volumes || receipt.volumeScope == .Some("global")) { continue }
+        let _inserted = removed.insert(receipt_slot(receipt))
+    }
+    let failure: Option<Failure> = .None
+    let settled = ownership_bucket(locked, plan)?.mutate { current =>
+        let raw = current ?? return state.Change.Keep
+        let inventory = match try checked_inventory(raw, plan) {
+            .Ok(value) => value,
+            .Err(error) => { failure = .Some(error); return state.Change.Keep },
+        }
+        inventory.groups = retain_after_remove(inventory, removed, engine, plan)
+        if inventory.groups.is_empty() { return state.Change.Remove }
+        inventory.appIds = receipt_app_ids(inventory.groups)
+        match state.parse_json(std.json.encode(inventory)) {
+            .Some(value) => if raw == value { state.Change.Keep } else { state.Change.Set(value) },
+            .None => { failure = .Some(invalid_record("resource-ownership.encode")); state.Change.Keep },
+        }
+    }
+    if failure is .Some(error) { fail error }
+    if settled is .Err(error) { fail state_failure("resource-ownership.remove", error) }
+}

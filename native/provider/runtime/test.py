@@ -1,0 +1,506 @@
+"""Process-level provider runtime tests against a scripted engine socket."""
+import copy
+import hashlib
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+NATIVE = HERE.parents[1]
+FIXTURE = HERE / "fixtures/plan.json"
+
+
+def load_plan(fake_root):
+    plan = json.loads(FIXTURE.read_text())
+    plan["id"] = "app"
+    plan["name"] = "app"
+    plan["slug"] = "app"
+    plan["root"] = f"{fake_root}/app"
+    os.makedirs(plan["root"], exist_ok=True)
+    plan["identity"] = {
+        "appRoot": f"{fake_root}/app",
+        "dataRoot": f"{fake_root}/.local/share/lando",
+        "ownerKey": hashlib.sha256(f"owner\0{plan['root']}".encode()).hexdigest(),
+        "dataName": "app",
+    }
+    os.makedirs(plan["identity"]["dataRoot"], exist_ok=True)
+    plan.pop("networking", None)
+    plan["stores"] = []
+    plan["services"]["web"]["mounts"] = []
+    plan["services"]["web"].pop("secretFiles", None)
+    plan["services"]["web"].pop("buildSecrets", None)
+    plan["services"]["web"]["artifact"] = {"kind": "ref", "ref": "test/image:1"}
+    plan["services"]["web"]["endpoints"] = []
+    plan["services"]["web"].pop("healthcheck", None)
+    plan["services"]["web"]["extensions"]["@lando/core/service-features"] = {"buildSteps": []}
+    return plan
+
+
+class FakeEngine:
+    def __init__(self, plan, scenario="apply"):
+        self.dir = tempfile.TemporaryDirectory(dir="/tmp")
+        self.path = os.path.join(self.dir.name, "e.sock")
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.bind(self.path)
+        self.sock.listen(32)
+        self.plan = plan
+        self.scenario = scenario
+        self.lock = threading.Lock()
+        self.requests = []
+        self.networks = {}
+        self.exec_bodies = []
+        self.exec_stdin = {}
+        self.disconnect_ids = []
+        self.stop = False
+        self.thread = threading.Thread(target=self.loop, daemon=True)
+        self.thread.start()
+
+    def loop(self):
+        while not self.stop:
+            try:
+                c, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.handle, args=(c,), daemon=True).start()
+
+    def handle(self, c):
+        try:
+            self.serve(c)
+        except OSError:
+            pass
+        finally:
+            try:
+                c.close()
+            except OSError:
+                pass
+
+    def read_request(self, c):
+        data = b""
+        while b"\r\n\r\n" not in data:
+            d = c.recv(65536)
+            if not d:
+                return None
+            data += d
+        head, rest = data.split(b"\r\n\r\n", 1)
+        lines = head.decode().split("\r\n")
+        method, path, _ = lines[0].split(" ", 2)
+        headers = {}
+        for line in lines[1:]:
+            k, v = line.split(":", 1)
+            headers[k.strip().lower()] = v.strip()
+        length = int(headers.get("content-length", "0"))
+        body = rest
+        while len(body) < length:
+            d = c.recv(65536)
+            if not d:
+                break
+            body += d
+        return method, path, headers, body[:length], body[length:]
+
+    def labels_json(self):
+        p = self.plan
+        return {
+            "dev.lando.app": p["id"],
+            "dev.lando.app-root": p["root"],
+            "dev.lando.data-root": p["identity"]["dataRoot"],
+            "dev.lando.owner": p["identity"]["ownerKey"],
+            "dev.lando.provider": p["provider"],
+        }
+
+    def send(self, c, status, body=b"", content_type="application/json", extra=""):
+        if isinstance(body, str):
+            body = body.encode()
+        head = f"HTTP/1.1 {status} X\r\nContent-Type: {content_type}\r\n"
+        if body:
+            head += f"Content-Length: {len(body)}\r\n"
+        head += extra + "Connection: close\r\n\r\n"
+        c.sendall(head.encode() + body)
+
+    def send_chunked(self, c, chunks, content_type="application/json"):
+        c.sendall((f"HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").encode())
+        for chunk in chunks:
+            c.sendall(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
+        c.sendall(b"0\r\n\r\n")
+
+    def serve(self, c):
+        req = self.read_request(c)
+        if req is None:
+            return
+        method, path, headers, body, trailing = req
+        with self.lock:
+            self.requests.append((method, path, body))
+        route = path.split("?", 1)[0]
+        query = path.split("?", 1)[1] if "?" in path else ""
+        # ---- apply flow ----
+        if route.startswith("/v6.0.0/networks/") and method == "GET":
+            name = route[len("/v6.0.0/networks/"):]
+            import urllib.parse
+            name = urllib.parse.unquote(name)
+            if name in self.networks:
+                self.send(c, 200, json.dumps(self.networks[name]))
+            else:
+                self.send(c, 404, '{"message":"not found"}')
+            return
+        if route == "/v6.0.0/libpod/networks/create" and method == "POST":
+            data = json.loads(body)
+            name = data.get("name")
+            self.networks[name] = {"Id": "netid-" + name, "Name": name, "Driver": "bridge",
+                                   "Labels": data.get("labels", {})}
+            self.send(c, 201, json.dumps({"Id": self.networks[name]["Id"]}))
+            return
+        if route == "/v6.0.0/libpod/info" and method == "GET":
+            self.send(c, 200, json.dumps({
+                "host": {"hostname": "test-host"},
+                "store": {"graphRoot": "/var/lib/containers/storage"},
+                "version": {"APIVersion": "6.0.0"},
+            }))
+            return
+        if route.startswith("/v6.0.0/libpod/images/") and route.endswith("/json"):
+            self.send(c, 200, json.dumps({"Id": "img-1", "Config": {"Entrypoint": None, "User": ""}}))
+            return
+        if "/containers/create" in route and method == "POST":
+            self.send(c, 201, '{"Id":"cid"}')
+            return
+        if route.endswith("/archive") and method == "PUT":
+            self.send(c, 200, b"")
+            return
+        if route.endswith("/start") and "/containers/" in route and "/exec/" not in route:
+            if self.scenario == "cancel":
+                time.sleep(30)
+                return
+            self.send(c, 204, b"")
+            return
+        # ---- remove flow ----
+        if route == "/v6.0.0/containers/json" and method == "GET":
+            import urllib.parse
+            params = dict(p.split("=", 1) for p in query.split("&")) if query else {}
+            filters = urllib.parse.unquote(params.get("filters", ""))
+            if self.scenario == "remove" and "dev.lando.app=global" not in filters:
+                self.send(c, 200, "[]")
+            elif self.scenario == "remove":
+                self.send(c, 200, json.dumps([{"Id": "globalcid", "Labels": {"dev.lando.app": "global"}},
+                                              {"Id": "othercid", "Labels": {"dev.lando.app": "other"}}]))
+            else:
+                labels = self.labels_json()
+                labels["dev.lando.service"] = "web"
+                self.send(c, 200, json.dumps([{
+                    "Id": "cid", "Names": ["/lando-app--web"], "Labels": labels,
+                    "State": "running", "Status": "Up",
+                }]))
+            return
+        if route.startswith("/v6.0.0/containers/") and method == "DELETE":
+            self.send(c, 204, b"")
+            return
+        if route.startswith("/v6.0.0/containers/") and route.endswith("/json") and method == "GET":
+            name = route[len("/v6.0.0/containers/"):-5]
+            import urllib.parse
+            name = urllib.parse.unquote(name)
+            if name == "cid" or (self.scenario not in ("apply", "cancel") and name == "lando-app--web"):
+                labels = self.labels_json()
+                labels["dev.lando.service"] = "web"
+                running = self.scenario != "cancel"
+                self.send(c, 200, json.dumps({
+                    "Id": "cid",
+                    "Name": "/lando-app--web",
+                    "State": {"Status": "running" if running else "created", "Running": running, "ExitCode": 0},
+                    "Config": {"Labels": labels},
+                }))
+            elif self.scenario == "remove" and name.startswith("lando-app"):
+                labels = self.labels_json()
+                self.send(c, 200, json.dumps({
+                    "Id": "cid",
+                    "State": {"Status": "running", "Running": True, "ExitCode": 0},
+                    "Config": {"Labels": labels},
+                }))
+            else:
+                self.send(c, 404, '{"message":"no such container"}')
+            return
+        # ---- exec flow ----
+        if route.endswith("/exec") and method == "POST" and "/containers/" in route:
+            data = json.loads(body)
+            self.exec_bodies.append(data)
+            self.send(c, 201, '{"Id":"eid"}')
+            return
+        if route == "/v6.0.0/exec/eid/start" and method == "POST":
+            self.handle_exec_start(c, headers, body, trailing)
+            return
+        if route == "/v6.0.0/exec/eid/json" and method == "GET":
+            self.send(c, 200, json.dumps({"Running": False, "ExitCode": 0}))
+            return
+        if route.endswith("/resize") and "/exec/" in route and method == "POST":
+            self.send(c, 200, b"")
+            return
+        if route.startswith("/v6.0.0/networks/") and route.endswith("/disconnect"):
+            net = route[len("/v6.0.0/networks/"):-len("/disconnect")]
+            data = json.loads(body)
+            self.disconnect_ids.append((net, data.get("Container")))
+            self.send(c, 204, b"")
+            return
+        if route.startswith("/v6.0.0/networks/") and method == "DELETE":
+            self.send(c, 204, b"")
+            return
+        self.send(c, 500, json.dumps({"message": f"unexpected {method} {path}"}))
+
+    def handle_exec_start(self, c, headers, body_json, trailing):
+        cmd = self.exec_bodies[-1].get("Cmd", []) if self.exec_bodies else []
+        name = cmd[0] if cmd else ""
+        if "upgrade" in headers.get("connection", "").lower():
+            c.sendall(b"HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+            if name == "true":
+                time.sleep(0.05)
+                diag = b"Error: read unixpacket @->/proc/self/fd/16/attach: read: connection reset by peer\n"
+                frame = bytes([2, 0, 0, 0]) + len(diag).to_bytes(4, "big") + diag
+                try:
+                    c.sendall(frame)
+                except OSError:
+                    pass
+                return
+            expected = None
+            if name == "head":
+                expected = 3
+            data = b""
+            while True:
+                try:
+                    chunk = c.recv(8192)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                data += chunk
+                if name == "cat":
+                    frame = bytes([1, 0, 0, 0]) + len(chunk).to_bytes(4, "big") + chunk
+                    try:
+                        c.sendall(frame)
+                    except OSError:
+                        break
+                if expected is not None and len(data) >= expected:
+                    payload = data[:expected]
+                    c.sendall(bytes([1, 0, 0, 0]) + len(payload).to_bytes(4, "big") + payload)
+                    self.exec_stdin["eid"] = len(payload)
+                    return
+            self.exec_stdin["eid"] = len(data)
+            return
+        # non-upgrade app step
+        c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/vnd.docker.multipart-stream\r\nConnection: close\r\n\r\n")
+        self.exec_stdin["appstep"] = 0
+
+    def close(self):
+        self.stop = True
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+        self.dir.cleanup()
+
+
+def run_apply(probe, plan, engine, helper=None, stdin_file=None):
+    with tempfile.NamedTemporaryFile("w", suffix=".json", dir=engine.dir.name, delete=False) as f:
+        json.dump(plan, f)
+        plan_path = f.name
+    args = [str(probe), plan_path, engine.path, "apply"]
+    if helper:
+        args += [f"--helper-bin={helper}"]
+    return subprocess.run(args, capture_output=True, text=True, timeout=30)
+
+
+def run_exec(probe, plan, engine, argv, stdin_text=None, stdin_file=None):
+    with tempfile.NamedTemporaryFile("w", suffix=".json", dir=engine.dir.name, delete=False) as f:
+        json.dump(plan, f)
+        plan_path = f.name
+    args = [str(probe), plan_path, engine.path, "exec", "--service=web"]
+    if stdin_text is not None:
+        args.append(f"--stdin={stdin_text}")
+    if stdin_file is not None:
+        args.append(f"--stdin-file={stdin_file}")
+    args.append("--")
+    args.extend(argv)
+    return subprocess.run(args, capture_output=True, text=True, timeout=30)
+
+
+def main():
+    blood = NATIVE / ".local/blood/blood"
+    if not blood.exists():
+        print("missing .local/blood/blood; run setup.sh first", file=sys.stderr)
+        return 2
+    build = tempfile.TemporaryDirectory(dir="/tmp")
+    probe = Path(build.name) / "provider_dev"
+    subprocess.run([str(blood), "--frozen", "build", "provider_dev.main", "--release", "-o", str(probe)],
+                   cwd=NATIVE, check=True)
+    app_root = tempfile.mkdtemp(dir="/tmp")
+    passed = failed = 0
+
+    def check(name, ok, detail=""):
+        nonlocal passed, failed
+        if ok:
+            passed += 1
+            print(f"PASS {name} {detail}".rstrip())
+        else:
+            failed += 1
+            print(f"FAIL {name} {detail}".rstrip())
+
+    # 1. exec stdin: echo, larger than one socket buffer, half-close, process exit without reading
+    plan = load_plan(app_root)
+    engine = FakeEngine(plan, "exec")
+    try:
+        res = run_exec(probe, plan, engine, ["cat"], stdin_text="hello")
+        out = json.loads(res.stdout) if res.stdout.strip().startswith("{") else {}
+        check("exec stdin cat echoes", res.returncode == 0 and out.get("stdout") == "hello" and out.get("exitCode") == 0,
+              f"rc={res.returncode} out={res.stdout.strip()[:120]} err={res.stderr.strip()[:120]}")
+        big = os.path.join(engine.dir.name, "big.txt")
+        payload = ("abcdefgh" * 50000)  # 400000 bytes
+        Path(big).write_text(payload)
+        res = run_exec(probe, plan, engine, ["cat"], stdin_file=big)
+        out = json.loads(res.stdout) if res.stdout.strip().startswith("{") else {}
+        check("exec large stdin streams both ways",
+              res.returncode == 0 and len(out.get("stdout", "")) == len(payload) and out.get("stdout") == payload,
+              f"rc={res.returncode} len={len(out.get('stdout',''))} err={res.stderr.strip()[:120]}")
+        res = run_exec(probe, plan, engine, ["head"], stdin_text="hello world")
+        out = json.loads(res.stdout) if res.stdout.strip().startswith("{") else {}
+        check("exec half-close keeps output", res.returncode == 0 and out.get("stdout") == "hel" and out.get("exitCode") == 0,
+              f"rc={res.returncode} out={res.stdout.strip()[:120]} err={res.stderr.strip()[:120]}")
+        res = run_exec(probe, plan, engine, ["true"], stdin_file=big)
+        out = json.loads(res.stdout) if res.stdout.strip().startswith("{") else {}
+        check("exec command exiting without reading stdin",
+              res.returncode == 0 and out.get("exitCode") == 0 and out.get("stdout") == "" and out.get("stderr") == "",
+              f"rc={res.returncode} out={res.stdout.strip()[:180]} err={res.stderr.strip()[:120]}")
+    finally:
+        engine.close()
+
+    # 2. object app-step form runs and unsupported form fails before any request
+    plan = load_plan(app_root)
+    plan["services"]["web"]["extensions"]["@lando/core/service-features"] = {"buildSteps": [{
+        "id": "authored-app:1", "phase": "app",
+        "command": {"command": ["sh", "-c", "echo hi"], "cwd": "/work", "env": {"A": "B"}, "stdin": "ignore"},
+    }]}
+    engine = FakeEngine(plan, "apply")
+    try:
+        res = run_apply(probe, plan, engine)
+        created = next((json.loads(body) for m, p, body in engine.requests if p.endswith("/exec") and m == "POST"), None)
+        check("object app build step runs with cwd/env",
+              res.returncode == 0 and created is not None and created.get("Cmd") == ["sh", "-c", "echo hi"]
+              and created.get("WorkingDir") == "/work" and "A=B" in created.get("Env", []),
+              f"rc={res.returncode} exec={created} err={res.stderr.strip()[:160]}")
+    finally:
+        engine.close()
+    plan = load_plan(app_root)
+    plan["services"]["web"]["extensions"]["@lando/core/service-features"] = {"buildSteps": [{
+        "id": "bad-app:1", "phase": "app", "command": {"command": ["sh", "-c", "true"], "tty": True},
+    }]}
+    engine = FakeEngine(plan, "apply")
+    try:
+        res = run_apply(probe, plan, engine)
+        mutating = [p for _, p, _ in engine.requests if "/info" not in p]
+        check("unsupported app build step refused before mutation",
+              res.returncode != 0 and "bad-app:1" in res.stderr and not mutating,
+              f"rc={res.returncode} err={res.stderr.strip()[:160]} requests={len(engine.requests)}")
+    finally:
+        engine.close()
+
+    # 3. strict bind missing source refused before mutation
+    plan = load_plan(app_root)
+    missing = os.path.join(app_root, "missing-cert.pem")
+    plan["services"]["web"]["mounts"] = [{
+        "type": "bind", "source": missing, "target": "/etc/lando/certs/local-ca.pem",
+        "readOnly": True, "createHostPath": False, "realization": "passthrough",
+    }]
+    engine = FakeEngine(plan, "apply")
+    try:
+        res = run_apply(probe, plan, engine)
+        mutating = [p for _, p, _ in engine.requests if "/info" not in p]
+        check("strict bind missing source refused before mutation",
+              res.returncode != 0 and missing in res.stderr and not mutating and not os.path.exists(missing),
+              f"rc={res.returncode} err={res.stderr.strip()[:180]} requests={len(engine.requests)}")
+    finally:
+        engine.close()
+
+    # 4. removal disconnects only the global app's container from the app network
+    plan = load_plan(app_root)
+    plan["networking"] = {"perAppBridge": {"name": "lando-app", "driver": "bridge"}}
+    engine = FakeEngine(plan, "remove")
+    engine.networks["lando-app"] = {
+        "Id": "appnetid", "Name": "lando-app", "Driver": "bridge",
+        "Labels": {
+            "dev.lando.app": "app", "dev.lando.app-root": plan["root"],
+            "dev.lando.data-root": plan["identity"]["dataRoot"],
+            "dev.lando.owner": plan["identity"]["ownerKey"], "dev.lando.provider": plan["provider"],
+        },
+    }
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", dir=engine.dir.name, delete=False) as f:
+            json.dump(plan, f)
+            plan_path = f.name
+        res = subprocess.run([str(probe), plan_path, engine.path, "remove"], capture_output=True, text=True, timeout=30)
+        disconnected = [c for _, c in engine.disconnect_ids]
+        check("remove disconnects only global container before network delete",
+              res.returncode == 0 and disconnected == ["globalcid"] and "othercid" not in disconnected
+              and any(m == "DELETE" and p.endswith("/networks/appnetid") for m, p, _ in engine.requests),
+              f"rc={res.returncode} disconnects={engine.disconnect_ids} err={res.stderr.strip()[:160]}")
+    finally:
+        engine.close()
+
+    # 5. observe lists owned containers without a desired-plan inspect by name
+    plan = load_plan(app_root)
+    engine = FakeEngine(plan, "observe")
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", dir=engine.dir.name, delete=False) as f:
+            json.dump(plan, f)
+            plan_path = f.name
+        res = subprocess.run([str(probe), plan_path, engine.path, "observe"],
+                             capture_output=True, text=True, timeout=30)
+        out = json.loads(res.stdout) if res.stdout.strip().startswith("{") else {}
+        services = out.get("services") or []
+        check("observe lists labeled containers without desired plan lookup",
+              res.returncode == 0 and services and services[0].get("containerId") == "cid"
+              and services[0].get("service") == "web" and services[0].get("running") is True,
+              f"rc={res.returncode} out={res.stdout.strip()[:180]} err={res.stderr.strip()[:120]}")
+    finally:
+        engine.close()
+
+    # 6. cancelled apply removes containers it created
+    plan = load_plan(app_root)
+    engine = FakeEngine(plan, "cancel")
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", dir=engine.dir.name, delete=False) as f:
+            json.dump(plan, f)
+            plan_path = f.name
+        proc = subprocess.Popen([str(probe), plan_path, engine.path, "apply"],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        deadline = time.time() + 10
+        created = False
+        while time.time() < deadline:
+            with engine.lock:
+                created = any("/containers/create" in p for _, p, _ in engine.requests)
+            if created:
+                break
+            time.sleep(0.05)
+        if created:
+            proc.send_signal(2)  # SIGINT
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+        else:
+            proc.kill()
+            proc.wait(timeout=5)
+        with engine.lock:
+            deleted = [p for m, p, _ in engine.requests if m == "DELETE" and "/containers/" in p]
+        check("cancelled apply rolls back created containers",
+              created and proc.returncode == 130 and any("cid" in p for p in deleted),
+              f"created={created} rc={proc.returncode} deleted={deleted} err={(proc.stderr.read() if proc.stderr else '')[:160]}")
+    finally:
+        engine.close()
+
+    build.cleanup()
+    print(f"provider runtime process tests: {passed} passed, {failed} failed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
