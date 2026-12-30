@@ -36,7 +36,7 @@ pub fn format_path(path: Vec<PathPart>) -> str {
     out
 }
 
-pub fn parse_path(text: str) -> Vec<PathPart> {
+priv fn parse_path(text: str) -> Vec<PathPart> {
     let parts: Vec<PathPart> = []
     if text.is_empty() { return parts }
     let i = 0u64
@@ -82,7 +82,7 @@ pub struct Origins {
     pub entries: Vec<OriginEntry> = [],
 }
 
-pub fn Origins.lookup(origins: Origins, path: Vec<PathPart>) -> Option<ValueOrigin> {
+priv fn lookup_origin(origins: Origins, path: Vec<PathPart>) -> Option<ValueOrigin> {
     for entry in origins.entries {
         if path_eq(entry.path, path) {
             return .Some(ValueOrigin { value: entry.value.clone(), key: entry.key.clone() })
@@ -202,7 +202,7 @@ pub struct LoadReport {
     pub outcome: Outcome,
 }
 
-pub fn LoadScoped.from_document(doc: Document) -> Outcome {
+priv fn scoped_from_document(doc: Document) -> Outcome {
     .Ready(LoadScoped {
         root: doc.root.clone(),
         entry_file: doc.file.clone(),

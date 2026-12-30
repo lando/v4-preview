@@ -28,7 +28,7 @@ priv fn into_node(mut doc: config.Document, origin: config.Node, value: std.json
     }
     if value is .List(items) {
         let children: Vec<u64> = []
-        for i in 0..items.len() { children.push(into_node(mut doc, origin.clone(), items[i].clone())) }
+        for i in 0..items.len() { children.push(into_node(mut doc, origin, items[i].clone())) }
         let node = blank(origin, .Array)
         node.children = children
         return doc.add(move node)
@@ -38,7 +38,7 @@ priv fn into_node(mut doc: config.Document, origin: config.Node, value: std.json
         let children: Vec<u64> = []
         for i in 0..keys.len() {
             out_keys.push(keys[i].clone())
-            children.push(into_node(mut doc, origin.clone(), values[i].clone()))
+            children.push(into_node(mut doc, origin, values[i].clone()))
         }
         let node = blank(origin, .Object)
         node.keys = out_keys
@@ -168,11 +168,7 @@ priv fn eval_sites(mut doc: config.Document, id: u64, scope: Scope, path: Vec<Pa
 priv fn collect_env_node(doc: config.Document, id: u64, mut names: Vec<str>) fails { Error } {
     let node = doc.nodes[id]
     if node.kind == .String {
-        if has_opener(node.text) {
-            try { template_env_names(parse_template(node.text)?, mut names) } catch {
-                Error { .. } => {},
-            }
-        }
+        if has_opener(node.text) { template_env_names(parse_template(node.text)?, mut names) }
         return
     }
     if node.kind == .Object || node.kind == .Array {

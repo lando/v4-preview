@@ -256,7 +256,7 @@ priv fn require_clean(move doc: Document) -> Document fails { Error } {
     doc
 }
 
-pub fn compile_yaml(file: str, content: str, folder: str, env: Scope) -> Document needs { std.sys.Fs } fails { Error } {
+priv fn compile_yaml(file: str, content: str, folder: str, env: Scope) -> Document needs { std.sys.Fs } fails { Error } {
     if file.ends_with(".ts") { fail Error.typescript(file) }
     let doc = config.document()
     let parsed = parsed_root(mut doc, file, "canonical", content)?
@@ -267,7 +267,7 @@ pub fn compile_yaml(file: str, content: str, folder: str, env: Scope) -> Documen
         move [.LocalFile { path: file.clone(), digest }])?)?
 }
 
-pub fn compile_layers(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str, env: Scope) -> Document needs { std.sys.Fs } fails { Error } {
+priv fn compile_layers(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str, env: Scope) -> Document needs { std.sys.Fs } fails { Error } {
     let doc = config.document()
     let current = 0u64
     let started = false
