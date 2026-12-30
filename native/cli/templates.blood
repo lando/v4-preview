@@ -106,13 +106,18 @@ priv fn template_text(meta: TemplateIdentity, view: ui.TemplatePanel) -> str {
 }
 
 // The explicit machine description needs only pinned bundle metadata.
-fn describe_bundled_create(args: Vec<str>) -> Option<support.Response> {
-    if args.len() < 4 || (args[0] != "create" && args[0] != "apps:create") ||
-        args[2] != "--describe" { return .None }
-    let json = (args.len() == 4 && args[3] == "--format=json") ||
-        (args.len() == 5 && args[3] == "--format" && args[4] == "json")
-    if !json { return .None }
-    let data = template_data(args[1])
+fn describe_bundled_create(inv: Invocation) -> Option<support.Response> {
+    if canonical(inv.command) != "apps:create" { return .None }
+    if inv.format != "json" || inv.help || inv.version { return .None }
+    let name = ""
+    let describe = false
+    for arg in inv.rest {
+        if arg == "--describe" { describe = true }
+        else if !arg.starts_with("-") && name.is_empty() { name = arg.clone() }
+        else { return .None }
+    }
+    if !describe || name.is_empty() { return .None }
+    let data = template_data(name)
     if data.is_empty() { return .None }
     let .Ok(item) = try std.json.decode<TemplateInfo>(data) else {
         return .Some(support.failure("Invalid bundled template metadata.", 1))

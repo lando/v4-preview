@@ -111,10 +111,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
     if args == ["__internal:sdk-worker-v1"] {
         return provide { SdkEvaluator } { SdkEvaluator.worker().to_u8() }
     }
-    if describe_bundled_create(args) is .Some(response) {
-        let channel: ui.Channel = if response.stderr { .Stderr } else { .Stdout }
-        return ui.committer().commit([ui.line(channel, response.text)], response.status)
-    }
     let scoped: Option<support.Response> = provide { EnvironmentNames, ConfigEditFiles } { scoped_config(args) }
     if scoped is .Some(response) {
         let terminal = ui.committer()
@@ -151,7 +147,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         } else { Option.None }
     }
     let declared = provide { EnvironmentNames, InstalledRegistry } { installed_declaration_help(args, host) }
-    let special: Option<support.Response> = if canonical(inv.command) == "app:cache:refresh" && inv.format == "json" && inv.rest.is_empty() {
+    let described = describe_bundled_create(inv)
+    let special: Option<support.Response> = if described.is_some() { described }
+    else if canonical(inv.command) == "app:cache:refresh" && inv.format == "json" && inv.rest.is_empty() {
         .Some(finish(inv, provide { CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost } {
             static_cache_refresh()
         }))
