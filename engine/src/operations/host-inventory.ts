@@ -198,7 +198,7 @@ export const observeHostInventory = Effect.fnUntraced(function* (
               unavailableSnapshot.runtimeObservation.state === "unavailable" &&
               unavailableSnapshot.runtimeObservation.error !== undefined
                 ? unavailableSnapshot.runtimeObservation.error
-                : unobservedRuntimeError(id);
+                : unobservedRuntimeError(id, retryCommand);
             providerUnobservedFailures.push(providerInventoryFailure(String(id), failure));
           }
           return makeOutcome({ snapshots: providerSnapshots });
@@ -217,7 +217,9 @@ export const observeHostInventory = Effect.fnUntraced(function* (
           return makeOutcome({ snapshots: providerSnapshots, idleRuntime: true });
         }
         if (hasRecordedHoldings) {
-          providerUnobservedFailures.push(providerInventoryFailure(String(id), unobservedRuntimeError(id)));
+          providerUnobservedFailures.push(
+            providerInventoryFailure(String(id), unobservedRuntimeError(id, retryCommand)),
+          );
         }
         return makeOutcome({ snapshots: providerSnapshots });
       }
