@@ -73,50 +73,6 @@ pub fn listener_address(listener: PublishedListener) -> str {
     }
 }
 
-pub struct ServiceEndpoint {
-    pub kind: str
-    pub name: str
-    pub protocol: str
-    pub port: u64
-    pub host_port: Option<u64> = Option.None
-    pub bind_address: Option<str> = Option.None
-}
-
-pub struct ServiceMount {
-    pub kind: str
-    pub source: str
-    pub target: str
-    pub read_only: bool = false
-    pub create_host_path: Option<bool> = Option.None
-}
-
-pub struct ReadinessSpec {
-    pub kind: str
-    pub command: Vec<str>
-    pub interval_ms: u64 = 250
-    pub timeout_ms: u64 = 1000
-    pub start_period_ms: u64 = 0
-    pub retries: u64 = 120
-}
-
-pub struct ServiceSpec {
-    pub id: str
-    pub image: str
-    pub app_mount: bool = false
-    pub home: bool = false
-    pub command: Vec<str>
-    pub readiness: Option<ReadinessSpec> = Option.None
-    pub healthcheck: Option<ReadinessSpec> = Option.None
-    pub mounts: Vec<ServiceMount> = []
-    pub endpoints: Vec<ServiceEndpoint> = []
-    pub ports: Vec<u64> = []
-    pub cap_add: Vec<str> = []
-    pub environment: Vec<(str, str)> = []
-    pub depends_on: Vec<str> = []
-    pub hostnames: Vec<str> = []
-    pub tls_ca_inherit: bool = false
-}
-
 pub fn traefik_static_flags(layout: RouterEntrypointLayout) -> Vec<str> {
     let flags = Vec.new<str>()
     flags.push("--log.level=INFO")
@@ -186,33 +142,6 @@ pub fn resolve_traefik_publish_ports(state: Option<TraefikPublishState>) -> Trae
     }
 }
 
-pub fn build_traefik_service_config(ports: TraefikPublishPorts, dynamic_source: str) -> ServiceSpec {
-    let layout = router_entrypoint_layout(ports.advertised_http, ports.advertised_https)
-    let management_check: Vec<str> = ["traefik", "healthcheck", "--ping", "--entrypoints.traefik.address=:${layout.management}"]
-    let env = Vec.new<(str, str)>()
-    env.push(("LANDO_PUBLISHED_HTTPS_PORT", "${ports.advertised_https}"))
-    let mounts: Vec<ServiceMount> = [ServiceMount {
-        kind: "bind", source: dynamic_source.clone(), target: TRAEFIK_DYNAMIC_CONFIG_DIR, read_only: false,
-    }]
-    let endpoints: Vec<ServiceEndpoint> = [
-        ServiceEndpoint { kind: "published", name: "web", protocol: "http", port: 80, host_port: Option.Some(ports.http), bind_address: Option.Some(ports.bind_address.clone()) },
-        ServiceEndpoint { kind: "published", name: "websecure", protocol: "https", port: 443, host_port: Option.Some(ports.https), bind_address: Option.Some(ports.bind_address.clone()) },
-    ]
-    let ports_vec: Vec<u64> = [layout.management]
-    let cap_add: Vec<str> = ["NET_BIND_SERVICE"]
-    let script = traefik_start_script(layout)
-    ServiceSpec {
-        id: "traefik",
-        image: TRAEFIK_IMAGE,
-        command: ["sh", "-c", script],
-        readiness: Option.Some(ReadinessSpec {
-            kind: "command", command: management_check, interval_ms: 250, timeout_ms: 1000, retries: 120,
-        }),
-        mounts: mounts, endpoints: endpoints, ports: ports_vec, cap_add: cap_add,
-        environment: env, depends_on: [TRAEFIK_DIAGNOSTICS_ID],
-    }
-}
-
 pub fn render_traefik_diagnostic_nginx_config() -> str {
     let dir = TRAEFIK_DIAGNOSTICS_CONTAINER_DIR
     let out = "worker_processes auto;\n"
@@ -260,84 +189,6 @@ pub fn diagnostics_command() -> Vec<str> {
     script.push("LANDO_DIAGNOSTICS_HTML\n")
     script.push("exec nginx -c '${TRAEFIK_DIAGNOSTICS_CONTAINER_DIR}/nginx.conf' -g 'daemon off;'")
     ["sh", "-ec", script]
-}
-
-pub fn traefik_diagnostics_healthcheck() -> ReadinessSpec {
-    ReadinessSpec {
-        kind: "command",
-        command: ["sh", "-c", "wget -q -S -Y off -O /dev/null http://127.0.0.1:${TRAEFIK_DIAGNOSTICS_PORT}/ 2>&1 | grep -q 'HTTP/1.1 404'"],
-        interval_ms: 1000, timeout_ms: 2000, retries: 30,
-    }
-}
-
-pub fn build_traefik_diagnostics_service_config() -> ServiceSpec {
-    let endpoints: Vec<ServiceEndpoint> = [ServiceEndpoint { kind: "internal", name: "http", protocol: "http", port: TRAEFIK_DIAGNOSTICS_PORT }]
-    ServiceSpec {
-        id: TRAEFIK_DIAGNOSTICS_ID,
-        image: TRAEFIK_DIAGNOSTICS_IMAGE,
-        command: diagnostics_command(),
-        healthcheck: Option.Some(traefik_diagnostics_healthcheck()),
-        endpoints: endpoints,
-        hostnames: [TRAEFIK_DIAGNOSTICS_HOSTNAME],
-    }
-}
-
-pub fn build_mailpit_service_config() -> ServiceSpec {
-    let endpoints: Vec<ServiceEndpoint> = [
-        ServiceEndpoint { kind: "internal", name: "tcp", protocol: "tcp", port: MAILPIT_SMTP_PORT },
-        ServiceEndpoint { kind: "internal", name: "http", protocol: "http", port: MAILPIT_WEB_PORT },
-    ]
-    let readiness = ReadinessSpec {
-        kind: "command", command: ["/mailpit", "readyz"], interval_ms: 500, timeout_ms: 2000, retries: 12,
-    }
-    ServiceSpec {
-        id: "mailpit",
-        image: MAILPIT_IMAGE,
-        command: [],
-        readiness: Option.Some(readiness),
-        endpoints: endpoints,
-        hostnames: [MAILPIT_SHARED_NETWORK_HOST],
-    }
-}
-
-pub fn build_ssh_agent_service_config(platform: str, user_data_root: str, has_host_keys: bool) -> ServiceSpec {
-    let publishes_host_socket = platform != "win32"
-    let lines = Vec.new<str>()
-    if publishes_host_socket { lines.push("mkdir -p ${SSH_AGENT_HOST_DIRECTORY}") }
-    lines.push("chmod 755 ${SSH_AGENT_DIRECTORY}")
-    if publishes_host_socket {
-        lines.push("rm -f ${SSH_AGENT_SOCKET} /tmp/ssh-agent.sock ${SSH_AGENT_HOST_SOCKET}")
-    } else {
-        lines.push("rm -f ${SSH_AGENT_SOCKET} /tmp/ssh-agent.sock")
-    }
-    lines.push("eval $(ssh-agent -s -a /tmp/ssh-agent.sock)")
-    lines.push("(ssh-add 2>/dev/null || true)")
-    if publishes_host_socket {
-        lines.push("(socat UNIX-LISTEN:${SSH_AGENT_SOCKET},fork,mode=0666 UNIX-CONNECT:/tmp/ssh-agent.sock &)")
-        lines.push("exec socat UNIX-LISTEN:${SSH_AGENT_HOST_SOCKET},fork,mode=0666 UNIX-CONNECT:/tmp/ssh-agent.sock")
-    } else {
-        lines.push("exec socat UNIX-LISTEN:${SSH_AGENT_SOCKET},fork,mode=0666 UNIX-CONNECT:/tmp/ssh-agent.sock")
-    }
-    let script = std.text.join(lines, " && ")
-    let mounts = Vec.new<ServiceMount>()
-    if publishes_host_socket {
-        mounts.push(ServiceMount { kind: "bind", source: "${user_data_root}/ssh", target: SSH_AGENT_HOST_DIRECTORY, read_only: false })
-    }
-    if has_host_keys {
-        mounts.push(ServiceMount { kind: "bind", source: "~/.ssh", target: "/root/.ssh", read_only: true, create_host_path: Option.Some(false) })
-    }
-    let env = Vec.new<(str, str)>()
-    env.push(("SSH_AUTH_SOCK", SSH_AGENT_SOCKET))
-    let readiness_cmd = "output=$$(LC_ALL=C ssh-add -l 2>&1); code=$$?; [ \"$$code\" -eq 0 ] || { [ \"$$code\" -eq 1 ] && [ \"$$output\" = \"The agent has no identities.\" ]; }"
-    ServiceSpec {
-        id: "ssh-agent",
-        image: SSH_AGENT_IMAGE,
-        tls_ca_inherit: true,
-        command: ["sh", "-c", script],
-        readiness: Option.Some(ReadinessSpec { kind: "command", command: ["sh", "-c", readiness_cmd], interval_ms: 500, timeout_ms: 5000, start_period_ms: 25000, retries: 2 }),
-        mounts: mounts,
-        environment: env,
-    }
 }
 
 /// Read the router acquisition state that fixes its advertised and bound ports.

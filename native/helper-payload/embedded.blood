@@ -5,6 +5,21 @@ extern service EmbeddedBlob {
     fn copy(arch: u32, mut out: [u8]) -> u64 = "lando_router_helper_payload_copy";
 }
 
+pub struct HelperPayloadError {
+    pub message: str
+}
+
+pub struct HelperArchive {
+    pub arch: str
+    pub digest: str
+    pub size: u64
+    pub compressed: Vec<u8>
+}
+
+pub service HelperPayload {
+    fn read(arch: str) -> Result<HelperArchive, HelperPayloadError>;
+}
+
 fn arch_slot(arch: str) -> Option<u32> {
     if arch == "x64" { return Option.Some(0) }
     if arch == "arm64" { return Option.Some(1) }
@@ -19,25 +34,25 @@ fn arch_meta(arch: str) -> Option<(str, u64, u64)> {
 
 /// Embedded payload service: both Linux architectures ship gzip-compressed in
 /// read-only data and are decompressed only when an app first needs the helper.
-pub layer EmbeddedPayload: router.HelperPayload needs { EmbeddedBlob } {
-    fn read(arch: str) -> Result<router.HelperArchive, router.HelperPayloadError> {
+pub layer EmbeddedPayload: HelperPayload needs { EmbeddedBlob } {
+    fn read(arch: str) -> Result<HelperArchive, HelperPayloadError> {
         let slot = match arch_slot(arch.clone()) {
             .Some(v) => v,
-            .None => return .Err(router.HelperPayloadError { message: "Unsupported container helper architecture ${arch}." }),
+            .None => return .Err(HelperPayloadError { message: "Unsupported container helper architecture ${arch}." }),
         }
         let meta = match arch_meta(arch.clone()) {
             .Some(v) => v,
-            .None => return .Err(router.HelperPayloadError { message: "Missing container helper metadata for ${arch}." }),
+            .None => return .Err(HelperPayloadError { message: "Missing container helper metadata for ${arch}." }),
         }
         let len = EmbeddedBlob.length(slot)
         if len != meta.2 {
-            return .Err(router.HelperPayloadError { message: "Embedded container helper size changed for ${arch}." })
+            return .Err(HelperPayloadError { message: "Embedded container helper size changed for ${arch}." })
         }
         let out = Vec.filled<u8>(len, 0u8)
         let copied = EmbeddedBlob.copy(slot, mut out.slice_mut(0, len))
         if copied != len {
-            return .Err(router.HelperPayloadError { message: "Unable to read the embedded container helper for ${arch}." })
+            return .Err(HelperPayloadError { message: "Unable to read the embedded container helper for ${arch}." })
         }
-        .Ok(router.HelperArchive { arch: arch.clone(), digest: meta.0, size: meta.1, compressed: out })
+        .Ok(HelperArchive { arch: arch.clone(), digest: meta.0, size: meta.1, compressed: out })
     }
 }
