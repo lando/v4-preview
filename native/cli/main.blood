@@ -133,7 +133,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         let command = parse(args, ui.Host {}).command
         command == "app:worktree:create" || command == "app:worktree:list"
     } else { false }
-    let host = if doctor_args(args) || destroy_preview_args(args) || worktree_route || !raw_selection_request(args).is_none() { ui.Host {} } else { ui.host() }
+    let start_preview_route = start_preview_invocation(args)
+    let host = if doctor_args(args) || destroy_preview_args(args) || start_preview_route || worktree_route || !raw_selection_request(args).is_none() { ui.Host {} } else { ui.host() }
     if cold(args, host) {
         host.settings.renderer = ""
         // Bare help in core/bin/lando.ts uses only the physical stdout width.
@@ -152,6 +153,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         provide { EnvironmentNames, DoctorHost, provider.Transport } {
             doctor_request(args) ?? unsupported(Invocation { format: "json" })
         }
+    } else if start_preview_route {
+        provide { EnvironmentNames, CompletionSymbols } { start_preview() }
     } else if args.len() == 3 && args[0] == "plugin:inspect" && args[2] == "--format=json" {
         provide { EnvironmentNames, InstalledRegistry, SdkEvaluator } { inspect_installed_cli(args[1]) }
     } else if args.len() == 4 && args[0] == "plugin:run" && args[3] == "--format=json" {
