@@ -225,11 +225,46 @@ def automation(cli: Shell) -> None:
     assert reply["result"] == {"name": "garden-demo", "services": ["web", "preview"], "version": "v4.2"}
     assert reply["warnings"][0]["message"] == "garden:report completed"
     cli.run("plugin:remove", "@garden/automation")
+    release.unlink()
+
+
+def resolver(cli: Shell) -> None:
+    root = shutil.copytree(SDK / "resolver", cli.cwd / "resolver")
+    shutil.copy(root / ".lando.yml", cli.cwd)
+    cli.run("plugin:link", root)
+    inspect = ("plugin:plan", "--contributions", "--allow-file=release-web:release.txt")
+    cli.refuse("PluginUntrustedError", *inspect)
+    cli.run("plugin:trust", "@garden/release")
+    cli.refuse("PluginCapabilityError", *inspect[:2])
+    cli.refuse("PluginCapabilityError", *inspect[:2], "--allow-file=other:release.txt")
+    release = cli.cwd / "release.txt"
+    for content, expected in ((None, "unversioned"), ("", "local"), ("v4\n", "v4")):
+        if content is not None:
+            release.write_text(content)
+        web = json.loads(cli.run(*inspect))["web"]
+        assert web["defaults"]["environment"] == {
+            "RELEASE": expected, "TARGET": "linux-x64", "LISTEN": "8080",
+        }
+        assert web["serviceFeatures"][0]["edits"][0]["endpoints"][0]["port"] == 8080
+    release.unlink()
+    release.symlink_to(".lando.yml")
+    cli.refuse("PluginDocumentError", *inspect)
+    release.unlink()
+    for result, tag in (
+        ('{plan:{}}', "PluginExecutionError"),
+        ('{defaults:{appMount:{target:"/../escape"}}}', "PluginManifestError"),
+        ('{defaults:{command:["{{env.HOME}}"]}}', "PluginManifestError"),
+    ):
+        (root / "index.js").write_text(f"() => ({result})")
+        cli.refuse("PluginUntrustedError", *inspect)
+        cli.run("plugin:trust", "@garden/release")
+        cli.refuse(tag, *inspect)
+    cli.run("plugin:unlink", "@garden/release")
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         shell = Shell(Path(tmp), Path(sys.argv[1]).resolve(strict=True))
-        for check in (lifecycle, scopes, archive, checkout, worker, automation):
+        for check in (lifecycle, scopes, archive, checkout, worker, automation, resolver):
             check(shell)
             print(f"Native plugin {check.__name__} passed")

@@ -40,6 +40,10 @@ priv layer NoWorker: PluginWorker {
     fn execute(source: str, input: str) -> str fails { PluginError } { fail .Engine }
 }
 
+priv layer NoFiles: ResolverFiles {
+    fn read(owner: RequestOwner, file: ProjectRead) -> Option<ResolverFile> fails { PluginError } { fail .Capability }
+}
+
 test "versioned families resolve ordered edits from authored port and stable data name without an engine" {
     let files = PluginFiles { manifest: r#"{
         "api":3,"name":"demo","version":"1.0.0","capabilities":[],
@@ -52,7 +56,7 @@ test "versioned families resolve ordered edits from authored port and stable dat
         "appFeatures":[{"id":"sibling","priority":90,"selectors":{"names":["peer"]},
             "edits":[{"environment":{"APP":"{{app}}"}}]}]
     }"# }
-    provide { FixtureStore(files, true), NoWorker, NoRequests } {
+    provide { FixtureStore(files, true), NoWorker, NoFiles } {
         let plugins = discover_plugins(PluginRoots { system: "/sys", user: "/user", app: .None }, [])?
         let input = ServiceInput { name: "web", appName: "renamed", dataName: "original",
             service: std.json.Value.parse(r#"{"type":"demo:2","port":8080}"#)?,

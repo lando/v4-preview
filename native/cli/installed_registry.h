@@ -1,6 +1,7 @@
 // Included by completion_lookup.c to share directory walking and inode pins.
 #ifdef LANDO_HANDLES
 #include <sys/file.h>
+#include <pwd.h>
 
 enum { PLUGIN_FILE = 16384, PLUGIN_STORE = 4194304 };
 static const char plugin_registry[] = "registry-v2.json";
@@ -9,7 +10,7 @@ static const char plugin_stage[] = ".registry-v2.pending";
 static int plugin_regular(int fd, struct stat *st, size_t limit, int system) {
     return !fstat(fd, st) && S_ISREG(st->st_mode) && st->st_nlink == 1 &&
         (st->st_uid == geteuid() || (system && !st->st_uid)) && !(st->st_mode & 022) &&
-        st->st_size > 0 && (uint64_t)st->st_size <= limit;
+        st->st_size >= 0 && (uint64_t)st->st_size <= limit;
 }
 
 static int plugin_matches(int dir, const char *path, const struct stat *before) {
@@ -21,13 +22,15 @@ static int plugin_matches(int dir, const char *path, const struct stat *before) 
     return ok;
 }
 
+enum plugin_input { PACKAGE_FILE, SYSTEM_FILE, PROJECT_FILE };
+
 // Sizes are biased by one: 0 = refusal, 1 = missing, larger than capacity
 // asks the caller to retry with that much space.
 static size_t plugin_read(int dir, const char *name, uint8_t *out, size_t cap,
-                          size_t limit, int system, struct stat *st) {
+                          size_t limit, enum plugin_input kind, struct stat *st) {
     int fd = lando_pin(dir, name);
     if (fd < 0) return errno == ENOENT ? 1 : 0;
-    int ok = plugin_regular(fd, st, limit, system);
+    int ok = plugin_regular(fd, st, limit, kind == SYSTEM_FILE) && (st->st_size || kind == PROJECT_FILE);
     if (ok && (size_t)st->st_size <= cap) {
         if (st->st_uid == geteuid()) ok = lando_read_pin(fd, out, st->st_size, st);
         else {
@@ -61,6 +64,22 @@ static int plugin_stage_owned(int dir) {
 }
 #endif
 
+uint64_t lando_plugin_account(uint8_t *out, size_t cap) {
+#ifdef LANDO_HANDLES
+    struct passwd account, *found;
+    char buf[16384];
+    if (!lando_admit() || getpwuid_r(geteuid(), &account, buf, sizeof(buf), &found) || !found)
+        return 0;
+    size_t name = strlen(account.pw_name), home = strlen(account.pw_dir);
+    if (!name || !home || name + home > cap) return 0;
+    memcpy(out, account.pw_name, name);
+    memcpy(out + name, account.pw_dir, home);
+    return ((uint64_t)name << 32) | (name + home);
+#else
+    return 0;
+#endif
+}
+
 uint64_t lando_plugin_project(const uint8_t *root, size_t len, const uint8_t *relative,
                               size_t size, uint8_t *out, size_t cap) {
 #ifdef LANDO_HANDLES
@@ -73,12 +92,14 @@ uint64_t lando_plugin_project(const uint8_t *root, size_t len, const uint8_t *re
     }
     int fd = lando_pin(AT_FDCWD, path);
     if (fd < 0) return 0;
-    struct stat base, file;
+    struct stat base, file = {0};
     size_t n = 0;
     if (source_dir(fd, &base) && (size || source_layers_absent(fd, 0, 1)))
-        n = plugin_read(fd, name, out, cap, cap, 0, &file);
+        n = plugin_read(fd, name, out, cap, cap, PROJECT_FILE, &file);
+    if (n && !plugin_matches(fd, name, &file)) n = 0;
     close(fd);
-    return n && plugin_matches(AT_FDCWD, path, &base) ? n - 1 : 0;
+    // Distinguish absence (1) from a present but empty file (2).
+    return n && plugin_matches(AT_FDCWD, path, &base) ? n + !!file.st_ino : 0;
 #else
     return 0;
 #endif
@@ -97,7 +118,7 @@ uint64_t lando_plugin_read(const uint8_t *root, size_t len, uint64_t kind,
     if (fd < 0) return 0;
     struct stat st;
     const char *name = kind == 2 ? "config.yml" : plugin_registry;
-    size_t result = plugin_read(fd, name, out, cap, PLUGIN_STORE, system, &st);
+    size_t result = plugin_read(fd, name, out, cap, PLUGIN_STORE, system ? SYSTEM_FILE : PACKAGE_FILE, &st);
     close(fd);
     return result;
 #else
@@ -123,9 +144,9 @@ uint64_t lando_plugin_capture(const uint8_t *source, size_t len, uint64_t direct
             result = root.st_size;
     } else {
         if (root.st_uid != geteuid() || (root.st_mode & 022)) goto done;
-        size_t m = plugin_read(fd, "plugin.json", out, cap, PLUGIN_FILE, 0, &manifest);
+        size_t m = plugin_read(fd, "plugin.json", out, cap, PLUGIN_FILE, PACKAGE_FILE, &manifest);
         if (m < 2) goto done;
-        size_t n = plugin_read(fd, "index.js", out + m - 1, cap - m + 1, PLUGIN_FILE, 0, &entry);
+        size_t n = plugin_read(fd, "index.js", out + m - 1, cap - m + 1, PLUGIN_FILE, PACKAGE_FILE, &entry);
         if (!n || !plugin_matches(fd, "plugin.json", &manifest) ||
             !plugin_matches(fd, "index.js", &entry)) goto done;
         result = ((uint64_t)(m - 1) << 32) | (m + n - 2);
@@ -154,7 +175,7 @@ uint64_t lando_plugin_replace(const uint8_t *root, size_t len, const uint8_t *be
     uint8_t *bytes = malloc(old + 1);
     struct stat original = {0}, staged;
     if (!bytes || flock(dir, LOCK_EX) || !plugin_stage_owned(dir)) goto done;
-    size_t n = plugin_read(dir, plugin_registry, bytes, old, PLUGIN_STORE, 0, &original);
+    size_t n = plugin_read(dir, plugin_registry, bytes, old, PLUGIN_STORE, PACKAGE_FILE, &original);
     if (!n) goto done;
     if (n != old + 1 || (old && memcmp(bytes, before, old))) { result = 2; goto done; }
     if (size) {

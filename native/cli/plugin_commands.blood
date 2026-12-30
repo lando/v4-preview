@@ -5,6 +5,8 @@ priv struct PluginOptions {
     trust: bool = false
     words: Vec<str> = []
     argv: Vec<str> = []
+    contributions: bool = false
+    files: Vec<str> = []
 }
 
 priv fn plugin_options(id: str, rest: Vec<str>) -> PluginOptions fails { sdk.PluginError } {
@@ -14,6 +16,16 @@ priv fn plugin_options(id: str, rest: Vec<str>) -> PluginOptions fails { sdk.Plu
     for word in rest {
         if passthrough { opts.argv.push(word.clone()); continue }
         if word == "--" && id == "meta:plugin:test" { passthrough = true; continue }
+        if id == "meta:plugin:plan" && word == "--contributions" && !opts.contributions {
+            opts.contributions = true
+            continue
+        }
+        if id == "meta:plugin:plan" && word.starts_with("--allow-file=") {
+            let grant = word[13..].clone()
+            if !grant.contains(":") || opts.files.contains(grant) { fail .Arguments }
+            opts.files.push(grant)
+            continue
+        }
         if word == "--trust" && !opts.trust && (id == "meta:plugin:add" || id == "meta:plugin:link") {
             opts.trust = true
         } else if word.starts_with("--scope=") && !scoped &&
@@ -48,7 +60,7 @@ priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> s
     }
     if id == "meta:plugin:plan" && words.is_empty() {
         let plugins = selected_plugins(roots)?
-        return plugin_plan(roots, plugins)?
+        return plugin_plan(roots, plugins, opts)?
     }
     if id == "meta:plugin:test" && words.len() <= 1 {
         return std.json.encode(sdk.test_plugin(local_package(words.get(0) ?? ".")?, opts.argv)?)

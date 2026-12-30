@@ -1,0 +1,5 @@
+name: release-demo
+services:
+  web:
+    type: release-web
+    port: 8080

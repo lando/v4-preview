@@ -1,31 +1,54 @@
 namespace lando
 
 extern service InstalledRegistry {
+    fn account(mut bytes: [u8]) -> u64 = "lando_plugin_account"
     fn project(root: [u8], path: [u8], mut bytes: [u8]) -> u64 = "lando_plugin_project"
     fn read(root: [u8], kind: u64, mut bytes: [u8]) -> u64 = "lando_plugin_read"
     fn replace(root: [u8], before: [u8], after: [u8]) -> u64 = "lando_plugin_replace"
     fn capture(path: [u8], directory_only: u64, mut bytes: [u8]) -> u64 = "lando_plugin_capture"
 }
 
-priv fn plugin_project(roots: sdk.PluginRoots, path: str, limit: u64) -> str
+priv fn plugin_project(roots: sdk.PluginRoots, path: str, limit: u64) -> Option<str>
     needs { InstalledRegistry } fails { sdk.PluginError } {
     let dir = std.path.parent(roots.app ?? fail .Document) ?? fail .Document
     let root = std.path.parent(dir) ?? fail .Document
     let bytes = std.bytes.Bytes.zeroed(limit)
     let size = InstalledRegistry.project(root, path, mut bytes.slice_mut(0, bytes.len()))
-    if size == 0 || size > bytes.len() { fail .Document }
-    bytes.to_str_range(0, size) ?? fail .Document
+    if size == 0 || size > bytes.len() + 2 { fail .Document }
+    if size == 1 { return .None }
+    .Some(bytes.to_str_range(0, size - 2) ?? fail .Document)
 }
 
 @derive(std.Json)
 priv struct ProjectInfo { name: str, services: Vec<str> }
 
+priv layer ProjectFiles(roots: view sdk.PluginRoots, grants: view Vec<str>): sdk.ResolverFiles needs { InstalledRegistry } {
+    fn read(owner: sdk.RequestOwner, file: sdk.ProjectRead) -> Option<sdk.ResolverFile> fails { sdk.PluginError } {
+        if !grants.contains("${owner.command}:${file.path}") { fail .Capability }
+        let .Some(text) = plugin_project(roots, file.path, file.maxBytes)? else { return .None }
+        .Some(sdk.ResolverFile { text: ui.redactor([]).text(text), sha256: std.enc.hex_str(std.crypto.sha256(text)) })
+    }
+}
+
+priv fn resolver_host() -> sdk.ResolverHost needs { InstalledRegistry } fails { sdk.PluginError } {
+    let buf = std.bytes.Bytes.zeroed(16384)
+    let frame = InstalledRegistry.account(mut buf.slice_mut(0, buf.len()))
+    let split = frame >> 32
+    let length = frame & 4294967295
+    if split == 0 || length <= split || length > buf.len() { fail .Storage }
+    let uid = std.os.current_euid() ?? fail .Storage
+    let gid = std.os.current_egid() ?? fail .Storage
+    sdk.ResolverHost { os: platform_name(std.os.target()), arch: arch_name(std.os.host_arch_raw()),
+        user: buf.to_str_range(0, split) ?? fail .Storage, home: buf.to_str_range(split, length) ?? fail .Storage,
+        uid: "$uid", gid: "$gid" }
+}
+
 priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { InstalledRegistry } {
     fn perform(owner: sdk.RequestOwner, action: sdk.HostAction) -> std.json.Value fails { sdk.PluginError } {
         match action {
-            .Read(file) => .Str(ui.redactor([]).text(plugin_project(roots, file.path, file.maxBytes)?)),
+            .Read(file) => .Str(ui.redactor([]).text(plugin_project(roots, file.path, file.maxBytes)? ?? fail .Document)),
             .AppInfo => {
-                let yaml = plugin_project(roots, "", 1048576)?
+                let yaml = plugin_project(roots, "", 1048576)? ?? fail .Document
                 let doc = config.document()
                 let root = config.parse(mut doc, ".lando.yml", "raw", yaml) ?? fail .Document
                 let name = doc.get(root, "name") ?? fail .Document
@@ -39,8 +62,30 @@ priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { 
     }
 }
 
-fn plugin_plan(roots: sdk.PluginRoots, plugins: sdk.Plugins) -> str needs { InstalledRegistry } fails { sdk.PluginError } {
-    let yaml = plugin_project(roots, "", 1048576)?
+fn plugin_plan(roots: sdk.PluginRoots, plugins: sdk.Plugins, opts: PluginOptions) -> str
+    needs { InstalledRegistry, sdk.PluginWorker } fails { sdk.PluginError } {
+    let yaml = plugin_project(roots, "", 1048576)? ?? fail .Document
+    if opts.contributions {
+        let doc = config.document()
+        let raw = config.parse(mut doc, ".lando.yml", "raw", yaml) ?? fail .Document
+        let root = config.decode(mut doc, raw) ?? fail .Document
+        let name = doc.get(root, "name") ?? fail .Document
+        let group = doc.get(root, "services") ?? fail .Document
+        let services = doc.nodes[group]
+        let app_name = doc.nodes[name].text
+        let host = resolver_host()?
+        let results = Map.new<str, sdk.ContributionView>()
+        let _ = plugins.families()?
+        for i in 0..services.keys.len() {
+            let service = std.json.Value.parse(config.json(doc, services.children[i], false)) ?? fail .Document
+            let input = sdk.ServiceInput { name: services.keys[i].clone(), appName: app_name.clone(),
+                dataName: app_name.clone(), host: host.clone(), service: ui.redactor([]).value(service) ?? fail .Document }
+            let result = provide { ProjectFiles(roots, opts.files) } { plugins.inspect_contributions(input)? }
+            results.insert(services.keys[i].clone(), result)
+        }
+        return std.json.encode(results)
+    }
+    if !opts.files.is_empty() { fail .Arguments }
     let extra: Vec<app.ServiceType> = []
     for row in plugins.list() { if row.trusted && !row.features.is_empty() { fail .Document } }
     for item in plugins.families()? {

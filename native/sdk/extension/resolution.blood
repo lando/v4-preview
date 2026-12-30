@@ -10,13 +10,19 @@ pub struct ResolverHost {
     pub arch: str
 }
 
-@derive(std.Json)
 pub struct ServiceInput {
     pub name: str
     pub appName: str
     pub dataName: str
     pub service: std.json.Value
     pub host: ResolverHost
+}
+
+pub struct ResolverFile { pub text: str, pub sha256: str }
+
+// Resolver reads have their own consent, independent of command requests.
+pub service ResolverFiles {
+    fn read(owner: RequestOwner, file: ProjectRead) -> Option<ResolverFile> fails { PluginError };
 }
 
 @derive(std.Json)
@@ -149,16 +155,16 @@ pub fn Plugins.app_edits(plugins: Plugins, id: str, facts: EditFacts) -> Vec<Plu
 }
 
 priv fn worker_resolution(package: PackageSnapshot, def: TypeDef, input: ServiceInput) -> TypeResolution
-    needs { PluginWorker, PluginBroker } fails { PluginError } {
+    needs { PluginWorker, ResolverFiles } fails { PluginError } {
     let owner = RequestOwner { name: package.manifest.name.clone(), digest: package.digest.clone(), command: def.id.clone() }
     let files: Vec<FileInput> = []
     for file in def.projectFiles {
-        let reply = PluginBroker.perform(owner, .Read(file.clone()))?
-        if reply is .Null { files.push(FileInput { path: file.path.clone(), present: false }); continue }
-        let text = reply.as_str() ?? fail .Document
-        if text.len() > file.maxBytes { fail .Limit }
-        let digest = std.enc.hex_str(std.crypto.sha256(text))
-        files.push(FileInput { path: file.path.clone(), present: true, text: .Some(text), sha256: .Some(digest) })
+        let .Some(reply) = ResolverFiles.read(owner, file)? else {
+            files.push(FileInput { path: file.path.clone(), present: false })
+            continue
+        }
+        if reply.text.len() > file.maxBytes { fail .Limit }
+        files.push(FileInput { path: file.path.clone(), present: true, text: .Some(reply.text), sha256: .Some(reply.sha256) })
     }
     let step = ResolveStep { name: input.name.clone(), appName: input.appName.clone(), dataName: input.dataName.clone(),
         service: input.service.clone(), host: input.host.clone(), projectFiles: files }
@@ -169,12 +175,15 @@ priv fn worker_resolution(package: PackageSnapshot, def: TypeDef, input: Service
 }
 
 pub fn Plugins.resolve_type(plugins: Plugins, input: ServiceInput) -> Option<ServiceContribution>
-    needs { PluginWorker, PluginBroker } fails { PluginError } {
+    needs { PluginWorker, ResolverFiles } fails { PluginError } {
     let config = std.json.encode(input.service)
     let cursor = std.json.Cursor.new(config)
     let reference = cursor.str_or("type", "lando") ?? fail .Document
     let parts = reference.split(":")
     let id = parts[0]
+    for row in plugins.selected {
+        if row.info.trusted && row.info.services.contains(id) && row.info.conflicts.contains(id) { fail .Collision }
+    }
     for row in plugins.selected {
         if !row.info.services.contains(id) { continue }
         if !row.info.trusted { fail .Untrusted }

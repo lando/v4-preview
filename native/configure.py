@@ -88,7 +88,7 @@ native_plugins = {
     "link": ("[PATH] [--trust]", "Use a local plugin checkout without copying it."),
     "unlink": ("NAME", "Stop using a linked plugin checkout."),
     "list": ("", "List the selected plugin versions, digests and trust status."),
-    "plan": ("", "Resolve the current app with trusted plugin service types."),
+    "plan": ("[--contributions [--allow-file=TYPE:PATH]]", "Resolve the current app with trusted plugin service types."),
     "remove": ("NAME [--scope=user|system|app]", "Remove a plugin and revoke its grant."),
     "test": ("[PATH] [-- ARGS...]", "Test a local plugin without installing it."),
     "trust": ("NAME|list|revoke NAME [--scope=user|system|app]", "Manage content-bound native plugin grants."),
