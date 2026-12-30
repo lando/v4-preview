@@ -10,6 +10,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
     let plan_path = args[0].clone()
     let socket = args[1].clone()
     let action = args[2].clone()
+    let dialect: provider_runtime.Dialect = .Podman
     let mut_services = Vec.new<str>()
     let cache_flag: Option<str> = .None
     let helper_flag: Option<str> = .None
@@ -56,6 +57,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
             stdin_text = arg[8..].clone()
         } else if arg.starts_with("--stdin-file=") {
             stdin_file = .Some(arg[13..].clone())
+        } else if arg == "--docker" {
+            dialect = .Docker
         } else if arg == "--follow" {
             follow = true
         } else if arg == "--timestamps" {
@@ -115,7 +118,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
         .Some(identity) => identity.data_root ?? "",
         .None => "",
     }
-    let runtime = provider_runtime.Runtime.new(.Podman, socket, data_root, runtime_cache, helper_root, acquisition)
+    let runtime = provider_runtime.Runtime.new(dialect, socket, data_root, runtime_cache, helper_root, acquisition)
     if std.sys.Env.var("LANDO_CORE_VERSION") is .Some(version) { runtime.core_version = version }
 
     // A signalfd becomes readable when SIGINT/SIGTERM arrives, cancelling any

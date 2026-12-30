@@ -198,6 +198,10 @@ fn image_pull_path(client: Client, reference: str) -> str {
             engineapi.build_path(["libpod", "images", "pull"]),
             [("reference", reference.clone()), ("pullProgress", "true")]),
         .Docker => {
+            if reference.contains("@") {
+                return engineapi.path_with_query(engineapi.build_path(["images", "create"]),
+                    [("fromImage", reference.clone())])
+            }
             let separator = last_index(reference, ":")
             let slash = last_index(reference, "/")
             let from = if separator > slash { reference[0..separator.to_u64()].clone() } else { reference.clone() }
