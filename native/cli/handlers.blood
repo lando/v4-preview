@@ -2,7 +2,7 @@ namespace lando
 
 fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs {
     EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
-    std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, acquire.Sources, state.StateHost } {
+    std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, acquire.Sources, state.StateHost, fetch.CertificateCrypto } {
     if id == "meta:version" { return .Some(print_version(inv, host)) }
     if id == "meta:completion" { return .Some(completion_script(inv)) }
     if id == "meta:shellenv" { return .Some(shellenv(inv)) }
