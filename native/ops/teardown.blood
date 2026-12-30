@@ -286,7 +286,7 @@ fn Site.stop_found(site: Site) -> Completed<StopResult>
             .Err(error) => fail error,
         }
         let record = site.record_of(provider, provider_runtime.AppRemains { app: found.1.clone() })
-        stop_app_workers(record, site.paths, .Stop)?
+        stop_app_workers(record, site.paths)?
         let _ = withdraw_routes(record, site.paths)?
         return Completed { value: StopResult { app: record.name.clone(), outcome: "unchanged", services_stopped: [] } }
     }
@@ -311,7 +311,7 @@ fn Site.stop_idle(site: Site, record: plan.AppliedAppPlan, hooks: Option<Hooks>,
     let result = nothing_stopped(record.name)
     result.runtime_state = .Some("idle")
     if chosen_services(record.name, site.wanted, service_names(record.services))?.is_empty() {
-        stop_app_workers(record, site.paths, .Stop)?
+        stop_app_workers(record, site.paths)?
         let _ = withdraw_routes(record, site.paths)?
         // An app that never ran has no state to report.
         if !applied { result.runtime_state = .None }
@@ -326,7 +326,7 @@ fn Site.stop_running(site: Site, engine: provider_runtime.CheckedEngine, lock: s
     let chosen = chosen_services(record.name, site.wanted, service_names(record.services))?
     let whole = chosen.is_empty()
     let down = stop_containers(engine, lock, if whole { record.clone() } else { only_services(record, chosen) }, whole, site.cancel)?
-    if whole { stop_app_workers(record, site.paths, .Stop)? }
+    if whole { stop_app_workers(record, site.paths)? }
     let kept: Option<Vec<str>> = .None
     let warnings = Vec.new<Warning>()
     let runs = observe_app(engine, record.id, record_root(record), site.cancel)?
@@ -377,7 +377,7 @@ fn Site.stop_unrecorded(site: Site, engine: provider_runtime.CheckedEngine, prov
     for app in left {
         let record = site.record_of(provider, app)
         let down = hold_app(site.paths, record, { lock => try stop_containers(engine, lock, record, true, site.cancel) })?
-        stop_app_workers(record, site.paths, .Stop)?
+        stop_app_workers(record, site.paths)?
         let runs = observe_app(engine, record.id, site.root, site.cancel)?
         let (asked, endings) = shutdown_facts(record, down, runs)
         for stop in asked { stops.push(stop.clone()) }
@@ -487,10 +487,10 @@ fn Site.destroy_found(site: Site, options: DestroyOptions) -> Completed<DestroyR
     }
     // Lando never noted a container of this app, so only files a start prepared can be left.
     let record = site.record_of(provider, provider_runtime.AppRemains { app: name.clone() })
-    stop_app_workers(record, site.paths, .Retire)?
+    let warnings = retire_app_workers(.{ id: record.id.clone(), root: record.root.clone() }, site.paths)
     let result = nothing_destroyed(name)
     if remove_prepared_files(record, site.paths)? { result.outcome = "destroyed" }
-    Completed { value: result }
+    Completed { value: result, warnings }
 }
 
 fn Site.destroy_targets(site: Site, engine: provider_runtime.CheckedEngine, targets: Vec<plan.AppliedAppPlan>, had_record: bool, keep_data: bool, hooks: Option<Hooks>)
