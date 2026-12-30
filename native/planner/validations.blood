@@ -34,8 +34,9 @@ fn route_target_for(draft: ServiceDraft, route: RouteConfig) -> Option<EndpointS
 
 pub fn validate_route_surfaces(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
     for draft in drafts {
-        for i in 0..draft.config.routes.len() {
-            let route = draft.config.routes[i].clone()
+        let routes = match draft.config.routes.clone() { .Some(value) => value, .None => [] }
+        for i in 0..routes.len() {
+            let route = routes[i].clone()
             let hostname = evaluate_route_template(route.hostname.clone(), ctx)
             let target = route_target_for(draft, route.clone())
             let valid = match target.clone() {

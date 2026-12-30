@@ -39,7 +39,7 @@ fn derived_clone_draft(
     let entry = derived_command_entrypoint(raw.command.clone())
     let entry_command: plan.CommandSpec = .Argv { value: entry.clone() }
     let config = parent.config.clone()
-    config.routes = []
+    config.routes = .Some([])
     config.ports = []
     config.endpoints = .None
     config.healthcheck = .None

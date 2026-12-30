@@ -191,7 +191,7 @@ fn normalize_absolute_path(path: str) -> str {
 
 /// Resolve an app root that may already be deleted through its nearest existing
 /// parent. A dangling symlink is refused because its destination is unknown.
-fn canonical_missing_app_root(root: str) -> Result<str, LockError> needs { std.sys.Fs } {
+pub fn canonical_missing_app_root(root: str) -> Result<str, LockError> needs { std.sys.Fs } {
     let absolute = if std.path.is_abs(root.clone()) {
         normalize_absolute_path(root.clone())
     } else {

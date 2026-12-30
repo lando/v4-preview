@@ -36,7 +36,105 @@ fn compose_command_from_value(value: Option<std.json.Value>) -> Option<plan.Comm
     }
 }
 
-fn apply_compose_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
+fn compose_parse_port(raw: std.json.Value) -> Option<plan.Port> {
+    match raw {
+        .Number { value } => {
+            let n = std.num.parse_i64(value.text.clone()) ?? 0i64
+            if n < 1 || n > 65535 { return .None }
+            let port = plan.Port.checked(n) catch { plan.PortError.OutOfRange => return .None }
+            .Some(port)
+        },
+        .Str { value } => {
+            let n = std.num.parse_i64(value.clone()) ?? 0i64
+            if n < 1 || n > 65535 { return .None }
+            let port = plan.Port.checked(n) catch { plan.PortError.OutOfRange => return .None }
+            .Some(port)
+        },
+        _ => .None,
+    }
+}
+
+fn compose_endpoint_shorthand(text: str) -> Option<EndpointSpec> {
+    let rest = text.clone()
+    let name = ""
+    let eq = rest.find("=") ?? rest.len()
+    if eq < rest.len() {
+        name = rest[0..eq].clone()
+        rest = rest[eq + 1..].clone()
+    }
+    let colon = rest.find(":") ?? rest.len()
+    if colon >= rest.len() { return .None }
+    let protocol = rest[0..colon].clone()
+    if protocol != "http" && protocol != "https" && protocol != "tcp" && protocol != "udp" { return .None }
+    let parsed = std.num.parse_i64(rest[colon + 1..].clone()) ?? 0i64
+    if parsed < 1 || parsed > 65535 { return .None }
+    let port = plan.Port.checked(parsed) catch { plan.PortError.OutOfRange => return .None }
+    .Some(EndpointSpec { protocol, port, name, primary: false })
+}
+
+fn compose_endpoint_from_object(raw: std.json.Value) -> Option<EndpointSpec> {
+    let kind = match json_field(raw.clone(), "kind") { .Some(.Str { value }) => value.clone(), _ => "internal" }
+    if kind != "internal" && kind != "published" { return .None }
+    let protocol = match json_field(raw.clone(), "protocol") { .Some(.Str { value }) => value.clone(), _ => return .None }
+    if protocol != "http" && protocol != "https" && protocol != "tcp" && protocol != "udp" { return .None }
+    let .Some(port_value) = json_field(raw.clone(), "port") else { return .None }
+    let .Some(port) = compose_parse_port(port_value) else { return .None }
+    let name = match json_field(raw.clone(), "name") { .Some(.Str { value }) => value.clone(), _ => "" }
+    let primary = match json_field(raw.clone(), "primary") { .Some(.Bool { value }) => value, _ => false }
+    let app_protocol: Option<str> = match json_field(raw.clone(), "appProtocol") { .Some(.Str { value }) => .Some(value.clone()), _ => .None }
+    let bind_address: Option<str> = .None
+    let host_port: Option<plan.Port> = .None
+    if kind == "published" {
+        let .Some(publication) = json_field(raw, "publication") else { return .None }
+        match json_field(publication.clone(), "bindAddress") {
+            .Some(.Str { value }) => bind_address = .Some(value.clone()),
+            _ => {},
+        }
+        match json_field(publication, "hostPort") {
+            .Some(value) => host_port = compose_parse_port(value),
+            _ => {},
+        }
+    }
+    .Some(EndpointSpec {
+        protocol, port, name, primary, published: kind == "published",
+        bind_address, host_port, app_protocol,
+    })
+}
+
+fn compose_endpoints(raw: std.json.Value) -> Vec<EndpointSpec> {
+    let out = Vec.new<EndpointSpec>()
+    match raw {
+        .List { items } => for item in items.view_of() {
+            match item {
+                .Str { value } => match compose_endpoint_shorthand(value.clone()) {
+                    .Some(endpoint) => out.push(endpoint),
+                    .None => {},
+                },
+                .Object { .. } => match compose_endpoint_from_object(item.clone()) {
+                    .Some(endpoint) => out.push(endpoint),
+                    .None => {},
+                },
+                _ => {},
+            }
+        },
+        _ => {},
+    }
+    out
+}
+
+fn compose_asks_network_trust(config: ServiceConfig) -> bool {
+    let .Some(raw) = config.tls.clone() else { return false }
+    let .Some(ca) = json_field(raw, "ca") else { return false }
+    match json_field(ca, "inherit") {
+        .Some(.Bool { value: true }) => true,
+        _ => match json_field(ca, "certs") {
+            .Some(.List { items }) => items.len() > 0,
+            _ => false,
+        },
+    }
+}
+
+fn apply_compose_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     let image = match draft.config.image.clone() { .Some(value) => value, .None => "" }
     if !image.is_empty() { draft.artifact = .Some(ref_artifact(image)) }
     match compose_command_from_value(draft.config.command.clone()) {
@@ -54,6 +152,24 @@ fn apply_compose_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
         .None => .None,
     }
     if working is .Some(value) { draft.working_directory = .Some(value.clone()) }
+    let keys = Vec.new<str>()
+    for key in draft.config.environment.keys_view() { keys.push(key.clone()) }
+    keys.sort()
+    for key in keys.clone() {
+        let .Some(raw) = draft.config.environment.lookup(key.clone()) else { continue }
+        match json_env_value(raw) { .Some(value) => env_set(mut draft, key.clone(), value), .None => {} }
+    }
+    if keys.len() > 0 { draft.authored_env_keys = keys.clone() }
+    feature_storage(ctx, mut draft)
+    match draft.config.endpoints.clone() {
+        .Some(raw) => for endpoint in compose_endpoints(raw) { add_endpoint(mut draft, endpoint) },
+        .None => {},
+    }
+    if draft.config.cap_add.len() > 0 {
+        extension_set(mut draft, "compose", json_object([
+            ("cap_add", json_str_array(draft.config.cap_add.clone())),
+        ]))
+    }
 }
 
 fn compose_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
@@ -72,6 +188,9 @@ fn compose_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
     draft.app_mount_read_only = .Some(false)
     draft.features.push(feature_spec("service-lando.compose", 600, apply_compose_feature))
     draft.features.push(feature_spec("lando.app-mount", 800, feature_app_mount))
+    if compose_asks_network_trust(draft.config.clone()) {
+        draft.features.push(feature_spec("lando.security", 1100, feature_security))
+    }
     if draft.config.image is .None {
         return .Err(validation_issue(["services", draft.name.clone(), "type"], "A Compose service requires an image or build artifact.", "Set \"image:\" or \"build:\" (Compose build block)."))
     }
@@ -79,7 +198,9 @@ fn compose_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
     .Ok(())
 }
 
-fn compose_claims() -> Vec<str> { [] }
+fn compose_claims() -> Vec<str> {
+    ["environment", "volumes", "storage", "home", "tls", "readiness", "healthcheck", "endpoints", "hostnames", "cap_add"]
+}
 
 pub fn compose_family() -> Family {
     Family { id: "compose", types: compose_types, claims: compose_claims, resolve: compose_family_resolve }

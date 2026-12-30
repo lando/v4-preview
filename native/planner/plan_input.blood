@@ -76,7 +76,7 @@ pub struct ServiceConfig {
     pub via: Option<str> = .None,
     pub backend: Option<str> = .None,
     pub framework: Option<str> = .None,
-    pub routes: Vec<RouteConfig> = [],
+    pub routes: Option<Vec<RouteConfig>> = .None,
     pub depends_on: Vec<DependencyConfig> = [],
     pub environment: Map<str, std.json.Value> = Map.new<str, std.json.Value>(),
     pub build: Option<std.json.Value> = .None,
@@ -130,6 +130,8 @@ pub struct ServiceConfig {
     pub project_user: Option<std.json.Value> = .None,
     pub scanner: Option<std.json.Value> = .None,
     pub disableEndpoints: bool = false,
+    @std.Json(rename: "cap_add")
+    pub cap_add: Vec<str> = [],
 }
 
 @derive(std.Json)
@@ -166,6 +168,7 @@ pub struct PlanRequest {
     pub source: str = "",
     pub files: Map<str, FileFact> = Map.new<str, FileFact>(),
     pub capabilities: Capabilities = Capabilities {},
+    pub global: bool = false,
     pub raw_document: Option<std.json.Value> = .None,
 }
 
@@ -183,6 +186,7 @@ pub struct PlanConfig {
     pub resolved_at: str,
     pub files: Map<str, FileFact> = Map.new<str, FileFact>(),
     pub capabilities: Capabilities = Capabilities {},
+    pub global: bool = false,
 }
 
 @derive(std.Json)

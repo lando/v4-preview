@@ -119,8 +119,12 @@ pub fn cache_store_name(key: str) -> str {
     "lando-cache-${label}--${sha256_hex(key)[0..8]}"
 }
 
+pub fn data_root_token(dataRoot: str) -> str {
+    sha256_hex("data-root\u{0}${dataRoot}")[0..16].clone()
+}
+
 pub fn shared_network_name(dataRoot: str) -> str {
-    "lando_bridge_${sha256_hex("data-root\u{0}${dataRoot}")[0..16]}"
+    "lando_bridge_${data_root_token(dataRoot)}"
 }
 
 pub fn default_route_hostname(service: str, appSlug: str, domain: str) -> str {

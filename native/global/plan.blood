@@ -1,0 +1,295 @@
+namespace globalapp
+
+@derive(std.Json)
+pub struct PlanRequestInput {
+    pub action: str = "plan",
+    pub query: str = "observe",
+    pub root: str,
+    @std.Json(rename: "dataRoot")
+    pub data_root: str,
+    @std.Json(rename: "confRoot")
+    pub conf_root: str,
+    pub home: str,
+    pub host: planner.HostFacts,
+    @std.Json(rename: "resolvedAt")
+    pub resolved_at: Option<str> = Option.None,
+    pub capabilities: Option<planner.Capabilities> = Option.None,
+}
+
+pub struct GlobalError {
+    pub tag: str,
+    pub message: str,
+    pub remediation: str,
+    pub operation: str = "",
+    pub path: Vec<str> = [],
+    pub provider_id: str = "",
+    pub desired_provider_id: str = "",
+    pub realized_provider_id: str = "",
+    pub app_kind: str = "",
+    pub app_id: str = "",
+    pub app_root: str = "",
+    pub reason: str = "",
+    pub detail: str = "",
+    pub cause_json: str = "",
+    pub stored_version: Option<i64> = Option.None,
+    pub supported_version: Option<i64> = Option.None,
+    pub scope: str = "",
+    pub app_ref_id: str = "",
+    pub written_by: str = "",
+}
+
+pub fn error_from_issue(issue: planner.Issue) -> GlobalError {
+    GlobalError {
+        tag: issue.tag.clone(),
+        message: issue.message.clone(),
+        remediation: issue.remediation.clone(),
+        operation: "resolution",
+        path: issue.path.clone(),
+    }
+}
+
+fn error_from_graph(issue: GraphIssue) -> GlobalError {
+    GlobalError {
+        tag: "GlobalAppError",
+        message: issue.message.clone(),
+        remediation: issue.remediation.clone(),
+        operation: "resolution",
+        path: [],
+    }
+}
+
+pub fn error_json(err: GlobalError) -> str {
+    let out = "{\"_tag\":${std.json.encode(err.tag.clone())}"
+    out.push(",\"message\":${std.json.encode(err.message.clone())}")
+    if !err.operation.is_empty() {
+        out.push(",\"operation\":${std.json.encode(err.operation.clone())}")
+    }
+    if !err.remediation.is_empty() {
+        out.push(",\"remediation\":${std.json.encode(err.remediation.clone())}")
+    }
+    if !err.provider_id.is_empty() {
+        out.push(",\"providerId\":${std.json.encode(err.provider_id.clone())}")
+    }
+    if !err.written_by.is_empty() {
+        out.push(",\"writtenBy\":${std.json.encode(err.written_by.clone())}")
+    }
+    if !err.desired_provider_id.is_empty() {
+        out.push(",\"desiredProviderId\":${std.json.encode(err.desired_provider_id.clone())}")
+    }
+    if !err.realized_provider_id.is_empty() {
+        out.push(",\"realizedProviderId\":${std.json.encode(err.realized_provider_id.clone())}")
+    }
+    if !err.app_kind.is_empty() {
+        out.push(",\"app\":{\"kind\":${std.json.encode(err.app_kind.clone())},\"id\":${std.json.encode(err.app_id.clone())},\"root\":${std.json.encode(err.app_root.clone())}}")
+    }
+    if !err.reason.is_empty() {
+        out.push(",\"reason\":${std.json.encode(err.reason.clone())}")
+    }
+    if !err.detail.is_empty() {
+        out.push(",\"detail\":${std.json.encode(err.detail.clone())}")
+    }
+    if err.stored_version is .Some(version) {
+        out.push(",\"storedVersion\":$version")
+    }
+    if err.supported_version is .Some(version) {
+        out.push(",\"supportedVersion\":$version")
+    }
+    if !err.scope.is_empty() {
+        out.push(",\"scope\":${std.json.encode(err.scope.clone())}")
+    }
+    if !err.app_ref_id.is_empty() {
+        out.push(",\"appId\":${std.json.encode(err.app_ref_id.clone())}")
+    }
+    if err.path.len() > 0 {
+        if err.tag == "ProviderUnavailableError" {
+            out.push(",\"details\":{\"path\":${std.json.encode(err.path[0].clone())}}")
+        } else if err.tag == "AppliedStateVersionError" {
+            out.push(",\"path\":${std.json.encode(err.path[0].clone())}")
+        } else {
+            let parts = Vec.new<str>()
+            for part in err.path { parts.push(std.json.encode(part.clone())) }
+            out.push(",\"path\":[${std.text.join(parts, ",")}]")
+        }
+    }
+    if !err.cause_json.is_empty() {
+        out.push(",\"cause\":${err.cause_json.clone()}")
+    }
+    out.push("}")
+    out
+}
+
+fn format_now_iso() -> str needs { std.sys.Clock } {
+    let wall = std.sys.Clock.wall()
+    let ms = wall.ns / 1_000_000
+    let days = ms / 86_400_000
+    let rem_ms = ms % 86_400_000
+    if rem_ms < 0 {
+        days -= 1
+        rem_ms += 86_400_000
+    }
+    let date = std.time.civil_from_days(days)
+    let clock = std.time.utc(std.time.Timestamp { ns: rem_ms * 1_000_000 }).time
+    let day_part = std.time.format_date(date)
+    let time_part = std.time.format_time(clock)
+    let fraction = "${1000 + rem_ms % 1000}"
+    "${day_part}T${time_part}.${fraction[1..4]}Z"
+}
+
+fn resolved_at(ctx: PlanRequestInput) -> str needs { std.sys.Clock } {
+    match ctx.resolved_at {
+        .Some(value) => value.clone(),
+        .None => format_now_iso(),
+    }
+}
+
+fn global_capabilities(ctx: PlanRequestInput) -> planner.Capabilities {
+    match ctx.capabilities {
+        .Some(value) => value.clone(),
+        .None => planner.Capabilities {},
+    }
+}
+
+fn load_document(root: str) -> std.Result<std.json.Value, GlobalError> needs { std.sys.Fs, std.sys.Env } {
+    let report = landofile.load(.OnDisk { root: root.clone() })
+    match report.outcome {
+        .Ready(scoped) => .Ok(scoped.document),
+        .Invalid { issues } => {
+            if issues.len() == 0 {
+                return .Err(GlobalError {
+                    tag: "LandofileValidationError",
+                    message: "Landofile has invalid values.",
+                    remediation: "Fix each listed value.",
+                    operation: "load",
+                    path: [],
+                })
+            }
+            let first = issues[0].clone()
+            let path = Vec.new<str>()
+            for part in first.path {
+                match part {
+                    .Key(key) => path.push(key.clone()),
+                    .Index(n) => path.push("${n}"),
+                }
+            }
+            .Err(GlobalError {
+                tag: first.tag.clone(),
+                message: first.message.clone(),
+                remediation: first.suggestion.clone(),
+                operation: "load",
+                path,
+            })
+        },
+        .Blocked { gaps } => .Err(GlobalError {
+            tag: "InputError",
+            message: "Check directory and file accessibility.",
+            remediation: "Ensure the global app directory is readable.",
+            operation: "load",
+            path: [],
+        }),
+    }
+}
+
+fn services_from_document(document: std.json.Value) -> Map<str, std.json.Value> {
+    let services = Map.new<str, std.json.Value>()
+    match landofile.object_get(document.clone(), "services") {
+        .Some(.Object { keys, values }) => for i in 0..keys.len() {
+            services.insert(keys[i].clone(), values[i].clone())
+        },
+        _ => {},
+    }
+    services
+}
+
+fn document_with_identity(document: std.json.Value, provider: str, excluded: Vec<str>) -> std.json.Value {
+    let doc = landofile.object_put(document, "name", .Str { value: "global" })
+    let doc = landofile.object_put(doc, "provider", .Str { value: provider.clone() })
+    let services = services_from_document(doc.clone())
+    let filtered = Map.new<str, std.json.Value>()
+    for id in services.keys_view() {
+        if excluded.contains(id.clone()) { continue }
+        let .Some(config) = services.lookup(id.clone()) else { continue }
+        filtered.insert(id.clone(), config)
+    }
+    let obj = json_object_from_map(filtered, true)
+    landofile.object_put(doc, "services", obj)
+}
+
+fn json_object_from_map(services: Map<str, std.json.Value>, sort: bool) -> std.json.Value {
+    let builder = std.json.object()
+    let ids = Vec.new<str>()
+    for id in services.keys_view() { ids.push(id.clone()) }
+    if sort { ids.sort() }
+    for id in ids {
+        let .Some(config) = services.lookup(id.clone()) else { continue }
+        std.json.ObjectBuilder.push(mut builder, id.clone(), config)
+    }
+    std.json.ObjectBuilder.finish(builder)
+}
+
+pub struct GlobalPlanData {
+    pub plan_json: str,
+    pub document: std.json.Value,
+}
+
+pub fn build_global_plan(input: PlanRequestInput) -> std.Result<GlobalPlanData, GlobalError>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let policy_path = "${input.conf_root}/global.config.yml"
+    let policy = match read_policy(policy_path.clone()) {
+        .Ok(value) => value,
+        .Err(err) => return .Err(err),
+    }
+    let capabilities = global_capabilities(input.clone())
+    let resolved = resolve_global_services(policy, capabilities.clone(), input.data_root.clone(), input.home.clone())
+    let loaded = match load_document(input.root.clone()) {
+        .Ok(value) => value,
+        .Err(err) => return .Err(err),
+    }
+    let doc = document_with_identity(loaded, "lando", resolved.direct_excluded.clone())
+    let services = services_from_document(doc.clone())
+    let unavailable = Map.new<str, bool>()
+    for id in resolved.direct_excluded.view_of() {
+        let is_disabled = match resolved.disabled.lookup(id.clone()) {
+            .Some(flag) => flag,
+            .None => false,
+        }
+        unavailable.insert(id.clone(), is_disabled)
+    }
+    let effective = resolve_service_graph(services, unavailable, true)
+    if effective.errors.len() > 0 {
+        return .Err(error_from_graph(effective.errors[0].clone()))
+    }
+    let effective_doc = landofile.object_put(doc.clone(), "services", json_object_from_map(effective.services.clone(), true))
+    let request_obj = std.json.object()
+    std.json.ObjectBuilder.push(mut request_obj, "document", effective_doc.clone())
+    let host_json = std.json.Value.parse(std.json.encode(input.host.clone())) catch { std.json.Bad { .. } => .Null }
+    std.json.ObjectBuilder.push(mut request_obj, "host", host_json)
+    std.json.ObjectBuilder.push(mut request_obj, "appRoot", .Str { value: input.root.clone() })
+    std.json.ObjectBuilder.push(mut request_obj, "dataRoot", .Str { value: input.data_root.clone() })
+    std.json.ObjectBuilder.push(mut request_obj, "dataName", .Str { value: "global" })
+    std.json.ObjectBuilder.push(mut request_obj, "resolvedAt", .Str { value: resolved_at(input.clone()) })
+    std.json.ObjectBuilder.push(mut request_obj, "source", .Str { value: "${input.root}/.lando.yml".clone() })
+    std.json.ObjectBuilder.push(mut request_obj, "files", json_object_from_map(Map.new<str, std.json.Value>(), true))
+    let cap_json = std.json.Value.parse(std.json.encode(capabilities.clone())) catch { std.json.Bad { .. } => .Null }
+    std.json.ObjectBuilder.push(mut request_obj, "capabilities", cap_json)
+    std.json.ObjectBuilder.push(mut request_obj, "global", .Bool { value: true })
+    let request_value = std.json.ObjectBuilder.finish(request_obj)
+    let request_json = request_value.encode()
+    let request = match try std.json.decode<planner.PlanRequest>(request_json) {
+        .Ok(value) => value,
+        .Err(_) => return .Err(GlobalError {
+            tag: "GlobalAppError",
+            message: "Unable to prepare the global app plan request.",
+            remediation: "Fix the global app configuration and retry.",
+            operation: "plan",
+            path: [],
+        }),
+    }
+    request.raw_document = .Some(effective_doc.clone())
+    match planner.resolve_plan(request) {
+        .Ok(admitted) => {
+            let plan_json = plan.encode(plan.ExecutablePlan.desired(admitted))
+            .Ok(GlobalPlanData { plan_json, document: effective_doc })
+        },
+        .Err(issue) => .Err(error_from_issue(issue)),
+    }
+}

@@ -15,6 +15,7 @@ pub struct PlannerContext {
     pub resolved_at: str,
     pub files: Map<str, FileFact>,
     pub capabilities: Capabilities,
+    pub global: bool = false,
 }
 
 pub struct FeatureSpec {
@@ -82,6 +83,10 @@ pub struct EndpointSpec {
     pub name: str,
     pub primary: bool,
     pub scan_path: Option<str> = .None,
+    pub published: bool = false,
+    pub bind_address: Option<str> = .None,
+    pub host_port: Option<plan.Port> = .None,
+    pub app_protocol: Option<str> = .None,
 }
 
 pub struct ToolingTaskSpec {
@@ -349,6 +354,7 @@ pub fn context_from_request(move req: PlanRequest, slug: str, data_slug: str) ->
         data_slug: data_slug.clone(),
         repo_group_key: req.repo_group_key.clone(), source: req.source, resolved_at: req.resolved_at, files: req.files,
         capabilities: req.capabilities,
+        global: req.global,
     }
 }
 

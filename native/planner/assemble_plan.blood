@@ -110,8 +110,9 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
         let internal_alias = "${draft.name}.${ctx.slug}.internal".clone()
         let selected: Option<RouteInfo> = .None
         let hostnames = Vec.new<str>()
-        if draft.config.routes.len() > 0 {
-            for route in draft.config.routes.clone() {
+        let configured_routes = match draft.config.routes.clone() { .Some(value) => value, .None => [] }
+        if draft.config.routes is .None || configured_routes.len() > 0 {
+            for route in configured_routes.clone() {
                 let hostname = evaluate_route_template(route.hostname, ctx)
                 let scheme = scheme_from_text(route.scheme.clone())
                 let target: Option<EndpointSpec> = if route.endpoint is .Some(_) {
@@ -155,7 +156,7 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
             if selected is .Some(info) {
                 selected = .Some(RouteInfo { hostname: info.hostname.clone(), indexes: info.indexes.clone(), hostnames: hostnames.clone() })
             }
-        } else {
+        } else if draft.config.routes is .None {
             let target: Option<EndpointSpec> = match cert_endpoint.clone() { .Some(value) => .Some(value), .None => endpoint.clone() }
             match target {
                 .Some(target) => {
@@ -270,10 +271,11 @@ fn build_networking(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> Option<pl
             name: shared_network_name(ctx.data_root.clone()), aliases,
         })
     } else { .None }
+    let bridge: Option<plan.PerAppBridgePlan> = if ctx.global { .None } else { .Some(plan.PerAppBridgePlan {
+        name: "lando-${ctx.slug}", driver: .Some("bridge"),
+    }) }
     .Some(plan.NetworkingPlan {
-        per_app_bridge: .Some(plan.PerAppBridgePlan {
-            name: "lando-${ctx.slug}", driver: .Some("bridge"),
-        }),
+        per_app_bridge: bridge,
         shared_network_membership: shared,
     })
 }
@@ -583,7 +585,7 @@ pub fn plan_app(move loaded: LoadScoped, move facts: HostFacts, move config: Pla
         document: loaded.document, host: facts, app_root: config.app_root, data_root: config.data_root,
         data_name: config.data_name, repo_group_key: config.repo_group_key, resolved_at: config.resolved_at,
         source: loaded.source, files: config.files, capabilities: config.capabilities,
-        raw_document: loaded.raw_document,
+        global: config.global, raw_document: loaded.raw_document,
     }
     match resolve_plan(request) {
         .Ok(admitted) => plan.AppPlan.topology(plan.ExecutablePlan.desired(admitted)),
@@ -638,7 +640,11 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
     let app_name = document.name.clone()
     let slug = normalize_app_slug(app_name.clone(), request.app_root.clone())
     let data_name = if request.data_name.is_empty() { app_name.clone() } else { request.data_name.clone() }
-    let data_slug = normalize_app_slug(data_name.clone(), request.app_root.clone())
+    let data_slug_candidate = normalize_app_slug(data_name.clone(), request.app_root.clone())
+    if request.global && slug == "global" {
+        data_slug_candidate = "global-${data_root_token(request.data_root.clone())}"
+    }
+    let data_slug = data_slug_candidate
     let ctx = context_from_request(request.clone(), slug.clone(), data_slug)
     let resolved_at = match parse_resolved_at(request.resolved_at.clone()) {
         .Ok(value) => value,
@@ -702,7 +708,7 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
         .Err(issue) => return .Err(issue),
     }
     for draft in drafts.clone() {
-        if draft.config.routes.len() > 0 { continue }
+        if draft.config.routes is .Some(_) { continue }
         let listeners = Vec.new<str>()
         let primary = false
         for endpoint in draft.endpoints.clone() {

@@ -41,8 +41,8 @@ fn probe_command_spec(raw: std.json.Value) -> Option<plan.CommandSpec> {
 
 fn probe_num_f64(raw: std.json.Value, key: str) -> Option<f64> {
     match json_field(raw, key) {
-        .Some(.Number { value }) => .Some((std.num.parse_i64(value.text.clone()) ?? 0i64).to_f64()),
-        .Some(.Str { value }) => .Some((std.num.parse_i64(value.clone()) ?? 0i64).to_f64()),
+        .Some(.Number { value }) => .Some(std.num.parse_f64(value.text.clone()) ?? 0.0),
+        .Some(.Str { value }) => .Some(std.num.parse_f64(value.clone()) ?? 0.0),
         _ => .None,
     }
 }

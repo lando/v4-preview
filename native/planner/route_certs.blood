@@ -29,7 +29,7 @@ fn cert_suppressed(config: ServiceConfig) -> bool {
 
 pub fn apply_route_certificate_defaults(mut draft: ServiceDraft) {
     let .Some(_) = draft.generated_certificate_port else { return }
-    let routes = draft.config.routes.clone()
+    let routes = match draft.config.routes.clone() { .Some(value) => value, .None => [] }
     let demand = if routes.len() == 0 {
         true
     } else {

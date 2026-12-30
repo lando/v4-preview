@@ -25,7 +25,16 @@ fn plan_env_get(env: Map<str, plan.EnvironmentValue>, key: str) -> Option<str> {
     }
 }
 
-fn resolve_project_user(draft: ServiceDraft) -> ProjectResult {
+fn resolve_project_user(draft: ServiceDraft, global: bool) -> ProjectResult {
+    if global {
+        return ProjectResult {
+            project_user: .None,
+            explanation: .Some(plan.ProjectUserExplanation {
+                state: .NotApplicable, explicit: false,
+                detail: "The project user applies only to user apps.",
+            }),
+        }
+    }
     let mounted = draft.app_mount is .Some(_)
     if !mounted {
         return ProjectResult {
@@ -736,10 +745,24 @@ fn endpoint_plan(spec: EndpointSpec) -> plan.EndpointPlan {
         let scan_path: str = match spec.scan_path.clone() { .Some(path) => path, .None => "/" }
         .Some(plan.EndpointScan { path: .Some(scan_path), ok_codes: .Some([]) })
     } else { .None }
+    let name: Option<str> = if spec.name.is_empty() { .None } else { .Some(spec.name.clone()) }
+    if spec.published {
+        let protocol: plan.EndpointPlanPublishedProtocol = if spec.protocol == "https" { .Https } else if spec.protocol == "http" { .Http } else if spec.protocol == "udp" { .Udp } else { .Tcp }
+        return .Published { value: plan.EndpointPlanPublished {
+            protocol, port: spec.port,
+            publication: plan.EndpointPlanPublishedPublication {
+                bind_address: spec.bind_address.clone(), host_port: spec.host_port,
+            },
+            name,
+            primary: if spec.primary { .Some(.Yes) } else { .None },
+            app_protocol: spec.app_protocol.clone(),
+            scan,
+        } }
+    }
     let protocol: plan.EndpointPlanInternalProtocol = if spec.protocol == "https" { .Https } else if spec.protocol == "http" { .Http } else if spec.protocol == "udp" { .Udp } else { .Tcp }
     .Internal { value: plan.EndpointPlanInternal {
-        protocol, port: spec.port, name: .Some(spec.name.clone()), primary: if spec.primary { .Some(.Yes) } else { .None },
-        scan,
+        protocol, port: spec.port, name, primary: if spec.primary { .Some(.Yes) } else { .None },
+        app_protocol: spec.app_protocol.clone(), scan,
     } }
 }
 
