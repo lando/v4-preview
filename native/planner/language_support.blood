@@ -301,18 +301,6 @@ fn lang_tls_has_unsupported(value: std.json.Value, path: Vec<str>) -> Option<Iss
 }
 
 fn lang_validate_catalog_fields(service_name: str, config: ServiceConfig) -> std.Result<(), Issue> {
-    if config.build is .Some(_) {
-        return .Err(unsupported_setting(["services".clone(), service_name.clone(), "build".clone()]))
-    }
-    if config.project_user is .Some(_) {
-        return .Err(unsupported_setting(["services".clone(), service_name.clone(), "projectUser".clone()]))
-    }
-    if config.scanner is .Some(_) {
-        return .Err(unsupported_setting(["services".clone(), service_name.clone(), "scanner".clone()]))
-    }
-    if config.volumes.len() > 0 {
-        return .Err(unsupported_setting(["services".clone(), service_name.clone(), "volumes".clone()]))
-    }
     match config.tls.clone() {
         .Some(value) => {
             let path = Vec.new<str>()

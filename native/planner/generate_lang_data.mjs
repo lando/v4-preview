@@ -26,12 +26,29 @@ import {
   TOMCAT_ROOT_CONTEXT_PATH,
 } from "../../plugins/service-lando/src/services/tomcat.ts";
 import { TOMCAT_CATALOG } from "../../plugins/service-lando/src/services/generated/tomcat-catalog.ts";
+import {
+  DESKTOP_IMAGE,
+  DESKTOP_LAUNCHER_PATH,
+  DESKTOP_DEFAULTS_PATH,
+  DESKTOP_NOVNC_ROOT,
+  DESKTOP_LISTENER,
+  desktopServiceFeature,
+} from "../../plugins/service-lando/src/services/desktop.ts";
+import { Effect } from "effect";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const out = join(here, "lang_generated.blood");
 
-const q = (value) => JSON.stringify(value);
+const q = (value) => JSON.stringify(value).replaceAll("$", () => "$$");
 const strVec = (values) => `[${values.map(q).join(", ")}]`;
+const jsonValue = (value) => {
+  if (Array.isArray(value)) return `json_array([${value.map(jsonValue).join(", ")}])`;
+  if (value !== null && typeof value === "object") return `json_object([${Object.entries(value).map(([k, v]) => `(${q(k)}, ${jsonValue(v)})`).join(", ")}])`;
+  if (typeof value === "string") return `json_str(${q(value)})`;
+  if (typeof value === "boolean") return `json_bool(${value})`;
+  if (typeof value === "number") return `json_i64(${value})`;
+  return "json_null()";
+};
 const raw = (text) => {
   if (text.includes('"####')) throw new Error("Raw string delimiter collision");
   return `r####"${text}"####`;
@@ -140,7 +157,64 @@ lines.push(`pub fn tomcat_server_xml_path() -> str { ${q(TOMCAT_SERVER_XML_PATH)
 lines.push(`pub fn tomcat_root_context_path() -> str { ${q(TOMCAT_ROOT_CONTEXT_PATH)} }`);
 lines.push("");
 
+const desktopSteps = [];
+const desktopProbes = {};
+const desktopContext = {
+  normalizedConfig: { type: "desktop" },
+  config: {},
+  serviceName: "desktop",
+  serviceType: "desktop",
+  appRoot: "/app",
+  base: "lando",
+  authoredMounts: [],
+  setArtifact() {}, setCommand() {}, setEntrypoint() {}, setUser() {}, setWorkingDirectory() {},
+  setListenerAuthority() {}, addEnv() {}, addExtension() {}, addStorage() {}, addMount() {},
+  setHealthcheck(value) { desktopProbes.healthcheck = value; },
+  setReadiness(value) { desktopProbes.readiness = value; },
+  addBuildStep(step) { desktopSteps.push(step); },
+};
+await Effect.runPromise(desktopServiceFeature.apply(desktopContext));
+
+const decodeFilesStep = (command) => {
+  const files = [];
+  const regex = /printf '%s' '([A-Za-z0-9+/=]*)' \| base64 -d > ([^;\s]+)/g;
+  for (const match of command.matchAll(regex)) {
+    files.push([match[2], Buffer.from(match[1], "base64").toString("utf8")]);
+  }
+  return files;
+};
+const packagesStep = desktopSteps[0];
+const viewerStep = desktopSteps[1];
+const filesStep = desktopSteps[2];
+const files = decodeFilesStep(filesStep.command[2]);
+const lighttpdPort = `server.port = ${DESKTOP_LISTENER.port}`;
+const filesWithTemplate = files.map(([path, content]) => path === "/etc/lando-desktop/lighttpd.conf" ? [path, content.replace(lighttpdPort, "server.port = {{PORT}}")] : [path, content]);
+
+lines.push(`pub fn desktop_image() -> str { ${q(DESKTOP_IMAGE)} }`);
+lines.push(`pub fn desktop_default_port() -> u64 { ${DESKTOP_LISTENER.port} }`);
+lines.push(`pub fn desktop_reserved_ports() -> Vec<(u64, str)> { [${DESKTOP_LISTENER.reserved.map((r) => `(${r.port}, ${q(r.use)})`).join(", ")}] }`);
+lines.push(`pub fn desktop_launcher_setting(port: u64) -> str { ${q(DESKTOP_LISTENER.launcher.setting(0)).replace("0", "${port}")} }`);
+lines.push(`pub fn desktop_packages_command() -> Vec<str> { ${strVec(packagesStep.command)} }`);
+lines.push(`pub fn desktop_viewer_command() -> Vec<str> { ${strVec(viewerStep.command)} }`);
+const acq = viewerStep.acquisitions[0];
+lines.push(`pub fn desktop_viewer_acquisition() -> plan.ServiceBuildAcquisition { .File { value: plan.ServiceBuildAcquisitionFile { url: ${q(acq.url)}, sha256: ${q(acq.sha256)}, context_name: ${q(acq.contextName)}, path: ${q(acq.path)}, executable: ${acq.executable} } } }`);
+lines.push(`pub fn desktop_viewer_build_key_inputs() -> Map<str, std.json.Value> {`);
+lines.push("    let m = Map.new<str, std.json.Value>()");
+for (const [key, value] of Object.entries(viewerStep.buildKeyInputs)) {
+  lines.push(`    m.insert(${q(key)}, ${jsonValue(value)})`);
+}
+lines.push("    m");
+lines.push("}");
+lines.push(`pub fn desktop_files() -> Vec<(str, str)> { [${filesWithTemplate.map(([path, content]) => `(${q(path)}, ${raw(content)})`).join(", ")}] }`);
+lines.push(`pub fn desktop_launcher_path() -> str { ${q(DESKTOP_LAUNCHER_PATH)} }`);
+lines.push(`pub fn desktop_novnc_root() -> str { ${q(DESKTOP_NOVNC_ROOT)} }`);
+lines.push(`pub fn desktop_defaults_path() -> str { ${q(DESKTOP_DEFAULTS_PATH)} }`);
+lines.push(`pub fn desktop_probe_start_period() -> f64 { ${Number(desktopProbes.healthcheck.startPeriodSeconds ?? 20)}.0 }`);
+lines.push(`pub fn desktop_readiness_argv() -> Vec<str> { ${strVec(desktopProbes.readiness.command)} }`);
+lines.push("");
+
 const content = lines.join("\n") + "\n";
+
 if (process.argv.includes("--write")) {
   writeFileSync(out, content);
   console.log(`wrote ${out}`);

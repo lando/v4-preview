@@ -725,3 +725,130 @@ pub fn tomcat_image_file() -> str { "server.xml" }
 pub fn tomcat_server_xml_path() -> str { "/usr/local/tomcat/conf/server.xml" }
 pub fn tomcat_root_context_path() -> str { "/usr/local/tomcat/conf/Catalina/localhost/ROOT.xml" }
 
+pub fn desktop_image() -> str { "debian:13-slim" }
+pub fn desktop_default_port() -> u64 { 6080 }
+pub fn desktop_reserved_ports() -> Vec<(u64, str)> { [(6000, "X display TCP listener"), (5900, "loopback VNC listener")] }
+pub fn desktop_launcher_setting(port: u64) -> str { "--port ${port}" }
+pub fn desktop_packages_command() -> Vec<str> { ["sh", "-c", "set -eux; export DEBIAN_FRONTEND=noninteractive; apt-get update; apt-get install -y --no-install-recommends xvfb x11vnc lighttpd fluxbox x11-utils; rm -rf /var/lib/apt/lists/*"] }
+pub fn desktop_viewer_command() -> Vec<str> { ["sh", "-c", "set -eu; rm -rf /tmp/lando-novnc /usr/share/novnc; mkdir -p /tmp/lando-novnc /usr/share/novnc; tar -xzf /tmp/lando-novnc-1.6.0.tar.gz -C /tmp/lando-novnc; root=/tmp/lando-novnc/noVNC-1.6.0; cp -R \"$$root/app\" \"$$root/core\" \"$$root/vendor\" /usr/share/novnc/; cp \"$$root/package.json\" \"$$root/vnc.html\" \"$$root/mandatory.json\" \"$$root/LICENSE.txt\" /usr/share/novnc/; rm -rf /tmp/lando-novnc /tmp/lando-novnc-1.6.0.tar.gz"] }
+pub fn desktop_viewer_acquisition() -> plan.ServiceBuildAcquisition { .File { value: plan.ServiceBuildAcquisitionFile { url: "https://github.com/novnc/noVNC/archive/refs/tags/v1.6.0.tar.gz", sha256: "5066103959ef4e9b10f37e5a148627360dd8414e4cf8a7db92bdbd022e728aaa", context_name: "desktop-novnc-1.6.0", path: "/tmp/lando-novnc-1.6.0.tar.gz", executable: false } } }
+pub fn desktop_viewer_build_key_inputs() -> Map<str, std.json.Value> {
+    let m = Map.new<str, std.json.Value>()
+    m.insert("novnc", json_object([("version", json_str("1.6.0")), ("sha256", json_str("5066103959ef4e9b10f37e5a148627360dd8414e4cf8a7db92bdbd022e728aaa"))]))
+    m
+}
+pub fn desktop_files() -> Vec<(str, str)> { [("/usr/local/bin/lando-desktop", r####"#!/usr/bin/env bash
+set -u
+
+port=6080
+if [ "${1:-}" = "--port" ] && [ -n "${2:-}" ]; then
+  port="$2"
+fi
+
+export DISPLAY=:0
+
+pids=()
+
+shutdown() {
+  trap - TERM INT
+  if [ "${#pids[@]}" -gt 0 ]; then
+    kill -TERM "${pids[@]}" 2>/dev/null || true
+    wait 2>/dev/null || true
+  fi
+  exit 0
+}
+trap shutdown TERM INT
+
+fail() {
+  printf 'lando-desktop: %s\n' "$*" >&2
+  exit 1
+}
+
+Xvfb :0 -screen 0 1920x1080x24 -listen tcp -ac &
+xvfb=$!
+pids+=("$xvfb")
+
+display_ready=0
+for _ in $(seq 1 100); do
+  if xdpyinfo -display :0 >/dev/null 2>&1; then
+    display_ready=1
+    break
+  fi
+  if ! kill -0 "$xvfb" 2>/dev/null; then
+    break
+  fi
+  sleep 0.1
+done
+if [ "$display_ready" -ne 1 ]; then
+  fail "Xvfb did not become ready on display :0"
+fi
+
+HOME=/etc/lando-desktop/fluxbox-home fluxbox &
+pids+=("$!")
+
+x11vnc -display :0 -forever -shared -nopw -localhost -rfbport 5900 -quiet &
+vnc=$!
+pids+=("$vnc")
+
+vnc_ready=0
+for _ in $(seq 1 100); do
+  if (exec 3<>/dev/tcp/127.0.0.1/5900) 2>/dev/null; then
+    vnc_ready=1
+    break
+  fi
+  if ! kill -0 "$vnc" 2>/dev/null; then
+    break
+  fi
+  sleep 0.1
+done
+if [ "$vnc_ready" -ne 1 ]; then
+  fail "x11vnc did not become ready on 127.0.0.1:5900"
+fi
+
+printf 'lando-desktop: starting noVNC on port %s\n' "$port" >&2
+lighttpd -D -f /etc/lando-desktop/lighttpd.conf &
+pids+=("$!")
+
+status=0
+wait -n "${pids[@]}" || status=$?
+printf 'lando-desktop: a child process exited (status %s)\n' "$status" >&2
+kill -TERM "${pids[@]}" 2>/dev/null || true
+wait 2>/dev/null || true
+exit 1
+"####), ("/usr/share/novnc/defaults.json", r####"{
+  "autoconnect": true,
+  "resize": "scale",
+  "reconnect": true,
+  "reconnect_delay": 1000
+}
+"####), ("/etc/lando-desktop/fluxbox-home/.fluxbox/overlay", r####"background: unset
+"####), ("/etc/lando-desktop/lighttpd.conf", r####"server.document-root = "/usr/share/novnc"
+server.port = {{PORT}}
+server.bind = "0.0.0.0"
+server.errorlog = "/dev/stderr"
+index-file.names = ( "vnc.html" )
+server.modules = ( "mod_indexfile", "mod_wstunnel" )
+mimetype.assign = (
+  ".html" => "text/html",
+  ".js" => "text/javascript",
+  ".css" => "text/css",
+  ".json" => "application/json",
+  ".svg" => "image/svg+xml",
+  ".png" => "image/png",
+  ".ico" => "image/x-icon",
+  ".mp3" => "audio/mpeg",
+  ".oga" => "audio/ogg",
+  ".woff" => "font/woff",
+  ".ttf" => "font/ttf"
+)
+$HTTP["url"] =~ "^/websockify" {
+  wstunnel.server = ( "" => ( ( "host" => "127.0.0.1", "port" => "5900" ) ) )
+  wstunnel.frame-type = "binary"
+}
+"####)] }
+pub fn desktop_launcher_path() -> str { "/usr/local/bin/lando-desktop" }
+pub fn desktop_novnc_root() -> str { "/usr/share/novnc" }
+pub fn desktop_defaults_path() -> str { "/usr/share/novnc/defaults.json" }
+pub fn desktop_probe_start_period() -> f64 { 20.0 }
+pub fn desktop_readiness_argv() -> Vec<str> { ["xdpyinfo", "-display", ":0"] }
+
