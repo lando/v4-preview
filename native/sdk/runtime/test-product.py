@@ -2,6 +2,7 @@
 import ctypes
 import json
 import os
+import re
 import socket
 from pathlib import Path
 import subprocess
@@ -72,9 +73,16 @@ def check(binary, base, *, disabled=False):
                             capture_output=True, timeout=5)
     assert (direct.returncode, direct.stdout, direct.stderr) == (2, b"", b"")
     assert b"__internal:sdk-worker-v1" not in invoke("help", "--all")
+    static_entry = Path(__file__).with_name("static-service-fixture.js").read_bytes()
+    static_profile = dict(api=1, capabilities=[], input="public-text-v1", result="static-service-v1")
     if disabled:
         assert "approvalChallenge" not in inspect()
         run(wrong, status=2)
+        manifest["landoNativeSdk"] = static_profile
+        path.write_text(json.dumps(manifest))
+        entry.write_bytes(static_entry)
+        invoke("plugin:inspect", command, "--input=hugo", "--format=json", status=2)
+        run(wrong, input_text="hugo", status=2)
         print("Default CLI refused execution and withheld challenges for SDK v1")
         return
     assert b"--confirm=CHALLENGE" in invoke("plugin:run", "--help")
@@ -139,6 +147,73 @@ def check(binary, base, *, disabled=False):
     run(challenge, input_text="x" * 65, status=2)
     run(challenge, input_text="-", status=2)
     run(challenge, input_text="bad\nvalue", status=2)
+
+    manifest["landoNativeSdk"] = static_profile
+    path.write_text(json.dumps(manifest))
+    entry.write_bytes(static_entry)
+    assert "approvalChallenge" not in inspect()
+    hugo = inspect("hugo")
+    assert hugo["resultProfile"] == "static-service-v1"
+    token = hugo["approvalChallenge"]
+    run(token, input_text="alternate", status=2, tag="NativeUnsupportedError")
+    run(wrong, input_text="hugo", status=2, tag="NativeUnsupportedError")
+    # Compare with the actual bundled recipe emitted by the compiled CLI.
+    with tempfile.TemporaryDirectory(dir=base) as recipe_tmp:
+        recipe_root = Path(recipe_tmp)
+        recipe_cwd = recipe_root / "synthetic app"
+        recipe_cwd.mkdir()
+        (recipe_root / ".lando.stop").touch()
+        description = subprocess.run([binary, "recipes:describe", "hugo", "--format=json"],
+                                     cwd=recipe_cwd, env=environment(recipe_tmp), capture_output=True,
+                                     stdin=subprocess.DEVNULL, timeout=5, check=True)
+        landofile = json.loads(description.stdout)["result"]["preview"]["landofile"]
+        authored = re.search(r"(?m)^  web:\n((?:^    .+\n)+)", landofile).group(1)
+        fields = dict(re.findall(r"(?m)^    (type|webroot): (.+)$", authored))
+        assert fields == dict(type="static:nginx", webroot="public")
+    expected = dict(name="web", type=fields["type"], port=80, webroot=fields["webroot"])
+    assert run(token, input_text="hugo") == dict(
+        sdkApi=1, command=command, profile="static-service-v1", contribution=expected,
+        plan=dict(typeId="static", artifact="nginx:1.30-alpine", port=80))
+    app_source = cwd / ".lando.yml"
+    app_source.write_text("name: private-fixture\n")
+    invoke("plugin:inspect", command, "--input=hugo", "--format=json", status=2)
+    run(token, input_text="hugo", status=2, tag="NativeUnsupportedError")
+    app_source.unlink()
+    alternative = dict(name="web", type="static:caddy", port=8080, webroot="dist")
+    other = inspect("alternate")["approvalChallenge"]
+    assert run(other, input_text="alternate")["contribution"] == alternative
+    alt_json = json.dumps(alternative, separators=(",", ":"))
+    entry.write_text(f"(() => {json.dumps(alt_json)})")
+    run(token, input_text="hugo", status=2, tag="NativeUnsupportedError")
+    assert run(inspect("hugo")["approvalChallenge"], input_text="hugo") == dict(
+        sdkApi=1, command=command, profile="static-service-v1", contribution=alternative,
+        plan=dict(typeId="static:caddy", artifact="caddy:2-alpine", port=8080))
+
+    for difference in (dict(name="Bad"), dict(type="redis"), dict(port=0), dict(port=65536),
+                       dict(port="80"), dict(webroot="../PRIVATE_CANARY"), dict(webroot="/app"),
+                       dict(image="PRIVATE_CANARY"), dict(shell="PRIVATE_CANARY"),
+                       dict(mounts=[]), dict(environment={}), dict(provider="PRIVATE_CANARY")):
+        payload = json.dumps(expected | difference, separators=(",", ":"))
+        entry.write_text(f"(() => {json.dumps(payload)})")
+        run(inspect("hugo")["approvalChallenge"], input_text="hugo", status=2, tag="NativeUnsupportedError")
+    for payload in (alt_json.replace('"port":8080', '"port":8080,"port":8080'),
+                    alt_json.replace('"port":8080', '"port":8080.0'),
+                    alt_json.replace('"webroot"', r'"web\u0072oot"'),
+                    alt_json + " ", alt_json + "{}", "x" * 257):
+        entry.write_text(f"(() => {json.dumps(payload)})")
+        run(inspect("hugo")["approvalChallenge"], input_text="hugo", status=2, tag="NativeUnsupportedError")
+    entry.write_text('(() => { throw new Error("PRIVATE_CANARY"); })()')
+    run(inspect("hugo")["approvalChallenge"], input_text="hugo", status=2, tag="NativeUnsupportedError")
+    entry.write_bytes(static_entry)
+    for bad_profile in ("unsupported", "", None):
+        path.write_text(json.dumps(manifest | {"landoNativeSdk": static_profile | {"result": bad_profile}}))
+        invoke("plugin:inspect", command, "--input=hugo", "--format=json", status=2)
+        run(token, input_text="hugo", status=2, tag="NativeUnsupportedError")
+    path.write_text(json.dumps(manifest | {"landoNativeSdk": static_profile | {"result": "text-v1"}}))
+    text_profile = inspect("hugo")
+    assert "resultProfile" not in text_profile
+    assert json.loads(run(text_profile["approvalChallenge"], input_text="hugo")["value"]) == expected
+    print("Static-service contribution passed both adapters, independently chosen output and refusal controls")
 
     # A direct entry request and a foreign executable socket peer both refuse.
     parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)

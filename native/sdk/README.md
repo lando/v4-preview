@@ -423,3 +423,34 @@ The worker boundary has a separate synthetic C harness:
 `cc -O2 native/sdk/runtime/test-worker.c native/cli/raw_observation.c -o /tmp/test-sdk-worker`
 then `/tmp/test-sdk-worker`. Run it unprivileged on Linux x86-64 before
 qualifying an opt-in build. The harness is outside the CLI link.
+
+#### Propose a static service
+
+An input-bearing SDK v1 manifest can set
+`"landoNativeSdk": {"api": 1, "capabilities": [], "input": "public-text-v1", "result": "static-service-v1"}`.
+Inspect and run with the same public `--input=TEXT` through the confirmed
+Linux x86-64 opt-in route. Inspection reports `resultProfile` and binds it,
+the exact public argument and the observed manifest and entry bytes to the
+challenge. The confirmation covers one invocation under that result profile.
+The guest chooses its proposal at run time. The text supplied as `args.value`
+can guide that choice. The result profile defaults to `text-v1` when omitted,
+and may be explicitly set to `text-v1` for either existing text result path.
+
+The guest returns a compact JSON string with fields in this order:
+`{"name":"web","type":"static:nginx","port":80,"webroot":"public"}`.
+Names start with a lowercase ASCII letter and contain at most 24 lowercase
+ASCII letters, digits or hyphens. The supported types are `static:nginx`
+and `static:caddy`, the port is an integer 1–65535, and the build-output
+directory is one of `public`, `dist` and `_site`. The guest chooses these
+fields. The host rejects extra fields and noncanonical JSON before running
+the pure App planner with the bundled catalog. The result carries the
+validated contribution alongside the resolved type, artifact and planned
+port. Default limits and refusal apply. The runner accepts no image,
+command, mount, route, environment or provider instructions from this
+proposal. It neither reads the proposed build output nor installs or starts
+a service.
+
+The local test plugin's `hugo` argument proposes the stock recipe's static
+Nginx frontend. Its alternate Caddy proposal exercises the same contract.
+The Hugo builder, artifact installation steps and provider lifecycle sit
+outside this projection. Discovery of app-local plugins remains metadata-only.

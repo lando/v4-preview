@@ -57,7 +57,9 @@ priv struct Descriptor { name: str, version: str, api: u64, entry: str, contribu
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
-priv struct NativeSdk { api: u64, capabilities: Vec<str>, input: str = "" }
+priv struct NativeSdk {
+    api: u64, capabilities: Vec<str>, input: str = "", result: str = "text-v1"
+}
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
@@ -326,12 +328,19 @@ pub fn has_npm_js_entry(body: str) -> bool {
 
 // API 4 remains an inert registry adapter. Execution requires an explicit,
 // capability-free native SDK contract and exactly one canonical command.
-pub fn native_sdk_v1(body: str, id: str, has_input: bool) -> bool {
-    if body.len() > 16384 { return false }
-    let .Ok(package) = try std.json.decode<Envelope>(body) else { return false }
-    let .Some(contract) = package.landoNativeSdk else { return false }
+@derive(Copy)
+pub enum NativeSdkResult { Text, StaticService }
+
+pub fn native_sdk_v1(body: str, id: str, has_input: bool) -> Option<NativeSdkResult> {
+    if body.len() > 16384 { return .None }
+    let .Ok(package) = try std.json.decode<Envelope>(body) else { return .None }
+    let .Some(contract) = package.landoNativeSdk else { return .None }
     let manifest = package.landoPlugin
     let profile = if has_input { "public-text-v1" } else { "" }
-    contract.api == 1 && contract.capabilities.is_empty() && contract.input == profile && manifest.entry == "index.js" &&
-        manifest.contributes.commands.len() == 1 && manifest.contributes.commands[0].id == id
+    if contract.api != 1 || !contract.capabilities.is_empty() || contract.input != profile ||
+        manifest.entry != "index.js" || manifest.contributes.commands.len() != 1 ||
+        manifest.contributes.commands[0].id != id { return .None }
+    if contract.result == "text-v1" { return .Some(.Text) }
+    if has_input && contract.result == "static-service-v1" { return .Some(.StaticService) }
+    .None
 }
