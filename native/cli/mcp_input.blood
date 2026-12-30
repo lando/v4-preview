@@ -1,0 +1,140 @@
+namespace lando
+
+struct McpInputError {
+    tool: str = ""
+    path: str
+    message: str
+    remediation: str
+}
+
+fn McpInputError.envelope(error: McpInputError, command: str) -> str {
+    let redact = ui.redactor([])
+    ui.json_envelope(ui.Envelope {
+        command: command.clone(), outcome: .Failure(ui.CommandFailure { error: ui.TaggedError {
+            tag: "McpToolInputError", message: redact.text(error.message), remediation: redact.text(error.remediation),
+            extra: [("toolId", .Str(redact.text(error.tool))), ("path", .Str(redact.text(error.path)))],
+        } }),
+    })
+}
+
+struct McpCall {
+    name: str
+    cwd: str
+    argv: Vec<str>
+}
+
+fn mcp_string(value: state.Json, key: str) -> str {
+    (value.get(key) ?? state.Json.Null).as_str_value() ?? ""
+}
+
+fn mcp_scalar(schema: state.Json, value: state.Json) -> Option<str> {
+    let kind = mcp_string(schema, "type")
+    match value {
+        .Str(text) => if kind == "string" { .Some(text.clone()) } else { .None },
+        .Bool(b) => if kind == "boolean" { .Some(std.json.encode(b)) } else { .None },
+        .Num(text) => {
+            if kind == "number" { return .Some(text.clone()) }
+            if kind != "integer" { return .None }
+            let minimum = (schema.get("minimum") ?? state.Json.Null).as_u64() ?? 0
+            if (value.as_u64() ?? return .None) < minimum { return .None }
+            .Some(text.clone())
+        },
+        .List(_) | .Obj(_) | .Null => .None,
+    }
+}
+
+fn bind_group(mut call: McpCall, group: str, schema: state.Json, provided: state.Json) fails { McpInputError } {
+    let tool = call.name.clone()
+    let .Obj(members) = provided else {
+        fail McpInputError { tool, path: group.clone(), message: "Tool $group must be an object.",
+            remediation: "Supply named $group as an object." }
+    }
+    let flags = group == "flags"
+    let label = if flags { "flag" } else { "argument" }
+    let declared = schema.get("properties") ?? state.Json.Obj([])
+    for field in members {
+        let key = field.key
+        if declared.get(key).is_none() {
+            fail McpInputError { tool: tool.clone(), path: "$group.$key",
+                message: "Unknown $label \"$key\" for tool $tool.",
+                remediation: "Remove \"$group.$key\"; it is not part of the tool's input schema." }
+        }
+    }
+    let .Obj(properties) = declared else { return }
+    for field in properties {
+        let key = field.key
+        let path = "$group.$key"
+        let .Some(value) = provided.get(key) else {
+            if schema.get("required") is .Some(.List(names)) && names.any({ name => name.as_str_value() == .Some(key.clone()) }) {
+                fail McpInputError { tool: tool.clone(), path: path.clone(),
+                    message: "Missing required $label \"$key\" for tool $tool.", remediation: "Provide \"$path\" in the tool call input." }
+            }
+            continue
+        }
+        let kind = mcp_string(field.value, "type")
+        let mismatch = McpInputError { tool: tool.clone(), path: path.clone(),
+            message: "Invalid type for $path on tool $tool; expected $kind.", remediation: "Provide $path as a $kind value." }
+        let scalar = field.value.get("items") ?? field.value.clone()
+        let items: Vec<state.Json> = if kind == "array" {
+            let .List(parts) = value else { fail mismatch }
+            parts.clone()
+        } else { [value.clone()] }
+        for part in items {
+            let text = mcp_scalar(scalar, part) ?? fail mismatch
+            if scalar.get("enum") is .Some(.List(options)) {
+                let choices = options.map { choice => choice.as_str_value() ?? state.encode_json(choice) }
+                if !choices.contains(text) {
+                    let allowed = std.text.join(choices, ", ")
+                    fail McpInputError { tool: tool.clone(), path: path.clone(),
+                        message: "Invalid value for $path on tool $tool; expected one of: $allowed.",
+                        remediation: "Provide $path as one of: $allowed." }
+                }
+            }
+            if text.is_empty() && scalar.get("minLength").is_some() {
+                fail McpInputError { tool: tool.clone(), path: path.clone(), message: "Empty value for $path on tool $tool.",
+                    remediation: "Provide a non-empty value for $path, or omit it." }
+            }
+            // Command arguments are never a second opportunity to select CLI options or grant consent.
+            if text.contains("\0") || (!flags && text.starts_with("-") && tool != "app:exec") ||
+                field.value.get("writeOnly") is .Some(.Bool(true)) ||
+                flags && key is "yes" | "trust" | "trust-project" | "confirm" | "force" | "fix" | "interactive" {
+                fail McpInputError { tool: tool.clone(), path: path.clone(), message: "Cannot supply $path through MCP.",
+                    remediation: "Run the command interactively from a terminal." }
+            }
+            if !flags { call.argv.push(text.clone()) }
+            else if kind != "boolean" { call.argv.push("--$key=$text") }
+            else if text == "true" { call.argv.push("--$key") }
+        }
+    }
+}
+
+fn bind_call(tool: McpTool, input: state.Json) -> McpCall needs { std.sys.Fs } fails { McpInputError } {
+    let name = tool.name
+    let bad_path = McpInputError { tool: name.clone(), path: "appPath",
+        message: "appPath for tool $name must be a string directory path.",
+        remediation: "Pass appPath as an app directory path string, or omit it to use the session directory." }
+    let .Obj(members) = input else { fail bad_path }
+    let root = std.sys.Fs.resolve(".") ?? fail bad_path
+    let cwd = root.clone()
+    for field in members {
+        let key = field.key
+        if key == "flags" || key == "args" { continue }
+        if key != "appPath" {
+            fail McpInputError { tool: name.clone(), path: key.clone(), message: "Unknown input property \"$key\" for tool $name.",
+                remediation: "Remove \"$key\"; tool input accepts only \"flags\", \"args\", and \"appPath\"." }
+        }
+        let .Str(path) = field.value else { fail bad_path }
+        if path.contains("\0") { fail bad_path }
+        cwd = if path.starts_with("/") { path.clone() } else { std.path.join(root, path) }
+    }
+    let config = name is "app:config:view" | "app:config:get"
+    let command = if config { "app:config" } else { name.clone() }
+    let call = McpCall { name: name.clone(), cwd, argv: [command, "--format=json"] }
+    if config { call.argv.push(if name == "app:config:get" { "get" } else { "view" }) }
+    let properties = (state.parse_json(tool.inputSchema.encode()) ?? fail bad_path).get("properties") ?? fail bad_path
+    for group in ["flags", "args"] {
+        if group == "args" && name == "app:exec" { call.argv.push("--") }
+        bind_group(mut call, group, properties.get(group) ?? fail bad_path, input.get(group) ?? state.Json.Obj([]))?
+    }
+    call
+}

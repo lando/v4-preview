@@ -123,27 +123,8 @@ pub struct ScanClassification {
     pub next: Option<str> = Option.None
 }
 
-fn parse_url_host(url: str) -> str {
-    let scheme_end = url.find("://") ?? return ""
-    let rest = url[scheme_end + 3..]
-    let slash = rest.find("/") ?? rest.len()
-    let host_port = rest[0..slash]
-    let colon = host_port.find(":") ?? host_port.len()
-    host_port[0..colon].clone()
-}
-
-fn parse_url_origin(url: str) -> str {
-    let scheme_end = url.find("://") ?? return url.clone()
-    let rest = url[scheme_end + 3..]
-    let slash = rest.find("/") ?? rest.len()
-    "${url[0..scheme_end]}://${rest[0..slash]}"
-}
-
-fn parse_url_path(url: str) -> str {
-    let scheme_end = url.find("://") ?? return "/"
-    let rest = url[scheme_end + 3..]
-    let slash = rest.find("/") ?? return "/"
-    rest[slash..].clone()
+fn scan_port(url: std.url.Url) -> u64 {
+    (url.port ?? if url.scheme == "https" { 443u16 } else { 80u16 }).to_u64()
 }
 
 pub fn classify_scan(observation: ScanObservation, ok_codes: Vec<u64>, url: str, idle_port: Option<u64>, published_origins: Vec<str>) -> ScanClassification {
@@ -152,7 +133,7 @@ pub fn classify_scan(observation: ScanObservation, ok_codes: Vec<u64>, url: str,
     }
     if observation.kind == "transport" {
         let reason = observation.transport_reason ?? ""
-        let host = parse_url_host(url.clone())
+        let host = match try std.url.parse(url) { .Ok(parsed) => parsed.host.clone(), .Err(_) => "" }
         if idle_port is .Some(port) && reason == "connection-refused" &&
             (host == "localhost" || host == "127.0.0.1" || host == "[::1]") {
             return ScanClassification {
@@ -193,42 +174,33 @@ pub fn classify_scan(observation: ScanObservation, ok_codes: Vec<u64>, url: str,
 
 fn classify_redirect(status: u64, location: str, url: str, published_origins: Vec<str>) -> ScanClassification {
     if location.trim().is_empty() { return ScanClassification { verdict: .AppError } }
-    let from_origin = parse_url_origin(url.clone())
-    let from_protocol = if url.starts_with("https://") { "https" } else { "http" }
-    // Resolve only the forms our settings produce: absolute http(s), or a path on the same origin.
-    let target_origin = ""
-    let target_protocol = from_protocol.clone()
-    let target_host = parse_url_host(url.clone())
-    if location.starts_with("http://") || location.starts_with("https://") {
-        target_origin = parse_url_origin(location.clone())
-        target_protocol = if location.starts_with("https://") { "https" } else { "http" }
-        target_host = parse_url_host(location.clone())
-    } else {
-        target_origin = from_origin.clone()
-    }
-    if target_protocol != "http" && target_protocol != "https" {
+    let from = std.url.parse(url) ?? return ScanClassification { verdict: .AppError }
+    let target = std.url.resolve(url, location.trim()) ?? return ScanClassification { verdict: .AppError }
+    if target.scheme != "http" && target.scheme != "https" {
         return ScanClassification { verdict: .AppError, detail: "${status} redirects to a non-HTTP URL" }
     }
+    let from_origin = connection_url(from.host, scan_port(from), from.scheme, "")
+    let target_origin = connection_url(target.host, scan_port(target), target.scheme, "")
+    let path = if target.path.is_empty() { "/" } else { target.path.clone() }
+    if target.query is .Some(q) { path.push("?$q") }
+    if target.fragment is .Some(f) { path.push("#$f") }
     if target_origin == from_origin {
-        let path = if location.starts_with("http") { parse_url_path(location) } else { location.clone() }
         return ScanClassification { verdict: .Ready, detail: "${status} → ${path}" }
     }
-    if target_host != parse_url_host(url.clone()) {
-        return ScanClassification { verdict: .AppError, detail: "${status} redirects to another host: ${location}" }
+    let shown = "$target_origin$path"
+    if lower_ascii(target.host) != lower_ascii(from.host) {
+        return ScanClassification { verdict: .AppError, detail: "${status} redirects to another host: $shown" }
     }
-    if from_protocol == "http" && target_protocol == "https" && published_origins.contains(target_origin.clone()) {
-        return ScanClassification { verdict: .Ready, detail: "${status} → ${location}" }
+    if from.scheme == "http" && target.scheme == "https" && published_origins.contains(target_origin) {
+        return ScanClassification { verdict: .Ready, detail: "${status} → $shown" }
     }
-    ScanClassification { verdict: .AppError, detail: "${status} redirects to ${location} with a different origin; configure your app's base URL to match ${from_origin}" }
+    let difference = if target.scheme == from.scheme { "port" } else if scan_port(target) == scan_port(from) { "scheme" } else { "scheme and port" }
+    ScanClassification { verdict: .AppError, detail: "${status} redirects to $shown with a different $difference; configure your app's base URL to match ${from_origin}" }
 }
 
 pub struct HttpProbe {
     pub status: u64 = 0
     pub headers: Vec<(str, str)> = []
-}
-
-pub service UrlProbe {
-    fn get(url: str, user_agent: str) -> Result<HttpProbe, str>;
 }
 
 pub fn scan_url_verdict(probe: Result<HttpProbe, str>, ok_codes: Vec<u64>, url: str, idle_port: Option<u64>, published_origins: Vec<str>) -> ScanClassification {
@@ -245,7 +217,7 @@ pub fn scan_url_verdict(probe: Result<HttpProbe, str>, ok_codes: Vec<u64>, url: 
         .Err(message) => {
             let reason = if message.contains("refused") { "connection-refused" }
                 else if message.contains("timeout") || message.contains("timed out") { "timeout" }
-                else { "transport" }
+                else { message.clone() }
             classify_scan(ScanObservation { kind: "transport", transport_reason: Option.Some(reason) }, ok_codes, url, idle_port, published_origins)
         },
     }
