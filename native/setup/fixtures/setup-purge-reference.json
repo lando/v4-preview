@@ -1,0 +1,11 @@
+{
+  "setup": {"ok": true, "dryRun": false, "providerId": "lando", "fileSyncStatus": "satisfied", "hostChanges": []},
+  "smoke": {"ok": true, "dryRun": false, "providerId": "lando", "fileSyncStatus": "satisfied", "hostChanges": []},
+  "readiness": {
+    "status": "ready",
+    "providerId": "lando",
+    "steps": {"provider": "satisfied", "ca": "skipped", "proxy": "skipped", "shell": "skipped", "file-sync": "satisfied"}
+  },
+  "uninstall": {"ok": true, "mode": "keep-data", "runtime-service": "skipped", "user-data-root": "skipped", "user-cache-root": "skipped"},
+  "purge": {"ok": true, "mode": "purge", "runtime-service": "completed", "user-data-root": "completed", "user-cache-root": "completed"}
+}

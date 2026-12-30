@@ -93,7 +93,7 @@ describe("reservedToolingNameConflict", () => {
     // Then
     expect(conflict).toMatchObject({
       claimedBy: "tooling task run",
-      remediation: "Rename tooling task run; run belongs to apps:scratch:run.",
+      remediation: "Rename tooling task run; Lando reserves run for apps:scratch:run.",
     });
   });
 });

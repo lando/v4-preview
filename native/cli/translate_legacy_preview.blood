@@ -173,7 +173,8 @@ fn plan_legacy_preview(root: str, sources: Vec<landofile.TranslationSource>) -> 
     .Ready(TranslatePlan { targets, diagnostics, deletions })
 }
 
-fn show_legacy_preview(id: str, inv: Invocation, path: str, sources: Vec<landofile.TranslationSource>, plan: TranslatePlan) -> support.Response {
+fn show_translation_preview(id: str, inv: Invocation, path: str, sources: Vec<landofile.TranslationSource>,
+    plan: TranslatePlan, translator: str) -> support.Response {
     let content = if plan.targets.len() == 1 { plan.targets[0].content.clone() } else {
         std.text.join(["# ${target.path}\n${target.content.trim_end()}" for target in plan.targets], "\n\n")
     }
@@ -187,7 +188,7 @@ fn show_legacy_preview(id: str, inv: Invocation, path: str, sources: Vec<landofi
     out.begin_object()
     out.field_str("mode", "preview")
     out.field_str("inputPath", path)
-    out.field_str("translator", "lando3")
+    out.field_str("translator", translator)
     out.field_str("target", "lando4")
     out.field("files", [source.name.clone() for source in sources])
     out.field_str("content", content)

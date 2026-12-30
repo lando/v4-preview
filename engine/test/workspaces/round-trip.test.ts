@@ -37,7 +37,7 @@ const local = (settings?: Parameters<typeof fixture>[0]) =>
       const status = yield* client.status(workspaceId, (query) => reader.status({ ...query, origin }));
       return { client, status };
     });
-    return { open, recover, dispatch, unavailable, effects };
+    return { open, recover, dispatch, unavailable, effects, setBudget: target.setBudget };
   });
 
 const lostReceipt = Effect.fnUntraced(function* (method: "create" | "remove", error: WorkspaceMutationError) {
@@ -110,7 +110,8 @@ test("lost create and remove replies recover across client restarts without repe
 
 test("status on a lost budget refusal frees the pending name for a smaller create", () =>
   Effect.gen(function* () {
-    const { open, recover, dispatch, effects } = yield* local();
+    const { open, recover, dispatch, effects, setBudget } = yield* local();
+    yield* setBudget({ cpus: 4, memoryBytes: 16 * 1024 ** 3 });
     const client = yield* open;
     const error = yield* Effect.flip(
       client.mutate({ ...create, cpus: 8 }, (intent) =>

@@ -201,7 +201,10 @@ export const precheckEligibility = (
   switch (intent.method) {
     case "start":
       if (workspace.state === "running") return undefined;
-      return workspace.state === "stopped" && workspace.checkout !== undefined ? undefined : invalidState;
+      return (workspace.state === "stopped" || workspace.state === "partial") &&
+        workspace.checkout !== undefined
+        ? undefined
+        : invalidState;
     case "stop":
       return workspace.state === "stopped" || workspace.state === "running" || workspace.state === "partial"
         ? undefined

@@ -57,6 +57,7 @@ export interface ServiceSeedInput {
    */
   readonly unavailableSites?: readonly PlanningUnavailableSite[];
   readonly mode?: "diagnostic";
+  readonly includeHostProxy: boolean;
 }
 
 const skippedServiceDefinition = (provenance: LandofileProvenance | undefined, name: string) => {

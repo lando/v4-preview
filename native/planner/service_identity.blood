@@ -109,6 +109,7 @@ fn resolve_project_user(ctx: PlannerContext, draft: ServiceDraft) -> std.Result<
     if draft.config.project_user is .Some(.Str { value }) {
         candidate = .Some(authored_project_user(draft, value)?)
     }
+    if ctx.global { return .Ok(no_project_user(.NotApplicable, explicit, "The project user applies only to user apps.")) }
     if draft.app_mount is .None {
         return .Ok(no_project_user(.NotApplicable, explicit,
             "The service does not mount the app source, so it has no host content to own."))
@@ -143,6 +144,10 @@ fn resolve_project_user(ctx: PlannerContext, draft: ServiceDraft) -> std.Result<
             "No non-root project user could be resolved for this service type${named}."))
     }
     if ctx.capabilities.project_user_mapping != "userns-keep-id" {
+        if !explicit {
+            return .Ok(no_project_user(.ProviderUnsupported, false,
+                "Provider ${ctx.provider} does not map one container id to the host user, so the service keeps the container default identity."))
+        }
         return .Err(unsupported_issue("project user mapping ${ctx.capabilities.project_user_mapping}",
             "Use a provider that maps one container id to the host user."))
     }

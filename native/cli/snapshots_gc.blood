@@ -18,7 +18,8 @@ priv struct SnapshotReport {
     prune: bool
 }
 
-priv fn snapshot_failure(inv: Invocation, report: SnapshotReport, provider: str, why: str) -> support.Response {
+priv fn snapshot_failure(inv: Invocation, report: SnapshotReport, provider: str, why: str) -> support.Response
+    needs { std.sys.Env, std.sys.Fs } {
     let action = if report.prune { "clean" } else { "check" }
     let suffix = if report.prune { " Removed ${report.removedCount} before the failure." } else { "" }
     maintenance_error(inv, ui.TaggedError { tag: "DataTransferError", operation: .Some("snapshotGc"),

@@ -1,0 +1,139 @@
+namespace globaltool
+
+fn host_from_os(os: str) -> state.Host {
+    match os {
+        "darwin" => .Darwin,
+        "win32" => .Win32,
+        "wsl" => .Wsl,
+        _ => .Linux,
+    }
+}
+
+layer Progress: provider_runtime.ImageProgress needs { std.sys.Stdio } {
+    fn image(service: str, stage: provider_runtime.ImageStage) -> () {
+        match stage {
+            .Pulling => std.sys.Stdio.eprintln("pulling $service"),
+            .Building => std.sys.Stdio.eprintln("building $service"),
+            .Ready => {},
+        }
+    }
+}
+
+/// `globaltool ensure SERVICE...` starts global services on this installation.
+/// Anything else reads one planning request from stdin.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, state.StateHost,
+        engineapi.UnixConnector.Live, helper_payload.EmbeddedPayload, Progress } {
+        let args = std.os.args()
+        if args.len() > 0 && args[0] == "ensure" { return ensure(args.slice(1, args.len())) }
+        run()
+    }
+}
+
+fn ensure(services: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Poll, std.os.Libc, std.sys.Stdio,
+        engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+    let env = state.Env.from_process()
+    let host = state.current_host()
+    let paths = match state.roots_from_env(host, env) {
+        .Ok(roots) => state.paths_for(roots, host),
+        .Err(error) => { std.sys.Stdio.eprintln(error.message); return 2 },
+    }
+    match try globalapp.ensure_global_services(globalapp.runtime_ensure_context(paths, env, env.get("LANDO_CORE_VERSION") ?? "4.0.0-dev+native"), services) {
+        .Ok(done) => {
+            for service in done.services { if (try std.sys.Stdio.write_out("${service.name} ${change_name(service.change)}\n")) is .Err(_) { return 1 } }
+            for warning in done.warnings { std.sys.Stdio.eprintln("${warning.code}: ${warning.message}") }
+            0
+        },
+        .Err(error) => { std.sys.Stdio.eprintln(globalapp.error_json(error)); 1 },
+    }
+}
+
+fn change_name(change: provider_runtime.EnsuredChange) -> str {
+    match change { .Kept => "kept", .Started => "started", .Created => "created", .Replaced => "replaced" }
+}
+
+fn run() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
+    try {
+        let raw = std.sys.Stdio.read_all_bytes(1_048_576)?.to_str()?
+        let input = match try std.json.decode<globalapp.PlanRequestInput>(raw) {
+            .Ok(value) => value,
+            .Err(_) => {
+                std.sys.Stdio.eprintln("{\"_tag\":\"GlobalAppError\",\"message\":\"Invalid global app request.\",\"remediation\":\"Fix the request payload.\"}")
+                return 2u8
+            },
+        }
+        if input.action == "render" {
+            let policy_path = "${input.conf_root}/global.config.yml"
+            let policy = match globalapp.read_policy(policy_path.clone()) {
+                .Ok(value) => value,
+                .Err(err) => {
+                    std.sys.Stdio.eprintln(globalapp.error_json(err))
+                    return 1u8
+                },
+            }
+            let capabilities = match input.capabilities {
+                .Some(value) => value,
+                .None => planner.Capabilities {},
+            }
+            let resolved = globalapp.resolve_global_services(policy, capabilities, input.data_root.clone(), input.home.clone())
+            std.sys.Stdio.write_out(globalapp.render_global_dist(resolved.composable))?
+            return 0u8
+        }
+        if input.action == "install" {
+            match globalapp.install_global(input) {
+                .Ok(result) => {
+                    std.sys.Stdio.write_out("${globalapp.install_result_json(result)}\n")?
+                    return 0u8
+                },
+                .Err(err) => {
+                    std.sys.Stdio.eprintln(globalapp.error_json(err))
+                    return 1u8
+                },
+            }
+        }
+        if input.action == "placement" {
+            let ctx = globalapp.PlacementContext {
+                root: input.root.clone(),
+                data_root: input.data_root.clone(),
+                conf_root: input.conf_root.clone(),
+                host: host_from_os(input.host.os.clone()),
+                env: state.Env.from_process(),
+            }
+            let outcome = if input.query == "create" { globalapp.global_create_provider_id(ctx) } else { globalapp.global_observe_provider_id(ctx) }
+            match outcome {
+                .Ok(provider) => {
+                    std.sys.Stdio.write_out("{\"providerId\":${std.json.encode(provider)}}\n")?
+                    return 0u8
+                },
+                .Err(err) => {
+                    std.sys.Stdio.eprintln(globalapp.error_json(err))
+                    return 1u8
+                },
+            }
+        }
+        if input.action == "plan" {
+            match globalapp.build_global_plan(input) {
+                .Ok(result) => {
+                    std.sys.Stdio.write_out(result.plan_json)?
+                    return 0u8
+                },
+                .Err(err) => {
+                    std.sys.Stdio.eprintln(globalapp.error_json(err))
+                    return 1u8
+                },
+            }
+        }
+        std.sys.Stdio.eprintln("{\"_tag\":\"GlobalAppError\",\"message\":\"Unsupported global app action.\",\"remediation\":\"Use a supported action.\"}")
+        2u8
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("{\"_tag\":\"InputError\",\"message\":\"Check input and output accessibility.\"}")
+            2u8
+        },
+        _ => {
+            std.sys.Stdio.eprintln("{\"_tag\":\"GlobalAppError\",\"message\":\"Unable to plan the global app.\",\"remediation\":\"Fix the global app configuration and retry.\"}")
+            2u8
+        },
+    }
+}

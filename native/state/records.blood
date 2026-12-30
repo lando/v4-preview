@@ -141,6 +141,19 @@ pub fn readiness_path(paths: Paths) -> str {
     join_for(.Linux, [paths.roots.user_data_root.clone(), "setup", "readiness.json"])
 }
 
+pub fn host_change_receipts_bucket(paths: Paths) -> Bucket {
+    let key = "host-changes/receipts"
+    let file = join_for(paths.host, [paths.roots.user_data_root.clone(), key.clone()])
+    let bucket = make_bucket(file, key, 1, .Json, .Some(0o600), true, .Fail, .Fail, false)
+    bucket.spec.require_consent_owner = true
+    bucket
+}
+
+pub fn read_host_change_receipts(bucket: Bucket) -> Result<Option<Json>, StoreError>
+    needs { std.sys.Fs, std.sys.Clock, StateHost } {
+    read_unlocked(bucket)
+}
+
 pub fn setup_state_path(paths: Paths) -> str {
     join_for(.Linux, [paths.roots.user_data_root.clone(), "providers", "provider-lando", "setup-state.json"])
 }
@@ -157,6 +170,25 @@ pub fn with_provider_launch_lock<R>(paths: Paths, use: () -> R) -> Result<R, Loc
     }
     let options = LockOptions { wait: .Operation, timeout_ms: .Some(operation_timeout_ms()) }
     let handle = match lock_acquire_simple(LockLocation.Sentinel { path: provider_launch_sentinel(paths) }, owner, options) {
+        .Ok(handle) => handle,
+        .Err(error) => return .Err(error),
+    }
+    let result = use()
+    handle.release()
+    .Ok(result)
+}
+
+/// Held only while the router joins and leaves app networks. Nothing else may
+/// be locked inside it.
+pub fn with_router_network_lock<R>(paths: Paths, use: () -> R) -> Result<R, LockError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, StateHost } {
+    let owner = LockOwner {
+        token: "router-networks-${std.sys.Process.pid()}-${now_ms()}",
+        resource: "router app-network membership",
+    }
+    let sentinel = join_for(.Linux, [paths.roots.user_data_root.clone(), "operation-locks", "router-app-networks.lck"])
+    let options = LockOptions { wait: .Operation, timeout_ms: .Some(operation_timeout_ms()) }
+    let handle = match lock_acquire_simple(LockLocation.Sentinel { path: sentinel }, owner, options) {
         .Ok(handle) => handle,
         .Err(error) => return .Err(error),
     }

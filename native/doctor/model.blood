@@ -90,6 +90,8 @@ pub struct Report {
     pub skipped: Vec<Skip> = []
     pub summary: Summary = Summary { checks: 0, passed: 0, warned: 0, failed: 0, self_failed: 0 }
     pub page: Option<Page> = .None
+    pub section_times: Vec<(str, u64)> = []
+    pub elapsed_ms: u64 = 0
 }
 
 pub struct Completion {

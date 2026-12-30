@@ -1,9 +1,9 @@
 namespace doctor
 
-fn router_runtime_state(paths: state.Paths, runtime: Observation<provider_runtime.CheckedEngine>) -> Observation<str>
-    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+fn router_runtime_state(paths: state.Paths, runtime: Observation<provider_runtime.CheckedEngine>, version: str) -> Observation<str>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let engine = match runtime {
-        .Observed(engine) => engine,
+        .Observed(engine) => engine.clone(),
         .Absent => return .Absent,
         .NotPorted(reason) => return .NotPorted(reason.clone()),
     }
@@ -15,6 +15,17 @@ fn router_runtime_state(paths: state.Paths, runtime: Observation<provider_runtim
     }
     let lines = marker.trim().split("\n")
     if lines.len() != 2 || !lines[0].starts_with("http://") || !lines[1].starts_with("https://") { return .Observed("stopped") }
+    let .Ok(record) = try provider_runtime.read_applied_plan(paths, "lando", "global") else {
+        return .NotPorted("The global app's applied plan could not be verified.")
+    }
+    if record is .Some(plan) {
+        let .Ok(placed) = try ops.connect_engine(provider_runtime.EngineSelection {
+            paths: paths.clone(), core_version: version.clone(), placement: .Recorded { plan },
+        }, .{ deadline_ms: 1500 }) else {
+            return .NotPorted("The global app's applied engine could not be verified.")
+        }
+        engine = move placed
+    }
     let .Ok(rows) = try provider_runtime.observe(engine, provider_runtime.ObserveTarget {
         app: "global", app_root: .Some(paths.global_app_root.clone()), data_root: .Some(paths.roots.user_data_root.clone()),
         service: .Some("traefik"),
@@ -43,17 +54,22 @@ fn router_acquisition_context(paths: state.Paths, running: bool) -> Vec<(str, Co
     context
 }
 
-fn managed_ssh_facts(paths: state.Paths, runtime: Observation<provider_runtime.CheckedEngine>, fix: bool) -> Observation<SshFacts>
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, state.StateHost, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
-    let engine = match runtime {
+fn managed_ssh_facts(paths: state.Paths, runtime: Observation<provider_runtime.CheckedEngine>, fix: bool, version: str) -> Observation<SshFacts>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, state.StateHost, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    match runtime {
         .Absent => return .Absent,
         .NotPorted(reason) => return .NotPorted(reason.clone()),
-        .Observed(engine) => engine,
+        .Observed(_) => {},
     }
     let .Ok(record) = try provider_runtime.read_applied_plan(paths, "lando", "global") else {
         return .NotPorted("The global app's applied plan could not be verified.")
     }
     let .Some(record) = record else { return .Absent }
+    let .Ok(engine) = try ops.connect_engine(provider_runtime.EngineSelection {
+        paths: paths.clone(), core_version: version.clone(), placement: .Recorded { plan: record.clone() },
+    }, .{ deadline_ms: 1500 }) else {
+        return .NotPorted("The global app's applied engine could not be verified.")
+    }
     let .Some(sidecar) = record.services.lookup("ssh-agent") else { return .Absent }
     let facts = SshFacts { fix }
     for mount in sidecar.mounts {

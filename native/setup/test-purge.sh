@@ -71,6 +71,9 @@ for mode in ${PURGE_CASES:-running destroyed} ${reference:+ssh}; do
     private=$(jq -er '.env.XDG_RUNTIME_DIR' "$dir/runtime/run/podman.pid.launch.json")
     mkdir "$dir/extra"
     echo remove >"$dir/extra/file"
+    # Keep the data-removal window open long enough to interrupt even when
+    # the scheduler lets the child run through the final cache unlink.
+    if [[ $mode == data ]]; then touch "$dir/extra"/file-{1..512}; fi
     ln -s "$other/$data" "$dir/planted"
     if [[ $mode == destroyed ]]; then run "$home" destroy --yes >"$home/destroy"; fi
     run "$home" uninstall --purge --dry-run >"$home/preview"

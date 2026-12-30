@@ -32,8 +32,12 @@ priv fn fold_sections(root: str, omit_local: bool) -> Vec<FoldSection>
     sections
 }
 
-priv fn fold_failure(json: bool, message: str) -> support.Response {
-    if !json { return support.failure(message, 2) }
+priv fn fold_failure(inv: Invocation, message: str) -> support.Response {
+    if inv.format != "json" {
+        return text_failure(inv, ui.Report { command_id: "experimental:config:fold", usage: true,
+            primary: ui.Failure { code: "ConfigFoldError", body: message.clone(),
+                remediation: "Pass a readable directory containing synthetic YAML fixtures." } }, 2)
+    }
     let error = "{\"_tag\":\"ConfigFoldError\",\"message\":${std.json.encode(message)}}"
     support.Response { text: support.envelope("experimental:config:fold", false, error), status: 2 }
 }
@@ -47,11 +51,11 @@ fn fold(inv: Invocation) -> support.Response needs { std.sys.Fs } {
     let args = inv.rest
     if args.is_empty() || args.len() > 2 || args[0].is_empty() || args[0].starts_with("-") ||
        (args.len() == 2 && args[1] != "--no-local-overrides") {
-        return fold_failure(json, "Usage: lando experimental:config:fold DIRECTORY [--no-local-overrides]")
+        return fold_failure(inv, "Usage: lando experimental:config:fold DIRECTORY [--no-local-overrides]")
     }
     let sections = try { fold_sections(args[0], args.len() == 2)? } catch {
-        std.sys.IoError { .. } => return fold_failure(json, "Cannot read synthetic YAML fixture."),
-        config.Diagnostic { .. } => return fold_failure(json, "Cannot fold synthetic YAML fixture."),
+        std.sys.IoError { .. } => return fold_failure(inv, "Cannot read synthetic YAML fixture."),
+        config.Diagnostic { .. } => return fold_failure(inv, "Cannot fold synthetic YAML fixture."),
     }
     if json {
         let result = "{\"diagnosticOnly\":true,\"schemaValidated\":false,\"sections\":${std.json.encode(sections)}}"

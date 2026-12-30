@@ -1,3 +1,6 @@
+import { spyOn } from "bun:test";
+import * as fs from "node:fs/promises";
+import { basename } from "node:path";
 import { createWorkspaceRepository } from "@lando/git/workspace-repository";
 import { pinGitWorktree } from "@lando/git/worktree-pin";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -5,9 +8,18 @@ import { Effect } from "effect";
 import { makeInertGitHost } from "../src/inert-git.ts";
 import { hostGitRunner } from "./support.ts";
 
-const [root, stage, home, path, commit, token] = process.argv.slice(2);
+const [root, stage, home, path, commit, token, mode] = process.argv.slice(2);
 if (!root || !stage || !home || !path || !commit || !token)
   throw new Error("Expected workspace creation arguments");
+
+if (mode === "fallback") {
+  const originalRename = fs.rename;
+  spyOn(fs, "rename").mockImplementation(async (from, to) => {
+    if (basename(String(to)).startsWith(".lando-"))
+      throw Object.assign(new Error("simulated cross-device probe"), { code: "EXDEV" });
+    return originalRename(from, to);
+  });
+}
 
 const runner = hostGitRunner();
 

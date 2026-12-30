@@ -57,7 +57,7 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
     if (id == "app:info" || id == "apps:list") && !input.positionals.is_empty() {
         return argument_error(id, if id == "app:info" { "info" } else { "list" }, input.positionals[0], inv)
     }
-    if id != "app:exec" && id != "db:export" && !input.positionals.is_empty() { return not_ported(id, "An argument", inv) }
+    if !(id is "app:exec" | "db:export" | "db:import") && !input.positionals.is_empty() { return not_ported(id, "An argument", inv) }
     let request = ops.Request {
         version: version(), consent: approval_consent(inv),
         services: if id == "app:info" { [] } else { input.values("service") },
@@ -90,9 +90,14 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
                 if activating || observer.is_some() {
                     PluginBudget.pause_for_lifecycle()
                 }
-                let planned = plugin_trust_input(document, project) catch { error => return plugin_failure(id, inv, error) }
-                request.planned = .Some((pin, planned))
+                match try plugin_trust_input(document, project) {
+                    .Ok(planned) => { request.planned = .Some((pin.clone(), planned.clone())) },
+                    .Err(_) if id is "app:stop" | "app:destroy" => {},
+                    .Err(error) => return plugin_failure(id, inv, error),
+                }
             },
+            // A revoked or broken plugin must not keep an app from being stopped.
+            .Err(_) if id is "app:stop" | "app:destroy" => {},
             .Err(error) => return plugin_failure(id, inv, error),
         }
     }
@@ -133,6 +138,7 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
         },
         "app:exec" => executed(id, request, input, inv),
         "db:export" => exported_database(request, input, inv),
+        "db:import" => imported_database(request, input, inv),
         "db:snapshot" => snapshot_database(request, input, inv),
         "db:snapshots" => listed_database_snapshots(request, input, inv),
         _ => match try ops.list(request, ops.ListFilter {
@@ -162,7 +168,7 @@ fn preview_conflict(id: str, inv: Invocation) -> support.Response {
     let report = ui.Report { command_id: id.clone(), usage: true, primary: ui.Failure { code: "CommandInputValidationError", body: message, remediation,
         extra: [ui.Detail { key: "target", value: id.clone() }, ui.Detail { key: "field", value: "trust-project" },
             ui.Detail { key: "kind", value: "flag" }, ui.Detail { key: "reason", value: "conflict" }] } }
-    support.failure(ui.plain_report(report), 2)
+    text_failure(inv, report, 2)
 }
 
 /// Run a command in a service and leave with its exit code.

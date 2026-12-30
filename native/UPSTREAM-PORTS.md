@@ -12,6 +12,25 @@ recorded executable path containing a `..` component, even if it resolves back
 to the expected directory, and a world-writable install record. Neither is
 trusted as proof of ownership. Both the executable and record stay in place.
 
+Native system-trust setup records the public anchor's path and digest before
+the first privileged write, including when it just created the root. The
+version-1 reference receipt stays readable while applying; its transient
+`completedStep` fact is removed when the receipt settles. This preserves
+ownership evidence even when setup is killed before it can settle the receipt.
+
+Native `uninstall --purge --undo` preserves the receipt and data root when a
+selected host change has no matching path and digest, rather than reporting
+manual cleanup and dropping the only evidence. It uses built-in commands for
+system trust, cgroup delegation, and lingering instead of executing argv from
+a persisted file. Other recorded owners remain manual; no commands from their
+records are run.
+
+The stored setup-to-purge comparison uses the managed runtime, the
+checksum-verified native source cache, and an Alpine `3.20.3` image archive
+under `LANDO_SETUP_MIRROR`. Both host privilege tools are fakes. The
+comparison covers five normalized reference results, not every uninstall row.
+It skips Traefik and the SSH agent on both sides.
+
 Native deliberately does not include Bun. `meta:bun` and `meta:x` refuse
 instead of starting another runtime. Run `bun` or `bun x` directly.
 
@@ -126,6 +145,17 @@ documents, not that the raw volume hash stays unchanged.
 Native masks `x-data.pin` and `x-data.pwd` in `app:config` **resolved**, **raw**
 and **merged** views. The current TypeScript CLI prints their values. Names
 such as `pinned` and `pwdless` are not masked.
+
+Native starts global services one selection at a time and keeps the applied
+record's entries of every service it did not select. The TypeScript CLI drops
+the entries of siblings that are stopped or gone, which loses the record of
+what they ran as.
+
+When no router port is free, native reports the ports it tried and why each one
+failed, but does not name the program that holds them.
+
+A global `.lando.yml` with `events` is refused by name when a command starts
+global services, because native does not run global events.
 
 Native creates new authored Landofiles at `0600` because local overlays can
 contain secrets. The reference uses `0644` under umask `022`. Both preserve the

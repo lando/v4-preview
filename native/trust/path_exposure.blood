@@ -111,6 +111,7 @@ fn path_uses(input: ProjectInput) -> Vec<PathUse> {
         env_files(input, value, key_path(["serviceDefaults", "env_file"]), mut out)
     }
     for name in input.plan.services.keys_view() {
+        if input.generated.contains(name) { continue }
         let .Some(service) = input.plan.services.get_view(name) else { continue }
         let authored = source.get_path(["services", name.clone()]) ?? state.Json.Null
         if authored.get("env_file") is .Some(value) {

@@ -2,8 +2,10 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import subprocess
 from tempfile import TemporaryFile
 from threading import Thread
@@ -11,6 +13,37 @@ from typing import TypedDict
 
 from request_engine import Engine
 from request_trace import Request
+
+
+@dataclass(frozen=True, slots=True)
+class PinnedFile:
+    name: str
+    digest: str
+
+    def seed(self, cache: Path, host: Path, *, reference: bool) -> bool:
+        if not re.fullmatch(r"[0-9a-f]{64}", self.digest):
+            return False
+        source = cache / self.digest
+        try:
+            metadata = (source / "entry.json").read_bytes()
+            record = json.loads(metadata)
+            data = (source / "tree" / "file").read_bytes()
+        except (FileNotFoundError, json.JSONDecodeError):
+            return False
+        if not isinstance(record, dict) or (record.get("kind"), record.get("id")) != ("file", self.digest):
+            return False
+        if sha256(data).hexdigest() != self.digest:
+            return False
+        if reference:
+            target = host / "data" / "cache" / "sources" / "file" / self.digest
+            (target / "tree").mkdir(parents=True, exist_ok=True)
+            (target / "tree" / "file").write_bytes(data)
+            (target / "entry.json").write_bytes(metadata)
+        else:
+            target = host / "acquisitions"
+            target.mkdir(exist_ok=True)
+            (target / self.digest).write_bytes(data)
+        return True
 
 
 class ProcessResult(TypedDict):

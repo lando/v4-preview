@@ -1,0 +1,92 @@
+namespace setup
+
+@derive(std.Json)
+struct HostReceipt {
+    id: str,
+    owner: str,
+    summary: str,
+    phase: str,
+    startedAt: str,
+    @std.Json(omit_empty) appliedAt: Option<str> = .None,
+    @std.Json(omit_empty) attempt: Option<str> = .None,
+    facts: Map<str, str>,
+    undo: TrustUndo,
+}
+
+fn receipt_store_error(message: str) -> state.StoreError {
+    state.StoreError { path: "host-changes/receipts", reason: "ownership", message: message.clone(),
+        remediation: "Review the recorded host changes with `lando uninstall --dry-run`.",
+        stored_version: 1, supported_version: 1 }
+}
+
+fn receipt_rows(current: Option<state.Json>) -> Result<Vec<state.Json>, state.StoreError> {
+    match current {
+        .None => .Ok([]),
+        .Some(.List(rows)) => .Ok(rows.clone()),
+        .Some(_) => .Err(receipt_store_error("The host-change receipt file is not a list.")),
+    }
+}
+
+fn receipt_id(row: state.Json) -> Option<str> { row.get("id").and_then({ move id => id.as_str_value() }) }
+
+fn receipt_entry(bucket: state.Bucket, id: str) -> Result<Option<state.Json>, Failure>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let result = state.read_host_change_receipts(bucket).and_then({ move current => receipt_rows(current) })
+    match result {
+        .Ok(rows) => {
+            for row in rows {
+                if receipt_id(row) == .Some(id.clone()) { return .Ok(.Some(row.clone())) }
+            }
+            .Ok(.None)
+        },
+        .Err(error) => .Err(file_owner_failure(error)),
+    }
+}
+
+fn receipt_replace(bucket: state.Bucket, id: str, expected: Option<state.Json>, next: Option<state.Json>)
+    -> Result<(), Failure> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let result = bucket.update({ current =>
+        let rows = receipt_rows(current)?
+        let kept = Vec.new<state.Json>()
+        let found: Option<state.Json> = .None
+        for row in rows {
+            if receipt_id(row) == .Some(id.clone()) {
+                if found.is_some() { return .Err(receipt_store_error("Duplicate host-change receipts.")) }
+                found = .Some(row.clone())
+            } else { kept.push(row.clone()) }
+        }
+        if found != expected { return .Err(receipt_store_error("The host-change receipt changed during this operation.")) }
+        if next is .Some(row) { kept.push(row.clone()) }
+        if kept.is_empty() { .Ok(.Remove) }
+        else { .Ok(.Set(.List(kept))) }
+    })
+    match result { .Ok(_) => .Ok(()), .Err(error) => .Err(file_owner_failure(error)) }
+}
+
+fn receipt_write(bucket: state.Bucket, expected: Option<state.Json>, receipt: HostReceipt)
+    -> Result<state.Json, Failure> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let row = state.parse_json(std.json.encode(receipt)) ?? return .Err(trust_failure("Could not encode the host-change receipt."))
+    receipt_replace(bucket, receipt.id, expected, .Some(row.clone()))?
+    .Ok(row)
+}
+
+fn new_host_attempt() -> Result<str, Failure> needs { std.sys.Random } {
+    match try std.Uuid.v4() {
+        .Ok(nonce) => .Ok(nonce.text()),
+        .Err(_) => .Err(trust_failure("Could not start a host-change attempt.")),
+    }
+}
+
+fn host_change_cancelled(fd: i32) -> bool needs { std.sys.Poll } {
+    if fd < 0 { return false }
+    let .Ok(poller) = try std.sys.Poll.open() else { return true }
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+    if (try std.sys.Poll.register(mut poller, fd, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))).is_err() {
+        return true
+    }
+    let events = Vec.new<std.sys.PollEvent>()
+    match try std.sys.Poll.wait(mut poller, mut events, .Some(0)) {
+        .Ok(count) => count != 0 || poller.was_interrupted(),
+        .Err(_) => true,
+    }
+}

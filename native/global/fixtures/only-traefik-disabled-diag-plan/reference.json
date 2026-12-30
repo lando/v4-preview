@@ -1,0 +1,9 @@
+{
+  "ok": false,
+  "error": {
+    "_tag": "GlobalAppError",
+    "message": "Global service traefik requires unavailable service(s): traefik-diagnostics.",
+    "operation": "resolution",
+    "remediation": "Enable or provide the required services, change the authored dependencies, or disable traefik."
+  }
+}

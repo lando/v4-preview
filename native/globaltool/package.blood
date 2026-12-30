@@ -1,0 +1,17 @@
+Package {
+    name: "globaltool"
+    entry: "globaltool.main"
+    caps: [.Fs, .Env, .Stdio, .Clock, .Process, .Net, .Random, .Tty]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "globalapp", caps: [.Fs, .Env, .Stdio, .Clock, .Process, .Net, .Random], allow_ffi: true },
+        Dep { name: "plan", caps: [] },
+        Dep { name: "planner", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true },
+        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true },
+        Dep { name: "engineapi", caps: [.Net] },
+        Dep { name: "fetch", caps: [], allow_ffi: true },
+        Dep { name: "helper-payload", caps: [], allow_ffi: true },
+        Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random, .Clock, .Env, .Process], allow_ffi: true },
+        Dep { name: "router", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true },
+    ]
+}

@@ -1,0 +1,345 @@
+namespace globalapp
+
+pub struct PlacementContext {
+    pub root: str,
+    pub data_root: str,
+    pub conf_root: str,
+    pub host: state.Host,
+    pub env: state.Env,
+    pub setup_override: Option<str> = Option.None,
+}
+
+pub struct HostSelection {
+    pub provider_id: str,
+    pub source: str,
+}
+
+pub struct PlacementResult {
+    pub desired: str,
+    pub selection_source: str,
+    pub realized: Option<str>,
+    pub plan: Option<plan.AppliedAppPlan>,
+}
+
+pub fn placement_context(paths: state.Paths, env: state.Env) -> PlacementContext {
+    PlacementContext {
+        root: paths.global_app_root.clone(),
+        data_root: paths.roots.user_data_root.clone(),
+        conf_root: paths.roots.user_conf_root.clone(),
+        host: paths.host,
+        env: env.clone(),
+    }
+}
+
+pub fn placement_paths(ctx: PlacementContext) -> state.Paths {
+    state.paths_for(state.Roots {
+        user_conf_root: ctx.conf_root.clone(),
+        user_cache_root: "${ctx.data_root}/cache".clone(),
+        user_data_root: ctx.data_root.clone(),
+        system_plugin_root: "",
+    }, ctx.host)
+}
+
+fn host_from_os(os: str) -> state.Host {
+    match os {
+        "darwin" => .Darwin,
+        "win32" => .Win32,
+        "wsl" => .Wsl,
+        _ => .Linux,
+    }
+}
+
+fn provider_ids() -> Vec<str> { ["lando", "docker", "podman"] }
+
+fn provider_plugin(provider: str) -> Option<str> {
+    match provider {
+        "lando" => .Some("@lando/provider-lando"),
+        "docker" => .Some("@lando/provider-docker"),
+        "podman" => .Some("@lando/provider-podman"),
+        _ => Option.None,
+    }
+}
+
+fn trim_env_provider(raw: str) -> Option<str> {
+    let trimmed = raw.trim().clone()
+    if trimmed.is_empty() { Option.None } else { .Some(trimmed) }
+}
+
+pub fn host_provider_selection(ctx: PlacementContext) -> HostSelection needs { std.sys.Fs } {
+    match ctx.setup_override {
+        .Some(provider) => return HostSelection { provider_id: provider.clone(), source: "setup" },
+        .None => {},
+    }
+    match ctx.env.get("LANDO_PROVIDER") {
+        .Some(raw) => match trim_env_provider(raw) {
+            .Some(provider) => return HostSelection { provider_id: provider, source: "env" },
+            .None => {},
+        },
+        .None => {},
+    }
+    let sources = state.read_sources(ctx.host, ctx.env.clone(), state.RootOverrides {
+        user_conf_root: .Some(ctx.conf_root.clone()),
+    }, true, true)
+    let configured: Option<str> = match sources.tree.get("defaultProvider") {
+        .Some(state.Json.Str(text)) => if text.is_empty() { Option.None } else { .Some(text.clone()) },
+        _ => Option.None,
+    }
+    match configured {
+        .Some(provider) => HostSelection { provider_id: provider, source: "config" },
+        .None => HostSelection { provider_id: "lando", source: "default" },
+    }
+}
+
+fn provider_state_error(provider: str, path: str, message: str, remediation: str) -> GlobalError {
+    GlobalError {
+        tag: "ProviderUnavailableError",
+        provider_id: provider.clone(),
+        operation: "applied-state.read",
+        path: [path.clone()],
+        message: message.clone(),
+        remediation: remediation.clone(),
+    }
+}
+
+fn newer_state_error(provider: str, path: str, stored: i64, supported: i64, written_by: str) -> GlobalError {
+    GlobalError {
+        tag: "AppliedStateVersionError",
+        provider_id: provider.clone(),
+        operation: "applied-state.read",
+        path: [path.clone()],
+        stored_version: .Some(stored),
+        supported_version: .Some(supported),
+        written_by: written_by.clone(),
+        scope: "app",
+        app_ref_id: "global",
+        message: "A newer Lando wrote applied state file \"${path}\" with applied-state version ${stored}; this Lando supports version ${supported}. Lando cannot safely change the affected runtime resources.".clone(),
+        remediation: "A newer Lando wrote ${path} (format ${stored}; this build supports ${supported}). Leave the file in place and run the build that wrote it, or a newer Lando.".clone(),
+    }
+}
+
+fn plugin_state_file(data_root: str, plugin: str, leaf: Vec<str>) -> str {
+    let parts = Vec.new<str>()
+    parts.push(data_root.clone())
+    parts.push("plugin-state")
+    parts.push(plugin.clone())
+    for item in leaf { parts.push(item.clone()) }
+    state.join_for(.Linux, parts)
+}
+
+// Read a JSON state envelope without creating directories or locks, matching reads of records that may not exist.
+pub struct EnvelopeFile {
+    pub version: u64,
+    pub data: state.Json,
+    pub written_by: str,
+}
+
+fn read_envelope_file(path: str) -> std.Result<Option<EnvelopeFile>, str> needs { std.sys.Fs } {
+    let bytes = match try std.sys.Fs.read(path.clone()) {
+        .Ok(value) => value,
+        .Err(error) => {
+            if error.kind is std.sys.IoKind.NotFound { return .Ok(Option.None) }
+            return .Err("read")
+        },
+    }
+    let text = match try bytes.to_str() {
+        .Ok(value) => value,
+        .Err(_) => return .Err("decode"),
+    }
+    let .Some(root) = state.parse_json(text) else { return .Err("decode") }
+    let version = match root.get("version") {
+        .Some(state.Json.Num(raw)) => std.num.parse_u64(raw.clone()) ?? 0u64,
+        _ => return .Err("decode"),
+    }
+    let .Some(data) = root.get("data") else { return .Err("decode") }
+    let written_by = match root.get("writtenBy") {
+        .Some(state.Json.Str(text)) => text.clone(),
+        _ => "",
+    }
+    .Ok(.Some(EnvelopeFile { version, data, written_by }))
+}
+
+fn owned_global_root(data_root: str, provider: str, canonical_root: str) -> bool needs { std.sys.Fs } {
+    let plugin = match provider_plugin(provider.clone()) { .Some(value) => value, .None => return false }
+    let owner_key = planner.sha256_hex("owner\u{0}${canonical_root}".clone())
+    let path = plugin_state_file(data_root.clone(), plugin, ["resource-ownership", "${owner_key}.json".clone()])
+    let raw = match read_envelope_file(path) {
+        .Ok(.Some(entry)) => entry.data,
+        _ => return false,
+    }
+    let app_root = match raw.get("appRoot") { .Some(state.Json.Str(text)) => text.clone(), _ => return false }
+    let record_owner = match raw.get("ownerKey") { .Some(state.Json.Str(text)) => text.clone(), _ => return false }
+    let record_provider = match raw.get("providerId") { .Some(state.Json.Str(text)) => text.clone(), _ => return false }
+    if app_root != canonical_root || record_owner != owner_key || record_provider != provider { return false }
+    match raw.get("appIds") {
+        .Some(state.Json.List(items)) => {
+            for item in items {
+                match item {
+                    state.Json.Str(id) => if id == "global" { return true },
+                    _ => {},
+                }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+fn provider_unreadable(provider: str, path: str) -> GlobalError {
+    let remediation = "Restore \"${path}\" from backup; or, accepting that unflushed accelerated sync changes may be lost, move it aside and rerun `lando global:destroy --yes`, which then cleans up by ownership labels.".clone()
+    provider_state_error(provider, path, "The applied provider state file \"${path}\" is unreadable; refusing to mutate runtime resources.", remediation)
+}
+
+fn read_provider_record(data_root: str, provider: str, canonical_root: str, observe: bool) -> std.Result<Option<plan.AppliedAppPlan>, GlobalError>
+    needs { std.sys.Fs } {
+    let plugin = match provider_plugin(provider.clone()) {
+        .Some(value) => value,
+        .None => return .Ok(Option.None),
+    }
+    let path = plugin_state_file(data_root.clone(), plugin.clone(), ["applied-plans", "global.json"])
+    let loaded = match read_envelope_file(path.clone()) {
+        .Ok(Option.None) => return .Ok(Option.None),
+        .Ok(.Some(entry)) => entry,
+        .Err(_) => {
+            if observe { return .Ok(Option.None) }
+            if !owned_global_root(data_root, provider.clone(), canonical_root.clone()) { return .Ok(Option.None) }
+            return .Err(provider_unreadable(provider, path))
+        },
+    }
+    let version = loaded.version
+    if version > 28 {
+        if observe { return .Ok(Option.None) }
+        if !owned_global_root(data_root, provider.clone(), canonical_root.clone()) { return .Ok(Option.None) }
+        return .Err(newer_state_error(provider, path, version.to_i64(), 28i64, loaded.written_by.clone()))
+    }
+    let text = state.encode_json(loaded.data)
+    let record: Option<plan.AppliedAppPlan> = try { .Some(plan.decode_applied(text)?) } catch { plan.DecodeError { .. } => Option.None }
+    let .Some(decoded) = record else {
+        if observe { return .Ok(Option.None) }
+        if !owned_global_root(data_root, provider.clone(), canonical_root.clone()) { return .Ok(Option.None) }
+        return .Err(provider_unreadable(provider, path))
+    }
+    if decoded.provider != provider { return .Ok(Option.None) }
+    if decoded.id != "global" { return .Ok(Option.None) }
+    if decoded.extensions.contains("@lando/core/scratch") { return .Ok(Option.None) }
+    match decoded.identity.clone() {
+        .Some(identity) => if identity.app_root == canonical_root { return .Ok(.Some(decoded)) },
+        .None => {},
+    }
+    .Ok(Option.None)
+}
+
+fn ambiguous_error(root: str, providers: Vec<str>) -> GlobalError {
+    let joined = std.text.join(providers.clone(), ", ")
+    let remedies = Vec.new<str>()
+    for provider in providers {
+        remedies.push("`lando global:destroy --provider=${provider} --yes`".clone())
+    }
+    let list = std.text.join(remedies, "; ")
+    GlobalError {
+        tag: "AppResolveError",
+        message: "App global has multiple applied plans on providers: ${joined}.".clone(),
+        reason: "ambiguous",
+        detail: "provider-resources",
+        remediation: "From ${root}, remove each unwanted realization explicitly: ${list}. Then retry.".clone(),
+        operation: "",
+        path: [],
+    }
+}
+
+fn placement_mismatch(app_root: str, desired: str, realized: str, env_source: bool) -> GlobalError {
+    let suffix = if env_source { " Unset `LANDO_PROVIDER` before keeping the old provider." } else { "" }
+    GlobalError {
+        tag: "AppPlacementError",
+        app_kind: "global",
+        app_id: "global",
+        app_root: app_root.clone(),
+        desired_provider_id: desired.clone(),
+        realized_provider_id: realized.clone(),
+        message: "App global runs on ${realized}, but creation selects ${desired}.".clone(),
+        remediation: "From ${app_root}, run `lando global:destroy --provider=${realized} --yes` before starting on ${desired}. To keep the existing realization, select ${realized} instead.${suffix}".clone(),
+        operation: "",
+        path: [],
+    }
+}
+
+pub fn resolve_global_placement(ctx: PlacementContext, observe: bool) -> std.Result<PlacementResult, GlobalError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let selection = host_provider_selection(ctx.clone())
+    let canonical_root = match state.canonical_missing_app_root(ctx.root.clone()) {
+        .Ok(value) => value,
+        .Err(error) => return .Err(GlobalError {
+            tag: "GlobalAppError",
+            message: "Unable to resolve global app placement.",
+            remediation: "Check that the global app root is accessible and retry.",
+            operation: "placement",
+            path: [],
+        }),
+    }
+    let found = Vec.new<(str, plan.AppliedAppPlan)>()
+    for provider in provider_ids() {
+        match read_provider_record(ctx.data_root, provider.clone(), canonical_root, observe) {
+            .Ok(.Some(record)) => found.push((provider.clone(), record)),
+            .Ok(.None) => {},
+            .Err(err) => return .Err(err),
+        }
+    }
+    if found.len() > 1 {
+        let providers = Vec.new<str>()
+        for entry in found.view_of() {
+            if !providers.contains(entry.0.clone()) { providers.push(entry.0.clone()) }
+        }
+        if providers.len() > 1 || found.len() > 1 {
+            return .Err(ambiguous_error(canonical_root.clone(), providers))
+        }
+    }
+    let plan_value: Option<plan.AppliedAppPlan> = if found.len() > 0 { .Some(found[0].1.clone()) } else { Option.None }
+    let realized: Option<str> = if found.len() == 0 { Option.None } else {
+        let first_provider = found[0].0.clone()
+        if first_provider != selection.provider_id { .Some(first_provider) } else { .Some(first_provider) }
+    }
+    .Ok(PlacementResult {
+        desired: selection.provider_id.clone(),
+        selection_source: selection.source.clone(),
+        realized,
+        plan: plan_value,
+    })
+}
+
+pub fn global_create_provider_id(ctx: PlacementContext) -> std.Result<str, GlobalError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let placement = match resolve_global_placement(ctx.clone(), false) {
+        .Ok(value) => value,
+        .Err(err) => {
+            if err.tag == "AppPlacementError" { return .Err(err) }
+            let inner = error_json(err.clone())
+            let remediation = if err.remediation.is_empty() { "Run `lando setup` to install a runtime provider, then retry." } else { err.remediation.clone() }
+            return .Err(GlobalError {
+                tag: "GlobalAppError",
+                message: "Unable to resolve global app placement.",
+                operation: "placement",
+                remediation,
+                cause_json: inner,
+                path: [],
+            })
+        },
+    }
+    match placement.realized {
+        .Some(realized) => if realized != placement.desired {
+            return .Err(placement_mismatch(ctx.root.clone(), placement.desired.clone(), realized, placement.selection_source == "env"))
+        },
+        .None => {},
+    }
+    .Ok(placement.desired)
+}
+
+pub fn global_observe_provider_id(ctx: PlacementContext) -> std.Result<str, GlobalError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let placement = match resolve_global_placement(ctx, true) {
+        .Ok(value) => value,
+        .Err(err) => return .Err(err),
+    }
+    match placement.realized {
+        .Some(realized) => .Ok(realized),
+        .None => .Ok(placement.desired),
+    }
+}

@@ -130,16 +130,15 @@ test.each([
   {
     label: "authored task",
     tooling: "tooling:\n  run:\n    cmd: echo authored\n    service: ':host'\n",
-    message:
-      "Tooling task run can't use the name run, which belongs to the built-in apps:scratch:run command.",
-    suggestion: "Rename tooling task run; run belongs to apps:scratch:run.",
+    message: "Tooling task run can't use the name run, which Lando reserves for apps:scratch:run.",
+    suggestion: "Rename tooling task run; Lando reserves run for apps:scratch:run.",
     sourcePath: ["tooling", "run"],
   },
   {
     label: "service-type task",
     tooling: "",
     message:
-      "Service type reserved-tooling-test task run can't use the name run, which belongs to the built-in apps:scratch:run command.",
+      "Service type reserved-tooling-test task run can't use the name run, which Lando reserves for apps:scratch:run.",
     suggestion:
       "Set tooling.run: false in the Landofile to drop service type reserved-tooling-test's task, or redefine it under another name.",
     sourcePath: ["services", "web", "type"],
@@ -182,7 +181,7 @@ test.each([
 test.each([
   { name: "init", owner: "apps:init" },
   { name: "create", owner: "apps:create" },
-])("rejects a task named $name, which belongs to $owner", async ({ name, owner }) => {
+])("rejects a task named $name, which Lando reserves for $owner", async ({ name, owner }) => {
   // Given
   const root = await mkdtemp(join(tmpdir(), "lando-lint-tooling-"));
   try {
@@ -199,7 +198,7 @@ test.each([
         rule: "landofile.tooling",
         severity: "error",
         path: ["tooling", name],
-        message: `Tooling task ${name} can't use the name ${name}, which belongs to the built-in ${owner} command.`,
+        message: `Tooling task ${name} can't use the name ${name}, which Lando reserves for ${owner}.`,
       }),
     );
     expect(result.violations.some((issue) => issue.severity === "warning")).toBe(false);

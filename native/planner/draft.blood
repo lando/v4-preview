@@ -17,6 +17,7 @@ pub struct PlannerContext {
     pub files: Map<str, FileFact>,
     pub capabilities: Capabilities,
     pub router_enabled: bool,
+    pub global: bool,
     // The entries of the app's top-level `configs` and `secrets`.
     pub configs: Option<std.json.Value> = .None,
     pub secrets: Option<std.json.Value> = .None,
@@ -297,7 +298,7 @@ pub fn mark_core_consumed_fields(mut draft: ServiceDraft) {
         "type", "image", "command", "entrypoint", "port", "appMount", "routes",
         "depends_on", "build", "user", "working_dir", "projectUser", "mounts",
         "ports", "environment", "storage", "volumes", "home", "tls",
-        "dotenv", "endpoints", "scanner", "readiness", "healthcheck", "from", "schedule", "sqlite", "extraArgs", "configFiles", "init", "pull_policy", "expose", "tmpfs", "configs", "secrets", "networks", "outboundProxy",
+        "dotenv", "endpoints", "scanner", "readiness", "healthcheck", "from", "schedule", "sqlite", "extraArgs", "configFiles", "init", "pull_policy", "expose", "tmpfs", "configs", "secrets", "networks", "outboundProxy", "hostnames",
     ] {
         use_field(mut draft, field)
     }
@@ -371,15 +372,17 @@ pub fn passthrough_bind(source: str, target: str, read_only: bool) -> plan.Mount
 pub fn planner_context(document: Document, loaded: landofile.LoadScoped, move host: HostFacts, move config: PlanConfig, router_enabled: bool) -> PlannerContext {
     let app_name = document.name
     let data_name = if config.data_name.is_empty() { app_name.clone() } else { config.data_name.clone() }
+    // Every Lando data root has a global app, so its volumes also carry the root's mark.
+    let data_slug = if config.global { "global-${data_root_token(config.data_root)}" } else { normalize_app_slug(data_name, loaded.root) }
     let provider = document.provider.clone() ?? config.host_provider
     let capabilities = config.capabilities
     if provider == "docker" { capabilities.project_user_mapping = "unsupported" }
     PlannerContext {
         host, app_root: loaded.root.clone(), data_root: config.data_root,
         app_name: app_name.clone(), slug: normalize_app_slug(app_name.clone(), loaded.root.clone()),
-        data_slug: normalize_app_slug(data_name.clone(), loaded.root.clone()), data_name,
+        data_slug, data_name,
         repo_group_key: config.repo_group_key, source: loaded.entry_file.clone(), resolved_at: config.resolved_at,
-        files: config.files, capabilities, provider, router_enabled,
+        files: config.files, capabilities, provider, router_enabled, global: config.global,
         configs: document.configs.clone(), secrets: document.secrets.clone(),
         host_ssh_agent: object_str(document.ssh_agent ?? json_null(), "mode") == .Some("host"),
         gpg_forward: object_field(document.gpg_agent ?? json_null(), "forward") == .Some(.Bool { value: true }),
