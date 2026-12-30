@@ -79,13 +79,12 @@ fn AppSession.require_approval(session: AppSession, command: str, consent: Conse
 }
 
 /// Refuse a preview of a project the user has not allowed yet. A preview never asks.
-pub fn check_preview(request: Request, command: str)
+fn AppSession.check_approval(session: AppSession)
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
-    let session = open_session(request, command, true)?
     match try approval_request(session.pin, session.project, .Preview) {
         .Err(refusal) => fail trust_failure(refusal),
         .Ok(asked) => match trust.check_project(session.paths, asked) {
-            .Allowed => { let _ = chosen_services(session.desired.name, session.wanted, service_names(session.desired.services))? },
+            .Allowed => {},
             .Refused(refusal) => fail trust_failure(refusal),
             .Needs(_) => fail trust_failure(.WrongRecordKind),
         },

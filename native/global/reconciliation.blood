@@ -46,3 +46,19 @@ fn settled(saved: state.Json, done: Settled) -> state.Json {
 fn with_cleared_revision(saved: state.Json) -> state.Json {
     match saved.get("revision") { .Some(revision) => saved.put_path(["routesClearedRevision"], revision), .None => saved.clone() }
 }
+
+fn phases_of(saved: state.Json) -> str {
+    let .Some(.List(rows)) = saved.get("pending") else { return "" }
+    std.text.join([(row.get("phase") ?? state.Json.Null).as_str_value() ?? "" for row in rows], " ")
+}
+
+test "a command clears only the unfinished work it has proven done" {
+    let saved = state.parse_json("{\"revision\":3,\"targets\":[{}],\"pending\":[{\"phase\":\"routes\",\"services\":[\"mail\",\"docs\"]},{\"phase\":\"containers\"},{\"phase\":\"generation\"}]}") ?? { assert false; return }
+    let withdrawn = settled(saved, .RoutesWithdrawn)
+    assert phases_of(withdrawn) == "containers generation" && withdrawn.get("routesClearedRevision") == saved.get("revision")
+    let replaced = settled(withdrawn.put_path(["pending"], saved.get("pending") ?? state.Json.Null), .RoutesReplaced { services: ["mail"] })
+    assert phases_of(replaced) == "routes containers generation" && replaced.get("routesClearedRevision").is_none()
+    assert replaced.get_path(["pending"]) is .Some(.List(rows)) && rows[0].get("services") == .Some(state.Json.List([.Str("mail")]))
+    let destroyed = settled(saved, .Destroyed)
+    assert phases_of(destroyed) == "generation" && destroyed.get("targets") == .Some(state.Json.List([]))
+}

@@ -56,9 +56,9 @@ priv enum ScratchAdmission {
 priv fn admit_poweroff_scratch(paths: state.Paths, observed: Vec<str>, keep: bool) -> ScratchAdmission
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
     let ids = observed.clone()
-    let entries = read_scratch_registry(paths) ?? return unreadable_scratch()
+    let entries = match read_scratch_registry(paths) { .Ok(found) => found, .Err(reason) => return unreadable_scratch(paths, reason) }
     for entry in entries {
-        if entry.id.is_empty() || !std.path.is_abs(entry.rootPath) || !(entry.isolate is "full" | "baked" | "cwd") { return unreadable_scratch() }
+        if entry.id.is_empty() || !std.path.is_abs(entry.rootPath) || !(entry.isolate is "full" | "baked" | "cwd") { return unreadable_scratch(paths, "decode") }
         if !ids.contains(entry.id) { ids.push(entry.id.clone()) }
     }
     if keep || ids.is_empty() { return .Kept(ids.len()) }
@@ -68,10 +68,11 @@ priv fn admit_poweroff_scratch(paths: state.Paths, observed: Vec<str>, keep: boo
         remediation: "Run `lando poweroff --keep-scratch` to stop other apps without deleting these scratch apps." })
 }
 
-priv fn unreadable_scratch() -> ScratchAdmission {
+priv fn unreadable_scratch(paths: state.Paths, reason: str) -> ScratchAdmission {
     let target = ops.PoweroffTarget { kind: "scratch", appId: "scratch", appRoot: "", providerId: "lando" }
+    let path = "${paths.roots.user_data_root}/scratch/registry.bin"
     .Unreadable(target.failure("ScratchAppError", "Unable to read the scratch registry.",
-        "Restore the scratch registry from backup or repair its permissions, then retry `lando poweroff`."))
+        if reason == "decode" { "Restore $path from a backup, then retry." } else { "Check permissions and free space on state path $path, then retry." }))
 }
 
 priv fn poweroff_failure(inv: Invocation, result: PoweroffResult, failures: Vec<ops.PoweroffFailure>, message: str, remediation: str) -> support.Response
@@ -103,6 +104,26 @@ priv fn pending_starts(inventory: MissingInventory) -> Vec<ops.PoweroffTarget> {
         }
     }
     out
+}
+
+/// An unfinished accelerated start owns file-sync sessions, which only its own plan can stop.
+/// Without the app folder there is nothing left to sync, so that app stops.
+priv fn unfinished_start(paths: state.Paths, journals: MissingInventory, target: ops.PoweroffTarget) -> Option<ops.PoweroffFailure>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let row = journals.roots.lookup(target.appRoot) ?? return .None
+    if row.journals.is_empty() || (try install_stat(target.appRoot)) is .Ok(.None) { return .None }
+    let start = std.json.decode<StartJournal>(row.journals[0].encode()) ?? return .None
+    let addr: Vec<str> = ["user", start.appRoot.clone()]
+    let path = "${paths.roots.user_data_root}/accelerated-starts/${planner.sha256_hex(std.json.encode(std.json.encode(addr)))}.json"
+    if (try provider_runtime.read_applied_plan(paths, target.providerId, target.appId)) is .Ok(.Some(applied)) && !applied.file_sync.is_empty() {
+        return .Some(target.failure("FileSyncStopError", "This build cannot stop the file sync of an accelerated start that did not finish.",
+            "The app was left as it is, and no command in this build can finish the start. Journal: `$path`."))
+    }
+    let command = "lando start"
+    for service in start.parkedServices ?? start.services ?? [] { command = "$command -s $service" }
+    if start.parkedServices.is_some() { command = "$command --park" }
+    .Some(target.failure("FileSyncStopError", "Recorded provider, engine, mount plan or app identity changed.",
+        "Restore the recorded provider ${start.providerId}, file-sync engine ${start.engineId}, service selection, and mount settings, then run `$command` to finish attempt ${start.attemptId}. Journal: `$path`."))
 }
 
 fn poweroff_command(inv: Invocation) -> support.Response
@@ -143,10 +164,12 @@ fn poweroff_command(inv: Invocation) -> support.Response
     for bad in journals.report.unreadableJournals {
         let target = ops.PoweroffTarget { kind: "user", appId: bad.path.clone(), appRoot: "", providerId: "journals" }
         failures.push(target.failure("ProviderUnavailableError",
-            "The accelerated-start journal ${bad.path} could not be read (${bad._tag}): ${bad.message}", bad.remediation))
+            "The accelerated-start journal ${bad.path} could not be read (${bad._tag}): ${bad.message}",
+            "Restore a readable journal from a trusted backup or repair its durable-state format using the Lando version that wrote it. Preserve this journal and its resources until ownership can be verified."))
     }
     let warnings = Vec.new<ops.Warning>()
     for target in inventory.users {
+        if unfinished_start(paths, journals, target) is .Some(failure) { failures.push(failure); continue }
         match try ops.stop_observed(paths, version(), target, token) {
             .Ok(done) => {
                 let app = poweroff_app(target, done.value.outcome)
@@ -209,7 +232,8 @@ priv fn poweroff_global(paths: state.Paths, inventory: ops.PoweroffInventory, mu
             app.shutdownObservations = done.value.shutdown_observations.clone()
             apps.push(app)
             for warning in done.warnings { warnings.push(warning.clone()) }
-            if !inventory.engines.contains(target.providerId) {
+            // The reference's router asks for the global app's record or its engine here, and warns without either.
+            if placement.plan.is_none() && (inventory.runtime_missing || !matching.is_empty()) {
                 warnings.push(ops.Warning { code: "LANDO_ROUTER_APP_NETWORK_FAILED",
                     message: "The router could not update its membership of app networks, so public hostnames may not resolve, or may still resolve, from Lando containers. Traefik router app network membership failed.",
                     remediation: "Check the global Traefik service and its route-config directory, then retry.", context: [("owner", "global")] })

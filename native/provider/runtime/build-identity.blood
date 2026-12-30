@@ -8,10 +8,10 @@ fn stable_string_entries(mut pairs: Vec<(str, str)>) -> str {
 fn app_build_environment(service: plan.ServicePlan) -> str {
     let proxy: Vec<str> = ["http_proxy", "https_proxy", "all_proxy", "no_proxy", "node_use_env_proxy"]
     let pairs = Vec.new<(str, str)>()
-    for pair in env_of_service(service) {
-        if pair.0 == "LANDO" || pair.0.starts_with("LANDO_") ||
-            proxy.contains(std.text.ascii_lower_str(pair.0)) { continue }
-        pairs.push((pair.0.clone(), q(pair.1)))
+    for (key, value) in service.environment.entries() {
+        if key == "LANDO" || key.starts_with("LANDO_") || proxy.contains(std.text.ascii_lower_str(key)) { continue }
+        let text = if value is .String(literal) { q(literal) } else { environment_descriptor_json(value) ?? continue }
+        pairs.push((key.clone(), text))
     }
     stable_string_entries(mut pairs)
 }

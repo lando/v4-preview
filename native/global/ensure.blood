@@ -257,27 +257,34 @@ fn rejoin_networks(ctx: EnsureRuntimeContext, engine: provider_runtime.CheckedEn
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, state.StateHost } {
     let done = ensured(outcome)
     if !outcome.services.any({ service => service.name == ROUTER_SERVICE && !(service.change is .Kept) }) { return done }
-    let joined = state.with_router_network_lock(ctx.paths, { => try join_app_networks(ctx, engine, lock, loaded) })
-    let problem = match joined {
-        .Ok(.Ok(report)) => {
-            if report.failed.is_empty() { return done }
-            let one = report.failed.len() == 1
-            let reasons = std.text.join(["${entry.network}: ${entry.reason}" for entry in report.failed], "; ")
-            GlobalWarning {
-                code: "LANDO_ROUTER_APP_NETWORK_FAILED",
-                message: "The router could not update ${if one { "one app network" } else { "${report.failed.len()} app networks" }}, so public hostnames may not resolve, or may still resolve, from those apps' containers. $reasons",
-                remediation: "Run `lando doctor` to check the runtime provider, then start an app again to retry. If the same network keeps failing, run `lando destroy --keep-data` in the folder of the app that owns it, or `lando destroy --root <path> --keep-data` if that folder is gone.",
-                context: [("owner", "global"), ("networks", std.text.join([entry.network.clone() for entry in report.failed], ","))],
-            }
-        },
-        .Ok(.Err(error)) => network_warning(provider_error(error, "ensureRunning")),
-        .Err(error) => network_warning(coordination_error(error)),
-    }
-    done.warnings.push(problem)
+    let updated = try update_app_networks(ctx, engine, lock, loaded.plan.topology())
+    let warning = match updated { .Ok(found) => found, .Err(error) => Option.Some(network_warning(error)) }
+    if warning is .Some(problem) { done.warnings.push(problem) }
     done
 }
 
-fn network_warning(error: GlobalError) -> GlobalWarning {
+/// Put the running router on the network of every app and take it off those of
+/// apps that are gone. Returns the warning for networks that refused.
+pub fn update_app_networks(ctx: EnsureRuntimeContext, engine: provider_runtime.CheckedEngine, lock: state.AppMutation, global: plan.AppPlanBase) -> Option<GlobalWarning>
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, state.StateHost } fails { GlobalError } {
+    let joined = state.with_router_network_lock(ctx.paths, { => try join_app_networks(ctx, engine, lock, global) })
+    let report = match joined {
+        .Ok(.Ok(value)) => value,
+        .Ok(.Err(error)) => fail provider_error(error, "ensureRunning"),
+        .Err(error) => fail coordination_error(error),
+    }
+    if report.failed.is_empty() { return .None }
+    let one = report.failed.len() == 1
+    let reasons = std.text.join(["${entry.network}: ${entry.reason}" for entry in report.failed], "; ")
+    .Some(GlobalWarning {
+        code: "LANDO_ROUTER_APP_NETWORK_FAILED",
+        message: "The router could not update ${if one { "one app network" } else { "${report.failed.len()} app networks" }}, so public hostnames may not resolve, or may still resolve, from those apps' containers. $reasons",
+        remediation: "Run `lando doctor` to check the runtime provider, then start an app again to retry. If the same network keeps failing, run `lando destroy --keep-data` in the folder of the app that owns it, or `lando destroy --root <path> --keep-data` if that folder is gone.",
+        context: [("owner", "global"), ("networks", std.text.join([entry.network.clone() for entry in report.failed], ","))],
+    })
+}
+
+pub fn network_warning(error: GlobalError) -> GlobalWarning {
     GlobalWarning {
         code: "LANDO_ROUTER_APP_NETWORK_FAILED",
         message: "The router could not update its membership of app networks, so public hostnames may not resolve, or may still resolve, from Lando containers. ${error.message}",
@@ -285,7 +292,7 @@ fn network_warning(error: GlobalError) -> GlobalWarning {
     }
 }
 
-fn join_app_networks(ctx: EnsureRuntimeContext, engine: provider_runtime.CheckedEngine, lock: state.AppMutation, loaded: LoadedGlobal)
+fn join_app_networks(ctx: EnsureRuntimeContext, engine: provider_runtime.CheckedEngine, lock: state.AppMutation, global: plan.AppPlanBase)
     -> provider_runtime.ReconcileReport
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost }
     fails { provider_runtime.Failure } {
@@ -299,5 +306,5 @@ fn join_app_networks(ctx: EnsureRuntimeContext, engine: provider_runtime.Checked
         }
     }
     // With no name to answer, the router has no reason to be on any app network.
-    provider_runtime.reconcile_app_networks(engine, lock, loaded.plan.topology(), ROUTER_SERVICE, if names.is_empty() { [] } else { apps }, names, ctx.cancel)?
+    provider_runtime.reconcile_app_networks(engine, lock, global, ROUTER_SERVICE, if names.is_empty() { [] } else { apps }, names, ctx.cancel)?
 }

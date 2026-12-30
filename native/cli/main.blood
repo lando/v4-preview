@@ -6,7 +6,7 @@ fn unsupported(inv: Invocation) -> support.Response {
         let doc = ui.Envelope {
             command: "cli:native",
             outcome: .Failure(ui.CommandFailure { error: ui.TaggedError {
-                tag: "NativeUnsupportedError", message, remediation: "Use the complete Lando CLI.",
+                tag: "NativeUnsupportedError", message, remediation: "This build cannot do this. Change or remove the options you passed, or use another command.",
             } }),
         }
         let text = if inv.format == "json" { ui.json_envelope(doc) } else { ui.result_frame(doc) }
@@ -14,7 +14,7 @@ fn unsupported(inv: Invocation) -> support.Response {
     }
     text_failure(inv, ui.Report { command_id: "cli:native", layout: .Inline,
         primary: ui.Failure { code: "NativeUnsupportedError", body: message,
-            remediation: "Use the complete Lando CLI." } }, 2)
+            remediation: "This build cannot do this. Change or remove the options you passed, or use another command." } }, 2)
 }
 
 fn canonical(token: str) -> str {
@@ -154,7 +154,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     let inv = parse(args, host)
     let id = canonical(inv.command)
     provide { templates.Publication, state.StateHost, EnvironmentNames, ConfigEditFiles, InstalledRegistry, ProjectReader, PluginStorage,
-        CompletionSymbols, DoctorHost, StartStateSymbols, SdkEvaluator, HostSignals, WorktreeGit,
+        CompletionSymbols, DoctorHost, SdkEvaluator, HostSignals, WorktreeGit,
         engineapi.UnixConnector.Live, NativeObservation,
         std.sys.TlsRoots.Live, std.sys.Dns.Live, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live,
         helper_payload.EmbeddedPayload, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, router.TraefikProof } {
@@ -194,7 +194,7 @@ fn command_needs_in_use(id: str, inv: Invocation) -> bool {
 fn execute_invocation(args: Vec<str>, host: ui.Host, inv: Invocation) -> u8 needs {
     std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
     std.sys.Unix, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc,
-    EnvironmentNames, HostSignals, WorktreeGit, CompletionSymbols, DoctorHost, StartStateSymbols,
+    EnvironmentNames, HostSignals, WorktreeGit, CompletionSymbols, DoctorHost,
     ConfigEditFiles, InstalledRegistry, ProjectReader, sdk.PluginStore, SdkEvaluator, provider.Transport, templates.Publication,
     engineapi.UnixConnector,
     state.StateHost, helper_payload.HelperPayload, fetch.Native, fetch.Downloader, fetch.CertificateCrypto, std.sys.TlsRoots, acquire.Sources,

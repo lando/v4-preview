@@ -10,3 +10,11 @@ fn deliver_helper(paths: state.Paths) -> (str, router.ContainerHelperArtifact)
     let bytes = std.sys.Fs.read(path) catch { _ => fail .HelperUnavailable { message: "Cannot read the delivered container helper." } }
     (directory, router.ContainerHelperArtifact { path, digest: std.enc.hex_str(std.crypto.sha256(bytes.view_of())), arch })
 }
+
+/// The same facts without delivering anything.
+fn locate_helper(paths: state.Paths) -> (str, router.ContainerHelperArtifact)
+    needs { std.sys.Env, std.sys.Fs, helper_payload.HelperPayload } fails { Failure } {
+    let (directory, digest) = provider_runtime.locate_helper(paths) catch { error => fail .HelperUnavailable { message: error.message.clone() } }
+    let arch = host_arch() ?? fail .HelperUnavailable { message: "Lando has no container helper for this processor." }
+    (directory, router.ContainerHelperArtifact { path: "$directory/engines/${router.CONTAINER_HELPER_FILE}", digest, arch })
+}

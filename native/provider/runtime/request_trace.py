@@ -50,6 +50,10 @@ class Symbols:
         table = self.tables.setdefault(family, {})
         return table.setdefault(value, f"<{family}-{len(table) + 1}>")
 
+    def created(self, family: str, name: str, token: str) -> None:
+        """This recorder derives resource IDs from create names, so the name identifies one in any order."""
+        self.tables.setdefault(family, {})[sha256(token.encode()).hexdigest()] = f"<{family}:{name}>"
+
 
 @dataclass(frozen=True, slots=True)
 class Trace:
@@ -126,8 +130,9 @@ def normalize(requests: Iterable[Request], dynamic: DynamicBindings, symbols: Sy
         if resource == ["networks", "create"] and isinstance(body, dict):
             name = body.get("Name", body.get("name"))
             if isinstance(name, str):
-                # This recorder assigns network IDs from their create names.
-                symbols.replace("networks", sha256(name.encode()).hexdigest())
+                symbols.created("networks", name, name)
+        if resource == ["containers", "create"] and (names := query.get("name")):
+            symbols.created("containers", names[0], f"/{names[0]}")
         if resource == ["volumes", "create"]:
             if isinstance(body, dict):
                 labels = body.get("Labels", body.get("labels"))

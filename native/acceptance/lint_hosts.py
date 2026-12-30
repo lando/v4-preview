@@ -39,7 +39,7 @@ POLICIES = {
 }
 REFUSAL = (
     b'{"apiVersion":"v4","command":"cli:native","ok":false,"error":{"_tag":"NativeUnsupportedError",'
-    b'"message":"This operation is unavailable in the native preview.","remediation":"Use the complete Lando CLI."},'
+    b'"message":"This operation is unavailable in the native preview.","remediation":"This build cannot do this. Change or remove the options you passed, or use another command."},'
     b'"warnings":[],"deprecations":[]}\n'
 )
 

@@ -11,15 +11,16 @@ priv struct ScratchEntry {
     createdAt: str,
 }
 
-fn read_scratch_registry(paths: state.Paths) -> Option<Vec<ScratchEntry>>
+/// The Err is the reason of the store: "decode" when the file holds something else.
+fn read_scratch_registry(paths: state.Paths) -> Result<Vec<ScratchEntry>, str>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
     match state.scratch_registry_bucket(paths).read() {
-        .Ok(.None) => .Some([]),
+        .Ok(.None) => .Ok([]),
         .Ok(.Some(value)) => match try std.json.decode<Vec<ScratchEntry>>(state.encode_json(value)) {
-            .Ok(entries) => .Some(entries),
-            .Err(_) => .None,
+            .Ok(entries) => .Ok(entries),
+            .Err(_) => .Err("decode"),
         },
-        .Err(_) => .None,
+        .Err(error) => .Err(error.reason.clone()),
     }
 }
 
@@ -32,7 +33,7 @@ fn scratch_list(id: str, inv: Invocation) -> support.Response
         .Ok(value) => value,
         .Err(error) => return installation_root_failure(id, inv, error),
     }
-    let records = read_scratch_registry(paths) ?? return unsupported(inv)
+    let .Ok(records) = read_scratch_registry(paths) else { return unsupported(inv) }
     let rows = std.buf.new<std.json.Value>()
     let lines: Vec<str> = ["ID\tSOURCE\tMODE\tCREATED\tSTATUS"]
     for entry in records {
