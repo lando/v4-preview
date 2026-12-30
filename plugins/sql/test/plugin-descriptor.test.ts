@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
 
-import { PluginManifest } from "@lando/sdk/schema";
-import { Schema } from "effect";
+import { sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
+import { AbsolutePath, PluginManifest, PortablePath, ServiceName } from "@lando/sdk/schema";
+import {
+  makeAppPlanFixture,
+  makeServicePlanFixture,
+  runPluginContract,
+  runSnapshotParticipantContractSuite,
+} from "@lando/sdk/test";
+import { Effect, Schema } from "effect";
 import packageJson from "../package.json";
 import { PLUGIN_NAME, manifest, plugin } from "../src/index.ts";
 
@@ -18,6 +25,56 @@ describe("@lando/sql plugin descriptor", () => {
   test("plugin.name matches manifest.name", () => {
     expect(plugin.name).toBe(manifest.name);
     expect(plugin.name).toBe(PLUGIN_NAME);
+  });
+
+  test("the manifest's participant inventories SQL and volume-backed SQLite, not generic volumes", async () => {
+    await Effect.runPromise(runPluginContract(plugin));
+    const [descriptor] = manifest.contributes?.snapshotParticipants ?? [];
+    if (descriptor === undefined) throw new Error("Missing database snapshot participant.");
+    const load = plugin.snapshotParticipants?.get(descriptor.id);
+    if (load === undefined) throw new Error(`Missing participant loader for ${descriptor.id}.`);
+    const service = ServiceName.make("database");
+    const path = PortablePath.make("data/app.sqlite");
+    const root = AbsolutePath.make("/tmp/checkpoint-inventory");
+    const volume = (store: string, target: string) => ({
+      type: "volume" as const,
+      store,
+      target: PortablePath.make(target),
+      readOnly: false,
+    });
+    const plan = makeAppPlanFixture({
+      root,
+      services: {
+        [service]: makeServicePlanFixture({
+          name: service,
+          type: "postgres:16",
+          sqlite: { path },
+          mounts: [
+            {
+              type: "bind",
+              role: "app",
+              source: root,
+              target: PortablePath.make("/app"),
+              readOnly: false,
+              realization: "passthrough",
+            },
+            volume("postgres", "/var/lib/postgresql/data"),
+            volume("files", "/app/data"),
+            volume("uploads", "/app/uploads"),
+          ],
+        }),
+      },
+    });
+    await Effect.runPromise(
+      runSnapshotParticipantContractSuite({
+        participant: await load(),
+        plan,
+        expectedStores: [
+          { service, kind: "sql", store: "postgres" },
+          { service, kind: "sqlite", store: sqliteSnapshotStore(path), backingStore: "files" },
+        ],
+      }),
+    );
   });
 
   test("every manifest.contributes.commands id has a matching commands Map entry", () => {

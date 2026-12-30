@@ -6,6 +6,7 @@ import { Effect } from "effect";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
+import { besidesSecretApprovals } from "../approved-secrets.ts";
 
 const withRoot = async <T>(run: (root: string) => Promise<T>): Promise<T> => {
   const root = await mkdtemp(join(tmpdir(), "lando-lint-phpunit-"));
@@ -19,6 +20,7 @@ const withRoot = async <T>(run: (root: string) => Promise<T>): Promise<T> => {
 const lint = (root: string) =>
   Effect.runPromise(
     appConfigLint({ cwd: root }).pipe(
+      Effect.map(besidesSecretApprovals),
       Effect.provide(PluginRegistryLayer.layer),
       Effect.provide(BunFileSystem.layer),
     ),

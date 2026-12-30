@@ -47,6 +47,103 @@ const typeScriptApp = (shared: string) =>
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "full-fork-reads-the-source-apps-outside-inputs",
+    reason:
+      "A full fork uses the app's saved approval for the secret, env files, seccomp profile, and image build folders it reads (#4202)",
+    tags: ["scratch", "approval"],
+    layer: "scenario",
+    timeout: 120_000,
+    run: (context) =>
+      Effect.gen(function* () {
+        const app = join(context.testDir, "app");
+        const shared = join(context.testDir, "shared");
+        const file = join(app, ".lando.yml");
+        yield* Effect.promise(async () => {
+          await Bun.write(join(shared, "token"), "fixture-token\n");
+          await Bun.write(join(shared, "all.env"), "SHARED_INPUT=1\n");
+          await Bun.write(join(shared, "web.env"), "WEB_INPUT=1\n");
+          await Bun.write(join(shared, "profile.json"), '{"defaultAction":"SCMP_ACT_ALLOW"}\n');
+          await Bun.write(join(shared, "Dockerfile"), "FROM alpine:3.22\n");
+          await Bun.write(join(shared, "nested", "Dockerfile"), "FROM alpine:3.22\n");
+          await Bun.write(
+            file,
+            `name: fork-outside-inputs
+router: { enabled: false }
+serviceDefaults:
+  env_file: ../shared/all.env
+services:
+  web:
+    type: compose
+    build: ../shared
+    secrets: [token]
+    env_file: ../shared/web.env
+    security_opt: ["seccomp:../shared/profile.json"]
+  worker:
+    type: compose
+    build:
+      context: "../shared/{{ router.defaultDomain != '' ? 'nested' : 'absent' }}"
+secrets:
+  token:
+    file: ../shared/token
+`,
+          );
+        });
+
+        const args = ["scratch:start", "--fork", "--detach"];
+        const refused = yield* runJson(context, args, app);
+        expect(refused.exitCode, refused.stdout).toBe(1);
+        const error = refused.envelope.error.cause;
+        expect(error).toMatchObject({ _tag: "HostApprovalRequiredError", appRoot: app });
+        expect(error.items).toHaveLength(6);
+        for (const name of ["token", "all.env", "web.env"]) {
+          expect(error.items).toContainEqual(
+            expect.objectContaining({
+              file,
+              outside: [{ path: join(shared, name), leadsTo: { kind: "path", target: join(shared, name) } }],
+            }),
+          );
+        }
+        expect(error.items).toContainEqual(
+          expect.objectContaining({
+            kind: "container-security",
+            file,
+            path: ["services", "web", "security_opt"],
+            detail: expect.arrayContaining([expect.stringContaining(join(shared, "profile.json"))]),
+          }),
+        );
+        for (const service of ["web", "worker"]) {
+          const target = service === "web" ? shared : join(shared, "nested");
+          expect(error.items).toContainEqual(
+            expect.objectContaining({
+              kind: "build-context",
+              file,
+              path:
+                service === "web" ? ["services", "web", "build"] : ["services", "worker", "build", "context"],
+              outside: [{ path: target, leadsTo: { kind: "path", target } }],
+            }),
+          );
+        }
+
+        const trust = yield* runJson(context, ["app:trust"], app);
+        expect(trust.exitCode, trust.stdout).toBe(0);
+        const saved = yield* approvals(context);
+        const fork = yield* runJson(context, args, app);
+        expect(fork.exitCode, fork.stdout).toBe(0);
+        yield* destroyFork(context, fork.envelope.result.handle.id, app);
+        expect(yield* approvals(context)).toBe(saved);
+
+        const profile = join(shared, "profile.json");
+        yield* Effect.promise(() => Bun.write(profile, "{}\n"));
+        const invalid = yield* runJson(context, args, app);
+        expect(invalid.exitCode, invalid.stdout).toBe(1);
+        expect(invalid.envelope.error.cause).toMatchObject({
+          _tag: "LandofileValidationError",
+          file,
+          issues: [{ message: expect.stringContaining(profile) }],
+        });
+      }),
+  },
+  {
     id: "fork-uses-the-approval-of-its-app",
     reason:
       "A fork of an unapproved app names that app and the command that fixes it, --trust-project approves one fork, and app:trust approves every fork (#4136)",

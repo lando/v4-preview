@@ -1,5 +1,9 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import { type ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
+import {
+  type ProviderInternalError,
+  ProviderUnavailableError,
+  VolumeOperationError,
+} from "@lando/sdk/errors";
 import {
   type AppPlanBase,
   type ContainerDisposition,
@@ -9,7 +13,7 @@ import {
   volumesRemovedAny,
 } from "@lando/sdk/schema";
 import type { EventService, ProviderError } from "@lando/sdk/services";
-import { type Context, Effect } from "effect";
+import { type Context, Effect, Predicate } from "effect";
 
 import type { AdoptionReceipt } from "../data-root-ownership.ts";
 import type { LifecycleDialect } from "../dialect.ts";
@@ -238,11 +242,22 @@ export const bringDown = Effect.fn("RuntimeProvider.bringDown")(function* (
     networkRemoved = networkRemoved || removed;
   }
   const { volumesRemoved, skipped } = yield* deleteVolumeSnapshot(volumeRuntime, snapshot.candidates).pipe(
-    mapFailures((error) =>
-      error._tag === "ProviderUnavailableError" || error._tag === "ProviderInternalError"
-        ? retainShutdownObservations(error, shutdownObservations)
-        : error,
-    ),
+    mapFailures((error) => {
+      if (error._tag === "ProviderUnavailableError" || error._tag === "ProviderInternalError")
+        return retainShutdownObservations(error, shutdownObservations);
+      if (error._tag !== "VolumeOperationError" || shutdownObservations.length === 0) return error;
+      const details: object | undefined =
+        Predicate.isObject(error.details) && !("shutdownObservations" in error.details)
+          ? error.details
+          : undefined;
+      return new VolumeOperationError({
+        ...error,
+        message: error.message,
+        // Details that cannot share the field with observations stay on the original error.
+        cause: details === error.details ? error.cause : error,
+        details: redactDetails({ ...details, shutdownObservations }, redactorFor(stopCtx)),
+      });
+    }),
   );
   const retained = [...snapshot.skipped, ...skipped];
 

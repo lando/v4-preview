@@ -26,7 +26,6 @@ import {
   type ServiceName,
   type VolumeMountPlan,
   type VolumeRef,
-  type VolumeSnapshotRef,
   planDataId,
 } from "../schema/index.ts";
 import type {
@@ -67,6 +66,7 @@ import {
   utf8,
 } from "./_shared.ts";
 import { makeTestProviderContainers } from "./provider-containers.ts";
+import { checkSnapshotRemovalEngines, makeTestSnapshotRemoval } from "./provider-snapshot-removal.ts";
 import type { TestProviderVolumesOptions, makeTestProviderVolumes } from "./provider-volumes.ts";
 
 export interface ProviderDataPlaneContractInput {
@@ -511,14 +511,14 @@ export const runProviderDataPlaneContract = Effect.fnUntraced(function* (
     yield* writeMountedVolume(provider, volumeOwner, store, mutatedPayload).pipe(
       mapFailures(mapProviderOrContractFailure("volume mutation via EphemeralRunSpec.stdinStream succeeds")),
     );
-    const replacedTarget = yield* Effect.result(
+    const restore = (expectedTargetGeneration: string) =>
       provider.restoreVolume({
         snapshot,
         target: { app: TEST_APP_ID, store },
-        expectedTargetGeneration: "00000000-0000-4000-8000-0000000000ff",
+        expectedTargetGeneration,
         overwrite: true,
-      }),
-    );
+      });
+    const replacedTarget = yield* Effect.result(restore("00000000-0000-4000-8000-0000000000ff"));
     yield* requireContract(
       replacedTarget._tag === "Failure",
       "restoreVolume refuses a target whose generation differs from the expected one",
@@ -532,31 +532,32 @@ export const runProviderDataPlaneContract = Effect.fnUntraced(function* (
       "a refused restore leaves the volume unchanged",
       { expected: Array.from(mutatedPayload), actual: Array.from(afterRefusal) },
     );
-    yield* provider
-      .restoreVolume({
-        snapshot,
-        target: { app: TEST_APP_ID, store },
-        expectedTargetGeneration: targetGeneration,
-        overwrite: true,
-      })
-      .pipe(mapFailures(mapProviderFailure("restoreVolume succeeds")));
-    const restoredVolume = yield* readMountedVolume(provider, volumeOwner, store).pipe(
-      mapFailures(mapProviderFailure("restored volume export via runStream succeeds")),
-    );
     if (provider.removeVolumeSnapshot === undefined) {
       return yield* contractFailure("native snapshot providers implement removeVolumeSnapshot", provider.id);
     }
+    yield* checkSnapshotRemovalEngines(provider, snapshot, "present");
+    yield* restore(targetGeneration).pipe(mapFailures(mapProviderFailure("restoreVolume succeeds")));
+    const restoredVolume = yield* readMountedVolume(provider, volumeOwner, store).pipe(
+      mapFailures(mapProviderFailure("restored volume export via runStream succeeds")),
+    );
     yield* provider
       .removeVolumeSnapshot(snapshot, { startRuntime: false })
       .pipe(mapFailures(mapProviderFailure("removeVolumeSnapshot succeeds without runtime startup")));
-    yield* provider
-      .removeVolumeSnapshot(snapshot)
-      .pipe(mapFailures(mapProviderFailure("removeVolumeSnapshot is idempotent")));
     yield* requireContract(
       bytesEqual(restoredVolume, volumePayload),
       "snapshot -> mutate -> restore restores volume bytes",
       { expected: Array.from(volumePayload), actual: Array.from(restoredVolume) },
     );
+    const afterRemoval = yield* Effect.result(restore(targetGeneration));
+    yield* requireContract(
+      afterRemoval._tag === "Failure",
+      "a removed snapshot cannot be restored",
+      afterRemoval,
+    );
+    yield* checkSnapshotRemovalEngines(provider, snapshot, "absent");
+    yield* provider
+      .removeVolumeSnapshot(snapshot)
+      .pipe(mapFailures(mapProviderFailure("removeVolumeSnapshot is idempotent")));
   } else {
     const result = yield* provider
       .snapshotVolume({ volume: { app: TEST_APP_ID, store } })
@@ -1015,10 +1016,7 @@ export const makeTestRuntimeProvider = (options: TestProviderVolumesOptions = {}
           format: "native",
         };
       }),
-    removeVolumeSnapshot: (snapshot: VolumeSnapshotRef) =>
-      Effect.sync(() => {
-        testSnapshotBytes.delete(snapshot.id);
-      }),
+    removeVolumeSnapshot: makeTestSnapshotRemoval(testSnapshotBytes),
     restoreVolume: <E = never>(
       spec: Parameters<RuntimeProviderShape["restoreVolume"]>[0],
       options?: { readonly beforeCommit?: Effect.Effect<void, E>; readonly onCommit?: () => void },

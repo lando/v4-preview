@@ -97,7 +97,9 @@ the path rules.
 
 ## Fork an app that uses files outside its folder
 
-If your Landofile mounts a folder from outside the app, or reads a [secret file](../config/secret-files.mdx) from there, approve the app once. Run this in the app you want to fork:
+In a full fork, relative paths in a secret `file:`, `env_file` on a service or in `serviceDefaults`, a `seccomp:` entry in `security_opt`, or a Compose build context still reach the same outside files or folders your app uses. If the path leads inside the app, Lando uses the copy instead. Lando follows links in the source app to make that choice. [Relative bind mounts](./mount-and-share-flags.mdx#isolation) follow the mount isolation rules instead.
+
+If your app needs [your approval](../config/project-approval.mdx), for example because it mounts a folder or reads an env file from outside the app, approve the app once. Run this in the app you want to fork:
 
 ```sh
 lando app:trust

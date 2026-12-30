@@ -66,6 +66,43 @@ test("a library preview never asks the host to approve the project", async () =>
   expect(await approvals()).toBe(false);
 }, 60_000);
 
+test("an inline Landofile asks for a host variable as a project file does", async () => {
+  const { at } = await makeProject();
+  const landofile = {
+    name: "inline-approval",
+    router: { enabled: false },
+    services: {
+      web: { type: "node:22", command: "node server.js", environment: { REGION: "{{ env.INLINE_REGION }}" } },
+    },
+  };
+  process.env.INLINE_REGION = "north";
+  try {
+    const refused = await Effect.runPromise(
+      Effect.scoped(
+        openLandoRuntime({
+          cwd: at("app"),
+          config: {
+            userDataRoot: at("data"),
+            userConfRoot: at("conf"),
+            userCacheRoot: at("cache"),
+            systemPluginRoot: at("plugins"),
+          },
+          plugins: { policy: "bundled-only" },
+        }).pipe(
+          Effect.flatMap((runtime) => runtime.app({ landofile: landofile as never, root: at("app") })),
+          Effect.flatMap((app) => Effect.flip(app.previewChanges({ operation: "start" }))),
+        ),
+      ),
+    );
+    expect(refused).toMatchObject({
+      _tag: "HostApprovalRequiredError",
+      items: [{ kind: "environment", detail: ["Read INLINE_REGION from your environment"] }],
+    });
+  } finally {
+    delete process.env.INLINE_REGION;
+  }
+}, 60_000);
+
 test("a dry run in an MCP session started with --trust-project saves no approval", async () => {
   const { at, approvals } = await makeProject();
   const session = openStdioSession({

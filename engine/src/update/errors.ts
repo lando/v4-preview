@@ -1,5 +1,6 @@
 /** Update operation error contracts. */
 
+import type { PathEnvironmentError } from "@lando/paths/executable";
 import type {
   BunSelfReentryError,
   ConfigError,
@@ -121,6 +122,7 @@ export type UpdateError =
   | ProcessExecError
   | ProcessTimeoutError
   | InstallOwnershipError
+  | PathEnvironmentError
   | LandoCommandError
   | UpdateNetworkError
   | UpdateSignatureVerificationError

@@ -43,7 +43,7 @@ export const projectGitApprovalLayer = (
               grants: [
                 {
                   scope: `git:${scope}`,
-                  digest: coveredContentDigest("git-credentials", [url, authentication]),
+                  digests: [coveredContentDigest("git-credentials", [url, authentication])],
                   items,
                 },
               ],

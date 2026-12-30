@@ -4,6 +4,7 @@ import { makeServicePlanFixture } from "@lando/sdk/test";
 import { Result } from "effect";
 import type { EngineDialect } from "../src/dialect.ts";
 import { realizePodmanComposeKnobs } from "../src/podman/compose-knobs.ts";
+import { podmanSeccompOption } from "../src/podman/seccomp.ts";
 import {
   EMPTY_REALIZATION,
   KNOB_FIXTURES_BY_DIALECT,
@@ -23,13 +24,13 @@ const serviceWithCompose = (compose?: Record<string, unknown>): ServicePlan =>
   });
 
 const realize = (compose: Record<string, unknown>, dialect: EngineDialect = "libpod"): KnobRealization =>
-  Result.getOrThrow(realizePodmanComposeKnobs(serviceWithCompose(compose), dialect));
+  Result.getOrThrow(realizePodmanComposeKnobs(serviceWithCompose(compose), { dialect, stage: "planned" }));
 
 const captureInvalid = (
   compose: Record<string, unknown>,
   dialect: EngineDialect = "libpod",
 ): ReadonlyArray<InvalidCall> => {
-  const realized = realizePodmanComposeKnobs(serviceWithCompose(compose), dialect);
+  const realized = realizePodmanComposeKnobs(serviceWithCompose(compose), { dialect, stage: "planned" });
   expect(Result.isFailure(realized)).toBe(true);
   return Result.isFailure(realized)
     ? [{ message: realized.failure.message, details: realized.failure.details ?? {} }]
@@ -67,9 +68,32 @@ describe("podman Compose runtime knob realization", () => {
   }
 
   test("Given a service without Compose extensions, when realized, then every fragment is empty", () => {
-    expect(Result.getOrThrow(realizePodmanComposeKnobs(serviceWithCompose(), "libpod"))).toEqual(
-      EMPTY_REALIZATION,
+    expect(
+      Result.getOrThrow(
+        realizePodmanComposeKnobs(serviceWithCompose(), { dialect: "libpod", stage: "planned" }),
+      ),
+    ).toEqual(EMPTY_REALIZATION);
+  });
+
+  test("a seccomp profile nobody copied for Podman cannot be created with", () => {
+    const service = serviceWithCompose({ security_opt: ['seccomp={"defaultAction":"SCMP_ACT_LOG"}'] });
+    expect(() => realizePodmanComposeKnobs(service, { dialect: "libpod", stage: "prepared" })).toThrow(
+      "Seccomp profiles require provider preparation",
     );
+  });
+
+  test("the engine's own seccomp profile is what Podman uses without being told", () => {
+    const compose = { security_opt: ["seccomp=builtin", "no-new-privileges:true"] };
+    expect(realize(compose, "libpod").hostConfig).toEqual({ SecurityOpt: ["no-new-privileges:true"] });
+    expect(realize(compose, "docker").hostConfig).toEqual({ SecurityOpt: compose.security_opt });
+  });
+
+  test.each([
+    ["/home/me/.lando/private-mounts/a/web/key", "seccomp=/home/me/.lando/private-mounts/a/web/key"],
+    ["C:\\Users\\me\\private-mounts\\key", "seccomp=/mnt/c/Users/me/private-mounts/key"],
+    ["D:/lando/private-mounts/key", "seccomp=/mnt/d/lando/private-mounts/key"],
+  ])("Podman gets the profile at %s as %s", (source, option) => {
+    expect(podmanSeccompOption(source)).toBe(option);
   });
 
   test("Given an empty Compose extension bag, when realized, then every fragment is empty", () => {

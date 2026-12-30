@@ -1,31 +1,21 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
-import { InstallOwnershipError } from "@lando/engine/install/owned-executable";
+import { dirname, join } from "node:path";
 import {
-  UpdateLaunchProbeError,
   type UpdateManifestFetcher,
   type UpdateManifestSignatureVerifier,
   UpdateMinimumVersionError,
-  UpdatePermissionError,
-  type UpdateWindowsReplacementSpawnInput,
-  buildWindowsReplacementScript,
   defaultFetchManifestBytes,
-  makeUpdateHandoff,
   resolveUpdateManifestUrl,
-  scheduleWindowsReplacement,
   update,
   updateChannelForVersion,
 } from "@lando/engine/operations/update";
-import { makeTestStateStore } from "@lando/engine/testing/state-store";
-import { CORE_VERSION } from "@lando/engine/version";
-import { type UpdateChannel, UpdateManifestSchema } from "@lando/sdk/schema";
-import { ProcessRunner, StateStore, Telemetry } from "@lando/sdk/services";
+import type { UpdateChannel } from "@lando/sdk/schema";
+import { ProcessRunner, Telemetry } from "@lando/sdk/services";
 import * as StateStoreLayer from "@lando/state-store/service";
-import { Cause, Effect, Exit, Schema } from "effect";
-import { buildBugReport } from "../../src/cli/bug-report.ts";
+import { Cause, Effect, Exit } from "effect";
 import { updateOptionsFromInput, updateSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/run.ts";
 
@@ -59,8 +49,10 @@ beforeEach(async () => {
 afterEach(async () => {
   try {
     for (const root of ownedRoots.splice(0)) {
-      expect(await readFile(join(root, "bin", "lando"), "utf8")).toBe("hostile-lando3");
-      expect((await stat(join(root, "bin", "lando"))).mode & 0o777).toBe(0o755);
+      expect(await readFile(join(root, "bin", "legacy-cli"), "utf8")).toBe("hostile-lando3");
+      if (process.platform !== "win32") {
+        expect((await stat(join(root, "bin", "legacy-cli"))).mode & 0o777).toBe(0o755);
+      }
       expect(await Bun.file(join(root, "bin", "lando.bak")).exists()).toBe(false);
     }
   } finally {
@@ -108,10 +100,11 @@ const manifestFor = (channel: UpdateChannel) => ({
       sha256: hex,
       size: 1,
     },
-  },
-  checksums: {
-    url: "https://github.com/lando/lando/releases/download/v4.2.0/SHA256SUMS",
-    signature: "https://github.com/lando/lando/releases/download/v4.2.0/SHA256SUMS.sig",
+    "windows-arm64": {
+      url: "https://github.com/lando/lando/releases/download/v4.2.0/lando-windows-arm64.exe",
+      sha256: hex,
+      size: 1,
+    },
   },
   notes: "https://github.com/lando/lando/releases/tag/v4.2.0",
 });
@@ -144,12 +137,12 @@ const bytes = (value: unknown): Uint8Array => encoder.encode(JSON.stringify(valu
 const textBytes = (value: string): Uint8Array => encoder.encode(value);
 const sha256 = (value: Uint8Array): string => createHash("sha256").update(value).digest("hex");
 
-const seedOwnedBinary = async (root: string, platform = "linux"): Promise<string> => {
-  const executablePath = join(root, "bin", platform === "win32" ? "lando4.exe" : "lando4");
+const seedOwnedBinary = async (root: string): Promise<string> => {
+  const executablePath = join(root, "bin", "lando");
   await mkdir(dirname(executablePath), { recursive: true });
   await mkdir(join(root, "install"), { recursive: true });
   await writeFile(executablePath, "old-binary", { mode: 0o755 });
-  await writeFile(join(root, "bin", "lando"), "hostile-lando3", { mode: 0o755 });
+  await writeFile(join(root, "bin", "legacy-cli"), "hostile-lando3", { mode: 0o755 });
   await writeFile(
     join(root, "install", "record.json"),
     JSON.stringify({
@@ -157,11 +150,7 @@ const seedOwnedBinary = async (root: string, platform = "linux"): Promise<string
       data: {
         executable: {
           path: executablePath,
-          sha256: sha256(textBytes("old-binary")),
-          size: 10,
-          channel: "stable",
-          platform: platform === "win32" ? "windows-x64" : "linux-x64",
-          releaseVersion: "4.2.0",
+          builds: [{ sha256: sha256(textBytes("old-binary")), size: 10, version: "4.2.0" }],
         },
         shellProfiles: [{ path: join(root, ".bashrc"), blockSha256: "a".repeat(64) }],
       },
@@ -198,7 +187,7 @@ const fetcherForSelfUpdate =
   }): UpdateManifestFetcher =>
   async (url) => {
     seen.push(url);
-    if (url.endsWith(".sigstore.json")) return textBytes("manifest-bundle");
+    if (url.endsWith(".json.sigstore.json")) return textBytes("manifest-signature");
     if (url.endsWith(".json")) return bytes(manifest);
     if (Object.values(manifest.binaries).some((binary) => url === binary.url)) return binaryBytes;
     throw new Error(`unexpected fetch: ${url}`);
@@ -242,7 +231,7 @@ describe("update signed manifest", () => {
           await rm(recordFile);
           break;
         case "digest-mismatch":
-          await writeFile(executablePath, "user-overwrite");
+          await writeFile(executablePath, "bad-binary");
           break;
         case "foreign-basename": {
           const record = await Bun.file(recordFile).json();
@@ -263,7 +252,7 @@ describe("update signed manifest", () => {
       const failure = await failureValue(
         runUpdate({
           currentVersion: "4.2.0",
-          selfUpdate: { platform: "linux", arch: "x64", execve: () => Effect.void },
+          selfUpdate: { platform: "linux", arch: "x64" },
           fetchManifestBytes: fetcherForSelfUpdate({
             manifest,
             binaryBytes,
@@ -272,11 +261,9 @@ describe("update signed manifest", () => {
         }),
       );
       // Then the shared ownership module supplies the tagged refusal before mutation.
-      expect(failure).toBeInstanceOf(InstallOwnershipError);
-      if (!(failure instanceof InstallOwnershipError)) throw new Error("expected ownership refusal");
-      expect(failure.reason).toBe(reason);
+      expect(failure).toMatchObject({ _tag: "InstallOwnershipError", reason });
       expect(await readFile(executablePath)).toEqual(before);
-      expect((await readdir(join(root, "bin"))).sort()).toEqual(["lando", "lando4"]);
+      expect((await readdir(join(root, "bin"))).sort()).toEqual(["lando", "legacy-cli"]);
     },
   );
 
@@ -291,16 +278,16 @@ describe("update signed manifest", () => {
       runUpdate({
         currentVersion: "4.0.0",
         dryRun: true,
-        selfUpdate: { execve: () => Effect.void },
+        selfUpdate: {},
         fetchManifestBytes: fetcherFor("stable"),
         verifyManifestSignature: verifierFor(),
       }),
     );
     // Then ownership is not consulted and no binary or record is mutated.
-    expect(result).toEqual({ updatedCore: false, updatedPlugins: [], coreUpdateAvailable: true });
+    expect(result).toMatchObject({ updatedCore: false, updatedPlugins: [], coreUpdateAvailable: true });
     expect(await readFile(executablePath, "utf8")).toBe("old-binary");
     expect(await Bun.file(recordFile).exists()).toBe(false);
-    expect((await readdir(join(root, "bin"))).sort()).toEqual(["lando", "lando4"]);
+    expect((await readdir(join(root, "bin"))).sort()).toEqual(["lando", "legacy-cli"]);
   });
 
   test("resolves stable, next, and dev channel manifest URLs", () => {
@@ -323,21 +310,24 @@ describe("update signed manifest", () => {
     expect(updateChannelForVersion("4.0.0")).toBe("stable");
   });
 
-  test("UpdateManifestSchema validates platform entries, checksums, signatures, and channel", () => {
-    const decoded = Schema.decodeUnknownSync(UpdateManifestSchema)(manifestFor("stable"), {
-      onExcessProperty: "error",
-    });
-
-    expect(decoded.binaries["linux-x64"].sha256).toBe(hex);
-    expect(decoded.checksums.signature).toBe(
-      "https://github.com/lando/lando/releases/download/v4.2.0/SHA256SUMS.sig",
-    );
-    expect(() =>
-      Schema.decodeUnknownSync(UpdateManifestSchema)({
-        ...manifestFor("stable"),
-        checksums: { url: "https://github.com/lando/lando/releases/download/v4.2.0/SHA256SUMS" },
+  test("rejects the obsolete release checksums field in a verified update manifest", async () => {
+    const manifest = {
+      ...manifestFor("stable"),
+      checksums: {
+        url: "https://fixture.invalid/SHA256SUMS",
+        signature: "https://fixture.invalid/SHA256SUMS.sigstore.json",
+      },
+    };
+    const tag = await failureTag(
+      runUpdate({
+        currentVersion: "4.0.0",
+        dryRun: true,
+        fetchManifestBytes: fetcherForManifest(manifest),
+        verifyManifestSignature: verifierFor(),
       }),
-    ).toThrow();
+    );
+
+    expect(tag).toBe("UpdateNetworkError");
   });
 
   test("fetches the manifest and its sibling Sigstore bundle for each requested channel", async () => {
@@ -410,7 +400,9 @@ describe("update signed manifest", () => {
       runUpdate({
         channel: "stable",
         currentVersion: "4.0.0",
-        fetchManifestBytes: async (url) => encoder.encode(url.endsWith(".sigstore.json") ? "{}" : "not json"),
+        fetchManifestBytes: async (url) =>
+          url.endsWith(".sigstore.json") ? encoder.encode("bad") : encoder.encode("not json"),
+        verifyManifestSignature: () => Effect.fail(new Error("bad signature")),
       }),
     );
 
@@ -666,7 +658,7 @@ describe("update signed manifest", () => {
       }),
     );
 
-    expect(result.updatedCore).toBe(true);
+    expect(result).toMatchObject({ updatedCore: false, coreUpdateAvailable: true, toVersion: "4.4.0" });
     expect(JSON.parse(await readFile(updateStatePath, "utf8"))).toEqual({
       version: 2,
       data: { stable: { latest: "4.4.0" } },
@@ -707,7 +699,7 @@ describe("update signed manifest", () => {
       }),
     );
 
-    expect(result.updatedCore).toBe(true);
+    expect(result).toMatchObject({ updatedCore: false, coreUpdateAvailable: true, toVersion: "4.4.0" });
     expect(JSON.parse(await readFile(updateStatePath, "utf8"))).toEqual({
       version: 2,
       data: {
@@ -723,24 +715,23 @@ describe("update signed manifest", () => {
     });
   });
 
-  test("POSIX core-only self-update re-execs with a one-shot result handoff", async () => {
-    const root = await makeTempRoot("lando-self-update-");
+  test.each([
+    { platform: "linux", arch: "x64", asset: "linux-x64", mismatch: "size" },
+    { platform: "linux", arch: "x64", asset: "linux-x64", mismatch: "checksum" },
+    { platform: "win32", arch: "arm64", asset: "windows-arm64", mismatch: "checksum" },
+  ] as const)("refuses $asset $mismatch mismatch", async ({ platform, arch, asset, mismatch }) => {
+    const root = await makeTempRoot("lando-self-update-mismatch-");
     const executablePath = await seedOwnedBinary(root);
-    const originalRecord = await Bun.file(join(root, "install", "record.json")).json();
 
-    const binaryBytes = textBytes("new-binary");
-    const binarySha = sha256(binaryBytes);
+    const binaryBytes = textBytes("tampered-binary");
+    const actualSha = sha256(binaryBytes);
     const manifest = manifestWithBinary({
-      binarySha,
-      binarySize: binaryBytes.byteLength,
-      platform: "linux-x64",
+      binarySha: mismatch === "checksum" ? "b".repeat(64) : actualSha,
+      binarySize: mismatch === "size" ? binaryBytes.byteLength + 1 : binaryBytes.byteLength,
+      platform: asset,
     });
+    const requestedUrls: string[] = [];
     const probeCommands: string[] = [];
-    const execs: Array<{
-      readonly path: string;
-      readonly argv: ReadonlyArray<string>;
-      readonly env: Record<string, string>;
-    }> = [];
     const processRunner = ProcessRunner.of({
       run: (input: Parameters<typeof ProcessRunner.Service.run>[0]) =>
         Effect.sync(() => {
@@ -750,177 +741,17 @@ describe("update signed manifest", () => {
       stream: noopProcessRunner.stream,
       streamWithExit: noopProcessRunner.streamWithExit,
     } satisfies typeof ProcessRunner.Service);
-    const stateStore = makeTestStateStore();
-    const handoff = makeUpdateHandoff(stateStore.service);
 
-    const result = await Effect.runPromise(
-      update({
-        channel: "stable",
-        only: "core",
-        currentVersion: "4.2.0",
-        fetchManifestBytes: fetcherForSelfUpdate({
-          manifest,
-          binaryBytes,
-        }),
-        selfUpdate: {
-          argv: ["/previous/lando", "update", "--channel=stable"],
-          env: { PATH: "/usr/bin", LANDO_CHANNEL: "stable" },
-          execve: (input) =>
-            Effect.sync(() => {
-              execs.push(input);
-            }),
-        },
-        updateStatePath: join(root, "state.json"),
-        verifyManifestSignature: verifierFor(),
-        handoff,
-      }).pipe(
-        Effect.provideService(ProcessRunner, processRunner),
-        Effect.provideService(Telemetry, noopTelemetry),
-      ),
-    );
-
-    expect(result).toEqual({
-      updatedCore: true,
-      updatedPlugins: [],
-      coreUpdateAvailable: true,
-    });
-    expect(await readFile(executablePath, "utf8")).toBe("new-binary");
-    expect(await readFile(`${executablePath}.bak`, "utf8")).toBe("old-binary");
-    expect(await Bun.file(join(root, "install", "record.json")).json()).toEqual({
-      ...originalRecord,
-      data: {
-        ...originalRecord.data,
-        executable: {
-          ...originalRecord.data.executable,
-          sha256: binarySha,
-          size: binaryBytes.byteLength,
-          releaseVersion: manifest.latest,
-        },
-      },
-    });
-    expect((await stat(join(root, "install", "record.json"))).mode & 0o777).toBe(0o600);
-    expect(probeCommands).toHaveLength(2);
-    expect(dirname(dirname(probeCommands[0] ?? ""))).toBe(join(root, "bin"));
-    expect(basename(dirname(probeCommands[0] ?? ""))).toStartWith(".lando-update-");
-    expect(probeCommands[1]).toBe(executablePath);
-    expect(execs).toHaveLength(1);
-    expect(execs[0]).toMatchObject({
-      path: executablePath,
-      argv: [executablePath, "update", "--channel=stable"],
-      env: { PATH: "/usr/bin", LANDO_CHANNEL: "stable" },
-    });
-    const token = execs[0]?.env.LANDO_UPDATE_HANDOFF_TOKEN;
-    expect(token).toMatch(/^[0-9a-f-]{36}$/u);
-    if (token === undefined) throw new Error("expected update handoff token");
-    const resumed = await Effect.runPromise(
-      update({ handoff: makeUpdateHandoff(stateStore.service, token) }).pipe(
-        Effect.provideService(ProcessRunner, processRunner),
-        Effect.provideService(Telemetry, noopTelemetry),
-      ),
-    );
-    expect(resumed).toEqual(result);
-    expect(
-      await failureTag(
-        update({ handoff: makeUpdateHandoff(stateStore.service, token) }).pipe(
-          Effect.provideService(ProcessRunner, processRunner),
-          Effect.provideService(Telemetry, noopTelemetry),
-        ),
-      ),
-    ).toBe("UpdateNetworkError");
-  });
-
-  test("POSIX self-update drops Bun's compiled entrypoint from re-exec argv", async () => {
-    const root = await makeTempRoot("lando-self-update-bunfs-argv-");
-    const executablePath = await seedOwnedBinary(root);
-
-    const binaryBytes = textBytes("new-binary");
-    const binarySha = sha256(binaryBytes);
-    const manifest = manifestWithBinary({
-      binarySha,
-      binarySize: binaryBytes.byteLength,
-      platform: "linux-x64",
-    });
-    const execs: ReadonlyArray<string>[] = [];
-
-    await Effect.runPromise(
+    const failure = await failureValue(
       update({
         channel: "stable",
         currentVersion: "4.2.0",
         fetchManifestBytes: fetcherForSelfUpdate({
           manifest,
           binaryBytes,
+          seen: requestedUrls,
         }),
-        selfUpdate: {
-          argv: [executablePath, "/$bunfs/root/lando", "update", "--channel", "stable"],
-          env: {},
-          execve: (input) =>
-            Effect.sync(() => {
-              execs.push(input.argv);
-            }),
-        },
-        updateStatePath: join(root, "state.json"),
-        verifyManifestSignature: verifierFor(),
-      }).pipe(
-        Effect.provideService(ProcessRunner, noopProcessRunner),
-        Effect.provideService(Telemetry, noopTelemetry),
-      ),
-    );
-
-    expect(execs).toEqual([[executablePath, "update", "--channel", "stable"]]);
-  });
-
-  test("Windows self-update schedules replacement without overwriting the running exe", async () => {
-    const root = await makeTempRoot("lando-self-update-windows-");
-    const executablePath = await seedOwnedBinary(root, "win32");
-
-    const binaryBytes = textBytes("new-windows-binary");
-    const binarySha = sha256(binaryBytes);
-    const manifest = manifestWithBinary({
-      binarySha,
-      binarySize: binaryBytes.byteLength,
-      platform: "windows-x64",
-    });
-    const probes: string[] = [];
-    const renames: Array<readonly [string, string]> = [];
-    const replacements: Array<{
-      readonly executablePath: string;
-      readonly stagedBinaryPath: string;
-      readonly backupPath: string;
-      readonly manualFallback: string;
-    }> = [];
-    const processRunner = ProcessRunner.of({
-      run: (input: Parameters<typeof ProcessRunner.Service.run>[0]) =>
-        Effect.sync(() => {
-          probes.push(input.cmd);
-          return { exitCode: 0, stdout: "", stderr: "" };
-        }),
-      stream: noopProcessRunner.stream,
-      streamWithExit: noopProcessRunner.streamWithExit,
-    } satisfies typeof ProcessRunner.Service);
-
-    const result = await Effect.runPromise(
-      update({
-        channel: "stable",
-        currentVersion: "4.2.0",
-        fetchManifestBytes: fetcherForSelfUpdate({
-          manifest,
-          binaryBytes,
-        }),
-        selfUpdate: {
-          platform: "win32",
-          execve: () => Effect.void,
-          arch: "x64",
-          argv: [executablePath, "update", "--channel=stable"],
-          env: { Path: "C:\\Windows" },
-          rename: async (from, to) => {
-            renames.push([from, to]);
-            await rename(from, to);
-          },
-          replaceWindows: (input) =>
-            Effect.sync(() => {
-              replacements.push(input);
-            }),
-        },
+        selfUpdate: { platform, arch },
         updateStatePath: join(root, "state.json"),
         verifyManifestSignature: verifierFor(),
       }).pipe(
@@ -929,489 +760,15 @@ describe("update signed manifest", () => {
       ),
     );
 
-    expect(result).toEqual({
-      updatedCore: false,
-      coreReplacementPending: true,
-      updatedPlugins: [],
-      coreUpdateAvailable: true,
+    expect(requestedUrls.at(-1)).toBe(manifest.binaries[asset].url);
+    expect(failure).toMatchObject({
+      _tag: "UpdateChecksumVerificationError",
+      expected: mismatch === "size" ? String(binaryBytes.byteLength + 1) : "b".repeat(64),
+      actual: mismatch === "size" ? String(binaryBytes.byteLength) : actualSha,
     });
     expect(await readFile(executablePath, "utf8")).toBe("old-binary");
-    expect(renames).toEqual([]);
-    expect(probes).toHaveLength(1);
-    expect(dirname(dirname(probes[0] ?? ""))).toBe(join(root, "bin"));
-    expect(replacements).toHaveLength(1);
-    const replacement = replacements[0];
-    expect(replacement?.executablePath).toBe(executablePath);
-    expect(replacement?.backupPath).toBe(`${executablePath}.bak`);
-    expect(replacement?.manualFallback).toContain("Close every running Lando process");
-    expect(replacement?.manualFallback).toContain("lando4.exe.bak");
-    expect(replacement?.stagedBinaryPath).not.toBe(executablePath);
-    expect(await readFile(replacement?.stagedBinaryPath ?? "", "utf8")).toBe("new-windows-binary");
-  });
-
-  test("Windows self-update reports manual fallback instructions when replacement scheduling fails", async () => {
-    const root = await makeTempRoot("lando-self-update-windows-fallback-");
-    const executablePath = await seedOwnedBinary(root, "win32");
-
-    const binaryBytes = textBytes("new-windows-binary");
-    const binarySha = sha256(binaryBytes);
-    const manifest = manifestWithBinary({
-      binarySha,
-      binarySize: binaryBytes.byteLength,
-      platform: "windows-x64",
-    });
-
-    let stagedBinaryPath = "";
-    const failure = await failureValue(
-      runUpdate({
-        channel: "stable",
-        currentVersion: "4.2.0",
-        fetchManifestBytes: fetcherForSelfUpdate({
-          manifest,
-          binaryBytes,
-        }),
-        selfUpdate: {
-          platform: "win32",
-          execve: () => Effect.void,
-          arch: "x64",
-          replaceWindows: (input) => {
-            stagedBinaryPath = input.stagedBinaryPath;
-            return Effect.fail(new Error("CreateProcess failed for C:\\Users\\Alice\\lando.exe"));
-          },
-        },
-        updateStatePath: join(root, "state.json"),
-        verifyManifestSignature: verifierFor(),
-      }),
-    );
-
-    expect(failure).toBeInstanceOf(UpdatePermissionError);
-    if (failure instanceof UpdatePermissionError) {
-      expect(failure.message).toContain("Failed to schedule Windows Lando replacement");
-      expect(failure.remediation).toContain("Close every running Lando process");
-      expect(failure.remediation).toContain("PowerShell as Administrator");
-      expect(failure.remediation).toContain("lando4.exe.bak");
-      const report = buildBugReport({
-        error: failure,
-        context: { commandId: "meta:update", cacheRoot: root },
-      });
-      expect(report.body).not.toContain("Alice");
-      expect(report.remediation).toContain("Close every running Lando process");
-      expect(report.remediation).toContain(executablePath);
-    }
-    expect(await readFile(executablePath, "utf8")).toBe("old-binary");
-    // The manual fallback names the staged binary, so it must still exist (#2096).
-    expect(stagedBinaryPath).not.toBe("");
-    expect(await readFile(stagedBinaryPath, "utf8")).toBe("new-windows-binary");
-    if (failure instanceof UpdatePermissionError) {
-      expect(failure.remediation).toContain(stagedBinaryPath);
-    }
-  });
-
-  test("Windows batch delegates every replacement to the locked helper and honors failure", () => {
-    const script = buildWindowsReplacementScript(
-      {
-        executablePath: "C:\\Lando\\lando.exe",
-        stagedBinaryPath: "C:\\Lando\\.lando-update-abc\\lando.exe",
-        backupPath: "C:\\Lando\\lando.exe.bak",
-        attemptedVersion: "4.4.0",
-        installRecordFile: "C:\\Lando\\data\\install\\record.json",
-        manualFallback: "fallback",
-      },
-      "12345678-1234-4234-8234-123456789012",
-    );
-
-    expect(script).toContain("--lando-update-replacement");
-    expect(script).toContain('"12345678-1234-4234-8234-123456789012"');
-    expect(script).toContain("if errorlevel 1 exit /b 1");
-    expect(script).not.toContain("move /Y");
-    expect(script).not.toContain("goto wait");
-    expect(script).not.toContain('start "" "%TARGET%"');
-  });
-
-  test("Windows replacement scheduler detaches the helper so the running exe can exit", async () => {
-    const root = await makeTempRoot("lando-self-update-windows-scheduler-");
-    const stagedBinaryPath = join(root, ".lando-update-abc", "lando.exe");
-    await mkdir(dirname(stagedBinaryPath), { recursive: true });
-    await writeFile(stagedBinaryPath, "new-windows-binary");
-    await writeFile(join(root, "lando.exe"), "old-windows-binary");
-    const spawns: UpdateWindowsReplacementSpawnInput[] = [];
-
-    await Effect.runPromise(
-      scheduleWindowsReplacement(
-        {
-          executablePath: join(root, "lando.exe"),
-          stagedBinaryPath,
-          backupPath: join(root, "lando.exe.bak"),
-          attemptedVersion: "4.4.0",
-          installRecordFile: join(root, "data", "install", "record.json"),
-          manualFallback: "fallback",
-          precondition: {
-            pluginsRoot: join(root, "plugins"),
-            currentCoreVersion: "4.2.0",
-            targetCoreVersion: "4.4.0",
-          },
-          completedResult: { updatedCore: false, updatedPlugins: [] },
-        },
-        (input) => {
-          spawns.push(input);
-        },
-      ).pipe(Effect.provideService(StateStore, makeTestStateStore().service)),
-    );
-
-    expect(spawns).toEqual([
-      {
-        cmd: ["cmd.exe", "/d", "/s", "/c", join(root, ".lando-update-abc", "replace-lando.cmd")],
-        cwd: join(root, ".lando-update-abc"),
-        detached: true,
-      },
-    ]);
-    expect(await readFile(join(root, ".lando-update-abc", "replace-lando.cmd"), "utf8")).toContain(
-      "--lando-update-replacement",
-    );
-  });
-
-  test.each(["checksum", "size"])(
-    "POSIX self-update does not probe or rename a binary with the wrong %s",
-    async (mismatch) => {
-      const root = await makeTempRoot("lando-self-update-checksum-");
-      const executablePath = await seedOwnedBinary(root);
-
-      const binaryBytes = textBytes("tampered-binary");
-      const manifest = manifestWithBinary({
-        binarySha: mismatch === "checksum" ? "b".repeat(64) : sha256(binaryBytes),
-        binarySize: mismatch === "size" ? binaryBytes.byteLength + 1 : binaryBytes.byteLength,
-        platform: "linux-x64",
-      });
-      const probeCommands: string[] = [];
-      const processRunner = ProcessRunner.of({
-        run: (input: Parameters<typeof ProcessRunner.Service.run>[0]) =>
-          Effect.sync(() => {
-            probeCommands.push(input.cmd);
-            return { exitCode: 0, stdout: "", stderr: "" };
-          }),
-        stream: noopProcessRunner.stream,
-        streamWithExit: noopProcessRunner.streamWithExit,
-      } satisfies typeof ProcessRunner.Service);
-
-      const tag = await failureTag(
-        update({
-          channel: "stable",
-          currentVersion: "4.2.0",
-          fetchManifestBytes: fetcherForSelfUpdate({
-            manifest,
-            binaryBytes,
-          }),
-          selfUpdate: { execve: () => Effect.void },
-          updateStatePath: join(root, "state.json"),
-          verifyManifestSignature: verifierFor(),
-        }).pipe(
-          Effect.provideService(ProcessRunner, processRunner),
-          Effect.provideService(Telemetry, noopTelemetry),
-        ),
-      );
-
-      expect(tag).toBe("UpdateChecksumVerificationError");
-      expect(await readFile(executablePath, "utf8")).toBe("old-binary");
-      await expect(readFile(`${executablePath}.bak`, "utf8")).rejects.toThrow();
-      expect(probeCommands).toEqual([]);
-    },
-  );
-
-  test("POSIX self-update keeps the executable present when installing the probed binary fails", async () => {
-    const root = await makeTempRoot("lando-self-update-rename-rollback-");
-    const executablePath = await seedOwnedBinary(root);
-
-    const binaryBytes = textBytes("new-binary");
-    const binarySha = sha256(binaryBytes);
-    const manifest = manifestWithBinary({
-      binarySha,
-      binarySize: binaryBytes.byteLength,
-      platform: "linux-x64",
-    });
-    const renames: Array<readonly [string, string]> = [];
-    const executablePresent: boolean[] = [];
-
-    const failure = await failureValue(
-      runUpdate({
-        channel: "stable",
-        currentVersion: "4.2.0",
-        fetchManifestBytes: fetcherForSelfUpdate({
-          manifest,
-          binaryBytes,
-        }),
-        selfUpdate: {
-          execve: () => Effect.void,
-          rename: async (from, to) => {
-            renames.push([from, to]);
-            executablePresent.push(await Bun.file(executablePath).exists());
-            if (to === executablePath && from !== `${executablePath}.bak`)
-              throw new Error("install rename failed");
-            await rename(from, to);
-          },
-        },
-        updateStatePath: join(root, "state.json"),
-        verifyManifestSignature: verifierFor(),
-      }),
-    );
-
-    expect(failure).toBeInstanceOf(UpdatePermissionError);
-    expect(executablePresent.every(Boolean)).toBe(true);
-    if (failure instanceof UpdatePermissionError) {
-      expect(failure.path).toBe(executablePath);
-      expect(failure.remediation).toContain("Lando will not run sudo automatically");
-      expect(failure.remediation).toContain(
-        `sudo install -m 755 <downloaded-lando-binary> ${executablePath}`,
-      );
-    }
-    expect(await readFile(executablePath, "utf8")).toBe("old-binary");
-    expect(await readFile(`${executablePath}.bak`, "utf8")).toBe("old-binary");
-    expect(renames.map(([, to]) => to)).toEqual([executablePath]);
-  });
-
-  test("POSIX self-update retains the new binary and backup when re-exec fails", async () => {
-    const root = await makeTempRoot("lando-self-update-exec-rollback-");
-    const executablePath = await seedOwnedBinary(root);
-
-    const binaryBytes = textBytes("new-binary");
-    const binarySha = sha256(binaryBytes);
-    const manifest = manifestWithBinary({
-      binarySha,
-      binarySize: binaryBytes.byteLength,
-      platform: "linux-x64",
-    });
-
-    const tag = await failureTag(
-      runUpdate({
-        channel: "stable",
-        currentVersion: "4.2.0",
-        fetchManifestBytes: fetcherForSelfUpdate({
-          manifest,
-          binaryBytes,
-        }),
-        selfUpdate: {
-          execve: () => Effect.fail(new Error("execve failed")),
-        },
-        updateStatePath: join(root, "state.json"),
-        verifyManifestSignature: verifierFor(),
-      }),
-    );
-
-    expect(tag).toBe("UpdatePermissionError");
-    expect(await readFile(executablePath, "utf8")).toBe("new-binary");
-    expect(await readFile(`${executablePath}.bak`, "utf8")).toBe("old-binary");
-  });
-
-  test("POSIX self-update restores the backup when the replaced binary fails its launch probe", async () => {
-    const root = await makeTempRoot("lando-self-update-probe-rollback-");
-    const executablePath = await seedOwnedBinary(root);
-
-    const binaryBytes = textBytes("new-binary");
-    const binarySha = sha256(binaryBytes);
-    const manifest = manifestWithBinary({
-      binarySha,
-      binarySize: binaryBytes.byteLength,
-      platform: "linux-x64",
-    });
-    const probes: string[] = [];
-    const execs: string[] = [];
-    const updateStatePath = join(root, "state.json");
-    const processRunner = ProcessRunner.of({
-      run: (input: Parameters<typeof ProcessRunner.Service.run>[0]) =>
-        Effect.sync(() => {
-          probes.push(input.cmd);
-          return probes.length === 1
-            ? { exitCode: 0, stdout: "", stderr: "" }
-            : {
-                exitCode: 126,
-                stdout: "hello from /home/alice and https://example.invalid/build",
-                stderr: "contact alice@example.invalid with TOKEN=secret",
-              };
-        }),
-      stream: noopProcessRunner.stream,
-      streamWithExit: noopProcessRunner.streamWithExit,
-    } satisfies typeof ProcessRunner.Service);
-
-    const failure = await failureValue(
-      update({
-        channel: "stable",
-        currentVersion: "4.2.0",
-        fetchManifestBytes: fetcherForSelfUpdate({
-          manifest,
-          binaryBytes,
-        }),
-        selfUpdate: {
-          execve: (input) =>
-            Effect.sync(() => {
-              execs.push(input.path);
-            }),
-        },
-        updateStatePath,
-        verifyManifestSignature: verifierFor(),
-      }).pipe(
-        Effect.provideService(ProcessRunner, processRunner),
-        Effect.provideService(Telemetry, noopTelemetry),
-      ),
-    );
-
-    expect(failure).toBeInstanceOf(UpdateLaunchProbeError);
-    if (failure instanceof UpdateLaunchProbeError) {
-      expect(failure.platform).toBe(`${process.platform}-${process.arch}`);
-      expect(failure.attemptedVersion).toBe("4.4.0");
-      expect(failure.probeCommand).toContain("--version");
-      expect(failure.outputSummary).toContain("[path]");
-      expect(failure.outputSummary).toContain("[url]");
-      expect(failure.outputSummary).not.toContain("alice");
-      expect(failure.outputSummary).not.toContain("example.invalid");
-      const report = buildBugReport({
-        error: failure,
-        context: { commandId: "meta:update", cacheRoot: root },
-      });
-      expect(report.body).not.toContain(root);
-      expect(report.extra).toContainEqual(["attemptedVersion", "4.4.0"]);
-      expect(report.extra.some(([key]) => key === "outputSummary")).toBe(true);
-    }
-    expect(await readFile(executablePath, "utf8")).toBe("old-binary");
-    await expect(readFile(`${executablePath}.bak`, "utf8")).rejects.toThrow();
-    expect(execs).toEqual([]);
-    expect(probes).toHaveLength(2);
-    const updateState = JSON.parse(await readFile(updateStatePath, "utf8"));
-    expect(updateState).toEqual({
-      version: 2,
-      writtenBy: CORE_VERSION,
-      data: {
-        stable: {
-          latest: "4.4.0",
-          lastFailure: {
-            category: "launch_probe_failure",
-            targetVersion: "4.4.0",
-            platform: `${process.platform}-${process.arch}`,
-          },
-        },
-      },
-    });
-    expect(JSON.stringify(updateState)).not.toContain(root);
-    expect(JSON.stringify(updateState)).not.toContain("alice");
-  });
-
-  test("POSIX self-update reports rollback failure without hiding the launch probe error", async () => {
-    const root = await makeTempRoot("lando-self-update-probe-rollback-fail-");
-    const executablePath = await seedOwnedBinary(root);
-
-    const binaryBytes = textBytes("new-binary");
-    const binarySha = sha256(binaryBytes);
-    const manifest = manifestWithBinary({
-      binarySha,
-      binarySize: binaryBytes.byteLength,
-      platform: "linux-x64",
-    });
-    let probeCount = 0;
-    const processRunner = ProcessRunner.of({
-      run: () =>
-        Effect.sync(() => {
-          probeCount += 1;
-          return probeCount === 1
-            ? { exitCode: 0, stdout: "", stderr: "" }
-            : { exitCode: 126, stdout: "", stderr: "broken loader" };
-        }),
-      stream: noopProcessRunner.stream,
-      streamWithExit: noopProcessRunner.streamWithExit,
-    } satisfies typeof ProcessRunner.Service);
-
-    const failure = await failureValue(
-      update({
-        channel: "stable",
-        currentVersion: "4.2.0",
-        fetchManifestBytes: fetcherForSelfUpdate({
-          manifest,
-          binaryBytes,
-        }),
-        selfUpdate: {
-          execve: () => Effect.void,
-          rename: async (from, to) => {
-            if (from === `${executablePath}.bak` && to === executablePath) {
-              throw new Error("rollback rename failed at /home/alice/lando");
-            }
-            await rename(from, to);
-          },
-        },
-        updateStatePath: join(root, "state.json"),
-        verifyManifestSignature: verifierFor(),
-      }).pipe(
-        Effect.provideService(ProcessRunner, processRunner),
-        Effect.provideService(Telemetry, noopTelemetry),
-      ),
-    );
-
-    expect(failure).toBeInstanceOf(UpdateLaunchProbeError);
-    if (failure instanceof UpdateLaunchProbeError) {
-      expect(failure.outputSummary).toContain("broken loader");
-      expect(failure.rollbackFailure).toContain("rollback rename failed");
-      expect(failure.rollbackFailure).not.toContain("/home/alice");
-    }
-    expect(await readFile(executablePath, "utf8")).toBe("new-binary");
-    expect(await readFile(`${executablePath}.bak`, "utf8")).toBe("old-binary");
-  });
-
-  test("POSIX self-update reports rollback EACCES as UpdatePermissionError", async () => {
-    const root = await makeTempRoot("lando-self-update-probe-rollback-eacces-");
-    const executablePath = await seedOwnedBinary(root);
-
-    const binaryBytes = textBytes("new-binary");
-    const binarySha = sha256(binaryBytes);
-    const manifest = manifestWithBinary({
-      binarySha,
-      binarySize: binaryBytes.byteLength,
-      platform: "linux-x64",
-    });
-    let probeCount = 0;
-    const processRunner = ProcessRunner.of({
-      run: () =>
-        Effect.sync(() => {
-          probeCount += 1;
-          return probeCount === 1
-            ? { exitCode: 0, stdout: "", stderr: "" }
-            : { exitCode: 126, stdout: "", stderr: "broken loader" };
-        }),
-      stream: noopProcessRunner.stream,
-      streamWithExit: noopProcessRunner.streamWithExit,
-    } satisfies typeof ProcessRunner.Service);
-
-    const failure = await failureValue(
-      update({
-        channel: "stable",
-        currentVersion: "4.2.0",
-        fetchManifestBytes: fetcherForSelfUpdate({
-          manifest,
-          binaryBytes,
-        }),
-        selfUpdate: {
-          execve: () => Effect.void,
-          rename: async (from, to) => {
-            if (from === `${executablePath}.bak` && to === executablePath) {
-              const error = new Error("EACCES: permission denied, rename");
-              (error as Error & { code: string }).code = "EACCES";
-              throw error;
-            }
-            await rename(from, to);
-          },
-        },
-        updateStatePath: join(root, "state.json"),
-        verifyManifestSignature: verifierFor(),
-      }).pipe(
-        Effect.provideService(ProcessRunner, processRunner),
-        Effect.provideService(Telemetry, noopTelemetry),
-      ),
-    );
-
-    expect(failure).toBeInstanceOf(UpdatePermissionError);
-    if (failure instanceof UpdatePermissionError) {
-      expect(failure.path).toBe(executablePath);
-      expect(failure.message).toContain("Failed to restore backup");
-      expect(failure.remediation).toContain(`kept at ${executablePath}.bak`);
-      expect(failure.remediation).toContain("Lando will not run sudo automatically");
-    }
-    expect(await readFile(executablePath, "utf8")).toBe("new-binary");
-    expect(await readFile(`${executablePath}.bak`, "utf8")).toBe("old-binary");
+    expect((await readdir(dirname(executablePath))).sort()).toEqual(["lando", "legacy-cli"]);
+    expect(probeCommands).toEqual([]);
   });
 
   test("rejects placeholder binary entries after signed manifest verification", async () => {
@@ -1439,7 +796,7 @@ describe("update signed manifest", () => {
   });
 
   test("source and compiled input helpers map update flags identically", () => {
-    const cliSelfUpdate = { selfUpdate: { argv: process.argv, execve: expect.any(Function) } };
+    const cliSelfUpdate = { selfUpdate: {} };
     expect(updateOptionsFromInput({ flags: { channel: "next", "dry-run": true } })).toEqual({
       channel: "next",
       dryRun: true,
@@ -1469,7 +826,7 @@ describe("update signed manifest", () => {
     ).toEqual({ ok: false, exitCode: 1 });
   });
 
-  test("renders the update receipt through the command spec", () => {
+  test("renders the update result through the command spec", () => {
     // Given
     const result = { updatedCore: false, updatedPlugins: [] };
 

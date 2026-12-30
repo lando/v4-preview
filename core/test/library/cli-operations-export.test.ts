@@ -33,8 +33,6 @@ describe("@lando/core/cli/operations update exports", () => {
     expect(operations.UpdateResultSchema).toBeDefined();
     expect(operations.resolveUpdateManifestUrl).toBeFunction();
     expect(operations.updateChannelForVersion).toBeFunction();
-    expect(operations.buildWindowsReplacementScript).toBeFunction();
-    expect(operations.scheduleWindowsReplacement).toBeFunction();
     expect(operations.UpdateNetworkError).toBeFunction();
     expect(operations.UpdateSignatureVerificationError).toBeFunction();
     expect(operations.UpdateMinimumVersionError).toBeFunction();

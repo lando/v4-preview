@@ -26,9 +26,14 @@ export type {
   AppRemoteSetupOptions,
   AppRemoteTestOptions,
   AppSelector,
+  AppWorktreeDestroyResult,
+  AppWorktreeInfo,
+  AppWorktreeListResult,
+  CreateWorktreeOptions,
   DestroyAppError,
   DestroyAppOptions,
   DestroyAppResult,
+  DestroyWorktreeOptions,
   ExecAppError,
   ExecAppOptions,
   ExecAppResult,
@@ -69,8 +74,10 @@ export type {
   ToolingError,
   ToolingOptions,
   ToolingResult,
+  WorktreeOperationError,
+  WorktreesApi,
 } from "@lando/sdk/app";
-export { AppResolveError } from "@lando/sdk/errors";
+export { AppResolveError, AppWorktreeError } from "@lando/sdk/errors";
 // Re-export the most commonly-used Effect Service tags so consumers get them
 // without an extra import (`@lando/core/services` exports the full set).
 export {
@@ -92,7 +99,8 @@ export {
   Telemetry,
 } from "@lando/sdk/services";
 // App handle convenience API for embedding hosts.
+export { makeLandoRuntime } from "./app/held-runtime-layer";
 export { resolveApp } from "./app/resolve";
 export { openLandoRuntime } from "./app/runtime";
 // Runtime factory.
-export { type LandoRuntimeOptions, makeLandoRuntime } from "./runtime/layer";
+export type { LandoRuntimeOptions } from "./runtime/layer";

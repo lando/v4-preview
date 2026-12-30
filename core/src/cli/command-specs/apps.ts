@@ -2,6 +2,7 @@ import {
   type AppsGcIntent,
   AppsGcReport,
   isHostOnlyRoot,
+  isRecoveryOnlyRoot,
   prepareAppsGc,
 } from "@lando/engine/operations/apps-gc";
 import type { DestroyAppOptions } from "@lando/sdk/app";
@@ -14,6 +15,7 @@ import {
   counted,
   countedRuntimeStorage,
   formatStorageBytes,
+  recoveryHoldings,
   runtimeOutcomeIncomplete,
 } from "../commands/apps-gc-rows";
 import {
@@ -67,8 +69,8 @@ const incompleteScans = (report: AppsGcReport) =>
   report.scans.filter((scan) => !scan.complete && (scan.recordedState || scan.errorTag !== undefined));
 
 /** The inventory lists nothing to delete, and nothing it could not read may hide something. */
-const nothingToPrune = (report: AppsGcReport): boolean =>
-  report.candidates.length === 0 &&
+const nothingToPrune = (report: AppsGcReport, purge: boolean): boolean =>
+  report.candidates.every((root) => !purge && isRecoveryOnlyRoot(root)) &&
   report.orphanedDataRoots.length === 0 &&
   runtimeStorageConfirmationLines(report).length === 0 &&
   incompleteScans(report).length === 0 &&
@@ -90,13 +92,15 @@ const leftUnchanged = (root: MissingRoot, options: DestroyAppOptions): string | 
 const missingRootStep = (root: MissingRoot, options: DestroyAppOptions): string => {
   const kept = leftUnchanged(root, options);
   if (kept !== undefined) return `Leave ${root.root} unchanged, because ${kept}.`;
+  if (isRecoveryOnlyRoot(root))
+    return `${options.purgeSnapshots ? "Delete" : "Keep"} the listed backups of ${root.root}.`;
   const engineHeld = !isHostOnlyRoot(root);
   const deleted = [
     ...(engineHeld ? ["containers"] : []),
     ...(engineHeld && options.volumes ? ["data volumes", "file-sync copies"] : []),
     ...(engineHeld && options.purgeCaches ? ["cache volumes"] : []),
     ...(options.purgeCaches ? ["built images"] : []),
-    ...(options.purgeSnapshots ? ["snapshots"] : []),
+    ...(options.purgeSnapshots && root.recovery !== undefined ? ["checkpoints and snapshots"] : []),
     ...(options.providerId === undefined
       ? ["shell history", "app caches", "worker logs", "unfinished config update"]
       : []),
@@ -127,7 +131,8 @@ const appsGcSteps = (report: AppsGcReport, options: DestroyAppOptions): Readonly
 
 /** What `apps:gc --prune` asks, or undefined when its inventory found nothing to delete. */
 export const appsGcQuestion = (report: AppsGcReport, options: DestroyAppOptions) => {
-  if (nothingToPrune(report)) return undefined;
+  const purge = options.purgeSnapshots === true && options.providerId === undefined;
+  if (nothingToPrune(report, purge)) return undefined;
   const keptCopies = report.candidates.some((root) => !root.fileSyncCopiesRemovable);
   const deleted = [
     "containers",
@@ -139,18 +144,21 @@ export const appsGcQuestion = (report: AppsGcReport, options: DestroyAppOptions)
         ]
       : []),
     ...(options.purgeCaches ? ["cache volumes and built images"] : []),
-    ...(options.purgeSnapshots ? ["snapshots"] : []),
+    ...(purge ? ["listed checkpoints and snapshots"] : []),
   ];
   const kept = [
     ...(options.volumes ? [] : ["data volumes and file-sync copies of app files"]),
     ...(options.volumes && keptCopies ? ["unsupported file-sync copies"] : []),
     ...(options.purgeCaches ? [] : ["cache volumes"]),
-    ...(options.purgeSnapshots ? [] : ["snapshots"]),
+    ...(purge ? [] : ["checkpoints and snapshots"]),
   ];
   const candidates = report.candidates.map((root) => {
     const targets = root.journals.flatMap((journal) => journal.targets.map((target) => target.volumeName));
     const kept = leftUnchanged(root, options);
     const verb = (deletes: boolean | undefined) => (deletes && kept === undefined ? "Delete" : "Keep");
+    const recovery =
+      root.recovery === undefined ? [] : [`  ${verb(purge)} ${recoveryHoldings(root.recovery)}`];
+    if (isRecoveryOnlyRoot(root)) return [root.root, ...recovery].join("\n");
     return [
       `${root.root}${root.providers.length === 0 ? "" : ` (${root.providers.join(", ")})`}`,
       ...(kept === undefined ? [] : [`  Leave unchanged, because ${kept}.`]),
@@ -158,6 +166,7 @@ export const appsGcQuestion = (report: AppsGcReport, options: DestroyAppOptions)
       `  ${verb(options.volumes)} data volumes: ${root.dataVolumes.join(", ") || "none observed"}`,
       `  ${verb(options.volumes)} file-sync copies: ${targets.join(", ") || "none recorded"}`,
       `  ${verb(options.purgeCaches)} cache volumes: ${root.cacheVolumes.join(", ") || "none observed"}`,
+      ...recovery,
       `  ${verb(options.providerId === undefined)} shell history, app caches, worker logs, and any unfinished config update`,
       `  Recorded applied state: ${root.appliedState ? "yes" : "no"}; unfinished journals: ${root.journals.length}`,
       ...(root.ownershipMembers.length === 0
@@ -173,7 +182,9 @@ export const appsGcQuestion = (report: AppsGcReport, options: DestroyAppOptions)
     ].join("\n");
   });
   const message = [
-    `Delete ${deleted.join(", ")} for these missing app roots?${kept.length === 0 ? "" : ` Keep ${kept.join(", ")}.`}`,
+    purge && report.candidates.length > 0 && report.candidates.every(isRecoveryOnlyRoot)
+      ? "Delete the listed checkpoints and snapshots for these missing app roots?"
+      : `Delete ${deleted.join(", ")} for these missing app roots?${kept.length === 0 ? "" : ` Keep ${kept.join(", ")}.`}`,
     ...candidates,
     ...(candidates.length === 0 ? ["(none)"] : []),
     ...(report.orphanedDataRoots.length === 0
@@ -182,14 +193,11 @@ export const appsGcQuestion = (report: AppsGcReport, options: DestroyAppOptions)
           `Also removes ${report.orphanedDataRoots.reduce((total, row) => total + row.containers.length, 0)} container(s) and ${report.orphanedDataRoots.reduce((total, row) => total + row.networks.length, 0)} network(s) left by Lando data roots that no longer exist (${report.orphanedDataRoots.map((row) => row.dataRoot).join(", ")}), with those containers' anonymous volumes. Named volumes are kept. Lando cannot tell a deleted data root from one on an unmounted disk or one that belongs to another WSL distro, container, or machine sharing this engine.`,
         ]),
     ...runtimeStorageConfirmationLines(report),
-    `Snapshots are not inventoried here; ${options.purgeSnapshots ? "delete candidate roots' snapshots" : "keep snapshots"}.`,
     ...incompleteScans(report).map((scan) => `${scan.providerId}: ${scan.message}`),
     "Remove completed accelerated-start journal documents (revalidated during the sweep).",
     ...(report.unreadableRecords.length === 0
       ? []
-      : [
-          `${report.unreadableRecords.length} worker-state or data-identity record(s) could not be read and are kept.`,
-        ]),
+      : [`${report.unreadableRecords.length} app record(s) could not be read and are kept.`]),
     ...(report.unattributableRecords === 0
       ? []
       : [`Keep ${report.unattributableRecords} record(s) that name no app folder.`]),

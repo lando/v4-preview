@@ -169,8 +169,9 @@ A scenario inherits the guide's timeout, platforms, and skip. Set a prop on
   `provider.idle-when-stopped` makes the scenario provider report `idle` after
   a stop leaves no running container, refuse `list` while idle, and revive on
   `ensureReady` or a successful `apply`, and `provider.no-log-files` makes that
-  provider unable to read log files inside containers. `layer="e2e"` scenarios reject
-  `faults`.
+  provider unable to read log files inside containers. `provider.slow-app-mounts`
+  makes the provider plan accelerated app mounts unless the service opts out.
+  `layer="e2e"` scenarios reject `faults`.
 - Use `projectUserMapping="userns-keep-id"` with `render={false}` to test
   project-user mapping with the in-memory provider. It pairs `keep-id` with
   `bindOwnership: "root-is-host-user"`. Without the prop, this provider doesn't

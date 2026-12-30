@@ -93,6 +93,15 @@ describe("runPluginContract", () => {
       "templateEngines static map contains declared id handlebars",
     );
   });
+
+  test("rejects a declared database participant without its loader", async () => {
+    const manifest = {
+      ...TestPluginManifest,
+      contributes: { snapshotParticipants: [{ id: "alternative" }] },
+    };
+    const result = await Effect.runPromise(Effect.result(runPluginContract({ manifest })));
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ContractFailure" } });
+  });
 });
 
 const CORE_COMPATIBILITY_ASSERTION = 'manifest requires "@lando/core" "^4.0.0"';

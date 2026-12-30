@@ -5,7 +5,6 @@ import { type UpdateChannel, UpdateManifestSchema } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { CI_PLATFORMS, releaseBinaryFileName } from "./ci-platforms.ts";
 import { RELEASE_REPOSITORY } from "./release-repository.ts";
-import { releaseBundlePath } from "./release-signatures.ts";
 
 type UpdateManifest = typeof UpdateManifestSchema.Encoded;
 
@@ -43,13 +42,6 @@ export const updateChannelForReleaseVersion = (version: string): UpdateChannel =
 
 const releaseTagForVersion = (version: string): string => `v${normalizeVersion(version)}`;
 
-const releaseAssetName = (platform: { readonly id: string }): string => releaseBinaryFileName(platform);
-
-// Existing update clients decode with onExcessProperty: "error". Keep the
-// published 5-key schema; windows-arm64 is a compile target only.
-// `lando update` on win32-arm64 still maps to the windows-x64 binary key.
-const UPDATE_MANIFEST_PLATFORMS = CI_PLATFORMS.filter((platform) => platform.id !== "windows-arm64");
-
 const releaseUrl = (repository: string, tag: string, artifact: string): string =>
   `https://github.com/${repository}/releases/download/${tag}/${artifact}`;
 
@@ -80,8 +72,8 @@ export const buildUpdateManifest = async ({
   const tag = releaseTagForVersion(version);
   const binaries = Object.fromEntries(
     await Promise.all(
-      UPDATE_MANIFEST_PLATFORMS.map(async (platform) => {
-        const artifact = releaseAssetName(platform);
+      CI_PLATFORMS.map(async (platform) => {
+        const artifact = releaseBinaryFileName(platform);
         const metadata = await binaryMetadata(join(distDir, artifact), allowMissingBinaries);
         return [platform.id, { url: releaseUrl(repository, tag, artifact), ...metadata }] as const;
       }),
@@ -94,10 +86,6 @@ export const buildUpdateManifest = async ({
     released,
     minimum: normalizeVersion(minimum),
     binaries,
-    checksums: {
-      url: releaseUrl(repository, tag, "SHA256SUMS"),
-      signature: releaseUrl(repository, tag, releaseBundlePath("SHA256SUMS")),
-    },
     notes: `https://github.com/${repository}/releases/tag/${tag}`,
   };
 

@@ -3,7 +3,6 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
-const harnessPath = resolve(import.meta.dirname, "linux-acceptance-criteria-10-14.test.ts");
 const isLinuxX64 = process.platform === "linux" && process.arch === "x64";
 
 interface RunResult {
@@ -41,40 +40,21 @@ const expectPassingSpotCheck = async (testPath: string, nameFilter: string): Pro
 const longHarness = { timeout: 180_000 };
 
 describe("linux-x64 acceptance criteria 10-14", () => {
-  test(
-    "criterion 10: install.sh verifies GPG trust root, installs binary, runs version, and matches shellenv PATH",
+  test.skipIf(process.platform === "win32")(
+    "criterion 10: POSIX bootstrap verifies embedded checksums before delegating install",
     async () => {
-      const posixSpotChecks: ReadonlyArray<string> = [
-        "verifies SHA256SUMS.asc with the vendored GPG trust root",
-        "installs the verified linux-x64 binary into LANDO_INSTALL_DIR",
-        "prints the shellenv command that puts lando on PATH",
-      ];
-      for (const filter of posixSpotChecks) {
-        await expectPassingSpotCheck("core/test/scripts/install-posix.test.ts", filter);
-      }
+      await expectPassingSpotCheck("core/test/scripts/install-posix.test.ts", "POSIX release bootstrap");
     },
     longHarness,
   );
 
-  test("criterion 11: Windows installer harness is platform-gated until all-platform acceptance", async () => {
-    const harnessSource = await readFile(harnessPath, "utf8");
-    expect(harnessSource).toContain("platform-gated");
-
-    if (process.platform === "win32") {
-      await expectPassingSpotCheck(
-        "core/test/scripts/install-windows.test.ts",
-        "installs the verified windows-x64 binary into LANDO_INSTALL_DIR",
-      );
-      return;
-    }
-
-    const windowsHarness = await readFile(
-      resolve(repoRoot, "core/test/scripts/install-windows.test.ts"),
-      "utf8",
-    );
-    expect(windowsHarness).toContain("install.ps1");
-    expect(windowsHarness).toContain("verify-blob");
-  });
+  test.skipIf(process.platform !== "win32")(
+    "criterion 11: Windows bootstrap verifies embedded checksums before delegating native install",
+    async () => {
+      await expectPassingSpotCheck("core/test/scripts/install-windows.test.ts", "Windows release bootstrap");
+    },
+    longHarness,
+  );
 
   test(
     "criterion 12: compiled runtime modules embed bundled assets instead of reading them from disk",

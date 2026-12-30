@@ -32,6 +32,7 @@ export const HELPER_LIFECYCLE_PROCESS = "process" as const;
 export const HELPER_LIFECYCLE_RETAIN = "retain" as const;
 export const VOLUME_SNAPSHOT_LABEL = "dev.lando.volume-snapshot" as const;
 export const SNAPSHOT_ID_LABEL = "dev.lando.snapshot-id" as const;
+export const SNAPSHOT_ATTEMPT_LABEL = "dev.lando.snapshot-attempt" as const;
 export const SNAPSHOT_STORE_LABEL = "dev.lando.snapshot-store" as const;
 export const VOLUME_INSTANCE_LABEL = "dev.lando.volume-instance" as const;
 export const SCRATCH_LABEL = "dev.lando.scratch" as const;

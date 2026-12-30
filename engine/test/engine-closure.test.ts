@@ -35,9 +35,12 @@ const runtimeBrainDirectories = [
 const coreShellDirectories = new Set(["cli", "docs", "interaction", "mcp", "recipes", "testing"]);
 const coreRootFiles = new Set(["index.ts", "mcp-command-executor.ts", "mcp-resources.ts", "version.ts"]);
 const coreRuntimeAllowlist = new Set([
+  // The public library runtime holds the in-use lock for its scope; the CLI takes it per command.
+  "app/held-runtime-layer.ts",
   "app/index.ts",
   "app/resolve.ts",
   "app/runtime.ts",
+  "app/worktrees.ts",
   "config/paths.ts",
   "errors/index.ts",
   "landofile/index.ts",

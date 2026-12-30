@@ -436,7 +436,6 @@ describe("project host inventory", () => {
           app: {
             privileged: "YeS",
             cap_add: ["EXAMPLE"],
-            cap_drop: ["EXAMPLE"],
             devices: ["fixture-device"],
             security_opt: ["fixture-setting"],
             gpus: "all",
@@ -462,7 +461,6 @@ describe("project host inventory", () => {
       "container-security",
       "container-security",
       "container-security",
-      "container-security",
       "agent-forwarding",
       "agent-forwarding",
       "agent-sandbox",
@@ -476,6 +474,88 @@ describe("project host inventory", () => {
     ]);
     expect(JSON.stringify(items)).not.toContain("fixture-reference");
     expect(JSON.stringify(items)).not.toContain("fixture-agent-address");
+  });
+
+  test.each([
+    ["cap_drop", ["ALL"]],
+    ["security_opt", ["no-new-privileges"]],
+    ["security_opt", "no-new-privileges:true"],
+    ["security_opt", ["no-new-privileges=true"]],
+    ["read_only", true],
+    ["sysctls", { "net.core.somaxconn": 1024 }],
+    ["group_add", ["video"]],
+    ["logging", { options: { "max-size": "10m", "max-file": 3, tag: "web" } }],
+    ["logging", { driver: "journald", options: { mode: "non-blocking", "max-buffer-size": "4m" } }],
+    ["logging", { driver: "none" }],
+  ])("%s: %j needs no approval", (setting, value) => {
+    expect(inspect({ document: authored({ services: { app: { [setting]: value } } }) })).toEqual([]);
+  });
+
+  test.each([
+    ["security_opt", ["no-new-privileges:false"]],
+    ["security_opt", ["no-new-privileges:true", "label=disable"]],
+    ["security_opt", ["apparmor=unconfined"]],
+    ["security_opt", ["NO-NEW-PRIVILEGES"]],
+    ["logging", { driver: "syslog" }],
+    ["logging", { driver: "fluentd", options: { "fluentd-address": "example.test:24224" } }],
+    ["logging", { options: { "syslog-address": "udp://example.test" } }],
+    // Podman reads the name in any case, and takes a driver from the options too.
+    ["logging", { options: { driver: "journald" } }],
+    ["logging", { options: { "Max-Size": "10m" } }],
+    ["logging", { driver: "{{ env.DRIVER }}" }],
+  ])("%s: %j needs an approval", (setting, value) => {
+    expect(
+      inspect({ document: authored({ services: { app: { [setting]: value } } }) }).map(
+        ({ kind, status, path }) => [kind, status, path],
+      ),
+    ).toEqual([["container-security", "effective", ["services", "app", setting]]]);
+  });
+
+  test("names the setting that limits added powers", () => {
+    const [item] = inspect({
+      document: authored({ services: { app: { cap_add: ["ALL"], cap_drop: ["SYS_ADMIN"] } } }),
+    });
+    expect(item?.path).toEqual(["services", "app", "cap_add"]);
+    expect(item?.related?.map(({ path }) => path)).toEqual([["services", "app", "cap_drop"]]);
+  });
+
+  test("reports env files and build contexts outside the project where each is written", () => {
+    const document = authored({
+      serviceDefaults: { env_file: "../shared.env" },
+      services: {
+        app: { env_file: [".env", "../creds.env", "{{ env.HOME }}/x.env"], build: "../context" },
+        api: { env_file: "/outside/api.env", build: { context: "./api", dockerfile: "Dockerfile" } },
+        worker: { build: { dockerfile_inline: "FROM scratch" } },
+        web: { build: { context: "{{ env.CONTEXT }}" } },
+      },
+    });
+    const items = inspect({
+      document,
+      evidence: {
+        identity: "fixture-snapshot",
+        acquisition: "complete",
+        validation: "complete",
+        binds: {
+          canonicalAppRoot,
+          observations: new Map([
+            observation(["services", "app", "env_file", 0], "/fixture/project/.env"),
+            observation(["services", "app", "env_file", 1], "/fixture/creds.env"),
+            observation(["services", "app", "build"], "/fixture/context"),
+            observation(["services", "api", "env_file"], "/outside/api.env"),
+            observation(["services", "api", "build", "context"], "/fixture/project/api"),
+            observation(["serviceDefaults", "env_file"], "/fixture/shared.env"),
+          ]),
+        },
+      },
+    });
+    expect(items.map(({ kind, status, path }) => [kind, status, path])).toEqual([
+      ["build-context", "effective", ["services", "app", "build"]],
+      ["env-file", "effective", ["services", "app", "env_file", 1]],
+      ["env-file", "unresolved", ["services", "app", "env_file", 2]],
+      ["env-file", "effective", ["services", "api", "env_file"]],
+      ["build-context", "unresolved", ["services", "web", "build", "context"]],
+      ["env-file", "effective", ["serviceDefaults", "env_file"]],
+    ]);
   });
 
   test("a missing or stale evidence identity never produces a complete empty scan", () => {

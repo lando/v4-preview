@@ -739,6 +739,13 @@ describe("@lando/sdk package exports", () => {
     expect(sdkTest.makeRendererContractSuite).toBeDefined();
   });
 
+  test("test entry point exports the snapshot participant contract suite", async () => {
+    const sdkTest = await import("@lando/sdk/test");
+
+    expect(sdkTest.runSnapshotParticipantContractSuite).toBeDefined();
+    expect(sdkTest.makeSnapshotParticipantContractSuite).toBeDefined();
+  });
+
   test("test entry point export gate lists every make*ContractSuite export", async () => {
     const sdkTest = await import("@lando/sdk/test");
     const testSource = await readFile(import.meta.path, "utf8");

@@ -1,5 +1,5 @@
 import type { DestroyAppError, DestroyAppResult } from "@lando/sdk/app";
-import { PostDestroyEvent } from "@lando/sdk/events";
+import { PostDestroyEvent, PreDestroyEvent } from "@lando/sdk/events";
 import type { AppPlan, AppRef } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
 import { DateTime, Effect, Exit } from "effect";
@@ -11,9 +11,12 @@ import { runPostAppEvent } from "./events.ts";
 export const completesDestroy = (authored: AppPlan, app: AppRef): boolean =>
   app.id === authored.id && app.root === authored.root;
 
+export const preDestroyEvent = (app: AppRef, evidence: PreDestroyEvent["evidence"]) =>
+  PreDestroyEvent.make({ app, evidence, timestamp: DateTime.nowUnsafe() });
+
 export const publishDestroyCompletion = Effect.fnUntraced(function* (
-  plan: TeardownPlan & { readonly evidence: NonNullable<TeardownPlan["evidence"]> },
-  result: DestroyAppResult & { readonly outcome: NonNullable<DestroyAppResult["outcome"]> },
+  plan: Pick<TeardownPlan, "refs" | "authored"> & { readonly evidence: PreDestroyEvent["evidence"] },
+  result: { readonly outcome: NonNullable<DestroyAppResult["outcome"]> },
 ) {
   const events = yield* EventService;
   const authored = plan.authored?.plan;

@@ -1,4 +1,6 @@
 export * from "./app.ts";
+export * from "./app-checkpoint.ts";
+export * from "./app-worktree.ts";
 export * from "./build.ts";
 export * from "./bun-self.ts";
 export * from "./cause-message.ts";
@@ -59,3 +61,4 @@ export {
 export { ToolingCommandUnavailableError } from "./tooling-command-unavailable.ts";
 export * from "./tooling-step.ts";
 export * from "./tunnel.ts";
+export * from "./uninstall.ts";

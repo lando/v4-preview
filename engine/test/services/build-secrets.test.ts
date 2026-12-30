@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { realpathSync } from "node:fs";
 import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +9,7 @@ import { SecretNotFoundError, type SecretStoreError, SecretStoreUnavailableError
 import { AbsolutePath, type BuildSecretPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
 import {
   type ArtifactBuildRequest,
+  type ArtifactPullSpec,
   BuildOrchestrator,
   PathsService,
   RuntimeProviderRegistry,
@@ -20,12 +22,13 @@ import {
   makeServicePlanFixture,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
-import { Effect, Layer, Redacted } from "effect";
+import { Deferred, Effect, Layer, Redacted } from "effect";
 import { FOLDER_NAMED_PLAN_EXTENSION_KEY } from "../../src/planner/naming.ts";
 import * as BuildOrchestratorLayer from "../../src/services/build-orchestrator.ts";
 import * as EnvironmentValueResolverLayer from "../../src/services/environment-value-resolver.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { approvedProjectsLayer } from "../approved-secrets.ts";
 
 const providerId = ProviderId.make("test");
 const web = ServiceName.make("web");
@@ -41,6 +44,7 @@ const secret = (reference: string, fields: Partial<BuildSecretPlan> = {}): Build
 });
 const planWith = (buildSecret: BuildSecretPlan, services = [web]) =>
   makeAppPlanFixture({
+    root: AbsolutePath.make(realpathSync(tmpdir())),
     provider: providerId,
     services: Object.fromEntries(
       services.map((name) => [
@@ -106,7 +110,13 @@ test.each<
   }
 });
 
-const setup = (options: { readonly resolver?: boolean; readonly pulls?: boolean } = {}) => {
+const setup = (
+  options: {
+    readonly resolver?: boolean;
+    readonly pulls?: boolean;
+    readonly beforePull?: (spec: ArtifactPullSpec) => Effect.Effect<void>;
+  } = {},
+) => {
   const values = new Map<string, string | SecretStoreError>([
     ["NPM_TOKEN", "first-build-secret"],
     ["OTHER_TOKEN", "other-build-secret"],
@@ -118,8 +128,10 @@ const setup = (options: { readonly resolver?: boolean; readonly pulls?: boolean 
     ...(options.pulls === true
       ? {
           capabilities: { ...TestRuntimeProvider.capabilities, artifactPull: true },
-          pullArtifact: ({ ref }: { readonly ref: string }) =>
-            Effect.succeed({ providerId, ref, digest: `sha256:${"a".repeat(64)}` }),
+          pullArtifact: (spec: ArtifactPullSpec) =>
+            (options.beforePull?.(spec) ?? Effect.void).pipe(
+              Effect.as({ providerId, ref: spec.ref, digest: `sha256:${"a".repeat(64)}` }),
+            ),
         }
       : {}),
     findArtifact: ({ ref }: { readonly ref: string }) =>
@@ -134,6 +146,7 @@ const setup = (options: { readonly resolver?: boolean; readonly pulls?: boolean 
       }),
   };
   const base = Layer.mergeAll(
+    approvedProjectsLayer,
     LandoEventService.layer,
     RedactionService.layer,
     Layer.succeed(PathsService, makeLandoPaths()),
@@ -298,6 +311,60 @@ test("a build names the secret of an image whose build it could not foresee", as
       expect.objectContaining({ id: "SECOND", services: ["worker"] }),
     ]),
   });
+});
+
+test.each(["pulled", "worker"])("a build reports both missing secrets when %s fails first", async (first) => {
+  const siblingPulling = Deferred.makeUnsafe<void>();
+  const { run, values } = setup({
+    pulls: true,
+    beforePull: ({ ref }) =>
+      ref === `alpine:${first}`
+        ? Deferred.await(siblingPulling)
+        : Deferred.succeed(siblingPulling, undefined).pipe(Effect.andThen(Effect.never)),
+  });
+  values.set("FIRST", missing("FIRST"));
+  values.set("SECOND", missing("SECOND"));
+  const planned = planOf({ pulled: ["FIRST"], worker: ["SECOND"] });
+  const services = Object.fromEntries(
+    Object.values(planned.services).map((service) => [
+      service.name,
+      service.name === "pulled" ? { ...service, pullPolicy: "always" as const } : service,
+    ]),
+  );
+
+  const failure = await run(Effect.flip(build({ ...planned, services })));
+
+  expect(failure).toMatchObject({
+    _tag: "SecretsUnavailableError",
+    failures: [
+      { id: "FIRST", services: ["pulled"] },
+      { id: "SECOND", services: ["worker"] },
+    ],
+  });
+});
+
+test("a build does not name the secret of an image that it already reused", async () => {
+  const { run, values, lookups, builds } = setup({
+    pulls: true,
+    // Holds one of the two build slots, so the worker starts only once the pulled image is done.
+    beforePull: ({ ref }) => (ref === "alpine:sibling" ? Effect.never : Effect.void),
+  });
+  const planned = planOf({ pulled: ["NPM_TOKEN"], sibling: [], worker: ["SECOND"] });
+  const [pulled, ...others] = Object.values(planned.services);
+  if (pulled === undefined) throw new TypeError("Expected a service");
+  const always = { ...pulled, pullPolicy: "always" as const };
+  const servicesOf = (services: ReadonlyArray<typeof always | (typeof others)[number]>) => ({
+    ...planned,
+    services: Object.fromEntries(services.map((service) => [service.name, service])),
+  });
+  await run(build(servicesOf([always])));
+  for (const name of ["NPM_TOKEN", "SECOND"]) values.set(name, missing(name));
+
+  const failure = await run(Effect.flip(build(servicesOf([always, ...others]))));
+
+  expect(failure).toEqual(missing("SECOND"));
+  expect(lookups).toEqual(["NPM_TOKEN", "SECOND"]);
+  expect(builds).toHaveLength(1);
 });
 
 test("one missing build secret keeps its own error", async () => {

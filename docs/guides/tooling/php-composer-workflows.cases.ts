@@ -88,7 +88,7 @@ export const cases: readonly GuideCase[] = [
           await Bun.write(join(context.testDir, "composer.json"), JSON.stringify(composerJson));
         });
         yield* Effect.addFinalizer(() => run("lando destroy --yes --volumes").pipe(Effect.orDie));
-        yield* succeed("lando start --format=json");
+        yield* succeed("lando start --trust-project --format=json");
 
         const lock = yield* Effect.promise(() => Bun.file(join(context.testDir, "composer.lock")).json());
         expect(lock.packages).toMatchObject([{ name: "acme/private", version: "1.0.0" }]);

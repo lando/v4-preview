@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Schema } from "effect";
+import {
+  assertLifecycleUninstallRefused,
+  lifecycleContentionCommand,
+} from "../../../scripts/install-lifecycle-journey-contention.ts";
 import { prepareLifecycleDistribution } from "../../../scripts/install-lifecycle-journey-install.ts";
 import {
   type LifecycleActions,
@@ -10,6 +14,9 @@ import {
   assertLifecycleRemoval,
   runLifecycle,
 } from "../../../scripts/install-lifecycle-journey-runner.ts";
+import { assertLifecycleExecutable } from "../../../scripts/install-lifecycle-journey-update.ts";
+import { ensureCompiledCli } from "../_support/compiled-cli.ts";
+import { runLifecycleChild } from "./install-lifecycle-support.ts";
 
 const actionsFor = (failAt?: keyof LifecycleActions) => {
   const calls: string[] = [];
@@ -20,6 +27,8 @@ const actionsFor = (failAt?: keyof LifecycleActions) => {
   const actions: LifecycleActions = {
     preflight: action("preflight"),
     install: action("install"),
+    replace: action("replace"),
+    contention: action("contention"),
     setup: action("setup"),
     start: action("start"),
     functional: action("functional"),
@@ -41,6 +50,8 @@ describe("install lifecycle behavior", () => {
     expect(fixture.calls).toEqual([
       "preflight",
       "install",
+      "replace",
+      "contention",
       "setup",
       "start",
       "functional",
@@ -64,7 +75,7 @@ describe("install lifecycle behavior", () => {
     },
   );
 
-  test.each(["install", "setup"] as const)(
+  test.each(["install", "replace", "contention", "setup"] as const)(
     "uninstalls partial installation after %s fails",
     async (phase) => {
       // Given installation or setup may have partially changed owned paths.
@@ -74,6 +85,7 @@ describe("install lifecycle behavior", () => {
       // Then no app starts, but uninstall and removal are still attempted.
       expect(result.classification.exitCode).toBe(1);
       expect(fixture.calls).not.toContain("start");
+      if (phase !== "setup") expect(fixture.calls).not.toContain("setup");
       expect(fixture.calls.slice(-2)).toEqual(["uninstall", "removal"]);
     },
   );
@@ -98,93 +110,86 @@ describe("install lifecycle behavior", () => {
     expect(result.classification.exitCode).toBe(1);
   });
 
-  test("fails removal evidence when an owned path remains", async () => {
-    // Given a leftover executable.
+  test("fails removal evidence when only the empty data root remains", async () => {
     const root = await mkdtemp(join(tmpdir(), "lifecycle-leftover-"));
-    const binary = join(root, "lando");
-    await writeFile(binary, "leftover");
     try {
-      // When the uninstall postcondition is inspected.
-      const result = assertLifecycleRemoval([binary], 0);
-      // Then the leftover is a failure, not a successful cleanup.
-      await expect(result).rejects.toThrow(LifecycleJourneyError);
+      const dataRoot = join(root, "data");
+      await mkdir(dataRoot);
+      await expect(assertLifecycleRemoval([join(root, "lando"), dataRoot], 0)).rejects.toThrow(
+        LifecycleJourneyError,
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }
   });
 
-  test("verifies actual fixture payload bytes through the real platform installer", async () => {
-    // Given a distribution fixture with genuine SHA256 and test-only signature trust.
+  test("compiled uninstall refuses while config edit waits for its editor", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lifecycle-contention-"));
+    try {
+      const binary = join(root, process.platform === "win32" ? "lando.exe" : "lando");
+      await copyFile(await ensureCompiledCli(), binary);
+      const userConfRoot = join(root, "conf");
+      await mkdir(userConfRoot);
+      const { exitCode, stdout, stderr } = await runLifecycleChild(lifecycleContentionCommand(binary), {
+        HOME: root,
+        USERPROFILE: root,
+        LOCALAPPDATA: root,
+        LANDO_USER_CONF_ROOT: userConfRoot,
+        LANDO_USER_DATA_ROOT: join(root, "data"),
+        LANDO_USER_CACHE_ROOT: join(root, "cache"),
+        LANDO_SYSTEM_PLUGIN_ROOT: join(root, "system-plugins"),
+        LANDO_SHELL_PROFILE: join(root, ".profile"),
+        LANDO_CONFIG__TELEMETRY__ENABLED: "0",
+        PATH: root,
+      });
+      expect(exitCode, stderr || stdout).toBe(0);
+      expect(() => assertLifecycleUninstallRefused(stdout)).not.toThrow();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test("installs the compiled release payload and records its ownership", async () => {
     const root = await mkdtemp(join(tmpdir(), "lifecycle-install-"));
-    const source = join(root, "payload");
-    const work = join(root, "work");
-    await mkdir(work);
-    await writeFile(source, "unit-test payload, never executed");
     try {
-      const distribution = await prepareLifecycleDistribution(source, work);
-      const destination = join(root, "bin");
-      const run = async () => {
-        const proc = Bun.spawn({
-          cmd: distribution.argv,
-          env: {
-            ...process.env,
-            ...distribution.env,
-            HOME: root,
-            LANDO_USER_DATA_ROOT: join(root, "data"),
-            LANDO_INSTALL_DIR: destination,
-          },
-          stdout: "pipe",
-          stderr: "pipe",
-        });
-        const [exitCode, stderr] = await Promise.all([
-          proc.exited,
-          new Response(proc.stderr).text(),
-          new Response(proc.stdout).text(),
-        ]);
-        return { exitCode, stderr };
+      const source = await ensureCompiledCli();
+      const version = (await runLifecycleChild([source, "--version"], {})).stdout.trim();
+      const distribution = await prepareLifecycleDistribution(source, root, version);
+      const directory = join(root, "bin");
+      const env = {
+        ...distribution.env,
+        HOME: root,
+        LANDO_USER_CONF_ROOT: join(root, "conf"),
+        LANDO_USER_DATA_ROOT: join(root, "data"),
+        LANDO_USER_CACHE_ROOT: join(root, "cache"),
+        LANDO_SYSTEM_PLUGIN_ROOT: join(root, "system-plugins"),
+        LANDO_INSTALL_DIR: directory,
       };
-      // When the real installer checks and publishes the payload.
-      const result = await run();
-      // Then ownership was produced by the installer and content was preserved.
-      expect(result).toEqual({ exitCode: 0, stderr: "" });
-      expect(
-        await readFile(join(destination, process.platform === "win32" ? "lando.exe" : "lando"), "utf8"),
-      ).toBe("unit-test payload, never executed");
-      expect(await Bun.file(join(root, "data", "install", "record.json")).exists()).toBe(true);
+      const result = await runLifecycleChild(distribution.argv, env);
+      expect(result.exitCode, result.stderr).toBe(0);
+      const installed = join(directory, process.platform === "win32" ? "lando.exe" : "lando");
+      expect((await runLifecycleChild([installed, "--version"], env)).stdout.trim()).toBe(version);
+      assertLifecycleExecutable(join(root, "data", "install", "record.json"), installed, distribution.sha256);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
-  });
+  }, 120_000);
 
-  test("rejects corrupted payload even with fixture signature verification", async () => {
+  test("rejects an artifact changed after the installer was rendered", async () => {
     const root = await mkdtemp(join(tmpdir(), "lifecycle-checksum-"));
     const source = join(root, "payload");
-    const work = join(root, "work");
-    await mkdir(work);
-    await writeFile(source, "original bytes");
     try {
-      const distribution = await prepareLifecycleDistribution(source, work);
-      const artifact = process.platform === "win32" ? "lando-windows-x64.exe" : "lando-linux-x64";
-      await writeFile(join(work, "distribution-fixture", artifact), "tampered bytes");
-      const proc = Bun.spawn({
-        cmd: distribution.argv,
-        env: {
-          ...process.env,
-          ...distribution.env,
-          HOME: root,
-          LANDO_USER_DATA_ROOT: join(root, "data"),
-          LANDO_INSTALL_DIR: join(root, "bin"),
-        },
-        stdout: "pipe",
-        stderr: "pipe",
+      await writeFile(source, "original bytes");
+      const distribution = await prepareLifecycleDistribution(source, root, "4.0.0-lifecycle.1");
+      await writeFile(distribution.payload, "tampered bytes");
+      const { exitCode, stderr } = await runLifecycleChild(distribution.argv, {
+        ...distribution.env,
+        HOME: root,
+        LANDO_USER_DATA_ROOT: join(root, "data"),
+        LANDO_INSTALL_DIR: join(root, "bin"),
       });
-      const [exitCode, stderr] = await Promise.all([
-        proc.exited,
-        new Response(proc.stderr).text(),
-        new Response(proc.stdout).text(),
-      ]);
       expect(exitCode).not.toBe(0);
-      expect(stderr).toContain("Checksum mismatch");
+      expect(stderr).toContain("SHA-256 checksum mismatch");
       expect(
         await Bun.file(join(root, "bin", process.platform === "win32" ? "lando.exe" : "lando")).exists(),
       ).toBe(false);
@@ -202,14 +207,17 @@ const Workflow = Schema.Struct({
     Schema.String,
     Schema.Struct({
       if: Schema.String,
-      "runs-on": Schema.Union([Schema.String, Schema.Array(Schema.String)]),
-      steps: Schema.Array(
-        Schema.Struct({
-          run: Schema.optionalKey(Schema.String),
-          uses: Schema.optionalKey(Schema.String),
-          if: Schema.optionalKey(Schema.String),
-          with: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-        }),
+      "runs-on": Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+      permissions: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+      steps: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            run: Schema.optionalKey(Schema.String),
+            uses: Schema.optionalKey(Schema.String),
+            if: Schema.optionalKey(Schema.String),
+            with: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+          }),
+        ),
       ),
     }),
   ),
@@ -218,17 +226,27 @@ const Workflow = Schema.Struct({
 describe("trusted install lifecycle evidence workflow", () => {
   const workflowPath = resolve(import.meta.dirname, "../../../.github/workflows/install-lifecycle.yml");
 
-  test("never admits PR or non-main dispatch code to any runner", async () => {
+  test("allows branch dispatch without issue write access and never admits pull requests", async () => {
     // Given the committed workflow contract.
     const workflow = Schema.decodeUnknownSync(Workflow)(Bun.YAML.parse(await Bun.file(workflowPath).text()));
     // When each job's trust condition is evaluated for event/ref combinations.
     for (const job of Object.values(workflow.jobs)) {
-      const allowed = new Function("github", `return (${job.if});`);
-      // Then only trusted main schedule and manual invocations are admitted.
+      const allowed = new Function(
+        "github",
+        "cancelled",
+        `return (${job.if.replace(/^\$\{\{\s*|\s*\}\}$/gu, "")});`,
+      );
+      const canWrite = Object.values(job.permissions ?? {}).includes("write");
       for (const event of ["pull_request", "pull_request_target", "push", "schedule", "workflow_dispatch"]) {
-        for (const ref of ["refs/heads/main", "refs/heads/feature", "refs/pull/7/merge"]) {
-          expect(allowed({ ref, event_name: event })).toBe(
-            ref === "refs/heads/main" && ["schedule", "workflow_dispatch"].includes(event),
+        for (const [ref, refType] of [
+          ["refs/heads/main", "branch"],
+          ["refs/heads/feature", "branch"],
+          ["refs/pull/7/merge", undefined],
+          ["refs/tags/v4", "tag"],
+        ] as const) {
+          expect(allowed({ ref, ref_type: refType, event_name: event }, () => false)).toBe(
+            (ref === "refs/heads/main" && event === "schedule") ||
+              (!canWrite && event === "workflow_dispatch" && refType === "branch"),
           );
         }
       }
@@ -249,13 +267,13 @@ describe("trusted install lifecycle evidence workflow", () => {
     ]);
     for (const [, job] of jobs) {
       expect(
-        job.steps.some((step) => step.run?.includes("scripts/install-lifecycle-journey.ts --binary")),
+        job.steps?.some((step) => step.run?.includes("scripts/install-lifecycle-journey.ts --binary")),
       ).toBe(true);
-      expect(job.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@"))).toMatchObject({
+      expect(job.steps?.find((step) => step.uses?.startsWith("actions/upload-artifact@"))).toMatchObject({
         if: "always()",
         with: { "if-no-files-found": "error" },
       });
-      expect(job.steps.some((step) => step.run?.includes("poweroff"))).toBe(false);
+      expect(job.steps?.some((step) => step.run?.includes("poweroff"))).toBe(false);
     }
   });
 });

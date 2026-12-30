@@ -68,6 +68,7 @@ export const failingProvider = (): Required<RuntimeProviderShape> => {
     snapshotVolume: fail,
     removeVolumeSnapshot: fail,
     listVolumeSnapshots: fail,
+    inspectVolumeSnapshot: fail,
     restoreVolume: fail,
     listVolumes: fail,
     locateVolume: fail,

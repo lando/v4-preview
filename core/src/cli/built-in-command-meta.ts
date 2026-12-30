@@ -6,6 +6,7 @@
  * MUST NOT import Effect, @lando/sdk runtime modules, @lando/engine runtime
  * modules, or command handlers (cold-start boundary).
  */
+import { APP_RECOVERY_COMMAND_META } from "./app-recovery-command-meta";
 import { COMPLETION_SHELL_ARGUMENTS } from "./completion/shells";
 import type { DestructivePolicy } from "./destructive-policy";
 import type { BundledSetupFlagContribution } from "./generated/setup-plugin-flags";
@@ -62,6 +63,8 @@ export interface BuiltInCommandMeta {
   readonly summary: string;
   readonly description?: string;
   readonly bootstrap: LandoBootstrapLevel;
+  /** Override shared admission for commands whose declared bootstrap does not reflect their runtime. */
+  readonly inUseLock?: "shared" | "skip";
   readonly deprecated?: LandoDeprecationNotice;
   readonly mcpAllowed?: boolean;
   /** The command can destroy or overwrite durable state, and this is how it gets consent. */
@@ -331,6 +334,7 @@ const RESTORE_POINT_FLAG = Flags.string({
 });
 
 const RAW_BUILT_IN_COMMAND_META = [
+  ...APP_RECOVERY_COMMAND_META,
   {
     id: "app:agent:skills:install",
     namespace: "app",
@@ -520,6 +524,9 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     helpGroup: "common",
     flags: {
+      "dry-run": Flags.boolean({
+        description: "Show what would be deleted and kept without tearing down the app.",
+      }),
       provider: Flags.string({
         description: "Destroy only this provider's applied app and owned resources.",
       }),
@@ -535,11 +542,11 @@ const RAW_BUILT_IN_COMMAND_META = [
         default: false,
       }),
       purge: Flags.boolean({
-        description: "Also delete this folder's snapshots, including provider-stored data.",
+        description: "Also delete this folder's snapshots and checkpoints across providers.",
         default: false,
       }),
       "purge-caches": Flags.boolean({
-        description: "Remove cache storage volumes and built images.",
+        description: "Remove unused shared cache volumes and this app's unused built images.",
         default: false,
       }),
       yes: yesFlag("Skip the confirmation prompt."),
@@ -1070,7 +1077,8 @@ const RAW_BUILT_IN_COMMAND_META = [
       }),
       purge: Flags.boolean({
         default: false,
-        description: "Delete data volumes, file-sync copies of app files, and snapshots.",
+        description:
+          "Delete data volumes and file-sync copies, plus listed checkpoints and snapshots unless --provider is set.",
       }),
       "purge-caches": Flags.boolean({
         default: false,
@@ -1080,7 +1088,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       approve: Flags.string({
         multiple: true,
         description:
-          "With --prune, remove only the orphaned data roots and verified private runtime storage whose approval token from apps:gc is given (repeatable). Exit 1 if a token matches nothing.",
+          "With --prune, remove the selected folder's listed backups, orphaned data-root resources or private runtime storage by token (repeatable). Omit --yes to skip general cleanup. Exit 1 if a token matches nothing.",
       }),
       yes: yesFlag(
         "Skip the confirmation prompt for missing app roots. Never approves orphaned data roots or private runtime storage.",
@@ -1457,6 +1465,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:config",
+    inUseLock: "shared",
     namespace: "meta",
     summary: "Read or write the global Lando config.",
     description: "Read or write the global Lando config.",
@@ -1468,6 +1477,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:doctor",
+    inUseLock: "shared",
     namespace: "meta",
     summary: "Run diagnostics for app config, host/provider setup, and plugin-contributed checks.",
     description: "Run diagnostics for app config, host/provider setup, and plugin-contributed checks.",
@@ -1537,6 +1547,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:events:follow",
+    inUseLock: "skip",
     namespace: "meta",
     summary: "Follow the lifecycle event trace stream for diagnostics and e2e tests.",
     description: "Follow the lifecycle event trace stream for diagnostics and e2e tests.",
@@ -1824,6 +1835,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:mcp",
+    inUseLock: "skip",
     namespace: "meta",
     summary: "Serve the Model Context Protocol over stdio, or --list the effective tool catalog.",
     bootstrap: "plugins",
@@ -2194,6 +2206,27 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
   },
   {
+    id: "meta:install",
+    inUseLock: "shared",
+    namespace: "meta",
+    summary: "Install the running Lando binary.",
+    description: "Install this Lando binary in your user bin directory or a directory you choose.",
+    bootstrap: "none",
+    appIndependent: true,
+    skipBootstrapPromotion: true,
+    embeddingExempt: {
+      reason: "Installation uses the running compiled executable.",
+      remediation: "Run `meta:install` from the downloaded Lando executable.",
+    },
+    flags: {
+      dir: Flags.string({ description: "Install into this directory instead of the default." }),
+      "allow-downgrade": Flags.boolean({
+        description: "Allow replacing a newer installed version.",
+        default: false,
+      }),
+    },
+  },
+  {
     id: "meta:update",
     namespace: "meta",
     summary: "Update Lando core and plugins.",
@@ -2202,6 +2235,10 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     onlineAcquisition: true,
     flags: {
+      rollback: Flags.boolean({
+        description: "Restore the previous installed Lando binary.",
+        default: false,
+      }),
       channel: Flags.string({
         description: "Release channel to resolve.",
         options: ["stable", "next", "dev"],
@@ -2216,7 +2253,7 @@ const RAW_BUILT_IN_COMMAND_META = [
         multiple: true,
       }),
       "dry-run": Flags.boolean({
-        description: "Verify update metadata without replacing the binary.",
+        description: "Preview the update or rollback without replacing the binary.",
         default: false,
       }),
     },

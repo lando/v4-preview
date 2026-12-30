@@ -8,6 +8,7 @@ import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import * as PluginRegistryLayer from "../../src/plugins/registry.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
+import { besidesSecretApprovals } from "../approved-secrets.ts";
 
 const http = (port: number, extra: Readonly<Record<string, unknown>> = {}) => ({
   kind: "internal",
@@ -219,7 +220,10 @@ test("retains independent route findings when LocalStack requires a literal gate
       }),
     );
     const result = await Effect.runPromise(
-      appConfigLint({ cwd: root }).pipe(Effect.provide(PluginRegistryLayer.layer)),
+      appConfigLint({ cwd: root }).pipe(
+        Effect.map(besidesSecretApprovals),
+        Effect.provide(PluginRegistryLayer.layer),
+      ),
     );
     expect(result.valid).toBe(false);
     expect(result.violations.map(({ rule, path }) => ({ rule, path }))).toEqual([

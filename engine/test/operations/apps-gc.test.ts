@@ -32,6 +32,7 @@ import { Cause, Effect, Exit, Layer } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { prepareAppsGc } from "../../src/operations/apps-gc.ts";
 import { destroyApp, destroyAppAtRoot } from "../../src/operations/destroy.ts";
+import { advanceProvision, readProvision } from "../../src/operations/worktree-provision.ts";
 import { appDataIdentityBucketSpecForKey } from "../../src/planner/data-identity.ts";
 import { TeardownProvider } from "../../src/providers/app-placement.ts";
 import { EngineRecords } from "../../src/providers/engine-records.ts";
@@ -942,6 +943,28 @@ test.each([false, true])(
     }
   },
 );
+
+test("prune finds a staged worktree before its first data claim and only retires it with volumes", async () => {
+  const f = fixture([]);
+  const root = at("staged").root;
+  const layer = Layer.merge(f.layer, DiskStateStore.layerAt(f.paths.roots));
+  const digest = "b".repeat(64);
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* advanceProvision(
+        { appRoot: root, name: "staged", request: digest, source: digest, target: digest },
+        { operation: "stage" },
+      );
+      const keep = yield* prepareAppsGc({}, { prune: true });
+      expect(keep.report.candidates).toMatchObject([{ root, dataIdentity: true }]);
+      yield* keep.prune;
+      expect(yield* readProvision(root)).toMatchObject({ phase: "staged" });
+      const discard = yield* prepareAppsGc({ volumes: true }, { prune: true });
+      yield* discard.prune;
+      expect(yield* readProvision(root)).toBeNull();
+    }).pipe(Effect.provide(layer)),
+  );
+});
 
 test("prune says why it kept a data-identity record it could not prove unused", async () => {
   const f = fixture([]);

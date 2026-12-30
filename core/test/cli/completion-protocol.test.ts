@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { updateHandoffDir } from "@lando/paths";
 import { renderCompletionScript } from "../../src/cli/completion/adapters.ts";
 import { encodeCompletionReply, parseCompletionRequest } from "../../src/cli/completion/protocol.ts";
 
@@ -87,15 +86,6 @@ describe("lando __internal:complete", () => {
     const reply = await lando(["__internal:complete", ...args]);
     expect(reply).toMatchObject({ code: 1, stdout: "" });
     expect(reply.stderr).toContain(message);
-  });
-
-  test("leaves a finished update's receipt for the next real command", async () => {
-    const directory = updateHandoffDir(join(root, "data"));
-    await mkdir(directory, { recursive: true });
-    const receipt = join(directory, "00000000-0000-0000-0000-000000000001.json");
-    await writeFile(receipt, "{}", { mode: 0o600 });
-    expect(await complete("star")).toEqual({ code: 0, stdout: START, stderr: "" });
-    expect(await Bun.file(receipt).text()).toBe("{}");
   });
 
   test("completes the app's tasks and services once its index is current", async () => {

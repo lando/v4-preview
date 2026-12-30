@@ -396,7 +396,8 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
         ...scope.commands,
         taskNames: [...Object.keys(scope.tasks), ...(scope.scripts?.keys() ?? [])],
       };
-      const refusal = eventCommandRefusal(command, builtInEventCommands());
+      const builtIns = builtInEventCommands();
+      const refusal = eventCommandRefusal(command, builtIns);
       if (refusal !== undefined)
         return issue("refused-command", "lando", command, {
           message: `names command ${command}, which an event step cannot run. ${refusal.message}`,
@@ -418,6 +419,12 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
           lastSeen ? `Checked against what Lando last saw of ${command}.` : undefined,
         );
         if (isInactiveEventStep(step)) return refusedInput;
+        if (
+          owner === "built-in" &&
+          builtIns.isPreview?.(command, leaf.flags) &&
+          !hidden.some((path) => pathsOverlap(path, ["flags", "dry-run"]))
+        )
+          return refusedInput;
         if (reenteredEvent({ command, flags: leaf.flags, tasks: scope.tasks }, [event]) !== undefined)
           return [
             ...refusedInput,
@@ -442,7 +449,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
             ...inputIssues(found, true),
           ];
         }
-        const asks = owner === "plugin" ? scope.commands.pluginAsks : builtInEventCommands().asks;
+        const asks = owner === "plugin" ? scope.commands.pluginAsks : builtIns.asks;
         return [
           ...refusedInput,
           ...(asks.has(command) && (lastSeen || !refusesConsent(inputFindings))

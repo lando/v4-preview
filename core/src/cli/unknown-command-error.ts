@@ -23,9 +23,10 @@ export interface UnknownCommandGuidance {
 export const reservedNameGuidance = (token: string): UnknownCommandGuidance | undefined => {
   const owner = reservedToolingNameOwner(token);
   if (owner === undefined) return undefined;
-  return token.startsWith("scratch:")
+  const family = ["scratch", "global"].find((name) => token.startsWith(`${name}:`));
+  return family !== undefined
     ? {
-        remediation: `\`lando ${token}\` is reserved for Lando's scratch commands (${owner}). Run \`lando help scratch\` to list them.`,
+        remediation: `\`lando ${token}\` is reserved for Lando's ${family} commands (${owner}). Run \`lando help ${family}\` to list them.`,
       }
     : { remediation: `\`lando ${token}\` is reserved for ${owner}, which is not available yet.` };
 };

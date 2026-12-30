@@ -31,7 +31,7 @@ const lists = {
   network: "/networks?",
   volume: "/volumes?",
 } as const;
-const landoLabels = {
+export const landoLabels = {
   container: [LANDO_DATA_ROOT_LABEL, APP_LABEL, "com.lando.app"],
   network: [LANDO_DATA_ROOT_LABEL, APP_LABEL, "com.lando.app", "dev.lando.network", "dev.lando.owner"],
   volume: [

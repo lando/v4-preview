@@ -16,6 +16,7 @@ const location = ({ file, path }: HostApprovalItem, appRoot: string): string => 
 /** One item for people to read: what it does, the project's exact text, then where the project says so. */
 export const hostApprovalItemLines = (item: HostApprovalItem, appRoot: string): readonly string[] => [
   ...(item.detail ?? []).map((line) => (line === "" ? "" : `  ${escapeDiagnosticText(line)}`)),
+  ...(item.changed ? ["    This changed since you approved it."] : []),
   `    from ${location(item, appRoot)}`,
 ];
 

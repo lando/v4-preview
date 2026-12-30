@@ -108,6 +108,7 @@ const platformBuildSelections = TEST_SELECTIONS.filter(
     id === "native-lock" ||
     id === "windows-private-file-access" ||
     id === "staged-create-portable" ||
+    id === "git-portable" ||
     jobs.some(({ job }) => job.startsWith("build-")),
 );
 
@@ -189,10 +190,17 @@ const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "core/test/build/fixtures/plugin-authoring-project.ts",
   "core/test/cli/stdio-file-status-support.ts",
   "core/test/cli/subprocess-support.ts",
+  "core/test/mcp/stdio-session.ts",
   "core/test/plugins/fixtures/authoring-kit-fixture.ts",
+  "core/test/scripts/fixtures/installer.ts",
+  "engine/test/workspaces/transients-holder.ts",
+  "git/test/inert-fixture.ts",
+  "git/test/support.ts",
+  "git/test/workspace-create-child.ts",
   "managed-file/test/batch-crash-child.ts",
   "managed-file/test/batch-fixture.ts",
   "managed-file/test/staged-create-child.ts",
+  "state-store/test/private-file-worker.ts",
   "state-store/test/state/fixtures/advisory-lock-holder.ts",
   "state-store/test/state/lock-test-access.ts",
   "state-store/test/state/native-lock-support.ts",
@@ -204,6 +212,9 @@ const platformBuildTestSupport: ReadonlySet<string> = new Set([
 const NATIVE_LOCK_SOURCE = /^state-store\/src\/(?:native-)?lock(?:-[a-z]+)?\.ts$/;
 
 const affectsPlatformBuild = (path: string): boolean =>
+  path.startsWith("engine/src/install/") ||
+  /^scripts\/install\.(?:ps1|sh)$/u.test(path) ||
+  path === "scripts/render-installers.ts" ||
   path === "engine/src/runtime/libc.ts" ||
   path === "engine/src/scratch-app/backup-exclusion.ts" ||
   path === "engine/src/operations/plugin-scaffold.ts" ||
@@ -215,9 +226,18 @@ const affectsPlatformBuild = (path: string): boolean =>
   path.startsWith("templates/plugin/files/") ||
   /^core\/src\/cli\/commands\/plugin-(?:test|build(?:-files|-package)?|publish)\.ts$/u.test(path) ||
   NATIVE_LOCK_SOURCE.test(path) ||
+  path === "engine/src/lifecycle/failure-compensation.ts" ||
+  path === "engine/src/workspaces/transients.ts" ||
+  path === "engine/src/workspaces/workspace-id.ts" ||
+  path === "state-store/src/stage-claims.ts" ||
+  path === "state-store/src/stage-directory.ts" ||
+  // Letter case, line endings, links, null devices, and deleting read-only files differ per system.
+  path.startsWith("git/src/") ||
   path === "state-store/src/path-resolution.ts" ||
   // Windows access lists: only the Windows runners exercise them.
-  /^state-store\/src\/(?:private-file-(?:access|worker|worker-deadline)|replaced-access)\.ts$/.test(path) ||
+  /^state-store\/src\/(?:private-file-(?:access|worker(?:-deadline|-script)?)|replaced-access)\.ts$/.test(
+    path,
+  ) ||
   platformBuildSelections.some((selection) => selectionMatches(selection, path)) ||
   platformBuildTestSupport.has(path) ||
   /^scripts\/(?:codegen|codegen-catalog|build-sdk-declarations|build-compiled-binary|compiled-binary-source-receipt|smoke-windows-binary|check-compiled-binary-notices)\.ts$/.test(

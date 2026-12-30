@@ -31,6 +31,7 @@ import {
   loadUserLandofileAt,
   reloadAppliedTargetAsDesired,
 } from "../landofile/app-resolution.ts";
+import { requireLoadedProjectEnvironment } from "../project-approval/plan-exposure.ts";
 import { registerResolvedLandofileRedaction } from "../services/app-plan-redaction.ts";
 import {
   chooseRemote,
@@ -115,6 +116,7 @@ const syncSnapshot = Effect.fnUntraced(function* (options: RemoteSyncOptions, ta
       : target;
   const snapshot = yield* loadRemoteLandofile(options.cwd, desired);
   const entry = yield* chooseRemote(snapshot.document, options.remote);
+  yield* requireLoadedProjectEnvironment(snapshot);
   const resolvePlan =
     desired && hasCapturedLandofile(desired)
       ? Effect.succeed(desired.plan)
@@ -258,6 +260,7 @@ export const appRemoteEnvList = Effect.fn("AppOperation.remoteEnvList")(function
 ): Effect.fn.Return<ReadonlyArray<RemoteEnvironmentType>, RemoteSyncError, LandofileService> {
   const loaded = yield* loadRemoteLandofile(options.cwd, target);
   const entry = yield* chooseRemote(loaded.document, options.remote);
+  yield* requireLoadedProjectEnvironment(loaded);
   const source = yield* resolveRemoteSource(entry);
   return yield* redactEnvironments(yield* source.listEnvironments(entry.config));
 });
@@ -268,6 +271,7 @@ export const appRemoteTest = Effect.fn("AppOperation.remoteTest")(function* (
 ): Effect.fn.Return<RemoteTestResult, RemoteSyncError, LandofileService> {
   const loaded = yield* loadRemoteLandofile(options.cwd, target);
   const entry = yield* chooseRemote(loaded.document, options.remote);
+  yield* requireLoadedProjectEnvironment(loaded);
   const source = yield* resolveRemoteSource(entry);
   const redactor = yield* outputRedactor("secrets");
   if (source.test !== undefined) {

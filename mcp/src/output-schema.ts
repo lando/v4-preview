@@ -98,7 +98,15 @@ const resourceFor = (node: JsonRecord, definitions: JsonRecord): JsonSchemaName 
   return matches.find((candidate) => candidate.fingerprint() === identity)?.name;
 };
 
-const ENVELOPE_WRAPPER_KEYS = new Set(["apiVersion", "command", "ok", "error", "warnings", "deprecations"]);
+const ENVELOPE_WRAPPER_KEYS = new Set([
+  "apiVersion",
+  "command",
+  "ok",
+  "output",
+  "error",
+  "warnings",
+  "deprecations",
+]);
 
 /** Keep a description that union branches share only on the first branch that carries it. */
 const withoutRepeatedDescriptions = (branches: readonly unknown[]): readonly unknown[] => {
@@ -143,10 +151,10 @@ export const compactOutputSchema = (schema: Schema.JsonObject): Schema.JsonObjec
     const branches = Array.isArray(value.anyOf) ? value.anyOf : value.oneOf;
     if (Array.isArray(branches))
       projected.anyOf = withoutRepeatedDescriptions(
-        branches.map((branch) => project(branch, Math.max(depth, 1), seen)),
+        branches.map((branch) => project(branch, Math.max(depth, 1), seen, omitDescription)),
       );
     if (value.type === "array" && value.items !== undefined && !Array.isArray(value.items)) {
-      projected.items = project(value.items, depth, seen);
+      projected.items = project(value.items, depth, seen, omitDescription);
     }
     if (value.type === "object" || Predicate.isObject(value.properties)) {
       if (depth > 0 && Predicate.isObject(value.properties)) {
@@ -155,7 +163,13 @@ export const compactOutputSchema = (schema: Schema.JsonObject): Schema.JsonObjec
             .filter(([key]) => depth !== 2 || key !== "trace")
             .map(([key, property]) => [
               key,
-              project(property, depth - 1, seen, depth === 2 && ENVELOPE_WRAPPER_KEYS.has(key)),
+              project(
+                property,
+                depth - 1,
+                seen,
+                // Discovery repeats the wrapper on every tool. Keep its validation, not its prose.
+                omitDescription || (depth === 2 && ENVELOPE_WRAPPER_KEYS.has(key)),
+              ),
             ]),
         );
         if (Array.isArray(value.required))
@@ -171,29 +185,6 @@ export const compactOutputSchema = (schema: Schema.JsonObject): Schema.JsonObjec
     }
     return projected;
   };
-  const projected = project(schema, 2);
-  // Every tool repeats these four capture annotations in its envelope.
-  if (Predicate.isObject(projected) && Predicate.isObject(projected.properties)) {
-    const captureNodes = [
-      [[], "output"],
-      [["output", "properties"], "chunks"],
-      [["output", "properties", "chunks"], "items"],
-      [["output", "properties"], "truncated"],
-    ] as const;
-    for (const [path, key] of captureNodes) {
-      let parent: unknown = projected.properties;
-      for (const part of path) parent = Predicate.isObject(parent) ? parent[part] : undefined;
-      if (!Predicate.isObject(parent)) continue;
-      const node = parent[key];
-      if (
-        Predicate.isObject(node) &&
-        typeof node.description === "string" &&
-        !node.description.includes("lando://schemas/")
-      ) {
-        parent[key] = Object.fromEntries(Object.entries(node).filter(([field]) => field !== "description"));
-      }
-    }
-  }
   // Dispatch constructs envelopes without trace; this only changes discovery.
-  return Schema.decodeUnknownSync(Schema.JsonObject)(projected);
+  return Schema.decodeUnknownSync(Schema.JsonObject)(project(schema, 2));
 };

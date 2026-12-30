@@ -33,11 +33,12 @@ const expectPassingSpotCheck = async (testPath: string, nameFilter: string): Pro
     result.exitCode,
     `expected ${testPath} -t "${nameFilter}" to pass\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`,
   ).toBe(0);
+  expect(Bun.stripANSI(`${result.stdout}\n${result.stderr}`)).toMatch(/^\s*[1-9]\d* pass\s*$/mu);
 };
 
 const longHarness = { timeout: 180_000 };
 
-describe("release acceptance criteria 1-9 on linux-x64", () => {
+describe.skipIf(!isLinuxX64)("release acceptance criteria 1-9 on linux-x64", () => {
   test(
     "criterion 1: release rehearsal writes checksum manifests and compiled binary reports version on linux-x64",
     async () => {
@@ -50,12 +51,10 @@ describe("release acceptance criteria 1-9 on linux-x64", () => {
       expect(nightly).toContain("bun run scripts/dist-bundle.ts dist/bundle");
       expect(nightly).toContain("bun run scripts/dist-bundle.ts --verify dist/bundle");
       expect(nightly).toContain("./dist/bundle/lando-linux-x64 --version");
-      if (isLinuxX64) {
-        await expectPassingSpotCheck(
-          "core/test/build/compile.test.ts",
-          "compiles through the packaged wrapper without a post-processing step",
-        );
-      }
+      await expectPassingSpotCheck(
+        "core/test/build/compile.test.ts",
+        "compiles through the packaged wrapper without a post-processing step",
+      );
     },
     longHarness,
   );
@@ -80,7 +79,8 @@ describe("release acceptance criteria 1-9 on linux-x64", () => {
     "criteria 3-5: linux-x64 signing policy, SBOM, SLSA, SHA256SUMS, and cosign verify-blob",
     async () => {
       const releaseSpotChecks: ReadonlyArray<string> = [
-        "writes checksum manifests for every release binary and GPG-signs them in the manifest stage",
+        "GPG-signs checksum manifests in the manifest stage",
+        "verifies both checksum manifests from dist",
         "cosign-signs and verifies SHA256SUMS in the provenance stage",
         "generates CycloneDX SBOMs for release artifacts and links them from the manifest",
         "generates and signs SLSA provenance for release artifacts",
@@ -98,12 +98,18 @@ describe("release acceptance criteria 1-9 on linux-x64", () => {
     async () => {
       const updateSpotChecks: ReadonlyArray<string> = [
         "verifies the sibling Sigstore bundle before parsing or trusting manifest fields",
-        "POSIX core-only self-update re-execs with a one-shot result handoff",
-        "POSIX self-update restores the backup when the replaced binary fails its launch probe",
-        "POSIX self-update reports rollback EACCES as UpdatePermissionError",
+        "refuses linux-x64 (size|checksum) mismatch",
+        "refuses windows-arm64 checksum mismatch",
       ];
       for (const filter of updateSpotChecks) {
         await expectPassingSpotCheck("core/test/cli/update-manifest.test.ts", filter);
+      }
+      for (const filter of [
+        "replaces in place, preserves mode and a foreign sibling, and rolls back in both directions",
+        "restores the runnable previous binary after a real launch probe failure",
+        "leaves a runnable installation every lifecycle command recognizes",
+      ]) {
+        await expectPassingSpotCheck("engine/test/install/replace-executable.test.ts", filter);
       }
     },
     longHarness,

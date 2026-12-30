@@ -541,7 +541,11 @@ describe("beforeCommit boundary ordering and helper removal", () => {
       if (req.path.startsWith("/images/") && req.path.endsWith("/json")) {
         return Effect.succeed({
           status: 200,
-          body: JSON.stringify({ Id: snapshotDigest, Size: 128 }),
+          body: JSON.stringify({
+            Id: snapshotDigest,
+            Size: 128,
+            RepoTags: ["localhost/lando-volume-snapshot:snap-1"],
+          }),
         });
       }
       if (req.path === `/volumes/${store}`) {
@@ -595,7 +599,11 @@ describe("beforeCommit boundary ordering and helper removal", () => {
 
     const plane = makeProviderDataPlane({
       providerId: "bridge",
-      api: { request, stream },
+      api: {
+        request,
+        stream,
+        info: Effect.succeed({ host: { hostname: "bridge" }, store: { graphRoot: "/storage" } }),
+      },
       capabilities: { volumeSnapshot: "native", volumeArchive: true },
       redactor: createStandaloneRedactor("secrets", { hostEnv: {} }),
       pullHelperImage: (ref) =>

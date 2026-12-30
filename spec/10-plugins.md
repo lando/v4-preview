@@ -82,6 +82,7 @@ The manifest is an Effect Schema validated before module import. The SDK publish
 | `contributes.pluginSources` | Plugin distribution adapters. |
 | `contributes.secretStores` | Secret resolution stores with owned reference schemes (§9.5.1). |
 | `contributes.configTranslators` | Explicit authoring-fragment translators (§7.4.1). |
+| `contributes.snapshotParticipants` | Database checkpoint descriptors (`id`, optional `deprecated`). Nonblank, unique ids MUST match the plugin entry's `snapshotParticipants` map of lazy loaders exactly. |
 | `contributes.templateEngines` | Whole-file template engines (§7.3.2). |
 | `contributes.doctorChecks` | Isolated diagnostic checks. |
 | `contributes.messages` | Lifecycle message factories. |
@@ -119,6 +120,7 @@ Command ids MUST be canonical and namespaced. Command descriptors carry no `name
 | `pluginSources` | Plugin install | Resolves a distribution source. |
 | `secretStores` | Routed `SecretStore` registry | Resolves the `${secret:...}` references whose scheme it owns, or bare ids when selected as default (§9.5.1). |
 | `configTranslators` | Explicit conversion APIs | Produces authoring fragments, never runtime plans. |
+| `snapshotParticipants` | App checkpoint inventory | Load only the sole selected participant (§4.3). The same instance inventories stores, coordinates writer locks, performs capture or restore for one operation, and validates and executes cross-owner checkpoint seeding (`validateSeedSource`, `seed`, `seed` admission) (§10.11.3). |
 | `templateEngines` | Template rendering | Renders whole files under §7.3 purity rules. |
 | `doctorChecks` | `DoctorService` | Produces isolated diagnostics and remediation. |
 | `messages`, `subscribers` | Lifecycle service | Produces messages or handles bounded events. |

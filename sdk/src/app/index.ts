@@ -18,6 +18,7 @@ import type {
   AppLockTimeoutError,
   AppPlacementError,
   AppResolveError,
+  AppWorktreeError,
   AppliedStateVersionError,
   BunShellScriptEmptyError,
   BunShellScriptFrontMatterError,
@@ -106,10 +107,15 @@ import type {
   AppRef,
   AppRemoteEntry,
   AppRemoteMutationResult,
+  AppWorktreeDestroyResult,
+  AppWorktreeInfo,
+  AppWorktreeListResult,
   AppliedAppPlan,
   ConfigLintResult,
+  CreateWorktreeOptions,
   DatasetKind,
   DestroyAppResult,
+  DestroyWorktreeOptions,
   Environment,
   ExecAppResult,
   InfoAppResult,
@@ -139,11 +145,20 @@ import type {
 import type { LandoEvent } from "../services/events.ts";
 
 export type {
+  AppCheckpointInfo,
+  AppCheckpointListResult,
+  AppCheckpointRemovalResult,
+  AppCheckpointRestoreResult,
   AppRemoteEntry,
   AppRemoteMutationResult,
+  AppWorktreeDestroyResult,
+  AppWorktreeInfo,
+  AppWorktreeListResult,
   BuiltImageCleanup,
   ConfigLintResult,
+  CreateWorktreeOptions,
   DestroyAppResult,
+  DestroyWorktreeOptions,
   EndpointRef,
   ExecAppResult,
   InfoAppAgentEnv,
@@ -763,6 +778,19 @@ export type ScratchAcquireError =
   | ScratchSourceUnresolvedError
   | LandofileVersionConstraintError;
 
+/** Failures exposed by the retained worktree operations. */
+export type WorktreeOperationError = AppWorktreeError | LandofileFormConflictError;
+
+/** Worktree operations use the source directory captured when the runtime was opened. */
+export interface WorktreesApi {
+  readonly create: (options: CreateWorktreeOptions) => Effect.Effect<AppWorktreeInfo, WorktreeOperationError>;
+  readonly list: () => Effect.Effect<AppWorktreeListResult, WorktreeOperationError>;
+  /** An explicit library call authorizes teardown; host prompts are a CLI concern. */
+  readonly destroy: (
+    options: DestroyWorktreeOptions,
+  ) => Effect.Effect<AppWorktreeDestroyResult, WorktreeOperationError>;
+}
+
 /**
  * The object returned by `openLandoRuntime`. Its methods are bound to a single
  * retained runtime acquisition held in the caller's `Scope`. `Services` are
@@ -773,5 +801,6 @@ export interface LandoRuntime<Services = LandoRuntimeServices | ScratchAppServic
   readonly scratch: (
     input: ScratchAcquireInput,
   ) => Effect.Effect<ScratchHandle, ScratchAcquireError, Scope.Scope>;
+  readonly worktrees: WorktreesApi;
   readonly run: <A, E, R>(program: Effect.Effect<A, E, R>) => Effect.Effect<A, E, Exclude<R, Services>>;
 }
