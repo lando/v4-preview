@@ -210,6 +210,49 @@ pub fn stop(request: Request) -> Completed<StopResult>
     done?
 }
 
+/// Stop one app that `poweroff_inventory` found, without reading its folder.
+pub fn stop_observed(paths: state.Paths, version: str, target: PoweroffTarget, cancel: provider_runtime.CancelToken) -> Completed<StopResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
+        router.CertificateCrypto, router.RouteProof, state.StateHost } fails { Failure } {
+    let site = Site { command: "apps:poweroff", root: target.appRoot.clone(), paths: paths.clone(), version: version.clone(), cancel, wanted: [] }
+    let done: Result<Completed<StopResult>, Failure> = .Err(.Cancelled)
+    site.locked({ => done = try site.stop_observed_target(target) })?
+    done?
+}
+
+fn Site.stop_observed_target(site: Site, target: PoweroffTarget) -> Completed<StopResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
+        router.CertificateCrypto, router.RouteProof, state.StateHost } fails { Failure } {
+    let record = provider_runtime.read_applied_plan(site.paths, target.providerId, target.appId) catch {
+        error => fail provider_failure(error, "list"),
+    }
+    if record is .Some(applied) && record_root(applied) != site.root {
+        fail .AppState { reason: "mismatch", detail: "applied-state",
+            message: "The applied app no longer belongs to ${site.root}.",
+            remediation: "Check which folder owns the app, then retry `lando poweroff`." }
+    }
+    let placement = match record {
+        .Some(applied) => provider_runtime.Placement.Recorded { plan: applied.clone() },
+        .None => provider_runtime.Placement.Desired { provider: target.providerId.clone() },
+    }
+    match reach_engine(site.engine_for(placement), site.cancel)? {
+        .Down(.Idle) => Completed { value: nothing_stopped(target.appId) },
+        .Down(observed) => fail runtime_failure(observed),
+        .Engine(engine) => {
+            if record is .Some(applied) {
+                // Poweroff acts on recorded state only, so it says that the app's event steps did not run.
+                let reason = if missing_root(site.paths, site.root) { "no Landofile in ${site.root}" }
+                    else { "poweroff stops recorded apps without reading the Landofile in ${site.root}" }
+                let hooks = skipped_hooks(applied, reason, false)
+                return hold_app(site.paths, applied, { lock => try site.stop_running(engine, lock, applied, .Some(hooks.clone())) })?
+            }
+            let left = site.remains(engine, target.providerId)?.filter { app => app.app == target.appId && !app.services.is_empty() }
+            if left.is_empty() { return Completed { value: nothing_stopped(target.appId) } }
+            site.stop_unrecorded(engine, target.providerId, left)?
+        },
+    }
+}
+
 fn Site.stop_found(site: Site) -> Completed<StopResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
         router.CertificateCrypto, router.RouteProof, state.StateHost } fails { Failure } {
