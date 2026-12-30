@@ -44,7 +44,10 @@ priv fn empty_directory(path: str, keep: Vec<str>) needs { std.os.Libc } fails {
 /// The app's whole worker directory, or the link someone put in its place.
 priv fn WorkerSite.remove(site: WorkerSite) needs { std.os.Libc } fails { WorkerError } {
     let path = site.directory()
-    let parent = std.os.DirFd.open_dir_nofollow(std.path.parent(path) ?? "/") ?? fail .UnsafeState
+    let parent = match try std.os.DirFd.open_dir_nofollow(std.path.parent(path) ?? "/") {
+        .Ok(dir) => move dir,
+        .Err(error) => { if error.code == std.os.ENOENT { return }; fail .UnsafeState },
+    }
     defer std.os.DirFd.close_quiet(move parent)
     remove_entry(parent, std.bytes.of_str(std.path.file_name(path) ?? fail .UnsafeState))?
 }
