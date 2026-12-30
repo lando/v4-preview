@@ -172,7 +172,7 @@ fn preview_conflict(id: str, inv: Invocation) -> support.Response {
     let report = ui.Report { command_id: id.clone(), usage: true, primary: ui.Failure { code: "CommandInputValidationError", body: message, remediation,
         extra: [ui.Detail { key: "target", value: id.clone() }, ui.Detail { key: "field", value: "trust-project" },
             ui.Detail { key: "kind", value: "flag" }, ui.Detail { key: "reason", value: "conflict" }] } }
-    support.failure(ui.plain_report(report), 2)
+    text_failure(inv, report, 2)
 }
 
 fn started(id: str, verb: str, label: str, rerun: str, outcome: Result<ops.Completed<ops.StartResult>, ops.StartFailure>, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {

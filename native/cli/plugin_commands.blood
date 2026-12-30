@@ -182,7 +182,8 @@ fn plugin_request(inv: Invocation, host: ui.Host) -> Option<support.Response>
     let author = id == "meta:plugin:build" || id == "meta:plugin:link" || id == "meta:plugin:test"
     let target = if author {
         if indirect || inv.help { return .None }
-        if id != "meta:plugin:test" && command_flags(id, inv) is .Some(error) { return .Some(error) }
+        if id != "meta:plugin:test" && load_spec(id) is .Some(spec) &&
+            command_flags(id, parse_command(spec, inv.rest), inv) is .Some(error) { return .Some(error) }
         id[5..].clone()
     } else if id.starts_with("plugin:") && !page_data(id).is_empty() {
         if indirect || inv.help { return .None }

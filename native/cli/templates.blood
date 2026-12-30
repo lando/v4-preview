@@ -120,7 +120,7 @@ fn describe_bundled_create(inv: Invocation) -> Option<support.Response> {
     let data = template_data(name)
     if data.is_empty() { return .None }
     let .Ok(item) = try std.json.decode<TemplateInfo>(data) else {
-        return .Some(support.failure("Invalid bundled template metadata.", 1))
+        return .Some(embedded_metadata_failure("apps:create", inv, "Invalid bundled template metadata."))
     }
     .Some(support.line(support.envelope("apps:create", true, template_json(item))))
 }
@@ -130,7 +130,7 @@ fn describe_template(inv: Invocation, host: ui.Host) -> support.Response needs {
     let data = template_data(inv.rest[0])
     if data.is_empty() { return unsupported(inv) }
     match try std.json.decode<TemplateInfo>(data) {
-        .Err(_) => support.failure("Invalid bundled template metadata.", 1),
+        .Err(_) => embedded_metadata_failure("meta:templates:describe", inv, "Invalid bundled template metadata."),
         .Ok(item) => {
             if inv.format != "text" || inv.json_list || !inv.fields.is_empty() {
                 // Schema union order from sdk/src/schema/create-result.ts.

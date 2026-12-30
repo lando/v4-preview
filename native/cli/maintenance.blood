@@ -1,12 +1,27 @@
 namespace lando
 
-fn maintenance_failure(inv: Invocation, tag: str, message: str, remedy: str) -> support.Response {
+fn maintenance_failure(inv: Invocation, tag: str, message: str, remedy: str) -> support.Response
+    needs { std.sys.Env, std.sys.Fs } {
     maintenance_error(inv, ui.TaggedError { tag: tag.clone(), message: message.clone(), remediation: remedy.clone() })
 }
 
-fn maintenance_error(inv: Invocation, error: ui.TaggedError) -> support.Response {
+fn maintenance_error(inv: Invocation, error: ui.TaggedError) -> support.Response
+    needs { std.sys.Env, std.sys.Fs } {
     let id = canonical(inv.command)
-    if inv.format == "text" { return support.failure("${error.message}\n${error.remediation}\ncode: ${error.tag}", 1) }
+    if inv.format == "text" {
+        let extra: Vec<ui.Detail> = []
+        if error.operation is .Some(operation) { extra.push(ui.Detail { key: "operation", value: operation.clone() }) }
+        for pair in error.extra {
+            if pair.0 != "commandId" && pair.1 is .Str(value) {
+                extra.push(ui.Detail { key: pair.0.clone(), value: value.clone() })
+            }
+        }
+        if error.reason is .Some(reason) { extra.push(ui.Detail { key: "reason", value: reason.clone() }) }
+        let report = cli_report(id, ui.Failure { code: error.tag.clone(), body: error.message.clone(),
+            remediation: error.remediation.clone(), extra })
+        report.steps = error.steps.clone() ?? []
+        return text_failure(inv, report, 1)
+    }
     let doc = ui.Envelope { command: id, outcome: .Failure(ui.CommandFailure { error: error.clone() }) }
     let text = if inv.format == "yaml" { ui.yaml_envelope(doc) ?? ui.json_envelope(doc) } else { ui.json_envelope(doc) }
     support.Response { text, status: 1 }
@@ -17,7 +32,7 @@ fn maintenance(id: str, inv: Invocation) -> support.Response
         engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc, std.sys.Stdio, HostSignals } {
     let spec = load_spec(id) ?? return unsupported(inv)
     let input = parse_command(spec, inv.rest)
-    if !input.error.is_empty() { return command_flags(id, inv) ?? unsupported(inv) }
+    if !input.error.is_empty() { return command_flags(id, input, inv) ?? unsupported(inv) }
     if !input.positionals.is_empty() { return argument_error(id, inv.command, input.positionals[0], inv) }
     if inv.json_list { return present(.Keys { keys: spec.result_keys.clone() }, inv) }
     if !inv.fields.is_empty() || inv.has_jq { return unsupported(inv) }
@@ -48,7 +63,8 @@ fn maintenance(id: str, inv: Invocation) -> support.Response
     gc_output(try acquire.gc(store, days, prune), inv)
 }
 
-priv fn gc_output(result: Result<acquire.GcReport, acquire.Failure>, inv: Invocation) -> support.Response {
+priv fn gc_output(result: Result<acquire.GcReport, acquire.Failure>, inv: Invocation) -> support.Response
+    needs { std.sys.Env, std.sys.Fs } {
     let id = "meta:sources:gc"
     let .Ok(report) = result else {
         return maintenance_failure(inv, "DataTransferError", "Could not inspect or clean the source cache.",

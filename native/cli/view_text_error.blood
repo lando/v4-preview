@@ -1,0 +1,41 @@
+namespace lando
+
+fn view_text_error(id: str, inv: Invocation, value: std.json.Value) -> support.Response
+    needs { std.sys.Fs, std.sys.Env } {
+    let .Object { keys, values } = value else { return unsupported(inv) }
+    let extra: Vec<ui.Detail> = []
+    for i in 0..keys.len() {
+        let key = keys[i]
+        match key {
+            "_tag" | "message" | "remediation" | "duplicateKey" => {},
+            "issues" => {
+                let .List(items) = values[i] else { continue }
+                let lines: Vec<str> = []
+                for item in items.view_of() {
+                    let source = item.get("source") ?? .Null
+                    let file = json_text(.Some(source), "file")
+                    let position = (item.get("line") ?? .Null).as_u64()
+                    let column = (item.get("column") ?? .Null).as_u64()
+                    let at = if position is .Some(line) && column is .Some(col) { "$file:$line:$col" } else { file }
+                    let path = Vec.new<landofile.PathPart>()
+                    if (item.get("path") ?? .Null) is .List(parts) {
+                        for part in parts.view_of() {
+                            if part is .Str(name) { path.push(.Key(name.clone())) }
+                            else if part.as_u64() is .Some(index) { path.push(.Index(index)) }
+                        }
+                    }
+                    let pieces: Vec<str> = [at, landofile.format_path(path), json_text(.Some(item.clone()), "message")]
+                    lines.push(std.text.join(pieces.filter { part => !part.is_empty() }, ": "))
+                }
+                if !lines.is_empty() { extra.push(ui.Detail { key: "issues", value: "\n${std.text.join(lines, "\n")}" }) }
+            },
+            _ => {
+                let text = match values[i] { .Str(text) => text.clone(), .Number(_) => values[i].encode(), _ => "" }
+                if !text.is_empty() { extra.push(ui.Detail { key: key.clone(), value: text }) }
+            },
+        }
+    }
+    text_failure(inv, cli_report(id, ui.Failure { code: json_text(.Some(value.clone()), "_tag"),
+        body: json_text(.Some(value.clone()), "message"),
+        remediation: json_text(.Some(value.clone()), "remediation"), extra }), 1)
+}
