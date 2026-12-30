@@ -6,6 +6,7 @@ pub struct Document {
     pub file: str = "",
     pub origins: Origins = Origins {},
     pub pending: Vec<Site> = [],
+    pub environment: Vec<Site> = [],
     pub sources: Vec<AuthoredSource> = [],
     pub dependencies: Vec<Dependency> = [],
     pub issues: Vec<Error> = [],
@@ -203,25 +204,36 @@ priv fn capture_layers(root: str, mut snapshot: InputSnapshot) -> Layers needs {
     Layers { files, names: layers, contents }
 }
 
-priv fn load_directory(root: str, mut snapshot: InputSnapshot) -> Document needs { std.sys.Fs, std.sys.Env } fails { Error, std.sys.IoError } {
+priv enum ProjectEnvironment { Host, Empty }
+
+priv fn load_directory_with_env(root: str, env: ProjectEnvironment, mut snapshot: InputSnapshot) -> Document
+    needs { std.sys.Fs, std.sys.Env } fails { Error, std.sys.IoError } {
     let layers = capture_layers(root, mut snapshot)?
     let parts = root.split("/")
     let name = if parts.is_empty() { root.clone() } else { parts[parts.len() - 1].clone() }
-    let loaded = compile_inputs(layers.files, layers.names, layers.contents, name, mut snapshot)?
+    let loaded = match env {
+        .Host => compile_inputs(layers.files, layers.names, layers.contents, name, mut snapshot)?,
+        .Empty => provide { InspectionEnv } { compile_inputs(layers.files, layers.names, layers.contents, name, mut snapshot)? },
+    }
     loaded.root = root.clone()
     loaded
 }
 
 pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env, state.StateHost } {
+    load_with_project_env(input, .Host)
+}
+
+priv fn load_with_project_env(input: ProjectInput, env: ProjectEnvironment) -> LoadReport
+    needs { std.sys.Fs, std.sys.Env, state.StateHost } {
     match input {
         .OnDisk { root } => {
             let snapshot = InputSnapshot {}
-            load_report(root, snapshot)
+            load_report(root, snapshot, env)
         },
         .FromDirectory { start, excluded } => {
             let snapshot = InputSnapshot {}
             match try search_inputs(start, excluded, mut snapshot) {
-                .Ok(.Found(root)) => load_report(root, snapshot),
+                .Ok(.Found(root)) => load_report(root, snapshot, env),
                 .Ok(.Stopped { directory, .. }) => LoadReport { outcome: .Blocked {
                     gaps: [.Unreadable { path: directory, kind: .NotFound }],
                 } },
@@ -247,11 +259,11 @@ pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env, 
     }
 }
 
-priv fn load_report(root: str, searched: InputSnapshot) -> LoadReport needs { std.sys.Fs, std.sys.Env, state.StateHost } {
+priv fn load_report(root: str, searched: InputSnapshot, env: ProjectEnvironment) -> LoadReport needs { std.sys.Fs, std.sys.Env, state.StateHost } {
     try {
         let (doc, snapshot) = managed_layer_read(root, { =>
             let inputs = searched.clone()
-            let doc = load_directory(root, mut inputs)?
+            let doc = load_directory_with_env(root, env, mut inputs)?
             (doc, inputs)
         })?
         let sources = doc.sources.clone()
@@ -262,7 +274,9 @@ priv fn load_report(root: str, searched: InputSnapshot) -> LoadReport needs { st
                 validation_issues: doc.validation_issues.clone(), outcome: .Invalid { issues } }
         }
         match scoped_from_document(doc) {
-            .Ready(scoped) => LoadReport { authored_sources: sources, input_snapshot: .Some(snapshot.clone()), outcome: .Ready(scoped) },
+            .Ready(scoped) => LoadReport { authored_sources: sources,
+                input_snapshot: if env is .Host { .Some(snapshot.clone()) } else { .None },
+                outcome: .Ready(scoped) },
             .Blocked { gaps } => LoadReport { outcome: .Blocked { gaps } },
             .Invalid { issues } => LoadReport { issues: issues.clone(), outcome: .Invalid { issues } },
         }

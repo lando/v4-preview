@@ -165,6 +165,14 @@ pub fn runtime_shutdown_bucket(paths: Paths) -> Bucket {
     make_bucket(path, "runtime-shutdown.json", 1, .Json, .Some(384), true, .Fail, .Discard, false)
 }
 
+pub fn observe_runtime_shutdown(paths: Paths) -> Option<Json> needs { std.sys.Fs } {
+    let bucket = runtime_shutdown_bucket(paths)
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(bucket.path, 4096) else { return .None }
+    let .Ok(envelope) = read_envelope(bytes.into_vec(), bucket.path) else { return .None }
+    if envelope.version != bucket.spec.version { return .None }
+    .Some(envelope.data)
+}
+
 pub fn setup_plugin_state_dir(paths: Paths) -> str {
     plugin_state(paths, "@lando/provider-lando")
 }

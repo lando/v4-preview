@@ -1,0 +1,186 @@
+namespace ops
+
+pub struct DbExportRequest {
+    pub service: Option<str> = .None,
+    pub output: sql.ExportRequest,
+    pub confirmed: bool = false,
+}
+
+@derive(std.Json)
+pub struct DbExportStep { pub id: str, pub label: str, pub target: str, pub destructive: bool }
+
+@derive(std.Json)
+pub struct DbExportResult {
+    pub service: str,
+    pub family: str,
+    pub file: str,
+    pub sizeBytes: u64,
+    pub accelerated: bool = false,
+    pub steps: Vec<DbExportStep>,
+}
+
+const DB_EXPORT: str = "db:export"
+
+struct DumpClient {
+    engine: provider_runtime.CheckedEngine,
+    container: provider_runtime.OwnedContainer,
+    cancel: provider_runtime.CancelToken,
+}
+
+fn DumpClient.capture_defaults(client: DumpClient, spec: provider_runtime.ExecSpec) -> sql.MysqlDefaults
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio, engineapi.UnixConnector } fails { Failure } {
+    let stream = provider_runtime.open_exec(client.engine, client.container, spec, client.cancel) catch {
+        error => fail provider_failure(error, DB_EXPORT),
+    }
+    let stdout = std.bytes.Bytes.new()
+    let pumped = try pump(mut stream, false, { channel, bytes =>
+        if channel != "stdout" { return true }
+        let left = sql.MYSQL_DEFAULTS_LIMIT + 1 - stdout.len()
+        stdout.push_bytes(bytes[0..std.num.min(left, bytes.len)])
+        stdout.len() <= sql.MYSQL_DEFAULTS_LIMIT
+    })
+    if pumped is .Err(error) {
+        stream.close()
+        if stdout.len() > sql.MYSQL_DEFAULTS_LIMIT { fail defaults_failure() }
+        fail error
+    }
+    let end = stream.finish() catch { error => fail provider_failure(error, DB_EXPORT) }
+    if end.exit_code != 0 { fail defaults_failure() }
+    sql.mysql_defaults(stdout.view_of()) ?? fail defaults_failure()
+}
+
+priv fn defaults_failure() -> Failure {
+    .Provider {
+        message: "Lando could not read the database character set and collation.", operation: DB_EXPORT,
+        remediation: "Check the database connection, credentials, and logs, then retry the export.",
+    }
+}
+
+pub fn db_export(request: Request, asked: DbExportRequest, ask: (str) -> Answer) -> DbExportResult
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process,
+        std.sys.Random, std.sys.Stdio, engineapi.UnixConnector, state.StateHost } fails { Failure } {
+    let command = DB_EXPORT
+    let session = open_session(request, command, false)?
+    let record = session.applied.clone() ?? fail .Provider {
+        message: "This app has no applied database plan.", operation: command, remediation: "Run `lando start` first.",
+    }
+    let .Ok(chosen) = sql.select(record.topology(), asked.service) else {
+        fail .NotPorted { command, feature: "Export without a uniquely selected database service" }
+    }
+    let .Server { service, family, .. } = chosen else {
+        fail .NotPorted { command, feature: "Native export for this database family" }
+    }
+    let family_name = match family {
+        .Mysql => "mysql", .Mariadb => "mariadb", .Postgres => "postgres", .Mongodb => "mongodb",
+        .Mssql => fail .NotPorted { command, feature: "Native SQL Server backup export" },
+    }
+    if asked.output.file == .Some("-") { fail .NotPorted { command, feature: "Dumping directly to stdout" } }
+    let service_plan = record.services.get_cloned(service) ?? fail .ServiceNotRunning { service, state: .None, exit_code: .None }
+    let .Ok(connection) = sql.connection(service_plan) else {
+        fail .Provider {
+            message: "The applied service has no database connection facts.", operation: command,
+            remediation: "Run `lando rebuild` to apply a current database plan, then retry the database command.",
+        }
+    }
+    let .Ok(client) = sql.client(connection, sql.ClientRequest { action: .Export }) else {
+        fail .Provider {
+            message: "Lando could not resolve the database credentials.", operation: command, remediation: "Check the service credentials.",
+        }
+    }
+    let env: Vec<(str, str)> = []
+    for (key, entry) in client.environment {
+        let .String { value } = entry else { fail .NotPorted { command, feature: "Deferred SQL credentials" } }
+        env.push((key.clone(), value.clone()))
+    }
+    let .Ok(output) = sql.export_format(asked.output) else {
+        fail .NotPorted { command, feature: "The requested compression options" }
+    }
+    let writer = sql.DumpWriter.new(output, asked.output.level, family) ?? fail .NotPorted {
+        command, feature: "The requested compression level",
+    }
+    let file = asked.output.file.clone() ?? "$service.sql.gz"
+    let path = std.path.normalize(if std.path.is_abs(file) { file } else { std.path.join(request.cwd, file) })
+    let destination = sql.inspect_export(path) catch { error => fail export_publication_error(error, path) }
+    if destination.overwrites() && !asked.confirmed {
+        match ask(path) {
+            .Yes => {},
+            .No => fail .Confirmation { command: DB_EXPORT.clone(), steps: ["Overwrite $path."] },
+            .Interrupted => fail .Cancelled,
+        }
+    }
+    let engine = match session.reach()? {
+        .Engine(value) => value,
+        .Down(observed) => fail runtime_failure(observed),
+    }
+    let runs = observe_app(engine, record.id, record_root(record), session.cancel)?
+    let run = runs.lookup(service)
+    if !(run is .Some(found) && found.running) { fail .ServiceNotRunning { service, state: .None, exit_code: .None } }
+    if !(run is .Some(found) && has_helper(found)) { fail .HelperNotMounted { service } }
+    let container = provider_runtime.own_container(engine, record, service, session.cancel) catch {
+        error => fail provider_failure(error, command),
+    }
+    let target = DumpClient { engine, container, cancel: session.cancel }
+    let argv = supervised(client.argv)?
+    let failure: Option<Failure> = .None
+    let size = sql.publish_export(destination, true, { fd =>
+        let result = try {
+            if family == .Mysql || family == .Mariadb {
+                let query = supervised(sql.mysql_defaults_argv(connection))?
+                let defaults = target.capture_defaults(provider_runtime.ExecSpec { argv: query, env: env.clone() })?
+                writer.set_mysql_defaults(defaults)
+            }
+            let spec = provider_runtime.ExecSpec { argv: argv.clone(), env: env.clone() }
+            let stream = provider_runtime.open_exec(target.engine, target.container, spec, target.cancel) catch {
+                error => fail provider_failure(error, command),
+            }
+            let write_failure: Option<sql.DumpWriteError> = .None
+            let pumped = try pump(mut stream, false, { channel, bytes =>
+                // Client stderr is not a dump, and can contain credentials and data.
+                if channel != "stdout" { return true }
+                match try writer.push(fd, bytes) {
+                    .Ok(_) => true,
+                    .Err(error) => { write_failure = .Some(error); false },
+                }
+            })
+            if pumped is .Err(error) {
+                stream.close()
+                if write_failure is .Some(reason) { fail dump_write_failure(reason, path) }
+                fail error
+            }
+            let end = stream.finish() catch { error => fail provider_failure(error, command) }
+            if end.exit_code != 0 { fail .Provider {
+                message: "The database dump client exited with status ${end.exit_code}.", operation: command.clone(),
+                remediation: "Check the service's database credentials and logs, then retry the export.",
+            } }
+            writer.finish() catch { error => fail dump_write_failure(error, path) }
+        }
+        match result {
+            .Ok(size) => .Some(size),
+            .Err(error) => { failure = .Some(error); .None },
+        }
+    }) catch { error => fail failure ?? export_publication_error(error, path) }
+    DbExportResult { service: service.clone(), family: family_name, file: path, sizeBytes: size,
+        steps: [DbExportStep { id: "export", label: "export $service", target: service, destructive: true }],
+    }
+}
+
+priv fn dump_write_failure(error: sql.DumpWriteError, path: str) -> Failure {
+    match error {
+        .Empty | .Truncated => .Provider {
+            message: "The database client produced an empty or incomplete dump.", operation: DB_EXPORT,
+            remediation: "Check the service and retry. Any existing export file was left unchanged.",
+        },
+        .Write => export_publication_error(.WriteFailed, path),
+        .CompressionLevel => .NotPorted { command: DB_EXPORT, feature: "The requested compression level" },
+    }
+}
+
+priv fn export_publication_error(error: sql.ExportPublicationError, path: str) -> Failure {
+    match error {
+        .ConfirmationRequired => .Confirmation { command: DB_EXPORT.clone(), steps: ["Overwrite $path."] },
+        .DestinationNotFile | .DestinationChanged | .WriteFailed | .ProducerFailed => .Provider {
+            message: "Could not publish the database dump at $path.", operation: "db:export",
+            remediation: "Choose a writable regular file destination with sufficient disk space and retry.",
+        },
+    }
+}

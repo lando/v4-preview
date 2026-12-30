@@ -96,9 +96,6 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
         skipped,
         changes: Vec.new<str>(),
         paths: installation.clone(),
-        skip_shell: options.skip_shell_integration,
-        skip_proxy: options.skip_proxy,
-        skip_ca: options.skip_install_ca,
     }
     let final_plan = SetupPlan {
         provider: plan.provider.clone(),
@@ -114,9 +111,6 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
         skipped: plan.skipped.clone(),
         changes: plan_changes(plan.clone()),
         paths: plan.paths.clone(),
-        skip_shell: plan.skip_shell,
-        skip_proxy: plan.skip_proxy,
-        skip_ca: plan.skip_ca,
     }
     .Ok(final_plan)
 }
@@ -238,11 +232,7 @@ fn record_setup(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
         .Err(error) => .Err(error),
     }
     match outcome {
-        .Ok(runtime) => {
-            write_readiness(plan.paths, .Ready { runtime: runtime.clone(), skip_shell: plan.skip_shell,
-                skip_proxy: plan.skip_proxy, skip_ca: plan.skip_ca })?
-            .Ok(runtime)
-        },
+        .Ok(runtime) => .Ok(runtime),
         .Err(error) => {
             let _ = write_readiness(plan.paths, .Failed)
             .Err(error)
@@ -260,8 +250,6 @@ pub fn apply_setup_without_provider(paths: state.Paths, options: SetupOptions) -
         pid: .None, container_cgroups: "", podman_version: "", adopted: false,
         setup_ca: .Some(ca), provider_skipped: true,
     }
-    write_readiness(paths, .Ready { runtime: runtime.clone(), skip_shell: options.skip_shell_integration,
-        skip_proxy: options.skip_proxy, skip_ca: options.skip_install_ca })?
     .Ok(runtime)
 }
 

@@ -97,7 +97,7 @@ fn open_logs_base(client: Client, plan: plan.AppPlanBase, service_name: str, fol
     }
     if status != 200 {
         stream.close()
-        fail Failure.Http { operation: "logs.open", status }
+        fail Failure.Http { operation: "logs.open", status, body: std.Redacted.new("") }
     }
     .Some(LogFollower {
         stream,
@@ -149,15 +149,18 @@ pub struct RemoveReport {
     pub volumes: u64,
 }
 
+fn app_container_list_path(app: str) -> str {
+    let filters = "{\"label\":[${q("${APP_LABEL}=$app")}]}"
+    engineapi.path_with_query("/containers/json", [("all", "true"), ("filters", filters)])
+}
+
 fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control, remove_volumes: bool)
     -> RemoveReport needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let report = RemoveReport { containers: 0, networks: 0, volumes: 0 }
-    let filters = "{\"label\":[\"${APP_LABEL}=${plan.id}\"]}"
-    let list_path = engineapi.path_with_query(engineapi.build_path(["containers", "json"]),
-        [("all", "true"), ("filters", filters)])
+    let list_path = app_container_list_path(plan.id)
     let listing = get(client, list_path, control, "container.list")?
     if listing.status != 200 {
-        fail Failure.Http { operation: "container.list", status: listing.status }
+        fail Failure.Http { operation: "container.list", status: listing.status, body: std.Redacted.new(body_text(listing)) }
     }
     let rows = match try std.json.decode<Vec<ListRow>>(body_text(listing)) {
         .Ok(value) => value,
@@ -195,7 +198,7 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
         let inspected = get(client, network_path(client, name), control, "network.inspect")?
         if inspected.status == 404 { continue }
         if inspected.status != 200 {
-            fail Failure.Http { operation: "network.inspect", status: inspected.status }
+            fail Failure.Http { operation: "network.inspect", status: inspected.status, body: std.Redacted.new(body_text(inspected)) }
         }
         let found = match try std.json.decode<NetworkInspect>(body_text(inspected)) {
             .Ok(value) => value,
@@ -220,7 +223,7 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
         }
         let deleted = delete(client, network_path(client, id), control, "network.remove")?
         if deleted.status != 200 && deleted.status != 204 && deleted.status != 404 {
-            fail Failure.Http { operation: "network.remove", status: deleted.status }
+            fail Failure.Http { operation: "network.remove", status: deleted.status, body: std.Redacted.new(body_text(deleted)) }
         }
         report.networks += 1
     }
@@ -230,7 +233,7 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
             let inspected = get(client, volume_path(client, store.name), control, "volume.inspect")?
             if inspected.status == 404 { continue }
             if inspected.status != 200 {
-                fail Failure.Http { operation: "volume.inspect", status: inspected.status }
+                fail Failure.Http { operation: "volume.inspect", status: inspected.status, body: std.Redacted.new(body_text(inspected)) }
             }
             let found = match try std.json.decode<VolumeInspect>(body_text(inspected)) {
                 .Ok(value) => value,
@@ -247,7 +250,7 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
             let again = get(client, volume_path(client, owned_volume_name(claimed)), control, "volume.inspect")?
             if again.status == 404 { continue }
             if again.status != 200 {
-                fail Failure.Http { operation: "volume.inspect", status: again.status }
+                fail Failure.Http { operation: "volume.inspect", status: again.status, body: std.Redacted.new(body_text(again)) }
             }
             let again_found = match try std.json.decode<VolumeInspect>(body_text(again)) {
                 .Ok(value) => value,
@@ -263,7 +266,7 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
             if (again_labels.instance ?? "") != owned_volume_generation(claimed) { continue }
             let deleted = delete(client, volume_path(client, owned_volume_name(claimed)), control, "volume.remove")?
             if deleted.status != 200 && deleted.status != 204 && deleted.status != 404 {
-                fail Failure.Http { operation: "volume.remove", status: deleted.status }
+                fail Failure.Http { operation: "volume.remove", status: deleted.status, body: std.Redacted.new(body_text(deleted)) }
             }
             report.volumes += 1
         }
@@ -312,6 +315,21 @@ pub struct ServiceObservation {
     pub mounts: Vec<ObservedMount> = [],
     pub integrations: Integrations = Integrations {},
     pub publications: Vec<ObservedPublication> = [],
+    pub labels: Map<str, str> = Map.new(),
+}
+
+/// Lando gave this container the host proxy, so the `lando` command works inside it.
+pub fn ServiceObservation.has_host_proxy(run: ServiceObservation) -> bool { run.labels.contains(HOST_PROXY_CONTRACT_LABEL) }
+
+/// Where Lando mounts its own agents and host proxy in this container.
+pub fn ServiceObservation.integration_targets(run: ServiceObservation) -> Vec<str> {
+    let out = Vec.new<str>()
+    if run.has_host_proxy() {
+        for target in ["/run/lando/host-proxy", "/run/lando/host-proxy.sock", "/usr/local/bin/lando", "/usr/local/bin/xdg-open", "/usr/local/bin/open"] { out.push(target.clone()) }
+    }
+    if run.labels.lookup(SSH_AGENT_OVERLAY_LABEL) == .Some("true") { for target in ["/run/lando/ssh-agent", "/etc/ssh/ssh_known_hosts"] { out.push(target.clone()) } }
+    if run.labels.lookup(GPG_AGENT_OVERLAY_LABEL) == .Some("true") { for target in ["/run/lando/gpg-agent", "/run/lando/gpg-agent-keys"] { out.push(target.clone()) } }
+    out
 }
 
 fn instant_ns(text: str) -> Option<i64> {
@@ -416,6 +434,7 @@ fn observation_from_inspect(inspect: ContainerInspect, fallback_service: str) ->
         mounts: mounts_of(inspect),
         integrations: observed_integrations(inspect),
         publications: publications_of(inspect),
+        labels: match inspect.Config { .Some(config) => config.Labels.clone() ?? Map.new(), .None => Map.new() },
     }
 }
 
@@ -472,12 +491,10 @@ fn observe_base(client: Client, target: ObserveTarget, control: engineapi.Contro
         },
         .None => {},
     }
-    let filters = "{\"label\":[${q("${APP_LABEL}=${target.app}")}]}"
-    let list_path = engineapi.path_with_query(engineapi.build_path(["containers", "json"]),
-        [("all", "true"), ("filters", filters)])
+    let list_path = app_container_list_path(target.app)
     let listing = get(client, list_path, control, "container.list")?
     if listing.status != 200 {
-        fail Failure.Http { operation: "container.list", status: listing.status }
+        fail Failure.Http { operation: "container.list", status: listing.status, body: std.Redacted.new(body_text(listing)) }
     }
     let rows = match try std.json.decode<Vec<ListRow>>(body_text(listing)) {
         .Ok(value) => value,
@@ -750,7 +767,7 @@ pub fn restart_running(engine: CheckedEngine, locked: state.AppMutation, provide
     let path = engineapi.build_path(["containers", found.Id.clone(), "restart"])
     let response = post_empty(client, path, control, "container.restart")?
     if response.status != 204 && response.status != 304 {
-        fail Failure.Http { operation: "container.restart", status: response.status }
+        fail Failure.Http { operation: "container.restart", status: response.status, body: std.Redacted.new(body_text(response)) }
     }
     true
 }

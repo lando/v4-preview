@@ -254,7 +254,7 @@ pub fn plan_config_edit(text: str, selector: str, change: ConfigChange) -> Confi
     let expected = alter(original, path, 0, change)?
     if expected.encode() == original.encode() { return ConfigEdit { site: .Unchanged, expected } }
     let tree = yaml.parse_with(text, yaml.Options { max_depth: 64, max_input_bytes: 65536, validate_aliases: true }) ?? fail .Syntax
-    let spans = source_spans(tree, text, "", "canonical") ?? fail .Syntax
+    let spans = source_spans(tree, text, "", "canonical", .Canonical) ?? fail .Syntax
     let .Some(root) = tree.root_id() else {
         let .Set(data) = change else { fail .Syntax }
         let affected_paths = edit_impact(original, expected, selector)

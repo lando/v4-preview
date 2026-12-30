@@ -173,6 +173,8 @@ pub struct LoadScoped {
     pub document: std.json.Value,
     pub origins: Origins = Origins {},
     pub pending: Vec<Site> = [],
+    // Values written with `env`, evaluated already.
+    pub environment: Vec<Site> = [],
     pub dependencies: Vec<Dependency> = [],
 }
 
@@ -225,6 +227,7 @@ priv fn scoped_from_document(doc: Document) -> Outcome {
         document: doc.value.clone(),
         origins: doc.origins.clone(),
         pending: doc.pending.clone(),
+        environment: doc.environment.clone(),
         dependencies: doc.dependencies.clone(),
     })
 }

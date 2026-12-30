@@ -154,7 +154,14 @@ priv fn shell_error(node: config.Node, path: Vec<PathPart>, name: str, operator:
     }
 }
 
-priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<PathPart>, written: Map<u64, Written>, mut pending: Vec<Site>, mut issues: Vec<Error>, mut files: FileEvaluation) -> u64
+// Expressions planning or a run still reads, and those that held the user's
+// environment, which an approval shows.
+priv struct Sites {
+    pending: Vec<Site> = [],
+    environment: Vec<Site> = [],
+}
+
+priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<PathPart>, written: Map<u64, Written>, mut sites: Sites, mut issues: Vec<Error>, mut files: FileEvaluation) -> u64
     needs { std.sys.Fs } fails { Error } {
     let node = doc.nodes[id].clone()
     if !has_opener(node.text) { return id }
@@ -192,6 +199,15 @@ priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<P
     }
     if issues.len() > before { return id }
     if secrets.len() > 0 && secret_command_path(path) { return id }
+    let heads = template_heads(tpl)
+    let site = Site {
+        id: format_path(path),
+        origin: origin_of(node, path, written),
+        destination: path.clone(),
+        template: tpl.clone(),
+        phase: template_phase(tpl),
+    }
+    if heads.contains("env") { sites.environment.push(site.clone()) }
     if file_call(tpl) is .Some(call) {
         let result = try { evaluate_file(mut files, call, node, path)? } catch {
             issue => { issues.push(issue); return id },
@@ -206,22 +222,17 @@ priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<P
             return id
         }
         let result = try { eval_template(tpl, scope)? } catch {
-            Error { tag, message, remediation, path: err_path, file, layer, line, column, expression } => {
-                issues.push(locate(Error { tag, message, remediation, path: err_path, file, layer, line, column, expression }, node, path))
+            Error { message, remediation, .. } => {
+                issues.push(Error.expression(node.file, format_path(path), node.text, message, remediation))
                 return id
             },
         }
         if result.is_null() {
-            let name = env_missing_name(tpl)
-            let message = if name.is_empty() { "Missing value." } else { "env.$name is not set." }
-            let hint = if name.is_empty() { "Supply the missing context value." }
-                else { "Set $name, or give a default, such as default(env.$name, '0')." }
-            issues.push(Error.expression(node.file, format_path(path), node.text, message, hint))
+            issues.push(Error.expression(node.file, format_path(path), node.text, "Missing value.", "Supply the missing context value."))
             return id
         }
         return into_node(mut doc, node, result)
     }
-    let heads = template_heads(tpl)
     for head in heads {
         if !known_scope(head) {
             issues.push(locate(Error.expression(node.file, format_path(path), node.text,
@@ -236,27 +247,21 @@ priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<P
             return id
         }
     }
-    pending.push(Site {
-        id: format_path(path),
-        origin: origin_of(node, path, written),
-        destination: path.clone(),
-        template: tpl,
-        phase: template_phase(tpl),
-    })
+    sites.pending.push(site)
     id
 }
 
-priv fn eval_sites(mut doc: config.Document, id: u64, scope: Scope, path: Vec<PathPart>, written: Map<u64, Written>, mut pending: Vec<Site>, mut issues: Vec<Error>, mut files: FileEvaluation) -> u64
+priv fn eval_sites(mut doc: config.Document, id: u64, scope: Scope, path: Vec<PathPart>, written: Map<u64, Written>, mut sites: Sites, mut issues: Vec<Error>, mut files: FileEvaluation) -> u64
     needs { std.sys.Fs } fails { Error } {
     let node = doc.nodes[id].clone()
-    if node.kind == .String { return eval_string(mut doc, id, scope, path, written, mut pending, mut issues, mut files)? }
+    if node.kind == .String { return eval_string(mut doc, id, scope, path, written, mut sites, mut issues, mut files)? }
     if node.kind != .Object && node.kind != .Array { return id }
     let changed = false
     for i in 0..node.children.len() {
         let next_path = path.clone()
         if node.kind == .Object { next_path.push(.Key(node.keys[i].clone())) }
         else { next_path.push(.Index(i)) }
-        let child = eval_sites(mut doc, node.children[i], scope, next_path, written, mut pending, mut issues, mut files)?
+        let child = eval_sites(mut doc, node.children[i], scope, next_path, written, mut sites, mut issues, mut files)?
         if child != node.children[i] {
             node.children[i] = child
             changed = true

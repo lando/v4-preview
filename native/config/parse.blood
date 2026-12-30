@@ -17,7 +17,11 @@ priv struct Projection {
     marks: Vec<Mark>,
     file: str,
     layer: str,
+    mode: ParseMode,
 }
+
+@derive(Copy, Eq)
+priv enum ParseMode { Canonical, Legacy }
 
 fn Projection.at(p: Projection, id: yaml.NodeId) -> Node {
     let loc = p.marks[id.idx.to_u64()]
@@ -104,17 +108,17 @@ priv fn project(p: Projection, input: yaml.NodeId, path: str, depth: u64, member
     }
     if p.tree.tag(id) is .Some(tag) {
         let name = std.text.from_utf8_lossy(tag)
-        if !member || (name != "!reset" && name != "!override") {
+        if p.mode == .Canonical && (!member || (name != "!reset" && name != "!override")) {
             fail syntax(node, "YAML tags are supported only as !override or !reset on the values of block mapping keys.",
                 "Write the mapping as an indented block and tag the key's value, or !override the containing value.")
         }
         node.directive = move name
         let fix = "Use !override with an explicit value, or !reset with an ignored scalar or empty collection, on a mapping member."
-        if node.directive == "!reset" {
+        if p.mode == .Canonical && node.directive == "!reset" {
             if p.tree.child_count(id) != 0 { fail syntax(node, "!reset does not accept a populated collection payload.", fix) }
             return doc.add(move node)
         }
-        if p.tree.kind(id) == .Scalar && p.tree.scalar_style(id) == .Plain && (p.tree.as_str(id) ?? "").is_empty() {
+        if p.mode == .Canonical && p.tree.kind(id) == .Scalar && p.tree.scalar_style(id) == .Plain && (p.tree.as_str(id) ?? "").is_empty() {
             fail syntax(node, "!override requires an explicit value or an indented payload.", fix)
         }
     }
@@ -132,7 +136,12 @@ priv fn project(p: Projection, input: yaml.NodeId, path: str, depth: u64, member
         },
         .Scalar => {
             budget.charge(node, p.tree.as_bytes(id).len)?
-            scalar(p.tree, id, path, false, mut node)?
+            if p.mode == .Legacy && p.tree.tag(id).is_some() {
+                node.kind = .String
+                node.text = p.tree.as_str(id) ?? ""
+            } else {
+                scalar(p.tree, id, path, false, mut node)?
+            }
         },
         _ => fail unsupported(node, path, "Unsupported YAML node."),
     }
@@ -140,6 +149,14 @@ priv fn project(p: Projection, input: yaml.NodeId, path: str, depth: u64, member
 }
 
 pub fn parse(mut doc: Document, file: str, layer: str, content: str) -> u64 fails { Diagnostic } {
+    parse_document(mut doc, file, layer, content, .Canonical)?
+}
+
+pub fn parse_legacy(mut doc: Document, file: str, layer: str, content: str) -> u64 fails { Diagnostic } {
+    parse_document(mut doc, file, layer, content, .Legacy)?
+}
+
+priv fn parse_document(mut doc: Document, file: str, layer: str, content: str, mode: ParseMode) -> u64 fails { Diagnostic } {
     let origin = Node { kind: .Object, file: file.clone(), layer: layer.clone(), line: 1, column: 1 }
     check_lines(content, origin)?
     let tree = try {
@@ -152,10 +169,11 @@ pub fn parse(mut doc: Document, file: str, layer: str, content: str) -> u64 fail
         },
     }
     let .Some(root) = tree.root_id() else { return doc.add(move origin) }
-    if tree.kind(root) != .Map || (tree.is_flow(root) && tree.child_count(root) != 0) {
+    if mode == .Canonical && (tree.kind(root) != .Map || (tree.is_flow(root) && tree.child_count(root) != 0)) {
         fail syntax(origin, "Malformed YAML at line 1", "Correct the YAML syntax in $file at line 1.")
     }
-    let positions = marks(tree, content, file, layer)?
+    let positions = if mode == .Canonical { marks(tree, content, file, layer)? }
+        else { document_marks(tree, content, file, layer, mode)? }
     let anchors = Set.new<str>()
     for i in 0..tree.node_count() {
         let id = yaml.NodeId { idx: i.to_u32() }
@@ -170,7 +188,7 @@ pub fn parse(mut doc: Document, file: str, layer: str, content: str) -> u64 fail
             anchors.insert(move name)
         }
     }
-    let p = Projection { tree: move tree, marks: move positions, file: file.clone(), layer: layer.clone() }
+    let p = Projection { tree: move tree, marks: move positions, file: file.clone(), layer: layer.clone(), mode }
     let budget = Budget { nodes: if content.len() > 50000 { content.len() } else { 50000 } }
     let id = project(p, root, "", 1, false, false, mut doc, mut budget)?
     doc.parsed.push(ParsedFile { root: id })

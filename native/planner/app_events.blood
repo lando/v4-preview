@@ -61,24 +61,50 @@ pub fn check_app_names(document: Document, tooling: AppTooling) -> std.Result<()
     .Ok(())
 }
 
-fn event_step(step: std.json.Value, index: u64) -> Option<plan.EventStepPlan> {
-    let compiled: plan.CompiledEventStep = if step is .Str { value } { .Shell { value: value.clone() } }
-        else if object_str(step, "task") is .Some(task) { .Task { value: plan.CompiledEventStepTask { task } } }
-        else { return .None }
-    .Some(plan.EventStepPlan { step: compiled, source: .Project, source_index: index.to_i64(), status: .Active })
+// `env` is a map or a list of `NAME=value`. The plan keeps a map of text.
+fn event_environment(env: std.json.Value, path: Vec<str>) -> std.Result<std.json.Value, Issue> {
+    let out = Map.new<str, std.json.Value>()
+    match env {
+        .Object { keys, values } => {
+            let names = keys.view_of()
+            let entries = values.view_of()
+            for i in 0..names.len() {
+                let .Some(value) = json_env_value(entries[i]) else { return .Err(unsupported_setting(append_str_path(path, names[i]))) }
+                out.insert(names[i].clone(), env_value_to_json(value))
+            }
+        },
+        .List { items } => for item in items.view_of() {
+            let .Str { value: entry } = item else { return .Err(unsupported_setting(path)) }
+            let equals = entry.find("=") ?? return .Err(unsupported_setting(path))
+            out.insert(entry[0..equals].clone(), json_str(entry[equals + 1..].clone()))
+        },
+        _ => return .Err(unsupported_setting(path)),
+    }
+    .Ok(json_map(out))
 }
 
-pub fn compile_events(document: Document) -> Map<str, Vec<plan.EventStepPlan>> {
+// A step stays as written. The plan's own decoder says which steps are valid.
+fn event_step(authored: std.json.Value, event: str, index: u64) -> std.Result<plan.EventStepPlan, Issue> {
+    let path: Vec<str> = ["events", event.clone(), "${index}"]
+    let text = if object_field(authored, "env") is .Some(env) {
+        json_replace_field(authored.clone(), "env", event_environment(env, append_str_path(path, "env"))?).encode()
+    } else { authored.encode() }
+    let step = plan.decode_event_step(text) catch { _ => return .Err(unsupported_setting(path)) }
+    .Ok(plan.EventStepPlan { step, source: .Project, source_index: index.to_i64(), status: .Active })
+}
+
+pub fn compile_events(document: Document) -> std.Result<Map<str, Vec<plan.EventStepPlan>>, Issue> {
     let events = Map.new<str, Vec<plan.EventStepPlan>>()
-    let .Some(.Object { keys, values }) = document.events else { return events }
+    let .Some(authored) = document.events else { return .Ok(events) }
+    let .Object { keys, values } = authored else { return .Err(unsupported_setting(["events"])) }
     let names = keys.view_of()
     let entries = values.view_of()
     for i in 0..names.len() {
-        let .List { items } = entries[i] else { continue }
+        let .List { items } = entries[i] else { return .Err(unsupported_setting(["events", names[i].clone()])) }
         let steps = Vec.new<plan.EventStepPlan>()
-        let authored = items.view_of()
-        for j in 0..authored.len() { if event_step(authored[j], j) is .Some(step) { steps.push(step) } }
+        let authored_steps = items.view_of()
+        for j in 0..authored_steps.len() { steps.push(event_step(authored_steps[j], names[i], j)?) }
         events.insert(names[i].clone(), steps)
     }
-    events
+    .Ok(events)
 }

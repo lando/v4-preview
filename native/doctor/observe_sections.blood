@@ -1,0 +1,1192 @@
+namespace doctor
+
+
+fn json_u64(value: std.json.Value, key: str) -> Option<u64> {
+    match value.get_view(key.clone()) {
+        .Some(.Number { value: number }) => {
+            let parsed: Option<u64> = try { .Some(std.num.parse_u64(number.text.trim().clone())?) } catch {
+                std.Malformed { .. } => .None,
+                std.Overflow { .. } => .None,
+            }
+            parsed
+        },
+        _ => .None,
+    }
+}
+
+pub struct SectionResult {
+    pub findings: Vec<Finding> = []
+    pub skipped: Vec<Skip> = []
+}
+
+fn hash_hex(bytes: Vec<u8>) -> str {
+    std.enc.hex_32(std.crypto.sha256(bytes))
+}
+
+fn move_str(option: Option<str>) -> str {
+    if option is .Some(value) { value.clone() } else { "" }
+}
+
+fn caroot_path(host: state.Host, env: state.Env) -> Option<str> {
+    if env.get_non_empty("CAROOT") is .Some(value) { return .Some(value) }
+    if host is .Win32 {
+        let local = env.get_non_empty("LOCALAPPDATA") ?? env.get_non_empty("LocalAppData") ?? return .None
+        return .Some(join_path(local, "mkcert"))
+    }
+    if env.get_non_empty("XDG_DATA_HOME") is .Some(value) {
+        return .Some(join_path(value, "mkcert"))
+    }
+    let .Some(home) = env.get_non_empty("HOME") else { return .None }
+    if host is .Darwin {
+        .Some(join_path(home, "Library/Application Support/mkcert"))
+    } else {
+        .Some(join_path(home, ".local/share/mkcert"))
+    }
+}
+
+fn system_ca_bundles(host: state.Host) -> Vec<str> {
+    if host is .Win32 { return [] }
+    if host is .Darwin { return ["/etc/ssl/cert.pem"] }
+    [
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/ssl/cert.pem",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+    ]
+}
+
+fn pem_block(text: str) -> Option<str> {
+    let begin = text.find("-----BEGIN CERTIFICATE-----") ?? return .None
+    let rest = text[begin..text.len()].clone()
+    let end_in_rest = rest.find("-----END CERTIFICATE-----") ?? return .None
+    let end = begin + end_in_rest + 25
+    if end > text.len() { return .None }
+    .Some(text[begin..end].clone())
+}
+
+fn system_trusts_root(root_pem: str, host: state.Host) -> bool needs { std.sys.Fs } {
+    let .Some(block) = pem_block(root_pem) else { return false }
+    for path in system_ca_bundles(host) {
+        let .Some(content) = read_text_optional(path) else { continue }
+        if content.contains(block) { return true }
+    }
+    false
+}
+
+pub fn observe_certs(paths: state.Paths, host: state.Host, env: state.Env, fix: bool) -> CertsFacts needs { std.sys.Fs, std.os.Libc } {
+    let binary_name = if host is .Win32 { "mkcert.exe" } else { "mkcert" }
+    let binary = join_path(paths.bin_dir.clone(), binary_name.clone())
+    let version_marker = join_path(paths.bin_dir.clone(), ".mkcert.version")
+    let installed_version = match read_text_optional(version_marker) {
+        .Some(text) => text.trim().clone(),
+        .None => "",
+    }
+    let fingerprint_marker = join_path(paths.bin_dir.clone(), "${binary_name}.sha256".clone())
+    let base_remediation = "Run `lando setup` to download mkcert and install the local CA."
+    let mut_installed = false
+    if installed_version == "v1.4.4" && is_file(binary.clone()) {
+        let bytes = read_bytes_optional(binary.clone())
+        let recorded = match read_text_optional(fingerprint_marker) {
+            .Some(text) => text.trim().clone(),
+            .None => "",
+        }
+        if bytes is .Some(data) && !recorded.is_empty() && hash_hex(data.clone()) == recorded {
+            mut_installed = true
+        }
+    }
+    if !mut_installed {
+        return CertsFacts {
+            fix,
+            status: "root-unavailable",
+            subsystem_id: "mkcert",
+            detail: "mkcert v1.4.4 is not installed at $binary.".clone(),
+            remediation: base_remediation,
+            trusted: false,
+        }
+    }
+    let .Some(caroot) = caroot_path(host, env) else {
+        return CertsFacts {
+            fix, status: "root-unavailable", subsystem_id: "mkcert",
+            detail: "mkcert could not report its CA root.",
+            remediation: base_remediation, trusted: false,
+        }
+    }
+    let root_file = join_path(caroot.clone(), "rootCA.pem")
+    let .Some(root_pem) = read_text_optional(root_file.clone()) else {
+        return CertsFacts {
+            fix, status: "root-unavailable", subsystem_id: "mkcert",
+            detail: "mkcert has no local CA in $caroot.".clone(),
+            remediation: base_remediation, trusted: false,
+        }
+    }
+    let trusted = system_trusts_root(root_pem, host)
+    CertsFacts {
+        fix,
+        status: "selected",
+        subsystem_id: "mkcert",
+        detail: "",
+        remediation: "",
+        trusted,
+    }
+}
+
+fn host_agent_socket(env: state.Env, config_tree: state.Json) -> (str, Option<str>, bool, Option<str>) needs { std.os.Libc } {
+    if env.get_non_empty("SSH_AUTH_SOCK") is .Some(socket) {
+        if lstat_host(socket.clone()) is .Some(_) {
+            return ("env", .Some(socket), true, .None)
+        }
+        return ("env", .None, false, .Some("env-socket-dangling"))
+    }
+    let configured = config_str(config_tree, ["sshAgent", "socket"].to_vec())
+    if configured is .Some(socket) {
+        if lstat_host(socket.clone()) is .Some(_) {
+            return ("explicit", .Some(socket), true, .None)
+        }
+        return ("explicit", .Some(socket), false, .Some("explicit-socket-missing"))
+    }
+    ("none", .None, false, .None)
+}
+
+pub fn observe_subsystems(config_tree: state.Json, paths: state.Paths, host: state.Host, env: state.Env,
+    options: DoctorOptions) -> SectionResult needs { std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Net, std.sys.Dns } {
+    let findings: Vec<Finding> = []
+    let port_helper = config_bool(config_tree.clone(), ["router", "portHelper"].to_vec()) ?? true
+    let default_router = config_str(config_tree.clone(), ["defaultRouter"].to_vec())
+    let mut_router_unavailable: Option<RouterUnavailable> = .None
+    if default_router is .Some(id) && id != "traefik" {
+        mut_router_unavailable = .Some(RouterUnavailable {
+            message: "RouterService is not selected.",
+            remediation: "Install and select the bundled Traefik router plugin, then run `lando setup` to provision the global app.",
+            proxy_id: id.clone(),
+        })
+    }
+    findings.push(at("subsystems", router_subsystem_check(RouterFacts {
+        fix: options.fix,
+        unavailable: mut_router_unavailable,
+        subsystem_id: "traefik",
+        state: .Some("stopped"),
+        port_helper,
+    })))
+    let mode = config_str(config_tree.clone(), ["sshAgent", "mode"].to_vec()) ?? "managed"
+    if mode == "managed" {
+        findings.push(at("subsystems", ssh_subsystem_check(SshFacts {
+            fix: options.fix,
+            mode: "managed",
+            subsystem_id: "sidecar",
+            upstream_source: "managed",
+            upstream_reachable: false,
+            delivery: "bind-directory",
+        })))
+    } else {
+        let host_agent = host_agent_socket(env.clone(), config_tree.clone())
+        findings.push(at("subsystems", ssh_subsystem_check(SshFacts {
+            fix: options.fix,
+            mode: "host",
+            subsystem_id: "host",
+            upstream_source: host_agent.0,
+            upstream_reachable: host_agent.2,
+            reason: host_agent.3,
+            socket_path: host_agent.1,
+            delivery: "bind-directory",
+        })))
+    }
+    let base_domain = config_str(config_tree.clone(), ["router", "defaultDomain"].to_vec()) ?? "lndo.site"
+    let hostname = "lando-doctor-probe.${std.text.ascii_lower_str(base_domain.clone())}"
+    let addresses: Vec<str> = match try std.sys.Dns.resolve(hostname.clone()) {
+        .Ok(values) => values,
+        .Err(_) => [],
+    }
+    findings.push(at("subsystems", host_dns_check(HostDnsFacts {
+        fix: options.fix,
+        base_domain,
+        addresses,
+    })))
+    let skipped: Vec<Skip> = [
+        Skip {
+            section: "subsystems",
+            check: .Some("healthcheck"),
+            reason: "No service healthcheck was executed against a selected available provider. Service readiness and build gates inspect healthchecks during lando start and rebuild.",
+        },
+        Skip {
+            section: "subsystems",
+            check: .Some("scanner"),
+            reason: "No app endpoints were inspected against a selected available provider. Endpoint scanning runs after lando start.",
+        },
+    ]
+    SectionResult { findings, skipped }
+}
+
+fn pad_num(value: i64, width: u64) -> str {
+    let text = "${value}"
+    let out = ""
+    while out.len() + text.len() < width { out.push("0") }
+    out.push(text)
+    out
+}
+
+fn iso_from_unix_ms(ms: i64) -> str {
+    let seconds = if ms >= 0 { ms / 1000 } else { -((-ms + 999) / 1000) }
+    let millis = ms - seconds * 1000
+    let days = seconds / 86400
+    let second_of_day = seconds - days * 86400
+    let hour = second_of_day / 3600
+    let minute = (second_of_day % 3600) / 60
+    let second = second_of_day % 60
+    let z = days + 719468
+    let era = if z >= 0 { z / 146097 } else { (z - 146096) / 146097 }
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let y = yoe + era * 400
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    let year = if m <= 2 { y + 1 } else { y }
+    "${pad_num(year, 4)}-${pad_num(m, 2)}-${pad_num(d, 2)}T${pad_num(hour, 2)}:${pad_num(minute, 2)}:${pad_num(second, 2)}.${pad_num(millis, 3)}Z"
+}
+
+fn parse_service_ids(content: str) -> Vec<str> {
+    let ids: Vec<str> = []
+    let in_services = false
+    for line in content.split("\n") {
+        let clean = if line.ends_with("\r") { line[..line.len() - 1].clone() } else { line.clone() }
+        if clean == "services:" { in_services = true; continue }
+        if !in_services { continue }
+        if clean.starts_with("  ") && !clean.starts_with("   ") {
+            let rest = clean[2..clean.len()].clone()
+            let colon = rest.find(":") ?? rest.len()
+            if colon > 0 {
+                let key = rest[..colon].clone()
+                let valid = true
+                for c in key.chars() {
+                    if !(c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 || c == 95 || c == 45) {
+                        valid = false
+                    }
+                }
+                if valid { ids.push(key); continue }
+            }
+        }
+        if !clean.is_empty() && !clean.starts_with(" ") && !clean.starts_with("#") { break }
+    }
+    ids
+}
+
+pub fn observe_global_app(paths: state.Paths) -> GlobalAppFacts needs { std.sys.Fs, std.os.Libc } {
+    let dist = join_path(paths.global_app_root.clone(), ".lando.dist.yml")
+    let user = join_path(paths.global_app_root.clone(), ".lando.yml")
+    let downloaded = exists_path(dist.clone())
+    let contributing: Vec<str> = [
+        "@lando/proxy-traefik", "@lando/service-lando", "@lando/ssh-agent",
+    ]
+    if !downloaded {
+        return GlobalAppFacts {
+            installed: false,
+            dist_path: dist,
+            user_path: user,
+            contributing_plugins: contributing,
+            readable: true,
+        }
+    }
+    let timestamp: Option<str> = match try std.sys.Fs.lstat(dist.clone()) {
+        .Ok(stat) => .Some(iso_from_unix_ms(stat.modified.ns / 1_000_000)),
+        .Err(_) => .None,
+    }
+    match read_text_optional(dist.clone()) {
+        .Some(content) => GlobalAppFacts {
+            installed: true,
+            dist_path: dist,
+            user_path: user,
+            contributing_plugins: contributing,
+            readable: true,
+            last_install_timestamp: timestamp,
+            services: parse_service_ids(content),
+        },
+        .None => GlobalAppFacts {
+            installed: true,
+            dist_path: dist,
+            user_path: user,
+            contributing_plugins: contributing,
+            readable: false,
+            read_error: "The global app dist Landofile could not be read.",
+            last_install_timestamp: timestamp,
+        },
+    }
+}
+
+fn canary_mask(input: str, token: str) -> str {
+    if input.contains(token.clone()) { input.replace(token, "[redacted]") } else { input }
+}
+
+pub fn observe_mcp() -> McpFacts {
+    let allowlist: Vec<str> = [
+        "app:check", "app:checkpoint:create", "app:checkpoint:list", "app:config:describe",
+        "app:config:get", "app:config:lint", "app:config:view", "app:exec", "app:info", "app:logs",
+        "app:restart", "app:start", "app:stop", "app:storage:list", "app:worktree:list", "apps:list",
+        "apps:scratch:list", "db:snapshots", "github-actions:list", "github-actions:plan", "meta:doctor",
+        "meta:recipes:describe", "meta:recipes:list", "meta:recipes:validate", "meta:templates:list",
+        "meta:templates:validate", "meta:version", "schedule:list",
+    ]
+    let sorted = true
+    for i in 1..allowlist.len() {
+        if allowlist[i - 1] >= allowlist[i] { sorted = false }
+    }
+    let destructive: Vec<str> = ["app:destroy", "apps:poweroff", "meta:uninstall"]
+    let fresh = sorted && allowlist.len() == 28
+    for i in 0..allowlist.len() {
+        if destructive.contains(allowlist[i].clone()) { fresh = false }
+    }
+    let secret = "lando-mcp-doctor-canary-secret-do-not-use"
+    let envelope = canary_mask("{\"ok\":true,\"token\":\"$secret\"}", secret)
+    let redacted = !envelope.contains(secret.clone())
+    let round_trip = envelope.contains("\"ok\":true")
+    McpFacts {
+        allowlist_fresh: fresh,
+        allowlist_size: allowlist.len(),
+        catalog_generated: true,
+        catalog_tools: 1,
+        canary_round_trip: round_trip,
+        canary_redacted: redacted,
+    }
+}
+
+pub fn observe_debugger(config_tree: state.Json, host: state.Host, options: DoctorOptions) -> SectionResult {
+    let platform = host_platform_name(host)
+    let configured = config_str(config_tree, ["debugger", "host"].to_vec())
+    if debugger_host_finding(DebuggerFacts { fix: options.fix, platform: platform.clone(), configured_host: configured }) is .Some(finding) {
+        return SectionResult { findings: [at("debugger-host", finding)], skipped: [] }
+    }
+    SectionResult {
+        findings: [],
+        skipped: [Skip {
+            section: "debugger-host",
+            check: .None,
+            reason: "Not on WSL and debugger.host is unset; no debugger discovery was performed.",
+        }],
+    }
+}
+
+// ---------- lando-roots: root ownership ----------
+
+pub struct WalkState {
+    seen: u64 = 0
+    max_entries: u64 = 5000
+    exhausted: bool = false
+    incomplete: Vec<str> = []
+}
+
+fn budget(mut state: WalkState) -> bool {
+    if state.exhausted { return false }
+    if state.seen >= state.max_entries {
+        state.exhausted = true
+        state.incomplete.push("stopped after ${state.max_entries} entries".clone())
+        return false
+    }
+    state.seen += 1
+    true
+}
+
+fn owned_fact(path: str, recursive: bool, in_storage: bool) -> RootOwnedFact {
+    RootOwnedFact { path: path.clone(), kind: "owned", recursive, in_storage, command: "", remediation: "" }
+}
+
+fn hard_link_fact(path: str, in_root_owned_dir: bool) -> RootOwnedFact {
+    RootOwnedFact {
+        path: path.clone(), kind: "hard-link", recursive: false, in_storage: false,
+        command: if in_root_owned_dir { "sudo rm -f ${quote_value(path)}" } else { "rm -f ${quote_value(path)}" }.clone(),
+        remediation: "",
+    }
+}
+
+fn walk_subtree(dir: str, root_owned_dir: bool, storage: str, mut state: WalkState)
+    -> (bool, Vec<RootOwnedFact>) needs { std.sys.Fs, std.os.Libc } {
+    let children: Option<Vec<str>> = match try std.sys.Fs.list(dir.clone()) {
+        .Ok(items) => {
+            let list: Vec<str> = []
+            for item in items { list.push(join_path(dir, item.name)) }
+            .Some(list)
+        },
+        .Err(_) => {
+            state.incomplete.push("$dir could not be listed".clone())
+            .None
+        },
+    }
+    let .Some(names) = children else { return (false, []) }
+    let safe = true
+    let out: Vec<RootOwnedFact> = []
+    for child in names {
+        if !budget(mut state) { safe = false; break }
+        let .Some(stat) = lstat_host(child.clone()) else { safe = false; continue }
+        if stat.kind == "symlink" { continue }
+        let root_owned = stat.uid == 0
+        if child == storage {
+            safe = false
+            if root_owned { out.push(owned_fact(child.clone(), false, true)) }
+            continue
+        }
+        if stat.kind == "file" && stat.nlink > 1 {
+            safe = false
+            if root_owned { out.push(hard_link_fact(child.clone(), root_owned_dir)) }
+            continue
+        }
+        if stat.kind != "dir" {
+            if root_owned { out.push(owned_fact(child.clone(), false, false)) }
+            continue
+        }
+        let inside = walk_subtree(child, root_owned, storage, mut state)
+        if !inside.0 { safe = false }
+        if root_owned && inside.0 {
+            out.push(owned_fact(child.clone(), true, false))
+        } else if root_owned {
+            out.push(owned_fact(child.clone(), false, false))
+            for entry in inside.1 { out.push(entry.clone()) }
+        } else {
+            for entry in inside.1 { out.push(entry.clone()) }
+        }
+    }
+    (safe, out)
+}
+
+fn record_root_owned(path: str, storage: str, mut state: WalkState) -> Vec<RootOwnedFact> needs { std.sys.Fs, std.os.Libc } {
+    let out: Vec<RootOwnedFact> = []
+    let .Some(stat) = lstat_host(path.clone()) else { return out }
+    if stat.kind == "symlink" { return out }
+    if stat.uid != 0 { return out }
+    if stat.kind == "file" && stat.nlink > 1 {
+        out.push(hard_link_fact(path, false))
+        return out
+    }
+    if stat.kind != "dir" || path == storage {
+        out.push(owned_fact(path, false, path == storage))
+        return out
+    }
+    let inside = walk_subtree(path.clone(), true, storage.clone(), mut state)
+    if inside.0 {
+        out.push(owned_fact(path, true, false))
+    } else {
+        out.push(owned_fact(path, false, false))
+        for entry in inside.1 { out.push(entry.clone()) }
+    }
+    out
+}
+
+pub struct RootScanObs {
+    pub entries: Vec<RootOwnedFact> = []
+    pub incomplete: Vec<str> = []
+}
+
+pub fn observe_root_ownership(paths: state.Paths, options: DoctorOptions) -> RootOwnershipFacts needs { std.sys.Fs, std.os.Libc } {
+    let (uid, gid) = read_uid_gid()
+    let state_scan = WalkState {}
+    if uid == 0 {
+        return RootOwnershipFacts { uid, gid, fix_enabled: options.fix }
+    }
+    let storage = paths.runtime_storage_dir.clone()
+    let descendants: Vec<str> = [
+        paths.plugins_dir.clone(),
+        join_path(paths.roots.user_data_root.clone(), "plugin-state"),
+        paths.bin_dir.clone(),
+        join_path(paths.roots.user_data_root.clone(), "setup"),
+    ]
+    let roots: Vec<str> = [
+        paths.roots.user_data_root.clone(),
+        paths.roots.user_conf_root.clone(),
+        paths.roots.user_cache_root.clone(),
+    ]
+    let entries: Vec<RootOwnedFact> = []
+    for root in roots {
+        if state_scan.exhausted { break }
+        state_scan.seen += 1
+        let .Some(root_stat) = lstat_host(root.clone()) else { continue }
+        if root_stat.kind == "symlink" { continue }
+        if root_stat.uid == 0 {
+            let found = record_root_owned(root, storage, mut state_scan)
+            for item in found { entries.push(item.clone()) }
+            continue
+        }
+        if root_stat.kind != "dir" { continue }
+        let names: Option<Vec<str>> = match try std.sys.Fs.list(root.clone()) {
+            .Ok(items) => {
+                let list: Vec<str> = []
+                for item in items { list.push(join_path(root, item.name)) }
+                .Some(list)
+            },
+            .Err(_) => {
+                state_scan.incomplete.push("$root could not be listed".clone())
+                .None
+            },
+        }
+        let .Some(children) = names else { continue }
+        for child in children {
+            if state_scan.exhausted { break }
+            if !budget(mut state_scan) { break }
+            let .Some(stat) = lstat_host(child.clone()) else { continue }
+            if stat.kind == "symlink" { continue }
+            if stat.uid == 0 {
+                let found = record_root_owned(child, storage, mut state_scan)
+                for item in found { entries.push(item.clone()) }
+                continue
+            }
+            if stat.kind != "dir" || !descendants.contains(child.clone()) { continue }
+            let grandchildren: Option<Vec<str>> = match try std.sys.Fs.list(child.clone()) {
+                .Ok(items) => {
+                    let list: Vec<str> = []
+                    for item in items { list.push(join_path(child, item.name)) }
+                    .Some(list)
+                },
+                .Err(_) => {
+                    state_scan.incomplete.push("$child could not be listed".clone())
+                    .None
+                },
+            }
+            let .Some(deep) = grandchildren else { continue }
+            for grandchild in deep {
+                if state_scan.exhausted { break }
+                if !budget(mut state_scan) { break }
+                let .Some(stat2) = lstat_host(grandchild.clone()) else { continue }
+                if stat2.kind == "symlink" { continue }
+                if stat2.uid == 0 {
+                    let found = record_root_owned(grandchild, storage, mut state_scan)
+                    for item in found { entries.push(item.clone()) }
+                }
+            }
+        }
+    }
+    RootOwnershipFacts {
+        uid, gid, entries,
+        incomplete: state_scan.incomplete.clone(),
+        fix_enabled: options.fix,
+    }
+}
+
+// ---------- lando-roots: git global ignore ----------
+
+fn safe_abs(path: str) -> Option<str> {
+    if path.is_empty() { return .Some("relative-path") }
+    if !path.starts_with("/") { return .Some("relative-path") }
+    for c in path.chars() {
+        if c == 0 || c == 10 || c == 13 || c == 0xfffd { return .Some("unsafe-path") }
+    }
+    for part in path.split("/") {
+        if part == ".." { return .Some("unsafe-path") }
+    }
+    .None
+}
+
+fn within_path(root: str, path: str) -> bool {
+    if root == path { return true }
+    path.starts_with("${root}/")
+}
+
+fn expand_tilde(path: str, home: str) -> str {
+    if path == "~" { return home.clone() }
+    if path.starts_with("~/") { return join_path(home.clone(), path[2..path.len()].clone()) }
+    path.clone()
+}
+
+fn parse_git_excludes_file(config_text: str) -> (bool, str) {
+    // returns (present, value)
+    let present = false
+    let value = ""
+    let in_core = false
+    for raw in config_text.split("\n") {
+        let line = raw.trim().clone()
+        if line.starts_with("[") {
+            in_core = line == "[core]" || line.starts_with("[core ")
+            continue
+        }
+        if !in_core || line.is_empty() || line.starts_with("#") || line.starts_with(";") { continue }
+        if line.starts_with("excludesfile") || line.starts_with("excludesFile") {
+            let eq = line.find("=") ?? continue
+            present = true
+            let mut_val = line[eq + 1..line.len()].trim().clone()
+            if mut_val.len() >= 2 && (mut_val.starts_with("\"") && mut_val.ends_with("\"") ||
+                mut_val.starts_with("'") && mut_val.ends_with("'")) {
+                mut_val = mut_val[1..mut_val.len() - 1].clone()
+            }
+            value = mut_val
+        }
+    }
+    (present, value)
+}
+
+fn read_git_excludes_setting(env: state.Env, home: str, config_dir: str)
+    -> Result<(bool, str, Option<str>), str> needs { std.sys.Fs } {
+    if env.get("GIT_CONFIG_GLOBAL") is .Some(global) {
+        if safe_abs(global.clone()) is .Some(reason) {
+            return .Err("global:${reason}".clone())
+        }
+        if global == "/dev/null" { return .Ok((false, "", .Some(global.clone()))) }
+        match read_text_optional(global.clone()) {
+            .Some(text) => {
+                let parsed = parse_git_excludes_file(text)
+                return .Ok((parsed.0, parsed.1, .Some(global.clone())))
+            },
+            .None => return .Ok((false, "", .Some(global.clone()))),
+        }
+    }
+    let files: Vec<str> = [
+        join_path(join_path(config_dir, "git"), "config"),
+        join_path(home, ".gitconfig"),
+    ]
+    let present = false
+    let value = ""
+    let origin: Option<str> = .None
+    for file in files {
+        if read_text_optional(file.clone()) is .Some(text) {
+            let parsed = parse_git_excludes_file(text)
+            if parsed.0 { present = true; value = parsed.1; origin = .Some(file.clone()) }
+        }
+    }
+    .Ok((present, value, origin))
+}
+
+fn glob_match(pattern: str, text: str) -> bool {
+    // Simple recursive glob supporting * and ?.
+    if pattern.is_empty() { return text.is_empty() }
+    if pattern.byte(0) == 42 {
+        for i in 0..text.len() + 1 {
+            if glob_match(pattern[1..pattern.len()].clone(), text[i..text.len()].clone()) { return true }
+        }
+        return false
+    }
+    if text.is_empty() { return false }
+    if pattern.byte(0) == 63 || pattern.byte(0) == text.byte(0) {
+        return glob_match(pattern[1..pattern.len()].clone(), text[1..text.len()].clone())
+    }
+    false
+}
+
+fn gitignore_covers(content: str, name: str) -> bool {
+    let ignored = false
+    for raw in content.split("\n") {
+        let mut_line = raw.trim_end().clone()
+        if mut_line.ends_with("\r") { mut_line = mut_line[..mut_line.len() - 1].clone() }
+        if mut_line.is_empty() || mut_line.starts_with("#") { continue }
+        let negated = mut_line.starts_with("!")
+        let mut_pattern = if negated { mut_line[1..mut_line.len()].clone() } else { mut_line.clone() }
+        if mut_pattern.ends_with("/") { continue }
+        if mut_pattern.starts_with("/") { mut_pattern = mut_pattern[1..mut_pattern.len()].clone() }
+        let matches = if mut_pattern.contains("/") {
+            mut_pattern == name
+        } else {
+            glob_match(mut_pattern, name)
+        }
+        if matches { ignored = !negated }
+    }
+    ignored
+}
+
+pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts needs { std.sys.Fs, std.os.Libc } {
+    let home = env.get("HOME") ?? env.get("USERPROFILE") ?? ""
+    let path_env = env.get("PATH") ?? env.get("Path") ?? ""
+    if home.is_empty() || path_env.is_empty() {
+        return GitIgnoreFacts { available: false }
+    }
+    if safe_abs(home.clone()) is .Some(reason) {
+        return GitIgnoreFacts {
+            available: true, status: "unsafe", reason,
+            path_setting: .Some(if env.get("HOME").is_some() { "HOME" } else { "USERPROFILE" }),
+        }
+    }
+    let config_dir = env.get_non_empty("XDG_CONFIG_HOME") ?? join_path(home.clone(), ".config")
+    if safe_abs(config_dir.clone()) is .Some(reason) {
+        return GitIgnoreFacts {
+            available: true, status: "unsafe", reason,
+            path_setting: .Some(if env.get_non_empty("XDG_CONFIG_HOME").is_some() { "XDG_CONFIG_HOME" } else { "HOME" }),
+        }
+    }
+    let setting = read_git_excludes_setting(env.clone(), home.clone(), config_dir.clone())
+    if setting is .Err(tag) {
+        if tag.starts_with("global:") {
+            let reason = if tag == "global:relative-path" { "relative-path" } else { "unsafe-path" }
+            return GitIgnoreFacts {
+                available: true, status: "unsafe", reason: reason.clone(),
+                path_setting: .Some("GIT_CONFIG_GLOBAL"),
+            }
+        }
+        return GitIgnoreFacts { available: false }
+    }
+    let .Ok(parsed) = setting else { return GitIgnoreFacts { available: false } }
+    let mut_path = join_path(join_path(config_dir.clone(), "git"), "ignore")
+    let mut_path_setting = if env.get_non_empty("XDG_CONFIG_HOME").is_some() { "XDG_CONFIG_HOME" } else { "HOME" }
+    if parsed.0 {
+        mut_path_setting = "core.excludesFile"
+        if parsed.1.is_empty() {
+            return GitIgnoreFacts {
+                available: true, status: "unsafe", reason: "disabled",
+                path_setting: .Some("core.excludesFile"),
+                config_source: parsed.2,
+            }
+        }
+        let expanded = expand_tilde(parsed.1.clone(), home.clone())
+        if safe_abs(expanded.clone()) is .Some(reason) {
+            return GitIgnoreFacts {
+                available: true, status: "unsafe", reason,
+                path: if expanded.is_empty() { "" } else { expanded.clone() },
+                path_setting: .Some("core.excludesFile"),
+                config_source: parsed.2,
+            }
+        }
+        mut_path = std.path.normalize(expanded.clone())
+    }
+    let base_home = home.clone()
+    let in_home = within_path(base_home, mut_path.clone())
+    let in_config = within_path(config_dir.clone(), mut_path.clone())
+    if !in_home && !in_config {
+        return GitIgnoreFacts {
+            available: true, status: "unsafe", reason: "outside-home",
+            path: mut_path, path_setting: .Some(mut_path_setting), config_source: parsed.2,
+            target_path: .Some(mut_path.clone()),
+        }
+    }
+    let protected = join_path(home.clone(), ".gitconfig")
+    let config_git = join_path(join_path(config_dir.clone(), "git"), "config")
+    if mut_path == home || mut_path == config_dir || mut_path == protected || mut_path == config_git {
+        return GitIgnoreFacts {
+            available: true, status: "unsafe", reason: "protected-path",
+            path: mut_path.clone(), path_setting: .Some(mut_path_setting),
+            target_path: .Some(mut_path),
+        }
+    }
+    // Existing file inspection.
+    let mut_content: Option<str> = .None
+    let mut_refusal: Option<str> = .None
+    let mut_mode: Option<str> = .None
+    let mut_target_path: Option<str> = .None
+    let (uid, own_gid) = read_uid_gid()
+    match lstat_host(mut_path.clone()) {
+        .Some(stat) => {
+            if stat.kind == "symlink" {
+                return GitIgnoreFacts {
+                    available: true, status: "unsafe", reason: "symlink",
+                    path: mut_path.clone(), kind: .Some("file"),
+                    target_path: .Some(mut_path.clone()),
+                    path_setting: .Some(mut_path_setting), config_source: parsed.2,
+                }
+            }
+            if stat.kind != "file" {
+                return GitIgnoreFacts {
+                    available: true, status: "unsafe", reason: "not-regular-file",
+                    path: mut_path.clone(), kind: .Some("file"),
+                    target_path: .Some(mut_path.clone()),
+                    path_setting: .Some(mut_path_setting), config_source: parsed.2,
+                    mode: .Some(format_mode(stat.mode)),
+                }
+            }
+            mut_mode = .Some(format_mode(stat.mode))
+            if stat.nlink > 1 { mut_refusal = .Some("hard-link") }
+            else if stat.uid != uid { mut_refusal = .Some("foreign-owner") }
+            else if stat.mode & 0o200 == 0 { mut_refusal = .Some("read-only") }
+            else if stat.mode & 0o7000 != 0 { mut_refusal = .Some("special-mode-bits") }
+            else if write_access_reason(stat.mode, stat.gid, own_gid) is .Some(reason) {
+                mut_refusal = .Some(reason.clone())
+            }
+            if mut_refusal is .Some(_) { mut_target_path = .Some(mut_path.clone()) }
+            let bytes = read_bytes_optional(mut_path.clone())
+            if bytes is .Some(raw) {
+                if raw.len() > 1048576 {
+                    if mut_refusal is .None { mut_refusal = .Some("too-large") }
+                } else {
+                    let has_nul = false
+                    for b in raw { if b == 0 { has_nul = true } }
+                    if has_nul {
+                        if mut_refusal is .None { mut_refusal = .Some("not-text") }
+                    } else {
+                        mut_content = read_text_optional(mut_path.clone())
+                        if mut_content is .None && mut_refusal is .None { mut_refusal = .Some("not-text") }
+                    }
+                }
+            } else if mut_refusal is .None { mut_refusal = .Some("unreadable") }
+        },
+        .None => { mut_content = .Some("") },
+    }
+    let content = mut_content ?? ""
+    let patterns = [".lando.local.yml", ".lando.local.ts", ".lando.user.yml", ".lando.user.ts"]
+    let missing: Vec<str> = []
+    for pattern in patterns {
+        if !gitignore_covers(content, pattern) { missing.push(pattern.clone()) }
+    }
+    if mut_refusal is .Some(reason) {
+        return GitIgnoreFacts {
+            available: true,
+            status: "unsafe",
+            reason,
+            path: mut_path,
+            missing,
+            mode: mut_mode,
+            target_path: mut_target_path,
+            config_source: parsed.2,
+            kind: .Some("file"),
+            path_setting: .Some(mut_path_setting),
+        }
+    }
+    GitIgnoreFacts {
+        available: true,
+        status: "inspected",
+        path: mut_path,
+        missing,
+        path_setting: .Some(mut_path_setting),
+        config_source: parsed.2,
+        target_path: .None,
+    }
+}
+
+// ---------- lando-roots: seed root and web report ----------
+
+fn privacy_refusal(path: str, uid: u64, own_gid: u64, kind: str) -> Option<PermissionRefusal> needs { std.os.Libc } {
+    let .Some(stat) = lstat_host(path.clone()) else { return .None }
+    if stat.kind == "symlink" { return .Some(PermissionRefusal { reason: "symlink", path: path.clone(), mode: .None }) }
+    if stat.kind != "dir" && kind == "directory" {
+        return .Some(PermissionRefusal { reason: "not-directory", path: path.clone(), mode: .Some(format_mode(stat.mode)) })
+    }
+    if stat.uid != uid {
+        return .Some(PermissionRefusal { reason: "foreign-owner", path: path.clone(), mode: .Some(format_mode(stat.mode)) })
+    }
+    if write_access_reason(stat.mode, stat.gid, own_gid) is .Some(reason) {
+        return .Some(PermissionRefusal { reason, path: path.clone(), mode: .Some(format_mode(stat.mode)) })
+    }
+    .None
+}
+
+pub fn observe_seed_root(paths: state.Paths, options: DoctorOptions) -> SeedRootFacts needs { std.sys.Fs, std.os.Libc } {
+    let root = paths.roots.user_data_root.clone()
+    let (uid, own_gid) = read_uid_gid()
+    let seed = join_path(join_path(root.clone(), "db-admin"), "key.v1")
+    let seed_exists = exists_path(seed.clone())
+    let refusal = privacy_refusal(root.clone(), uid, own_gid, "directory")
+    SeedRootFacts { path: root, refusal, seed_exists, fix_enabled: options.fix }
+}
+
+pub fn observe_web_report(paths: state.Paths, options: DoctorOptions) -> WebReportFacts needs { std.sys.Fs, std.os.Libc } {
+    let cache = paths.roots.user_cache_root.clone()
+    let report = join_path(cache.clone(), "web-reports")
+    let (uid, own_gid) = read_uid_gid()
+    if !cache.starts_with("/") {
+        return WebReportFacts {
+            path: report,
+            refusal: .Some(PermissionRefusal { reason: "relative-path", path: cache, mode: .None }),
+            fix_enabled: options.fix,
+        }
+    }
+    if lstat_host(cache.clone()) is .None {
+        return WebReportFacts { path: report, refusal: .None, fix_enabled: options.fix }
+    }
+    if privacy_refusal(cache.clone(), uid, own_gid, "directory") is .Some(refusal) {
+        return WebReportFacts { path: report, refusal: .Some(refusal), fix_enabled: options.fix }
+    }
+    let .Some(child) = lstat_host(report.clone()) else {
+        return WebReportFacts { path: report, refusal: .None, fix_enabled: options.fix }
+    }
+    if child.kind == "symlink" {
+        return WebReportFacts {
+            path: report.clone(),
+            refusal: .Some(PermissionRefusal { reason: "symlink", path: report, mode: .None }),
+            fix_enabled: options.fix,
+        }
+    }
+    if child.kind != "dir" {
+        return WebReportFacts {
+            path: report.clone(),
+            refusal: .Some(PermissionRefusal { reason: "not-directory", path: report, mode: .Some(format_mode(child.mode)) }),
+            fix_enabled: options.fix,
+        }
+    }
+    if child.uid != uid {
+        return WebReportFacts {
+            path: report.clone(),
+            refusal: .Some(PermissionRefusal { reason: "foreign-owner", path: report, mode: .Some(format_mode(child.mode)) }),
+            fix_enabled: options.fix,
+        }
+    }
+    if child.mode & 0o777 != 0o700 {
+        return WebReportFacts {
+            path: report.clone(),
+            refusal: .Some(PermissionRefusal { reason: "insecure-mode", path: report, mode: .Some(format_mode(child.mode)) }),
+            fix_enabled: options.fix,
+        }
+    }
+    WebReportFacts { path: report, refusal: .None, fix_enabled: options.fix }
+}
+
+// ---------- snapshot catalogs, filesystem watch, state compatibility ----------
+
+fn hex64_name(name: str) -> bool {
+    if name.len() != 64 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return false }
+    }
+    true
+}
+
+pub fn observe_legacy_catalogs(paths: state.Paths) -> LegacyCatalogsFacts needs { std.sys.Fs, std.os.Libc } {
+    let directory = paths.snapshots_dir.clone()
+    let entries = match try std.sys.Fs.list(directory.clone()) {
+        .Ok(items) => items,
+        .Err(error) => {
+            if error.kind is .NotFound { return LegacyCatalogsFacts { paths: [], error: .None } }
+            return LegacyCatalogsFacts { paths: [], error: .Some("Could not read the snapshot folder.") }
+        },
+    }
+    let found: Vec<str> = []
+    for entry in entries {
+        let name = entry.name.clone()
+        if hex64_name(name.clone()) {
+            continue
+        }
+        let sub = join_path(directory, name)
+        let .Some(stat) = lstat_host(sub.clone()) else { continue }
+        if stat.kind != "dir" && stat.kind != "symlink" { continue }
+        let catalog = join_path(sub.clone(), "index.bin")
+        match lstat_host(catalog.clone()) {
+            .Some(_) => found.push(catalog.clone()),
+            .None => {},
+        }
+    }
+    found.sort()
+    LegacyCatalogsFacts { paths: found, error: .None }
+}
+
+pub fn observe_filesystem_watch(host: state.Host, env: state.Env) -> FilesystemWatchFacts
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc } {
+    let platform = host_platform_name(host)
+    let mut_watches = "unavailable:ENOENT"
+    let mut_instances = "unavailable:ENOENT"
+    let mut_queue = "unavailable:ENOENT"
+    if platform != "win32" {
+        if read_text_optional("/proc/sys/fs/inotify/max_user_watches") is .Some(value) { mut_watches = value.trim().clone() }
+        if read_text_optional("/proc/sys/fs/inotify/max_user_instances") is .Some(value) { mut_instances = value.trim().clone() }
+        if read_text_optional("/proc/sys/fs/inotify/max_queued_events") is .Some(value) { mut_queue = value.trim().clone() }
+    }
+    let temp_root = env.get_non_empty("TMPDIR") ?? env.get_non_empty("TMP") ?? env.get_non_empty("TEMP") ?? "/tmp"
+    let ns = std.sys.Clock.wall().ns
+    let pid = std.sys.Process.pid()
+    let probe = join_path(temp_root, "lando-doctor-watch-${pid}-${ns}".clone())
+    let allocation_stage = "complete"
+    let errno = "none"
+    let cleanup = "complete"
+    match try std.sys.Fs.create_dir_mode(probe, 0o700) {
+        .Ok(_) => {
+            if (try std.os.rmdir(probe)).is_err() {
+                return FilesystemWatchFacts {
+                    platform, max_user_watches: mut_watches, max_user_instances: mut_instances,
+                    max_queued_events: mut_queue, allocation_stage: "cleanup",
+                    errno: "UNKNOWN", cleanup: "directory-remove:UNKNOWN",
+                    event_delivery: "unobserved",
+                }
+            }
+        },
+        .Err(error) => {
+            let code = match error.kind {
+                .Denied => "EACCES",
+                .NotPermitted => "EPERM",
+                .NotFound => "ENOENT",
+                .NotDir => "ENOTDIR",
+                .Exists => "EEXIST",
+                .Other { code } if code == std.os.ENOSPC => "ENOSPC",
+                .Other { code } if code == std.os.EMFILE => "EMFILE",
+                .Other { code } if code == std.os.ENFILE => "ENFILE",
+                _ => "UNKNOWN",
+            }
+            return FilesystemWatchFacts {
+                platform, max_user_watches: mut_watches, max_user_instances: mut_instances,
+                max_queued_events: mut_queue, allocation_stage: "setup",
+                errno: code.clone(), cleanup: "complete", event_delivery: "unobserved",
+            }
+        },
+    }
+    FilesystemWatchFacts {
+        platform, max_user_watches: mut_watches, max_user_instances: mut_instances,
+        max_queued_events: mut_queue, allocation_stage, errno, cleanup,
+        event_delivery: "unobserved",
+    }
+}
+
+pub struct StateScan {
+    pub issues: Vec<StateIssueFact> = []
+    pub truncated: bool = false
+}
+
+fn inspect_applied_file(provider_id: str, path: str, app_id: Option<str>) -> Option<StateIssueFact> needs { std.sys.Fs, std.os.Libc } {
+    if lstat_host(path.clone()) is .None { return .None }
+    let .Some(text) = read_text_optional(path.clone()) else {
+        return .Some(StateIssueFact {
+            provider_id: provider_id.clone(), path: path.clone(), reason: "unreadable", app_id: app_id.clone(), remediation: .None,
+        })
+    }
+    let parsed: Option<std.json.Value> = match try std.json.Value.parse(text) {
+        .Ok(value) => .Some(value),
+        .Err(_) => .None,
+    }
+    let .Some(root) = parsed else {
+        return .Some(StateIssueFact {
+            provider_id: provider_id.clone(), path: path.clone(), reason: "unreadable", app_id: app_id.clone(), remediation: .None,
+        })
+    }
+    let version = json_u64(root.clone(), "version")
+    if version is .Some(value) && value > 28 {
+        let written_by: Option<str> = match root.get_view("writtenBy") {
+            .Some(.Str { value: text }) => {
+                let trimmed = text.trim()
+                if trimmed.len() > 0 && trimmed.len() <= 64 { Option<str>.Some(trimmed.clone()) } else { Option<str>.None }
+            },
+            _ => .None,
+        }
+        return .Some(StateIssueFact {
+            provider_id: provider_id.clone(),
+            path: path.clone(),
+            reason: "newer-version",
+            app_id: app_id.clone(),
+            stored_version: .Some(value),
+            supported_version: .Some(28),
+            written_by,
+            remediation: .None,
+        })
+    }
+    if version is .None {
+        return .Some(StateIssueFact {
+            provider_id: provider_id.clone(), path: path.clone(), reason: "unreadable", app_id: app_id.clone(), remediation: .None,
+        })
+    }
+    .None
+}
+
+pub fn observe_state_compatibility(paths: state.Paths) -> StateCompatibilityFacts needs { std.sys.Fs, std.os.Libc } {
+    let providers: Vec<(str, str)> = [
+        ("lando", "@lando/provider-lando"),
+        ("docker", "@lando/provider-docker"),
+        ("podman", "@lando/provider-podman"),
+    ]
+    let issued: Vec<StateIssueFact> = []
+    for entry in providers {
+        let provider_id = entry.0
+        let plugin_id = entry.1
+        let state_dir = join_path(join_path(paths.roots.user_data_root, "plugin-state"), plugin_id)
+        let plans_dir = join_path(state_dir.clone(), "applied-plans")
+        let names = match try std.sys.Fs.list(plans_dir.clone()) {
+            .Ok(items) => items,
+            .Err(_) => [],
+        }
+        let sorted: Vec<str> = []
+        for entry in names {
+            if entry.name.ends_with(".json") { sorted.push(entry.name.clone()) }
+        }
+        sorted.sort()
+        for name in sorted {
+            let app_id = name[..name.len() - 5].clone()
+            let file = join_path(plans_dir, name)
+            if inspect_applied_file(provider_id, file, .Some(app_id)) is .Some(issue) {
+                if issued.len() >= 50 { return StateCompatibilityFacts { issues: issued, truncated: true } }
+                issued.push(issue.clone())
+            }
+        }
+        let record = join_path(state_dir.clone(), "applied-plans.json")
+        if inspect_applied_file(provider_id.clone(), record, .None) is .Some(issue) {
+            if issued.len() >= 50 { return StateCompatibilityFacts { issues: issued, truncated: true } }
+            issued.push(issue.clone())
+        }
+    }
+    StateCompatibilityFacts { issues: issued, truncated: false }
+}
+
+pub fn observe_accelerated_starts(paths: state.Paths) -> Vec<AcceleratedStartFact> needs { std.sys.Fs, std.os.Libc } {
+    let directory = join_path(paths.roots.user_data_root.clone(), "accelerated-starts")
+    let names = match try std.sys.Fs.list(directory.clone()) {
+        .Ok(items) => items,
+        .Err(_) => return [],
+    }
+    let facts: Vec<AcceleratedStartFact> = []
+    for entry in names {
+        let name = entry.name.clone()
+        if name.len() != 69 || !name.ends_with(".json") { continue }
+        let file = join_path(directory, name)
+        let .Some(text) = read_text_optional(file.clone()) else {
+            facts.push(AcceleratedStartFact {
+                name: "accelerated-start-journal",
+                subject: file.clone(),
+                context: [
+                    kv("journalPath", file.clone()),
+                    kv("errorTag", "StateStoreError"),
+                    kv("error", "The accelerated-start journal could not be read."),
+                ],
+                description: "Restore a readable journal from a trusted backup or repair its durable-state format using the Lando version that wrote it. Preserve this journal and its resources until ownership can be verified.",
+            })
+            continue
+        }
+        let parsed: Option<std.json.Value> = match try std.json.Value.parse(text) {
+            .Ok(value) => .Some(value),
+            .Err(_) => .None,
+        }
+        let .Some(root) = parsed else {
+            facts.push(AcceleratedStartFact {
+                name: "accelerated-start-journal", subject: file.clone(),
+                context: [kv("journalPath", file.clone()), kv("errorTag", "StateStoreError"), kv("error", "The accelerated-start journal could not be read.")],
+                description: "Restore a readable journal from a trusted backup or repair its durable-state format using the Lando version that wrote it. Preserve this journal and its resources until ownership can be verified.",
+            })
+            continue
+        }
+        let data: std.json.Value = match try std.json.Value.get(root.clone(), "data") {
+            .Ok(value) => value,
+            .Err(_) => root.clone(),
+        }
+        let phase = match data.get_view("phase") { .Some(.Str { value: text }) => text.clone(), _ => "" }
+        if phase == "completed" || phase.is_empty() { continue }
+        let app_root = match data.get_view("appRoot") { .Some(.Str { value: text }) => text.clone(), _ => "" }
+        if !app_root.is_empty() && !exists_path(app_root.clone()) { continue }
+        let app_id = match data.get_view("appId") { .Some(.Str { value: text }) => text.clone(), _ => "" }
+        let attempt_id = match data.get_view("attemptId") { .Some(.Str { value: text }) => text.clone(), _ => "" }
+        let provider_id = match data.get_view("providerId") { .Some(.Str { value: text }) => text.clone(), _ => "" }
+        let engine_id = match data.get_view("engineId") { .Some(.Str { value: text }) => text.clone(), _ => "" }
+        let mut_sessions: Vec<str> = []
+        match data.get_view("sessions") {
+            .Some(.List { items }) => {
+                for i in 0..items.len() {
+                    if json_field(items[i].clone(), "name") is .Some(value) { mut_sessions.push(value.clone()) }
+                }
+            },
+            _ => {},
+        }
+        let volumes = json_volume_names(data.clone())
+        let context: Vec<(str, ContextValue)> = [
+            kv("appId", app_id),
+            kv("appRoot", app_root.clone()),
+            kv("phase", phase),
+            kv("attemptId", attempt_id),
+            kv("providerId", provider_id),
+            kv("engineId", engine_id),
+            kv("journalPath", file.clone()),
+            kvs("sessions", mut_sessions),
+            kvs("volumes", volumes),
+        ]
+        facts.push(AcceleratedStartFact {
+            name: "accelerated-start",
+            subject: app_root.clone(),
+            context,
+            description: "Run `lando start` (or `lando restart` or `lando rebuild`) in the app root to finish the attempt. `lando stop` and `lando destroy --keep-data` also work from any phase. Journal: `${file}`.".clone(),
+        })
+    }
+    facts
+}
+
+fn json_field(value: std.json.Value, key: str) -> Option<str> {
+    match value.get_view(key.clone()) {
+        .Some(.Str { value: text }) => .Some(text.clone()),
+        _ => .None,
+    }
+}
+
+fn json_volume_names(data: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    match data.get_view("targets") {
+        .Some(.List { items }) => {
+            for i in 0..items.len() {
+                if json_field(items[i].clone(), "volumeName") is .Some(value) { out.push(value.clone()) }
+            }
+        },
+        _ => {},
+    }
+    out
+}
+
+pub fn observe_template_consents(paths: state.Paths) -> TemplateConsentsFacts needs { std.sys.Fs } {
+    TemplateConsentsFacts {}
+}

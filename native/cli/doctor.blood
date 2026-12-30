@@ -7,133 +7,134 @@ extern service DoctorHost {
     fn monotonic() -> u64 = "lando_doctor_clock"
 }
 
-priv fn doctor_failure(tag: str, message: str) -> support.Response {
-    let doc = ui.Envelope { command: "meta:doctor",
-        outcome: .Failure(ui.CommandFailure { error: ui.TaggedError {
-            tag: tag.clone(), message: message.clone(), remediation: "Use the complete Lando CLI for other diagnostic profiles.",
-        } }),
-    }
-    support.Response { text: ui.json_envelope(doc), status: 2 }
+fn doctor_flag_true(input: CommandInput, name: str) -> bool {
+    let values = input.values(name)
+    !values.is_empty() && values == ["true"]
 }
 
-priv fn doctor_environment() -> Option<support.EnvironmentNames> needs { EnvironmentNames } {
-    let bytes = [0u8; 65536]
-    let size = EnvironmentNames.collect(mut bytes)
-    let .Some(names) = support.environment_names(bytes, size) else { return .None }
-    let present = support.ordered_environment_names(names)
-    let required: Vec<str> = ["XDG_RUNTIME_DIR", "LANDO_USER_CONF_ROOT", "LANDO_USER_DATA_ROOT",
-        "LANDO_USER_CACHE_ROOT", "LANDO_SYSTEM_PLUGIN_ROOT", "LANDO_CONFIG__TELEMETRY__ENABLED"]
-    let optional: Vec<str> = ["HOME", "PATH", "LANG", "TZ", "TERM", "PWD", "USER", "NO_COLOR", "TMPDIR", "LANDO_PROVIDER"]
-    for k in present { if !required.contains(k) && !optional.contains(k) { return .None } }
-    for k in required { if !present.contains(k) { return .None } }
-    .Some(names)
+fn doctor_after_valid(after: str) -> bool {
+    let slash = after.find("/") ?? after.len()
+    let section = after[..slash].clone()
+    doctor.section_ids().contains(section)
 }
 
-priv fn doctor_roots() -> Option<Vec<str>> needs { std.sys.Env } {
-    let paths = Vec.new<str>()
-    for key in ["LANDO_USER_CONF_ROOT", "LANDO_USER_DATA_ROOT", "LANDO_USER_CACHE_ROOT", "LANDO_SYSTEM_PLUGIN_ROOT"] {
-        let .Ok(.Some(path)) = try std.sys.Env.var_strict(key) else { return .None }
-        if path.len() > 1024 { return .None }
-        paths.push(path.clone())
+fn doctor_malformed(id: str, input: CommandInput, inv: Invocation) -> support.Response {
+    if input.issue == "unknown" { return flag_error(id, input.flag, inv) }
+    if input.flag == "limit" && input.issue == "invalid_integer" {
+        return malformed_flag_with_remedy(id, "limit", "invalid_integer",
+            "Supply --limit with a whole integer from 1 to 1000.", inv)
     }
-    .Some(paths)
+    if input.flag == "after" && input.issue == "invalid_option" {
+        return malformed_flag_with_remedy(id, "after", "invalid_option",
+            "Supply --after with a check id beginning with a valid section id, together with --limit.", inv)
+    }
+    malformed_flag(id, input.flag, input.issue, inv)
 }
 
-priv fn doctor_roots_clean(paths: Vec<str>) -> bool needs { std.sys.Fs } {
-    for i in 0..paths.len() {
-        let path = paths[i]
-        if clean_root(path, false) { continue }
-        // The shared admission lease is the only permitted installation state.
-        if i != 1 || (std.sys.Fs.resolve(path) ?? "") != path || !installation_lock_only(path, path) { return false }
+fn doctor_ndjson(report: doctor.Report, completion: doctor.Completion) -> str {
+    let text = ""
+    let first = true
+    for check in report.checks {
+        if !first { text.push("\n") }
+        first = false
+        text.push("{\"_tag\":\"event\",\"event\":\"doctor.check\",\"payload\":${doctor.json_check(check.clone())}}")
     }
-    true
+    for skip in report.skipped {
+        if !first { text.push("\n") }
+        first = false
+        text.push("{\"_tag\":\"event\",\"event\":\"doctor.skip\",\"payload\":${doctor.json_skip(skip.clone())}}")
+    }
+    if !first { text.push("\n") }
+    text.push("{\"_tag\":\"result\",\"envelope\":${support.envelope("meta:doctor", completion.ok, doctor.ndjson_result(report.clone()))}}")
+    text
 }
 
-priv fn doctor_observe(source: ProviderSource, selected: str) -> HostObservation
-    needs { DoctorHost } fails { HostRefusal } {
-    let ids = [0u64; 2]
-    if DoctorHost.check(mut ids) != 1 { fail .Unavailable }
-    HostObservation {
-        root: HostRoot { loan: 1, device: ids[0], inode: ids[1] },
-        selection: HostSelection { provider: selected.clone(), source },
-        registry_provider: selected.clone(),
-        registry: .ReadEndpoint(1),
-    }
-}
-
-priv layer DoctorInvocation(source: ProviderSource, selected: str): HostInvocation needs { DoctorHost } {
-    fn observe() -> HostObservation fails { HostRefusal } {
-        doctor_observe(source, selected)?
-    }
-    fn monotonic_ms() -> u64 fails { HostRefusal } {
-        let now = DoctorHost.monotonic()
-        if now == 0 { fail .Expired }
-        now
-    }
-}
-
-priv fn inspect_doctor(input: selection.Doctor, selected: selection.Record, socket: str,
-    paths: Vec<str>, started: u64) -> support.Response needs { DoctorHost, std.sys.Fs, provider.Transport } {
-    let unavailable = doctor_failure("DoctorObservationUnavailable", "The selected host runtime could not be verified.")
-    let timeout = doctor_failure("DoctorDeadlineExceeded", "The provider diagnostic deadline expired.")
-    let source: ProviderSource = match selected.source {
-        .Flag => .Flag, .Landofile => .Landofile, .Env => .Env, .Config => .Config, .Default => .Default,
-    }
-    let id = selected.providerId
-    provide { DoctorInvocation(source, id) } {
-        let .Ok(before) = try HostInvocation.observe() else { return unavailable }
-        let .Ok(current) = try HostInvocation.observe() else { return unavailable }
-        let now = DoctorHost.monotonic()
-        let .Ok(context) = try bind_host_read(before, current, started, now, 5000) else { return timeout }
-        if !doctor_roots_clean(paths) { return unavailable }
-        let .Ok(remaining_ms) = try recheck_host_read(context) else { return unavailable }
-        let engine = provider.Engine { backend: .Docker, socket: socket.clone() }
-        let result = try doctorread.read_with_budget(input, .Selected(id.clone()), .Linux,
-            .Some(engine), remaining_ms)
-        if DoctorHost.monotonic() >= started + 5000 { return timeout }
-        if !doctor_roots_clean(paths) || !((try recheck_host_read(context)) is .Ok(_)) { return unavailable }
-        let .Ok(report) = result else { return unavailable }
-        if report.requiresTimeoutSelfCheck { return timeout }
-        // Doctor's provider section is the only qualified section in this slice.
-        report.identity = .None
-        let body = std.json.encode(report)
-        support.Response { text: support.envelope("meta:doctor", true, body),
-            status: report.findingCompletion.exitCode }
-    }
-}
-
-fn doctor_invocation(inv: Invocation) -> bool {
-    if canonical(inv.command) != "meta:doctor" || inv.format != "json" || inv.help || inv.version {
-        return false
-    }
-    let .Some(spec) = load_spec("meta:doctor") else { return false }
+fn doctor(id: str, inv: Invocation) -> support.Response needs {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost } {
+    let .Some(spec) = load_spec("meta:doctor") else { return not_implemented(id, inv) }
+    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
     let input = parse_command(spec, inv.rest)
-    input.error.is_empty() && input.positionals.is_empty() && input.values("provider") == ["docker"]
-}
-
-fn doctor_request(inv: Invocation) -> Option<support.Response>
-    needs { EnvironmentNames, DoctorHost, std.sys.Env, std.sys.Fs, provider.Transport } {
-    if !doctor_invocation(inv) { return .None }
-    let refusal = doctor_failure("DoctorObservationUnavailable", "The selected host runtime could not be verified.")
-    let started = DoctorHost.monotonic()
-    if started == 0 { return .Some(refusal) }
-    let .Some(names) = doctor_environment() else { return .Some(refusal) }
-    let .Ok(opt) = try std.sys.Env.var_strict("LANDO_CONFIG__TELEMETRY__ENABLED") else { return .Some(refusal) }
-    if !(support.telemetry_opt_out(names, opt) is .Explicit) { return .Some(refusal) }
-    let .Some(paths) = doctor_roots() else { return .Some(refusal) }
-    if !doctor_roots_clean(paths) { return .Some(refusal) }
-    let .Ok(provider_env) = try std.sys.Env.var_strict("LANDO_PROVIDER") else { return .Some(refusal) }
-    let env_input: selection.Input = if provider_env is .Some(value) { .Value(value.clone()) } else { .Absent }
-    let input = selection.Doctor { flag: .Value("docker"), landofile: .Absent, config: .Absent,
-        invocation: .Absent, environment: .Captured(env_input) }
-    let .Ok(selected) = try selection.resolve(input) else { return .Some(refusal) }
-    if selected.providerId != "docker" { return .Some(refusal) }
-    let .Ok(.Some(path)) = try std.sys.Env.var_strict("XDG_RUNTIME_DIR") else { return .Some(refusal) }
-    if path != std.path.normalize(path) { return .Some(refusal) }
-    let buffer = [0u8; 108]
-    let length = DoctorHost.open(path, mut buffer)
-    if length == 0 || length > buffer.len() { return .Some(refusal) }
-    defer DoctorHost.close()
-    let .Ok(socket) = try std.bytes.to_str(buffer[..length]) else { return .Some(refusal) }
-    .Some(inspect_doctor(input, selected, socket, paths, started))
+    if !input.error.is_empty() { return doctor_malformed(id, input, inv) }
+    if !input.positionals.is_empty() { return argument_error(id, "doctor", input.positionals[0], inv) }
+    let statuses = input.values("status")
+    let limit_text = input.values("limit").get_cloned(0)
+    let after = input.values("after").get_cloned(0)
+    let sections = input.values("section")
+    if after is .Some(value) {
+        if limit_text is .None || !doctor_after_valid(value) {
+            return malformed_flag_with_remedy(id, "after", "invalid_option",
+                "Supply --after with a check id beginning with a valid section id, together with --limit.", inv)
+        }
+    }
+    let limit: Option<u64> = if limit_text is .Some(value) {
+        let parsed: Option<u64> = try { .Some(std.num.parse_u64(value.clone())?) } catch {
+            std.Malformed { .. } => .None,
+            std.Overflow { .. } => .None,
+        }
+        if parsed is .None || (parsed ?? 0) < 1 || (parsed ?? 0) > 1000 {
+            return malformed_flag_with_remedy(id, "limit", "invalid_integer",
+                "Supply --limit with a whole integer from 1 to 1000.", inv)
+        }
+        parsed
+    } else { .None }
+    let provider = input.values("provider").get_cloned(0)
+    let options = doctor.DoctorOptions {
+        statuses: statuses.clone(),
+        limit,
+        after: after.clone(),
+        sections: sections.clone(),
+        provider,
+        fix: doctor_flag_true(input, "fix"),
+        app: doctor_flag_true(input, "app"),
+        deprecations: doctor_flag_true(input, "deprecations"),
+        all: doctor_flag_true(input, "all"),
+    }
+    let report = doctor.collect(version(), options.clone())
+    let completion = doctor.completion(report.clone())
+    let exit = completion.exit_code
+    if inv.json_list {
+        let response = present(.Keys { keys: spec.result_keys.clone() }, inv)
+        response.status = exit
+        return response
+    }
+    if inv.format == "ndjson" {
+        let response = support.line(doctor_ndjson(report, completion))
+        response.status = exit
+        return response
+    }
+    if inv.has_jq {
+        let response = apply_jq(support.envelope("meta:doctor", completion.ok, doctor.json_result(report.clone())), inv)
+        response.status = exit
+        return response
+    }
+    if !inv.fields.is_empty() {
+        let response = public_object_result("meta:doctor", spec.result_keys.clone(), doctor.json_result(report.clone()), inv)
+        response.status = exit
+        return response
+    }
+    if inv.format == "json" {
+        let response = support.line(support.envelope("meta:doctor", completion.ok, doctor.json_result(report.clone())))
+        response.status = exit
+        return response
+    }
+    if inv.format == "yaml" {
+        let .Ok(value) = try std.json.Value.parse(doctor.json_result(report.clone())) else { return unsupported(inv) }
+        let response = present(.Object { command: "meta:doctor", value }, inv)
+        response.status = exit
+        return response
+    }
+    let selection: Vec<str> = []
+    for section in sections { selection.push("--section"); selection.push(section.clone()) }
+    if doctor_flag_true(input, "app") { selection.push("--app") }
+    if doctor_flag_true(input, "deprecations") { selection.push("--deprecations") }
+    if input.values("provider").get_cloned(0) is .Some(value) {
+        selection.push("--provider"); selection.push(value.clone())
+    }
+    for status in statuses { selection.push("--status"); selection.push(status.clone()) }
+    let all = inv.format == "text" &&
+        (doctor_flag_true(input, "all") || !statuses.is_empty() || limit_text is .Some(_))
+    let text = doctor.render_text(report, doctor.RenderOptions { all, selection })
+    let response = support.line(text)
+    response.status = exit
+    response
 }

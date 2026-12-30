@@ -1,0 +1,195 @@
+{
+  "targets": [
+    {
+      "label": "none",
+      "services": [
+        {
+          "name": "web",
+          "type": "nginx"
+        }
+      ],
+      "answer": {
+        "_tag": "SqlServiceNotFoundError",
+        "available": []
+      }
+    },
+    {
+      "label": "single",
+      "services": [
+        {
+          "name": "db",
+          "type": "postgresql:18"
+        }
+      ],
+      "answer": {
+        "kind": "server",
+        "name": "db",
+        "type": "postgresql:18",
+        "family": "postgres"
+      }
+    },
+    {
+      "label": "multiple",
+      "services": [
+        {
+          "name": "zeta",
+          "type": "mysql:9.7"
+        },
+        {
+          "name": "alpha",
+          "type": "mariadb:11.4"
+        },
+        {
+          "name": "queue",
+          "type": "redis:8"
+        }
+      ],
+      "answer": {
+        "_tag": "SqlServiceAmbiguousError",
+        "available": [
+          "alpha",
+          "zeta"
+        ]
+      }
+    },
+    {
+      "label": "explicit",
+      "services": [
+        {
+          "name": "zeta",
+          "type": "mysql:9.7"
+        },
+        {
+          "name": "alpha",
+          "type": "mariadb:11.4"
+        }
+      ],
+      "requested": "zeta",
+      "answer": {
+        "kind": "server",
+        "name": "zeta",
+        "type": "mysql:9.7",
+        "family": "mysql"
+      }
+    },
+    {
+      "label": "missing",
+      "services": [
+        {
+          "name": "zeta",
+          "type": "mysql:9.7"
+        },
+        {
+          "name": "alpha",
+          "type": "mariadb:11.4"
+        }
+      ],
+      "requested": "web",
+      "answer": {
+        "_tag": "SqlServiceNotFoundError",
+        "available": [
+          "alpha",
+          "zeta"
+        ]
+      }
+    },
+    {
+      "label": "clone",
+      "services": [
+        {
+          "name": "db",
+          "type": "mysql:8.4"
+        },
+        {
+          "name": "db-worker",
+          "type": "mysql:8.4",
+          "provenance": {
+            "clonedBy": {
+              "from": "db"
+            }
+          }
+        }
+      ],
+      "answer": {
+        "kind": "server",
+        "name": "db",
+        "type": "mysql:8.4",
+        "family": "mysql"
+      }
+    },
+    {
+      "label": "file",
+      "services": [
+        {
+          "name": "web",
+          "type": "nginx",
+          "sqlite": {
+            "path": "./data//app.sqlite"
+          }
+        }
+      ],
+      "answer": {
+        "kind": "file",
+        "name": "web",
+        "type": "nginx",
+        "family": "sqlite",
+        "path": "data/app.sqlite"
+      }
+    },
+    {
+      "label": "plan-family",
+      "services": [
+        {
+          "name": "db",
+          "type": "compose",
+          "connection": {
+            "family": "mssql"
+          }
+        }
+      ],
+      "answer": {
+        "kind": "server",
+        "name": "db",
+        "type": "compose",
+        "family": "mssql"
+      }
+    }
+  ],
+  "systems": [
+    {
+      "family": "mysql",
+      "database": "MYSQL",
+      "refused": true
+    },
+    {
+      "family": "mariadb",
+      "database": "sys",
+      "refused": true
+    },
+    {
+      "family": "postgres",
+      "database": "Template1",
+      "refused": true
+    },
+    {
+      "family": "postgres",
+      "database": "postgres",
+      "refused": false
+    },
+    {
+      "family": "mongodb",
+      "database": "CONFIG",
+      "refused": true
+    },
+    {
+      "family": "mssql",
+      "database": "tempdb",
+      "refused": true
+    },
+    {
+      "family": "mssql",
+      "database": "app",
+      "refused": false
+    }
+  ]
+}

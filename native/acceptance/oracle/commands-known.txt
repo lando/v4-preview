@@ -162,10 +162,6 @@ apps:scratch:info/app/json
 apps:scratch:info/app/text
 apps:scratch:info/empty/json
 apps:scratch:info/empty/text
-apps:scratch:list/app/json
-apps:scratch:list/app/text
-apps:scratch:list/empty/json
-apps:scratch:list/empty/text
 apps:scratch:logs/app/json
 apps:scratch:logs/app/text
 apps:scratch:logs/empty/json
@@ -362,10 +358,6 @@ meta:templates:list/app/json
 meta:templates:list/app/text
 meta:templates:list/empty/json
 meta:templates:list/empty/text
-meta:templates:trust/app/json
-meta:templates:trust/app/text
-meta:templates:trust/empty/json
-meta:templates:trust/empty/text
 meta:templates:validate/app/json
 meta:templates:validate/app/text
 meta:templates:validate/empty/json

@@ -7,6 +7,7 @@ pub struct PlannerContext {
     pub app_root: str,
     pub data_root: str,
     pub app_name: str,
+    pub provider: str = "lando",
     pub slug: str,
     pub data_name: str,
     pub data_slug: str,
@@ -15,6 +16,10 @@ pub struct PlannerContext {
     pub resolved_at: str,
     pub files: Map<str, FileFact>,
     pub capabilities: Capabilities,
+    pub router_enabled: bool,
+    // The entries of the app's top-level `configs` and `secrets`.
+    pub configs: Option<std.json.Value> = .None,
+    pub secrets: Option<std.json.Value> = .None,
 }
 
 pub struct FeatureSpec {
@@ -49,6 +54,7 @@ pub struct StoreSpec {
     pub kind: StoreKind,
     pub key: Option<str> = .None,
     pub origin: plan.MountOrigin,
+    pub read_only: bool = false,
 }
 
 pub struct DataTreeSpec {
@@ -81,6 +87,9 @@ pub struct EndpointSpec {
     pub name: str,
     pub primary: bool,
     pub scan_path: Option<str> = .None,
+    pub app_protocol: Option<str> = .None,
+    // Set when the host reaches this listener directly.
+    pub publication: Option<plan.EndpointPlanPublishedPublication> = .None,
 }
 
 pub struct ToolingTaskSpec {
@@ -138,7 +147,11 @@ pub struct ServiceDraft {
     pub stores: Vec<StoreSpec> = [],
     pub data_trees: Vec<DataTreeSpec> = [],
     pub build_steps: Vec<BuildStepSpec> = [],
+    // Absent means the default address; an empty list means none.
+    pub routes: Option<Vec<RouteConfig>> = .None,
+    // What the type and features declare. Authored endpoints replace all of it.
     pub endpoints: Vec<EndpointSpec> = [],
+    pub listeners: Vec<EndpointSpec> = [],
     pub healthcheck: Option<plan.HealthcheckPlan> = .None,
     pub readiness: Option<plan.HealthcheckPlan> = .None,
     pub readiness_source: Option<plan.ServicePlanReadinessSource> = .None,
@@ -154,7 +167,6 @@ pub struct ServiceDraft {
     pub app_mount_target: Option<str> = .None,
     pub app_mount_read_only: Option<bool> = .None,
     pub app_mount_excludes: Vec<str> = [],
-    pub app_mount_includes: Vec<str> = [],
     pub extensions: Map<str, std.json.Value> = Map.new<str, std.json.Value>(),
     pub route_hostname_env_keys: Vec<str> = [],
     pub image_identity: ImageIdentity = ImageIdentity {},
@@ -168,7 +180,7 @@ pub struct ServiceDraft {
     pub key_value_endpoint: Option<plan.KeyValueEndpoint> = .None,
     pub log_sources: Vec<plan.LogSource> = [],
     pub dependency_environments: Vec<DependencyEnvIntent> = [],
-    pub init: bool = true,
+    pub init: Option<bool> = .Some(true),
     pub dotenv: Option<plan.ServiceDotenvPlan> = .None,
     pub used_fields: Vec<str> = [],
     pub custom_image: bool = false,
@@ -281,11 +293,12 @@ pub fn mark_core_consumed_fields(mut draft: ServiceDraft) {
         "type", "image", "command", "entrypoint", "port", "appMount", "routes",
         "depends_on", "build", "user", "working_dir", "projectUser", "mounts",
         "ports", "environment", "storage", "volumes", "home", "tls",
-        "dotenv", "endpoints", "scanner", "readiness", "healthcheck", "from", "schedule", "sqlite", "extraArgs", "configFiles",
+        "dotenv", "endpoints", "scanner", "readiness", "healthcheck", "from", "schedule", "sqlite", "extraArgs", "configFiles", "init", "pull_policy", "expose", "tmpfs", "configs", "secrets", "networks",
     ] {
         use_field(mut draft, field)
     }
     for knob in compose_knobs() { use_field(mut draft, knob) }
+    for field in compose_fields() { use_field(mut draft, field) }
 }
 
 pub fn env_text(mut draft: ServiceDraft, key: str, value: str) {
@@ -316,9 +329,7 @@ pub fn add_build_step(mut draft: ServiceDraft, step: BuildStepSpec) {
     draft.build_steps.push(step.clone())
 }
 
-// Authored `endpoints` replace every endpoint a type or feature contributes.
 pub fn add_endpoint(mut draft: ServiceDraft, endpoint: EndpointSpec) {
-    if draft.config.endpoints is .Some(_) { return }
     draft.endpoints.push(endpoint.clone())
 }
 
@@ -353,14 +364,19 @@ pub fn passthrough_bind(source: str, target: str, read_only: bool) -> plan.Mount
     } }
 }
 
-pub fn planner_context(app_name: str, loaded: landofile.LoadScoped, move host: HostFacts, move config: PlanConfig) -> PlannerContext {
+pub fn planner_context(document: Document, loaded: landofile.LoadScoped, move host: HostFacts, move config: PlanConfig, router_enabled: bool) -> PlannerContext {
+    let app_name = document.name
     let data_name = if config.data_name.is_empty() { app_name.clone() } else { config.data_name.clone() }
+    let provider = document.provider.clone() ?? config.host_provider
+    let capabilities = config.capabilities
+    if provider == "docker" { capabilities.project_user_mapping = "unsupported" }
     PlannerContext {
         host, app_root: loaded.root.clone(), data_root: config.data_root,
         app_name: app_name.clone(), slug: normalize_app_slug(app_name.clone(), loaded.root.clone()),
         data_slug: normalize_app_slug(data_name.clone(), loaded.root.clone()), data_name,
         repo_group_key: config.repo_group_key, source: loaded.entry_file.clone(), resolved_at: config.resolved_at,
-        files: config.files, capabilities: config.capabilities,
+        files: config.files, capabilities, provider, router_enabled,
+        configs: document.configs.clone(), secrets: document.secrets.clone(),
     }
 }
 

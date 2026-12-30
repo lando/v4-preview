@@ -2,7 +2,7 @@ namespace lando
 
 fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs {
     EnvironmentNames, CompletionSymbols, ConfigEditFiles, templates.Publication, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
-    engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, std.sys.Stdio, acquire.Sources, state.StateHost, fetch.CertificateCrypto } {
+    engineapi.UnixConnector, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc, std.sys.Stdio, acquire.Sources, state.StateHost, fetch.CertificateCrypto } {
     if id == "meta:version" { return .Some(print_version(inv, host)) }
     if id == "meta:completion" { return .Some(completion_script(inv)) }
     if id == "meta:shellenv" { return .Some(shellenv(inv)) }
@@ -24,6 +24,7 @@ fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Res
     if id == "app:config:edit" { return .Some(app_config_mutation(id, inv)) }
     if id == "app:config:explain" { return .Some(app_config_explain(id, inv)) }
     if id == "app:config:migrate" { return .Some(app_config_migrate(id, inv)) }
+    if id == "app:config:translate" { return .Some(app_config_translate(id, inv)) }
     if id == "app:config:validate" { return .Some(app_config_validate(id, inv)) }
     if id == "app:config:lint" { return .Some(lint(inv)) }
     if id == "app:remote:list" { return .Some(app_remote(id, inv)) }
@@ -33,13 +34,13 @@ fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Res
     if id == "app:agent:skills:remove" { return .Some(app_skills(id, inv)) }
     if id == "app:trust" { return .Some(app_trust(inv)) }
     if id == "experimental:config:fold" { return .Some(fold(inv)) }
+    if id == "meta:doctor" { return .Some(doctor(id, inv)) }
     .None
 }
 
 fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, InstalledRegistry, SdkEvaluator, std.sys.Env, std.sys.Fs, std.sys.Tty } {
     if describe_bundled_create(inv) is .Some(response) { return .Some(response) }
     if destroy_preview_args(inv) { return .Some(destroy_preview()) }
-    if doctor_invocation(inv) { return .Some(doctor_request(inv) ?? unsupported(inv)) }
     if start_preview_invocation(inv) is .Some(request) { return .Some(start_preview(request)) }
     if canonical(inv.command) == "meta:plugin:inspect" { return plugin_inspect(inv) }
     if canonical(inv.command) == "meta:plugin:run" { return plugin_run(inv) }

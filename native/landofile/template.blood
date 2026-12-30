@@ -34,12 +34,14 @@ priv fn step(text: str, i: u64) -> u64 {
 pub fn scan_env_text(text: str, mut names: Vec<str>) {
     let i = 0u64
     while i < text.len() {
-        if text.matches_at(i, "env.") {
-            let j = i + 4
+        // `env.NAME`, or `env["NAME"]`
+        let lead = if text.matches_at(i, "env.") { 4u64 } else if text.matches_at(i, "env[\"") || text.matches_at(i, "env['") { 5u64 } else { 0u64 }
+        if lead > 0 {
+            let j = i + lead
             if j < text.len() && ident_start(text.byte(j)) {
                 j += 1
                 while j < text.len() && ident_part(text.byte(j)) { j += 1 }
-                let name = text[i+4..j].clone()
+                let name = text[i + lead..j].clone()
                 if !names.contains(name) { names.push(name) }
                 i = j
                 continue

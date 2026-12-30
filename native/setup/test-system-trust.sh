@@ -59,6 +59,10 @@ assert (home / "sudo.log").read_text().splitlines() == [
 ]
 digest = sha256((home / ".local/share/mkcert/rootCA.pem").read_bytes()).hexdigest()
 assert applied["hostChanges"] == [{"id": change["id"], "outcome": "applied", "inputs": {"write-anchor": digest}}]
+assert [(row["state"], row["changed"]) for row in applied["trustStores"] if row["id"] == "system"] == [("untrusted", False)]
+ready = json.loads((home / ".local/share/lando/setup/readiness.json").read_text())
+assert ready["status"] == "ready"
+assert [row["status"] for row in ready["steps"] if row["id"] == "ca"] == ["satisfied"]
 print("System trust text, JSON, exact fake sudo argv, and certificate-only stdin matched.")
 PY
 
