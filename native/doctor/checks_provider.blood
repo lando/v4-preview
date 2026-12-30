@@ -63,7 +63,7 @@ pub fn provider_from_facts(facts: ProviderFacts) -> Provider {
     } else {
         .None
     }
-    if facts.failure_kind == "selection" {
+    if facts.failure_kind is "selection" | "silent" {
         return Provider {
             id: facts.id.clone(),
             kind: facts.kind.clone(),
@@ -104,7 +104,7 @@ pub fn selected_provider_check(facts: ProviderFacts) -> ProviderResult {
     let id = facts.id.clone()
     let platform = facts.platform.clone()
     let failure = facts.failure.clone()
-    if facts.failure_kind == "selection" {
+    if facts.failure_kind is "selection" | "silent" {
         let .Some(failure) = failure else {
             return ProviderResult { finding: pass_check("selected-provider", []), provider: provider_from_facts(facts) }
         }
@@ -114,10 +114,10 @@ pub fn selected_provider_check(facts: ProviderFacts) -> ProviderResult {
             kv("message", failure.message.clone()),
             kv("failure", failure.tag.clone()),
         ]
-        let finding = fail_check("selected-provider", fields, [
-            manual(failure.remediation.clone()),
-            setup_solution_for(id),
-        ])
+        let solutions = Vec.new<Solution>()
+        solutions.push(manual(failure.remediation))
+        if facts.failure_kind != "silent" { solutions.push(setup_solution_for(id)) }
+        let finding = fail_check("selected-provider", fields, solutions)
         return ProviderResult { finding, provider: provider_from_facts(facts) }
     }
     if facts.failure_kind == "status" || facts.state == "failed" {

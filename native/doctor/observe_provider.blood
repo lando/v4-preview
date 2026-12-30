@@ -168,18 +168,46 @@ fn docker_provider_facts(selection: Selection, platform: str, env: state.Env) ->
         }
         return (facts, endpoint)
     }
-    if !endpoint.socket_path.is_empty() && lstat_host(endpoint.socket_path) is .Some(stat) && stat.kind == "socket" &&
-        (try provider_runtime.open_engine(provider_runtime.Runtime { dialect: .Docker, socket: endpoint.socket_path.clone() },
-            .None, provider_runtime.CancelToken { deadline_ms: 1500 })).is_ok() {
+    if !endpoint.socket_path.is_empty() && lstat_host(endpoint.socket_path) is .Some(stat) && stat.kind == "socket" {
         let facts = ProviderFacts {
             selection: selection.clone(), id: "docker", name: "Docker Runtime Provider",
             kind: "user-installed", version: "4.0.0-dev",
             capabilities_json: .Some(docker_capabilities()),
-            available: true, failure_kind: "", failure: .None,
-            state: "running", status_message: .Some("runtime socket reachable"),
-            status_probe: .None, platform: platform.clone(),
+            platform: platform.clone(),
         }
-        return (facts, endpoint)
+        match try provider_runtime.docker_info(endpoint.socket_path, .{ deadline_ms: 5000 }) {
+            .Ok(info) => {
+                facts.state = "running"
+                facts.status_message = .Some("ready")
+                facts.runtime_version = provider_runtime.jstr(info, "ServerVersion")
+                facts.capabilities_json = .Some(docker_capabilities().replace(
+                    "Lando declares `start_interval` only after it verifies live that Docker Engine speaks API 1.44 or newer (Docker Engine 25 and later); start Docker and rerun the command.",
+                    "Upgrade to Docker Engine 25 or newer (API 1.44), or unset DOCKER_API_VERSION when it pins an older API.",
+                ))
+                return (facts, endpoint)
+            },
+            .Err(.Transport { reason: .Timeout, .. }) => {
+                facts.name = "docker"
+                facts.version = "unknown"
+                facts.available = false
+                facts.failure_kind = "silent"
+                facts.failure = .Some(ProviderFailure { tag: "ProviderUnavailableError",
+                    message: "Docker did not answer within 5 seconds.",
+                    remediation: "Check that Docker is running, and restart it if it is stuck. Then run `lando doctor` and try again.",
+                })
+                return (facts, endpoint)
+            },
+            .Err(.InvalidJson { .. }) => {
+                facts.failure_kind = "status"
+                facts.status_probe = .Some("failure")
+                facts.failure = .Some(ProviderFailure { tag: "ProviderCapabilityError",
+                    message: "Docker API returned malformed info JSON.",
+                    remediation: "Choose a provider that supports `docker-info`, or remove that requirement from the app.",
+                })
+                return (facts, endpoint)
+            },
+            .Err(_) => {},
+        }
     }
     let message = "Failed to connect to the container runtime socket."
     let remediation = docker_unreachable_remediation(endpoint.endpoint.clone(), platform)
@@ -671,10 +699,12 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
     let family = host_platform_family(host)
     let selection = selection_from_inputs(options.provider.clone(), env.clone(), config_tree.clone())
     let id = selection.provider_id.clone()
+    let docker: Option<(ProviderFacts, DockerEndpointObs)> =
+        if id == "docker" { .Some(docker_provider_facts(selection, platform, env)) } else { .None }
     let facts = if id == "lando" {
         lando_provider_facts(selection.clone(), platform.clone(), paths.clone())
-    } else if id == "docker" {
-        docker_provider_facts(selection.clone(), platform.clone(), env.clone()).0
+    } else if docker is .Some((facts, _)) {
+        facts.clone()
     } else if id == "podman" {
         podman_provider_facts(selection.clone(), platform.clone(), env.clone())
     } else {
@@ -687,8 +717,8 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         if artifact_refresh_finding(paths, paths.provider_socket_path) is .Some(finding) {
             findings.push(at("provider", finding))
         }
-    } else if facts.state == "running" {
-        skipped.push(unchecked("provider", "artifact-refresh", "The selected provider's artifact refresh identity is unavailable."))
+    } else if docker is .Some((_, endpoint)) {
+        if artifact_refresh_finding(paths, endpoint.endpoint) is .Some(finding) { findings.push(at("provider", finding)) }
     }
     // Provider contributions in bundled plugin order.
     if id == "lando" && family == "linux" {
@@ -814,7 +844,14 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         findings.push(at("provider", runtime_service_check(facts, recorded)))
     }
     if facts.available && facts.state != "idle" {
-        match observe_umask(paths, facts) {
+        let umask: Observation<ExecUmaskFacts> = if facts.state == "running" && docker is .Some((_, endpoint)) {
+            match try provider_runtime.docker_has_running_containers(endpoint.socket_path, .{ deadline_ms: 1500 }) {
+                .Ok(true) => .NotPorted("Exec umask probes for this provider are unavailable."),
+                .Ok(false) => .Absent,
+                .Err(_) => .NotPorted("The Docker container inventory could not be read."),
+            }
+        } else { observe_umask(paths, facts) }
+        match umask {
             .Observed(umask) => findings.push(at("provider", exec_umask_check(umask))),
             .Absent => findings.push(at("provider", exec_umask_check(ExecUmaskFacts {
                 engine_version: facts.runtime_version.clone(), exec_umask: "unprobed", effective_exec_umask: "unprobed",
@@ -824,8 +861,8 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         }
     }
     if facts.state == "running" {
-        skipped.push(unchecked("provider", "provider-advisory", "The selected provider's advisory details are unavailable."))
         if id == "lando" {
+            skipped.push(unchecked("provider", "provider-advisory", "The selected provider's advisory details are unavailable."))
             match observe_oom(paths) {
                 .Observed(events) => for event in events { findings.push(oom_finding(event)) },
                 .Absent => {},
