@@ -12,7 +12,10 @@
 int64_t lando_state_fd_owner_v1(int32_t fd) { (void)fd; return 0; }
 int64_t lando_state_consent_owner_v1(int32_t fd) { (void)fd; return -1; }
 int64_t lando_state_consent_mode_v1(int32_t fd) { (void)fd; return -1; }
+int64_t lando_state_account_v1(unsigned char *out, size_t cap) { (void)out; (void)cap; return -1; }
 #else
+#include <pwd.h>
+#include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
 int64_t lando_state_fd_owner_v1(int32_t fd) {
@@ -26,6 +29,15 @@ int64_t lando_state_consent_owner_v1(int32_t fd) {
 }
 int64_t lando_state_consent_mode_v1(int32_t fd) {
     return fchmod(fd, 0600);
+}
+// The system's record of the current user as "name\0home\0uid\0gid", or -1.
+int64_t lando_state_account_v1(unsigned char *out, size_t cap) {
+    char data[16384];
+    struct passwd entry, *found = NULL;
+    if (getpwuid_r(geteuid(), &entry, data, sizeof data, &found) != 0 || found == NULL) return -1;
+    int count = snprintf((char *)out, cap, "%s%c%s%c%lu%c%lu", found->pw_name, 0, found->pw_dir, 0,
+        (unsigned long)found->pw_uid, 0, (unsigned long)found->pw_gid);
+    return count < 0 || (size_t)count >= cap ? -1 : count;
 }
 #endif
 

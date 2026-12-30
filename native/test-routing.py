@@ -8,22 +8,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
     workspace = Path(tmp) / "native"
-    workspace.mkdir()
+    shutil.copytree(ROOT, workspace, ignore=shutil.ignore_patterns(".local", "dist", "__pycache__"))
     shutil.copy(ROOT.parent / ".bun-version", tmp)
-    for file in ["catalog.json", "configure.py", "doctor_source.py", "package.lock", "recipe_catalog.py", "recipe_catalog.json",
-                 "recipe_defaults.py", "recipe_defaults.json", "recipe_init_manifest.json",
-                 "template_catalog.py", "template_metadata.json"]:
-        shutil.copy(ROOT / file, workspace)
-    for package in ["cli", "support", "ops", "plan", "ui", "sdk", "discovery", "config", "planner",
-                    "templates", "http1", "state", "cache", "landofile", "trust", "setup", "engineapi", "platform", "fetch",
-                    "acquire", "router"]:
-        shutil.copytree(ROOT / package, workspace / package,
-                        ignore=shutil.ignore_patterns(".local", "dist", "__pycache__"))
-
-    for member in ("lib", "selection", "identity", "doctorread", "unix", "windows", "runtime"):
-        shutil.copytree(ROOT / "provider" / member, workspace / "provider" / member)
-
-    shutil.copytree(ROOT / "vendor", workspace / "vendor")
 
     fixture = workspace / "fixture"
     fixture.mkdir()
@@ -35,14 +21,14 @@ pub fn run(args: Vec<str>) -> support.Response {
 }
 ''')
     # Grant only this temporary consumer access to the test handler.
-    (workspace / "workspace.blood").write_text(
-        'Workspace { toolchain: "0.0.26", members: ["cli", "support", "ops", "plan", "ui", "sdk", ".local/discovery", ".local/config", ".local/configcli", ".local/planner", ".local/provider", ".local/http1", ".local/selection", ".local/identity", ".local/doctorread", ".local/templates", "fixture", "state", "cache", "landofile", "trust", ".local/fetch", "acquire", "setup", "engineapi", "platform", "provider/runtime", "router/socket-proxy"] }')
+    members = workspace / "workspace.blood"
+    members.write_text(members.read_text().replace("members: [", 'members: ["fixture", '))
     package = workspace / "cli/package.blood"
     package.write_text(package.read_text().replace(
         "deps: [", 'deps: [Dep { name: "fixture", caps: [] }'))
     configure = ["python3", "-c", "from configure import write_routes; write_routes(('fixture',))"]
     commands = fixture / "commands.txt"
-    commands.write_text("app:start")
+    commands.write_text("app:rebuild")
     subprocess.run(["python3", "-I", "-B", "-X", "utf8", "configure.py"], cwd=workspace, check=True)
     discovery = workspace / ".local/discovery"
     if (discovery / "package.blood").read_bytes() != (workspace / "discovery/package.blood").read_bytes():
@@ -98,19 +84,19 @@ pub fn run(args: Vec<str>) -> support.Response {
         raise SystemExit("Unreviewed package registered itself")
     for invalid in ["db:reset", "schedule:run", "start", "version", "meta:completion", "__internal:complete", "experimental:config:fold",
                     "app:config", "app:config:validate", "app:config:lint", "meta:recipes:list", "meta:recipes:describe",
-                    "meta:templates:describe", "app:start\napp:start", 'bad"token']:
+                    "meta:templates:describe", "app:start", "apps:list", "app:rebuild\napp:rebuild", 'bad"token']:
         commands.write_text(invalid)
         check = subprocess.run(configure, cwd=workspace, capture_output=True)
         if check.returncode == 0 or b"Invalid or duplicate" not in check.stderr:
             raise SystemExit(f"Expected registration refusal for {invalid!r}")
-    commands.write_text("app:start\n__internal:fixture\n")
+    commands.write_text("app:rebuild\n__internal:fixture\n")
     subprocess.run(configure, cwd=workspace, check=True)
     subprocess.run([ROOT / ".local/blood/blood", "--frozen", "build", "lando.main",
                     "--release", "-o", "lando"], cwd=workspace, check=True)
     late = subprocess.run([workspace / "lando", "-j", "__internal:fixture"], env={}, cwd=tmp, capture_output=True)
     if late.returncode != 2 or b"UnknownCommandError" not in late.stdout:
         raise SystemExit("Internal handler reached outside argv[0]")
-    for args in [["app:start"], ["--color", "never", "start", "--", "--help"],
+    for args in [["app:rebuild"], ["--color", "never", "rebuild", "--", "--help"],
                  ["__internal:fixture", "--format=bad", "--version"]]:
         result = subprocess.run([workspace / "lando", *args], env={}, cwd=tmp, capture_output=True)
         if result.returncode != 13 or result.stderr or json.loads(result.stdout) != args:

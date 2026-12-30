@@ -7,7 +7,7 @@ fn destroy_preview_args(inv: Invocation) -> bool {
     inv.rest == ["--dry-run"] || inv.rest.len() == 1 && inv.rest[0] == "--dry-run"
 }
 
-fn preview_roots(root: str, app_info: bool) -> Option<Vec<str>> needs { CompletionSymbols, std.sys.Env } {
+fn preview_roots(root: str) -> Option<Vec<str>> needs { CompletionSymbols, std.sys.Env } {
     if CompletionSymbols.admit() != 1 { return .None }
     let frame = [0u8; 65536]
     let size = CompletionSymbols.names(mut frame)
@@ -19,7 +19,7 @@ fn preview_roots(root: str, app_info: bool) -> Option<Vec<str>> needs { Completi
         "GIT_CEILING_DIRECTORIES", "LANDO_PROVIDER", "DOCKER_HOST", "LANDO_TEST_DOCKER_SOCKET",
         "LANDO_TEST_PODMAN_SOCKET", "XDG_RUNTIME_DIR"]
     let keys = support.ordered_environment_names(names)
-    for key in keys { if key == "XDG_RUNTIME_DIR" && !app_info || !required.contains(key) && !inert.contains(key) { return .None } }
+    for key in keys { if key == "XDG_RUNTIME_DIR" || !required.contains(key) && !inert.contains(key) { return .None } }
     for key in required { if !keys.contains(key) { return .None } }
     let .Ok(value) = try std.sys.Env.var_strict("LANDO_CONFIG__TELEMETRY__ENABLED") else { return .None }
     if !(support.telemetry_opt_out(names, value) is .Explicit) { return .None }
@@ -29,11 +29,7 @@ fn preview_roots(root: str, app_info: bool) -> Option<Vec<str>> needs { Completi
         if path.len() > 1024 || !path.starts_with("/") || path != std.path.normalize(path) ||
             path == root || path.starts_with("$root/") || root.starts_with("$path/") ||
             paths.contains(path) { return .None }
-        if CompletionSymbols.directory(path, 1) != 1 {
-            if !app_info || key != "LANDO_USER_DATA_ROOT" ||
-                CompletionSymbols.directory(path, 0) != 1 ||
-                CompletionSymbols.directory("$path/plugins", 1) != 1 { return .None }
-        }
+        if CompletionSymbols.directory(path, 1) != 1 { return .None }
         paths.push(path.clone())
     }
     .Some(paths)
@@ -87,9 +83,9 @@ fn destroy_preview() -> support.Response needs { CompletionSymbols, std.sys.Env,
         let part = components[i]
         if !view_atom(part) || ui.secret_field(part) { return refusal }
     }
-    let .Some(paths) = preview_roots(root, false) else { return refusal }
+    let .Some(paths) = preview_roots(root) else { return refusal }
     let .Some(source) = read_destroy_source(root) else { return refusal }
-    if static_preview_app(source.text).is_none() || preview_roots(root, false) != .Some(paths) ||
+    if static_preview_app(source.text).is_none() || preview_roots(root) != .Some(paths) ||
         read_destroy_source(root) != .Some(source) { return refusal }
 
     // Empty installation roots leave only bundled providers and no records.

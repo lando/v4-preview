@@ -1,5 +1,19 @@
 Package {
     name: "ops"
-    caps: []
-    deps: [Dep { name: "plan", caps: [] }]
+    caps: [.Fs, .Env, .Net, .Clock, .Random, .Process, .Stdio]
+    ffi: Ffi {
+        symbols: []
+        common: Link { c_sources: [] }
+    }
+    deps: [
+        Dep { name: "plan", caps: [] }
+        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
+        Dep { name: "landofile", caps: [.Fs, .Env, .Stdio] }
+        Dep { name: "planner", caps: [] }
+        Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random, .Clock, .Env, .Process] }
+        Dep { name: "engineapi", caps: [.Net] }
+        Dep { name: "setup", caps: [.Fs, .Env, .Process, .Clock, .Net, .Random, .Stdio], allow_ffi: true }
+        Dep { name: "router", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }
+        Dep { name: "helper-payload", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }
+    ]
 }
