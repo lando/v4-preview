@@ -1,5 +1,22 @@
 # Outbound HTTP
 
+Add `Dep { name: "fetch", caps: [], allow_ffi: true }`. Setup needs only
+`needs { fetch.Downloader }` and can supply a test layer. The binary wires
+`provide { std.sys.Host, fetch.Native, fetch.Downloader.Live }`.
+
+```blood
+let receipt = fetch.Downloader.download(fetch.Download {
+    url, directory, filename, sha256, retry: true,
+})?
+```
+
+`failure: fetch.Failure` never contains request text. SHA-256 is lowercase
+hex. `deadline_ms` is a relative total budget (0 means none). A nonnegative
+`cancel_fd` is the caller-owned readable side of a pipe or socketpair.
+`Trust.ca_certs` lists PEM paths, supplemented by `LANDO_TLS_CA_CERTS`.
+`trust_host: false` means custom roots only, never skip verification.
+`proxy: .None` reads the environment; `.Some(Proxy {})` is explicitly direct.
+
 ## TLS choice
 
 Use static **Mbed TLS 4.1.2** on Linux, Darwin and Windows (x64 and arm64).
@@ -35,3 +52,9 @@ main versus a client whose TLS code runs only with arguments:
 100,000,000-byte loopback GET with a scratch CA, ALPN `http/1.1`, one
 16 KiB receive buffer, discarding output. These are TLS-only costs, not
 the installed CLI or a claim about application startup.
+
+Clang 19 compiled all 114 C translation units in the release CMake library
+build for Linux x64 and arm64, Darwin x64 and arm64 (15.0), and Windows x64
+and arm64. Foreign objects used Zig's libc headers. Windows used the GNU
+target: those headers do not work with the platform driver's MSVC triple.
+Only Linux x64 linked and ran. Foreign objects do not qualify a release.
