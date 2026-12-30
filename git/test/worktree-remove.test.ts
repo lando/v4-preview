@@ -1,6 +1,6 @@
 import { expect, setDefaultTimeout, spyOn } from "bun:test";
 import * as fs from "node:fs/promises";
-import { exists, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
+import { exists, mkdir, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { Effect, Fiber, Stream } from "effect";
@@ -347,7 +347,6 @@ fixture("moves the checkout back when removal is cancelled", async ({ parent, ro
 fixture(
   "removes a clean worktree when another program closes an open file",
   async ({ parent, root, git, host, run }) => {
-    if (process.platform !== "win32") return;
     const { path, input } = await prepareRemoval({ parent, root, git, host, run });
     const handle = await open(join(path, "tracked.txt"), "r");
     const removal = run(gitRemoveWorktree(host, input));
@@ -356,6 +355,7 @@ fixture(
     await removal;
     expect(await exists(path)).toBe(false);
   },
+  ["win32"],
 );
 
 const filterCommand = async (parent: string, mode: "smudge" | "clean") => {
@@ -413,6 +413,77 @@ const failureDetail = (exit: { readonly _tag: string; readonly cause?: unknown }
   return failureOutcomeFromCause(exit.cause as never).error as FailureDetail;
 };
 
+for (const kind of ["index", "sharedindex"] as const) {
+  fixture(
+    `refuses removal when the worktree ${kind} is a link`,
+    async ({ parent, root, git, host, run }) => {
+      const path = join(parent, "redirected-index");
+      const target = await run(gitAddWorktree(host, { root, path, branch: "redirected-index" }));
+      const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
+      const admin = await git(path, "rev-parse", "--absolute-git-dir");
+      if (kind === "sharedindex") {
+        await git(path, "update-index", "--split-index");
+        await git(path, "status", "--porcelain");
+      }
+      const file =
+        kind === "index"
+          ? join(admin, "index")
+          : join(admin, (await readdir(admin)).find((name) => name.startsWith("sharedindex.")) ?? "");
+      const victim = `${file}.target`;
+      await rename(file, victim);
+      await fs.symlink(victim, file, "file");
+      const input = { root, target, reviewed, force: false };
+      await expect(run(requireRemovableWorktree(host, input))).rejects.toMatchObject({
+        reason: "git-redirected",
+      });
+      await expect(run(gitRemoveWorktree(host, input))).rejects.toMatchObject({
+        reason: "git-redirected",
+      });
+      expect(await readFile(join(path, "tracked.txt"), "utf8")).toBe("original\n");
+    },
+    ["linux", "darwin"],
+  );
+}
+
+fixture(
+  "force removal verifies the incarnation after opening the checkout parent",
+  async ({ parent, root, git, host, run }) => {
+    const path = join(parent, "force-replaced");
+    const target = await run(gitAddWorktree(host, { root, path, branch: "force-replaced" }));
+    const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
+    const originalOpen = fs.open;
+    const parentPath = dirname(path);
+    let replaced = false;
+    const spy = spyOn(fs, "open").mockImplementation(((...args: Parameters<typeof fs.open>) => {
+      if (!replaced && String(args[0]) === parentPath) {
+        replaced = true;
+        return (async () => {
+          await fs.rename(path, join(parent, "original-force-replaced"));
+          await mkdir(path);
+          await writeFile(join(path, "KEEP"), "replacement\n");
+          return originalOpen(...args);
+        })();
+      }
+      return originalOpen(...args);
+    }) as typeof fs.open);
+    try {
+      const exit = await run(Effect.exit(gitRemoveWorktree(host, { root, target, reviewed, force: true })));
+      expect(exit._tag).toBe("Failure");
+      if (exit._tag === "Failure")
+        expect(failureOutcomeFromCause(exit.cause).error).toMatchObject({
+          _tag: "AppWorktreeError",
+          reason: "worktree-changed",
+        });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(replaced).toBe(true);
+    expect(await readFile(join(path, "KEEP"), "utf8")).toBe("replacement\n");
+    expect(await git(root, "worktree", "list", "--porcelain")).toContain(path.split(/[\\/]/u).join("/"));
+  },
+  ["linux", "darwin"],
+);
+
 fixture(
   "force removal removes the worktree record even when a folder cannot be deleted",
   async ({ parent, root, git, host, run }) => {
@@ -436,7 +507,7 @@ fixture(
     expect(await readFile(join(kept, "keep.txt"), "utf8")).toBe("keep\n");
     expect(await git(root, "worktree", "list", "--porcelain")).not.toContain(path.split(/[\\/]/u).join("/"));
   },
-  true,
+  ["linux", "darwin"],
 );
 
 const commitDuring =
@@ -647,7 +718,7 @@ fixture(
     await fs.symlink(join(parent, "moved-parent"), realParent, "dir");
     expect(await run(recoverWorktreeRemoval(host, { root, path }))).toBe(false);
   },
-  true,
+  ["linux", "darwin"],
 );
 
 fixture(
@@ -755,27 +826,30 @@ fixture(
       await fs.chmod(parent, originalMode);
     }
   },
-  true,
+  ["linux", "darwin"],
 );
 
-fixture("returns the last cross-device result from a folder move", async ({ parent }) => {
-  if (process.platform !== "win32") return;
-  const from = join(parent, "from");
-  const to = join(parent, "to");
-  await mkdir(from);
-  let calls = 0;
-  const spy = spyOn(fs, "rename").mockImplementation(async () => {
-    calls++;
-    if (calls <= 7) throw Object.assign(new Error("busy"), { code: "EPERM" });
-    throw Object.assign(new Error("cross-device"), { code: "EXDEV" });
-  });
-  try {
-    expect(await Effect.runPromise(moveFolder(from, to, "worktree"))).toBe("cross-device");
-  } finally {
-    spy.mockRestore();
-    await rm(from, { recursive: true, force: true });
-  }
-});
+fixture(
+  "returns the last cross-device result from a folder move",
+  async ({ parent }) => {
+    const from = join(parent, "from");
+    const to = join(parent, "to");
+    await mkdir(from);
+    let calls = 0;
+    const spy = spyOn(fs, "rename").mockImplementation(async () => {
+      calls++;
+      if (calls <= 7) throw Object.assign(new Error("busy"), { code: "EPERM" });
+      throw Object.assign(new Error("cross-device"), { code: "EXDEV" });
+    });
+    try {
+      expect(await Effect.runPromise(moveFolder(from, to, "worktree"))).toBe("cross-device");
+    } finally {
+      spy.mockRestore();
+      await rm(from, { recursive: true, force: true });
+    }
+  },
+  ["win32"],
+);
 
 fixture(
   "removes without a Git deletion step for normal and force removal",
@@ -892,7 +966,7 @@ fixture(
     expect(await readFile(join(build, "tracked.txt"), "utf8")).toBe("original\n");
     expect(await git(root, "worktree", "list", "--porcelain")).not.toContain(path.split(/[\\/]/u).join("/"));
   },
-  true,
+  ["linux", "darwin"],
 );
 
 fixture(
@@ -1031,7 +1105,7 @@ for (const leftover of ["link", "file"] as const) {
       expect(await exists(build)).toBe(true);
       expect(await git(root, "worktree", "list", "--porcelain")).toContain(path.split(/[\\/]/u).join("/"));
     },
-    true,
+    ["linux", "darwin"],
   );
 }
 
@@ -1069,7 +1143,7 @@ fixture(
     expect(await fs.readdir(outside)).toEqual(["target"]);
     expect(await exists(join(backup, "target", "VICTIM"))).toBe(false);
   },
-  true,
+  ["linux"],
 );
 
 fixture(
@@ -1106,7 +1180,7 @@ fixture(
     expect(await fs.readdir(outside)).toEqual(["target"]);
     expect(await exists(join(backup, "target", "VICTIM"))).toBe(false);
   },
-  true,
+  ["linux"],
 );
 
 fixture(
@@ -1141,5 +1215,63 @@ fixture(
     expect(await readFile(join(outside, "KEEP"), "utf8")).toBe("private\n");
     expect(await exists(path)).toBe(false);
   },
-  true,
+  ["linux", "darwin"],
+);
+
+for (const force of [false, true] as const) {
+  fixture(
+    `refuses ${force ? "forced" : "normal"} removal when the checkout parent is swapped before the check`,
+    async ({ parent, root, host, run }) => {
+      const base = join(root, ".worktrees");
+      await mkdir(base);
+      const path = join(base, "target");
+      const target = await run(gitAddWorktree(host, { root, path, branch: "target" }));
+      const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
+      const outside = join(parent, "outside");
+      await mkdir(outside);
+      await writeFile(join(outside, "KEEP"), "private\n");
+      const backup = join(root, ".worktrees-before");
+      await fs.rename(base, backup);
+      await fs.symlink(outside, base, "dir");
+      const exit = await run(Effect.exit(gitRemoveWorktree(host, { root, target, reviewed, force })));
+      expect(exit._tag).toBe("Failure");
+      expect(await readdir(outside)).toEqual(["KEEP"]);
+      expect(await readFile(join(outside, "KEEP"), "utf8")).toBe("private\n");
+      expect(await readFile(join(backup, "target", "tracked.txt"), "utf8")).toBe("original\n");
+    },
+    ["linux", "darwin"],
+  );
+}
+
+fixture(
+  "clears a leftover at the build name before moving the checkout aside",
+  async ({ parent, root, host, run }) => {
+    const path = join(parent, "clear-first");
+    const build = buildFolder(path, root);
+    const hidden = removalFolder(path, root);
+    const target = await run(gitAddWorktree(host, { root, path, branch: "clear-first" }));
+    const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
+    await mkdir(build, { recursive: true });
+    await writeFile(join(build, "partial"), "leftover\n");
+    let observed: { readonly pathExists: boolean; readonly hiddenExists: boolean } | undefined;
+    const originalRm = fs.rm;
+    const spy = spyOn(fs, "rm").mockImplementation(async (targetPath, options) => {
+      if (observed === undefined && basename(String(targetPath)) === basename(build)) {
+        observed = {
+          pathExists: await exists(path),
+          hiddenExists: await exists(hidden),
+        };
+      }
+      return originalRm(targetPath, options);
+    });
+    try {
+      await run(gitRemoveWorktree(host, { root, target, reviewed, force: false }));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(observed).toEqual({ pathExists: true, hiddenExists: false });
+    expect(await exists(path)).toBe(false);
+    expect(await exists(build)).toBe(false);
+    expect(await exists(hidden)).toBe(false);
+  },
 );

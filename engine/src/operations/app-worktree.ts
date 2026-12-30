@@ -5,6 +5,7 @@ import {
   requireRemovableWorktree,
   verifyWorktreeIncarnation,
   worktreeIncarnation,
+  worktreeRemovalFolder,
 } from "@lando/git/worktrees";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { isPathWithin } from "@lando/paths";
@@ -57,10 +58,12 @@ const selectWorktree = Effect.fnUntraced(function* (repository: WorktreeReposito
   const inventory = yield* observeHostInventory({ retryCommand: "lando worktree:destroy" });
   const slug = normalizeWorktreeSlug(name);
   const matches: GitWorktree[] = [];
+  const recordPaths = repository.trees.map(({ path }) => path);
   for (const tree of repository.trees) {
-    const local = tree.prunable
-      ? undefined
-      : yield* readLocalWorktree(tree.path).pipe(Effect.catch(() => Effect.succeed(undefined)));
+    const localRoot = tree.prunable
+      ? worktreeRemovalFolder(tree.path, recordPaths, repository.commonDir)
+      : tree.path;
+    const local = yield* readLocalWorktree(localRoot).pipe(Effect.catch(() => Effect.succeed(undefined)));
     const storedSlug = local?.["x-lando-worktree"].slug;
     if (
       local?.name === name ||

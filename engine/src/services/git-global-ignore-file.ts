@@ -91,8 +91,7 @@ export const findExcludesFile = Effect.fnUntraced(function* (
 ) {
   const { env } = host;
   const inspected = inspectGitConfigEnvironment(env);
-  if (inspected.status === "unavailable") return inspected;
-  if (inspected.status === "unsafe") return inspected;
+  if (inspected.status !== "available") return inspected;
   const { environment, home, config, configSetting } = inspected;
   const global = environment.GIT_CONFIG_GLOBAL;
   const runner =

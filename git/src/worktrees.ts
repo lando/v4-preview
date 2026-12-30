@@ -1,5 +1,6 @@
 import { ProcessRunner } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { removalFolderFor } from "./placement.ts";
 import {
   linkedWorktreeGitDir,
   worktreeGit,
@@ -25,6 +26,10 @@ export const gitWorktrees = Effect.fnUntraced(function* (root: string) {
         ),
   );
 });
+
+/** The hidden folder a stranded checkout occupies after an interrupted removal. */
+export const worktreeRemovalFolder = (path: string, checkouts: readonly string[], commonDir: string) =>
+  removalFolderFor(path, checkouts, commonDir);
 
 export const gitLocalIgnored = Effect.fnUntraced(function* (root: string) {
   const runner = yield* ProcessRunner;

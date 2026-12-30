@@ -28,7 +28,6 @@ fixture("creates a folder only once and opens the existing folder again", async 
 fixture(
   "refuses a handle opened outside when the folder above changes during the open",
   async ({ parent }) => {
-    if (process.platform !== "linux") return;
     const base = join(parent, "base");
     const outside = join(parent, "outside");
     const inner = join(base, "team");
@@ -91,4 +90,5 @@ fixture(
       }
     }
   },
+  ["linux"],
 );

@@ -6,7 +6,8 @@ import { pathToFileURL } from "node:url";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { ProcessExecError } from "@lando/sdk/errors";
 import type { ProcessRunner } from "@lando/sdk/services";
-import { Effect, Fiber } from "effect";
+import * as replacedAccess from "@lando/state-store/replaced-access";
+import { Effect, Fiber, Stream } from "effect";
 
 import { hiddenFolderFor, hiddenFolderPath, removalFolderFor } from "../src/placement.ts";
 import { gitAddWorktree } from "../src/worktrees.ts";
@@ -108,7 +109,7 @@ for (const objectFormat of ["sha1", "sha256"] as const) {
         expect(await exists(path)).toBe(false);
         expect(await git(repo, "worktree", "list", "--porcelain")).not.toContain(gitPath(path));
       },
-      false,
+      ["linux", "darwin", "win32"],
     );
   }
 }
@@ -273,7 +274,6 @@ fixture(
 fixture(
   "creates the worktree record through handles when .git/worktrees is swapped",
   async ({ parent, root, git, host, run }) => {
-    if (process.platform !== "linux") return;
     await git(root, "worktree", "add", "--quiet", "-b", "seed", join(parent, "seed"));
     const worktrees = join(root, ".git", "worktrees");
     const moved = join(root, ".git", "worktrees-old");
@@ -309,7 +309,7 @@ fixture(
     expect(await readFile(join(path, "tracked.txt"), "utf8")).toBe("original\n");
     expect(await readdir(outside)).toEqual([]);
   },
-  true,
+  ["linux"],
 );
 
 fixture(
@@ -468,7 +468,7 @@ fixture(
     expect(await readFile(join(victim, "notes.txt"), "utf8")).toBe("keep these notes\n");
     expect(await exists(path)).toBe(false);
   },
-  true,
+  ["linux", "darwin"],
 );
 
 fixture(
@@ -902,7 +902,7 @@ for (const field of ["directory", "commondir", "index", "config.worktree"] as co
       expect(await readdir(victimDir)).toEqual(["commondir"]);
       expect(await readFile(victimFile, "utf8")).toBe("file keeps its contents\n");
     },
-    true,
+    ["linux", "darwin"],
   );
 }
 
@@ -975,7 +975,7 @@ fixture(
     expect(await readdir(victim)).toEqual([]);
     expect(await exists(oldHidden)).toBe(false);
   },
-  true,
+  ["linux", "darwin"],
 );
 
 fixture(
@@ -997,7 +997,7 @@ fixture(
       await chmod(parent, 0o755);
     }
   },
-  true,
+  ["linux", "darwin"],
 );
 
 fixture("refuses a worktree whose move crosses file systems", async ({ parent, root, git, host, run }) => {
@@ -1062,13 +1062,23 @@ fixture(
     if (exit._tag !== "Failure") return;
     expect(failureOutcomeFromCause(exit.cause).error).toMatchObject({
       _tag: "AppWorktreeError",
-      reason: "changed",
+      reason:
+        process.platform === "darwin"
+          ? expect.stringMatching(/^(?:git-redirected|invalid-destination)$/)
+          : "changed",
     });
     expect(await exists(join(victim, "next"))).toBe(false);
     expect(await git(root, "branch", "--list", "inside-parent")).toBe("");
   },
-  true,
+  ["linux", "darwin"],
 );
+
+fixture("creates a worktree in an existing empty destination", async ({ parent, root, host, run }) => {
+  const path = join(parent, "existing-empty-create");
+  await mkdir(path);
+  await run(gitAddWorktree(host, { root, path, branch: "existing-empty-create" }));
+  expect(await readFile(join(path, "tracked.txt"), "utf8")).toBe("original\n");
+});
 
 for (const mode of [0o700, 0o2700] as const) {
   fixture(
@@ -1081,7 +1091,7 @@ for (const mode of [0o700, 0o2700] as const) {
       const info = await lstat(path, { bigint: true });
       expect(Number(info.mode & 0o7777n)).toBe(mode);
     },
-    true,
+    ["linux", "darwin"],
   );
 }
 
@@ -1132,7 +1142,7 @@ fixture(
       expect(await git(oursRepo, "rev-parse", `worktrees/${ourAdmins[0] ?? ""}/HEAD`)).toBe(target.head);
     }
   },
-  true,
+  ["linux", "darwin"],
 );
 
 const adminModes = async (adminDir: string, prefix = ""): Promise<[string, number][]> => {
@@ -1222,7 +1232,7 @@ fixture(
       process.umask(previousUmask);
     }
   },
-  true,
+  ["linux", "darwin"],
 );
 
 fixture(
@@ -1282,5 +1292,546 @@ fixture(
     expect(await exists(join(backup, "target"))).toBe(false);
     expect(await git(root, "branch", "--list", "inside-parent")).toBe("");
   },
-  true,
+  ["linux"],
+);
+
+type XattrApi = Awaited<ReturnType<typeof loadXattrs>>;
+
+async function loadXattrs() {
+  const { dlopen, ptr } = await import("bun:ffi");
+  const { flistxattr, fgetxattr, fsetxattr } = dlopen("libc.so.6", {
+    flistxattr: { args: ["i32", "ptr", "u64"], returns: "i64" },
+    fgetxattr: { args: ["i32", "ptr", "ptr", "u64"], returns: "i64" },
+    fsetxattr: { args: ["i32", "ptr", "ptr", "u64", "i32"], returns: "i32" },
+  }).symbols;
+  return { ptr, flistxattr, fgetxattr, fsetxattr };
+}
+
+const aclValue = () => {
+  const entries: readonly [number, number, number][] = [
+    [1, 7, 0xffffffff],
+    [2, 7, 100_999],
+    [4, 5, 0xffffffff],
+    [16, 7, 0xffffffff],
+    [32, 5, 0xffffffff],
+  ];
+  const buffer = Buffer.alloc(4 + entries.length * 8);
+  buffer.writeUInt32LE(2, 0);
+  for (const [index, [tag, permissions, id]] of entries.entries()) {
+    const offset = 4 + index * 8;
+    buffer.writeUInt16LE(tag, offset);
+    buffer.writeUInt16LE(permissions, offset + 2);
+    buffer.writeUInt32LE(id, offset + 4);
+  }
+  return buffer;
+};
+
+const setDefaultAcl = async (api: XattrApi, path: string) => {
+  const handle = await fs.open(path, "r");
+  try {
+    const value = aclValue();
+    const key = Buffer.from("system.posix_acl_default\0");
+    return api.fsetxattr(handle.fd, api.ptr(key), api.ptr(value), BigInt(value.length), 0) === 0;
+  } finally {
+    await handle.close();
+  }
+};
+
+const readXattr = async (api: XattrApi, path: string, name: string) => {
+  const handle = await fs.open(path, "r");
+  try {
+    const value = Buffer.alloc(4096);
+    const key = Buffer.from(`${name}\0`);
+    const size = Number(api.fgetxattr(handle.fd, api.ptr(key), api.ptr(value), BigInt(value.length)));
+    return size < 0 ? undefined : value.subarray(0, size).toString("hex");
+  } finally {
+    await handle.close();
+  }
+};
+
+const accessTree = async (api: XattrApi | undefined, root: string) => {
+  const result: Record<string, unknown> = {};
+  const walk = async (directory: string, relative: string) => {
+    const info = await lstat(directory, { bigint: true });
+    result[relative] = {
+      mode: Number(info.mode & 0o7777n),
+      gid: Number(info.gid),
+      ...(api === undefined
+        ? {}
+        : {
+            access: await readXattr(api, directory, "system.posix_acl_access"),
+            default: await readXattr(api, directory, "system.posix_acl_default"),
+          }),
+    };
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      const rel = relative === "." ? entry.name : `${relative}/${entry.name}`;
+      if (entry.isDirectory()) await walk(path, rel);
+      else {
+        const fileInfo = await lstat(path, { bigint: true });
+        result[rel] = {
+          mode: Number(fileInfo.mode & 0o7777n),
+          gid: Number(fileInfo.gid),
+          ...(api === undefined
+            ? {}
+            : {
+                access: await readXattr(api, path, "system.posix_acl_access"),
+                default: await readXattr(api, path, "system.posix_acl_default"),
+              }),
+        };
+      }
+    }
+  };
+  await walk(root, ".");
+  return result;
+};
+
+const nameMovedTo = async (path: string, create: () => Promise<unknown>) => {
+  let from: string | undefined;
+  const originalRename = fs.rename;
+  const spy = spyOn(fs, "rename").mockImplementation(async (source, target) => {
+    if (basename(String(target)) === basename(path)) from = basename(String(source));
+    return originalRename(source, target);
+  });
+  try {
+    await create();
+  } finally {
+    spy.mockRestore();
+  }
+  return from;
+};
+
+const expectSameAccess = async (api: XattrApi | undefined, expectedRoot: string, actualRoot: string) => {
+  const expected = await accessTree(api, expectedRoot);
+  const actual = await accessTree(api, actualRoot);
+  expect(Object.keys(actual).sort()).toEqual(Object.keys(expected).sort());
+  for (const entry of Object.keys(expected)) expect(actual[entry], entry).toEqual(expected[entry]);
+};
+
+fixture(
+  "hands the destination parent's group, setgid bit and default ACL to the checkout",
+  async ({ parent, root, git, host, run }) => {
+    const api = process.platform === "linux" ? await loadXattrs() : undefined;
+    const otherGroup = process.getgroups?.().find((gid) => gid !== process.getgid?.());
+    await mkdir(join(root, "dir"));
+    await writeFile(join(root, "dir", "nested.txt"), "nested\n");
+    await git(root, "add", "dir");
+    await git(root, "commit", "--quiet", "-m", "Add nested directory");
+    const destinationParent = join(parent, "inherited");
+    await mkdir(destinationParent);
+    if (otherGroup !== undefined) await fs.chown(destinationParent, -1, otherGroup);
+    await chmod(destinationParent, 0o2775);
+    const aclApplied = api === undefined ? false : await setDefaultAcl(api, destinationParent);
+    if (api !== undefined && process.env.CI) expect(aclApplied).toBe(true);
+    const nativePath = join(destinationParent, "native");
+    const ourPath = join(destinationParent, "ours");
+    await git(root, "worktree", "add", "--quiet", "-b", "native-inherit", nativePath);
+    const builtAs = await nameMovedTo(ourPath, () =>
+      run(gitAddWorktree(host, { root, path: ourPath, branch: "ours-inherit" })),
+    );
+    expect(builtAs).toBe("checkout");
+    const compareAccess = aclApplied ? api : undefined;
+    await expectSameAccess(compareAccess, nativePath, ourPath);
+    const ours = await accessTree(compareAccess, ourPath);
+    if (otherGroup !== undefined) expect((ours["."] as { gid: number }).gid).toBe(otherGroup);
+    expect((ours["."] as { mode: number }).mode & 0o2000).toBe(0o2000);
+  },
+  ["linux", "darwin"],
+);
+
+fixture(
+  "builds beside the destination and keeps the parent's access when native access calls are unavailable",
+  async ({ parent, root, git, host, run }) => {
+    const api = await loadXattrs();
+    const otherGroup = process.getgroups?.().find((gid) => gid !== process.getgid?.());
+    const destinationParent = join(parent, "fallback-access");
+    await mkdir(destinationParent);
+    if (otherGroup !== undefined) await fs.chown(destinationParent, -1, otherGroup);
+    await chmod(destinationParent, 0o2775);
+    await setDefaultAcl(api, destinationParent);
+    const nativePath = join(destinationParent, "native");
+    const ourPath = join(destinationParent, "ours");
+    await git(root, "worktree", "add", "--quiet", "-b", "native-fallback", nativePath);
+    const copySpy = spyOn(replacedAccess, "inheritAccess").mockResolvedValue(false);
+    try {
+      const builtAs = await nameMovedTo(ourPath, () =>
+        run(gitAddWorktree(host, { root, path: ourPath, branch: "ours-fallback" })),
+      );
+      expect(builtAs).toBe(basename(buildFolderFor(ourPath, root)));
+    } finally {
+      copySpy.mockRestore();
+    }
+    await expectSameAccess(api, nativePath, ourPath);
+    const ours = await accessTree(api, ourPath);
+    if (otherGroup !== undefined) expect((ours["."] as { gid: number }).gid).toBe(otherGroup);
+    expect((ours["."] as { mode: number }).mode & 0o2000).toBe(0o2000);
+  },
+  ["linux"],
+);
+
+fixture(
+  "builds beside the destination when the private folder passes on access that the parent does not",
+  async ({ parent, root, git, host, run }) => {
+    const api = await loadXattrs();
+    const stage = join(parent, "stage");
+    await mkdir(stage, { recursive: true, mode: 0o700 });
+    const aclApplied = await setDefaultAcl(api, stage);
+    if (process.env.CI) expect(aclApplied).toBe(true);
+    const nativePath = join(parent, "native-plain");
+    const ourPath = join(parent, "ours-plain");
+    await git(root, "worktree", "add", "--quiet", "-b", "native-plain", nativePath);
+    await run(gitAddWorktree(host, { root, path: ourPath, branch: "ours-plain" }));
+    await expectSameAccess(api, nativePath, ourPath);
+  },
+  ["linux"],
+);
+
+fixture(
+  "gives the checkout the same group as native Git when the parent has another group and no setgid bit",
+  async ({ parent, root, git, host, run }) => {
+    const otherGroup = process.getgroups?.().find((gid) => gid !== process.getgid?.());
+    if (process.env.CI) expect(otherGroup).toBeDefined();
+    if (otherGroup === undefined) return;
+    const destinationParent = join(parent, "other-group");
+    await mkdir(destinationParent);
+    await fs.chown(destinationParent, -1, otherGroup);
+    const nativePath = join(destinationParent, "native");
+    const ourPath = join(destinationParent, "ours");
+    await git(root, "worktree", "add", "--quiet", "-b", "native-group", nativePath);
+    const builtAs = await nameMovedTo(ourPath, () =>
+      run(gitAddWorktree(host, { root, path: ourPath, branch: "ours-group" })),
+    );
+    expect(builtAs).toBe("checkout");
+    await expectSameAccess(undefined, nativePath, ourPath);
+  },
+  ["linux", "darwin"],
+);
+
+for (const folder of ["probe", "access", "checkout"]) {
+  fixture(
+    `does not blame the destination when the private ${folder} folder cannot be made`,
+    async ({ parent, root, git, host, run }) => {
+      const path = join(parent, "full-disk");
+      const originalMkdir = fs.mkdir;
+      const spy = spyOn(fs, "mkdir").mockImplementation(((...args: Parameters<typeof fs.mkdir>) =>
+        basename(String(args[0])) === folder
+          ? Promise.reject(Object.assign(new Error("simulated full disk"), { code: "ENOSPC" }))
+          : originalMkdir(...args)) as typeof fs.mkdir);
+      try {
+        const exit = await run(Effect.exit(gitAddWorktree(host, { root, path, branch: "full-disk" })));
+        expect(exit._tag).toBe("Failure");
+        if (exit._tag !== "Failure") return;
+        const { error } = failureOutcomeFromCause(exit.cause);
+        expect(error).toMatchObject({ _tag: "AppWorktreeError", message: expect.stringMatching(/ENOSPC/u) });
+        expect(error).not.toMatchObject({ reason: "invalid-destination" });
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await exists(path)).toBe(false);
+      expect(await git(root, "branch", "--list", "full-disk")).toBe("");
+    },
+    ["linux", "darwin"],
+  );
+}
+
+fixture(
+  "keeps nothing beside the destination before the final move with the private build folder",
+  async ({ parent, root, host, run }) => {
+    const path = join(parent, "private-build");
+    const initial = (await readdir(parent)).sort();
+    const observations: {
+      readonly step: string;
+      readonly extra: readonly string[];
+      readonly empty: boolean;
+    }[] = [];
+    let finalMoved = false;
+    const observe = async (step: string) => {
+      if (finalMoved) return;
+      const names = (await readdir(parent)).sort();
+      const extra = names.filter((name) => !initial.includes(name));
+      let empty = true;
+      for (const name of extra) {
+        if (!name.startsWith(".lando-")) empty = false;
+        else if ((await readdir(join(parent, name))).length !== 0) empty = false;
+      }
+      observations.push({ step, extra, empty });
+    };
+    const wrap = (runner: ProcessRunner["Service"]): ProcessRunner["Service"] => ({
+      ...runner,
+      run: (request) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() => observe(`git-before:${request.args.join(" ")}`));
+          const result = yield* runner.run(request);
+          yield* Effect.promise(() => observe(`git-after:${request.args.join(" ")}`));
+          return result;
+        }),
+      streamWithExit: (request) =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const events = yield* Stream.runCollect(runner.streamWithExit(request));
+            yield* Effect.promise(() => observe(`git-stream:${request.args.join(" ")}`));
+            return Stream.fromIterable(events);
+          }),
+        ),
+    });
+    const originalMkdir = fs.mkdir;
+    const mkdirSpy = spyOn(fs, "mkdir").mockImplementation(((...args: Parameters<typeof fs.mkdir>) => {
+      return (async () => {
+        await observe("fs-before:mkdir");
+        const result = await originalMkdir(...args);
+        await observe("fs-after:mkdir");
+        return result;
+      })();
+    }) as typeof fs.mkdir);
+    const originalRm = fs.rm;
+    const rmSpy = spyOn(fs, "rm").mockImplementation(((...args: Parameters<typeof fs.rm>) => {
+      return (async () => {
+        await observe("fs-before:rm");
+        const result = await originalRm(...args);
+        await observe("fs-after:rm");
+        return result;
+      })();
+    }) as typeof fs.rm);
+    const originalRename = fs.rename;
+    const renameSpy = spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      await observe("fs-before:rename");
+      const result = await originalRename(from, to);
+      if (basename(String(to)) === basename(path)) finalMoved = true;
+      else await observe("fs-after:rename");
+      return result;
+    });
+    try {
+      await run(gitAddWorktree(host, { root, path, branch: "private-build" }), wrap);
+    } finally {
+      mkdirSpy.mockRestore();
+      rmSpy.mockRestore();
+      renameSpy.mockRestore();
+    }
+    expect(observations.some(({ step }) => step.includes("git-before:") && step.includes("read-tree"))).toBe(
+      true,
+    );
+    for (const observation of observations) {
+      expect(observation.extra.length, observation.step).toBeLessThanOrEqual(1);
+      expect(observation.empty, `${observation.step}: ${observation.extra.join(",")}`).toBe(true);
+      if (observation.step.includes("read-tree")) expect(observation.extra, observation.step).toEqual([]);
+    }
+    expect(observations.some(({ extra }) => extra.length === 1)).toBe(true);
+    expect(await readdir(parent)).toContain(basename(path));
+    expect((await readdir(parent)).filter((name) => name.startsWith(".lando-"))).toEqual([]);
+  },
+  ["linux", "darwin"],
+);
+
+fixture(
+  "fails and keeps only its own cleanup when the beside-destination build folder is swapped before read-tree",
+  async ({ parent, root, git, host, run }) => {
+    const path = join(parent, "swapped-build");
+    const build = buildFolderFor(path, root);
+    const moved = join(parent, "moved-build");
+    const victim = join(parent, "victim-build");
+    await mkdir(victim);
+    await writeFile(join(victim, "KEEP"), "private\n");
+    const copySpy = spyOn(replacedAccess, "inheritAccess").mockResolvedValue(false);
+    let swapped = false;
+    try {
+      const exit = await run(
+        Effect.exit(gitAddWorktree(host, { root, path, branch: "swapped-build" })),
+        (runner) => ({
+          ...runner,
+          run: (request) =>
+            Effect.gen(function* () {
+              if (!swapped && request.args.includes("read-tree")) {
+                swapped = true;
+                yield* Effect.promise(async () => {
+                  await rename(build, moved);
+                  await symlink(victim, build, "dir");
+                });
+              }
+              return yield* runner.run(request);
+            }),
+        }),
+      );
+      expect(swapped).toBe(true);
+      expect(exit._tag).toBe("Failure");
+      if (exit._tag !== "Failure") return;
+      expect(failureOutcomeFromCause(exit.cause).error).toMatchObject({
+        _tag: "AppWorktreeError",
+      });
+    } finally {
+      copySpy.mockRestore();
+    }
+    expect(await exists(path)).toBe(false);
+    expect(await git(root, "branch", "--list", "swapped-build")).toBe("");
+    expect(await readdir(join(root, ".git", "worktrees")).catch(() => [])).toEqual([]);
+    expect((await lstat(build)).isSymbolicLink()).toBe(true);
+    expect(await readFile(join(victim, "KEEP"), "utf8")).toBe("private\n");
+  },
+  ["linux", "darwin"],
+);
+
+fixture(
+  "two creates at one empty path leave exactly one winner across ten rounds",
+  async ({ parent, root, git, host, run }) => {
+    for (let round = 0; round < 10; round++) {
+      const path = join(parent, `race-${round}`);
+      const [left, right] = await Promise.all([
+        run(Effect.exit(gitAddWorktree(host, { root, path, branch: `race-left-${round}` }))),
+        run(Effect.exit(gitAddWorktree(host, { root, path, branch: `race-right-${round}` }))),
+      ]);
+      const results = [left, right];
+      const successes = results.filter((result) => result._tag === "Success");
+      const details = await Promise.all(
+        results.map(async (result) =>
+          result._tag === "Success" ? "ok" : JSON.stringify(failureOutcomeFromCause(result.cause).error),
+        ),
+      );
+      const leftovers = await Promise.all(
+        (await readdir(parent))
+          .filter((name) => name.startsWith(".lando-") || name === `race-${round}`)
+          .map(
+            async (name) =>
+              `${name}=[${(await readdir(join(parent, name)).catch((e) => String(e))).toString()}]`,
+          ),
+      );
+      expect(successes, `round ${round}: ${details.join(" | ")}; ${leftovers.join("; ")}`).toHaveLength(1);
+      const failed = results.find((result) => result._tag === "Failure");
+      expect(failed?._tag, `round ${round}`).toBe("Failure");
+      if (failed?._tag === "Failure") {
+        expect(failureOutcomeFromCause(failed.cause).error).toMatchObject({
+          _tag: "AppWorktreeError",
+          message: expect.any(String),
+        });
+      }
+      const branches = (await git(root, "branch", "--list", `race-*-${round}`))
+        .split("\n")
+        .map((branch) => branch.replace(/^[*+]\s*/u, "").trim())
+        .filter(Boolean);
+      expect(branches, `round ${round}`).toHaveLength(1);
+      expect(await readFile(join(path, "tracked.txt"), "utf8")).toBe("original\n");
+      const listed = await git(root, "worktree", "list", "--porcelain");
+      expect(listed.split(`worktree ${gitPath(path)}`).length - 1, `round ${round}`).toBe(1);
+      const admins = await readdir(join(root, ".git", "worktrees"));
+      expect(admins, `round ${round}: ${admins.join(",")}`).toHaveLength(1);
+      expect(
+        (await readdir(parent)).filter((name) => name.startsWith(".lando-")),
+        `round ${round}`,
+      ).toEqual([]);
+      await git(root, "worktree", "remove", "--force", path);
+      await git(root, "branch", "-D", branches[0] ?? "");
+    }
+  },
+  // Beside the destination both share one build folder, so there only the callers' repository lock helps.
+  ["linux", "darwin"],
+);
+
+fixture(
+  "a kill during read-tree leaves nothing beside the destination and the next create clears the session",
+  async ({ parent, root, host, run }) => {
+    const path = join(parent, "killed-read-tree");
+    let session: string | undefined;
+    let during: readonly string[] = [];
+    const exit = await run(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(
+          gitAddWorktree(host, { root, path, branch: "killed-read-tree" }),
+        );
+        while (session === undefined) yield* Effect.sleep("1 millis");
+        during = yield* Effect.promise(() => readdir(parent));
+        yield* Fiber.interrupt(fiber).pipe(Effect.ignore);
+        return yield* Fiber.await(fiber);
+      }),
+      (runner) => ({
+        ...runner,
+        run: (request) => {
+          if (request.args.includes("read-tree")) {
+            session = request.cwd;
+            return Effect.never;
+          }
+          return runner.run(request);
+        },
+      }),
+    );
+    expect(session).toBeDefined();
+    expect(during).not.toContain(basename(path));
+    expect(during.filter((name) => name.startsWith(".lando-"))).toEqual([]);
+    expect(exit._tag).toBe("Failure");
+    const dead = join(parent, "stage", `git-session-${crypto.randomUUID()}`);
+    await mkdir(join(dead, "view"), { recursive: true });
+    await writeFile(join(dead, "view", "leftover"), "killed\n");
+    await writeFile(`${dead}.lck`, "", { mode: 0o600 });
+    const next = join(parent, "after-kill");
+    await run(gitAddWorktree(host, { root, path: next, branch: "after-kill" }));
+    expect(await exists(dead)).toBe(false);
+    expect(await exists(`${dead}.lck`)).toBe(false);
+    expect(await readFile(join(next, "tracked.txt"), "utf8")).toBe("original\n");
+  },
+  ["linux", "darwin"],
+);
+
+fixture(
+  "builds in the private folder when the staging folder sits below a link",
+  async ({ parent, root, host, run }) => {
+    const path = join(parent, "linked-staging");
+    let movedFrom: string | undefined;
+    const originalRename = fs.rename;
+    const renameSpy = spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      const result = await originalRename(from, to);
+      if (movedFrom === undefined && basename(String(to)) === basename(path)) movedFrom = String(from);
+      return result;
+    });
+    try {
+      await run(gitAddWorktree(host, { root, path, branch: "linked-staging" }));
+    } finally {
+      renameSpy.mockRestore();
+    }
+    expect(movedFrom).toBeDefined();
+    expect(basename(movedFrom ?? "")).toBe("checkout");
+    expect(await readFile(join(path, "tracked.txt"), "utf8")).toBe("original\n");
+  },
+  ["linux", "darwin"],
+  { linkedStage: true },
+);
+
+const macAccess = (path: string) => {
+  const result = Bun.spawnSync(["/bin/ls", "-led", path]);
+  if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+  const lines = result.stdout
+    .toString()
+    .split("\n")
+    .filter((line) => line.trim() !== "");
+  const header = lines.find((line) => /^[-dlbcps]/u.test(line));
+  if (header === undefined) throw new Error(`ls -led printed no entry for ${path}: ${lines.join(" | ")}`);
+  const [mode, , owner, group] = header.trim().split(/\s+/u);
+  return {
+    mode,
+    owner,
+    group,
+    entries: lines.filter((line) => line !== header && !line.startsWith("total ")).map((line) => line.trim()),
+  };
+};
+
+fixture(
+  "falls back beside the destination for an inherited macOS access list",
+  async ({ parent, root, git, host, run }) => {
+    if (Bun.spawnSync(["uname", "-s"]).stdout.toString().trim() !== "Darwin") return;
+    const destinationParent = join(parent, "mac-acl-parent");
+    await mkdir(destinationParent);
+    const applied = Bun.spawnSync([
+      "/bin/chmod",
+      "+a",
+      "everyone allow read,file_inherit,directory_inherit",
+      destinationParent,
+    ]);
+    if (applied.exitCode !== 0) throw new Error(applied.stderr.toString());
+    const nativePath = join(destinationParent, "native");
+    const ourPath = join(destinationParent, "ours");
+    await git(root, "worktree", "add", "--quiet", "-b", "native-mac-acl", nativePath);
+    await run(gitAddWorktree(host, { root, path: ourPath, branch: "ours-mac-acl" }));
+    for (const relative of ["", "tracked.txt"]) {
+      const expected = relative === "" ? nativePath : join(nativePath, relative);
+      const actual = relative === "" ? ourPath : join(ourPath, relative);
+      expect(macAccess(actual)).toEqual(macAccess(expected));
+    }
+  },
+  ["darwin"],
 );

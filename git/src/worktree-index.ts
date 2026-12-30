@@ -104,7 +104,7 @@ const setMtimeNoLater = Effect.fnUntraced(function* (path: string, original: big
 
 const copyIndexFile = Effect.fnUntraced(function* (source: string, target: string) {
   const info = yield* gitFs(() => optionalStat(source), "Could not inspect the Git index.");
-  if (info === undefined || !info.isFile()) return false;
+  if (info === undefined) return false;
   if (!(yield* copyRegular(source, target))) return false;
   if (info.mtimeNs > 0n) yield* setMtimeNoLater(target, info.mtimeNs);
   return true;

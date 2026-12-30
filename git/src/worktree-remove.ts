@@ -348,13 +348,14 @@ const acquireOwned = (opened: Effect.Effect<OwnedDirectory, GitRepositoryError>)
   Effect.acquireRelease(opened, (directory) => directory.close);
 const acquireDirectory = (path: string) => acquireOwned(openOwnedDirectory(path));
 
-const removeForced = (record: RemovalTarget) =>
+const removeForced = (target: GitWorktree, reviewed: WorktreeIncarnation, record: RemovalTarget) =>
   Effect.scoped(
     Effect.gen(function* () {
       const parent = yield* acquireDirectory(dirname(record.path));
       const worktrees = yield* acquireDirectory(join(record.commonDir, "worktrees"));
       const recordId = basename(record.gitDir);
       const recordDir = yield* acquireOwned(worktrees.openDirectory(recordId));
+      yield* verifyWorktreeIncarnationAt(target, reviewed, record.gitDir);
       const folder = yield* parent.remove(basename(record.path)).pipe(Effect.result);
       // Like Git, drop the record even when some files cannot be deleted. The next destroy would refuse it as stale.
       const registration = yield* recordDir
@@ -383,11 +384,11 @@ const runRemove = Effect.fnUntraced(function* (
   input: RemoveWorktree & { readonly reviewed: WorktreeIncarnation },
 ) {
   const record = yield* withRemovalFailures(input.target.path, findRemovable(host, input));
-  yield* verifyWorktreeIncarnationAt(input.target, input.reviewed, record.gitDir);
   if (record.force) {
-    yield* Effect.uninterruptible(removeForced(record));
+    yield* Effect.uninterruptible(removeForced(input.target, input.reviewed, record));
     return;
   }
+  yield* verifyWorktreeIncarnationAt(input.target, input.reviewed, record.gitDir);
   const before = yield* snapshotRemoval(record.path, record.gitDir);
   yield* withRemovalFailures(input.target.path, inspectRemovable(host, input, record));
   const hidden = removalFolderFor(record.path, record.records, record.commonDir);
@@ -407,6 +408,7 @@ const runRemove = Effect.fnUntraced(function* (
         const recordDir = yield* acquireOwned(worktrees.openDirectory(recordId));
         if ((yield* foldersParent.stat(hiddenName)) !== undefined)
           return yield* Effect.fail(keptFiles(record.path, hidden));
+        yield* clearBuildFolder(record.path, foldersParent, buildName, build);
         const moved = yield* checkoutParent
           .move(pathName, foldersParent, hiddenName)
           .pipe(
@@ -439,7 +441,6 @@ const runRemove = Effect.fnUntraced(function* (
                   return yield* worktreeFilesDirty(record.path);
               }),
             );
-            yield* clearBuildFolder(record.path, foldersParent, buildName, build);
             const movedBuild = yield* foldersParent.move(hiddenName, foldersParent, buildName);
             if (movedBuild !== "moved")
               return yield* Effect.fail(

@@ -1,5 +1,5 @@
 import { test } from "bun:test";
-import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import { ProcessRunner } from "@lando/sdk/services";
@@ -24,8 +24,15 @@ type Fixture = {
   ) => Promise<A>;
 };
 
-export const worktreeFixture = (name: string, body: (fixture: Fixture) => Promise<void>, unixOnly = false) =>
-  test.skipIf(Bun.which("git") === null || (unixOnly && process.platform === "win32"))(name, async () => {
+export const worktreeFixture = (
+  name: string,
+  body: (fixture: Fixture) => Promise<void>,
+  platforms?: readonly NodeJS.Platform[],
+  options?: { readonly linkedStage?: boolean },
+) =>
+  test.skipIf(
+    Bun.which("git") === null || (platforms !== undefined && !platforms.includes(process.platform)),
+  )(name, async () => {
     const parent = await realpath(await mkdtemp(join(tmpdir(), "lando-worktree-")));
     try {
       const root = join(parent, "repo");
@@ -69,12 +76,19 @@ export const worktreeFixture = (name: string, body: (fixture: Fixture) => Promis
         stream: (request) => active.current.stream(request),
         streamWithExit: (request) => active.current.streamWithExit(request),
       };
+      let stagingDirectory = join(parent, "stage");
+      if (options?.linkedStage === true) {
+        const linked = join(parent, "linked-stage");
+        await mkdir(join(parent, "linked-stage-target"));
+        await symlink(join(parent, "linked-stage-target"), linked, "dir");
+        stagingDirectory = join(linked, "stage");
+      }
       const inertHost = await Effect.runPromise(
         Effect.flatMap(PrivateFileAccessService, (privateFileAccess) =>
           makeInertGitHost({
             runner: facade,
             environment: host,
-            stagingDirectory: join(parent, "stage"),
+            stagingDirectory,
             privateFileAccess,
           }),
         ).pipe(Effect.provide(PrivateFileAccessService.layer)),

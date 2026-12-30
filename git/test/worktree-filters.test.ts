@@ -48,7 +48,7 @@ fixture(
     const data = await run(gitAddWorktree(host, { root, path: join(parent, "data"), branch: "data" }));
     expect(data.checkoutFilters).toBe("matched");
   },
-  true,
+  ["linux", "darwin"],
 );
 
 fixture(

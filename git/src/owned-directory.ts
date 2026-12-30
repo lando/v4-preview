@@ -14,6 +14,7 @@ import {
 import { join, resolve } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { isErrnoCode } from "@lando/sdk/errno";
+import { inheritAccess } from "@lando/state-store/replaced-access";
 import { Effect } from "effect";
 import { copyRegular } from "./git-view.ts";
 import { gitFs } from "./inert-git.ts";
@@ -92,7 +93,7 @@ const handleIdentity = (handle: FileHandle, display: string) =>
     async () => {
       const info = await handle.stat({ bigint: true });
       if (!info.isDirectory()) throw replaced(display);
-      return directoryIdentityOf(info);
+      return { identity: directoryIdentityOf(info), mode: info.mode, gid: Number(info.gid) };
     },
     "Could not verify the folder.",
     "git-redirected",
@@ -136,6 +137,8 @@ const writeData = (path: string, data: Parameters<typeof writeFile>[1], mode: nu
 
 export type OwnedDirectory = {
   readonly path: string;
+  readonly identity: DirectoryIdentity;
+  readonly access: { readonly fd: number; readonly mode: bigint; readonly gid: number };
   readonly isCurrent: Effect.Effect<boolean>;
   /** A path that reaches `name` through this verified folder for one step only. */
   readonly childPath: (name: string) => Effect.Effect<string, GitRepositoryError>;
@@ -155,6 +158,7 @@ export type OwnedDirectory = {
     targetName: string,
   ) => Effect.Effect<FolderMove, GitRepositoryError>;
   readonly setMode: (mode: number) => Effect.Effect<void, GitRepositoryError>;
+  readonly inheritAccess: (parent: OwnedDirectory) => Effect.Effect<boolean, GitRepositoryError>;
   readonly writeFile: (
     name: string,
     data: Parameters<typeof writeFile>[1],
@@ -173,19 +177,21 @@ export type OwnedDirectory = {
 const adoptChild = (path: string, name: string, childHandle: FileHandle) =>
   Effect.gen(function* () {
     const child = join(path, name);
-    const childIdentity = yield* handleIdentity(childHandle, child);
+    const { identity, mode, gid } = yield* handleIdentity(childHandle, child);
     if (process.platform !== "linux") {
       const current = yield* currentIdentity(child);
-      if (current === undefined || !sameDirectoryIdentity(current, childIdentity))
+      if (current === undefined || !sameDirectoryIdentity(current, identity))
         return yield* Effect.fail(replaced(child));
     }
-    return makeOwnedDirectory(child, childHandle, childIdentity);
+    return makeOwnedDirectory(child, childHandle, identity, mode, gid);
   }).pipe(Effect.onError(() => Effect.promise(() => childHandle.close()).pipe(Effect.ignore)));
 
 const makeOwnedDirectory = (
   path: string,
   handle: FileHandle,
   identity: DirectoryIdentity,
+  mode: bigint,
+  gid: number,
 ): OwnedDirectory => {
   let closed = false;
   const writePath = Effect.fnUntraced(function* (name: string) {
@@ -201,6 +207,8 @@ const makeOwnedDirectory = (
   );
   const directory: OwnedDirectory = {
     path,
+    identity,
+    access: { fd: handle.fd, mode, gid },
     isCurrent,
     childPath: writePath,
     stat: (name) =>
@@ -304,13 +312,17 @@ const makeOwnedDirectory = (
         }),
       ),
     setMode: (mode) =>
-      ownedFs(
-        [path],
-        async () => {
-          await handle.chmod(mode);
-        },
-        "Could not keep the worktree destination's mode.",
-      ),
+      process.platform === "win32"
+        ? Effect.void
+        : ownedFs(
+            [path],
+            async () => {
+              await handle.chmod(mode);
+            },
+            "Could not keep the worktree destination's mode.",
+          ),
+    inheritAccess: (parent) =>
+      ownedFs([path], () => inheritAccess(parent.access, handle), "Could not inherit access."),
     writeFile: (name, data, mode) =>
       Effect.uninterruptible(
         Effect.flatMap(writePath(name), (target) => writeData(target, data, mode, join(path, name))),
@@ -366,7 +378,7 @@ const makeOwnedDirectory = (
 export const openOwnedDirectory = Effect.fnUntraced(function* (path: string) {
   const handle = yield* openHandle(path);
   const setup = Effect.gen(function* () {
-    const identity = yield* handleIdentity(handle, path);
+    const { identity, mode, gid } = yield* handleIdentity(handle, path);
     // Only the open handle can say where it points: a swapped folder can change between two steps by path.
     const physical = yield* ownedFs(
       [path],
@@ -379,7 +391,7 @@ export const openOwnedDirectory = Effect.fnUntraced(function* (path: string) {
     const current = yield* currentIdentity(path);
     if (current === undefined || !sameDirectoryIdentity(current, identity))
       return yield* Effect.fail(replaced(path));
-    return makeOwnedDirectory(path, handle, identity);
+    return makeOwnedDirectory(path, handle, identity, mode, gid);
   });
   return yield* setup.pipe(Effect.onError(() => Effect.promise(() => handle.close()).pipe(Effect.ignore)));
 });

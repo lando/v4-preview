@@ -1,6 +1,8 @@
 import { expect } from "bun:test";
-import { lstat, mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { inspectGitWorktree } from "../src/worktree-inspection.ts";
+import { pinGitWorktree } from "../src/worktree-pin.ts";
 import { gitHeadInfo, gitLocalIgnored } from "../src/worktrees.ts";
 import { worktreeFixture as fixture } from "./worktree-fixture.ts";
 
@@ -186,5 +188,31 @@ fixture(
     await utimes(index, past, past);
     expect(await run(gitHeadInfo(host, root))).toEqual({ head, branch: "trunk", dirty: true });
   },
-  true,
+  ["linux", "darwin"],
 );
+
+for (const kind of ["index", "sharedindex"] as const) {
+  fixture(
+    `refuses a redirected ${kind} for inspection and head info`,
+    async ({ root, git, host, run }) => {
+      if (kind === "sharedindex") {
+        await git(root, "update-index", "--split-index");
+        await git(root, "status", "--porcelain");
+      }
+      const gitDir = join(root, ".git");
+      const file =
+        kind === "index"
+          ? join(gitDir, "index")
+          : join(gitDir, (await readdir(gitDir)).find((name) => name.startsWith("sharedindex.")) ?? "");
+      const victim = `${file}.target`;
+      await rename(file, victim);
+      await symlink(victim, file, "file");
+      const pin = await run(pinGitWorktree(host, root));
+      expect(await run(gitHeadInfo(host, root))).toBeUndefined();
+      await expect(run(inspectGitWorktree(host, pin))).rejects.toMatchObject({
+        reason: "git-redirected",
+      });
+    },
+    ["linux", "darwin"],
+  );
+}

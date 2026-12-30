@@ -135,5 +135,5 @@ fixture(
     expect(existsSync(path)).toBe(false);
     expect(existsSync(marker) ? readFileSync(marker, "utf8") : "").toBe("");
   },
-  true,
+  ["linux", "darwin"],
 );

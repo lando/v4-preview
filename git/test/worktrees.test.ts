@@ -96,7 +96,7 @@ fixture(
       { path, head, main: false, locked: true },
     ]);
   },
-  true,
+  ["linux", "darwin"],
 );
 
 fixture(
@@ -125,7 +125,7 @@ fixture(
     expect(await Bun.file(marker).exists()).toBe(false);
     expect(await readFile(join(root, ".git", "config"))).toEqual(config);
   },
-  true,
+  ["linux", "darwin"],
 );
 
 fixture(
@@ -148,7 +148,7 @@ fixture(
     expect(await readFile(join(occupied, "note"), "utf8")).toBe("preserve me");
     expect(await git(root, "branch", "--list", "unused")).toBe("");
   },
-  true,
+  ["linux", "darwin"],
 );
 
 fixture(
@@ -243,5 +243,5 @@ fixture(
     await expect(run(gitRemoveWorktree(host, input))).rejects.toMatchObject({ reason: "changed" });
     expect(await readFile(join(path, "tracked.txt"), "utf8")).toBe("original\n");
   },
-  true,
+  ["linux", "darwin"],
 );

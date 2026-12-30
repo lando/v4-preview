@@ -4,6 +4,7 @@ import { exists, readdir, realpath, rename, rm } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { destroyAppWorktree, listAppWorktrees } from "@lando/engine/operations/app-worktree";
 import { advanceProvision } from "@lando/engine/testing/state-store";
+import { composeFileContent } from "@lando/managed-file/marker";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { type ConfirmSpec, EventService, HostEnvironment, InteractionService } from "@lando/sdk/services";
 import { withAdvisoryLockUsing } from "@lando/state-store/lock";
@@ -15,6 +16,16 @@ import { CliInvocation } from "../../src/runtime/invocation-context.ts";
 import { makeTestInteractionService } from "../../src/testing/interaction.ts";
 import { atApp, storageTestApp } from "../_support/storage-reset-cli.ts";
 import { prepareLinkedWorktree } from "./fixtures/recovery-refusals.ts";
+
+const writeWorktreeLocal = async (root: string, name: string) => {
+  const content = composeFileContent(
+    "landofile",
+    "isolation",
+    `name: ${name}\nx-lando-worktree:\n  slug: feature\n  hostnames: []\n  ports: []\n`,
+    { owner: "lando-worktree", includeDigest: true },
+  );
+  await Bun.write(join(root, ".lando.local.yml"), content);
+};
 
 const landofile = `name: feature
 services:
@@ -228,8 +239,20 @@ test("worktree destroy recovers a stranded folder before confirmation and under 
               ).pipe(Effect.result),
             );
             yield* Deferred.await(lockedSignal);
-            const destroyFiber = yield* Effect.forkChild(destroy({ yes: true }));
-            yield* Effect.sleep("150 millis");
+            const waiting = yield* Deferred.make<void>();
+            const events = yield* EventService;
+            const destroyFiber = yield* Effect.forkChild(
+              destroy({ yes: true }).pipe(
+                Effect.provideService(EventService, {
+                  ...events,
+                  publish: (event) =>
+                    event._tag === "lock.wait"
+                      ? Deferred.succeed(waiting, undefined).pipe(Effect.andThen(events.publish(event)))
+                      : events.publish(event),
+                }),
+              ),
+            );
+            yield* Deferred.await(waiting);
             const held = {
               pathExists: yield* Effect.promise(() => exists(linked)),
               hiddenExists: yield* Effect.promise(() => exists(hiddenPath)),
@@ -273,3 +296,81 @@ test("worktree destroy recovers a stranded folder before confirmation and under 
   expect(outcome.linkedExists).toBe(false);
   expect(outcome.hiddenExists).toBe(false);
 }, 30_000);
+
+test.each(["feature", "feature-app"] as const)(
+  "worktree destroy recovers a stranded folder selected by %s",
+  async (name) => {
+    const outcome = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const source = yield* storageTestApp;
+          const plainLandofile =
+            "name: feature\nservices:\n  web:\n    type: compose\n    image: alpine\n    volumes: [/data]\n";
+          const { linked, worktree } = yield* Effect.promise(async () =>
+            prepareLinkedWorktree(source, await realpath(source.root), plainLandofile),
+          );
+          yield* Effect.promise(async () => {
+            await writeWorktreeLocal(linked, "feature-app");
+            await fs.mkdir(join(worktree.root, ".git", "info"), { recursive: true });
+            await fs.appendFile(join(worktree.root, ".git", "info", "exclude"), ".lando.local.yml\n");
+          });
+          yield* Effect.promise(() => rm(join(linked, "uncommitted.txt")));
+          const parent = yield* Effect.promise(() => realpath(dirname(linked)));
+          let hidden: string | undefined;
+          const destroy = (target: string) =>
+            worktreeDestroySpec
+              .run(
+                compiledCommandInputFromArgv(worktreeDestroySpec.id, [
+                  target,
+                  "--remove-git-worktree",
+                  "--yes",
+                ]),
+              )
+              .pipe(
+                Effect.updateService(CliInvocation, (invocation) => ({
+                  ...invocation,
+                  env: worktree.host.env,
+                })),
+                Effect.provideService(HostEnvironment, { ...process.env, ...worktree.host.env }),
+                Effect.result,
+              );
+          const originalRename = fs.rename;
+          const renameSpy = spyOn(fs, "rename").mockImplementation(async (from, to) => {
+            const result = await originalRename(from, to);
+            if (hidden === undefined && basename(String(from)) === basename(linked)) {
+              hidden = join(parent, basename(String(to)));
+              throw Object.assign(new Error("simulated kill after move"), { code: "EIO" });
+            }
+            return result;
+          });
+          let first: Effect.Success<ReturnType<typeof destroy>>;
+          try {
+            first = yield* atApp(worktree, destroy(linked));
+          } finally {
+            renameSpy.mockRestore();
+          }
+          if (hidden === undefined) throw new Error("The removal folder was not found.");
+          const hiddenPath = hidden;
+          const stranded = {
+            pathExists: yield* Effect.promise(() => exists(linked)),
+            hiddenExists: yield* Effect.promise(() => exists(hiddenPath)),
+          };
+          const retried = yield* atApp(worktree, destroy(name));
+          return {
+            first,
+            stranded,
+            retried,
+            linkedExists: yield* Effect.promise(() => exists(linked)),
+            hiddenExists: yield* Effect.promise(() => exists(hiddenPath)),
+          };
+        }),
+      ),
+    );
+    expect(outcome.first).toMatchObject({ _tag: "Failure" });
+    expect(outcome.stranded).toEqual({ pathExists: false, hiddenExists: true });
+    expect(outcome.retried).toMatchObject({ _tag: "Success" });
+    expect(outcome.linkedExists).toBe(false);
+    expect(outcome.hiddenExists).toBe(false);
+  },
+  30_000,
+);

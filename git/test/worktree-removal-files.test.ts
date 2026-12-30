@@ -165,7 +165,7 @@ worktreeFixture(
     await expect(run(gitRemoveWorktree(host, input))).rejects.toMatchObject({ reason: "dirty" });
     expect(await readFile(join(path, ".lando.local.yml"), "utf8")).toBe("name: user\n");
   },
-  true,
+  ["linux", "darwin"],
 );
 
 worktreeFixture(

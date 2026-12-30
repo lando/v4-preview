@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 import { Effect, Result } from "effect";
 import { copyRegular } from "./git-view.ts";
@@ -191,20 +191,6 @@ export const writeWorktreeAdmin = Effect.fnUntraced(function* (
   }
   if (!(yield* admin.copyFile("index", indexSource, 0o644)))
     return yield* repositoryError("git-failed", "The new worktree's Git index was not produced.");
-});
-
-export const writeWorktreePointer = Effect.fnUntraced(function* (adminDir: string, pointerPath: string) {
-  yield* Effect.uninterruptible(
-    gitFs(
-      () =>
-        writeFile(join(pointerPath, ".git"), `gitdir: ${gitPath(adminDir)}\n`, {
-          mode: 0o644,
-          flag: "wx",
-        }),
-      "Could not write the new worktree's Git pointer.",
-      "git-redirected",
-    ),
-  );
 });
 
 /** Publish the backlink last, after the checkout is at its final path, so Git lists a complete worktree. */
