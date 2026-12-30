@@ -9,16 +9,7 @@ pub enum EnsuredChange { Kept, Started, Created, Replaced }
 pub struct EnsuredService {
     pub name: str,
     pub change: EnsuredChange,
-    pub image: ImageUse,
-}
-
-/// Where a service's image came from: a registry, an earlier build or this one.
-@derive(Copy, Eq)
-pub enum ImageUse { Referenced, Reused, Built }
-
-fn image_use(image: RealizedImage) -> ImageUse {
-    if !(image.artifact.origin is .Some(.Build)) { return .Referenced }
-    if image.built { .Built } else { .Reused }
+    pub image: ServiceImage,
 }
 
 pub struct EnsureOutcome {
@@ -139,7 +130,7 @@ fn ensure_services(engine: CheckedEngine, locked: state.AppMutation, prepared: P
         let id = run_step(client, plan, step, shared_network, control, mut trace)?
         // The record is what says a running service was seen ready, so one it does not describe is asked.
         if !(step.change is .Kept) || !recorded || !step.healthy { wait_service_ready(client, plan, step.service, id, control, mut trace)? }
-        outcome.services.push(EnsuredService { name: step.service.name.clone(), change: step.change, image: image_use(step.image) })
+        outcome.services.push(EnsuredService { name: step.service.name.clone(), change: step.change, image: step.image.used() })
     }
     if !recorded { write_merged(locked, bucket, stored, merged)? }
     // From here the new containers are the known good ones. A previous one that
@@ -175,27 +166,18 @@ fn plan_step(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, 
     let name = container_name(plan, service.name)
     recover_replaced(client, plan, service.name, name, control)?
     let step = EnsureStep {
-        service: realized, name: name.clone(), image: image.clone(), identity, change: .Created, container: .None, running: false,
+        service: realized.clone(), name: name.clone(), image: image.clone(), identity, change: .Created, container: .None, running: false,
     }
     if inspect_container(client, name, control)? is .Some(found) {
         step.container = .Some(owned_container_id(verify_container_owned(plan, service.name, found)?))
-        step.running = found.State is .Some(state) && state.Running
+        step.running = container_running(found)
         step.healthy = !(found.State is .Some(state) && state.Health is .Some(health) && health.Status != "healthy")
-        step.change = if !created_from(found, step.identity) || client.runtime.refresh { .Replaced }
-            else if step.running { .Kept } else { .Started }
+        step.change = match judge_container(client, plan, step.identity.expected(realized), .Some(found), false, .None)? {
+            .Kept => .Kept, .Started => .Started, .Replaced { .. } => .Replaced, .Created => .Created,
+            .Undecided { .. } => fail Failure.Refused { message: "Lando could not decide what to do with service ${service.name}.".clone() },
+        }
     }
     step
-}
-
-/// Whether the container came from exactly this create request and was finished:
-/// its first start proves that the environment upload completed.
-fn created_from(found: ContainerInspect, identity: CreateIdentity) -> bool {
-    if found.State is .Some(state) && !state.Running &&
-        (state.Status == "created" || (state.StartedAt ?? "").starts_with("0001-01-01T00:00:00")) { return false }
-    let config = found.Config ?? return false
-    let labels = config.Labels ?? return false
-    labels.lookup(CREATE_CONFIG_LABEL) == .Some(identity.fingerprint.clone()) &&
-        labels.lookup(HOST_PROXY_CONTRACT_LABEL) == identity.labels.lookup(HOST_PROXY_CONTRACT_LABEL)
 }
 
 fn replaced_name(name: str) -> str { "$name--replaced" }

@@ -36,7 +36,28 @@ pub fn needs_local_ca(desired: plan.AppPlan) -> bool {
 /// Fails before anything is written when setup has not created the local CA.
 pub fn prepare_certificates(move desired: plan.AppPlan, paths: state.Paths) -> plan.AppPlan
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, CertificateCrypto, state.StateHost } fails { CaError } {
-    if !needs_local_ca(desired) { return desired }
+    settle_certificates(move desired, paths, true)?.desired
+}
+
+pub struct ProjectedCertificates {
+    /// The plan `prepare_certificates` would return.
+    pub desired: plan.AppPlan,
+    /// The services it would issue a certificate for.
+    pub due: Vec<str> = [],
+    /// Every file it makes sure is there.
+    pub files: Vec<str> = [],
+}
+
+/// What `prepare_certificates` would do. Writes nothing.
+pub fn project_certificates(move desired: plan.AppPlan, paths: state.Paths) -> ProjectedCertificates
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, CertificateCrypto, state.StateHost } fails { CaError } {
+    settle_certificates(move desired, paths, false)?
+}
+
+priv fn settle_certificates(move desired: plan.AppPlan, paths: state.Paths, issue: bool) -> ProjectedCertificates
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, CertificateCrypto, state.StateHost } fails { CaError } {
+    let due = Vec.new<str>()
+    if !needs_local_ca(desired) { return ProjectedCertificates { desired } }
     let caroot = mkcert_root()?
     let root = match current_root(caroot) {
         .Ok(value) => value.certificate,
@@ -55,10 +76,19 @@ pub fn prepare_certificates(move desired: plan.AppPlan, paths: state.Paths) -> p
             (.Some(certificate), .Some(private_key)) => .Some(CertificateMaterial { certificate, private_key }),
             _ => .None,
         }
-        let pair = match prepare_certificate_pair(CertificateRequest {
+        let request = CertificateRequest {
             spec: CertificateSpec { cn: certs.cn.clone(), sans: certs.sans.clone() },
             caroot: caroot.clone(), root: root.clone(), subject: "service $name", existing,
-        }) {
+        }
+        if !issue {
+            let current = current_certificate_pair(request)
+            if current.is_none() { due.push(name.clone()) }
+            let digest = match current { .Some(pair) => sha256_hex(pair.certificate), .None => "not-issued" }
+            identities.insert(cert_path, digest.clone())
+            identities.insert(key_path, digest)
+            continue
+        }
+        let pair = match prepare_certificate_pair(request) {
             .Ok(value) => value,
             .Err(error) => fail error,
         }
@@ -74,10 +104,10 @@ pub fn prepare_certificates(move desired: plan.AppPlan, paths: state.Paths) -> p
     if trusted {
         let path = local_ca_certificate_path(paths.certs_dir, owner)
         let content = if root.ends_with("\n") { root.clone() } else { "$root\n" }
-        if read_certificate_file(path)? != .Some(content.clone()) { publish_certificate_file(dir, path, content, 0o644)? }
+        if issue && read_certificate_file(path)? != .Some(content.clone()) { publish_certificate_file(dir, path, content, 0o644)? }
         identities.insert(path, sha256_hex(content))
     }
-    stamp_identities(desired, identities, dir)?
+    ProjectedCertificates { desired: stamp_identities(desired, identities, dir)?, due, files: identities.keys() }
 }
 
 fn stamp_identities(move desired: plan.AppPlan, identities: Map<str, str>, dir: str) -> plan.AppPlan fails { CaError } {

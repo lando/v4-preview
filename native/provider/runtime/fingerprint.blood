@@ -285,11 +285,12 @@ fn knobs_json(service: plan.ServicePlan, supervised: bool) -> str fails { Failur
         let fields = std.json.decode<Map<str, std.json.Value>>(compose.encode()) catch {
             _ => fail Failure.InvalidPlan { message: "Service ${service.name} has invalid Compose runtime settings.".clone() },
         }
-        let supported: Vec<str> = ["restart", "cap_add", "cap_drop", "shm_size", "labels", "stop_signal", "stop_grace_period"]
+        let supported: Vec<str> = ["restart", "cap_add", "cap_drop", "shm_size", "stop_signal", "stop_grace_period"]
         let keys = fields.keys_view()
         for i in 0..keys.len() {
             let key = keys[i]
-            if key.starts_with("x-") { continue }
+            // Labels are part of the identity already.
+            if key.starts_with("x-") || key == "labels" { continue }
             if (key == "stop_signal" || key == "stop_grace_period") && supervised { continue }
             if !supported.contains(key) {
                 fail Failure.Unsupported { feature: "Compose runtime knob ${key}".clone() }

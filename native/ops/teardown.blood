@@ -89,13 +89,12 @@ fn Site.project(site: Site) -> trust.ProjectInput needs { engineapi.UnixConnecto
 }
 
 /// The app the Landofile describes. Only its name matters here, for an app Lando
-/// knows nothing about, so a broken Landofile is no reason to fail.
+/// knows nothing about, so one that is broken or cannot be planned is no reason to fail.
 fn Site.planned(site: Site) -> Option<plan.AppPlan>
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
     if site.missing.is_some() { return .None }
     match try site.project() {
         .Ok(project) => .Some(project.plan.clone()),
-        .Err(error) if error is .NotPorted { .. } => fail error,
         .Err(_) => .None,
     }
 }
@@ -520,6 +519,16 @@ fn DestroyResult.plus(sum: DestroyResult, more: DestroyResult) -> DestroyResult 
     let endings = sum.shutdown_observations.clone() ?? []
     for ending in more.shutdown_observations ?? [] { endings.push(ending.clone()) }
     if !endings.is_empty() { out.shutdown_observations = .Some(endings) }
+    let stops = sum.containers.clone() ?? []
+    for stop in more.containers ?? [] { stops.push(stop.clone()) }
+    if !stops.is_empty() { out.containers = .Some(stops) }
+    let images = sum.built_images.clone() ?? BuiltImageRemoval {}
+    if more.built_images is .Some(next) {
+        images.removed += next.removed
+        images.released += next.released
+        for image in next.in_use { if !images.in_use.any({ seen => seen.r#ref == image.r#ref }) { images.in_use.push(image.clone()) } }
+    }
+    out.built_images = .Some(images)
     out
 }
 

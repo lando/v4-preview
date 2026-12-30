@@ -1,0 +1,138 @@
+namespace provider_runtime
+
+// What an apply would do, decided by the same functions an apply uses. It only
+// reads: nothing is pulled, built, created, stopped or recorded.
+
+pub struct ForecastRequest {
+    /// As the activation would hand it to `prepare`.
+    pub desired: plan.AppPlan,
+    /// The services to apply; empty means every one.
+    pub selection: Vec<str> = [],
+    /// What was applied last.
+    pub record: Option<plan.AppliedAppPlan> = .None,
+    /// Whether the command stops the containers before it applies.
+    pub stops_first: bool = false,
+    /// Files the command writes before it applies.
+    pub pending: Vec<str> = [],
+    pub route_urls: Map<str, RouteBindings> = Map.new<str, RouteBindings>(),
+    /// Per service, what the caller could not settle in `desired`.
+    pub open: Map<str, Vec<str>> = Map.new(),
+}
+
+pub struct ServiceForecast {
+    pub name: str,
+    pub change: ContainerChange,
+    /// Names of the settings behind a `config` replacement, when a record tells.
+    pub changed_settings: Vec<str> = [],
+    /// Whether the image it will run is known now.
+    pub image_settled: bool = false,
+}
+
+pub struct Forecast {
+    pub services: Vec<ServiceForecast>,
+    /// Services whose image Lando builds first.
+    pub builds: Vec<str>,
+    /// The app's volumes that exist.
+    pub volumes: Vec<str>,
+}
+
+struct ExpectedImage {
+    /// Absent when only a registry can tell.
+    image: Option<RealizedImage>,
+    /// Lando builds it, so its name is known and its content is not.
+    builds: bool = false,
+}
+
+/// Whether a refresh of this service's image runs a build.
+fn builds_image(service: plan.ServicePlan) -> bool fails { Failure } {
+    match service.artifact {
+        .Some(.Ref { value }) => !(value.origin is .Some(.Build)) && !image_steps(service)?.is_empty(),
+        _ => true,
+    }
+}
+
+/// The services among `names` whose image a rebuild builds.
+pub fn refreshed_builds(topology: plan.AppPlanBase, names: Vec<str>) -> Vec<str> fails { Failure } {
+    let out = Vec.new<str>()
+    for name in names {
+        let source = image_source(topology, name)?
+        let service = topology.services.lookup(source) ?? continue
+        if !out.contains(source) && builds_image(service)? { out.push(source) }
+    }
+    out
+}
+
+fn expected_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, service: plan.ServicePlan,
+    context: Option<BuildContext>, control: engineapi.Control) -> ExpectedImage
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let source: Option<RealizedImage> = .None
+    if context.is_none() {
+        let .Some(.Ref { value }) = service.artifact else {
+            fail Failure.InvalidPlan { message: "Service ${service.name} has no prepared image artifact.".clone() }
+        }
+        let base = image_base(value)
+        let present = inspect_image(client, base, control)?
+        if asks_registry(client, service, value, present.is_some()) { return ExpectedImage { image: .None } }
+        let observed = present ?? return ExpectedImage { image: .None }
+        let local = found_image(base, value, observed)
+        if !builds_image(service)? { return ExpectedImage { image: .Some(local) } }
+        source = .Some(local)
+    }
+    let build = artifact_build(client, records, plan, service, context, source)?
+    match reusable_build(client, records, service, build, context.is_some(), control)? {
+        .Some(found) => ExpectedImage { image: .Some(found) },
+        .None => ExpectedImage { image: .Some(build.built), builds: true },
+    }
+}
+
+pub fn forecast(engine: CheckedEngine, paths: state.Paths, request: ForecastRequest, token: CancelToken) -> Forecast
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let client = engine_client(engine, token)?
+    let control = control_of(token)
+    let topology = request.desired.topology()
+    check_build_secrets(client, topology)?
+    let names = topology.services.keys().filter { name => request.selection.is_empty() || request.selection.contains(name) }
+    let (sources, contexts) = image_inputs(topology, names, .None)?
+    preflight(client, topology, request.pending)?
+    let current = request.desired.clone()
+    lower_route_urls(mut topology, mut current, request.route_urls)
+    if request.record is .Some(record) { verify_record_placement(engine, record)? }
+    let out = Forecast { services: [], builds: [], volumes: [] }
+    for store in topology.stores {
+        if has_volume(client, topology, store, control)? { out.volumes.push(store.name.clone()) }
+    }
+    let records = app_build_records(paths, false, topology)
+    let expected = Map.new<str, ExpectedImage>()
+    for name in names {
+        let source = sources.lookup(name) ?? continue
+        if expected.contains(source) { continue }
+        let service = topology.services.lookup(source) ?? fail Failure.MissingService { service: source.clone() }
+        // A refresh replaces every container, whatever the registry answers.
+        let image = if client.runtime.refresh { ExpectedImage { image: .None } } else { expected_image(client, records, topology, service, contexts.lookup(source), control)? }
+        if image.builds { out.builds.push(source.clone()) }
+        expected.insert(source, image)
+    }
+    for name in names {
+        let service = topology.services.lookup(name) ?? continue
+        let image = expected.lookup(sources.lookup(name) ?? "") ?? continue
+        let planned = match image.image {
+            .Some(value) => with_realized_artifact(service, value.artifact, value.context_digest)?,
+            .None => service.clone(),
+        }
+        if client.runtime.helper_root is .Some(root) && helper_source(planned).is_none() { append_helper_mounts(mut planned, root)? }
+        let settled = image.image.is_some() && !image.builds
+        let open = (request.open.lookup(name) ?? []).clone()
+        let wanted = if settled && !open.contains("route-urls") { create_identity(topology, planned)?.expected(planned) } else {
+            ExpectedContainer { service: planned.clone(), labels: create_labels(topology, planned)?, fingerprint: .None }
+        }
+        wanted.open = open
+        if !settled { wanted.open.push("image-build") }
+        let found = inspect_container(client, container_name(topology, name), control)?
+        let row = ServiceForecast { name: name.clone(), image_settled: settled,
+            change: judge_container(client, topology, wanted, found, request.stops_first, request.record)? }
+        if row.change is .Replaced { reason } && reason == "config" { row.changed_settings = changed_settings(request.record, topology, planned)? }
+        out.services.push(row)
+    }
+    if client.runtime.refresh { out.builds = refreshed_builds(topology, names)? }
+    out
+}

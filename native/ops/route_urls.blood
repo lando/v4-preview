@@ -50,14 +50,15 @@ fn lower_route_text(text: plan.RouteText, facts: Map<str, router.RouteFacts>) ->
     out
 }
 
+fn reads_route_urls(service: plan.ServicePlan) -> bool {
+    service.environment.entries().any { entry => entry.1 is .RouteText(_) }
+}
+
 /// Resolve against the router's acquisition, not the service listener or the preferred ports.
 pub fn prepare_route_url_bindings(desired: plan.AppPlan, paths: state.Paths, running: bool) -> PreparedRouteUrls
     needs { router.RouteProof } fails { Failure } {
     let authorities = Vec.new<(str, str, u64)>()
-    if running && desired.services.keys_view().any({ name =>
-        let service = desired.services.get_view(name) ?? return false
-        service.environment.entries().any { entry => entry.1 is .RouteText(_) }
-    }) {
+    if running && desired.services.values().any({ service => reads_route_urls(service) }) {
         if router.RouteProof.advertised(router.route_paths(global_app_root(paths))) is .Ok(ports) {
             authorities = router.authorities_for(desired.routes, ports)
         }

@@ -110,9 +110,8 @@ pub struct StartedArtifact {
     pub r#ref: str,
     @std.Json(omit_empty)
     pub digest: Option<str> = .None,
-    /// `referenced`, `reused` or `built`.
-    @std.Json(omit_empty)
-    pub outcome: Option<str> = .None,
+    /// `built`, `reused` or `referenced`.
+    pub outcome: str,
 }
 
 @derive(std.Json)
@@ -230,6 +229,8 @@ pub struct DestroyResult {
     pub outcome: str,
     @std.Json(rename: "servicesDestroyed")
     pub services_destroyed: Vec<str>,
+    @std.Json(omit_empty)
+    pub containers: Option<Vec<ContainerStop>> = .None,
     @std.Json(rename: "dataVolumesRemoved")
     pub data_volumes_removed: bool,
     @std.Json(rename: "cacheVolumesRemoved")
