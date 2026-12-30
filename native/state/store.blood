@@ -1,0 +1,480 @@
+namespace state
+
+pub struct StoreError {
+    pub reason: str,
+    pub path: str,
+    pub message: str,
+    pub remediation: str,
+    pub stored_version: u64,
+    pub supported_version: u64,
+}
+
+@derive(Copy, Eq, Show)
+pub enum WriteAction { Keep, Set, Remove }
+
+pub enum CorruptPolicy { Fail, Discard, Quarantine }
+pub enum VersionPolicy { Fail, Discard }
+
+pub struct BucketSpec {
+    pub key: str,
+    pub version: u64,
+    pub mode: Option<u32> = .None,
+    pub lock: bool = false,
+    pub corrupt: CorruptPolicy = .Quarantine,
+    pub older: VersionPolicy = .Discard,
+    pub discard_newer: bool = false,
+}
+
+pub struct Envelope {
+    pub version: u64,
+    pub written_by: str,
+    pub data: Json,
+}
+
+pub struct BucketValue {
+    pub present: bool,
+    pub value: Json,
+    pub version: u64,
+}
+
+pub fn encode_envelope(version: u64, data: Json, written_by: str) -> str {
+    let out = "{\"version\":${std.text.show(version)}"
+    if !written_by.is_empty() { out.push(",\"writtenBy\":${std.json.encode(written_by.clone())}") }
+    out.push(",\"data\":")
+    out.push(encode_json(data.clone()))
+    out.push("}\n")
+    out
+}
+
+pub fn decode_envelope(raw: [u8], path: str) -> Result<Envelope, StoreError> {
+    if raw.len() >= 8 && raw[0] == 0x4cu8 && raw[1] == 0x53u8 && raw[2] == 0x42u8 && raw[3] == 0x31u8 {
+        let version = (raw[4].to_u64() << 24) | (raw[5].to_u64() << 16) | (raw[6].to_u64() << 8) | raw[7].to_u64()
+        let body = raw[8..raw.len()]
+        let .Ok(text) = try std.bytes.to_str(body) else { return decode_error(path, "Binary state payload is not valid UTF-8.") }
+        let .Some(data) = parse_json(text) else { return decode_error(path.clone(), "Binary state payload is not valid JSON.") }
+        return .Ok(Envelope { version, written_by: "", data })
+    }
+    let .Ok(text) = try std.bytes.to_str(raw) else { return decode_error(path, "State file is not valid UTF-8.") }
+    let .Some(root) = parse_json(text) else { return decode_error(path.clone(), "State file is not valid JSON.") }
+    let .Some(version_value) = root.get("version") else { return decode_error(path.clone(), "State envelope is missing version.") }
+    let .Some(version) = Json.as_u64(version_value) else { return decode_error(path.clone(), "State envelope version is not an integer.") }
+    let .Some(data) = root.get("data") else { return decode_error(path.clone(), "State envelope is missing data.") }
+    let written_by = match root.get("writtenBy") { .Some(v) => v.as_str_value() ?? "", .None => "" }
+    .Ok(Envelope { version, written_by, data })
+}
+
+fn decode_error(path: str, message: str) -> Result<Envelope, StoreError> {
+    .Err(StoreError {
+        reason: "decode", path: path.clone(), message: message.clone(),
+        remediation: "The durable state file is corrupt; remove it or restore a backup.",
+        stored_version: 0, supported_version: 0,
+    })
+}
+
+fn io_error(reason: str, path: str, message: str, remediation: str) -> StoreError {
+    StoreError { reason: reason.clone(), path: path.clone(), message: message.clone(), remediation: remediation.clone(), stored_version: 0, supported_version: 0 }
+}
+
+/// Create or replace a file atomically. A replaced file keeps its mode unless one is supplied.
+pub fn write_atomic(path: str, content: str, mode: Option<u32>) -> Result<(), StoreError> needs { std.sys.Fs } {
+    let .Ok(parent) = try std.path.parent(path.clone()) else {
+        return .Err(io_error("path", path.clone(), "State path has no parent directory.", "Use an absolute state path."))
+    }
+    if (try std.sys.Fs.make_dir_all(parent)) is .Err(error) {
+        return .Err(io_error("write", path, "Could not create state directory.", "Check that the Lando data root is writable."))
+    }
+    let chosen = match mode {
+        .Some(exact) => exact,
+        .None => match try std.sys.Fs.lstat(path.clone()) {
+            .Ok(info) => if info.kind is std.sys.FileKind.File { (info.mode & 511u16).to_u32() } else { 420u32 },
+            .Err(_) => 420u32,
+        },
+    }
+    let file = match try std.sys.AtomicFile.create(path.clone(), chosen) {
+        .Ok(file) => file,
+        .Err(_) => return .Err(io_error("write", path, "Could not stage a state write.", "Check that the Lando data root is writable."))
+    }
+    if (try file.write_all(std.bytes.of_str(content))).is_err() {
+        file.abort()
+        return .Err(io_error("write", path, "Could not write state bytes.", "Check free disk space and retry."))
+    }
+    match try file.commit_durable(.Ordered) {
+        .Ok(_) => .Ok(()),
+        .Err(_) => .Err(io_error("write", path.clone(), "Could not publish the state file.", "Check that the Lando data root is writable.")),
+    }
+}
+
+pub fn read_bytes(path: str) -> Result<Option<Vec<u8>>, StoreError> needs { std.sys.Fs } {
+    match try std.sys.Fs.read(path.clone()) {
+        .Ok(bytes) => .Ok(.Some(bytes)),
+        .Err(e) => if e.kind is std.sys.IoKind.NotFound { .Ok(.None) }
+            else { .Err(io_error("read", path, "Could not read the state file.", "Check permissions on the Lando data root.")) },
+    }
+}
+
+fn quarantine_path(path: str, now_ms: u64) -> str {
+    "${path}.corrupt-${std.text.show(now_ms)}"
+}
+
+/// Read one versioned bucket, applying its corrupt and version policies.
+pub fn read_bucket(path: str, spec: BucketSpec, now_ms: u64) -> Result<BucketValue, StoreError> needs { std.sys.Fs } {
+    let .Ok(found) = read_bytes(path.clone()) else { return .Err(read_bytes_error(path)) }
+    let .Some(raw) = found else { return .Ok(BucketValue { present: false, value: Json.Null, version: 0 }) }
+    let envelope = match decode_envelope(raw.clone(), path.clone()) {
+        .Ok(envelope) => envelope,
+        .Err(error) => {
+            if spec.corrupt is .Fail { return .Err(error) }
+            if spec.corrupt is .Quarantine {
+                let _ = rename_if_present(path.clone(), quarantine_path(path.clone(), now_ms))
+                return .Ok(BucketValue { present: false, value: Json.Null, version: 0 })
+            }
+            return .Ok(BucketValue { present: false, value: Json.Null, version: 0 })
+        },
+    }
+    if envelope.version > spec.version {
+        if spec.discard_newer {
+            return .Ok(BucketValue { present: false, value: Json.Null, version: 0 })
+        }
+        return .Err(StoreError {
+            reason: "version", path: path.clone(),
+            message: "State file was written by a newer Lando.",
+            remediation: "Leave the file in place and use a compatible Lando version.",
+            stored_version: envelope.version, supported_version: spec.version,
+        })
+    }
+    if envelope.version != spec.version {
+        if spec.older is .Fail {
+            return .Err(StoreError {
+                reason: "version", path: path.clone(),
+                message: "State envelope version is not supported.",
+                remediation: "Leave the file in place and use a compatible Lando version.",
+                stored_version: envelope.version, supported_version: spec.version,
+            })
+        }
+        return .Ok(BucketValue { present: false, value: Json.Null, version: 0 })
+    }
+    .Ok(BucketValue { present: true, value: envelope.data, version: envelope.version })
+}
+
+fn read_bytes_error(path: str) -> StoreError {
+    io_error("read", path, "Could not read the state file.", "Check permissions on the Lando data root.")
+}
+
+fn rename_if_present(from: str, to: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.rename(from.clone(), to.clone()) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+pub fn write_bucket(path: str, spec: BucketSpec, value: Json, writer: str) -> Result<(), StoreError> needs { std.sys.Fs } {
+    if spec.version == 0 {
+        return .Err(io_error("version", path, "Bucket version must be at least 1.", "Declare an integer version from 1."))
+    }
+    write_atomic(path.clone(), encode_envelope(spec.version, value, writer.clone()), spec.mode)
+}
+
+pub struct LockOwner {
+    pub pid: u32,
+    pub token: str,
+    pub created_at_ms: u64,
+    pub resource: str = "",
+    pub command: str = "",
+    pub app: str = "",
+}
+
+pub struct LockHandle {
+    priv path: str,
+    priv fd: std.os.Fd,
+}
+
+pub struct LockRecord {
+    pub pid: u32,
+    pub token: str,
+    pub created_at_ms: u64,
+    pub resource: str,
+    pub command: str,
+    pub app: str,
+}
+
+pub enum LockFailure { Timeout { holder: Option<LockRecord> }, Io { message: str } }
+
+fn lock_record(owner: LockOwner) -> LockRecord {
+    LockRecord {
+        pid: owner.pid, token: owner.token.clone(), created_at_ms: owner.created_at_ms,
+        resource: owner.resource.clone(), command: owner.command.clone(), app: owner.app.clone(),
+    }
+}
+
+pub fn encode_lock_record(record: LockRecord) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_u64("pid", record.pid.to_u64())
+    w.field_str("token", record.token.clone())
+    w.field_u64("createdAt", record.created_at_ms)
+    if !record.resource.is_empty() { w.field_str("resource", record.resource.clone()) }
+    if !record.command.is_empty() { w.field_str("command", record.command.clone()) }
+    if !record.app.is_empty() { w.field_str("app", record.app.clone()) }
+    w.end_object()
+    w.finish()
+}
+
+pub fn peek_lock(path: str) -> Option<LockRecord> needs { std.sys.Fs } {
+    let maybe_text: Option<str> = try { .Some(std.sys.Fs.read_text(path.clone())?) } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+    let .Some(text) = maybe_text else { return .None }
+    if text.is_empty() { return .None }
+    let .Some(root) = parse_json(text) else { return .None }
+    let .Some(pid_value) = root.get("pid") else { return .None }
+    let .Some(token_value) = root.get("token") else { return .None }
+    let .Some(token) = token_value.as_str_value() else { return .None }
+    let pid = Json.as_u64(pid_value) ?? 0
+    let .Some(at_value) = root.get("createdAt") else { return .None }
+    let created = Json.as_u64(at_value) ?? 0
+    let resource = match root.get("resource") { .Some(v) => v.as_str_value() ?? "", .None => "" }
+    let command = match root.get("command") { .Some(v) => v.as_str_value() ?? "", .None => "" }
+    let app = match root.get("app") { .Some(v) => v.as_str_value() ?? "", .None => "" }
+    .Some(LockRecord { pid: pid.to_u32(), token, created_at_ms: created, resource, command, app })
+}
+
+/// True when the recorded holder process still exists on this host.
+pub fn lock_holder_alive(record: LockRecord) -> bool needs { std.sys.Fs } {
+    if record.pid == 0 { return false }
+    if std.os.target() is .Linux {
+        let path = "/proc/${std.text.show(record.pid.to_u64())}"
+        return match try std.sys.Fs.exists(path) { .Ok(alive) => alive, .Err(_) => true }
+    }
+    true
+}
+
+/// Acquire one exclusive lock with stale-owner reporting while waiting.
+/// The OS advisory lock is authoritative; the record is diagnostic.
+pub fn lock_acquire(path: str, owner: LockOwner, timeout_ms: u64) -> Result<LockHandle, LockFailure> needs { std.sys.Fs, std.sys.Clock } {
+    let .Ok(parent) = try std.path.parent(path.clone()) else {
+        return .Err(.Io { message: "Lock path has no parent directory." })
+    }
+    let _ = try std.sys.Fs.make_dir_all(parent.clone())
+    let fd = match try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path.clone()), .ReadWriteCreate, 384) {
+        .Ok(fd) => fd,
+        .Err(_) => return .Err(.Io { message: "Could not open the lock file." }),
+    }
+    let waited = 0u64
+    loop {
+        match try std.sys.Fs.lock(fd, .ExclusiveNonBlocking) {
+            .Ok(_) => {
+                let _ = try std.sys.Fs.truncate(fd, 0)
+                let bytes = encode_lock_record(lock_record(owner.clone()))
+                let _ = try std.sys.Fs.write_at(fd, 0, std.bytes.of_str(bytes))
+                let _ = try std.sys.Fs.sync(fd, .Ordered)
+                return .Ok(LockHandle { path: path.clone(), fd })
+            },
+            .Err(error) => {
+                if waited >= timeout_ms {
+                    let holder = peek_lock(path.clone())
+                    let _ = try std.sys.Fs.close(move fd)
+                    return .Err(.Timeout { holder })
+                }
+                std.sys.Clock.sleep(std.time.millis(10))
+                waited += 10
+            },
+        }
+    }
+}
+
+pub fn LockHandle.release(move lock: LockHandle) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.truncate(lock.fd, 0)
+    let _ = try std.sys.Fs.lock(lock.fd, .Unlock)
+    let _ = try std.sys.Fs.close(lock.fd)
+}
+
+pub fn LockHandle.id(lock: LockHandle) -> u64 { 1 }
+
+// --- declared transitions ---------------------------------------------------
+
+pub struct Edge {
+    pub operation: str,
+    pub from: Vec<str>,
+    pub to: Option<str>,
+    pub settled_in: Vec<str>,
+}
+
+pub enum Verdict {
+    Advance { from: str, to: str },
+    Settled { from: str },
+    Illegal { from: str, to: Option<str>, accepts: Vec<str> },
+}
+
+pub struct Transitions {
+    pub edges: Vec<Edge>,
+}
+
+pub struct TransitionError {
+    pub message: str,
+}
+
+pub fn define_transitions(edges: Vec<Edge>) -> Result<Transitions, TransitionError> {
+    for edge in edges.clone() {
+        for state in edge.from {
+            if edge.settled_in.contains(state.clone()) {
+                return .Err(TransitionError { message: "${edge.operation} lists $state in both from and settledIn; it can only leave or settle in a state, not both.".clone() })
+            }
+        }
+    }
+    .Ok(Transitions { edges: edges.clone() })
+}
+
+pub fn Transitions.operation(transitions: Transitions, operation: str) -> Option<Edge> {
+    for edge in transitions.edges {
+        if edge.operation == operation { return .Some(edge.clone()) }
+    }
+    .None
+}
+
+pub fn Transitions.step(transitions: Transitions, operation: str, from: str) -> Verdict {
+    let .Some(edge) = transitions.operation(operation.clone()) else {
+        return Verdict.Illegal { from: from.clone(), to: .None, accepts: Vec.new<str>() }
+    }
+    if edge.from.contains(from.clone()) {
+        return Verdict.Advance { from: from.clone(), to: edge.to ?? from.clone() }
+    }
+    if edge.settled_in.contains(from.clone()) { return Verdict.Settled { from: from.clone() } }
+    Verdict.Illegal { from: from.clone(), to: edge.to.clone(), accepts: edge.from.clone() }
+}
+
+pub enum TransitionPlan {
+    Keep,
+    Write { to: str },
+    Illegal { from: str, to: Option<str>, accepts: Vec<str> },
+}
+
+pub fn plan_transition(transitions: Transitions, operation: str, from: str) -> TransitionPlan {
+    match transitions.step(operation, from) {
+        .Settled { .. } => TransitionPlan.Keep,
+        .Illegal { from, to, accepts } => TransitionPlan.Illegal { from, to, accepts },
+        .Advance { to, .. } => TransitionPlan.Write { to },
+    }
+}
+
+pub fn illegal_transition_message(subject: str, operation: str, from: str, to: Option<str>, accepts: Vec<str>) -> str {
+    let names = std.text.join(accepts, " or ")
+    match to {
+        .Some(target) => "$subject cannot $operation while $from; $operation only moves $names to $target.",
+        .None => "$subject cannot $operation while $from; $operation only applies while $names.",
+    }
+}
+
+test "transitions advance, settle and refuse illegal edges" {
+    let edges = Vec.new<Edge>()
+    edges.push(Edge { operation: "start", from: ["idle"].to_vec(), to: .Some("running"), settled_in: ["running"].to_vec() })
+    edges.push(Edge { operation: "stop", from: ["running"].to_vec(), to: .Some("idle"), settled_in: ["idle"].to_vec() })
+    let .Ok(table) = define_transitions(edges.clone()) else { assert false; return }
+    assert table.step("start", "idle") is Verdict.Advance { from, to } && to == "running"
+    assert table.step("start", "running") is Verdict.Settled { .. }
+    assert table.step("start", "failed") is Verdict.Illegal { .. }
+    assert plan_transition(table.clone(), "start", "idle") is TransitionPlan.Write { to: "running" }
+    assert plan_transition(table.clone(), "start", "running") is TransitionPlan.Keep
+    assert plan_transition(table, "stop", "idle") is TransitionPlan.Keep
+}
+
+test "transitions reject a state declared in both from and settledIn" {
+    let edges = Vec.new<Edge>()
+    edges.push(Edge { operation: "start", from: ["idle"].to_vec(), to: .Some("idle"), settled_in: ["idle"].to_vec() })
+    assert define_transitions(edges) is .Err
+}
+
+test "atomic writes set requested modes and preserve existing modes" {
+    provide { std.sys.SystemFs } {
+        let root = "/tmp/opencode/platform/state-atomic"
+        let _ = try std.sys.Fs.remove_tree(root.clone())
+        std.sys.Fs.make_dir_all(root.clone())?
+        let file = "$root/state.json"
+        write_atomic(file.clone(), "{\"version\":1,\"data\":1}\n", .Some(384))?
+        let info = std.sys.Fs.stat(file.clone())?
+        assert (info.mode & 511u16) == 384u16
+        write_atomic(file.clone(), "{\"version\":1,\"data\":2}\n", .None)?
+        let preserved = std.sys.Fs.stat(file.clone())?
+        assert (preserved.mode & 511u16) == 384u16
+        write_atomic(file.clone(), "{\"version\":1,\"data\":3}\n", .Some(420))?
+        let public = std.sys.Fs.stat(file.clone())?
+        assert (public.mode & 511u16) == 420u16
+        assert !(try std.sys.Fs.exists("$root/state.json.tmp".clone()))?
+        let _ = try std.sys.Fs.remove_tree(root)
+    }
+}
+
+test "bucket envelopes enforce version and corrupt policies" {
+    provide { std.sys.SystemFs } {
+        let root = "/tmp/opencode/platform/state-bucket"
+        let _ = try std.sys.Fs.remove_tree(root.clone())
+        std.sys.Fs.make_dir_all(root.clone())?
+        let file = "$root/bucket.json"
+        let spec = BucketSpec { key: "bucket", version: 2, corrupt: .Fail, older: .Discard }
+        write_bucket(file.clone(), BucketSpec { key: "bucket", version: 2 }, Json.Num("7"), "test")?
+        let value = read_bucket(file.clone(), spec.clone(), 0)?
+        assert value.present
+        assert value.value == Json.Num("7")
+        assert value.version == 2
+        let newer = read_bucket(file.clone(), BucketSpec { key: "bucket", version: 1, corrupt: .Fail }, 0)
+        assert newer.is_err()
+        let discarded = read_bucket(file.clone(), BucketSpec { key: "bucket", version: 1, discard_newer: true }, 0)?
+        assert !discarded.present
+        let older = read_bucket(file.clone(), BucketSpec { key: "bucket", version: 3, older: .Fail }, 0)
+        assert older.is_err()
+        std.sys.Fs.write(file.clone(), b"not json")?
+        let corrupt = read_bucket(file.clone(), spec.clone(), 100)
+        assert corrupt.is_err()
+        let quarantined = read_bucket(file.clone(), BucketSpec { key: "bucket", version: 2, corrupt: .Quarantine }, 12345)?
+        assert !quarantined.present
+        assert (try std.sys.Fs.exists("$root/bucket.json.corrupt-12345".clone()))?
+        std.sys.Fs.write(file.clone(), b"not json")?
+        let discarded_corrupt = read_bucket(file.clone(), BucketSpec { key: "bucket", version: 2, corrupt: .Discard }, 12346)?
+        assert !discarded_corrupt.present
+        assert (try std.sys.Fs.exists(file.clone()))?
+        let _ = try std.sys.Fs.remove_tree(root)
+    }
+}
+
+test "binary envelopes from the TypeScript writer stay readable" {
+    let raw = [0x4cu8, 0x53u8, 0x42u8, 0x31u8, 0, 0, 0, 3, 123, 34, 97, 34, 58, 49, 125]
+    let envelope = decode_envelope(raw, "test")?
+    assert envelope.version == 3
+    assert envelope.data == Json.Obj([Field { key: "a", value: Json.Num("1") }])
+}
+
+test "one exclusive lock per path reports contention and releases" {
+    provide { std.sys.SystemFs, std.sys.Clock.Test } {
+        let root = "/tmp/opencode/platform/state-lock"
+        let _ = try std.sys.Fs.remove_tree(root.clone())
+        std.sys.Fs.make_dir_all(root.clone())?
+        let path = "$root/resource.lck"
+        let first = lock_acquire(path.clone(), LockOwner {
+            pid: 2020, token: "first", created_at_ms: 1, resource: "resource",
+        }, 50)?
+        let record = peek_lock(path.clone())
+        assert record.is_some()
+        let busy = lock_acquire(path.clone(), LockOwner {
+            pid: 2021, token: "second", created_at_ms: 2,
+        }, 20)
+        match busy {
+            .Err(.Timeout { holder }) => {
+                let .Some(held) = holder else { assert false; return }
+                assert held.token == "first"
+                assert held.pid == 2020
+            },
+            .Err(.Io { .. }) => assert false,
+            .Ok(handle) => { handle.release(); assert false },
+        }
+        first.release()
+        let second = lock_acquire(path.clone(), LockOwner {
+            pid: 2021, token: "second", created_at_ms: 2,
+        }, 50)?
+        let second_record = peek_lock(path.clone())
+        let .Some(seen) = second_record else { assert false; return }
+        assert seen.token == "second"
+        second.release()
+        assert peek_lock(path.clone()).is_none()
+        let _ = try std.sys.Fs.remove_tree(root)
+    }
+}

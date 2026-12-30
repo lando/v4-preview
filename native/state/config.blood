@@ -1,0 +1,860 @@
+namespace state
+
+@derive(Copy, Eq, Show)
+pub enum SourceKind { Default, ConfigFile, DropIn, Env, Host }
+
+pub struct Layer {
+    pub kind: SourceKind,
+    pub file: str,
+    pub tree: Json,
+    pub error: str,
+    pub discovery_error: bool,
+    pub rejected: Vec<RejectedSetting>,
+    pub variables: Vec<(str, str)>,
+}
+
+pub struct Origin {
+    pub kind: SourceKind,
+    pub file: str,
+    pub variable: str,
+    pub layer_index: u64,
+}
+
+pub struct Sources {
+    pub host: Host,
+    pub layers: Vec<Layer>,
+    pub tree: Json,
+    pub origins: Vec<(str, Origin)>,
+}
+
+pub enum ColdSetting {
+    Known { value: Json, origin: Origin, path: Vec<str> },
+    Absent,
+    Ambiguous { variables: Vec<str> },
+    Unreadable { file: str },
+}
+
+pub struct RootIssue {
+    pub key: str,
+    pub path: str,
+    pub message: str,
+    pub suggestion: str,
+    pub variable: str,
+    pub file: str,
+    pub layer: SourceKind,
+}
+
+pub struct RootError {
+    pub message: str,
+    pub issues: Vec<RootIssue>,
+}
+
+pub struct RootOverrides {
+    pub home: Option<str> = .None,
+    pub user_conf_root: Option<str> = .None,
+    pub user_cache_root: Option<str> = .None,
+    pub user_data_root: Option<str> = .None,
+    pub system_plugin_root: Option<str> = .None,
+}
+
+pub struct Paths {
+    pub roots: Roots,
+    pub host: Host,
+    pub config_file: str,
+    pub config_dir: str,
+    pub config_recovery_dir: str,
+    pub runtime_dir: str,
+    pub runtime_bin_dir: str,
+    pub runtime_run_dir: str,
+    pub runtime_storage_dir: str,
+    pub runtime_config_dir: str,
+    pub provider_socket_path: str,
+    pub provider_pid_path: str,
+    pub plugins_dir: str,
+    pub app_plugins_dir_prefix: str,
+    pub bin_dir: str,
+    pub install_record_file: str,
+    pub keys_dir: str,
+    pub certs_dir: str,
+    pub global_app_root: str,
+    pub snapshots_dir: str,
+    pub checkpoints_dir: str,
+    pub scratch_dir: str,
+    pub logs_dir: str,
+    pub tool_downloads_dir: str,
+    pub app_cache_prefix: str,
+    pub system_plugins_dir: str,
+    pub user_includes_dir: str,
+    pub global_config_file: str,
+    pub plugin_trust_file: str,
+    pub file_sync_sessions_dir: str,
+    pub transfer_staging_dir: str,
+}
+
+pub fn usable_root(value: Json) -> bool {
+    match value {
+        Json.Str(text) => {
+            if text.trim().is_empty() { return false }
+            for b in std.bytes.of_str(text) { if b == 0u8 { return false } }
+            true
+        },
+        _ => false,
+    }
+}
+
+fn read_layer_layers(root: str, host: Host) -> Vec<Layer> needs { std.sys.Fs } {
+    let layers = Vec.new<Layer>()
+    let file = join_for(host, [root.clone(), "config.yml"])
+    layers.push(read_file_layer(file, .ConfigFile))
+    let drop_dir = join_for(host, [root.clone(), "config.d"])
+    match try std.sys.Fs.list(drop_dir.clone()) {
+        .Ok(entries) => {
+            let names = Vec.new<str>()
+            for entry in entries {
+                if entry.name.ends_with(".yml") { names.push(entry.name.clone()) }
+            }
+            names.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+            for name in names {
+                layers.push(read_file_layer(join_for(host, [drop_dir.clone(), name.clone()]), .DropIn))
+            }
+        },
+        .Err(e) => {
+            if !(e.kind is std.sys.IoKind.NotFound) {
+                layers.push(Layer {
+                    kind: .DropIn, file: drop_dir, tree: Json.Obj(Vec.new<Field>()),
+                    error: "could not read configuration drop-in directory", discovery_error: false,
+                    rejected: Vec.new<RejectedSetting>(), variables: Vec.new<(str, str)>(),
+                })
+            }
+        },
+    }
+    layers
+}
+
+fn read_file_layer(file: str, kind: SourceKind) -> Layer needs { std.sys.Fs } {
+    let missing = false
+    let failed = false
+    let content = try { std.sys.Fs.read_text(file.clone())? } catch {
+        std.sys.IoError { kind: io_kind, .. } =>
+            if io_kind is std.sys.IoKind.NotFound { missing = true; "" }
+            else { failed = true; "" },
+        std.Malformed { .. } => { failed = true; "" },
+    }
+    if failed { return Layer {
+        kind, file: file.clone(), tree: Json.Obj(Vec.new<Field>()),
+        error: "failed to read global config", discovery_error: false,
+        rejected: Vec.new<RejectedSetting>(), variables: Vec.new<(str, str)>(),
+    } }
+    if missing || content.is_empty() { return Layer {
+        kind, file: file.clone(), tree: Json.Obj(Vec.new<Field>()), error: "",
+        discovery_error: false,
+        rejected: Vec.new<RejectedSetting>(), variables: Vec.new<(str, str)>(),
+    } }
+    match parse_config_yaml(content) {
+        .Ok(tree) => Layer {
+            kind, file: file.clone(), tree, error: "", discovery_error: false,
+            rejected: Vec.new<RejectedSetting>(), variables: Vec.new<(str, str)>(),
+        },
+        .Err(message) => Layer {
+            kind, file: file.clone(), tree: Json.Obj(Vec.new<Field>()), error: message, discovery_error: false,
+            rejected: Vec.new<RejectedSetting>(), variables: Vec.new<(str, str)>(),
+        },
+    }
+}
+
+fn scalar_json(doc: yaml.Doc, id: yaml.NodeId) -> Json {
+    let text = doc.as_str(id) ?? ""
+    if doc.scalar_style(id) != .Plain { return Json.Str(text.clone()) }
+    if doc.is_null(id) { return Json.Null }
+    if doc.as_bool(id) is .Some(value) { return Json.Bool(value) }
+    if doc.as_i64(id) is .Some(value) { return Json.Num(std.text.show(value)) }
+    if doc.as_f64(id) is .Some(value) { return Json.Num(std.text.show(value)) }
+    Json.Str(text)
+}
+
+fn yaml_json(doc: yaml.Doc, input: yaml.NodeId, depth: u64) -> Result<Json, str> {
+    if depth > 64 { return .Err("config.yml nesting depth exceeded") }
+    let .Some(id) = doc.resolve(input) else { return .Err("Unknown YAML alias") }
+    match doc.kind(id) {
+        .Map => {
+            let fields = Vec.new<Field>()
+            let seen = Set.new<str>()
+            let current = doc.first_child(id)
+            while current is .Some(key_id) {
+                let .Some(value_id) = doc.next_child(id, key_id) else { return .Err("Missing mapping value") }
+                {
+                    let key = doc.as_str(key_id) ?? ""
+                    let real_key = key.clone()
+                    if key.is_empty() || !seen.insert(real_key.clone()) {
+                        return .Err("Duplicate mapping key ${std.json.encode(real_key)}")
+                    }
+                    let .Ok(value) = yaml_json(doc, value_id, depth + 1) else {
+                        return .Err("Malformed YAML value for key ${std.json.encode(real_key)}")
+                    }
+                    fields.push(Field { key: real_key, value })
+                }
+                current = doc.next_child(id, value_id)
+            }
+            .Ok(Json.Obj(fields))
+        },
+        .Seq => {
+            let items = Vec.new<Json>()
+            let current = doc.first_child(id)
+            while current is .Some(item_id) {
+                let .Ok(item) = yaml_json(doc, item_id, depth + 1) else { return .Err("Malformed YAML sequence item") }
+                items.push(item)
+                current = doc.next_child(id, item_id)
+            }
+            .Ok(Json.List(items))
+        },
+        .Scalar => .Ok(scalar_json(doc, id)),
+        _ => .Err("Unsupported YAML node"),
+    }
+}
+
+pub fn parse_config_yaml(text: str) -> Result<Json, str> {
+    let doc = try {
+        yaml.parse_with(text.clone(), yaml.Options {
+            max_depth: 64, max_input_bytes: 1048576, allow_duplicate_keys: false, validate_aliases: true,
+        })?
+    } catch {
+        yaml.Error { line, col, .. } => return .Err("Malformed YAML at line $line, column $col"),
+    }
+    let .Some(root) = doc.root_id() else { return .Ok(Json.Obj(Vec.new<Field>())) }
+    if doc.kind(root) != .Map { return .Err("config.yml must contain a mapping") }
+    yaml_json(doc, root, 1)
+}
+
+fn whole_path(path: Vec<str>) -> bool {
+    let wholes = Vec.new<Vec<str>>()
+    wholes.push(["serviceDefaults", "environment"].to_vec())
+    wholes.push(["serviceDefaults", "labels"].to_vec())
+    wholes.push(["commandAliases", "custom"].to_vec())
+    wholes.push(["commandAliases", "excludes"].to_vec())
+    wholes.push(["registryMirrors"].to_vec())
+    for whole in wholes { if same_path(whole, path) { return true } }
+    false
+}
+
+fn remove_origin_prefix(origins: Vec<(str, Origin)>, path: Vec<str>) -> Vec<(str, Origin)> {
+    let kept = Vec.new<(str, Origin)>()
+    for entry in origins {
+        let segments = path_from_key(entry.0.clone())
+        if !path_prefix_of(path, segments) { kept.push(entry.clone()) }
+    }
+    kept
+}
+
+struct FoldContext {
+    origins: Vec<(str, Origin)>,
+    kind: SourceKind,
+    file: str,
+    variable: str,
+    layer_index: u64,
+    discovery_fixed: bool,
+}
+
+fn capture_origins(mut context: FoldContext, value: Json, path: Vec<str>) {
+    let key = path_key(path.clone())
+    context.origins.push((key, Origin {
+        kind: context.kind, file: context.file.clone(),
+        variable: context.variable.clone(), layer_index: context.layer_index,
+    }))
+    match value {
+        Json.Obj(fields) => {
+            for field in fields {
+                let mut_child = path.clone()
+                mut_child.push(field.key.clone())
+                capture_origins(mut context, field.value.clone(), mut_child)
+            }
+        },
+        Json.List(items) => {
+            for i in 0..items.len() {
+                let mut_child = path.clone()
+                mut_child.push(std.text.show(i))
+                capture_origins(mut context, items[i].clone(), mut_child)
+            }
+        },
+        _ => {},
+    }
+}
+
+fn fold_layer(base: Json, layer: Json, kind: SourceKind, file: str, layer_index: u64,
+              discovery_fixed: bool, incoming: Vec<(str, Origin)>) -> (Json, Vec<(str, Origin)>) {
+    let origins = incoming.clone()
+    let .Ok(base_obj) = as_obj(base) else { return (base.clone(), origins) }
+    let value = match layer {
+        Json.Obj(_) => layer,
+        _ => return (base.clone(), origins),
+    }
+    let .Ok(entry_obj) = as_obj(value.clone()) else { return (base.clone(), origins) }
+    let result_fields = Vec.new<Field>()
+    let source_fields = entry_obj
+    for field in source_fields {
+        let path = [field.key.clone()].to_vec()
+        if discovery_fixed && root_variable(field.key.clone()).is_some() && is_empty_string(field.value.clone()) {
+            continue
+        }
+        if discovery_fixed && field.key == "userConfRoot" && (kind is .ConfigFile || kind is .DropIn) {
+            continue
+        }
+        let found = false
+        for existing in base_obj {
+            if existing.key != field.key { continue }
+            found = true
+            let whole = whole_path(path.clone())
+            if !whole && is_object(existing.value.clone()) && is_object(field.value.clone()) {
+                let (merged_child, next_origins) = fold_layer(
+                    existing.value.clone(), field.value.clone(), kind, file, layer_index,
+                    discovery_fixed, origins.clone(),
+                )
+                origins = next_origins
+                result_fields.push(Field { key: field.key.clone(), value: merged_child })
+            } else {
+                origins = remove_origin_prefix(origins, path.clone())
+                let context = FoldContext {
+                    origins: origins.clone(), kind, file: file.clone(), variable: "", layer_index, discovery_fixed,
+                }
+                let captured = context
+                capture_origins(mut captured, field.value.clone(), path.clone())
+                origins = captured.origins
+                result_fields.push(Field { key: field.key.clone(), value: field.value.clone() })
+            }
+            break
+        }
+        if !found {
+            origins = remove_origin_prefix(origins, path.clone())
+            let context = FoldContext {
+                origins: origins.clone(), kind, file: file.clone(), variable: "", layer_index, discovery_fixed,
+            }
+            let captured = context
+            capture_origins(mut captured, field.value.clone(), path.clone())
+            origins = captured.origins
+            result_fields.push(Field { key: field.key.clone(), value: field.value.clone() })
+        }
+    }
+    // Preserve base fields not supplied by the layer.
+    for existing in base_obj {
+        let present = false
+        for field in result_fields { if field.key == existing.key { present = true } }
+        if !present { result_fields.push(existing.clone()) }
+    }
+    (Json.Obj(result_fields), origins)
+}
+
+fn is_empty_string(value: Json) -> bool {
+    match value {
+        Json.Str(text) => text.is_empty(),
+        _ => false,
+    }
+}
+
+fn as_obj(value: Json) -> Result<Vec<Field>, ()> {
+    match value {
+        Json.Obj(fields) => .Ok(fields.clone()),
+        _ => .Err(()),
+    }
+}
+
+pub fn read_sources(host: Host, env: Env, overrides: RootOverrides, user: bool, env_on: bool) -> Sources needs { std.sys.Fs } {
+    let default_roots = platform_defaults(host, env.clone())
+    let overlay = env_overlay(if env_on { env.clone() } else { Env.from(Vec.new<(str, str)>()) })
+    let host_fields = Vec.new<Field>()
+    if overrides.user_conf_root is .Some(value) { if !value.is_empty() { host_fields.push(Field { key: "userConfRoot", value: Json.Str(value.clone()) }) } }
+    if overrides.user_cache_root is .Some(value) { if !value.is_empty() { host_fields.push(Field { key: "userCacheRoot", value: Json.Str(value.clone()) }) } }
+    if overrides.user_data_root is .Some(value) { if !value.is_empty() { host_fields.push(Field { key: "userDataRoot", value: Json.Str(value.clone()) }) } }
+    if overrides.system_plugin_root is .Some(value) { if !value.is_empty() { host_fields.push(Field { key: "systemPluginRoot", value: Json.Str(value.clone()) }) } }
+    let host_tree = Json.Obj(host_fields)
+
+    let discovery_issue = ""
+    match host_tree.get("userConfRoot") {
+        .Some(value) => if !usable_root(value) { discovery_issue = "host" },
+        .None => {
+            let rejected = Vec.new<RejectedSetting>()
+            for issue in overlay.rejected {
+                if rejected_affects(issue.clone(), ["userConfRoot"].to_vec()) { rejected.push(issue.clone()) }
+            }
+            if !rejected.is_empty() { discovery_issue = "env-conflict" }
+            else {
+                match overlay.tree.get("userConfRoot") {
+                    .Some(value) => if !usable_root(value) { discovery_issue = "env" },
+                    .None => {},
+                }
+            }
+        },
+    }
+    let user_conf_root = match host_tree.get("userConfRoot") {
+        .Some(value) => if usable_root(value.clone()) { match value { Json.Str(text) => text.clone(), _ => default_roots.user_conf_root.clone() } }
+            else { default_roots.user_conf_root.clone() },
+        .None => match overlay.tree.get("userConfRoot") {
+            .Some(value) => if usable_root(value.clone()) { match value { Json.Str(text) => text.clone(), _ => default_roots.user_conf_root.clone() } }
+                else { default_roots.user_conf_root.clone() },
+            .None => default_roots.user_conf_root.clone(),
+        },
+    }
+    let default_tree = Json.Obj([
+        Field { key: "userConfRoot", value: Json.Str(user_conf_root.clone()) },
+        Field { key: "userCacheRoot", value: Json.Str(default_roots.user_cache_root.clone()) },
+        Field { key: "userDataRoot", value: Json.Str(default_roots.user_data_root.clone()) },
+        Field { key: "systemPluginRoot", value: Json.Str(default_roots.system_plugin_root.clone()) },
+    ])
+    let layers = Vec.new<Layer>()
+    layers.push(Layer {
+        kind: .Default, file: "", tree: default_tree, error: "",
+        discovery_error: user && !discovery_issue.is_empty(),
+        rejected: Vec.new<RejectedSetting>(), variables: Vec.new<(str, str)>(),
+    })
+    if user && discovery_issue.is_empty() {
+        for layer in read_layer_layers(user_conf_root.clone(), host) { layers.push(layer.clone()) }
+    }
+    if env_on {
+        layers.push(Layer {
+            kind: .Env, file: "", tree: overlay.tree.clone(), error: "", discovery_error: false,
+            rejected: overlay.rejected.clone(), variables: overlay.variables.clone(),
+        })
+    }
+    layers.push(Layer {
+        kind: .Host, file: "", tree: host_tree, error: "", discovery_error: false,
+        rejected: Vec.new<RejectedSetting>(), variables: Vec.new<(str, str)>(),
+    })
+
+    let merged = Json.Obj(Vec.new<Field>())
+    let origins = Vec.new<(str, Origin)>()
+    for i in 0..layers.len() {
+        let layer = layers[i]
+        let (next_tree, next_origins) = fold_layer(
+            merged, layer.tree.clone(), layer.kind, layer.file.clone(), i, true, origins.clone(),
+        )
+        merged = next_tree
+        origins = next_origins
+    }
+    Sources { host, layers, tree: merged, origins }
+}
+
+fn valid_port(value: Json) -> bool {
+    match Json.as_u64(value) {
+        .Some(number) => number >= 1 && number <= 65535,
+        .None => false,
+    }
+}
+
+fn valid_string_or_null(value: Json) -> bool {
+    match value {
+        Json.Null | Json.Str(_) => true,
+        _ => false,
+    }
+}
+
+/// Installation config types the reference schema enforces before planning.
+pub fn valid_config_tree(tree: Json) -> bool {
+    let .Some(disable) = tree.get("disablePlugins") else { return valid_rest(tree.clone()) }
+    if !(disable is Json.List(_)) { return false }
+    valid_rest(tree.clone())
+}
+
+fn valid_rest(tree: Json) -> bool {
+    match tree.get("commandAliases") {
+        .Some(value) => {
+            if !is_object(value.clone()) { return false }
+            match value.get("custom") { .Some(inner) => if !is_object(inner) { return false }, .None => {} }
+            match value.get("excludes") { .Some(inner) => if !(inner is Json.List(_)) { return false }, .None => {} }
+        },
+        .None => {},
+    }
+    match tree.get("router") {
+        .Some(value) => {
+            if !is_object(value.clone()) { return false }
+            match value.get("httpPort") { .Some(port) => if !valid_port(port) { return false }, .None => {} }
+            match value.get("httpsPort") { .Some(port) => if !valid_port(port) { return false }, .None => {} }
+            match value.get("bindAddress") { .Some(inner) => if !(inner is Json.Str(_)) { return false }, .None => {} }
+            match value.get("defaultDomain") { .Some(inner) => if !(inner is Json.Str(_)) { return false }, .None => {} }
+            match value.get("httpFallbacks") { .Some(inner) => if !(inner is Json.List(_)) { return false }, .None => {} }
+            match value.get("httpsFallbacks") { .Some(inner) => if !(inner is Json.List(_)) { return false }, .None => {} }
+        },
+        .None => {},
+    }
+    match tree.get("serviceDefaults") {
+        .Some(value) => {
+            if !is_object(value.clone()) { return false }
+            match value.get("environment") { .Some(inner) => if !is_object(inner) { return false }, .None => {} }
+            match value.get("labels") { .Some(inner) => if !is_object(inner) { return false }, .None => {} }
+        },
+        .None => {},
+    }
+    match tree.get("defaultProvider") {
+        .Some(value) => if !valid_string_or_null(value) { return false },
+        .None => {},
+    }
+    match tree.get("telemetry") {
+        .Some(value) => {
+            if !is_object(value.clone()) { return false }
+            match value.get("enabled") { .Some(inner) => if !(inner is Json.Bool(_)) { return false }, .None => {} }
+        },
+        .None => {},
+    }
+    match tree.get("logLevel") { .Some(value) => if !(value is Json.Str(_)) { return false }, .None => {} }
+    true
+}
+
+pub fn Sources.has_env_rejections(sources: Sources) -> bool {
+    for layer in sources.layers {
+        if layer.kind is .Env && !layer.rejected.is_empty() { return true }
+    }
+    false
+}
+
+pub fn Sources.has_errors(sources: Sources) -> bool {
+    for layer in sources.layers {
+        if !layer.error.is_empty() || layer.discovery_error { return true }
+    }
+    false
+}
+
+pub fn Sources.valid_installation(sources: Sources) -> bool {
+    valid_config_tree(sources.tree.clone())
+}
+
+pub fn Sources.setting(sources: Sources, path: Vec<str>) -> ColdSetting {
+    let value = sources.tree.get_path(path.clone())
+    let resolved = match value {
+        .Some(found) => {
+            let origin = sources.origin_at(path.clone())
+            ColdSetting.Known { value: found, origin, path: path.clone() }
+        },
+        .None => ColdSetting.Absent,
+    }
+    // Rejected environment settings and unreadable layers take precedence over values.
+    let precedence = sources.layers.len()
+    let index = precedence
+    while index > 0 {
+        index -= 1
+        let layer = sources.layers[index]
+        if layer.kind is .Env {
+            let conflicts = Vec.new<RejectedSetting>()
+            for issue in layer.rejected {
+                if rejected_affects(issue.clone(), path) { conflicts.push(issue.clone()) }
+            }
+            if !conflicts.is_empty() {
+                let variables = Vec.new<str>()
+                for issue in conflicts {
+                    if !variables.contains(issue.variable.clone()) { variables.push(issue.variable.clone()) }
+                    for related in issue.related {
+                        if !variables.contains(related.0.clone()) { variables.push(related.0.clone()) }
+                    }
+                }
+                return ColdSetting.Ambiguous { variables }
+            }
+        }
+        if path.len() > 0 && path[0] == "userConfRoot" && (layer.kind is .ConfigFile || layer.kind is .DropIn) {
+            continue
+        }
+        if !layer.error.is_empty() { return ColdSetting.Unreadable { file: layer.file.clone() } }
+        if layer.discovery_error { return ColdSetting.Unreadable { file: "config.yml" } }
+        // Stop once a whole-value assignment is reached in this layer.
+        let cursor = layer.tree.clone()
+        for i in 0..path.len() {
+            let segment = path[i].clone()
+            let .Some(entry) = cursor.get(segment.clone()) else { break }
+            if i == 0 && is_empty_string(entry.clone()) && root_variable(segment.clone()).is_some() { break }
+            if !is_object(entry.clone()) || whole_path(path.slice(0, i + 1)) {
+                return resolved
+            }
+            cursor = entry
+        }
+    }
+    resolved
+}
+
+pub fn Sources.origin_at(sources: Sources, path: Vec<str>) -> Origin {
+    let length = path.len()
+    let scan = length + 1
+    while scan > 0 {
+        // Descend from the full path to the empty prefix; the first match wins.
+        if scan > 0 {
+            let key = path_key(path.slice(0, scan - 1))
+            for entry in sources.origins {
+                if entry.0 == key { return entry.1.clone() }
+            }
+        }
+        break
+    }
+    let length = path.len()
+    while length > 0 {
+        let key = path_key(path.slice(0, length))
+        for entry in sources.origins {
+            if entry.0 == key { return entry.1.clone() }
+        }
+        length -= 1
+    }
+    Origin { kind: .Default, file: "", variable: "", layer_index: 0 }
+}
+
+pub fn Sources.resolve_roots(sources: Sources, required: Vec<str>) -> Result<Roots, RootError> {
+    for key in required {
+        let path = [key.clone()].to_vec()
+        let setting = sources.setting(path.clone())
+        if setting is ColdSetting.Ambiguous { variables } {
+            let issues = Vec.new<RootIssue>()
+            for variable in variables {
+                issues.push(RootIssue {
+                    key: key.clone(), path: key.clone(),
+                    message: "Invalid global configuration: conflicting root environment settings.",
+                    suggestion: "Resolve the reported configuration issues and retry.",
+                    variable: variable.clone(), file: "", layer: .Env,
+                })
+            }
+            return .Err(RootError {
+                message: "Invalid global configuration: conflicting root environment settings.", issues,
+            })
+        }
+    }
+    for key in ["userConfRoot", "userCacheRoot", "userDataRoot", "systemPluginRoot"] {
+        let path = [key.clone()].to_vec()
+        let setting = sources.setting(path.clone())
+        if setting is ColdSetting.Ambiguous { variables } {
+            if required.contains(key.clone()) { continue }
+            for variable in variables {
+                let issues = [RootIssue {
+                    key: key.clone(), path: key.clone(),
+                    message: "Invalid global configuration: conflicting root environment settings.",
+                    suggestion: "Resolve the reported configuration issues and retry.",
+                    variable: variable.clone(), file: "", layer: .Env,
+                }].to_vec()
+                return .Err(RootError {
+                    message: "Invalid global configuration: conflicting root environment settings.", issues,
+                })
+            }
+        }
+    }
+    for key in required {
+        let path = [key.clone()].to_vec()
+        match sources.setting(path) {
+            ColdSetting.Unreadable { file } => {
+                let issues = [RootIssue {
+                    key: key.clone(), path: key.clone(),
+                    message: "Failed to read ${file.clone()}.", suggestion: "Fix the file or restore it, then retry.",
+                    variable: "", file: file.clone(), layer: .ConfigFile,
+                }].to_vec()
+                return .Err(RootError { message: "Failed to read $file.", issues })
+            },
+            _ => {},
+        }
+    }
+    let issues = Vec.new<RootIssue>()
+    let values = Vec.new<(str, str)>()
+    for key in ["userConfRoot", "userCacheRoot", "userDataRoot", "systemPluginRoot"] {
+        let path = [key.clone()].to_vec()
+        match sources.tree.get_path(path.clone()) {
+            .Some(value) => {
+                if usable_root(value.clone()) {
+                    let Json.Str(text) = value else { continue }
+                    values.push((key.clone(), text.clone()))
+                } else {
+                    let origin = sources.origin_at(path)
+                    let variable = origin.variable.clone()
+                    let suggestion = if !variable.is_empty() {
+                        "Unset $variable or set it to a valid value."
+                    } else if origin.file.is_empty() {
+                        "Fix the `$key` ${kind_name(origin.kind)} config option."
+                    } else if origin.kind is .ConfigFile {
+                        "Run `lando config unset $key` or `lando config set $key <value>`."
+                    } else { "Edit ${origin.file}." }
+                    issues.push(RootIssue {
+                        key: key.clone(), path: key.clone(),
+                        message: "Invalid root setting $key. Expected a non-empty path string.",
+                        suggestion, variable, file: origin.file.clone(), layer: origin.kind,
+                    })
+                }
+            },
+            .None => {},
+        }
+    }
+    if !issues.is_empty() {
+        let first = issues[0].clone()
+        return .Err(RootError { message: first.message, issues })
+    }
+    let user_conf_root = ""
+    let user_cache_root = ""
+    let user_data_root = ""
+    let system_plugin_root = ""
+    for entry in values {
+        if entry.0 == "userConfRoot" { user_conf_root = entry.1.clone() }
+        if entry.0 == "userCacheRoot" { user_cache_root = entry.1.clone() }
+        if entry.0 == "userDataRoot" { user_data_root = entry.1.clone() }
+        if entry.0 == "systemPluginRoot" { system_plugin_root = entry.1.clone() }
+    }
+    let roots = Roots { user_conf_root, user_cache_root, user_data_root, system_plugin_root }
+    .Ok(roots)
+}
+
+fn kind_name(kind: SourceKind) -> str {
+    match kind {
+        .Default => "default",
+        .ConfigFile => "config-file",
+        .DropIn => "config-drop-in",
+        .Env => "env",
+        .Host => "host",
+    }
+}
+
+pub fn roots_from_env(host: Host, env: Env) -> Result<Roots, RootError> needs { std.sys.Fs } {
+    let sources = read_sources(host, env, RootOverrides {}, true, true)
+    let required = Vec.new<str>()
+    sources.resolve_roots(required)
+}
+
+pub fn paths_for(roots: Roots, host: Host) -> Paths {
+    let data = roots.user_data_root.clone()
+    let conf = roots.user_conf_root.clone()
+    let cache = roots.user_cache_root.clone()
+    let runtime = join_for(host, [data.clone(), "runtime"])
+    let paths = Paths {
+        roots: roots.clone(),
+        host,
+        config_file: join_for(host, [conf.clone(), "config.yml"]),
+        config_dir: conf.clone(),
+        config_recovery_dir: join_for(host, [data.clone(), "config-recovery"]),
+        runtime_dir: runtime.clone(),
+        runtime_bin_dir: join_for(host, [runtime.clone(), "bin"]),
+        runtime_run_dir: join_for(host, [runtime.clone(), "run"]),
+        runtime_storage_dir: join_for(host, [runtime.clone(), "storage"]),
+        runtime_config_dir: join_for(host, [runtime.clone(), "config"]),
+        provider_socket_path: join_for(host, [runtime.clone(), "run", "podman.sock"]),
+        provider_pid_path: join_for(host, [runtime.clone(), "run", "podman.pid"]),
+        plugins_dir: join_for(host, [data.clone(), "plugins"]),
+        app_plugins_dir_prefix: join_for(host, [data.clone(), "apps"]),
+        bin_dir: join_for(host, [data.clone(), "bin"]),
+        install_record_file: join_for(host, [data.clone(), "install", "record.json"]),
+        keys_dir: join_for(host, [data.clone(), "keys"]),
+        certs_dir: join_for(host, [data.clone(), "certs"]),
+        global_app_root: join_for(host, [data.clone(), "global"]),
+        snapshots_dir: join_for(host, [data.clone(), "snapshots"]),
+        checkpoints_dir: join_for(host, [data.clone(), "checkpoints"]),
+        scratch_dir: join_for(host, [data.clone(), "scratch"]),
+        logs_dir: join_for(host, [cache.clone(), "logs"]),
+        tool_downloads_dir: join_for(host, [cache.clone(), "tool-downloads"]),
+        app_cache_prefix: join_for(host, [cache.clone(), "apps"]),
+        system_plugins_dir: join_for(host, [roots.system_plugin_root.clone(), "plugins"]),
+        user_includes_dir: join_for(host, [conf.clone(), "includes"]),
+        global_config_file: join_for(host, [conf.clone(), "global.config.yml"]),
+        plugin_trust_file: join_for(host, [conf.clone(), "plugin-trust.yml"]),
+        file_sync_sessions_dir: join_for(host, [data.clone(), "file-sync", "sessions"]),
+        transfer_staging_dir: join_for(host, [cache.clone(), "transfer-staging"]),
+    }
+    paths
+}
+
+test "orders defaults, main file, lexical yml drop-ins, env and host" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/root/config.d")?
+        std.sys.Fs.write("/root/config.yml", b"defaultProvider: file\n")?
+        std.sys.Fs.write("/root/config.d/20-last.yml", b"defaultProvider: last\n")?
+        std.sys.Fs.write("/root/config.d/10-first.yml", b"defaultProvider: first\n")?
+        std.sys.Fs.write("/root/config.d/99-ignore.yaml", b"defaultProvider: ignored\n")?
+        let entries = Vec.new<(str, str)>()
+        entries.push(("LANDO_CONFIG__DEFAULT_PROVIDER", "env"))
+        let overrides = RootOverrides { user_conf_root: .Some("/root") }
+        let sources = read_sources(.Linux, Env.from(entries), overrides, true, true)
+        assert sources.layers.len() == 6
+        assert sources.layers[0].kind is .Default
+        assert sources.layers[1].kind is .ConfigFile
+        assert sources.layers[4].kind is .Env
+        assert sources.layers[5].kind is .Host
+        assert sources.tree.get("defaultProvider") == .Some(Json.Str("env"))
+        match sources.setting(["defaultProvider"].to_vec()) {
+            ColdSetting.Known { value, origin, .. } => {
+                assert value == Json.Str("env")
+                assert origin.kind is .Env
+            },
+            _ => assert false,
+        }
+    }
+}
+
+test "captures syntax errors independently without discarding the remaining layers" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/root/config.d")?
+        std.sys.Fs.write("/root/config.yml", b"router: [\n")?
+        std.sys.Fs.write("/root/config.d/10-bad.yml", b"router: [\n")?
+        std.sys.Fs.write("/root/config.d/20-good.yml", b"defaultRenderer: plain\n")?
+        let sources = read_sources(.Linux, Env.from(Vec.new<(str, str)>()),
+            RootOverrides { user_conf_root: .Some("/root") }, true, true)
+        let bad = 0u64
+        for layer in sources.layers { if !layer.error.is_empty() { bad += 1 } }
+        assert bad == 2
+        assert sources.tree.get("defaultRenderer") == .Some(Json.Str("plain"))
+    }
+}
+
+test "keeps roots and effective config aligned without relocating discovery" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/root/config.d")?
+        std.sys.Fs.write("/root/config.yml", b"userDataRoot: /file/data\n")?
+        std.sys.Fs.write("/root/config.d/roots.yml", b"userConfRoot: /ignored/conf\nuserDataRoot: /drop/data\n")?
+        let sources = read_sources(.Linux, Env.from(Vec.new<(str, str)>()),
+            RootOverrides { user_conf_root: .Some("/root") }, true, true)
+        let .Ok(roots) = sources.resolve_roots(["userConfRoot", "userDataRoot"].to_vec()) else { assert false; return }
+        assert roots.user_conf_root == "/root"
+        assert roots.user_data_root == "/drop/data"
+        assert sources.tree.get("userDataRoot") == .Some(Json.Str("/drop/data"))
+    }
+}
+
+test "only higher-precedence roots can select state past a rejected file" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/root/config.d")?
+        std.sys.Fs.write("/root/config.yml", b"userDataRoot: /earlier\n")?
+        std.sys.Fs.write("/root/config.d/10-bad.yml", b"notes: \"unterminated")?
+        let before = read_sources(.Linux, Env.from(Vec.new<(str, str)>()),
+            RootOverrides { user_conf_root: .Some("/root") }, true, true)
+        assert before.resolve_roots(["userDataRoot"].to_vec()) is .Err
+        assert before.resolve_roots(["userCacheRoot"].to_vec()) is .Err
+        std.sys.Fs.write("/root/config.d/20-good.yml", b"userDataRoot: /later\n")?
+        let after = read_sources(.Linux, Env.from(Vec.new<(str, str)>()),
+            RootOverrides { user_conf_root: .Some("/root") }, true, true)
+        let .Ok(roots) = after.resolve_roots(["userDataRoot"].to_vec()) else { assert false; return }
+        assert roots.user_data_root == "/later"
+        assert after.resolve_roots(["userCacheRoot"].to_vec()) is .Err
+    }
+}
+
+test "hermetic policy skips files and LANDO root and config environment variables" {
+    provide { std.sys.MemFs } {
+        let entries = Vec.new<(str, str)>()
+        entries.push(("LANDO_USER_DATA_ROOT", "/env/data"))
+        entries.push(("LANDO_CONFIG__ROUTER__HTTP_PORT", "8080"))
+        entries.push(("HOME", "/home/a"))
+        let sources = read_sources(.Linux, Env.from(entries), RootOverrides {}, false, false)
+        assert sources.layers.len() == 2
+        assert sources.tree.get("userDataRoot") == .Some(Json.Str("/home/a/.local/share/lando"))
+        assert sources.tree.get("router").is_none()
+    }
+}
+
+test "root environment conflicts are refused and precedence picks one root" {
+    provide { std.sys.MemFs } {
+        let entries = Vec.new<(str, str)>()
+        entries.push(("LANDO_USER_DATA_ROOT", "/a"))
+        entries.push(("LANDO_CONFIG__USER_DATA_ROOT", "/b"))
+        let sources = read_sources(.Linux, Env.from(entries), RootOverrides {}, true, true)
+        assert sources.resolve_roots(["userDataRoot"].to_vec()) is .Err
+        let override_entries = Vec.new<(str, str)>()
+        override_entries.push(("LANDO_USER_DATA_ROOT", "/a"))
+        let overridden = read_sources(.Linux, Env.from(override_entries),
+            RootOverrides { user_data_root: .Some("/host") }, true, true)
+        let .Ok(roots) = overridden.resolve_roots(["userDataRoot"].to_vec()) else { assert false; return }
+        assert roots.user_data_root == "/host"
+    }
+}
+
+test "derived paths come from the roots and the resolved platform" {
+    let roots = Roots {
+        user_conf_root: "/c", user_cache_root: "/k", user_data_root: "/d", system_plugin_root: "/s",
+    }
+    let paths = paths_for(roots, .Linux)
+    assert paths.config_file == "/c/config.yml"
+    assert paths.runtime_dir == "/d/runtime"
+    assert paths.provider_socket_path == "/d/runtime/run/podman.sock"
+    assert paths.logs_dir == "/k/logs"
+    assert paths.system_plugins_dir == "/s/plugins"
+}
