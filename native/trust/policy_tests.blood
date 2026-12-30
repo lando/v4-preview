@@ -89,6 +89,27 @@ test "wildcard environment consent covers names only during ordinary use" {
     }
 }
 
+test "an approval that holds for one command tells a changed item from a new one" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemProcess, state.StateHost } {
+        let dir = std.test.TempDir.new_in("/tmp/opencode", "trust-temporary")?
+        defer { dir.close_quiet() }
+        let path = dir.path()
+        let paths = test_paths(dir.join("conf")?)
+        let file = "$path/.lando/scripts/example.bun.sh"
+        let item = ApprovalItem { kind: "script", file: file.clone() }
+        let before = script_grant(".lando/scripts/example.bun.sh", file, std.bytes.of_str("echo one"), item.clone())
+        let after = script_grant(".lando/scripts/example.bun.sh", file, std.bytes.of_str("echo two"), item)
+        let held = project_rows(path, before)
+        let root = observe_project_root(path)?
+        assert check_project(paths, ProjectRequest { root: root.clone(), grants: [before], mode: .Ask, temporary: held.clone() }) is .Allowed
+        let .Needs(.Project(edited)) = check_project(paths, ProjectRequest { root: root.clone(), grants: [after.clone()], mode: .Ask, temporary: held })
+            else { assert false; return }
+        assert edited.items.len() == 1 && edited.items[0].changed
+        let .Needs(.Project(fresh)) = check_project(paths, ProjectRequest { root, grants: [after], mode: .Ask }) else { assert false; return }
+        assert !fresh.items[0].changed
+    }
+}
+
 test "replacing the selected directory refuses the pending approval even with matching content" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemProcess, state.StateHost } {
         let dir = std.test.TempDir.new_in("/tmp/opencode", "trust-root")?
