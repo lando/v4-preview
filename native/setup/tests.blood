@@ -39,11 +39,10 @@ test "setup plan refuses unsupported provider and platform before mutation" {
             skip_proxy: true,
             skip_shell_integration: true,
         }
-        let platform_rejected = match plan_setup(wsl, lando) {
-            .Err(.Unavailable { .. }) => true,
-            _ => false,
-        }
-        assert platform_rejected
+        // WSL runs the managed runtime exactly as Linux does; only a machine-backed host is refused.
+        assert plan_setup(wsl.clone(), lando)?.paths.host is .Wsl
+        assert ManagedTarget.kind(ManagedTarget.for_host(wsl, .Wsl, false)) is .Linux
+        assert plan_setup(state.paths_for(roots.clone(), .Darwin), lando) is .Err(.Unavailable { .. })
     }
 }
 
@@ -57,7 +56,6 @@ test "managed targets keep their kind and are path-bound" {
     let paths = state.paths_for(roots, .Linux)
     let linux = ManagedTarget.linux(paths.clone())
     assert ManagedTarget.kind(linux.clone()) is .Linux
-    assert ManagedTarget.kind(ManagedTarget.wsl(paths.clone())) is .Wsl
     assert ManagedTarget.kind(ManagedTarget.macos_machine(paths.clone())) is .MacOSMachine
     assert ManagedTarget.kind(ManagedTarget.windows_machine(paths.clone())) is .WindowsMachine
     assert ManagedTarget.kind(ManagedTarget.external(paths.clone())) is .External
