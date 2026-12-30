@@ -175,6 +175,7 @@ RESERVED = {
     "meta:version", "help", "meta:completion", "__internal:complete", "experimental:config:fold",
     "app:config", "app:config:validate", "app:config:lint", "app:trust", "meta:recipes:list", "meta:recipes:describe", "meta:templates:describe", "apps:create", "apps:init",
     "app:start", "app:stop", "app:restart", "app:destroy", "app:info", "app:exec", "apps:list",
+    "app:open", "app:check", "app:share", "app:share:list", "app:share:stop",
 }
 
 

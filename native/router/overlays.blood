@@ -15,6 +15,7 @@ pub enum ProxyDelivery {
 }
 
 pub struct OverlayConfig {
+    pub allowed_schemes: Vec<str> = []
     pub data_root: str
     pub home: str
     pub debugger_host: Option<str> = .None

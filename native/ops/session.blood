@@ -179,13 +179,17 @@ fn project_file(path: str) -> Option<planner.FileFact> needs { std.sys.Fs } {
 fn AppSession.engine(session: AppSession, helper: Option<str>) -> provider_runtime.CheckedEngine
     needs { std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
     let expected: Option<provider_runtime.EngineIdentity> = match session.applied {
-        .Some(record) => match record.engine_identity {
-            .Some(id) => .Some(provider_runtime.EngineIdentity { fingerprint: id.fingerprint.clone(), endpoint: id.endpoint.clone() }),
-            .None => .None,
-        },
+        .Some(record) => expected_engine(record),
         .None => .None,
     }
     open_engine(session.paths, session.version, helper, expected, session.cancel)?
+}
+
+fn expected_engine(record: plan.AppliedAppPlan) -> Option<provider_runtime.EngineIdentity> {
+    match record.engine_identity {
+        .Some(id) => .Some(provider_runtime.EngineIdentity { fingerprint: id.fingerprint.clone(), endpoint: id.endpoint.clone() }),
+        .None => .None,
+    }
 }
 
 fn open_engine(paths: state.Paths, version: str, helper: Option<str>, expected: Option<provider_runtime.EngineIdentity>,

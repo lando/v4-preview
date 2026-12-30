@@ -70,6 +70,7 @@ pub fn start_workers(app: plan.AppPlan, config: OverlayConfig, helper: Option<Co
                 continue
             }
             let spec = WorkerStart {
+                schemes: if feature == .Proxy { config.allowed_schemes.clone() } else { [] },
                 provider: app.provider.clone(), upstream: path, helper: if feature == .Proxy { helper.clone() } else { .None },
                 mount: if feature == .Proxy { .Some(proxy_mount(app.topology())) } else { .None },
             }

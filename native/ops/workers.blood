@@ -69,7 +69,9 @@ fn AppSession.overlay_config(session: AppSession, engine: provider_runtime.Check
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.os.Libc, engineapi.UnixConnector, state.StateHost }
     fails { Failure } {
     let agents = session.project.agents
+    let sources = state.read_sources(state.current_host(), state.Env.from_process(), state.RootOverrides {}, true, true)
     let config = router.OverlayConfig {
+        allowed_schemes: proxy_schemes(sources.tree.get("hostProxy") ?? state.Json.Obj([])) ?? [],
         data_root: session.paths.roots.user_data_root.clone(), home: state.resolve_host_home(state.Env.from_process()),
         agents: if agents.ssh == .Host || agents.gpg { .BindDirectory } else { .Unsupported },
         ssh: if agents.ssh == .Host { .ApprovedHost(agents.ssh_socket.clone()) } else { .Managed },

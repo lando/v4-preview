@@ -30,7 +30,7 @@ priv fn spawn_worker(site: WorkerSite, input: WorkerInput, exe: str)
         std.sys.Net, std.os.Libc } fails { WorkerError } {
     let cmd = std.sys.command(exe)
     cmd.args = [if site.feature == .Proxy { PROXY_COMMAND } else { RELAY_COMMAND }, "--app-id", input.app.clone()]
-    cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=${std.sys.Env.var("HOME") ?? ""}", "LANDO_TELEMETRY=0"])
+    cmd.env = .Some(worker_environment(site))
     std.sys.in_dir(mut cmd, input.root)
     let child = std.sys.spawn_io(cmd, .{
         stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: false, detached: true,
@@ -46,12 +46,32 @@ priv fn spawn_worker(site: WorkerSite, input: WorkerInput, exe: str)
     }
 }
 
+// A desktop session belongs to the host, not to the container requesting a URL.
+priv fn worker_environment(site: WorkerSite) -> Vec<str> needs { std.sys.Env } {
+    let env: Vec<str> = ["HOME=${std.sys.Env.var("HOME") ?? ""}", "LANDO_TELEMETRY=0"]
+    let dirs = Vec.new<str>()
+    if site.feature == .Proxy {
+        for dir in (std.sys.Env.var("PATH") ?? "").split(":") {
+            if dir.starts_with("/") && !dir.starts_with(site.app.root) { dirs.push(dir.clone()) }
+        }
+        for key in ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY",
+            "LANDO_USER_CONF_ROOT", "LANDO_USER_DATA_ROOT", "LANDO_USER_CACHE_ROOT"] {
+            if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+        }
+    }
+    dirs.push("/usr/bin")
+    dirs.push("/bin")
+    env.push("PATH=${std.text.join(dirs, ":")}")
+    env
+}
+
 priv fn worker_token() -> str needs { std.sys.Random } fails { WorkerError } {
     let .Ok(value) = make_host_proxy_token() else { fail .Launch }
     value
 }
 
 priv struct WorkerStart {
+    priv schemes: Vec<str>
     priv provider: str
     priv upstream: str
     priv helper: Option<ContainerHelperArtifact>
@@ -80,7 +100,8 @@ priv fn start_one(site: WorkerSite, spec: WorkerStart) -> Option<str>
     let entry = "$exe:${stat.dev}:${stat.inode}:${stat.len}:${stat.modified.ns}:${stat.changed.ns}"
     let shim = match spec.helper { .Some(helper) => helper.digest.clone(), .None => "" }
     let configuration: Vec<str> = [site.kind(), site.directory(), site.app.root.clone(),
-        spec.provider.clone(), spec.upstream.clone(), entry, shim, std.json.encode(spec.mount)]
+        spec.provider.clone(), spec.upstream.clone(), entry, shim, std.json.encode(spec.mount),
+        std.json.encode(worker_environment(site)), std.json.encode(spec.schemes)]
     let digest = sha256_hex(std.json.encode(configuration))
     let current = site.read_record()?
     if current is .Some(record) && record.alive() {
@@ -107,7 +128,7 @@ priv fn start_one(site: WorkerSite, spec: WorkerStart) -> Option<str>
         app: site.app.id.clone(), root: site.app.root.clone(), provider: spec.provider.clone(), data: site.data.clone(),
         kind: site.kind(), upstream: spec.upstream.clone(), digest, session: (std.Uuid.v4() ?? fail .Launch).text(),
         control: worker_token()?, token: if site.feature == .Proxy { worker_token()? } else { "" },
-        mount: spec.mount.clone(),
+        mount: spec.mount.clone(), schemes: spec.schemes.clone(),
     }
     if (try spawn_worker(site, input, exe)) is .Err(error) {
         site.clear(.Stop)?

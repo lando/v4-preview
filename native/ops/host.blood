@@ -40,11 +40,30 @@ fn require_supported_host(command: str, mutates: bool) needs { std.sys.Env, std.
     let state.Json.Obj(fields) = sources.tree else { return }
     for field in fields {
         if field.key == "sshAgent" || field.key == "gpgAgent" { continue }
+        if field.key == "hostProxy" && proxy_schemes(field.value).is_some() { continue }
         if field.key == "router" && published_ports_only(field.value) { continue }
         if !one_of(INERT_SETTINGS, field.key) {
             fail .NotPorted { command: command.clone(), feature: "The global setting ${field.key}" }
         }
     }
+}
+
+fn proxy_schemes(value: state.Json) -> Option<Vec<str>> {
+    let .Obj(fields) = value else { return .None }
+    let schemes = Vec.new<str>()
+    for field in fields {
+        if field.key != "allowedSchemes" { return .None }
+        let .List(values) = field.value else { return .None }
+        for entry in values {
+            let .Str(name) = entry else { return .None }
+            if name.is_empty() || !std.text.is_ascii_alpha(name.byte(0)) || std.text.ascii_lower_str(name) == "file" { return .None }
+            for c in std.bytes.of_str(name) {
+                if !std.text.is_ascii_alnum(c) && !(c is '+' | '-' | '.') { return .None }
+            }
+            schemes.push(name.clone())
+        }
+    }
+    .Some(schemes)
 }
 
 pub fn agent_defaults() -> Result<plan.AgentIntent, planner.Issue> needs { std.sys.Env, std.sys.Fs } {

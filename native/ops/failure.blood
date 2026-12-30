@@ -12,6 +12,7 @@ pub enum Failure {
     HostApproval { refusal: trust.HostApprovalRequired, declined: bool = false },
     AgentUnavailable { tag: str, message: str, remediation: str, reason: str, socket: Option<str> },
     GpgHome { service: str },
+    Web(WebError),
     State { message: str, remediation: str, path: str },
     Locked { message: str, remediation: str },
     ProviderUnavailable { message: str, remediation: str, operation: str },
@@ -41,6 +42,7 @@ pub fn Failure.tag(failure: Failure) -> str {
         .HostApproval { .. } => "HostApprovalRequiredError",
         .AgentUnavailable { tag, .. } => tag.clone(),
         .GpgHome { .. } => "GpgAgentTransportError",
+        .Web(error) => error.tag(),
         .State { .. } => "StateStoreError",
         .Locked { .. } => "AppLockTimeoutError",
         .ProviderUnavailable { .. } => "ProviderUnavailableError",
@@ -64,6 +66,7 @@ pub fn Failure.message(failure: Failure) -> str {
             "No .lando.yml or .lando.ts found. Searched from $cwd through $stopped_at; stopped at $end."
         },
         .GpgHome { service } => "Unable to prepare the GPG home for service $service.",
+        .Web(error) => error.message.clone(),
         .AgentUnavailable { message, .. } | .Landofile { message, .. } | .Plan { message, .. } |
         .State { message, .. } | .Locked { message, .. } | .ProviderUnavailable { message, .. } |
         .Provider { message, .. } | .HelperUnavailable { message } | .Certificate { message, .. } |
@@ -85,6 +88,7 @@ pub fn Failure.remediation(failure: Failure) -> str {
             "Run `lando init` in $cwd, or move/remove the .lando.stop at $stopped_at to search above it."
         } else { "Run `lando init` in $cwd to create an app." },
         .GpgHome { .. } => "Install gpg in the service image, ensure the service user can write GNUPGHOME, and retry start.",
+        .Web(error) => error.remediation.clone(),
         .AgentUnavailable { remediation, .. } | .Landofile { remediation, .. } | .Plan { remediation, .. } | .State { remediation, .. } |
         .Locked { remediation, .. } | .ProviderUnavailable { remediation, .. } |
         .Provider { remediation, .. } | .Certificate { remediation, .. } | .Routes { remediation, .. } |
@@ -121,6 +125,7 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
             if socket is .Some(path) { out.push(("socketPath", text_value(path))) }
         },
         .GpgHome { .. } => out.push(("stage", text_value("worker"))),
+        .Web(error) => return error.fields(),
         .State { path, .. } => if !path.is_empty() { out.push(("path", text_value(path))) },
         .ProviderUnavailable { operation, .. } | .Provider { operation, .. } => {
             out.push(("providerId", text_value(PROVIDER_ID)))

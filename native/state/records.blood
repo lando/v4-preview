@@ -67,6 +67,11 @@ pub fn resource_ownership_bucket(paths: Paths, provider_plugin: str, owner_key: 
     make_bucket(path, "resource-ownership/${owner_key}.json".clone(), 4, .Json, .Some(384), true, .Fail, .Fail, false)
 }
 
+pub fn tunnel_registry(paths: Paths) -> Bucket {
+    let key = "tunnels/registry.bin"
+    make_bucket(join_for(.Linux, [paths.roots.user_data_root.clone(), key.clone()]), key, 3, .Binary, .None, true, .Fail, .Fail, false)
+}
+
 pub fn app_build_results_bucket(paths: Paths, owner: str) -> Bucket {
     let key = "build-results-owned/${owner}.bin"
     let path = join_for(.Linux, [paths.roots.user_cache_root.clone(), key.clone()])

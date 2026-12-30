@@ -64,6 +64,7 @@ fn proxy_mount(app: plan.AppPlanBase) -> WorkerMount {
 // Private control data never crosses the plan boundary, including in a failure.
 @derive(std.Json)
 priv struct WorkerInput {
+    priv schemes: Vec<str> = []
     priv app: str
     priv root: str
     priv provider: str
