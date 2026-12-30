@@ -1,0 +1,43 @@
+namespace helper_payload
+
+extern service EmbeddedBlob {
+    fn length(arch: u32) -> u64 = "lando_router_helper_payload_len";
+    fn copy(arch: u32, mut out: [u8]) -> u64 = "lando_router_helper_payload_copy";
+}
+
+fn arch_slot(arch: str) -> Option<u32> {
+    if arch == "x64" { return Option.Some(0) }
+    if arch == "arm64" { return Option.Some(1) }
+    Option.None
+}
+
+fn arch_meta(arch: str) -> Option<(str, u64, u64)> {
+    if arch == "x64" { return Option.Some((X64_DIGEST.clone(), X64_SIZE, X64_COMPRESSED)) }
+    if arch == "arm64" { return Option.Some((ARM64_DIGEST.clone(), ARM64_SIZE, ARM64_COMPRESSED)) }
+    Option.None
+}
+
+/// Embedded payload service: both Linux architectures ship gzip-compressed in
+/// read-only data and are decompressed only when an app first needs the helper.
+pub layer EmbeddedPayload: router.HelperPayload needs { EmbeddedBlob } {
+    fn read(arch: str) -> Result<router.HelperArchive, router.HelperPayloadError> {
+        let slot = match arch_slot(arch.clone()) {
+            .Some(v) => v,
+            .None => return .Err(router.HelperPayloadError { message: "Unsupported container helper architecture ${arch}." }),
+        }
+        let meta = match arch_meta(arch.clone()) {
+            .Some(v) => v,
+            .None => return .Err(router.HelperPayloadError { message: "Missing container helper metadata for ${arch}." }),
+        }
+        let len = EmbeddedBlob.length(slot)
+        if len != meta.2 {
+            return .Err(router.HelperPayloadError { message: "Embedded container helper size changed for ${arch}." })
+        }
+        let out = Vec.filled<u8>(len, 0u8)
+        let copied = EmbeddedBlob.copy(slot, mut out.slice_mut(0, len))
+        if copied != len {
+            return .Err(router.HelperPayloadError { message: "Unable to read the embedded container helper for ${arch}." })
+        }
+        .Ok(router.HelperArchive { arch: arch.clone(), digest: meta.0, size: meta.1, compressed: out })
+    }
+}
