@@ -13,20 +13,18 @@ import {
   WorkspaceUseEndedError,
 } from "@lando/sdk/errors";
 import type { WorkspaceReceipt } from "@lando/sdk/schema";
-import { Cause, Context, Effect, Exit, Option } from "effect";
+import { Cause, Context, Effect } from "effect";
 import type {
   WorkspaceActivationError,
   WorkspaceCapabilityError,
-  WorkspaceLifecycleCapability,
   WorkspaceObservation,
 } from "./capabilities.ts";
 import { guidance, remediationForReceipt, uncertainRemediation } from "./guidance.ts";
-import type { WorkspaceIntent } from "./intent.ts";
 import type { TargetBucket } from "./journal.ts";
 import { ReplayedOwnerFailure, failWithOwnerReceipt, primaryWorkspaceFailure } from "./owner-failure.ts";
-import { failureError, receipt, recordable, unavailable } from "./receipts.ts";
-import { finish, quiesced } from "./settlement.ts";
-import type { TargetJournal, TargetWorkspace } from "./state.ts";
+import { failureError, recordable, unavailable } from "./receipts.ts";
+import { finish } from "./settlement.ts";
+import type { TargetWorkspace } from "./state.ts";
 
 export type FinalObservation = {
   readonly state: WorkspaceObservation;
@@ -183,45 +181,6 @@ export const failWorkCause = <E extends WorkspaceActivationError>(
 ) => reportWorkCause(withObservationFailure(cause, observationFailure), value);
 
 export const finalObservationDeadline = "30 seconds";
-
-export const finishQuiescedStop = Effect.fnUntraced(function* (
-  context: {
-    readonly bucket: TargetBucket;
-    readonly lifecycle: WorkspaceLifecycleCapability;
-    readonly intent: WorkspaceIntent;
-  },
-  work: {
-    readonly workspace: TargetWorkspace;
-    readonly journal: TargetJournal;
-    readonly warnings: readonly string[];
-  },
-) {
-  const { workspace, journal, warnings } = work;
-  const observed = yield* Effect.exit(
-    Effect.scoped(context.lifecycle.observe(workspace)).pipe(
-      Effect.map(quiesced),
-      Effect.timeoutOption(finalObservationDeadline),
-    ),
-  );
-  const pending = receipt(context.intent, { journal, warnings, access: "inspect" });
-  if (Exit.isFailure(observed)) {
-    const { cause } = observed;
-    if (hasStateStoreFailure(cause) || Cause.hasDies(cause) || Cause.hasInterrupts(cause))
-      return yield* failWorkCause(cause, pending);
-    // An ordinary owner failure still permits the journaled stop; a workspace refusal does not.
-    if (workspaceDiagnostic(primaryWorkspaceFailure(cause)) === undefined) return undefined;
-    const write = finish(context.bucket, workspace, {
-      warnings,
-      checkpoint: { observation: { runtime: "unknown" } },
-    });
-    const value = yield* commitWorkReceipt(write, { pending, cause });
-    return yield* failWorkCause(cause, value);
-  }
-  if (!Option.getOrUndefined(observed.value)) return undefined;
-  return yield* commitWorkReceipt(finish(context.bucket, workspace, { warnings, alreadyQuiesced: true }), {
-    pending,
-  });
-});
 
 export const finishFailedStep = Effect.fnUntraced(function* (
   cause: Cause.Cause<WorkspaceCapabilityError>,

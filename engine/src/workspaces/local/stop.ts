@@ -26,7 +26,8 @@ export const stopEvidence = Effect.fnUntraced(
   function* (host: InertGitHost, { workspace }: StepCommand<"stop">) {
     const unknown = { outcome: "unknown" } as const;
     const root = yield* workspaceRuntimeRoot(host, workspace);
-    if (root === undefined || (yield* canonicalStopRoot(root)) !== root) return unknown;
+    if (root === undefined) return { outcome: "not-applied" } as const;
+    if ((yield* canonicalStopRoot(root)) !== root) return unknown;
     return yield* withAppMutationLock(
       { kind: "user", id: root, root },
       Effect.map(

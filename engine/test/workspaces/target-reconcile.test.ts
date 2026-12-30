@@ -36,12 +36,11 @@ test("a start can settle after an observation takes 29 seconds", () =>
     });
   }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise));
 
-test("a slow final quiescence check can settle an already stopped workspace without dispatch", () =>
+test("a repeated stop can settle after a final observation takes 6 seconds", () =>
   Effect.gen(function* () {
     const observing = yield* Deferred.make<void>();
     let second = false;
     let delayed = false;
-    let dispatches = 0;
     const h = yield* fixture({
       observe: ({ state }) => {
         if (!second || delayed || state !== "stopping") return undefined;
@@ -51,10 +50,6 @@ test("a slow final quiescence check can settle an already stopped workspace with
           Effect.as({ runtime: "stopped", drained: true }),
         );
       },
-      before: ({ entry }) =>
-        Effect.sync(() => {
-          if (entry.step === "stop") dispatches += 1;
-        }),
     });
     const create = h.create("one");
     const { scope, machine, workspaceId, name } = create;
@@ -72,8 +67,37 @@ test("a slow final quiescence check can settle an already stopped workspace with
       _tag: "Success",
       success: { delivery: "settled", workspace: { state: "stopped" } },
     });
-    expect(dispatches).toBe(1);
   }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise));
+
+test.each([
+  ["exited by itself", false],
+  ["is already stopped", true],
+])("an explicit stop runs the owner stop when the app %s", (_state, repeated) =>
+  Effect.gen(function* () {
+    let stops = 0;
+    const h = yield* fixture({
+      before: ({ entry }) =>
+        Effect.sync(() => {
+          if (entry.step === "stop") stops += 1;
+        }),
+    });
+    const create = h.create("one");
+    const { scope, machine, workspaceId, name } = create;
+    const stop = { method: "stop", scope, machine, workspaceId, name } as const;
+    yield* h.run(create);
+    if (repeated) yield* h.run({ ...stop, requestId: "first-stop", generation: 1 });
+    else {
+      h.running.delete(workspaceId);
+      // Another workspace's visit records the exit before anyone asks for a stop.
+      yield* h.run(h.create("two"));
+    }
+    stops = 0;
+
+    const current = { ...stop, requestId: "current-stop", generation: repeated ? 2 : 1 };
+    expect(yield* h.run(current)).toMatchObject({ delivery: "settled", workspace: { state: "stopped" } });
+    expect(stops).toBe(1);
+  }).pipe(Effect.scoped, Effect.runPromise),
+);
 
 test("an explicit stop checks again when the app restarts after its first observation", () =>
   Effect.runPromise(
