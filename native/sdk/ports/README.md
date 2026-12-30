@@ -22,8 +22,12 @@ names below go in `x-lando-plugins`. Review the files before granting access.
   to `outside-mailpit`. Run `lando plugin:plan --full` and check for
   `smtp` on 1025, `ui` on 8025 and the `/mailpit readyz` check. The
   [resolver](mailpit/index.js) validates wildcard listener addresses and
-  rejects port collisions. This ports the receiving service from
-  `service-lando`, not its PHP `mailFrom` wiring.
+  rejects port collisions. By default all resolved PHP services send mail
+  here. Set `mailFrom: [web]` on the receiver to select just `web`, or
+  `mailFrom: false` to select none. Check `lando app:trust --format=json`
+  for the receiver and each selected sender. The native planner adds the
+  dependency, `LANDO_MAIL_HOST`, `LANDO_MAIL_PORT` and a pinned `msmtp`
+  install as root. Exclude senders whose PHP base image can't be verified.
 * **`@outside/notify-lando`**: install [notify](notify). Run
   `LANDO_NOTIFY_THRESHOLD_MS=0 lando start --format=ndjson` in a disposable
   app. Look for `notify.desktop` before the result. The event requests a
