@@ -100,6 +100,27 @@ def main(native: Path) -> None:
             )
             assert ran.returncode == 1 and not ran.stdout, ran
             assert f"code: {tag}".encode() in ran.stderr.splitlines(), ran
+
+        (app / ".lando.yml").write_text("name: demo\nservices:\n  web:\n    type: nope:1\n", encoding="utf-8")
+        for command in ("start", "info"):
+            for fmt in ("text", "json"):
+                ran = subprocess.run(
+                    [native, command, f"--format={fmt}"], cwd=app, env=env, stdin=subprocess.DEVNULL,
+                    capture_output=True, check=False, timeout=15,
+                )
+                assert ran.returncode == 1, ran
+                if fmt == "text":
+                    assert not ran.stdout, ran
+                    assert b"code: LandofileValidationError" in ran.stderr.splitlines(), ran
+                    assert b"services.web.type:" in ran.stderr and b"nope:1" in ran.stderr, ran
+                else:
+                    assert not ran.stderr, ran
+                    result = json.loads(ran.stdout.splitlines()[-1])
+                    error = result.get("envelope", result)["error"]
+                    assert error["_tag"] == "LandofileValidationError", error
+                    issue, = error["issues"]
+                    assert (issue["rule"], issue["path"]) == ("landofile.service", ["services", "web", "type"])
+                    assert issue["source"]["file"] == str(app.resolve() / ".lando.yml")
     print("Command lifecycle frames, early boundaries, and input redaction passed")
 
 
