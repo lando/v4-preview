@@ -5,6 +5,7 @@ import hashlib
 from io import BytesIO
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -382,6 +383,18 @@ class FakeEngine:
             return
         if "upgrade" in headers.get("connection", "").lower():
             c.sendall(b"HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+            if name.endswith("/lando-container-helper"):
+                # `exec-run` ends its command when stdin closes, so a raw close before the EOF frame is a hangup.
+                data = b""
+                while len(data) < 5 and (chunk := c.recv(5 - len(data))):
+                    data += chunk
+                c.settimeout(0.2)
+                try:
+                    hung_up = c.recv(1) == b""
+                except TimeoutError:
+                    hung_up = False
+                self.exec_stdin["supervised"] = (data, hung_up)
+                return
             if name == "true":
                 time.sleep(0.05)
                 diag = b"Error: read unixpacket @->/proc/self/fd/16/attach: read: connection reset by peer\n"
@@ -838,12 +851,20 @@ def main():
     }]}
     engine = FakeEngine(plan, "apply")
     try:
-        res = run_apply(probe, plan, engine)
+        helper = Path(engine.dir.name) / "helper"
+        helper.write_bytes(b"helper")
+        res = run_apply(probe, plan, engine, helper=helper)
         created = next((json.loads(body) for m, p, body in engine.requests if p.endswith("/exec") and m == "POST"), None)
-        check("object app build step runs with cwd/env",
-              res.returncode == 0 and created is not None and created.get("Cmd") == ["sh", "-c", "echo hi"]
+        command = created.get("Cmd", []) if created else []
+        digest = hashlib.sha256(b"helper").hexdigest()
+        check("app build step runs under the helper with cwd/env and an open stdin",
+              res.returncode == 0 and created is not None and
+              command[:3] == [f"/run/lando/helper/{digest}/lando-container-helper", "exec-run", "--nonce"] and
+              re.fullmatch("[0-9a-f]{32}", command[3]) is not None and
+              command[4:] == ["--umask-if-zero", "0022", "--", "sh", "-c", "echo hi"] and
+              created.get("AttachStdin") is True and engine.exec_stdin.get("supervised") == (b"\x01\0\0\0\0", False)
               and created.get("WorkingDir") == "/work" and "A=B" in created.get("Env", []),
-              f"rc={res.returncode} exec={created} err={res.stderr.strip()[:160]}")
+              f"rc={res.returncode} exec={created} stdin={engine.exec_stdin} err={res.stderr.strip()[:160]}")
     finally:
         engine.close()
     plan = load_plan(app_root)
