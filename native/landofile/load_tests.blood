@@ -136,3 +136,56 @@ test "unknown keys inside variants are refused" {
         assert err.path.contains("variants")
     }
 }
+
+test "secret references become SecretRef and BoundText" {
+    provide { std.sys.MemFs } {
+        let yaml = "name: secrets\nservices:\n  web:\n    type: compose\n    environment:\n      A: \"$${secret:TOKEN}\"\n      B: prefix-$${secret:TOKEN}-suffix\n"
+        let doc = compile_yaml(".lando.yml", yaml, "secrets", Scope {})?
+        let text = doc.value.encode()
+        assert text.contains("\"_tag\":\"SecretRef\"")
+        assert text.contains("\"reference\":\"TOKEN\"")
+        assert text.contains("\"_tag\":\"BoundText\"")
+        assert text.contains("\"encoding\":\"raw\"")
+    }
+}
+
+test "from names a missing parent service" {
+    provide { std.sys.MemFs } {
+        let yaml = "name: docs-app\nservices:\n  worker:\n    from: web\n    command: bin/jobs\n"
+        let .Err(err) = try compile_yaml(".lando.yml", yaml, "docs-app", Scope {}) else { assert false; return }
+        assert err.tag == "LandofileValidationError"
+        assert err.message.contains("parent service")
+    }
+}
+
+test "log sources decode to FileLogSource key order" {
+    provide { std.sys.MemFs } {
+        let yaml = "name: docs-app\nservices:\n  myapp:\n    logs:\n      - path: /var/log/myapp/error.log\n        stream: stderr\n        label: myapp error log\n"
+        let doc = compile_yaml(".lando.yml", yaml, "docs-app", Scope {})?
+        assert doc.value.encode() == "{\"name\":\"docs-app\",\"services\":{\"myapp\":{\"logs\":[{\"id\":\"error.log\",\"label\":\"myapp error log\",\"path\":\"/var/log/myapp/error.log\",\"stream\":\"stderr\",\"strategy\":\"follow\",\"required\":false,\"timestamps\":false}]}}}"
+    }
+}
+
+test "a string recipe is a Lando 3 Landofile" {
+    provide { std.sys.MemFs } {
+        let yaml = "name: my-site\nrecipe: drupal11\nservices:\n  database:\n    portforward: 3307\n"
+        let .Err(err) = try compile_yaml(".lando.yml", yaml, "my-site", Scope {}) else { assert false; return }
+        assert err.tag == "Lando3LandofileDetected"
+    }
+}
+
+test "a missing include is LandofileIncludeError" {
+    provide { std.sys.MemFs } {
+        let yaml = "name: networks-include\nincludes:\n  - source: ./mailstack/compose.yaml\n    kind: compose\nservices:\n  web:\n    type: compose\n    image: traefik/whoami:v1.10\n"
+        let .Err(err) = try compile_yaml(".lando.yml", yaml, "networks-include", Scope {}) else { assert false; return }
+        assert err.tag == "LandofileIncludeError"
+    }
+}
+
+test "template lando renders if and for before yaml" {
+    provide { std.sys.MemFs } {
+        let yaml = "template: lando\nname: template-demo\n{{ if eq(default(env.LANDO_TEMPLATE_DEMO, \"on\"), \"on\") }}\nservices:\n{{ for version, index in [\"22\", \"24\"] }}\n  node-{{ index }}:\n    type: \"node:{{ version }}\"\n{{ end }}\n{{ end }}\n"
+        let doc = compile_yaml(".lando.yml", yaml, "template-demo", Scope {})?
+        assert doc.value.encode() == "{\"name\":\"template-demo\",\"services\":{\"node-0\":{\"type\":\"node:22\"},\"node-1\":{\"type\":\"node:24\"}}}"
+    }
+}

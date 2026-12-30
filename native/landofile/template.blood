@@ -1,0 +1,325 @@
+namespace landofile
+
+pub enum Chunk {
+    Text(str),
+    Value(Expr),
+    If { pred: Expr, yes: Vec<Chunk>, no: Vec<Chunk> },
+    For { item: str, key: str, collection: Expr, body: Vec<Chunk> },
+}
+
+pub fn scan_env_text(text: str, mut names: Vec<str>) {
+    let i = 0u64
+    while i + 4 < text.len() {
+        if text[i..text.len()].starts_with("env.") {
+            let j = i + 4
+            if j < text.len() && ident_start(text.byte(j)) {
+                j += 1
+                while j < text.len() && ident_part(text.byte(j)) { j += 1 }
+                let name = text[i+4..j].clone()
+                if !names.contains(name) { names.push(name) }
+                i = j
+                continue
+            }
+        }
+        i += 1
+    }
+}
+
+priv fn skip_ws(text: str, start: u64) -> u64 {
+    let i = start
+    while i < text.len() {
+        let b = text.byte(i)
+        if b != ' ' && b != '\t' && b != '\n' && b != '\r' { break }
+        i += 1
+    }
+    i
+}
+
+priv fn blank_line(content: str, line_index: u64) -> str {
+    let out = ""
+    let line = 0u64
+    let i = 0u64
+    while i < content.len() {
+        if line == line_index {
+            while i < content.len() && content.byte(i) != '\n' { i += 1 }
+            if i < content.len() {
+                out.push("\n")
+                i += 1
+            }
+            line += 1
+            continue
+        }
+        let b = content.byte(i)
+        out.push(content[i..i+1].clone())
+        if b == '\n' { line += 1 }
+        i += 1
+    }
+    out
+}
+
+priv fn detect_engine(content: str) -> Option<(str, u64)> {
+    let line = 0u64
+    let i = 0u64
+    while i < content.len() {
+        let start = i
+        while i < content.len() && content.byte(i) != '\n' { i += 1 }
+        let raw = content[start..i].clone()
+        if i < content.len() { i += 1 }
+        let trimmed = raw.trim()
+        if trimmed.is_empty() || trimmed.starts_with("#") {
+            line += 1
+            continue
+        }
+        if !raw.starts_with("template:") { return .None }
+        let rest = raw[9..raw.len()].trim()
+        if rest.is_empty() { return .None }
+        if !ident_start(rest.byte(0)) { return .None }
+        let j = 1u64
+        while j < rest.len() && ident_part(rest.byte(j)) { j += 1 }
+        if j != rest.len() { return .None }
+        return .Some((rest.clone(), line))
+    }
+    .None
+}
+
+priv fn close_tag(source: str, start: u64) -> Option<(u64, bool)> {
+    let quote = 0u8
+    let paren = 0u64
+    let bracket = 0u64
+    let brace = 0u64
+    let i = start
+    while i < source.len() {
+        let b = source.byte(i)
+        if quote != 0 {
+            if b == '\\' && i + 1 < source.len() { i += 2; continue }
+            if b == quote { quote = 0 }
+            i += 1
+            continue
+        }
+        if b == '"' || b == '\'' { quote = b; i += 1; continue }
+        if paren == 0 && bracket == 0 && brace == 0 {
+            if source[i..source.len()].starts_with("-}}") { return .Some((i, true)) }
+            if source[i..source.len()].starts_with("}}") { return .Some((i, false)) }
+        }
+        if b == '(' { paren += 1 }
+        if b == ')' && paren > 0 { paren -= 1 }
+        if b == '[' { bracket += 1 }
+        if b == ']' && bracket > 0 { bracket -= 1 }
+        if b == '{' { brace += 1 }
+        if b == '}' && brace > 0 { brace -= 1 }
+        i += 1
+    }
+    .None
+}
+
+priv fn keyword(tag: str, word: str) -> bool {
+    if !tag.starts_with(word) { return false }
+    if tag.len() == word.len() { return true }
+    let b = tag.byte(word.len())
+    b == ' ' || b == '\t'
+}
+
+priv fn parse_for_header(tag: str) -> (str, str, Expr) fails { Error } {
+    let rest = tag[4..tag.len()].trim()
+    let i = 0u64
+    if i >= rest.len() || !ident_start(rest.byte(i)) {
+        fail Error.syntax("", "Invalid for block.", "Use {{ for item in collection }}.")
+    }
+    i += 1
+    while i < rest.len() && ident_part(rest.byte(i)) { i += 1 }
+    let item = rest[0..i].clone()
+    i = skip_ws(rest, i)
+    let key = ""
+    if i < rest.len() && rest.byte(i) == ',' {
+        i = skip_ws(rest, i + 1)
+        let start = i
+        if i >= rest.len() || !ident_start(rest.byte(i)) {
+            fail Error.syntax("", "Invalid for block.", "Use {{ for item, index in collection }}.")
+        }
+        i += 1
+        while i < rest.len() && ident_part(rest.byte(i)) { i += 1 }
+        key = rest[start..i].clone()
+        i = skip_ws(rest, i)
+    }
+    if !rest[i..rest.len()].starts_with("in") {
+        fail Error.syntax("", "Invalid for block.", "Use {{ for item in collection }}.")
+    }
+    i += 2
+    i = skip_ws(rest, i)
+    (item, key, parse_expr(rest[i..rest.len()].clone())?)
+}
+
+priv fn parse_chunks(source: str) -> Vec<Chunk> fails { Error } {
+    let body: Vec<Chunk> = []
+    let stack_kind: Vec<str> = []
+    let stack_pred: Vec<Expr> = []
+    let stack_item: Vec<str> = []
+    let stack_key: Vec<str> = []
+    let stack_col: Vec<Expr> = []
+    let stack_yes: Vec<Vec<Chunk>> = []
+    let stack_no: Vec<Vec<Chunk>> = []
+    let stack_else: Vec<bool> = []
+    let in_else = false
+    let i = 0u64
+    while i < source.len() {
+        if !source[i..source.len()].starts_with("{{") {
+            let start = i
+            while i < source.len() && !source[i..source.len()].starts_with("{{") { i += 1 }
+            body.push(Chunk.Text(source[start..i].clone()))
+            continue
+        }
+        if source[i..source.len()].starts_with("{{{{") {
+            body.push(Chunk.Text("{{"))
+            i += 4
+            continue
+        }
+        let begin = i + 2
+        if begin < source.len() && source.byte(begin) == '-' { begin += 1 }
+        let .Some(pair) = close_tag(source, begin) else {
+            fail Error.syntax("", "Unterminated template tag.", "Close the {{ }} tag.")
+        }
+        let end = pair.0
+        let tag = source[begin..end].trim()
+        i = end + if pair.1 { 3 } else { 2 }
+        if keyword(tag, "if") {
+            stack_kind.push("if")
+            stack_pred.push(parse_expr(tag[3..tag.len()].trim())?)
+            stack_item.push("")
+            stack_key.push("")
+            stack_col.push(literal_null())
+            stack_yes.push(body)
+            stack_no.push([])
+            stack_else.push(in_else)
+            body = []
+            in_else = false
+        } else if tag.starts_with("else if") {
+            fail Error.syntax("", "Unexpected else if.", "Match else if to an if block.")
+        } else if tag == "else" {
+            if stack_kind.is_empty() || stack_kind[stack_kind.len()-1] != "if" || in_else {
+                fail Error.syntax("", "Unexpected else.", "Match else to an if block.")
+            }
+            in_else = true
+            stack_no[stack_no.len()-1] = body
+            body = []
+        } else if keyword(tag, "for") {
+            let header = parse_for_header(tag)?
+            stack_kind.push("for")
+            stack_pred.push(literal_null())
+            stack_item.push(header.0.clone())
+            stack_key.push(header.1.clone())
+            stack_col.push(header.2.clone())
+            stack_yes.push(body)
+            stack_no.push([])
+            stack_else.push(in_else)
+            body = []
+            in_else = false
+        } else if tag == "end" {
+            if stack_kind.is_empty() {
+                fail Error.syntax("", "Unexpected end.", "Remove the extra {{ end }}.")
+            }
+            let kind = stack_kind.pop() ?? ""
+            let pred = stack_pred.pop() ?? literal_null()
+            let item = stack_item.pop() ?? ""
+            let key = stack_key.pop() ?? ""
+            let col = stack_col.pop() ?? literal_null()
+            let parent = stack_yes.pop() ?? []
+            let no = stack_no.pop() ?? []
+            let was_else = stack_else.pop() ?? false
+            let node = if kind == "for" {
+                Chunk.For { item: item.clone(), key: key.clone(), collection: col.clone(), body: body }
+            } else if in_else {
+                Chunk.If { pred: pred.clone(), yes: no, no: body }
+            } else {
+                Chunk.If { pred: pred.clone(), yes: body, no: [] }
+            }
+            body = parent
+            body.push(node)
+            in_else = was_else
+        } else if tag == "if" || tag == "for" || tag.starts_with("else") {
+            fail Error.syntax("", "Invalid block tag.", "Use if, else if, else, for, or end.")
+        } else {
+            body.push(Chunk.Value(parse_expr(tag)?))
+        }
+    }
+    if !stack_kind.is_empty() {
+        fail Error.syntax("", "Unclosed template block.", "Add {{ end }} for each if or for.")
+    }
+    body
+}
+
+priv fn render_chunks(chunks: Vec<Chunk>, scope: Scope) -> str fails { Error } {
+    let out = ""
+    for chunk in chunks {
+        match chunk {
+            Chunk.Text(s) => out.push(s),
+            Chunk.Value(expr) => out.push(as_text(eval_expr(expr, scope)?)),
+            Chunk.If { pred, yes, no } => {
+                if truthy(eval_expr(pred, scope)?) {
+                    out.push(render_chunks(yes, scope)?)
+                } else {
+                    out.push(render_chunks(no, scope)?)
+                }
+            },
+            Chunk.For { item, key, collection, body } => {
+                let value = eval_expr(collection, scope)?
+                if value is .List(items) {
+                    for n in 0..items.len() {
+                        let nested = scope
+                        nested.vars = object_put(nested.vars, item, items[n].clone())
+                        if !key.is_empty() { nested.vars = object_put(nested.vars, key, json_u64(n)) }
+                        out.push(render_chunks(body, nested)?)
+                    }
+                } else if value is .Object { keys, values } {
+                    for n in 0..keys.len() {
+                        let nested = scope
+                        nested.vars = object_put(nested.vars, item, values[n].clone())
+                        if !key.is_empty() { nested.vars = object_put(nested.vars, key, json_str(keys[n])) }
+                        out.push(render_chunks(body, nested)?)
+                    }
+                } else {
+                    fail Error.syntax("", "For blocks require an array or object.", "Pass a list or mapping to for.")
+                }
+            },
+        }
+    }
+    out
+}
+
+pub fn render_landofile(file: str, content: str, env: Scope) -> str fails { Error } {
+    let .Some(found) = detect_engine(content) else { return content.clone() }
+    let engine = found.0
+    let blanked = blank_line(content, found.1)
+    if engine == "none" { return blanked }
+    if engine != "lando" {
+        fail Error.syntax(file, "Unknown template engine \"$engine\".",
+            "Use template: lando or template: none.")
+    }
+    let chunks = try { parse_chunks(blanked)? } catch {
+        Error { tag, message, remediation, path, file: err_file, layer, line, column, expression } =>
+            fail Error {
+                tag: "LandofileParseError",
+                message: message.clone(),
+                remediation: remediation.clone(),
+                path: path.clone(),
+                file: if err_file.is_empty() { file.clone() } else { err_file.clone() },
+                layer: layer.clone(),
+                line,
+                column,
+                expression: expression.clone(),
+            },
+    }
+    try { render_chunks(chunks, env)? } catch {
+        Error { tag, message, remediation, path, file: err_file, layer, line, column, expression } =>
+            fail Error {
+                tag: if tag.is_empty() { "LandofileParseError" } else { tag.clone() },
+                message: message.clone(),
+                remediation: remediation.clone(),
+                path: path.clone(),
+                file: if err_file.is_empty() { file.clone() } else { err_file.clone() },
+                layer: layer.clone(),
+                line,
+                column,
+                expression: expression.clone(),
+            },
+    }
+}

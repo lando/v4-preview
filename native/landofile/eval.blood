@@ -3,6 +3,7 @@ namespace landofile
 pub struct Scope {
     pub env: std.json.Value = json_object(),
     pub recipe: std.json.Value = json_object(),
+    pub vars: std.json.Value = json_object(),
     pub has_recipe: bool = false,
 }
 
@@ -24,7 +25,7 @@ priv fn lookup(scope: Scope, head: str) -> Option<std.json.Value> {
     match head {
         "env" => .Some(scope.env.clone()),
         "recipe" => if scope.has_recipe { .Some(scope.recipe.clone()) } else { .None },
-        _ => .None,
+        _ => object_get(scope.vars, head),
     }
 }
 
@@ -321,6 +322,7 @@ pub fn eval_template(tpl: Template, scope: Scope) -> std.json.Value fails { Erro
             .Text(s) => out.push(s),
             .Code(expr) => out.push(as_text(eval_expr(expr, scope)?)),
             .Shell { name, .. } => fail helper_err(name, "Shell parameters do not run in {{ }} evaluation."),
+            .Secret { name } => fail helper_err(name, "Secret references do not run in {{ }} evaluation."),
         }
     }
     json_str(out)
@@ -407,9 +409,86 @@ pub fn template_load_only(tpl: Template) -> bool {
             .Text(_) => {},
             .Code(expr) => if !expr_load_only(expr) { return false },
             .Shell { .. } => return false,
+            .Secret { .. } => return false,
         }
     }
     true
+}
+
+priv fn path_key(path: Vec<PathPart>, i: u64) -> str {
+    if i >= path.len() { return "" }
+    if path[i] is .Key(k) { k.clone() } else { "" }
+}
+
+priv fn path_index(path: Vec<PathPart>, i: u64) -> bool {
+    i < path.len() && path[i] is .Index(_)
+}
+
+pub fn secret_binding_path(path: Vec<PathPart>) -> bool {
+    if path_key(path, 0) == "services" && path_key(path, 2) == "environment" && path.len() == 4 { return true }
+    if path_key(path, 0) == "services" && path_key(path, 2) == "creds" && path.len() == 4 {
+        let field = path_key(path, 3)
+        return field == "password" || field == "rootPassword"
+    }
+    if path_key(path, 0) == "secrets" && path_key(path, 2) == "content" && path.len() == 3 { return true }
+    if path_key(path, 0) == "services" && path_key(path, 2) == "secrets" {
+        if path.len() == 4 && path_index(path, 3) { return true }
+        if path.len() == 5 && path_index(path, 3) && path_key(path, 4) == "source" { return true }
+    }
+    if path_key(path, 0) == "services" && path_key(path, 2) == "build" && path_key(path, 3) == "secrets" {
+        if path.len() == 5 && path_index(path, 4) { return true }
+        if path.len() == 6 && path_index(path, 4) && path_key(path, 5) == "source" { return true }
+    }
+    if path_key(path, 0) == "tooling" && path_key(path, 2) == "env" && path.len() == 4 { return true }
+    if path_key(path, 0) == "toolingDefaults" && path_key(path, 1) == "env" && path.len() == 3 { return true }
+    if path_key(path, 0) == "tooling" && path_key(path, 2) == "cmds" && path_index(path, 3) &&
+        path_key(path, 4) == "env" && path.len() == 6 { return true }
+    if path_key(path, 0) == "tooling" && path_key(path, 2) == "vars" && path_key(path, 4) == "env" &&
+        path.len() == 6 { return true }
+    if path_key(path, 0) == "events" && path_index(path, 2) && path_key(path, 3) == "env" &&
+        path.len() == 5 { return true }
+    false
+}
+
+pub fn template_is_binding(tpl: Template) -> bool {
+    let secrets = 0u64
+    for piece in tpl.pieces {
+        match piece {
+            .Text(_) => {},
+            .Secret { .. } => secrets += 1,
+            _ => return false,
+        }
+    }
+    secrets > 0
+}
+
+pub fn binding_value(tpl: Template) -> std.json.Value {
+    let parts = json_list()
+    let secrets = 0u64
+    let text_len = 0u64
+    let last = ""
+    for piece in tpl.pieces {
+        match piece {
+            .Text(s) => {
+                if !s.is_empty() {
+                    parts = list_push(parts, json_str(s))
+                    text_len += s.len()
+                }
+            },
+            .Secret { name } => {
+                secrets += 1
+                last = name.clone()
+                let part = object_put(json_object(), "reference", json_str(name))
+                part = object_put(part, "encoding", json_str("raw"))
+                parts = list_push(parts, part)
+            },
+            _ => {},
+        }
+    }
+    if secrets == 1 && text_len == 0 {
+        return object_put(object_put(json_object(), "_tag", json_str("SecretRef")), "reference", json_str(last))
+    }
+    object_put(object_put(json_object(), "_tag", json_str("BoundText")), "parts", parts)
 }
 
 pub fn template_has_shell(tpl: Template) -> bool {

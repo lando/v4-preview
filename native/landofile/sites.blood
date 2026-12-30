@@ -106,6 +106,10 @@ priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<P
             return id
         },
     }
+    if template_is_binding(tpl) {
+        if secret_binding_path(path) { return into_node(mut doc, node, binding_value(tpl)) }
+        return id
+    }
     if first_shell(tpl) is .Some(piece) {
         if piece is .Shell { name, operator } {
             issues.push(shell_error(node, path, name, operator))
@@ -119,7 +123,19 @@ priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<P
                 "Record recipe options before using recipe expressions."))
             return id
         }
-        return into_node(mut doc, node, eval_template(tpl, scope)?)
+        let result = try { eval_template(tpl, scope)? } catch {
+            Error { tag, message, remediation, path: err_path, file, layer, line, column, expression } => {
+                issues.push(locate(Error { tag, message, remediation, path: err_path, file, layer, line, column, expression }, node, path))
+                return id
+            },
+        }
+        if result.is_null() {
+            issues.push(locate(Error.expression(node.file, format_path(path), node.text,
+                "Missing value.",
+                "Supply the missing context value."), node, path))
+            return id
+        }
+        return into_node(mut doc, node, result)
     }
     let heads = template_heads(tpl)
     for head in heads {
