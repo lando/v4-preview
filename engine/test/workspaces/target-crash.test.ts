@@ -26,7 +26,7 @@ const interruptedCreate = Effect.gen(function* () {
     JSON.stringify(intent),
   ];
   const retry = () => {
-    const child = Bun.spawnSync(cmd, { timeout: 6_000 });
+    const child = Bun.spawnSync(cmd, { timeout: 15_000 });
     expect(child.exitCode, child.stderr.toString()).toBe(0);
     return Schema.decodeUnknownSync(Schema.fromJsonString(WorkspaceReceipt))(child.stdout.toString());
   };
@@ -36,7 +36,7 @@ const interruptedCreate = Effect.gen(function* () {
       stdin: "pipe",
       stdout: "pipe",
       stderr: "inherit",
-      timeout: 6_000,
+      timeout: 15_000,
     });
     try {
       const signal = await child.stdout.getReader().read();
@@ -49,14 +49,14 @@ const interruptedCreate = Effect.gen(function* () {
   });
   expect(yield* h.target.status(selection)).toMatchObject({
     workspace: { state: "creating", generation: 1 },
-    pending: { requestId, delivery: "unfinished", completed: ["worktree", "clear-staging"] },
+    pending: { requestId, delivery: "unfinished", completed: ["checkout"] },
   });
 
   // The app is running, but another operation's readiness cannot confirm this one.
   const ready = join(h.root, "ready");
   const token = readFileSync(ready, "utf8");
   writeFileSync(ready, "another-operation");
-  expect(retry()).toMatchObject({ delivery: "unfinished", completed: ["worktree", "clear-staging"] });
+  expect(retry()).toMatchObject({ delivery: "unfinished", completed: ["checkout"] });
   expect((yield* h.target.status(selection)).workspace).toMatchObject({
     state: "partial",
     generation: 1,
@@ -68,7 +68,7 @@ const interruptedCreate = Effect.gen(function* () {
     requestId,
     workspaceId,
     delivery: "settled",
-    completed: ["worktree", "clear-staging", "activate"],
+    completed: ["checkout", "activate"],
     workspace: {
       state: "running",
       generation: 1,
@@ -79,11 +79,11 @@ const interruptedCreate = Effect.gen(function* () {
   // This target has no owners installed: replay can only return the durable receipt.
   expect(yield* h.run(intent)).toEqual(settled);
   expect(readFileSync(join(h.root, "activations"), "utf8")).toBe(`${workspaceId}:1\n`);
-  expect(git(repo, "worktree", "list", "--porcelain").match(/^worktree /gmu)).toHaveLength(2);
+  expect(git(join(h.root, "crash-01jd8z4k"), "rev-parse", "crash")).toBe(intent.commit);
 });
 
 test.skipIf(process.platform === "win32")(
   "after SIGKILL a fresh target settles the same create only with its readiness proof, without repeating work",
   () => Effect.runPromise(Effect.scoped(interruptedCreate)),
-  30_000,
+  90_000,
 );

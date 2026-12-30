@@ -65,7 +65,7 @@ test("a stopped activation encodes the live failure and receipt, then replays on
     expect(receipt).toMatchObject({
       delivery: "settled",
       workspace: { state: "stopped" },
-      completed: ["worktree", "clear-staging"],
+      completed: ["checkout"],
     });
     const liveLine = yield* encodeFailure(outcome);
     const liveEnvelope = Schema.decodeUnknownSync(CommandResultEnvelope)(JSON.parse(liveLine));

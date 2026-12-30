@@ -3,7 +3,7 @@ import { StateStoreError } from "@lando/sdk/errors";
 import type { StateBucket, StateWrite } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { save } from "./admission.ts";
-import type { CompletedStep, RemovalGuard } from "./capabilities.ts";
+import type { CompletedStep } from "./capabilities.ts";
 import { iso } from "./receipts.ts";
 import { currentRequestIn, workspaceIn } from "./selectors.ts";
 import {
@@ -12,11 +12,10 @@ import {
   type TargetRequest,
   type TargetState,
   type TargetWorkspace,
-  type WorkspaceStep,
   targetRequestTransitions,
   targetWorkspaceTransitions,
 } from "./state.ts";
-import { isGuardedStep, workflowSteps } from "./target-workflow.ts";
+import { type WorkspaceStep, workflowSteps } from "./target-workflow.ts";
 
 export type TargetBucket = StateBucket<TargetState>;
 type WorkspaceOperation = keyof typeof targetWorkspaceTransitions.edges;
@@ -72,92 +71,29 @@ export const changeInFlight = <A>(
     }),
   );
 
-type StepPreparation =
-  | {
-      readonly kind: "prepared";
-      readonly entry: JournalEntry;
-      readonly mode: "first" | "retry" | "evidence-only";
-    }
-  | { readonly kind: "changed-before-dispatch" }
-  | { readonly kind: "blocked" };
-
-export const prepareStep = (
-  bucket: TargetBucket,
-  item: TargetWorkspace,
-  planned: { readonly step: WorkspaceStep; readonly removal: RemovalGuard | undefined },
-) =>
-  changeInFlight<StepPreparation>(bucket, item, ({ state, workspace, request, journal }) =>
+export const prepareStep = (bucket: TargetBucket, item: TargetWorkspace, step: WorkspaceStep) =>
+  changeInFlight(bucket, item, ({ state, workspace, request, journal }) =>
     Effect.gen(function* () {
-      const { step, removal } = planned;
-      const { completed, pending, workflow } = journal;
-      if (workflowSteps(workflow)[completed.length] !== step) return yield* journalInvariant();
-      if (
-        (workflow.kind === "removeAbsent" || workflow.kind === "removeAbsentAfterDestroy") &&
-        (removal?._tag !== "Absent" || removal.proofDigest !== workflow.proofDigest)
-      )
-        return { _tag: "Keep", result: { kind: "blocked" } };
-      const inspectionDigest = removal?._tag === "Inspected" ? removal.inspectionDigest : undefined;
-      if (pending !== undefined) {
+      if (workflowSteps[request.intent.method][journal.completed.length] !== step)
+        return yield* journalInvariant();
+      const pending = journal.pending;
+      if (pending) {
         if (pending.step !== step) return yield* journalInvariant();
-        const mode =
-          isGuardedStep(step) && pending.guardDigest !== inspectionDigest ? "evidence-only" : "retry";
-        return { _tag: "Keep", result: { kind: "prepared", entry: pending, mode } };
+        return { _tag: "Keep", result: pending };
       }
-      // Bind fresh prune authority only after destroy is confirmed, before any prune token exists.
-      const boundWorkflow =
-        workflow.kind === "remove" &&
-        step === "prune" &&
-        completed.length === 1 &&
-        completed[0] === "destroy" &&
-        inspectionDigest !== undefined
-          ? { ...workflow, inspectionDigest }
-          : workflow;
-      const guardDigest =
-        isGuardedStep(step) && boundWorkflow.kind === "remove" ? boundWorkflow.inspectionDigest : undefined;
-      if (guardDigest !== undefined && guardDigest !== inspectionDigest) {
-        const kind =
-          step === "destroy" && completed.length === 0 && removal !== undefined
-            ? "changed-before-dispatch"
-            : "blocked";
-        return { _tag: "Keep", result: { kind } };
-      }
-
       yield* requestEdge("journal", journal.state);
-      const entry: JournalEntry = {
-        step,
-        token: randomUUID(),
-        ...(guardDigest === undefined ? {} : { guardDigest }),
-      };
+      // The new repository records the workspace ID, so a later process can tell that this create made it.
+      const token = step === "checkout" ? item.id : randomUUID();
+      const entry: JournalEntry = { step, token };
       return {
         _tag: "Set",
         value: save(
           state,
-          { ...request, result: { ...journal, workflow: boundWorkflow, pending: entry } },
+          { ...request, result: { ...journal, pending: entry } },
           yield* move(workspace, "journal"),
         ),
-        result: { kind: "prepared", entry, mode: "first" },
+        result: entry,
       };
-    }),
-  );
-
-/** The only branch after admission: an owner proved absence after our confirmed destroy. */
-export const recordRemovalAbsence = (bucket: TargetBucket, item: TargetWorkspace, proofDigest: string) =>
-  changeInFlight(bucket, item, ({ state, workspace, request, journal }) =>
-    Effect.gen(function* () {
-      if (
-        journal.workflow.kind !== "remove" ||
-        journal.completed.length !== 1 ||
-        journal.completed[0] !== "destroy" ||
-        journal.pending !== undefined
-      ) {
-        return yield* journalInvariant();
-      }
-      yield* requestEdge("journal", journal.state);
-      const result: TargetJournal = {
-        ...journal,
-        workflow: { ...journal.workflow, kind: "removeAbsentAfterDestroy", proofDigest },
-      };
-      return { _tag: "Set", value: save(state, { ...request, result }, workspace), result };
     }),
   );
 
@@ -184,8 +120,8 @@ export const confirmStep = (
       const updated = { ...(yield* move(workspace, "journal")), updatedAt: iso(input.now) };
       const completed = input.completed;
       const result: TargetWorkspace =
-        completed.step === "worktree"
-          ? { ...updated, worktree: completed.worktree }
+        completed.step === "checkout"
+          ? { ...updated, checkout: completed.checkout }
           : completed.step === "activate"
             ? {
                 ...updated,

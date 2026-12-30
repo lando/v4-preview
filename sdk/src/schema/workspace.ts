@@ -75,7 +75,7 @@ export const WorkspaceInfo = Schema.Struct({
   observedAt: Schema.optionalKey(timestamp).annotate({ description: "ISO 8601 time of this observation." }),
   fresh: Schema.Boolean.annotate({ description: "True for a live observation, false for a recorded one." }),
   directory: Schema.optionalKey(Schema.String).annotate({
-    description: "Worktree directory, disclosed only to the native CLI on the hosting machine.",
+    description: "Workspace folder, disclosed only to the native CLI on the hosting machine.",
   }),
 }).annotate({ description: "Live or recorded state of one workspace in a client project." });
 export type WorkspaceInfo = typeof WorkspaceInfo.Type;
@@ -91,9 +91,6 @@ const byWorkspace = {
   reason,
 };
 const client = Schema.Literal("client").annotate({ description: "Run on the original client." });
-const prerequisite = Schema.Literal("prerequisite").annotate({
-  description: "Resolve a prerequisite without resuming or superseding the request.",
-});
 export const WorkspaceAction = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("inspect").annotate({
@@ -118,20 +115,6 @@ export const WorkspaceAction = Schema.Union([
       description: "Stop to release resources. Once accepted, the original request can no longer resume.",
     }),
     id: Schema.Literal("apps:workspace:stop").annotate({ description: "A new stop request." }),
-    ...byWorkspace,
-    on: client,
-  }),
-  Schema.Struct({
-    kind: prerequisite,
-    id: Schema.Literal("app:trust").annotate({ description: "Review workspace access on the host." }),
-    args: empty,
-    flags: empty,
-    on: Schema.Literal("target").annotate({ description: "A person must run this on the host." }),
-    reason,
-  }),
-  Schema.Struct({
-    kind: prerequisite,
-    id: Schema.Literal("apps:workspace:fetch").annotate({ description: "Preserve workspace commits." }),
     ...byWorkspace,
     on: client,
   }),

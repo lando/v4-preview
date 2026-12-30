@@ -1,7 +1,5 @@
 import { expect, test } from "bun:test";
-import { sha256Hex } from "@lando/sdk/digest";
 import { StateStoreError } from "@lando/sdk/errors";
-import { StateStore } from "@lando/sdk/services";
 import { Deferred, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import type { WorkspaceObservation } from "../../src/workspaces/capabilities.ts";
@@ -9,34 +7,19 @@ import { fixture } from "./target-fixture.ts";
 
 const claim = { cpus: 1, memoryBytes: 1024 ** 3 };
 
-const lockRepository = Effect.fnUntraced(function* (h: Effect.Success<ReturnType<typeof fixture>>) {
-  const acquired = yield* Deferred.make<void>();
-  const release = yield* Deferred.make<void>();
-  const writer = yield* Effect.forkScoped(
-    Effect.gen(function* () {
-      const store = yield* StateStore;
-      return yield* store.withLock(
-        `repo-${sha256Hex(h.repository.commonDir)}`,
-        Deferred.succeed(acquired, undefined).pipe(Effect.andThen(Deferred.await(release))),
-        { mode: "exclusive", timeoutMs: 0 },
-      );
-    }).pipe(Effect.provide(h.storeContext)),
-  );
-  yield* Deferred.await(acquired);
-  return Deferred.succeed(release, undefined).pipe(Effect.andThen(Fiber.join(writer)));
-});
-
-test("an explicit stop rechecks quiescence after the app restarts while the repository is locked", () =>
+test("an explicit stop checks again when the app restarts after its first observation", () =>
   Effect.runPromise(
     Effect.gen(function* () {
-      const observed = yield* Deferred.make<void>();
-      let signal = false;
+      let restart = false;
       let stops = 0;
       const h = yield* fixture({
-        observe: () => {
-          if (!signal) return undefined;
-          signal = false;
-          return Deferred.succeed(observed, undefined).pipe(Effect.as({ runtime: "stopped", drained: true }));
+        observe: ({ id }) => {
+          if (!restart) return undefined;
+          restart = false;
+          return Effect.sync(() => {
+            h.running.add(id);
+            return { runtime: "stopped", drained: true };
+          });
         },
         before: ({ entry }) =>
           Effect.sync(() => {
@@ -48,14 +31,9 @@ test("an explicit stop rechecks quiescence after the app restarts while the repo
       const stop = { method: "stop", scope, machine, workspaceId, name } as const;
       yield* h.run(create);
       yield* h.run({ ...stop, generation: 1, requestId: "first-stop" });
-      const releaseRepository = yield* lockRepository(h);
-      signal = true;
-      const current = yield* Effect.forkScoped(h.run({ ...stop, generation: 2, requestId: "current-stop" }));
-      yield* Deferred.await(observed);
-      h.running.add(workspaceId);
-      yield* releaseRepository;
+      restart = true;
 
-      expect(yield* Fiber.join(current)).toMatchObject({
+      expect(yield* h.run({ ...stop, generation: 2, requestId: "current-stop" })).toMatchObject({
         requestId: "current-stop",
         delivery: "settled",
         workspace: { state: "stopped", generation: 3 },
@@ -205,7 +183,7 @@ test("a slow sibling hint times out and is interrupted without blocking admissio
   ));
 
 test.each(["untouched", "pending"] as const)(
-  "%s sibling expiry does not wait for a repository writer or release the claim",
+  "an admission reclaims an expired sibling whose stop is %s, and stops it once",
   (phase) =>
     Effect.runPromise(
       Effect.gen(function* () {
@@ -226,38 +204,20 @@ test.each(["untouched", "pending"] as const)(
         if (phase === "pending") {
           expect(yield* Effect.result(h.run({ ...h.create("seed"), ...claim }))).toMatchObject({
             _tag: "Failure",
-            failure: { reason: "over-budget" },
+            failure: { reason: "over-budget", context: { receipt: { warnings: ["reconcile-failed"] } } },
           });
-          expect(stopped).toBe(1);
         }
-        const releaseRepository = yield* lockRepository(h);
         const candidate = { ...h.create("fits"), ...claim };
-        const quote = () => h.target.quote({ origin: h.origin, intent: candidate });
-
-        const blocked = yield* quote();
-
-        const attempted = yield* TestClock.withLive(
-          Effect.result(h.run({ ...h.create("blocked"), ...claim }).pipe(Effect.timeout("2 seconds"))),
-        );
-        expect(attempted).toMatchObject({
-          _tag: "Failure",
-          failure: { reason: "over-budget", context: { receipt: { warnings: ["reconcile-failed"] } } },
-        });
-        const selection = { origin: h.origin, scope: h.scope, workspaceId: "one" };
-        expect((yield* h.target.status(selection)).workspace).toMatchObject({ generation: 1, claim });
-        expect(stopped).toBe(phase === "pending" ? 1 : 0);
-
-        yield* releaseRepository;
-        expect(blocked.candidates).toMatchObject([
-          { verdict: "refused", reason: "over-budget", reclaimable: { cpus: 0, memoryBytes: 0 } },
-        ]);
-        expect((yield* quote()).candidates).toMatchObject([
+        expect((yield* h.target.quote({ origin: h.origin, intent: candidate })).candidates).toMatchObject([
           phase === "pending"
-            ? { verdict: "refused", reclaimable: { cpus: 0, memoryBytes: 0 } }
+            ? { verdict: "refused", reason: "over-budget", reclaimable: { cpus: 0, memoryBytes: 0 } }
             : { verdict: "fits-after-reconcile", reclaimable: claim },
         ]);
+
         expect((yield* h.run(candidate)).workspace?.state).toBe("running");
+
         expect(stopped).toBe(1);
+        const selection = { origin: h.origin, scope: h.scope, workspaceId: "one" };
         expect((yield* h.target.status(selection)).workspace?.claim).toBeUndefined();
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
     ),

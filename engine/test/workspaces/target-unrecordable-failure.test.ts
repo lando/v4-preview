@@ -29,7 +29,7 @@ const scenarios = [
 test.each(scenarios)("journaled %s reports live %s without accepting the owner's verdict", (method, mode) =>
   Effect.gen(function* () {
     const step = method === "create" ? "activate" : "prune";
-    const completed = method === "create" ? ["worktree", "clear-staging"] : ["destroy"];
+    const completed = method === "create" ? ["checkout"] : ["destroy"];
     const diagnostic = "Private step diagnostic: /private/checkout/draft";
     const cleanup = new ProviderInternalError({
       providerId: "test",
@@ -177,7 +177,7 @@ test.each([
     expect(outcome.workspaceReceipt).toMatchObject({
       requestId: intent.requestId,
       delivery: "unfinished",
-      completed: method === "create" ? ["worktree", "clear-staging", "activate"] : [],
+      completed: method === "create" ? ["checkout", "activate"] : [],
       workspace: { state: "partial" },
     });
     expect(stopDispatches).toBe(0);

@@ -86,7 +86,7 @@ export const consistentTargetIdentity = (
       info.generation === undefined ||
       finalGeneration === undefined ||
       info.generation > finalGeneration ||
-      (info.branch !== undefined && item !== undefined && info.branch !== item.worktree?.branch)
+      (info.branch !== undefined && item !== undefined && info.branch !== item.name)
     ) {
       return false;
     }

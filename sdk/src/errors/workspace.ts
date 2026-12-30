@@ -151,7 +151,13 @@ export class WorkspaceRemoveRefusedError extends Schema.TaggedError<WorkspaceRem
       "main-checkout",
       "submodule",
       "changed",
+      "replaced",
+      "recreated",
     ]),
+    items: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
+      description:
+        "What to act on: refs for unmerged, paths relative to the workspace folder for dirty, untracked, ignored and submodule.",
+    }),
   },
 ) {}
 
@@ -163,12 +169,12 @@ export class WorkspaceSourceError extends Schema.TaggedError<WorkspaceSourceErro
     "not-an-app",
     "commit-missing",
     "base-missing",
+    "incomplete-history",
     "source-dirty",
     "app-plugins",
     "git-redirected",
     "too-large",
     "invalid-bundle",
-    "branch-conflict",
     "unstable",
   ]),
 }) {}

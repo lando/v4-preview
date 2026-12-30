@@ -181,7 +181,6 @@ export const TEST_SELECTIONS = [
     id: "native-lock",
     paths: [
       "engine/test/workspaces/transients.test.ts",
-      "state-store/test/state/lock-probe-acl.test.ts",
       "state-store/test/state/lock-probe.test.ts",
       "state-store/test/state/native-lock.test.ts",
       "state-store/test/state/native-lock-errors.test.ts",

@@ -10,7 +10,7 @@ const remote = { ...create, machine: builder.alias };
 const checkpoint = (intent: WorkspaceIntent): WorkspaceReceipt => ({
   ...settled(intent, { state: "partial" }),
   delivery: "unfinished",
-  completed: ["worktree"],
+  completed: ["checkout"],
   next: recoveryActions(intent),
 });
 
@@ -107,7 +107,7 @@ test.each([
       expect(receipt).toMatchObject({
         delivery,
         next: [],
-        ...(reply === "checkpoint" || reply === "activation failure" ? { completed: ["worktree"] } : {}),
+        ...(reply === "checkpoint" || reply === "activation failure" ? { completed: ["checkout"] } : {}),
       });
       const reopened = yield* open();
       expect(yield* reopened.list).toEqual([]);

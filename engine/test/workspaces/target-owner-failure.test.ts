@@ -95,7 +95,7 @@ test("a failed final observation preserves the owner cause and resumes without r
     expect(receiptFromOwnerCause(live.cause)).toMatchObject({
       requestId: intent.requestId,
       delivery: "unfinished",
-      completed: ["worktree", "clear-staging", "activate"],
+      completed: ["checkout", "activate"],
       workspace: { state: "partial", claim: { cpus: 2 } },
     });
 
@@ -103,7 +103,7 @@ test("a failed final observation preserves the owner cause and resumes without r
     const status = yield* reader.status({ ...intent, origin: h.origin });
     expect(status.pending).toMatchObject({
       delivery: "unfinished",
-      completed: ["worktree", "clear-staging", "activate"],
+      completed: ["checkout", "activate"],
     });
     unreachable = false;
     expect(yield* h.run(intent)).toMatchObject({ delivery: "settled", workspace: { state: "running" } });
@@ -207,7 +207,7 @@ test.each(["interrupted cleanup", "cleanup only", "interrupted refusal", "failed
       expect(yield* h.run(intent)).toMatchObject({
         requestId: intent.requestId,
         delivery: "settled",
-        completed: ["destroy", "prune", "clear-staging"],
+        completed: ["destroy", "prune"],
       });
     }).pipe(Effect.scoped, Effect.runPromise),
 );

@@ -21,7 +21,7 @@ const ownerError = (operation: string) =>
 
 test.each([
   "activate",
-  "worktree",
+  "checkout",
   "observation",
   "interruption",
   "unavailable step",
@@ -52,7 +52,7 @@ test.each([
       },
       before: ({ entry }) =>
         Effect.gen(function* () {
-          if (unknown || stage === "observation" || entry.step !== (activation ? "activate" : "worktree"))
+          if (unknown || stage === "observation" || entry.step !== (activation ? "activate" : "checkout"))
             return;
           attempted = true;
           if (interrupted) return yield* Effect.interrupt;
@@ -115,11 +115,7 @@ test.each([
       ...(interrupted ? [] : [{ role: "cleanup" as const, error: expect.any(StateStoreError) }]),
     ]);
     const completed =
-      activation || unknown
-        ? ["worktree", "clear-staging"]
-        : stage === "observation"
-          ? ["worktree", "clear-staging", "activate"]
-          : [];
+      activation || unknown ? ["checkout"] : stage === "observation" ? ["checkout", "activate"] : [];
     expect(outcome.workspaceReceipt).toMatchObject({
       requestId: intent.requestId,
       delivery: "unfinished",

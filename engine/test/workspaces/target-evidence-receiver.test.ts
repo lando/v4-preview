@@ -1,15 +1,20 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { StateStoreError } from "@lando/sdk/errors";
+import { StateStoreError, WorkspaceRemoveRefusedError } from "@lando/sdk/errors";
 import { Effect } from "effect";
-import type { CompletedStep, StepCommand, StepEvidence } from "../../src/workspaces/capabilities.ts";
-import { intentDigest } from "../../src/workspaces/intent.ts";
-import type { RepositoryPin, TargetWorkspace, WorkspaceStep } from "../../src/workspaces/state.ts";
+import type {
+  CompletedStep,
+  StepCommand,
+  StepEvidence,
+  WorkspaceCapabilityError,
+} from "../../src/workspaces/capabilities.ts";
+import { type WorkspaceIntent, intentDigest } from "../../src/workspaces/intent.ts";
+import type { TargetWorkspace, WorkspaceStep } from "../../src/workspaces/state.ts";
 import { makeWorkspaceTarget } from "../../src/workspaces/target.ts";
-import { fixture } from "./target-fixture.ts";
+import { fixture, worktreePin } from "./target-fixture.ts";
 
-type CreateStep = "worktree" | "clear-staging" | "activate";
+type CreateStep = "checkout" | "activate";
 
 const unexpected = () => Effect.die(new Error("Unexpected operation in a local create."));
 const lostAck = () =>
@@ -21,28 +26,17 @@ class CreateOwner {
     private readonly interrupted?: CreateStep,
   ) {}
 
-  private completion({ entry, workspace }: StepCommand<WorkspaceStep>): CompletedStep | undefined {
+  private completion({ entry }: StepCommand<WorkspaceStep>): CompletedStep | undefined {
     switch (entry.step) {
-      case "worktree":
-        return {
-          step: entry.step,
-          worktree: {
-            root: join(this.root, "tree"),
-            gitDir: join(workspace.repository.commonDir, "worktrees", workspace.id),
-            directoryIdentity: workspace.id,
-            registrationIdentity: workspace.id,
-            branch: `lando/workspace/${workspace.name}`,
-          },
-        };
-      case "clear-staging":
-        return { step: entry.step };
+      case "checkout":
+        return { step: entry.step, checkout: worktreePin(join(this.root, "tree")) };
       case "activate":
         return {
           step: entry.step,
           activation: { enforcement: "per-container", trust: "none-required", services: ["worker"] },
         };
-      case "import":
       case "stop":
+        return { step: entry.step };
       case "destroy":
       case "prune":
         return undefined;
@@ -53,7 +47,7 @@ class CreateOwner {
     return join(this.root, `${id}-${step}.proof`);
   }
 
-  perform(command: StepCommand<WorkspaceStep>) {
+  perform(command: StepCommand<WorkspaceStep>): Effect.Effect<CompletedStep, WorkspaceCapabilityError> {
     const completed = this.completion(command);
     if (completed === undefined) return unexpected();
     const path = this.proofPath(command.workspace.id, command.entry.step);
@@ -78,8 +72,9 @@ class CreateOwner {
 
   observe(workspace: TargetWorkspace) {
     const readiness = this.proofPath(workspace.id, "activate");
+    const stopped = this.proofPath(workspace.id, "stop");
     return Effect.sync(() =>
-      existsSync(readiness)
+      existsSync(readiness) && !existsSync(stopped)
         ? ({ runtime: "running" } as const)
         : ({ runtime: "stopped", drained: true } as const),
     );
@@ -87,12 +82,12 @@ class CreateOwner {
 }
 
 const createCapabilities = (h: Effect.Success<ReturnType<typeof fixture>>, interrupted?: CreateStep) => ({
-  git: Object.assign(new CreateOwner(h.root, interrupted), {
+  git: {
     repository: () => Effect.succeed(h.repository),
     probeSource: () => Effect.succeed({ objects: "present" } as const),
     quarantine: unexpected,
     head: (workspace: TargetWorkspace) => Effect.succeed(workspace.commit),
-  }),
+  },
   lifecycle: Object.assign(new CreateOwner(h.root, interrupted), {
     authorizeStart: () => Effect.void,
     resolveMaintenanceStop: unexpected,
@@ -103,9 +98,8 @@ const createCapabilities = (h: Effect.Success<ReturnType<typeof fixture>>, inter
 });
 
 test.each([
-  ["worktree", []],
-  ["clear-staging", ["worktree"]],
-  ["activate", ["worktree", "clear-staging"]],
+  ["checkout", []],
+  ["activate", ["checkout"]],
 ] as const)(
   "a fresh target resumes pending %s proof from a class owner without repeating the effect",
   (step, completed) =>
@@ -135,7 +129,7 @@ test.each([
           expect(yield* restarted.mutate(dispatch)).toMatchObject({
             requestId: intent.requestId,
             delivery: "settled",
-            completed: ["worktree", "clear-staging", "activate"],
+            completed: ["checkout", "activate"],
             workspace: { generation: 1, state: "running", services: ["worker"] },
           });
         }),
@@ -143,34 +137,51 @@ test.each([
     ),
 );
 
-test("a named sandbox create runs the class-owned sandbox resolver", () =>
+test("a class owner's evidence settles a removal its destroy refused before deleting anything", () =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        class SandboxResolver {
-          readonly resolved: string[] = [];
-
-          resolveAgent(_repository: RepositoryPin, sandbox: string) {
-            const resolved = this.resolved;
-            return Effect.sync(() => {
-              resolved.push(sandbox);
-            });
+        class RefusingOwner extends CreateOwner {
+          override perform(command: StepCommand<WorkspaceStep>) {
+            return command.entry.step === "destroy"
+              ? Effect.fail(
+                  new WorkspaceRemoveRefusedError({
+                    reason: "changed",
+                    message: "The workspace changed.",
+                    remediation: "Inspect the workspace.",
+                  }),
+                )
+              : super.perform(command);
           }
         }
 
         const h = yield* fixture({ missing: true });
-        const agent = "worker";
-        const intent = { ...h.create("one"), agent };
-        const capabilities = Object.assign(new SandboxResolver(), createCapabilities(h));
-        const target = yield* makeWorkspaceTarget(capabilities).pipe(Effect.provide(h.storeContext));
+        const { git, sampleHeadroom, lifecycle } = createCapabilities(h);
+        const target = yield* makeWorkspaceTarget({
+          git,
+          sampleHeadroom,
+          lifecycle: Object.assign(new RefusingOwner(h.root), {
+            authorizeStart: lifecycle.authorizeStart,
+            resolveMaintenanceStop: unexpected,
+            authorizeUse: unexpected,
+            guardRemoval: () =>
+              Effect.succeed({ _tag: "Inspected", inspectionDigest: "b".repeat(64) } as const),
+          }),
+        }).pipe(Effect.provide(h.storeContext));
+        const send = (intent: WorkspaceIntent) =>
+          target.mutate({ origin: h.origin, intent, digest: intentDigest(intent) });
+        const create = h.create("one");
+        const { workspaceId, name, scope, machine } = create;
+        const base = { workspaceId, name, scope, machine };
+        yield* send(create);
+        yield* send({ ...base, requestId: "stop", method: "stop", generation: 1 });
 
         expect(
-          yield* target.mutate({ origin: h.origin, intent, digest: intentDigest(intent) }),
+          yield* Effect.flip(send({ ...base, requestId: "remove", method: "remove", generation: 2 })),
         ).toMatchObject({
-          delivery: "settled",
-          workspace: { sandbox: agent, state: "running" },
+          reason: "changed",
+          context: { receipt: { delivery: "settled", workspace: { state: "stopped" } } },
         });
-        expect(capabilities.resolved).toEqual([agent]);
       }),
     ),
   ));

@@ -7,7 +7,6 @@ import { type NativeLockHandle, checkSentinel, lockPathMayBeDisappearing } from 
 interface LockAttempt {
   readonly path: string;
   readonly mode: "exclusive" | "shared";
-  readonly retainSentinel: boolean;
   readonly retiringParent: boolean;
   readonly owner: Omit<AdvisoryLockRecord, "createdAt" | "pid">;
 }
@@ -31,7 +30,7 @@ export const attemptNativeLock = Effect.fnUntraced(function* (
 ) {
   const scope = yield* Scope.fork(yield* Effect.scope);
   let acquired = false;
-  let record: "empty" | "writing" | "ready" = "empty";
+  let recorded = false;
   let current = false;
   let openFailure: unknown;
   const probe = Effect.gen(function* () {
@@ -59,9 +58,8 @@ export const attemptNativeLock = Effect.fnUntraced(function* (
           try {
             if (acquired) {
               try {
-                if (record !== "empty") held.withRecord((fd) => ftruncateSync(fd, 0));
-                const preserveSentinel = lock.retainSentinel && (!held.created || record === "ready");
-                if (current && lock.mode === "exclusive" && !preserveSentinel) held.unlinkIfCurrent?.();
+                if (recorded) held.withRecord((fd) => ftruncateSync(fd, 0));
+                if (current && lock.mode === "exclusive") held.unlinkIfCurrent?.();
               } finally {
                 held.unlock();
               }
@@ -92,7 +90,7 @@ export const attemptNativeLock = Effect.fnUntraced(function* (
       yield* Effect.try({
         try: () =>
           handle.withRecord((fd) => {
-            record = "writing";
+            recorded = true;
             const bytes = encodeAdvisoryLockRecord({ ...lock.owner, pid: process.pid, createdAt });
             if (writeSync(fd, bytes, 0, bytes.length, 0) !== bytes.length)
               throw new Error("Short advisory lock record write");
@@ -100,7 +98,6 @@ export const attemptNativeLock = Effect.fnUntraced(function* (
           }),
         catch: access.error,
       });
-      record = "ready";
     }
     return { kind: result };
   });

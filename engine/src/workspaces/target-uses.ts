@@ -119,30 +119,18 @@ export const makeTargetUses = (context: TargetContext) => ({
         if (denial !== undefined) return yield* failureError(denial);
         const offer = state && offerIn(state, workspace.scope.offer);
         const policy = offerPolicy(offer ?? undefined, input.origin);
-        if (workspace.worktree === undefined) return yield* failureError(invalidState);
+        if (workspace.checkout === undefined) return yield* failureError(invalidState);
         switch (kind) {
           case "fetch":
             if (workspace.state !== "running" && workspace.state !== "stopped")
               return yield* failureError(invalidState);
             yield* context.locks.transients.mark(workspace.id, "fetch");
-            return yield* context.locks.repository(
-              workspace.repository.commonDir,
-              "shared",
-              Effect.scoped(use(workspace)),
-            );
+            return yield* Effect.scoped(use(workspace));
           case "export":
             if (workspace.state !== "stopped") return yield* exportNotStopped();
-            return yield* context.locks.repository(
-              workspace.repository.commonDir,
-              "shared",
-              Effect.scoped(
-                Effect.gen(function* () {
-                  if (!quiesced(yield* Effect.scoped(lifecycle.observe(workspace))))
-                    return yield* exportNotStopped();
-                  return yield* use(workspace);
-                }),
-              ),
-            );
+            if (!quiesced(yield* Effect.scoped(lifecycle.observe(workspace))))
+              return yield* exportNotStopped();
+            return yield* Effect.scoped(use(workspace));
           case "run":
           case "exec":
           case "attach":
@@ -158,13 +146,11 @@ export const makeTargetUses = (context: TargetContext) => ({
             if (workspace.state !== "running") return yield* useNotRunning(kind);
             yield* checkExpiry;
             const approval = Effect.scoped(lifecycle.authorizeUse(workspace, { ...policy, kind }));
-            const grant = yield* context.locks
-              .repository(workspace.repository.commonDir, "shared", approval)
-              .pipe(
-                mapFailures((error) =>
-                  error._tag === "WorkspaceNotStartedError" ? useRefusal(kind, error) : error,
-                ),
-              );
+            const grant = yield* approval.pipe(
+              mapFailures((error) =>
+                error._tag === "WorkspaceNotStartedError" ? useRefusal(kind, error) : error,
+              ),
+            );
             yield* context.locks.transients.mark(workspace.id, kind);
 
             const checkGrant = Effect.scoped(grant.check).pipe(
@@ -199,22 +185,14 @@ export const makeTargetUses = (context: TargetContext) => ({
                 return yield* Effect.raceFirst(use(workspace), pollRuntime(checkRuntime));
               }),
             );
-            const refreshApproval = Effect.gen(function* () {
-              // Contention defers Git inspection, not the check of the admitted grant.
-              const checked = yield* context.locks.tryRepositoryRead(
-                workspace.repository.commonDir,
-                approval,
-              );
-              if (Option.isSome(checked))
-                yield* checked.value.pipe(
-                  mapFailures((error) =>
-                    error._tag === "HostApprovalRequiredError" ||
-                    (error._tag === "WorkspaceNotStartedError" && error.reason === "approval-required")
-                      ? ended("approval-revoked")
-                      : error,
-                  ),
-                );
-            });
+            const refreshApproval = approval.pipe(
+              mapFailures((error) =>
+                error._tag === "HostApprovalRequiredError" ||
+                (error._tag === "WorkspaceNotStartedError" && error.reason === "approval-required")
+                  ? ended("approval-revoked")
+                  : error,
+              ),
+            );
             return yield* Effect.raceFirst(
               dispatch,
               Effect.raceFirst(

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { GitWorktreePin } from "@lando/git/worktree-pin";
 import { HostAliasName, WorkspaceClaim } from "@lando/sdk/schema";
 import { StateStore } from "@lando/sdk/services";
 import { defineTransitions } from "@lando/sdk/transitions";
@@ -32,27 +33,13 @@ export type { WorkspaceStep } from "./target-workflow.ts";
 
 export const WorkspaceResources = Schema.Struct({ cpus: WorkspaceCpus, memoryBytes: WorkspaceMemory });
 export type WorkspaceResources = typeof WorkspaceResources.Type;
-export const RepositoryPin = Schema.Struct({
-  root: Schema.NonEmptyString,
-  directoryIdentity: Schema.NonEmptyString,
-  commonDir: Schema.NonEmptyString,
-});
-export type RepositoryPin = typeof RepositoryPin.Type;
-export const WorktreePin = Schema.Struct({
-  root: Schema.NonEmptyString,
-  directoryIdentity: Schema.NonEmptyString,
-  gitDir: Schema.NonEmptyString,
-  registrationIdentity: Schema.NonEmptyString,
-  branch: Schema.String.check(Schema.isPattern(/^lando\/workspace\/[a-z0-9][a-z0-9-]+$/u)),
-});
-export type WorktreePin = typeof WorktreePin.Type;
 
 const Access = Schema.Literals(["agent", "preview", "host-session"]);
 const OfferState = Schema.Literals(["active", "revoked"]);
 export const TargetOffer = Schema.Struct({
   ...WorkspaceOfferKey.fields,
   state: OfferState,
-  repository: RepositoryPin,
+  repository: GitWorktreePin,
   maxWorkspaces: WorkspaceBytes,
   maxTransferBytes: WorkspaceTransferBytes,
   requireWorkspaceTrust: Schema.Boolean,
@@ -111,8 +98,8 @@ const TargetWorkspace = Schema.Struct({
   scope: WorkspaceScope,
   name: WorkspaceIdentifier,
   machine: WorkspaceIdentifier,
-  repository: RepositoryPin,
-  worktree: Schema.optionalKey(WorktreePin),
+  repository: GitWorktreePin,
+  checkout: Schema.optionalKey(GitWorktreePin),
   commit: WorkspaceCommit,
   sandbox: Schema.optionalKey(HostAliasName),
   claim: WorkspaceClaim,

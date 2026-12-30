@@ -32,7 +32,6 @@ interface NativeLockOptions extends StateLockOptions {
   readonly refuseOnContention?: (record: AdvisoryLockRecord) => Effect.Effect<boolean>;
   /** The lock stands for a whole app, so a waiter waits for its command to finish. */
   readonly appLock?: boolean;
-  readonly retainSentinel?: boolean;
   /** Its owner may remove the parent when it releases the sentinel. */
   readonly retiringParent?: true;
 }
@@ -161,7 +160,6 @@ const acquire = Effect.fnUntraced(function* (
       {
         path: lockPath,
         mode,
-        retainSentinel: options.retainSentinel === true,
         retiringParent,
         owner,
       },

@@ -143,7 +143,7 @@ test("quote can reclaim the claim of a crashed create observed stopped, without 
         const h = yield* fixture({
           availableMemoryBytes: 4 * GiB,
           after: ({ entry, workspace }) =>
-            workspace.id === "one" && entry.step === "worktree"
+            workspace.id === "one" && entry.step === "checkout"
               ? Effect.fail(
                   new StateStoreError({
                     reason: "io",

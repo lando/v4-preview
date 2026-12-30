@@ -1,7 +1,7 @@
 import { Cause, Clock, Effect, Exit, Option } from "effect";
 import type { AdmissionInput } from "./admission.ts";
 import type { WorkspaceLifecycleCapability, WorkspaceObservation } from "./capabilities.ts";
-import { type Reconciliation, expiryDue, reconcileExpiry, reconcileExpiryLocked } from "./expiry.ts";
+import { type Reconciliation, expiryDue, reconcileExpiry } from "./expiry.ts";
 import { markPreflightEvidence } from "./preflight-evidence.ts";
 import { contention, receipt } from "./receipts.ts";
 import { currentRequestIn, workspaceIn } from "./selectors.ts";
@@ -47,7 +47,7 @@ export const observeStartAdmission = Effect.fnUntraced(function* (
   if (input.intent.method !== "start" || start?.workspace?.state !== "running") return undefined;
   const { lifecycle, state, workspace } = start;
   if (expiryDue(workspace, yield* Clock.currentTimeMillis)) return undefined;
-  // The workspace and repository locks cover the probe; don't hold the installation-wide lock.
+  // The workspace lock covers the probe; don't hold the installation-wide lock.
   const { observation } = yield* probeWorkspace(lifecycle, workspace, "required").pipe(markPreflightEvidence);
   const { id, generation } = workspace;
   if (observation.runtime === "running") return { id, generation, reason: "running" } as const;
@@ -84,7 +84,7 @@ export const settleExpiredStart = Effect.fnUntraced(function* (
   input: AdmissionInput,
   expiring: StartSubject,
 ) {
-  const result = yield* reconcileExpiryLocked(context, expiring);
+  const result = yield* reconcileExpiry(context, expiring);
   if (result.outcome !== "expiry-settled") return yield* startBusy(input, expiring.warnings);
 });
 

@@ -34,6 +34,7 @@ type Dispatch = {
   readonly digest: string;
   readonly receive?: BundleReceiver;
   readonly resume?: boolean;
+  readonly confirmedRepositories?: readonly string[];
 };
 
 /** Internal target controller; peer provenance is supplied by the transport, never decoded from the intent. */
@@ -47,10 +48,7 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
     }).pipe(mapFailures(() => failureError({ tag: "machine", reason: "protocol" })));
     const input = makeInput(dispatch.origin, intent);
     if (input.digest !== dispatch.digest)
-      return yield* failureError({ tag: "request", reason: "intent-changed" }, receipt(intent));
-    if (intent.method === "remove" && dispatch.origin.origin === "ssh" && intent.includeIgnored) {
-      return yield* failureError({ tag: "remove", reason: "not-host" }, receipt(intent));
-    }
+      return yield* failureError({ tag: "request", reason: "intent-changed" });
     let preflight: PreflightEvidence = "unread";
     let preflightWarnings: readonly string[] = [];
     let enteredOwnerScope = false;
@@ -64,7 +62,7 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
       const { lifecycle, git, sampleHeadroom } = capabilities;
       const missing =
         !lifecycle ||
-        ((intent.method === "create" || intent.method === "remove") && !git) ||
+        (intent.method === "create" && !git) ||
         ((intent.method === "create" || intent.method === "start") && !sampleHeadroom) ||
         (intent.method === "create" && intent.agent !== undefined && !capabilities.resolveAgent);
       if (early?.tag === "machine" && (prior._tag === "Resume" || !missing))
@@ -132,6 +130,8 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
                     ? warnings
                     : [...warnings, ...capacityWarnings(state, sample)],
               });
+            const { confirmedRepositories } = dispatch;
+            const confirmed = confirmedRepositories === undefined ? {} : { confirmedRepositories };
             const policy = offerPolicy(
               offerIn(state, found.workspace?.scope.offer ?? intent.scope.offer),
               dispatch.origin,
@@ -145,6 +145,7 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
                       state,
                       ...(found._tag === "Resume" ? { resume: { ...found, ...policy } } : {}),
                       git,
+                      lifecycle,
                       locks,
                       ...(dispatch.receive === undefined ? {} : { receive: dispatch.receive }),
                     },
@@ -159,72 +160,62 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
             );
             if (Exit.isFailure(preparationResult)) return yield* reject(preparationResult.cause);
             const preparation = preparationResult.value;
-            const insideRepo = Effect.gen(function* () {
-              const ready = yield* beforeStartApproval(reconciliation, input, { found, state, warnings });
-              preflight = ready;
-              const rejectReady = failures.reject(ready, warnings);
-              const checked = yield* Effect.exit(
-                Effect.gen(function* () {
-                  const current = removalResume
-                    ? yield* restoreRemovalQuiescence(removalResume, {
-                        bucket,
-                        lifecycle,
-                        warnings,
-                        ...policy,
-                      })
-                    : ready;
-                  return yield* prepareExisting(input, current, { lifecycle, locks, ...policy });
-                }),
-              );
-              if (Exit.isFailure(checked)) return yield* rejectReady(checked.cause);
-              const removal = checked.value;
-              const admission = yield* Effect.exit(
-                admit(bucket, input, {
-                  start: { lifecycle, state, workspace: ready.workspace },
-                  sampleHeadroom: admissionSample,
-                  warnings,
-                  ...(preparation === undefined ? {} : { preparation }),
-                  ...(removal === undefined ? {} : { removal }),
-                }),
-              );
-              if (Exit.isFailure(admission)) return yield* rejectReady(admission.cause);
-              // Admission handed off; work reports its own progress.
-              preflight = undefined;
-              const result = admission.value;
-              if (result._tag !== "Work") return yield* respond(result, input);
-              // Quiescence can satisfy a stop that need not dispatch, but cannot resolve an outstanding token.
-              if (
-                intent.method === "stop" &&
-                (found.workspace?.state === "stopped" ||
-                  visit?.outcome === "expiry-settled" ||
-                  found._tag === "Resume") &&
-                result.journal.pending === undefined
-              ) {
-                const stopped = yield* finishQuiescedStop({ bucket, lifecycle, intent }, result);
-                if (stopped !== undefined) return stopped;
-              }
-              return yield* perform(
-                {
-                  bucket,
-                  lifecycle,
-                  input,
-                  locks,
-                  ...policy,
-                  warnings: result.warnings,
-                  ...(git === undefined ? {} : { git }),
-                  ...(preparation === undefined ? {} : { preparation }),
-                  ...(removal === undefined ? {} : { removal }),
-                },
-                result,
-              );
-            });
-            return found.workspace !== undefined && intent.method !== "create"
-              ? yield* locks.repository(
-                  found.workspace.repository.commonDir,
-                  intent.method === "remove" ? "exclusive" : "shared",
-                  insideRepo,
-                )
-              : yield* insideRepo;
+            const ready = yield* beforeStartApproval(reconciliation, input, { found, state, warnings });
+            preflight = ready;
+            const rejectReady = failures.reject(ready, warnings);
+            const checked = yield* Effect.exit(
+              Effect.gen(function* () {
+                const current = removalResume
+                  ? yield* restoreRemovalQuiescence(removalResume, {
+                      bucket,
+                      lifecycle,
+                      warnings,
+                      ...policy,
+                    })
+                  : ready;
+                return yield* prepareExisting(input, current, { lifecycle, ...policy, ...confirmed });
+              }),
+            );
+            if (Exit.isFailure(checked)) return yield* rejectReady(checked.cause);
+            const removal = checked.value;
+            const admission = yield* Effect.exit(
+              admit(bucket, input, {
+                start: { lifecycle, state, workspace: ready.workspace },
+                sampleHeadroom: admissionSample,
+                warnings,
+                ...(preparation === undefined ? {} : { preparation }),
+                ...(removal === undefined ? {} : { removal }),
+              }),
+            );
+            if (Exit.isFailure(admission)) return yield* rejectReady(admission.cause);
+            // Admission handed off; work reports its own progress.
+            preflight = undefined;
+            const result = admission.value;
+            if (result._tag !== "Work") return yield* respond(result, input);
+            // Quiescence can satisfy a stop that need not dispatch, but cannot resolve an outstanding token.
+            if (
+              intent.method === "stop" &&
+              (found.workspace?.state === "stopped" ||
+                visit?.outcome === "expiry-settled" ||
+                found._tag === "Resume") &&
+              result.journal.pending === undefined
+            ) {
+              const stopped = yield* finishQuiescedStop({ bucket, lifecycle, intent }, result);
+              if (stopped !== undefined) return stopped;
+            }
+            return yield* perform(
+              {
+                bucket,
+                lifecycle,
+                input,
+                ...policy,
+                warnings: result.warnings,
+                ...(preparation === undefined ? {} : { preparation }),
+                ...(removal === undefined ? {} : { removal }),
+                ...confirmed,
+              },
+              result,
+            );
           }),
           () => preflight,
         ),
