@@ -33,6 +33,34 @@ waits and download backoff observe cancellation and deadlines. A cancelled
 system lookup releases its own storage when it returns; at most 32 lookups
 can run concurrently, including abandoned calls.
 
+## Release manifest verification
+
+`lando update` must refuse until signed native manifests are published
+(#4388) and an offline verifier can enforce `engine/src/update/sigstore.ts`.
+Verify the **exact bytes** of `<channel>.json` against its sibling
+`.sigstore.json` before parsing the manifest. Accept detached
+`messageSignature` only, not DSSE. Embed the public-good trusted root at
+build time. Require a valid signing chain, at least one verified CT log,
+one trusted timestamp and one transparency log, with the evidence bound
+to this signature and certificate. Require the OIDC issuer
+`https://token.actions.githubusercontent.com` and a SAN matching
+`^https://github[.]com/lando/v4-preview/[.]github/workflows/release[.]yml@refs/tags/.+$`.
+Neither host TLS trust nor a checksum from an unauthenticated manifest
+proves release provenance. Never invoke a host verifier or refresh trust
+over the network.
+
+Mbed TLS already supplies DER parsing (`mbedtls_x509_crt_parse_der`),
+chain checks (`mbedtls_x509_crt_verify`), hashing (`psa_hash_compute`) and
+public-key signature verification (`mbedtls_pk_verify`). The verifier still
+needs Sigstore bundle decoding, historical validity checks, issuer and
+SAN policy, SCT verification, and Rekor entry, inclusion and checkpoint
+checks. Budget roughly 50,000–150,000 additional stripped bytes if reusing
+the linked primitives, **an estimate**, not a measured verifier. The current
+compact trust root alone is 5,747 bytes; the repository's detached test
+bundle is 10,645 bytes on the wire. Measure the linked delta on each target.
+Only a verified manifest may supply the expected binary byte count and
+SHA-256 to `Downloader`; enforce both before replacement.
+
 ## Router contract
 
 `needs { fetch.CertificateCrypto }`, wired with
