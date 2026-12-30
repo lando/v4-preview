@@ -55,7 +55,6 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         }
         if i < draft.build_steps.len() { steps.push(draft.build_steps[i].clone()) }
     }
-    for step in authored_build_steps(draft.config.clone(), draft.user.clone()) { steps.push(step.clone()) }
     let build_values = Vec.new<std.json.Value>()
     for step in steps.clone() { build_values.push(build_step_value(step)) }
     let data_tree_values = Vec.new<std.json.Value>()

@@ -306,7 +306,7 @@ fn nginx_php_fpm_declare(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
     let _ = drafts.len()
 }
 
-fn nginx_php_fpm_apply(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
+fn nginx_php_fpm_apply(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
     let fpm_ports = Map.new<str, u64>()
     for draft in drafts.clone() {
         if !draft.plan_type.starts_with("php:") { continue }
@@ -328,6 +328,7 @@ fn nginx_php_fpm_apply(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
         mut_draft.command = .Some(.Argv { value: nginx_command(mut_draft.config.clone(), webroot, port, fpm) })
         drafts[i] = mut_draft
     }
+    .Ok(())
 }
 
 pub fn nginx_php_fpm_wire_feature() -> AppFeature {

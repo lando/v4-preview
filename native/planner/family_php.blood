@@ -671,24 +671,7 @@ fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: Serv
         .Some(.Bool { value: false }) | .None => {},
         _ => return .Err(unsupported_setting(["services".clone(), draft.name.clone(), "xhprof".clone()])),
     }
-    match config.db_client.clone() {
-        .None => {},
-        .Some(.Str { value: text }) => {
-            if text != "auto" {
-                let colon = text.find(":") ?? 0u64
-                if colon == 0 {
-                    return .Err(unsupported_setting(["services".clone(), draft.name.clone(), "dbClient".clone()]))
-                }
-                let family = text[0..colon].clone()
-                let version = text[colon + 1..text.len()].clone()
-                if php_db_client_command(family, version) is .None {
-                    return .Err(unsupported_setting(["services".clone(), draft.name.clone(), "dbClient".clone()]))
-                }
-            }
-        },
-        .Some(.Bool { value: false }) => {},
-        _ => return .Err(unsupported_setting(["services".clone(), draft.name.clone(), "dbClient".clone()])),
-    }
+    db_client_choice(draft.name, config.db_client)?
     let webroot = resolve_webroot(draft.name, "PHP", config.webroot, config)?
     match php_validate_upload_dirs(draft.name.clone(), config.upload_dirs.clone()) {
         .Ok(_) => {},
@@ -775,7 +758,7 @@ fn php_tooling_declare(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
     let _ = drafts.len()
 }
 
-fn php_tooling_apply(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
+fn php_tooling_apply(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
     let seen_xdebug = false
     let seen_composer = false
     for i in 0..drafts.len() {
@@ -799,144 +782,7 @@ fn php_tooling_apply(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
         mut_draft.tooling_tasks = kept
         drafts[i] = mut_draft
     }
-}
-
-fn php_add_db_client_install(mut draft: ServiceDraft, family: str, version: str) {
-    let .Some(command) = php_db_client_command(family.clone(), version.clone()) else { return }
-    let .Some(source) = php_db_client_source(family.clone(), version.clone()) else { return }
-    let inputs = Map.new<str, std.json.Value>()
-    inputs.insert("dbClient".clone(), json_object([
-        ("family", json_str(family.clone())),
-        ("version", json_str(version.clone())),
-        ("source", source),
-    ]))
-    add_build_step(mut draft, BuildStepSpec {
-        id: "service-lando.php:db-client:${family}".clone(), phase: "build".clone(),
-        command: .Shell { value: command },
-        user: .Some("root".clone()),
-        build_key_inputs: .Some(inputs),
-        depends_on: [php_prerequisites_step_id()],
-    })
-}
-
-fn php_db_client_recorded_version(draft: ServiceDraft) -> Option<str> {
-    match draft.provenance.clone() {
-        .Some(map) => match map.lookup("@lando/service-lando/database-client-version".clone()) {
-            .Some(.Str { value }) => if value.is_empty() { .None } else { .Some(value.clone()) },
-            _ => .None,
-        },
-        .None => .None,
-    }
-}
-
-fn php_db_client_default_version(family: str) -> str {
-    if family == "mariadb" { "11.4".clone() }
-    else if family == "mysql" { "8.0".clone() }
-    else if family == "postgres" { "18".clone() }
-    else { "7".clone() }
-}
-
-fn php_version_greater(left: str, right: str) -> bool {
-    let li = 0u64
-    let ri = 0u64
-    for _ in 0..8 {
-        if li >= left.len() && ri >= right.len() { return false }
-        let ln = 0u64
-        let rn = 0u64
-        while li < left.len() {
-            let b = left.byte(li)
-            li += 1
-            if b == 46 { break }
-            if b >= 48 && b <= 57 { ln = ln * 10 + (b - 48).to_u64() }
-        }
-        while ri < right.len() {
-            let b = right.byte(ri)
-            ri += 1
-            if b == 46 { break }
-            if b >= 48 && b <= 57 { rn = rn * 10 + (b - 48).to_u64() }
-        }
-        if ln > rn { return true }
-        if ln < rn { return false }
-    }
-    false
-}
-
-fn php_detect_db_installs(drafts: Vec<ServiceDraft>) -> Vec<(str, str)> {
-    let highest = Map.new<str, str>()
-    for draft in drafts {
-        let family = draft.plan_type.clone()
-        if family != "mariadb" && family != "mysql" && family != "postgres" && family != "mongodb" { continue }
-        let version = match php_db_client_recorded_version(draft.clone()) {
-            .Some(value) => value,
-            .None => php_db_client_default_version(family.clone()),
-        }
-        if php_db_client_command(family.clone(), version.clone()) is .None { continue }
-        match highest.lookup(family.clone()) {
-            .Some(current) => if php_version_greater(version.clone(), current.clone()) {
-                highest.insert(family, version)
-            },
-            .None => { highest.insert(family, version) },
-        }
-    }
-    let out = Vec.new<(str, str)>()
-    for family in ["mariadb".clone(), "mongodb".clone(), "mysql".clone(), "postgres".clone()] {
-        match highest.lookup(family.clone()) {
-            .Some(version) => out.push((family.clone(), version.clone())),
-            .None => {},
-        }
-    }
-    out
-}
-
-fn php_db_client_apply(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
-    let detected = php_detect_db_installs(drafts.clone())
-    for i in 0..drafts.len() {
-        let mut_draft = drafts[i].clone()
-        if !mut_draft.plan_type.starts_with("php:") {
-            drafts[i] = mut_draft
-            continue
-        }
-        let stock = match mut_draft.provenance.clone() {
-            .Some(map) => match map.lookup(PHP_RUNTIME_POLICY_PROVENANCE.clone()) {
-                .Some(raw) => match php_json_field(raw, "artifactSource") {
-                    .Some(.Str { value }) => value == "stock",
-                    _ => false,
-                },
-                .None => false,
-            },
-            .None => false,
-        }
-        if !stock {
-            drafts[i] = mut_draft
-            continue
-        }
-        match mut_draft.config.db_client.clone() {
-            .Some(.Bool { value: false }) => { drafts[i] = mut_draft; continue },
-            .Some(.Str { value: text }) => {
-                if text != "auto" {
-                    let colon = text.find(":") ?? 0u64
-                    if colon > 0 {
-                        php_add_db_client_install(mut mut_draft, text[0..colon].clone(), text[colon + 1..text.len()].clone())
-                    }
-                    drafts[i] = mut_draft
-                    continue
-                }
-            },
-            _ => {},
-        }
-        for pair in detected.clone() {
-            php_add_db_client_install(mut mut_draft, pair.0.clone(), pair.1.clone())
-        }
-        drafts[i] = mut_draft
-    }
-}
-
-pub fn php_db_client_feature() -> AppFeature {
-    AppFeature {
-        id: "service-lando.php.db-client".clone(),
-        declare_endpoints: php_tooling_declare,
-        apply: php_db_client_apply,
-    }
+    .Ok(())
 }
 
 pub fn php_tooling_feature() -> AppFeature {

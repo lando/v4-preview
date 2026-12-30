@@ -1129,6 +1129,7 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
     for i in 0..drafts.len() {
         let draft = drafts[i].clone()
         apply_features(ctx, mut draft)
+        for step in authored_build_steps(draft.config, draft.user) { add_build_step(mut draft, step) }
         drafts[i] = draft
     }
     let dep_groups = match prepare_dependency_environments(ctx.clone(), mut drafts) {
@@ -1142,7 +1143,7 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
     }
     let route_pass = compute_routes(ctx.clone(), drafts.clone())
     let local_ca = planned_local_ca(route_pass.routes.clone(), drafts.clone())
-    apply_app_features(ctx, mut drafts)
+    apply_app_features(ctx, mut drafts)?
     match refuse_missing_draft_dependencies(drafts.clone()) {
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),
