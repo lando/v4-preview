@@ -4,9 +4,11 @@ test "empty recipe document matches oracle key order" {
     let yaml = "lando: \"^4\"\nname: empty\nrecipe:\n  id: empty\n  options: {}\n  producer:\n    contentDigest: sha256:b30a73d2e3c5b6c1c8923aac91cc172b2af40c08056c5da70915314c3be70639\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-empty\"\n    recipeId: empty\n    sourceKind: bundled\n  version: 0.1.0\n"
     let doc = compile_yaml(".lando.yml", yaml, "empty", Scope {})?
     assert doc.json() == "{\"name\":\"empty\",\"lando\":\"^4\",\"recipe\":{\"id\":\"empty\",\"version\":\"0.1.0\",\"producer\":{\"sourceKind\":\"bundled\",\"packageName\":\"@lando/recipe-empty\",\"recipeId\":\"empty\",\"manifestVersion\":\"0.1.0\",\"contentDigest\":\"sha256:b30a73d2e3c5b6c1c8923aac91cc172b2af40c08056c5da70915314c3be70639\"},\"options\":{}}}"
-    let scoped = LoadScoped.from_document(doc)
+    let .Ready(scoped) = LoadScoped.from_document(doc) else { assert false; return }
     assert scoped.entry_file == ".lando.yml"
     assert scoped.pending.is_empty()
+    assert Origins.lookup(scoped.origins, []).is_none()
+    assert format_path(parse_path("events.post-start[0].web")) == "events.post-start[0].web"
 }
 
 test "recipe expressions and false variants stay unevaluated as plan-time text" {
@@ -39,6 +41,12 @@ test "deferred plan-time expressions stay as authored text" {
     let yaml = "name: hugo\nlando: \"^4\"\nrecipe:\n  id: hugo\n  version: 0.1.0\n  producer:\n    sourceKind: bundled\n    packageName: \"@lando/recipe-hugo\"\n    recipeId: hugo\n    manifestVersion: 0.1.0\n    contentDigest: sha256:537ca547413144ee5021fa7ac01731482b0a75ea289a3b22403530acbae750c7\n  options: {}\nservices:\n  builder:\n    type: node:lts\n    command: \"hugo server --bind 0.0.0.0 --port {{ service.port }}\"\n    port: 1313\n"
     let doc = compile_yaml(".lando.yml", yaml, "hugo", Scope {})?
     assert doc.json().contains("{{ service.port }}")
+    let .Blocked { gaps } = LoadScoped.from_document(doc) else { assert false; return }
+    assert gaps.len() == 1
+    if gaps[0] is .PendingSite { path, phase, origin } {
+        assert phase is .Service
+        assert format_path(path) == "services.builder.command"
+    } else { assert false }
 }
 
 test "anchors merge into the mapping and duplicate keys fail" {

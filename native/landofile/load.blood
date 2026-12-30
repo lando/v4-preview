@@ -194,19 +194,35 @@ pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env }
         .OnDisk { root } => {
             try {
                 let doc = load_directory(root)?
-                LoadReport {
-                    authored_sources: [doc.file.clone()],
-                    outcome: .Ready(LoadScoped.from_document(doc)),
+                let source = AuthoredSource { file: doc.file.clone(), layer: .Canonical }
+                match LoadScoped.from_document(doc) {
+                    .Ready(scoped) => LoadReport { authored_sources: [source], outcome: .Ready(scoped) },
+                    .Blocked { gaps } => LoadReport { authored_sources: [source], outcome: .Blocked { gaps } },
+                    .Invalid { issues } => LoadReport { authored_sources: [source], issues: issues.clone(), outcome: .Invalid { issues } },
                 }
             } catch {
                 Error { tag, message, remediation, path, file, layer, line, column, expression } => {
                     let issue = Issue.from_error(Error { tag, message, remediation, path, file, layer, line, column, expression })
                     LoadReport { issues: [issue.clone()], outcome: .Invalid { issues: [issue] } }
                 },
-                std.sys.IoError { .. } => LoadReport { outcome: .Blocked { gaps: ["io"] } },
+                std.sys.IoError { .. } => LoadReport {
+                    outcome: .Blocked { gaps: [.Unreadable { path: root.clone(), kind: .Io }] },
+                },
             }
         },
-        .Replacement { .. } => LoadReport { outcome: .Blocked { gaps: ["replacement"] } },
-        .Candidate { .. } => LoadReport { outcome: .Blocked { gaps: ["candidate"] } },
+        .Replacement { file, .. } => LoadReport {
+            outcome: .Blocked { gaps: [.Unsupported {
+                construct: "replacement",
+                site: [],
+                origin: Origin { source_id: file.clone(), layer: .Canonical, file: file.clone() },
+            }] },
+        },
+        .Candidate { .. } => LoadReport {
+            outcome: .Blocked { gaps: [.Unsupported {
+                construct: "candidate",
+                site: [],
+                origin: Origin { source_id: "", layer: .Canonical, file: "" },
+            }] },
+        },
     }
 }
