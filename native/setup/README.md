@@ -70,11 +70,45 @@ in the launch record. Setup writes the reference `setup-state.json` and
 inventory before termination, waits for exit, removes socket/pid metadata, and
 terminates only its own rootless pause process after proving quiescence.
 
+## Local certificate authority
+
+Setup creates the shared local CA even with `--skip-install-ca`, which
+skips trust installation only. On Linux the directory follows `mkcert -CAROOT`:
+`CAROOT`, otherwise `XDG_DATA_HOME/mkcert`, otherwise `HOME/.local/share/mkcert`.
+Native setup uses `fetch.CertificateCrypto` rather than downloading or
+executing mkcert: it writes the same PEM files, encodes the private key as
+PKCS#8 so mkcert can read it, and shares the reference's `lando-root.lck`
+advisory lock. It never adds the CA to a trust store.
+
+The private stage holds the complete pair before `rootCA.pem` is linked into
+place. That certificate is the reference's write-once marker. If interrupted
+between publishing it and its key, native setup resumes only with the staged
+key that cryptographically matches that same certificate. Neither final file
+is replaced. A pre-existing certificate with no matching staged key is kept
+unchanged, even if its private key is missing.
+
+After building `lando`, `setupcaller.main`, and `fetch_probe.main` (the last
+as `dist/ca-fetch-probe`), run `bash setup/test-ca.sh /path/to/reference/lando`
+for the opt-in Linux cross-implementation and SIGKILL test. It uses disposable
+homes and a fake `sudo`, and never installs trust.
+
+## Shell profile
+
+Without `--skip-shell-integration` or `--no-interactive`, setup adds a
+`LANDO4 shellenv` block to the shell's startup file (or to
+`LANDO_SHELL_PROFILE`). It does not evaluate the profile, append a second
+matching block, or change its mode. It replaces stale blocks belonging to
+this installation and leaves foreign or malformed blocks alone. The profile
+write never elevates. The SSH-agent sidecar is a separate, unavailable step.
+
+`bash setup/test-shell-profile.sh /path/to/reference/worktree` compares file
+bytes and modes with the reference profile writer without starting its SSH
+sidecar. Run it after building `lando` and `dist/setupcaller`.
+
 ## Not ported yet
 
 - Managed nftables (`nft`) provisioning for netavark network creation. Setup
   requires an existing executable on `PATH` before it applies the runtime plan.
-- CA creation and system trust installation, proxy ports and private DNS,
-  and SSH agent and shell profile integration. `--skip-install-ca` skips
-  system trust installation, not root creation; apply requires an existing CA.
+- System trust installation, proxy ports and private DNS, and the SSH agent
+  sidecar. The profile writer does not yet update installed-binary receipts.
 - macOS and Windows managed runtimes; WSL targets are refused before mutation.

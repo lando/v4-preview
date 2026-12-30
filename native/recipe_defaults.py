@@ -152,7 +152,9 @@ def emit(out):
     data = json.dumps(manifests, ensure_ascii=False, separators=(",", ":"))
     if ([row["id"] for row in manifests] != list(IDS) or '"####' in data
             or any(row["source"].count("\nname: lando-native-name-marker\n") != 1
-                   or row["source"].count("\n  options: {}\n") != 1 for row in manifests)):
+                   or row["source"].count("\n  options: {}\n") != 1
+                   or any(file.get("mode", "0644") != "0644" for file in row["files"])
+                   for row in manifests)):
         raise ValueError("Malformed bundled init manifest")
     print(f'fn recipe_init_manifest() -> str {{ r####"{data}"#### }}', file=out)
 

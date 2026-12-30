@@ -1,7 +1,7 @@
 namespace lando
 
 // The static bundled route does not resolve installation or renderer overrides.
-fn bundled_create_environment(empty_init: bool) -> bool needs { EnvironmentNames } {
+fn bundled_create_environment() -> bool needs { EnvironmentNames } {
     let bytes = [0u8; 65536]
     let size = EnvironmentNames.collect(mut bytes)
     if size == 0 || size > bytes.len() || bytes[size - 1] != 10 { return false }
@@ -11,8 +11,6 @@ fn bundled_create_environment(empty_init: bool) -> bool needs { EnvironmentNames
         "LANDO_SYSTEM_PLUGIN_ROOT", "LANDO_CONFIG__TELEMETRY__ENABLED", "LANDO_PROVIDER"
     ]
     for name in names.lines() {
-        // Empty init neither reads nor sources the shell profile.
-        if empty_init && name == "LANDO_SHELL_PROFILE" { continue }
         if name.starts_with("LANDO_") && !admitted.contains(name) { return false }
     }
     true

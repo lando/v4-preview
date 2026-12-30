@@ -10,7 +10,7 @@ Package {
         Dep { name: "acquire", caps: [], allow_ffi: true }
         Dep { name: "fetch", caps: [], allow_ffi: true }
         Dep { name: "templates", caps: [.Stdio], allow_ffi: true }
-        Dep { name: "landofile", caps: [.Env, .Fs, .Stdio] }
+        Dep { name: "landofile", caps: [.Env, .Fs] }
         Dep { name: "planner", caps: [] }
         Dep { name: "plan", caps: [] }
         Dep { name: "cache", caps: [.Fs, .Env] }

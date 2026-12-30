@@ -43,7 +43,6 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
     let features = Vec.new<str>()
     if !options.skip_install_ca { features.push("system certificate trust installation") }
     if !options.skip_proxy { features.push("proxy ports and private DNS") }
-    if !options.skip_shell_integration { features.push("SSH agent and shell profile integration") }
     if !features.is_empty() { return .Err(.UnportedSetup { features }) }
     let arch = if options.arch.is_empty() { arch_name() } else { options.arch.clone() }
     let .Some(pin) = bundle_pin(arch.clone()) else {
@@ -66,7 +65,7 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
     let skipped = Vec.new<str>()
     skipped.push("certificate authority trust")
     skipped.push("proxy")
-    skipped.push("shell integration")
+    if options.skip_shell_integration { skipped.push("shell integration") }
     let plan = SetupPlan {
         provider: "lando",
         platform: pin.platform.clone(),
@@ -81,6 +80,7 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
         skipped,
         changes: Vec.new<str>(),
         paths: installation.clone(),
+        skip_shell: options.skip_shell_integration,
     }
     let final_plan = SetupPlan {
         provider: plan.provider.clone(),
@@ -96,6 +96,7 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
         skipped: plan.skipped.clone(),
         changes: plan_changes(plan.clone()),
         paths: plan.paths.clone(),
+        skip_shell: plan.skip_shell,
     }
     .Ok(final_plan)
 }
@@ -201,11 +202,15 @@ fn apply_locked(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
 
 fn record_setup(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
-        std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources } {
+        std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
     write_readiness(plan.paths, .Applying)?
-    match apply_locked(plan) {
+    let outcome: Result<ReadyRuntime, Failure> = match ensure_local_ca() {
+        .Ok(_) => apply_locked(plan),
+        .Err(error) => .Err(error),
+    }
+    match outcome {
         .Ok(runtime) => {
-            write_readiness(plan.paths, .Ready(runtime.clone()))?
+            write_readiness(plan.paths, .Ready { runtime: runtime.clone(), skip_shell: plan.skip_shell })?
             .Ok(runtime)
         },
         .Err(error) => {
@@ -217,7 +222,7 @@ fn record_setup(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
 
 pub fn apply_setup(approved: ApprovedSetupPlan) -> Result<ReadyRuntime, Failure>
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
-        std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources } {
+        std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
     let plan = approved.plan.clone()
     let nft_found = for directory in host_value("PATH").split(":") {
         if !directory.starts_with("/") { continue }

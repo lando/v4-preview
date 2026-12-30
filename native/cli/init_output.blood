@@ -1,6 +1,8 @@
 namespace lando
 
-struct InitPublished { name: str, directory: str, answers: std.json.Value, rendered: RenderedInit, id: str }
+struct InitPublished {
+    name: str, directory: str, answers: std.json.Value, rendered: RenderedInit, skipped: Vec<str>, id: str,
+}
 
 @derive(std.Json)
 priv struct InitPreviewFile { destination: str, mode: u64, digest: str, bytes: u64 }
@@ -35,10 +37,16 @@ fn render_init_output(inv: Invocation, p: InitPublished, elapsed: u64) -> u8 nee
         }
     }
     let notes = std.json.encode(rendered.messages)
-    let preview = "{\"landofile\":${std.json.encode(rendered.landofile)},\"outputs\":${std.json.encode(outputs)},\"messages\":$notes,\"conflicts\":[],\"skippedScaffold\":[]}"
+    let skipped = std.json.encode(p.skipped)
+    let preview = "{\"landofile\":${std.json.encode(rendered.landofile)},\"outputs\":${std.json.encode(outputs)},\"messages\":$notes,\"conflicts\":[],\"skippedScaffold\":$skipped}"
     let receipt = "{\"id\":\"${p.id}\",\"written\":${std.json.encode(written)},\"removed\":[],\"backups\":[],\"created\":${std.json.encode(created)}}"
     let .Ok(answers) = try ui.redactor([]).value(p.answers) else { return 1 }
-    let result = "{\"appName\":${std.json.encode(p.name)},\"directory\":${std.json.encode(p.directory)},\"answers\":${answers.encode()},\"messages\":$notes,\"skippedScaffold\":[],\"preview\":$preview,\"receipt\":$receipt}"
-    let text = support.envelope("apps:init", true, result)
-    if (try std.sys.Stdio.write_out("$text\n")).is_ok() { 0 } else { 1 }
+    let result = "{\"appName\":${std.json.encode(p.name)},\"directory\":${std.json.encode(p.directory)},\"answers\":${answers.encode()},\"messages\":$notes,\"skippedScaffold\":$skipped,\"preview\":$preview,\"receipt\":$receipt}"
+    let keys = ["appName", "directory", "answers", "messages", "skippedScaffold", "preview", "receipt", "agentSkills"].to_vec()
+    let response = if inv.fields.any({ field => !keys.contains(field.split(".")[0]) }) {
+        command_projection_error("apps:init", inv, keys, "unknown_key")
+    } else {
+        public_object_result("apps:init", keys, result, inv)
+    }
+    ui.committer().commit([ui.line(.Stdout, response.text)], response.status)
 }

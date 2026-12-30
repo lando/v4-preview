@@ -1,0 +1,53 @@
+namespace trustcaller
+
+fn observe_operation(directory: str, oracle: str, conf: str, operation: trust.Operation) -> state.Json
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let .Ok(root) = trust.observe_project_root(directory) else { return .Null }
+    let .Ready(document) = landofile.load(.OnDisk { root: root.path() }).outcome else { return .Null }
+    let text = std.sys.Fs.read_text(oracle) ?? return .Null
+    let desired = plan.decode(text) ?? return .Null
+    desired.root = root.path()
+    let input = trust.ProjectInput { document: document.clone(), plan: desired }
+    match trust.check_operation(paths(conf), trust.OperationCheck { root, input, operation: operation.clone() }) {
+        .Script(_) | .Allowed => .Str("Allowed"),
+        .Refused(error) => explain(error),
+    }
+}
+
+fn inventory(directory: str, oracle: str) -> state.Json needs { std.sys.Fs, std.sys.Env } {
+    let .Ok(root) = trust.observe_project_root(directory) else { return .Null }
+    let report = landofile.load(.OnDisk { root: root.path() })
+    let .Ready(document) = report.outcome else {
+        if report.outcome is .Invalid { issues } && !issues.is_empty() {
+            return .Obj([state.Field { key: "blocked", value: .Str(issues[0].tag.clone()) }])
+        }
+        return .Obj([state.Field { key: "blocked", value: .Str("LandofileLoadBlocked") }])
+    }
+    let text = std.sys.Fs.read_text(oracle) ?? return .Null
+    let frame = state.parse_json(text) ?? return .Null
+    let .Some(value) = frame.get("plan") else { return .Null }
+    let desired = plan.decode(state.encode_json(value)) ?? return .Null
+    desired.root = root.path()
+    let input = trust.ProjectInput { document: document.clone(), plan: desired }
+    let .Ok(facts) = trust.observe_project(root, input) else { return .Null }
+    let rows: Vec<state.Json> = []
+    for approval in trust.discover_project(input, facts, .Review) {
+        let (item, scope, digests, reason) = match approval {
+            .Grant(grant) => {
+                let digests: Vec<state.Json> = [.Str(grant.first.text())]
+                for digest in grant.additional { digests.push(.Str(digest.text())) }
+                (grant.item.clone(), grant.scope.clone(), digests, "")
+            },
+            .Unreviewable { item, reason } => (item.clone(), "", Vec.new<state.Json>(), reason.clone()),
+        }
+        rows.push(.Obj([
+            state.Field { key: "kind", value: .Str(item.kind.clone()) },
+            state.Field { key: "file", value: .Str(item.file.clone()) },
+            state.Field { key: "path", value: .List(item.path.clone()) },
+            state.Field { key: "scope", value: .Str(scope) },
+            state.Field { key: "digests", value: .List(digests) },
+            state.Field { key: "unreviewable", value: .Str(reason) },
+        ]))
+    }
+    .List(rows)
+}

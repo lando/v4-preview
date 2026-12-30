@@ -36,7 +36,7 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
 fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs {
     WorktreeGit, EnvironmentNames, CompletionSymbols, std.sys.Env, std.sys.Fs, std.sys.Tty,
     std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
-    fetch.Native, acquire.Sources, state.StateHost } {
+    fetch.Native, acquire.Sources, state.StateHost, fetch.CertificateCrypto } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
     }
@@ -119,17 +119,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     }
     let host = ui.host()
     let inv = parse(args, host)
-    if provide { templates.Publication } { run_named_init(inv) } is .Some(status) { return status }
+    if provide { templates.Publication, state.StateHost } { run_bundled_init(inv) } is .Some(status) { return status }
     let bundled_create = templates.owned_bundled_create(args)
-    let bundled_init = bundled_init_request(args)
-    if !bundled_create.is_none() || !bundled_init.is_none() {
-        let empty_init = if bundled_init is .Some(request) { request.recipe == "empty" } else { false }
-        if provide { EnvironmentNames } { bundled_create_environment(empty_init) } {
-            return provide { templates.Publication } {
-                if bundled_create is .Some(request) { templates.run_owned_bundled_create(request) }
-                else if bundled_init is .Some(request) { init_bundled_recipe(request) }
-                else { 2 }
-            }
+    if bundled_create is .Some(request) {
+        if provide { EnvironmentNames } { bundled_create_environment() } {
+            return provide { templates.Publication } { templates.run_owned_bundled_create(request) }
         }
         let reply = unsupported(Invocation { format: "json" })
         let terminal = ui.committer()
@@ -149,7 +143,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     let declared = provide { EnvironmentNames, InstalledRegistry } { installed_declaration_help(args, host) }
     let special = provide { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, InstalledRegistry, SdkEvaluator } { run_special(inv) }
     let response = special ?? installed ?? declared ?? provide { EnvironmentNames, WorktreeGit, CompletionSymbols,
-        std.sys.TlsRoots.Live, std.sys.Dns.Live, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live, state.StateHost } {
+        std.sys.TlsRoots.Live, std.sys.Dns.Live, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live, state.StateHost,
+        fetch.CertificateCrypto.Live } {
         dispatch(args, host, .None)
     }
     let caught = provide { HostSignals } { HostSignals.take() }

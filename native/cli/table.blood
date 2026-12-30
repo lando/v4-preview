@@ -192,14 +192,15 @@ pub fn parse_command(spec: CommandSpec, rest: Vec<str>) -> CommandInput {
             continue
         }
         let attached = eq < token.len()
+        let separate = !attached && i < rest.len() && !rest[i].starts_with("-")
         let value = if attached { token[eq+1..].clone() }
-            else if i < rest.len() && !rest[i].starts_with("-") { rest[i].clone() }
+            else if separate { rest[i].clone() }
             else { "" }
-        if !attached && !value.is_empty() { i += 1 }
+        if separate { i += 1 }
         if value.is_empty() && !spec.flags[index].allow_empty {
             input.error = "--${spec.flags[index].name} has a malformed value."
             input.flag = spec.flags[index].name.clone()
-            input.issue = if attached { "empty" } else { "missing" }
+            input.issue = if attached || separate { "empty" } else { "missing" }
             continue
         }
         if spec.flags[index].value_type == "integer" && !whole_integer(value) {
