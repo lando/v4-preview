@@ -66,7 +66,7 @@ fn AppSession.require_approval(session: AppSession, command: str, consent: Conse
     }
     // Read again under the store's lock: the question can take any time.
     let saved = trust.approve_project(session.paths, intent, { =>
-        match try load_project(command, session.root, session.paths) {
+        match try load_project(command, session.pin, session.paths) {
             .Ok(current) => (try approval_request(session.pin, current, mode)).ok(),
             .Err(_) => .None,
         }

@@ -32,28 +32,25 @@ fn open_session(request: Request, command: str, mutates: bool) -> AppSession
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
     require_supported_host(command, mutates)?
     let paths = installation()?
-    let root = app_root(request.cwd)?
+    let root = app_root(request.cwd, paths)?
     if mutates {
         try { landofile.recover_project(root, paths.roots.user_data_root)? } catch {
             error => fail .Landofile { tag: error.tag.clone(), message: error.message.clone(),
                 remediation: error.remediation.clone(), file: error.file.clone() },
         }
     }
-    let pin = match trust.observe_project_root(root) {
-        .Ok(value) => value,
-        .Err(refusal) => fail trust_failure(refusal),
-    }
-    let project = load_project(command, root, paths)?
+    let pin = observe_root(root)?
+    let project = load_project(command, pin, paths)?
     let desired = project.plan.clone()
     let applied = applied_at(command, paths, desired)?
     AppSession { root, pin, paths, project, desired, applied, cancel: request.cancel, version: request.version.clone(),
         wanted: request.services.clone() }
 }
 
-fn app_root(cwd: str) -> str needs { std.sys.Fs } fails { Failure } {
-    match try landofile.discover(cwd) {
-        .Ok(.Some(root)) => root,
-        .Ok(.None) => fail no_landofile(cwd),
+fn app_root(cwd: str, paths: state.Paths) -> str needs { std.sys.Fs } fails { Failure } {
+    match try find_project(cwd, paths) {
+        .Ok(.Found(root)) => root,
+        .Ok(.Stopped { directory, reason }) => fail .LandofileNotFound { cwd: cwd.clone(), stopped_at: directory, marker: reason is .Marker },
         .Err(error) => fail .Landofile {
             tag: "LandofileParseError", message: "Lando could not search for a Landofile from $cwd: $error.",
             remediation: "Check that the directory is readable, then retry.", file: "",
@@ -61,41 +58,22 @@ fn app_root(cwd: str) -> str needs { std.sys.Fs } fails { Failure } {
     }
 }
 
-fn no_landofile(cwd: str) -> Failure needs { std.sys.Fs } {
-    let dir = cwd.clone()
-    loop {
-        if std.sys.Fs.exists(std.path.join(dir, ".lando.stop")) ?? false {
-            return .LandofileNotFound { cwd: cwd.clone(), stopped_at: dir, marker: true }
-        }
-        let parent = std.path.parent(dir) ?? break
-        if parent == dir { break }
-        dir = parent
+fn observe_root(root: str) -> trust.ProjectRoot needs { std.sys.Fs } fails { Failure } {
+    match trust.observe_project_root(root) {
+        .Ok(value) => value,
+        .Err(refusal) => fail trust_failure(refusal),
     }
-    .LandofileNotFound { cwd: cwd.clone(), stopped_at: dir, marker: false }
 }
 
-fn load_project(command: str, root: str, paths: state.Paths) -> trust.ProjectInput
+fn load_project(command: str, root: trust.ProjectRoot, paths: state.Paths) -> trust.ProjectInput
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
-    let scoped = match landofile.load(.OnDisk { root: root.clone() }).outcome {
-        .Ready(value) => value,
-        .Blocked { gaps } => fail blocked_landofile(command, root, gaps),
-        .Invalid { issues } => fail invalid_landofile(root, issues),
-    }
-    let document = match planner.project_document(scoped) {
-        .Ok(value) => value,
-        .Err(issue) => fail plan_failure(command, issue),
-    }
-    let has_events = document.events is .Some(value) && !(value is .Null)
-    let base = match try planner.plan_app(scoped, host_facts()?, planner.PlanConfig {
-        data_root: paths.roots.user_data_root.clone(), data_name: document.name.clone(),
-        host_provider: host_provider(),
-        resolved_at: iso_now(), files: project_files(root, document),
-    }) {
-        .Ok(value) => value,
-        .Err(issue) => fail plan_failure(command, issue),
-    }
-    if has_events { fail .NotPorted { command: command.clone(), feature: "The Landofile setting events" } }
-    trust.ProjectInput { document: scoped, plan: executable(base) }
+    read_project(root, paths) catch { refusal => fail match refusal {
+        .Unread(.Blocked { gaps }) => blocked_landofile(command, root.path(), gaps),
+        .Unread(.Invalid { issues }) => invalid_landofile(root.path(), issues),
+        .Unread(.Ready(_)) => invalid_landofile(root.path(), []),
+        .Unplanned { issue, .. } => plan_failure(command, issue),
+        .Host { failure, .. } => failure.clone(),
+    } }
 }
 
 fn plan_failure(command: str, issue: planner.Issue) -> Failure {
@@ -138,18 +116,6 @@ fn invalid_landofile(root: str, issues: Vec<landofile.Issue>) -> Failure {
         message: issue.message.clone(),
         remediation: if issue.suggestion.is_empty() { "Fix the Landofile, then retry." } else { issue.suggestion.clone() },
         file: issue.file.clone(),
-    }
-}
-
-fn executable(move base: plan.AppPlanBase) -> plan.AppPlan {
-    plan.AppPlan {
-        value_model: base.value_model, id: base.id, name: base.name, slug: base.slug, root: base.root,
-        identity: base.identity, provider: base.provider, services: base.services,
-        primary_service: base.primary_service, routes: base.routes, networking: base.networking,
-        stores: base.stores, file_sync: base.file_sync, file_sync_policy: base.file_sync_policy,
-        committed_literal_digests: base.committed_literal_digests, metadata: base.metadata,
-        extensions: base.extensions, router: base.router, r#requires: base.r#requires,
-        events: Map.new<str, Vec<plan.EventStepPlan>>(),
     }
 }
 
