@@ -6,7 +6,7 @@ fn maintenance_failure(inv: Invocation, tag: str, message: str, remedy: str) -> 
 }
 
 // A text report names a nested cause first: its tag, then the details it carries.
-fn cause_details(cause: std.json.Value) -> Vec<ui.Detail> {
+fn named_cause(cause: std.json.Value) -> Vec<ui.Detail> {
     let rows: Vec<ui.Detail> = []
     let .Object { keys, values } = cause else { return rows }
     let tag = cause.get("_tag") ?? return rows
@@ -30,7 +30,7 @@ fn maintenance_error(inv: Invocation, error: ui.TaggedError) -> support.Response
         let extra: Vec<ui.Detail> = []
         if error.operation is .Some(operation) { extra.push(ui.Detail { key: "operation", value: operation.clone() }) }
         for pair in error.extra {
-            if pair.0 == "cause" { extra.append_move(move cause_details(pair.1)) }
+            if pair.0 == "cause" { extra.append_move(move named_cause(pair.1)) }
         }
         for pair in error.extra {
             if pair.0 != "commandId" && pair.1 is .Str(value) {

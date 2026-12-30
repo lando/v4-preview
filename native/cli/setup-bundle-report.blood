@@ -32,7 +32,7 @@ fn setup_bundle_failure(inv: Invocation, paths: state.Paths, download: setup.Bun
         return support.Response { text, status: 1 }
     }
     let progress = setup_bundle_progress(download, message, remediation, smoke)
-    let extra = cause_details(value)
+    let extra = named_cause(value)
     extra.push(ui.Detail { key: "operation", value: "setup" })
     let response = text_failure(inv, ui.Report { command_id: "meta:setup", provider_id: "lando",
         cache_dir: paths.roots.user_cache_root.clone(), logs_dir: paths.logs_dir.clone(),
