@@ -207,11 +207,11 @@ class FakeEngine:
             else:
                 self.send(c, 404, '{"message":"not found"}')
             return
-        create_network = "/v6.0.0/networks/create" if self.scenario == "docker" else "/v6.0.0/libpod/networks/create"
-        if route == create_network and method == "POST":
+        if route in ("/v6.0.0/networks/create", "/v6.0.0/libpod/networks/create") and method == "POST":
             data = json.loads(body)
-            name = data["Name" if self.scenario == "docker" else "name"]
-            labels = data["Labels" if self.scenario == "docker" else "labels"]
+            compat = route == "/v6.0.0/networks/create"
+            name = data["Name" if compat else "name"]
+            labels = data["Labels" if compat else "labels"]
             self.networks[name] = {"Id": "netid-" + name, "Name": name, "Driver": "bridge",
                                    "Labels": labels}
             self.send(c, 201, json.dumps({"Id": self.networks[name]["Id"]}))
@@ -554,6 +554,16 @@ def wire_selection(probe, check):
                 check("Docker gateway priority uses the daemon-advertised API",
                       any(row["path"] == "/v1.48/containers/create" for row in engine.requests) and
                       endpoints.get("lando-app", {}).get("GwPriority") == 1)
+            else:
+                networks = [(route, json.loads(body)) for method, route, _, body in writes
+                            if method == "POST" and route.endswith("networks/create")]
+                check("Podman creates the private metric-50 bridge before the shared default bridge",
+                      [(route, {key: value for key, value in body.items() if key not in ("Labels", "labels")})
+                       for route, body in networks] == [
+                          ("libpod/networks/create", {"name": "lando-app", "driver": "bridge",
+                                                      "dns_enabled": True, "options": {"metric": "50"}}),
+                          ("networks/create", {"Name": "lando_bridge_wire", "Driver": "bridge"}),
+                      ])
 
     with tempfile.TemporaryDirectory(dir="/tmp") as root:
         plan = load_plan(root)
