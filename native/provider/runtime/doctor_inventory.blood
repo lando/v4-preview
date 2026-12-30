@@ -8,7 +8,7 @@ pub fn open_managed_observation(paths: state.Paths, cancel: CancelToken) -> Chec
         cache_root: paths.roots.user_cache_root.clone(),
     }, .None, cancel)?
     let client = engine_client(engine, cancel)?
-    let observed = read_engine_identity(client, control_of(cancel))?
+    let observed = read_engine_identity(mut client, control_of(cancel))?
     if observed.generation != paths.runtime_storage_dir {
         fail Failure.Refused { message: "Podman storage does not match this installation." }
     }
@@ -109,7 +109,7 @@ pub fn recent_oom_events(engine: CheckedEngine, cancel: CancelToken) -> Vec<OomE
 }
 
 @derive(std.Json)
-pub struct SnapshotImage {
+pub struct ListedSnapshot {
     @std.Json(rename: "RepoTags")
     pub tags: Option<Vec<str>>
     @std.Json(rename: "Created")
@@ -120,12 +120,54 @@ pub struct SnapshotImage {
     pub labels: Option<Map<str, str>> = .None
 }
 
-pub fn snapshot_images(engine: CheckedEngine, cancel: CancelToken) -> Vec<SnapshotImage>
+pub fn listed_snapshots(engine: CheckedEngine, cancel: CancelToken) -> Vec<ListedSnapshot>
     needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let client = engine_client(engine, cancel)?
     let filters = json_object([("reference", json_string_array(["localhost/lando-volume-snapshot:*"]))])
     let path = engineapi.path_with_query("/images/json", [("filters", filters)])
     let response = get(client, path, control_of(cancel), "snapshot.list")?
     if response.status != 200 { fail Failure.Http { operation: "snapshot.list", status: response.status, body: std.Redacted.new(body_text(response)) } }
-    std.json.decode<Vec<SnapshotImage>>(body_text(response)) ?? fail Failure.InvalidJson { operation: "snapshot.list" }
+    std.json.decode<Vec<ListedSnapshot>>(body_text(response)) ?? fail Failure.InvalidJson { operation: "snapshot.list" }
+}
+
+pub fn listed_external_podman_snapshots(paths: state.Paths, endpoint: str, cancel: CancelToken) -> Vec<ListedSnapshot>
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let socket = std.text.strip_prefix(endpoint, "unix://") ?? fail .DockerEndpoint
+    if !std.path.is_abs(socket) || std.path.normalize(socket) != socket || socket == paths.provider_socket_path {
+        fail .DockerEndpoint
+    }
+    let engine = open_engine(Runtime { dialect: .Podman, socket, data_root: paths.roots.user_data_root.clone(),
+        cache_root: paths.roots.user_cache_root.clone() }, .None, cancel)?
+    listed_snapshots(engine, cancel)?
+}
+
+pub fn managed_scheduler(engine: CheckedEngine) -> (Option<str>, bool)
+    needs { std.sys.Fs } fails { Failure } {
+    let .Some(proof) = engine.client.managed else { fail managed_refused() }
+    reverify_managed(proof)?
+    let file = "${proof.paths.runtime_run_dir}/healthcheck-scheduler.pid"
+    let ack: Option<u64> = if (try std.sys.Fs.read_regular_bounded_nofollow(file, 128)) is .Ok(bytes) {
+        let text = std.bytes.to_str(bytes) ?? ""
+        if text.ends_with("\n") && !text.starts_with("0") { (try std.num.parse_u64(text[..text.len() - 1])).ok() } else { .None }
+    } else { .None }
+    (proof.record.bundle_version.clone(), ack == .Some(proof.launch.pid) || ack == .Some(proof.serving.pid))
+}
+
+@derive(std.Json)
+struct ContainerPid {
+    State: Option<str> = .None,
+    Pid: Option<u64> = .None,
+}
+
+pub fn running_container_pids(engine: CheckedEngine, cancel: CancelToken) -> Vec<u64>
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let client = engine_client(engine, cancel)?
+    let response = get(client, "/libpod/containers/json", control_of(cancel), "container.pids")?
+    if response.status != 200 { fail Failure.Http { operation: "container.pids", status: response.status, body: std.Redacted.new(body_text(response)) } }
+    let rows = std.json.decode<Vec<ContainerPid>>(body_text(response)) ?? fail Failure.InvalidJson { operation: "container.pids" }
+    let pids = Vec.new<u64>()
+    for row in rows {
+        if row.State == .Some("running") && row.Pid is .Some(pid) && pid > 0 { pids.push(pid) }
+    }
+    pids
 }

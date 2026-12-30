@@ -1,0 +1,178 @@
+namespace provider_runtime
+
+pub struct AppHolding {
+    pub app: str
+    pub root: str
+    pub service: Option<str> = .None
+    pub volume: Option<str> = .None
+    pub cache: bool = false
+    priv resource: ScopedResource
+    priv labels: Labels
+}
+
+// The preview records the exact container/network IDs and volume instances.
+// Only the subset belonging to the confirmed root goes to lifecycle teardown.
+pub fn gc_holdings(engine: CheckedEngine, token: CancelToken) -> Vec<AppHolding>
+    needs { std.sys.Fs, std.sys.Net, engineapi.UnixConnector, std.sys.Poll } fails { Failure } {
+    let holdings = Vec.new<AppHolding>()
+    for kind in [ResourceKind.Container, .Network, .Volume] {
+        for row in scoped_rows(engine, kind, token)? {
+            let labels = read_labels(row)
+            if labels.data_root != .Some(engine.client.runtime.data_root.clone()) || labels.scratch.is_some() ||
+                labels.scope == .Some("global") { continue }
+            let app = labels.app.clone() ?? continue
+            if app == "global" { continue }
+            let id = jstr(row, if kind is .Volume { "Name" } else { "Id" }) ?? fail invalid_record("gc.id")
+            let .Some(found) = inspect_scoped(engine_client(engine, token)?, kind, id, control_of(token))? else { continue }
+            let provider = if engine.client.managed.is_some() { "lando" }
+                else if engine.client.runtime.dialect is .Docker { "docker" } else { "podman" }
+            if found.item.app != .Some(app.clone()) || found.labels.provider != labels.provider ||
+                found.labels.app_root != labels.app_root || found.labels.volume_owner != labels.volume_owner ||
+                found.labels.instance != labels.instance || found.labels.kind != labels.kind ||
+                found.labels.service != labels.service { fail invalid_record("gc.changed") }
+            if found.labels.provider is .Some(source) && source != provider { continue }
+            let root = if kind is .Volume { labels.volume_owner.clone() } else { labels.app_root.clone() }
+            let owner = root ?? fail invalid_record("gc.root")
+            holdings.push(AppHolding { app, root: owner, service: labels.service.clone(),
+                volume: if kind is .Volume { .Some(id) } else { .None },
+                cache: labels.kind == .Some("cache"), resource: found.item, labels: found.labels })
+        }
+    }
+    holdings
+}
+
+pub fn CheckedEngine.for_gc(move engine: CheckedEngine, holdings: Vec<AppHolding>, record: plan.AppliedAppPlan,
+    token: CancelToken) -> CheckedEngine
+    needs { std.sys.Fs, std.sys.Net, engineapi.UnixConnector, std.sys.Poll } fails { Failure } {
+    let invalid = invalid_record("gc.changed")
+    if engine.client.managed.is_none() && !(record.engine_identity is .Some(id) &&
+        id.fingerprint == engine.identity.fingerprint) { fail invalid }
+    let approved = [item.resource.clone() for item in holdings if item.root == record.root && item.app == record.id]
+    let count = 0u64
+    for item in gc_holdings(engine, token)? {
+        if item.root != record.root { continue }
+        if !approved.contains(item.resource) { fail invalid }
+        count += 1
+    }
+    if count != approved.len() { fail invalid }
+    engine.client.purge_scope = .Some(approved)
+    engine
+}
+
+pub struct OwnershipRow {
+    pub root: str
+    pub apps: Vec<str>
+    pub members: Vec<str>
+    pub proof: str
+    priv inventory: ReceiptInventory
+}
+
+pub fn gc_ownership(paths: state.Paths, provider: str) -> Vec<OwnershipRow>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let plugin = provider_plugin(provider)?
+    let dir = "${state.plugin_state_root(paths, plugin)}/resource-ownership"
+    let rows = Vec.new<OwnershipRow>()
+    let invalid = invalid_record("gc.ownership")
+    let entries = std.sys.Fs.list(dir) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return rows,
+        _ => fail invalid,
+    }
+    for entry in entries {
+        let key = std.text.strip_suffix(entry.name, ".json") ?? continue
+        if key.len() != 64 || !std.enc.is_lower_hex(key) { fail invalid }
+        let .Ok(.Some(raw)) = state.resource_ownership_bucket(paths, plugin, key).read() else { fail invalid }
+        let row = read_ownership(raw, paths, provider, key)?
+        if !row.members.is_empty() { rows.push(row) }
+    }
+    rows
+}
+
+/// What Lando noted for the app at this folder.
+pub fn ownership_at(paths: state.Paths, provider: str, root: str) -> Option<OwnershipRow>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let key = sha256_hex("owner\0$root")
+    match state.resource_ownership_bucket(paths, provider_plugin(provider)?, key).read() {
+        .Ok(.None) => .None,
+        .Ok(.Some(raw)) => {
+            let row = read_ownership(raw, paths, provider, key)?
+            if row.members.is_empty() { .None } else { .Some(row) }
+        },
+        .Err(error) => fail state_failure("resource-ownership.read", error),
+    }
+}
+
+fn read_ownership(raw: state.Json, paths: state.Paths, provider: str, key: str) -> OwnershipRow fails { Failure } {
+    let invalid = invalid_record("gc.ownership")
+    let text = state.encode_json(raw)
+    let inventory = std.json.decode<ReceiptInventory>(text) ?? fail invalid
+    if inventory.providerId != provider || key != inventory.ownerKey ||
+        key != sha256_hex("owner\0${inventory.appRoot}") { fail invalid }
+    let members = Vec.new<str>()
+    for group in inventory.groups {
+        for item in group.resources {
+            if item.volumeScope == .Some("global") { continue }
+            if item.appRoot != inventory.appRoot || item.ownerKey != key || item.providerId != provider ||
+                item.dataRoot != .Some(paths.roots.user_data_root.clone()) ||
+                item.identityDigest != .Some(resource_digest(item)) { fail invalid }
+            members.push("${item.kind}:${item.nativeName}")
+        }
+    }
+    OwnershipRow { root: inventory.appRoot.clone(), apps: inventory.appIds.clone(), members, proof: sha256_hex(text), inventory }
+}
+
+pub struct RetainedVolumes {
+    pub claim: OwnershipRow
+    pub holdings: Vec<AppHolding>
+    pub volumes: bool
+    pub caches: bool
+}
+
+// Ordinary teardown retires the plan but deliberately leaves volume receipts.
+// Never infer permission from the name alone, even for a private engine.
+pub fn remove_retained(engine: CheckedEngine, lock: state.AppMutation, request: RetainedVolumes, token: CancelToken) -> bool
+    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
+    let paths = lock.installation()
+    let record = request.claim.inventory
+    let root = lock.app.root
+    if record.appRoot != root || record.groups.len() != 1 || record.appIds != [lock.app.id.clone()] { return false }
+    let group = record.groups[0]
+    if !same_receipt_group(group.engine, record_engine(engine, paths)) || !(group.adoptions ?? []).is_empty() { return false }
+    let bucket = state.resource_ownership_bucket(paths, provider_plugin(record.providerId) ?? return false, record.ownerKey)
+    let .Ok(.Some(raw)) = bucket.read() else { return false }
+    if sha256_hex(state.encode_json(raw)) != request.claim.proof { return false }
+    let plans = purge_records(paths, record.providerId) ?? return false
+    if (plans.any { plan => plan.root == root }) { return false }
+    let approved = [item.resource.clone() for item in request.holdings if item.root == root]
+    let current = gc_holdings(engine, token) ?? return false
+    let live = [item.clone() for item in current if item.root == root]
+    if live.len() != approved.len() || live.len() != group.resources.len() { return false }
+    let keep = Vec.new<ResourceReceipt>()
+    let remove = Vec.new<ScopedResource>()
+    let names = Vec.new<str>()
+    for claim in group.resources {
+        if claim.kind != "volume" || claim.appId != lock.app.id || names.contains(claim.nativeName) { return false }
+        names.push(claim.nativeName.clone())
+        let matches = [item.clone() for item in live if item.volume == .Some(claim.nativeName.clone())]
+        if matches.len() != 1 { return false }
+        let item = matches[0]
+        let class = if item.cache { "cache" } else { "data" }
+        if !approved.contains(item.resource) || claim.volumeClass != .Some(class) || item.app != claim.appId ||
+            claim.volumeScope != item.labels.scope || item.labels.provider != .Some(record.providerId.clone()) ||
+            (claim.volumeInstance.is_some() && claim.volumeInstance != item.labels.instance) { return false }
+        if (if item.cache { request.caches } else { request.volumes }) { remove.push(item.resource.clone()) }
+        else { keep.push(claim.clone()) }
+    }
+    if remove.is_empty() { return true }
+    for resource in remove {
+        if !((try std.sys.Fs.lstat(root)) is .Err(error) && error.kind == .NotFound) { return false }
+        if !((try remove_scoped(engine, resource, token)) is .Ok(.Removed)) { return false }
+    }
+    let updated = record.clone()
+    updated.groups[0].resources = keep
+    let next = state.parse_json(std.json.encode(updated)) ?? return false
+    let result = bucket.mutate { current =>
+        if current != .Some(raw.clone()) { return state.Change.Keep }
+        if updated.groups[0].resources.is_empty() { state.Change.Remove } else { state.Change.Set(next.clone()) }
+    }
+    result is .Ok(value) && (value.is_none() || value == .Some(next))
+}

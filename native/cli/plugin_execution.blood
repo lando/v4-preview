@@ -1,0 +1,182 @@
+namespace lando
+
+const CAPTURE_LIMIT: u64 = 32768
+
+priv fn current_selection() -> (sdk.PluginRoots, sdk.Plugins)
+    needs { ProjectReader, InstalledRegistry, std.sys.Fs, std.sys.Env, state.StateHost, sdk.PluginStore } fails { sdk.PluginError } {
+    let roots = project_roots(plugin_roots()?)?
+    let plugins = selected_plugins(roots, .Project)?
+    if plugins.list().len() != roots.selected.len() { fail .Untrusted }
+    (roots, plugins)
+}
+
+// A service can print a password without its field name. Never send such
+// output to the worker and hope that it preserves the masking context.
+priv fn service_redactor(record: plan.AppliedAppPlan) -> ui.Redactor fails { sdk.PluginError } {
+    for name in record.services.keys_view() {
+        let service = record.services.get_view(name) ?? fail .Document
+        if service.secret_files is .Some(files) && !files.is_empty() { fail .Capability }
+        for key in service.environment.keys_view() {
+            let .Some(.String(_)) = service.environment.get_view(key) else { fail .Capability }
+        }
+        let .Some(database) = service.database else { continue }
+        let creds = match database {
+            .Sqlite(_) => continue,
+            .Connection(value) => value.creds,
+            .NonSqlCreds(value) => value,
+        }
+        let .String(_) = creds.password else { fail .Capability }
+        if creds.root_password is .Some(root) && !(root is .String(_)) { fail .Capability }
+    }
+    plan_redactor(record.services)
+}
+
+priv fn authorize_service(record: plan.AppliedAppPlan, action: sdk.ServiceAction) -> ui.Redactor
+    needs { ProjectReader, InstalledRegistry, std.sys.Fs, std.sys.Env, state.StateHost, sdk.PluginStore, PluginBudget } fails { sdk.PluginError } {
+    let (roots, plugins) = current_selection()?
+    if roots.project != record.root || record.extensions.lookup("@lando/sdk/activation") != .Some(.Str(plugins.activation_key()?)) {
+        fail .ConcurrentChange
+    }
+    if action.tooling {
+        let review = record.extensions.lookup("@lando/sdk/tooling") ?? fail .ConcurrentChange
+        let planned = landofile.object_get(review, action.owner.command) ?? fail .ConcurrentChange
+        let table = record.effective_tooling() ?? fail .Document
+        if planned != action.review()? || !sdk_planning.winning_tool(table, action) { fail .ConcurrentChange }
+    }
+    action.check(plugins)?
+    PluginBudget.spend(.Check)?
+    service_redactor(record)?
+}
+
+priv fn check_locked(session: ops.AppliedSession, actions: Vec<sdk.ServiceAction>)
+    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, state.StateHost, std.sys.Fs,
+        std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, engineapi.UnixConnector } fails { sdk.PluginError } {
+    for action in actions {
+        let remaining = PluginBudget.remaining_ms()?
+        let (record, _) = session.exec_target(action.exec.service, remaining) ?? fail .Execution
+        let _ = authorize_service(record, action)?
+    }
+}
+
+priv fn run_locked(session: ops.AppliedSession, action: sdk.ServiceAction) -> sdk.ServiceOutput
+    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, state.StateHost, std.sys.Fs,
+        std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random, engineapi.UnixConnector, std.sys.Stdio }
+    fails { sdk.PluginError } {
+    PluginBudget.spend(.Effect(CAPTURE_LIMIT))?
+    let command = ops.AppliedCommand { service: action.exec.service.clone(), argv: action.exec.argv.clone(),
+        user: action.user.clone(), dir: action.dir.clone(), deadline_ms: PluginBudget.remaining_ms()? }
+    let stdout = std.bytes.Bytes.new()
+    let stderr = std.bytes.Bytes.new()
+    let registry: Result<ui.Redactor, sdk.PluginError> = .Err(.Execution)
+    let limited = false
+    let result = try session.execute(command, { record =>
+        registry = try authorize_service(record, action)
+        if registry.is_ok() { PluginBudget.dispatched() }
+        registry.is_ok()
+    }, { channel, bytes =>
+        if bytes.len() + stdout.len() + stderr.len() > CAPTURE_LIMIT || (try PluginBudget.spend(.Check)).is_err() {
+            limited = true
+            return false
+        }
+        if channel == "stderr" { stderr.push_bytes(bytes) } else { stdout.push_bytes(bytes) }
+        true
+    })
+    let redact = registry?
+    if limited { fail .Limit }
+    PluginBudget.spend(.Check)?
+    let .Ok(exit_code) = result else { fail .Execution }
+    sdk.ServiceOutput { exitCode: exit_code,
+        stdout: redact.text(std.bytes.to_str(stdout.view_of()) ?? fail .Execution),
+        stderr: redact.text(std.bytes.to_str(stderr.view_of()) ?? fail .Execution) }
+}
+
+priv layer LockedServices(session: view ops.AppliedSession): sdk.ServiceExec
+    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, state.StateHost, std.sys.Fs,
+        std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random, engineapi.UnixConnector, std.sys.Stdio } {
+    fn preflight(actions: Vec<sdk.ServiceAction>) fails { sdk.PluginError } {
+        check_locked(session, actions)?
+    }
+    fn run(action: sdk.ServiceAction) -> sdk.ServiceOutput fails { sdk.PluginError } {
+        run_locked(session, action)?
+    }
+}
+
+priv fn with_project_session(roots: sdk.PluginRoots, use: (ops.AppliedSession) -> ())
+    needs { HostSignals, PluginBudget, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll,
+        std.sys.Process, engineapi.UnixConnector, state.StateHost } fails { sdk.PluginError } {
+    let request = ops.Request { version: version(), cwd: roots.project.clone(),
+        cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd(), deadline_ms: PluginBudget.remaining_ms()? } }
+    // Finding the applied app can wait on a record lock for every app on
+    // this installation. Charge target checks and execution, not that wait.
+    PluginBudget.pause_for_lifecycle()
+    let acquired = try ops.with_applied(request, { session =>
+        PluginBudget.resume()
+        use(session)
+    })
+    if acquired.is_err() {
+        PluginBudget.resume()
+        fail .Execution
+    }
+}
+
+priv layer ProjectServices: sdk.ServiceExec
+    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, HostSignals, state.StateHost,
+        std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random, engineapi.UnixConnector, std.sys.Stdio } {
+    fn preflight(actions: Vec<sdk.ServiceAction>) fails { sdk.PluginError } {
+        let (roots, plugins) = current_selection()?
+        for action in actions { action.check(plugins)? }
+        let checked: Result<(), sdk.PluginError> = .Err(.Execution)
+        with_project_session(roots, { session =>
+            checked = try check_locked(session, actions)
+        })?
+        checked?
+    }
+    fn run(action: sdk.ServiceAction) -> sdk.ServiceOutput fails { sdk.PluginError } {
+        let (roots, plugins) = current_selection()?
+        action.check(plugins)?
+        let output: Result<sdk.ServiceOutput, sdk.PluginError> = .Err(.Execution)
+        with_project_session(roots, { session =>
+            output = try run_locked(session, action)
+        })?
+        output?
+    }
+}
+
+priv fn activation_failure(error: sdk.PluginError) -> ops.Failure needs { PluginBudget } {
+    let count = PluginBudget.effects_started()
+    let reason = if count == 0 { "No plugin task started." } else { broker_status(count) }
+    .Tooling { message: "Plugin activation failed: $error. $reason",
+        remediation: "Review `lando plugin:plan --full` and check the service and task approvals before retrying." }
+}
+
+priv layer ProjectActivation: ops.ActivationHooks
+    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, state.StateHost, std.sys.Fs,
+        std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random, engineapi.UnixConnector, std.sys.Stdio } {
+    fn before_apply(desired: plan.AppPlan) fails { ops.Failure } {
+        let .Some(stamp) = desired.extensions.lookup("@lando/sdk/activation") else { return }
+        PluginBudget.resume()
+        let (roots, plugins) = current_selection() ?? fail activation_failure(.Untrusted)
+        let current = plugins.activation_key() ?? fail activation_failure(.Untrusted)
+        if desired.root != roots.project || stamp != .Str(current) { fail activation_failure(.ConcurrentChange) }
+        let tasks = plugins.post_start(desired.services.keys_view().to_vec()) ?? fail activation_failure(.Document)
+        for task in tasks { if !task.approved { fail activation_failure(.Capability) } }
+        PluginBudget.preflight(tasks.len(), tasks.len() * CAPTURE_LIMIT, false) catch { error => fail activation_failure(error) }
+        PluginBudget.pause_for_lifecycle()
+    }
+
+    fn after_start(desired: plan.AppPlan, applied: ops.AppliedSession) fails { ops.Failure } {
+        PluginBudget.resume()
+        let .Some(raw) = desired.extensions.lookup("@lando/sdk/post-start") else { return }
+        let tasks = std.json.decode<Vec<sdk.PlannedTask>>(raw.encode()) ?? fail activation_failure(.Document)
+        let (_, plugins) = current_selection() ?? fail activation_failure(.Untrusted)
+        let actions = Vec.new<sdk.ServiceAction>()
+        for task in tasks { actions.push(plugins.task_action(task) ?? fail activation_failure(.Capability)) }
+        let checked = provide { LockedServices(applied) } { try sdk.ServiceExec.preflight(actions) }
+        if checked is .Err(error) { fail activation_failure(error) }
+        for task in tasks {
+            let roots = project_roots(plugin_roots() ?? fail activation_failure(.Scope)) ?? fail activation_failure(.Document)
+            let outcome = provide { LockedServices(applied) } { try sdk.run_post_start(roots, task) }
+            if outcome is .Err(error) { fail activation_failure(error) }
+        }
+    }
+}

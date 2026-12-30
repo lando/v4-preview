@@ -1,59 +1,18 @@
 """Capture provider wire traffic against disposable, in-memory engines."""
 
 import argparse
-from base64 import b64decode
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from difflib import unified_diff
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
-from tempfile import TemporaryFile
-from threading import Thread
-
-from request_engine import Engine
+from request_capture import AppliedInput, PinnedFile, Recorder, Sandbox, Step
+from request_compare import compare_phases
 HERE = Path(__file__).resolve().parent
 NATIVE = HERE.parents[1]
 HELPER = "core/container-helper/dist/linux-x64/lando-container-helper"
-
-
-def invoke(command, cwd, env, workspace):
-    with TemporaryFile() as stdout, TemporaryFile() as stderr:
-        try:
-            run = subprocess.run(
-                ["bwrap", "--unshare-net", "--ro-bind", "/", "/", "--tmpfs", "/run",
-                 "--dev", "/dev", "--proc", "/proc", "--bind", str(workspace), str(workspace),
-                 "--die-with-parent", "--", *map(str, command)],
-                cwd=cwd, env=env, stdout=stdout, stderr=stderr, timeout=30,
-            )
-            code = run.returncode
-        except subprocess.TimeoutExpired:
-            code = None
-        stdout.seek(0)
-        stderr.seek(0)
-        return {"exit": code, "stdout": stdout.read().decode(errors="replace"),
-                "stderr": stderr.read().decode(errors="replace")}
-
-
-def capture(command, cwd, env, workspace, socket, plan):
-    completion = frozenset(
-        dependency["service"] for service in plan["services"].values()
-        for dependency in service.get("dependsOn", [])
-        if dependency["condition"] == "service_completed_successfully"
-    )
-    with Engine(str(socket), completion) as engine:
-        server = Thread(target=engine.serve_forever, kwargs={"poll_interval": 0.01})
-        server.start()
-        try:
-            result = invoke(command, cwd, env, workspace)
-        finally:
-            engine.shutdown()
-            server.join()
-            socket.unlink()
-        return {**result, "requests": engine.requests, "unhandled": engine.unhandled}
 
 
 def fixture_env(path, version, home):
@@ -75,15 +34,35 @@ def fixture_env(path, version, home):
 def read_plan(path, app, ref, env, workspace):
     if path is not None:
         return json.loads(path.read_text())
-    process = invoke(["bun", ref / "native/acceptance/oracle/plan.ts", app],
-                     ref, env, workspace)
+    process = Sandbox(ref, env, workspace).invoke(["bun", ref / "native/acceptance/oracle/plan.ts", app])
     try:
         return json.loads(process["stdout"])
     except ValueError:
         return {"ok": False, "plannerProcess": process}
 
 
-def run_case(source, stored, workspace, ref, probe, helper, version, dialects):
+def native_admission(binary, app, sandbox, socket, dialects):
+    outcomes = {}
+    for dialect in dialects:
+        provider = "docker" if dialect == "docker" else "lando"
+        env = {**sandbox.env, "LANDO_PROVIDER": provider, "DOCKER_HOST": f"unix://{socket}"}
+        process = Sandbox(app, env, sandbox.writable).invoke([binary, "start", "--format=json"])
+        try:
+            value = json.loads(process["stdout"].splitlines()[-1])
+            error = value.get("envelope", value).get("error", {})
+        except (IndexError, ValueError):
+            error = {}
+        tag = error.get("_tag")
+        outcome = (
+            "started" if process["exit"] == 0 else
+            "reached-provider" if tag in ("ProviderUnavailableError", "NoProviderInstalledError", "ContainerHelperUnavailableError") else
+            "refused" if tag else "not-recordable"
+        )
+        outcomes[dialect] = {"outcome": outcome, "tag": tag, "process": process}
+    return outcomes
+
+
+def run_case(source, stored, workspace, ref, probe, helper, version, dialects, lifecycle, cli, pinned_cache):
     workspace.mkdir()
     app = workspace / "app"
     shutil.copytree(source, app, symlinks=True)
@@ -92,7 +71,9 @@ def run_case(source, stored, workspace, ref, probe, helper, version, dialects):
     env = fixture_env(host, version, workspace.parent / "home")
     result = read_plan(stored, app, ref, env, workspace.parent)
     if not result["ok"]:
-        return {"planner": result}
+        return {"planner": result, "nativeAdmission": native_admission(
+            cli, app, Sandbox(ref, env, workspace.parent), workspace / "absent.sock", dialects,
+        )}
     saved = result["plan"]
     old_root = saved["root"]
     old_data = saved["identity"]["dataRoot"]
@@ -104,6 +85,15 @@ def run_case(source, stored, workspace, ref, probe, helper, version, dialects):
         .replace(old_data, str(data))
         .replace(saved["identity"]["ownerKey"], owner_key)
     )
+    pins = {
+        PinnedFile(item["contextName"], item["sha256"])
+        for service in saved["services"].values()
+        for step in service.get("extensions", {}).get("@lando/core/service-features", {}).get("buildSteps", [])
+        if step.get("phase") == "build"
+        for item in step.get("acquisitions", [])
+        if item.get("kind") == "file"
+    }
+    missing = set()
     shutil.rmtree(host)
     for dialect in dialects:
         for side in ("reference", "native"):
@@ -112,6 +102,9 @@ def run_case(source, stored, workspace, ref, probe, helper, version, dialects):
             shutil.copytree(source, app, symlinks=True)
             env = fixture_env(host, version, workspace.parent / "home")
             env["LANDO_CONTAINER_HELPER_DIR"] = str(helper.parent.parent)
+            for pin in pins:
+                if pinned_cache is None or not pin.seed(pinned_cache, host, reference=side == "reference"):
+                    missing.add(pin.name)
             plan = json.loads(plan_text)
             plan.pop("engineIdentity", None)
             plan.get("extensions", {}).pop("@lando/core/engine-identity", None)
@@ -133,46 +126,36 @@ def run_case(source, stored, workspace, ref, probe, helper, version, dialects):
             plan_path.write_text(json.dumps(plan))
             socket = workspace / "engine.sock"
             if side == "reference":
-                command = ["bun", ref / "native/provider/runtime/request-reference.ts",
-                           plan_path, socket, dialect]
+                command = ["bun", ref / "native/provider/runtime/request-reference.ts", plan_path, socket, dialect]
+                steps = [Step(name, [*command, action]) for name, action in lifecycle]
             else:
-                command = [probe, plan_path, socket, "apply", f"--helper-bin={helper}",
-                           f"--cache-root={env['LANDO_USER_CACHE_ROOT']}"]
-                if dialect == "docker":
-                    command.append("--docker")
-            result = capture(command, ref, env, workspace.parent, socket, plan)
-            (workspace / f"{dialect}-{side}.json").write_text(json.dumps(result, indent=2))
+                receipt = data / "plugin-state" / "@lando" / f"provider-{provider}" / "applied-plans" / f"{plan['id']}.json"
+                applied = AppliedInput(receipt, workspace / f"{dialect}-applied.json")
+                flags = [f"--helper-bin={helper}", f"--cache-root={env['LANDO_USER_CACHE_ROOT']}"]
+                if pinned_cache is not None:
+                    flags.append(f"--acquisition-root={host / 'acquisitions'}")
+                flags += ["--docker"] if dialect == "docker" else []
+                steps = []
+                for name, action in lifecycle:
+                    if action in ("apply", "restart"):
+                        command = [probe, plan_path, socket, action, *flags]
+                    elif action == "stop":
+                        command = [probe, applied.plan, socket, "stop", *flags]
+                    else:
+                        command = [probe, applied.plan, socket, "destroy", *flags]
+                        if action == "keep-data":
+                            command.append("--no-volumes")
+                    steps.append(Step(name, command, None if action in ("apply", "restart") else applied))
+            completion = frozenset(
+                dep["service"] for service in plan["services"].values()
+                for dep in service.get("dependsOn", []) if dep["condition"] == "service_completed_successfully"
+            )
+            results = Recorder(socket, completion, dialect == "docker").capture(Sandbox(ref, env, workspace.parent), steps)
+            for name, captured in results.items():
+                suffix = "" if name == "apply" else f"-{name}"
+                (workspace / f"{dialect}-{side}{suffix}.json").write_text(json.dumps(captured, indent=2))
             shutil.rmtree(host)
-    return {}
-
-
-def status(result):
-    if result["unhandled"]:
-        return "unhandled"
-    if result["exit"] is None:
-        return "timeout"
-    if result["exit"] != 0:
-        if "bwrap:" in result["stderr"] or result["stderr"].startswith("error: Cannot find"):
-            return "harness-error"
-        if "plan admission failed" in result["stderr"] or "plan decode failed" in result["stderr"]:
-            return "plan-refusal"
-        return "refusal"
-    return "applied" if result["requests"] else "empty"
-
-
-def trace_lines(result):
-    for request in result["requests"]:
-        body = b64decode(request["bodyBase64"])
-        try:
-            decoded = json.loads(body) if body else None
-        except (UnicodeDecodeError, ValueError):
-            decoded = {"sha256": sha256(body).hexdigest(), "bytes": len(body)}
-        yield json.dumps({
-            "method": request["method"],
-            "path": request["path"],
-            "query": request["query"],
-            "body": decoded,
-        }, sort_keys=True) + "\n"
+    return {"missingPinnedFiles": sorted(missing)} if missing else {}
 
 
 def main():
@@ -180,9 +163,12 @@ def main():
     parser.add_argument("--oracle", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--probe", type=Path, required=True)
+    parser.add_argument("--native-cli", type=Path, default=NATIVE / "dist/lando")
+    parser.add_argument("--lifecycle", action="store_true")
     parser.add_argument("--dialect", choices=["docker", "podman"], action="append")
     parser.add_argument("--case", action="append")
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--pinned-file-cache", type=Path, help="Read-only source cache file/ directory to seed pinned inputs")
     parser.add_argument("corpus", type=Path, nargs="+")
     args = parser.parse_args()
     output = args.output.resolve()
@@ -201,6 +187,10 @@ def main():
     for name in ("core", "engine", "node_modules", "plugins", "sdk"):
         (ref / name).symlink_to(oracle / name, target_is_directory=True)
     dialects = args.dialect or ("docker", "podman")
+    steps = [("apply", "apply")]
+    if args.lifecycle:
+        steps += [("restart", "restart"), ("stop", "stop"), ("resume", "apply"),
+                  ("keep-data", "keep-data"), ("recreate", "apply"), ("destroy", "destroy")]
     cases = []
     for corpus in args.corpus:
         for i, app in enumerate(sorted((corpus / "apps").iterdir())):
@@ -213,25 +203,18 @@ def main():
     def record(case):
         app, stored, workspace = case
         result = run_case(app, stored, workspace, ref, args.probe.resolve(), oracle / HELPER,
-                          version, dialects)
+                          version, dialects, steps, args.native_cli.resolve(), args.pinned_file_cache)
         counts = Counter()
-        if not result:
+        if "planner" not in result:
             for dialect in dialects:
-                left, right = (
-                    json.loads((workspace / f"{dialect}-{side}.json").read_text())
-                    for side in ("reference", "native")
-                )
-                pair = f"{status(left)}/{status(right)}"
-                if pair == "applied/applied":
-                    pair = "exact" if left["requests"] == right["requests"] else "different"
-                result[dialect] = pair
-                counts[f"{dialect}: {pair}"] += 1
-                delta = unified_diff(list(trace_lines(left)), list(trace_lines(right)),
-                                     fromfile="reference", tofile="native")
-                (workspace / f"{dialect}.diff").write_text("".join(delta))
+                compared = compare_phases(workspace, dialect, [name for name, _ in steps])
+                result.update(compared)
+                counts.update(f"{phase}: {outcome}" for phase, outcome in compared.items())
         else:
             category = "planner-process-error" if "plannerProcess" in result["planner"] else "planner-refusal"
             counts[category] += 1
+            for dialect, native in result["nativeAdmission"].items():
+                counts[f"{dialect} after planner refusal: {native['outcome']}"] += 1
         (workspace / "result.json").write_text(json.dumps({"fixture": app.name, **result}, indent=2))
         return counts
 

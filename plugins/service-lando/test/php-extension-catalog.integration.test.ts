@@ -19,6 +19,7 @@ const cases = SUPPORTED_PHP_VERSIONS.map((version) => ({
 
 /** Lines of `php --ri` for parts an extension silently compiles without when configured wrong. */
 const OPTIONAL_PARTS: Readonly<Record<string, string>> = {
+  brotli: "APCu serializer => brotli",
   event: "OpenSSL support => enabled",
   ftp: "FTPS support => enabled",
   imap: "SSL Support => enabled",

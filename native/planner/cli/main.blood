@@ -58,6 +58,7 @@ struct AppRequest {
     files: Option<Map<str, planner.FileFact>> = .None,
     hostProvider: str = "lando",
     engine: planner.EngineFacts = planner.EngineFacts {},
+    global: bool = false,
 }
 
 @derive(std.Json)
@@ -87,7 +88,7 @@ fn plan_request(move request: AppRequest) -> str needs { std.sys.Fs, std.sys.Env
     }
     let config = planner.PlanConfig {
         data_root: request.dataRoot, data_name: request.dataName, repo_group_key: request.repoGroupKey,
-        resolved_at: request.resolvedAt, files, host_provider: request.hostProvider, engine: request.engine,
+        resolved_at: request.resolvedAt, files, host_provider: request.hostProvider, engine: request.engine, global: request.global,
     }
     match planner.resolve_plan(loaded, move request.host, move config) {
         .Ok(admitted) => plan.encode(plan.ExecutablePlan.desired(admitted)),

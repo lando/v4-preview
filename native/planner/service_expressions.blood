@@ -312,14 +312,15 @@ fn without_settings(document: std.json.Value, sites: Vec<landofile.Site>) -> std
 
 // Fills in what services read of each other. A setting can decide what its own
 // service publishes, so a service's facts are read once its settings are in.
-fn settle_service_settings(ctx: PlannerContext, resolved: std.json.Value, document: Document, pending: Vec<landofile.Site>, order: Vec<Vec<str>>) -> std.Result<std.json.Value, Issue> {
+fn settle_service_settings(ctx: PlannerContext, resolved: std.json.Value, document: Document, pending: Vec<landofile.Site>,
+    order: Vec<Vec<str>>, resolve: (Document) -> std.Result<Vec<ServiceDraft>, Issue>) -> std.Result<std.json.Value, Issue> {
     let waiting = pending.filter { site => is_service_site(site) }
     let out = resolved.clone()
     let scope = app_scope(resolved, ctx.slug)
     for group in order {
         let sites = waiting.filter { site => group.contains(path_words(site.destination)[1]) }
         if sites.is_empty() { continue }
-        let drafts = resolve_services(ctx, typed_document(ctx.source, without_settings(out, waiting))?)?
+        let drafts = resolve(typed_document(ctx.source, without_settings(out, waiting))?)?
         scope.facts = build_service_facts(drafts)
         for site in sites {
             let path = path_words(site.destination)

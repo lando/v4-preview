@@ -112,9 +112,12 @@ export const WorkspaceAction = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("supersede").annotate({
-      description: "Stop to release resources. Once accepted, the original request can no longer resume.",
+      description:
+        "Send a new request for the workspace. Once accepted, the original request can no longer resume.",
     }),
-    id: Schema.Literal("apps:workspace:stop").annotate({ description: "A new stop request." }),
+    id: Schema.Literals(["apps:workspace:stop", "apps:workspace:start"]).annotate({
+      description: "A new stop, or a new start that finishes a partial workspace.",
+    }),
     ...byWorkspace,
     on: client,
   }),

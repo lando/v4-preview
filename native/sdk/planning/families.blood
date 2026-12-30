@@ -1,0 +1,162 @@
+namespace sdk_planning
+
+fn invalid_defaults(name: str) -> planner.Issue {
+    planner.validation_issue(["services", name.clone(), "type"],
+        "The installed defaults conflict with the service.", "Check the selected plugin's features and settings.")
+}
+
+// Declarative defaults were applied during resolution so sibling facts and
+// launcher lowering can see them. There is no second guest application.
+priv fn resolved_feature(_ctx: planner.PlannerContext, mut _draft: planner.ServiceDraft) {}
+
+priv fn standalone(_ctx: planner.PlannerContext, config: planner.ServiceConfig, mut draft: planner.ServiceDraft)
+    -> std.Result<(), planner.Issue> {
+    if config.image is .Some(image) {
+        draft.custom_image = true
+        draft.artifact = .Some(planner.ref_artifact(image))
+    }
+    if draft.artifact.is_none() { return .Err(invalid_defaults(draft.name)) }
+    if config.port is .Some(raw) { draft.planned_port = .Some(planner.require_port(draft.name, raw.to_i64())?) }
+    planner.prepare_authored_process(config.port ?? 0, mut draft)?
+    draft.command = draft.authored_command.clone()
+    draft.entrypoint = draft.authored_entrypoint.clone()
+    draft.user = config.user.clone()
+    draft.working_directory = config.working_dir.clone()
+    if draft.base == "l337" {
+        draft.init = .Some(false)
+        draft.features.push(planner.feature_spec("lando.app-mount", 800, planner.feature_app_mount))
+    }
+    .Ok(())
+}
+
+fn declarations(types: Vec<sdk.TypeDef>) -> Map<str, planner.Family> fails { sdk.PluginError } {
+    let installed = Map.new<str, planner.Family>()
+    for def in types {
+        if planner.match_type(def.id).is_some() || installed.contains(def.id) { fail .Collision }
+        let family = if !def.aliasOf.is_empty() {
+            let parent = planner.family_for(def.aliasOf) ?? fail .Manifest
+            if parent.base != def.base { fail .Manifest }
+            parent
+        } else if def.extends.is_empty() {
+            planner.Family { id: def.id.clone(), base: def.base.clone(),
+                resolve: standalone }
+        } else {
+            let parent = planner.family_for(def.extends) ?? fail .Manifest
+            if parent.base != def.base { fail .Manifest }
+            planner.Family { id: def.id.clone(), base: parent.base, reads: parent.reads, resolve: parent.resolve }
+        }
+        for version in def.versions { installed.insert("${def.id}:$version", family.clone()) }
+        installed.insert(def.id.clone(), family)
+    }
+    installed
+}
+
+// Defaults fill missing authored settings before the parent interprets them.
+// Keep generated environment out of the authored keys recorded by lando.env.
+priv fn fill(defaults: sdk.ServiceDefaults, mut draft: planner.ServiceDraft) -> std.Result<(), planner.Issue> {
+    if draft.config.command.is_none() && !defaults.command.is_empty() {
+        draft.config.command = .Some(planner.json_str_array(defaults.command))
+    }
+    if draft.config.entrypoint.is_none() && !defaults.entrypoint.is_empty() {
+        draft.config.entrypoint = .Some(planner.json_str_array(defaults.entrypoint))
+    }
+    if draft.config.user.is_none() && !defaults.user.is_empty() { draft.config.user = .Some(defaults.user.clone()) }
+    if draft.config.working_dir.is_none() && !defaults.working_dir.is_empty() { draft.config.working_dir = .Some(defaults.working_dir.clone()) }
+    for key in defaults.environment.keys_view() {
+        if draft.config.environment.contains(key) || draft.normalized_environment.contains(key) { continue }
+        let text = defaults.environment.lookup(key) ?? return .Err(invalid_defaults(draft.name))
+        if draft.base == "l337" { planner.env_text(mut draft, key, text) }
+        draft.normalized_environment.insert(key.clone(), .String(text))
+    }
+    if draft.config.app_mount.is_none() && defaults.appMount is .Some(mount) {
+        draft.config.app_mount = .Some(std.json.Value.parse(std.json.encode(mount)) ?? return .Err(invalid_defaults(draft.name)))
+    }
+    if draft.config.storage.is_empty() {
+        for store in defaults.storage {
+            draft.config.storage.push(std.json.Value.parse(std.json.encode(store)) ?? return .Err(invalid_defaults(draft.name)))
+        }
+    }
+    for dep in defaults.depends_on {
+        if (draft.config.depends_on.find_index { item => item.service == dep.service }).is_some() { continue }
+        draft.config.depends_on.push(planner.DependencyConfig {
+            service: dep.service.clone(), condition: dep.condition.clone(), required: dep.required,
+        })
+    }
+    for launcher in defaults.launchers {
+        planner.add_launcher(mut draft, planner.LauncherSpec { name: launcher.name.clone(), argv: launcher.argv.clone() })
+    }
+    .Ok(())
+}
+
+priv fn contribute(defaults: sdk.ServiceDefaults, mut draft: planner.ServiceDraft) -> std.Result<(), planner.Issue> {
+    let key = defaults.connectionPasswordEnv
+    if !key.is_empty() && !draft.config.environment.contains(key) && !draft.normalized_environment.contains(key) {
+        let .Some(.Connection(db)) = draft.database else { return .Err(invalid_defaults(draft.name)) }
+        draft.normalized_environment.insert(key.clone(), db.creds.password.clone())
+    }
+    for endpoint in defaults.endpoints {
+        for existing in draft.endpoints {
+            if existing.name == endpoint.name || existing.primary && endpoint.primary { return .Err(invalid_defaults(draft.name)) }
+        }
+        let port = endpoint.port ?? return .Err(invalid_defaults(draft.name))
+        planner.add_endpoint(mut draft, planner.EndpointSpec { name: endpoint.name.clone(), primary: endpoint.primary,
+            protocol: endpoint.protocol.clone(), port: planner.require_port(draft.name, port.to_i64())? })
+    }
+    if draft.healthcheck.is_none() && defaults.healthcheck is .Some(probe) {
+        draft.healthcheck = .Some(plan.HealthcheckPlan {
+            kind: .Command { command: planner.argv_command(probe.argv) },
+            interval_seconds: probe.intervalSeconds.to_f64(), timeout_seconds: probe.timeoutSeconds.to_f64(),
+            retries: probe.retries.to_i64(), start_period_seconds: .Some(probe.startPeriodSeconds.to_f64()),
+        })
+    }
+    for task in defaults.tooling {
+        if draft.tooling_tasks.any({ item => item.name == task.name }) { return .Err(invalid_defaults(draft.name)) }
+        planner.add_tooling_task(mut draft, planner.ToolingTaskSpec { name: task.name.clone(), cmd: task.cmd.clone(),
+            description: task.description.clone(), user: task.user.clone(), dir: task.dir.clone() })
+    }
+    .Ok(())
+}
+
+fn resolve_service(ctx: planner.PlannerContext, family: planner.Family, seed: planner.ServiceDraft,
+    viewed: sdk.ContributionView, types: Vec<sdk.TypeDef>) -> std.Result<planner.ServiceDraft, planner.Issue> {
+    let draft = seed.clone()
+    draft.base = family.base.clone()
+    let layers = Vec.new<sdk.ServiceDefaults>()
+    if viewed.defaults is .Some(values) { layers.push(values.clone()) }
+    for feature in viewed.serviceFeatures { layers.push(feature.defaults.clone()) }
+    for feature in viewed.appFeatures { layers.push(feature.defaults.clone()) }
+    for layer in layers { fill(layer, mut draft)? }
+    let index = types.find_index { def => def.id == viewed.typeId }
+    if index is .Some(i) {
+        let def = types[i]
+        draft.config.port = viewed.port
+        if !def.aliasOf.is_empty() { draft.config.r#type = .Some(def.aliasOf.clone()) }
+        if !def.extends.is_empty() { draft.config.r#type = .Some(def.extends.clone()) }
+        if draft.config.image.is_none() && viewed.artifact is .Some(image) {
+            if !def.extends.is_empty() { draft.config.image = .Some(image.clone()) }
+            draft.artifact = .Some(planner.ref_artifact(image))
+            if def.identity is .Some(user) {
+                draft.image_identity.default_user = user.defaultUser.clone()
+                for key in user.homes.keys_view() {
+                    draft.image_identity.homes.push((key.clone(), user.homes.lookup(key) ?? return .Err(invalid_defaults(draft.name))))
+                }
+            }
+        }
+        if def.aliasOf.is_empty() && def.extends.is_empty() && draft.config.app_mount.is_none() {
+            draft.config.app_mount = .Some(.Bool(false))
+        }
+    }
+    planner.resolve_family(ctx, family, mut draft)?
+    if index.is_some() { draft.service_type_id = family.id.clone() }
+    for feature in viewed.serviceFeatures {
+        draft.features.push(planner.feature_spec(feature.id, 600, resolved_feature))
+    }
+    for layer in layers { contribute(layer, mut draft)? }
+    if index is .Some(i) && types[i].phpMail is .Some(name) {
+        planner.check_mail_host(draft.name)?
+        let endpoint = draft.endpoints.find_index { entry => entry.name == name && entry.protocol == "tcp" && entry.primary }
+            ?? return .Err(invalid_defaults(draft.name))
+        draft.php_mail_port = .Some(draft.endpoints[endpoint].port)
+    }
+    .Ok(draft)
+}

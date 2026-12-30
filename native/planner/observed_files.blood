@@ -14,7 +14,7 @@ pub fn observe_files(root: str, home: str, document: Document) -> Map<str, FileF
         }
         if service_reference(config).starts_with("node:") {
             for path in node_project_files(config) { observe_project_path(root, path, mut files) }
-            observe_project_path(root, lang_normalize_posix(package_root(config)), mut files)
+            if config.package_root is .Some(folder) { observe_project_path(root, lang_normalize_posix(folder), mut files) }
         }
         for authored in config.env_file { observe_env_file(root, home, authored, mut files) }
         if config.app_mount is .Some(mount) { observe_excludes(root, home, mount, mut files) }

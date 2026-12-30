@@ -67,7 +67,7 @@ export const nextActions = (
     workspace,
     access = "resume",
   }: {
-    readonly workspace?: Pick<WorkspaceInfo, "state" | "claim"> | undefined;
+    readonly workspace?: Pick<WorkspaceInfo, "state" | "claim" | "branch"> | undefined;
     readonly access?: RecoveryAccess;
   } = {},
 ): readonly WorkspaceAction[] => {
@@ -77,21 +77,29 @@ export const nextActions = (
     access === "inspect" ||
     journal.state !== "checkpoint" ||
     workspace?.state !== "partial" ||
-    workspace.claim === undefined ||
     (intent.method !== "create" && intent.method !== "start")
   )
     return recovery;
-  return [
-    {
+  const actions: WorkspaceAction[] = [];
+  if (access === "resume" && workspace.branch !== undefined)
+    actions.push({
+      kind: "supersede",
+      id: "apps:workspace:start",
+      args: { workspace: intent.workspaceId },
+      flags: {},
+      on: "client",
+      reason: "finish-partial",
+    });
+  if (workspace.claim !== undefined)
+    actions.push({
       kind: "supersede",
       id: "apps:workspace:stop",
       args: { workspace: intent.workspaceId },
       flags: {},
       on: "client",
       reason: "release-held-claim",
-    },
-    ...recovery,
-  ];
+    });
+  return [...actions, ...recovery];
 };
 
 export const info = (

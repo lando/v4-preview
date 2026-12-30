@@ -118,8 +118,8 @@ fn validation_check(issue: landofile.Issue) -> Finding {
     at("app-config", with_details(with_subject(check, "$file#$location"), details.finish()))
 }
 
-fn validate_authored(root: str, layers: Vec<landofile.AuthoredLayer>) -> SectionResult
-    needs { std.sys.Fs, std.sys.Env, state.StateHost } {
+fn validate_authored(paths: state.Paths, root: str, layers: Vec<landofile.AuthoredLayer>) -> SectionResult
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
     for layer in layers {
         if layer.document.get_view("includes").is_some() || layer.document.get_view("variants").is_some() ||
             layer.document.encode().contains("{{") {
@@ -128,7 +128,11 @@ fn validate_authored(root: str, layers: Vec<landofile.AuthoredLayer>) -> Section
     }
     let report = landofile.inspect_without_environment(root)
     if report.validation_issues.is_empty() {
-        return app_config_unchecked("Effective Landofile validation and planning are not yet wired into native doctor.")
+        if report.outcome is .Ready(project) && ops.inspect_static_project(paths, project) {
+            let file = ui.redactor([]).text(project.entry_file)
+            return SectionResult { findings: [at("app-config", pass_check("app-config-lint", [kv("file", file)]))] }
+        }
+        return app_config_unchecked("Effective Landofile validation or planning could not be completed.")
     }
     let findings = Vec.new<Finding>()
     for issue in report.validation_issues { findings.push(validation_check(issue)) }
@@ -140,7 +144,7 @@ fn validate_authored(root: str, layers: Vec<landofile.AuthoredLayer>) -> Section
     ] }
 }
 
-fn observe_app_config(paths: state.Paths) -> SectionResult needs { std.sys.Fs, std.sys.Env, state.StateHost } {
+fn observe_app_config(paths: state.Paths) -> SectionResult needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
     let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return app_config_unchecked("Could not resolve the working directory.") }
     let .Ok(result) = try landofile.search(cwd, [paths.global_app_root.clone(), paths.scratch_dir.clone()]) else {
         return app_config_unchecked("Could not inspect the project directory.")
@@ -149,7 +153,7 @@ fn observe_app_config(paths: state.Paths) -> SectionResult needs { std.sys.Fs, s
         .Stopped { directory, reason } => discovery_failure(ui.redactor([]).text(cwd), ui.redactor([]).text(directory), reason),
         .Found(root) => try {
             let layers = landofile.authored_namespace(root, false)?
-            validate_authored(root, layers)
+            validate_authored(paths, root, layers)
         } catch {
             landofile.Error { tag, message, remediation, file, layer, line, column, .. } =>
                 if tag == "LandofileParseError" && line > 0 && column > 0 {
@@ -158,4 +162,15 @@ fn observe_app_config(paths: state.Paths) -> SectionResult needs { std.sys.Fs, s
             std.sys.IoError { .. } => app_config_unchecked("Could not read the Landofile."),
         },
     }
+}
+
+fn has_no_version_constraints(env: state.Env) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
+    if env.get("LANDO_SKIP_VERSION_CONSTRAINT") == .Some("1") { return false }
+    let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return false }
+    let .Ok(root) = try landofile.discover(cwd) else { return false }
+    let .Some(root) = root else { return true }
+    let report = landofile.inspect_without_environment(root)
+    let .Ready(project) = report.outcome else { return false }
+    project.document.get_view("lando").is_none() && project.pending.is_empty() &&
+        !(project.dependencies.any { dependency => dependency is .Include { .. } || dependency is .HostEnvironment { .. } })
 }

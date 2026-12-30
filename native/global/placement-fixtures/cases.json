@@ -1,0 +1,112 @@
+[
+  {
+    "name": "empty"
+  },
+  {
+    "name": "lando-record",
+    "providers": [
+      "lando"
+    ]
+  },
+  {
+    "name": "docker-record",
+    "providers": [
+      "docker"
+    ]
+  },
+  {
+    "name": "both-records",
+    "providers": [
+      "lando",
+      "docker"
+    ]
+  },
+  {
+    "name": "config-docker",
+    "config": "defaultProvider: docker\n"
+  },
+  {
+    "name": "env-docker-over-config",
+    "config": "defaultProvider: podman\n",
+    "env": {
+      "LANDO_PROVIDER": "docker"
+    }
+  },
+  {
+    "name": "empty-env-config-docker",
+    "config": "defaultProvider: docker\n",
+    "env": {
+      "LANDO_PROVIDER": "   "
+    }
+  },
+  {
+    "name": "docker-record-env-docker",
+    "providers": [
+      "docker"
+    ],
+    "env": {
+      "LANDO_PROVIDER": "docker"
+    }
+  },
+  {
+    "name": "docker-record-env-lando",
+    "providers": [
+      "docker"
+    ],
+    "env": {
+      "LANDO_PROVIDER": "lando"
+    }
+  },
+  {
+    "name": "damaged-owned",
+    "providers": [
+      "lando"
+    ],
+    "kind": "damaged",
+    "owners": [
+      "lando"
+    ]
+  },
+  {
+    "name": "damaged-unowned",
+    "providers": [
+      "lando"
+    ],
+    "kind": "damaged"
+  },
+  {
+    "name": "newer-owned",
+    "providers": [
+      "lando"
+    ],
+    "kind": "newer",
+    "owners": [
+      "lando"
+    ]
+  },
+  {
+    "name": "newer-unowned",
+    "providers": [
+      "lando"
+    ],
+    "kind": "newer"
+  },
+  {
+    "name": "landofile-provider-ignored",
+    "landofile": "name: global\nprovider: docker\n"
+  },
+  {
+    "name": "symlink-data",
+    "providers": [
+      "lando"
+    ],
+    "symlink": true
+  },
+  {
+    "name": "scratch-record-ignored",
+    "providers": [
+      "lando"
+    ],
+    "scratch": true
+  }
+]

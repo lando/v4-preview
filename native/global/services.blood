@@ -1,0 +1,901 @@
+namespace globalapp
+
+@derive(Eq)
+struct Contribution {
+    pub id: str,
+    pub plugin: str,
+    pub default_enabled: bool,
+    pub requires_shared_network: bool,
+    pub summary: str,
+    pub commands: Vec<str>,
+}
+
+fn contributions() -> Vec<Contribution> {
+    [
+        Contribution { id: "mailpit", plugin: "@lando/service-lando", default_enabled: true, requires_shared_network: true, summary: "Global Mailpit SMTP capture server with web UI", commands: [] },
+        Contribution { id: "ssh-agent", plugin: "@lando/ssh-agent", default_enabled: true, requires_shared_network: false, summary: "Global SSH agent sidecar", commands: [] },
+        Contribution { id: "traefik", plugin: "@lando/proxy-traefik", default_enabled: true, requires_shared_network: true, summary: "Global Traefik router", commands: [] },
+        Contribution { id: "traefik-diagnostics", plugin: "@lando/proxy-traefik", default_enabled: true, requires_shared_network: true, summary: "Unmatched route diagnostics", commands: [] },
+    ]
+}
+
+struct ContributionPolicy {
+    pub default_enabled: bool = true,
+    pub enabled: Option<bool> = .None,
+}
+
+struct PluginPolicy {
+    pub enabled: Option<bool> = .None,
+    pub contributions: Map<str, ContributionPolicy> = Map.new<str, ContributionPolicy>(),
+}
+
+pub struct GlobalPolicy {
+    pub revision: i64 = 0,
+    pub plugins: Map<str, PluginPolicy> = Map.new<str, PluginPolicy>(),
+}
+
+pub fn empty_policy() -> GlobalPolicy { GlobalPolicy {} }
+
+fn config_bool(doc: config.Document, id: u64) -> Option<bool> {
+    let node = doc.nodes[id]
+    if node.kind != .Bool { return .None }
+    .Some(node.text == "true")
+}
+
+pub fn policy_name() -> str { "global.config.yml" }
+
+pub fn policy_error(file: str, message: str) -> GlobalError {
+    GlobalError {
+        tag: "GlobalAppError",
+        message: message.clone(),
+        remediation: "Repair the policy document or permissions at ${file}, then retry.".clone(),
+        operation: "policy",
+        path: [],
+    }
+}
+
+pub fn parse_policy(file: str, content: str) -> std.Result<GlobalPolicy, GlobalError> {
+    let trimmed = content.trim()
+    if trimmed.is_empty() { return .Err(policy_error(file, "Unable to read or update global service policy.")) }
+    let wrapped = if trimmed.starts_with("{") { "policy: ${trimmed}\n" } else { content.clone() }
+    let doc = config.marked_document()
+    let root = config.parse(mut doc, file, "canonical", wrapped) catch {
+        config.Diagnostic { .. } => return .Err(policy_error(file, "Unable to read or update global service policy.")),
+    }
+    let policy_root = if trimmed.starts_with("{") {
+        match doc.get(root, "policy") { .Some(id) => id, .None => return .Err(policy_error(file, "Unable to read or update global service policy.")) }
+    } else { root }
+    if doc.nodes[policy_root].kind != .Object { return .Err(policy_error(file, "Unable to read or update global service policy.")) }
+    let policy = GlobalPolicy {}
+    match doc.get(policy_root, "revision") {
+        .Some(id) => {
+            if doc.nodes[id].kind != .Number { return .Err(policy_error(file, "Unable to read or update global service policy.")) }
+            let value = std.num.parse_i64(doc.nodes[id].text.clone()) ?? -1i64
+            if value < 0 { return .Err(policy_error(file, "Unable to read or update global service policy.")) }
+            policy.revision = value
+        },
+        .None => return .Err(policy_error(file, "Unable to read or update global service policy.")),
+    }
+    match doc.get(policy_root, "plugins") {
+        .Some(plugins_id) => {
+            let plugins = doc.nodes[plugins_id]
+            if plugins.kind != .Object { return .Err(policy_error(file, "Unable to read or update global service policy.")) }
+            for i in 0..plugins.keys.len() {
+                let plugin_name = plugins.keys[i].clone()
+                let plugin_id = plugins.children[i]
+                let plugin = PluginPolicy {}
+                let pnode = doc.nodes[plugin_id]
+                if pnode.kind != .Object { return .Err(policy_error(file, "Unable to read or update global service policy.")) }
+                for j in 0..pnode.keys.len() {
+                    let key = pnode.keys[j]
+                    let child = pnode.children[j]
+                    if key == "enabled" {
+                        plugin.enabled = config_bool(doc, child)
+                    } else if key == "contributions" {
+                        let cnode = doc.nodes[child]
+                        if cnode.kind != .Object { return .Err(policy_error(file, "Unable to read or update global service policy.")) }
+                        for k in 0..cnode.keys.len() {
+                            let entry = ContributionPolicy {}
+                            let enode = doc.nodes[cnode.children[k]]
+                            if enode.kind != .Object { return .Err(policy_error(file, "Unable to read or update global service policy.")) }
+                            let has_default = false
+                            for m in 0..enode.keys.len() {
+                                let field = enode.keys[m]
+                                let node_id = enode.children[m]
+                                if field == "defaultEnabled" {
+                                    match config_bool(doc, node_id) {
+                                        .Some(value) => {
+                                            entry.default_enabled = value
+                                            has_default = true
+                                        },
+                                        .None => return .Err(policy_error(file, "Unable to read or update global service policy.")),
+                                    }
+                                } else if field == "enabled" {
+                                    match config_bool(doc, node_id) {
+                                        .Some(value) => entry.enabled = .Some(value),
+                                        .None => return .Err(policy_error(file, "Unable to read or update global service policy.")),
+                                    }
+                                } else {
+                                    return .Err(policy_error(file, "Unable to read or update global service policy."))
+                                }
+                            }
+                            if !has_default { return .Err(policy_error(file, "Unable to read or update global service policy.")) }
+                            plugin.contributions.insert(cnode.keys[k].clone(), entry)
+                        }
+                    } else {
+                        return .Err(policy_error(file, "Unable to read or update global service policy."))
+                    }
+                }
+                policy.plugins.insert(plugin_name, plugin)
+            }
+        },
+        .None => return .Err(policy_error(file, "Unable to read or update global service policy.")),
+    }
+    .Ok(policy)
+}
+
+pub fn read_policy(path: str) -> std.Result<GlobalPolicy, GlobalError> needs { std.sys.Fs } {
+    let exists = match try std.sys.Fs.exists(path) {
+        .Ok(value) => value,
+        .Err(_) => return .Err(policy_error(path, "Unable to read or update global service policy.")),
+    }
+    if !exists { return .Ok(empty_policy()) }
+    let bytes = match try std.sys.Fs.read(path) {
+        .Ok(value) => value,
+        .Err(_) => return .Err(policy_error(path, "Unable to read or update global service policy.")),
+    }
+    let content = match try bytes.to_str() {
+        .Ok(value) => value,
+        .Err(_) => return .Err(policy_error(path, "Unable to read or update global service policy.")),
+    }
+    parse_policy(path, content)
+}
+
+fn policy_choice(policy: GlobalPolicy, entry: Contribution) -> bool {
+    let plugin: Option<PluginPolicy> = policy.plugins.lookup(entry.plugin.clone())
+    let contribution: Option<ContributionPolicy> = match plugin.clone() {
+        .Some(current) => current.contributions.lookup(entry.id.clone()),
+        .None => Option.None,
+    }
+    match contribution.clone() {
+        .Some(value) => match value.enabled {
+            .Some(flag) => flag,
+            .None => match plugin.clone() {
+                .Some(current) => match current.enabled {
+                    .Some(flag) => flag,
+                    .None => if value.default_enabled { entry.default_enabled } else { false },
+                },
+                .None => if value.default_enabled { entry.default_enabled } else { false },
+            },
+        },
+        .None => match plugin {
+            .Some(current) => match current.enabled {
+                .Some(flag) => flag,
+                .None => entry.default_enabled,
+            },
+            .None => entry.default_enabled,
+        },
+    }
+}
+
+fn policy_choice_source(policy: GlobalPolicy, entry: Contribution) -> str {
+    let plugin: Option<PluginPolicy> = policy.plugins.lookup(entry.plugin.clone())
+    let contribution: Option<ContributionPolicy> = match plugin.clone() {
+        .Some(current) => current.contributions.lookup(entry.id.clone()),
+        .None => Option.None,
+    }
+    match contribution {
+        .Some(value) => if value.enabled is .Some(_) { return "contribution" },
+        .None => {},
+    }
+    match plugin {
+        .Some(current) => if current.enabled is .Some(_) { return "plugin" },
+        .None => {},
+    }
+    "default"
+}
+
+fn parse_json_text(text: str) -> std.json.Value {
+    std.json.Value.parse(text) catch { std.json.Bad { .. } => .Null }
+}
+
+/// Traefik as it publishes the recorded ports. Without a record the template
+/// already names the ports of last resort.
+fn traefik_service(data_root: str) -> std.json.Value needs { std.sys.Fs } {
+    let base = parse_json_text(traefik_service_json())
+    let ports = router.recorded_router_ports(router.route_paths("${data_root}/global")) ?? return base
+    let layout = router.router_entrypoint_layout(ports.advertised_http, ports.advertised_https)
+    let members: Vec<(str, str)> = [
+        ("command", "[\"sh\",\"-c\",${std.json.encode(router.traefik_start_script(layout))}]"),
+        ("environment", "{\"LANDO_PUBLISHED_HTTPS_PORT\":\"${ports.advertised_https}\"}"),
+        ("ports", "[{\"target\":${layout.management},\"protocol\":\"tcp\"}]"),
+        ("endpoints", "[${published("http", 80, ports.bind_address, ports.http, "web")},${published("https", 443, ports.bind_address, ports.https, "websecure")}]"),
+        ("readiness", "{\"kind\":\"command\",\"command\":[\"traefik\",\"healthcheck\",\"--ping\",\"--entrypoints.traefik.address=:${layout.management}\"],\"intervalSeconds\":0.25,\"timeoutSeconds\":1,\"retries\":120}"),
+    ]
+    for (key, text) in members { base = landofile.object_put(base, key, parse_json_text(text)) }
+    base
+}
+
+fn published(protocol: str, port: u64, address: str, host_port: u64, name: str) -> str {
+    "{\"kind\":\"published\",\"protocol\":\"$protocol\",\"port\":$port,\"publication\":{\"bindAddress\":${std.json.encode(address)},\"hostPort\":$host_port},\"name\":\"$name\"}"
+}
+
+fn contribution_config(entry: Contribution, data_root: str, home: str) -> std.json.Value needs { std.sys.Fs } {
+    if entry.id == "mailpit" { return parse_json_text(mailpit_service_json()) }
+    if entry.id == "ssh-agent" {
+        let has_keys = match try std.sys.Fs.exists("${home}/.ssh") {
+            .Ok(value) => value,
+            .Err(_) => false,
+        }
+        let template = if has_keys { ssh_agent_keys_service_json() } else { ssh_agent_service_json() }
+        return parse_json_text(template.replace("@@DATA_ROOT@@", data_root.clone()))
+    }
+    if entry.id == "traefik" { return traefik_service(data_root) }
+    if entry.id == "traefik-diagnostics" { return parse_json_text(traefik_diagnostics_service_json()) }
+    .Null
+}
+
+pub struct GraphIssue {
+    pub id: str,
+    pub kind: str,
+    pub message: str,
+    pub remediation: str,
+}
+
+pub struct GraphResult {
+    pub services: Map<str, std.json.Value>,
+    pub excluded: Vec<str>,
+    pub errors: Vec<GraphIssue>,
+    pub reasons: Map<str, Vec<str>>,
+}
+
+fn dependency_ids(config: std.json.Value) -> Vec<str> {
+    let deps = Vec.new<str>()
+    match planner.object_field(config, "depends_on") {
+        .Some(.List { items }) => for item in items.view_of() {
+            let .Some(.Str { value: name }) = planner.object_field(item.clone(), "service") else { continue }
+            let required = match planner.object_field(item.clone(), "required") {
+                .Some(.Bool { value }) => value,
+                _ => true,
+            }
+            if required && !deps.contains(name.clone()) { deps.push(name.clone()) }
+        },
+        .Some(.Object { keys, values }) => for i in 0..keys.len() {
+            let required = match planner.object_field(values[i].clone(), "required") {
+                .Some(.Bool { value }) => value,
+                _ => true,
+            }
+            if required && !deps.contains(keys[i].clone()) { deps.push(keys[i].clone()) }
+        },
+        _ => {},
+    }
+    deps.sort()
+    deps
+}
+
+fn graph_visit(
+    id: str,
+    path: Vec<str>,
+    configs: Map<str, std.json.Value>,
+    required: Map<str, Vec<str>>,
+    mut visited: Map<str, bool>,
+    mut excluded: Map<str, bool>,
+    mut invalid: Map<str, bool>,
+    mut reasons: Map<str, Vec<str>>,
+    mut errors: Vec<GraphIssue>,
+) {
+    let cycle_at: Option<u64> = .None
+    for i in 0..path.len() {
+        if path[i] == id {
+            cycle_at = .Some(i)
+            break
+        }
+    }
+    if cycle_at is .Some(start) {
+        let cycle = Vec.new<str>()
+        for i in start..path.len() { cycle.push(path[i].clone()) }
+        let joined = std.text.join(cycle, " -> ")
+        for member in cycle {
+            let has_cycle = false
+            for issue in errors.view_of() {
+                if issue.id == member && issue.kind == "cycle" {
+                    has_cycle = true
+                    break
+                }
+            }
+            if has_cycle { continue }
+            excluded.insert(member.clone(), true)
+            invalid.insert(member.clone(), true)
+            let reason = Vec.new<str>()
+            reason.push("dependency-cycle:${joined}".clone())
+            reasons.insert(member.clone(), reason)
+            errors.push(GraphIssue {
+                id: member.clone(),
+                kind: "cycle",
+                message: "Global services have a required dependency cycle: ${joined}.".clone(),
+                remediation: "Remove the required dependency cycle from the effective service configuration.",
+            })
+        }
+        return
+    }
+    if visited.contains(id.clone()) { return }
+    let next_path = Vec.new<str>()
+    for item in path { next_path.push(item.clone()) }
+    next_path.push(id.clone())
+    match required.lookup(id.clone()) {
+        .Some(deps) => for dep in deps {
+            if configs.contains(dep.clone()) {
+                graph_visit(dep.clone(), next_path.clone(), configs, required, mut visited, mut excluded, mut invalid, mut reasons, mut errors)
+            }
+        },
+        .None => {},
+    }
+    visited.insert(id.clone(), true)
+}
+
+pub fn resolve_service_graph(
+    all_services: Map<str, std.json.Value>,
+    unavailable: Map<str, bool>,
+    require_known: bool,
+) -> GraphResult {
+    let configs = Map.new<str, std.json.Value>()
+    let ids = Vec.new<str>()
+    for id in all_services.keys_view() { ids.push(id.clone()) }
+    ids.sort()
+    for id in ids.clone() {
+        let .Some(config) = all_services.lookup(id.clone()) else { continue }
+        configs.insert(id.clone(), config)
+    }
+    let required = Map.new<str, Vec<str>>()
+    for id in ids.clone() {
+        let .Some(config) = configs.lookup(id.clone()) else { continue }
+        required.insert(id.clone(), dependency_ids(config))
+    }
+    let excluded = Map.new<str, bool>()
+    let invalid = Map.new<str, bool>()
+    for id in unavailable.keys_view() {
+        excluded.insert(id.clone(), true)
+        invalid.insert(id.clone(), match unavailable.lookup(id.clone()) { .Some(flag) => flag, .None => false })
+    }
+    let errors = Vec.new<GraphIssue>()
+    let reasons = Map.new<str, Vec<str>>()
+    let visited = Map.new<str, bool>()
+    for id in ids.clone() {
+        if !configs.contains(id.clone()) { continue }
+        graph_visit(id.clone(), [], configs.clone(), required.clone(), mut visited, mut excluded, mut invalid, mut reasons, mut errors)
+    }
+    let changed = true
+    while changed {
+        changed = false
+        for id in ids.clone() {
+            if !required.contains(id.clone()) { continue }
+            let deps = match required.lookup(id.clone()) { .Some(value) => value, .None => Vec.new<str>() }
+            let missing = Vec.new<str>()
+            for dep in deps.clone() {
+                if !excluded.contains(dep.clone()) && !(require_known && !configs.contains(dep.clone())) { continue }
+                if !missing.contains(dep.clone()) { missing.push(dep.clone()) }
+            }
+            if missing.len() == 0 { continue }
+            if !excluded.contains(id.clone()) {
+                excluded.insert(id.clone(), true)
+                let markers = Vec.new<str>()
+                for dep in missing.clone() { markers.push("dependency-unavailable:${dep}".clone()) }
+                reasons.insert(id.clone(), markers)
+                changed = true
+            }
+            let invalid_missing = Vec.new<str>()
+            for dep in missing.clone() {
+                let bad = match invalid.lookup(dep.clone()) { .Some(flag) => flag, .None => false }
+                let unknown = require_known && !configs.contains(dep.clone()) && !unavailable.contains(dep.clone())
+                if bad || unknown { invalid_missing.push(dep.clone()) }
+            }
+            if invalid.contains(id.clone()) || invalid_missing.len() == 0 { continue }
+            invalid.insert(id.clone(), true)
+            let joined = std.text.join(invalid_missing, ", ")
+            errors.push(GraphIssue {
+                id: id.clone(),
+                kind: "dependency",
+                message: "Global service ${id} requires unavailable service(s): ${joined}.".clone(),
+                remediation: "Enable or provide the required services, change the authored dependencies, or disable ${id}.".clone(),
+            })
+            changed = true
+        }
+    }
+    let services = Map.new<str, std.json.Value>()
+    for id in ids.clone() {
+        if excluded.contains(id.clone()) { continue }
+        let .Some(config) = configs.lookup(id.clone()) else { continue }
+        services.insert(id.clone(), config.clone())
+    }
+    let excluded_ids = Vec.new<str>()
+    for id in excluded.keys_view() { excluded_ids.push(id.clone()) }
+    excluded_ids.sort()
+    GraphResult { services, excluded: excluded_ids, errors, reasons }
+}
+
+pub struct GlobalEntry {
+    pub id: str,
+    pub plugin: str,
+    pub source: str,
+    pub capability_source: str,
+    pub reasons: Vec<str>,
+    pub required_services: Vec<str>,
+    pub dependency_evidence: str,
+    pub summary: str,
+    pub commands: Vec<str>,
+    pub enabled: bool,
+    pub state: str,
+}
+
+pub struct ResolvedGlobal {
+    pub composable: Map<str, std.json.Value>,
+    pub direct_excluded: Vec<str>,
+    pub disabled: Map<str, bool>,
+    pub services: Map<str, std.json.Value>,
+    pub excluded: Vec<str>,
+    pub errors: Vec<GraphIssue>,
+    pub reasons: Map<str, Vec<str>>,
+    pub entries: Vec<GlobalEntry>,
+}
+
+pub fn resolve_global_services(policy: GlobalPolicy, capabilities: planner.Capabilities, data_root: str, home: str) -> ResolvedGlobal needs { std.sys.Fs } {
+    resolve_global_services_with_source(policy, capabilities, data_root, home, "declared")
+}
+
+pub fn resolve_global_services_with_source(policy: GlobalPolicy, capabilities: planner.Capabilities, data_root: str, home: str, capability_source: str) -> ResolvedGlobal needs { std.sys.Fs } {
+    let configs = Map.new<str, std.json.Value>()
+    let direct_excluded = Vec.new<str>()
+    let disabled = Map.new<str, bool>()
+    let states = Map.new<str, bool>()
+    let required_map = Map.new<str, Vec<str>>()
+    let row_state = Map.new<str, str>()
+    let row_reasons = Map.new<str, Vec<str>>()
+    let row_source = Map.new<str, str>()
+    let row_enabled = Map.new<str, bool>()
+    for entry in contributions() {
+        let enabled = policy_choice(policy, entry.clone())
+        let source = policy_choice_source(policy, entry.clone())
+        row_source.insert(entry.id.clone(), source)
+        row_enabled.insert(entry.id.clone(), enabled)
+        if !enabled {
+            direct_excluded.push(entry.id.clone())
+            disabled.insert(entry.id.clone(), true)
+            states.insert(entry.id.clone(), true)
+            row_state.insert(entry.id.clone(), "disabled")
+            let marker = Vec.new<str>()
+            marker.push("policy-disabled")
+            row_reasons.insert(entry.id.clone(), marker)
+            continue
+        }
+        if entry.requires_shared_network && !capabilities.shared_cross_app_network {
+            direct_excluded.push(entry.id.clone())
+            disabled.insert(entry.id.clone(), false)
+            states.insert(entry.id.clone(), false)
+            row_state.insert(entry.id.clone(), "blocked")
+            let marker = Vec.new<str>()
+            marker.push("capability-missing:sharedCrossAppNetwork")
+            row_reasons.insert(entry.id.clone(), marker)
+            continue
+        }
+        let config = contribution_config(entry.clone(), data_root, home)
+        configs.insert(entry.id.clone(), config)
+        states.insert(entry.id.clone(), false)
+        row_state.insert(entry.id.clone(), "enabled")
+        row_reasons.insert(entry.id.clone(), Vec.new<str>())
+        let required = Vec.new<str>()
+        let .Some(value) = configs.lookup(entry.id.clone()) else { continue }
+        match planner.object_field(value.clone(), "depends_on") {
+            .Some(.List { items }) => for item in items.view_of() {
+                let .Some(.Str { value: name }) = planner.object_field(item.clone(), "service") else { continue }
+                let is_required = match planner.object_field(item.clone(), "required") { .Some(.Bool { value }) => value, _ => true }
+                if is_required && !required.contains(name.clone()) { required.push(name.clone()) }
+            },
+            _ => {},
+        }
+        required.sort()
+        required_map.insert(entry.id.clone(), required)
+    }
+    direct_excluded.sort()
+    let unavailable = Map.new<str, bool>()
+    for id in states.keys_view() {
+        match states.lookup(id.clone()) {
+            .Some(is_disabled) => if is_disabled || direct_excluded.contains(id.clone()) {
+                unavailable.insert(id.clone(), is_disabled)
+            },
+            .None => {},
+        }
+    }
+    let graph = resolve_service_graph(configs.clone(), unavailable, false)
+    for id in configs.keys_view() {
+        if graph.services.contains(id.clone()) { continue }
+        match graph.reasons.lookup(id.clone()) {
+            .Some(items) => {
+                row_state.insert(id.clone(), "blocked")
+                let copied = Vec.new<str>()
+                for item in items { copied.push(item.clone()) }
+                row_reasons.insert(id.clone(), copied)
+            },
+            .None => {},
+        }
+    }
+    let excluded = Vec.new<str>()
+    for id in configs.keys_view() {
+        if !graph.services.contains(id.clone()) { excluded.push(id.clone()) }
+    }
+    for id in direct_excluded.view_of() {
+        if !excluded.contains(id.clone()) { excluded.push(id.clone()) }
+    }
+    excluded.sort()
+    let entries = Vec.new<GlobalEntry>()
+    for entry in contributions() {
+        let state = match row_state.lookup(entry.id.clone()) { .Some(value) => value, .None => "blocked" }
+        let reasons_entry = match row_reasons.lookup(entry.id.clone()) { .Some(value) => value, .None => Vec.new<str>() }
+        let source = match row_source.lookup(entry.id.clone()) { .Some(value) => value, .None => "default" }
+        let enabled = match row_enabled.lookup(entry.id.clone()) { .Some(value) => value, .None => false }
+        let required_services = match required_map.lookup(entry.id.clone()) { .Some(value) => value, .None => Vec.new<str>() }
+        let evidence = if configs.contains(entry.id.clone()) { "resolved" } else { "unavailable" }
+        entries.push(GlobalEntry {
+            id: entry.id.clone(), plugin: entry.plugin.clone(), source,
+            capability_source: capability_source.clone(), reasons: reasons_entry.clone(),
+            required_services, dependency_evidence: evidence, summary: entry.summary.clone(),
+            commands: entry.commands.clone(), enabled, state,
+        })
+    }
+    ResolvedGlobal {
+        composable: configs,
+        direct_excluded,
+        disabled,
+        services: graph.services,
+        excluded,
+        errors: graph.errors,
+        reasons: graph.reasons,
+        entries,
+    }
+}
+
+fn encode_depends_for_dist(config: std.json.Value) -> std.json.Value {
+    let .Some(value) = landofile.object_get(config.clone(), "depends_on") else { return config.clone() }
+    let .List { items } = value else { return config.clone() }
+    let all_bare = for item in items.view_of() {
+        if landofile.object_get(item.clone(), "condition").is_some() ||
+           landofile.object_get(item.clone(), "required").is_some() ||
+           landofile.object_get(item.clone(), "restart").is_some() {
+            break false
+        }
+    } else { true }
+    if all_bare {
+        let parts = Vec.new<str>()
+        for item in items.view_of() {
+            let .Some(.Str { value: name }) = landofile.object_get(item.clone(), "service") else { continue }
+            parts.push(std.json.encode(name.clone()))
+        }
+        let parsed = std.json.Value.parse("[${std.text.join(parts, ",")}]") catch { std.json.Bad { .. } => .List { items: std.buf.new<std.json.Value>() } }
+        return landofile.object_put(config.clone(), "depends_on", parsed)
+    }
+    let builder = std.json.object()
+    for item in items.view_of() {
+        let .Some(.Str { value: name }) = landofile.object_get(item.clone(), "service") else { continue }
+        let spec_builder = std.json.object()
+        let condition: std.json.Value = match landofile.object_get(item.clone(), "condition") {
+            .Some(value) => value,
+            .None => .Str { value: "service_started" },
+        }
+        std.json.ObjectBuilder.push(mut spec_builder, "condition", condition)
+        if landofile.object_get(item.clone(), "required") is .Some(required) {
+            std.json.ObjectBuilder.push(mut spec_builder, "required", required)
+        }
+        if landofile.object_get(item.clone(), "restart") is .Some(restart_value) {
+            std.json.ObjectBuilder.push(mut spec_builder, "restart", restart_value)
+        }
+        std.json.ObjectBuilder.push(mut builder, name.clone(), std.json.ObjectBuilder.finish(spec_builder))
+    }
+    landofile.object_put(config.clone(), "depends_on", std.json.ObjectBuilder.finish(builder))
+}
+
+fn spaces(count: u64) -> str {
+    let out = ""
+    for _ in 0..count { out.push(" ") }
+    out
+}
+
+fn is_lower(b: u8) -> bool { b >= 97u8 && b <= 122u8 }
+fn is_upper(b: u8) -> bool { b >= 65u8 && b <= 90u8 }
+fn is_digit(b: u8) -> bool { b >= 48u8 && b <= 57u8 }
+
+fn plain_safe_char(b: u8) -> bool {
+    is_digit(b) || is_upper(b) || is_lower(b) || b == 95u8 || b == 46u8 || b == 126u8 ||
+        b == 58u8 || b == 47u8 || b == 64u8 || b == 43u8 || b == 45u8
+}
+
+fn lower_ascii(text: str) -> str {
+    let lowers = "abcdefghijklmnopqrstuvwxyz"
+    let out = ""
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= 65u8 && b <= 90u8 {
+            let at = (b - 65u8).to_u64()
+            out.push(lowers[at..at + 1].clone())
+        } else {
+            out.push(text[i..i + 1].clone())
+        }
+    }
+    out
+}
+
+fn ambiguous_word(text: str) -> bool {
+    return match lower_ascii(text) {
+        "true" => true,
+        "false" => true,
+        "null" => true,
+        "yes" => true,
+        "no" => true,
+        "on" => true,
+        "off" => true,
+        "y" => true,
+        "n" => true,
+        _ => false,
+    }
+}
+
+fn all_digits(text: str) -> bool {
+    if text.is_empty() { return false }
+    for b in std.bytes.of_str(text) { if !is_digit(b) { return false } }
+    true
+}
+
+fn radix_digits(text: str, prefix: str) -> bool {
+    if !text.starts_with(prefix.clone()) { return false }
+    let rest = text[prefix.len()..]
+    if rest.is_empty() { return false }
+    for b in std.bytes.of_str(rest) {
+        if prefix == "0b" || prefix == "0B" {
+            if b != 48u8 && b != 49u8 && b != 95u8 { return false }
+        } else if prefix == "0o" || prefix == "0O" {
+            if b < 48u8 || b > 55u8 { if b != 95u8 { return false } }
+        } else {
+            if !(is_digit(b) || (b >= 97u8 && b <= 102u8) || (b >= 65u8 && b <= 70u8) || b == 95u8) { return false }
+        }
+    }
+    true
+}
+
+fn numeric_plain(text: str) -> bool {
+    let compact = text.replace("_", "")
+    let sign = compact.starts_with("+") || compact.starts_with("-")
+    let body = if sign { compact[1..].clone() } else { compact.clone() }
+    if body.is_empty() { return false }
+    if all_digits(body.clone()) { return true }
+    if radix_digits(text.clone(), "0b") || radix_digits(text.clone(), "0B") ||
+       radix_digits(text.clone(), "0o") || radix_digits(text.clone(), "0O") ||
+       radix_digits(text.clone(), "0x") || radix_digits(text.clone(), "0X") { return true }
+    let exp_at: Option<u64> = .None
+    for j in 0..body.len() {
+        let b = body.byte(j)
+        if b == 101u8 || b == 69u8 { exp_at = .Some(j); break }
+    }
+    let mantissa = match exp_at { .Some(at) => body[0..at].clone(), .None => body.clone() }
+    if exp_at is .Some(at) {
+        let exponent = body[at + 1..].clone()
+        let exp_body = if exponent.starts_with("+") || exponent.starts_with("-") { exponent[1..].clone() } else { exponent.clone() }
+        if !all_digits(exp_body) { return false }
+    }
+    if mantissa.is_empty() { return exp_at.is_some() }
+    let dot_seen = false
+    let mant_digits = 0u64
+    for b in std.bytes.of_str(mantissa) {
+        if is_digit(b) { mant_digits += 1 }
+        else if b == 46u8 {
+            if dot_seen { return false }
+            dot_seen = true
+        } else { return false }
+    }
+    mant_digits > 0 && (dot_seen || exp_at.is_some())
+}
+fn timestamp_plain(text: str) -> bool {
+    if text.len() < 7 { return false }
+    let part = 0u64
+    let digits = 0u64
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if part < 2 && b == 45u8 {
+            if digits == 0 { return false }
+            if part == 0 && digits != 4 { return false }
+            if part == 1 && digits > 2 { return false }
+            part += 1
+            digits = 0
+            continue
+        }
+        if part == 2 && (b == 84u8 || b == 116u8) {
+            if digits == 0 || digits > 2 { return false }
+            return true
+        }
+        if !is_digit(b) { return false }
+        digits += 1
+    }
+    part == 2 && digits > 0 && digits <= 2
+}
+
+fn sexagesimal_plain(text: str) -> bool {
+    if !text.contains(":") { return false }
+    let body = if text.starts_with("+") || text.starts_with("-") { text[1..].clone() } else { text.clone() }
+    let parts = body.split(":")
+    if parts.len() < 2 { return false }
+    let first = parts[0]
+    if first.is_empty() || !all_digits(first.replace("_", "")) { return false }
+    for i in 1..parts.len() {
+        let seg = parts[i]
+        if seg.is_empty() { return false }
+        let core = if i == parts.len() - 1 && seg.contains(".") {
+            let dot = 0u64
+            for k in 0..seg.len() {
+                if seg.byte(k) == 46u8 { dot = k; break }
+            }
+            let left = seg[0..dot].clone()
+            let right = seg[dot + 1..].clone()
+            if !right.is_empty() && !all_digits(right.replace("_", "")) { return false }
+            left
+        } else { seg.clone() }
+        let core = core.replace("_", "")
+        if !all_digits(core.clone()) || core.len() > 2 { return false }
+    }
+    true
+}
+
+fn yaml_plain_safe(value: str) -> bool {
+    if value.is_empty() { return false }
+    if value.starts_with("@") { return false }
+    for b in std.bytes.of_str(value) { if !plain_safe_char(b) { return false } }
+    if value == "~" || value.ends_with(":") || value == "-" || value == ":" || value == "?" ||
+       value == "---" || value == "..." { return false }
+    if ambiguous_word(value.clone()) { return false }
+    if numeric_plain(value.clone()) { return false }
+    if sexagesimal_plain(value.clone()) { return false }
+    if timestamp_plain(value.clone()) { return false }
+    let low = lower_ascii(value.clone())
+    if low == ".inf" || low == "-.inf" || low == "+.inf" || low == ".nan" { return false }
+    true
+}
+
+fn yaml_double_quote(value: str) -> str {
+    std.json.encode(value.clone())
+}
+
+fn yaml_scalar_text(value: str) -> str {
+    if yaml_plain_safe(value.clone()) { return value.clone() }
+    let has_quote_or_backslash = value.contains("\"") || value.contains("\\")
+    let has_single = value.contains("'")
+    let has_control = false
+    for b in std.bytes.of_str(value) { if b < 32u8 || b == 127u8 { has_control = true; break } }
+    if has_quote_or_backslash && !has_single && !has_control {
+        return "'${value}'".clone()
+    }
+    yaml_double_quote(value)
+}
+
+fn yaml_key_text(key: str) -> str {
+    if key.is_empty() { return std.json.encode(key.clone()) }
+    let first = key.byte(0)
+    let ok_first = is_upper(first) || is_lower(first) || first == 95u8
+    let ok = ok_first
+    if ok_first {
+        for b in std.bytes.of_str(key) {
+            if !(is_upper(b) || is_lower(b) || is_digit(b) || b == 95u8 || b == 46u8 || b == 47u8 || b == 45u8) {
+                ok = false
+                break
+            }
+        }
+    }
+    if ok && !ambiguous_word(key.clone()) { return key.clone() }
+    std.json.encode(key.clone())
+}
+
+fn sorted_object_entries(value: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let entries = Vec.new<(str, std.json.Value)>()
+    if value is .Object { keys, values } {
+        for i in 0..keys.len() {
+            entries.push((keys[i].clone(), values[i].clone()))
+        }
+    }
+    let swapped = Vec.new<(str, std.json.Value)>()
+    for entry in entries.clone() {
+        let idx = swapped.len()
+        swapped.push(entry.clone())
+        let at = idx
+        while at > 0 && swapped[at - 1].0 > swapped[at].0 {
+            let temp = swapped[at - 1].clone()
+            swapped[at - 1] = swapped[at].clone()
+            swapped[at] = temp
+            at -= 1
+        }
+    }
+    let result = Vec.new<(str, std.json.Value)>()
+    for entry in swapped.clone() { result.push(entry.clone()) }
+    result
+}
+
+fn emit_value(key: str, value: std.json.Value, indent: u64, marker: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    let prefix = "${spaces(indent)}${marker}${yaml_key_text(key)}:"
+    match value.clone() {
+        .List { items } => {
+            if items.len() == 0 {
+                out.push("${prefix} []".clone())
+            } else {
+                out.push(prefix)
+                let nested = emit_array(value, indent + marker.len() + 2)
+                for line in nested { out.push(line.clone()) }
+            }
+        },
+        .Object { .. } => {
+            let entries = sorted_object_entries(value)
+            out.push(prefix)
+            if entries.len() > 0 {
+                for entry in entries {
+                    let nested = emit_value(entry.0.clone(), entry.1.clone(), indent + marker.len() + 2, "")
+                    for line in nested { out.push(line.clone()) }
+                }
+            }
+        },
+        other => out.push("${prefix} ${json_scalar_text(other)}".clone()),
+    }
+    out
+}
+
+fn json_scalar_text(value: std.json.Value) -> str {
+    match value {
+        .Null => "null",
+        .Bool { value } => if value { "true" } else { "false" },
+        .Number { value } => value.text.clone(),
+        .Str { value } => yaml_scalar_text(value),
+        .List { .. } | .Object { .. } => "",
+    }
+}
+
+fn emit_array(value: std.json.Value, indent: u64) -> Vec<str> {
+    let out = Vec.new<str>()
+    let prefix = spaces(indent)
+    match value {
+        .List { items } => {
+            if items.len() == 0 { out.push("${prefix}[]".clone()); return out }
+            for item in items.view_of() {
+                match item.clone() {
+                    .Object { .. } => {
+                        let entries = sorted_object_entries(item.clone())
+                        if entries.len() == 0 { out.push("${prefix}- {}".clone()) }
+                        else {
+                            let first = entries[0].clone()
+                            let lines = emit_value(first.0.clone(), first.1.clone(), indent, "- ")
+                            for line in lines { out.push(line.clone()) }
+                            for i in 1..entries.len() {
+                                let rest = emit_value(entries[i].0.clone(), entries[i].1.clone(), indent + 2, "")
+                                for line in rest { out.push(line.clone()) }
+                            }
+                        }
+                    },
+                    .List { .. } => out.push("${prefix}- ${std.json.encode(item.clone())}".clone()),
+                    other => out.push("${prefix}- ${json_scalar_text(other)}".clone()),
+                }
+            }
+        },
+        _ => {},
+    }
+    out
+}
+
+pub fn render_global_dist(services: Map<str, std.json.Value>) -> str {
+    let ids = Vec.new<str>()
+    for id in services.keys_view() { ids.push(id.clone()) }
+    ids.sort()
+    let lines = Vec.new<str>()
+    lines.push("name: global")
+    lines.push("services:")
+    for id in ids {
+        let .Some(config) = services.lookup(id.clone()) else { continue }
+        let emitted = emit_value(id.clone(), encode_depends_for_dist(config), 2, "")
+        for line in emitted { lines.push(line.clone()) }
+    }
+    lines.push("")
+    let body = std.text.join(lines, "\n")
+    let digest = planner.sha256_hex(body.clone())
+    "# DO NOT EDIT — regenerated by Lando.\n# Put global app overrides in .lando.yml (merged after this file).\n# lando-global-dist-sha256: ${digest}\n${body}"
+}

@@ -1,0 +1,108 @@
+namespace globalapp
+
+// Which global services a command acts on, and the part of the plan they need.
+
+pub fn plan_service_names(plan: plan.AppPlanBase) -> Vec<str> { [name.clone() for name in plan.services.keys_view()] }
+
+fn depends_on(plan: plan.AppPlan, name: str) -> Vec<str> {
+    match plan.services.get_view(name) {
+        .Some(service) => [edge.service.clone() for edge in service.depends_on if plan.services.contains(edge.service)],
+        .None => Vec.new<str>(),
+    }
+}
+
+/// `requested` and everything it depends on, in the order the plan lists them.
+pub fn select_services(loaded: LoadedGlobal, requested: Vec<str>) -> Vec<str> fails { GlobalError } {
+    let missing = [name.clone() for name in requested if !loaded.plan.services.contains(name)]
+    if !missing.is_empty() { fail missing_services(loaded, requested, missing) }
+    let wanted = requested.clone()
+    let next = 0u64
+    while next < wanted.len() {
+        for name in depends_on(loaded.plan, wanted[next]) { if !wanted.contains(name) { wanted.push(name.clone()) } }
+        next += 1
+    }
+    [name.clone() for name in loaded.plan.services.keys_view() if wanted.contains(name)]
+}
+
+fn missing_services(loaded: LoadedGlobal, requested: Vec<str>, missing: Vec<str>) -> GlobalError {
+    let steps = [(loaded.remedies.lookup(name) ?? "Install the plugin that contributes $name, then run `lando global:list`.") for name in missing]
+    GlobalError {
+        tag: "GlobalServiceMissingError",
+        message: "Global service(s) not available in the global app: ${std.text.join(missing, ", ")}.",
+        remediation: std.text.join(steps, " "),
+        requested: requested.clone(), available: [name.clone() for name in loaded.plan.services.keys_view()],
+    }
+}
+
+/// `selected` split into sets that depend on nothing in another set.
+pub fn service_groups(plan: plan.AppPlan, selected: Vec<str>) -> Vec<Vec<str>> {
+    let left = [name.clone() for name in plan.services.keys_view() if selected.contains(name)]
+    let groups = Vec.new<Vec<str>>()
+    while !left.is_empty() {
+        let members: Vec<str> = [left[0].clone()]
+        let next = 0u64
+        while next < members.len() {
+            let name = members[next].clone()
+            next += 1
+            for other in left {
+                if members.contains(other) { continue }
+                if depends_on(plan, name).contains(other) || depends_on(plan, other).contains(name) { members.push(other.clone()) }
+            }
+        }
+        groups.push([name.clone() for name in left if members.contains(name)])
+        left = [name.clone() for name in left if !members.contains(name)]
+    }
+    groups
+}
+
+fn members_of<V: std.Clone>(members: Map<str, V>, selected: Vec<str>) -> Map<str, V> {
+    let out = Map.new<str, V>()
+    members.for_each { name, value => if selected.contains(name) { out.insert(name.clone(), value.clone()) } }
+    out
+}
+
+/// The plan of only these services: their routes, volumes, sync sessions and
+/// network names, so nothing another service owns is applied or recorded.
+pub fn select_global_plan(full: plan.AppPlan, selected: Vec<str>) -> plan.AppPlan {
+    let part = full.clone()
+    part.services = Map.new<str, plan.ServicePlan>()
+    part.routes = Vec.new<plan.RoutePlan>()
+    let moved = Map.new<u64, u64>()
+    for i in 0..full.routes.len() {
+        if !selected.contains(full.routes[i].service) { continue }
+        moved.insert(i, part.routes.len())
+        part.routes.push(full.routes[i].clone())
+    }
+    let mounted = Vec.new<str>()
+    for name in full.services.keys_view() {
+        if !selected.contains(name) { continue }
+        let service = full.services.lookup(name) ?? continue
+        service.routes = [plan.RouteRef { index: moved.lookup(entry.index) ?? entry.index } for entry in service.routes]
+        for mount in service.mounts { if mount is .Volume { value } { mounted.push(value.store.clone()) } }
+        part.services.insert(name.clone(), service)
+    }
+    part.stores = [store.clone() for store in full.stores if mounted.contains(store.name)]
+    part.file_sync = [entry.clone() for entry in full.file_sync if selected.contains(entry.session.service)]
+    if full.file_sync_policy is .Some(policy) {
+        part.file_sync_policy = .Some(plan.FileSyncPolicy { services: members_of(policy.services, selected), ..policy.clone() })
+    }
+    if full.networking is .Some(networking) { part.networking = .Some(select_networking(networking, selected)) }
+    part
+}
+
+fn select_networking(full: plan.NetworkingPlan, selected: Vec<str>) -> plan.NetworkingPlan {
+    let part = full.clone()
+    if full.per_app_bridge is .Some(bridge) && bridge.aliases is .Some(aliases) {
+        part.per_app_bridge = .Some(plan.PerAppBridgePlan { aliases: .Some(members_of(aliases, selected)), ..bridge.clone() })
+    }
+    if full.shared_network_membership is .Some(shared) {
+        part.shared_network_membership = .Some(plan.SharedNetworkMembershipPlan { aliases: members_of(shared.aliases, selected), ..shared.clone() })
+    }
+    let networks = Vec.new<plan.AuthoredNetworkPlan>()
+    for network in full.authored_networks ?? [] {
+        let members = members_of(network.members, selected)
+        if members.len() > 0 { networks.push(plan.AuthoredNetworkPlan { members, ..network.clone() }) }
+    }
+    part.authored_networks = .Some(networks)
+    part
+}

@@ -18,9 +18,9 @@ fn is_service_field(key: str) -> bool {
     is_extension(key) || SERVICE_FIELDS.to_vec().contains(key) || TYPE_FIELDS.to_vec().contains(key) || READ_OR_REFUSED.to_vec().contains(key) || compose_knobs().contains(key) || compose_fields().contains(key)
 }
 
-fn check_settings_are_read(draft: ServiceDraft, service: std.json.Value) -> std.Result<(), Issue> {
+fn check_settings_are_read(draft: ServiceDraft, service: std.json.Value, installed: Map<str, Family>) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config)
-    let reads: Vec<str> = if family_for(reference) is .Some(family) { family.reads.clone() } else { [] }
+    let .Some(family) = selected_family(reference, installed) else { return .Ok(()) }
     for field in READ_OR_REFUSED {
         let .Some(value) = raw_field(service, field) else { continue }
         let served = field == "webroot" && !(draft.resolved_webroot ?? "").is_empty() && !app_mount_disabled(draft.config)
@@ -29,15 +29,14 @@ fn check_settings_are_read(draft: ServiceDraft, service: std.json.Value) -> std.
             "xhprof" => value is .Bool { value: false },
             _ => false,
         }
-        if !served && !unset && !reads.contains(field) { return .Err(unread_setting(draft.name, field, reference)) }
+        if !served && !unset && !family.reads.contains(field) { return .Err(unread_setting(draft.name, field, family.id)) }
     }
     .Ok(())
 }
 
 fn is_empty_value(value: std.json.Value) -> bool { match value { .Object { keys, .. } => keys.len() == 0, .List { items } => items.len() == 0, _ => false } }
 
-fn unread_setting(name: str, field: str, reference: str) -> Issue {
-    let family = if family_for(reference) is .Some(found) { found.id.clone() } else { "" }
+fn unread_setting(name: str, field: str, family: str) -> Issue {
     let (does, remedy) = match field {
         "packageRoot" | "packageCache" => ("may use ${field} only with a Node service type.", "Remove ${field} or use a Node service type."),
         "webroot" => ("sets webroot, but nothing in this service uses it.", "Remove webroot from this service, or set it on the service that serves your app's files."),
@@ -229,7 +228,7 @@ fn check_keys(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
     .Ok(())
 }
 
-pub fn validate_claims(raw: std.json.Value, document: Document) -> std.Result<(), Issue> {
+pub fn validate_claims(raw: std.json.Value, document: Document, installed: Map<str, Family>) -> std.Result<(), Issue> {
     let .Object { keys, values } = raw else { return .Ok(()) }
     check_keys(raw, [])?
     let ks = keys.view_of()
@@ -267,6 +266,7 @@ pub fn validate_claims(raw: std.json.Value, document: Document) -> std.Result<()
                     }
                 },
             }
+            let selected = selected_family(raw_ref, installed)
             for k in 0..fks.len() {
                 let field = fks[k].clone()
                 if !is_service_field(field) {
@@ -288,7 +288,7 @@ pub fn validate_claims(raw: std.json.Value, document: Document) -> std.Result<()
                 } else if field == "schedule" {
                     match check_jobs(fvs[k], path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
                 } else if field == "tls" {
-                    let generated = if family_for(raw_ref) is .Some(family) { family.base == "lando" } else { true }
+                    let generated = if selected is .Some(family) { family.base == "lando" } else { true }
                     check_tls(fvs[k], path, generated)?
                 } else if field == "outboundProxy" {
                     check_object_keys(fvs[k], path, ["inherit"])?

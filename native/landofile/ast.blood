@@ -1,5 +1,6 @@
 namespace landofile
 
+@derive(Eq)
 pub enum Expr {
     Literal(std.json.Value),
     Path { head: str, segs: Vec<Seg> },
@@ -9,6 +10,7 @@ pub enum Expr {
     Cond { pred: Box<Expr>, yes: Box<Expr>, no: Box<Expr> },
 }
 
+@derive(Eq)
 pub enum Seg {
     Prop(str),
     Index(i64),
@@ -64,6 +66,7 @@ priv fn dynamic_reads(segs: Vec<Seg>, mut out: Vec<Read>) {
     for seg in segs { if seg is .Dyn(inner) { collect_reads(inner.get(), mut out) } }
 }
 
+@derive(Eq)
 pub enum Piece {
     Text(str),
     Code(Expr),
@@ -76,6 +79,7 @@ pub enum Piece {
     Comment(str),
 }
 
+@derive(Eq)
 pub struct Template {
     pub whole: bool = false,
     pub pieces: Vec<Piece> = [],

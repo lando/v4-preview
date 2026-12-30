@@ -1,0 +1,246 @@
+{
+  "ok": true,
+  "document": {
+    "name": "global",
+    "provider": "lando",
+    "services": {
+      "ssh-agent": {
+        "type": "compose",
+        "image": "alpine:3.20",
+        "build": {
+          "artifact": [
+            {
+              "run": "apk add --no-cache openssh-client socat",
+              "user": "root"
+            }
+          ]
+        },
+        "command": [
+          "sh",
+          "-c",
+          "mkdir -p /ssh-auth && chmod 755 /run/lando/ssh-agent && rm -f /run/lando/ssh-agent/agent.sock /tmp/ssh-agent.sock /ssh-auth/ssh-agent.sock && eval $(ssh-agent -s -a /tmp/ssh-agent.sock) && (ssh-add 2>/dev/null || true) && (socat UNIX-LISTEN:/run/lando/ssh-agent/agent.sock,fork,mode=0666 UNIX-CONNECT:/tmp/ssh-agent.sock &) && exec socat UNIX-LISTEN:/ssh-auth/ssh-agent.sock,fork,mode=0666 UNIX-CONNECT:/tmp/ssh-agent.sock"
+        ],
+        "environment": {
+          "SSH_AUTH_SOCK": "/run/lando/ssh-agent/agent.sock"
+        },
+        "appMount": false,
+        "mounts": [
+          {
+            "type": "bind",
+            "source": "/tmp/opencode/global-fixtures/only-ssh-agent/data/ssh",
+            "target": "/ssh-auth",
+            "readOnly": false
+          }
+        ],
+        "storage": [
+          "/run/lando/ssh-agent"
+        ],
+        "home": false,
+        "readiness": {
+          "kind": "command",
+          "command": [
+            "sh",
+            "-c",
+            "output=$(LC_ALL=C ssh-add -l 2>&1); code=$?; [ \"$code\" -eq 0 ] || { [ \"$code\" -eq 1 ] && [ \"$output\" = \"The agent has no identities.\" ]; }"
+          ],
+          "intervalSeconds": 0.5,
+          "timeoutSeconds": 5,
+          "retries": 2,
+          "startPeriodSeconds": 25
+        },
+        "tls": {
+          "ca": {
+            "inherit": true
+          }
+        }
+      }
+    }
+  },
+  "plan": {
+    "valueModel": 1,
+    "id": "global",
+    "name": "global",
+    "slug": "global",
+    "root": "/tmp/opencode/global-fixtures/only-ssh-agent/data/global",
+    "identity": {
+      "appRoot": "/tmp/opencode/global-fixtures/only-ssh-agent/data/global",
+      "dataRoot": "/tmp/opencode/global-fixtures/only-ssh-agent/data",
+      "ownerKey": "928a3b071c4fa84b46e1aa2d21e945098f4db401ed5772bd4db157b8167db6dd",
+      "dataName": "global"
+    },
+    "provider": "lando",
+    "services": {
+      "ssh-agent": {
+        "name": "ssh-agent",
+        "type": "compose",
+        "serviceTypeId": "compose",
+        "provider": "lando",
+        "artifact": {
+          "kind": "ref",
+          "ref": "alpine:3.20"
+        },
+        "command": [
+          "sh",
+          "-c",
+          "mkdir -p /ssh-auth && chmod 755 /run/lando/ssh-agent && rm -f /run/lando/ssh-agent/agent.sock /tmp/ssh-agent.sock /ssh-auth/ssh-agent.sock && eval $(ssh-agent -s -a /tmp/ssh-agent.sock) && (ssh-add 2>/dev/null || true) && (socat UNIX-LISTEN:/run/lando/ssh-agent/agent.sock,fork,mode=0666 UNIX-CONNECT:/tmp/ssh-agent.sock &) && exec socat UNIX-LISTEN:/ssh-auth/ssh-agent.sock,fork,mode=0666 UNIX-CONNECT:/tmp/ssh-agent.sock"
+        ],
+        "environment": {
+          "LANDO_HOST_IP": "host.lando.internal",
+          "SSH_AUTH_SOCK": "/run/lando/ssh-agent/agent.sock"
+        },
+        "processUser": {
+          "source": "image"
+        },
+        "projectUserExplanation": {
+          "state": "not-applicable",
+          "explicit": false,
+          "detail": "The project user applies only to user apps."
+        },
+        "home": {
+          "state": "disabled"
+        },
+        "mounts": [
+          {
+            "type": "bind",
+            "source": "/tmp/opencode/global-fixtures/only-ssh-agent/data/ssh",
+            "target": "/ssh-auth",
+            "readOnly": false,
+            "realization": "passthrough",
+            "origin": "authored"
+          },
+          {
+            "type": "volume",
+            "store": "lando-global-7ec42425ce178137--ssh-agent--storage--run-lando-ssh-agent-82e5cf3f",
+            "target": "/run/lando/ssh-agent",
+            "readOnly": false,
+            "origin": "authored"
+          }
+        ],
+        "endpoints": [],
+        "routes": [],
+        "dependsOn": [],
+        "readiness": {
+          "kind": "command",
+          "command": [
+            "sh",
+            "-c",
+            "output=$(LC_ALL=C ssh-add -l 2>&1); code=$?; [ \"$code\" -eq 0 ] || { [ \"$code\" -eq 1 ] && [ \"$output\" = \"The agent has no identities.\" ]; }"
+          ],
+          "intervalSeconds": 0.5,
+          "timeoutSeconds": 5,
+          "retries": 2,
+          "startPeriodSeconds": 25
+        },
+        "readinessSource": "authored",
+        "scanner": {
+          "enabled": true,
+          "path": "/",
+          "okCodes": [],
+          "retries": 2,
+          "timeoutMs": 20000
+        },
+        "hostAliases": [
+          {
+            "hostname": "host.lando.internal",
+            "ip": "host-gateway"
+          }
+        ],
+        "metadata": {
+          "resolvedAt": "2026-12-30T12:28:42.882Z",
+          "source": "/tmp/opencode/global-fixtures/only-ssh-agent/data/global/.lando.yml",
+          "runtime": 4
+        },
+        "extensions": {
+          "@lando/core/service-features": {
+            "featureIds": [
+              "service-lando.compose",
+              "lando.app-mount",
+              "lando.security"
+            ],
+            "buildSteps": [
+              {
+                "id": "authored-artifact:1",
+                "phase": "build",
+                "command": [
+                  "sh",
+                  "-c",
+                  "apk add --no-cache openssh-client socat"
+                ],
+                "user": "root"
+              }
+            ],
+            "dataTrees": []
+          },
+          "@lando/core/environment-settings": {
+            "keys": [
+              "SSH_AUTH_SOCK"
+            ]
+          }
+        }
+      }
+    },
+    "primaryService": "ssh-agent",
+    "routes": [],
+    "networking": {
+      "perAppBridge": null,
+      "sharedNetworkMembership": {
+        "name": "lando_bridge_7ec42425ce178137",
+        "aliases": {
+          "ssh-agent": [
+            "ssh-agent.global.internal"
+          ]
+        }
+      }
+    },
+    "stores": [
+      {
+        "name": "lando-global-7ec42425ce178137--ssh-agent--storage--run-lando-ssh-agent-82e5cf3f",
+        "scope": "service",
+        "kind": "data"
+      }
+    ],
+    "fileSync": [],
+    "fileSyncPolicy": {
+      "reason": "absent-app-mount",
+      "services": {
+        "ssh-agent": {
+          "mode": "absent",
+          "reason": "absent-app-mount"
+        }
+      }
+    },
+    "metadata": {
+      "resolvedAt": "2026-12-30T12:28:42.882Z",
+      "source": "/tmp/opencode/global-fixtures/only-ssh-agent/data/global/.lando.yml",
+      "runtime": 4
+    },
+    "extensions": {
+      "@lando/core/ssh-agent": {
+        "mode": "sidecar"
+      },
+      "@lando/core/gpg-agent": {
+        "forward": false
+      },
+      "@lando/core/effective-tooling": {
+        "version": 2,
+        "tasks": {},
+        "internalNames": [],
+        "connectionClients": {},
+        "launcherServices": {
+          "ssh-agent": {
+            "serviceTypeId": "compose"
+          }
+        },
+        "provenance": {}
+      },
+      "@lando/core/invocation-authority": {
+        "sites": [],
+        "environmentSites": []
+      }
+    },
+    "router": {
+      "enabled": true
+    },
+    "events": {}
+  }
+}

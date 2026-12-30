@@ -1,0 +1,57 @@
+namespace lando
+
+struct GcUnavailable { message: str }
+
+fn gc_directory(path: str) -> bool needs { std.sys.Fs, state.StateHost } {
+    (try std.sys.Fs.resolve(path)) is .Ok(real) && real == path && state.own_dir(path).is_ok()
+}
+
+fn gc_engine(paths: state.Paths, provider: str, token: provider_runtime.CancelToken) -> provider_runtime.CheckedEngine
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { GcUnavailable } {
+    if provider == "lando" {
+        if purge_path_status("${paths.runtime_bin_dir}/podman") == "skipped" { fail GcUnavailable { message: "The managed runtime bundle is not installed." } }
+        return provider_runtime.managed_engine(paths, token) ?? fail GcUnavailable { message: "The managed runtime is not running or could not be verified." }
+    }
+    let env = state.Env.from_process()
+    let invalid = GcUnavailable { message: "Cannot verify the provider socket." }
+    let socket = if provider == "docker" { provider_runtime.selected_docker_socket(env) ?? fail invalid }
+        else {
+            let uid = std.os.current_euid() ?? fail invalid
+            let base = env.get_non_empty("XDG_RUNTIME_DIR") ?? "/run/user/$uid"
+            let endpoint = env.get_non_empty("LANDO_TEST_PODMAN_SOCKET") ?? env.get_non_empty("CONTAINER_HOST") ?? "$base/podman/podman.sock"
+            std.text.strip_prefix(endpoint, "unix://") ?? endpoint.clone()
+        }
+    if !std.path.is_abs(socket) || socket.contains("\0") || std.path.normalize(socket) != socket { fail invalid }
+    let runtime = provider_runtime.Runtime { dialect: if provider == "docker" { .Docker } else { .Podman },
+        socket: socket.clone(), data_root: paths.roots.user_data_root.clone(), cache_root: paths.roots.user_cache_root.clone() }
+    let name = if provider == "docker" { "Docker" } else { "Podman" }
+    provider_runtime.shared_engine(move runtime, token) ?? fail GcUnavailable { message: "The $name socket \"$socket\" is not reachable." }
+}
+
+fn gc_confirm(inv: Invocation, steps: Vec<str>, question: str) -> Option<support.Response>
+    needs { std.sys.Stdio, std.sys.Poll, std.sys.Env, std.sys.Fs, HostSignals } {
+    let id = canonical(inv.command)
+    let interactive = inv.format == "text" && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2)
+    let alternative = if id == "meta:snapshots:gc" { "or drop --prune to list them without deleting" }
+        else { "or review the list with `lando ${inv.command}` first" }
+    if interactive && ask_yes_no("${std.text.join(steps, "\n")}\n$question (y/N): ") is .Yes { return .None }
+    .Some(maintenance_error(inv, ui.TaggedError {
+        tag: "CommandConfirmationError", steps: .Some(steps.clone()),
+        message: if interactive { "Confirmation declined." } else { "This command requires confirmation, but Lando could not present the prompt." },
+        remediation: "Re-run where the prompt can be displayed, or pass --yes to skip it, $alternative.",
+        reason: .Some(if interactive { "declined" } else { "non-interactive" }),
+        extra: [("commandId", .Str(id)), ("flag", .Str("yes"))],
+    }))
+}
+
+fn gc_response(inv: Invocation, payload: str, text: str, ok: bool) -> support.Response {
+    let status: u8 = if ok { 0 } else { 1 }
+    if inv.format == "text" { return support.Response { text: text.clone(), status } }
+    let id = canonical(inv.command)
+    let error = "{\"_tag\":\"LandoCommandError\",\"message\":\"Command $id completed unsuccessfully (exit 1).\",\"remediation\":\"Inspect the command output, correct the reported problem, then retry.\",\"commandId\":\"$id\",\"exitCode\":1}"
+    let json = if ok { support.envelope(id, true, payload) }
+        else { "{\"apiVersion\":\"v4\",\"command\":\"$id\",\"ok\":false,\"result\":$payload,\"error\":$error,\"warnings\":[],\"deprecations\":[]}" }
+    if inv.format == "json" { return support.Response { text: json, status } }
+    let value = std.json.Value.parse(json) ?? return unsupported(inv)
+    support.Response { text: ui.yaml_document(value) ?? return unsupported(inv), status }
+}

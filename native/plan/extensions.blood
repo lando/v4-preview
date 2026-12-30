@@ -47,6 +47,16 @@ priv fn check_tooling_provenance(tasks: [str], provenance: Map<str, EffectiveToo
     }
 }
 
+/// What an applied record keeps. `environmentSites` tells an approval which
+/// commands read the user's environment, and a stored plan leaves it out.
+fn recorded_extensions(move extensions: Map<str, std.json.Value>) -> Map<str, std.json.Value> {
+    if extensions.get_view(INVOCATION_AUTHORITY_KEY) is .Some(authority) && authority.get_view("sites") is .Some(sites) {
+        let kept = "{\"sites\":${sites.encode()}}"
+        extensions.insert(INVOCATION_AUTHORITY_KEY.clone(), std.json.Value.parse(kept) ?? authority.to_owned())
+    }
+    extensions
+}
+
 pub fn ServicePlan.service_features(service: ServicePlan) -> Option<ServiceFeatures> fails { DecodeError } {
     extension<ServiceFeatures>(service.extensions, SERVICE_FEATURES_KEY)?
 }

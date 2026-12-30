@@ -5,6 +5,8 @@ namespace planner
 
 const WORKTREE_KEY: str = "x-lando-worktree"
 
+pub const WORKSPACE_PROXY_REASON: str = "The app is a workspace; host-proxy runLando is disabled."
+
 pub struct WorktreeIsolation {
     pub slug: str,
     pub hostnames: Vec<str>,

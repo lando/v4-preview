@@ -85,7 +85,7 @@ pub fn host_facts() -> planner.HostFacts needs { std.sys.Env, state.StateHost } 
 
 /// What planning needs to know about this host's engine. Only Docker answers questions here:
 /// Lando's own engine is always the one planning assumes.
-fn engine_facts(provider: str) -> planner.EngineFacts needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } {
+pub fn engine_facts(provider: str) -> planner.EngineFacts needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } {
     if provider != "docker" { return planner.EngineFacts {} }
     let docker = provider_runtime.ask_docker(state.Env.from_process(), .{ deadline_ms: 5000 })
     let live: Option<planner.LiveEngine> = match docker.live {

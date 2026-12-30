@@ -1,0 +1,21 @@
+{
+  "observe": {
+    "ok": true,
+    "providerId": "docker"
+  },
+  "create": {
+    "ok": false,
+    "error": {
+      "_tag": "AppPlacementError",
+      "app": {
+        "kind": "global",
+        "id": "global",
+        "root": "@@BASE@@/data/global"
+      },
+      "desiredProviderId": "lando",
+      "realizedProviderId": "docker",
+      "message": "App global runs on docker, but creation selects lando.",
+      "remediation": "From @@BASE@@/data/global, run `lando global:destroy --provider=docker --yes` before starting on lando. To keep the existing realization, select docker instead. Unset `LANDO_PROVIDER` before keeping the old provider."
+    }
+  }
+}

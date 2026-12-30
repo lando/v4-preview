@@ -1,0 +1,111 @@
+namespace landofile
+
+@derive(Copy, Eq)
+priv struct FileStamp {
+    dev: u64, inode: u64, inode_hi: u64, size: u64, modified: i64, changed: i64
+}
+
+@derive(Eq)
+priv struct FileInput {
+    path: str, resolved: str, name: FileStamp, target: FileStamp, digest: str
+}
+
+pub struct InputSnapshot {
+    priv files: Vec<FileInput> = [],
+    priv directories: Vec<(str, Vec<str>)> = [],
+    priv environment: Map<str, Option<str>> = Map.new<str, Option<str>>(),
+}
+
+pub struct InputFile {
+    pub bytes: std.bytes.Bytes,
+    pub modified_ns: i64,
+}
+
+pub fn read_snapshot_file(snapshot: InputSnapshot, path: str) -> InputFile
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    for input in snapshot.files {
+        if std.path.normalize(input.path) != std.path.normalize(path) { continue }
+        let (actual, bytes) = observe_file(input.path, input.resolved)?
+        if actual == input { return InputFile { bytes, modified_ns: actual.target.modified } }
+        break
+    }
+    fail std.sys.IoError { kind: .Invalid, path: path.clone() }
+}
+
+pub fn snapshot_environment_names(snapshot: InputSnapshot) -> Vec<str> {
+    let names = [name.clone() for name in snapshot.environment.keys_view()]
+    names.sort()
+    names
+}
+
+priv fn stamp(info: std.sys.Stat) -> FileStamp {
+    FileStamp { dev: info.dev, inode: info.inode, inode_hi: info.inode_hi, size: info.len,
+        modified: info.modified.ns, changed: info.changed.ns }
+}
+
+priv fn observe_file(path: str, resolved: str) -> (FileInput, std.bytes.Bytes)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let name = stamp(std.sys.Fs.lstat(path)?)
+    let fd = std.sys.Fs.open(resolved, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let before = std.sys.Fs.stat_fd(fd)?
+    if before.kind != .File || before.len > 1048576 {
+        fail std.sys.IoError { kind: .Invalid, path: path.clone() }
+    }
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() <= before.len {
+        let n = std.sys.Fs.read_some_max(fd, mut bytes, before.len + 1 - bytes.len())?
+        if n == 0 { break }
+    }
+    let target = stamp(before)
+    if bytes.len() != before.len || stamp(std.sys.Fs.stat_fd(fd)?) != target ||
+        stamp(std.sys.Fs.lstat(resolved)?) != target || std.sys.Fs.resolve(path)? != resolved ||
+        stamp(std.sys.Fs.lstat(path)?) != name {
+        fail std.sys.IoError { kind: .Invalid, path: path.clone() }
+    }
+    let digest = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
+    (FileInput { path: path.clone(), resolved: resolved.clone(), name, target, digest }, bytes)
+}
+
+priv fn landofile_markers(entries: Vec<std.sys.DirEntry>) -> Vec<str> {
+    let found: Vec<str> = []
+    for layer in layer_names() {
+        let stem = layer_stem(layer)
+        for name in ["$stem.yml", "$stem.ts"] {
+            if present(entries, name) { found.push(name.clone()) }
+        }
+    }
+    if present(entries, ".lando.stop") { found.push(".lando.stop") }
+    found
+}
+
+priv fn snapshot_scope(names: Vec<str>, mut snapshot: InputSnapshot) -> Scope needs { std.sys.Env } {
+    let env = json_object()
+    for name in names {
+        let value = match snapshot.environment.lookup(name.clone()) {
+            .Some(prior) => prior,
+            .None => {
+                let current = std.sys.Env.var(name)
+                snapshot.environment.insert(name.clone(), current.clone())
+                current
+            },
+        }
+        if value is .Some(text) { env = object_put(env, name, json_str(text)) }
+    }
+    Scope { env }
+}
+
+pub fn inputs_unchanged(snapshot: InputSnapshot) -> bool needs { std.sys.Fs, std.sys.Env } {
+    for directory in snapshot.directories {
+        let .Ok(entries) = try std.sys.Fs.list(directory.0) else { return false }
+        if landofile_markers(entries) != directory.1 { return false }
+    }
+    for input in snapshot.files {
+        let .Ok((actual, _)) = try observe_file(input.path, input.resolved) else { return false }
+        if actual != input { return false }
+    }
+    for name in snapshot.environment.keys_view() {
+        if snapshot.environment.lookup(name.clone()) != .Some(std.sys.Env.var(name.clone())) { return false }
+    }
+    true
+}

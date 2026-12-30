@@ -29,7 +29,7 @@
     defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal) && defined(SYS_seccomp)
 #define LANDO_SDK_WORKER 1
 
-enum { SDK_FD = 3, SDK_RESULT = 256, SDK_PACKET = 258, SDK_WALL_MS = 500 };
+enum { SDK_FD = 3, SDK_RESULT = 65534, SDK_LIMIT = 65535, SDK_PACKET = SDK_RESULT + 2, SDK_WALL_MS = 500 };
 typedef uint64_t (*sdk_guest)(const uint8_t *, size_t, uint8_t *, size_t);
 
 #define SDK_ALLOW BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)
@@ -120,7 +120,7 @@ static void sdk_child_setup(int fd, pid_t parent, struct timespec start) {
 }
 
 static void sdk_send_result(uint64_t result, uint8_t *packet) {
-    if (result > SDK_RESULT && result != 257) _exit(1);
+    if (result > SDK_LIMIT) _exit(1);
     packet[0] = (uint8_t)result;
     packet[1] = (uint8_t)(result >> 8);
     size_t bytes = result <= SDK_RESULT ? result + 2 : 2;
@@ -214,13 +214,13 @@ static uint64_t sdk_supervise(sdk_guest guest, sdk_launch launch, const uint8_t 
     if (n >= 0 && recv(channel[0], &extra, sizeof(extra), MSG_TRUNC) != 0) n = -1;
     close(channel[0]);
     if (pidfd >= 0) close(pidfd);
-    if (timed_out || (reaped == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM)) return 257;
+    if (timed_out || (reaped == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM)) return SDK_LIMIT;
     if (n < 2 || n > SDK_PACKET) return 0;
     unsigned result = packet[0] | ((unsigned)packet[1] << 8);
-    if (result == 257 && n == 2) return 257;
+    if (result == SDK_LIMIT && n == 2) return SDK_LIMIT;
     if (result > SDK_RESULT || n != (ssize_t)result + 2) return 0;
     for (unsigned i = 0; i < result; i++)
-        if (packet[i + 2] < 32 || packet[i + 2] > 126) return 0;
+        if (packet[i + 2] < 32 || packet[i + 2] == 127) return 0;
     memcpy(out, packet + 2, result);
     return result;
 }

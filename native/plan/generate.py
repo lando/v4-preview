@@ -230,7 +230,9 @@ class Generator:
         borrowed = ",\n        ".join(
             f"{name}: x.{name}" + ("" if name == "value_model" else ".clone()") for name in names
         )
-        moved = ",\n        ".join(f"{name}: x.{name}" for name in names)
+        moved = ",\n        ".join(
+            f"{name}: " + ("recorded_extensions(x.extensions)" if name == "extensions" else f"x.{name}") for name in names
+        )
         self.codecs["AppPlanBase"] = "\n\n".join([
             *(f"pub fn {name}.topology(x: {name}) -> AppPlanBase {{\n"
               f"    AppPlanBase {{\n        {borrowed},\n    }}\n}}"

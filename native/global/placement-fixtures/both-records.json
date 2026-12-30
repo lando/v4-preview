@@ -1,0 +1,28 @@
+{
+  "observe": {
+    "ok": false,
+    "error": {
+      "_tag": "AppResolveError",
+      "message": "App global has multiple applied plans on providers: lando, docker.",
+      "reason": "ambiguous",
+      "detail": "provider-resources",
+      "remediation": "From @@BASE@@/data/global, remove each unwanted realization explicitly: `lando global:destroy --provider=lando --yes`; `lando global:destroy --provider=docker --yes`. Then retry."
+    }
+  },
+  "create": {
+    "ok": false,
+    "error": {
+      "_tag": "GlobalAppError",
+      "message": "Unable to resolve global app placement.",
+      "operation": "placement",
+      "remediation": "From @@BASE@@/data/global, remove each unwanted realization explicitly: `lando global:destroy --provider=lando --yes`; `lando global:destroy --provider=docker --yes`. Then retry.",
+      "cause": {
+        "_tag": "AppResolveError",
+        "message": "App global has multiple applied plans on providers: lando, docker.",
+        "reason": "ambiguous",
+        "detail": "provider-resources",
+        "remediation": "From @@BASE@@/data/global, remove each unwanted realization explicitly: `lando global:destroy --provider=lando --yes`; `lando global:destroy --provider=docker --yes`. Then retry."
+      }
+    }
+  }
+}

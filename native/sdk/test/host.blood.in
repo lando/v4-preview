@@ -1,8 +1,0 @@
-namespace lando
-
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
-    let response = dispatch(std.os.args())
-    let terminal = ui.committer()
-    let channel: ui.Channel = if response.stderr { .Stderr } else { .Stdout }
-    terminal.commit([ui.line(channel, response.text)], response.status)
-}

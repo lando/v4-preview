@@ -12,9 +12,12 @@ from pathlib import Path
 
 from toolchain import HERE, build, check_version, compiler, host, verify
 
-# Sole LockedDep: anomalyco/blood 5e39bf1df33b6f948a10ad29dc8060682bf0233d, pkg/yaml.
-CONFIG_SHA256 = "2484c385a694b82ab534c31e3704b931111aaef499db98f290f64b6cb37a6e9c"
-LOCK_SHA256 = "edbb289a17b683818d7d1a02a7dfe43f0d701024471cefd50783e3323d1e668b"
+# pkg/yaml and pkg/tar at anomalyco/blood 5e39bf1df33b6f948a10ad29dc8060682bf0233d.
+LOCK_SHA256 = "1741d815859e153d3c7a15524347546ef31ab1ef9eec97dbfcd9dc2e7186d948"
+FETCH_MEMBERS = (
+    (".local/config", "746e44cb06d19e33a51f69231e9a164450787babf0c99d586a87a62eaef5f7fd"),
+    ("sdk", "2d852df73f534f709376b5e6996317806746fa99843c92b287f608faba147ebd"),
+)
 COMPLETION = b"lando-completion 1 none\nstart\tStart the current Lando app.\n"
 STAMP = "4.0.0-dev+native"
 VERSION_HELP = (
@@ -65,15 +68,19 @@ def runtime_env(root):
     return env
 
 
-def fetch_yaml(workspace, cache):
-    lock = workspace / "package.lock"
-    verify(lock, LOCK_SHA256)
-    # Only the reviewed standalone manifest is visible to the online resolver.
-    source = workspace.parent / "yaml fetch"
+def fetch_packages(workspace: Path, cache: Path) -> None:
+    """Expose only the two reviewed member manifests and lock to the online resolver."""
+    source = workspace.parent / "package fetch"
     source.mkdir()
-    for name, digest in (("package.blood", CONFIG_SHA256), ("package.lock", LOCK_SHA256)):
-        dest = source / name
-        dest.write_bytes((workspace / "config" / name).read_bytes())
+    (source / "package.lock").write_bytes((workspace / "package.lock").read_bytes())
+    verify(source / "package.lock", LOCK_SHA256)
+    verify(workspace / "config/package.blood", "2484c385a694b82ab534c31e3704b931111aaef499db98f290f64b6cb37a6e9c")
+    verify(workspace / "config/package.lock", "edbb289a17b683818d7d1a02a7dfe43f0d701024471cefd50783e3323d1e668b")
+    (source / "workspace.blood").write_bytes(b'Workspace { toolchain: "0.0.26", members: ["config", "sdk"] }\n')
+    for member, digest in FETCH_MEMBERS:
+        dest = source / Path(member).name / "package.blood"
+        dest.parent.mkdir()
+        dest.write_bytes((workspace / member / "package.blood").read_bytes())
         verify(dest, digest)
     cache.mkdir()
     target = host()
@@ -139,7 +146,7 @@ def run(inspect_binary=None):
         root = Path(tmp).resolve()
         workspace = prepare(root / "source")
         cache = root / "verified packages"
-        fetch_yaml(workspace, cache)
+        fetch_packages(workspace, cache)
         binary = build(workspace, "lando.main", host(), root / "installed CLI", pkg_cache=cache)
         cwd = root / "empty app"
         cwd.mkdir()

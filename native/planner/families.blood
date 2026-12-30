@@ -21,17 +21,17 @@ pub fn family_for(reference: str) -> Option<Family> {
     .None
 }
 
-pub fn resolve_family(ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
-    let reference = service_reference(config.clone())
-    let .Some(family) = family_for(reference) else {
-        return .Err(Issue {
-            tag: "Unsupported", path: ["services", draft.name.clone(), "type"],
-            message: "Unsupported service type ${reference}.",
-            remediation: "Install the plugin that provides ${reference}.",
-        })
-    }
+// The catalog is load-scoped. No registration can replace a bundled family.
+pub fn selected_family(reference: str, installed: Map<str, Family>) -> Option<Family> {
+    if family_for(reference) is .Some(family) { return .Some(family) }
+    installed.lookup(reference)
+}
+
+pub fn resolve_family(ctx: PlannerContext, family: Family, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let reference = service_reference(draft.config)
     settle_image_identity(mut draft, reference)
     let resolve = family.resolve
+    let config = draft.config.clone()
     if resolve(ctx, config, mut draft) is .Err(issue) { return .Err(issue.clone()) }
     .Ok(())
 }

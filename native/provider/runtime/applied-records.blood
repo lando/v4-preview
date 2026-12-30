@@ -6,12 +6,28 @@ fn provider_plugin(provider: str) -> str fails { Failure } {
     match provider {
         "lando" => "@lando/provider-lando",
         "docker" => "@lando/provider-docker",
+        "podman" => "@lando/provider-podman",
         _ => fail Failure.Unsupported { feature: "Applied records for provider ${provider}".clone() },
     }
 }
 
 fn state_failure(operation: str, error: state.StoreError) -> Failure {
     Failure.State { operation: operation.clone(), message: error.message.clone(), remediation: error.remediation.clone() }
+}
+
+// container-runtime/src/applied-state-read.ts unreadableAppliedStateError.
+fn unreadable_record(provider: str, id: str, error: state.StoreError) -> Failure {
+    let detail = " Found an unreadable version, expected v${state.APPLIED_PLAN_VERSION}; invalid at envelope."
+    let shared = provider == "podman"
+    let recovery = if id == "global" { "`lando global:destroy --yes`" } else { "`lando destroy --keep-data`" }
+    Failure.State {
+        operation: "applied-plan.read",
+        message: "The applied provider state file \"${error.path}\" is unreadable; refusing to mutate runtime resources.$detail${
+            if shared { " This file contains state for several apps; no app in this record can be safely mutated." } else { "" }}",
+        remediation: "Restore \"${error.path}\" from backup; or, accepting that unflushed accelerated sync changes may be lost, move it aside and rerun $recovery, which then cleans up by ownership labels.${
+            if shared { " Moving this file aside affects every app in the record." } else { "" }}",
+        detail,
+    }
 }
 
 fn invalid_record(operation: str) -> Failure {
@@ -26,7 +42,16 @@ fn applied_bucket(paths: state.Paths, provider: str, id: str) -> state.Bucket fa
     if id.is_empty() || id == "." || id == ".." || id.contains("/") || id.contains("\\") {
         fail invalid_record("applied-plan.path")
     }
+    if provider == "podman" { return state.applied_plans_record_bucket(paths, provider_plugin(provider)?) }
     state.applied_plan_bucket(paths, provider_plugin(provider)?, id)
+}
+
+// Shared Podman stores every app in one v28 record; Docker and managed
+// Podman each have a file per app. Mutations must preserve sibling entries.
+fn applied_slot(value: state.Json, provider: str, id: str) -> Option<state.Json> fails { Failure } {
+    if provider != "podman" { return .Some(value.clone()) }
+    if !(value is .Obj(_)) { fail invalid_record("applied-plan.record") }
+    value.get(id)
 }
 
 pub fn read_applied_plan(paths: state.Paths, provider: str, id: str) -> Option<plan.AppliedAppPlan>
@@ -34,9 +59,11 @@ pub fn read_applied_plan(paths: state.Paths, provider: str, id: str) -> Option<p
     let value = match applied_bucket(paths, provider, id)?.read() {
         .Ok(.Some(found)) => found,
         .Ok(.None) => return .None,
+        .Err(error) if error.reason == "decode" => fail unreadable_record(provider, id, error),
         .Err(error) => fail state_failure("applied-plan.read", error),
     }
-    .Some(decode_applied_record(value, provider, id, paths)?)
+    let slot = applied_slot(value, provider, id)? ?? return .None
+    .Some(decode_applied_record(slot, provider, id, paths)?)
 }
 
 fn decode_applied_record(value: state.Json, provider: str, id: str, paths: state.Paths) -> plan.AppliedAppPlan fails { Failure } {
@@ -57,6 +84,16 @@ pub fn list_applied(paths: state.Paths, provider: str) -> Vec<plan.AppliedAppPla
     let base = state.plugin_state_root(paths, provider_plugin(provider)?)
     let dir = std.path.join(base, "applied-plans")
     let records = Vec.new<plan.AppliedAppPlan>()
+    if provider == "podman" {
+        if (try std.sys.Fs.lstat("$base/applied-plans.json")) is .Err(error) && error.kind == .NotFound { return records }
+        let bucket = state.applied_plans_record_bucket(paths, provider_plugin(provider)?)
+        let .Ok(.Some(.Obj(fields))) = bucket.read() else { fail invalid_record("applied-plan.record") }
+        for field in fields {
+            let _valid = applied_bucket(paths, provider, field.key)?
+            records.push(decode_applied_record(field.value, provider, field.key, paths)?)
+        }
+        return records
+    }
     let entries = std.sys.Fs.list(dir) catch {
         std.sys.IoError { kind: .NotFound, .. } => return records,
         _ => fail Failure.Io { operation: "applied-plan.list", path: dir.clone() },
@@ -151,13 +188,21 @@ fn persist_applied(locked: state.AppMutation, applied: plan.AppliedAppPlan)
     let bucket = applied_bucket(paths, applied.provider, applied.id)?
     let failure: Option<Failure> = .None
     let settled = bucket.mutate { current =>
-        if current is .Some(raw) {
+        let previous = current.clone() ?? state.Json.Obj([])
+        let slot: Option<state.Json> = if current.is_some() {
+            applied_slot(previous, applied.provider, applied.id) catch {
+                error => { failure = .Some(error); return state.Change.Keep },
+            }
+        } else { .None }
+        if slot is .Some(raw) {
             match try check_applied_slot(locked, raw, applied.provider, applied.id) {
                 .Ok(_) => {},
                 .Err(error) => { failure = .Some(error); return state.Change.Keep },
             }
         }
-        if current == .Some(value.clone()) { .Keep } else { .Set(value.clone()) }
+        if slot == .Some(value.clone()) { .Keep }
+        else if applied.provider == "podman" { .Set(previous.put_path([applied.id.clone()], value)) }
+        else { .Set(value.clone()) }
     }
     if failure is .Some(error) { fail error }
     if settled is .Err(error) { fail state_failure("applied-plan.write", error) }
@@ -173,9 +218,18 @@ fn retire_applied(locked: state.AppMutation, plan: plan.AppPlanBase)
     let bucket = applied_bucket(locked.installation(), plan.provider, plan.id)?
     let failure: Option<Failure> = .None
     let settled = bucket.mutate { current =>
-        let raw = current ?? return state.Change.Keep
+        let source = current ?? return state.Change.Keep
+        let raw = match try applied_slot(source, plan.provider, plan.id) {
+            .Ok(.Some(value)) => value,
+            .Ok(.None) => return state.Change.Keep,
+            .Err(error) => { failure = .Some(error); return state.Change.Keep },
+        }
         match try check_applied_slot(locked, raw, plan.provider, plan.id) {
-            .Ok(_) => state.Change.Remove,
+            .Ok(_) => {
+                if plan.provider == "podman" && source is .Obj(fields) && fields.len() > 1 {
+                    state.Change.Set(source.remove_path([plan.id.clone()]))
+                } else { state.Change.Remove }
+            },
             .Err(error) => { failure = .Some(error); state.Change.Keep },
         }
     }

@@ -66,7 +66,11 @@ fn AppSession.require_approval(session: AppSession, command: str, consent: Conse
     }
     // Read again under the store's lock: the question can take any time.
     let saved = trust.approve_project(session.paths, intent, { =>
-        match try load_project(command, session.root, session.paths) {
+        if landofile.object_get(session.project.document.document, "x-lando-plugins").is_some() {
+            let current = session.project.refresh() ?? return .None
+            return (try approval_request(session.pin, current, mode)).ok()
+        }
+        match try load_project(command, session.pin, session.paths) {
             .Ok(current) => (try approval_request(session.pin, current, mode)).ok(),
             .Err(_) => .None,
         }

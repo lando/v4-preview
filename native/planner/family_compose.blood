@@ -3,15 +3,20 @@ namespace planner
 @derive(Eq)
 enum ComposeQuote { Open, Single, Double, Back, Substitution }
 
+pub struct SplitComposeCommand {
+    pub argv: Vec<str>,
+    pub truncated: bool,
+}
+
 // Splits text the way Compose does: quotes and backslashes group a word, a
 // command substitution keeps its text, and an unquoted shell operator ends it all.
-fn split_compose_command(text: str) -> Option<Vec<str>> {
+pub fn split_compose_command(text: str) -> Option<SplitComposeCommand> {
     let words: Vec<str> = []
     let word: Vec<u8> = []
     let started = false
     let escaped = false
     let quote = ComposeQuote.Open
-    for i in 0..text.len() {
+    let truncated = for i in 0..text.len() {
         let c = text.byte(i)
         if escaped { word.push(c); started = true; escaped = false; continue }
         if c == '\\' && quote != .Single { escaped = true; continue }
@@ -30,22 +35,22 @@ fn split_compose_command(text: str) -> Option<Vec<str>> {
             (.Open, ';' | '&' | '|' | '<' | '>') => {
                 // A digit before `>` names a file descriptor.
                 if c == '>' && !word.is_empty() && std.text.is_ascii_digit(word[0]) { started = false }
-                break
+                break true
             },
             _ => {},
         }
         word.push(c)
         started = true
-    }
+    } else { false }
     if escaped || quote != .Open { return .None }
     if started { words.push(std.text.from_utf8_lossy(word)) }
-    .Some(words)
+    .Some(SplitComposeCommand { argv: words, truncated })
 }
 
 fn compose_command_from_value(value: Option<std.json.Value>) -> Option<plan.CommandSpec> {
     let .Some(raw) = value else { return .None }
     match raw {
-        .Str { value: text } => { let words = split_compose_command(text)?; .Some(.Argv { value: words }) },
+        .Str { value: text } => { let split = split_compose_command(text)?; .Some(.Argv { value: split.argv }) },
         .List { items } => {
             let argv = Vec.new<str>()
             for item in items.view_of() {

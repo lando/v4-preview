@@ -1,9 +1,9 @@
 namespace lando
 
-@derive(std.Json)
+@derive(Copy, std.Json)
 struct TranslatePosition { line: u64, column: u64 }
 
-@derive(std.Json)
+@derive(Copy, std.Json)
 struct TranslateSpan { start: TranslatePosition, end: TranslatePosition }
 
 @derive(std.Json)
@@ -14,33 +14,106 @@ struct TranslateDiagnostic {
     span: TranslateSpan,
     message: str,
     remediation: str,
+    @std.Json(omit_empty) compatibility: Option<LegacyPhpCompatibility> = .None,
 }
 
-fn legacy_root_span(text: str, key: str) -> Option<TranslateSpan> {
-    let start: Option<u64> = .None
-    let end = TranslatePosition { line: 0, column: 0 }
-    let lines = text.lines()
-    for i in 0..lines.len() {
-        let line = lines[i].trim_end()
-        if start.is_none() {
-            if !line.starts_with("$key:") { continue }
-            start = .Some(i + 1)
-        } else if line.is_empty() { continue }
-        else if !line.starts_with(" ") { break }
-        end = TranslatePosition { line: i + 1, column: std.utf16.utf8_to_utf16(line).len() + 1 }
+fn legacy_span(range: config.SourceRange) -> TranslateSpan {
+    TranslateSpan {
+        start: TranslatePosition { line: range.start.line, column: range.start.column },
+        end: TranslatePosition { line: range.end.line, column: range.end.column },
     }
-    let .Some(line) = start else { return .None }
-    .Some(TranslateSpan { start: TranslatePosition { line, column: 1 }, end })
 }
 
-fn dropped_plugin_setting(source: landofile.TranslationSource, key: str) -> Option<TranslateDiagnostic> {
-    let .Some(span) = legacy_root_span(source.text, key) else { return .None }
+fn dropped_plugin_setting(file: str, key: str, range: config.SourceRange) -> TranslateDiagnostic {
     let setting = if key == "plugins" { "plugin pins" } else { "plugin directories" }
-    .Some(TranslateDiagnostic {
-        kind: "dropped", sourceId: source.name.clone(), keyPath: [key.clone()], span,
+    TranslateDiagnostic {
+        kind: "dropped", sourceId: file.clone(), keyPath: [key.clone()], span: legacy_span(range),
         message: "Per-app Lando 3 $setting have no Lando 4 target.",
         remediation: "Install the Lando 4 equivalent of each plugin by hand; Lando 4 does not load plugins from the Landofile.",
-    })
+    }
+}
+
+fn all_comments_dropped(comments: Vec<config.SourceRange>, dropped: Vec<config.SourceRange>) -> bool {
+    let owned = Set.new<u64>()
+    for range in dropped {
+        let above = range.start.line
+        for i in 0..comments.len() {
+            let index = comments.len() - 1 - i
+            let comment = comments[index]
+            let line = comment.start.line
+            if comment.start.offset > range.start.offset && line <= range.end.line && range.start.column == 1 {
+                owned.insert(index)
+            } else if line + 1 == above && comment.start.column == range.start.column {
+                owned.insert(index)
+                above = line
+            }
+        }
+    }
+    owned.len() == comments.len()
+}
+
+fn order_legacy_diagnostics(left: TranslateDiagnostic, right: TranslateDiagnostic) -> Ordering {
+    let l = left.span.start
+    let r = right.span.start
+    if l.line != r.line { return l.line.cmp(r.line) }
+    if l.column != r.column { return l.column.cmp(r.column) }
+    std.text.join(left.keyPath, ".").cmp(std.text.join(right.keyPath, "."))
+}
+
+fn public_translation_diagnostics(entries: Vec<TranslateDiagnostic>, redactor: ui.Redactor) -> Vec<TranslateDiagnostic> {
+    entries.map { entry => TranslateDiagnostic {
+        kind: entry.kind.clone(), sourceId: redactor.text(entry.sourceId),
+        keyPath: entry.keyPath.map { key => redactor.text(key) }, span: entry.span,
+        message: redactor.text(entry.message), remediation: redactor.text(entry.remediation),
+        compatibility: entry.compatibility.clone().map { move review => LegacyPhpCompatibility {
+            _tag: review._tag.clone(), service: redactor.text(review.service), phpVersion: review.phpVersion.clone(),
+            configured: review.configured.clone(), missing: review.missing.clone(), uncertain: review.uncertain.clone(),
+            unavailable: review.unavailable.clone(), appendSelector: review.appendSelector.map { move path => redactor.text(path) },
+        } },
+    } }
+}
+
+priv struct DiagnosticSiblings {
+    diagnostic: TranslateDiagnostic,
+    parent: Vec<str>,
+    leaves: Vec<str>,
+    entries: Vec<TranslateDiagnostic>,
+}
+
+@derive(std.Json)
+priv struct DiagnosticGroupKey {
+    source: str,
+    parent: Option<Vec<str>>,
+    message: str,
+    remediation: str,
+}
+
+priv fn sibling_notes(entries: Vec<TranslateDiagnostic>, kind: str) -> Vec<DiagnosticSiblings> {
+    let groups: Vec<DiagnosticSiblings> = []
+    let indexed = Map.new<str, u64>()
+    for diagnostic in entries {
+        if diagnostic.kind != kind { continue }
+        let length = diagnostic.keyPath.len()
+        let parent: Vec<str> = if length == 0 { [] } else { diagnostic.keyPath.slice(0, length - 1) }
+        let location: Option<Vec<str>> = if length == 0 { .None } else { .Some(parent.clone()) }
+        let group = if diagnostic.compatibility is .Some(review) { legacy_php_review_key(review) }
+        else { std.json.encode(DiagnosticGroupKey {
+            source: diagnostic.sourceId.clone(), parent: location,
+            message: diagnostic.message.clone(), remediation: diagnostic.remediation.clone(),
+        }) }
+        let index = indexed.get(group) ?? groups.len()
+        let leaf = diagnostic.keyPath.get_cloned(if length == 0 { 0 } else { length - 1 })
+        if index == groups.len() {
+            indexed.insert(group, index)
+            let leaves: Vec<str> = []
+            if leaf is .Some(name) { leaves.push(name) }
+            groups.push(DiagnosticSiblings { diagnostic: diagnostic.clone(), parent, leaves, entries: [diagnostic.clone()] })
+        } else if leaf is .Some(name) {
+            groups[index].leaves.push(name)
+            groups[index].entries.push(diagnostic.clone())
+        }
+    }
+    groups
 }
 
 fn legacy_diagnostics_text(diagnostics: Vec<TranslateDiagnostic>) -> str {
@@ -51,11 +124,19 @@ fn legacy_diagnostics_text(diagnostics: Vec<TranslateDiagnostic>) -> str {
         ("unsupported", "!"), ("non-portable", "~"), ("needs-review", "?"),
         ("dropped", "-"), ("rewritten", "~"), ("generated", "+"),
     ] {
-        let count = 0u64
-        for item in diagnostics {
-            if item.kind != kind { continue }
-            count += 1
-            let location = "${item.sourceId}:${std.text.join(item.keyPath, ".")}"
+        let count = (diagnostics.filter { item => item.kind == kind }).len()
+        for group in sibling_notes(diagnostics, kind) {
+            let item = group.diagnostic
+            if item.compatibility.is_some() {
+                body.push(legacy_php_review_text(group.entries))
+                continue
+            }
+            let path = if group.leaves.len() > 1 {
+                let segments = group.parent.clone()
+                segments.push("{${std.text.join(group.leaves, ", ")}}")
+                std.text.join(segments, ".")
+            } else { std.text.join(item.keyPath, ".") }
+            let location = "${item.sourceId}:$path"
             body.push("\n# $glyph [$kind] ${item.message} ($location)")
             if kind != "rewritten" && kind != "generated" && !item.remediation.is_empty() {
                 body.push("\n#   Next: ${item.remediation}")

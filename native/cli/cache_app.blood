@@ -1,0 +1,244 @@
+namespace lando
+
+struct CacheApp {
+    document: landofile.LoadScoped,
+    sources: Vec<landofile.AuthoredSource>,
+    snapshot: landofile.InputSnapshot,
+}
+
+fn loaded_cache_app(start: str, paths: state.Paths) -> landofile.LoadReport needs { std.sys.Fs, std.sys.Env, state.StateHost } {
+    landofile.load(.FromDirectory { start: start.clone(),
+        excluded: [paths.global_app_root.clone(), paths.scratch_dir.clone()] })
+}
+
+fn cache_inputs(app: CacheApp, data_name: str) -> Result<cache.SourceInputs, ()> needs { std.sys.Fs, std.sys.Env } {
+    let paths = Vec.new<str>()
+    for dependency in app.document.dependencies {
+        if dependency is .Include { source, .. } {
+            if source.starts_with("local:") {
+                let path = source[6..].clone()
+                if !paths.contains(path) { paths.push(path) }
+            }
+        }
+    }
+    paths.sort()
+    let observed: Option<cache.SourceInputs> = try cache.observe_sources(app.document.root, data_name, app.sources, paths, app.snapshot)
+    if observed is .Some(inputs) {
+        .Ok(inputs)
+    } else { .Err(()) }
+}
+
+priv fn cache_refusal(id: str, inv: Invocation, detail: str) -> support.Response needs { std.sys.Fs, std.sys.Env } {
+    cli_failure(id, inv, cli_report(id, ui.Failure { code: "NativeUnsupportedError", body: detail.clone(),
+        remediation: "Use a supported Landofile and retry `lando app:cache:refresh`." }), 2)
+}
+
+priv fn cache_plan(app: CacheApp, paths: state.Paths, data_name: str, now: std.time.Timestamp,
+    files: Map<str, planner.FileFact>) -> Result<plan.AppPlanBase, planner.Issue> needs { std.sys.Env } {
+    let os = match paths.host { .Linux | .Wsl => "linux", .Darwin => "darwin", .Win32 => "win32" }
+    let facts = planner.HostFacts {
+        os, home: std.sys.Env.var("HOME") ?? "", user: std.sys.Env.var("USER") ?? "",
+        uid: "${std.os.current_euid() ?? 1000}", gid: "${std.os.current_egid() ?? 1000}",
+        arch: if std.os.host_arch() is .Some(.Aarch64) { "arm64" } else { "x64" },
+    }
+    try planner.plan_app(app.document, move facts,
+        move planner.PlanConfig { data_root: paths.roots.user_data_root.clone(),
+            data_name: data_name.clone(), resolved_at: std.time.format_rfc3339(now), files: files.clone() })
+}
+
+// The command index can only watch these two, so an app that is planned from
+// other files as well has none.
+const WATCHED_FILES: [str; 2] = ["package.json", ".yarnrc.yml"]
+
+priv fn cache_project_facts(app: CacheApp) -> Option<Map<str, planner.FileFact>> needs { std.sys.Fs, std.sys.Env } {
+    let .Ok(document) = planner.project_document(app.document) else { return .Some(Map.new<str, planner.FileFact>()) }
+    let files = planner.observe_files(app.document.root, std.sys.Env.var("HOME") ?? "", document)
+    for path in files.keys_view() { if !WATCHED_FILES.to_vec().contains(path) { return .None } }
+    .Some(files)
+}
+
+priv fn cache_service_rows(topology: plan.AppPlanBase, names: Vec<str>) -> std.json.Value {
+    let rows = std.buf.new<std.json.Value>()
+    for name in names {
+        let .Some(service) = topology.services.lookup(name.clone()) else { continue }
+        let row = std.json.object()
+        row.push("service", .Str(name.clone()))
+        row.push("type", .Str(service.r#type.clone()))
+        if service.artifact is .Some(artifact) {
+            let shape = std.json.object()
+            match artifact {
+                .Ref { value } => {
+                    shape.push("kind", .Str("ref"))
+                    shape.push("ref", .Str(value.r#ref.clone()))
+                    if value.digest is .Some(digest) { shape.push("digest", .Str(digest.clone())) }
+                },
+                .Build { value } => {
+                    shape.push("kind", .Str("build"))
+                    if value.content_hash is .Some(digest) { shape.push("contentHash", .Str(digest.clone())) }
+                },
+                .InlineBuild { value } => {
+                    shape.push("kind", .Str("build"))
+                    if value.content_hash is .Some(digest) { shape.push("contentHash", .Str(digest.clone())) }
+                },
+            }
+            row.push("artifact", shape.finish())
+        }
+        rows.push(row.finish())
+    }
+    .List(rows)
+}
+
+priv fn cache_task_entries(topology: plan.AppPlanBase, names: Vec<str>, redact: ui.Redactor) -> Result<Vec<cache.Entry>, str> {
+    let .Some(effective) = topology.extensions.lookup("@lando/core/effective-tooling") else { return .Err("effective tooling") }
+    let tasks = effective.get("tasks") ?? .Null
+    let task_names = landofile.object_keys(tasks)
+    task_names.sort()
+    let entries: Vec<cache.Entry> = []
+    for name in task_names {
+        let task = tasks.get(name) ?? .Null
+        if (task.get("flags") ?? .Null) != .Null || (task.get("disabled") ?? .Null) == .Bool(true) {
+            return .Err(name.clone())
+        }
+        let service = (task.get("service") ?? .Null).as_str() ?? ""
+        if !service.is_empty() && !names.contains(service) { return .Err(name.clone()) }
+        let wrapper = (task.get("wrapper") ?? .Null) == .Bool(true)
+        let .Ok(command) = try task.get("cmd") else { return .Err(name.clone()) }
+        let program = cache.run_program(command, wrapper)
+        entries.push(cache.Entry { id: "app:$name", service, wrapper, program,
+            summary: redact.text((task.get("description") ?? task.get("summary") ?? .Null).as_str() ?? ""),
+            revision: cache.no_input_revision() })
+    }
+    .Ok(entries)
+}
+
+fn recorded_cache_name(paths: state.Paths, app: CacheApp) -> Result<str, ()>
+    needs { state.StateHost, std.sys.Fs, std.sys.Clock } {
+    let owner = planner.app_identity_key("owner", app.document.root)
+    match state.read_app_data_identity(paths, owner) {
+        .Ok(.None) => .Ok((app.document.document.get("name") ?? .Null).as_str() ?? ""),
+        .Ok(.Some(row)) => if row.get("name") is .Some(.Str(name)) { .Ok(name.clone()) } else { .Err(()) },
+        .Err(_) => .Err(()),
+    }
+}
+
+priv fn cache_authorized(paths: state.Paths, app: CacheApp, names: Vec<str>) -> Option<ui.Redactor>
+    needs { state.StateHost, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    let present = Set.new<str>()
+    let reads: Vec<trust.EnvironmentRead> = []
+    let tokens: Vec<str> = []
+    for name in names {
+        if std.sys.Env.var(name) is .Some(value) {
+            let _ = present.insert(name.clone())
+            tokens.push(value)
+            reads.push(trust.EnvironmentRead { name: name.clone(), item: trust.ApprovalItem {
+                kind: "environment", file: app.document.entry_file.clone(),
+            } })
+        }
+    }
+    let grants = trust.environment_grants(present, reads)
+    if !grants.is_empty() {
+        let .Ok(root) = trust.observe_project_root(app.document.root) else { return .None }
+        if !(trust.check_project(paths, trust.ProjectRequest { root, grants, mode: .Check }) is .Allowed) { return .None }
+    }
+    .Some(ui.redactor(tokens))
+}
+
+layer CommandCacheDirectories: cache.CacheDirectories needs { CompletionSymbols, std.sys.Fs } {
+    fn prepare(directory: str) -> bool {
+        if CompletionSymbols.directory(directory, 1) != 1 && CompletionSymbols.directory(directory, 0) != 1 {
+            return false
+        }
+        if (try std.sys.Fs.make_dir_all(directory)).is_err() { return false }
+        CompletionSymbols.directory(directory, 0) == 1
+    }
+    fn slot_safe(directory: str) -> bool { CompletionSymbols.cache_slot_safe(directory) == 1 }
+}
+
+fn refresh_app_cache(inv: Invocation) -> support.Response
+    needs { CompletionSymbols, state.StateHost, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    let id = "app:cache:refresh"
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    if !inv.rest.is_empty() { return not_implemented(id, inv) }
+    let paths = match installation_paths(["userCacheRoot", "userDataRoot"]) {
+        .Ok(paths) => paths,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let .Ok(start) = try std.sys.Fs.resolve(".") else { return not_implemented(id, inv) }
+    let report = loaded_cache_app(start, paths)
+    let .Ready(document) = report.outcome else {
+        let root = match config_app_root(id, inv, paths) { .Ok(root) => root, .Err(error) => return error }
+        if report.issues.get_view(0) is .Some(issue) { return app_load_failure(id, inv, root, as_load_error(issue)) }
+        return cache_refusal(id, inv, "The Landofile could not be loaded for cache refresh.")
+    }
+    let root = document.root.clone()
+    let .Some(snapshot) = report.input_snapshot else { return not_implemented(id, inv) }
+    let app = CacheApp { document, sources: report.authored_sources, snapshot }
+    if (app.document.document.get("lando") ?? .Null) != .Null {
+        return cache_refusal(id, inv, "The Landofile's lando version constraint is not supported by native cache refresh.")
+    }
+    let .Ok(data_name) = recorded_cache_name(paths, app) else {
+        return cache_refusal(id, inv, "App data identity could not be read.")
+    }
+    let .Ok(source) = cache_inputs(app, data_name) else {
+        return cache_refusal(id, inv, "Landofile inputs changed before cache refresh.")
+    }
+    let .Some(redact) = cache_authorized(paths, app, source.environment_names) else {
+        return cache_refusal(id, inv, "Cache refresh needs project approval to read the host environment.")
+    }
+    match try std.sys.Fs.lstat(std.path.join(root, ".lando/scripts")) {
+        .Err(error) => if !(error.kind is .NotFound) { return cache_refusal(id, inv, "App command scripts could not be inspected.") },
+        .Ok(_) => return cache_refusal(id, inv, "App command script indexing is not implemented by native cache refresh."),
+    }
+    let .Some(facts) = cache_project_facts(app) else {
+        return cache_refusal(id, inv, "The app is planned from files that native cache refresh cannot watch.")
+    }
+    let now = std.sys.Clock.wall()
+    let topology = match cache_plan(app, paths, data_name, now, facts) {
+        .Ok(planned) => planned,
+        .Err(issue) => return cli_failure(id, inv, cli_report(id, ui.Failure {
+            code: if issue.tag == "Unsupported" { "NativeUnsupportedError" } else { issue.tag.clone() },
+            body: redact.text(issue.message), remediation: redact.text(issue.remediation),
+        }), if issue.tag == "Unsupported" { 2 } else { 1 }),
+    }
+    let names = [name.clone() for name in topology.services.keys_view()]
+    names.sort()
+    let entries = match cache_task_entries(topology, names, redact) {
+        .Ok(entries) => entries,
+        .Err(task) => return cache_refusal(id, inv, "Effective tooling task ${redact.text(task)} cannot yet be encoded in the command index."),
+    }
+    let project_files: Vec<cache.ProjectFile> = []
+    for name in names {
+        if topology.services.lookup(name.clone()) is .Some(service) && service.r#type.starts_with("node:") {
+            for path in WATCHED_FILES {
+                let fact = facts.lookup(path.clone()) ?? planner.FileFact {}
+                project_files.push(cache.ProjectFile { path: path.clone(),
+                    digest: if fact.present { .Some(fact.sha256.clone()) } else { .None },
+                    size: fact.text.len().to_u32() })
+            }
+            break
+        }
+    }
+    let payload = cache.Payload { version: version(), name: topology.name.clone(), services: names.clone(),
+        file: source.file.clone(), content: source.content.clone(), environment_names: source.environment_names.clone(),
+        environment_hash: source.environment_hash.clone(), includes: source.includes.clone(), project_files,
+        modified: source.modified, size: source.size, tooling: cache.tooling_fingerprint(app.document.document),
+        fingerprint: cache.entries_hash(entries), generated: (now.ns / 1000000).to_f64(), entries }
+    let published = provide { CommandCacheDirectories } {
+        cache.publish(paths.roots.user_cache_root, root, payload, source, app.snapshot)
+    }
+    let path = match published {
+        .Ok(path) => path,
+        .Err(.Changed) => return cache_refusal(id, inv, "Landofile inputs changed before cache publication."),
+        .Err(.Io) => return cache_refusal(id, inv, "The app command cache could not be published safely."),
+    }
+    let n = payload.entries.len()
+    let result = std.json.object()
+    result.push("app", .Str(payload.name.clone()))
+    result.push("commandsCompiled", std.json.Value.from_u64(n))
+    result.push("appCommandCachePath", .Str(path.clone()))
+    result.push("services", cache_service_rows(topology, names))
+    result.push("unavailableTasks", landofile.json_list())
+    let word = if n == 1 { "command" } else { "commands" }
+    safe_config_result(id, inv, result.finish(), "refreshed: ${payload.name} ($n $word)")
+}

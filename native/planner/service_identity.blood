@@ -112,6 +112,7 @@ fn resolve_project_user(ctx: PlannerContext, draft: ServiceDraft) -> std.Result<
     if draft.config.project_user is .Some(.Str { value }) {
         candidate = .Some(authored_project_user(draft, value)?)
     }
+    if ctx.global { return .Ok(no_project_user(.NotApplicable, explicit, "The project user applies only to user apps.")) }
     if draft.app_mount is .None {
         return .Ok(no_project_user(.NotApplicable, explicit,
             "The service does not mount the app source, so it has no host content to own."))

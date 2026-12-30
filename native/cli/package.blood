@@ -3,15 +3,19 @@ Package {
     entry: "lando.main"
     caps: [.Stdio, .Env, .Fs, .Tty, .Clock, .Process, .Net, .Random]
     ffi: Ffi {
-        symbols: ["lando_environment_names_v1", "lando_admit", "lando_source", "lando_directory", "lando_tooling", "lando_generation_status", "lando_static_cache_create", "lando_installed_read_v1", "lando_worktree_v1", "lando_worktree_source_v1", "lando_doctor_open", "lando_doctor_check", "lando_doctor_close", "lando_doctor_clock", "lando_sdk_evaluator_v1", "lando_sdk_evaluate_v1", "lando_start_state_v1", "lando_sdk_worker_v1", "lando_edit_observe_v1", "lando_edit_commit_v1", "lando_install_signals", "lando_take_signal", "lando_cancel_fd", "lando_prompt_input_v1"]
+        symbols: ["lando_environment_names_v1", "lando_admit", "lando_source", "lando_directory", "lando_cache_slot_safe", "lando_tooling", "lando_plugin_read", "lando_plugin_capture", "lando_plugin_replace", "lando_plugin_project", "lando_plugin_account", "lando_worktree_v1", "lando_worktree_source_v1", "lando_doctor_open", "lando_doctor_check", "lando_doctor_close", "lando_doctor_clock", "lando_sdk_evaluator_v1", "lando_sdk_evaluate_v1", "lando_start_state_v1", "lando_sdk_worker_v1", "lando_edit_observe_v1", "lando_edit_commit_v1", "lando_install_signals", "lando_take_signal", "lando_cancel_fd", "lando_prompt_input_v1"]
         common: Link { c_sources: ["names.c", "raw_observation.c", "completion_lookup.c", "worktree_git.c", "doctor_host.c", "sdk_eval.c", "config_edit.c", "signals.c"] }
+        linux: Link { lib_dirs: ["sdk_engine"], libs: ["quickjs", "m"] }
     }
     deps: [
         Dep { name: "acquire", caps: [], allow_ffi: true }
+        Dep { name: "cache", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
         Dep { name: "fetch", caps: [], allow_ffi: true }
         Dep { name: "templates", caps: [.Stdio], allow_ffi: true }
+        Dep { name: "sdk_planning", caps: [.Fs, .Env, .Stdio, .Clock, .Process], allow_ffi: true }
         Dep { name: "landofile", caps: [.Env, .Fs, .Stdio, .Clock, .Process], allow_ffi: true }
         Dep { name: "planner", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
+        Dep { name: "plan", caps: [] }
         Dep { name: "sdk", caps: [] }
         Dep { name: "selection", caps: [] }
         Dep { name: "doctorread", caps: [] }
@@ -19,18 +23,17 @@ Package {
         Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random, .Clock, .Env, .Process] }
         Dep { name: "support", caps: [] }
         Dep { name: "ops", caps: [.Fs, .Env, .Net, .Clock, .Random, .Process, .Stdio], allow_ffi: true }
+        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
+        Dep { name: "trust", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
         Dep { name: "sql", caps: [.Fs, .Env, .Clock, .Process] }
         Dep { name: "router", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }
         Dep { name: "engineapi", caps: [.Net] }
         Dep { name: "ui", caps: [.Env, .Stdio] }
-        Dep { name: "discovery", caps: [.Fs, .Env, .Stdio, .Clock, .Process] }
         Dep { name: "config", caps: [] }
-        Dep { name: "trust", caps: [.Fs, .Env, .Clock, .Process] }
         Dep { name: "doctor", caps: [.Fs, .Env, .Clock, .Process, .Net, .Random, .Stdio] }
         Dep { name: "configcli", caps: [.Fs, .Env, .Stdio] }
-        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
         Dep { name: "setup", caps: [.Fs, .Env, .Process, .Clock, .Net, .Random, .Stdio], allow_ffi: true }
         Dep { name: "helper-payload", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }
-        Dep { name: "plan", caps: [] }
+        Dep { name: "globalapp", caps: [.Fs, .Env, .Stdio, .Clock, .Process, .Net, .Random], allow_ffi: true }
     ]
 }

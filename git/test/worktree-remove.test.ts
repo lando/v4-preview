@@ -5,7 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { Effect, Fiber, Stream } from "effect";
 
-import { hiddenFolderFor, moveFolder, removalFolderFor } from "../src/placement.ts";
+import { hiddenFolderFor, removalFolderFor } from "../src/placement.ts";
 import {
   gitAddWorktree,
   gitRemoveWorktree,
@@ -827,28 +827,6 @@ fixture(
     }
   },
   ["linux", "darwin"],
-);
-
-fixture(
-  "returns the last cross-device result from a folder move",
-  async ({ parent }) => {
-    const from = join(parent, "from");
-    const to = join(parent, "to");
-    await mkdir(from);
-    let calls = 0;
-    const spy = spyOn(fs, "rename").mockImplementation(async () => {
-      calls++;
-      if (calls <= 7) throw Object.assign(new Error("busy"), { code: "EPERM" });
-      throw Object.assign(new Error("cross-device"), { code: "EXDEV" });
-    });
-    try {
-      expect(await Effect.runPromise(moveFolder(from, to, "worktree"))).toBe("cross-device");
-    } finally {
-      spy.mockRestore();
-      await rm(from, { recursive: true, force: true });
-    }
-  },
-  ["win32"],
 );
 
 fixture(

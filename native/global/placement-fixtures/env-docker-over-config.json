@@ -1,0 +1,10 @@
+{
+  "observe": {
+    "ok": true,
+    "providerId": "docker"
+  },
+  "create": {
+    "ok": true,
+    "providerId": "docker"
+  }
+}

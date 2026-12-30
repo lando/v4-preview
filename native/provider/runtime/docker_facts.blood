@@ -41,9 +41,14 @@ fn docker_facts(info: std.json.Value, api_version: str) -> DockerFacts {
 pub fn ask_docker(env: state.Env, token: CancelToken) -> DockerEndpointFacts needs { std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } {
     let .Ok(socket) = try selected_docker_socket(env) else { return DockerEndpointFacts {} }
     let facts = DockerEndpointFacts { vm_mediated: is_vm_socket(socket) }
-    let client = Client { runtime: Runtime.new(.Docker, socket, "", "", .None, .None) }
-    if (try get(client, "/info", control_of(token), "engine.info")) is .Ok(response) && response.status == 200 {
-        if parse_json(body_text(response)) is .Some(info) { facts.live = .Some(docker_facts(info, prefix(client.runtime)["/v".len()..].clone())) }
+    let runtime = Runtime.new(.Docker, socket, "", "", .None, .None)
+    let pinned = (env.get("DOCKER_API_VERSION") ?? "").trim().clone()
+    runtime.docker_api_version = pinned.clone()
+    let .Ok(client) = try checked_client(move runtime) else { return facts }
+    if (try checked_get(mut client, "/info", control_of(token), "engine.info")) is .Ok(response) && response.status == 200 {
+        // A pin decides which API every request uses, else Lando picks the newest it needs.
+        let version = if pinned.is_empty() { response.headers.lookup("api-version") ?? "" } else { pinned }
+        if parse_json(body_text(response)) is .Some(info) { facts.live = .Some(docker_facts(info, version)) }
     }
     facts
 }

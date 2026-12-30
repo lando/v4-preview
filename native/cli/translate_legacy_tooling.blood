@@ -1,0 +1,104 @@
+namespace lando
+
+struct LegacyTooling {
+    value: std.json.Value,
+    notes: Vec<TranslateDiagnostic>,
+}
+
+priv struct ToolingSite {
+    file: str,
+    name: str,
+    span: TranslateSpan,
+}
+
+priv fn ToolingSite.note(site: ToolingSite, kind: str, message: str, remediation: str) -> TranslateDiagnostic {
+    TranslateDiagnostic {
+        kind: kind.clone(), sourceId: site.file.clone(), keyPath: ["tooling", site.name.clone()],
+        span: site.span, message: message.clone(), remediation: remediation.clone(),
+    }
+}
+
+priv fn legacy_tool_command(command: str) -> bool {
+    if command.is_empty() || command.contains("{{") || command.trim_end().ends_with("&") { return false }
+    for i in 0..command.len() {
+        if command.byte(i) != '$' || i + 1 == command.len() { continue }
+        let at = if command.byte(i + 1) == '{' { i + 2 } else { i + 1 }
+        if at == command.len() { continue }
+        let next = command.byte(at)
+        if std.text.is_ascii_digit(next) || next is '@' | '*' | '#' { return false }
+    }
+    true
+}
+
+fn lower_literal_tooling(doc: config.Document, parsed: config.ParsedSource, file: str) -> Option<LegacyTooling> {
+    let root = doc.get(parsed.root, "tooling") ?? return .None
+    let node = doc.nodes[root]
+    if node.kind != .Object || !node.directive.is_empty() || node.keys.is_empty() { return .None }
+    let value = landofile.json_object()
+    let notes: Vec<TranslateDiagnostic> = []
+    for i in 0..node.keys.len() {
+        let name = node.keys[i]
+        if name.is_empty() { return .None }
+        for char in name.chars() {
+            if char > 127 || (!std.text.is_ascii_alnum(char.to_u8()) && !(char is '-' | '_')) { return .None }
+        }
+        let task_id = node.children[i]
+        let task = doc.nodes[task_id]
+        if !task.directive.is_empty() { return .None }
+        let span = parsed.entry(task_id) ?? return .None
+        let site = ToolingSite { file: file.clone(), name: name.clone(), span: legacy_span(span) }
+        let output = landofile.json_object()
+        if task.kind != .Object {
+            value = landofile.object_put(value, name, .Bool(false))
+            if task.kind != .Bool || task.text != "false" {
+                notes.push(site.note("rewritten",
+                    "Lando 3 removed a task whose value is not a mapping; it is now false to keep it disabled.",
+                    "Delete the task instead if nothing else defines it."))
+            }
+            continue
+        }
+        for j in 0..task.keys.len() {
+            let key = task.keys[j]
+            let field_id = task.children[j]
+            let field = doc.nodes[field_id]
+            if !field.directive.is_empty() { return .None }
+            let member: std.json.Value = match key {
+                "service" | "description" | "dir" | "user" => {
+                    if field.kind != .String || field.text.contains("{{") ||
+                        (key == "service" && field.text.starts_with(":")) { return .None }
+                    .Str(field.text.clone())
+                },
+                "cmd" => {
+                    if field.kind != .String || !legacy_tool_command(field.text) { return .None }
+                    .Str(field.text.clone())
+                },
+                "disabled" => {
+                    if field.kind != .Bool { return .None }
+                    .Bool(field.text == "true")
+                },
+                _ => return .None,
+            }
+            if key is "user" | "disabled" {
+                let site = parsed.entry(field_id) ?? return .None
+                notes.push(TranslateDiagnostic {
+                    kind: "rewritten", sourceId: file.clone(), keyPath: ["tooling", name.clone(), key.clone()],
+                    span: legacy_span(site),
+                    message: if key == "user" { "user moved to the task user." } else { "disabled moved to the task." },
+                    remediation: if key == "user" { "Review the task user." } else { "Review the disabled task." },
+                })
+            }
+            output = landofile.object_put(output, key, member)
+        }
+        if !landofile.object_has(output, "cmd") {
+            output = landofile.object_put(output, "cmd", .Str(name.clone()))
+            notes.push(site.note("generated",
+                "Lando 3 ran the task name as its command, so the task runs $name.", "Review the generated cmd."))
+        }
+        output = landofile.object_put(output, "wrapper", .Bool(true))
+        notes.push(site.note("generated",
+            "Lando 3 passed every argument and flag to this task's command, so the converted task sets wrapper: true.",
+            "Remove wrapper: true if the command is a script that does not handle --help."))
+        value = landofile.object_put(value, name, output)
+    }
+    .Some(LegacyTooling { value, notes })
+}

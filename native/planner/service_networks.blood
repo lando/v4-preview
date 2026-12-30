@@ -195,9 +195,11 @@ fn build_networking(ctx: PlannerContext, networks: Option<std.json.Value>, draft
     }
     let authored = authored_networks(ctx, networks, drafts)
     .Some(plan.NetworkingPlan {
-        per_app_bridge: .Some(plan.PerAppBridgePlan {
-            name: "lando-${ctx.slug}", driver: .Some("bridge"), aliases: if bridge.len() == 0 { .None } else { .Some(bridge) },
-        }),
+        per_app_bridge: if ctx.global { .None } else {
+            .Some(plan.PerAppBridgePlan {
+                name: "lando-${ctx.slug}", driver: .Some("bridge"), aliases: if bridge.len() == 0 { .None } else { .Some(bridge) },
+            })
+        },
         shared_network_membership: if !ctx.capabilities.shared_cross_app_network { .None } else {
             .Some(plan.SharedNetworkMembershipPlan { name: shared_network_name(ctx.data_root), aliases: shared })
         },

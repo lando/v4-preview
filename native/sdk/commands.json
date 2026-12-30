@@ -1,0 +1,76 @@
+{
+  "plugin:add": {
+    "summary": "Install a local package, npm:NAME@VERSION, HTTPS Git URL@COMMIT or pinned HTTPS archive.",
+    "args": [{"name": "SPEC", "required": true}],
+    "flags": [
+      {"name": "scope", "kind": "option", "description": "Choose user, system or app."},
+      {"name": "sha256", "kind": "option", "description": "Pin the tarball SHA-256 (required for HTTPS archives)."},
+      {"name": "registry", "kind": "option", "description": "Use this HTTPS npm registry."},
+      {"name": "offline", "kind": "boolean", "description": "Use only verified cached sources."}
+    ]
+  },
+  "plugin:update": {
+    "summary": "Replace a copy and revoke its grants, or stage a release alongside it.",
+    "args": [{"name": "NAME", "required": true}, {"name": "SPEC", "required": true}],
+    "flags": [
+      {"name": "stage", "kind": "boolean", "description": "Add a release for explicit digest selection without replacing the default."},
+      {"name": "scope", "kind": "option", "description": "Choose user, system or app."},
+      {"name": "sha256", "kind": "option", "description": "Pin the tarball SHA-256 (required for HTTPS archives)."},
+      {"name": "registry", "kind": "option", "description": "Use this HTTPS npm registry."},
+      {"name": "offline", "kind": "boolean", "description": "Use only verified cached sources."}
+    ]
+  },
+  "plugin:new": {
+    "summary": "Create a native command package and demo app in a new directory.",
+    "args": [{"name": "NAME", "required": true}]
+  },
+  "plugin:build": {
+    "summary": "Validate a native plugin and write a release archive in its directory.",
+    "args": [{"name": "PATH"}]
+  },
+  "plugin:link": {
+    "summary": "Use a local plugin checkout without copying it.",
+    "args": [{"name": "PATH"}]
+  },
+  "plugin:unlink": {
+    "summary": "Stop using a linked plugin checkout.",
+    "args": [{"name": "NAME", "required": true}]
+  },
+  "plugin:list": {"summary": "List registered packages, digests, requests and grants."},
+  "plugin:plan": {
+    "summary": "Resolve the current app with trusted plugin service types.",
+    "flags": [
+      {"name": "full", "kind": "boolean", "description": "Print the redacted AppPlan."},
+      {"name": "contributions", "kind": "boolean", "description": "Print service defaults instead of the plan."},
+      {"name": "allow-file", "kind": "option", "multiple": true, "description": "Permit one approved TYPE:PATH read."}
+    ]
+  },
+  "plugin:remove": {
+    "summary": "Remove a plugin and revoke its grant.",
+    "args": [{"name": "NAME", "required": true}],
+    "flags": [
+      {"name": "scope", "kind": "option", "description": "Choose user, system or app."},
+      {"name": "yes", "kind": "boolean", "description": "Confirm removal."}
+    ]
+  },
+  "plugin:schema": {"summary": "Print the native plugin.json schema."},
+  "plugin:test": {
+    "summary": "Test a local command with explicit inputs, without installing it.",
+    "args": [{"name": "PATH"}],
+    "tail": "command",
+    "flags": [
+      {"name": "command", "kind": "option", "required": true, "description": "Run only this declared command ID."},
+      {"name": "inputs", "kind": "option", "description": "Supply a JSON object keyed by request ID."}
+    ]
+  },
+  "plugin:trust": {
+    "summary": "Review exact package bytes, activate them for an app or grant one effect.",
+    "args": [{"name": "NAME|list|revoke NAME", "required": true}],
+    "flags": [
+      {"name": "digest", "kind": "option", "description": "Required SHA-256 from plugin:list for every grant."},
+      {"name": "app", "kind": "option", "description": "Activate for this absolute app root."},
+      {"name": "effects", "kind": "option", "description": "Grant this effect SHA-256 in the specified app."},
+      {"name": "scope", "kind": "option", "description": "Choose user, system or app."}
+    ]
+  }
+}

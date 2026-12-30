@@ -27,12 +27,12 @@ priv fn init_failure(inv: Invocation, error: InitDiagnostic) -> u8 needs { std.s
         }
         return ui.committer().commit([ui.line(.Stdout, text)], 1)
     } else {
-        let text = "${error.message}\n  ↳ ${error.remediation}\ncode: ${error.tag}\ncommandId: apps:init"
-        for field in error.fields { text.push("\n${field.0}: ${field.1}") }
-        if lint_paths() is .Some(roots) { text.push("\nlogsDir: ${roots.cache}/logs\ncacheDir: ${roots.cache}") }
-        std.sys.Stdio.eprintln(text)
+        let extra = [ui.Detail { key: field.0.clone(), value: field.1.clone() } for field in error.fields]
+        let report = cli_report("apps:init", ui.Failure { code: error.tag.clone(),
+            body: error.message.clone(), remediation: error.remediation.clone(), extra })
+        let response = text_failure(inv, report, 1)
+        return ui.committer().commit([ui.line(.Stderr, response.text)], response.status)
     }
-    1
 }
 
 priv fn init_unavailable(inv: Invocation, recipe: str, reason: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
@@ -127,16 +127,7 @@ fn run_bundled_init(inv: Invocation) -> Option<u8>
         return .Some(init_unavailable(inv, recipe, "installation roots could not be resolved."))
     }
     let paths = state.paths_for(roots, host)
-    .Some(match state.with_in_use(paths, .Shared, { => {
-        initialize_with_sources(inv, input, rows, destination, recipe, paths, sources.tree)
-    } }) {
-        .Ok(status) => status,
-        .Err(.Timeout { .. }) => init_failure(inv, InitDiagnostic {
-            tag: "LandoInUseError", message: "Lando is being uninstalled.",
-            remediation: "Wait for uninstall to finish, then try again.", fields: [("reason", "uninstall-running")],
-        }),
-        .Err(error) => init_unavailable(inv, recipe, error.message()),
-    })
+    .Some(initialize_with_sources(inv, input, rows, destination, recipe, paths, sources.tree))
 }
 
 priv fn initialize_with_sources(inv: Invocation, input: CommandInput, rows: Vec<InitManifest>, destination: str, recipe: str, paths: state.Paths, settings: state.Json) -> u8

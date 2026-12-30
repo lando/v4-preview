@@ -1,0 +1,111 @@
+namespace sdk_planning
+
+pub struct Project {
+    pub desired: plan.AppPlan
+    pub activation: str
+    pub observes_terminal: bool
+    pub owners: Map<str, Vec<sdk.ServiceContributor>>
+    pub contributions: Map<str, sdk.ContributionView>
+    pub tools: Map<str, sdk.ServiceAction>
+    pub tasks: Vec<sdk.PlannedTask>
+}
+
+pub fn Project.approve_tool(project: Project, edit: sdk.Edit, digest: str)
+    needs { sdk.PluginStore } fails { sdk.PluginError } {
+    for name in project.tools.keys_view() {
+        let action = project.tools.get_view(name) ?? fail .Document
+        if action.effect == digest { return action.approve_tool(edit)? }
+    }
+    fail .Capability
+}
+
+pub fn winning_tool(effective: Option<plan.EffectiveTooling>, action: sdk.ServiceAction) -> bool {
+    let name = action.owner.command
+    let table = effective ?? return false
+    let task = table.tasks.get_view(name) ?? return false
+    if table.internal_names.contains(name) || task.service != .Some(action.exec.service.clone()) ||
+        task.dir != action.dir || task.user != action.user { return false }
+    let .Some(.Argv { value }) = task.cmd else { return false }
+    let provenance = table.provenance ?? return false
+    let source = provenance.get_view(name) ?? return false
+    source.service_type_id.is_some() && value == action.exec.argv
+}
+
+// Use the planner's actual wiring, not the authored selector. A PHP sender
+// needs approval even when the only installed contribution is an alias.
+priv fn mail_receivers(service: plan.ServicePlan, views: Map<str, sdk.ContributionView>) -> Vec<sdk.MailReceiver>
+    fails { sdk.PluginError } {
+    let receivers = Vec.new<sdk.MailReceiver>()
+    let features = service.extensions.lookup("@lando/core/service-features") ?? return receivers
+    let steps = features.get_view("buildSteps") ?? return receivers
+    for i in 0..steps.len() {
+        let step = steps.at_view(i) ?? fail .Document
+        if planner.object_str(step, "id") != .Some("service-lando.php:mailpit") { continue }
+        let inputs = step.get_view("buildKeyInputs") ?? fail .Document
+        let mail = inputs.get_view("mailpit") ?? fail .Document
+        let host = planner.object_str(mail, "host") ?? fail .Document
+        let receiver = views.get_view(host) ?? fail .Document
+        receivers.push(sdk.MailReceiver { service: host, type_id: receiver.typeId.clone() })
+    }
+    receivers
+}
+
+pub fn plan_project(plugins: sdk.Plugins, loaded: landofile.LoadScoped, move host: planner.HostFacts, move config: planner.PlanConfig)
+    -> Project needs { sdk.PluginWorker, sdk.PluginStore, sdk.ResolverInputs } fails { sdk.PluginError, planner.Issue } {
+    for key in landofile.object_keys(loaded.document) {
+        if key.starts_with("x-") { fail sdk.PluginError.Document }
+    }
+    let document = planner.project_document(loaded)?
+    let types = plugins.families()?
+    let installed = declarations(types)?
+    planner.validate_claims(loaded.document, document, installed)?
+    let names = document.services.keys_view().to_vec()
+    let tasks = plugins.post_start(names)?
+    for name in names {
+        let service = document.services.get_view(name) ?? fail .Document
+        if service.from.is_none() && planner.selected_family(planner.service_reference(service), installed).is_none() {
+            fail .Document
+        }
+    }
+    let views = Map.new<str, sdk.ContributionView>()
+    for name in names {
+        let service = document.services.get_view(name) ?? fail .Document
+        if service.from.is_some() { continue }
+        let input = sdk.ServiceInput { name: name.clone(), appName: document.name.clone(),
+            dataName: if config.data_name.is_empty() { document.name.clone() } else { config.data_name.clone() },
+            reference: planner.service_reference(service), port: service.port,
+            host: sdk.ResolverHost { os: host.os.clone(), arch: host.arch.clone() } }
+        views.insert(name.clone(), plugins.contributions(input)?)
+    }
+    let admitted = planner.resolve_with_families(loaded, move host, move config, installed, { ctx, family, seed =>
+        let .Some(viewed) = views.get_view(seed.name) else { return .Err(invalid_defaults(seed.name)) }
+        resolve_service(ctx, family, seed, viewed, types)
+    })?
+    let desired = admitted.desired().to_owned()
+    if !tasks.is_empty() {
+        desired.extensions.insert("@lando/sdk/post-start", std.json.Value.parse(std.json.encode(tasks)) ?? fail .Document)
+    }
+    let tools = Map.new<str, sdk.ServiceAction>()
+    let owners = Map.new<str, Vec<sdk.ServiceContributor>>()
+    let packages = plugins.list()
+    if !packages.is_empty() {
+        let effective = desired.effective_tooling() ?? fail .Document
+        let review = std.json.object()
+        for service in views.keys_view() {
+            let edits = views.get_view(service) ?? fail .Document
+            let planned = desired.services.get_view(service) ?? fail .Document
+            let contributors = plugins.contributors(edits, mail_receivers(planned, views)?)?
+            if !contributors.is_empty() { owners.insert(service.clone(), contributors) }
+            for action in plugins.tools(service, edits) {
+                let name = action.owner.command
+                if !winning_tool(effective, action) { continue }
+                review.push(name.clone(), action.review()?)
+                tools.insert(name.clone(), action.clone())
+            }
+        }
+        if !tools.is_empty() { desired.extensions.insert("@lando/sdk/tooling", review.finish()) }
+    }
+    let _ = plan.decode(plan.encode(desired)) ?? fail .Document
+    let observes_terminal = packages.any({ row => row.active && row.commandTerminal })
+    Project { desired, activation: plugins.activation_key()?, contributions: views, tools, tasks, owners, observes_terminal }
+}

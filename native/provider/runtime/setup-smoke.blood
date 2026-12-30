@@ -74,7 +74,7 @@ fn smoke_build(client: Client, control: engineapi.Control)
     let bytes = archive.finish()
     let target = engineapi.path_with_query("/build", [("t", image.clone()), ("dockerfile", "Dockerfile"), ("forcerm", "true")])
     let request = engineapi.Request {
-        method: .Post, path: "${prefix(client.runtime)}$target", content_type: "application/x-tar", control,
+        method: .Post, path: "${prefix(client)}$target", content_type: "application/x-tar", control,
     }
     let outcome: Result<(), Failure> = try {
         let built = match try engineapi.request_upload(mutation_endpoint(client)?, request,

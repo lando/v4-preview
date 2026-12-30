@@ -62,18 +62,19 @@ pub fn select_engine(input: EngineSelection, env: state.Env, cancel: CancelToken
     runtime.core_version = input.core_version.clone()
     runtime.refresh = input.refresh
     if dialect is .Docker {
+        runtime.docker_api_version = (env.get("DOCKER_API_VERSION") ?? "").clone()
+        let client = checked_client(move runtime)?
         let path = match input.readiness {
             .Engine => "/info",
             .App { id } => app_container_list_path(id),
             .Service { app, name } => "${container_path(container_name(app, name))}/json",
         }
         if !(input.readiness is .Engine) {
-            let client = Client { runtime: runtime.clone() }
-            let _ = get(client, path, control_of(cancel), "docker-api") catch {
+            let _ = checked_get(mut client, path, control_of(cancel), "docker-api") catch {
                 error => fail connect_failure(error, path, .Docker),
             }
         }
-        return try { open_engine(move runtime, expected, cancel)? } catch {
+        return try { open_engine_client(move client, expected, cancel)? } catch {
             error => fail connect_failure(error, "/info", .Docker),
         }
     }

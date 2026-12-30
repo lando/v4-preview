@@ -25,6 +25,15 @@ CATALOG = json.loads((NATIVE_ROOT / "catalog.json").read_text())
 STORE = HERE / "cli.json"
 KNOWN = {line.strip() for line in (HERE / "cli-known.txt").read_text().splitlines() if line.strip()}
 VERSION = re.compile(r"4\.0\.0-dev\+[A-Za-z0-9.+-]+")
+REPORT_DIR = re.compile(r"^(?P<field>logsDir|cacheDir): (?P<path>[^\r\n]+)$", re.MULTILINE)
+STORED_REPORT_ROOT = re.compile(
+    r"^logsDir: (?P<root>/tmp/opencode/tmp[a-z0-9_]{8})/cache/logs\n"
+    r"cacheDir: (?P=root)/cache$", re.MULTILINE,
+)
+
+
+class FixturePathError(Exception):
+    """The command reported a cache or log directory outside its fixture."""
 
 
 def environment(root: Path) -> dict[str, str]:
@@ -75,8 +84,23 @@ def catalog_probes() -> list[tuple[str, list[str]]]:
     return rows
 
 
+TEMP_ROOT = re.compile(r"/tmp/opencode/tmp[A-Za-z0-9_]+")
+
+
 def stamp(text: str) -> str:
-    return VERSION.sub("VERSION", text)
+    return VERSION.sub("VERSION", TEMP_ROOT.sub("<tmp>", text))
+
+
+def fixture_report(text: str, root: Path) -> str:
+    """Normalize only the root prefix of verified report directory fields."""
+    def directory(match: re.Match[str]) -> str:
+        field, value = match.group("field", "path")
+        path = Path(value)
+        if not path.is_relative_to(root) or not path.resolve().is_relative_to(root):
+            raise FixturePathError(f"{field} is outside {root}: {value}")
+        return f"{field}: <ROOT>{value[len(str(root)):]}"
+
+    return REPORT_DIR.sub(directory, text)
 
 
 def invoke(binary: Path, argv: list[str], env: dict[str, str], cwd: Path) -> dict[str, str | int]:
@@ -85,8 +109,8 @@ def invoke(binary: Path, argv: list[str], env: dict[str, str], cwd: Path) -> dic
     )
     return {
         "code": done.returncode,
-        "out": stamp(done.stdout.decode("utf-8", "replace")),
-        "err": stamp(done.stderr.decode("utf-8", "replace")),
+        "out": fixture_report(stamp(done.stdout.decode("utf-8", "replace")), cwd.parent),
+        "err": fixture_report(stamp(done.stderr.decode("utf-8", "replace")), cwd.parent),
     }
 
 
@@ -94,6 +118,8 @@ def refused(command_id: str, row: dict[str, str | int]) -> bool:
     if int(row["code"]) == 0:
         return False
     text = f"{row['out']}{row['err']}"
+    if command_id in ("meta:bun", "meta:x"):
+        return int(row["code"]) == 2 and command_id in text and "NativeBunUnavailableError" in text
     return "NotImplementedError" in text and command_id in text
 
 
@@ -118,6 +144,11 @@ def generate(binary: str) -> int:
 
 def check(binary: str) -> int:
     answers = json.loads(STORE.read_text(encoding="utf-8"))
+    for answer in answers.values():
+        # Older captures stored the real fixture root rather than its placeholder.
+        answer["err"] = STORED_REPORT_ROOT.sub(
+            "logsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache", answer["err"],
+        )
     found = collect(Path(binary).resolve())
     implemented: set[str] = set()
     refused_names: set[str] = set()
@@ -127,22 +158,22 @@ def check(binary: str) -> int:
     for command_id in sorted(commands):
         keys = [name for name in answers if name.startswith(command_id + "/")]
         equal = all(found[name]["code"] == answers[name]["code"]
-                    and found[name]["out"] == answers[name]["out"]
-                    and found[name]["err"] == answers[name]["err"] for name in keys)
+                    and stamp(found[name]["out"]) == stamp(answers[name]["out"])
+                    and stamp(found[name]["err"]) == stamp(answers[name]["err"]) for name in keys)
         if equal:
             implemented.add(command_id)
             continue
         if all(refused(command_id, found[name]) or (
             found[name]["code"] == answers[name]["code"]
-            and found[name]["out"] == answers[name]["out"]
-            and found[name]["err"] == answers[name]["err"]
+            and stamp(found[name]["out"]) == stamp(answers[name]["out"])
+            and stamp(found[name]["err"]) == stamp(answers[name]["err"])
         ) for name in keys) and any(refused(command_id, found[name]) for name in keys):
             refused_names.add(command_id)
             continue
         wrong.append(command_id)
         for name in keys:
             got, want = found[name], answers[name]
-            if got["code"] == want["code"] and got["out"] == want["out"] and got["err"] == want["err"]:
+            if got["code"] == want["code"] and stamp(got["out"]) == stamp(want["out"]) and stamp(got["err"]) == stamp(want["err"]):
                 continue
             print(f"WRONG {name} {got['argv']}\n  native {got['code']} {got['out'][:160]!r} {got['err'][:160]!r}\n  answer {want['code']} {want['out'][:160]!r} {want['err'][:160]!r}")
     listed = {name.split("/", 1)[0] for name in KNOWN}

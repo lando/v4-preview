@@ -11,7 +11,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
     provide { state.StateHost, engineapi.UnixConnector.Live, ImageProgress } {
     let args = std.os.args()
     if args.len() < 3 {
-        std.sys.Stdio.eprintln("usage: provider_dev <plan.json> <socket> <prepare|apply|stop|remove|exec|logs|inspect|observe|restart-running> [options] [-- command...]")
+        std.sys.Stdio.eprintln("usage: provider_dev <plan.json> <socket> <prepare|apply|restart|stop|destroy|remove|exec|logs|inspect|observe|restart-running> [options] [-- command...]")
         return 2
     }
     let plan_path = args[0].clone()
@@ -96,7 +96,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
         .Applied { value } => (value, .None),
         .Desired { value } => {
             let record = plan.applied_record(value.clone(), .None)
-            if action != "apply" && action != "prepare" { (record, .None) } else {
+            if action != "apply" && action != "prepare" && action != "restart" { (record, .None) } else {
                 match try plan.admit(move value) {
                     .Ok(admitted) => (record, .Some(admitted)),
                     .Err(error) => {
@@ -126,6 +126,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
         .None => "",
     }
     let runtime = provider_runtime.Runtime.new(dialect, socket, data_root, runtime_cache, helper_root, acquisition)
+    runtime.docker_api_version = std.sys.Env.var("DOCKER_API_VERSION") ?? ""
     if std.sys.Env.var("LANDO_CORE_VERSION") is .Some(version) { runtime.core_version = version }
 
     // A signalfd becomes readable when SIGINT/SIGTERM arrives, cancelling any
@@ -226,7 +227,7 @@ fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: Opt
     timestamps: bool, tail: Option<i64>, remove_volumes: bool, user: Option<str>,
     cwd: Option<str>, stdin: Vec<u8>) -> u8 needs { std.sys.Stdio, std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Env, std.sys.Process, state.StateHost, provider_runtime.ImageProgress } {
     match action {
-        action if action == "prepare" || action == "apply" => {
+        action if action == "prepare" || action == "apply" || action == "restart" => {
             let .Some(desired) = executable else {
                 std.sys.Stdio.eprintln("$action requires a desired plan, not an applied record")
                 return 2
@@ -255,6 +256,15 @@ fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: Opt
                 if action == "prepare" {
                     std.sys.Stdio.write_out(std.bytes.of_str("{\"ok\":true}\n")) ?? ()
                     return 0
+                }
+                if action == "restart" {
+                    let stopped = try {
+                        let prior = provider_runtime.read_applied_plan(locked.installation(), plan.provider, plan.id)? ??
+                            fail provider_runtime.Failure.InvalidPlan { message: "Restart requires an applied plan." }
+                        let target = provider_runtime.verify_applied(engine, locked, prior, token)?
+                        provider_runtime.stop(engine, locked, target, token)?
+                    }
+                    if stopped is .Err(error) { return report_failure("restart", error) }
                 }
                 let report = match try provider_runtime.apply(locked, prepared, token) {
                     .Ok(value) => value,
@@ -298,11 +308,16 @@ fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: Opt
                 .Err(error) => lock_failure(error),
             }
         },
-        "remove" => {
+        action if action == "remove" || action == "destroy" => {
             match state.with_app_mutation(mutation_paths(plan), mutation_app(plan), { locked =>
                 let target = match try provider_runtime.verify_applied(engine, locked, plan, token) {
                     .Ok(value) => value,
                     .Err(error) => return report_failure("remove", error),
+                }
+                if action == "destroy" {
+                    if (try provider_runtime.stop(engine, locked, target, token)) is .Err(error) {
+                        return report_failure("destroy", error)
+                    }
                 }
                 let report = match try provider_runtime.remove(engine, locked, target, token, remove_volumes) {
                     .Ok(value) => value,
@@ -482,6 +497,11 @@ fn report_failure(action: str, error: provider_runtime.Failure) -> u8 needs { st
         .Transport { reason, .. } => if reason is .Cancelled {
             std.sys.Stdio.eprintln("cancelled")
             return 130
+        },
+        // The engine's answer can hold secrets.
+        .Http { operation, status, .. } => {
+            std.sys.Stdio.eprintln("${action} failed: $operation answered HTTP $status")
+            return 1
         },
         _ => {},
     }

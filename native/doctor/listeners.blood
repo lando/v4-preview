@@ -80,6 +80,7 @@ fn app_listener_section(observation: ops.ListenerInspection) -> SectionResult {
     match observation {
         .NoAppliedPlan => SectionResult { skipped: [listener_skip(.None, "No applied plan was found for the current app; no listeners were observed.")] },
         .Idle(provider) => SectionResult { skipped: [listener_skip(.None, "Provider $provider holding the applied app is idle; no listeners were inspected.")] },
+        .Unreadable(message) => SectionResult { skipped: [listener_skip(.None, "failure: ${ui.redactor([]).text(message)}")] },
         .Unverified => SectionResult { skipped: [listener_skip(.Some("app-listener"), "Not checked: applied listener inspection could not complete; no listener verdict was made.")] },
         .Services { app, provider, services } => {
             let result = SectionResult {}

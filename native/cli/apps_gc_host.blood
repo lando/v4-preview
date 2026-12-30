@@ -1,0 +1,149 @@
+namespace lando
+
+@derive(std.Json)
+struct RecordedIdentity { name: str, appRoot: Option<str> = .None }
+
+fn scan_gc_host(paths: state.Paths, selected: Option<str>, mut inventory: MissingInventory)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost, std.os.Libc } {
+    let data = paths.roots.user_data_root
+    match try router.worker_owners(data) {
+        .Err(_) => inventory.report.unreadableRecords.push(UnreadableRoot { path: "$data/run", kind: "worker-state",
+            message: "The worker record is not in a supported format." }),
+        .Ok(owners) => for worker in owners {
+            if selected.is_some() && selected != .Some(worker.provider.clone()) { continue }
+            let row = missing_app(inventory, worker.root, worker.id, worker.provider, true)
+            row.workerState = true
+            inventory.roots.insert(worker.root.clone(), row)
+            inventory.workers.push(worker.clone())
+        },
+    }
+    let dir = "${paths.roots.user_data_root}/app-data-identity"
+    let invalid = UnreadableRoot { path: dir.clone(), kind: "data-identity", message: "Cannot verify data identity." }
+    if (try install_stat(dir)) is .Ok(.None) { return }
+    if !gc_directory(dir) { inventory.report.unreadableRecords.push(invalid); return }
+    let entries = std.sys.Fs.list(dir) ?? { inventory.report.unreadableRecords.push(invalid); return }
+    for entry in entries {
+        let key = std.text.strip_suffix(entry.name, ".json") ?? continue
+        if !install_digest(key) { continue }
+        let problem = UnreadableRoot { path: "$dir/${entry.name}", ..invalid.clone() }
+        let .Ok(.Some(value)) = state.app_data_identity_bucket(paths, key).read() else {
+            inventory.report.unreadableRecords.push(problem)
+            continue
+        }
+        let identity = std.json.decode<RecordedIdentity>(state.encode_json(value)) ?? {
+            inventory.report.unreadableRecords.push(problem)
+            continue
+        }
+        let .Some(root) = identity.appRoot else { inventory.report.unattributableRecords += 1; continue }
+        if state.sha256_hex(std.bytes.of_str("owner\0$root")) != key || identity.name.is_empty() {
+            problem.message = "The data-identity record names a root it is not keyed for."
+            inventory.report.unreadableRecords.push(problem)
+            continue
+        }
+        let row = if selected.is_some() { inventory.roots.lookup(root) ?? continue }
+            else { missing_app(inventory, root, planner.normalize_app_slug(identity.name, root), "", true) }
+        row.dataIdentity = true
+        inventory.identities.insert(root.clone(), value)
+        inventory.roots.insert(root.clone(), row)
+    }
+}
+
+struct CleanupPolicy { volumes: bool, caches: bool, scoped: bool, purge: bool, ordinary: bool, approvals: Vec<str> }
+
+fn gc_cleanup(paths: state.Paths, inventory: MissingInventory, row: MissingApp, policy: CleanupPolicy,
+    token: provider_runtime.CancelToken) -> RootCleanup
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock,
+        state.StateHost, engineapi.UnixConnector, std.os.Libc, fetch.Native } {
+    let volumes = policy.volumes
+    let caches = policy.caches
+    let scoped = policy.scoped
+    let held = RootCleanup { root: row.root.clone(), providers: row.providers.clone(), outcome: "retained",
+        reason: "Evidence changed after confirmation; run apps:gc again." }
+    let id = row.apps.get(0) ?? return held
+    if id is "global" | "global-policy" { return held }
+    if policy.ordinary && (!row.journals.is_empty() || !inventory.report.unreadableJournals.is_empty()) {
+        return RootCleanup { reason: "Kept the unfinished start and its file-sync copies. The original session could not be verified.", ..held }
+    }
+    if policy.ordinary && !row.runtimeObserved {
+        held.reason = "Records for this root on ${std.text.join(row.providers, ", ")} could not be verified: the engine did not answer or its records could not be classified. Start or reconnect that engine and rerun `lando apps:gc --prune`."
+        return held
+    }
+    let app = state.AppRef { id: id.clone(), root: row.root.clone() }
+    let result = state.with_app_mutation(paths, app, { lock =>
+        if !ops.missing_root(paths, row.root) { return held.clone() }
+        let kept = Vec.new<str>()
+        if row.recovery is .Some(recovery) {
+            if policy.approvals.contains(recovery.approval) || policy.purge {
+                if !remove_gc_backups(paths, row.root, recovery.approval) {
+                    return RootCleanup { reason: "Cannot verify the approved backups or their checkpoint references. Kept unverified data.", ..held.clone() }
+                }
+                if !policy.ordinary || backups_only(row) {
+                    return RootCleanup { outcome: "destroyed", reason: "Cleanup completed.", ..held.clone() }
+                }
+            } else if backups_only(row) {
+                return RootCleanup { outcome: "unchanged", confirmed: false,
+                    reason: "Kept recovery data. To delete only these backups, run ${recovery.approveCommand}.", ..held.clone() }
+            } else { kept.push("recovery data (remove only these backups with ${recovery.approveCommand})") }
+        }
+        if !policy.ordinary { return held.clone() }
+        let data = paths.roots.user_data_root
+        let current = router.worker_owners(data) ?? return held.clone()
+        let workers = [item.clone() for item in current if item.root == row.root]
+        if workers != [item.clone() for item in inventory.workers if item.root == row.root] { return held.clone() }
+        if row.workerState && !row.appliedState && row.ownershipMembers.is_empty() && row.services.is_empty() &&
+            row.dataVolumes.is_empty() && row.cacheVolumes.is_empty() && row.apps.len() == 1 {
+            if (try router.stop_workers(lock.app, data, .Retire)).is_err() { return held.clone() }
+            return RootCleanup { outcome: "destroyed", reason: "Cleanup completed.", ..held.clone() }
+        }
+        for provider in row.providers {
+            let facts = inventory.providers.lookup(provider) ?? return held.clone()
+            let engine = facts.engine ?? return held.clone()
+            let records = [item.clone() for item in facts.records if item.root == row.root]
+            let claims = [item.clone() for item in facts.receipts if item.root == row.root]
+            if records.is_empty() && claims.len() == 1 && !row.workerState && ops.missing_root(paths, row.root) {
+                let request = provider_runtime.RetainedVolumes { claim: claims[0].clone(), holdings: facts.holdings.clone(), volumes, caches }
+                if !provider_runtime.remove_retained(engine, lock, request, token) { return held.clone() }
+                continue
+            }
+            if records.len() != 1 || claims.len() != 1 || records[0].id != id || !records[0].file_sync.is_empty() {
+                return RootCleanup { reason: "Cannot verify a single applied plan and ownership record for this root.", ..held.clone() }
+            }
+            let request = ops.MissingCleanup { engine, record: records[0].clone(), proof: claims[0].proof.clone(),
+                holdings: facts.holdings.clone(), volumes, caches }
+            if !ops.destroy_missing(lock, request, token) { return held.clone() }
+        }
+        if !volumes && !row.dataVolumes.is_empty() {
+            kept.push("data volumes (${std.text.join(row.dataVolumes, ", ")}) because --volumes was not set")
+        }
+        if !caches && !row.cacheVolumes.is_empty() {
+            kept.push("cache volumes (${std.text.join(row.cacheVolumes, ", ")}) because --purge-caches was not set")
+        }
+        if row.appCaches {
+            let items = inventory.caches.lookup(row.root) ?? return held.clone()
+            for item in items {
+                if !ops.missing_root(paths, row.root) || !purge_unlink(item) { return held.clone() }
+            }
+        }
+        if row.dataIdentity {
+            if scoped { kept.push("the data-identity record because --provider limits cleanup") }
+            else if !volumes { kept.push("the data-identity record because --volumes was not set") }
+            else {
+                let expected = inventory.identities.lookup(row.root) ?? return held.clone()
+                if (inventory.report.scans.any { scan => !scan.complete && scan.recordedState }) { return held.clone() }
+                let key = state.sha256_hex(std.bytes.of_str("owner\0${row.root}"))
+                let bucket = state.app_data_identity_bucket(paths, key)
+                if !ops.missing_root(paths, row.root) || !gc_directory("${paths.roots.user_data_root}/app-data-identity") { return held.clone() }
+                let removed = bucket.mutate({ current =>
+                    if current is .Some(value) && state.json_eq(value, expected) { .Remove } else { .Keep }
+                })
+                if !(removed is .Ok(.None)) { return held.clone() }
+            }
+        }
+        let reason = if kept.is_empty() { "Cleanup completed." } else { "Cleanup completed; kept ${std.text.join(kept, "; ")}." }
+        RootCleanup { outcome: if row.appliedState { "destroyed" } else { "unchanged" }, reason, ..held.clone() }
+    })
+    match result {
+        .Ok(outcome) => outcome,
+        .Err(_) => RootCleanup { outcome: "failed", reason: "Cannot acquire the app mutation lock.", ..held },
+    }
+}

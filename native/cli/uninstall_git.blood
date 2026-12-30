@@ -1,7 +1,6 @@
 namespace lando
 
-@derive(Copy)
-enum IgnoreBlock { Absent, Owned, Modified, Foreign }
+enum IgnoreBlock { Absent, Owned { replacement: str }, Modified, Foreign }
 
 fn ignore_block(content: str, owner: str) -> IgnoreBlock {
     let begin = "# >>> LANDO4 gitignore"
@@ -24,14 +23,20 @@ fn ignore_block(content: str, owner: str) -> IgnoreBlock {
         if lines.contains(pattern) { expected.push("$pattern\n") }
     }
     if expected.is_empty() || expected != body { return .Modified }
-    if stamp[5] == std.enc.hex_str(std.crypto.sha256("$owner$body")) ||
-        (start > 0 && stamp[5] == std.enc.hex_str(std.crypto.sha256("$owner\n$body"))) { return .Owned }
+    let after = content[finish+end.len()+1..].clone()
+    for separator in ["", "\n"] {
+        if start < separator.len() || stamp[5] != std.enc.hex_str(std.crypto.sha256("$owner$separator$body")) { continue }
+        // Only a trailing block can give back the unterminated line it followed.
+        let prefix = if after.is_empty() { start - separator.len() } else { start }
+        return .Owned { replacement: "${content[..prefix]}$after" }
+    }
     .Modified
 }
 
 // Never let repository config or inherited Git selectors choose a global file.
-fn excludes_path(env: state.Env, home: str, config: str) -> Option<str>
+priv fn git_config(env: state.Env, home: str, args: Vec<str>) -> Option<str>
     needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let config = env.get_non_empty("XDG_CONFIG_HOME") ?? std.path.join(home, ".config")
     let flavor = std.path.host_flavor()
     for dir in [home.clone(), config.clone(), env.get("GIT_CONFIG_GLOBAL") ?? home.clone()] {
         if !std.path.is_abs_in(flavor, dir) || std.path.normalize_in(flavor, dir) != dir ||
@@ -47,18 +52,26 @@ fn excludes_path(env: state.Env, home: str, config: str) -> Option<str>
     let cmd = std.sys.Command {
         program: git, cwd: "/", env: .Some(vars), timeout_ns: 2_000_000_000,
         stdout: .Capture, stderr: .Capture,
-        args: ["config", "--null", "--show-scope", "--show-origin", "--includes", "--path", "--get", "core.excludesFile"],
+        args: args.clone(),
     }
     let out = std.sys.run_bytes(cmd, 65536) ?? return .None
     if out.timed_out || out.truncated || out.spawn.is_some() || !out.stderr.is_empty() { return .None }
     let text = std.bytes.to_str(out.stdout.view_of()) ?? return .None
     match out.status {
         .Code { code } => {
-            if code == 1 && text.is_empty() { return .Some(std.path.join(config, "git/ignore")) }
+            if code == 1 && text.is_empty() && args.contains("--get") { return .Some("") }
             if code != 0 { return .None }
         },
         .Unknown | .Signal { .. } => return .None,
     }
+    .Some(text)
+}
+
+fn excludes_path(env: state.Env, home: str, config: str) -> Option<str>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let text = git_config(env, home, ["config", "--null", "--show-scope", "--show-origin", "--includes",
+        "--path", "--get", "core.excludesFile"]) ?? return .None
+    if text.is_empty() { return .Some(std.path.join(config, "git/ignore")) }
     let parts = std.text.split(text, "\0")
     if parts.len() != 4 || parts[0] != "global" || !parts[1].starts_with("file:") ||
         !parts[3].is_empty() || !std.path.is_abs_in(std.path.host_flavor(), parts[2]) ||
@@ -66,8 +79,38 @@ fn excludes_path(env: state.Env, home: str, config: str) -> Option<str>
     .Some(parts[2].clone())
 }
 
-fn ignore_content(path: str, base: str) -> Option<str> needs { std.sys.Fs, state.StateHost } {
-    if !path.starts_with("$base/") || std.path.normalize(path) != path || path.contains("/.git/") { return .None }
+// Included global files can steer the write even when they do not supply the
+// winning value. Ask for names only: unrelated Git values may be credentials.
+priv fn safe_git_sources(env: state.Env, home: str, path: str) -> bool
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, state.StateHost } {
+    let config = env.get_non_empty("XDG_CONFIG_HOME") ?? std.path.join(home, ".config")
+    let text = git_config(env, home, ["config", "--null", "--show-scope", "--show-origin", "--includes",
+        "--list", "--name-only"]) ?? return false
+    let parts = std.text.split(text, "\0")
+    if parts.len() % 3 != 1 { return false }
+    let known: Vec<str> = ["$home/.gitconfig", "$config/git/config"]
+    let sources = Vec.new<str>()
+    if env.get_non_empty("GIT_CONFIG_GLOBAL") is .Some(global) { sources.push(global.clone()) }
+    else { sources = known.clone() }
+    if known.contains(path) { return false }
+    for i in 0..(parts.len()/3) {
+        if parts[i*3] != "global" { continue }
+        let source = std.text.strip_prefix(parts[i*3+1], "file:") ?? return false
+        if !sources.contains(source) { sources.push(source.clone()) }
+    }
+    for source in sources {
+        if source == path { return false }
+        if (install_stat(source) ?? return false).is_none() { continue }
+        if source.starts_with("$home/") {
+            if ignore_content(source, home).is_none() { return false }
+        } else if ignore_content(source, config).is_none() { return false }
+    }
+    true
+}
+
+fn ignore_content(path: str, base: str) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.os.Libc, state.StateHost } {
+    if !path.starts_with("$base/") || std.path.normalize(path) != path || path.contains("/.git/") ||
+        !safe_install_ancestry(base) { return .None }
     let parent = std.path.parent(path) ?? return .None
     while parent.starts_with(base) {
         match try install_stat(parent) {
@@ -85,36 +128,47 @@ fn ignore_content(path: str, base: str) -> Option<str> needs { std.sys.Fs, state
         .Ok(.None) => .Some(""),
         .Err(_) => .None,
         .Ok(.Some(st)) => {
-            if st.kind != .File || st.nlink != 1 || (st.mode & 0o022) != 0 { return .None }
+            if st.kind != .File || st.nlink != 1 || (st.mode & 0o7222) != 0o200 { return .None }
             let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? return .None
             defer std.sys.Fs.close_quiet(move fd)
             if state.StateHost.fd_owner(std.os.Fd.borrow(fd).raw_fd()) != 0 { return .None }
+            if !same_install_file(st, std.sys.Fs.stat_fd(fd) ?? return .None) { return .None }
             let bytes = std.sys.Fs.read_regular_bounded_fd(fd, 1_048_576) ?? return .None
-            .Some(bytes.to_str() ?? return .None)
+            let text = bytes.to_str() ?? return .None
+            let now = std.sys.Fs.lstat(path) ?? return .None
+            if !same_install_file(st, now) || now.changed.ns != st.changed.ns || text.contains("\0") { return .None }
+            .Some(text)
         },
     }
 }
 
-fn uninstall_git(paths: state.Paths, env: state.Env, purge: bool) -> UninstallStep
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } {
-    let step = UninstallStep { id: "git-global-ignore", label: "global Git ignore rules", destructive: false,
-        target: "Git global excludes file", detail: "Could not verify the global Git ignore file. Review it manually." }
+priv fn inspect_ignore(paths: state.Paths, env: state.Env, mut step: UninstallStep) -> Option<IgnoreBlock>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, state.StateHost } {
     let home = state.resolve_host_home(env)
     let config = env.get_non_empty("XDG_CONFIG_HOME") ?? std.path.join(home, ".config")
-    let path = excludes_path(env, home, config) ?? return step
+    let path = excludes_path(env, home, config) ?? return .None
     step.target = path.clone()
+    if !safe_git_sources(env, home, path) { return .None }
     let base = if path.starts_with("$home/") { home.clone() } else { config.clone() }
-    let content = ignore_content(path, base) ?? return step
+    let content = ignore_content(path, base) ?? return .None
     let data = paths.roots.user_data_root
     let root = match try std.sys.Fs.resolve(data) {
         .Ok(canonical) => canonical,
-        .Err(e) => if e.kind is .NotFound { data.clone() } else { return step },
+        .Err(e) => if e.kind is .NotFound { data.clone() } else { return .None },
     }
-    match ignore_block(content, std.enc.hex_str(std.crypto.sha256(root))) {
+    .Some(ignore_block(content, std.enc.hex_str(std.crypto.sha256(root))))
+}
+
+fn uninstall_git(paths: state.Paths, env: state.Env, purge: bool) -> UninstallStep
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, state.StateHost } {
+    let step = UninstallStep { id: "git-global-ignore", label: "global Git ignore rules", destructive: false,
+        target: "Git global excludes file", detail: "Could not verify the global Git ignore file. Review it manually." }
+    let block = inspect_ignore(paths, env, mut step) ?? return step
+    match block {
         .Absent => step.detail = "No Lando Git ignore block is present.",
-        .Owned => if purge {
+        .Owned { .. } => if purge {
             step.status = "owned"
-            step.detail = "Remove this installation's Git ignore block."
+            step.detail = "Remove only this installation's unchanged Git ignore block."
         } else { step.detail = "Preserve the Git ignore block unless purging." },
         .Foreign => {
             step.status = "user-owned"
@@ -126,4 +180,34 @@ fn uninstall_git(paths: state.Paths, env: state.Env, purge: bool) -> UninstallSt
         },
     }
     step
+}
+
+fn remove_ignore(paths: state.Paths, mut step: UninstallStep)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, state.StateHost } fails { PurgeRefusal } {
+    let failed = purge_block(step.id, "Could not safely update the Git ignore file. Check access and retry purge.")
+    let path = step.target.clone()
+    let current = step.clone()
+    let info = try std.sys.Fs.lstat(path)
+    let block = inspect_ignore(paths, state.Env.from_process(), mut current)
+    if current.target != path || !(block is .Some(.Owned { .. })) || info.is_err() {
+        step.outcome = .Some("manual")
+        step.detail = "Git configuration or block ownership changed. Review it manually."
+        return
+    }
+    let .Ok(st) = info else { fail failed }
+    let .Some(.Owned { replacement }) = block else { fail failed }
+    let mode = st.mode.to_u32() & 0o777
+    let stage = std.sys.AtomicFile.create(path, 0o600) ?? fail failed
+    if (try stage.write_all(std.bytes.of_str(replacement))).is_err() ||
+        (try std.os.fchmod(stage.borrow_fd().raw_fd(), mode)).is_err() ||
+        !((try std.sys.Fs.lstat(path)) is .Ok(now) && same_install_file(st, now) && st.changed.ns == now.changed.ns) {
+        stage.abort()
+        fail failed
+    }
+    match try stage.commit_durable_staged(.Ordered) {
+        .Ok(_) => (),
+        .Err(.SyncDir { .. }) => step.detail = "Removed the Lando Git ignore block; the change is already in place, but its directory could not be flushed to disk.",
+        .Err(.Sync { .. }) | .Err(.Close { .. }) | .Err(.Rename { .. }) => fail failed,
+    }
+    step.outcome = .Some("completed")
 }

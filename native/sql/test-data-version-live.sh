@@ -56,11 +56,8 @@ prove_refusal() (
     mkdir "$engine/apps/$case_name"
     cd "$engine/apps/$case_name"
     config "$type" "$from"
-    local source_cli=$native
-    # The reference supports MongoDB's readiness probe; native only inspects its retained storage.
-    if [[ $type == mongodb ]]; then source_cli=$reference; fi
-    run "$source_cli" start --format=json >"$engine/$case_name-source.json"
-    run "$source_cli" destroy --keep-data --yes --format=json >"$engine/$case_name-keep.json"
+    run "$native" start --format=json >"$engine/$case_name-source.json"
+    run "$native" destroy --keep-data --yes --format=json >"$engine/$case_name-keep.json"
     tail -1 "$engine/$case_name-keep.json" | jq -e '(.envelope // .) | .ok and (.result.dataVolumesRemoved == false)' >/dev/null
     local volume
     volume=$(api http://localhost/v6.0.0/volumes | jq -er --arg owner "$PWD" --arg suffix "$suffix" '
@@ -69,26 +66,76 @@ prove_refusal() (
     volume_hash "$volume" >"$engine/$case_name-before.sha"
     config "$type" "$to"
     if run "$native" start --format=json >"$engine/$case_name-refusal.json"; then exit 1; fi
-    local expected=record
-    if [[ $direction == incompatible ]]; then expected=guard; fi
-    tail -1 "$engine/$case_name-refusal.json" | jq -e --arg direction "$direction" --arg evidence "$expected" \
+    tail -1 "$engine/$case_name-refusal.json" | jq -e --arg direction "$direction" \
         --arg from "${from##*:}" --arg to "${to##*:}" '
         (.envelope // .) | .error._tag == "ServiceDataVersionError" and
-        (.error.dataVersion | .direction == $direction and .evidence == $evidence and
-          if $evidence == "record" then
-            .imageVersion == $to and (.dataVersion | . == $from or startswith($from + "."))
-          else (has("imageVersion") or has("dataVersion")) | not end)' >/dev/null
+        (.error.dataVersion | .direction == $direction and .evidence == "record" and
+            .imageVersion == $to and (.dataVersion | . == $from or startswith($from + ".")))' >/dev/null
     volume_hash "$volume" >"$engine/$case_name-after.sha"
     diff -u "$engine/$case_name-before.sha" "$engine/$case_name-after.sha"
     printf '%s → %s: %s refused, volume hash unchanged\n' "$from" "$to" "$direction"
-    if [[ $direction != incompatible ]]; then
-        config "$type" "$from"
-        run "$native" start --format=json >"$engine/$case_name-compatible.json"
-        tail -1 "$engine/$case_name-compatible.json" | jq -e '(.envelope // .).ok' >/dev/null
+    config "$type" "$from"
+    run "$native" start --format=json >"$engine/$case_name-compatible.json"
+    tail -1 "$engine/$case_name-compatible.json" | jq -e '(.envelope // .).ok' >/dev/null
+)
+
+mongo_query() {
+    run "$reference" exec --service=db -- mongosh --nodb --quiet --eval \
+        'db=connect(`mongodb://${encodeURIComponent(process.env.LANDO_DB_USER)}:${encodeURIComponent(process.env.LANDO_DB_PASSWORD)}@127.0.0.1:${process.env.LANDO_DB_PORT}/${process.env.LANDO_DB_NAME}?authSource=admin`)' \
+        --eval "$1"
+}
+
+prove_mongo() (
+    local case_name=$1 from=$2 outcome=$3
+    mkdir "$engine/apps/$case_name"
+    cd "$engine/apps/$case_name"
+    config mongodb "mongo:$from"
+    run "$native" start --format=json >"$engine/$case_name-source.json"
+    mongo_query 'db.proof.insertOne({_id:1,value:"keep"})' >/dev/null
+    local query='print(EJSON.stringify(db.proof.findOne({_id:1})))'
+    mongo_query "$query" >"$engine/$case_name-before.json"
+    run "$native" destroy --keep-data --yes --format=json >"$engine/$case_name-keep.json"
+    config mongodb mongo:7
+    local result=$engine/$case_name-target.json
+    if [[ $outcome == ready ]]; then
+        run "$native" start --format=json >"$result"
+    else
+        if run "$native" start --format=json >"$result"; then exit 1; fi
+        tail -1 "$result" | jq -e --arg fcv "$from.0" '
+            (.envelope // .).error | ._tag == "ServiceNotReadyError" and .exitCode == 62
+            and .image == "mongo:7" and .dataVersion.evidence == "server" and .dataVersion.dataVersion == $fcv' >/dev/null
+        config mongodb "mongo:$from"
+        run "$native" start --format=json >"$engine/$case_name-restart.json"
     fi
+    mongo_query "$query" >"$engine/$case_name-after.json"
+    cmp "$engine/$case_name-before.json" "$engine/$case_name-after.json"
+    printf 'MongoDB %s → 7: %s; same documents readable\n' "$from" "$outcome"
+)
+
+prove_untracked_refusal() (
+    local case_name=$1
+    mkdir "$engine/apps/$case_name"
+    cd "$engine/apps/$case_name"
+    config postgres postgres:15
+    local web
+    web=$(printf '  web:\n    type: lando\n    image: %s\n    command: ["sleep", "3600"]\n    routes: []' "$helper")
+    printf '%s\n' "$web" >>.lando.yml
+    run "$reference" start --format=json >"$engine/$case_name-source.json"
+    run "$reference" stop --format=json >"$engine/$case_name-stop.json"
+    printf 'name: %s\nservices:\n%s\n' "$case_name" "$web" >.lando.yml
+    run "$reference" start --format=json >"$engine/$case_name-without-db.json"
+    config postgres postgres:16
+    printf '%s\n' "$web" >>.lando.yml
+    if run "$native" start --format=json >"$engine/$case_name-refusal.json"; then exit 1; fi
+    tail -1 "$engine/$case_name-refusal.json" | jq -e '
+        (.envelope // .).error | ._tag == "ServiceDataVersionError" and
+        .dataVersion == {direction:"upgrade",evidence:"record",dataVersion:"15",imageVersion:"16"}' >/dev/null
+    printf 'PostgreSQL 15 → 16: refused after re-adding a service not covered by the applied plan\n'
 )
 
 prove_refusal mu mariadb mariadb:10.6 mariadb:11.4 mariadb-data upgrade
 prove_refusal md mariadb mariadb:11.4 mariadb:10.6 mariadb-data downgrade
 prove_refusal pg postgres postgres:15 postgres:16 postgresql-data upgrade
-prove_refusal mg mongodb mongo:6 mongo:7 mongodb-data incompatible
+prove_untracked_refusal pa
+prove_mongo m6 6 ready
+prove_mongo m5 5 refused

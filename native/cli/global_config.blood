@@ -35,8 +35,82 @@ priv fn read_global(paths: std.json.Value, validate: bool) -> landofile.Document
     landofile.compile_contents(files, layers, contents, "global")?
 }
 
+fn global_depends_map(value: std.json.Value) -> std.json.Value {
+    if !(value is .List) { return value.clone() }
+    let .List { items } = value else { return value.clone() }
+    let builder = std.json.object()
+    for item in items.view_of() {
+        let .Some(.Str { value: name }) = landofile.object_get(item.clone(), "service") else { continue }
+        let spec = std.json.object()
+        match landofile.object_get(item.clone(), "condition") {
+            .Some(condition) => std.json.ObjectBuilder.push(mut spec, "condition", condition),
+            .None => {},
+        }
+        match landofile.object_get(item.clone(), "required") {
+            .Some(required) => std.json.ObjectBuilder.push(mut spec, "required", required),
+            .None => {},
+        }
+        match landofile.object_get(item.clone(), "restart") {
+            .Some(restart) => std.json.ObjectBuilder.push(mut spec, "restart", restart),
+            .None => {},
+        }
+        std.json.ObjectBuilder.push(mut builder, name.clone(), std.json.ObjectBuilder.finish(spec))
+    }
+    std.json.ObjectBuilder.finish(builder)
+}
+
+fn global_service_view(value: std.json.Value) -> std.json.Value {
+    if !(value is .Object) { return value.clone() }
+    let .Object { keys, values } = value else { return value.clone() }
+    let builder = std.json.object()
+    for i in 0..keys.len() {
+        if keys[i] == "depends_on" {
+            std.json.ObjectBuilder.push(mut builder, "depends_on", global_depends_map(values[i].clone()))
+        } else {
+            std.json.ObjectBuilder.push(mut builder, keys[i].clone(), values[i].clone())
+        }
+    }
+    std.json.ObjectBuilder.finish(builder)
+}
+
+fn global_services_view(value: std.json.Value) -> std.json.Value {
+    if !(value is .Object) { return value.clone() }
+    let .Object { keys, values } = value else { return value.clone() }
+    let builder = std.json.object()
+    for i in 0..keys.len() {
+        std.json.ObjectBuilder.push(mut builder, keys[i].clone(), global_service_view(values[i].clone()))
+    }
+    std.json.ObjectBuilder.finish(builder)
+}
+
+fn global_landofile_view(value: std.json.Value, provider: str, add_provider: bool, normalize_services: bool) -> std.json.Value {
+    if !(value is .Object) { return value.clone() }
+    let .Object { keys, values } = value else { return value.clone() }
+    let builder = std.json.object()
+    let mut_added_provider = false
+    for i in 0..keys.len() {
+        let key = keys[i].clone()
+        if key == "name" {
+            std.json.ObjectBuilder.push(mut builder, "name", values[i].clone())
+            if add_provider {
+                std.json.ObjectBuilder.push(mut builder, "provider", .Str { value: provider.clone() })
+                mut_added_provider = true
+            }
+        } else if key == "services" && normalize_services {
+            std.json.ObjectBuilder.push(mut builder, "services", global_services_view(values[i].clone()))
+        } else {
+            std.json.ObjectBuilder.push(mut builder, key.clone(), values[i].clone())
+        }
+    }
+    if add_provider && !mut_added_provider {
+        std.json.ObjectBuilder.push(mut builder, "name", .Str { value: "global" })
+        std.json.ObjectBuilder.push(mut builder, "provider", .Str { value: provider.clone() })
+    }
+    std.json.ObjectBuilder.finish(builder)
+}
+
 fn global_config(id: str, inv: Invocation) -> support.Response
-    needs { state.StateHost, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    needs { std.sys.Env, std.sys.Fs } {
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
     let input = parse_command(spec, inv.rest)
@@ -50,12 +124,7 @@ fn global_config(id: str, inv: Invocation) -> support.Response
         .Ok(paths) => paths,
         .Err(error) => return installation_root_failure(id, inv, error),
     }
-    let handle = match in_use(installation) {
-        .Ok(handle) => handle,
-        .Err(error) => return in_use_failure(id, inv, error),
-    }
-    defer handle.release()
-    let root = installation.global_app_root
+    let root = installation.global_app_root.clone()
     let dist = std.path.join(root, ".lando.dist.yml")
     let overlay = std.path.join(root, ".lando.yml")
     let paths = std.json.object()
@@ -77,8 +146,12 @@ fn global_config(id: str, inv: Invocation) -> support.Response
         out.push("filePath", .Str(overlay.clone()))
         return safe_config_result(id, inv, out.finish(), "$overlay: valid.")
     }
-    let .Ok(safe) = try ui.redactor([]).value(doc.value) else { return not_implemented(id, inv) }
+    let materialized = !doc.sources.is_empty()
+    let placement = globalapp.placement_context(installation.clone(), state.Env.from_process())
+    let provider = globalapp.host_provider_selection(placement).provider_id
     if !key.is_empty() {
+        let selector_view = global_landofile_view(doc.value.clone(), provider.clone(), materialized, false)
+        let .Ok(selector_safe) = try ui.redactor([]).value(selector_view) else { return not_implemented(id, inv) }
         if verb == "get" {
             out.push("subcommand", .Str("get"))
             out.push("key", .Str(key.clone()))
@@ -86,12 +159,13 @@ fn global_config(id: str, inv: Invocation) -> support.Response
             out.push("source", .Str("global"))
             out.push("path", .Str(key.clone()))
         }
-        let .Ok(selected) = config_selector(safe, key) else { return not_implemented(id, inv) }
+        let .Ok(selected) = config_selector(selector_safe, key) else { return not_implemented(id, inv) }
         if selected is .Some(value) { out.push("value", value.clone()) }
         return safe_config_result(id, inv, out.finish(), config_value_text(selected))
     }
+    let viewed = global_landofile_view(doc.value.clone(), provider, materialized, true)
+    let .Ok(safe) = try ui.redactor([]).value(viewed) else { return not_implemented(id, inv) }
     let app = (safe.get("name") ?? .Null).as_str() ?? "global"
-    let materialized = !doc.sources.is_empty()
     let services_value = safe.get("services") ?? .Null
     let services = config_members(services_value)
     let names = if services.is_empty() { "(none)" } else { std.text.join(services, ", ") }

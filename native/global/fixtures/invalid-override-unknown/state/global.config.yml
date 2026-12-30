@@ -1,0 +1,1 @@
+{revision: 1,plugins: {"@lando/proxy-traefik": {contributions: {traefik: {defaultEnabled: true},traefik-diagnostics: {defaultEnabled: true}}},"@lando/service-lando": {contributions: {mailpit: {defaultEnabled: true}}},"@lando/ssh-agent": {contributions: {ssh-agent: {defaultEnabled: true}}}}}

@@ -4,6 +4,8 @@ pub enum ListenerInspection {
     NoAppliedPlan,
     Idle(str),
     Unverified,
+    /// The app's applied record cannot be read; the text is the provider's own message.
+    Unreadable(str),
     Services { app: str, provider: str, services: Vec<ServiceListener> },
 }
 
@@ -65,10 +67,13 @@ fn observe_listener(engine: provider_runtime.CheckedEngine, record: plan.Applied
 
 pub fn inspect_app_listeners(paths: state.Paths, cwd: str, version: str) -> ListenerInspection
     needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, engineapi.UnixConnector, state.StateHost } {
-    let .Ok(record) = try provider_runtime.resolve_applied_plan(paths, cwd, .None, .Ancestor) else { return .Unverified }
+    let record = match try provider_runtime.resolve_applied_plan(paths, cwd, .None, .Ancestor) {
+        .Ok(record) => record,
+        .Err(.State { message, .. }) => return .Unreadable(message),
+        .Err(_) => return .Unverified,
+    }
     let .Some(record) = record else { return .NoAppliedPlan }
-    if record.provider != PROVIDER_ID { return .Unverified }
-    if setup.prove_managed_idle(paths) { return .Idle(record.provider.clone()) }
+    if record.provider == PROVIDER_ID && setup.prove_managed_idle(paths) { return .Idle(record.provider.clone()) }
     let .Ok(engine) = try connect_engine(provider_runtime.EngineSelection {
         paths: paths.clone(), core_version: version.clone(), placement: .Recorded { plan: record.clone() },
     }, .{ deadline_ms: 1500 }) else { return .Unverified }

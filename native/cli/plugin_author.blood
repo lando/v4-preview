@@ -1,0 +1,34 @@
+namespace lando
+
+// Author commands never overwrite a checkout file, even via a symlink.
+priv fn create_plugin_file(path: str, bytes: [u8]) needs { std.sys.Fs } fails { sdk.PluginError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o644) ?? fail .Storage
+    let written = try std.sys.Fs.write_all(fd, bytes)
+    std.sys.Fs.close(move fd) ?? fail .Storage
+    if written.is_err() { fail .Storage }
+}
+
+priv fn new_plugin(name: str) -> str needs { std.sys.Fs } fails { sdk.PluginError } {
+    let files = sdk.scaffold(name)?
+    let path = local_package(name)?
+    std.sys.Fs.create_dir_mode(path, 0o755) ?? fail .Storage
+    create_plugin_file("$path/plugin.json", files.manifest)?
+    create_plugin_file("$path/index.js", files.source)?
+    let app = "name: $name\nx-lando-plugins: [\"$name\"]\nservices:\n  web: {type: compose, image: 'alpine:3'}\n"
+    create_plugin_file("$path/.lando.yml", app)?
+    std.json.encode(path)
+}
+
+@derive(std.Json)
+priv struct BuiltPlugin { path: str, digest: str }
+
+priv fn build_plugin(root: str) -> str needs { std.sys.Fs, sdk.PluginStore, ProjectReader } fails { sdk.PluginError } {
+    let release = sdk.build_plugin(root)?
+    let name = "plugin-${release.digest}.tgz"
+    let path = "$root/$name"
+    match project_bytes(root, name, release.bytes.len()) ?? fail .Storage {
+        .None => create_plugin_file(path, release.bytes.view_of())?,
+        .Some(existing) => if existing != release.bytes { fail .Storage },
+    }
+    std.json.encode(BuiltPlugin { path, digest: release.digest })
+}

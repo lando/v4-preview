@@ -72,7 +72,8 @@ fn system_trusts_root(root_pem: str, host: state.Host) -> bool needs { std.sys.F
     false
 }
 
-pub fn observe_certs(paths: state.Paths, host: state.Host, env: state.Env, fix: bool) -> CertsFacts needs { std.sys.Fs, std.os.Libc } {
+pub fn observe_certs(paths: state.Paths, host: state.Host, env: state.Env, fix: bool) -> CertsFacts
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
     let binary_name = if host is .Win32 { "mkcert.exe" } else { "mkcert" }
     let binary = join_path(paths.bin_dir.clone(), binary_name.clone())
     let version_marker = join_path(paths.bin_dir.clone(), ".mkcert.version")
@@ -119,6 +120,7 @@ pub fn observe_certs(paths: state.Paths, host: state.Host, env: state.Env, fix: 
         }
     }
     let trusted = system_trusts_root(root_pem, host)
+    let windows = setup.inspect_windows_trust(root_file, root_pem)
     CertsFacts {
         fix,
         status: "selected",
@@ -126,6 +128,7 @@ pub fn observe_certs(paths: state.Paths, host: state.Host, env: state.Env, fix: 
         detail: "",
         remediation: "",
         trusted,
+        windows,
     }
 }
 
@@ -147,7 +150,7 @@ fn host_agent_socket(env: state.Env, config_tree: state.Json) -> (str, Option<st
 }
 
 pub fn observe_subsystems(config_tree: state.Json, paths: state.Paths, host: state.Host, env: state.Env,
-    options: DoctorOptions) -> SectionResult needs { std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Net, std.sys.Dns,
+    options: DoctorOptions, version: str) -> SectionResult needs { std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Net, std.sys.Dns,
     std.sys.Poll, engineapi.UnixConnector, std.sys.Clock, std.sys.Process, state.StateHost } {
     let findings: Vec<Finding> = []
     let skipped = Vec.new<Skip>()
@@ -172,25 +175,49 @@ pub fn observe_subsystems(config_tree: state.Json, paths: state.Paths, host: sta
             reason: "Provider lando holding the global app is idle; readiness was not inspected." })
     } else {
         let facts = RouterFacts { fix: options.fix, port_helper }
-        match router_runtime_state(paths, runtime) {
+        match router_runtime_state(paths, runtime, version) {
             .Observed(value) => {
                 facts.state = .Some(value.clone())
                 let finding = router_subsystem_check(facts)
                 for field in router_acquisition_context(paths, value == "running") { finding.context.push(field.clone()) }
+                if options.fix && finding.status != "pass" {
+                    skipped.push(Skip { section: "subsystems", check: .Some("router.setup"),
+                        reason: "Not available: native doctor cannot provision the global router." })
+                }
                 findings.push(at("subsystems", finding))
             },
             .Absent => {
                 facts.state = .Some("stopped")
+                if options.fix {
+                    skipped.push(Skip { section: "subsystems", check: .Some("router.setup"),
+                        reason: "Not available: native doctor cannot provision the global router." })
+                }
                 findings.push(at("subsystems", router_subsystem_check(facts)))
             },
             .NotPorted(reason) => skipped.push(unchecked("subsystems", "router", reason)),
         }
     }
     let mode = config_str(config_tree.clone(), ["sshAgent", "mode"].to_vec()) ?? "managed"
-    if mode == "managed" {
-        match managed_ssh_facts(paths, runtime, options.fix) {
-            .Observed(facts) => findings.push(at("subsystems", ssh_subsystem_check(facts))),
-            .Absent => findings.push(at("subsystems", ssh_subsystem_check(SshFacts { fix: options.fix }))),
+    if mode == "managed" && idle {
+        skipped.push(Skip { section: "subsystems", check: .Some("ssh-sidecar"),
+            reason: "Provider lando holding the global app is idle; readiness was not inspected." })
+    } else if mode == "managed" {
+        match managed_ssh_facts(paths, runtime, options.fix, version) {
+            .Observed(facts) => {
+                let finding = ssh_subsystem_check(facts)
+                if options.fix && finding.status != "pass" {
+                    skipped.push(Skip { section: "subsystems", check: .Some("ssh.setup"),
+                        reason: "Not available: native doctor cannot provision the global SSH sidecar." })
+                }
+                findings.push(at("subsystems", finding))
+            },
+            .Absent => {
+                if options.fix {
+                    skipped.push(Skip { section: "subsystems", check: .Some("ssh.setup"),
+                        reason: "Not available: native doctor cannot provision the global SSH sidecar." })
+                }
+                findings.push(at("subsystems", ssh_subsystem_check(SshFacts { fix: options.fix })))
+            },
             .NotPorted(reason) => skipped.push(unchecked("subsystems", "ssh", reason)),
         }
     } else {
@@ -770,6 +797,10 @@ pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts 
     let mut_mode: Option<str> = .None
     let mut_target_path: Option<str> = .None
     let (uid, own_gid) = read_uid_gid()
+    if ancestry_refusal(mut_path, uid, own_gid) is .Some(refusal) {
+        return GitIgnoreFacts { status: "unsafe", reason: refusal.reason, path: refusal.path, mode: refusal.mode,
+            kind: .Some("directory") }
+    }
     match lstat_host(mut_path.clone()) {
         .Some(stat) => {
             if stat.kind == "symlink" {
@@ -850,6 +881,7 @@ pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts 
 // ---------- lando-roots: seed root and web report ----------
 
 fn privacy_refusal(path: str, uid: u64, own_gid: u64, kind: str) -> Option<PermissionRefusal> needs { std.os.Libc } {
+    if ancestry_refusal(path, uid, own_gid) is .Some(refusal) { return .Some(refusal) }
     let .Some(stat) = lstat_host(path.clone()) else { return .None }
     if stat.kind == "symlink" { return .Some(PermissionRefusal { reason: "symlink", path: path.clone(), mode: .None }) }
     if stat.kind != "dir" && kind == "directory" {
@@ -883,9 +915,6 @@ pub fn observe_web_report(paths: state.Paths, options: DoctorOptions) -> WebRepo
             refusal: .Some(PermissionRefusal { reason: "relative-path", path: cache, mode: .None }),
             fix_enabled: options.fix,
         }
-    }
-    if lstat_host(cache.clone()) is .None {
-        return WebReportFacts { path: report, refusal: .None, fix_enabled: options.fix }
     }
     if privacy_refusal(cache.clone(), uid, own_gid, "directory") is .Some(refusal) {
         return WebReportFacts { path: report, refusal: .Some(refusal), fix_enabled: options.fix }

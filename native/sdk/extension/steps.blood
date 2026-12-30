@@ -1,0 +1,181 @@
+namespace sdk
+
+@derive(Eq, std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+pub struct ServiceArgv { pub service: str, pub argv: Vec<str> }
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+pub struct ProjectRead { pub path: str, pub maxBytes: u64 }
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+pub struct DeclaredRequest {
+    pub id: str
+    pub exec: Option<ServiceArgv> = .None
+    pub read: Option<ProjectRead> = .None
+    pub appInfo: bool = false
+}
+
+pub enum HostAction { Exec(ServiceArgv), Read(ProjectRead), AppInfo }
+
+pub struct RequestOwner {
+    pub name: str
+    pub digest: str
+    pub command: str
+    priv registration: Option<PluginRegistration> = .None
+    priv project: str = ""
+    priv target: str = ""
+}
+
+pub fn RequestOwner.installed(owner: RequestOwner) -> bool { owner.registration.is_some() }
+
+priv fn request_owner(package: PackageSnapshot, command: str) -> RequestOwner {
+    RequestOwner { name: package.manifest.name.clone(), digest: package.digest.clone(),
+        command: command.clone(), registration: package.registration.clone(), project: package.project.clone(), target: package.target.clone() }
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ServiceOutput { pub exitCode: i64, pub stdout: str, pub stderr: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ProjectInfo { pub name: str, pub services: Vec<str> }
+
+pub service ServiceExec {
+    fn preflight(actions: Vec<ServiceAction>) fails { PluginError };
+    fn run(action: ServiceAction) -> ServiceOutput fails { PluginError };
+}
+
+pub service PluginBroker {
+    fn preflight(owner: RequestOwner, requests: Vec<DeclaredRequest>, input_bytes: u64) -> u64 fails { PluginError };
+    fn perform(owner: RequestOwner, request: DeclaredRequest) -> std.json.Value fails { PluginError };
+}
+
+priv fn check_read(file: ProjectRead) fails { PluginError } {
+    if file.maxBytes == 0 || file.maxBytes > 32768 || file.path.is_empty() ||
+        !printable(file.path, 512) || file.path.contains("\\") || file.path.contains(":") { fail .Manifest }
+    for part in file.path.split("/") {
+        if part.is_empty() || part == "." || part == ".." { fail .Manifest }
+    }
+}
+
+pub fn host_action(req: DeclaredRequest) -> HostAction fails { PluginError } {
+    if req.exec is .Some(run) {
+        if req.appInfo || req.read.is_some() || !token(run.service) { fail .Manifest }
+        validate_argv(run.argv)?
+        return .Exec(run.clone())
+    }
+    if req.read is .Some(file) {
+        if req.appInfo { fail .Manifest }
+        check_read(file)?
+        return .Read(file.clone())
+    }
+    if !req.appInfo { fail .Manifest }
+    .AppInfo
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct StepResult { pub kind: str, pub text: str, pub result: std.json.Value }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct StepFailure { pub kind: str, pub code: str, pub message: str, pub remediation: str }
+
+pub enum StepOutcome { Success(StepResult), Failure(StepFailure) }
+
+@derive(std.Json)
+priv struct StepInput {
+    kind: str
+    command: str
+    args: Vec<str> = []
+    flags: Map<str, str> = Map.new<str, str>()
+    format: str
+    inputs: Map<str, std.json.Value> = Map.new<str, std.json.Value>()
+}
+
+priv fn public_text(text: str) -> bool {
+    if text.trim().is_empty() { return false }
+    for c in text.chars() {
+        if c < 32 || c >= 127 && c <= 159 || c >= 8232 && c <= 8238 || c >= 8294 && c <= 8297 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn checked_worker(owner: RequestOwner, source: str, input: str) -> str needs { PluginWorker } fails { PluginError } {
+    if input.len() > 65536 { fail .Arguments }
+    let wire = PluginWorker.execute(owner, source, input)?
+    if wire.len() > 65534 || !(distinct_keys(std.json.Cursor.new(wire), 0) ?? false) { fail .Execution }
+    wire
+}
+
+priv fn command_result(wire: str) -> StepOutcome fails { PluginError } {
+    let kind = std.json.Cursor.new(wire).str_or("kind", "") ?? fail .Execution
+    match kind {
+        "result" => {
+            let result = std.json.decode<StepResult>(wire) ?? fail .Execution
+            if !public_text(result.text) { fail .Execution }
+            .Success(result)
+        },
+        "failure" => {
+            let error = std.json.decode<StepFailure>(wire) ?? fail .Execution
+            if !token(error.code) || error.code.len() > 64 || !public_text(error.message) ||
+                !public_text(error.remediation) { fail .Execution }
+            .Failure(error)
+        },
+        _ => fail .Execution,
+    }
+}
+
+pub struct CommandInput { pub command: str, pub args: Vec<str>, pub format: str }
+
+priv fn execute_command(package: PackageSnapshot, cmd: PluginCommand, call: CommandInput) -> StepOutcome
+    needs { PluginWorker, PluginBroker } fails { PluginError } {
+    let input = StepInput { kind: "command", command: cmd.id.clone(), format: call.format.clone() }
+    let positional = false
+    let allowed: Vec<str> = []
+    for arg in call.args {
+        if !positional && arg == "--" { positional = true; continue }
+        if positional || !arg.starts_with("--") { input.args.push(arg.clone()); continue }
+        let end = arg.find("=") ?? fail .Arguments
+        let name = arg[2..end].clone()
+        if name == "allow-request" && package.registration.is_some() {
+            let id = arg[end+1..].clone()
+            if !cmd.requests.contains(id) || allowed.contains(id) { fail .Arguments }
+            allowed.push(id)
+            continue
+        }
+        if !cmd.flags.contains(name) || input.flags.contains(name) { fail .Arguments }
+        input.flags.insert(name, arg[end+1..].clone())
+    }
+    if package.registration.is_some() && allowed.len() != cmd.requests.len() { fail .Capability }
+    let owner = request_owner(package, input.command)
+    let requests = Vec.new<DeclaredRequest>()
+    for id in cmd.requests {
+        let index = package.manifest.requests.find_index { item => item.id == id } ?? fail .Manifest
+        requests.push(package.manifest.requests[index].clone())
+    }
+    let size = std.json.encode(input).len()
+    if size > 65536 { fail .Arguments }
+    if owner.installed() {
+        let reserved = PluginBroker.preflight(owner, requests, size)?
+        PluginWorker.preflight(owner, package.source.len() + reserved)?
+    }
+    for request in requests {
+        input.inputs.insert(request.id.clone(), PluginBroker.perform(owner, request)?)
+    }
+    command_result(checked_worker(owner, package.source, std.json.encode(input))?)?
+}
+
+pub fn Plugins.run(plugins: Plugins, call: CommandInput) -> StepOutcome
+    needs { PluginWorker, PluginBroker } fails { PluginError } {
+    let command = plugins.command(call.command)? ?? fail .Missing
+    for row in plugins.selected {
+        if row.info.active && row.info.commands.contains(command.id) { return execute_command(row.package, command, call)? }
+    }
+    fail .Missing
+}

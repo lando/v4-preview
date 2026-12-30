@@ -1,0 +1,62 @@
+namespace sdk
+
+@derive(std.Json)
+pub struct ContributionView {
+    pub typeId: str
+    pub extends: str = ""
+    pub artifact: Option<str> = .None
+    pub port: Option<u64> = .None
+    pub defaults: Option<ServiceDefaults> = .None
+    pub serviceFeatures: Vec<PluginFeature> = []
+    pub appFeatures: Vec<PluginFeature> = []
+}
+
+pub struct ServiceContributor {
+    pub registration: PluginRegistration
+    pub version: str
+    pub ids: Vec<str>
+}
+
+pub struct MailReceiver { pub service: str, pub type_id: str }
+
+pub fn Plugins.contributors(plugins: Plugins, edits: ContributionView, receivers: Vec<MailReceiver>) -> Vec<ServiceContributor> fails { PluginError } {
+    let owners = Vec.new<ServiceContributor>()
+    for row in plugins.selected {
+        if !row.info.active { continue }
+        let ids = Vec.new<str>()
+        if row.info.services.contains(edits.typeId) {
+            ids.push(edits.typeId.clone())
+            for feature in edits.serviceFeatures { ids.push(feature.id.clone()) }
+        }
+        for feature in edits.appFeatures {
+            if row.info.features.contains(feature.id) { ids.push(feature.id.clone()) }
+        }
+        for receiver in receivers {
+            if row.info.services.contains(receiver.type_id) {
+                ids.push("${receiver.type_id}: install pinned msmtp as root for ${receiver.service}")
+            }
+        }
+        if !ids.is_empty() {
+            owners.push(ServiceContributor { registration: row.package.registration.clone() ?? fail .Untrusted,
+                version: row.info.version.clone(), ids })
+        }
+    }
+    owners
+}
+
+pub fn Plugins.contributions(plugins: Plugins, input: ServiceInput) -> ContributionView
+    needs { PluginWorker, ResolverInputs } fails { PluginError } {
+    let parts = input.reference.split(":")
+    let result = ContributionView { typeId: parts[0].clone(), port: input.port }
+    if plugins.resolve_type(input)? is .Some(service) {
+        result.extends = service.definition.extends
+        result.artifact = service.artifact
+        result.port = service.port
+        result.defaults = service.defaults
+        result.serviceFeatures = service.features
+    }
+    let facts = ServiceFacts { service: input.name.clone(), app: input.appName.clone(),
+        dataName: input.dataName.clone(), version: parts.get(1) ?? "", port: result.port }
+    result.appFeatures = plugins.app_features(result.typeId, facts)?
+    result
+}

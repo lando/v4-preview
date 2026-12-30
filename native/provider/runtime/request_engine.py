@@ -9,16 +9,24 @@ from base64 import b64encode
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn, UnixStreamServer
-from threading import Lock
-from typing import NamedTuple
+from threading import Condition
+from typing import NamedTuple, TypedDict
 from urllib.parse import parse_qs, unquote, urlsplit
 import json
 import re
+from request_trace import Json, Request
 
 
 class Reply(NamedTuple):
     status: int
     body: bytes
+
+
+class ImageRecord(TypedDict):
+    Id: str
+    Config: dict[str, Json]
+    RepoTags: list[str]
+    RepoDigests: list[str]
 
 
 def response(status: int, value: object = None) -> Reply:
@@ -49,8 +57,23 @@ class Handler(BaseHTTPRequestHandler):
     def exchange(self) -> None:
         body = self.body()
         assert isinstance(self.server, Engine)
-        reply = self.server.request(self.command, self.path, body)
+        session = self.headers.get("X-Docker-Expose-Session-Uuid")
+        reply = self.server.request(self.command, self.path, body, session)
+        if reply.status == 101:
+            self.close_connection = True
+            self.send_response(101)
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Upgrade", "h2c")
+            self.end_headers()
+            # No gRPC build inputs are requested by this fake. Keep the upgraded
+            # client session alive while the independent HTTP build request runs.
+            self.wfile.write(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x00\x04\x00\x00\x00\x00\x00")
+            while self.rfile.read(1):
+                pass
+            return
         self.send_response(reply.status)
+        if self.server.docker_api is not None:
+            self.send_header("API-Version", self.server.docker_api)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(reply.body)))
         self.send_header("Connection", "close")
@@ -69,26 +92,44 @@ class Engine(ThreadingMixIn, UnixStreamServer):
 
     daemon_threads = True
 
-    def __init__(self, socket_path: str, completion_services: frozenset[str] = frozenset()) -> None:
+    def __init__(self, socket_path: str, completion_services: frozenset[str] = frozenset(),
+                 *, docker_api: str | None = None) -> None:
         super().__init__(socket_path, Handler)
-        self.lock = Lock()
-        self.requests: list[dict[str, str]] = []
+        self.lock = Condition()
+        self.closing = False
+        self.docker_api = docker_api
+        self.requests: list[Request] = []
         self.unhandled: list[str] = []
         self.networks: dict = {}
         self.volumes: dict = {}
-        self.images: dict = {}
+        self.images: dict[str, ImageRecord] = {}
         self.containers: dict = {}
         self.execs: set[str] = set()
         self.completion_services = completion_services
 
-    def request(self, method: str, target: str, raw: bytes) -> Reply:
+    def shutdown(self) -> None:
+        with self.lock:
+            self.closing = True
+            self.lock.notify_all()
+        super().shutdown()
+
+    def image(self, reference: str) -> ImageRecord | None:
+        identifier = f"sha256:{reference.removeprefix('sha256:')}"
+        return self.images.get(reference) or next((row for row in self.images.values() if row["Id"] == identifier), None)
+
+    def request(self, method: str, target: str, raw: bytes, session: str | None = None) -> Reply:
         url = urlsplit(target)
         with self.lock:
-            self.requests.append({"method": method, "path": url.path, "query": url.query,
-                                  "bodyBase64": b64encode(raw).decode()})
+            recorded: Request = {"method": method, "path": url.path, "query": url.query,
+                                 "bodyBase64": b64encode(raw).decode()}
+            if session is not None:
+                recorded["session"] = session
+            self.requests.append(recorded)
             path = unquote(re.sub(r"^/v\d+(?:\.\d+)+", "", url.path))
             query = parse_qs(url.query, keep_blank_values=True)
-            reply = self.dispatch(method, path, query, raw)
+            reply = Reply(101, b"") if path == "/session" and method == "POST" and session else (
+                self.dispatch(method, path, query, raw)
+            )
             if reply is None:
                 self.unhandled.append(f"{method} {target}")
                 return response(501, {"message": f"Unhandled fixture request {method} {path}"})
@@ -104,7 +145,7 @@ class Engine(ThreadingMixIn, UnixStreamServer):
         if path == "/_ping":
             return Reply(200, b"OK")
         if path == "/version":
-            return response(200, {"Version": "27.5.1", "ApiVersion": "1.44", "MinAPIVersion": "1.24"})
+            return response(200, {"Version": "27.5.1", "ApiVersion": self.docker_api or "1.44", "MinAPIVersion": "1.24"})
         if path == "/info":
             return response(200, {
                 "ID": "recording-engine", "Name": "recorder", "DockerRootDir": "/engine",
@@ -118,6 +159,8 @@ class Engine(ThreadingMixIn, UnixStreamServer):
             row = {"Id": sha256(name.encode()).hexdigest(), "Name": name, "Driver": "bridge",
                    "Labels": body.get("Labels", body.get("labels", {})), "Containers": {}}
             inventory = self.networks if path.startswith("/networks") else self.volumes
+            if name in inventory:
+                return response(409 if path.startswith("/networks") else 200, inventory[name])
             inventory[name] = row
             return response(201, row)
         if path in ("/networks", "/networks/json"):
@@ -143,20 +186,32 @@ class Engine(ThreadingMixIn, UnixStreamServer):
                 reference += ("@" if get("tag").startswith("sha256:") else ":") + get("tag")
             label = json.loads(get("labels", "{}"))
             identifier = "sha256:" + sha256(raw if path == "/build" else reference.encode()).hexdigest()
-            image = {"Id": identifier, "Config": {"Labels": label, "User": "", "Entrypoint": None},
-                     "RepoTags": [reference] if reference else [], "RepoDigests": []}
+            image = ImageRecord(Id=identifier, Config={"Labels": label, "User": "", "Entrypoint": None},
+                                RepoTags=[reference] if reference else [], RepoDigests=[])
             self.images[reference or identifier] = image
             if path == "/build":
                 return Reply(200, json.dumps({"aux": {"ID": identifier}}).encode() + b"\n")
             return Reply(200, b'{"status":"Complete"}\n')
         if path.startswith("/images/") and path.endswith("/json"):
             reference = path[len("/images/"):-len("/json")]
-            image = self.images.get(reference)
+            image = self.image(reference)
             if image is None and "@" in reference:
                 tagged, digest = reference.rsplit("@", 1)
                 name = tagged.rsplit(":", 1)[0] if ":" in tagged.rsplit("/", 1)[-1] else tagged
                 image = self.images.get(f"{name}@{digest}")
             return response(200, image) if image else response(404, {"message": "No such image"})
+        if path.startswith("/images/") and path.endswith("/tag") and method == "POST":
+            source = path.removeprefix("/images/").removesuffix("/tag")
+            image = self.image(source)
+            if image is None:
+                return response(404, {"message": "No such image"})
+            alias = f"{get('repo')}:{get('tag', 'latest')}"
+            self.images[alias] = {**image, "RepoTags": [alias]}
+            return response(201)
+        if path.startswith("/images/") and method == "DELETE":
+            if self.images.pop(path.removeprefix("/images/"), None) is None:
+                return response(404, {"message": "No such image"})
+            return response(200, [])
         if path in ("/images/json", "/images"):
             return response(200, list(self.images.values()))
         if path == "/containers/json":
@@ -164,6 +219,8 @@ class Engine(ThreadingMixIn, UnixStreamServer):
                                    "State": v["State"]["Status"]} for name, v in self.containers.items()])
         if path == "/containers/create" and method == "POST":
             name = "/" + get("name")
+            if name in self.containers:
+                return response(409, {"message": "Container name is already in use"})
             identifier = sha256(name.encode()).hexdigest()
             self.containers[name] = {
                 "Id": identifier, "Name": name, "Config": body, "HostConfig": body.get("HostConfig", {}),
@@ -190,12 +247,20 @@ class Engine(ThreadingMixIn, UnixStreamServer):
                 row["State"] = {"Running": running, "Status": "running" if running else "exited",
                                 "StartedAt": "2026-01-01T00:00:00Z", "ExitCode": 0,
                                 "Health": {"Status": "healthy"}}
+                self.lock.notify_all()
                 return response(204)
-            if action == "wait" and method == "POST" and row["State"]["Status"] == "exited":
+            if action == "wait" and method == "POST":
+                settled = self.lock.wait_for(lambda: self.closing or row["Name"] not in self.containers
+                                             or row["State"]["Status"] == "exited", timeout=30)
+                if not settled:
+                    self.unhandled.append(f"POST {path} (wait did not settle)")
+                if row["State"]["Status"] != "exited":
+                    return response(404 if row["Name"] not in self.containers else 503)
                 code = row["State"]["ExitCode"]
                 return response(200, code if libpod else {"StatusCode": code})
             if method == "DELETE":
                 del self.containers[row["Name"]]
+                self.lock.notify_all()
                 return response(204)
             if action == "exec":
                 identifier = sha256(raw).hexdigest()

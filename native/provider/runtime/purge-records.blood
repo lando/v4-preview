@@ -1,0 +1,57 @@
+namespace provider_runtime
+
+// A retained volume or global cache can outlive its applied plan. Only
+// engine-less managed receipts belong to the private storage reset.
+pub fn private_receipt(paths: state.Paths, key: str) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    if key.len() != 64 || !std.enc.is_lower_hex(key) { return false }
+    let bucket = state.resource_ownership_bucket(paths, "@lando/provider-lando", key)
+    let .Ok(.Some(raw)) = bucket.read() else { return false }
+    let doc = std.json.decode<ReceiptInventory>(state.encode_json(raw)) ?? return false
+    if doc.providerId != "lando" || doc.ownerKey != key || key != sha256_hex("owner\0${doc.appRoot}") { return false }
+    for group in doc.groups {
+        if group.engine.is_some() || group.adoptions is .Some(items) && !items.is_empty() { return false }
+        for item in group.resources {
+            if item.providerId != "lando" || item.appRoot != doc.appRoot || item.ownerKey != key ||
+                item.dataRoot != .Some(paths.roots.user_data_root.clone()) ||
+                item.identityDigest != .Some(resource_digest(item)) { return false }
+        }
+    }
+    true
+}
+
+// A receipt can cover several engines. Destroying the current plan does
+// not settle a claim on another engine, even when both use the same id.
+pub fn purge_records(paths: state.Paths, provider: str) -> Vec<plan.AppliedAppPlan>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let records = list_applied(paths, provider)?
+    let plugin = provider_plugin(provider)?
+    let invalid = invalid_record("uninstall.claims")
+    for record in records {
+        let topology = record.topology()
+        if record.id == "global-policy" || record.id == "global" && (provider != "lando" || record.root != paths.global_app_root) ||
+            !std.path.is_abs(record.root) ||
+            std.path.normalize(record.root) != record.root ||
+            owner_key(topology) != sha256_hex("owner\0${record.root}") ||
+            data_root(topology) != .Some(paths.roots.user_data_root.clone()) { fail invalid }
+        let bucket = state.resource_ownership_bucket(paths, plugin, owner_key(topology))
+        let .Ok(current) = bucket.read() else { fail invalid }
+        let .Some(raw) = current else { continue }
+        let inventory = checked_inventory(raw, topology)?
+        let expected = plan_receipts(topology)
+        for group in inventory.groups {
+            if group.adoptions is .Some(items) && !items.is_empty() { fail invalid }
+            if group.engine is .Some(placement) {
+                let .Some(engine) = record.engine_identity else { fail invalid }
+                if placement.fingerprint != engine.fingerprint { fail invalid }
+            }
+            for resource in group.resources {
+                if !(expected.any { item => item.identityDigest == resource.identityDigest }) { fail invalid }
+            }
+        }
+    }
+    // App containers may still be using the global agent's volume.
+    let ordered = [record.clone() for record in records if record.id != "global"]
+    for record in records { if record.id == "global" { ordered.push(record.clone()) } }
+    ordered
+}
