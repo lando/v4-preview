@@ -64,8 +64,9 @@ priv fn service_list(mut doc: Document, id: u64, field: str) -> u64 fails { Diag
         } else if field == "endpoints" || field == "volumes" {
             out.children.push(compose_entry(mut doc, item, field)?)
         } else if field == "logs" {
-            let entry = move node
-            if doc.get(item,"id").is_none() {
+            let entry = blank_like(node, .Object)
+            let id_text = field_text(doc, item, "id", "")
+            if id_text.is_empty() {
                 if doc.get(item,"path") is .Some(path) {
                     let name = entry_key(doc,item,"services.*.logs")
                     if name.is_empty() || name == "console" {
@@ -73,15 +74,28 @@ priv fn service_list(mut doc: Document, id: u64, field: str) -> u64 fails { Diag
                             else { "`console` is a reserved log source id and cannot be declared." }
                         fail issue(doc.nodes[path],"logs[$i].id",message,"Provide an explicit, nonreserved id.")
                     }
-                    put_child(mut entry, "id", atom(mut doc, path, .String, name))
+                    id_text = name
                 }
             }
-            if doc.get(item,"stream").is_none() { put_child(mut entry, "stream", atom(mut doc, item, .String, "stderr")) }
-            if doc.get(item,"timestamps").is_none() { put_child(mut entry, "timestamps", atom(mut doc, item, .Bool, "false")) }
-            put_child(mut entry, "required", atom(mut doc, item, .Bool, "false"))
+            put_child(mut entry, "id", atom(mut doc, item, .String, id_text))
+            if doc.get(item,"label") is .Some(label) { put_child(mut entry, "label", label) }
+            if doc.get(item,"path") is .Some(path) { put_child(mut entry, "path", path) }
+            let stream = field_text(doc, item, "stream", "stderr")
+            if stream.is_empty() { stream = "stderr" }
+            put_child(mut entry, "stream", atom(mut doc, item, .String, stream))
             put_child(mut entry, "strategy", atom(mut doc, item, .String, "follow"))
+            put_child(mut entry, "required", atom(mut doc, item, .Bool, "false"))
+            let stamps = "false"
+            if doc.get(item,"timestamps") is .Some(tid) {
+                let text = doc.nodes[tid].text.clone()
+                if !text.is_empty() { stamps = text }
+            }
+            put_child(mut entry, "timestamps", atom(mut doc, item, .Bool, stamps))
             out.children.push(doc.add(move entry))
         } else if node.kind == .String { out.children.push(wrap(mut doc, item, "source")) }
+        else if field == "secrets" && field_text(doc, item, "_tag", "") == "SecretRef" {
+            out.children.push(wrap(mut doc, item, "source"))
+        }
         else { out.children.push(item) }
     }
     doc.add(move out)

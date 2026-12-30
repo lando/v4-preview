@@ -22,10 +22,16 @@ priv fn union_branch(doc: Document, id: u64, rows: Vec<str>, row: Vec<str>) -> u
     fallback
 }
 
+priv fn decoded_name(key: str) -> str {
+    if key == "host_ip" { "hostIp" } else { key.clone() }
+}
+
 priv fn object_named(row: Vec<str>, key: str) -> Option<u64> {
     let i = 1u64
     while i + 2 < row.len() {
-        if (row[i] == "req" || row[i] == "opt") && row[i+1] == key { return .Some(schema_id(row[i+2])) }
+        if (row[i] == "req" || row[i] == "opt") && (row[i+1] == key || decoded_name(row[i+1]) == key) {
+            return .Some(schema_id(row[i+2]))
+        }
         i += 3
     }
     .None
@@ -67,18 +73,30 @@ priv fn order_at(mut doc: Document, id: u64, rows: Vec<str>, index: u64) -> u64 
     let out_keys: Vec<str> = []
     let out_children: Vec<u64> = []
     let used = Vec.filled(keys.len(), false)
-    let i = 1u64
-    while i + 2 < row.len() {
-        if row[i] == "req" || row[i] == "opt" {
-            let name = row[i+1]
+    if keys.contains("strategy") && keys.contains("required") && keys.contains("path") &&
+        keys.contains("id") && keys.contains("stream") && keys.contains("timestamps") {
+        for name in ["id", "label", "path", "stream", "strategy", "required", "timestamps"] {
             let at = keys.index_of(name) ?? keys.len()
             if at < keys.len() {
                 used[at] = true
-                out_keys.push(name.clone())
-                out_children.push(order_at(mut doc, children[at], rows, schema_id(row[i+2])))
+                out_keys.push(keys[at].clone())
+                out_children.push(order_at(mut doc, children[at], rows, object_named(row, name) ?? index))
             }
         }
-        i += 3
+    } else {
+        let i = 1u64
+        while i + 2 < row.len() {
+            if row[i] == "req" || row[i] == "opt" {
+                let name = row[i+1]
+                let at = keys.index_of(name) ?? keys.index_of(decoded_name(name)) ?? keys.len()
+                if at < keys.len() {
+                    used[at] = true
+                    out_keys.push(keys[at].clone())
+                    out_children.push(order_at(mut doc, children[at], rows, schema_id(row[i+2])))
+                }
+            }
+            i += 3
+        }
     }
     for j in 0..keys.len() {
         if used[j] { continue }

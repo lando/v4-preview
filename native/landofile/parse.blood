@@ -295,7 +295,11 @@ priv fn parse_shell_piece(text: str, start: u64) -> Piece fails { Error } {
     }
     let content = text[body_start..i].clone()
     if content.starts_with("secret:") {
-        fail Error.syntax("", "Secret references must include a key.", "Name the secret after secret:.")
+        let name = content[7..content.len()].clone()
+        if name.is_empty() {
+            fail Error.syntax("", "Secret references must include a key.", "Name the secret after secret:.")
+        }
+        return .Secret { name }
     }
     let n = 0u64
     if n < content.len() {
