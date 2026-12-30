@@ -139,6 +139,7 @@ fn purge_item_step(paths: state.Paths, path: str, dir: bool) -> str fails { Purg
     if rel == "in-use.lck" && !dir { return "lock" }
     if (rel is "install" | "bin") && dir { return "retirement" }
     if (rel is "install/record.json" | "bin/lando") && !dir { return "install" }
+    if (rel is "bin/mkcert" | "bin/mkcert.sha256" | "bin/.mkcert.version") && !dir { return "retirement" }
     if rel == "bin/mutagen" || rel == "bin/mutagen-agents" {
         fail purge_block(if rel == "bin/mutagen-agents" { "mutagen-agents" } else { "mutagen-binary" }, "Cannot verify that Mutagen is stopped and all file-sync sessions are safe.")
     }
@@ -158,7 +159,8 @@ fn purge_item_step(paths: state.Paths, path: str, dir: bool) -> str fails { Purg
             dir && (rel is "runtime/run/networks" | "runtime/run/networks/rootless-netns" | "runtime/run/overlay" |
                 "runtime/run/overlay-containers" | "runtime/run/overlay-layers" | "runtime/run/overlay-locks") ||
             !dir && (rel is "runtime/run/podman.pid.launch.json" | "runtime/run/service.log" |
-                "runtime/run/healthcheck-scheduler.pid" | "runtime/run/overlay-layers/mountpoints.lock") ||
+                "runtime/run/healthcheck-scheduler.pid" | "runtime/run/overlay-layers/mountpoints.lock" |
+                "runtime/run/overlay-layers/mountpoints.json" | "runtime/run/networks/ipam.db") ||
             dir && (rel is "runtime/bin" | "runtime/config" | "runtime/storage" | "runtime/run") { return "runtime-service" }
         fail purge_block("runtime-service", "Unverified managed runtime entry at $path.")
     }
@@ -194,12 +196,16 @@ fn collect_purge(paths: state.Paths, path: str, mut files: PurgeFiles)
     }
     let dir = info.kind == .Dir
     let private = !files.private_dir.is_empty() && (path == files.private_dir || path.starts_with("${files.private_dir}/"))
+    let private_rel = if private { std.text.strip_prefix(path, "${files.private_dir}/") ?? "" } else { "" }
+    let crun_empty = private_rel == "crun/.empty-directory" && (info.mode & 0o777) == 0o555
     let step = if private {
-        let rel = std.text.strip_prefix(path, "${files.private_dir}/") ?? ""
-        if dir && !(rel is "" | "crun" | "libpod" | "libpod/tmp" | "libpod/tmp/events" |
-            "libpod/tmp/persist" | "libpod/tmp/exits") { fail unsafe }
+        let rel = private_rel
+        if dir && !(rel is "" | "crun" | "crun/.cache" | "crun/.cache/seccomp" | "netns" |
+            "libpod" | "libpod/tmp" | "libpod/tmp/events" | "libpod/tmp/persist" | "libpod/tmp/exits") && !crun_empty { fail unsafe }
+        let seccomp = std.text.strip_prefix(rel, "crun/.cache/seccomp/") ?? ""
         if !dir && !(rel is "libpod/tmp/alive" | "libpod/tmp/alive.lck" | "libpod/tmp/pause.pid" |
-            "libpod/tmp/events/events.log" | "libpod/tmp/events/events.log.lock") { fail unsafe }
+            "libpod/tmp/events/events.log" | "libpod/tmp/events/events.log.lock") &&
+            !(seccomp.len() == 64 && std.enc.is_lower_hex(seccomp)) { fail unsafe }
         "private"
     } else { purge_item_step(paths, path, dir)? }
     if std.sys.stat_uid(std.os.lstat(path) ?? fail unsafe) != (std.os.current_euid() ?? fail unsafe) ||
@@ -209,10 +215,11 @@ fn collect_purge(paths: state.Paths, path: str, mut files: PurgeFiles)
         if path == paths.provider_socket_path && info.kind != .Other || path == paths.provider_pid_path && info.kind != .File { fail unsafe }
         files.live = true
     } else if dir {
-        if (info.mode & 0o700) != 0o700 { fail unsafe }
+        if (info.mode & 0o700) != 0o700 && !crun_empty { fail unsafe }
         let fd = std.os.DirFd.open_dir_nofollow(path) ?? fail unsafe
         defer fd.close_quiet()
         let entries = fd.list_dir() ?? fail unsafe
+        if crun_empty && !entries.is_empty() { fail unsafe }
         if path == "${paths.roots.user_cache_root}/sources" && !entries.is_empty() && files.source_lock.is_none() {
             fail purge_block("caches", "The source cache has no verified publisher lock. Keep the cache in place.")
         }
@@ -225,6 +232,10 @@ fn collect_purge(paths: state.Paths, path: str, mut files: PurgeFiles)
     } else if info.kind != .File { fail unsafe }
     if path == state.setup_state_path(paths) && !setup.purge_setup_matches(paths) {
         fail purge_block("managed-provider-runtime", "The provider setup record does not prove this Linux runtime's placement.")
+    }
+    if (path == std.path.join(paths.bin_dir, "mkcert") || path == std.path.join(paths.bin_dir, ".mkcert.version") ||
+        path == std.path.join(paths.bin_dir, "mkcert.sha256")) && !setup.managed_mkcert_matches(paths, setup.arch_name()) {
+        fail purge_block("user-data-root", "The installed mkcert binary or its ownership markers do not match the published pin.")
     }
     if path.starts_with("${paths.roots.user_data_root}/operation-locks/") {
         if dir || (info.mode & 0o077) != 0 { fail unsafe }

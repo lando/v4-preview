@@ -13,7 +13,15 @@ python3 -B trust/test-review.py dist/lando
 bash setup/test-runtime.sh
 python3 -B engineapi/test.py
 if [[ $(uname -s) == Linux ]]; then
-    bash setup/test-sudo-pty.sh
+    reference=()
+    if [[ -n ${LANDO_SETUP_REFERENCE:-} ]]; then reference=("$LANDO_SETUP_REFERENCE"); fi
+    bash setup/test-sudo-pty.sh "${reference[@]}"
+    if [[ ${LANDO_TEST_HOST_UNDO:-} == 1 ]]; then bash setup/test-user-manager.sh; fi
+    if [[ -n ${LANDO_SETUP_MIRROR:-} ]]; then
+        bash setup/test-setup-purge.sh "$LANDO_SETUP_MIRROR"
+    else
+        printf '%s\n' 'Offline setup-to-purge comparison needs LANDO_SETUP_MIRROR.'
+    fi
 fi
 .local/blood/blood --frozen build landofile_cli.main --release -o dist/landofile
 python3 -B provider/runtime/test.py

@@ -18,6 +18,21 @@ version-1 reference receipt stays readable while applying; its transient
 `completedStep` fact is removed when the receipt settles. This preserves
 ownership evidence even when setup is killed before it can settle the receipt.
 
+Native `uninstall --purge --undo` preserves the receipt and data root when a
+selected host change has no matching path and digest, rather than reporting
+manual cleanup and dropping the only evidence. It uses built-in commands for
+system trust, cgroup delegation, and lingering instead of executing argv from
+a persisted file. Other recorded owners remain manual; no commands from their
+records are run.
+
+The stored setup-to-purge comparison uses the managed runtime, the
+checksum-verified native source cache, and an Alpine `3.20.3` image archive
+under `LANDO_SETUP_MIRROR`. Both host privilege tools are fakes. This fixture
+retires its imported base image through the daemon before purge: native purge
+still refuses to traverse image-layer entries owned by subordinate IDs. The
+comparison covers five normalized reference results, not every uninstall row.
+It skips Traefik and the SSH agent on both sides.
+
 | Upstream | User-visible today | Behavior or maintenance | Native owner and acceptance |
 |---|---|---|---|
 | #4390 | no - CI and nightly install reporting | Nightly install coverage and failure reporting | Platform and acceptance. Port coverage/reporting when native distribution qualifies. |

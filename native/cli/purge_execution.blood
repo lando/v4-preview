@@ -99,7 +99,7 @@ priv fn execute_approved(paths: state.Paths, mut files: PurgeFiles, mut report: 
     // A publisher may have completed between inspection and lock acquisition.
     // Directory ctime also catches new entries that were not in our snapshot.
     for item in files.items {
-        let changed = purge_block("user-data-root", "The installation changed during inspection. Retry the purge.")
+        let changed = purge_block("user-data-root", "The installation changed during inspection at ${item.path}. Retry the purge.")
         let current = std.sys.Fs.lstat(item.path) ?? fail changed
         let overlay = files.live && (item.path == paths.runtime_run_dir || item.path == paths.runtime_storage_dir ||
             item.path == files.private_dir)

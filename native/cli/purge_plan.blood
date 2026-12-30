@@ -132,13 +132,6 @@ fn prepare_purge(paths: state.Paths, mut report: UninstallReport, binary: Uninst
     for root in [roots.user_data_root.clone(), roots.user_cache_root.clone(), roots.user_conf_root.clone()] {
         if purge_path_status(root) != "skipped" { collect_purge(paths, root, mut files)? }
     }
-    for item in files.items {
-        let rel = std.text.strip_prefix(item.path, "${roots.user_cache_root}/sources/") ?? continue
-        let parts = std.text.splitn(rel, "/", 3)
-        if parts.len() == 2 && acquire.verified_source_entry(item.path, parts[0], parts[1]).is_none() {
-            fail purge_block("caches", "A source cache entry does not match its published identity and tree digest.")
-        }
-    }
     let engines = shared_engines(env)?
     if files.storage || files.live {
         report.steps[0].detail = "Resources from other Lando installations on shared engines stay in place."
@@ -151,7 +144,6 @@ fn prepare_purge(paths: state.Paths, mut report: UninstallReport, binary: Uninst
             }
             purge_mounts([target.clone()])?
             files.private_dir = target.clone()
-            collect_purge(paths, target, mut files)?
         }
         let counts: Option<provider_runtime.StorageInventory> = if private.is_some() { purge_inventory(paths) } else { .None }
         engines.push(PurgeEngine { provider: "lando", placement: .Some("linux-runtime"), scope: "private-storage",
@@ -164,12 +156,30 @@ fn prepare_purge(paths: state.Paths, mut report: UninstallReport, binary: Uninst
             fail purge_block("running-apps", "Managed storage still contains containers or pods. Native purge cannot safely sweep them.")
         }
         files.inventory = .Some(inventory)
+        // The inventory request can update Podman's own bookkeeping. Snapshot
+        // the verified roots after that request, not before it.
+        let fresh = PurgeFiles { private_dir: files.private_dir.clone(), inventory: files.inventory.clone() }
+        for root in [roots.user_data_root.clone(), roots.user_cache_root.clone(), roots.user_conf_root.clone()] {
+            if purge_path_status(root) != "skipped" { collect_purge(paths, root, mut fresh)? }
+        }
+        if !fresh.private_dir.is_empty() { collect_purge(paths, fresh.private_dir, mut fresh)? }
+        if fresh.live != files.live || fresh.storage != files.storage {
+            fail purge_block("runtime-service", "The managed storage or runtime socket changed during inspection.")
+        }
+        files = fresh
     } else {
         report.engines = .Some(engines)
         if purge_path_status(paths.runtime_dir) == "owned" {
             let blocked = purge_block("runtime-service", "Cannot prove the managed service and private runtime directory are inactive.")
             let private = setup.purge_private_dir(paths, false) ?? fail blocked
             if !private.is_empty() && purge_path_status(private) != "skipped" { fail blocked }
+        }
+    }
+    for item in files.items {
+        let rel = std.text.strip_prefix(item.path, "${roots.user_cache_root}/sources/") ?? continue
+        let parts = std.text.splitn(rel, "/", 3)
+        if parts.len() == 2 && acquire.verified_source_entry(item.path, parts[0], parts[1]).is_none() {
+            fail purge_block("caches", "A source cache entry does not match its published identity and tree digest.")
         }
     }
     files

@@ -98,7 +98,10 @@ pub fn plan_user_manager(paths: state.Paths) -> Result<Vec<ManagerOffer>, Failur
     let uid = current_uid()?
     let .Ok(user) = try socket_proxy.effective_account() else { return .Ok([]) }
     if manager_running(uid) {
-        if delegated_scope_base(uid).is_some() { return .Ok([]) }
+        let cgroup = "/sys/fs/cgroup/user.slice/user-$uid.slice/user@$uid.service"
+        if !path_exists(cgroup) || !(read_text_optional("$cgroup/cgroup.controllers") ?? "").trim().is_empty() {
+            return .Ok([])
+        }
         if path_exists(DELEGATE_FILE) {
             return .Err(unavailable("The cgroups delegation drop-in exists but your session is not delegated.",
                 "Log out of your current session, log back in, then rerun `lando setup`. Alternatively, run `lando setup --provider=docker`."))
