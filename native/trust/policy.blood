@@ -186,7 +186,10 @@ fn decide_project(request: ProjectRequest, records: Vec<ProjectRecord>) -> Decis
         return .Needs(.Project(ProjectIntent { request: request.clone(), missing, prior: records.clone(), items }))
     }
     if missing.is_empty() { return .Allowed }
-    let items = items_for(request.root.path(), missing, records)
+    // An approval that holds for this command only says as much as a saved one about what changed.
+    let known = records.clone()
+    for row in request.temporary { known.push(row.clone()) }
+    let items = items_for(request.root.path(), missing, known)
     match request.mode {
         .Ask | .Replace => .Needs(.Project(ProjectIntent {
             request: request.clone(), missing, prior: records.clone(), items,

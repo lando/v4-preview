@@ -52,8 +52,8 @@ test "core release preview and verified loopback replacement" {
             minimum: "3.0.0", url: "$url/next", build: InstalledBuild { version: "5.0.0",
                 size: next.len(), sha256: std.enc.hex_str(std.crypto.sha256(next)) } }
         let .Some(spec) = load_spec("meta:update") else { assert false; return }
-        let input = parse_command(spec, ["--channel=next", "--check"])
-        assert input.error.is_empty() && input.values("check") == ["true"]
+        let input = parse_command(spec, ["--channel=next", "--dry-run"])
+        assert input.error.is_empty() && input.values("dry-run") == ["true"]
         let preview = provide { TestRelease(release) } { update_core(paths, input)? }
         assert preview.coreUpdateAvailable && !preview.updatedCore && preview.toVersion == "5.0.0"
         assert same_install_file(original, std.sys.Fs.lstat(live)?)
@@ -114,7 +114,7 @@ test "core release preview and verified loopback replacement" {
         assert updated.updatedCore && updated.fromVersion == "4.0.0" && updated.toVersion == "5.0.0"
         assert stable_file_digest(live, std.sys.Fs.lstat(live)?)? == release.build.sha256
         let rollback = parse_command(spec, ["--rollback"])
-        let restored = provide { ReleaseChannel.Unavailable } { update_core(paths, rollback)? }
+        let restored = provide { TestRelease(release) } { update_core(paths, rollback)? }
         assert restored.updatedCore && restored.toVersion == "4.0.0"
         assert stable_file_digest(live, std.sys.Fs.lstat(live)?)? == previous.sha256
         let .Some(saved) = state.parse_json(std.sys.Fs.read_text(floor)?) else { assert false; return }

@@ -164,10 +164,7 @@ pub fn acquire_candidate(pin: BundlePin, paths: state.Paths, deadline_ms: u64) -
         .Err(.FetchFailed(reason)) => match reason {
             .SizeMismatch | .Cancelled => return .Err(acquire_failure(.FetchFailed(reason))),
             _ => {
-                let retries = Vec.new<fetch.Failure>()
-                let evidence = history.get()
-                if evidence.first is .Some(first) { retries.push(first) }
-                if evidence.second is .Some(second) { retries.push(second) }
+                let retries = fetch.retried(history.get())
                 let origin = if (try std.url.parse(pin.url)) is .Ok(url) { url.origin() } else { "HTTPS origin" }
                 return .Err(.BundleFetch(BundleDownload { filename: pin.filename.clone(), origin, reason, retries,
                     duration_ms: (std.perf.now_ns() - start) / 1_000_000 }))

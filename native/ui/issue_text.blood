@@ -77,7 +77,7 @@ pub fn issue_line(value: std.json.Value) -> Option<str> {
     .Some(text)
 }
 
-fn issue_block(details: StructuredDetails) -> Option<str> {
+pub fn issue_block(details: StructuredDetails) -> Option<str> {
     let rows = details.issues ?? return .None
     let lines: Vec<str> = []
     for row in rows {

@@ -5,12 +5,33 @@ fn maintenance_failure(inv: Invocation, tag: str, message: str, remedy: str) -> 
     maintenance_error(inv, ui.TaggedError { tag: tag.clone(), message: message.clone(), remediation: remedy.clone() })
 }
 
+// A text report names a nested cause first: its tag, then the details it carries.
+fn named_cause(cause: std.json.Value) -> Vec<ui.Detail> {
+    let rows: Vec<ui.Detail> = []
+    let .Object { keys, values } = cause else { return rows }
+    let tag = cause.get("_tag") ?? return rows
+    rows.push(ui.Detail { key: "cause", value: tag.as_str() ?? return rows })
+    for index in 0..keys.len() {
+        if keys[index] is "_tag" | "message" | "remediation" { continue }
+        let value = match values[index] {
+            .Str(text) => text.clone(),
+            .Number(number) => number.text.clone(),
+            _ => continue,
+        }
+        rows.push(ui.Detail { key: keys[index].clone(), value })
+    }
+    rows
+}
+
 fn maintenance_error(inv: Invocation, error: ui.TaggedError) -> support.Response
     needs { std.sys.Env, std.sys.Fs } {
     let id = canonical(inv.command)
     if inv.format == "text" {
         let extra: Vec<ui.Detail> = []
         if error.operation is .Some(operation) { extra.push(ui.Detail { key: "operation", value: operation.clone() }) }
+        for pair in error.extra {
+            if pair.0 == "cause" { extra.append_move(move named_cause(pair.1)) }
+        }
         for pair in error.extra {
             if pair.0 != "commandId" && pair.1 is .Str(value) {
                 extra.push(ui.Detail { key: pair.0.clone(), value: value.clone() })
@@ -28,16 +49,14 @@ fn maintenance_error(inv: Invocation, error: ui.TaggedError) -> support.Response
 
 fn maintenance(id: str, inv: Invocation) -> support.Response
     needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, fetch.Downloader, state.StateHost,
-        engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc, std.sys.Stdio, HostSignals, InstalledRegistry, sdk.PluginStore } {
+        engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.os.Libc, std.sys.Stdio, HostSignals,
+        InstalledRegistry, sdk.PluginStore } {
     let spec = load_spec(id) ?? return unsupported(inv)
     let input = parse_command(spec, inv.rest)
     if !input.error.is_empty() { return command_flags(id, input, inv) ?? unsupported(inv) }
     if !input.positionals.is_empty() { return argument_error(id, inv.command, input.positionals[0], inv) }
     if id is "meta:install" | "meta:update" {
-        if refused_output(id, spec, inv) is .Some(error) { return error }
-        if inv.fields.any({ field => field.contains(".") }) {
-            return command_projection_error(id, inv, [], "non_object_result")
-        }
+        if (inv.json_list || !(inv.format is "json" | "yaml")) && refused_output(id, spec, inv) is .Some(error) { return error }
     } else {
         if inv.json_list { return present(.Keys { keys: spec.result_keys.clone() }, inv) }
         if !inv.fields.is_empty() || inv.has_jq { return unsupported(inv) }
@@ -54,7 +73,13 @@ fn maintenance(id: str, inv: Invocation) -> support.Response
     let paths = state.paths_for(roots, host)
     if id == "meta:update" && input.values("only") == ["plugins"] { return update_plugins(inv) }
     if id is "meta:install" | "meta:update" {
-        return provide { ReleaseChannel.Unavailable } { executable_command(paths, input, inv) }
+        let response = provide { ReleaseChannel.Published } { executable_command(paths, input, inv) }
+        // Like the reference, judge the requested result keys once there is a result: a bad key fails
+        // the command after it has done its work, and a failed command reports its own error.
+        if response.status != 0 { return response }
+        if refused_output(id, spec, inv) is .Some(error) { return error }
+        if inv.fields.any({ field => field.contains(".") }) { return command_projection_error(id, inv, [], "non_object_result") }
+        return response
     }
     if id == "meta:uninstall" { return uninstall(paths, input, inv) }
     if id == "meta:snapshots:gc" { return snapshots_gc(paths, input, inv) }

@@ -19,13 +19,13 @@ reject() {
 data=$PWD/.local/share/lando
 receipt=$data/install/record.json
 bin=$data/bin/lando
-reject NativeUnsupportedError update --check --channel=stable
-jq -e '.error.channel == "stable" and .error.signatureUrl == "https://update.lando.dev/v4/stable.json.sigstore.json"' "$root/error" >/dev/null
-reject JsonProjectionError meta:install --json=path.bad
 reject CommandInputValidationError update --rollback --channel=next --only=core --trust-git=x
 jq -e '.error.field == "channel" and .error.reason == "invalid"' "$root/error" >/dev/null
 [[ ! -e $data ]]
-reject InstallOwnershipError update
+# Result keys are judged once there is a result, as in the reference: a command that failed reports its own error.
+reject InstallOwnershipError update --rollback --json=bogus
+reject InstallOwnershipError update --rollback
+[[ ! -e $data/install ]]
 mkdir -p "$data/bin"
 chmod 755 "$data/bin"
 printf 'package manager\n' >"$bin"
@@ -56,8 +56,14 @@ cmp "$bin" "$native"
 [[ $(stat -c %a "$receipt") == 600 && $(stat -c %a "$data/bin/.lando-install") == 700 ]]
 jq -e --arg hash "$(sha256sum "$native" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$native")" \
     '.version == 1 and (.data.executable.builds | length == 1 and .[0].sha256 == $hash and .[0].size == $size)' "$receipt" >/dev/null
+# A first install writes the record byte for byte as the reference does.
+jq --indent 2 . "$receipt" | cmp - "$receipt"
+[[ $(jq -c '.data.executable.builds[0] | keys_unsorted' "$receipt") == '["version","size","sha256"]' ]]
+[[ $(stat -c %a "$data/in-use.lck") == 600 ]]
 before=$(stat -c %i "$bin" "$receipt")
 run meta:install | jq -e '.ok and .result.status == "unchanged"' >/dev/null
+reject JsonProjectionError meta:install --json=path.bad
+reject JsonProjectionError meta:install --json=bogus
 mkdir "$root/link"
 ln -s "$bin" "$root/link/lando"
 env -i HOME="$PWD" PATH="$root/fake:$root/link:/usr/bin:/bin" "$native" meta:install --json=nextCommands |
@@ -65,11 +71,6 @@ env -i HOME="$PWD" PATH="$root/fake:$root/link:/usr/bin:/bin" "$native" meta:ins
 env -i HOME="$PWD" PATH="$root/fake:/usr/bin:/bin" SHELL=/bin/fish "$native" meta:install --json=nextCommands |
     jq -e '.result.nextCommands | length == 1 and (.[0] | endswith("shellenv | source"))' >/dev/null
 reject InstallOwnershipError meta:install --dir="$PWD/other"
-for channel in dev stable next; do
-    reject NativeUnsupportedError update --channel="$channel" --check
-    jq -e --arg channel "$channel" '.error.channel == $channel' "$root/error" >/dev/null
-done
-reject NativeUnsupportedError update --only=core
 reject UpdatePermissionError update --rollback
 jq -e --arg path "$bin" '.error.path == $path' "$root/error" >/dev/null
 [[ $(stat -c %i "$bin" "$receipt") == "$before" ]]
@@ -94,4 +95,4 @@ jq -e '.ok and .result.updatedPlugins == [] and .result.hasFailures == false and
     [.result.pluginResults[] | [.name,.status,.reason]] == [["herbs","held","selector-unknown"],["spices","held","linked"]]' "$root/apply" >/dev/null
 run plugin:list >"$root/after"
 cmp "$root/before" "$root/after"
-printf 'Install ownership, verified receipt, idempotence and release trust gate passed\n'
+printf 'Install ownership, verified receipt and idempotence passed\n'

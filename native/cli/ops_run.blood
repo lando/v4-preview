@@ -428,8 +428,8 @@ fn failure_with_cleanup(id: str, error: ops.Failure, cleanup: Option<ops.Failure
     }
     let extra = Vec.new<ui.Detail>()
     let steps = Vec.new<str>()
-    let remediation = error.remediation()
-    if error is .Global { .. } { fields = with_cause(fields, mut body, mut remediation) }
+    let nested = Vec.new<ui.Detail>()
+    let advice = error.remediation()
     for field in fields {
         if field.0 == "app" && error is .Web(_) | .NoAppliedDatabasePlan { .. } { continue }
         match field.1 {
@@ -445,6 +445,12 @@ fn failure_with_cleanup(id: str, error: ops.Failure, cleanup: Option<ops.Failure
                 extra.push(ui.Detail { key: "cause", value: json_text(.Some(field.1.clone()), "_tag") })
                 extra.push(ui.Detail { key: "kind", value: json_text(.Some(field.1.clone()), "kind") })
                 if refused is .Some(refusal) { extra.push(ui.Detail { key: "appRoot", value: refusal.app_root.clone() }) }
+                nested = cause_details(field.1)
+                // A cause says what the failure itself left out, and nothing twice.
+                let said = json_text(.Some(field.1.clone()), "message")
+                if adds_sentences(body, said) { body.push("\n$said") }
+                let advised = json_text(.Some(field.1.clone()), "remediation")
+                if adds_sentences(advice, advised) { advice.push(" $advised") }
             } else if field.0 == "app" {
                 extra.push(ui.Detail { key: "appId", value: json_text(.Some(field.1.clone()), "id") })
             },
@@ -458,14 +464,14 @@ fn failure_with_cleanup(id: str, error: ops.Failure, cleanup: Option<ops.Failure
             _ => {},
         }
     }
-    extra = in_report_order(extra)
+    extra = with_cause_details(in_report_order(extra), nested)
     if refused is .Some(refusal) && !declined {
         let blocks = wanted.map { item => human_item(item, refusal.app_root) }
         extra.push(ui.Detail { key: "items", value: "\n${std.text.join(blocks, "\n\n")}\n" })
     }
     let cache = match try ops.installation() { .Ok(paths) => paths.roots.user_cache_root, .Err(_) => "" }
     let reply = text_failure(inv, ui.Report {
-        primary: ui.Failure { code: error.tag(), body, remediation, extra,
+        primary: ui.Failure { code: error.tag(), body, remediation: advice, extra,
             structured: ui.StructuredDetails { issues } },
         command_id: id.clone(), steps,
         additional: if cleanup is .Some(problem) { [ui.AdditionalError { role: .Cleanup, failure: ui.Failure {
@@ -476,25 +482,88 @@ fn failure_with_cleanup(id: str, error: ops.Failure, cleanup: Option<ops.Failure
     reply
 }
 
-/// One report for a global app error and what caused it. The cause's own fields win.
-priv fn with_cause(fields: Vec<(str, std.json.Value)>, mut message: str, mut remediation: str) -> Vec<(str, std.json.Value)> {
-    let .Some(found) = fields.find({ field => field.0 == "cause" }) else { return fields.clone() }
-    let .Object { keys, values } = found.1 else { return fields.clone() }
-    let out = Vec.new<(str, std.json.Value)>()
-    for i in 0..keys.len() {
-        let text = values[i].as_str() ?? ""
-        match keys[i] {
-            "_tag" => out.push(("cause", values[i].clone())),
-            "message" => if !text.is_empty() && text != message { message.push("\n$text") },
-            "remediation" => if !text.is_empty() && text != remediation { remediation.push(" $text") },
-            "cause" => {},
-            key => out.push((key.clone(), values[i].clone())),
+/// The sentences of a diagnostic text, as the reference tells one from another.
+fn sentences(text: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    for line in std.text.split(text, "\n") {
+        let current = ""
+        let words = std.text.split(line, " ").filter { word => !word.trim().is_empty() }
+        for word in words {
+            if !current.is_empty() { current.push(" ") }
+            current.push(word.trim())
+            if word.ends_with(".") || word.ends_with("!") || word.ends_with("?") {
+                out.push(current)
+                current = ""
+            }
         }
+        if !current.is_empty() { out.push(current) }
     }
-    for field in fields { if !out.any({ seen => seen.0 == field.0 }) { out.push((field.0.clone(), field.1.clone())) } }
     out
 }
 
+fn adds_sentences(known: str, more: str) -> bool {
+    let kept = sentences(known)
+    !sentences(more).all { sentence => kept.contains(sentence) }
+}
+
+/// What a cause tells beyond its name, in the order it holds it.
+fn cause_details(cause: std.json.Value) -> Vec<ui.Detail> {
+    let out = Vec.new<ui.Detail>()
+    let .Object { keys, values } = cause else { return out }
+    for i in 0..keys.len() {
+        let key = keys[i]
+        if key is "_tag" | "message" | "remediation" | "kind" | "appRoot" | "items" | "app" | "appId" | "appName" | "provider" { continue }
+        match values[i] {
+            .Str(value) => if !value.is_empty() { out.push(ui.Detail { key: key.clone(), value: value.clone() }) },
+            .Number(_) | .Bool(_) => out.push(ui.Detail { key: key.clone(), value: values[i].encode() }),
+            .List(items) => if key == "issues" {
+                let rows = Vec.new<std.json.Value>()
+                for at in 0..items.len() { rows.push(items[at].clone()) }
+                if ui.issue_block(ui.StructuredDetails { issues: .Some(rows) }) is .Some(lines) {
+                    out.push(ui.Detail { key: "issues", value: "\n$lines" })
+                }
+            },
+            .Object { .. } => if key == "logTail" && log_tail_detail(values[i]) is .Some(tail) { out.push(tail) },
+            _ => {},
+        }
+    }
+    out
+}
+
+/// The last lines a service wrote, headed by what is known of how it ended.
+fn log_tail_detail(tail: std.json.Value) -> Option<ui.Detail> {
+    let .Some(.List(lines)) = tail.get_view("lines") else { return .None }
+    let text = Vec.new<str>()
+    for at in 0..lines.len() { if lines[at] is .Str(value) { text.push(value.clone()) } }
+    if std.text.join(text, "\n").is_empty() { return .None }
+    let parts = Vec.new<str>()
+    if tail.get_view("service") is .Some(.Str(service)) && !service.is_empty() { parts.push(service.clone()) }
+    if tail.get_view("exitCode") is .Some(.Number(code)) { parts.push("exit ${code.text}") }
+    if tail.get_view("timedOut") is .Some(.Bool(true)) { parts.push("timed out") }
+    if tail.get_view("truncated") is .Some(.Bool(true)) { parts.push("truncated") }
+    .Some(ui.Detail { key: if parts.is_empty() { "logTail" } else { "logTail (${std.text.join(parts, ", ")})" }, value: std.text.join(text, "\n") })
+}
+
+/// A cause's details follow its name and come before the failure's own, which give way to them.
+fn with_cause_details(details: Vec<ui.Detail>, nested: Vec<ui.Detail>) -> Vec<ui.Detail> {
+    if nested.is_empty() { return details.clone() }
+    let out = Vec.new<ui.Detail>()
+    // The provider is named at the head of a report, whoever knew it.
+    for detail in nested { if detail.key == "providerId" && !(details.any { own => own.key == "providerId" }) { out.push(detail.clone()) } }
+    let placed = false
+    for detail in details {
+        let leads = detail.key is "providerId" | "cause" | "kind" | "appRoot"
+        if !placed && !leads {
+            for more in nested { if !(out.any { seen => seen.key == more.key }) { out.push(more.clone()) } }
+            placed = true
+        }
+        if leads || !(nested.any { more => more.key == detail.key }) { out.push(detail.clone()) }
+    }
+    if !placed { for more in nested { if !(out.any { seen => seen.key == more.key }) { out.push(more.clone()) } } }
+    out
+}
+
+/// What a failed start left behind and what to do next.
 /// The same command again. Only a known service gets this far, so its name needs no quoting.
 fn rerun_command(verb: str, input: CommandInput) -> str {
     let out = "lando $verb"

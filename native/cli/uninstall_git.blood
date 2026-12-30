@@ -108,7 +108,7 @@ priv fn safe_git_sources(env: state.Env, home: str, path: str) -> bool
     true
 }
 
-fn ignore_content(path: str, base: str) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.os.Libc, state.StateHost } {
+fn ignore_content(path: str, base: str) -> Option<str> needs { std.sys.Fs, std.os.Libc, state.StateHost } {
     if !path.starts_with("$base/") || std.path.normalize(path) != path || path.contains("/.git/") ||
         !safe_install_ancestry(base) { return .None }
     let parent = std.path.parent(path) ?? return .None

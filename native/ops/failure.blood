@@ -614,6 +614,11 @@ fn route_failure(app: str, error: router.RouteError) -> Failure {
 fn Failure.as_cause(failure: Failure) -> std.json.Value {
     let out = std.json.object()
     for field in failure.fields() { out.push(field.0.clone(), field.1.clone()) }
+    if failure is .Landofile { validation, .. } && !validation.is_empty() {
+        let issues = Vec.new<std.json.Value>()
+        for issue in validation { issues.push(issue.validation_json()) }
+        out.push("issues", std.json.Value.List(issues.items))
+    }
     out.push("_tag", text_value(failure.tag()))
     out.push("message", text_value(failure.message()))
     out.push("remediation", text_value(failure.remediation()))
