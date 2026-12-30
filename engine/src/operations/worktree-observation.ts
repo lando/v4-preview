@@ -19,7 +19,7 @@ import { type HostInventory, observeHostInventory } from "./host-inventory.ts";
 import { readLocalWorktree } from "./worktree-local.ts";
 import { provisionAdvice, readProvision } from "./worktree-provision.ts";
 
-const exactUserPlan = (plan: AppPlanBase, path: string): boolean =>
+export const exactUserPlan = (plan: AppPlanBase, path: string): boolean =>
   planAppIdentity(plan).appRoot === path &&
   plan.id !== "global" &&
   matchesAppPlanIdentity(plan, { kind: "user", id: plan.id });

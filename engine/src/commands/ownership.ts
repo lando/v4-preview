@@ -246,9 +246,9 @@ export const resolveCommandNamespace = (input: CommandNamespaceInput): CommandNa
     if (owned !== undefined) return { kind: "command", ...owned };
     const dispatcher = dispatcherReason(token);
     if (dispatcher !== undefined) return { kind: "reserved", reason: dispatcher };
-    if (heads.has(token)) return { kind: "reserved", reason: "namespace" };
     // No alias setting touches a reserved name, so switching aliases off never makes it a disabled alias.
     if (reservedToolingNameOwner(token) !== undefined) return { kind: "reserved", reason: "reserved-name" };
+    if (heads.has(token)) return { kind: "reserved", reason: "namespace" };
     if (
       aliasDisabledByPolicy(policy, token) ||
       (!policyActive &&

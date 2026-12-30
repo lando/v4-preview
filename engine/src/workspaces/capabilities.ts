@@ -1,3 +1,4 @@
+import type { GitRepositoryError } from "@lando/git/repository-error";
 import type { GitWorktreePin } from "@lando/git/worktree-pin";
 import type { StartAppError } from "@lando/sdk/app";
 import type {
@@ -133,7 +134,9 @@ export interface WorkspaceGitCapability {
     readonly manifest: BundleManifest;
   }) => Result<{ readonly path: string }>;
   /** Reads the workspace's own HEAD, verifying its recorded pin. Takes no lock, waits for none, writes nothing. */
-  readonly head: (workspace: TargetWorkspace) => Result<string>;
+  readonly head: (
+    workspace: TargetWorkspace,
+  ) => Result<string, WorkspaceCapabilityError | GitRepositoryError>;
 }
 
 export interface WorkspaceLifecycleCapability {
