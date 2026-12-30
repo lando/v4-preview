@@ -50,7 +50,7 @@ fn show_translation_preview(id: str, inv: Invocation, path: str, sources: Vec<la
     out.field("files", [source.name.clone() for source in sources])
     out.field_str("content", content)
     out.field("targets", preview.targets)
-    out.field("diagnostics", preview.diagnostics)
+    out.field("diagnostics", translation_notes_json(preview.diagnostics))
     out.field("deletions", preview.deletions)
     out.end_object()
     let .Ok(payload) = try std.json.Value.parse(out.finish()) else { return not_implemented(id, inv) }

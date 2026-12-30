@@ -174,12 +174,32 @@ priv fn yaml_compact_list(value: std.json.Value, prefix: str) -> Option<str> fai
 }
 
 @derive(Copy)
-priv struct YamlStyle { compact: bool = false, redacted: bool = false }
+priv struct YamlStyle { compact: bool = false, redacted: bool = false, block_text: bool = false }
+
+priv fn yaml_block_text(text: str, indent: str) -> Option<str> {
+    if indent.is_empty() || !text.contains("\n") || text.starts_with(" ") ||
+        text.starts_with("\t") || text.starts_with("\n") || text.ends_with("\n\n") { return .None }
+    for c in text.chars() {
+        if (c < 32 && c != 9 && c != 10) || yaml_control(c) { return .None }
+    }
+    let clipped = text.ends_with("\n")
+    let body = if clipped { text[..text.len() - 1].clone() } else { text.clone() }
+    let out = if clipped { "|" } else { "|-" }
+    for line in body.split("\n") {
+        if !line.is_empty() && line.trim().is_empty() { return .None }
+        out.push("\n")
+        if !line.is_empty() { out.push("$indent$line") }
+    }
+    .Some(out)
+}
 
 priv fn yaml_emit(mut out: str, value: std.json.Value, indent: str, style: YamlStyle) fails { YamlError } {
     if indent.len() > 512 { fail YamlError { message: "YAML nesting exceeds 256 levels." } }
     match value {
-        .Str(s) => out.push(if (style.redacted && s == "[redacted]") || yaml_plain(s, false) { s.clone() } else { yaml_quote(s, false) }),
+        .Str(s) => {
+            if style.block_text && yaml_block_text(s, indent) is .Some(block) { out.push(block) }
+            else { out.push(if (style.redacted && s == "[redacted]") || yaml_plain(s, false) { s.clone() } else { yaml_quote(s, false) }) }
+        },
         .Number(_) => out.push(yaml_decimal(value)?),
         .List(items) => {
             if items.len() == 0 { out.push("[]") }
@@ -226,7 +246,7 @@ pub fn yaml_document(value: std.json.Value) -> str fails { YamlError } {
 
 pub fn yaml_compact_document(value: std.json.Value) -> str fails { YamlError } {
     let text = ""
-    yaml_emit(mut text, value, "", YamlStyle { compact: true })?
+    yaml_emit(mut text, value, "", YamlStyle { compact: true, block_text: true })?
     text
 }
 
@@ -235,7 +255,7 @@ pub fn yaml_redacted_preview(redactor: Redactor, value: std.json.Value) -> str f
         fail YamlError { message: "Cannot safely redact the Landofile preview." }
     }
     let text = ""
-    yaml_emit(mut text, safe, "", YamlStyle { compact: true, redacted: true })?
+    yaml_emit(mut text, safe, "", YamlStyle { compact: true, redacted: true, block_text: true })?
     text
 }
 
