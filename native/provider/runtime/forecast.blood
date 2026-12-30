@@ -92,7 +92,7 @@ pub fn forecast(engine: CheckedEngine, paths: state.Paths, request: ForecastRequ
     let control = control_of(token)
     let topology = request.desired.topology()
     check_build_secrets(client, topology)?
-    let names = topology.services.keys().filter { name => request.selection.is_empty() || request.selection.contains(name) }
+    let names = if request.selection.is_empty() { topology.services.keys() } else { request.selection.clone() }
     let (sources, contexts) = image_inputs(topology, names, .None)?
     let current = request.desired.clone()
     lower_route_urls(mut topology, mut current, request.route_urls)

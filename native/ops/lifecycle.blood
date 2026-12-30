@@ -289,9 +289,8 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
         view_router(session.paths, record, change.serves_routes)
     }
     let started = Vec.new<StartedService>()
-    for name in record.services.keys_view() {
+    for name in if whole { service_names(record.services) } else { change.selection.clone() } {
         let service = record.services.lookup(name) ?? continue
-        if !whole && !change.selection.contains(name) { continue }
         started.push(started_service(record, service, change.before.lookup(name), after.lookup(name), outcome, view, change.how))
     }
     ActivationHooks.after_start(session.desired, AppliedSession { engine: change.engine.clone(),
@@ -304,10 +303,21 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
         app: record.name.clone(), services_started: started,
         services_removed: if whole { Option.Some([]) } else { Option.None },
         services_stayed_down: if down.is_empty() { Option.None } else { Option.Some(down) },
+        checks: if has_urls_to_check(record, started) { Option.None } else { Option.Some([]) },
     }
     let warnings = start_warnings(served, change.serves_routes)
     for stale in outcome.stale { warnings.push(stale_warning(stale)) }
     Completed { value: result, warnings }
+}
+
+/// Whether a started service has a URL that Lando checks after a start.
+fn has_urls_to_check(record: plan.AppliedAppPlan, started: Vec<StartedService>) -> bool {
+    for row in started {
+        let service = record.services.lookup(row.name) ?? continue
+        if service.parked.is_some() || (service.scanner is .Some(scan) && !scan.enabled) { continue }
+        if row.connections.any({ found => found.scope == "host" && found.state == "active" && found.protocol is "http" | "https" }) { return true }
+    }
+    false
 }
 
 fn stale_warning(stale: provider_runtime.StaleImage) -> Warning {
