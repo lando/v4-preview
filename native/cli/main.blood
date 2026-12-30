@@ -23,7 +23,7 @@ fn canonical(token: str) -> str {
     ""
 }
 
-fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs { WorktreeGit, RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty } {
+fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs { WorktreeGit, RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
     }
@@ -118,7 +118,7 @@ priv fn cold(args: Vec<str>, host: ui.Host) -> bool {
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll } {
     let args = std.os.args()
     if args == ["__internal:sdk-worker-v1"] {
         return provide { SdkEvaluator } { SdkEvaluator.worker().to_u8() }

@@ -186,11 +186,11 @@ def write_routes(owners):
         taken = sorted((occupied | routes.keys()) - {""})
         print("fn occupied_commands() -> str { " + literal(" ".join(taken)) + " }", file=out)
         print("fn compiled_commands() -> str { " + literal(" ".join(sorted(plugin_ids))) + " }", file=out)
-        print("fn route(id: str, args: Vec<str>) -> Option<support.Response> {", file=out)
+        print("fn route(id: str, args: Vec<str>) -> Option<support.Response> needs { std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } {", file=out)
         for token, package in routes.items():
             print(f'    if id == "{token}" {{ return .Some({package}.run(args)) }}', file=out)
         print('    .None\n}', file=out)
 
 
 if __name__ == "__main__":
-    write_routes(())
+    write_routes(tuple(name for name in ("setup",) if (Path(name) / "commands.txt").is_file()))
