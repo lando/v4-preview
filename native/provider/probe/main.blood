@@ -40,14 +40,18 @@ fn diagnostic(backend: provider.Backend, operation: str, error: provider.Failure
     }
     let message = match error {
         .IncompatibleApi => "Cannot negotiate a Docker Engine API version. Lando supports 1.43-1.44.",
-        .InvalidSelector => "Inspection requires an app and a full lowercase container ID.",
+        .InvalidSelector => if operation == "inspect-bound" {
+            "Guarded inspection requires an app, a full lowercase container ID and a lowercase engine fingerprint."
+        } else { "Inspection requires an app and a full lowercase container ID." },
         .InvalidInspect => "Container engine returned an invalid inspection.",
         .Missing => "Container was not found for this app.",
+        .EngineIdentityUnverified => "The reported Docker engine ID could not be verified against the expected fingerprint.",
         .IdentityMismatch => "Container identity changed during inspection.",
         .InvalidJson => "provider-$name API returned invalid JSON.",
         .InvalidList => "Container engine returned an invalid container list.",
         .InvalidInfo => if backend == .Docker { "Docker API returned malformed info JSON." } else { "Podman API returned malformed JSON — could not parse info response." },
-        .Http(code) => if operation == "inspect" { "provider-$name inspect failed with HTTP $code." }
+        .Http(code) => if operation == "inspect-bound" { "Docker guarded inspection failed with HTTP $code." }
+            else if operation == "inspect" { "provider-$name inspect failed with HTTP $code." }
             else if operation == "list" { "provider-$name list failed with HTTP $code." }
             else if backend == .Docker { "Docker info failed with HTTP $code." }
             else { "Podman API info request failed with HTTP $code." },
@@ -64,6 +68,7 @@ fn diagnostic(backend: provider.Backend, operation: str, error: provider.Failure
     }
     let remediation = match error {
         .IncompatibleApi => "Select a Docker engine supporting API 1.43 or 1.44.",
+        .EngineIdentityUnverified => "Check the selected Docker endpoint and refresh the read-only engine observation.",
         .InvalidSelector | .Missing | .IdentityMismatch => "Refresh discovery and check the app and full container ID.",
         .CancelError => "Provide an open cancellation pipe or disable cancellation.",
         .InvalidRequest => "Check the local socket path and shorten the app filter.",
@@ -77,7 +82,7 @@ fn diagnostic(backend: provider.Backend, operation: str, error: provider.Failure
 }
 
 fn usage() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("Usage: provider [--cancel-stdin] docker|podman|lando /absolute/socket info|capabilities|list [APP]|inspect APP ID")
+    std.sys.Stdio.eprintln("Usage: provider [--cancel-stdin] docker|podman|lando /absolute/socket info|capabilities|list [APP]|inspect APP ID|doctor|inspect-bound APP ID FINGERPRINT")
     2
 }
 
@@ -85,7 +90,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     let raw = std.os.args()
     let cancel = !raw.is_empty() && raw[0] == "--cancel-stdin"
     let args = if cancel { raw.slice(1, raw.len()) } else { raw }
-    if args.len() < 3 || args.len() > 5 || !args[1].starts_with("/") { return usage() }
+    if args.len() < 3 || args.len() > 6 || !args[1].starts_with("/") { return usage() }
     let backend: provider.Backend = match args[0] {
         "docker" => .Docker, "podman" => .Podman, "lando" => .Lando, _ => return usage(),
     }
@@ -94,19 +99,50 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         "info" | "capabilities" => args.len() == 3,
         "list" => args.len() <= 4,
         "inspect" => args.len() == 5,
+        "doctor" => backend == .Docker && args.len() == 3,
+        "inspect-bound" => backend == .Docker && args.len() == 6,
         _ => false,
     }
     if !valid { return usage() }
-    let container = if args.len() == 5 { args[4].clone() } else { "" }
+    let container = if args.len() >= 5 { args[4].clone() } else { "" }
     let app: Option<str> = if args.len() >= 4 { Option.Some(args[3].clone()) } else { .None }
     let engine = provider.Engine { backend, socket: args[1].clone(), cancel_fd: if cancel { 0 } else { -1 } }
     provide { provider.Transport } {
-        match try probe(engine, op, app, container) {
+        if op == "doctor" { return doctor_output(DockerRead { engine }) }
+        let outcome = if op == "inspect-bound" {
+            try bound_output(DockerRead { engine }, app ?? "", container, args[5])
+        } else { try probe(engine, op, app, container) }
+        match outcome {
             .Ok(data) => if (try std.sys.Stdio.write_out("$data\n")).is_ok() { 0 } else { 1 },
             .Err(e) => {
                 std.sys.Stdio.eprintln(diagnostic(backend, op, e))
                 if e == .Cancelled { 130 } else { 1 }
             },
         }
+    }
+}
+
+fn bound_output(read: DockerRead, app: str, container: str, expected: str) -> str
+    needs { provider.Transport } fails { provider.Failure } {
+    std.json.encode(guarded_inspect(read, app, container, expected)?)
+}
+
+fn doctor_output(read: DockerRead) -> u8 needs { provider.Transport, std.sys.Stdio } {
+    match try doctor(read) {
+        .Ok(report) => {
+            let code = report.findingCompletion.exitCode
+            let data = std.json.encode(report)
+            if (try std.sys.Stdio.write_out("$data\n")).is_ok() { code } else { 1 }
+        },
+        .Err(error) => {
+            let failure: provider.Failure = match error {
+                .Cancelled => .Cancelled,
+                .CancellationChannel => .CancelError,
+                .InvalidRequest => .InvalidRequest,
+                _ => .Unavailable,
+            }
+            std.sys.Stdio.eprintln(diagnostic(.Docker, "doctor", failure))
+            if failure == .Cancelled { 130 } else { 1 }
+        },
     }
 }

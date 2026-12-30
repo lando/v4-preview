@@ -16,7 +16,7 @@ pub struct Engine {
 
 @derive(Copy, Eq, Show)
 pub enum Failure {
-    SocketMissing, SocketAccessDenied, ConnectionRefused,
+    SocketMissing, SocketAccessDenied, ConnectionRefused, EngineIdentityUnverified,
     Unavailable, Http { status: u64 }, Cancelled, TooLarge, Timeout,
     InvalidSelector, InvalidInspect, Missing, IdentityMismatch, IncompatibleApi,
     CancelError, InvalidRequest, InvalidLength, InvalidJson, InvalidList, InvalidInfo

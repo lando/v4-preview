@@ -1,4 +1,5 @@
 """Drive the release executable against a single-use synthetic Unix HTTP peer."""
+import hashlib
 import json
 import os
 import secrets
@@ -150,6 +151,54 @@ class Transport(unittest.TestCase):
             self.assertIn(expected, self.sequence(args, [listed, (path, status, "", body)], 1)["message"])
         self.assertIn("not found", self.sequence(args, [(route, 200, "", b"[]")], 1)["message"])
         self.sequence(args[:-1] + ["../PRIVATE"], [], 1)
+
+    def test_explicit_provider_doctor(self):
+        facts = self.sequence(["docker", "doctor"], [
+            ("/v1.43/info", 200, "", b'{"ID":"PRIVATE-a","Name":"PRIVATE-host"}'),
+        ])
+        self.assertEqual(facts["selectionSource"], "flag")
+        self.assertEqual(facts["findingCompletion"], {"ok": True, "exitCode": 0})
+        self.assertTrue(facts["runtime"]["running"])
+        self.assertEqual(facts["identity"], {
+            "source": "DockerId",
+            "fingerprint": hashlib.sha256(b'["docker","PRIVATE-a"]').hexdigest(),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run([PROBE, "docker", str(Path(directory) / "PRIVATE.sock"), "doctor"],
+                                    env={}, capture_output=True, timeout=3)
+            self.assertEqual((result.returncode, result.stderr), (1, b""))
+            self.assertNotIn(b"PRIVATE", result.stdout)
+            self.assertEqual(json.loads(result.stdout)["readFailure"], "SocketMissing")
+        self.sequence(["docker", "doctor"], [("/v1.43/info", None, "", b"")], 130, True)
+
+    def test_docker_guarded_inspect(self):
+        cid = "abcd" * 16
+        expected = hashlib.sha256(b'["docker","PRIVATE-a"]').hexdigest()
+        args = ["docker", "inspect-bound", "demo", cid, expected]
+        labels = {"dev.lando.app": "demo", "dev.lando.service": "web"}
+        good = ("/v1.43/info", 200, "", b'{"ID":"PRIVATE-a","Name":"PRIVATE-alias"}')
+        listed = ("/v1.43" + LIST.replace("lando.app", "lando.app%3Ddemo"),
+                  200, "", json.dumps([{"Id": cid, "Labels": labels}]).encode())
+        inspected = ("/v1.43/containers/" + cid + "/json", 200, "",
+                     json.dumps({"Id": cid, "Config": {"Labels": labels, "Env": ["PRIVATE"]},
+                                 "State": {"Running": True}}).encode())
+        renamed = ("/v1.43/info", 200, "", b'{"ID":"PRIVATE-a","Name":"PRIVATE-renamed"}')
+        observed = self.sequence(args, [good, listed, inspected, renamed])
+        self.assertEqual(observed["status"], "running")
+        for body in [b'{}', b'{"ID":"PRIVATE-b"}', b'{"ID":"PRIVATE-a","ID":"PRIVATE-a"}',
+                     b'{"BuildahVersion":null,"ID":"PRIVATE-a","Name":"PRIVATE","DockerRootDir":"/PRIVATE"}']:
+            changed = ("/v1.43/info", 200, "", body)
+            for steps in [[changed], [good, listed, inspected, changed]]:
+                with self.subTest(body=body, count=len(steps)):
+                    self.assertIn("could not be verified", self.sequence(args, steps, 1)["message"])
+        self.sequence(args[:-1] + ["../PRIVATE"], [], 1)
+        with peer("podman", *args[1:]) as (server, proc):
+            out, err = proc.communicate(timeout=2)
+            self.assertEqual((proc.returncode, out), (2, b""))
+            self.assertTrue(err.startswith(b"Usage:"))
+            server.setblocking(False)
+            with self.assertRaises(BlockingIOError):
+                server.accept()
 
     def test_info(self):
         for backend in ("podman", "lando"):

@@ -104,3 +104,31 @@ cache to compare the compiled reader, schema and renderer against the native
 package. The stdio caller is test-only. The root CLI still needs authoritative
 configuration and invocation capture, registry and diagnostic probes, and
 complete report assembly before routing doctor here.
+
+The separately built Linux provider entry point supports explicit Docker
+observation and guarded container inspection:
+
+```
+provider docker /absolute/socket doctor
+provider docker /absolute/socket inspect-bound APP FULL_CONTAINER_ID ENGINE_FINGERPRINT
+```
+
+The caller chooses and authorizes the Unix socket for the invocation. These
+operations use the built-in Docker adapter and skip ambient configuration and
+plugin discovery. `doctor` emits one selected-provider finding, including an
+optional legacy identity. Its exit code describes that finding. For
+`inspect-bound`, use the 64-character lowercase fingerprint from a prior
+Docker ID observation. The probe checks fresh info on the same configured
+endpoint before and after app-scoped discovery and full-ID inspection. It
+withholds the inspection if either identity observation is missing, ambiguous,
+incompatible or changed. Existing inspection still checks the app and service
+labels alongside the container ID. The fingerprint is based on the reported
+daemon ID and survives a hostname or connection alias change. A copied daemon
+ID or a change between observations can escape this check.
+
+This observation applies the fresh-client and fingerprint principles from
+upstream #4456. Snapshot image proof, durable publication binding, transaction
+and volume generation checks, locks and revalidation at the point of removal
+still require separate implementation. The root `lando doctor` route also
+requires authoritative invocation configuration, registry inventory, host
+endpoint admission, an outer deadline, and complete report assembly.

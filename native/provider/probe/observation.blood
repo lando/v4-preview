@@ -1,0 +1,59 @@
+namespace probe
+
+// Built from one parsed invocation. Both operations borrow this same explicit
+// endpoint. No ambient provider discovery or saved engine claim is consulted.
+struct DockerRead {
+    engine: provider.Engine
+}
+
+fn doctor(read: DockerRead) -> doctorread.Report needs { provider.Transport } fails { doctorread.Refusal } {
+    doctorread.read(selection.Doctor {
+        flag: .Value("docker"), landofile: .Absent, config: .Absent,
+        invocation: .Absent, environment: .Disabled,
+    }, .Selected("docker"), .Linux, .Some(read.engine.clone()))?
+}
+
+fn hex64(value: str) -> bool {
+    if value.len() != 64 { return false }
+    for c in value.chars() {
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return false }
+    }
+    true
+}
+
+fn confirm(read: DockerRead, expected: str) needs { provider.Transport } fails { provider.Failure } {
+    let report = match try doctor(read) {
+        .Ok(result) => result,
+        .Err(.Cancelled) => fail .Cancelled,
+        .Err(.CancellationChannel) => fail .CancelError,
+        .Err(.InvalidRequest) => fail .InvalidRequest,
+        .Err(_) => fail .Unavailable,
+    }
+    if report.readFailure is .Some(reason) {
+        let failure: provider.Failure = match reason {
+            .SocketMissing => .SocketMissing,
+            .SocketAccessDenied => .SocketAccessDenied,
+            .ConnectionRefused => .ConnectionRefused,
+            .Timeout => .Timeout,
+            .InvalidInfo => .InvalidInfo,
+            .IncompatibleApi => .IncompatibleApi,
+            .TooLarge => .TooLarge,
+            .InvalidLength => .InvalidLength,
+            .Http(code) => .Http(code),
+            .Unavailable => .Unavailable,
+        }
+        fail failure
+    }
+    if report.identity is .Some(observed) && observed.source is .DockerId &&
+        observed.fingerprint == expected { return }
+    fail .EngineIdentityUnverified
+}
+
+fn guarded_inspect(read: DockerRead, app: str, container: str, expected: str) -> provider.Inspection
+    needs { provider.Transport } fails { provider.Failure } {
+    if app.is_empty() || !hex64(container) || !hex64(expected) { fail .InvalidSelector }
+    confirm(read, expected)?
+    let observed = provider.inspect(read.engine, app, container)?
+    confirm(read, expected)?
+    observed
+}
