@@ -24,6 +24,7 @@ jq -e '.error.channel == "stable"' "$root/error" >/dev/null
 [[ ! -e $data ]]
 reject InstallOwnershipError update
 mkdir -p "$data/bin"
+chmod 755 "$data/bin"
 printf 'package manager\n' >"$bin"
 chmod 755 "$bin"
 reject InstallOwnershipError meta:install
