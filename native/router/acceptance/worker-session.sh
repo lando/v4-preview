@@ -1,33 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 trap 'echo "Worker check failed at line $LINENO" >&2' ERR
-[[ $SSH_AUTH_SOCK == "$HOME/agent" && $GNUPGHOME == "$HOME/gpg" && -x $HOME/driver ]]
+[[ $SSH_AUTH_SOCK == "$HOME/agent.sock" && $GNUPGHOME == "$HOME/gnupg" && -x $HOME/driver ]]
+[[ -S $SSH_AUTH_SOCK && $(realpath "$SSH_AUTH_SOCK") == "$SSH_AUTH_SOCK" ]]
 umask 077
-mkdir "$GNUPGHOME"
-gpg --batch --no-autostart --check-trustdb >/dev/null 2>&1
-ssh-keygen -q -t ed25519 -N '' -C worker-key-canary -f "$HOME/key" >/dev/null 2>&1
 ssh-add "$HOME/key" >/dev/null 2>&1
 jq -c --arg h "$HOME" --arg helper "$1" --arg digest "$(sha256sum < "$1" | cut -d' ' -f1)" '
     .root=$h | .services.web.extensions["@lando/core/gpg-agent"]={forward:true} |
     .services.web.environment.LANDO_HOST_PROXY_TOKEN="worker-env-canary" |
     {plan:., home:$h, data_root:$h, helper_path:$helper, helper_digest:$digest,
-     ssh_host:true, gpg_forward:true, gpg_socket:($h+"/gpg/S.gpg-agent.extra")}
+     ssh_host:true, ssh_socket:($h+"/agent.sock"), gpg_forward:true, gpg_socket:($h+"/gnupg/S.gpg-agent.extra")}
 ' plan/fixtures/hugo.json > "$HOME/case"
 cd "$HOME"
-systemd-socket-activate --fdname=std:extra -l "$GNUPGHOME/S.gpg-agent" \
-    -l "$GNUPGHOME/S.gpg-agent.extra" gpg-agent --supervised --homedir "$GNUPGHOME" >/dev/null 2>&1 &
-agent=$!
 cleanup() {
     if [[ -f saved-record ]]; then mv saved-record "$proxy/../worker.json"; fi
     ./driver retire-workers < case || echo "Worker cleanup failed" >&2
-    kill "$agent" 2>/dev/null || :
-    wait "$agent" || :
 }
 trap cleanup EXIT
-until [[ -S $GNUPGHOME/S.gpg-agent.extra ]]; do
-    (( SECONDS < 5 )) || exit 1
-    sleep .01
-done
 start() {
     ./driver start-workers < case > projected 2> diagnostic || {
         echo "Worker start failed ($?)" >&2
@@ -49,7 +38,10 @@ configure() {
             --output /dev/null --write-out '%{http_code}' http://localhost/_lando/host-proxy/configure
 }
 check() {
-    local record pid
+    local record pid path
+    for path in "$proxy/sock" "$ssh/agent.sock" "$gpg/S.gpg-agent"; do
+        [[ $path == "$HOME/"* && -S $path && $(realpath "$path") == "$path" ]]
+    done
     for record in "${records[@]}"; do
         [[ $(stat -c %a "$record") == 600 ]]
         pid=$(jq -er .pid "$record")
@@ -57,7 +49,7 @@ check() {
         jq -e --rawfile plan projected --rawfile err diagnostic --rawfile pub key.pub --rawfile argv "/proc/$pid/cmdline" \
             --rawfile env "/proc/$pid/environ" '
           [$plan,$err,$argv,$env] as $out |
-          [.sessionId,.controlToken,.token // empty,($pub | split(" ")[1]),"worker-key-canary","worker-env-canary"] |
+          [.sessionId,.controlToken,.token // empty,($pub | split(" ")[1]),"canary-worker-key","worker-env-canary"] |
           all(.[]; . as $private | all($out[]; contains($private) | not))
         ' "$record" >/dev/null
     done
@@ -71,6 +63,13 @@ check() {
     [[ $status == 1 ]]
     grep -q allowlist response
 }
+check
+# Replacing the extra socket after approval must not expose the unrestricted agent.
+mv "$GNUPGHOME/S.gpg-agent.extra" "$GNUPGHOME/saved-extra"
+ln -s S.gpg-agent "$GNUPGHOME/S.gpg-agent.extra"
+reply=$(timeout 4 gpg-connect-agent --raw-socket "$gpg/S.gpg-agent" 'GETINFO restricted' /bye 2>/dev/null || :)
+[[ -z $reply ]]
+mv -T "$GNUPGHOME/saved-extra" "$GNUPGHOME/S.gpg-agent.extra"
 check
 jq 'del(.events)' projected > topology
 jq '.root += "/other"' topology > foreign

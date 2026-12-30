@@ -1,0 +1,83 @@
+namespace ops
+
+enum TunnelChange { Register(TunnelSession), Forget(str), Reconcile(Vec<TunnelSession>) }
+
+fn safe_session(session: TunnelSession) -> bool {
+    if !tunnel_id(session.id) || !tunnel_id(session.provider) { return false }
+    let value = session.public_url ?? return true
+    let url = std.url.parse(value) ?? return false
+    for c in value.chars() { if c <= 32 || c == 127 { return false } }
+    (url.scheme == "http" || url.scheme == "https") && !url.host.is_empty() && url.userinfo.is_empty() &&
+        !value.contains("?") && !value.contains("#") && !value.contains("\\") && !value.contains("@")
+}
+
+fn tunnel_state(path: str) -> Failure {
+    .State { message: "Could not update the tunnel registry.", path: path.clone(),
+        remediation: "Fix permissions on tunnel registry path $path, then retry the share command." }
+}
+
+// The durable record holds registration facts only. A provider's fresh status
+// wins over the PID-based fallback, including while the original CLI is alive.
+fn update_tunnels(paths: state.Paths, change: TunnelChange) -> Vec<TunnelSession>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, state.StateHost } fails { Failure } {
+    let root = paths.roots.user_data_root
+    let run = "$root/run/tunnels"
+    let pid = std.sys.Process.pid()
+    let now = iso_now()
+    let live = Vec.new<TunnelSession>()
+    let stale = Vec.new<str>()
+    let invalid = false
+    let registration: Option<state.Json> = .None
+    if change is .Register(session) {
+        let raw = state.parse_json(std.json.encode(session)) ?? fail invalid_tunnel()
+        registration = .Some(state.Json.Obj([
+            .{ key: "session", value: raw.remove_path(["status"]) },
+            .{ key: "pid", value: .Num("$pid") },
+        ]))
+    }
+    let outcome = state.tunnel_registry(paths).mutate({ previous =>
+        let .List(entries) = previous ?? state.Json.List([]) else { invalid = true; return .Keep }
+        let keep = Vec.new<state.Json>()
+        for row in entries {
+            let raw = row.get("session") ?? state.Json.Null
+            let owner = (row.get("pid") ?? state.Json.Null).as_u64() ?? 0
+            let value = raw.put_path(["status"], .Str("ready"))
+            let session = std.json.decode<TunnelSession>(state.encode_json(value)) ?? { invalid = true; return .Keep }
+            if !safe_session(session) || owner == 0 { invalid = true; return .Keep }
+            match change {
+                .Register(current) => if session.id == current.id { continue },
+                .Forget(id) => if session.id == id { stale.push(id.clone()); continue },
+                .Reconcile(listed) => {
+                    let current = listed.any { item => item.id == session.id }
+                    if !current && !(std.sys.Fs.exists("/proc/$owner") ?? true) {
+                        stale.push(session.id.clone())
+                        continue
+                    }
+                    if !current { live.push(session.clone()) }
+                },
+            }
+            keep.push(row.clone())
+        }
+        if registration is .Some(entry) { keep.push(entry.put_path(["updatedAt"], .Str(now.clone()))) }
+        if stale.is_empty() && registration.is_none() { return .Keep }
+        .Set(.List(keep))
+    })
+    if invalid || outcome.is_err() { fail tunnel_state("$root/tunnels/registry.bin") }
+    if registration.is_some() || !stale.is_empty() {
+        let .Ok(dir) = state.ensure_owned_dir(run, 0o755) else { fail tunnel_state(run) }
+        if registration is .Some(row) && change is .Register(session) {
+            let bytes = std.bytes.of_str("${state.encode_json(row)}\n")
+            if state.publish_file(dir, "${session.id}.json", bytes, .Some(0o644)).is_err() ||
+                state.publish_file(dir, "${session.id}.pid", std.bytes.of_str("$pid\n"), .Some(0o644)).is_err() {
+                fail tunnel_state(run)
+            }
+        }
+        for id in stale {
+            for suffix in ["json", "pid", "sock"] {
+                if state.remove_file(dir, "$id.$suffix").is_err() { fail tunnel_state(run) }
+            }
+        }
+    }
+    if change is .Reconcile(listed) { for item in listed { live.push(item.clone()) } }
+    live
+}

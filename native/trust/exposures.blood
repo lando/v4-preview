@@ -101,9 +101,10 @@ fn security(input: ProjectInput, settings: state.Json, name: str, mut out: Vec<D
 
 fn secret_use(input: ProjectInput, name: str, path: Vec<state.Json>, mut out: Vec<DiscoveredApproval>, mut seen: Set<str>) {
     if seen.insert(name.clone()) {
+        let item = item_at(input, "secret-reference", path)
+        item.detail = [if name.contains("://") { "Read ${shown(name)} from your secret store" } else { "Read the secret ${shown(name)}" }]
         out.push(.Grant(ProjectGrant {
-            scope: "secret-reference:$name", first: exposure_digest(.Str(name.clone())),
-            item: item_at(input, "secret-reference", path),
+            scope: "secret-reference:$name", first: exposure_digest(.Str(name.clone())), item,
         }))
     }
 }
@@ -234,13 +235,6 @@ fn collect_exposures(input: ProjectInput, source: state.Json, facts: ObservedFac
     }
     invocation_secret_refs(input, source, mut out, mut seen_secrets)
     for grant in environment_grants(facts.names, reads) { out.push(.Grant(grant.clone())) }
-    for kind in ["sshAgent", "gpgAgent"] {
-        let setting = source.get(kind) ?? state.Json.Null
-        if string_at(setting, "mode") == .Some("host") || setting.get("forward") == .Some(.Bool(true)) {
-            out.push(unreviewable(item_at(input, "agent-forwarding", key_path([kind.clone()])),
-                "Could not verify the host agent socket and forwarding settings."))
-        }
-    }
     let inherited_proxy = for variable in ["http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY"] {
         if facts.names.contains(variable) { break true }
     } else { false }

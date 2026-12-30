@@ -147,7 +147,7 @@ priv fn import_locked(session: AppSession, locked: state.AppMutation, asked: DbI
                 let loaded = try {
                     let actual = wait_for_database_query(engine, isolated, session.cancel, version_client, DB_IMPORT)?
                     if actual != version { fail import_error("The staged database server differs from the applied version.") }
-                    delivery = .Some(deliver_database_dump(engine, isolated, session.cancel, client, path, import.connection.family)?)
+                    delivery = .Some(deliver_database_dump(engine, isolated, session.cancel, client, path, import.connection, capture.id)?)
                     let verified = database_query(engine, isolated, session.cancel, version_client, DB_IMPORT)?
                     if verified != version { fail import_error("The staged database did not pass verification after import.") }
                     let _ = database_query(engine, isolated, session.cancel, ready, DB_IMPORT)?
@@ -170,7 +170,14 @@ priv fn import_locked(session: AppSession, locked: state.AppMutation, asked: DbI
             .Ok(_) => .Ok(()),
             .Err(_) => .Err(provider_runtime.Failure.Refused { message: "The original database container did not become ready after restart." }),
         }
-    }) catch { error => fail failure_before ?? failure_stage ?? provider_failure(error, DB_IMPORT) }
+    }) catch {
+        error => {
+            if error is .State { operation: "db.resume", message, remediation, .. } {
+                fail .Provider { operation: DB_IMPORT, message: "$DB_IMPORT: $message", remediation: remediation.clone() }
+            }
+            fail failure_before ?? failure_stage ?? provider_failure(error, DB_IMPORT)
+        },
+    }
     let delivered = delivery ?? fail import_error("The staged client did not complete delivery.")
     let adjustments: Option<Vec<DbDumpAdjustment>> = if delivered.sandbox_marker_removed {
         .Some([DbDumpAdjustment { kind: "sandbox-line", count: 1 }])

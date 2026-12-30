@@ -70,30 +70,49 @@ pub fn with_quiet_database<T>(engine: CheckedEngine, locked: state.AppMutation, 
         let old = container.State ?? fail Failure.Refused { message: "The database container state could not be read." }
         let id = owned_container_id(owned)
         let observed = before_stop(owned, old.Running)?
-        if old.Running { stop_container(client, id, control)? }
-        let result = try {
-            let database = DatabaseVolume { check: check.clone(), topology: topology.clone(), target: target.clone(),
-                volume, engine: engine.identity(), image_identity: container.Image.clone() }
-            reprove_database_volume(database)?
-            use(database, observed)?
+        let stopped: Result<(), Failure> = if old.Running { try stop_container(client, id, control) } else { .Ok(()) }
+        let database = DatabaseVolume { check: check.clone(), topology: topology.clone(), target: target.clone(),
+            volume, engine: engine.identity(), image_identity: container.Image.clone() }
+        let result: Result<(), Failure> = match stopped {
+            .Err(error) => .Err(error),
+            .Ok(_) => match try reprove_database_volume(database) {
+                .Err(error) => .Err(error),
+                .Ok(_) => use(database, observed),
+            },
         }
         if old.Running {
             // A failed writer may have crossed the on-volume commit point.
             match try std.sys.Fs.lstat(marker) {
-                .Err(error) => if !(error.kind is .NotFound) { fail unsettled_database() },
-                .Ok(_) => fail unsettled_database(),
+                .Err(error) => if !(error.kind is .NotFound) { fail database_resume_failure(service, true) },
+                .Ok(_) => fail database_resume_failure(service, true),
             }
-            let resume_control = engineapi.Control { deadline_ms: 30000 }
-            start_container(client, id, resume_control)?
-            wait_ready(client, topology, service_plan, id, resume_control)?
-            after_resume(owned)?
+            let restarted = try resume_database(engine, topology, service_plan, owned, after_resume)
+            if restarted.is_err() { fail database_resume_failure(service, false) }
         }
         result?
     } })?
 }
 
-priv fn unsettled_database() -> Failure {
-    .Refused { message: "The database publication is unsettled. Its server was left stopped; recover the volume before opening it." }
+priv fn database_resume_failure(service: str, publication_pending: bool) -> Failure {
+    .State { operation: "db.resume",
+        message: if publication_pending {
+            "Could not restart database service $service: its volume publication is unsettled."
+        } else { "Could not restart database service $service and verify that it is ready." },
+        remediation: if publication_pending {
+            "Run `lando start` with the reference CLI to recover the pending volume publication before retrying."
+        } else { "Run `lando start` to restart the database. Check the service logs if it does not start." },
+    }
+}
+
+priv fn resume_database(engine: CheckedEngine, topology: plan.AppPlanBase, service: plan.ServicePlan,
+    container: OwnedContainer, after_resume: (OwnedContainer) -> Result<(), Failure>)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } fails { Failure } {
+    let client = engine_client(engine, CancelToken.none())?
+    let control = engineapi.Control { deadline_ms: 30000 }
+    let id = owned_container_id(container)
+    start_container(client, id, control)?
+    wait_ready(client, topology, service, id, control)?
+    after_resume(container)?
 }
 
 const EXPORT_DATABASE_VOLUME: str = r####"set -eu

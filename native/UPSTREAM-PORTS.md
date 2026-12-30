@@ -74,6 +74,18 @@ instead of starting another runtime. Run `bun` or `bun x` directly.
 
 ## Reference qualification
 
+### Intentional difference: a rejected database dump does not change live data
+
+Native imports load the dump into an isolated copy. If the database client
+rejects the dump, native discards that copy and resumes the original volume.
+The reference can leave statements executed before the error in the live
+database. Native reports the rejected SQL and the recovery point without
+directing the user to restore data that did not change.
+
+The physical copy requires a quiet source. Copying files while the server
+can write them would not yield a consistent database or preserve writes made
+after the copy.
+
 ### Intentional difference: a build secret is not a context file
 
 TypeScript packs an included file as ordinary context data
@@ -192,3 +204,44 @@ To reproduce on a disposable Lando 3 app with a `.lando.recipe.yml` layer:
 Native `doctor` does not echo a malformed `DOCKER_HOST` endpoint: a value
 that cannot be parsed can contain credentials that cannot be separated
 from the rest of the endpoint.
+
+Native purge refuses a missing socket named explicitly by `DOCKER_HOST`.
+The reference marks the engine skipped. Native keeps the installation
+because it cannot inspect the configured engine for resources it owns.
+
+If setup dies after publishing the managed nft wrapper but before its version
+marker, Native reinstalls from the verified Debian packages and writes the
+marker. The reference accepts that working wrapper without a marker. Both
+can still use nft shipped as part of a runtime bundle without a marker.
+
+## First-run Linux comparison
+
+Two empty homes used separate managed engines, no privileged changes,
+and identical setup flags: `--provider=lando --skip-install-ca --skip-proxy
+--skip-shell-integration --no-interactive --yes`. After `lando init --recipe
+empty --name first --yes`, the generated Landofiles were byte-identical.
+Both runs added the same unrouted Compose service using
+`docker.io/library/alpine:3.20.3` before `lando start`.
+
+The byte counts are downstream TLS tunnel bytes observed by a dedicated
+loopback proxy, not decompressed artifact sizes. Times are wall clock for a
+single cold run, not a throughput benchmark.
+
+| Command | TypeScript status / seconds / bytes | Native status / seconds / bytes |
+| --- | --- | --- |
+| `setup` | 0 / 18.349 / 54,036,471 | 0 / 71.510 / 54,080,698 |
+| `init` | 0 / 0.661 / 0 | 0 / 0.553 / 0 |
+| `start` | 0 / 5.412 / 3,673,637 | 0 / 4.503 / 3,673,637 |
+| `poweroff` | 0 / 19.621 / 0 | 2 / 0.006 / 0 |
+
+Ignoring only home and install paths and elapsed durations, `init` matched
+line for line, as did the final `start` result. Native omits the successful
+setup task tree and trust summaries and prints one image-pull notice instead
+of the reference's build, apply, and readiness task lines. On a bundle
+download failure, Native reports the actual retries and the terminal task
+result together after the last attempt.
+
+Native still refuses `apps:poweroff` with `NotImplementedError`. The reference
+powered off the native app and its disposable engine after recording that
+refusal. Both managed sockets were gone at the end. This comparison does not
+exercise global Traefik or the managed SSH service.

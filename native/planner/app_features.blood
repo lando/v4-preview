@@ -11,6 +11,18 @@ pub struct AppFeature {
     pub apply: fn(PlannerContext, mut Vec<ServiceDraft>) -> std.Result<(), Issue>,
 }
 
+/// Sets a variable for an app feature. Two values for one variable are an error,
+/// because only one of the services behind them would be used.
+pub fn wire_env(feature: str, mut draft: ServiceDraft, key: str, value: str) -> std.Result<(), Issue> {
+    if draft.wired_environment.lookup(key) is .Some(existing) && existing != value {
+        return .Err(validation_issue(["appFeatures"], "App feature ${feature} wrote a conflicting environment value for service ${draft.name}",
+            "Resolve the conflicting app-feature mutations so they agree on the value."))
+    }
+    draft.wired_environment.insert(key.clone(), value.clone())
+    env_text(mut draft, key, value)
+    .Ok(())
+}
+
 pub fn declare_no_endpoints(_ctx: PlannerContext, mut _drafts: Vec<ServiceDraft>) {}
 
 pub fn builtin_app_features() -> Vec<AppFeature> {

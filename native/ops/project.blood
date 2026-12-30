@@ -35,14 +35,19 @@ pub fn read_project(root: trust.ProjectRoot, paths: state.Paths) -> trust.Projec
         .Err(issue) => fail .Unplanned { document, issue },
     }
     let facts = host_facts() catch { failure => fail ProjectRefusal.Host { document, failure } }
+    let agents = match project_agents(document) {
+        .Ok(value) => value,
+        .Err(issue) => fail .Unplanned { document, issue },
+    }
     let config = plan_config(paths, root.path(), facts, settings)
+    config.agents = agents.clone()
     let planned = match planner.resolve_plan(document, facts, config) {
         .Ok(admitted) => admitted.desired().to_owned(),
         .Err(issue) => fail .Unplanned { document, issue },
     }
     // The planner reads event steps, but no command runs them yet.
     if first_event_step(settings) is .Some(path) { fail .Unplanned { document, issue: planner.unsupported_setting(path) } }
-    trust.ProjectInput { document, plan: planned }
+    trust.ProjectInput { document, plan: planned, agents }
 }
 
 pub fn first_event_step(settings: planner.Document) -> Option<Vec<str>> {

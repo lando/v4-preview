@@ -91,7 +91,7 @@ priv fn list_recipes(rows: Vec<RecipeMetadata>, inv: Invocation) -> support.Resp
     support.line(text)
 }
 
-fn recipes(id: str, inv: Invocation) -> support.Response needs { EnvironmentNames, std.sys.Env, std.sys.Fs } {
+fn recipes(id: str, inv: Invocation) -> support.Response needs { EnvironmentNames, std.sys.Env, std.sys.Fs, state.StateHost } {
     if inv.help { return unsupported(inv) }
     let args = inv.rest.clone()
     let describe = id == "meta:recipes:describe"
@@ -343,7 +343,7 @@ priv fn stock_text(row: RecipeMetadata, conflicts: Vec<str>) -> support.Response
 }
 
 priv fn stock_description(row: RecipeMetadata, inv: Invocation) -> support.Response
-    needs { EnvironmentNames, std.sys.Env, std.sys.Fs } {
+    needs { EnvironmentNames, std.sys.Env, std.sys.Fs, state.StateHost } {
     if inv.trust_project || inv.trace || inv.policy.renderer == "verbose" || inv.policy.level != "none" ||
         inv.format == "text" && inv.policy.stdout.styled || inv.format != "text" && inv.format != "json" ||
         lint_paths().is_none() {
@@ -351,26 +351,32 @@ priv fn stock_description(row: RecipeMetadata, inv: Invocation) -> support.Respo
     }
     let .Ok(root) = try std.sys.Fs.resolve(".") else { return unsupported(inv) }
     let .Some(name) = stock_name(root) else { return unsupported(inv) }
-    let .Ok(parent) = try std.path.parent(root) else { return unsupported(inv) }
-    if stock_exists(parent, ".lando.stop") != .Some(true) { return unsupported(inv) }
-    // Parent Landofiles take precedence over the traversal stop marker.
-    for stem in [".lando.base", ".lando.dist", ".lando.upstream", ".lando", ".lando.local", ".lando.user"] {
-        for ext in ["yml", "ts"] {
-            if stock_exists(parent, "$stem.$ext") != .Some(false) { return unsupported(inv) }
-        }
-    }
     let .Ok(entries) = try std.sys.Fs.list(root) else { return unsupported(inv) }
     let conflicts: Vec<str> = []
     for entry in entries {
         if entry.name == ".lando.yml" {
             let .Ok(stat) = try std.sys.Fs.lstat(std.path.join(root, entry.name)) else { return unsupported(inv) }
-            if !(stat.kind is .File) || stat.len != 0 { return unsupported(inv) }
+            if !(stat.kind is .File) { return unsupported(inv) }
+            if stat.len != 0 {
+                // Inspect only the literal project identity, never evaluate a conflicting project.
+                let parsed: Option<std.json.Value> = try landofile.read_canonical_yaml(root)
+                let .Some(project) = parsed else { return unsupported(inv) }
+                let .Some(.Str(app)) = project.get_view("name") else { return unsupported(inv) }
+                if !lint_app_name(app) { return unsupported(inv) }
+            }
             conflicts.push(entry.name.clone())
         } else {
             let recognized = false
             for file in row.files { if file.split("/")[0] == entry.name { recognized = true } }
             if !recognized { return unsupported(inv) }
         }
+    }
+    // A local Landofile already terminates discovery. An empty destination
+    // still needs an explicit boundary without a higher-priority parent layer.
+    if conflicts.is_empty() {
+        let .Ok(parent) = try std.path.parent(root) else { return unsupported(inv) }
+        if stock_exists(parent, ".lando.stop") != .Some(true) { return unsupported(inv) }
+        let .Ok(.Stopped { reason: .Marker, .. }) = try landofile.search(parent, []) else { return unsupported(inv) }
     }
     let .Ok(defaults) = try std.json.decode<Vec<StockRecipe>>(recipe_defaults()) else { return unsupported(inv) }
     for recipe in defaults {

@@ -59,6 +59,9 @@ def plan(apps, out, home, provider="lando", purpose="create", capabilities="decl
             shutil.copyfile(key, out / f"{app.name}.json")
         else:
             missing.append((app, key))
+    if missing:
+        # Lando keeps plans here that a change of its own code does not outdate.
+        shutil.rmtree(home / ".cache/lando", ignore_errors=True)
 
     def run(batch):
         with tempfile.TemporaryDirectory(dir=STORE) as scratch:

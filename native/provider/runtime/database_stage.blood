@@ -49,43 +49,52 @@ pub fn import_into_database(database: DatabaseVolume, launch: DatabaseStageLaunc
     }
     let id = (std.Uuid.v4() ?? fail stage_refused("Could not allocate the database staging identity.")).text()
     let stage = DatabaseStage { database: database.clone(), id: id.clone(), name: "lando-db-stage-$id" }
+    let result = try load_database_stage(stage, launch, snapshot, run)
+    remove_database_stage(stage)?
+    result?
+}
+
+priv fn load_database_stage(stage: DatabaseStage, launch: DatabaseStageLaunch, snapshot: str,
+    run: (OwnedContainer) -> Result<(), Failure>)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock,
+        std.sys.Process, state.StateHost } fails { Failure } {
+    let database = stage.database
     let client = database.check.client
     let control = control_of(database.check.cancel)
     create_database_stage(stage, control)?
-    let result = try {
-        let live = owned_volume_name(database.volume)
-        let mounts: Vec<str> = [database_volume_mount(live, "/lando-data", true),
-            database_volume_mount(stage.name, "/lando-copy", false)]
-        reprove_database_volume(database)?
-        let socket = if launch.mysql_socket { "mysql" } else { "" }
-        stage_helper(stage, mounts, [COPY_DATABASE_STAGE.clone(), launch.expect.clone(), socket], control)?
-        let contract = database.target.contract ?? fail stage_refused("The database storage contract disappeared.")
-        let target = database_volume_mount(stage.name, contract.target, false)
-        let host = json_object([("NetworkMode", q("none")), ("Mounts", "[$target]"),
-            ("LogConfig", DB_HELPER_LOG.clone())])
-        let environment: Vec<str> = ["${item.0}=${item.1}" for item in launch.environment]
-        let body = json_object([
-            ("Image", q(database.image_identity)), ("Cmd", json_string_array(launch.command)),
-            ("Env", json_string_array(environment)), ("HostConfig", host),
-            ("Labels", database_helper_labels(database, database.topology.provider)?),
-        ])
-        let container = create_container(client, "lando-db-server-$id", ContainerRequest { body, gateway_priority: false }, control)?
-        let ran = try {
-            start_container(client, container, control)?
-            run(owned_container(container))?
-            stop_container(client, container, control)?
-            let stopped = inspect_container(client, container, control)?.and_then { move row => row.State }
-            if !(stopped is .Some(state) && !state.Running && state.ExitCode == 0) {
-                fail stage_refused("The staged database did not shut down cleanly.")
-            }
-        }
-        remove_container_by_id(client, container, engineapi.Control { deadline_ms: 5000 })?
-        ran?
-        publish_database_stage(stage, snapshot)?
+    let live = owned_volume_name(database.volume)
+    let mounts: Vec<str> = [database_volume_mount(live, "/lando-data", true),
+        database_volume_mount(stage.name, "/lando-copy", false)]
+    reprove_database_volume(database)?
+    let socket = if launch.mysql_socket { "mysql" } else { "" }
+    stage_helper(stage, mounts, [COPY_DATABASE_STAGE.clone(), launch.expect.clone(), socket], control)?
+    let contract = database.target.contract ?? fail stage_refused("The database storage contract disappeared.")
+    let target = database_volume_mount(stage.name, contract.target, false)
+    let host = json_object([("NetworkMode", q("none")), ("Mounts", "[$target]"),
+        ("LogConfig", DB_HELPER_LOG.clone())])
+    let environment: Vec<str> = ["${item.0}=${item.1}" for item in launch.environment]
+    let body = json_object([
+        ("Image", q(database.image_identity)), ("Cmd", json_string_array(launch.command)),
+        ("Env", json_string_array(environment)), ("HostConfig", host),
+        ("Labels", database_helper_labels(database, database.topology.provider)?),
+    ])
+    let container = create_container(client, "lando-db-server-${stage.id}", ContainerRequest { body, gateway_priority: false }, control)?
+    let ran = try run_database_stage(client, container, control, run)
+    remove_container_by_id(client, container, engineapi.Control { deadline_ms: 5000 })?
+    ran?
+    publish_database_stage(stage, snapshot)?
+}
+
+priv fn run_database_stage(client: Client, container: str, control: engineapi.Control,
+    run: (OwnedContainer) -> Result<(), Failure>)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    start_container(client, container, control)?
+    run(owned_container(container))?
+    stop_container(client, container, control)?
+    let stopped = inspect_container(client, container, control)?.and_then { move row => row.State }
+    if !(stopped is .Some(state) && !state.Running && state.ExitCode == 0) {
+        fail stage_refused("The staged database did not shut down cleanly.")
     }
-    let cleanup = try remove_database_stage(stage)
-    result?
-    cleanup?
 }
 
 const DB_HELPER_LOG: str = "{\"Type\":\"json-file\",\"Config\":{\"max-size\":\"64k\",\"max-file\":\"1\"}}"

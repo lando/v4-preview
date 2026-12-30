@@ -1,0 +1,74 @@
+namespace lando
+
+fn setup_bundle_failure(inv: Invocation, paths: state.Paths, download: setup.BundleDownload,
+    warnings: Vec<ui.CommandWarning>, smoke: bool) -> support.Response needs { std.sys.Fs } {
+    let observed = setup.observe_download_failure(download.reason)
+    let attempts = download.retries.len() + 1
+    let message = download.message()
+    let remedy = download.remediation()
+    let remediation = "$remedy Then run `lando setup` to finish installing the Lando runtime."
+    if inv.format != "text" {
+        let cause = std.json.Writer.new()
+        cause.begin_object()
+        cause.field_str("urlOrigin", download.origin)
+        cause.field_opt("transportCode", observed.code)
+        if download.reason is .Status(status) { cause.field("status", status) }
+        cause.field("attempts", attempts)
+        cause.field_str("reason", observed.reason)
+        cause.field_str("_tag", "DownloadFetchError")
+        cause.field_str("message", message)
+        cause.field_str("remediation", remedy)
+        cause.end_object()
+        let value = std.json.decode<std.json.Value>(cause.finish()) ?? return unsupported(inv)
+        let doc = ui.Envelope { command: "meta:setup", warnings: warnings.clone(), outcome: .Failure(ui.CommandFailure {
+            error: ui.TaggedError { tag: "ProviderUnavailableError", message, remediation, operation: .Some("setup"),
+                extra: [("providerId", .Str("lando")), ("cause", value)] },
+        }) }
+        let text = if inv.format == "yaml" { ui.yaml_envelope(doc) ?? ui.json_envelope(doc) } else { ui.json_envelope(doc) }
+        return support.Response { text, status: 1 }
+    }
+    let progress = setup_bundle_progress(download, message, remediation, smoke)
+    let extra: Vec<ui.Detail> = [
+        ui.Detail { key: "cause", value: "DownloadFetchError" },
+        ui.Detail { key: "urlOrigin", value: download.origin.clone() },
+        ui.Detail { key: "transportCode", value: observed.code ?? "" },
+        ui.Detail { key: "attempts", value: "$attempts" },
+        ui.Detail { key: "reason", value: observed.reason },
+        ui.Detail { key: "operation", value: "setup" },
+    ]
+    let response = text_failure(inv, ui.Report { command_id: "meta:setup", provider_id: "lando",
+        cache_dir: paths.roots.user_cache_root.clone(), logs_dir: paths.logs_dir.clone(),
+        primary: ui.Failure { code: "ProviderUnavailableError", body: message, remediation, extra },
+    }, 1)
+    response.text = "$progress${response.text}\nLANDO_INSTALL_DIR=${std.json.encode(profile_bin_dir(paths))}"
+    response
+}
+
+fn setup_bundle_progress(download: setup.BundleDownload, message: str, remediation: str, smoke: bool) -> str {
+    let display = ui.task_display()
+    let children: Vec<ui.TaskSpec> = [
+        ui.TaskSpec { id: "bundle", label: "Verify runtime bundle" },
+        ui.TaskSpec { id: "podman", label: "Detect Podman" },
+        ui.TaskSpec { id: "socket", label: "Probe Podman API" },
+        ui.TaskSpec { id: "prerequisites", label: "Provision and preflight runtime prerequisites" },
+        ui.TaskSpec { id: "helpers", label: "Prepare runtime helpers" },
+        ui.TaskSpec { id: "launch", label: "Launch managed runtime" },
+        ui.TaskSpec { id: "readiness", label: "Verify managed runtime readiness" },
+    ]
+    if smoke { children.push(ui.TaskSpec { id: "smoke", label: "Verify managed runtime operations" }) }
+    let out = display.consume(.Open { label: "Setting up Lando runtime", children }) ?? ""
+    out.push(display.consume(.Start { index: 0, label: "Verify runtime bundle" }) ?? "")
+    let attempt = 2u64
+    for error in download.retries {
+        let observation = setup.observe_download_failure(error)
+        out.push(display.consume(.Detail { index: 0, channel: .Stderr,
+            line: "Retrying ${download.filename} from ${download.origin} (attempt $attempt of 3): ${observation.description}." }) ?? "")
+        attempt += 1
+    }
+    let duration: Option<u64> = .Some(download.duration_ms)
+    out.push(display.consume(.Fail { index: 0, summary: .Some(message.clone()), duration, exit_code: .None,
+        remediation: .Some(remediation.clone()) }) ?? "")
+    out.push(display.consume(.Close { outcome: .Failure, summary: .Some("Lando runtime setup failed"),
+        duration, succeeded: 0, failed: 1 }) ?? "")
+    out
+}

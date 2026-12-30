@@ -1,0 +1,106 @@
+namespace ops
+
+struct WebAddress {
+    service: str
+    host: str
+    protocol: str
+    port: u64
+    endpoint: Endpoint
+    prefix: Option<str> = .None
+    active: bool
+}
+
+fn WebAddress.url(address: WebAddress) -> str {
+    router.connection_url(address.host, address.port, address.protocol, address.prefix ?? "")
+}
+
+struct WebView {
+    record: plan.AppliedAppPlan
+    addresses: Vec<WebAddress> = []
+    down: Vec<str> = []
+    parked: Vec<str> = []
+    serving: bool = false
+}
+
+fn not_running(app: str, reason: str) -> Failure {
+    let detail = if reason == "stopped" { "is stopped" } else { "has not been started" }
+    .Web(WebError {
+        problem: .NotRunning { app: app.clone(), reason: reason.clone() },
+        message: "$app $detail, so it has no URLs to check.",
+        remediation: "Run `lando start` to start the app.",
+    })
+}
+
+// Prefer the last applied topology, even when the Landofile has since changed.
+fn web_view(request: Request, command: str) -> WebView
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, engineapi.UnixConnector,
+        state.StateHost, router.RouteProof } fails { Failure } {
+    let site = open_site(request, command)?
+    let paths = site.paths
+    let mode: provider_runtime.AppliedResolution = if site.missing.is_some() { .Ancestor } else { .Exact }
+    let (record, placement) = match try provider_runtime.resolve_applied_plan(paths, site.root, .None, mode) {
+        .Err(error) => fail provider_failure(error, "list"),
+        .Ok(.Some(applied)) => {
+            if !(applied.identity is .Some(identity) && identity.owner_key == planner.app_identity_key("owner", applied.root)) {
+                fail .State { message: "The applied app state does not match the selected app ownership.",
+                    path: applied.root.clone(), remediation: "Restore the matching app root or remove the conflicting provider state before retrying." }
+            }
+            (applied.clone(), provider_runtime.Placement.Recorded { plan: applied })
+        },
+        .Ok(.None) => {
+            if site.missing is .Some(error) { fail error.clone() }
+            let project = site.project()?
+            if command == "app:check" { fail not_running(project.plan.name, "not-started") }
+            let placement = provider_runtime.Placement.Desired { provider: project.plan.provider.clone() }
+            (plan.applied_record(project.plan, .None), placement)
+        },
+    }
+    let engine = match reach_engine(provider_runtime.EngineSelection {
+        paths: paths.clone(), core_version: request.version.clone(), placement,
+    }, request.cancel)? {
+        .Engine(value) => value,
+        .Down(observed) => fail unreachable_container(observed, first_container(record, [])),
+    }
+    let runs = observe_app(engine, record.id, record_root(record), request.cancel)?
+    let enabled = !(record.router is .Some(policy) && !policy.enabled)
+    let serving = enabled && !record.routes.is_empty() && global_services_up(paths, request.version, request.cancel)?.contains(TRAEFIK)
+    let view = if serving { view_router(paths, record_owner(record), true)? } else { RouterView.Files { ports: .None, serving: false } }
+    let web = WebView { record: record.clone(), serving: view is .Files { serving: true, ports: .Some(_) } }
+    let up = false
+    for service in record.services.values_view() {
+        let run = runs.lookup(service.name)
+        let status = service_state(run, completes(record.services, service.name))
+        if status is "stopped" | "paused" | "error" { web.down.push(service.name.clone()) }
+        else if status != "completed" { up = true }
+        if service.parked.is_some() { web.parked.push(service.name.clone()) }
+        for row in project_connections(record, service, status, run) {
+            if row.scope != "host" || row.state != "active" || row.binding != "assigned" || row.url.is_none() { continue }
+            if row.protocol != "http" && row.protocol != "https" { continue }
+            web.addresses.push(WebAddress {
+                service: service.name.clone(), host: row.host.clone(), protocol: row.protocol.clone(),
+                port: row.port ?? continue, endpoint: row.endpoint.clone(), active: true,
+            })
+        }
+        for route in project_routes(record, service, status, view) {
+            web.addresses.push(WebAddress {
+                service: service.name.clone(), host: route.host.clone(), protocol: route.protocol.clone(),
+                port: route.port ?? continue, endpoint: route.endpoint.clone(), prefix: .Some(route.path_prefix.clone()),
+                active: route.state == "active",
+            })
+        }
+    }
+    if command == "app:check" && !up && !web.down.is_empty() { fail not_running(record.name, "stopped") }
+    web
+}
+
+fn default_listener(service: plan.ServicePlan, port: u64) -> bool {
+    let http = listeners(service).filter { row => row.protocols.contains("http") || row.protocols.contains("https") }
+    for scheme in ["http", "https"] {
+        let preferred = http.filter { row => row.protocols.contains(scheme) }
+        let pool = if preferred.is_empty() || scheme == "https" && service.certs.is_none() { http.clone() } else { preferred }
+        let primary = pool.filter { row => row.endpoint.primary }
+        if !primary.is_empty() { pool = primary }
+        if pool.len() == 1 && pool[0].endpoint.port == port { return true }
+    }
+    false
+}

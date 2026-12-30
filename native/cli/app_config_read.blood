@@ -236,7 +236,7 @@ priv fn resolved_app_config(id: str, inv: Invocation, req: ViewSelection, paths:
     if reserved_app_failure(id, inv, slug) is .Some(failure) { return failure }
     if includes.len() > 0 && !prepare_include_session(paths) { return not_implemented(id, inv) }
     let folder = std.path.file_name(doc.root) ?? doc.root.clone()
-    display_app_config(id, inv, req, AppView { value, files, folder, sources: .List(includes) })
+    display_app_config(id, inv, req, AppView { value: resolved_config_view(value), files, folder, sources: .List(includes) })
 }
 
 fn prepare_include_session(paths: state.Paths) -> bool needs { std.sys.Fs } {

@@ -214,7 +214,7 @@ priv fn publish(e: Entry, source: str, index: Option<Index>) -> Snapshot
 
 priv fn cleanup(path: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree(path) ?? () }
 
-priv fn acquire_input(input: Input, kind: Kind) -> Snapshot
+priv fn acquire_input(input: Input, kind: Kind, retry: bool, history: view std.cell.Cell<fetch.RetryHistory>) -> Snapshot
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, fetch.Downloader }
     fails { Failure } {
     let url = std.url.parse(input.url) ?? fail .InvalidLocator
@@ -235,8 +235,9 @@ priv fn acquire_input(input: Input, kind: Kind) -> Snapshot
     let download = fetch.Download {
         url: input.url.clone(), sha256: e.id.clone(), trust: input.trust.clone(), control: input.control,
         directory: if kind == .File { tree.clone() } else { e.stage.clone() }, filename: "file",
+        retry,
     }
-    let blob = match try fetch.Downloader.download(download) {
+    let blob = match try fetch.Downloader.download_observed(download, history) {
         .Ok(v) => v,
         .Err(.Checksum) => fail .ChecksumMismatch,
         .Err(error) => fail .FetchFailed(error),
@@ -249,8 +250,11 @@ pub layer Sources.Live: Sources needs {
     std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, fetch.Downloader,
     std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.TlsRoots
 } {
-    fn file(input: Input) -> Snapshot fails { Failure } { acquire_input(input, .File)? }
-    fn archive(input: Input) -> Snapshot fails { Failure } { acquire_input(input, .Archive)? }
+    fn file(input: Input) -> Snapshot fails { Failure } { acquire_input(input, .File, false, std.cell.Cell.new(fetch.RetryHistory {}))? }
+    fn archive(input: Input) -> Snapshot fails { Failure } { acquire_input(input, .Archive, false, std.cell.Cell.new(fetch.RetryHistory {}))? }
+    fn archive_retrying(input: Input, history: view std.cell.Cell<fetch.RetryHistory>) -> Snapshot fails { Failure } {
+        acquire_input(input, .Archive, true, history)?
+    }
     fn exact_npm(input: ExactNpm) -> Snapshot fails { Failure } { npm(input)? }
     fn git(input: Git) -> Snapshot fails { Failure } { git_snapshot(input)? }
     fn release(move snapshot: Snapshot) {
