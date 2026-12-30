@@ -165,6 +165,8 @@ fn command_needs_in_use(id: str, inv: Invocation) -> bool {
     let .Some(spec) = load_spec(id) else { return false }
     if !format_allowed(spec, inv.format) { return false }
     if (spec.in_use_lock ?? (if spec.cold { "skip" } else { "shared" })) == "skip" { return false }
+    // Lock admission must use the same option grammar as package dispatch.
+    if id.starts_with("plugin:") { return (try plugin_options(id, inv.rest)).is_ok() }
     let parsed = parse_command(spec, inv.rest)
     if !parsed.error.is_empty() { return false }
     // Storage reset validates its required selection before the command lifecycle.

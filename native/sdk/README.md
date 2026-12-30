@@ -66,9 +66,34 @@ lando plugin:list
 
 Distribute the tarball with your release. Omit `index.js` for data-only
 plugins. Keep both files at the archive root or both under `package/`.
-Use regular UTF-8 files of at most 16 KiB each. Lando accepts a local
-directory, tar or gzipped tar, not a registry name or URL. The package
-digest identifies the two contract files, not the compressed archive.
+Use regular UTF-8 files of at most 16 KiB each. The package digest identifies
+the two contract files, not the compressed archive.
+
+### Install or update a published package
+
+Instead of a local directory, tar or gzipped tar, pass one of these sources
+to `lando plugin:add`:
+
+* `@scope/name@1.2.3` or `npm:name@1.2.3` for an exact npm version. Lando
+  checks the registry's tarball integrity and the native manifest's name
+  and version.
+* `https://host/path.git@COMMIT` for a Git repository. Replace `COMMIT`
+  with the full 40-digit hexadecimal commit ID, not a branch or tag.
+* `https://host/package.tgz --sha256=HEX` for an archive. Replace `HEX`
+  with the publisher's SHA-256 of the downloaded file.
+
+For a private npm registry, set `@scope:registry` and the matching
+`//host/path/:_authToken` in your user `.npmrc`, not the project's.
+The token value can be an environment variable reference such as
+`${NPM_TOKEN}`. The disposable shell above clears environment variables.
+Use your normal shell and home for your own registry.
+
+Use `lando plugin:update NAME SPEC` to replace a copy with the same
+plugin name from any of these sources. An update revokes the old grants,
+even if the package digest stays the same. Check the version and digest
+with `lando plugin:list` before approving it again. Both commands accept
+`--offline` for previously cached remote sources. If the cache misses,
+retry online with the same source and registry.
 
 ## Select and approve the package for one app
 
@@ -113,7 +138,7 @@ or a change to an approved service requires approval again. Approving the
 project doesn't grant a plugin access to files, variables or service output.
 
 To use another scope, pass `--scope=app` or `--scope=system` to `plugin:add`,
-each `plugin:trust` and `plugin:remove`. The app copy wins over the user
+`plugin:update`, each `plugin:trust` and `plugin:remove`. The app copy wins over the user
 copy, then the system copy. Lando won't fall back to a lower scope if the
 winner lacks approval.
 

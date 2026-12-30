@@ -1,8 +1,23 @@
 {
   "plugin:add": {
-    "summary": "Install a native plugin from a directory or tarball.",
-    "args": [{"name": "PATH", "required": true}],
-    "flags": [{"name": "scope", "kind": "option", "description": "Choose user, system or app."}]
+    "summary": "Install a local package, npm:NAME@VERSION, HTTPS Git URL@COMMIT or pinned HTTPS archive.",
+    "args": [{"name": "SPEC", "required": true}],
+    "flags": [
+      {"name": "scope", "kind": "option", "description": "Choose user, system or app."},
+      {"name": "sha256", "kind": "option", "description": "Pin the tarball SHA-256 (required for HTTPS archives)."},
+      {"name": "registry", "kind": "option", "description": "Use this HTTPS npm registry."},
+      {"name": "offline", "kind": "boolean", "description": "Use only verified cached sources."}
+    ]
+  },
+  "plugin:update": {
+    "summary": "Replace a native plugin from an explicit plugin:add source and revoke its grants.",
+    "args": [{"name": "NAME", "required": true}, {"name": "SPEC", "required": true}],
+    "flags": [
+      {"name": "scope", "kind": "option", "description": "Choose user, system or app."},
+      {"name": "sha256", "kind": "option", "description": "Pin the tarball SHA-256 (required for HTTPS archives)."},
+      {"name": "registry", "kind": "option", "description": "Use this HTTPS npm registry."},
+      {"name": "offline", "kind": "boolean", "description": "Use only verified cached sources."}
+    ]
   },
   "plugin:new": {
     "summary": "Create a native command package and demo app in a new directory.",
@@ -32,7 +47,10 @@
   "plugin:remove": {
     "summary": "Remove a plugin and revoke its grant.",
     "args": [{"name": "NAME", "required": true}],
-    "flags": [{"name": "scope", "kind": "option", "description": "Choose user, system or app."}]
+    "flags": [
+      {"name": "scope", "kind": "option", "description": "Choose user, system or app."},
+      {"name": "yes", "kind": "boolean", "description": "Confirm removal."}
+    ]
   },
   "plugin:schema": {"summary": "Print the native plugin.json schema."},
   "plugin:test": {

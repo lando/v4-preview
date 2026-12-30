@@ -43,7 +43,7 @@ priv fn observe_consent(key: sdk.PluginRegistration, grant: sdk.Approval) -> Opt
         }
         if project.project != app { return .None }
     }
-    let .Ok(observed) = try sdk.observe_registration(roots, key) else { return .None }
+    let .Ok(observed) = try sdk.observe_registration(roots, key.scope, key.name) else { return .None }
     let record: Option<trust.PluginRecord> = try consent_record(observed, grant)
     record
 }

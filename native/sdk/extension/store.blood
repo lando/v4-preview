@@ -142,12 +142,12 @@ priv fn registration(root: str, scope: PluginScope, row: Record, digest: str) ->
     PluginRegistration { name: row.name.clone(), scope, root: root.clone(), link: row.link.clone(), digest: digest.clone() }
 }
 
-pub fn observe_registration(roots: PluginRoots, key: PluginRegistration) -> PluginRegistration
+pub fn observe_registration(roots: PluginRoots, scope: PluginScope, name: str) -> PluginRegistration
     needs { PluginStore } fails { PluginError } {
-    let revision = load_store(roots, key.scope)?
+    let revision = load_store(roots, scope)?
     for row in revision.store.packages {
-        if row.name == key.name {
-            return registration(revision.root, key.scope, row, capture_record(row)?.digest)
+        if row.name == name {
+            return registration(revision.root, scope, row, capture_record(row)?.digest)
         }
     }
     fail .Missing
@@ -163,6 +163,10 @@ pub struct Install {
 
 @derive(std.Json)
 pub struct PluginIdentity { pub name: str, pub scope: str, pub digest: str }
+
+pub fn PluginRegistration.identity(key: PluginRegistration) -> PluginIdentity {
+    PluginIdentity { name: key.name.clone(), scope: scope_name(key.scope), digest: key.digest.clone() }
+}
 
 pub fn install_plugin(roots: PluginRoots, request: Install) -> PluginIdentity needs { PluginStore } fails { PluginError } {
     if request.link && (request.scope != .User || request.acquired.is_some() || request.replace.is_some()) { fail .Scope }
@@ -188,7 +192,7 @@ pub fn install_plugin(roots: PluginRoots, request: Install) -> PluginIdentity ne
         revision.store.packages.push(row)
     }
     commit_store(revision, key)?
-    PluginIdentity { name, scope: scope_name(request.scope), digest: package.digest }
+    key.identity()
 }
 
 pub enum PluginEdit { Remove, Unlink, Grant { digest: str, approval: Approval }, Revoke }
