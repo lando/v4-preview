@@ -5,7 +5,7 @@
 `x-lando-plugins` selects registered package names after Landofile layer
 resolution. Selection grants no authority. The same `landofile.load` and
 `sdk_planning.plan_project` path feeds `plugin:plan`, JSON start dry runs,
-JSON info and live activation through `ops.Request.planned`. Raw field
+and live activation through `ops.Request.planned`. Raw field
 claims and type references are checked before guest code.
 Authored fields win, then the type defaults, its requested features in order,
 then matching app defaults. Environment keys and dependency names fill gaps;
@@ -14,8 +14,8 @@ The SDK passes owned `Family` records and load-scoped facts to
 `planner.resolve_with_families`. The resolver fills the same `ServiceDraft`
 as bundled families, recording every selected service feature in request order.
 Only the planner orders built-in features and decides routes, publication,
-tooling precedence, secrets and admission. JSON previews and JSON info for
-selected apps report desired state. Neither authorizes service execution.
+tooling precedence, secrets and admission. JSON previews describe desired
+state. `info` observes the app. Neither authorizes service execution.
 
 Use data first, then one synchronous JavaScript function in a fresh supervised
 process. Do not import npm modules, run lifecycle scripts or load guest code
@@ -48,6 +48,18 @@ resume. A job alone limits resources, not access. Do not mark a target
 supported until its containment and negative tests run on that target.
 
 ## What authors ship
+
+The manifest and worker protocol use one exact integer revision, currently
+`api: 3`. The host advertises it in `plugin:schema` (`properties.api.const`).
+There is no guest handshake or downgrade. The package's `version` is its
+own release number, not a protocol range. Revision 3 hosts accept existing
+revision 3 packages, including the [archived release](test/garden-1.0.0.tgz).
+Within this revision, additions must be optional for existing packages.
+Workers must tolerate additional host input fields; host decoders reject
+unknown manifest and reply fields. New required inputs, changes in meaning
+and incompatible reply shapes require a new revision. No overlap with
+experimental revisions 1 or 2 or the TypeScript API 4 is supported. Port
+those packages before installation; changing only the version isn't a port.
 
 `plugin.json` is UTF-8 JSON, at most 16 KiB. Unknown fields, duplicate keys,
 duplicate IDs, unsupported APIs and nonempty capabilities are errors.
@@ -121,12 +133,17 @@ result, error details or broker inputs. A response is `{}` or
 accepts printable titles up to 256 bytes, bodies up to 4096 bytes and
 `info`, `success` or `failure` urgency. It redacts before framing.
 
-The CLI dispatches after a selected app's `ops.start` returns, before the
-JSON or NDJSON result. It checks the original activation and rechecks each
-worker's owner. Disabled notifications skip dispatch. Invalid replies and
-worker failures cannot change the operation outcome or request an effect.
-Observers share the invocation budget. They don't run for previews,
-pre-dispatch failures, text output or single-envelope commands.
+The CLI delivers the terminal outcome of start, restart, rebuild, stop
+and destroy, including a refused confirmation. Streamed JSON and NDJSON
+carry event frames before the result. With the JSON renderer, other
+routes send raw notification JSON to stderr. A projection, YAML document
+or `--jq` result stays alone on stdout. Without either route the host
+skips dispatch. This is not desktop delivery.
+
+The host checks the original activation and rechecks each worker's owner.
+Disabled notifications, previews and failures before dispatch skip the
+observer. Invalid replies and worker failures cannot change the operation
+outcome or request an effect. Observers share the invocation budget.
 
 ### Service execution
 
@@ -204,6 +221,14 @@ Neither `--trust-project`, a name wildcard, a serialized proposal, a challenge
 nor the old `plugin-trust.yml` authoring-root list can authorize execution.
 
 `plugins/registry-v2.json` stores copies and user links, never consent.
+Each registration has a default and may retain staged releases. Pick the
+winning scope first, then match the app's digest against captured bytes.
+Staging checks for duplicate releases and refuses a pre-existing grant
+for the incoming identity under the consent lock. It publishes by comparing
+the original registry bytes, leaving the default and its grants intact.
+Package review can name any retained digest. Activation and effects must
+match the current winner and pin. Revoke and remove cover the entire
+registration.
 `trust.check_plugin` and `trust.approve_plugin` use the shared user
 `native-plugin-consent.json` bucket. Each grant requires `--digest` for
 the reviewed package. Add `--app` for activation at the current absolute
@@ -251,7 +276,7 @@ Coverage below is vocabulary, not a claim of implementation parity.
 | github-actions | Command, declared workflow reads | Arbitrary workflow enumeration |
 | schedule | App defaults and commands | Scheduler lowering and daemon operation |
 | sql | Commands, service argv | Snapshot participants, database movement |
-| notify-lando | Terminal observer and validated notification event on streamed start | Other commands and desktop delivery |
+| notify-lando | Validated terminal events on app lifecycle commands | Installation commands and desktop delivery |
 | lando3 | No translator | Translation and doctor checks |
 | lando4 | No translator | Translation |
 | template-mustache | Whole-file render command with explicit context | Engine selection before YAML loading |

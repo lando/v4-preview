@@ -15,7 +15,7 @@ namespace sdk
 
 pub service PluginStore {
     fn read(root: str, system: bool) -> str fails { PluginError };
-    fn replace_revoked(plugin: PluginRegistration, before: str, after: str) fails { PluginError };
+    fn publish(change: Publication, before: str, after: str) fails { PluginError };
     fn capture(path: str, directory_only: bool) -> PluginFiles fails { PluginError };
     fn approved(plugin: PluginRegistration, grant: Approval) -> bool fails { PluginError };
     fn approve(plugin: PluginRegistration, grant: Approval) fails { PluginError };
@@ -63,6 +63,7 @@ pub struct PluginRoots {
     pub project: str = ""
     pub document: Option<std.json.Value> = .None
     pub selected: Vec<str> = []
+    pub pins: Map<str, str> = Map.new<str, str>()
     pub tasks: Vec<str> = []
     pub disabled: Vec<str> = []
 }
@@ -86,6 +87,7 @@ priv struct Record {
     link: str = ""
     files: Option<PluginFiles> = .None
     @std.Json(omit_empty) acquired: Option<AcquiredPlugin> = .None
+    @std.Json(omit_empty) staged: Vec<StagedRelease> = []
 }
 
 @derive(Eq)
@@ -117,17 +119,20 @@ priv fn load_store(roots: PluginRoots, scope: PluginScope) -> Revision needs { P
     let names = Set.new<str>()
     for row in store.packages {
         if !names.insert(row.name.clone()) || row.link.is_empty() != row.files.is_some() ||
+            row.staged.len() > 16 || !row.link.is_empty() && !row.staged.is_empty() ||
             !row.link.is_empty() && (scope != .User || !row.link.starts_with("/") || row.acquired.is_some()) { fail .Storage }
     }
     Revision { root, before, store }
 }
 
-priv fn commit_store(current: Revision, key: PluginRegistration) needs { PluginStore } fails { PluginError } {
+pub enum Publication { Replace(PluginRegistration), Stage(PluginRegistration) }
+
+priv fn commit_store(current: Revision, change: Publication) needs { PluginStore } fails { PluginError } {
     let store = current.store
     if store.packages.len() > 128 { fail .Storage }
     let after = if store.packages.is_empty() { "" } else { std.json.encode(store) }
     if after.len() > 4194304 { fail .Storage }
-    PluginStore.replace_revoked(key, current.before, after)?
+    PluginStore.publish(change, current.before, after)?
 }
 
 priv fn capture_record(row: Record) -> PackageSnapshot needs { PluginStore } fails { PluginError } {
@@ -142,12 +147,12 @@ priv fn registration(root: str, scope: PluginScope, row: Record, digest: str) ->
     PluginRegistration { name: row.name.clone(), scope, root: root.clone(), link: row.link.clone(), digest: digest.clone() }
 }
 
-pub fn observe_registration(roots: PluginRoots, scope: PluginScope, name: str) -> PluginRegistration
+pub fn observe_registration(roots: PluginRoots, scope: PluginScope, name: str, digest: Option<str> = .None) -> PluginRegistration
     needs { PluginStore } fails { PluginError } {
     let revision = load_store(roots, scope)?
     for row in revision.store.packages {
         if row.name == name {
-            return registration(revision.root, scope, row, capture_record(row)?.digest)
+            return registration(revision.root, scope, row, release_for(row, digest)?.package.digest)
         }
     }
     fail .Missing
@@ -159,6 +164,7 @@ pub struct Install {
     pub link: bool = false
     pub acquired: Option<AcquiredPlugin> = .None
     pub replace: Option<PluginIdentity> = .None
+    pub stage: bool = false
 }
 
 @derive(std.Json)
@@ -170,6 +176,7 @@ pub fn PluginRegistration.identity(key: PluginRegistration) -> PluginIdentity {
 
 pub fn install_plugin(roots: PluginRoots, request: Install) -> PluginIdentity needs { PluginStore } fails { PluginError } {
     if request.link && (request.scope != .User || request.acquired.is_some() || request.replace.is_some()) { fail .Scope }
+    if request.stage && request.replace.is_none() { fail .Arguments }
     let files = PluginStore.capture(request.path, request.link || request.acquired.is_some())?
     let package = snapshot(files)?
     if request.acquired is .Some(origin) && !origin.matches(package.manifest) { fail .InvalidField(.Identity) }
@@ -186,12 +193,19 @@ pub fn install_plugin(roots: PluginRoots, request: Install) -> PluginIdentity ne
         if !old.link.is_empty() { fail .WrongKind }
         if expected.name != name || expected.scope != scope_name(request.scope) ||
             capture_record(old)?.digest != expected.digest { fail .ConcurrentChange }
+        if request.stage {
+            let staged = stage_release(old, row, key.digest)?
+            revision.store.packages[at] = staged
+            commit_store(revision, .Stage(key.clone()))?
+            return key.identity()
+        }
+        if !old.staged.is_empty() { fail .WrongKind }
         revision.store.packages[at] = row
     } else {
         if index.is_some() { fail .AlreadyInstalled }
         revision.store.packages.push(row)
     }
-    commit_store(revision, key)?
+    commit_store(revision, .Replace(key.clone()))?
     key.identity()
 }
 
@@ -209,7 +223,11 @@ pub fn edit_plugin(roots: PluginRoots, edit: Edit) -> Option<PluginEffect> needs
     let row = revision.store.packages[index].clone()
     match edit.action {
         .Grant { digest, approval } => {
-            let package = capture_record(row)?
+            let selected: Option<str> = match approval {
+                .Review => .Some(digest.clone()),
+                .Activation(_) | .Effects { .. } => roots.pins.lookup(row.name),
+            }
+            let package = release_for(row, selected)?.package
             if digest != package.digest { fail .ConcurrentChange }
             let key = registration(revision.root, edit.scope, row, digest)
             match approval {
@@ -231,7 +249,7 @@ pub fn edit_plugin(roots: PluginRoots, edit: Edit) -> Option<PluginEffect> needs
         .Remove | .Unlink => {
             if (edit.action is .Unlink) != !row.link.is_empty() { fail .WrongKind }
             let _ = revision.store.packages.remove(index) ?? fail .Missing
-            commit_store(revision, registration(revision.root, edit.scope, row, ""))?
+            commit_store(revision, .Replace(registration(revision.root, edit.scope, row, "")))?
         },
     }
     .None

@@ -1,28 +1,11 @@
 # Plugin template payloads
 
-The native SDK v1 needs one compact JSON declaration for a command-only
-starter. The author edits data. The host already formats responses
-for its two argument modes. No package installation, compiler, SDK archive
-or generated executable is needed in the project.
-
-The pinned [command starter](starter/greeting.json) taken from
-[the SDK fixture](../sdk/test/greeting.json) requires 164 bytes on the wire
-or 165 bytes in a file ending in LF.
-
-```json
-{"api":1,"name":"greeting","capabilities":[],"commands":[{"id":"demo:about","summary":"Describe this example.","prefix":"Lando SDK","argument":"none","suffix":""}]}
-```
-
-The suite compiles an isolated SDK probe and checks the starter bytes through
-`sdk.inspect` only. The original fixture also has a greeting that accepts one name. Both commands fit
-in 262 bytes of source. For a native starter, preserve field order, strip
-at most one final LF for the wire and use [sdk.inspect](../sdk/contract.blood)
-on the actual bytes before publication. It enforces the 16 KiB limit,
-empty capabilities, command count, ID, reserved names and response grammar.
-Inspection leaves registration unchanged. Keep the default allowlist empty.
-Only separately reviewed and compiled declarations may be enabled by host
-policy. The [SDK guide](../sdk/README.md) explains collision checks and
-registration.
+Use `lando plugin:new herbs` to generate a [first command](../sdk/FIRST-COMMAND.md).
+The [Garden example](../sdk/example) adds a service type. Its release
+contains `plugin.json` and `index.js`, not the local example Landofile.
+After building the native CLI, run `python3 -B test_starter.py` here to
+compare the packaged bytes with the source. `plugin:build` validates and
+packages the files without running the worker or installing the package.
 
 ## Compatibility
 
@@ -46,9 +29,6 @@ generated project files, host binary, runtime and distribution notices.
 | API 4 compressed archive | 29,113,707–29,113,759 |
 | API 4 compressed descriptor | 381 |
 | API 4 total embedded assets | 29,114,088–29,114,140 |
-| SDK v1 two-command fixture, including LF | 262 |
-| SDK v1 two-command wire | 261 |
-| SDK v1 literal-only projection, wire | 164 |
 
 The table measures different capabilities. The actual installed binary
 delta requires an integrated build. Reference kit identity was
@@ -144,5 +124,5 @@ All eleven canonical requests with and without LF, empty input, an empty
 object and a 1,025-byte input must yield exit 2, empty stdout and exactly
 `SelectionRefused` plus LF on stderr. The binary can close stdin immediately
 because selection precedes parsing. This checks the default refusal policy
-only. The opt-in QuickJS path still requires the verified local archive
-described in the [SDK prerequisites](../sdk/runtime/README.md).
+only. For the shipping worker and its limits see the
+[SDK contract](../sdk/CONTRACT.md).

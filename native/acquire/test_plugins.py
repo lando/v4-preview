@@ -63,7 +63,7 @@ class Plugins(PeerCase):
         result = subprocess.run([self.client, *args, "--format=json"], env=env, cwd=self.home / "project",
                                 timeout=15, text=True, capture_output=True, stdin=subprocess.DEVNULL)
         self.assertNotIn(TOKEN, result.stdout + result.stderr)
-        self.assertEqual(result.returncode, 2 if refuse else 0, result)
+        self.assertEqual(result.returncode, 1 if refuse else 0, result)
         self.assertFalse(list(self.home.glob(".cache/lando/sources/.leases/*")))
         return result.stdout
 

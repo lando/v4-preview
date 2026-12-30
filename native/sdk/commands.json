@@ -10,9 +10,10 @@
     ]
   },
   "plugin:update": {
-    "summary": "Replace a native plugin from an explicit plugin:add source and revoke its grants.",
+    "summary": "Replace a copy and revoke its grants, or stage a release alongside it.",
     "args": [{"name": "NAME", "required": true}, {"name": "SPEC", "required": true}],
     "flags": [
+      {"name": "stage", "kind": "boolean", "description": "Add a release for explicit digest selection without replacing the default."},
       {"name": "scope", "kind": "option", "description": "Choose user, system or app."},
       {"name": "sha256", "kind": "option", "description": "Pin the tarball SHA-256 (required for HTTPS archives)."},
       {"name": "registry", "kind": "option", "description": "Use this HTTPS npm registry."},

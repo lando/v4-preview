@@ -8,6 +8,7 @@ priv struct PluginOptions {
     sha256: Option<str> = .None
     registry: Option<str> = .None
     offline: bool = false
+    stage: bool = false
     digest: Option<str> = .None
     app: Option<str> = .None
     effects: Option<str> = .None
@@ -29,6 +30,7 @@ priv fn plugin_options(id: str, rest: Vec<str>) -> PluginOptions fails { sdk.Plu
         if word == "--" && id == "plugin:test" { passthrough = true; continue }
         if word == "--yes" && id == "plugin:remove" { continue }
         if install && word == "--offline" { opts.offline = true; continue }
+        if id == "plugin:update" && word == "--stage" && !opts.stage { opts.stage = true; continue }
         if install && word.starts_with("--sha256=") && opts.sha256.is_none() {
             opts.sha256 = .Some(word[9..].clone())
             continue
