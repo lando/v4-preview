@@ -16,10 +16,12 @@ fn approval_question(root: str, items: Vec<trust.ApprovalItem>) -> str {
     std.text.join(blocks, "\n\n")
 }
 
-/// Ask until the answer is clear. No answer at all counts as a no.
 fn ask_approval(root: str, items: Vec<trust.ApprovalItem>) -> ops.Answer
-    needs { HostSignals, std.sys.Poll, std.sys.Stdio } {
-    if !say(approval_question(root, items)) { return .No }
+    needs { HostSignals, std.sys.Poll, std.sys.Stdio } { ask_yes_no(approval_question(root, items)) }
+
+/// Ask until the answer is clear. No answer at all counts as a no.
+fn ask_yes_no(question: str) -> ops.Answer needs { HostSignals, std.sys.Poll, std.sys.Stdio } {
+    if !say(question) { return .No }
     loop {
         if !answer_ready() {
             let _ = say("\n")

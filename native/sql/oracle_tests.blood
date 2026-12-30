@@ -1,0 +1,115 @@
+namespace sql
+
+@derive(std.Json)
+priv struct CredsFixture {
+    user: str,
+    database: str,
+    port: i64,
+    password: str,
+    rootPassword: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct ClientFixture {
+    reference: str,
+    family: str,
+    creds: CredsFixture,
+    sourceDatabase: Option<str> = .None,
+    environment: std.json.Value,
+    argv: std.json.Value,
+}
+
+@derive(std.Json)
+priv struct PrefixFixture { bytes: Vec<u8>, compression: str, sqlite: bool }
+
+@derive(std.Json)
+priv struct ReferenceFixtures { clients: Vec<ClientFixture>, prefixes: Vec<PrefixFixture> }
+
+priv fn reference_fixtures() -> ReferenceFixtures needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.json.decode<ReferenceFixtures>(std.sys.Fs.read_text("sql/fixtures/reference.json")?)?
+}
+
+test "client argv and separate credentials match the reference across database versions" {
+    provide { std.sys.SystemFs } {
+        let fixtures = reference_fixtures()?
+        for row in fixtures.clients {
+            let backend = family(row.family) ?? { assert false; return }
+            let password = row.creds.password.clone()
+            let root = row.creds.rootPassword.clone().map { move value => plan.EnvironmentValue.String { value } }
+            let db = plan.DatabaseConnection {
+                family: backend, port: plan.Port.checked(row.creds.port)?,
+                creds: plan.ServiceCreds {
+                    user: row.creds.user.clone(), database: row.creds.database.clone(),
+                    password: .String { value: password.clone() }, root_password: root,
+                },
+            }
+            let actions: Vec<(str, Action)> = [
+                ("export", .Export), ("import", .Import), ("occupancy", .Occupancy),
+                ("readiness", .Readiness), ("reset", .Reset), ("version", .Version),
+            ]
+            for (name, action) in actions {
+                let .Ok(command) = client(db, ClientRequest { action, source_database: row.sourceDatabase.clone() }) else {
+                    assert false; return
+                }
+                let expected = std.json.decode<Vec<str>>(row.argv.get(name)?.encode())?
+                std.r#test.assert_eq("${row.reference} $name", command.argv, expected)
+                assert command.argv.all { arg => !arg.contains(password) }
+                let .Object { keys, .. } = row.environment else { assert false; return }
+                assert command.environment.len() == keys.len()
+                for (key, entry) in command.environment {
+                    let .String { value } = entry else { assert false; return }
+                    let .Str(expected) = row.environment.get(key)? else { assert false; return }
+                    std.r#test.assert_eq("${row.reference} $key", value, expected)
+                }
+            }
+        }
+    }
+}
+
+test "dump compression follows reference magic rather than file suffix" {
+    provide { std.sys.SystemFs } {
+        let fixtures = reference_fixtures()?
+        for row in fixtures.prefixes {
+            let compressed = match row.compression {
+                "gzip" => Compression.Gzip, "zstd" => Compression.Zstd, "none" => Compression.Plain,
+                _ => { assert false; return },
+            }
+            let raw = row.bytes.clone()
+            let bytes = std.bytes.Bytes.from_vec(move raw)
+            assert compression(bytes) == compressed
+            assert (format(bytes) == .Sqlite) == row.sqlite
+        }
+    }
+}
+
+test "decoded custom archive signatures are kept distinct from SQL text" {
+    let pg = std.bytes.Bytes.from_vec(std.bytes.of_str("PGDMP"))
+    let mongo = std.bytes.Bytes.from_vec([109, 226, 153, 129])
+    assert format(pg) == .PostgresCustom
+    assert format(mongo) == .MongoArchive
+    assert format(std.bytes.Bytes.from_vec(std.bytes.of_str("SELECT 1"))) == .Text
+}
+
+test "stdout compression and file suffixes have separate validation" {
+    let .Ok(default_file) = export_format(ExportRequest {}) else { assert false; return }
+    assert default_file.compression == .Gzip
+    let .Ok(sqlite_copy) = export_format(ExportRequest { file: .Some("DATA.db3.ZST"), level: .Some(22) })
+        else { assert false; return }
+    assert sqlite_copy.sqlite_copy && sqlite_copy.compression == .Zstd
+    assert export_format(ExportRequest { file: .Some("db.sql"), stdout_compression: .Some(.Gzip) })
+        is .Err(.CompressionRequiresStdout)
+    assert export_format(ExportRequest { file: .Some("-"), level: .Some(6) }) is .Err(.LevelRequiresCompression)
+    assert export_format(ExportRequest { file: .Some("-"), stdout_compression: .Some(.Gzip), level: .Some(10) })
+        is .Err(.GzipLevel)
+    assert export_format(ExportRequest { file: .Some("db.zst"), level: .Some(0) }) is .Err(.ZstdLevel)
+}
+
+test "SQLite passes the database and scratch files as arguments and quotes backup's dot command" {
+    let database = "/app/a database.sqlite"
+    let scratch = "/tmp/a \"copy\".sqlite"
+    assert sqlite_argv(database, .Backup { scratch: scratch.clone() }) ==
+        ["sqlite3", "-bail", "-readonly", "-ifexists", database.clone(), ".timeout 5000", r#".backup main "/tmp/a \"copy\".sqlite""#]
+    let dump = sqlite_argv(database, .TextDump { scratch: scratch.clone() })
+    assert dump[3] == "sqlite-dump" && dump[4] == database && dump[5] == scratch
+    assert !dump[2].contains(database) && !dump[2].contains(scratch)
+}

@@ -19,6 +19,7 @@ Package {
         Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random, .Clock, .Env, .Process] }
         Dep { name: "support", caps: [] }
         Dep { name: "ops", caps: [.Fs, .Env, .Net, .Clock, .Random, .Process, .Stdio], allow_ffi: true }
+        Dep { name: "sql", caps: [.Fs, .Env, .Clock, .Process] }
         Dep { name: "router", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }
         Dep { name: "engineapi", caps: [.Net] }
         Dep { name: "ui", caps: [.Env, .Stdio] }

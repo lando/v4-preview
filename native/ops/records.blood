@@ -23,17 +23,14 @@ fn record_owner(record: plan.AppliedAppPlan) -> router.RouteOwner {
     }
 }
 
-/// What Lando last applied for the planned app. Two apps under one id, or one
-/// app under two, are refused: acting on either could change the wrong one.
+/// What Lando last applied for the planned app. One app under two ids is
+/// refused: acting on either could change the wrong one.
 fn applied_at(command: str, paths: state.Paths, desired: plan.AppPlan) -> Option<plan.AppliedAppPlan>
     needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
-    let root = match desired.identity { .Some(identity) => identity.app_root.clone(), .None => desired.root.clone() }
+    let root = desired_root(desired)
     let found: Option<plan.AppliedAppPlan> = .None
     for record in all_records(paths)? {
         let same_root = record_root(record) == root
-        if record.id == desired.id && !same_root {
-            fail .NotPorted { command: command.clone(), feature: "A second app named ${desired.name} (the first is at ${record_root(record)})" }
-        }
         if same_root && record.id != desired.id {
             fail .NotPorted { command: command.clone(), feature: "Renaming the applied app ${record.name} to ${desired.name}" }
         }

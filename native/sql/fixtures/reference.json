@@ -1,0 +1,925 @@
+{
+  "clients": [
+    {
+      "reference": "mysql:8.4",
+      "family": "mysql",
+      "creds": {
+        "port": 3310,
+        "database": "data",
+        "user": "db\"user",
+        "password": "fixture-not-a-secret/😀"
+      },
+      "environment": {
+        "MYSQL_PWD": "fixture-not-a-secret/😀"
+      },
+      "argv": {
+        "export": [
+          "sh",
+          "-c",
+          "tool=mysqldump\nhelp=$(\"$tool\" --no-defaults --help) || exit $?\ncase \"$help\" in\n  *\"  --masking-policies \"*) set -- --skip-masking-policies \"$@\" ;;\nesac\nexec \"$tool\" \"$@\"",
+          "mysqldump",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3310",
+          "-u",
+          "db\"user",
+          "--default-character-set=utf8mb4",
+          "--single-transaction",
+          "--quick",
+          "--max-allowed-packet=1G",
+          "--set-gtid-purged=OFF",
+          "--no-tablespaces",
+          "--skip-compact",
+          "--comments",
+          "--set-charset",
+          "--routines",
+          "--",
+          "data"
+        ],
+        "import": [
+          "mysql",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3310",
+          "-u",
+          "db\"user",
+          "--default-character-set=utf8mb4",
+          "--comments",
+          "--loose-system-command=OFF",
+          "--loose-commands=OFF",
+          "--",
+          "data"
+        ],
+        "occupancy": [
+          "mysql",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3310",
+          "-u",
+          "db\"user",
+          "--default-character-set=utf8mb4",
+          "-D",
+          "data",
+          "-N",
+          "-e",
+          "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND (@@lower_case_table_names <> 0 OR table_schema=CAST(DATABASE() AS BINARY))) OR EXISTS (SELECT 1 FROM information_schema.routines WHERE routine_schema=DATABASE() AND (@@lower_case_table_names <> 0 OR routine_schema=CAST(DATABASE() AS BINARY))) OR EXISTS (SELECT 1 FROM information_schema.events WHERE event_schema=DATABASE() AND (@@lower_case_table_names <> 0 OR event_schema=CAST(DATABASE() AS BINARY))) FROM DUAL WHERE DATABASE() IS NOT NULL"
+        ],
+        "readiness": [
+          "mysql",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3310",
+          "-u",
+          "db\"user",
+          "--default-character-set=utf8mb4",
+          "-D",
+          "data",
+          "-N",
+          "-e",
+          "SELECT 1"
+        ],
+        "reset": [
+          "mysql",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3310",
+          "-u",
+          "db\"user",
+          "--default-character-set=utf8mb4",
+          "-e",
+          "DROP DATABASE IF EXISTS `data`; CREATE DATABASE `data`;"
+        ],
+        "version": [
+          "mysql",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3310",
+          "-u",
+          "db\"user",
+          "--default-character-set=utf8mb4",
+          "-N",
+          "-B",
+          "-e",
+          "SELECT VERSION()"
+        ]
+      }
+    },
+    {
+      "reference": "mysql:9.7",
+      "family": "mysql",
+      "creds": {
+        "port": 3306,
+        "database": "--option",
+        "user": "db\"user",
+        "password": "fixture-not-a-secret/😀"
+      },
+      "environment": {
+        "MYSQL_PWD": "fixture-not-a-secret/😀"
+      },
+      "argv": {
+        "export": [
+          "sh",
+          "-c",
+          "tool=mysqldump\nhelp=$(\"$tool\" --no-defaults --help) || exit $?\ncase \"$help\" in\n  *\"  --masking-policies \"*) set -- --skip-masking-policies \"$@\" ;;\nesac\nexec \"$tool\" \"$@\"",
+          "mysqldump",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3306",
+          "-u",
+          "db\"user",
+          "--default-character-set=utf8mb4",
+          "--single-transaction",
+          "--quick",
+          "--max-allowed-packet=1G",
+          "--set-gtid-purged=OFF",
+          "--no-tablespaces",
+          "--skip-compact",
+          "--comments",
+          "--set-charset",
+          "--routines",
+          "--",
+          "--option"
+        ],
+        "import": [
+          "mysql",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3306",
+          "-u",
+          "db\"user",
+          "--default-character-set=utf8mb4",
+          "--comments",
+          "--loose-system-command=OFF",
+          "--loose-commands=OFF",
+          "--",
+          "--option"
+        ],
+        "occupancy": [
+          "mysql",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3306",
+          "-u",
+          "db\"user",
+          "--default-character-set=utf8mb4",
+          "-D",
+          "--option",
+          "-N",
+          "-e",
+          "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND (@@lower_case_table_names <> 0 OR table_schema=CAST(DATABASE() AS BINARY))) OR EXISTS (SELECT 1 FROM information_schema.routines WHERE routine_schema=DATABASE() AND (@@lower_case_table_names <> 0 OR routine_schema=CAST(DATABASE() AS BINARY))) OR EXISTS (SELECT 1 FROM information_schema.events WHERE event_schema=DATABASE() AND (@@lower_case_table_names <> 0 OR event_schema=CAST(DATABASE() AS BINARY))) FROM DUAL WHERE DATABASE() IS NOT NULL"
+        ],
+        "readiness": [
+          "mysql",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3306",
+          "-u",
+          "db\"user",
+          "--default-character-set=utf8mb4",
+          "-D",
+          "--option",
+          "-N",
+          "-e",
+          "SELECT 1"
+        ],
+        "reset": [
+          "mysql",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3306",
+          "-u",
+          "db\"user",
+          "--default-character-set=utf8mb4",
+          "-e",
+          "DROP DATABASE IF EXISTS `--option`; CREATE DATABASE `--option`;"
+        ],
+        "version": [
+          "mysql",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3306",
+          "-u",
+          "db\"user",
+          "--default-character-set=utf8mb4",
+          "-N",
+          "-B",
+          "-e",
+          "SELECT VERSION()"
+        ]
+      }
+    },
+    {
+      "reference": "mariadb:10.3",
+      "family": "mariadb",
+      "creds": {
+        "port": 3306,
+        "database": "legacy",
+        "user": "db\"user",
+        "password": "fixture-not-a-secret/😀"
+      },
+      "environment": {
+        "MYSQL_PWD": "fixture-not-a-secret/😀"
+      },
+      "argv": {
+        "export": [
+          "sh",
+          "-c",
+          "tool=\"$(for tool in mariadb-dump mysqldump; do command -v \"$tool\" >/dev/null 2>&1 && { printf %s \"$tool\"; exit 0; }; done; printf %s mariadb-dump)\"\nhelp=$(\"$tool\" --no-defaults --help) || exit $?\ncase \"$help\" in\n  *\"  --masking-policies \"*) set -- --skip-masking-policies \"$@\" ;;\nesac\nexec \"$tool\" \"$@\"",
+          "mariadb-dump",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3306",
+          "-u",
+          "db\"user",
+          "--skip-ssl-verify-server-cert",
+          "--default-character-set=utf8mb4",
+          "--single-transaction",
+          "--quick",
+          "--max-allowed-packet=1G",
+          "--no-tablespaces",
+          "--skip-compact",
+          "--comments",
+          "--set-charset",
+          "--routines",
+          "--",
+          "legacy"
+        ],
+        "import": [
+          "sh",
+          "-c",
+          "exec \"$(for tool in mariadb mysql; do command -v \"$tool\" >/dev/null 2>&1 && { printf %s \"$tool\"; exit 0; }; done; printf %s mariadb)\" \"$@\"",
+          "mariadb",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3306",
+          "-u",
+          "db\"user",
+          "--skip-ssl-verify-server-cert",
+          "--default-character-set=utf8mb4",
+          "--comments",
+          "--loose-sandbox",
+          "--loose-print-query-on-error=OFF",
+          "--",
+          "legacy"
+        ],
+        "occupancy": [
+          "sh",
+          "-c",
+          "exec \"$(for tool in mariadb mysql; do command -v \"$tool\" >/dev/null 2>&1 && { printf %s \"$tool\"; exit 0; }; done; printf %s mariadb)\" \"$@\"",
+          "mariadb",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3306",
+          "-u",
+          "db\"user",
+          "--skip-ssl-verify-server-cert",
+          "--default-character-set=utf8mb4",
+          "-D",
+          "legacy",
+          "-N",
+          "-e",
+          "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND (@@lower_case_table_names <> 0 OR table_schema=CAST(DATABASE() AS BINARY))) OR EXISTS (SELECT 1 FROM information_schema.routines WHERE routine_schema=DATABASE() AND (@@lower_case_table_names <> 0 OR routine_schema=CAST(DATABASE() AS BINARY))) OR EXISTS (SELECT 1 FROM information_schema.events WHERE event_schema=DATABASE() AND (@@lower_case_table_names <> 0 OR event_schema=CAST(DATABASE() AS BINARY))) FROM DUAL WHERE DATABASE() IS NOT NULL"
+        ],
+        "readiness": [
+          "sh",
+          "-c",
+          "exec \"$(for tool in mariadb mysql; do command -v \"$tool\" >/dev/null 2>&1 && { printf %s \"$tool\"; exit 0; }; done; printf %s mariadb)\" \"$@\"",
+          "mariadb",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3306",
+          "-u",
+          "db\"user",
+          "--skip-ssl-verify-server-cert",
+          "--default-character-set=utf8mb4",
+          "-D",
+          "legacy",
+          "-N",
+          "-e",
+          "SELECT 1"
+        ],
+        "reset": [
+          "sh",
+          "-c",
+          "exec \"$(for tool in mariadb mysql; do command -v \"$tool\" >/dev/null 2>&1 && { printf %s \"$tool\"; exit 0; }; done; printf %s mariadb)\" \"$@\"",
+          "mariadb",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3306",
+          "-u",
+          "db\"user",
+          "--skip-ssl-verify-server-cert",
+          "--default-character-set=utf8mb4",
+          "-e",
+          "DROP DATABASE IF EXISTS `legacy`; CREATE DATABASE `legacy`;"
+        ],
+        "version": [
+          "sh",
+          "-c",
+          "exec \"$(for tool in mariadb mysql; do command -v \"$tool\" >/dev/null 2>&1 && { printf %s \"$tool\"; exit 0; }; done; printf %s mariadb)\" \"$@\"",
+          "mariadb",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3306",
+          "-u",
+          "db\"user",
+          "--skip-ssl-verify-server-cert",
+          "--default-character-set=utf8mb4",
+          "-N",
+          "-B",
+          "-e",
+          "SELECT VERSION()"
+        ]
+      }
+    },
+    {
+      "reference": "mariadb:11.4",
+      "family": "mariadb",
+      "creds": {
+        "port": 3307,
+        "database": "m`db",
+        "user": "db\"user",
+        "password": "fixture-not-a-secret/😀"
+      },
+      "environment": {
+        "MYSQL_PWD": "fixture-not-a-secret/😀"
+      },
+      "argv": {
+        "export": [
+          "sh",
+          "-c",
+          "tool=\"$(for tool in mariadb-dump mysqldump; do command -v \"$tool\" >/dev/null 2>&1 && { printf %s \"$tool\"; exit 0; }; done; printf %s mariadb-dump)\"\nhelp=$(\"$tool\" --no-defaults --help) || exit $?\ncase \"$help\" in\n  *\"  --masking-policies \"*) set -- --skip-masking-policies \"$@\" ;;\nesac\nexec \"$tool\" \"$@\"",
+          "mariadb-dump",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3307",
+          "-u",
+          "db\"user",
+          "--skip-ssl-verify-server-cert",
+          "--default-character-set=utf8mb4",
+          "--single-transaction",
+          "--quick",
+          "--max-allowed-packet=1G",
+          "--no-tablespaces",
+          "--skip-compact",
+          "--comments",
+          "--set-charset",
+          "--routines",
+          "--",
+          "m`db"
+        ],
+        "import": [
+          "sh",
+          "-c",
+          "exec \"$(for tool in mariadb mysql; do command -v \"$tool\" >/dev/null 2>&1 && { printf %s \"$tool\"; exit 0; }; done; printf %s mariadb)\" \"$@\"",
+          "mariadb",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3307",
+          "-u",
+          "db\"user",
+          "--skip-ssl-verify-server-cert",
+          "--default-character-set=utf8mb4",
+          "--comments",
+          "--loose-sandbox",
+          "--loose-print-query-on-error=OFF",
+          "--",
+          "m`db"
+        ],
+        "occupancy": [
+          "sh",
+          "-c",
+          "exec \"$(for tool in mariadb mysql; do command -v \"$tool\" >/dev/null 2>&1 && { printf %s \"$tool\"; exit 0; }; done; printf %s mariadb)\" \"$@\"",
+          "mariadb",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3307",
+          "-u",
+          "db\"user",
+          "--skip-ssl-verify-server-cert",
+          "--default-character-set=utf8mb4",
+          "-D",
+          "m`db",
+          "-N",
+          "-e",
+          "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND (@@lower_case_table_names <> 0 OR table_schema=CAST(DATABASE() AS BINARY))) OR EXISTS (SELECT 1 FROM information_schema.routines WHERE routine_schema=DATABASE() AND (@@lower_case_table_names <> 0 OR routine_schema=CAST(DATABASE() AS BINARY))) OR EXISTS (SELECT 1 FROM information_schema.events WHERE event_schema=DATABASE() AND (@@lower_case_table_names <> 0 OR event_schema=CAST(DATABASE() AS BINARY))) FROM DUAL WHERE DATABASE() IS NOT NULL"
+        ],
+        "readiness": [
+          "sh",
+          "-c",
+          "exec \"$(for tool in mariadb mysql; do command -v \"$tool\" >/dev/null 2>&1 && { printf %s \"$tool\"; exit 0; }; done; printf %s mariadb)\" \"$@\"",
+          "mariadb",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3307",
+          "-u",
+          "db\"user",
+          "--skip-ssl-verify-server-cert",
+          "--default-character-set=utf8mb4",
+          "-D",
+          "m`db",
+          "-N",
+          "-e",
+          "SELECT 1"
+        ],
+        "reset": [
+          "sh",
+          "-c",
+          "exec \"$(for tool in mariadb mysql; do command -v \"$tool\" >/dev/null 2>&1 && { printf %s \"$tool\"; exit 0; }; done; printf %s mariadb)\" \"$@\"",
+          "mariadb",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3307",
+          "-u",
+          "db\"user",
+          "--skip-ssl-verify-server-cert",
+          "--default-character-set=utf8mb4",
+          "-e",
+          "DROP DATABASE IF EXISTS `m``db`; CREATE DATABASE `m``db`;"
+        ],
+        "version": [
+          "sh",
+          "-c",
+          "exec \"$(for tool in mariadb mysql; do command -v \"$tool\" >/dev/null 2>&1 && { printf %s \"$tool\"; exit 0; }; done; printf %s mariadb)\" \"$@\"",
+          "mariadb",
+          "-h",
+          "127.0.0.1",
+          "-P",
+          "3307",
+          "-u",
+          "db\"user",
+          "--skip-ssl-verify-server-cert",
+          "--default-character-set=utf8mb4",
+          "-N",
+          "-B",
+          "-e",
+          "SELECT VERSION()"
+        ]
+      }
+    },
+    {
+      "reference": "postgres:16",
+      "family": "postgres",
+      "creds": {
+        "port": 5433,
+        "database": "example",
+        "user": "db\"user",
+        "password": "fixture-not-a-secret/😀"
+      },
+      "environment": {
+        "PGPASSWORD": "fixture-not-a-secret/😀"
+      },
+      "argv": {
+        "export": [
+          "pg_dump",
+          "--clean",
+          "--if-exists",
+          "--no-owner",
+          "--no-acl",
+          "-p",
+          "5433",
+          "-U",
+          "db\"user",
+          "-d",
+          "example"
+        ],
+        "import": [
+          "psql",
+          "-X",
+          "-v",
+          "ON_ERROR_STOP=on",
+          "-p",
+          "5433",
+          "-U",
+          "db\"user",
+          "-d",
+          "example"
+        ],
+        "occupancy": [
+          "psql",
+          "-X",
+          "-v",
+          "ON_ERROR_STOP=on",
+          "-p",
+          "5433",
+          "-U",
+          "db\"user",
+          "-d",
+          "example",
+          "-tAc",
+          "SELECT EXISTS (\n  SELECT 1 FROM (\n    SELECT 'pg_catalog.pg_class'::regclass AS classid, oid AS objid, relnamespace AS nsp\n    FROM pg_catalog.pg_class WHERE relkind IN ('r', 'p', 'v', 'm', 'f', 'S')\n    UNION ALL\n    SELECT 'pg_catalog.pg_proc'::regclass, oid, pronamespace FROM pg_catalog.pg_proc\n  ) obj\n  JOIN pg_catalog.pg_namespace n ON n.oid = obj.nsp\n  WHERE n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'\n    AND NOT EXISTS (\n      SELECT 1 FROM pg_catalog.pg_depend d\n      WHERE d.classid = obj.classid AND d.objid = obj.objid AND d.deptype = 'e'\n    )\n)::int"
+        ],
+        "readiness": [
+          "psql",
+          "-X",
+          "-v",
+          "ON_ERROR_STOP=on",
+          "-p",
+          "5433",
+          "-U",
+          "db\"user",
+          "-d",
+          "example",
+          "-tAc",
+          "SELECT 1"
+        ],
+        "reset": [
+          "psql",
+          "-X",
+          "-v",
+          "ON_ERROR_STOP=on",
+          "-p",
+          "5433",
+          "-U",
+          "db\"user",
+          "-d",
+          "example",
+          "-c",
+          "DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO \"db\"\"user\";"
+        ],
+        "version": [
+          "psql",
+          "-X",
+          "-v",
+          "ON_ERROR_STOP=on",
+          "-p",
+          "5433",
+          "-U",
+          "db\"user",
+          "-d",
+          "example",
+          "-tAc",
+          "SHOW server_version"
+        ]
+      }
+    },
+    {
+      "reference": "postgres:18",
+      "family": "postgres",
+      "creds": {
+        "port": 5432,
+        "database": "postgres://foo=bar",
+        "user": "db\"user",
+        "password": "fixture-not-a-secret/😀"
+      },
+      "environment": {
+        "PGPASSWORD": "fixture-not-a-secret/😀"
+      },
+      "argv": {
+        "export": [
+          "pg_dump",
+          "--clean",
+          "--if-exists",
+          "--no-owner",
+          "--no-acl",
+          "-p",
+          "5432",
+          "-U",
+          "db\"user",
+          "-d",
+          "dbname='postgres://foo=bar'"
+        ],
+        "import": [
+          "psql",
+          "-X",
+          "-v",
+          "ON_ERROR_STOP=on",
+          "-p",
+          "5432",
+          "-U",
+          "db\"user",
+          "-d",
+          "dbname='postgres://foo=bar'"
+        ],
+        "occupancy": [
+          "psql",
+          "-X",
+          "-v",
+          "ON_ERROR_STOP=on",
+          "-p",
+          "5432",
+          "-U",
+          "db\"user",
+          "-d",
+          "dbname='postgres://foo=bar'",
+          "-tAc",
+          "SELECT EXISTS (\n  SELECT 1 FROM (\n    SELECT 'pg_catalog.pg_class'::regclass AS classid, oid AS objid, relnamespace AS nsp\n    FROM pg_catalog.pg_class WHERE relkind IN ('r', 'p', 'v', 'm', 'f', 'S')\n    UNION ALL\n    SELECT 'pg_catalog.pg_proc'::regclass, oid, pronamespace FROM pg_catalog.pg_proc\n  ) obj\n  JOIN pg_catalog.pg_namespace n ON n.oid = obj.nsp\n  WHERE n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'\n    AND NOT EXISTS (\n      SELECT 1 FROM pg_catalog.pg_depend d\n      WHERE d.classid = obj.classid AND d.objid = obj.objid AND d.deptype = 'e'\n    )\n)::int"
+        ],
+        "readiness": [
+          "psql",
+          "-X",
+          "-v",
+          "ON_ERROR_STOP=on",
+          "-p",
+          "5432",
+          "-U",
+          "db\"user",
+          "-d",
+          "dbname='postgres://foo=bar'",
+          "-tAc",
+          "SELECT 1"
+        ],
+        "reset": [
+          "psql",
+          "-X",
+          "-v",
+          "ON_ERROR_STOP=on",
+          "-p",
+          "5432",
+          "-U",
+          "db\"user",
+          "-d",
+          "dbname='postgres://foo=bar'",
+          "-c",
+          "DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO \"db\"\"user\";"
+        ],
+        "version": [
+          "psql",
+          "-X",
+          "-v",
+          "ON_ERROR_STOP=on",
+          "-p",
+          "5432",
+          "-U",
+          "db\"user",
+          "-d",
+          "dbname='postgres://foo=bar'",
+          "-tAc",
+          "SHOW server_version"
+        ]
+      }
+    },
+    {
+      "reference": "mongodb:8",
+      "family": "mongodb",
+      "creds": {
+        "port": 27017,
+        "database": "quote'db",
+        "user": "db\"user",
+        "password": "fixture-not-a-secret/😀"
+      },
+      "sourceDatabase": "src'db",
+      "environment": {
+        "MONGO_URI": "mongodb://db%22user:fixture-not-a-secret%2F%F0%9F%98%80@127.0.0.1:27017/quote%27db?authSource=admin"
+      },
+      "argv": {
+        "export": [
+          "bash",
+          "-c",
+          "exec 3< <(mongosh --nodb --quiet --eval 'print(JSON.stringify({uri:process.env.MONGO_URI}))' </dev/null); exec mongodump --archive --config=/dev/fd/3 --db='quote'\\''db'"
+        ],
+        "import": [
+          "bash",
+          "-c",
+          "exec 3< <(mongosh --nodb --quiet --eval 'print(JSON.stringify({uri:process.env.MONGO_URI}))' </dev/null); exec mongorestore --archive --config=/dev/fd/3 --nsInclude='src'\\''db.*' --nsFrom='src'\\''db.*' --nsTo='quote'\\''db.*'"
+        ],
+        "occupancy": [
+          "mongosh",
+          "--nodb",
+          "--quiet",
+          "--eval",
+          "db=connect(process.env.MONGO_URI)",
+          "--eval",
+          "db.getCollectionNames().length"
+        ],
+        "readiness": [
+          "mongosh",
+          "--nodb",
+          "--quiet",
+          "--eval",
+          "db=connect(process.env.MONGO_URI)",
+          "--eval",
+          "db.getCollectionNames().length"
+        ],
+        "reset": [
+          "mongosh",
+          "--nodb",
+          "--quiet",
+          "--eval",
+          "db=connect(process.env.MONGO_URI)",
+          "--eval",
+          "db.dropDatabase()"
+        ],
+        "version": [
+          "mongosh",
+          "--nodb",
+          "--quiet",
+          "--eval",
+          "db=connect(process.env.MONGO_URI)",
+          "--eval",
+          "print(db.version())"
+        ]
+      }
+    },
+    {
+      "reference": "mssql:2022",
+      "family": "mssql",
+      "creds": {
+        "port": 1433,
+        "database": "Mi ] db!'",
+        "user": "db\"user",
+        "password": "fixture-not-a-secret/😀",
+        "rootPassword": "fixture-admin-not-a-secret"
+      },
+      "environment": {
+        "SQLCMDPASSWORD": "fixture-admin-not-a-secret",
+        "SA_PASSWORD": "fixture-admin-not-a-secret",
+        "MSSQL_SA_PASSWORD": "fixture-admin-not-a-secret"
+      },
+      "argv": {
+        "export": [
+          "/opt/mssql-tools18/bin/sqlcmd",
+          "-S",
+          "localhost,1433",
+          "-U",
+          "sa",
+          "-C",
+          "-b",
+          "-r1",
+          "-x",
+          "-d",
+          "master",
+          "-Q",
+          "BACKUP DATABASE [Mi ]] db!'] TO DISK = N'/var/opt/mssql/backup/Mi%20%5D%20db!''.bak' WITH INIT"
+        ],
+        "import": [
+          "/opt/mssql-tools18/bin/sqlcmd",
+          "-S",
+          "localhost,1433",
+          "-U",
+          "sa",
+          "-C",
+          "-b",
+          "-r1",
+          "-x",
+          "-d",
+          "master",
+          "-Q",
+          "RESTORE DATABASE [Mi ]] db!'] FROM DISK = N'/var/opt/mssql/backup/Mi%20%5D%20db!''.bak' WITH REPLACE"
+        ],
+        "occupancy": [
+          "/opt/mssql-tools18/bin/sqlcmd",
+          "-S",
+          "localhost,1433",
+          "-U",
+          "sa",
+          "-C",
+          "-b",
+          "-r1",
+          "-x",
+          "-d",
+          "Mi ] db!'",
+          "-Q",
+          "SELECT COUNT(*) FROM sys.tables",
+          "-h",
+          "-1"
+        ],
+        "readiness": [
+          "/opt/mssql-tools18/bin/sqlcmd",
+          "-S",
+          "localhost,1433",
+          "-U",
+          "sa",
+          "-C",
+          "-b",
+          "-r1",
+          "-x",
+          "-d",
+          "Mi ] db!'",
+          "-Q",
+          "SELECT COUNT(*) FROM sys.tables",
+          "-h",
+          "-1"
+        ],
+        "reset": [
+          "/opt/mssql-tools18/bin/sqlcmd",
+          "-S",
+          "localhost,1433",
+          "-U",
+          "sa",
+          "-C",
+          "-b",
+          "-r1",
+          "-x",
+          "-d",
+          "master",
+          "-Q",
+          "ALTER DATABASE [Mi ]] db!'] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [Mi ]] db!']; CREATE DATABASE [Mi ]] db!'];"
+        ],
+        "version": [
+          "/opt/mssql-tools18/bin/sqlcmd",
+          "-S",
+          "localhost,1433",
+          "-U",
+          "sa",
+          "-C",
+          "-b",
+          "-r1",
+          "-x",
+          "-d",
+          "master",
+          "-h",
+          "-1",
+          "-W",
+          "-Q",
+          "SET NOCOUNT ON; SELECT CONVERT(varchar(128), SERVERPROPERTY('ProductVersion'))"
+        ]
+      }
+    }
+  ],
+  "prefixes": [
+    {
+      "bytes": [],
+      "compression": "none",
+      "sqlite": false
+    },
+    {
+      "bytes": [
+        31
+      ],
+      "compression": "none",
+      "sqlite": false
+    },
+    {
+      "bytes": [
+        31,
+        139
+      ],
+      "compression": "gzip",
+      "sqlite": false
+    },
+    {
+      "bytes": [
+        40,
+        181,
+        47
+      ],
+      "compression": "none",
+      "sqlite": false
+    },
+    {
+      "bytes": [
+        40,
+        181,
+        47,
+        253
+      ],
+      "compression": "zstd",
+      "sqlite": false
+    },
+    {
+      "bytes": [
+        83,
+        81,
+        76
+      ],
+      "compression": "none",
+      "sqlite": false
+    },
+    {
+      "bytes": [
+        83,
+        81,
+        76,
+        105,
+        116,
+        101,
+        32,
+        102,
+        111,
+        114,
+        109,
+        97,
+        116,
+        32,
+        51,
+        0
+      ],
+      "compression": "none",
+      "sqlite": true
+    }
+  ]
+}

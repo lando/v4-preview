@@ -92,6 +92,10 @@ def landofile_bad_yaml(base: Path, _home: Path, _env: dict[str, str]) -> None:
     (base / ".lando.yml").write_text("services: [\n")
 
 
+def landofile_bad_name(base: Path, _home: Path, _env: dict[str, str]) -> None:
+    (base / ".lando.yml").write_text("name: [bad]\n")
+
+
 def failed_setup(_base: Path, home: Path, _env: dict[str, str]) -> None:
     folder = home / "data" / "setup"
     folder.mkdir(parents=True)
@@ -269,7 +273,9 @@ def acquisition_fallback(base, home, env):
 
 SCENARIOS = {
     "fresh": {"setup": None, "listeners": []},
+    "tmpfs-full": {"args": ["--section=filesystem-watch"], "tmpfs": True, "setup": None, "listeners": []},
     "landofile-bad-yaml": {"args": ["--section=app-config"], "setup": landofile_bad_yaml, "listeners": []},
+    "landofile-bad-name": {"args": ["--section=app-config"], "setup": landofile_bad_name, "listeners": []},
     "landofile-missing": {"args": ["--section=app-config"], "setup": None, "listeners": []},
     "ca-missing-fix": {"args": ["--section=certificate-authority", "--fix"], "setup": None, "listeners": []},
     "setup-failed": {"args": ["--section=provider"], "setup": failed_setup, "listeners": []},
@@ -436,8 +442,19 @@ def invoke(binary: Path, name: str, spec: dict, fmt: str):
             if listeners:
                 time.sleep(0.2)
             argv = ["doctor", *spec.get("args", []), *([] if fmt == "text" else [f"--format={fmt}"])]
+            command = [str(binary), *argv]
+            if spec.get("tmpfs"):
+                target = root / "tmpfs"
+                target.mkdir()
+                env["TMPDIR"] = str(target)
+                command = [
+                    "unshare", "-Urm", "sh", "-eu", "-c",
+                    'mount -t tmpfs -o size=64k,nr_inodes=8 tmpfs "$TMPDIR"; '
+                    'for i in 1 2 3 4 5 6 7; do touch "$TMPDIR/$i"; done; exec "$@"',
+                    "doctor-tmpfs", *command,
+                ]
             proc = subprocess.run(
-                [str(binary), *argv], cwd=root, env=env, stdin=subprocess.DEVNULL,
+                command, cwd=root, env=env, stdin=subprocess.DEVNULL,
                 capture_output=True, text=True, timeout=30,
             )
             if fmt != "text" and proc.stderr:

@@ -224,7 +224,11 @@ class FakeEngine:
                 self.release_start.wait(10)
                 return
             status = 502 if self.scenario.endswith("-http") else 200
-            self.send(c, status, json.dumps({"error": DAEMON_PAYLOAD}))
+            message = f"registry: too many requests; token={DAEMON_PAYLOAD}"
+            failure = {"message": message} if self.scenario == "pull-http" else {
+                "error": message if self.scenario == "pull-frame" else DAEMON_PAYLOAD,
+            }
+            self.send(c, status, json.dumps(failure))
             return
         if "/containers/create" in route and method == "POST":
             if self.scenario == "interrupted":
@@ -355,6 +359,15 @@ class FakeEngine:
     def handle_exec_start(self, c, headers, body_json, trailing):
         cmd = self.exec_bodies[-1].get("Cmd", []) if self.exec_bodies else []
         name = cmd[0] if cmd else ""
+        if name == "coalesced":
+            chunks = [(1, b"first"), (2, b"notice"), (1, b"last")]
+            body = b"".join(bytes([channel, 0, 0, 0]) + len(data).to_bytes(4, "big") + data
+                            for channel, data in chunks)
+            self.send(c, 200, body)
+            return
+        if name == "truncated-frame":
+            self.send(c, 200, b"\x01\0\0\0\0\0\0\x08partial")
+            return
         if "upgrade" in headers.get("connection", "").lower():
             c.sendall(b"HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
             if name == "true":
@@ -491,6 +504,15 @@ def main():
         check("exec command exiting without reading stdin",
               res.returncode == 0 and out.get("exitCode") == 0 and out.get("stdout") == "" and out.get("stderr") == "",
               f"rc={res.returncode} out={res.stdout.strip()[:180]} err={res.stderr.strip()[:120]}")
+        res = run_exec(probe, plan, engine, ["coalesced"])
+        out = json.loads(res.stdout) if res.stdout.strip().startswith("{") else {}
+        check("exec retains every frame in one network read",
+              res.returncode == 0 and out.get("stdout") == "firstlast" and out.get("stderr") == "notice",
+              f"rc={res.returncode} out={res.stdout.strip()[:180]}")
+        res = run_exec(probe, plan, engine, ["truncated-frame"])
+        check("exec cannot report success at EOF inside a frame",
+              res.returncode == 1 and "exec.read" in res.stderr,
+              f"rc={res.returncode} err={res.stderr.strip()[:120]}")
     finally:
         engine.close()
 
@@ -509,6 +531,10 @@ def main():
                           res.returncode == 1 and f"image.{operation}" in res.stderr and
                           DAEMON_PAYLOAD not in res.stdout + res.stderr,
                           f"rc={res.returncode}")
+                    if operation == "pull":
+                        check(f"image pull {result} identifies the rate limit and requested image",
+                              "rate limit" in res.stderr and "test/image:1" in res.stderr,
+                              f"rc={res.returncode} err={res.stderr.strip()[:180]}")
                 finally:
                     engine.close()
 
@@ -765,19 +791,19 @@ def main():
                             proc.kill()
                         proc.communicate(timeout=10)
                     engine.cut_release.set()
-                    rolled_back = engine.created_labels is None
+                    kept = engine.created_labels is not None
                     retry = subprocess.run([*args, "apply"], capture_output=True, text=True, timeout=30)
                     ready = engine.running and engine.seeded
                     # Start can only be requested after upload was acknowledged.
-                    expected_id = "cid-1" if kill and stage == "start" else "cid-2"
+                    expected_id = "cid-1" if stage == "start" else "cid-2"
                     final_id = engine.container_id
                     destroy = subprocess.run([*args, "remove"], capture_output=True, text=True, timeout=30)
                     check(f"{'SIGKILL' if kill else 'failure'} after {stage} recovers and destroys",
                           reached and proc.returncode == (-9 if kill else 1)
-                          and (kill or stage == "create" or rolled_back)
+                          and kept
                           and retry.returncode == destroy.returncode == 0 and ready
                           and final_id == expected_id and engine.created_labels is None,
-                          f"rolled_back={rolled_back} ready={ready} id={final_id} retry={retry.stderr} destroy={destroy.stderr}")
+                          f"kept={kept} ready={ready} id={final_id} retry={retry.stderr} destroy={destroy.stderr}")
                 finally:
                     engine.cut_release.set()
                     engine.close()
