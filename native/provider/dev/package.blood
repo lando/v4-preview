@@ -1,0 +1,10 @@
+Package {
+    name: "provider_dev"
+    entry: "provider_dev.main"
+    caps: [.Env, .Fs, .Net, .Random, .Stdio, .Process, .Clock]
+    deps: [
+        Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random] }
+        Dep { name: "plan", caps: [] }
+        Dep { name: "engineapi", caps: [.Net] }
+    ]
+}
