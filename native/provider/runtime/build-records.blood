@@ -239,15 +239,11 @@ test "a destroy keeps each service's last image for a while, and the next start 
         let last = ArtifactBuildReceipt { buildKey: "new", artifactRef: "image-new", ..receipt.clone() }
         write_artifact_build(store, last)?
         write_artifact_build(store, ArtifactBuildReceipt { owner: "other", ..receipt.clone() })?
-        assert has_image_builds(paths, "lando", "mine")? && !has_image_builds(paths, "docker", "mine")?
-
-        let app = state.AppRef { id: "app", kind: "user", name: "app", root: root.clone() }
-        let outcome: Result<RetiredBuilds, Failure> = .Ok(RetiredBuilds {})
-        assert state.with_app_mutation(paths, app, { lock => outcome = try release_image_builds(lock, "lando", "mine") }).is_ok()
-        assert outcome?.released == 1
-        let rows = artifact_rows(paths)?
+        assert change_index(paths, .Dropped { owner: "mine", provider: "docker", keep: true })?.len() == 3
+        let rows = change_index(paths, .Dropped { owner: "mine", provider: "lando", keep: true })?
         assert rows.len() == 2 && rows[0].get("releasedAt").is_none() && json_string(rows[1], "artifactRef") == .Some("image-new") && rows[1].get("releasedAt").is_some()
-        assert !reuse_artifact_build(store, receipt)?
-        assert reuse_artifact_build(store, last)? && artifact_rows(paths)?[1].get("releasedAt").is_none()
+        assert artifact_record(store, receipt)? is .None
+        keep_build(store, last)?
+        assert index_rows(read_index(paths)?, "results")?[1].get("releasedAt").is_none()
     }
 }
