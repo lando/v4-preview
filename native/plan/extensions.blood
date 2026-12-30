@@ -1,59 +1,167 @@
 namespace plan
 
-priv fn extension<T: Wire>(extensions: Map<str, std.json.Value>, key: str) -> Option<T> fails { DecodeError } {
-    let .Some(value) = extensions.get_view(key) else { return .None }
-    let doc = std.json.Doc.parse(value.encode()) catch {
+priv const SERVICE_FEATURES_KEY: str = "@lando/core/service-features"
+priv const DEPENDENCY_ENVIRONMENT_KEY: str = "@lando/core/dependency-environment"
+priv const CATALOG_DATABASE_KEY: str = "@lando/core/catalog-database"
+priv const CERTS_KEY: str = "@lando/core/certs"
+priv const COMMAND_SUPERVISION_KEY: str = "@lando/core/command-supervision"
+priv const ENVIRONMENT_SETTINGS_KEY: str = "@lando/core/environment-settings"
+priv const ROUTE_HOSTNAME_ENV_KEY: str = "@lando/core/route-hostname-env"
+priv const EFFECTIVE_TOOLING_KEY: str = "@lando/core/effective-tooling"
+priv const INVOCATION_AUTHORITY_KEY: str = "@lando/core/invocation-authority"
+priv const GPG_AGENT_KEY: str = "@lando/core/gpg-agent"
+priv const SSH_AGENT_KEY: str = "@lando/core/ssh-agent"
+
+priv fn extension_doc(text: str, key: str) -> std.json.Doc fails { DecodeError } {
+    std.json.Doc.parse(text) catch {
         std.json.Bad { expected, .. } => fail DecodeError {
             path: "$$[\"extensions\"][${std.json.encode(key)}]", problem: .Syntax, expected: expected,
         },
     }
-    .Some(Wire.read<T>(doc.root()) catch {
+}
+
+priv fn read_extension<T: Wire>(doc: std.json.Doc, key: str) -> T fails { DecodeError } {
+    Wire.read<T>(doc.root()) catch {
         DecodeError { path, problem, expected } => fail DecodeError {
             path: "$$[\"extensions\"][${std.json.encode(key)}]$path", problem: problem, expected: expected,
         },
-    })
+    }
+}
+
+priv fn extension<T: Wire>(extensions: Map<str, std.json.Value>, key: str) -> Option<T> fails { DecodeError } {
+    let .Some(value) = extensions.get_view(key) else { return .None }
+    .Some(read_extension<T>(extension_doc(value.encode(), key)?, key)?)
+}
+
+priv fn set_extension<T: Wire>(mut extensions: Map<str, std.json.Value>, key: str, value: T) fails { DecodeError } {
+    let doc = extension_doc(encode_wire(value), key)?
+    let _ = read_extension<T>(doc, key)?
+    extensions.insert(key.clone(), doc.to_value())
+}
+
+priv fn check_tooling_provenance(tasks: [str], provenance: Map<str, EffectiveToolingProvenanceValue>) fails { DecodeError } {
+    for task in tasks {
+        if !provenance.contains(task) {
+            fail at_key(at_key(error(.Missing, "provenance for every effective tooling task"), task), "provenance")
+        }
+    }
 }
 
 pub fn ServicePlan.service_features(service: ServicePlan) -> Option<ServiceFeatures> fails { DecodeError } {
-    extension<ServiceFeatures>(service.extensions, "@lando/core/service-features")?
+    extension<ServiceFeatures>(service.extensions, SERVICE_FEATURES_KEY)?
+}
+
+pub fn ServicePlan.set_service_features(mut service: ServicePlan, value: ServiceFeatures) fails { DecodeError } {
+    set_extension(mut service.extensions, SERVICE_FEATURES_KEY, value)?
 }
 
 pub fn ServicePlan.dependency_environment(service: ServicePlan) -> Option<DependencyEnvironment> fails { DecodeError } {
-    extension<DependencyEnvironment>(service.extensions, "@lando/core/dependency-environment")?
+    extension<DependencyEnvironment>(service.extensions, DEPENDENCY_ENVIRONMENT_KEY)?
+}
+
+pub fn ServicePlan.set_dependency_environment(mut service: ServicePlan, value: DependencyEnvironment) fails { DecodeError } {
+    set_extension(mut service.extensions, DEPENDENCY_ENVIRONMENT_KEY, value)?
 }
 
 pub fn ServicePlan.catalog_database(service: ServicePlan) -> Option<str> fails { DecodeError } {
-    extension<str>(service.extensions, "@lando/core/catalog-database")?
+    extension<str>(service.extensions, CATALOG_DATABASE_KEY)?
+}
+
+pub fn ServicePlan.set_catalog_database(mut service: ServicePlan, value: str) fails { DecodeError } {
+    set_extension(mut service.extensions, CATALOG_DATABASE_KEY, value)?
 }
 
 pub fn ServicePlan.certs_provenance(service: ServicePlan) -> Option<CertsProvenance> fails { DecodeError } {
-    extension<CertsProvenance>(service.extensions, "@lando/core/certs")?
+    extension<CertsProvenance>(service.extensions, CERTS_KEY)?
+}
+
+pub fn ServicePlan.set_certs_provenance(mut service: ServicePlan, value: CertsProvenance) fails { DecodeError } {
+    set_extension(mut service.extensions, CERTS_KEY, value)?
 }
 
 pub fn ServicePlan.command_supervision(service: ServicePlan) -> Option<CommandSupervision> fails { DecodeError } {
-    extension<CommandSupervision>(service.extensions, "@lando/core/command-supervision")?
+    extension<CommandSupervision>(service.extensions, COMMAND_SUPERVISION_KEY)?
+}
+
+pub fn ServicePlan.set_command_supervision(mut service: ServicePlan, value: CommandSupervision) fails { DecodeError } {
+    set_extension(mut service.extensions, COMMAND_SUPERVISION_KEY, value)?
 }
 
 pub fn ServicePlan.environment_settings(service: ServicePlan) -> Option<EnvironmentKeys> fails { DecodeError } {
-    extension<EnvironmentKeys>(service.extensions, "@lando/core/environment-settings")?
+    extension<EnvironmentKeys>(service.extensions, ENVIRONMENT_SETTINGS_KEY)?
+}
+
+pub fn ServicePlan.set_environment_settings(mut service: ServicePlan, value: EnvironmentKeys) fails { DecodeError } {
+    set_extension(mut service.extensions, ENVIRONMENT_SETTINGS_KEY, value)?
 }
 
 pub fn ServicePlan.route_hostname_env(service: ServicePlan) -> Option<EnvironmentKeys> fails { DecodeError } {
-    extension<EnvironmentKeys>(service.extensions, "@lando/core/route-hostname-env")?
+    extension<EnvironmentKeys>(service.extensions, ROUTE_HOSTNAME_ENV_KEY)?
+}
+
+pub fn ServicePlan.set_route_hostname_env(mut service: ServicePlan, value: EnvironmentKeys) fails { DecodeError } {
+    set_extension(mut service.extensions, ROUTE_HOSTNAME_ENV_KEY, value)?
+}
+
+/// Shared inspection projection after validating the current or historical tooling record.
+pub struct EffectiveTooling {
+    pub version: Option<EffectiveToolingVersion> = .None,
+    pub tasks: Map<str, CompiledToolingTask>,
+    pub internal_names: Vec<str>,
+    pub connection_clients: Option<Map<str, str>> = .None,
+    pub launcher_services: Option<Map<str, EffectiveToolingLauncherServicesValue>> = .None,
+    pub provenance: Option<Map<str, EffectiveToolingProvenanceValue>> = .None,
+    pub collisions: Option<Map<str, Vec<str>>> = .None,
+    pub disabled_sources: Option<Map<str, str>> = .None,
+}
+
+priv fn tooling_extension(extensions: Map<str, std.json.Value>) -> Option<EffectiveTooling> fails { DecodeError } {
+    match extension<EffectiveToolingWire>(extensions, EFFECTIVE_TOOLING_KEY)? {
+        .None => .None,
+        .Some(.Current(current)) => .Some(EffectiveTooling {
+            version: .Some(current.version), tasks: current.tasks, internal_names: current.internal_names,
+            connection_clients: .Some(current.connection_clients), launcher_services: current.launcher_services,
+            provenance: .Some(current.provenance), collisions: current.collisions,
+        }),
+        .Some(.Recorded(record)) => .Some(EffectiveTooling {
+            tasks: record.tasks, internal_names: record.internal_names, connection_clients: record.connection_clients,
+            disabled_sources: record.disabled_sources,
+        }),
+    }
 }
 
 pub fn AppPlan.effective_tooling(plan: AppPlan) -> Option<EffectiveTooling> fails { DecodeError } {
-    extension<EffectiveTooling>(plan.extensions, "@lando/core/effective-tooling")?
+    tooling_extension(plan.extensions)?
+}
+
+pub fn AppliedAppPlan.effective_tooling(record: AppliedAppPlan) -> Option<EffectiveTooling> fails { DecodeError } {
+    tooling_extension(record.extensions)?
+}
+
+pub fn AppPlan.set_effective_tooling(mut plan: AppPlan, value: EffectiveToolingCurrent) fails { DecodeError } {
+    set_extension(mut plan.extensions, EFFECTIVE_TOOLING_KEY, value)?
 }
 
 pub fn AppPlan.invocation_authority(plan: AppPlan) -> Option<InvocationAuthority> fails { DecodeError } {
-    extension<InvocationAuthority>(plan.extensions, "@lando/core/invocation-authority")?
+    extension<InvocationAuthority>(plan.extensions, INVOCATION_AUTHORITY_KEY)?
+}
+
+pub fn AppPlan.set_invocation_authority(mut plan: AppPlan, value: InvocationAuthority) fails { DecodeError } {
+    set_extension(mut plan.extensions, INVOCATION_AUTHORITY_KEY, value)?
 }
 
 pub fn AppPlan.gpg_agent(plan: AppPlan) -> Option<GpgAgent> fails { DecodeError } {
-    extension<GpgAgent>(plan.extensions, "@lando/core/gpg-agent")?
+    extension<GpgAgent>(plan.extensions, GPG_AGENT_KEY)?
+}
+
+pub fn AppPlan.set_gpg_agent(mut plan: AppPlan, value: GpgAgent) fails { DecodeError } {
+    set_extension(mut plan.extensions, GPG_AGENT_KEY, value)?
 }
 
 pub fn AppPlan.ssh_agent(plan: AppPlan) -> Option<SshAgent> fails { DecodeError } {
-    extension<SshAgent>(plan.extensions, "@lando/core/ssh-agent")?
+    extension<SshAgent>(plan.extensions, SSH_AGENT_KEY)?
+}
+
+pub fn AppPlan.set_ssh_agent(mut plan: AppPlan, value: SshAgent) fails { DecodeError } {
+    set_extension(mut plan.extensions, SSH_AGENT_KEY, value)?
 }

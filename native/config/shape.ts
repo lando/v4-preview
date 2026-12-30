@@ -1,5 +1,6 @@
 // Build-time projection of the same input schema used by decodeLandofileLayer.
 // Rows reference prior rows by index. Struct members carry presence and type.
+// Object req/opt member order is the effective-document field-order policy.
 import { SchemaAST as AST } from "effect";
 import { LandofileShape } from "../../sdk/src/schema/landofile.ts";
 

@@ -59,6 +59,11 @@ def tagged_reader(name: str, objects: list[UnionPart], tag: str) -> list[str]:
 
 
 def untagged_objects(name: str, objects: list[UnionPart]) -> list[str]:
+    if name == "EffectiveTooling":
+        return [
+            '        if n.get("version").is_some() { return .Current(Wire.read<EffectiveToolingCurrent>(n)?) }',
+            '        .Recorded(Wire.read<EffectiveToolingRecorded>(n)?)',
+        ]
     if name == "ServiceDataVersionRecord":
         types = {label: typ for label, typ, _ in objects}
         return [

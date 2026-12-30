@@ -1,0 +1,6 @@
+name: env-set
+services:
+  web:
+    type: node:22
+    environment:
+      A: "{{ default(env.MY_VAR, 'fallback') }}"
