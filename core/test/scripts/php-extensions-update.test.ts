@@ -167,7 +167,14 @@ describe("PHP extension pin updates", () => {
       extensions: {
         yaml: [
           { version: "2.3.0", sha256: peclSha, url: peclUrl, php: ["8.1", "8.2", "8.3", "8.4", "8.5"] },
-          { version: "2.3.0", sha256: githubSha, url: githubUrl, stripRoot: true, php: ["8.6"] },
+          {
+            version: "2.3.0",
+            sha256: githubSha,
+            url: githubUrl,
+            stripRoot: true,
+            comment: "GitHub generated archives are not checksum-stable.",
+            php: ["8.6"],
+          },
         ],
       },
     };

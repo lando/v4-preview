@@ -135,6 +135,7 @@ export const refreshPhpExtensionPins = async (
         sha256: release.sha256,
         url: release.url,
         ...(release.stripRoot === true ? { stripRoot: true as const } : {}),
+        ...(release.comment === undefined ? {} : { comment: release.comment }),
         php: [],
       };
       shared.php.push(php);

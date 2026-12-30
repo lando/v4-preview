@@ -3,7 +3,8 @@ import pins from "./php-extension-pins.json" with { type: "json" };
 
 /**
  * How one extension is compiled. `core` lists the PHP versions whose own source tree carries it;
- * every other version needs a pinned PECL release from `php-extension-pins.json`.
+ * every other version needs a pinned tarball from `php-extension-pins.json` (a PECL release, or a
+ * GitHub archive when PECL has no working one).
  */
 export interface PhpExtensionRecipe {
   readonly core?: ReadonlyArray<SupportedPhpVersion>;
@@ -78,6 +79,7 @@ const RECIPES = {
   uuid: { apt: ["uuid-dev"] },
   xhprof: { sourceDir: "extension" },
   xsl: { core: ALL, apt: ["libxslt1-dev"] },
+  // PHP 8.6 yaml is GitHub a7a3b868 (pecl-file_formats-yaml#109 zval_dtor fix); phpversion() still reports 2.3.0.
   yaml: { apt: ["libyaml-dev"] },
 } as const satisfies Readonly<Record<string, PhpExtensionRecipe>>;
 
@@ -162,6 +164,8 @@ export interface PhpExtensionRelease {
   readonly php: ReadonlyArray<string>;
   /** Unpack the archive's single top-level directory. GitHub commit archives need this. */
   readonly stripRoot?: boolean;
+  /** Why this pin is not the PECL tarball, or why its checksum can move. */
+  readonly comment?: string;
 }
 
 const RELEASES: Readonly<Record<string, ReadonlyArray<PhpExtensionRelease>>> = pins.extensions;

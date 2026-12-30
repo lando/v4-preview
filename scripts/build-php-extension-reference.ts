@@ -31,7 +31,12 @@ const origin = (name: PhpExtensionName, version: SupportedPhpVersion) => {
       repo === undefined || sha === undefined
         ? `[PECL](https://pecl.php.net/package/${name}/${source.release.version})`
         : `[GitHub](https://github.com/${repo}/commit/${sha})`,
-    release: code(source.release.version),
+    release:
+      repo === undefined || sha === undefined
+        ? code(source.release.version)
+        : name === "yaml"
+          ? `${code(source.release.version)} (${code(sha.slice(0, 8))}, pecl-file_formats-yaml#109)`
+          : `${code(source.release.version)} (${code(sha.slice(0, 8))})`,
   };
 };
 

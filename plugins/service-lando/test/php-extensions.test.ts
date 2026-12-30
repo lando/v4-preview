@@ -19,7 +19,7 @@ import {
   isPhpExtensionName,
 } from "../src/services/php-extension-catalog.ts";
 import pins from "../src/services/php-extension-pins.json" with { type: "json" };
-import { resolvePhpExtensions } from "../src/services/php-extensions.ts";
+import { phpExtensionsBuildStep, resolvePhpExtensions } from "../src/services/php-extensions.ts";
 import { resolvePhpRuntimePolicy } from "../src/services/php-runtime-policy.ts";
 import { planMysqlApp as planApp } from "./support/mysql-planner.ts";
 
@@ -220,6 +220,12 @@ describe("PHP extensions", () => {
     expect(extensionsStep(copy)?.command).toBe(extensionsStep(original)?.command);
   });
 
+  test("the PHP 8.6 yaml pin notes that GitHub archives are not checksum-stable", () => {
+    const pin = pins.extensions.yaml?.find((release) => release.php.includes("8.6"));
+    expect(pin?.comment).toContain("GitHub generated archives are not checksum-stable");
+    expect(pin?.comment).toContain("a7a3b868");
+  });
+
   test("compile yaml on PHP 8.6 from the GitHub commit that replaces zval_dtor", async () => {
     const step = extensionsStep(await planWeb({ type: "php:8.6", extensions: ["yaml"] }));
     const acquisition = step?.acquisitions?.[0];
@@ -234,15 +240,60 @@ describe("PHP extensions", () => {
     );
   });
 
-  test("keep the PECL yaml tarball and unpack on PHP 8.5", async () => {
-    const step = extensionsStep(await planWeb({ type: "php:8.5", extensions: ["yaml"] }));
-    const acquisition = step?.acquisitions?.[0];
-    expect(acquisition?.kind === "file" && acquisition.url).toBe("https://pecl.php.net/get/yaml-2.3.0.tgz");
-    expect(acquisition?.kind === "file" && acquisition.sha256).toBe(
-      "bc8404807a3a4dc896b310af21a7f8063aa238424ff77f27eb6ffa88b5874b8a",
+  const peclYamlPin = {
+    name: "yaml",
+    source: "pecl",
+    version: "2.3.0",
+    sha256: "bc8404807a3a4dc896b310af21a7f8063aa238424ff77f27eb6ffa88b5874b8a",
+  } as const;
+
+  test.each(["8.1", "8.2", "8.3", "8.4", "8.5"] as const)(
+    "keep the PECL yaml tarball, unpack, and build-key pin on PHP %s",
+    async (version) => {
+      const step = extensionsStep(await planWeb({ type: `php:${version}`, extensions: ["yaml"] }));
+      const acquisition = step?.acquisitions?.[0];
+      expect(acquisition?.kind === "file" && acquisition.url).toBe("https://pecl.php.net/get/yaml-2.3.0.tgz");
+      expect(acquisition?.kind === "file" && acquisition.sha256).toBe(peclYamlPin.sha256);
+      expect(String(step?.command)).toContain("tar -xzf /tmp/lando-yaml-2.3.0.tgz -C /tmp");
+      expect(String(step?.command)).not.toContain("--strip-components");
+      expect(phpExtensionsBuildStep(version, ["yaml"])?.buildKeyInputs).toEqual({
+        extensions: { phpVersion: version, installed: [peclYamlPin] },
+      });
+    },
+  );
+
+  test("PHP 8.1 through 8.5 yaml build keys share the PECL pin and differ only by phpVersion", () => {
+    const keys = (["8.1", "8.2", "8.3", "8.4", "8.5"] as const).map((version) =>
+      JSON.stringify(phpExtensionsBuildStep(version, ["yaml"])?.buildKeyInputs),
     );
-    expect(String(step?.command)).toContain("tar -xzf /tmp/lando-yaml-2.3.0.tgz -C /tmp");
-    expect(String(step?.command)).not.toContain("--strip-components");
+    expect(keys.every((text) => text.includes(peclYamlPin.sha256))).toBe(true);
+    expect(keys.every((text) => text.includes(`"phpVersion":`))).toBe(true);
+    expect(new Set(keys).size).toBe(5);
+  });
+
+  test("PHP 8.6 yaml build key uses the GitHub archive, not the PECL tarball", () => {
+    expect(phpExtensionsBuildStep("8.6", ["yaml"])?.buildKeyInputs).toEqual({
+      extensions: {
+        phpVersion: "8.6",
+        installed: [
+          {
+            name: "yaml",
+            source: "pecl",
+            version: "2.3.0",
+            sha256: "1c7ebc548f8de820a86893f13b8d7890756f6e4a552234e545362237e3bbead8",
+          },
+        ],
+      },
+    });
+    expect(phpExtensionsBuildStep("8.6", ["yaml"])?.buildKeyInputs).not.toEqual(
+      phpExtensionsBuildStep("8.5", ["yaml"])?.buildKeyInputs,
+    );
+  });
+
+  test("two PHP 8.3 yaml plans hash to the same build key", async () => {
+    expect(await buildKey({ type: "php:8.3", extensions: ["yaml"] })).toBe(
+      await buildKey({ type: "php:8.3", extensions: ["yaml", "yaml"] }),
+    );
   });
 
   test.each([...SUPPORTED_PHP_VERSIONS])("plan every extension PHP %s supports", async (version) => {
@@ -293,12 +344,15 @@ describe("PHP extension mistakes", () => {
     ]);
   });
 
-  test("still plan uploadprogress on PHP 8.5", async () => {
-    const step = extensionsStep(await planWeb({ type: "php:8.5", extensions: ["uploadprogress"] }));
-    expect(step?.acquisitions?.map((file) => file.kind === "file" && file.url)).toEqual([
-      "https://pecl.php.net/get/uploadprogress-2.0.2.tgz",
-    ]);
-  });
+  test.each(["8.1", "8.2", "8.3", "8.4", "8.5"] as const)(
+    "still plan uploadprogress on PHP %s",
+    async (version) => {
+      const step = extensionsStep(await planWeb({ type: `php:${version}`, extensions: ["uploadprogress"] }));
+      expect(step?.acquisitions?.map((file) => file.kind === "file" && file.url)).toEqual([
+        "https://pecl.php.net/get/uploadprogress-2.0.2.tgz",
+      ]);
+    },
+  );
 
   test("name the PHP versions that have an extension this one lacks", () => {
     // Given: today's first pinned extension with a version missing, whichever that is. Should pins ever

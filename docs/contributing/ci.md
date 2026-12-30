@@ -595,7 +595,7 @@ The daily `xdebug-bump` workflow builds only changed pins before it opens or upd
 
 ## Update the PHP extension pins
 
-`extensions:` on a PHP service installs PHP's own extensions from the PHP source in the stock image, and every other extension from a pinned PECL release. To look for newer PECL releases, run the network updater from the repository root:
+`extensions:` on a PHP service installs PHP's own extensions from the PHP source in the stock image, and every other extension from a pinned tarball. That tarball is a PECL release, or a GitHub archive when PECL has no working one for that PHP version. To look for newer PECL releases, run the network updater from the repository root:
 
 ```bash
 bun run update:php-extensions

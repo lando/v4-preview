@@ -155,6 +155,7 @@
         "sha256": "1c7ebc548f8de820a86893f13b8d7890756f6e4a552234e545362237e3bbead8",
         "url": "https://github.com/php/pecl-file_formats-yaml/archive/a7a3b8680b8fbf0895fd63371a0ffc1305b1a5b8.tar.gz",
         "stripRoot": true,
+        "comment": "Patched build of a7a3b868 (php/pecl-file_formats-yaml#109 zval_dtor fix); phpversion stays 2.3.0. GitHub generated archives are not checksum-stable; a changed archive fails closed and stops the updater.",
         "php": ["8.6"]
       }
     ]

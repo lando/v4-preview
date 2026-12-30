@@ -26,6 +26,8 @@ const PhpExtensionPin = Schema.Struct({
    * archives need this; omit it on PECL release tarballs.
    */
   stripRoot: Schema.optionalKey(Schema.Literal(true)),
+  /** Why this pin is not the PECL tarball, or why its checksum can move. */
+  comment: Schema.optionalKey(Schema.String),
   /** PHP versions that use this release. */
   php: Schema.Array(PhpLine),
 });
