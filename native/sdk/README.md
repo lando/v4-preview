@@ -69,6 +69,14 @@ plugins. Keep both files at the archive root or both under `package/`.
 Use regular UTF-8 files of at most 16 KiB each. The package digest identifies
 the two contract files, not the compressed archive.
 
+For npm, add a `package.json` with the same name and version and a `files`
+list containing `plugin.json` and, if applicable, `index.js`. Check the
+published tarball has those files under `package/`. For Git, commit the
+contract files at the repository root. For an HTTPS download, publish
+the `.tgz` from `lando plugin:build` and the output of `sha256sum` on it.
+Keep the build's `digest` too: users compare it with the installed digest
+before granting trust. The archive checksum and package digest differ.
+
 ### Install or update a published package
 
 Instead of a local directory, tar or gzipped tar, pass one of these sources
@@ -87,6 +95,9 @@ For a private npm registry, set `@scope:registry` and the matching
 The token value can be an environment variable reference such as
 `${NPM_TOKEN}`. The disposable shell above clears environment variables.
 Use your normal shell and home for your own registry.
+For a test registry, pass `--registry=https://host/` on both add and update.
+If its CA is private, set `LANDO_TLS_CA_CERTS` to a JSON array of absolute
+PEM file paths in the environment of the `lando` process.
 
 Use `lando plugin:update NAME SPEC` to replace a copy with the same
 plugin name from any of these sources. An update revokes the old grants,
@@ -121,14 +132,14 @@ lando help garden:greet
 lando garden:greet --lang=fr Léa
 lando plugin:plan
 lando start --dry-run --format=json
-lando info --format=json
 ```
 
 Look for `"active":true` in the inventory. The plan shows `web` using
 `nginx:alpine` on port 80 and `preview` overriding it with `nginx:stable`
 on 8080. `plugin:plan --full` shows the redacted plan. `--contributions`
-shows only the defaults behind it. JSON start previews and JSON info for selected
-apps describe desired state, not running containers.
+shows only the defaults behind it. The start preview describes desired
+state. After a real `lando start`, use `lando info --format=json` to
+observe the running app. A planned port alone doesn't publish an endpoint.
 
 When a plugin supplies a service type or matches a service with an app
 feature, `start` asks about the effective service alongside any host access.
@@ -136,6 +147,12 @@ Check the package digest, image, process, mounts and credential names.
 `lando app:trust` saves this review for the project. A new matching service
 or a change to an approved service requires approval again. Approving the
 project doesn't grant a plugin access to files, variables or service output.
+With no terminal, `start` refuses unapproved service changes. After inspecting
+the entire plan and its host access, `lando start --trust-project` accepts
+that project review and starts the app. It never approves a package or effect.
+On update, repeat package review, app activation, effect grants and service
+review, even if the action's digest is unchanged. Stop the app before
+revoking and removing the package if you no longer need it.
 
 To use another scope, pass `--scope=app` or `--scope=system` to `plugin:add`,
 `plugin:update`, each `plugin:trust` and `plugin:remove`. The app copy wins over the user

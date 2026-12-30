@@ -5,7 +5,7 @@
 `x-lando-plugins` selects registered package names after Landofile layer
 resolution. Selection grants no authority. The same `landofile.load` and
 `sdk_planning.plan_project` path feeds `plugin:plan`, JSON start dry runs,
-JSON info and live activation through `ops.Request.planned`. Raw field
+and live activation through `ops.Request.planned`. Raw field
 claims and type references are checked before guest code.
 Authored fields win, then the type defaults, its requested features in order,
 then matching app defaults. Environment keys and dependency names fill gaps;
@@ -14,8 +14,8 @@ The SDK passes owned `Family` records and load-scoped facts to
 `planner.resolve_with_families`. The resolver fills the same `ServiceDraft`
 as bundled families, recording every selected service feature in request order.
 Only the planner orders built-in features and decides routes, publication,
-tooling precedence, secrets and admission. JSON previews and JSON info for
-selected apps report desired state. Neither authorizes service execution.
+tooling precedence, secrets and admission. JSON previews describe desired
+state. `info` observes the app. Neither authorizes service execution.
 
 Use data first, then one synchronous JavaScript function in a fresh supervised
 process. Do not import npm modules, run lifecycle scripts or load guest code
