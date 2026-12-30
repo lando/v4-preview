@@ -268,13 +268,16 @@ services:
     image: redis:7
 "
 
-test "named services start with what they need, and only those" {
+test "named services start with what they need, in that order, and only those" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
         let (paths, desired) = planned("selection", THREE_SERVICES)?
         let session = session_of(paths, desired.root)?
         assert session.selection(.Start)?.is_empty()
         session.wanted = ["api", "api"]
-        assert session.selection(.Start)? == ["api", "cache"]
+        assert session.selection(.Start)? == ["cache", "api"]
+        session.wanted = ["web"]
+        assert session.selection(.Start)? == ["cache", "api", "web"]
+        session.wanted = ["api", "api"]
         assert session.selection(.Restart)? == ["api"]
         session.wanted = ["web", "nope"]
         assert (try session.selection(.Start)) is .Err(.ServiceNotFound { service, available, .. }) && service == "nope" && available.len() == 3

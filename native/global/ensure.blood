@@ -126,7 +126,11 @@ fn apply_global(ctx: EnsureRuntimeContext, lock: state.AppMutation, loaded: Load
         let failure = match try start_services(ctx, engine, lock, current, services) {
             .Ok(outcome) => {
                 with_router(ctx.paths, { held => try router.confirm_router(held, routes, ports) })?
-                return rejoin_networks(ctx, engine, lock, current, outcome)
+                let done = rejoin_networks(ctx, engine, lock, current, outcome)
+                let warnings = [warning.clone() for warning in port_warning(ctx, lists, ports)]
+                for warning in done.warnings { warnings.push(warning.clone()) }
+                done.warnings = warnings
+                return done
             },
             .Err(failure) => failure,
         }
@@ -220,6 +224,17 @@ fn with_router<R>(paths: state.Paths, body: (state.RouterMutation) -> Result<R, 
         .Ok(.Err(error)) => fail router_error(error),
         .Err(error) => fail coordination_error(error),
     }
+}
+
+fn port_warning(ctx: EnsureRuntimeContext, lists: router.PortLists, ports: router.TraefikPublishPorts) -> Vec<GlobalWarning>
+    needs { std.sys.Net, std.sys.Process, std.sys.Fs } {
+    if lists.bind_address != "127.0.0.1" { return [] }
+    let notice = socket_proxy.start_notice(ctx.paths, lists.http[0] == 80 && ports.advertised_http != 80,
+        lists.https[0] == 443 && ports.advertised_https != 443) ?? return []
+    [GlobalWarning {
+        code: "LANDO_ROUTER_HELPER_UNAVAILABLE", message: notice.message.clone(), remediation: notice.remediation ?? "",
+        context: [("httpPort", "${ports.advertised_http}"), ("httpsPort", "${ports.advertised_https}"), ("reason", notice.reason.clone())],
+    }]
 }
 
 /// The host ports our own router publishes now, which it may keep.

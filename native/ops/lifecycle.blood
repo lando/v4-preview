@@ -78,6 +78,10 @@ fn AppSession.attempt(move session: AppSession, how: Activation, consent: Consen
     let command = session.command(how)
     ActivationHooks.before_apply(session.desired)?
     session.allowed = session.require_approval(command, consent, ask)?
+    if session.changes_provider() && session.desired.provider == "docker" {
+        // Whether another provider works at all matters more than which one the app runs on.
+        let _ = reach_engine(session.engine_selection(.App { id: session.desired.id.clone() }), session.cancel)?
+    }
     let _ = session.admit(how)?
     let selected = session.engine_selection(.App { id: session.desired.id.clone() })
     let reached = reach_engine(selected, session.cancel)?
@@ -90,17 +94,17 @@ fn AppSession.attempt(move session: AppSession, how: Activation, consent: Consen
         .Down(_) => ensure_engine(selected, session.cancel)?,
     }
     let engine = engine.with_helper(directory)
-    let globals = if session.desired.r#requires.is_some() { session.running_global_services()? } else { [] }
-    if session.desired.r#requires is .Some(needed) {
-        for name in needed.global_services {
-            if name != TRAEFIK && !globals.contains(name) {
-                fail .NotPorted { command: command.clone(), feature: "Starting the global service $name" }
-            }
-        }
-    }
+    let noticed = session.start_required_globals(command)?
+    for warning in session.start_ssh_agent(engine)? { noticed.push(warning.clone()) }
+    let serving = session.desired.r#requires.is_some() && session.running_global_services()?.contains(TRAEFIK)
     let done: Result<Attempt, Failure> = .Err(.Cancelled)
-    session.mutate({ lock => done = try session.activate_locked(how, engine, lock, globals.contains(TRAEFIK), helper) })?
-    done?
+    session.mutate({ lock => done = try session.activate_locked(how, engine, lock, serving, helper) })?
+    let made = done?
+    if made is .Done(value) && !noticed.is_empty() {
+        for warning in value.warnings { noticed.push(warning.clone()) }
+        return .Done(Completed { value: value.value.clone(), warnings: noticed })
+    }
+    made
 }
 
 /// Refuse what the command cannot do with this app, and return the services it
@@ -112,6 +116,10 @@ fn AppSession.admit(mut session: AppSession, how: Activation) -> Vec<str>
     session.require_own_name()?
     if session.applied is .Some(record) { refuse_unported_changes(session.command(how), record, session.desired)? }
     selection
+}
+
+fn AppSession.changes_provider(session: AppSession) -> bool {
+    session.applied is .Some(record) && record.provider != session.desired.provider
 }
 
 /// The services this command acts on; empty for the whole app. A restart does
@@ -196,7 +204,7 @@ priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, h
                 previous: applied.clone(), before: before.clone(), serves_routes, how, selection: selection.clone(), urls }
             match try session.apply(change, checked) {
                 .Ok(value) => {
-                    if facts.ssh.is_none() && needs_managed_ssh(base) { value.warnings.push(agent_unavailable()) }
+                    if facts.ssh.is_none() && needs_managed_ssh(base) { value.warnings.push(agent_unavailable(session.agent_problem)) }
                     .Done(value)
                 },
                 .Err(error) => .Broke(StartFailure { error, left: .Some(session.remaining(engine, change.record)) }),
@@ -281,9 +289,8 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
         view_router(session.paths, record, change.serves_routes)
     }
     let started = Vec.new<StartedService>()
-    for name in record.services.keys_view() {
+    for name in if whole { service_names(record.services) } else { change.selection.clone() } {
         let service = record.services.lookup(name) ?? continue
-        if !whole && !change.selection.contains(name) { continue }
         started.push(started_service(record, service, change.before.lookup(name), after.lookup(name), outcome, view, change.how))
     }
     ActivationHooks.after_start(session.desired, AppliedSession { engine: change.engine.clone(),
@@ -296,10 +303,21 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
         app: record.name.clone(), services_started: started,
         services_removed: if whole { Option.Some([]) } else { Option.None },
         services_stayed_down: if down.is_empty() { Option.None } else { Option.Some(down) },
+        checks: if has_urls_to_check(record, started) { Option.None } else { Option.Some([]) },
     }
     let warnings = start_warnings(served, change.serves_routes)
     for stale in outcome.stale { warnings.push(stale_warning(stale)) }
     Completed { value: result, warnings }
+}
+
+/// Whether a started service has a URL that Lando checks after a start.
+fn has_urls_to_check(record: plan.AppliedAppPlan, started: Vec<StartedService>) -> bool {
+    for row in started {
+        let service = record.services.lookup(row.name) ?? continue
+        if service.parked.is_some() || (service.scanner is .Some(scan) && !scan.enabled) { continue }
+        if row.connections.any({ found => found.scope == "host" && found.state == "active" && found.protocol is "http" | "https" }) { return true }
+    }
+    false
 }
 
 fn stale_warning(stale: provider_runtime.StaleImage) -> Warning {
@@ -354,7 +372,7 @@ fn routes_warning(app: str) -> Warning {
     Warning {
         code: "LANDO_ROUTES_NOT_PUBLISHED",
         message: "Traefik is not running, so this app's URLs do not work yet.",
-        remediation: "Run `lando global:start` to start Traefik, then run this command again.",
+        remediation: "Start the app with the complete Lando CLI, which can start Traefik on this provider.",
         context: [("app", app.clone())],
     }
 }
@@ -396,6 +414,7 @@ fn inadmissible(issues: Vec<plan.AdmissionIssue>) -> Failure {
 /// Landofile keeps its container, and a database needs its data migrated.
 fn refuse_unported_changes(command: str, applied: plan.AppliedAppPlan, desired: plan.AppPlan) fails { Failure } {
     if applied.provider != desired.provider {
+        if !known_provider(desired.provider) { fail .ProviderNotInstalled { provider: desired.provider.clone() } }
         fail .PlacementConflict { app: desired.id.clone(), root: desired.root.clone(),
             desired: desired.provider.clone(), recorded: applied.provider.clone() }
     }

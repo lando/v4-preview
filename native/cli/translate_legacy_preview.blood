@@ -103,7 +103,6 @@ fn plan_legacy_preview(root: str, sources: Vec<landofile.TranslationSource>) -> 
     let files: Vec<LegacyLayoutFile> = []
     for (file, doc, parsed) in docs {
         let layer = legacy_source_layer(file)
-        let id = parsed.root
         if (parsed.tokens.any { token => token.role == .Alias || token.anchor.is_some() }) {
             return .Unported(file.clone())
         }

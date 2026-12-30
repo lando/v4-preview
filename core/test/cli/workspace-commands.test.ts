@@ -6,11 +6,12 @@ import type { WorkspaceDetails } from "@lando/engine/workspaces/local";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { stripAnsi } from "@lando/renderer/console-layout";
 import { formatRailDocument } from "@lando/renderer/ui";
-import { CommandInputValidationError } from "@lando/sdk/errors";
+import { CommandInputValidationError, ProxyError } from "@lando/sdk/errors";
 import type { WorkspaceReceipt, WorkspaceStatus } from "@lando/sdk/schema";
 import { RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { formatPlainUiDocument } from "@lando/sdk/ui";
 import { Context, Effect, Layer, Option } from "effect";
+import { formatBugReport } from "../../src/cli/bug-report.ts";
 import { BUILT_IN_COMMAND_META } from "../../src/cli/built-in-command-meta.ts";
 import { eventCommandsOf } from "../../src/cli/built-in-event-commands.ts";
 import { buildCommandCatalog } from "../../src/cli/command-catalog.ts";
@@ -26,9 +27,9 @@ import {
   renderPlainWorkspaceStatusResult,
 } from "../../src/cli/commands/apps-workspace.ts";
 import {
-  buildWorkspaceCreateDocument,
-  formatWorkspaceCreateError,
-  renderPlainWorkspaceCreateResult,
+  buildWorkspaceMutationDocument,
+  formatWorkspaceMutationError,
+  renderPlainWorkspaceMutationResult,
 } from "../../src/cli/commands/apps-workspace-create.ts";
 import { commandNameCandidates } from "../../src/cli/completion/names.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
@@ -316,7 +317,7 @@ describe("workspace:create input and rendering", () => {
       details: details(),
       projectRoot: "/home/me/code/shop",
     };
-    const plain = renderPlainWorkspaceCreateResult(view);
+    const plain = renderPlainWorkspaceMutationResult(view);
     expect(plain.split("\n")).toEqual([
       "Workspace fix-cart is running.",
       "  Folder    /home/me/code/shop.workspaces/fix-cart-3f2a9c1e",
@@ -330,7 +331,7 @@ describe("workspace:create input and rendering", () => {
     ]);
     expect(plain).not.toContain("Claim");
     expect(plain).not.toContain("Trust");
-    const terminal = stripAnsi(formatRailDocument(buildWorkspaceCreateDocument(view), { columns: 60 }));
+    const terminal = stripAnsi(formatRailDocument(buildWorkspaceMutationDocument(view), { columns: 60 }));
     expect(terminal).toMatch(/^│ Database +: empty$/mu);
     expect(terminal).toMatch(/^│ lando db:seed --from-path \.\.\/\.\.\/shop$/mu);
   });
@@ -352,20 +353,48 @@ describe("workspace:create input and rendering", () => {
       "lando db:seed --from-path ../../shop --service archive",
     ];
     expect(
-      renderPlainWorkspaceCreateResult(view)
+      renderPlainWorkspaceMutationResult(view)
         .split("\n")
         .filter((line) => line.includes("lando db:seed")),
     ).toEqual(expected.map((command) => `  ${command}`));
     expect(
-      stripAnsi(formatRailDocument(buildWorkspaceCreateDocument(view), { columns: 80 }))
+      stripAnsi(formatRailDocument(buildWorkspaceMutationDocument(view), { columns: 80 }))
         .split("\n")
         .filter((line) => line.includes("lando db:seed")),
     ).toEqual(expected.map((command) => `│ ${command}`));
   });
 
+  test("start displays its route without suggesting a database copy", () => {
+    const view = {
+      receipt: { ...receipt(), method: "start" as const, completed: ["activate" as const] },
+      details: details(),
+      projectRoot: "/home/me/code/shop",
+    };
+    const plain = renderPlainWorkspaceMutationResult(view);
+    const boxed = stripAnsi(formatRailDocument(buildWorkspaceMutationDocument(view), { columns: 80 }));
+    for (const output of [plain, boxed]) {
+      expect(output).toContain("https://shop--fix-cart-3f2a9c1e.lndo.site");
+      expect(output).not.toContain("db:seed");
+    }
+  });
+
+  test("stop only reports the released claim on a settled stop with no claim", () => {
+    const running = receipt();
+    const { claim, routes: _routes, ...kept } = running.workspace;
+    const receiptBase = { ...running, method: "stop" as const, completed: ["stop" as const] };
+    const stopped = { ...receiptBase, workspace: { ...kept, state: "stopped" as const } };
+    const unconfirmed = {
+      ...stopped,
+      delivery: "unfinished" as const,
+      workspace: { ...kept, state: "partial" as const, claim },
+    };
+    expect(renderPlainWorkspaceMutationResult({ receipt: stopped })).toContain("CPUs or memory");
+    expect(renderPlainWorkspaceMutationResult({ receipt: unconfirmed })).not.toContain("CPUs or memory");
+  });
+
   test("a receipt without a workspace does not claim it is running", () => {
     const { workspace: _workspace, ...bareReceipt } = receipt();
-    const pending = renderPlainWorkspaceCreateResult({ receipt: { ...bareReceipt, delivery: "unknown" } });
+    const pending = renderPlainWorkspaceMutationResult({ receipt: { ...bareReceipt, delivery: "unknown" } });
     expect(pending).toContain("is pending.");
   });
 
@@ -379,7 +408,7 @@ describe("workspace:create input and rendering", () => {
       additionalErrors: [],
       workspaceReceipt: { ...stopped, workspace: unapproved },
     };
-    const approval = formatWorkspaceCreateError(
+    const approval = formatWorkspaceMutationError(
       "The workspace needs approval.\n  ↳ Run `lando workspace:start fix-cart` in a terminal.\ncode: HostApprovalRequiredError",
       approvalFailure,
       redactor,
@@ -429,7 +458,7 @@ describe("workspace:create input and rendering", () => {
       delivery: "unfinished" as const,
       next,
     };
-    const partial = formatWorkspaceCreateError(
+    const partial = formatWorkspaceMutationError(
       'Service "appserver" did not become ready.\n  ↳ Inspect the logs.\ncode: ServiceNotReadyError',
       {
         error: { _tag: "ServiceNotReadyError", reason: "healthcheck-failed" },
@@ -451,7 +480,7 @@ describe("workspace:create input and rendering", () => {
       "code: ServiceNotReadyError",
     ]);
     expect(partial).not.toContain("--request");
-    const unknown = formatWorkspaceCreateError(
+    const unknown = formatWorkspaceMutationError(
       "The target could not prove whether the interrupted step completed.\n  ↳ Run `lando workspace:start fix-cart` to finish the partial workspace. Do not run this request on another machine.",
       {
         error: { _tag: "WorkspaceUncertainError", reason: "outcome-unknown" },
@@ -468,7 +497,7 @@ describe("workspace:create input and rendering", () => {
     expect(unknown).toContain(`  Folder    ${folder}`);
 
     const { workspace: _workspace, ...unanswered } = { ...partialReceipt, next: next.slice(2) };
-    const lost = formatWorkspaceCreateError(
+    const lost = formatWorkspaceMutationError(
       "The connection ended before an answer.\n  ↳ Run workspace:status before you choose the next action.",
       { error: {}, additionalErrors: [], workspaceReceipt: unanswered },
       redactor,
@@ -489,16 +518,57 @@ describe("workspace:create input and rendering", () => {
     const failure = { error: {}, additionalErrors: [], workspaceReceipt: warned };
     const redactor = createStandaloneRedactor("secrets", { hostEnv: {} });
     for (const text of [
-      renderPlainWorkspaceCreateResult(view),
-      formatPlainUiDocument(buildWorkspaceCreateDocument(view)),
-      formatWorkspaceCreateError("The request was refused.", failure, redactor, "plain"),
-      formatWorkspaceCreateError("The request was refused.", failure, redactor, "lando"),
+      renderPlainWorkspaceMutationResult(view),
+      formatPlainUiDocument(buildWorkspaceMutationDocument(view)),
+      formatWorkspaceMutationError("The request was refused.", failure, redactor, "plain"),
+      formatWorkspaceMutationError("The request was refused.", failure, redactor, "lando"),
     ]) {
       expect(text).toContain("claims exceed the host budget");
       expect(text).toContain("could not verify all workspace states");
       expect(text).toContain("could not clean up leftover temporary workspace files");
       expect(text).not.toContain("transient-sweep-failed");
     }
+  });
+
+  test("a failed stop shows the original router advice and one fresh retry", () => {
+    const redactor = createStandaloneRedactor("secrets", { hostEnv: {} });
+    const error = new ProxyError({
+      proxyId: "traefik",
+      message: "The router did not acknowledge withdrawal.",
+      remediation: "Restore router access.",
+    });
+    const running = receipt({ state: "partial" });
+    const failure = {
+      error,
+      additionalErrors: [],
+      workspaceReceipt: {
+        ...running,
+        method: "stop",
+        delivery: "unfinished",
+        completed: [],
+        next: [
+          {
+            kind: "resume",
+            id: "apps:workspace:stop",
+            args: {},
+            flags: { request: running.requestId },
+            on: "client",
+            reason: "resume-same-machine",
+          },
+        ],
+      } satisfies WorkspaceReceipt,
+    };
+    const message = formatBugReport({
+      ...failure,
+      context: { commandId: "apps:workspace:stop" },
+      redactor,
+      rendererMode: "plain",
+    });
+    const plain = formatWorkspaceMutationError(message, failure, redactor, "plain");
+    expect(plain).toContain(error.remediation);
+    expect(plain).toContain("code: ProxyError");
+    expect(plain.match(/lando workspace:stop/gu)).toHaveLength(1);
+    expect(plain).toContain("Retry:       lando workspace:stop fix-cart");
   });
 
   test("an app-independent app-tier command does not review an unapproved .lando.ts in the current folder", async () => {
