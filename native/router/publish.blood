@@ -379,12 +379,26 @@ pub fn apply_routes(
 fn withdraw_routes_held(lock: state.RouterMutation, paths: RoutePaths, owner: RouteOwner) -> Result<Withdrawal, RouteError> needs { std.sys.Fs, std.os.Libc } {
     let recorded = RouteOwner.owner(owner)
     let p = proxy_paths(paths.clone())
+    let file = route_file(p, recorded.clone())
+    let existing = read_optional(file.clone())?
+    if existing is .Some(text) && parse_route_file_metadata(text) is .None {
+        return .Err(RouteError.UnattributableRouteFile { app: recorded.id.clone() })
+    }
+    let certificate = app_certificate_files(p, recorded.clone())
+    let held = existing.is_some()
+    for left in [certificate.0, certificate.1, route_reload_ack_file(paths.clone(), recorded.clone()), withdrawal_obligation_file(paths.clone(), recorded.clone())] {
+        match path_exists(left) {
+            .Ok(there) => if there { held = true },
+            .Err(error) => return .Err(route_io(error.message)),
+        }
+    }
+    if !held { return .Ok(Withdrawal.Absent) }
     let persisted_domain = match read_optional(default_domain_file(p))? { .Some(v) => v, .None => "" }
     let domain = normalize_default_domain(persisted_domain)
     let domain = if domain.is_empty() { "lndo.site" } else { domain }
     persist_withdrawal_obligation(lock, paths.clone(), recorded.clone())?
     ensure_dashboard_file(lock, paths.clone(), domain)?
-    match remove_locked(lock, route_file(p, recorded.clone())) {
+    match remove_locked(lock, file) {
         .Ok(_) => {},
         .Err(e) => return .Err(e),
     }

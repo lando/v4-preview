@@ -1,0 +1,98 @@
+namespace provider_runtime
+
+/// What is left of one app at a folder, read from Lando's ownership notes and the
+/// labels on the engine. It takes neither a Landofile nor an applied plan.
+pub struct AppRemains {
+    pub app: str
+    /// The name its volumes were made under, when that is not the app's id.
+    pub data_name: Option<str> = .None
+    /// The services with a container now.
+    pub services: Vec<str> = []
+    /// The app's own network, then the networks its Landofile named.
+    pub network: Option<str> = .None
+    pub named_networks: Vec<str> = []
+    pub stores: Vec<plan.DataStorePlan> = []
+}
+
+/// Notes of another engine at this folder are refused: this one cannot tell
+/// whether those resources still exist.
+pub fn remains_at(engine: CheckedEngine, paths: state.Paths, provider: str, root: str, token: CancelToken) -> Vec<AppRemains>
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let out = Vec.new<AppRemains>()
+    let volumes = Vec.new<(str, plan.DataStorePlan)>()
+    if ownership_at(paths, provider, root)? is .Some(row) {
+        let ours = record_engine(engine, paths)
+        let other: Option<EngineIdentity> = .None
+        let held = false
+        for group in row.inventory.groups {
+            if group.engine is .Some(identity) && !same_receipt_group(group.engine, ours) {
+                other = .Some(identity.clone())
+                continue
+            }
+            held = true
+            for item in group.resources {
+                if item.kind == "volume" { add_volume(mut volumes, item.appId, item.nativeName, item.volumeClass, item.volumeScope) }
+                else if item.kind == "network" { add_network(mut out[remains_of(mut out, item.appId)], item.nativeName, item.role.is_some()) }
+                else { let _ = remains_of(mut out, item.appId) }
+            }
+        }
+        if other is .Some(identity) && !held { fail placement_refused(identity, engine.identity) }
+    }
+    for kind in [ResourceKind.Container, .Network, .Volume] {
+        for row in scoped_rows(engine, kind, token)? {
+            let labels = read_labels(row)
+            if labels.data_root != .Some(paths.roots.user_data_root.clone()) || labels.scratch.is_some() || labels.role.is_some() ||
+                (labels.provider.is_some() && labels.provider != .Some(provider.clone())) { continue }
+            let app = labels.app.clone() ?? continue
+            match kind {
+                .Container => if labels.app_root == .Some(root.clone()) && labels.service is .Some(service) {
+                    out[remains_of(mut out, app)].services.push(service)
+                },
+                .Network => if labels.app_root == .Some(root.clone()) && jstr(row, "Name") is .Some(name) {
+                    add_network(mut out[remains_of(mut out, app)], name, name != "lando-$app")
+                },
+                .Volume => if labels.volume_owner == .Some(root.clone()) && jstr(row, "Name") is .Some(name) {
+                    add_volume(mut volumes, app, name, labels.kind, labels.scope)
+                },
+                .Image => {},
+            }
+        }
+    }
+    for pair in volumes {
+        let at = remains_with(out, pair.0) ?? {
+            let owner = if out.is_empty() { pair.0.clone() } else { out[0].app.clone() }
+            let data_name: Option<str> = if owner == pair.0 { .None } else { .Some(pair.0.clone()) }
+            out.push(AppRemains { app: owner, data_name })
+            out.len() - 1
+        }
+        out[at].stores.push(pair.1.clone())
+    }
+    out
+}
+
+fn remains_with(found: Vec<AppRemains>, data_id: str) -> Option<u64> {
+    for at in 0..found.len() {
+        if (found[at].data_name ?? found[at].app) == data_id { return .Some(at) }
+    }
+    .None
+}
+
+fn remains_of(mut found: Vec<AppRemains>, app: str) -> u64 {
+    for at in 0..found.len() { if found[at].app == app && found[at].data_name.is_none() { return at } }
+    found.push(AppRemains { app: app.clone() })
+    found.len() - 1
+}
+
+fn add_network(mut app: AppRemains, name: str, named: bool) {
+    if named { if !app.named_networks.contains(name) { app.named_networks.push(name.clone()) } }
+    else { app.network = .Some(name.clone()) }
+}
+
+fn add_volume(mut volumes: Vec<(str, plan.DataStorePlan)>, app: str, name: str, class: Option<str>, scope: Option<str>) {
+    // Several apps share a global cache, so it is never one app's to remove.
+    if scope == .Some("global") || (volumes.any { pair => pair.1.name == name }) { return }
+    volumes.push((app.clone(), plan.DataStorePlan {
+        name: name.clone(), scope: if scope == .Some("service") { .Service } else { .App },
+        kind: .Some(if class == .Some("cache") { .Cache } else { .Data }),
+    }))
+}

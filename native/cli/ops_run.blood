@@ -88,9 +88,14 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
                     project.desired.extensions.insert("@lando/sdk/activation", .Str(project.activation.clone()))
                     PluginBudget.pause_for_lifecycle()
                 }
-                let planned = plugin_trust_input(document, project) catch { error => return plugin_failure(id, inv, error) }
-                request.planned = .Some((pin, planned))
+                match try plugin_trust_input(document, project) {
+                    .Ok(planned) => { request.planned = .Some((pin.clone(), planned.clone())) },
+                    .Err(_) if id is "app:stop" | "app:destroy" => {},
+                    .Err(error) => return plugin_failure(id, inv, error),
+                }
             },
+            // A revoked or broken plugin must not keep an app from being stopped.
+            .Err(_) if id is "app:stop" | "app:destroy" => {},
             .Err(error) => return plugin_failure(id, inv, error),
         }
     }
@@ -182,7 +187,7 @@ fn destroyed(id: str, request: ops.Request, input: CommandInput, inv: Invocation
         std.sys.Unix, engineapi.UnixConnector, std.os.Libc, state.StateHost } {
     let keep_data = is_set(input, "keep-data")
     if keep_data && is_set(input, "volumes") { return not_ported(id, "Combining --keep-data with --volumes", inv) }
-    let options = ops.DestroyOptions { confirmed: true, keep_data }
+    let options = ops.DestroyOptions { confirmed: true, yes: is_set(input, "yes"), keep_data }
     if unconfirmed(id, ops.destroy_steps(options), destroy_question(keep_data), input, inv) is .Some(refusal) { return refusal }
     match try ops.destroy(request, options) {
         .Ok(done) => completed(id, std.json.encode(done.value), destroy_line(done.value), done.warnings, inv),

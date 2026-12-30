@@ -182,7 +182,11 @@ pub struct ShutdownObservation {
 }
 
 @derive(std.Json)
-pub struct EventsReceipt { pub status: str }
+pub struct EventsReceipt {
+    pub status: str,
+    @std.Json(omit_empty)
+    pub reason: Option<str> = .None,
+}
 
 @derive(std.Json)
 pub struct StopResult {
@@ -226,6 +230,8 @@ pub struct DestroyResult {
     pub shutdown_observations: Option<Vec<ShutdownObservation>> = .None,
     @std.Json(rename: "builtImages", omit_empty)
     pub built_images: Option<BuiltImageRemoval> = .None,
+    @std.Json(rename: "landofileEvents", omit_empty)
+    pub landofile_events: Option<EventsReceipt> = .None,
 }
 
 @derive(std.Json)
