@@ -1,0 +1,37 @@
+namespace sdk
+
+@derive(std.Json)
+pub struct PluginEffect {
+    pub kind: str
+    pub subject: str
+    pub request: DeclaredRequest
+    pub digest: str = ""
+}
+
+priv fn effect(kind: str, subject: str, request: DeclaredRequest) -> PluginEffect {
+    let item = PluginEffect { kind: kind.clone(), subject: subject.clone(), request: request.clone() }
+    item.digest = std.enc.hex_str(std.crypto.sha256(std.json.encode(item)))
+    item
+}
+
+priv fn package_effects(package: PackageSnapshot) -> Vec<PluginEffect> {
+    let effects: Vec<PluginEffect> = []
+    for def in package.manifest.serviceTypes {
+        for file in def.projectFiles {
+            effects.push(effect("resolve", def.id, DeclaredRequest { id: file.path.clone(), read: .Some(file.clone()) }))
+        }
+    }
+    for command in package.manifest.commands {
+        for request in package.manifest.requests {
+            if command.requests.contains(request.id) { effects.push(effect("command", command.id, request)) }
+        }
+    }
+    effects
+}
+
+pub fn RequestOwner.require_effect(owner: RequestOwner, kind: str, request: DeclaredRequest)
+    needs { PluginStore } fails { PluginError } {
+    let plugin = owner.registration ?? fail .Capability
+    let item = effect(kind, owner.command, request)
+    if !PluginStore.approved(plugin, .Effects { app: owner.project.clone(), digest: item.digest })? { fail .Capability }
+}

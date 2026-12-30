@@ -83,18 +83,16 @@ uint64_t lando_plugin_account(uint8_t *out, size_t cap) {
 uint64_t lando_plugin_project(const uint8_t *root, size_t len, const uint8_t *relative,
                               size_t size, uint8_t *out, size_t cap) {
 #ifdef LANDO_HANDLES
-    char path[4096], name[513] = ".lando.yml";
-    if (!plugin_path(path, root, len) || size >= sizeof(name)) return 0;
-    if (size) {
-        if (!relative || memchr(relative, 0, size) || !cap || cap > 32768) return 0;
-        memcpy(name, relative, size);
-        name[size] = 0;
-    }
+    char path[4096], name[513];
+    if (!plugin_path(path, root, len) || !size || size >= sizeof(name) ||
+        !relative || memchr(relative, 0, size) || !cap || cap > 1048576) return 0;
+    memcpy(name, relative, size);
+    name[size] = 0;
     int fd = lando_pin(AT_FDCWD, path);
     if (fd < 0) return 0;
     struct stat base, file = {0};
     size_t n = 0;
-    if (source_dir(fd, &base) && (size || source_layers_absent(fd, 0, 1)))
+    if (source_dir(fd, &base))
         n = plugin_read(fd, name, out, cap, cap, PROJECT_FILE, &file);
     if (n && !plugin_matches(fd, name, &file)) n = 0;
     close(fd);

@@ -1,4 +1,5 @@
 name: garden-demo
+x-lando-plugins: ["@garden/tools"]
 services:
   web:
     type: garden

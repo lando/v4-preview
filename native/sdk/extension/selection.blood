@@ -8,6 +8,9 @@ pub struct PluginInfo {
     pub digest: str
     pub linked: bool
     pub trusted: bool
+    pub active: bool
+    pub requested: bool
+    pub effects: Vec<PluginEffect>
     pub commands: Vec<str>
     pub services: Vec<str>
     pub features: Vec<str> = []
@@ -28,15 +31,17 @@ pub fn Plugins.list(plugins: Plugins) -> Vec<PluginInfo> {
 
 priv struct Candidate { scope: PluginScope, root: str, row: Record }
 
-pub fn discover_plugins(roots: PluginRoots, occupied: Vec<str>) -> Plugins needs { PluginStore } fails { PluginError } {
+@derive(Copy)
+pub enum PluginDiscovery { Inventory, Project }
+
+pub fn discover_plugins(roots: PluginRoots, occupied: Vec<str>, mode: PluginDiscovery) -> Plugins needs { PluginStore } fails { PluginError } {
+    if mode is .Project && roots.selected.is_empty() { return Plugins { selected: [] } }
     let candidates = Map.new<str, Candidate>()
-    let grants: Vec<Consent> = []
     for scope in [PluginScope.System, .User, .App] {
         if scope == .App && roots.app.is_none() { continue }
         let revision = load_store(roots, scope)?
-        if scope == .User { grants = revision.store.grants }
         for row in move revision.store.packages {
-            if roots.disabled.contains(row.name) { continue }
+            if roots.disabled.contains(row.name) || mode is .Project && !roots.selected.contains(row.name) { continue }
             candidates.insert(row.name.clone(), Candidate { scope, root: revision.root.clone(), row })
         }
     }
@@ -60,27 +65,28 @@ pub fn discover_plugins(roots: PluginRoots, occupied: Vec<str>) -> Plugins needs
     for name in candidates.keys_view() {
         let .Some(candidate) = candidates.get_view(name) else { fail .Storage }
         let package = capture_record(candidate.row)?
-        let key = Consent { name: name.clone(), scope: scope_name(candidate.scope), root: candidate.root.clone(),
-            link: candidate.row.link.clone(), digest: package.digest.clone() }
-        let trusted = false
-        for grant in grants {
-            if applies(grant, key) && grant.digest == key.digest && grant.link == key.link { trusted = true }
-        }
+        let key = registration(candidate.root, candidate.scope, candidate.row, package.digest)
+        let trusted = PluginStore.approved(key, .Review)?
+        let requested = !roots.project.is_empty() && roots.selected.contains(name)
+        let active = trusted && requested &&
+            PluginStore.approved(key, .Activation(roots.project.clone()))?
         package.registration = .Some(key.clone())
+        package.project = roots.project.clone()
         let info = PluginInfo { name: name.clone(), version: package.manifest.version.clone(),
-            scope: key.scope, digest: key.digest, linked: !key.link.is_empty(), trusted,
+            scope: scope_name(key.scope), digest: key.digest, linked: !key.link.is_empty(), trusted, active, requested,
+            effects: package_effects(package),
             commands: [], services: [], conflicts: [] }
         for command in package.manifest.commands {
-            if commands.insert(command.id.clone()) { info.commands.push(command.id.clone()) }
+            if !active || commands.insert(command.id.clone()) { info.commands.push(command.id.clone()) }
             else { info.conflicts.push(command.id.clone()) }
         }
         for service in package.manifest.serviceTypes {
-            if !services.insert(service.id.clone()) { info.conflicts.push(service.id.clone()) }
+            if active && !services.insert(service.id.clone()) { info.conflicts.push(service.id.clone()) }
             info.services.push(service.id.clone())
         }
         for feature in package.manifest.serviceFeatures { info.features.push(feature.id.clone()) }
         for feature in package.manifest.appFeatures { info.features.push(feature.id.clone()) }
-        for id in info.features { if !features.insert(id.clone()) { info.conflicts.push(id.clone()) } }
+        for id in info.features { if active && !features.insert(id.clone()) { info.conflicts.push(id.clone()) } }
         for sub in package.manifest.subscribers { info.subscribers.push(sub.id.clone()) }
         selected.push(Selected { info, package })
     }
@@ -90,7 +96,7 @@ pub fn discover_plugins(roots: PluginRoots, occupied: Vec<str>) -> Plugins needs
 pub fn Plugins.families(plugins: Plugins) -> Vec<TypeDef> fails { PluginError } {
     let output: Vec<TypeDef> = []
     for row in plugins.selected {
-        if !row.info.trusted { continue }
+        if !row.info.active { continue }
         for id in row.info.features { if row.info.conflicts.contains(id) { fail .Collision } }
         for service in row.package.manifest.serviceTypes {
             if row.info.conflicts.contains(service.id) { fail .Collision }
@@ -107,20 +113,23 @@ pub service PluginWorker {
 pub fn Plugins.recheck(plugins: Plugins, owner: RequestOwner) fails { PluginError } {
     let .Some(expected) = owner.registration else { fail .Untrusted }
     for row in plugins.selected {
-        if !row.info.trusted || row.info.name != owner.name || row.info.digest != owner.digest { continue }
+        if !row.info.active || row.package.project != owner.project { continue }
         let actual = row.package.registration ?? fail .Untrusted
-        if applies(actual, expected) && actual.link == expected.link { return }
+        if actual == expected { return }
     }
     fail .Untrusted
 }
 
 pub fn Plugins.command(plugins: Plugins, id: str) -> Option<PluginCommand> fails { PluginError } {
     for row in plugins.selected {
-        if !row.info.commands.contains(id) { continue }
-        if !row.info.trusted { fail .Untrusted }
+        if !row.info.active || !row.info.commands.contains(id) { continue }
         for command in row.package.manifest.commands {
             if command.id == id { return .Some(command.clone()) }
         }
+    }
+    // An inactive descriptor can explain a missing command, never reserve it.
+    for row in plugins.selected {
+        if row.info.requested && !row.info.active && row.info.commands.contains(id) { fail .Untrusted }
     }
     .None
 }

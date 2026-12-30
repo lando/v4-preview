@@ -2,35 +2,20 @@ namespace lando
 
 extern service InstalledRegistry {
     fn account(mut bytes: [u8]) -> u64 = "lando_plugin_account"
-    fn project(root: [u8], path: [u8], mut bytes: [u8]) -> u64 = "lando_plugin_project"
     fn read(root: [u8], kind: u64, mut bytes: [u8]) -> u64 = "lando_plugin_read"
     fn replace(root: [u8], before: [u8], after: [u8]) -> u64 = "lando_plugin_replace"
     fn capture(path: [u8], directory_only: u64, mut bytes: [u8]) -> u64 = "lando_plugin_capture"
 }
 
-priv fn plugin_app_root(roots: sdk.PluginRoots) -> str fails { sdk.PluginError } {
-    let dir = std.path.parent(roots.app ?? fail .Document) ?? fail .Document
-    std.path.parent(dir) ?? fail .Document
-}
-
-priv fn plugin_project(roots: sdk.PluginRoots, path: str, limit: u64) -> Option<str>
-    needs { InstalledRegistry } fails { sdk.PluginError } {
-    let root = plugin_app_root(roots)?
-    let bytes = std.bytes.Bytes.zeroed(limit)
-    let size = InstalledRegistry.project(root, path, mut bytes.slice_mut(0, bytes.len()))
-    if size == 0 || size > bytes.len() + 2 { fail .Document }
-    if size == 1 { return .None }
-    .Some(bytes.to_str_range(0, size - 2) ?? fail .Document)
-}
-
 @derive(std.Json)
 priv struct ProjectInfo { name: str, services: Vec<str> }
 
-priv layer ProjectFiles(roots: view sdk.PluginRoots, grants: view Vec<str>): sdk.ResolverFiles needs { InstalledRegistry, std.sys.Fs, std.sys.Env } {
+priv layer ProjectFiles(roots: view sdk.PluginRoots, grants: view Vec<str>): sdk.ResolverFiles needs { ProjectReader, InstalledRegistry, std.sys.Fs, std.sys.Env, sdk.PluginStore } {
     fn read(owner: sdk.RequestOwner, file: sdk.ProjectRead) -> Option<sdk.ResolverFile> fails { sdk.PluginError } {
         if !grants.contains("${owner.command}:${file.path}") { fail .Capability }
         recheck_owner(owner)?
-        let .Some(text) = plugin_project(roots, file.path, file.maxBytes)? else { return .None }
+        owner.require_effect("resolve", sdk.DeclaredRequest { id: file.path.clone(), read: .Some(file.clone()) })?
+        let .Some(text) = plugin_project(roots.project, file.path, file.maxBytes)? else { return .None }
         .Some(sdk.ResolverFile { text: ui.redactor([]).text(text), sha256: std.enc.hex_str(std.crypto.sha256(text)) })
     }
 }
@@ -48,85 +33,61 @@ priv fn resolver_host() -> sdk.ResolverHost needs { InstalledRegistry } fails { 
         uid: "$uid", gid: "$gid" }
 }
 
-priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { InstalledRegistry, sdk.ServiceExec, std.sys.Fs, std.sys.Env } {
-    fn perform(owner: sdk.RequestOwner, action: sdk.HostAction) -> std.json.Value fails { sdk.PluginError } {
+priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { ProjectReader, InstalledRegistry, sdk.ServiceExec, std.sys.Fs, std.sys.Env, sdk.PluginStore } {
+    fn perform(owner: sdk.RequestOwner, request: sdk.DeclaredRequest) -> std.json.Value fails { sdk.PluginError } {
         recheck_owner(owner)?
-        match action {
-            .Read(file) => .Str(ui.redactor([]).text(plugin_project(roots, file.path, file.maxBytes)? ?? fail .Document)),
+        owner.require_effect("command", request)?
+        match sdk.host_action(request)? {
+            .Read(file) => .Str(ui.redactor([]).text(plugin_project(roots.project, file.path, file.maxBytes)? ?? fail .Document)),
             .AppInfo => {
-                let yaml = plugin_project(roots, "", 1048576)? ?? fail .Document
-                let doc = config.document()
-                let root = config.parse(mut doc, ".lando.yml", "raw", yaml) ?? fail .Document
-                let name = doc.get(root, "name") ?? fail .Document
-                let services = doc.get(root, "services") ?? fail .Document
-                if doc.nodes[name].kind != .String || doc.nodes[services].kind != .Object { fail .Document }
-                let result = ProjectInfo { name: doc.nodes[name].text.clone(), services: doc.nodes[services].keys.clone() }
+                let doc = plugin_document(roots)?
+                let .Str(name) = doc.get("name") ?? fail .Document else { fail .Document }
+                let services = doc.get("services") ?? fail .Document
+                let result = ProjectInfo { name, services: landofile.object_keys(services) }
                 std.json.decode<std.json.Value>(std.json.encode(result)) ?? fail .Document
             },
             .Exec(run) => {
-                let result = sdk.ServiceExec.run(plugin_app_root(roots)?, owner, run)?
+                let result = sdk.ServiceExec.run(roots.project, owner, run)?
                 std.json.Value.parse(std.json.encode(result)) ?? fail .Execution
             },
         }
     }
 }
 
-// Preserve exact store references as descriptors. No lookup, interpolation
-// or evaluation takes place in this single-document adapter.
-priv fn credential_references(mut doc: config.Document, root: u64) {
-    let .Some(services) = doc.get(root, "services") else { return }
-    let prefix = "$${secret:"
-    for service in doc.nodes[services].children.clone() {
-        let .Some(creds) = doc.get(service, "creds") else { continue }
-        for field in ["password", "rootPassword"] {
-            let .Some(id) = doc.get(creds, field) else { continue }
-            let node = doc.nodes[id].clone()
-            if node.kind != .String || !node.text.starts_with(prefix) || !node.text.ends_with("}") { continue }
-            let key = node.text[prefix.len()..node.text.len()-1].clone()
-            if key.is_empty() || key.contains("}") { continue }
-            let tag = node.clone()
-            tag.text = "SecretRef"
-            let reference = node.clone()
-            reference.text = key
-            node.kind = .Object
-            node.text = ""
-            node.keys = ["_tag", "reference"]
-            node.children = [doc.add(move tag), doc.add(move reference)]
-            doc.nodes[id] = node
-        }
-    }
-}
-
 fn plugin_plan(roots: sdk.PluginRoots, plugins: sdk.Plugins, opts: PluginOptions) -> str
-    needs { InstalledRegistry, sdk.PluginWorker, std.sys.Clock, std.sys.Fs, std.sys.Env } fails { sdk.PluginError } {
-    let yaml = plugin_project(roots, "", 1048576)? ?? fail .Document
-    let doc = config.document()
-    let raw = config.parse(mut doc, ".lando.yml", "raw", yaml) ?? fail .Document
-    credential_references(mut doc, raw)
-    let root = config.decode(mut doc, raw) ?? fail .Document
-    let wire = config.json(doc, root, false)
-    let document = std.json.decode<planner.Document>(wire) ?? fail .Document
-    let value = std.json.Value.parse(wire) ?? fail .Document
+    needs { ProjectReader, InstalledRegistry, sdk.PluginWorker, sdk.PluginStore, std.sys.Clock, std.sys.Fs, std.sys.Env } fails { sdk.PluginError } {
+    let value = plugin_document(roots)?
+    let items = plugins.list()
+    for name in roots.selected {
+        let index = items.find_index { row => row.name == name } ?? fail .Document
+        if !items[index].active { fail .Untrusted }
+    }
+    let document = std.json.decode<planner.Document>(value.encode()) ?? fail .Document
     let host = resolver_host()?
     let redactor = ui.redactor([])
+    let request = planner.PlanRequest {
+        document, raw_document: .Some(value), app_root: roots.project.clone(),
+        data_root: std.path.parent(roots.user) ?? fail .Scope, resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()),
+        host: planner.HostFacts { os: host.os, arch: host.arch, home: host.home, user: host.user, uid: host.uid, gid: host.gid },
+    }
     if opts.output is .Contributions {
-        let services = value.get("services") ?? fail .Document
+        let services = (request.raw_document ?? fail .Document).get("services") ?? fail .Document
         let results = Map.new<str, sdk.ContributionView>()
-        let _ = plugins.families()?
-        for name in document.services.keys_view() {
+        let _ = sdk_planning.validate(plugins, request) catch {
+            planner.Issue { .. } => fail .Document,
+            _ => ?,
+        }
+        let facts = request.host
+        for name in request.document.services.keys_view() {
             let config_value = services.get(name) ?? fail .Document
-            let input = sdk.ServiceInput { name: name.clone(), appName: document.name.clone(),
-                dataName: document.name.clone(), host: host.clone(), service: redactor.value(config_value) ?? fail .Document }
+            let input = sdk.ServiceInput { name: name.clone(), appName: request.document.name.clone(),
+                dataName: request.document.name.clone(), host: sdk.ResolverHost { os: facts.os.clone(), arch: facts.arch.clone(),
+                    user: facts.user.clone(), uid: facts.uid.clone(), gid: facts.gid.clone(), home: facts.home.clone() },
+                service: redactor.value(config_value) ?? fail .Document }
             let result = provide { ProjectFiles(roots, opts.files) } { plugins.inspect_contributions(input)? }
             results.insert(name.clone(), result)
         }
         return std.json.encode(results)
-    }
-    if wire.contains("{{") || wire.contains("$${") || document.recipe.is_some() { fail .Document }
-    let request = planner.PlanRequest {
-        document, raw_document: .Some(value), app_root: plugin_app_root(roots)?,
-        data_root: std.path.parent(roots.user) ?? fail .Scope, resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()),
-        host: planner.HostFacts { os: host.os, arch: host.arch, home: host.home, user: host.user, uid: host.uid, gid: host.gid },
     }
     let admitted = provide { ProjectFiles(roots, opts.files) } {
         sdk_planning.resolve(plugins, request, redactor) catch {
@@ -153,7 +114,39 @@ fn plugin_plan(roots: sdk.PluginRoots, plugins: sdk.Plugins, opts: PluginOptions
 @derive(std.Json)
 priv struct ResolvedImage { name: str, typeId: str, image: str, port: Option<u64> }
 
-layer PluginStorage: sdk.PluginStore needs { InstalledRegistry } {
+layer PluginStorage: sdk.PluginStore needs { ProjectReader, InstalledRegistry, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, state.StateHost } {
+    fn approved(plugin: sdk.PluginRegistration, grant: sdk.Approval) -> bool fails { sdk.PluginError } {
+        match trust.check_plugin(consent_paths()?, consent_record(plugin, grant)?) {
+            .Allowed => true,
+            .Needs(_) => false,
+            .Refused(_) => fail .Storage,
+        }
+    }
+
+    fn approve(plugin: sdk.PluginRegistration, grant: sdk.Approval) fails { sdk.PluginError } {
+        let paths = consent_paths()?
+        let record = consent_record(plugin, grant)?
+        match trust.check_plugin(paths, record) {
+            .Allowed => {},
+            .Needs(.Plugin(intent)) => {
+                if intent.missing() != record { fail .Untrusted }
+                let result = provide { PluginStorage } {
+                    trust.approve_plugin(paths, intent, { => observe_consent(plugin, grant) })
+                }
+                match result {
+                    .Ok(_) => {},
+                    .Err(.ChangedPlugin) => fail .ConcurrentChange,
+                    .Err(_) => fail .Storage,
+                }
+            },
+            .Needs(.Project(_)) | .Refused(_) => fail .Storage,
+        }
+    }
+
+    fn revoke(plugin: sdk.PluginRegistration) fails { sdk.PluginError } {
+        if trust.revoke_plugin(consent_paths()?, consent_identity(plugin)?).is_err() { fail .Storage }
+    }
+
     fn read(root: str, system: bool) -> str fails { sdk.PluginError } {
         let flag = if system { 1u64 } else { 0u64 }
         let buf = std.bytes.Bytes.zeroed(16384)
@@ -199,12 +192,11 @@ extern service SdkEvaluator {
     fn execute(source: [u8], input: [u8], mut out: [u8]) -> u64 = "lando_sdk_evaluate_v1"
 }
 
-priv fn recheck_owner(owner: sdk.RequestOwner) needs { InstalledRegistry, std.sys.Env, std.sys.Fs } fails { sdk.PluginError } {
-    let roots = plugin_roots()?
-    provide { PluginStorage } { selected_plugins(roots)?.recheck(owner)? }
+priv fn recheck_owner(owner: sdk.RequestOwner) needs { ProjectReader, InstalledRegistry, std.sys.Env, std.sys.Fs, sdk.PluginStore } fails { sdk.PluginError } {
+    selected_plugins(project_roots(plugin_roots()?)?, .Project)?.recheck(owner)?
 }
 
-layer SupervisedWorker: sdk.PluginWorker needs { SdkEvaluator, InstalledRegistry, std.sys.Fs, std.sys.Env } {
+layer SupervisedWorker: sdk.PluginWorker needs { SdkEvaluator, ProjectReader, InstalledRegistry, std.sys.Fs, std.sys.Env, sdk.PluginStore } {
     fn execute(owner: sdk.RequestOwner, source: str, input: str) -> str fails { sdk.PluginError } {
         if owner.installed() { recheck_owner(owner)? }
         if SdkEvaluator.available() != 1 { fail .Engine }
@@ -244,21 +236,22 @@ priv fn plugin_roots() -> sdk.PluginRoots needs { std.sys.Env, std.sys.Fs, Insta
     sdk.PluginRoots { user, system: std.path.join(system, "plugins"), app, disabled }
 }
 
-priv fn selected_plugins(roots: sdk.PluginRoots) -> sdk.Plugins needs { sdk.PluginStore } fails { sdk.PluginError } {
+priv fn selected_plugins(roots: sdk.PluginRoots, mode: sdk.PluginDiscovery) -> sdk.Plugins needs { sdk.PluginStore } fails { sdk.PluginError } {
     let reserved = occupied_commands().split(" ")
     for token in ["app:worktree:create", "app:worktree:list"] { reserved.push(token.clone()) }
-    sdk.discover_plugins(roots, reserved)?
+    sdk.discover_plugins(roots, reserved, mode)?
 }
 
 fn installed_first_word(args: Vec<str>) -> Option<str>
-    needs { sdk.PluginStore, std.sys.Env, std.sys.Fs, InstalledRegistry } {
+    needs { sdk.PluginStore, std.sys.Env, std.sys.Fs, ProjectReader, InstalledRegistry } {
     let shells: Vec<str> = ["bash", "zsh", "fish", "powershell"]
     if args.len() < 5 || args[1] != "1" || args[3] != "1" || !shells.contains(args[2]) { return .None }
-    let .Ok(roots) = try plugin_roots() else { return .None }
-    let .Ok(plugins) = try selected_plugins(roots) else { return .None }
+    let .Ok(base) = try plugin_roots() else { return .None }
+    let .Ok(roots) = try project_roots(base) else { return .None }
+    let .Ok(plugins) = try selected_plugins(roots, .Project) else { return .None }
     let rows: Vec<discovery.Declaration> = []
     for plugin in plugins.list() {
-        if !plugin.trusted { continue }
+        if !plugin.active { continue }
         for id in plugin.commands {
             rows.push(discovery.Declaration { id: id.clone(), aliases: [], hidden: false })
         }

@@ -99,10 +99,17 @@ priv layer Installed(plugins: view sdk.Plugins, move services: Map<str, sdk.Serv
     }
 }
 
-pub fn resolve(plugins: sdk.Plugins, request: planner.PlanRequest, redactor: ui.Redactor)
-    -> plan.ExecutablePlan needs { sdk.PluginWorker, sdk.ResolverFiles } fails { sdk.PluginError, planner.Issue } {
+pub fn validate(plugins: sdk.Plugins, request: planner.PlanRequest)
+    -> Vec<planner.TypeDef> fails { sdk.PluginError, planner.Issue } {
     let families = plugins.families()?
     let types = [definition(def) for def in families]
+    if planner.validate_claims(request, types) is .Err(issue) { fail issue }
+    types
+}
+
+pub fn resolve(plugins: sdk.Plugins, request: planner.PlanRequest, redactor: ui.Redactor)
+    -> plan.ExecutablePlan needs { sdk.PluginWorker, sdk.ResolverFiles } fails { sdk.PluginError, planner.Issue } {
+    let types = validate(plugins, request)?
     let raw = request.raw_document.clone() ?? fail .Document
     let inputs = raw.get("services") ?? fail .Document
     let services = Map.new<str, sdk.ServiceContribution>()

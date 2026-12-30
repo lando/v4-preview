@@ -2,23 +2,22 @@ namespace sdk
 
 priv layer FixtureStore(files: view PluginFiles, trusted: bool): PluginStore {
     fn read(root: str, system: bool) -> str {
-        if !system {
-            if !trusted { return "" }
-            let grant = Consent { name: "demo", root: "/sys", scope: "system", link: "",
-                digest: std.enc.hex_str(std.crypto.sha256(std.json.encode(files))) }
-            return std.json.encode(Store { grants: [grant] })
-        }
+        if !system { return "" }
         let row = Record { name: "demo", files: .Some(files.to_owned()) }
         std.json.encode(Store { packages: [row] })
     }
     fn replace(root: str, before: str, after: str) fails { PluginError } { fail .Storage }
     fn capture(path: str, directory_only: bool) -> PluginFiles fails { PluginError } { fail .Storage }
+    fn approved(plugin: PluginRegistration, grant: Approval) -> bool { trusted }
+    fn approve(plugin: PluginRegistration, grant: Approval) fails { PluginError } { fail .Storage }
+    fn revoke(plugin: PluginRegistration) fails { PluginError } { fail .Storage }
 }
 
 test "a system descriptor is inspectable but cannot supply service families without consent" {
     let files = PluginFiles { manifest: r#"{"api":3,"name":"demo","version":"1.0.0","capabilities":[],"serviceTypes":[{"id":"widget","base":"l337","artifacts":{"default":"nginx:alpine"},"resolution":{}}]}"# }
     provide { FixtureStore(files, false) } {
-        let plugins = discover_plugins(PluginRoots { system: "/sys", user: "/user", app: .None }, [])?
+        let plugins = discover_plugins(PluginRoots { system: "/sys", user: "/user", app: .None,
+            project: "/app", selected: ["demo"] }, [], .Inventory)?
         assert plugins.list()[0].services == ["widget"]
         assert plugins.families()?.is_empty()
     }
@@ -31,7 +30,7 @@ test "registration refuses undeclared authority, ambiguous JSON and invalid serv
         valid.replace("\"api\"", r#""\u0061pi":3,"api""#), valid.replace("\"api\"", "\"extra\":1,\"api\"")] {
         let files = PluginFiles { manifest: wire.clone() }
         provide { FixtureStore(files, false) } {
-            assert (try discover_plugins(PluginRoots { system: "/sys", user: "/user", app: .None }, [])).is_err()
+            assert (try discover_plugins(PluginRoots { system: "/sys", user: "/user", app: .None }, [], .Inventory)).is_err()
         }
     }
 }
@@ -57,7 +56,8 @@ test "versioned families resolve ordered edits from authored port and stable dat
             "edits":[{"environment":{"APP":"{{app}}"}}]}]
     }"# }
     provide { FixtureStore(files, true), NoWorker, NoFiles } {
-        let plugins = discover_plugins(PluginRoots { system: "/sys", user: "/user", app: .None }, [])?
+        let plugins = discover_plugins(PluginRoots { system: "/sys", user: "/user", app: .None,
+            project: "/app", selected: ["demo"] }, [], .Project)?
         let input = ServiceInput { name: "web", appName: "renamed", dataName: "original",
             service: std.json.Value.parse(r#"{"type":"demo:2","port":8080}"#)?,
             host: ResolverHost { os: "linux", user: "me", home: "/home/me", uid: "1000", gid: "1000", arch: "x64" } }

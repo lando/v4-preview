@@ -19,9 +19,11 @@ Package {
         Dep { name: "support", caps: [] }
         Dep { name: "ops", caps: [] }
         Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
+        Dep { name: "trust", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
         Dep { name: "ui", caps: [.Env, .Stdio] }
         Dep { name: "discovery", caps: [.Fs, .Env, .Stdio] }
         Dep { name: "config", caps: [] }
+        Dep { name: "landofile", caps: [.Fs, .Env, .Stdio] }
         Dep { name: "configcli", caps: [.Fs, .Env, .Stdio] }
     ]
 }

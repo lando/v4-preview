@@ -4,6 +4,15 @@ pub service PluginStore {
     fn read(root: str, system: bool) -> str fails { PluginError };
     fn replace(root: str, before: str, after: str) fails { PluginError };
     fn capture(path: str, directory_only: bool) -> PluginFiles fails { PluginError };
+    fn approved(plugin: PluginRegistration, grant: Approval) -> bool fails { PluginError };
+    fn approve(plugin: PluginRegistration, grant: Approval) fails { PluginError };
+    fn revoke(plugin: PluginRegistration) fails { PluginError };
+}
+
+pub enum Approval {
+    Review,
+    Activation(str),
+    Effects { app: str, digest: str },
 }
 
 @derive(Copy, Eq, Show)
@@ -13,6 +22,9 @@ pub struct PluginRoots {
     pub system: str
     pub user: str
     pub app: Option<str>
+    pub project: str = ""
+    pub document: Option<std.json.Value> = .None
+    pub selected: Vec<str> = []
     pub disabled: Vec<str> = []
 }
 
@@ -36,14 +48,13 @@ priv struct Record {
     files: Option<PluginFiles> = .None
 }
 
-@derive(std.Json)
-@std.Json(deny_unknown_fields)
-priv struct Consent {
-    name: str
-    scope: str
-    root: str
-    link: str
-    digest: str
+@derive(Eq)
+pub struct PluginRegistration {
+    pub name: str
+    pub scope: PluginScope
+    pub root: str
+    pub link: str
+    pub digest: str
 }
 
 @derive(std.Json)
@@ -51,7 +62,6 @@ priv struct Consent {
 priv struct Store {
     api: u64 = 2
     packages: Vec<Record> = []
-    grants: Vec<Consent> = []
 }
 
 priv struct Revision { root: str, before: str, store: Store }
@@ -63,8 +73,7 @@ priv fn load_store(roots: PluginRoots, scope: PluginScope) -> Revision needs { P
         if !(distinct_keys(std.json.Cursor.new(before), 0) ?? false) { fail .Storage }
         std.json.decode<Store>(before) ?? fail .Storage
     }
-    if store.api != 2 || store.packages.len() > 128 || store.grants.len() > 512 ||
-        scope != .User && !store.grants.is_empty() { fail .Storage }
+    if store.api != 2 || store.packages.len() > 128 { fail .Storage }
     let names = Set.new<str>()
     for row in store.packages {
         if !names.insert(row.name.clone()) || row.link.is_empty() != row.files.is_some() ||
@@ -75,8 +84,8 @@ priv fn load_store(roots: PluginRoots, scope: PluginScope) -> Revision needs { P
 
 priv fn commit_store(current: Revision) needs { PluginStore } fails { PluginError } {
     let store = current.store
-    if store.packages.len() > 128 || store.grants.len() > 512 { fail .Storage }
-    let after = if store.packages.is_empty() && store.grants.is_empty() { "" } else { std.json.encode(store) }
+    if store.packages.len() > 128 { fail .Storage }
+    let after = if store.packages.is_empty() { "" } else { std.json.encode(store) }
     if after.len() > 4194304 { fail .Storage }
     PluginStore.replace(current.root, current.before, after)?
 }
@@ -88,17 +97,19 @@ priv fn capture_record(row: Record) -> PackageSnapshot needs { PluginStore } fai
     package
 }
 
-priv fn consent_for(revision: Revision, scope: PluginScope, row: Record, digest: str) -> Consent {
-    Consent { name: row.name.clone(), scope: scope_name(scope), root: revision.root.clone(),
-        link: row.link.clone(), digest: digest.clone() }
+priv fn registration(root: str, scope: PluginScope, row: Record, digest: str) -> PluginRegistration {
+    PluginRegistration { name: row.name.clone(), scope, root: root.clone(), link: row.link.clone(), digest: digest.clone() }
 }
 
-priv fn applies(grant: Consent, key: Consent) -> bool {
-    grant.name == key.name && grant.scope == key.scope && grant.root == key.root
-}
-
-priv fn forget(mut user: Revision, key: Consent) {
-    user.store.grants.retain { grant => !applies(grant, key) }
+pub fn observe_registration(roots: PluginRoots, key: PluginRegistration) -> PluginRegistration
+    needs { PluginStore } fails { PluginError } {
+    let revision = load_store(roots, key.scope)?
+    for row in revision.store.packages {
+        if row.name == key.name {
+            return registration(revision.root, key.scope, row, capture_record(row)?.digest)
+        }
+    }
+    fail .Missing
 }
 
 pub struct Install {
@@ -120,22 +131,15 @@ pub fn install_plugin(roots: PluginRoots, request: Install) -> PluginIdentity ne
     for row in revision.store.packages { if row.name == name { fail .AlreadyInstalled } }
     let row = if request.link { Record { name: name.clone(), link: request.path.clone() } }
         else { Record { name: name.clone(), files: .Some(files) } }
-    let key = consent_for(revision, request.scope, row, package.digest)
-    if request.scope == .User { forget(mut revision, key) }
-    else {
-        // A checkout can lose its registry outside Lando. Reinstalling even
-        // identical bytes must not revive the old checkout's grant.
-        let user = load_store(roots, .User)?
-        let count = user.store.grants.len()
-        forget(mut user, key)
-        if count != user.store.grants.len() { commit_store(user)? }
-    }
+    // A checkout can lose its registry outside Lando. Reinstalling even
+    // identical bytes must not revive the old checkout's grants.
+    PluginStore.revoke(registration(revision.root, request.scope, row, package.digest))?
     revision.store.packages.push(row)
     commit_store(revision)?
     PluginIdentity { name, scope: scope_name(request.scope), digest: package.digest }
 }
 
-pub enum PluginEdit { Remove, Unlink, Grant(str), Revoke }
+pub enum PluginEdit { Remove, Unlink, Grant { digest: str, approval: Approval }, Revoke }
 
 pub struct Edit {
     pub name: str
@@ -147,25 +151,28 @@ pub fn edit_plugin(roots: PluginRoots, edit: Edit) needs { PluginStore } fails {
     let revision = load_store(roots, edit.scope)?
     let index = revision.store.packages.find_index { row => row.name == edit.name } ?? fail .Missing
     let row = revision.store.packages[index].clone()
-    let digest = match edit.action {
-        .Grant(reviewed) => {
-            let current = capture_record(row)?.digest
-            if reviewed != current { fail .ConcurrentChange }
-            current
+    match edit.action {
+        .Grant { digest, approval } => {
+            let package = capture_record(row)?
+            if digest != package.digest { fail .ConcurrentChange }
+            let key = registration(revision.root, edit.scope, row, digest)
+            match approval {
+                .Review => {},
+                .Activation(app) | .Effects { app, .. } => {
+                    if app.is_empty() || app != roots.project || !roots.selected.contains(row.name) { fail .Scope }
+                },
+            }
+            if approval is .Effects { digest: effect, .. } {
+                if (package_effects(package).find_index { item => item.digest == effect }).is_none() { fail .Capability }
+            }
+            PluginStore.approve(key, approval)?
         },
-        .Revoke => "",
+        .Revoke => PluginStore.revoke(registration(revision.root, edit.scope, row, ""))?,
         .Remove | .Unlink => {
             if (edit.action is .Unlink) != !row.link.is_empty() { fail .WrongKind }
+            PluginStore.revoke(registration(revision.root, edit.scope, row, ""))?
             let _ = revision.store.packages.remove(index) ?? fail .Missing
-            ""
+            commit_store(revision)?
         },
     }
-    let key = consent_for(revision, edit.scope, row, digest)
-    let user = if edit.scope == .User { revision.clone() } else { load_store(roots, .User)? }
-    forget(mut user, key)
-    if edit.action is .Grant(_) { user.store.grants.push(key) }
-    // For external scopes revoke first. An interruption can leave an untrusted
-    // registration, never a grant for a removed registration.
-    if user.before != "" || !user.store.grants.is_empty() { commit_store(user)? }
-    if edit.scope != .User && edit.action is .Remove { commit_store(revision)? }
 }

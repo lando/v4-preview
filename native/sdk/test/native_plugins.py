@@ -56,6 +56,13 @@ class Shell:
         rows = json.loads(self.run("plugin:list"))
         current = next(row for row in rows if row["name"] == name and row["scope"] == scope)
         self.run("plugin:trust", name, f"--scope={scope}", f"--digest={current['digest']}")
+        if current["requested"]:
+            self.run("plugin:trust", name, f"--scope={scope}", f"--digest={current['digest']}", f"--app={self.cwd}")
+
+    def allow(self, name: str, request: str) -> None:
+        row = next(item for item in json.loads(self.run("plugin:list")) if item["name"] == name)
+        effect = next(item for item in row["effects"] if item["request"]["id"] == request)
+        self.run("plugin:trust", name, f"--app={self.cwd}", f"--digest={row['digest']}", f"--effects={effect['digest']}")
 
     def install(self, path: str | Path, *, link: bool = False) -> None:
         row = json.loads(self.run("plugin:link" if link else "plugin:add", path))
@@ -76,7 +83,7 @@ def lifecycle(cli: Shell) -> None:
     cli.refuse("PluginAlreadyInstalledError", "plugin:add", EXAMPLE)
     cli.refuse("PluginArgumentsError", "plugin:trust", OWNER)
     cli.refuse("PluginUntrustedError", COMMAND, "--trust-project")
-    cli.refuse("PluginDocumentError", "plugin:plan")
+    cli.refuse("PluginUntrustedError", "plugin:plan")
     assert COMMAND not in cli.run(*COMPLETION)
     cli.approve(OWNER)
     assert COMMAND in cli.run("help", "--all")
@@ -94,7 +101,7 @@ def lifecycle(cli: Shell) -> None:
         {"name": "preview", "typeId": "garden", "image": "nginx:stable", "port": 8080},
     ]
     conf = Path(cli.env["LANDO_USER_CONF_ROOT"])
-    conf.mkdir()
+    assert (conf / "native-plugin-consent.json").stat().st_mode & 0o777 == 0o600
     (conf / "config.yml").write_text('disablePlugins: [" @garden/tools "]\n')
     assert json.loads(cli.run("plugin:list")) == []
     assert COMMAND not in cli.run(*COMPLETION)
@@ -119,7 +126,7 @@ def scopes(cli: Shell) -> None:
     cli.run(COMMAND)
     app = cli.cwd / ".lando/plugins/registry-v2.json"
     original = app.read_bytes()
-    app.write_bytes(cli.registry.read_bytes())
+    app.write_bytes(json.dumps({"api": 2, "packages": [], "grants": [{"name": OWNER}]}).encode())
     cli.refuse("PluginStorageError", COMMAND)
     app.write_bytes(original)
     app.unlink()
@@ -170,7 +177,7 @@ def checkout(cli: Shell) -> None:
     cli.refuse("PluginWrongKindError", "plugin:remove", OWNER)
     entry.write_text('() => ({kind:"result", text:"changed", result:42})')
     cli.refuse("PluginUntrustedError", COMMAND)
-    cli.refuse("PluginDocumentError", "plugin:plan")
+    cli.refuse("PluginUntrustedError", "plugin:plan")
     cli.refuse("PluginConcurrentChangeError", "plugin:trust", OWNER, f"--digest={first['digest']}")
     cli.refuse("PluginUntrustedError", COMMAND)
     cli.approve(OWNER)
@@ -214,12 +221,18 @@ def worker(cli: Shell) -> None:
 
 def automation(cli: Shell) -> None:
     source = SDK / "automation"
+    app = cli.cwd / ".lando.yml"
+    app.write_text(app.read_text().replace("@garden/tools", "@garden/automation"))
     cli.install(source)
     report = ("garden:report", "--allow-request=project", "--allow-request=release")
     cli.refuse("PluginCapabilityError", "garden:version", "--allow-request=nginx")
     cli.refuse("PluginCapabilityError", report[0])
     cli.refuse("PluginCapabilityError", report[0], "--", *report[1:])
     cli.refuse("PluginCapabilityError", "plugin:test", source, "--", *report[1:])
+    cli.refuse("PluginCapabilityError", *report)
+    cli.allow("@garden/automation", "project")
+    cli.refuse("PluginCapabilityError", *report)
+    cli.allow("@garden/automation", "release")
     release = cli.cwd / "release.txt"
     release.symlink_to(".lando.yml")
     cli.refuse("PluginDocumentError", *report)
@@ -240,43 +253,8 @@ def automation(cli: Shell) -> None:
     release.unlink()
 
 
-def resolver(cli: Shell) -> None:
-    root = shutil.copytree(SDK / "resolver", cli.cwd / "resolver")
-    shutil.copy(root / ".lando.yml", cli.cwd)
-    cli.run("plugin:link", root)
-    inspect = ("plugin:plan", "--contributions", "--allow-file=release-web:release.txt")
-    cli.refuse("PluginUntrustedError", *inspect)
-    cli.approve("@garden/release")
-    cli.refuse("PluginCapabilityError", *inspect[:2])
-    cli.refuse("PluginCapabilityError", *inspect[:2], "--allow-file=other:release.txt")
-    release = cli.cwd / "release.txt"
-    for content, expected in ((None, "unversioned"), ("", "local"), ("v4\n", "v4")):
-        if content is not None:
-            release.write_text(content)
-        web = json.loads(cli.run(*inspect))["web"]
-        assert web["defaults"]["environment"] == {
-            "RELEASE": expected, "TARGET": "linux-x64", "LISTEN": "8080",
-        }
-        assert web["serviceFeatures"][0]["edits"][0]["endpoints"][0]["port"] == 8080
-    release.unlink()
-    release.symlink_to(".lando.yml")
-    cli.refuse("PluginDocumentError", *inspect)
-    release.unlink()
-    for result, tag in (
-        ('{plan:{}}', "PluginExecutionError"),
-        ('{defaults:{appMount:{target:"/../escape"}}}', "PluginManifestError"),
-        ('{defaults:{command:["{{env.HOME}}"]}}', "PluginManifestError"),
-    ):
-        (root / "index.js").write_text(f"() => ({result})")
-        cli.refuse("PluginUntrustedError", *inspect)
-        cli.approve("@garden/release")
-        cli.refuse(tag, *inspect)
-    cli.run("plugin:unlink", "@garden/release")
-
-
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as tmp:
-        shell = Shell(Path(tmp), Path(sys.argv[1]).resolve(strict=True))
-        for check in (lifecycle, scopes, archive, checkout, worker, automation, resolver):
-            check(shell)
+    for check in (lifecycle, scopes, archive, checkout, worker, automation):
+        with tempfile.TemporaryDirectory() as tmp:
+            check(Shell(Path(tmp), Path(sys.argv[1]).resolve(strict=True)))
             print(f"Native plugin {check.__name__} passed")

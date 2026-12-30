@@ -141,7 +141,7 @@ priv fn ordered_features(move features: Vec<PluginFeature>, facts: EditFacts) ->
 pub fn Plugins.app_edits(plugins: Plugins, id: str, facts: EditFacts) -> Vec<PluginFeature> fails { PluginError } {
     let selected: Vec<PluginFeature> = []
     for row in plugins.selected {
-        if !row.info.trusted { continue }
+        if !row.info.active { continue }
         for feature in row.package.manifest.appFeatures {
             if row.info.conflicts.contains(feature.id) { fail .Collision }
             if feature.selectors is .Some(filter) {
@@ -182,11 +182,10 @@ pub fn Plugins.resolve_type(plugins: Plugins, input: ServiceInput) -> Option<Ser
     let parts = reference.split(":")
     let id = parts[0]
     for row in plugins.selected {
-        if row.info.trusted && row.info.services.contains(id) && row.info.conflicts.contains(id) { fail .Collision }
+        if row.info.active && row.info.services.contains(id) && row.info.conflicts.contains(id) { fail .Collision }
     }
     for row in plugins.selected {
-        if !row.info.services.contains(id) { continue }
-        if !row.info.trusted { fail .Untrusted }
+        if !row.info.active || !row.info.services.contains(id) { continue }
         if row.info.conflicts.contains(id) { fail .Collision }
         let package = row.package
         let index = package.manifest.serviceTypes.find_index { item => item.id == id } ?? fail .Manifest

@@ -34,7 +34,7 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
 }
 
 fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs { WorktreeGit, RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty,
-    InstalledRegistry, sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, std.sys.Clock } {
+    ProjectReader, InstalledRegistry, sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, std.sys.Clock } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
     }
@@ -108,14 +108,14 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs { WorktreeG
     unknown(token, inv)
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Clock } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Process } {
     let args = std.os.args()
     provide { HostSignals } { HostSignals.install() }
     if args == ["__internal:sdk-worker-v1"] {
         return provide { SdkEvaluator } { SdkEvaluator.worker().to_u8() }
     }
     if !args.is_empty() && args[0] == "__internal:complete" {
-        let installed = provide { PluginStorage, InstalledRegistry } { installed_first_word(args) }
+        let installed = provide { state.StateHost, ProjectReader, InstalledRegistry, PluginStorage } { installed_first_word(args) }
         if installed is .Some(reply) {
             return if (try std.sys.Stdio.write_out(reply)).is_ok() { 0 } else { 1 }
         }
@@ -145,7 +145,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
         return terminal.commit([ui.line(channel, response.text)], response.status)
     }
     let special = provide { EnvironmentNames, CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost, DoctorHost, StartStateSymbols, provider.Transport } { run_special(inv) }
-    let response = special ?? provide { EnvironmentNames, RawObservation, WorktreeGit, InstalledRegistry, PluginStorage,
+    let response = special ?? provide { EnvironmentNames, RawObservation, WorktreeGit, state.StateHost, ProjectReader, InstalledRegistry, PluginStorage,
         SdkEvaluator, SupervisedWorker, sdk.UnboundServices } {
         dispatch(args, host)
     }

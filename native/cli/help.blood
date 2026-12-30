@@ -141,7 +141,7 @@ fn observed_catalog_page(snapshot: sdk.Plugins, inv: Invocation, host: ui.Host) 
     if page.sections.len() != 1 { return unsupported(inv) }
     let rows: Vec<Row> = []
     for plugin in snapshot.list() {
-        if !plugin.trusted { continue }
+        if !plugin.active { continue }
         for id in plugin.commands {
             let .Ok(.Some(command)) = try snapshot.command(id) else { return unsupported(inv) }
             rows.push(Row { term: id.clone(), summary: command.summary, aside: plugin.name.clone() })

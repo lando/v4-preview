@@ -1,4 +1,5 @@
 name: release-demo
+x-lando-plugins: ["@garden/release"]
 services:
   web:
     type: release-web

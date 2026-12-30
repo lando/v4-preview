@@ -30,7 +30,7 @@ pub fn Plugins.notify(plugins: Plugins, event: PluginEvent) -> Vec<str>
     let queue: Vec<Listener> = []
     for i in 0..plugins.selected.len() {
         let row = plugins.selected[i]
-        if !row.info.trusted { continue }
+        if !row.info.active { continue }
         let subs = row.package.manifest.subscribers
         for j in 0..subs.len() {
             let sub = subs[j]
@@ -47,7 +47,7 @@ pub fn Plugins.notify(plugins: Plugins, event: PluginEvent) -> Vec<str>
         if sub.exec is .Some(exec) {
             let owner = request_owner(package, sub.id)
             owner.subscriber = true
-            let reply = PluginBroker.perform(owner, .Exec(exec.clone()))?
+            let reply = PluginBroker.perform(owner, DeclaredRequest { id: sub.id.clone(), exec: .Some(exec.clone()) })?
             let result = std.json.decode<ServiceOutput>(reply.encode()) ?? fail .Execution
             if result.exitCode != 0 { fail .Execution }
         } else {

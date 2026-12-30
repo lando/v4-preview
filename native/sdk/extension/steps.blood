@@ -24,14 +24,15 @@ pub struct RequestOwner {
     pub digest: str
     pub command: str
     pub subscriber: bool = false
-    priv registration: Option<Consent> = .None
+    priv registration: Option<PluginRegistration> = .None
+    priv project: str = ""
 }
 
 pub fn RequestOwner.installed(owner: RequestOwner) -> bool { owner.registration.is_some() }
 
 priv fn request_owner(package: PackageSnapshot, command: str) -> RequestOwner {
     RequestOwner { name: package.manifest.name.clone(), digest: package.digest.clone(),
-        command: command.clone(), registration: package.registration.clone() }
+        command: command.clone(), registration: package.registration.clone(), project: package.project.clone() }
 }
 
 @derive(std.Json)
@@ -48,7 +49,7 @@ pub layer UnboundServices: ServiceExec {
 }
 
 pub service PluginBroker {
-    fn perform(owner: RequestOwner, action: HostAction) -> std.json.Value fails { PluginError };
+    fn perform(owner: RequestOwner, request: DeclaredRequest) -> std.json.Value fails { PluginError };
 }
 
 priv fn check_read(file: ProjectRead) fails { PluginError } {
@@ -59,7 +60,7 @@ priv fn check_read(file: ProjectRead) fails { PluginError } {
     }
 }
 
-priv fn host_action(req: DeclaredRequest) -> HostAction fails { PluginError } {
+pub fn host_action(req: DeclaredRequest) -> HostAction fails { PluginError } {
     if req.exec is .Some(run) {
         if req.appInfo || req.read.is_some() || !token(run.service) { fail .Manifest }
         validate_argv(run.argv)?
@@ -144,7 +145,7 @@ priv fn run_steps(package: PackageSnapshot, move input: StepInput, move allowed:
                 let requests = package.manifest.requests
                 let index = requests.find_index { item => item.id == req.request } ?? fail .Capability
                 input.state = req.state
-                input.reply = PluginBroker.perform(owner, host_action(requests[index])?)?
+                input.reply = PluginBroker.perform(owner, requests[index])?
             },
             _ => fail .Execution,
         }
@@ -180,13 +181,13 @@ pub fn Plugins.run(plugins: Plugins, call: CommandInput) -> StepOutcome
     needs { PluginWorker, PluginBroker } fails { PluginError } {
     let command = plugins.command(call.command)? ?? fail .Missing
     for row in plugins.selected {
-        if row.info.commands.contains(command.id) { return execute_command(row.package, command, call)? }
+        if row.info.active && row.info.commands.contains(command.id) { return execute_command(row.package, command, call)? }
     }
     fail .Missing
 }
 
 priv layer NoRequests: PluginBroker {
-    fn perform(owner: RequestOwner, action: HostAction) -> std.json.Value fails { PluginError } { fail .Capability }
+    fn perform(owner: RequestOwner, request: DeclaredRequest) -> std.json.Value fails { PluginError } { fail .Capability }
 }
 
 @derive(std.Json)

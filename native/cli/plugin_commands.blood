@@ -1,10 +1,13 @@
 namespace lando
 
+@derive(Copy)
 priv enum PlanOutput { Images, Contributions, Full }
 
 priv struct PluginOptions {
     scope: sdk.PluginScope = .User
     digest: Option<str> = .None
+    app: Option<str> = .None
+    effects: Option<str> = .None
     words: Vec<str> = []
     argv: Vec<str> = []
     output: PlanOutput = .Images
@@ -28,7 +31,11 @@ priv fn plugin_options(id: str, rest: Vec<str>) -> PluginOptions fails { sdk.Plu
             opts.files.push(grant)
             continue
         }
-        if id == "meta:plugin:trust" && word.starts_with("--digest=") && opts.digest.is_none() {
+        if id == "meta:plugin:trust" && word.starts_with("--app=") && opts.app.is_none() {
+            opts.app = .Some(word[6..].clone())
+        } else if id == "meta:plugin:trust" && word.starts_with("--effects=") && opts.effects.is_none() {
+            opts.effects = .Some(word[10..].clone())
+        } else if id == "meta:plugin:trust" && word.starts_with("--digest=") && opts.digest.is_none() {
             if word.len() != 73 { fail .Arguments }
             opts.digest = .Some(word[9..].clone())
         } else if word.starts_with("--scope=") && !scoped &&
@@ -54,16 +61,17 @@ priv fn local_package(raw: str) -> str needs { std.sys.Fs } fails { sdk.PluginEr
 }
 
 priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> str
-    needs { sdk.PluginStore, sdk.PluginWorker, std.sys.Fs, std.sys.Env, InstalledRegistry, std.sys.Clock } fails { sdk.PluginError } {
+    needs { sdk.PluginStore, sdk.PluginWorker, std.sys.Fs, std.sys.Env, ProjectReader, InstalledRegistry, std.sys.Clock } fails { sdk.PluginError } {
     let words = opts.words
+    if opts.effects.is_some() && opts.app.is_none() || opts.app.is_some() && opts.digest.is_none() { fail .Arguments }
     if opts.digest.is_some() && (words.len() != 1 || words == ["list"]) { fail .Arguments }
     if id == "meta:plugin:list" && words.is_empty() || id == "meta:plugin:trust" && words == ["list"] {
-        let rows = selected_plugins(roots)?.list()
+        let rows = selected_plugins(roots, .Inventory)?.list()
         if id == "meta:plugin:trust" { rows.retain { row => row.trusted } }
         return std.json.encode(rows)
     }
     if id == "meta:plugin:plan" && words.is_empty() {
-        let plugins = selected_plugins(roots)?
+        let plugins = selected_plugins(roots, .Project)?
         return plugin_plan(roots, plugins, opts)?
     }
     if id == "meta:plugin:test" && words.len() <= 1 {
@@ -81,7 +89,16 @@ priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> s
         match id {
             "meta:plugin:remove" => .Remove,
             "meta:plugin:unlink" => .Unlink,
-            "meta:plugin:trust" => .Grant(opts.digest.clone() ?? fail .Arguments),
+            "meta:plugin:trust" => {
+                let approval: sdk.Approval = match opts.app {
+                    .None => .Review,
+                    .Some(app) => match opts.effects {
+                        .None => .Activation(app.clone()),
+                        .Some(digest) => .Effects { app: app.clone(), digest: digest.clone() },
+                    },
+                }
+                .Grant { digest: opts.digest.clone() ?? fail .Arguments, approval }
+            },
             _ => fail .Arguments,
         }
     } else { fail .Arguments }
@@ -95,9 +112,7 @@ priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError) -> supp
         .Manifest => "Check plugin.json and index.js against the native plugin contract.",
         .Archive => "Use an intact tar or tar.gz with regular files and safe relative paths.",
         .UnsupportedApi => "Use native plugin API 3.",
-        .Capability => if id == "meta:plugin:plan" {
-            "Review declared project files. Approve a read with --allow-file=TYPE:PATH."
-        } else { "Review declared requests. Approve a supported operation with --allow-request=ID." },
+        .Capability => "Review plugin:list. For a supported request, use plugin:trust NAME --digest=SHA256 --app=ROOT --effects=EFFECT_SHA256.",
         .Remote => "Network installation is unavailable. Supply a local directory or tarball.",
         .Storage => "Check plugin roots, file ownership, permissions, links and size limits.",
         .ConcurrentChange => "The registration or its bytes changed. Review plugin:list before retrying.",
@@ -105,7 +120,7 @@ priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError) -> supp
         .AlreadyInstalled => "Remove or unlink the existing registration first.",
         .WrongKind => "Use plugin:unlink for a link or plugin:remove for a copy.",
         .Scope => "Check the scope and roots. Links require user scope.",
-        .Untrusted => "Review plugin:list, then run plugin:trust NAME --digest=SHA256 with the matching scope.",
+        .Untrusted => "Review plugin:list. Run plugin:trust NAME --digest=SHA256, then repeat with --app=ROOT to activate the selected package.",
         .Collision => "Remove the conflicting contribution or choose a different name.",
         .Arguments => "Check command help and the argument size limit.",
         .Engine => "Use a Linux x64 build with the supervised plugin worker.",
@@ -122,14 +137,17 @@ priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError) -> supp
 }
 
 priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option<support.Response>
-    needs { sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, std.sys.Env, std.sys.Fs, InstalledRegistry, std.sys.Clock } fails { sdk.PluginError } {
+    needs { sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, std.sys.Env, std.sys.Fs, ProjectReader, InstalledRegistry, std.sys.Clock } fails { sdk.PluginError } {
     if target.starts_with("meta:plugin:") {
         let opts = plugin_options(target, inv.rest)?
-        let result = manage_plugin(target, plugin_roots()?, opts)?
+        let roots = plugin_roots()?
+        if target == "meta:plugin:plan" || opts.app.is_some() { roots = project_roots(roots)? }
+        if target == "meta:plugin:list" && (try project_roots(roots.clone())) is .Ok(project) { roots = project }
+        let result = manage_plugin(target, roots, opts)?
         return .Some(support.line(if inv.format == "json" { support.envelope(target, true, result) } else { result }))
     }
-    let roots = plugin_roots()?
-    let plugins = selected_plugins(roots)?
+    let roots = project_roots(plugin_roots()?)?
+    let plugins = selected_plugins(roots, .Project)?
     if target == "--all" { return .Some(observed_catalog_page(plugins, inv, host)) }
     let .Some(command) = plugins.command(target)? else { return .None }
     if inv.command == "help" || inv.help || inv.json_list {
@@ -171,7 +189,7 @@ priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option
 }
 
 fn plugin_request(inv: Invocation, host: ui.Host) -> Option<support.Response>
-    needs { sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, std.sys.Env, std.sys.Fs, InstalledRegistry, std.sys.Clock } {
+    needs { sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, std.sys.Env, std.sys.Fs, ProjectReader, InstalledRegistry, std.sys.Clock } {
     if inv.version || !inv.fields.is_empty() || inv.format != "text" && inv.format != "json" { return .None }
     let indirect = inv.command == "help" || inv.help && inv.command.is_empty()
     if indirect && inv.rest.len() != 1 { return .None }

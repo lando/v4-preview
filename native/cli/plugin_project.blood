@@ -1,0 +1,67 @@
+namespace lando
+
+shareable extern service ProjectReader {
+    fn project(root: [u8], path: [u8], mut bytes: [u8]) -> u64 = "lando_plugin_project"
+}
+
+priv fn plugin_app_root(roots: sdk.PluginRoots) -> str fails { sdk.PluginError } {
+    let dir = std.path.parent(roots.app ?? fail .Document) ?? fail .Document
+    std.path.parent(dir) ?? fail .Document
+}
+
+priv fn project_bytes(root: str, path: str, limit: u64) -> Option<Vec<u8>>
+    needs { ProjectReader } fails { sdk.PluginError } {
+    let bytes = std.bytes.Bytes.zeroed(limit)
+    let size = ProjectReader.project(root, path, mut bytes.slice_mut(0, bytes.len()))
+    if size == 0 || size > bytes.len() + 2 { fail .Document }
+    if size == 1 { return .None }
+    bytes.truncate(size - 2)
+    .Some(bytes.into_vec())
+}
+
+priv fn plugin_project(root: str, path: str, limit: u64) -> Option<str>
+    needs { ProjectReader } fails { sdk.PluginError } {
+    let .Some(bytes) = project_bytes(root, path, limit)? else { return .None }
+    .Some(std.bytes.to_str(bytes) ?? fail .Document)
+}
+
+// A digest check after parsing is too late to keep a FIFO from blocking.
+priv layer ProjectSources(move root: str): std.sys.Fs needs { std.sys.Fs, ProjectReader } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        let prefix = "$root/"
+        if path.starts_with(prefix) {
+            if (try project_bytes(root, path[prefix.len()..].clone(), 1048576)) is .Ok(.Some(bytes)) { return bytes }
+        }
+        fail std.sys.IoError { kind: .Denied, path: path.clone() }
+    }
+    ..
+}
+
+// A package name selects data, not authority. Only the user consent store
+// can activate the selected digest for this canonical root.
+priv fn project_roots(move roots: sdk.PluginRoots) -> sdk.PluginRoots
+    needs { ProjectReader, std.sys.Fs, std.sys.Env } fails { sdk.PluginError } {
+    if roots.app.is_none() { return roots }
+    roots.project = plugin_app_root(roots)?
+    let report = provide { ProjectSources(roots.project.clone()) } { landofile.load(.OnDisk { root: roots.project.clone() }) }
+    let .Ready(loaded) = report.outcome else { fail .Document }
+    for dependency in loaded.dependencies {
+        match dependency {
+            .LocalFile { .. } => {},
+            .HostEnvironment { .. } | .Include { .. } => fail .Capability,
+        }
+    }
+    if landofile.object_get(loaded.document, "x-lando-plugins") is .Some(raw) {
+        let names = std.json.decode<Vec<str>>(raw.encode()) ?? fail .Document
+        for name in names {
+            if name.trim().is_empty() || roots.selected.contains(name) { fail .Document }
+            roots.selected.push(name.clone())
+        }
+    }
+    roots.document = .Some(landofile.object_remove(loaded.document, "x-lando-plugins"))
+    roots
+}
+
+priv fn plugin_document(roots: sdk.PluginRoots) -> std.json.Value fails { sdk.PluginError } {
+    roots.document.clone() ?? fail .Document
+}

@@ -1,4 +1,5 @@
 name: endpoint-replay
+x-lando-plugins: ["@example/late-http"]
 services:
   web:
     type: endpoint-postgres

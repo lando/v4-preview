@@ -5,12 +5,95 @@
 """From native/: python3 -B -m sdk.test.installed_plans dist/lando."""
 
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
 import tempfile
 
-from .native_plugins import SDK, Shell
+from .native_plugins import COMMAND, COMPLETION, EXAMPLE, OWNER, SDK, Shell
+
+
+def activation(cli: Shell) -> None:
+    shadow = shutil.copytree(EXAMPLE, cli.cwd / "shadow")
+    manifest = shadow / "plugin.json"
+    manifest.write_text(manifest.read_text().replace(OWNER, "shadow"))
+    cli.run("plugin:link", shadow)
+    digest = json.loads(cli.run("plugin:add", EXAMPLE))["digest"]
+    trust = ("plugin:trust", OWNER, f"--digest={digest}")
+    cli.refuse("PluginUntrustedError", *trust, f"--app={cli.cwd}")
+    cli.run(*trust)
+    cli.refuse("PluginUntrustedError", COMMAND)
+    cli.run(*trust, f"--app={cli.cwd}")
+    app = cli.cwd / ".lando.yml"
+    original = app.read_text()
+    app.write_text(original.replace(f'["{OWNER}"]', f'["shadow", "{OWNER}"]'))
+    assert cli.run(COMMAND, "Ada") == "Welcome to the garden, Ada!\n"
+    app.write_text(original)
+    cli.approve("shadow")
+    manifest.unlink()
+    assert cli.run(COMMAND, "Ada") == "Welcome to the garden, Ada!\n"
+    assert json.loads(cli.run("plugin:plan"))[0]["typeId"] == "garden"
+
+    first = cli.cwd
+    cli.cwd = first.parent / "other"
+    cli.cwd.mkdir()
+    app = cli.cwd / ".lando.yml"
+    app.write_text("name: other\nservices:\n  web: {type: compose, image: 'alpine:3'}\n")
+    cli.refuse("UnknownCommandError", COMMAND)
+    assert COMMAND not in cli.run(*COMPLETION)
+    cli.refuse("PluginScopeError", *trust, f"--app={cli.cwd}")
+    local = cli.cwd / ".lando.local.yml"
+    local.write_text(f'x-lando-plugins: ["{OWNER}"]\n')
+    cli.refuse("PluginUntrustedError", COMMAND)
+    cli.refuse("PluginScopeError", *trust, f"--app={first}")
+    cli.run(*trust, f"--app={cli.cwd}")
+    assert COMMAND in cli.run(*COMPLETION)
+    local.unlink()
+    cli.refuse("UnknownCommandError", COMMAND)
+    local.symlink_to(first / ".lando.yml")
+    cli.refuse("PluginDocumentError", "plugin:plan")
+    local.unlink()
+    os.mkfifo(local)
+    cli.refuse("PluginDocumentError", "plugin:plan")
+
+
+def resolver(cli: Shell) -> None:
+    root = shutil.copytree(SDK / "resolver", cli.cwd / "resolver")
+    shutil.copy(root / ".lando.yml", cli.cwd)
+    cli.run("plugin:link", root)
+    inspect = ("plugin:plan", "--contributions", "--allow-file=release-web:release.txt")
+    cli.refuse("PluginUntrustedError", *inspect)
+    cli.approve("@garden/release")
+    cli.refuse("PluginCapabilityError", *inspect[:2])
+    cli.refuse("PluginCapabilityError", *inspect[:2], "--allow-file=other:release.txt")
+    cli.refuse("PluginCapabilityError", *inspect)
+    cli.allow("@garden/release", "release.txt")
+    release = cli.cwd / "release.txt"
+    for content, expected in ((None, "unversioned"), ("", "local"), ("v4\n", "v4")):
+        if content is not None:
+            release.write_text(content)
+        web = json.loads(cli.run(*inspect))["web"]
+        assert web["defaults"]["environment"] == {
+            "RELEASE": expected, "TARGET": "linux-x64", "LISTEN": "8080",
+        }
+        assert web["serviceFeatures"][0]["edits"][0]["endpoints"][0]["port"] == 8080
+    release.unlink()
+    release.symlink_to(".lando.yml")
+    cli.refuse("PluginDocumentError", *inspect)
+    release.unlink()
+    for result, tag in (
+        ('{plan:{}}', "PluginExecutionError"),
+        ('{defaults:{appMount:{target:"/../escape"}}}', "PluginManifestError"),
+        ('{defaults:{command:["{{env.HOME}}"]}}', "PluginManifestError"),
+    ):
+        (root / "index.js").write_text(f"() => ({result})")
+        cli.refuse("PluginUntrustedError", *inspect)
+        cli.approve("@garden/release")
+        cli.refuse("PluginCapabilityError", *inspect)
+        cli.allow("@garden/release", "release.txt")
+        cli.refuse(tag, *inspect)
+    cli.run("plugin:unlink", "@garden/release")
 
 
 def mail(cli: Shell) -> None:
@@ -47,7 +130,7 @@ def inherited(cli: Shell) -> None:
     }))
     app = cli.cwd / ".lando.yml"
     app.write_text(
-        "name: endpoint-replay\nservices:\n"
+        "name: endpoint-replay\nx-lando-plugins: [late]\nservices:\n"
         "  web: {type: edge, image: 'alpine:3', home: false, ports: ['17000:7000']}\n"
         "  peer: {type: compose, image: 'alpine:3'}\n"
     )
@@ -102,13 +185,26 @@ def worker_plan(cli: Shell) -> None:
     (cli.cwd / "release.txt").write_text("v4.1\n")
     cli.install(SDK / "resolver")
     cli.refuse("PluginCapabilityError", "plugin:plan", "--full")
+    cli.refuse("PluginCapabilityError", "plugin:plan", "--full", "--allow-file=release-web:release.txt")
+    layer = cli.cwd / ".lando.local.yml"
+    layer.write_text("x-unclaimed: true\n")
+    for projection in ("--full", "--contributions"):
+        cli.refuse("PluginDocumentError", "plugin:plan", projection, "--allow-file=release-web:release.txt")
+    layer.unlink()
+    cli.allow("@garden/release", "release.txt")
     plan = json.loads(cli.run("plugin:plan", "--full", "--allow-file=release-web:release.txt"))
     assert plan["services"]["web"]["environment"]["RELEASE"] == "v4.1"
     assert plan["routes"][0]["backend"]["port"] == 8080
+    first = cli.cwd
+    cli.cwd = first.parent / "second"
+    cli.cwd.mkdir()
+    shutil.copy(first / ".lando.yml", cli.cwd)
+    cli.approve("@garden/release")
+    cli.refuse("PluginCapabilityError", "plugin:plan", "--full", "--allow-file=release-web:release.txt")
 
 
 if __name__ == "__main__":
-    for check in (mail, inherited, postgres, worker_plan):
+    for check in (mail, inherited, postgres, worker_plan, resolver, activation):
         with tempfile.TemporaryDirectory() as tmp:
             check(Shell(Path(tmp), Path(sys.argv[1]).resolve(strict=True)))
             print(f"Installed plan {check.__name__} passed")
