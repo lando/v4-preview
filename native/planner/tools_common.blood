@@ -1,0 +1,287 @@
+namespace planner
+
+// Shared helpers for the tool service families.
+
+pub fn tools_common_claims() -> Vec<str> {
+    [
+        "healthcheck".clone(), "tls".clone(), "home".clone(), "extraArgs".clone(),
+    ]
+}
+
+pub fn tool_field_issue(name: str, field: str, message: str, remediation: str) -> Issue {
+    validation_issue(["services".clone(), name.clone(), field.clone()], message, remediation)
+}
+
+pub fn tool_env_issue(name: str, key: str, message: str, remediation: str) -> Issue {
+    validation_issue(
+        ["services".clone(), name.clone(), "environment".clone(), key.clone()],
+        message, remediation,
+    )
+}
+
+pub fn tool_env_text(config: ServiceConfig, key: str) -> Option<str> {
+    match config.environment.lookup(key) {
+        .Some(.Str { value }) => .Some(value.clone()),
+        _ => .None,
+    }
+}
+
+pub fn tool_env_present(config: ServiceConfig, key: str) -> bool {
+    config.environment.contains(key)
+}
+
+fn tool_obj_str(raw: std.json.Value, key: str) -> Option<str> {
+    match json_field(raw, key.clone()) {
+        .Some(.Str { value }) => .Some(value.clone()),
+        _ => .None,
+    }
+}
+
+pub fn tool_env_json(raw: std.json.Value) -> Option<plan.EnvironmentValue> {
+    match raw {
+        .Str { value } => .Some(.String { value: value.clone() }),
+        .Bool { value } => .Some(.String { value: if value { "true" } else { "false" } }),
+        .Number { value } => .Some(.String { value: value.text.clone() }),
+        .Object { .. } => {
+            let tag = tool_obj_str(raw.clone(), "_tag") ?? ""
+            if tag == "SecretRef" {
+                let .Some(reference) = tool_obj_str(raw.clone(), "reference") else { return .None }
+                return .Some(.SecretRef { value: plan.SecretRef { _tag: .SecretRef, reference } })
+            }
+            if tag == "BoundText" {
+                let .Some(.List { items }) = json_field(raw.clone(), "parts") else { return .None }
+                let parts = Vec.new<plan.BoundTextPart>()
+                for item in items.view_of() {
+                    match item {
+                        .Str { value } => parts.push(.String { value: value.clone() }),
+                        .Object { .. } => {
+                            let .Some(reference) = tool_obj_str(item.clone(), "reference") else { return .None }
+                            let encoding: plan.BoundTextReferenceEncoding = match tool_obj_str(item.clone(), "encoding") {
+                                .Some(name) => if name == "uri-component" { .UriComponent } else { .Raw },
+                                .None => .Raw,
+                            }
+                            parts.push(.BoundTextReference { value: plan.BoundTextReference { reference, encoding } })
+                        },
+                        _ => return .None,
+                    }
+                }
+                return .Some(.BoundText { value: plan.BoundText { _tag: .BoundText, parts } })
+            }
+            if tag == "RouteText" {
+                let .Some(.List { items }) = json_field(raw.clone(), "parts") else { return .None }
+                let parts = Vec.new<plan.RouteTextPart>()
+                for item in items.view_of() {
+                    match item {
+                        .Str { value } => parts.push(.String { value: value.clone() }),
+                        .Object { .. } => {
+                            let .Some(service) = tool_obj_str(item.clone(), "service") else { return .None }
+                            let member: Option<plan.RouteUrlPartMember> = match tool_obj_str(item.clone(), "member") {
+                                .Some(name) => if name == "hostname" { .Some(.Hostname) }
+                                    else if name == "origin" { .Some(.Origin) }
+                                    else if name == "publicPort" { .Some(.PublicPort) }
+                                    else if name == "scheme" { .Some(.Scheme) }
+                                    else { return .None },
+                                .None => .None,
+                            }
+                            let encoding: plan.RouteUrlPartEncoding = match tool_obj_str(item.clone(), "encoding") {
+                                .Some(name) => if name == "uri-component" { .UriComponent } else { .Raw },
+                                .None => .Raw,
+                            }
+                            parts.push(.RouteUrlPart { value: plan.RouteUrlPart { service, member, encoding } })
+                        },
+                        _ => return .None,
+                    }
+                }
+                return .Some(.RouteText { value: plan.RouteText { _tag: .RouteText, parts } })
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+pub fn tool_env_value(config: ServiceConfig, key: str, fallback: str) -> plan.EnvironmentValue {
+    match config.environment.lookup(key) {
+        .Some(raw) => tool_env_json(raw) ?? .String { value: fallback.clone() },
+        .None => .String { value: fallback.clone() },
+    }
+}
+
+pub fn tool_command_healthcheck(command: Vec<str>, start_period: f64) -> plan.HealthcheckPlan {
+    plan.HealthcheckPlan {
+        kind: .Command {
+            command: .Argv { value: command }, target: .None, url: .None, port: .None,
+        },
+        interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5,
+        start_period_seconds: .Some(start_period),
+    }
+}
+
+pub fn tool_tcp_healthcheck(port: plan.Port, start_period: f64, command: Option<Vec<str>>) -> plan.HealthcheckPlan {
+    plan.HealthcheckPlan {
+        kind: .Tcp {
+            dial: .Listener {
+                listener: plan.TcpListener { port, names: [], primary: false },
+                fallback_port: .None,
+            },
+            command: match command {
+                .Some(argv) => .Some(.Argv { value: argv }),
+                .None => .None,
+            },
+            url: .None,
+        },
+        interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5,
+        start_period_seconds: .Some(start_period),
+    }
+}
+
+pub fn tool_inline_mount(target: str, content: str) -> plan.MountPlan {
+    .Inline { value: plan.InlineMountPlan {
+        target, content, mode: 292, origin: .Some(.Service),
+    } }
+}
+
+fn tool_trim_slashes(text: str) -> str {
+    let start = 0u64
+    let end = text.len()
+    while start < end && text.byte(start) == 47 { start += 1 }
+    while end > start && text.byte(end - 1) == 47 { end -= 1 }
+    text[start..end].clone()
+}
+
+pub fn tool_mount_covers(parent: str, target: str) -> bool {
+    let cleaned = tool_trim_slashes(parent.clone())
+    if cleaned.is_empty() { return true }
+    let wanted = tool_trim_slashes(target.clone())
+    if wanted == cleaned { return true }
+    wanted.starts_with("${cleaned}/")
+}
+
+fn tool_authored_mount_targets(config: ServiceConfig) -> Vec<str> {
+    let targets = Vec.new<str>()
+    for raw in config.mounts.clone() {
+        match raw {
+            .Object { keys, values } => {
+                let ks = keys.view_of()
+                let vs = values.view_of()
+                for i in 0..ks.len() {
+                    if ks[i] == "target" {
+                        if vs[i] is .Str { value: text } { targets.push(text.clone()) }
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    targets
+}
+
+pub fn tool_author_mounts_over(draft: ServiceDraft, target: str) -> bool {
+    for mount_target in tool_authored_mount_targets(draft.config.clone()) {
+        if tool_mount_covers(mount_target, target.clone()) { return true }
+    }
+    match draft.config.app_mount.clone() {
+        .Some(.Object { keys, values }) => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            for i in 0..ks.len() {
+                if ks[i] == "target" {
+                    if vs[i] is .Str { value: text } {
+                        if tool_mount_covers(text.clone(), target.clone()) { return true }
+                    }
+                }
+            }
+        },
+        _ => {},
+    }
+    false
+}
+
+pub fn tool_add_inline_mount(mut draft: ServiceDraft, target: str, content: str) -> bool {
+    if tool_author_mounts_over(draft.clone(), target.clone()) { return false }
+    add_mount(mut draft, tool_inline_mount(target, content))
+    true
+}
+
+pub fn tool_disable_app_mount(mut draft: ServiceDraft) {
+    draft.config.app_mount = .None
+    draft.app_mount_target = .None
+}
+
+pub fn tool_enable_default_tls_cert(mut draft: ServiceDraft) {
+    match draft.config.tls.clone() {
+        .None => draft.config.tls = .Some(json_object([("cert".clone(), json_bool(true))])),
+        .Some(raw) => {
+            match raw {
+                .Object { keys, values } => {
+                    let ks = keys.view_of()
+                    let vs = values.view_of()
+                    let has_cert = false
+                    for i in 0..ks.len() {
+                        if ks[i] == "cert" { has_cert = true }
+                    }
+                    if !has_cert {
+                        let fields = Vec.new<(str, std.json.Value)>()
+                        for i in 0..ks.len() {
+                            if ks[i] == "cert" { continue }
+                            fields.push((ks[i].clone(), vs[i].clone()))
+                        }
+                        fields.push(("cert".clone(), json_bool(true)))
+                        draft.config.tls = .Some(json_object(fields))
+                    }
+                },
+                _ => {},
+            }
+        },
+    }
+}
+
+pub fn tool_parse_port_text(value: str) -> Option<u64> {
+    if value.is_empty() { return .None }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b < 48 || b > 57 { return .None }
+    }
+    let parsed = std.num.parse_u64(value.clone()) ?? 0u64
+    if parsed < 1 || parsed > 65535 { return .None }
+    .Some(parsed)
+}
+
+pub fn tool_parse_bind_port(address: str) -> Option<u64> {
+    let rest = if address.starts_with("0.0.0.0:") {
+        address["0.0.0.0:".len()..].clone()
+    } else if address.starts_with("[::]:") {
+        address["[::]:".len()..].clone()
+    } else if address.starts_with(":") {
+        address[1..].clone()
+    } else { return .None }
+    tool_parse_port_text(rest)
+}
+
+pub fn tool_json_literal_env(config: ServiceConfig, key: str) -> std.Result<Option<str>, Issue> {
+    match config.environment.lookup(key.clone()) {
+        .None => .Ok(.None),
+        .Some(.Str { value }) => .Ok(.Some(value.clone())),
+        .Some(_) => .Err(tool_env_issue("", key, "This setting requires literal text at plan time.", "Use a literal value rather than a secret binding.")),
+    }
+}
+
+pub fn tool_named_literal_env(name: str, config: ServiceConfig, key: str) -> std.Result<Option<str>, Issue> {
+    match config.environment.lookup(key.clone()) {
+        .None => .Ok(.None),
+        .Some(.Str { value }) => .Ok(.Some(value.clone())),
+        .Some(_) => .Err(tool_env_issue(name, key, "This setting requires literal text at plan time.", "Use a literal value rather than a secret binding.")),
+    }
+}
+
+pub fn tool_reject_extra_args(name: str, type_id: str, config: ServiceConfig, remediation: str) -> std.Result<(), Issue> {
+    if config.extra_args.len() == 0 { return .Ok(()) }
+    if config.command is .Some(_) || config.entrypoint is .Some(_) {
+        return .Err(tool_field_issue(name, "extraArgs",
+            "extraArgs cannot be combined with an authored command: or entrypoint:.",
+            "Put the flags in command: instead, or remove the process override to use extraArgs."))
+    }
+    .Err(tool_field_issue(name, "extraArgs",
+        "Service type ${type_id} has no launcher that accepts extraArgs in this configuration.",
+        remediation))
+}

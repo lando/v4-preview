@@ -136,6 +136,7 @@ pub struct ServiceDraft {
     pub extensions: Map<str, std.json.Value> = Map.new<str, std.json.Value>(),
     pub route_hostname_env_keys: Vec<str> = [],
     pub image_identity: ImageIdentity = ImageIdentity {},
+    pub custom_image: bool = false,
     pub provenance: Option<Map<str, std.json.Value>> = .None,
     pub tooling_tasks: Vec<ToolingTaskSpec> = [],
     pub launchers: Vec<LauncherSpec> = [],

@@ -178,6 +178,176 @@ struct HomeResult {
     mount: Option<plan.MountPlan>,
 }
 
+fn is_numeric_principal(value: str) -> bool {
+    if value.is_empty() { return false }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b < 48 || b > 57 { return false }
+    }
+    true
+}
+
+fn is_root_principal(value: str) -> bool {
+    value == "root" || value == "0"
+}
+
+fn volume_target_for(mount: plan.MountPlan) -> Option<(str, str, bool)> {
+    match mount {
+        .Volume { value } => .Some((value.target.clone(), value.store.clone(), value.read_only)),
+        _ => .None,
+    }
+}
+
+struct InitClaims {
+    pub shared: Vec<str>,
+    pub owners: Map<str, str>,
+}
+
+fn claim_owner(mut claims: InitClaims, target: str, owner: str) {
+    if claims.shared.contains(target.clone()) { return }
+    if claims.owners.contains(target.clone()) { return }
+    claims.owners.insert(target.clone(), owner.clone())
+}
+
+fn apply_mount_initializations(ctx: PlannerContext, draft: ServiceDraft, project_user: Option<plan.ServiceProjectUser>, home: plan.ServiceHomePlan, mounts: Vec<plan.MountPlan>) -> Vec<plan.MountPlan> {
+    let shared = Vec.new<str>()
+    for tree in draft.data_trees.clone() {
+        if tree.owner == "each-writer" { shared.push(tree.target.clone()) }
+    }
+    let claims = InitClaims { shared: shared.clone(), owners: Map.new<str, str>() }
+    let identity = draft.image_identity.clone()
+    let custom = draft.custom_image
+    // Explicit planned-user trees on the process planned user.
+    match draft.user {
+        .Some(planned) => {
+            let principal = user_principal(planned.clone())
+            if !is_root_principal(principal.clone()) {
+                for tree in draft.data_trees.clone() {
+                    if tree.owner != "planned-user" { continue }
+                    if shared.contains(tree.target.clone()) { continue }
+                    let seeded = tree.seeded_owners ?? []
+                    if !custom && seeded.contains(principal.clone()) { continue }
+                    if is_numeric_principal(principal.clone()) {
+                        claim_owner(mut claims, tree.target.clone(), planned.clone())
+                    } else if !custom && identity.homes.contains(principal.clone()) {
+                        claim_owner(mut claims, tree.target.clone(), principal.clone())
+                    }
+                }
+            }
+        },
+        .None => {},
+    }
+    // A catalog prepared home takes its persisted home volume.
+    let catalog_prepares = match home.clone() {
+        .Persisted { value } => value.user is .Some(_),
+        _ => false,
+    }
+    let home_target = ""
+    let home_store = ""
+    match home.clone() {
+        .Persisted { value } => {
+            home_target = value.target.clone()
+            home_store = value.store.clone()
+            if catalog_prepares && !custom {
+                let user = value.user ?? ""
+                let principal = user_principal(user.clone())
+                if identity.prepared_homes.contains(user.clone()) {
+                    if is_numeric_principal(principal.clone()) {
+                        claim_owner(mut claims, value.target.clone(), user.clone())
+                    } else if identity.homes.contains(principal.clone()) {
+                        claim_owner(mut claims, value.target.clone(), principal.clone())
+                    }
+                }
+            }
+        },
+        _ => {},
+    }
+    // The realized project user owns the volume trees it writes to.
+    match project_user.clone() {
+        .Some(user) => {
+            let owner = "${user.uid}:${user.gid}"
+            for mount in mounts.clone() {
+                let .Some((target, store, read_only)) = volume_target_for(mount) else { continue }
+                if read_only { continue }
+                if catalog_prepares && store == home_store.clone() { continue }
+                if shared.contains(target.clone()) { continue }
+                // Only derived mounts and cache stores are owned by the project user here.
+                let cache = false
+                for spec in draft.stores.clone() {
+                    if spec.name == store {
+                        if spec.kind is .Cache { cache = true }
+                    }
+                }
+                let derived = false
+                match mount.clone() {
+                    .Volume { value } => if value.origin is .Some(.Derived) { derived = true },
+                    _ => {},
+                }
+                if derived || cache {
+                    claim_owner(mut claims, target.clone(), owner.clone())
+                }
+            }
+        },
+        .None => {},
+    }
+    let updated = Vec.new<plan.MountPlan>()
+    for mount in mounts {
+        let .Some((target, store, read_only)) = volume_target_for(mount.clone()) else {
+            updated.push(mount.clone())
+            continue
+        }
+        if read_only {
+            updated.push(mount.clone())
+            continue
+        }
+        let initialization: Option<plan.VolumeRootInitialization> = .None
+        let set = false
+        if claims.shared.contains(target.clone()) {
+            initialization = .Some(.EachWriter { value: plan.VolumeRootInitializationEachWriter {} })
+            set = true
+        } else {
+            match claims.owners.lookup(target.clone()) {
+                .Some(owner) => {
+                    let mode: i64 = if target == home_target.clone() { 493 } else { 504 }
+                    initialization = .Some(.User { value: plan.VolumeRootInitializationUser {
+                        user: .Some(owner), mode, mount_parents: .None,
+                    } })
+                    set = true
+                },
+                .None => {},
+            }
+        }
+        if !set {
+            match mount.clone() {
+                .Volume { value } => {
+                    if value.origin is .Some(.Derived) && store != home_store.clone() {
+                        initialization = .Some(shadow_initialization())
+                        set = true
+                    } else {
+                        initialization = value.initialization.clone()
+                    }
+                },
+                _ => {},
+            }
+        }
+        if set {
+            match mount.clone() {
+                .Volume { value } => {
+                    updated.push(.Volume { value: plan.VolumeMountPlan {
+                        store: value.store.clone(), target: value.target.clone(), read_only: value.read_only,
+                        subpath: value.subpath.clone(), initialization, origin: value.origin.clone(),
+                    } })
+                },
+                _ => updated.push(mount.clone()),
+            }
+        } else {
+            updated.push(mount.clone())
+        }
+    }
+    let _ = ctx
+    updated
+}
+
 fn resolve_home(ctx: PlannerContext, draft: ServiceDraft, project_user: Option<plan.ServiceProjectUser>) -> HomeResult {
     if draft.config.home is .Some(.Bool { value: false }) {
         return HomeResult { home: .Disabled { value: plan.ServiceHomePlanDisabled {} }, mount: .None }
@@ -196,7 +366,7 @@ fn resolve_home(ctx: PlannerContext, draft: ServiceDraft, project_user: Option<p
         .None => if identity.default_user.is_empty() { .None } else { .Some(identity.default_user.clone()) },
     }
     if identity.default_user.is_empty() && identity.homes.len() == 0 {
-        if draft.config.image is .Some(_) {
+        if draft.custom_image || draft.config.image is .Some(_) {
             return HomeResult {
                 home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .CustomImage, user: .None } },
                 mount: .None,

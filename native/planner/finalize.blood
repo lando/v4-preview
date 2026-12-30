@@ -135,6 +135,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         env_text(mut draft, "GIT_CONFIG_KEY_${index}", "safe.directory")
         env_text(mut draft, "GIT_CONFIG_VALUE_${index}", app.target.clone())
     }
+    let mounts = apply_mount_initializations(ctx.clone(), draft.clone(), project.project_user.clone(), home.home.clone(), mounts)
     let environment = draft.environment.clone()
     let steps = Vec.new<BuildStepSpec>()
     for step in draft.build_steps.clone() { steps.push(step.clone()) }
