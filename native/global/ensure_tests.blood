@@ -3,14 +3,19 @@ namespace globalapp
 /// The reference's plan of the global app with every service enabled.
 priv fn reference_plan() -> LoadedGlobal needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, std.NotFound, plan.DecodeError } {
     let text = std.sys.Fs.read_text("global/fixtures/default/reference.json")?
-    LoadedGlobal { plan: plan.decode(std.json.Value.parse(text)?.get("plan")?.encode())?, remedies: Map.new<str, str>() }
+    let planned = plan.decode(std.json.Value.parse(text)?.get("plan")?.encode())?
+    let document = landofile.LoadScoped { root: planned.root.clone(), entry_file: "${planned.root}/.lando.yml", document: .Null }
+    LoadedGlobal { plan: planned.clone(), project: trust.ProjectInput { document, plan: planned }, remedies: Map.new<str, str>() }
 }
 
 priv fn test_context(root: str) -> EnsureRuntimeContext needs { std.sys.Fs, std.sys.Env } {
     let paths = state.paths_for(state.Roots {
         user_data_root: "$root/data", user_conf_root: "$root/conf", user_cache_root: "$root/cache", system_plugin_root: "$root/plugins",
     }, state.current_host())
-    runtime_ensure_context(paths, state.Env.from_process(), "4.0.0-test")
+    let ctx = runtime_ensure_context(paths, state.Env.from_process(), "4.0.0-test")
+    // The SSH agent's generated service depends on whether the user has keys.
+    ctx.home = root.clone()
+    ctx
 }
 
 test "a selection brings what it depends on, in plan order, and names what is missing" {
@@ -112,4 +117,21 @@ test "a refused router port is not asked for again" {
     // The same answer teaches nothing new, so the caller stops.
     assert !refuse_ports(denied, ports, lists, mut refused)
     assert !refuse_ports(.Http { operation: "image.pull", status: 500, body: "listen tcp 127.0.0.1:8443: bind: address already in use" }, ports, lists, mut refused)
+}
+
+test "a generated service needs no approval until the user's Landofile changes it" {
+    provide { std.sys.Host, state.StateHost } {
+        let dir = router.create_temp_dir("global-approval-")?
+        defer router.remove_temp_dir(dir)
+        let ctx = test_context(dir.path)
+        require_global_approval(ctx, load_global(ctx)?)?
+        let file = "${ctx.paths.global_app_root}/.lando.yml"
+        std.sys.write_text(file, "services:\n  ssh-agent:\n    environment:\n      EXTRA: \"1\"\n")?
+        let refused = try require_global_approval(ctx, load_global(ctx)?)
+        assert refused is .Err(error) && error.tag == "HostApprovalRequiredError" && error.approval is .Some(asked) &&
+            asked.items.len() == 1 && asked.items[0].detail[0].starts_with("Let service ssh-agent read and change ")
+        std.sys.write_text(file, "events:\n  pre-start:\n    - echo hi\n")?
+        let unported_events = try require_global_approval(ctx, load_global(ctx)?)
+        assert unported_events is .Err(error) && error.tag == "NativeUnsupportedError"
+    }
 }

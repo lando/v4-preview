@@ -40,6 +40,10 @@ pub struct GlobalError {
     pub available: Vec<str> = [],
     pub service: str = "",
     pub exit_code: Option<i64> = .None,
+    /// What the global app asks for that the user has not allowed.
+    pub approval: Option<trust.HostApprovalRequired> = .None,
+    /// Further members of the structured error.
+    pub details: Vec<state.Field> = [],
 }
 
 pub fn error_from_issue(issue: planner.Issue) -> GlobalError {
@@ -132,6 +136,7 @@ pub fn error_json(err: GlobalError) -> str {
     if !err.cause_json.is_empty() {
         out.push(",\"cause\":${err.cause_json.clone()}")
     }
+    for field in err.details { out.push(",${std.json.encode(field.key)}:${state.encode_json(field.value)}") }
     out.push("}")
     out
 }
@@ -255,6 +260,26 @@ fn json_object_from_map(services: Map<str, std.json.Value>, sort: bool) -> std.j
 pub struct GlobalPlanData {
     pub plan_json: str,
     pub document: std.json.Value,
+    /// What was planned: the Landofile as loaded, with only the services that can run.
+    pub scoped: landofile.LoadScoped,
+    /// Services the user's Landofile leaves exactly as Lando generated them.
+    pub generated: Vec<str>,
+}
+
+/// The services of `scoped` that are what Lando wrote to `dist`, down to every value.
+fn generated_services(scoped: landofile.LoadScoped, dist: str, written: Map<str, std.json.Value>, planned: Map<str, std.json.Value>) -> Vec<str> {
+    let same = Vec.new<str>()
+    for name in planned.keys_view() {
+        let (Option.Some(mine), Option.Some(found)) = (written.lookup(name), planned.lookup(name)) else { continue }
+        let (Option.Some(a), Option.Some(b)) = (state.parse_json(mine.encode()), state.parse_json(found.encode())) else { continue }
+        if !state.json_eq(a, b) { continue }
+        let foreign = scoped.origins.entries.any { entry =>
+            entry.path.len() >= 2 && entry.path[0] is .Key("services") && entry.path[1] is .Key(service) && service == name &&
+                (entry.value.file != dist || entry.key.file != dist)
+        }
+        if !foreign { same.push(name.clone()) }
+    }
+    same
 }
 
 pub fn build_global_plan(input: PlanRequestInput) -> std.Result<GlobalPlanData, GlobalError>
@@ -299,7 +324,10 @@ pub fn build_global_plan(input: PlanRequestInput) -> std.Result<GlobalPlanData, 
     match planner.resolve_plan(scoped, input.host.clone(), config) {
         .Ok(admitted) => {
             let plan_json = plan.encode(plan.ExecutablePlan.desired(admitted))
-            .Ok(GlobalPlanData { plan_json, document: effective_doc })
+            .Ok(GlobalPlanData {
+                plan_json, document: effective_doc, scoped,
+                generated: generated_services(loaded, "${input.root}/.lando.dist.yml", resolved.composable, effective.services),
+            })
         },
         .Err(issue) => .Err(error_from_issue(issue)),
     }

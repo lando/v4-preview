@@ -39,6 +39,8 @@ test "an occupied preferred port falls back, is recorded, and stays while the ro
         refused.insert(b, "permission-denied")
         let none = try acquired(paths, lists, [], refused)
         assert none is .Err(error) && error.tag == "RouterPortsExhausted"
+        assert none is .Err(error) && state.encode_json(.Obj(error.details)).ends_with(
+            "\"exhausted\":\"http\",\"portReasons\":[{\"port\":$a,\"scheme\":\"http\",\"reason\":\"occupied\",\"hostBind\":\"occupied\"},{\"port\":$b,\"scheme\":\"http\",\"reason\":\"engine-refused\",\"engineVerdict\":\"permission-denied\"}]}")
     }
 }
 

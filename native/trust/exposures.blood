@@ -152,6 +152,7 @@ fn collect_exposures(input: ProjectInput, source: state.Json, facts: ObservedFac
         }
     }
     for name in input.plan.services.keys_view() {
+        if input.generated.contains(name) { continue }
         let .Some(service) = input.plan.services.get_view(name) else { continue }
         let authored = source.get_path(["services", name.clone()]) ?? state.Json.Null
         security(input, authored, name, mut out)

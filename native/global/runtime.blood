@@ -108,7 +108,7 @@ pub fn unported(feature: str) -> GlobalError {
 }
 
 fn router_error(error: router.PortError) -> GlobalError {
-    GlobalError { tag: error.tag.clone(), message: error.message.clone(), remediation: error.remediation.clone() }
+    GlobalError { tag: error.tag.clone(), message: error.message.clone(), remediation: error.remediation.clone(), details: error.details.clone() }
 }
 
 // --- Lock and engine --------------------------------------------------------------
@@ -188,6 +188,7 @@ fn engine_reason(body: str) -> str {
 
 pub struct LoadedGlobal {
     pub plan: plan.AppPlan,
+    pub project: trust.ProjectInput,
     /// What to do about each contributed service the plan does not have.
     pub remedies: Map<str, str>,
 }
@@ -210,7 +211,34 @@ pub fn load_global(ctx: EnsureRuntimeContext) -> LoadedGlobal
             remediation: "Fix the global app configuration, then retry.", operation: "plan",
         },
     }
-    LoadedGlobal { plan: decoded, remedies: missing_remedies(ctx) }
+    LoadedGlobal { plan: decoded.clone(), project: trust.ProjectInput { document: data.scoped.clone(), plan: decoded, generated: data.generated.clone() }, remedies: missing_remedies(ctx) }
+}
+
+/// Refuse what the user's own global Landofile asks of this computer, unless the
+/// user allowed exactly that. What Lando generates needs no approval.
+fn require_global_approval(ctx: EnsureRuntimeContext, loaded: LoadedGlobal)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } fails { GlobalError } {
+    if landofile.object_get(loaded.project.document.document, "events") is .Some(events) && !(events is .Null) {
+        fail unported("The global Landofile setting events")
+    }
+    let root = match trust.observe_project_root(ctx.paths.global_app_root) { .Ok(value) => value, .Err(refusal) => fail approval_error(refusal) }
+    let facts = match trust.observe_project(root, loaded.project) { .Ok(value) => value, .Err(refusal) => fail approval_error(refusal) }
+    let found = trust.discover_project(loaded.project, facts, .Activation { events: [] })
+    let request = match trust.discovered_request(facts, found, .NonInteractive) { .Ok(value) => value, .Err(refusal) => fail approval_error(refusal) }
+    if trust.check_project(ctx.paths, request) is .Refused(refusal) { fail approval_error(refusal) }
+}
+
+fn approval_error(refusal: trust.Refusal) -> GlobalError {
+    match refusal {
+        .Project(error) => GlobalError {
+            tag: "HostApprovalRequiredError", message: error.message.clone(), remediation: error.remediation.clone(), approval: .Some(error.clone()),
+        },
+        .PluginStore(error) => GlobalError { tag: "StateStoreError", message: error.message.clone(), remediation: error.remediation.clone() },
+        .WrongRecordKind | .ChangedPlugin => GlobalError {
+            tag: "GlobalAppError", message: "Lando could not check what the global app may do on this computer.",
+            remediation: "Run `lando app:trust` in the global app's folder to review it, then retry.",
+        },
+    }
 }
 
 fn missing_remedies(ctx: EnsureRuntimeContext) -> Map<str, str> needs { std.sys.Fs } {

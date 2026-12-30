@@ -23,6 +23,8 @@ pub struct PortError {
     pub tag: str,
     pub message: str,
     pub remediation: str,
+    /// What this kind of error adds to its structured output.
+    pub details: Vec<state.Field> = [],
 }
 
 /// Why the engine would not publish some of the router's ports.
@@ -143,10 +145,9 @@ pub fn acquire_ports(held: state.RouterMutation, paths: RoutePaths, lists: PortL
     let previous = read_acquisition(paths)?
     let applied: Option<state.Json> = .None
     let helper = false
-    if previous is .Some(value) {
+    if previous is .Some(value) && recorded_ports(value) is .Some(ports) {
         applied = value.get("appliedFingerprint")
         helper = value.get("helperInstalled") == .Some(.Bool(true))
-        let ports = recorded_ports(value) ?? fail exhausted_ports(lists)
         // An installed port helper forwards to exactly these ports, so nothing else would answer.
         if at_text(value, ["mode"]) == .Some("socket-helper") { return ports }
         if still_wanted(value, ports, lists) && serving.contains(ports.http) && serving.contains(ports.https) {
@@ -165,7 +166,12 @@ pub fn acquire_ports(held: state.RouterMutation, paths: RoutePaths, lists: PortL
         for second in https { if second != first { pair = .Some((first, second)); break } }
         if pair.is_some() { break }
     }
-    let (http_port, https_port) = pair ?? fail exhausted_ports(lists)
+    let (http_port, https_port) = pair ?? {
+        let short = if !http.is_empty() { "https" } else if !https.is_empty() { "http" } else { "both" }
+        let why = if short == "https" { [] } else { probe.failures("http", lists.http, refused) }
+        if short != "http" { for row in probe.failures("https", lists.https, refused) { why.push(row.clone()) } }
+        fail exhausted_ports(lists, short, why)
+    }
     let reasons = Vec.new<state.Field>()
     let engine = Vec.new<state.Field>()
     for (key, preferred, chosen) in [("http", lists.http[0], http_port), ("https", lists.https[0], https_port)] {
@@ -191,11 +197,36 @@ pub fn acquire_ports(held: state.RouterMutation, paths: RoutePaths, lists: PortL
     }
 }
 
-fn exhausted_ports(lists: PortLists) -> PortError {
+/// Every port of `scheme` that was tried and why it cannot be used. The engine's
+/// refusal counts before what this host says.
+fn PortProbe.failures(mut probe: PortProbe, scheme: str, ports: Vec<u64>, by_engine: Map<u64, str>) -> Vec<state.Json> needs { std.sys.Net } {
+    let rows = Vec.new<state.Json>()
+    for port in ports {
+        let engine = by_engine.lookup(port)
+        let host = if engine.is_some() { bind_refusal(probe.address, port) } else { probe.refusal(port) }
+        let row: Vec<state.Field> = [
+            state.Field { key: "port", value: .Num("$port") }, state.Field { key: "scheme", value: .Str(scheme.clone()) },
+            state.Field { key: "reason", value: .Str(if engine.is_some() { "engine-refused" } else if host.is_empty() { "unknown" } else { host.clone() }) },
+        ]
+        if !host.is_empty() && host != "unknown" { row.push(state.Field { key: "hostBind", value: .Str(host) }) }
+        if engine is .Some(verdict) { row.push(state.Field { key: "engineVerdict", value: .Str(verdict.clone()) }) }
+        rows.push(.Obj(row))
+    }
+    rows
+}
+
+fn exhausted_ports(lists: PortLists, exhausted: str, reasons: Vec<state.Json>) -> PortError {
     PortError {
         tag: "RouterPortsExhausted",
-        message: "No free host port remained on the router try list. HTTP ports tried: ${std.text.join(["$port" for port in lists.http], ", ")}. HTTPS ports tried: ${std.text.join(["$port" for port in lists.https], ", ")}.",
+        message: "No free host port remained on the router try list.",
         remediation: "Set router.httpPort, router.httpsPort, or router.httpFallbacks / router.httpsFallbacks to unused host ports.",
+        details: [
+            state.Field { key: "proxyId", value: .Str("traefik") }, state.Field { key: "bindAddress", value: .Str(lists.bind_address.clone()) },
+            state.Field { key: "httpTried", value: .List([state.Json.Num("$port") for port in lists.http]) },
+            state.Field { key: "httpsTried", value: .List([state.Json.Num("$port") for port in lists.https]) },
+            state.Field { key: "exhausted", value: .Str(exhausted.clone()) },
+            state.Field { key: "portReasons", value: .List(reasons.clone()) },
+        ],
     }
 }
 

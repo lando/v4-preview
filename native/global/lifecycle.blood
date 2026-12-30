@@ -162,7 +162,7 @@ pub fn start_global_app(ctx: EnsureRuntimeContext, requested: Vec<str>, preloade
         },
     }
     let loaded = match prior_record.clone() {
-        .Some(record) => LoadedGlobal { plan: adopt_prior_artifacts(loaded.plan.clone(), record), remedies: loaded.remedies.clone() },
+        .Some(record) => LoadedGlobal { plan: adopt_prior_artifacts(loaded.plan.clone(), record), ..loaded.clone() },
         .None => loaded,
     }
     let selected = if requested.is_empty() {

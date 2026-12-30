@@ -3,6 +3,9 @@ namespace trust
 pub struct ProjectInput {
     pub document: landofile.LoadScoped
     pub plan: plan.AppPlan
+    /// Services that are exactly what Lando itself writes for the global app.
+    /// The user allowed those by installing Lando.
+    pub generated: Vec<str> = []
 }
 
 pub struct ObservedFacts {
