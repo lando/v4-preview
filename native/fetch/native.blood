@@ -19,6 +19,7 @@ priv extern service Bridge {
     fn hash_update(h: Hash, bytes: [u8]) -> i32 = "lando_fetch_hash_update"
     fn hash_finish(h: Hash, mut out: [u8]) -> i32 = "lando_fetch_hash_finish"
     fn hash_free(h: Hash) = "lando_fetch_hash_free"
+    fn checksum(bits: u32, bytes: [u8], mut out: [u8]) -> i32 = "lando_fetch_checksum"
 }
 
 pub bundle Native = { Bridge, http1.Native, X509 }
@@ -27,4 +28,36 @@ priv fn digest(h: Hash) -> str needs { Bridge } fails { Failure } {
     let bytes = [0u8; 32]
     if Bridge.hash_finish(h, mut bytes) != 0 { fail .Persist }
     std.enc.hex_32(bytes)
+}
+
+pub linear struct Sha256 { priv hash: Hash }
+
+pub fn sha256_start() -> Sha256 needs { Native } fails { Failure } {
+    Sha256 { hash: Bridge.hash_new() ?? fail .Persist }
+}
+
+pub fn sha256_update(mut state: Sha256, bytes: [u8]) needs { Native } fails { Failure } {
+    if Bridge.hash_update(state.hash, bytes) != 0 { fail .Persist }
+}
+
+pub fn sha256_close(move state: Sha256) needs { Native } {
+    let Sha256 { hash } = state
+    Bridge.hash_free(hash)
+}
+
+pub fn sha256_finish(mut state: Sha256) -> str needs { Native } fails { Failure } {
+    digest(state.hash)?
+}
+
+@derive(Copy, Eq)
+pub enum Digest { LegacySha1, Sha224, Sha256, Sha384, Sha512 }
+
+pub fn checksum(algorithm: Digest, bytes: [u8]) -> std.bytes.Bytes needs { Native } fails { Failure } {
+    let bits = match algorithm {
+        .LegacySha1 => 160u32, .Sha224 => 224, .Sha256 => 256, .Sha384 => 384, .Sha512 => 512,
+    }
+    let size = bits.to_u64() / 8
+    let out = std.bytes.Bytes.zeroed(size)
+    if Bridge.checksum(bits, bytes, mut out.slice_mut(0, size)) != 0 { fail .Persist }
+    out
 }

@@ -20,6 +20,14 @@ hex. `deadline_ms` is a relative total budget (0 means none). A nonnegative
 Verification checks every presented chain against configured revocations.
 `proxy: .None` reads the environment; `.Some(Proxy {})` is explicitly direct.
 
+`fetch.stream` calls the sink first with response headers and zero bytes,
+then with decoded body chunks. Only a successful return proves completion.
+POST takes an in-memory byte vector. Decoding supports identity, gzip and
+zstd; other or stacked codings fail with `Encoding`. Proxy URLs must use
+HTTP, including the CONNECT proxy for HTTPS. Socket waits and download
+backoff observe cancellation and deadlines; synchronous DNS cannot be
+interrupted while the resolver is running.
+
 ## Router contract
 
 `needs { fetch.CertificateCrypto }`, wired with
@@ -106,8 +114,8 @@ Only Linux x64 linked and ran. Foreign objects do not qualify a release.
 
 Linux x64 Blood 0.0.26 release builds of `lando.main -o dist/lando` in a
 disposable copy, with the original CLI retained in all three. Measured
-3,629,400 bytes unchanged, 4,954,248 with a reachable `Downloader.download`
-call, and 4,985,848 with the certificate service as well (+31,600). The
+3,629,400 bytes unchanged, 4,954,616 with a reachable `Downloader.download`
+call, and 4,986,216 with the certificate service as well (+31,600). The
 second measurement includes HTTP, decoding, socket and root discovery
 code, not just the TLS library. Only the third binary contained the
 certificate writer's date format and subject strings. The ordinary CLI
@@ -130,3 +138,10 @@ denials. The fetch consumer emitted IR and Clang compiled all shards for
 both architectures on each OS (54 per Linux target, 47 per Darwin and
 Windows target). The discovery observations above are from those builds;
 only Linux x64 was executed.
+
+The release `fetch_probe.main` downloader (system roots plus the local CA)
+peaked at 4,436 KiB RSS on both TLS 1.2 and 1.3 in `/usr/bin/time` for
+100,000,000 bytes over loopback, including hashing, sync and publication.
+From `native`, `python3 -B -m fetch.test` runs the local TLS suite.
+`python3 -B -m fetch.interop` additionally compares decoded sizes and
+failure tags with the TypeScript downloader on the same loopback peers.

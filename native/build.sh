@@ -13,7 +13,5 @@ cp "$toolchain"/{LICENSE,THIRD-PARTY-NOTICES.md,UNICODE-LICENSE.txt} dist/licens
 mkdir -p dist/licenses/mbedtls
 cp .local/fetch/LICENSE dist/licenses/mbedtls/
 cp .local/fetch/tf-psa-crypto/LICENSE dist/licenses/mbedtls/TF-PSA-Crypto-LICENSE
-if [[ $(uname -s) == Linux ]]; then
-    python3 -c 'from doctor_source import install_doctor_notice; from pathlib import Path; install_doctor_notice(Path.cwd(), Path("dist/licenses/llhttp"))'
-fi
+python3 -c 'from doctor_source import install_doctor_notice; from pathlib import Path; install_doctor_notice(Path.cwd(), Path("dist/licenses/llhttp"))'
 wc -c dist/lando
