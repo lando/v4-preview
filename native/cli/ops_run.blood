@@ -44,6 +44,9 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
     for name in unported_flags(id) {
         if is_set(input, name) { return not_ported(id, "--$name", inv) }
     }
+    if (id == "app:info" || id == "apps:list") && !input.positionals.is_empty() {
+        return argument_error(id, if id == "app:info" { "info" } else { "list" }, input.positionals[0], inv)
+    }
     if id != "app:exec" && !input.positionals.is_empty() { return not_ported(id, "An argument", inv) }
     let request = ops.Request {
         version: version(), consent: approval_consent(inv),

@@ -90,3 +90,40 @@ pub fn stop_workers(app: state.AppRef, data_root: str, cleanup: WorkerCleanup)
     }
     if failure is .Some(error) { fail error }
 }
+
+priv fn stop_recorded_worker(data: str, name: str)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net,
+        std.sys.Poll, state.StateHost } fails { WorkerError } {
+    let directory = "$data/run/$name"
+    let mode = entry_mode(directory)? ?? return
+    if (mode & 0xf000) != 0x4000 { return }
+    if (mode & 0o022) != 0 { fail .UnsafeState }
+    let obj = read_worker_json(directory)? ?? return
+    let app = state.AppRef {
+        id: json_string(obj, "appId") ?? fail .Identity,
+        root: json_string(obj, "appRoot") ?? fail .Identity,
+    }
+    let feature = if name.ends_with("-ssh-agent") { overlays.Feature.Ssh }
+        else if name.ends_with("-gpg-agent") { overlays.Feature.Gpg } else { overlays.Feature.Proxy }
+    let site = WorkerSite { app, data: data.clone(), feature }
+    if site.directory() != directory { fail .Identity }
+    // The read above only locates the owner. Re-read and verify under its lock.
+    stop_one(site, .Stop, .None)?
+}
+
+/// Poweroff holds the installation lock. Even a start that never published
+/// an applied plan can have left a worker. Preserve mounts for stopped apps.
+pub fn stop_all_workers(data_root: str)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net,
+        std.sys.Poll, state.StateHost } fails { WorkerError } {
+    if !data_root.starts_with("/") { fail .UnsafeState }
+    let directory = "$data_root/run"
+    if !worker_dir(directory, 0o700, false)? { return }
+    let .Ok(names) = list_directory(directory) else { fail .UnsafeState }
+    let failure: Option<WorkerError> = .None
+    for name in names {
+        if name == "tunnels" { continue }
+        if (try stop_recorded_worker(data_root, name)) is .Err(error) { failure = .Some(error) }
+    }
+    if failure is .Some(error) { fail error }
+}

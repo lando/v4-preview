@@ -67,6 +67,10 @@ priv fn ssh_answers(path: str) -> bool needs { std.sys.Unix, std.sys.Net, std.sy
     (probe_socket(path, .Ssh) ?? .Failed) is .Ready
 }
 
+pub fn managed_ssh_ready(data_root: str) -> bool needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    ssh_answers(std.path.join(data_root, "ssh/ssh-agent.sock"))
+}
+
 priv fn restricted_gpg(path: str) needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.os.Libc }
     fails { overlays.Error } {
     let missing = overlays.Error.Unavailable { feature: .Gpg, reason: "socket-missing" }
