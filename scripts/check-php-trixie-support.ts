@@ -15,6 +15,7 @@ import {
   PHP_VIA_MODES,
   type PhpVia,
   type SupportedPhpVersion,
+  phpImageFor,
 } from "../plugins/service-lando/src/services/default-images.ts";
 import { PHP_DB_CLIENT_VERSIONS } from "../plugins/service-lando/src/services/php-db-client.ts";
 import { phpDbClientBuildStepsForSources } from "../plugins/service-lando/src/services/php-db-client-sources.ts";
@@ -37,8 +38,10 @@ const DB_PASSWORD = "lando-trixie";
 const MAILPIT_IMAGE = "axllent/mailpit:v1.30.1";
 const MAILPIT_API_PORT = 18025;
 
-const trixieImage = (php: SupportedPhpVersion, via: PhpVia): string =>
-  process.env.LANDO_PHP_IMAGE ?? trixieImage(php, via);
+const trixieImage = (php: SupportedPhpVersion, via: PhpVia): string => {
+  const override = process.env.LANDO_PHP_IMAGE;
+  return override === undefined || override === "" ? phpImageFor(php, via, "trixie") : override;
+};
 
 const platformDockerArgs = (): ReadonlyArray<string> => {
   const platform = process.env.LANDO_PHP_DOCKER_PLATFORM;
@@ -170,10 +173,10 @@ const usesVendorBookworm = (install: ClientInstall): boolean =>
   (install.family === "mysql" && install.version === "8.0");
 
 const connectShell = (install: ClientInstall): string => {
-  const isolation = usesVendorBookworm(install) ? `${bookwormIsolationShell(install.family)}\n` : "";
   if (install.family === "postgres") {
-    return `${isolation}PGPASSWORD="$LANDO_DB_PASSWORD" psql -h "$LANDO_DB_HOST" -U postgres -c 'SELECT version(); SELECT 1 AS ok;'`;
+    return `PGPASSWORD="$LANDO_DB_PASSWORD" psql -h "$LANDO_DB_HOST" -U postgres -c 'SELECT version(); SELECT 1 AS ok;'`;
   }
+  const isolation = usesVendorBookworm(install) ? `${bookwormIsolationShell(install.family)}\n` : "";
   if (install.family === "mysql") {
     return `${isolation}mysql --ssl-mode=DISABLED -h "$LANDO_DB_HOST" -uroot -p"$LANDO_DB_PASSWORD" -e 'SELECT VERSION(); SELECT 1 AS ok;'`;
   }
@@ -246,7 +249,7 @@ test "$(dpkg-query -W -f='\${Version}' libc-client2007e)" = "$expected"
 const run = async (
   command: ReadonlyArray<string>,
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> => {
-  const child = Bun.spawn(command, { stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([...command], { stdout: "pipe", stderr: "pipe" });
   const [exitCode, stdout, stderr] = await Promise.all([
     child.exited,
     new Response(child.stdout).text(),
