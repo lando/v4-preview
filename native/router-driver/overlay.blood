@@ -19,7 +19,7 @@ priv struct OverlayCase {
 
 // Plan bytes are for the differential runner's private pipe, never a terminal.
 fn overlay_case(action: str) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll,
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Poll,
         std.sys.Clock, std.sys.Random, state.StateHost } {
     if std.sys.Stdio.is_tty(1) { return 2 }
     let input = std.sys.Stdio.read_all_bytes(16_777_216) ?? return 2

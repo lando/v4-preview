@@ -6,7 +6,7 @@ const REDACTED: str = "[redacted]"
 
 /// The app as it runs now. `services` limits the rows; empty means all.
 pub fn info(request: Request, services: Vec<str>) -> InfoResult
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix,
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector,
         router.RouteProof, state.StateHost }
     fails { Failure } {
     let session = open_session(request, "app:info", false)?

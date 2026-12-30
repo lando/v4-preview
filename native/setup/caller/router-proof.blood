@@ -1,7 +1,7 @@
 namespace setupcaller
 
 layer RouterFixture(paths: state.Paths, hop: socket_proxy.PortState): socket_proxy.Host
-    needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process } {
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Process } {
     fn inspect(request: socket_proxy.Request) -> socket_proxy.Snapshot fails { socket_proxy.Failure } {
         let observed = provide { socket_proxy.LinuxHost(paths) } { socket_proxy.Host.inspect(request)? }
         let ports = Map.new<u16, socket_proxy.PortState>()
@@ -31,8 +31,8 @@ layer PrintCommand: socket_proxy.Runner needs { std.sys.Stdio } {
 }
 
 fn verify_router_launch(paths: state.Paths)
-    -> u8 needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Stdio, std.sys.Env,
-        std.sys.Clock, std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
+    -> u8 needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Env,
+        std.sys.Clock, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
     let .Ok(root) = try socket_proxy.canonical_root(paths.roots.user_data_root) else { return 1 }
     let .Ok(user) = try socket_proxy.effective_account() else { return 1 }
     let request = socket_proxy.Request { root, user }

@@ -307,7 +307,7 @@ fn info_service_json(
 }
 
 pub fn global_info_data(ctx: EnsureRuntimeContext, requested: Vec<str>) -> std.Result<GlobalInfoData, GlobalError>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let materialized = match try std.sys.Fs.exists("${ctx.paths.global_app_root}/.lando.dist.yml") {
         .Ok(value) => value,
         .Err(_) => false,

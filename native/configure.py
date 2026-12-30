@@ -168,7 +168,7 @@ with open("cli/catalog.blood", "w") as out:
 RESERVED = {
     "meta:version", "help", "meta:completion", "__internal:complete", "experimental:config:fold",
     "app:config", "app:config:validate", "app:config:lint", "app:trust", "meta:recipes:list", "meta:recipes:describe", "meta:templates:describe", "apps:create", "apps:init",
-    "app:start", "app:stop", "app:restart", "app:destroy", "app:info", "app:exec", "apps:list",
+    "app:start", "app:stop", "app:restart", "app:rebuild", "app:destroy", "app:info", "app:exec", "apps:list",
 }
 
 
@@ -214,7 +214,7 @@ def write_handlers():
         print("namespace lando\n", file=out)
         print("""fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs {
     EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
-    std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, std.sys.Stdio, acquire.Sources, state.StateHost, fetch.CertificateCrypto } {""", file=out)
+    engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, std.sys.Stdio, acquire.Sources, state.StateHost, fetch.CertificateCrypto } {""", file=out)
         for command_id, call in rows:
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
         print("    .None\n}\n", file=out)

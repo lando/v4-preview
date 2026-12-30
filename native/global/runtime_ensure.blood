@@ -378,7 +378,7 @@ fn prepare_certificate_mounts(plan_value: plan.AppPlan, ctx: EnsureRuntimeContex
 }
 
 pub fn apply_global_plan(plan_value: plan.AppPlan, ctx: EnsureRuntimeContext) -> std.Result<provider_runtime.ApplyOutcome, GlobalError>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, provider_runtime.ImageProgress, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let plan_value = match prepare_certificate_mounts(plan_value, ctx.clone()) {
         .Ok(value) => value,
         .Err(error) => return .Err(error),
@@ -415,11 +415,11 @@ pub fn apply_global_plan(plan_value: plan.AppPlan, ctx: EnsureRuntimeContext) ->
             .Ok(value) => value,
             .Err(error) => return std.Result.Err(provider_failure(error)),
         }
-        let prepared = match try provider_runtime.prepare(engine, lock, admitted, token.clone()) {
+        let prepared = match try provider_runtime.prepare(engine, lock, admitted, [], token.clone(), .None) {
             .Ok(value) => value,
             .Err(error) => return std.Result.Err(provider_failure(error)),
         }
-        let outcome = match try provider_runtime.apply(engine, lock, prepared, token) {
+        let outcome = match try provider_runtime.apply(lock, prepared, token) {
             .Ok(value) => value,
             .Err(error) => return std.Result.Err(provider_failure(error)),
         }
@@ -436,7 +436,7 @@ pub fn ensure_global_services_local(
     requested: Vec<str>,
     ctx: EnsureRuntimeContext,
 ) -> std.Result<EnsureOutcome, GlobalError>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, provider_runtime.ImageProgress, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let consumer = consumer_from_plan(plan_value)
     let ids = if requested.is_empty() { consumer.required.clone() } else { requested.clone() }
     if ids.len() == 0 {

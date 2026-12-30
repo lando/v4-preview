@@ -94,7 +94,7 @@ pub struct GlobalStatusData {
 }
 
 pub fn global_status_data(paths: state.Paths, env: state.Env, selected: Vec<str>) -> std.Result<GlobalStatusData, GlobalError>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let policy_path = "${paths.roots.user_conf_root}/global.config.yml"
     let policy: Option<GlobalPolicy> = match read_policy(policy_path) {
         .Ok(value) => .Some(value),

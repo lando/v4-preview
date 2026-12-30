@@ -85,7 +85,7 @@ fn global_list(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys
     global_result(id, inv, payload, text, ["revision".clone(), "diagnostics".clone(), "services".clone(), "retainedPolicies".clone()])
 }
 
-fn global_status(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+fn global_status(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let id = "meta:global:status"
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
@@ -102,7 +102,7 @@ fn global_status(inv: Invocation) -> support.Response needs { std.sys.Env, std.s
     global_result(id, inv, data.json.clone(), data.text.clone(), ["app".clone(), "materialized".clone(), "revision".clone(), "policyState".clone(), "runtimeState".clone(), "services".clone(), "pending".clone(), "diagnostics".clone()])
 }
 
-fn global_info(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+fn global_info(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let id = "meta:global:info"
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
@@ -130,7 +130,7 @@ fn start_payload(data: globalapp.LifecycleStartData) -> (str, str, Vec<str>) {
     (payload, text, ordered)
 }
 
-fn global_start(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+fn global_start(inv: Invocation) -> support.Response needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let id = "meta:global:start"
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
@@ -140,7 +140,7 @@ fn global_start(inv: Invocation) -> support.Response needs { std.sys.Env, std.sy
         .Ok(value) => value,
         .Err(error) => return installation_root_failure(id, inv, error),
     }
-    let data = match globalapp.start_global_app(ctx, requested, Option.None) {
+    let data = match provide { AppImageProgress } { globalapp.start_global_app(ctx, requested, Option.None) } {
         .Ok(value) => value,
         .Err(error) => return global_error_response(id, inv, error),
     }
@@ -148,7 +148,7 @@ fn global_start(inv: Invocation) -> support.Response needs { std.sys.Env, std.sy
     global_result(id, inv, payload, text, ["app".clone(), "servicesStarted".clone(), "credentialChanges".clone()])
 }
 
-fn global_stop(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+fn global_stop(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let id = "meta:global:stop"
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
@@ -167,7 +167,7 @@ fn global_stop(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys
     global_result(id, inv, payload, text, ["app".clone(), "outcome".clone(), "materialized".clone(), "servicesStopped".clone(), "containers".clone(), "shutdownObservations".clone()])
 }
 
-fn global_restart(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+fn global_restart(inv: Invocation) -> support.Response needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let id = "meta:global:restart"
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
@@ -175,7 +175,7 @@ fn global_restart(inv: Invocation) -> support.Response needs { std.sys.Env, std.
         .Ok(value) => value,
         .Err(error) => return installation_root_failure(id, inv, error),
     }
-    let data = match globalapp.restart_global_app(ctx, []) {
+    let data = match provide { AppImageProgress } { globalapp.restart_global_app(ctx, []) } {
         .Ok(value) => value,
         .Err(error) => return global_error_response(id, inv, error),
     }
@@ -213,7 +213,7 @@ fn rebuild_steps(ctx: globalapp.EnsureRuntimeContext) -> Vec<str> needs { std.sy
     steps
 }
 
-fn global_rebuild(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+fn global_rebuild(inv: Invocation) -> support.Response needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let id = "meta:global:rebuild"
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
@@ -225,7 +225,7 @@ fn global_rebuild(inv: Invocation) -> support.Response needs { std.sys.Env, std.
     if confirmation_required(inv, input.clone()) {
         return global_confirmation_error(id, inv, rebuild_steps(ctx), "non-interactive".clone(), [])
     }
-    let data = match globalapp.rebuild_global_app(ctx) {
+    let data = match provide { AppImageProgress } { globalapp.rebuild_global_app(ctx) } {
         .Ok(value) => value,
         .Err(error) => return global_error_response(id, inv, error),
     }
@@ -238,7 +238,7 @@ fn global_rebuild(inv: Invocation) -> support.Response needs { std.sys.Env, std.
     global_result(id, inv, payload, text, ["app".clone(), "materialized".clone(), "servicesRebuilt".clone(), "credentialChanges".clone()])
 }
 
-fn global_destroy(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+fn global_destroy(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let id = "meta:global:destroy"
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }

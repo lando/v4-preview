@@ -31,9 +31,19 @@ fn not_ported(id: str, feature: str, inv: Invocation) -> support.Response needs 
     ops_failure(id, .NotPorted { command: id.clone(), feature: feature.clone() }, "", inv)
 }
 
+layer AppImageProgress: provider_runtime.ImageProgress needs { std.sys.Stdio } {
+    fn image(service: str, stage: provider_runtime.ImageStage) -> () {
+        match stage {
+            .Pulling => std.sys.Stdio.eprintln("Pulling image for $service"),
+            .Building => std.sys.Stdio.eprintln("Building image for $service"),
+            .Ready => {},
+        }
+    }
+}
+
 fn ops_command(id: str, inv: Invocation) -> support.Response
     needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio,
-        std.sys.Unix, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
+        engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
     let spec = load_spec(id) ?? return unsupported(inv)
     if refused_output(id, spec, inv) is .Some(refusal) { return refusal }
     let input = parse_command(spec, inv.rest)
@@ -50,11 +60,11 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
         cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() },
     }
     match id {
-        "app:start" => started(id, "ready", "Start", rerun_command("start", input), try ops.start(request, { root, items => ask_approval(root, items) }), inv),
-        "app:restart" => started(id, "restarted", "Restart", rerun_command("restart", input), try ops.restart(request, { root, items => ask_approval(root, items) }), inv),
+        "app:start" => provide { AppImageProgress } { started(id, "ready", "Start", rerun_command("start", input), try ops.start(request, { root, items => ask_approval(root, items) }), inv) },
+        "app:restart" => provide { AppImageProgress } { started(id, "restarted", "Restart", rerun_command("restart", input), try ops.restart(request, { root, items => ask_approval(root, items) }), inv) },
         "app:rebuild" => {
             if unconfirmed(id, [ops.REBUILD_STEP.clone()], REBUILD_QUESTION, input, inv) is .Some(refusal) { return refusal }
-            match try ops.rebuild(request, true, { root, items => ask_approval(root, items) }) {
+            match provide { AppImageProgress } { try ops.rebuild(request, true, { root, items => ask_approval(root, items) }) } {
                 .Ok(done) => {
                     let text = start_line("rebuilt", ops.StartResult { app: done.value.app.clone(), services_started: done.value.services_started.clone() })
                     let warnings = Vec.new<ops.Warning>()
@@ -92,7 +102,7 @@ fn started(id: str, verb: str, label: str, rerun: str, outcome: Result<ops.Compl
 }
 
 fn destroyed(id: str, request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
-    needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Unix,
+    needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio, engineapi.UnixConnector,
         std.os.Libc, state.StateHost } {
     let keep_data = is_set(input, "keep-data")
     if keep_data && is_set(input, "volumes") { return not_ported(id, "Combining --keep-data with --volumes", inv) }
@@ -106,7 +116,7 @@ fn destroyed(id: str, request: ops.Request, input: CommandInput, inv: Invocation
 
 /// Run a command in a service and leave with its exit code.
 fn executed(id: str, request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, state.StateHost } {
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, engineapi.UnixConnector, state.StateHost } {
     let machine = inv.format != "text"
     let words = input.positionals.clone()
     let separator_at: Option<u64> = .None

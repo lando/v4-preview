@@ -6,7 +6,7 @@ fn network_path(client: Client, reference: str) -> str {
 
 fn ensure_network(client: Client, plan: plan.AppPlanBase, name: str, driver: str,
     labels: Map<str, str>, shared: bool, control: engineapi.Control)
-    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> () needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let operation = "network.ensure"
     let inspect = get(client, network_path(client, name), control, operation)?
     if inspect.status == 404 {
@@ -92,7 +92,7 @@ pub fn labels_from_map(labels: Map<str, str>) -> Labels {
 }
 
 fn ensure_networks(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
-    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> () needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     if shared_network(plan) is .Some(raw) {
         let shared_name = raw.clone()
         ensure_network(client, plan, shared_name, "bridge", shared_network_labels(plan), true, control)?
@@ -130,7 +130,7 @@ fn volume_path(client: Client, name: str) -> str {
 }
 
 fn ensure_volume(client: Client, plan: plan.AppPlanBase, store: plan.DataStorePlan, control: engineapi.Control)
-    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Fs } fails { Failure } {
+    -> () needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Fs } fails { Failure } {
     let inspect = get(client, volume_path(client, store.name), control, "volume.inspect")?
     if inspect.status == 200 {
         let found = parse_or_fail(inspect, "volume.inspect")?
@@ -163,7 +163,7 @@ fn ensure_volume(client: Client, plan: plan.AppPlanBase, store: plan.DataStorePl
 }
 
 fn ensure_volumes(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
-    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Fs } fails { Failure } {
+    -> () needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Fs } fails { Failure } {
     for store in plan.stores {
         ensure_volume(client, plan, store, control)?
     }
@@ -179,7 +179,7 @@ fn image_path(client: Client, reference: str) -> str {
 }
 
 fn inspect_image(client: Client, reference: str, control: engineapi.Control)
-    -> Option<ImageInspect> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> Option<ImageInspect> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let response = get(client, image_path(client, reference), control, "image.inspect")?
     if response.status == 404 { return .None }
     if response.status != 200 {
@@ -198,6 +198,10 @@ fn image_pull_path(client: Client, reference: str) -> str {
             engineapi.build_path(["libpod", "images", "pull"]),
             [("reference", reference.clone()), ("pullProgress", "true")]),
         .Docker => {
+            if reference.contains("@") {
+                return engineapi.path_with_query(engineapi.build_path(["images", "create"]),
+                    [("fromImage", reference.clone())])
+            }
             let separator = last_index(reference, ":")
             let slash = last_index(reference, "/")
             let from = if separator > slash { reference[0..separator.to_u64()].clone() } else { reference.clone() }
@@ -227,7 +231,7 @@ fn stream_to_text(move stream: engineapi.Stream) -> str
 }
 
 fn pull_image(client: Client, reference: str, control: engineapi.Control)
-    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> () needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let path = image_pull_path(client, reference)
     let req = engineapi.Request {
         method: .Post,
@@ -262,6 +266,8 @@ fn pull_image(client: Client, reference: str, control: engineapi.Control)
 struct RealizedImage {
     reference: str,
     artifact: plan.ArtifactRef,
+    config: Option<ImageConfig> = .None,
+    context_digest: Option<str> = .None,
     stale: Option<StaleImage> = .None,
 }
 
@@ -272,34 +278,22 @@ pub struct StaleImage {
     pub error: Failure,
 }
 
-fn ensure_image(client: Client, records: BuildRecords, service: plan.ServicePlan, control: engineapi.Control)
-    -> RealizedImage needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock,
-        std.sys.Process, state.StateHost } fails { Failure } {
-    let artifact = match service.artifact {
-        .Some(.Ref { value }) => value,
-        .Some(.Build { .. }) => fail Failure.InvalidPlan { message: "Service ${service.name} uses an authored image build, which this provider does not implement yet.".clone() },
-        .Some(.InlineBuild { .. }) => fail Failure.InvalidPlan { message: "Service ${service.name} uses an inline image build, which this provider does not implement yet.".clone() },
-        .None => fail Failure.InvalidPlan { message: "Service ${service.name} has no image artifact.".clone() },
-    }
+fn local_image(client: Client, service: plan.ServicePlan, artifact: plan.ArtifactRef, control: engineapi.Control)
+    -> RealizedImage needs { ImageProgress, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let base = if artifact.digest is .Some(digest) && !artifact.r#ref.contains("@") {
         "${artifact.r#ref}@${digest}"
     } else {
         artifact.r#ref.clone()
-    }
-    let features = features_of(service)?
-    let build_steps = Vec.new<BuildStep>()
-    for i in 0..features.buildSteps.len() {
-        let step = features.buildSteps[i].clone()
-        if step.phase != "app" { build_steps.push(step) }
     }
     let image = inspect_image(client, base, control)?
     let always = service.pull_policy is .Some(.Always)
     let stale: Option<StaleImage> = .None
     if artifact.origin.is_none() && !(service.pull_policy is .Some(.Never)) &&
         (image.is_none() || always || client.runtime.refresh) {
+        ImageProgress.image(service.name, .Pulling)
         let pulled = try pull_image(client, base, control)
         if pulled is .Err(error) {
-            if image.is_none() || always || is_cancel_failure(error) { fail error }
+            if image.is_none() || always || (error is .Transport { reason, .. } && (reason is .Cancelled || reason is .Timeout)) { fail error }
             stale = .Some(StaleImage { service: service.name.clone(), image: artifact.r#ref.clone(), error: error.clone() })
         }
         image = inspect_image(client, base, control)?
@@ -309,8 +303,29 @@ fn ensure_image(client: Client, records: BuildRecords, service: plan.ServicePlan
     if source.origin.is_none() && source.digest.is_none() {
         source.digest = repo_digest(observed, artifact.r#ref)
     }
-    if build_steps.is_empty() || artifact.origin is .Some(.Build) {
-        return RealizedImage { reference: base, artifact: source, stale }
+    RealizedImage { reference: base, artifact: source, config: observed.Config, stale }
+}
+
+fn ensure_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, service: plan.ServicePlan,
+    context: Option<BuildContext>, control: engineapi.Control, mut secrets: Option<trust.BuildSecretAccess>)
+    -> RealizedImage needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock,
+        std.sys.Random, std.sys.Env, std.sys.Process, state.StateHost, ImageProgress } fails { Failure } {
+    let features = features_of(service)?
+    let build_steps = features.buildSteps.filter { step => step.phase != "app" }
+    let source: Option<RealizedImage> = .None
+    let input = if context is .Some(snapshot) {
+        if !build_steps.is_empty() {
+            fail Failure.Unsupported { feature: "Dockerfile builds combined with artifact build steps" }
+        }
+        context_build_identity(snapshot)
+    } else {
+        let .Some(.Ref { value }) = service.artifact else {
+            fail Failure.InvalidPlan { message: "Service ${service.name} has no prepared image artifact.".clone() }
+        }
+        let local = local_image(client, service, value, control)?
+        if build_steps.is_empty() || local.artifact.origin is .Some(.Build) { return local }
+        source = .Some(local.clone())
+        artifact_json(.Some(.Ref { value: local.artifact }))
     }
     let lock = acquire_build_lock(records)?
     defer lock.release()
@@ -322,31 +337,50 @@ fn ensure_image(client: Client, records: BuildRecords, service: plan.ServicePlan
         },
     }
     let store = sha256_hex(cache_root)[0..8]
-    let key_text = artifact_build_key(client.runtime.core_version, service, source)?
+    let key_text = artifact_build_key(client.runtime.core_version, plan, service, input)?
     let tag = "lando-build-${store}-${component(service.provider, 64)}-${component(service.name, 128)}-${key_text[0..24]}"
     let built = RealizedImage {
         reference: tag.clone(),
-        artifact: plan.ArtifactRef { r#ref: tag.clone(), origin: .Some(.Build) }, stale,
+        artifact: plan.ArtifactRef { r#ref: tag.clone(), origin: .Some(.Build) },
+        context_digest: if context is .Some(snapshot) { .Some(snapshot.digest.clone()) } else { .None },
+        stale: if source is .Some(local) { local.stale.clone() } else { .None },
     }
     let receipt = ArtifactBuildReceipt {
         owner: records.owner.clone(), providerId: service.provider.clone(), service: service.name.clone(),
-        buildKey: key_text.clone(), artifactRef: tag.clone(), sourceArtifactRef: source.r#ref.clone(),
-        sourceArtifactDigest: source.digest.clone(), durationMs: 0.0, completedAt: "",
+        buildKey: key_text.clone(), artifactRef: tag.clone(),
+        sourceArtifactRef: if source is .Some(local) { .Some(local.artifact.r#ref.clone()) } else { .None },
+        sourceArtifactDigest: if source is .Some(local) { local.artifact.digest.clone() } else { .None },
+        durationMs: 0.0, completedAt: "",
         transcriptPath: transcript_path(records, "artifact", service.name, key_text),
     }
     if inspect_image(client, tag, control)? is .Some(local) {
-        let owned = local.Config.and_then { move cfg => cfg.Labels }.and_then { move labels => labels.lookup(BUILD_STORE_LABEL) }
+        let owned = local.Config.clone().and_then { move cfg => cfg.Labels }.and_then { move labels => labels.lookup(BUILD_STORE_LABEL) }
         if owned != .Some(store.clone()) { fail Failure.Refused { message: "The derived image name is already owned by another build store." } }
-        if source.digest.is_some() && !client.runtime.refresh && !(service.pull_policy is .Some(.Build)) && artifact_record_exists(records, receipt)? {
+        if (context.is_some() || receipt.sourceArtifactDigest.is_some()) && !client.runtime.refresh &&
+            !(service.pull_policy is .Some(.Build)) && artifact_record_exists(records, receipt)? {
+            built.config = local.Config
             return built
         }
     }
-    let (dockerfile, payload) = derived_build(client, base, build_steps)?
+    ImageProgress.image(service.name, .Building)
     let labels = "{\"${BUILD_STORE_LABEL}\":\"${store}\"}"
-    let builder = engineapi.path_with_query(
-        engineapi.build_path(["build"]),
-        [("t", tag.clone()), ("labels", labels), ("dockerfile", "Dockerfile"),
-            ("forcerm", "true")])
+    let query: Vec<(str, str)> = [("t", tag.clone()), ("labels", labels), ("forcerm", "true")]
+    let payload = if context is .Some(snapshot) {
+        query.push(("dockerfile", snapshot.dockerfile.clone()))
+        if snapshot.input.args is .Some(args) && args.keys_view().len() > 0 {
+            let items = Vec.new<(str, str)>()
+            args.for_each { name, value => items.push((name.clone(), q(value))) }
+            query.push(("buildargs", json_object(items)))
+        }
+        if snapshot.input.target is .Some(target) { query.push(("target", target.clone())) }
+        context_build_payload(snapshot, service, mut secrets, mut query)?
+    } else {
+        let local = source ?? fail invalid_record("artifact.source")
+        let (_, bytes) = derived_build(client, local.reference, build_steps)?
+        query.push(("dockerfile", "Dockerfile"))
+        bytes
+    }
+    let builder = engineapi.path_with_query(engineapi.build_path(["build"]), query)
     let req = engineapi.Request {
         method: .Post,
         path: "${prefix(client.runtime)}$builder",
@@ -354,6 +388,7 @@ fn ensure_image(client: Client, records: BuildRecords, service: plan.ServicePlan
         control,
     }
     let total = payload.len()
+    defer { payload.zeroize() }
     let stream = match try engineapi.open_stream_upload(mutation_endpoint(client)?, req,
         { i => if i == 0 { .Some(payload.clone()) } else { .None } }, .Some(total)) {
         .Ok(value) => value,
@@ -381,13 +416,56 @@ fn ensure_image(client: Client, records: BuildRecords, service: plan.ServicePlan
             }
         }
     }
-    if inspect_image(client, tag, control)? is .None {
+    let .Some(observed) = inspect_image(client, tag, control)? else {
         fail Failure.Refused { message: "Image build for ${service.name} produced no ${tag}.".clone() }
     }
+    built.config = observed.Config
     receipt.durationMs = (std.sys.Clock.now() - started_at).to_f64() / 1000000.0
     receipt.completedAt = std.time.format_rfc3339(std.sys.Clock.wall())
     write_artifact_build(records, receipt)?
     built
+}
+
+fn context_build_payload(context: BuildContext, service: plan.ServicePlan, mut secrets: Option<trust.BuildSecretAccess>,
+    mut query: Vec<(str, str)>) -> Vec<u8>
+    needs { std.sys.Fs, std.sys.Random, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let declared = service.build_secrets ?? []
+    if declared.is_empty() { return context_tar(context.entries)? }
+    let access = (secrets ?? fail Failure.Refused {
+        message: "Build secret ${declared[0].name} has no reviewed access.".clone(),
+    }).clone()
+    let names = Vec.new<str>()
+    let params = Vec.new<str>()
+    for secret in declared {
+        let name = ".lando-secret-${make_uuid()?}"
+        if context.entries.any({ entry => entry.member.name == name }) {
+            fail Failure.Refused { message: "A generated build secret upload name is already present in the build context." }
+        }
+        params.push(q("id=${secret.id},src=$name"))
+        names.push(name.clone())
+    }
+    let tar = Tar.new()
+    for entry in context.entries { add_context_member(mut tar, entry.member, entry.content.view_of())? }
+    let resolved = match access.resolve(service.name) {
+        .Ok(content) => content,
+        .Err(_) => fail Failure.Refused { message: "Could not verify build secret access for ${service.name}. Review the sources and run lando app:trust.".clone() },
+    }
+    secrets = .Some(access)
+    defer { for i in 0..resolved.len() { resolved[i].bytes.zeroize() } }
+    if resolved.len() != declared.len() {
+        fail Failure.InvalidPlan { message: "Reviewed build secrets do not match the current service." }
+    }
+    for i in 0..resolved.len() {
+        if resolved[i].id != declared[i].id {
+            fail Failure.InvalidPlan { message: "Reviewed build secrets do not match the current service." }
+        }
+    }
+    for i in 0..resolved.len() {
+        tar_write(mut tar, TarMember { name: names[i].clone(), mode: 384 }, resolved[i].bytes.view_of(), true)
+    }
+    query.push(("secrets", json_array(params)))
+    query.push(("nocache", "true"))
+    tar.finish()
 }
 
 fn image_repo(reference: str) -> str {

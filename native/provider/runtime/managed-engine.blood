@@ -140,12 +140,12 @@ fn managed_socket_arg(arg: str, socket: str) -> bool {
     (decoded.to_str() ?? "") == socket
 }
 
-fn verify_managed(paths: state.Paths) -> ManagedEngine
-    needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { Failure } {
+fn verify_managed(paths: state.Paths, control: engineapi.Control) -> ManagedEngine
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let socket = socket_identity(paths.provider_socket_path)?
     let record = launch_record(paths)?
     let launch = process_identity(record.pid)?
-    let peer = match try engineapi.unix_peer(paths.provider_socket_path) {
+    let peer = match try engineapi.unix_peer(paths.provider_socket_path, control) {
         .Ok(value) => value,
         .Err(reason) => fail transport("engine.connect", reason),
     }
@@ -201,9 +201,13 @@ pub fn capture_managed_launch(pid: u32) -> ManagedLaunchProcess needs { std.sys.
     ManagedLaunchProcess { pid: process.pid, start: process.start }
 }
 
+fn observation_control() -> engineapi.Control {
+    engineapi.Control { deadline_ms: 5000 }
+}
+
 pub fn observe_managed_engine(paths: state.Paths) -> ManagedEngineObservation
-    needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { Failure } {
-    observe_managed_proof(verify_managed(paths)?)?
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    observe_managed_proof(verify_managed(paths, observation_control())?)?
 }
 
 pub struct LaunchedManagedEngine {
@@ -215,8 +219,8 @@ pub fn LaunchedManagedEngine.observation(launch: LaunchedManagedEngine) -> Manag
 }
 
 pub fn observe_launched_engine(paths: state.Paths, expected: ManagedLaunchProcess) -> LaunchedManagedEngine
-    needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { Failure } {
-    let proof = verify_managed(paths)?
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let proof = verify_managed(paths, observation_control())?
     if proof.launch.pid != expected.pid || proof.launch.start != expected.start { fail managed_refused() }
     LaunchedManagedEngine { observed: observe_managed_proof(proof)? }
 }

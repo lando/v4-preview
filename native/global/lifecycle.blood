@@ -90,7 +90,7 @@ pub fn start_text(data: LifecycleStartData, services: Vec<str>) -> str {
 
 fn apply_selected_groups(loaded: EnsureLoadedGlobal, selected: Vec<str>, ctx: EnsureRuntimeContext)
     -> std.Result<(ApplyAggregate, plan.AppliedAppPlan), GlobalError>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, provider_runtime.ImageProgress, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let plan_base = loaded.plan.clone()
     let view = view_from_plan(plan_base.clone())
     let groups = global_service_groups(view.services.clone(), selected.clone(), Vec.new<Vec<str>>())
@@ -164,7 +164,7 @@ fn adopt_prior_artifacts(plan_value: plan.AppPlan, record: plan.AppliedAppPlan) 
 }
 
 pub fn start_global_app(ctx: EnsureRuntimeContext, requested: Vec<str>, preloaded: Option<EnsureLoadedGlobal>) -> std.Result<LifecycleStartData, GlobalError>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, provider_runtime.ImageProgress, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let prior_record: Option<plan.AppliedAppPlan> = match try provider_runtime.read_applied_plan(ctx.paths.clone(), "lando".clone(), "global".clone()) {
         .Ok(value) => value,
         .Err(_) => Option.None,
@@ -314,7 +314,7 @@ fn observation_from(item: provider_runtime.ServiceObservation) -> LifecycleObser
 
 fn wait_stopped(engine: provider_runtime.CheckedEngine, record: plan.AppliedAppPlan, service: str, token: provider_runtime.CancelToken)
     -> Option<provider_runtime.ServiceObservation>
-    needs { std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process } {
+    needs { std.sys.Clock, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process } {
     let attempt = 0u64
     while attempt < 80 {
         match try provider_runtime.inspect_service(engine, record.clone(), service.clone(), token) {
@@ -332,7 +332,7 @@ fn wait_stopped(engine: provider_runtime.CheckedEngine, record: plan.AppliedAppP
 
 fn stop_record(ctx: EnsureRuntimeContext, record: plan.AppliedAppPlan, requested: Vec<str>, materialized: bool)
     -> std.Result<LifecycleStopData, GlobalError>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let plan_base = record.topology()
     let services = match ordered_stop_services(plan_base.clone(), requested.clone()) {
         .Ok(value) => value,
@@ -425,7 +425,7 @@ fn no_record_stop(materialized: bool) -> LifecycleStopData {
 }
 
 pub fn stop_global_app(ctx: EnsureRuntimeContext, requested: Vec<str>, supplied_record: Option<plan.AppliedAppPlan>) -> std.Result<LifecycleStopData, GlobalError>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let materialized = match try std.sys.Fs.exists("${ctx.paths.global_app_root}/.lando.dist.yml") {
         .Ok(value) => value,
         .Err(_) => false,
@@ -444,7 +444,7 @@ pub fn stop_global_app(ctx: EnsureRuntimeContext, requested: Vec<str>, supplied_
 }
 
 fn restart_or_fail(ctx: EnsureRuntimeContext, requested: Vec<str>) -> std.Result<LifecycleStartData, GlobalError>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, provider_runtime.ImageProgress, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let loaded = match load_global_plan_for_ensure(ctx.clone(), requested.clone()) {
         .Ok(value) => value,
         .Err(error) => return .Err(error),
@@ -457,7 +457,7 @@ fn restart_or_fail(ctx: EnsureRuntimeContext, requested: Vec<str>) -> std.Result
 }
 
 pub fn restart_global_app(ctx: EnsureRuntimeContext, requested: Vec<str>) -> std.Result<LifecycleStartData, GlobalError>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, provider_runtime.ImageProgress, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     match selected_global_provider(ctx.clone()) {
         .Ok(_) => {},
         .Err(error) => return .Err(error),
@@ -466,7 +466,7 @@ pub fn restart_global_app(ctx: EnsureRuntimeContext, requested: Vec<str>) -> std
 }
 
 pub fn rebuild_global_app(ctx: EnsureRuntimeContext) -> std.Result<LifecycleStartData, GlobalError>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, provider_runtime.ImageProgress, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let loaded = match load_global_plan_for_ensure(ctx.clone(), Vec.new<str>()) {
         .Ok(value) => value,
         .Err(error) => return .Err(error),
@@ -568,7 +568,7 @@ fn count_built_services(record: plan.AppliedAppPlan) -> u64 {
 
 pub fn destroy_global_app(ctx: EnsureRuntimeContext, provider_filter: Option<str>, volumes: bool, purge: bool)
     -> std.Result<LifecycleDestroyData, GlobalError>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Unix, std.sys.Poll, state.StateHost } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let materialized = match try std.sys.Fs.exists("${ctx.paths.global_app_root}/.lando.dist.yml") {
         .Ok(value) => value,
         .Err(_) => false,

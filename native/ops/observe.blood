@@ -9,7 +9,7 @@ struct RouterView {
 
 /// The app's containers by service, from one engine listing.
 fn observe_app(engine: provider_runtime.CheckedEngine, id: str, root: str, cancel: provider_runtime.CancelToken) -> Map<str, provider_runtime.ServiceObservation>
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
     let runs = Map.new<str, provider_runtime.ServiceObservation>()
     let target = provider_runtime.ObserveTarget { app: id.clone(), app_root: .Some(root.clone()) }
     match try provider_runtime.observe(engine, target, cancel) {

@@ -45,17 +45,20 @@ fn owned_volume_generation(owned: OwnedVolume) -> str {
 }
 
 pub struct PreparedApply {
+    priv engine: CheckedEngine
     priv plan: plan.AppPlanBase
     priv record: plan.AppliedAppPlan
-    /// Empty means every service.
-    priv selection: Vec<str> = []
+    /// The services to apply; empty means every one. The others keep their
+    /// containers and what was recorded about them.
+    priv selection: Vec<str>
+    priv images: Map<str, RealizedImage>
 }
 
-/// Apply only these services. The others keep their containers and what was
-/// recorded about them.
-pub fn PreparedApply.select(move prepared: PreparedApply, services: Vec<str>) -> PreparedApply {
-    prepared.selection = services.clone()
-    prepared
+@derive(Copy)
+pub enum ImageStage { Pulling, Building, Ready }
+
+pub service ImageProgress {
+    fn image(service: str, stage: ImageStage) -> ()
 }
 
 pub struct ApplyOutcome {

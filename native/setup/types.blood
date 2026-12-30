@@ -153,6 +153,9 @@ pub struct SetupOptions {
     pub skip_install_ca: bool = false
     pub skip_proxy: bool = false
     pub skip_shell_integration: bool = false
+    pub skip_provider: bool = false
+    pub runtime_bundle_url: Option<str> = .None
+    pub runtime_bundle_sha256: Option<str> = .None
 }
 
 /// Planning output. Only `approve_setup` turns it into approval to mutate the host.
@@ -230,6 +233,7 @@ pub fn ManagedTarget.for_host(paths: state.Paths, host: state.Host, external: bo
 pub struct ReadyRuntime {
     priv setup_launch: Option<provider_runtime.LaunchedManagedEngine> = .None
     priv setup_ca: Option<EnsuredCa> = .None
+    priv provider_skipped: bool = false
     pub provider: str
     pub runtime_bundle_version: str
     pub runtime_bin_dir: str
