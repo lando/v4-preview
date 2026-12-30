@@ -1,0 +1,69 @@
+# lando-route-file: {"version":1,"app":"mixed"}
+http:
+  routers:
+    route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-0-http:
+      rule: "HostRegexp(\"^web[a-z0-9-]+\\\\.app\\\\.lndo\\\\.site$\") && PathPrefix(\"/api\")"
+      entryPoints:
+        - web
+        - web-published
+      priority: 65549
+      service: route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-0
+      middlewares:
+        - route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-0-f0-stripPrefix
+        - route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-0-f1-addPrefix
+        - route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-0-f2-requestHeader
+        - route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-0-f3-responseHeader
+        - route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-0-f4-redirect
+    route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-0-https:
+      rule: "HostRegexp(\"^web[a-z0-9-]+\\\\.app\\\\.lndo\\\\.site$\") && PathPrefix(\"/api\")"
+      entryPoints:
+        - websecure
+        - websecure-published
+      priority: 65549
+      service: route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-0
+      tls: {}
+      middlewares:
+        - route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-0-f0-stripPrefix
+        - route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-0-f1-addPrefix
+        - route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-0-f2-requestHeader
+        - route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-0-f3-responseHeader
+        - route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-0-f4-redirect
+    route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-1-http:
+      rule: "HostRegexp(\"^[a-z0-9-]+\\\\.wild\\\\.app\\\\.lndo\\\\.site$\") && PathPrefix(\"/v1\")"
+      entryPoints:
+        - web
+        - web-published
+      priority: 3
+      service: route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-1
+  services:
+    route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-0:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: http://edge.example.test:8080
+    route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-1:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: https://web.mixed.internal:8443
+  middlewares:
+    route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-0-f0-stripPrefix:
+      stripPrefix:
+        prefixes:
+          - /old
+    route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-0-f1-addPrefix:
+      addPrefix:
+        prefix: /new
+    route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-0-f2-requestHeader:
+      headers:
+        customRequestHeaders:
+          X-Request: "yes: \"quoted\"\nnext"
+    route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-0-f3-responseHeader:
+      headers:
+        customResponseHeaders:
+          X-Response: "false"
+    route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-mixed-0-f4-redirect:
+      redirectRegex:
+        regex: "^.*$"
+        replacement: "https://example.com/new?q=one#two"
+        permanent: true

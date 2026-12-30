@@ -1,0 +1,111 @@
+namespace router
+
+pub struct CertificateSpec {
+    pub cn: str
+    pub sans: Vec<str>
+}
+
+pub struct CertificateMaterial {
+    pub certificate: str
+    pub private_key: str
+}
+
+pub struct RootSubject {
+    pub common_name: str
+    pub organizational_unit: str
+}
+
+pub struct RootMaterial {
+    pub certificate: str
+    pub private_key: str
+}
+
+@derive(Eq, Show)
+pub struct CertInfo {
+    pub not_before_ms: i64
+    pub not_after_ms: i64
+    pub san_dns: Vec<str>
+    pub san_ip: Vec<str>
+    pub subject_cn: str
+}
+
+@derive(Eq, Show)
+pub struct CaError {
+    pub message: str
+    pub remediation: str
+}
+
+fn crypto_error(error: fetch.CryptoError) -> CaError {
+    CaError { message: std.text.show(error), remediation: SETUP_REMEDIATION }
+}
+
+/// The only cryptographic surface the router owns. Production uses fetch's Mbed TLS layer.
+pub service CertificateCrypto {
+    fn inspect(certificate: str) -> Result<CertInfo, CaError>;
+    fn key_matches(certificate: str, private_key: str) -> bool;
+    fn verify(certificate: str, root: str, now_ms: i64) -> bool;
+    fn issue_leaf(
+        root_certificate: str,
+        root_private_key: str,
+        spec: CertificateSpec,
+        organizational_unit: str,
+        not_before_ms: i64,
+        not_after_ms: i64,
+    ) -> Result<CertificateMaterial, CaError>;
+    fn create_root(
+        subject: RootSubject,
+        not_before_ms: i64,
+        not_after_ms: i64,
+    ) -> Result<RootMaterial, CaError>;
+}
+
+pub layer MbedTlsCrypto: CertificateCrypto needs { fetch.CertificateCrypto } {
+    fn inspect(certificate: str) -> Result<CertInfo, CaError> {
+        match try fetch.CertificateCrypto.inspect(certificate) {
+            .Ok(info) => .Ok(CertInfo {
+                not_before_ms: info.not_before_ms,
+                not_after_ms: info.not_after_ms,
+                san_dns: info.san_dns.clone(),
+                san_ip: info.san_ip.clone(),
+                subject_cn: info.subject_cn.clone(),
+            }),
+            .Err(error) => .Err(crypto_error(error)),
+        }
+    }
+    fn key_matches(certificate: str, private_key: str) -> bool {
+        fetch.CertificateCrypto.key_matches(certificate, private_key)
+    }
+    fn verify(certificate: str, root: str, now_ms: i64) -> bool {
+        fetch.CertificateCrypto.verify_at(certificate, root, now_ms)
+    }
+    fn issue_leaf(
+        root_certificate: str,
+        root_private_key: str,
+        spec: CertificateSpec,
+        organizational_unit: str,
+        not_before_ms: i64,
+        not_after_ms: i64,
+    ) -> Result<CertificateMaterial, CaError> {
+        let fetch_spec = fetch.CertificateSpec { cn: spec.cn.clone(), sans: spec.sans.clone() }
+        match try fetch.CertificateCrypto.issue_leaf(
+            root_certificate, root_private_key, fetch_spec, organizational_unit, not_before_ms, not_after_ms,
+        ) {
+            .Ok(material) => .Ok(CertificateMaterial { certificate: material.certificate, private_key: material.private_key }),
+            .Err(error) => .Err(crypto_error(error)),
+        }
+    }
+    fn create_root(
+        subject: RootSubject,
+        not_before_ms: i64,
+        not_after_ms: i64,
+    ) -> Result<RootMaterial, CaError> {
+        let fetch_subject = fetch.RootSubject {
+            common_name: subject.common_name.clone(),
+            organizational_unit: subject.organizational_unit.clone(),
+        }
+        match try fetch.CertificateCrypto.create_root(fetch_subject, not_before_ms, not_after_ms) {
+            .Ok(material) => .Ok(RootMaterial { certificate: material.certificate, private_key: material.private_key }),
+            .Err(error) => .Err(crypto_error(error)),
+        }
+    }
+}

@@ -1,0 +1,227 @@
+namespace router
+
+pub struct ExpectedGraph {
+    pub owner: RouteOwner
+    pub routes: Vec<plan.RoutePlan>
+    pub transports: Vec<Option<str>>
+    pub https_identities: Vec<str>
+    pub default_names: Vec<str>
+    pub generation: str
+    pub domain: str = ""
+    pub issuer_file: str = ""
+}
+
+/// Live route graph and served-certificate proof. Unit tests supply a layer
+/// that does not sleep and does not write. Production talks to Traefik.
+pub service RouteProof {
+    fn advertised(paths: RoutePaths) -> Result<AdvertisedPorts, RouteError>;
+    fn accept(expected: ExpectedGraph, advertised: AdvertisedPorts) -> Result<AdvertisedPorts, RouteError>;
+}
+
+/// Test double: advertised 80/443 and immediate acceptance. Not a production guess.
+pub layer FileGraphProof: RouteProof needs {} {
+    fn advertised(paths: RoutePaths) -> Result<AdvertisedPorts, RouteError> {
+        let _ = paths
+        .Ok(AdvertisedPorts { http: 80, https: 443 })
+    }
+    fn accept(expected: ExpectedGraph, advertised: AdvertisedPorts) -> Result<AdvertisedPorts, RouteError> {
+        let _ = expected
+        .Ok(AdvertisedPorts { http: advertised.http, https: advertised.https })
+    }
+}
+
+pub fn authorities_for(routes: Vec<plan.RoutePlan>, ports: AdvertisedPorts) -> Vec<(str, str, u64)> {
+    let out = Vec.new<(str, str, u64)>()
+    for route in routes {
+        let schemes = route_schemes(route)
+        for i in 0..schemes.len() {
+            let scheme = schemes[i].clone()
+            let port = if scheme == "http" { ports.http } else { ports.https }
+            out.push((scheme.clone(), route.hostname.clone(), port))
+        }
+    }
+    out
+}
+
+pub fn expected_owner_router_count(routes: Vec<plan.RoutePlan>) -> u64 {
+    let named = 0u64
+    for route in routes {
+        named += route_schemes(route).len()
+    }
+    named + https_upgrade_indexes(routes).len()
+}
+
+/// First DNS label, with each `*` replaced by `x`, matching the TypeScript proof sample.
+pub fn proof_hostname(hostname: str) -> str {
+    let lower = std.text.ascii_lower_str(hostname)
+    let dot = lower.find(".") ?? lower.len()
+    let label = lower[0..dot]
+    let rest = lower[dot..].clone()
+    let out = ""
+    for i in 0..label.len() {
+        let c = label.byte(i)
+        if c == 42 { out.push("x") } else { out.push(std.text.from_scalar(c.to_u32())) }
+    }
+    "${out}${rest}"
+}
+
+fn json_object_keys(value: std.json.Value) -> Option<Vec<str>> {
+    match value {
+        .Object { keys, values: _ } => {
+            let out = Vec.new<str>()
+            for i in 0..keys.len() { out.push(keys[i].clone()) }
+            .Some(out)
+        },
+        _ => Option.None,
+    }
+}
+
+fn router_names_from_rawdata(text: str) -> Option<Vec<str>> {
+    let parsed = try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => return Option.None }
+    let routers = try { parsed.get("routers")? } catch { std.NotFound { .. } => return Option.None }
+    json_object_keys(routers)
+}
+
+fn name_present(names: Vec<str>, wanted: str) -> bool {
+    for name in names {
+        if name == wanted { return true }
+    }
+    false
+}
+
+/// True when the live Traefik graph contains exactly this owner's routers,
+/// including HTTPS-upgrade companions, and none of a previous slug.
+pub fn accepts_owner_graph(snapshot: str, owner: Owner, routes: Vec<plan.RoutePlan>) -> bool {
+    let names = match router_names_from_rawdata(snapshot) {
+        .Some(v) => v,
+        .None => return false,
+    }
+    let prefix = "route-${owner.owner_key}-"
+    let owned = 0u64
+    for name in names {
+        if name.starts_with(prefix) { owned += 1 }
+    }
+    if owned != expected_owner_router_count(routes.clone()) { return false }
+    let ns = route_namespace(owner)
+    let index = 0u64
+    for route in routes {
+        let schemes = route_schemes(route)
+        for i in 0..schemes.len() {
+            let expected = "${ns}${index}-${schemes[i]}@file"
+            if !name_present(names, expected) { return false }
+        }
+        index += 1
+    }
+    for upgrade in https_upgrade_indexes(routes) {
+        if !name_present(names, "${ns}${upgrade}-upgrade@file") { return false }
+    }
+    true
+}
+
+fn fetch_failure(error: fetch.Failure) -> RouteError {
+    RouteError.Acceptance { classification: "probe-failed:${std.text.show(error)}" }
+}
+
+fn http_exchange(url: str, move trust: fetch.Trust, move target: Option<str>) -> Result<(u16, str), RouteError>
+    needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots } {
+    let status = 0u16
+    let body = ""
+    let request = fetch.Request {
+        url: url.clone(),
+        redirect: .Manual,
+        control: fetch.Control { deadline_ms: 5000, headers_ms: 5000, idle_ms: 5000 },
+        trust: trust,
+        connection_target: target,
+    }
+    match try fetch.stream(request, { response, bytes =>
+        if status == 0 { status = response.status }
+        let piece = try { std.text.from_utf8_slice(bytes)? } catch { std.Malformed { .. } => return .Some(fetch.Failure.Encoding) }
+        body.push(piece)
+        .None
+    }) {
+        .Ok(_) => .Ok((status, body)),
+        .Err(e) => .Err(RouteError.Acceptance { classification: "probe-failed:${url}:${std.text.show(e)}" }),
+    }
+}
+
+fn live_advertised(paths: RoutePaths) -> Result<AdvertisedPorts, RouteError> needs { std.sys.Fs } {
+    let file = acquisition_state_file(ProxyPaths { global_app_root: paths.global_app_root.clone() })
+    let text = match read_optional(file)? {
+        .Some(v) => v,
+        .None => return .Err(RouteError.Acceptance { classification: "evidence-unavailable" }),
+    }
+    let state = match parse_acquisition_state(text) {
+        .Some(v) => v,
+        .None => return .Err(RouteError.Acceptance { classification: "evidence-unavailable" }),
+    }
+    match (state.http_port, state.https_port) {
+        (.Some(http), .Some(https)) => if http == 0 || https == 0 {
+            .Err(RouteError.Acceptance { classification: "evidence-unavailable" })
+        } else {
+            .Ok(AdvertisedPorts { http: http, https: https })
+        },
+        _ => .Err(RouteError.Acceptance { classification: "evidence-unavailable" }),
+    }
+}
+
+/// Live Traefik graph plus HTTP and TLS probes through `fetch.stream`.
+pub layer TraefikProof: RouteProof needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots, std.sys.Clock } {
+    fn advertised(paths: RoutePaths) -> Result<AdvertisedPorts, RouteError> {
+        live_advertised(paths)
+    }
+    fn accept(expected: ExpectedGraph, advertised: AdvertisedPorts) -> Result<AdvertisedPorts, RouteError> {
+        let domain = if expected.domain.is_empty() { "lndo.site" } else { expected.domain.clone() }
+        let trust = fetch.Trust { trust_host: false, allow_private_hosts: ["127.0.0.1", "localhost"], proxy: .Some(fetch.Proxy {}) }
+        let deadline = std.perf.now_ns() + 30_000_000_000
+        let last = "graph-mismatch"
+        let owner = RouteOwner.owner(expected.owner.clone())
+        let routes = expected.routes.clone()
+        loop {
+            let raw = match http_exchange("http://traefik.${domain}:${advertised.http}/api/rawdata", trust.clone(), .Some("127.0.0.1")) {
+                .Ok(v) => v,
+                .Err(e) => {
+                    last = match e { RouteError.Acceptance { classification } => classification.clone(), _ => "probe-failed" }
+                    if std.perf.now_ns() >= deadline { return .Err(RouteError.Acceptance { classification: last }) }
+                    continue
+                },
+            }
+            if raw.0 == 200 && accepts_owner_graph(raw.1, owner, routes) {
+                if expected.https_identities.is_empty() {
+                    return .Ok(AdvertisedPorts { http: advertised.http, https: advertised.https })
+                }
+                if expected.issuer_file.is_empty() {
+                    return .Err(RouteError.Acceptance { classification: "tls-not-current" })
+                }
+                let tls_trust = fetch.Trust {
+                    trust_host: false,
+                    ca_certs: [expected.issuer_file.clone()],
+                    allow_private_hosts: ["127.0.0.1", "localhost"],
+                    proxy: .Some(fetch.Proxy {}),
+                }
+                let names = Vec.new<str>()
+                for host in expected.https_identities {
+                    let sample = proof_hostname(host)
+                    if !names.contains(sample.clone()) { names.push(sample) }
+                }
+                for host in expected.default_names {
+                    let sample = proof_hostname(host)
+                    if !names.contains(sample.clone()) { names.push(sample) }
+                }
+                let tls_ok = true
+                for name in names {
+                    match http_exchange("https://${name}:${advertised.https}/", tls_trust.clone(), .Some("127.0.0.1")) {
+                        .Ok(probed) => if probed.0 == 0 { tls_ok = false },
+                        .Err(_) => { tls_ok = false },
+                    }
+                    if !tls_ok { break }
+                }
+                if tls_ok { return .Ok(AdvertisedPorts { http: advertised.http, https: advertised.https }) }
+                last = "tls-not-current"
+            } else {
+                last = "graph-mismatch"
+            }
+            if std.perf.now_ns() >= deadline { return .Err(RouteError.Acceptance { classification: last }) }
+            std.sys.Clock.sleep(std.time.millis(50))
+        }
+    }
+}

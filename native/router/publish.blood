@@ -1,0 +1,437 @@
+namespace router
+
+pub struct RoutePaths {
+    pub global_app_root: str
+    pub lock_path: str
+}
+
+pub fn route_paths(global_app_root: str) -> RoutePaths {
+    let user_data = std.path.parent(global_app_root) ?? global_app_root.clone()
+    RoutePaths {
+        global_app_root: global_app_root.clone(),
+        lock_path: "${user_data}/plugin-state/@lando/proxy-traefik/locks/routes.lock.lck",
+    }
+}
+
+fn proxy_paths(paths: RoutePaths) -> ProxyPaths { ProxyPaths { global_app_root: paths.global_app_root.clone() } }
+
+@derive(Eq, Show)
+pub struct RouteReloadSnapshot {
+    pub route_config: Option<str> = Option.None
+    pub certificate: Option<str> = Option.None
+    pub private_key: Option<str> = Option.None
+    pub default_certificate: Option<str> = Option.None
+    pub default_private_key: Option<str> = Option.None
+    pub default_tls_config: Option<str> = Option.None
+    pub dashboard_config: Option<str> = Option.None
+    pub issuer: Option<str> = Option.None
+}
+
+pub fn read_optional(path: str) -> Result<Option<str>, RouteError> needs { std.sys.Fs } {
+    match read_text_optional(path) {
+        .Ok(value) => .Ok(value),
+        .Err(e) => .Err(route_io(e.message)),
+    }
+}
+
+fn ensure_parent(path: str) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
+    let parent = std.path.parent(path) ?? "/"
+    match ensure_directory(parent, 493) {
+        .Ok(_) => .Ok(()),
+        .Err(e) => .Err(route_io(e.message)),
+    }
+}
+
+pub fn read_route_snapshot(paths: RoutePaths, owner: Owner, domain: str) -> Result<RouteReloadSnapshot, RouteError> needs { std.sys.Fs } {
+    let p = proxy_paths(paths)
+    let app = app_certificate_files(p, owner)
+    let defaults = default_certificate_files(p, domain)
+    .Ok(RouteReloadSnapshot {
+        route_config: read_optional(route_file(p, owner.clone()))?,
+        certificate: read_optional(app.0)?,
+        private_key: read_optional(app.1)?,
+        default_certificate: read_optional(defaults.0)?,
+        default_private_key: read_optional(defaults.1)?,
+        default_tls_config: read_optional(default_tls_file(p.clone()))?,
+        dashboard_config: read_optional(dashboard_config_file(p.clone()))?,
+        issuer: read_optional(default_issuer_file(p, domain))?,
+    })
+}
+
+fn ensure_dashboard_file(held: state.RouterMutation, paths: RoutePaths, domain: str) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
+    let content = render_traefik_dashboard_config(domain)
+    let file = dashboard_config_file(proxy_paths(paths))
+    match read_optional(file.clone())? {
+        .Some(existing) => if existing == content { return .Ok(()) },
+        .None => {},
+    }
+    ensure_parent(file.clone())?
+    replace_locked(held, file, content, 420)
+}
+
+pub fn render_traefik_fallback_config() -> str {
+    let rule = "PathPrefix(\"/\")"
+    let router_prio = ROUTE_PRIORITY_DIAGNOSTIC
+    let http_router = Vec.new<(str, Yaml)>()
+    http_router.push(("rule", .Str(rule.clone())))
+    http_router.push(("priority", .Num(router_prio)))
+    http_router.push(("service", .Str("traefik-diagnostics")))
+    http_router.push(("entryPoints", .List(map_strings(entrypoints_for("http")))))
+    let https_router = Vec.new<(str, Yaml)>()
+    https_router.push(("rule", .Str(rule)))
+    https_router.push(("priority", .Num(router_prio)))
+    https_router.push(("service", .Str("traefik-diagnostics")))
+    https_router.push(("entryPoints", .List(map_strings(entrypoints_for("https")))))
+    https_router.push(("tls", .Map([])))
+    let service = Vec.new<(str, Yaml)>()
+    service.push(("loadBalancer", .Map([("servers", .List([.Map([("url", .Str("http://traefik-diagnostics.global.internal:8080"))])]))])))
+    render_dynamic_yaml(.Map([("http", .Map([
+        ("routers", .Map([("lando-fallback-http", .Map(http_router)), ("lando-fallback-https", .Map(https_router))])),
+        ("services", .Map([("traefik-diagnostics", .Map(service))])),
+    ]))]))
+}
+
+fn ensure_fallback_file(held: state.RouterMutation, paths: RoutePaths) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
+    let content = render_traefik_fallback_config()
+    let file = fallback_config_file(proxy_paths(paths))
+    match read_optional(file.clone())? {
+        .Some(existing) => if existing == content { return .Ok(()) },
+        .None => {},
+    }
+    ensure_parent(file.clone())?
+    replace_locked(held, file, content, 420)
+}
+
+fn remove_app_certificates(held: state.RouterMutation, paths: RoutePaths, owner: Owner) -> Result<(), RouteError> needs { std.sys.Fs } {
+    let files = app_certificate_files(proxy_paths(paths), owner)
+    let _ = remove_locked(held, files.0)?
+    let _ = remove_locked(held, files.1)?
+    .Ok(())
+}
+
+
+pub fn prepare_tls_files(
+    paths: RoutePaths,
+    owner: Owner,
+    domain: str,
+    hostnames: Vec<str>,
+    snapshot: RouteReloadSnapshot,
+    caroot: str,
+    root: str,
+) -> Result<Option<PreparedTls>, RouteError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, CertificateCrypto } {
+    if hostnames.is_empty() { return .Ok(Option.None) }
+    let p = proxy_paths(paths)
+    let default_names = default_certificate_names(domain)
+    let default_files = default_certificate_files(p, domain)
+    let app_files = app_certificate_files(p, owner)
+    let default_existing: Option<CertificateMaterial> = if snapshot.default_certificate is .Some(c) && snapshot.default_private_key is .Some(k) {
+        Option.Some(CertificateMaterial { certificate: c.clone(), private_key: k.clone() })
+    } else { Option.None }
+    let app_existing: Option<CertificateMaterial> = if snapshot.certificate is .Some(c) && snapshot.private_key is .Some(k) {
+        Option.Some(CertificateMaterial { certificate: c.clone(), private_key: k.clone() })
+    } else { Option.None }
+    let default_request = CertificateRequest {
+        spec: CertificateSpec { cn: default_certificate_common_name(domain), sans: default_certificate_hostnames(domain) },
+        caroot: caroot.clone(), root: root.clone(), subject: "router default certificate", existing: default_existing,
+    }
+    let default_pair = match prepare_certificate_pair(default_request) {
+        .Ok(pair) => pair,
+        .Err(e) => return .Err(RouteError.Certificate { message: e.message, remediation: e.remediation }),
+    }
+    let first_host = if hostnames.is_empty() { domain.clone() } else { hostnames[0].clone() }
+    let app_request = CertificateRequest {
+        spec: CertificateSpec { cn: first_host, sans: hostnames.clone() },
+        caroot: caroot.clone(), root: root.clone(), subject: "router owner ${owner.id}", existing: app_existing,
+    }
+    let app_pair = match prepare_certificate_pair(app_request) {
+        .Ok(pair) => pair,
+        .Err(e) => return .Err(RouteError.Certificate { message: e.message, remediation: e.remediation }),
+    }
+    let config = render_traefik_default_tls_config(TlsFiles {
+        cert_file: "${TRAEFIK_CONTAINER_CERTIFICATE_DIR}/${default_names.0}",
+        key_file: "${TRAEFIK_CONTAINER_CERTIFICATE_DIR}/${default_names.1}",
+    })
+    let generation = certificate_generation(app_pair.certificate.clone(), default_pair.certificate.clone())
+    .Ok(Option.Some(PreparedTls {
+        app_cert_file: app_files.0,
+        app_key_file: app_files.1,
+        default_cert_file: default_files.0,
+        default_key_file: default_files.1,
+        issuer_file: default_issuer_file(p, domain),
+        issuer_content: default_pair.root.clone(),
+        config_file: default_tls_file(p),
+        config_content: config,
+        generation: generation,
+        app_source: app_pair.source,
+        app_certificate: app_pair.certificate,
+        app_private_key: app_pair.private_key,
+        default_source: default_pair.source,
+        default_certificate: default_pair.certificate,
+        default_private_key: default_pair.private_key,
+        default_root: default_pair.root,
+    }))
+}
+
+fn publish_routes(
+    held: state.RouterMutation,
+    paths: RoutePaths,
+    owner: Owner,
+    domain: str,
+    snapshot: RouteReloadSnapshot,
+    config: str,
+    tls: Option<PreparedTls>,
+) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
+    let p = proxy_paths(paths)
+    let dashboard = render_traefik_dashboard_config(domain)
+    match tls {
+        .None => { let _ = remove_app_certificates(held, paths, owner)? },
+        .Some(prepared) => {
+            if prepared.default_source is .Issued {
+                ensure_parent(prepared.default_cert_file.clone())?
+                replace_locked(held, prepared.default_key_file.clone(), prepared.default_private_key.clone(), 384)?
+                replace_locked(held, prepared.default_cert_file.clone(), prepared.default_certificate.clone(), 420)?
+            }
+            if prepared.app_source is .Issued {
+                ensure_parent(prepared.app_cert_file.clone())?
+                replace_locked(held, prepared.app_key_file.clone(), prepared.app_private_key.clone(), 384)?
+                replace_locked(held, prepared.app_cert_file.clone(), prepared.app_certificate.clone(), 420)?
+            }
+            if snapshot.issuer != Option.Some(prepared.issuer_content.clone()) {
+                ensure_parent(prepared.issuer_file.clone())?
+                replace_locked(held, prepared.issuer_file.clone(), prepared.issuer_content.clone(), 420)?
+            }
+            if snapshot.default_tls_config != Option.Some(prepared.config_content.clone()) {
+                ensure_parent(prepared.config_file.clone())?
+                replace_locked(held, prepared.config_file.clone(), prepared.config_content.clone(), 420)?
+            }
+        },
+    }
+    if snapshot.dashboard_config != Option.Some(dashboard.clone()) {
+        ensure_parent(dashboard_config_file(p))?
+        replace_locked(held, dashboard_config_file(p), dashboard, 420)?
+    }
+    let tls_issued = match tls {
+        .Some(prepared) => prepared.app_source is .Issued || prepared.default_source is .Issued,
+        .None => false,
+    }
+    if snapshot.route_config != Option.Some(config.clone()) || tls_issued {
+        let file = route_file(p, owner)
+        ensure_parent(file.clone())?
+        replace_locked(held, file, config, 420)?
+    }
+    .Ok(())
+}
+
+fn replace_routes_held(
+    lock: state.RouterMutation,
+    intent: RouteIntent,
+    ingress: PreparedIngress,
+    paths: RoutePaths,
+    caroot: Option<str>,
+) -> Result<ServedRoutes, RouteError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, CertificateCrypto, RouteProof } {
+    let owner = RouteOwner.owner(intent.owner.clone())
+    let routes = intent.routes.clone()
+    let advertised = AdvertisedPorts { http: PreparedIngress.http(ingress), https: PreparedIngress.https(ingress) }
+    let p = proxy_paths(paths.clone())
+    let file = route_file(p, owner.clone())
+    match read_optional(file.clone())? {
+        .Some(existing) => if parse_route_file_metadata(existing) is .None {
+            return .Err(RouteError.UnattributableRouteFile { app: owner.id.clone() })
+        },
+        .None => {},
+    }
+    let persisted_domain = match read_optional(default_domain_file(p))? { .Some(v) => v, .None => "" }
+    let domain = normalize_default_domain(persisted_domain)
+    let domain = if domain.is_empty() { "lndo.site" } else { domain }
+    if routes.is_empty() {
+        persist_withdrawal_obligation(lock, paths.clone(), owner.clone())?
+        ensure_dashboard_file(lock, paths.clone(), domain)?
+        match remove_locked(lock, file.clone()) {
+            .Ok(_) => {},
+            .Err(e) => return .Err(e),
+        }
+        remove_app_certificates(lock, paths.clone(), owner.clone())?
+        clear_withdrawal_obligation(lock, paths.clone(), owner.clone())?
+        return .Ok(ServedRoutes { app: owner.id.clone(), applied_routes: [], authorities: [], generation: "" })
+    }
+    let uncoverable = Vec.new<str>()
+    for route in routes {
+        if !(route.scheme is .Http) && certificate_name_for_hostname(route.hostname) is .None {
+            let is_new = true
+            for existing in uncoverable {
+                if existing == route.hostname { is_new = false }
+            }
+            if is_new { uncoverable.push(route.hostname.clone()) }
+        }
+    }
+    if !uncoverable.is_empty() {
+        return .Err(RouteError.UncoverableHttps { hostnames: std.text.join(uncoverable, ", ") })
+    }
+    let hostnames = https_hostnames(routes.clone())
+    let has_managed_backend_tls = false
+    for route in routes {
+        if route.backend.tls is .Some(_) { has_managed_backend_tls = true }
+    }
+    let root: Option<str> = if hostnames.is_empty() && !has_managed_backend_tls {
+        Option.None
+    } else {
+        match caroot {
+            .Some(dir) => match read_root(dir) {
+                .Ok(Option.Some(cert)) => Option.Some(cert),
+                .Ok(Option.None) => return .Err(RouteError.RootUnavailable { message: "mkcert has no local CA in ${dir}.", remediation: SETUP_REMEDIATION }),
+                .Err(e) => return .Err(RouteError.RootUnavailable { message: e.message, remediation: e.remediation }),
+            },
+            .None => Option.None,
+        }
+    }
+    if !hostnames.is_empty() && root is .None {
+        return .Err(RouteError.RootUnavailable { message: "No certificate authority root is available for HTTPS routes.", remediation: SETUP_REMEDIATION })
+    }
+    let backend_plan = plan_backend_transports(routes.clone(), owner.clone(), root.clone())
+    if backend_plan.invalidRoot {
+        return .Err(RouteError.InvalidBackendRoot { app: owner.id.clone() })
+    }
+    let snapshot = read_route_snapshot(paths.clone(), owner.clone(), domain.clone())?
+    let prepared: Result<Option<PreparedTls>, RouteError> = if root is .Some(root_pem) && !hostnames.is_empty() {
+        match caroot {
+            .Some(root_dir) => prepare_tls_files(paths.clone(), owner.clone(), domain.clone(), hostnames.clone(), snapshot.clone(), root_dir, root_pem)
+            .None => .Err(RouteError.RootUnavailable { message: "No mkcert CA directory is configured.", remediation: SETUP_REMEDIATION }),
+        }
+    } else { .Ok(Option.None) }
+    let tls = match prepared {
+        .Ok(t) => t,
+        .Err(e) => return .Err(e),
+    }
+    let config = route_config_with_tls(routes.clone(), owner.clone(), Option.Some(backend_plan.clone()), tls.clone())
+    let dashboard = render_traefik_dashboard_config(domain.clone())
+    let tls_current = match tls {
+        .Some(prepared_tls) => snapshot.default_tls_config == Option.Some(prepared_tls.config_content.clone()),
+        .None => true,
+    }
+    let tls_pairs_current = match tls {
+        .Some(prepared_tls) => prepared_tls.app_source is .Reused && prepared_tls.default_source is .Reused,
+        .None => snapshot.certificate is .None && snapshot.private_key is .None,
+    }
+    let unchanged = snapshot.route_config == Option.Some(config.clone()) && tls_pairs_current && tls_current &&
+        snapshot.dashboard_config == Option.Some(dashboard)
+    let issuer_same = match tls {
+        .Some(prepared_tls) => snapshot.issuer == Option.Some(prepared_tls.issuer_content.clone()),
+        .None => true,
+    }
+    if !unchanged || !issuer_same {
+        publish_routes(lock, paths.clone(), owner.clone(), domain.clone(), snapshot, config, tls.clone())?
+    }
+    let generation = match tls {
+        .Some(prepared_tls) => prepared_tls.generation.clone(),
+        .None => "",
+    }
+    let issuer_file = match tls {
+        .Some(prepared_tls) => prepared_tls.issuer_file.clone(),
+        .None => "",
+    }
+    let expected = ExpectedGraph {
+        owner: intent.owner.clone(),
+        routes: routes.clone(),
+        transports: backend_plan.references.clone(),
+        https_identities: hostnames.clone(),
+        default_names: default_proof_hostnames(domain.clone()),
+        generation: generation.clone(),
+        domain: domain.clone(),
+        issuer_file: issuer_file,
+    }
+    let observed = match RouteProof.accept(expected, advertised) {
+        .Ok(ports) => ports,
+        .Err(e) => return .Err(e),
+    }
+    if observed.http != advertised.http || observed.https != advertised.https {
+        return .Err(RouteError.Acceptance { classification: "authority-mismatch" })
+    }
+    acknowledge_route(lock, paths.clone(), owner.clone(), generation.clone())?
+    let authorities = authorities_for(routes.clone(), observed)
+    .Ok(ServedRoutes { app: owner.id.clone(), applied_routes: routes.clone(), authorities: authorities, generation: generation })
+}
+
+pub fn replace_routes(
+    intent: RouteIntent,
+    ingress: PreparedIngress,
+    paths: RoutePaths,
+    caroot: Option<str>,
+) -> Result<ServedRoutes, RouteError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, CertificateCrypto, RouteProof, state.StateHost } {
+    let install = installation_paths(paths.clone())
+    match state.with_router_mutation(install, { mutation =>
+        replace_routes_held(mutation, intent.clone(), ingress, paths.clone(), caroot.clone())
+    }) {
+        .Ok(result) => result,
+        .Err(error) => .Err(lock_io(error)),
+    }
+}
+
+pub fn apply_routes(
+    paths: RoutePaths,
+    caroot: Option<str>,
+    routes: Vec<plan.RoutePlan>,
+    owner: RouteOwner,
+) -> Result<ServedRoutes, RouteError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, CertificateCrypto, RouteProof, state.StateHost } {
+    let advertised = RouteProof.advertised(paths.clone())?
+    replace_routes(RouteIntent { owner: owner.clone(), routes: routes.clone() }, prepared_ingress(advertised.http, advertised.https), paths, caroot)
+}
+
+fn withdraw_routes_held(lock: state.RouterMutation, paths: RoutePaths, owner: RouteOwner) -> Result<Withdrawal, RouteError> needs { std.sys.Fs, std.os.Libc } {
+    let recorded = RouteOwner.owner(owner)
+    let p = proxy_paths(paths.clone())
+    let persisted_domain = match read_optional(default_domain_file(p))? { .Some(v) => v, .None => "" }
+    let domain = normalize_default_domain(persisted_domain)
+    let domain = if domain.is_empty() { "lndo.site" } else { domain }
+    persist_withdrawal_obligation(lock, paths.clone(), recorded.clone())?
+    ensure_dashboard_file(lock, paths.clone(), domain)?
+    match remove_locked(lock, route_file(p, recorded.clone())) {
+        .Ok(_) => {},
+        .Err(e) => return .Err(e),
+    }
+    remove_app_certificates(lock, paths.clone(), recorded.clone())?
+    remove_locked(lock, route_reload_ack_file(paths.clone(), recorded.clone()))?
+    clear_withdrawal_obligation(lock, paths.clone(), recorded)?
+    .Ok(Withdrawal.Withdrawn)
+}
+
+pub fn withdraw_routes(paths: RoutePaths, owner: RouteOwner) -> Result<Withdrawal, RouteError> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.os.Libc, state.StateHost } {
+    let install = installation_paths(paths.clone())
+    match state.with_router_mutation(install, { mutation =>
+        withdraw_routes_held(mutation, paths.clone(), owner.clone())
+    }) {
+        .Ok(result) => result,
+        .Err(error) => .Err(lock_io(error)),
+    }
+}
+
+/// Withdraw an owner's route definition and leaf pair. Another owner's files are untouched.
+pub fn withdraw_owner_routes(paths: RoutePaths, owner: RouteOwner) -> Result<(), RouteError> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.os.Libc, state.StateHost } {
+    match withdraw_routes(paths, owner) {
+        .Ok(_) => .Ok(()),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn route_reload_ack_file(paths: RoutePaths, owner: Owner) -> str {
+    "${paths.global_app_root}/proxy-traefik/route-reloads/owner-${owner.owner_key}.json"
+}
+
+pub fn is_route_acknowledged(paths: RoutePaths, owner: Owner, digest: str) -> Result<bool, RouteError> needs { std.sys.Fs } {
+    let text = match read_optional(route_reload_ack_file(paths, owner))? {
+        .Some(v) => v,
+        .None => return .Ok(false),
+    }
+    let parsed = try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => return .Ok(false) }
+    let value = try { parsed.get("digest")? } catch { std.NotFound { .. } => return .Ok(false) }
+    match value {
+        .Str { value } => .Ok(value == digest),
+        _ => .Ok(false),
+    }
+}
+
+fn acknowledge_route(held: state.RouterMutation, paths: RoutePaths, owner: Owner, digest: str) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
+    if digest.is_empty() { return .Ok(()) }
+    let file = route_reload_ack_file(paths.clone(), owner)
+    ensure_parent(file.clone())?
+    replace_locked(held, file, "{\"digest\":${json_quote(digest)}}", 384)
+}

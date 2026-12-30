@@ -35,9 +35,10 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
 
 fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
     ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec,
-    WorktreeGit, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty,
-    std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
-    fetch.Native, acquire.Sources, state.StateHost } {
+    WorktreeGit, EnvironmentNames, HostSignals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
+    std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
+    helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof,
+    fetch.Native, acquire.Sources } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
     }
@@ -100,6 +101,10 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
         if inv.format == "json" { return worktree(id, inv) }
         return not_implemented(id, inv)
     }
+    if key == "app:start" || key == "app:stop" || key == "app:restart" ||
+        key == "app:destroy" || key == "app:info" || key == "app:exec" || key == "apps:list" {
+        return ops_command(key, inv)
+    }
     if route(key, args) is .Some(status) { return status }
     if !id.is_empty() { return not_implemented(id, inv) }
     unknown(token, inv)
@@ -140,8 +145,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     let budget = allowance()
     let special = provide { EnvironmentNames, CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost, DoctorHost, StartStateSymbols, provider.Transport,
         state.StateHost, ProjectReader, InstalledRegistry, PluginStorage, SdkEvaluator, InvocationBudget(budget), SupervisedWorker } { run_special(inv) }
-    let response = special ?? provide { EnvironmentNames, WorktreeGit, state.StateHost, ProjectReader, InstalledRegistry, PluginStorage,
+    let response = special ?? provide { EnvironmentNames, HostSignals, WorktreeGit, state.StateHost, ProjectReader, InstalledRegistry, PluginStorage,
         std.sys.TlsRoots.Live, std.sys.Dns.Live, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live,
+        helper_payload.EmbeddedPayload, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, router.TraefikProof,
         SdkEvaluator, InvocationBudget(budget), SupervisedWorker, sdk.UnboundServices } {
         dispatch(args, host)
     }
@@ -150,7 +156,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
         response = interrupted(signal_name(caught), inv)
     }
     let terminal = ui.committer()
-    if response.silent { return terminal.commit([], response.status) }
-    let channel: ui.Channel = if response.stderr { .Stderr } else { .Stdout }
-    terminal.commit([ui.line(channel, response.text)], response.status)
+    let writes = Vec.new<ui.Write>()
+    if !response.notice.is_empty() { writes.push(ui.line(.Stderr, response.notice)) }
+    if !response.silent { writes.push(ui.line(if response.stderr { .Stderr } else { .Stdout }, response.text)) }
+    terminal.commit(writes, response.status)
 }

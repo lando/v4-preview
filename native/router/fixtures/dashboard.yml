@@ -1,0 +1,17 @@
+http:
+  routers:
+    dashboard:
+      rule: "Host(\"traefik.lndo.site\")"
+      priority: 131076
+      service: api@internal
+      entryPoints:
+        - web
+        - web-published
+    dashboard-https:
+      rule: "Host(\"traefik.lndo.site\")"
+      priority: 131076
+      service: api@internal
+      entryPoints:
+        - websecure
+        - websecure-published
+      tls: {}

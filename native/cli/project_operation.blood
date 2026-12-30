@@ -1,5 +1,34 @@
 namespace lando
 
+priv fn project_args(inv: Invocation, start: bool, mut grants: Vec<str>) -> Option<Vec<str>> {
+    let selected = Vec.new<str>()
+    let i = 0u64
+    let dry_run = false
+    while i < inv.rest.len() {
+        let arg = inv.rest[i]
+        i += 1
+        if start && arg == "--dry-run" && !dry_run { dry_run = true }
+        else if arg.starts_with("--allow-file=") {
+            let grant = arg[13..].clone()
+            if !grant.contains(":") || grants.contains(grant) { return .None }
+            grants.push(grant)
+        } else if arg == "--service" || arg == "-s" {
+            if i >= inv.rest.len() { return .None }
+            if selected.len() <= 256 { selected.push(inv.rest[i].clone()) }
+            i += 1
+        } else if arg.starts_with("--service=") {
+            if selected.len() <= 256 { selected.push(arg[10..].clone()) }
+        } else { return .None }
+    }
+    if start != dry_run || selected.len() > 256 { .None } else { .Some(selected) }
+}
+
+@derive(std.Json)
+priv struct DesiredInfoRow {
+    app: str, service: str, api: u64 = 4, type: str, provider: str, primary: bool,
+    status: str = "unknown", runtimeObserved: bool = false,
+}
+
 // The selection API needs the admitted graph, not a second parse of the
 // Landofile. In particular an inherited type may have a different family id.
 priv fn selection_graph(desired: plan.AppPlan) -> planner.Plan fails { sdk.PluginError } {
@@ -53,7 +82,15 @@ priv fn project_operation(inv: Invocation) -> Option<support.Response>
             if names.is_empty() || order.is_none() { return .Some(unsupported(inv)) }
             let app = std.json.encode(desired.name)
             if info {
-                let rows = std.json.encode(info_selected_rows(desired, provider_id, names, []))
+                let selected = Vec.new<DesiredInfoRow>()
+                for service in desired.services {
+                    let name = service.config.name
+                    if names.contains(name) {
+                        selected.push(DesiredInfoRow { app: desired.name.clone(), service: name.clone(),
+                            type: service.typeId.clone(), provider: provider_id.clone(), primary: desired.primary == name })
+                    }
+                }
+                let rows = std.json.encode(selected)
                 return .Some(support.line(support.envelope(id, true,
                     "{\"app\":$app,\"providerId\":${std.json.encode(provider_id)},\"observationSource\":\"desired-plan\",\"services\":$rows}")))
             }
@@ -61,7 +98,7 @@ priv fn project_operation(inv: Invocation) -> Option<support.Response>
             return .Some(start_preview_frame("{\"dryRun\":true,\"app\":$app,\"operation\":\"start\",\"runtime\":\"not-observed\",\"services\":[${std.text.join(rows, ",")}],\"imageBuilds\":[],\"removed\":[],\"volumesLeftUnused\":[],\"secrets\":[],\"notes\":[]}", true))
         }
     }
-    if info { return .Some(app_info(requested, graph)) }
+    if info { return .None }
     if start_preview_invocation(inv) is .Some(request) { return .Some(start_preview(request, graph)) }
     .None
 }
