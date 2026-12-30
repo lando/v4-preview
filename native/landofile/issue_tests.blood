@@ -31,3 +31,16 @@ test "unknown keys and invalid include containers keep their distinct diagnostic
         assert (detail.validation_json().get("path") ?? .Null).encode() == r#"["includes"]"#
     }
 }
+
+test "invalid environment bindings do not expose their supplied values" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        let text = "name: demo\nservices:\n  web:\n    environment:\n      TOKEN: {unrecognized: synthetic-private}\n"
+        let report = compile_contents([".lando.yml"], ["canonical"], [text], "demo")?
+        assert report.validation_issues.len() == 1
+        let issue = report.validation_issues[0]
+        assert issue.kind is .Some(.Value)
+        let wire = issue.validation_json()
+        assert (wire.get("path") ?? .Null).encode() == r#"["services","web","environment","TOKEN"]"#
+        assert !wire.encode().contains("synthetic-private")
+    }
+}

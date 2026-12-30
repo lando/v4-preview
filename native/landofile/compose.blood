@@ -325,24 +325,28 @@ priv fn compose_source(mut doc: config.Document, root: u64, file: str, layer: st
     out
 }
 
-priv fn check_derived(doc: config.Document, root: u64, mut issues: Vec<Error>) {
-    let .Some(services) = doc.get(root, "services") else { return }
+priv fn derived_issues(doc: config.Document, root: u64) -> Vec<Issue> {
+    let .Some(services) = doc.get(root, "services") else { return [] }
     let group = doc.nodes[services]
+    let issues: Vec<Issue> = []
     for i in 0..group.keys.len() {
         let .Some(from_id) = doc.get(group.children[i], "from") else { continue }
         let parent = doc.nodes[from_id].text.clone()
         if parent.is_empty() { continue }
         if doc.get(services, parent).is_some() { continue }
         let node = doc.nodes[from_id]
-        issues.push(Error {
+        let path: Vec<PathPart> = [.Key("services"), .Key(group.keys[i].clone()), .Key("from")]
+        let at = doc.authored_key(node.written ?? from_id) ?? config.Mark { line: node.line, column: node.column }
+        issues.push(Issue {
             tag: "LandofileValidationError",
-            message: "Landofile has invalid values (1 issue).",
-            remediation: "Fix each listed value.",
-            path: "services.${group.keys[i]}.from",
-            file: node.file.clone(),
-            layer: node.layer.clone(),
+            kind: .Some(.Value), reason: "derived-service.missing-parent",
+            message: "The parent service does not exist.",
+            suggestion: "Set from to the name of an ordinary service in this app.",
+            path: path.clone(), authored_path: path, file: node.file.clone(),
+            layer: Layer.from_name(node.layer), line: at.line, column: at.column,
         })
     }
+    issues
 }
 
 priv fn layer_digest(content: str) -> str {
@@ -385,9 +389,15 @@ priv fn finish(mut doc: config.Document, composed: u64, env: Scope, folder: str,
         return Document { root: folder.clone(), file: file.clone(), pending: authored_sites(sites.pending), sources, dependencies: deps, issues }
     }
     let ordered = config.order_fields(mut doc, decoded ?? named)
-    check_derived(doc, ordered, mut issues)
-    if issues.len() > 0 {
-        return Document { root: folder.clone(), file: file.clone(), pending: authored_sites(sites.pending), sources, dependencies: deps, issues }
+    let derived = derived_issues(doc, ordered)
+    if derived.get_view(0) is .Some(first) {
+        let (message, remediation) = validation_summary(derived)
+        let aggregate = Error {
+            tag: "LandofileValidationError", message, remediation, path: format_path(first.path),
+            file: first.file.clone(), layer: layer_name(first.layer),
+        }
+        return Document { root: folder.clone(), file: file.clone(), pending: authored_sites(sites.pending),
+            sources, dependencies: deps, issues: [aggregate], validation_issues: derived }
     }
     let origins = Origins {}
     collect_origins(doc, ordered, [], written, mut origins)

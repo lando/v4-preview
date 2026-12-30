@@ -245,6 +245,11 @@ priv fn union_expectation(row: str) -> Option<str> {
     }
 }
 
+priv fn service_schema_field(path: str, depth: u64, field: str) -> bool {
+    let parts = segments(path) ?? return false
+    parts.len() == depth && parts[0] is .Bare("services") && parts[2] is .Bare(setting) && setting == field
+}
+
 priv fn visit_shape(doc: Document, id: u64, rows: Vec<str>, index: u64, path: str, mut report: Diagnostics) {
     if report.truncated { return }
     match try check_shape(doc,id,rows,index,path,mut report) {
@@ -293,7 +298,16 @@ priv fn check_union(doc: Document, id: u64, rows: Vec<str>, row: Vec<str>, index
             score = rank
         }
     }
+    if service_schema_field(path, 4, "environment") && node.kind != .Null {
+        fail issue(node, path, "Supply a concrete environment value; host-environment interpolation is unsupported.", "Fix each listed value.")
+    }
     if score == 1 {
+        if service_schema_field(path, 3, "environment") {
+            fail issue(node, path, "Expected a map or a list of KEY=VALUE strings", "Fix each listed value.")
+        }
+        if service_schema_field(path, 4, "ini") {
+            fail issue(node, path, "An ini value must be text, a number, a boolean, or a non-empty list of those.", "Fix each listed value.")
+        }
         let expectations: Vec<str> = []
         let complete = true
         for i in 1..row.len() {
@@ -309,7 +323,10 @@ priv fn check_union(doc: Document, id: u64, rows: Vec<str>, row: Vec<str>, index
 
 priv fn check_object(doc: Document, id: u64, rows: Vec<str>, row: Vec<str>, index: u64, path: str, mut report: Diagnostics) fails { Diagnostic } {
     let node = doc.nodes[id]
-    if node.kind != .Object { fail issue(node,path,"Expected object","Use a mapping.") }
+    if node.kind != .Object {
+        let message = if service_schema_field(path, 3, "ini") { "Expected a map of php.ini directive names to values" } else { "Expected object" }
+        fail issue(node, path, message, "Use a mapping.")
+    }
     let before = report.issues.len()
     if row.contains("dockerfile_inline") {
         if node.keys.is_empty() {
@@ -371,6 +388,9 @@ priv fn check_shape(doc: Document, id: u64, rows: Vec<str>, index: u64, path: st
     if tag == "Array" {
         if node.kind != .Array { fail issue(node,path,"Expected array","Use a sequence.") }
         if node.children.is_empty() && row[2] != "-" { fail issue(node,path,"Expected a non-empty array","Supply at least one item.") }
+        if node.children.is_empty() && service_schema_field(path, 4, "ini") {
+            fail issue(node, path, "An ini list needs at least one value; remove the key to unset it.", "Fix each listed value.")
+        }
         let problem = constraints(row,3,"",node.children.len())
         if !problem.is_empty() { fail issue(node,path,problem,"Fix each listed value.") }
         let jobs = Set.new<str>()

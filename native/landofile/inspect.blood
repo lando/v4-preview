@@ -6,10 +6,11 @@ fn validation_issue(doc: config.Document, root: u64, diagnostic: config.Diagnost
     issue.kind = .Some(match diagnostic.message {
         "Expected no excess property" => .Unexpected,
         "Missing key" => .Missing,
+        "An ini value must be text, a number, a boolean, or a non-empty list of those." => .Type,
         _ => if diagnostic.message.starts_with("Expected ") && !diagnostic.message.starts_with("Expected \"") &&
             !diagnostic.message.starts_with("Expected a value ") { .Type } else { .Value },
     })
-    issue.suggestion = if diagnostic.path == "name" && diagnostic.message == "Expected string" {
+    issue.suggestion = if diagnostic.path == "name" && (diagnostic.message is "Expected string" | "The app name is empty.") {
         "Set a name, or remove `name:` to use the name of the app's folder."
     } else if leaf is .Some(.Key(key)) && issue.kind is .Some(.Unexpected) {
         if diagnostic.remediation.starts_with("Did you mean ") { diagnostic.remediation.clone() }
