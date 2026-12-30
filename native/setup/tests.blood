@@ -211,8 +211,11 @@ test "a stopped runtime is idle only after a shutdown by Lando or a restart of t
         let names = "${paths.runtime_run_dir}/networks/aardvark-dns"
         std.sys.Fs.make_dir_all(names)?
         std.sys.write_text("$names/lando-hugo", "10.89.1.1\n")?
-        forget_dead_names(paths)
-        assert !(std.sys.Fs.exists(names) ?? true)
+        let mounts = "${paths.runtime_run_dir}/overlay-layers/mountpoints.json"
+        std.sys.Fs.make_dir_all("${paths.runtime_run_dir}/overlay-layers")?
+        std.sys.write_text(mounts, "[]")?
+        forget_dead_engine(paths)
+        assert !(std.sys.Fs.exists(names) ?? true) && !(std.sys.Fs.exists(mounts) ?? true)
         admit_runtime(paths)?
         assert state.Bucket.mutate(state.runtime_shutdown_bucket(paths), { found => state.Change.Set(receipt_from_boot(found, "another-boot")) }).is_ok()
         assert observe_runtime(paths) == .Idle

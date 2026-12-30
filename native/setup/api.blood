@@ -316,7 +316,7 @@ fn ensure_linux_locked(paths: state.Paths) -> Result<ReadyRuntime, Failure>
         }
     }
     reap_stale_runtime(paths.clone(), private_dir.clone(), uid)?
-    forget_dead_names(paths)
+    forget_dead_engine(paths)
     let launched = launch_runtime(paths.clone(), private_dir, uid, installed_version.clone())?
     cleanup_old_backups(paths.clone())
     .Ok(ready_from_launch(paths.clone(), installed_version, podman, launched.pid,

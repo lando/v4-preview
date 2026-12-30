@@ -225,7 +225,7 @@ def write_handlers():
         return .Some(finish(inv, static_cache_refresh()))
     }
     if destroy_preview_args(inv) { return .Some(destroy_preview()) }
-    if start_preview_invocation(inv) is .Some(request) { return .Some(start_preview(request)) }
+    if start_preview_invocation(inv) is .Some(request) && start_preview(request) is .Some(response) { return .Some(response) }
     if canonical(inv.command) == "meta:plugin:inspect" { return plugin_inspect(inv) }
     if canonical(inv.command) == "meta:plugin:run" { return plugin_run(inv) }
     .None
