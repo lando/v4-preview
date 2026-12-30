@@ -69,7 +69,13 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
     let observer: Option<str> = .None
     let activating = !previews && id is "app:start" | "app:restart" | "app:rebuild"
     if activating || previews {
-        ops.recover_activation(request, id) catch { error => return ops_failure(id, error, "", inv) }
+        if (try ops.recover_activation(request, id)) is .Err(error) {
+            let label = match id { "app:start" => "Start", "app:restart" => "Restart", _ => "Rebuild" }
+            let notice = if previews { "" } else {
+                incomplete_notice(label, rerun_command(id[4..], input), ops.StartFailure { error: error.clone() })
+            }
+            return ops_failure(id, error, notice, inv)
+        }
     }
     if id != "apps:list" && selected_source() is .Some((pin, roots, document)) {
         match try desired_project(roots, document, []) {
