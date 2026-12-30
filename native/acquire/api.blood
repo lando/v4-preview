@@ -1,0 +1,28 @@
+namespace acquire
+
+pub struct Store { pub user_cache_root: str, pub user_data_root: str }
+
+pub struct Input {
+    pub store: Store
+    pub url: str
+    pub sha256: str
+    pub trust: fetch.Trust = fetch.Trust {}
+    pub control: fetch.Control = fetch.Control { headers_ms: 120_000 }
+    pub offline: bool = false
+}
+
+pub linear struct Snapshot {
+    pub root: str
+    pub path: str
+    pub tree_digest: str
+    priv lease: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum Failure { InvalidLocator, ChecksumMismatch, OfflineMiss, Cache, FetchFailed(fetch.Failure), ExtractFailed }
+
+pub service Sources {
+    fn file(input: Input) -> Snapshot fails { Failure }
+    fn archive(input: Input) -> Snapshot fails { Failure }
+    fn release(move snapshot: Snapshot)
+}

@@ -1,0 +1,217 @@
+namespace acquire
+
+@derive(Copy, Eq)
+priv enum Kind { File, Archive }
+
+@derive(std.Json)
+priv struct Provenance { source: str }
+
+@derive(std.Json)
+priv struct Record {
+    version: u64
+    format: u64
+    kind: str
+    id: str
+    treeDigest: str
+    provenance: Provenance
+}
+
+@derive(std.Json)
+priv struct Key { kind: str, sha256: str }
+
+@derive(std.Json)
+priv struct Lease {
+    pid: u32
+    token: str
+    createdAt: i64
+    keys: Vec<Key>
+}
+
+priv struct Entry {
+    kind: str
+    format: u64
+    id: str
+    file: Option<str>
+    target: str
+    stage: str
+    aside: str
+    lock: str
+    lease: str
+    token: str
+}
+
+priv fn directory(path: str, mode: u32) needs { std.sys.Fs } fails { Failure } {
+    if (try std.sys.Fs.create_dir_mode(path, mode)) is .Err(e) && !(e.kind is .Exists) { fail .Cache }
+    let stat = std.sys.Fs.lstat(path) ?? fail .Cache
+    if stat.kind != .Dir { fail .Cache }
+}
+
+priv fn prepare(input: Input, kind: Kind) -> Entry
+    needs { std.sys.Fs, std.sys.Process, std.sys.Random, fetch.Native } fails { Failure } {
+    let url = std.url.parse(input.url) ?? fail .InvalidLocator
+    if url.scheme != "https" || url.host.is_empty() || !url.userinfo.is_empty() { fail .InvalidLocator }
+    let id = if kind == .Archive { std.text.ascii_lower_str(input.sha256.trim()) } else { input.sha256.clone() }
+    if id.len() != 64 { fail .InvalidLocator }
+    for i in 0..64 {
+        let c = id.byte(i)
+        if !std.text.is_ascii_digit(c) && !(c >= 'a' && c <= 'f') { fail .InvalidLocator }
+    }
+    if !std.path.is_abs(input.store.user_cache_root) || !std.path.is_abs(input.store.user_data_root) { fail .Cache }
+    std.sys.Fs.make_dir_all(input.store.user_cache_root) ?? fail .Cache
+    std.sys.Fs.make_dir_all(input.store.user_data_root) ?? fail .Cache
+    let sources = std.path.join(input.store.user_cache_root, "sources")
+    directory(sources, 0o755)?
+    let root = std.sys.Fs.resolve(sources) ?? fail .Cache
+    let leases = std.path.join(root, ".leases")
+    let locks = std.path.join(input.store.user_data_root, "operation-locks")
+    directory(leases, 0o700)?
+    directory(locks, 0o700)?
+    let name = if kind == .File { "file" } else { "archive" }
+    let parent = std.path.join(root, name)
+    directory(parent, 0o755)?
+    let token = (std.Uuid.v4() ?? fail .Cache).text()
+    let pid = std.sys.Process.pid()
+    Entry {
+        kind: name, format: if kind == .File { 1 } else { 2 },
+        target: std.path.join(parent, id),
+        file: if kind == .File { .Some(id.clone()) } else { .None }, id,
+        stage: std.path.join(root, ".staging-$pid-$token"),
+        aside: std.path.join(root, ".replaced-$pid-$token"),
+        lock: std.path.join(locks, "source-cache-${sha(root)?}.lck"),
+        lease: std.path.join(leases, "$token.json"), token,
+    }
+}
+
+priv fn lock_store(path: str) -> std.os.Fd needs { std.sys.Fs, std.sys.Clock } fails { Failure } {
+    let start = std.perf.now_ns()
+    loop {
+        if std.perf.now_ns() - start >= 30_000_000_000 { fail .Cache }
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreateNoFollow, 0o600) ?? fail .Cache
+        errdefer std.sys.Fs.close_quiet(move fd)
+        match try std.sys.Fs.lock(fd, .ExclusiveNonBlocking) {
+            .Ok(_) => {
+                // The reference unlinks its sentinel before unlocking. Never
+                // enter on an inode that is not still the named sentinel.
+                let held = std.sys.Fs.stat_fd(fd) ?? fail .Cache
+                let named: Option<std.sys.Stat> = match try std.sys.Fs.lstat(path) {
+                    .Ok(st) => .Some(st),
+                    .Err(e) => if e.kind is .NotFound { .None } else { fail .Cache },
+                }
+                if named is .Some(st) && held.inode == st.inode && held.inode_hi == st.inode_hi && held.dev == st.dev {
+                    if held.kind != .File || st.kind != .File || held.nlink != 1 ||
+                        (!(std.os.target() is .Windows) && (held.mode & 0o077) != 0) { fail .Cache }
+                    return fd
+                }
+            },
+            .Err(e) => {
+                if !(e.kind is .WouldBlock) { fail .Cache }
+            },
+        }
+        std.sys.Fs.close_quiet(move fd)
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+}
+
+priv fn create(path: str, data: [u8], mode: u32) needs { std.sys.Fs } fails { Failure } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode) ?? fail .Cache
+    let written = try std.sys.Fs.write_all(fd, data)
+    std.sys.Fs.close(move fd) ?? fail .Cache
+    if written.is_err() { fail .Cache }
+}
+
+priv fn regular(path: str, kind: std.sys.FileKind) -> bool needs { std.sys.Fs } {
+    let stat = std.sys.Fs.lstat(path) ?? return false
+    stat.kind == kind
+}
+
+priv fn cached(e: Entry) -> Option<str> needs { std.sys.Fs, fetch.Native } {
+    if !regular(e.target, .Dir) { return .None }
+    let path = std.path.join(e.target, "entry.json")
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 1_048_576) ?? return .None
+    let record = std.json.decode_bytes<Record>(raw.view_of()) ?? return .None
+    if record.version != 1 || record.id != e.id || record.kind != e.kind || record.format != e.format {
+        return .None
+    }
+    let root = std.path.join(e.target, "tree")
+    if !regular(root, .Dir) { return .None }
+    let actual = tree_digest(root, e.file) ?? return .None
+    if actual == record.treeDigest { .Some(actual) } else { .None }
+}
+
+priv fn register(e: Entry, digest: str) -> Snapshot
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Failure } {
+    let root = std.path.join(e.target, "tree")
+    let path = if e.file is .Some(_) { std.path.join(root, "file") } else { root.clone() }
+    let lease = Lease { pid: std.sys.Process.pid(), token: e.token.clone(),
+        createdAt: std.sys.Clock.wall().ns / 1_000_000, keys: [Key { kind: e.kind.clone(), sha256: e.id.clone() }] }
+    let tmp = std.path.join(e.stage, "lease.json")
+    create(tmp, std.json.encode(lease), 0o600)?
+    std.sys.Fs.set_times_nofollow(std.path.join(e.target, "entry.json"), .Now, .Now) ?? fail .Cache
+    std.sys.Fs.rename(tmp, e.lease) ?? fail .Cache
+    Snapshot { root, path, tree_digest: digest.clone(), lease: e.lease.clone() }
+}
+
+priv fn publish(e: Entry, digest: str) -> Snapshot
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, fetch.Native } fails { Failure } {
+    let fd = lock_store(e.lock)?
+    defer std.sys.Fs.close_quiet(move fd)
+    if cached(e) is .Some(winner) { return register(e, winner)? }
+    let replace = match try std.sys.Fs.lstat(e.target) {
+        .Ok(_) => true,
+        .Err(err) => if err.kind is .NotFound { false } else { fail .Cache },
+    }
+    if replace { std.sys.Fs.rename(e.target, e.aside) ?? fail .Cache }
+    std.sys.Fs.rename(std.path.join(e.stage, "entry"), e.target) ?? {
+        if replace { std.sys.Fs.rename(e.aside, e.target) ?? fail .Cache }
+        fail .Cache
+    }
+    register(e, digest)?
+}
+
+priv fn cleanup(path: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree(path) ?? () }
+
+priv fn acquire_input(input: Input, kind: Kind) -> Snapshot
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, fetch.Downloader }
+    fails { Failure } {
+    let e = prepare(input, kind)?
+    std.sys.Fs.create_dir_mode(e.stage, 0o700) ?? fail .Cache
+    defer cleanup(e.stage)
+    {
+        let lock = lock_store(e.lock)?
+        defer std.sys.Fs.close_quiet(move lock)
+        if cached(e) is .Some(hash) { return register(e, hash)? }
+    }
+    if input.offline { fail .OfflineMiss }
+    let stage = std.path.join(e.stage, "entry")
+    let tree = std.path.join(stage, "tree")
+    std.sys.Fs.make_dir_all(tree) ?? fail .Cache
+    let download = fetch.Download {
+        url: input.url.clone(), sha256: e.id.clone(), trust: input.trust.clone(), control: input.control,
+        directory: if kind == .File { tree.clone() } else { e.stage.clone() }, filename: "file",
+    }
+    let blob = match try fetch.Downloader.download(download) {
+        .Ok(v) => v,
+        .Err(.Checksum) => fail .ChecksumMismatch,
+        .Err(error) => fail .FetchFailed(error),
+    }
+    if kind == .Archive { extract(blob.path, tree)? }
+    let digest = tree_digest(tree, e.file)?
+    let url = std.url.parse(input.url) ?? fail .InvalidLocator
+    let port = match url.port { .Some(p) => if p == 443 { "" } else { ":$p" }, .None => "" }
+    let host = if url.host.contains(":") && !url.host.starts_with("[") { "[${url.host}]" } else { url.host.clone() }
+    let record = Record { version: 1, format: e.format, kind: e.kind.clone(), id: e.id.clone(),
+        treeDigest: digest.clone(), provenance: Provenance { source: "https://$host$port${url.path}" } }
+    create(std.path.join(stage, "entry.json"), std.json.encode(record), 0o600)?
+    publish(e, digest)?
+}
+
+pub layer Sources.Live: Sources needs {
+    std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, fetch.Downloader
+} {
+    fn file(input: Input) -> Snapshot fails { Failure } { acquire_input(input, .File)? }
+    fn archive(input: Input) -> Snapshot fails { Failure } { acquire_input(input, .Archive)? }
+    fn release(move snapshot: Snapshot) {
+        let Snapshot { lease, .. } = snapshot
+        std.sys.Fs.remove(lease) ?? ()
+    }
+}

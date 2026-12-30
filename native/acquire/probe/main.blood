@@ -1,0 +1,30 @@
+namespace acquire_probe
+
+priv fn run() -> u8 needs { std.sys.Env, std.sys.Stdio, acquire.Sources } fails { acquire.Failure } {
+    let args = std.os.args()
+    if args.len() != 4 { return 2 }
+    let store = acquire.Store { user_cache_root: args[0].clone(), user_data_root: std.path.join(args[0], "data") }
+    let input = acquire.Input { store, url: args[2].clone(), sha256: args[3].clone(),
+        offline: std.sys.Env.var("OFFLINE") is .Some(_), control: fetch.Control { deadline_ms: 5000 } }
+    let snapshot = match args[1] {
+        "file" => acquire.Sources.file(input)?,
+        "archive" => acquire.Sources.archive(input)?,
+        _ => return 2,
+    }
+    defer acquire.Sources.release(move snapshot)
+    std.sys.Stdio.write_out("${snapshot.tree_digest}\n") ?? return 2
+    if std.sys.Env.var("HOLD") is .Some(_) {
+        let buf = std.bytes.Bytes.new()
+        let _ = std.sys.Stdio.read_in_max(mut buf, 1) ?? return 2
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live } {
+        match try run() {
+            .Ok(code) => code,
+            .Err(e) => { std.sys.Stdio.write_out("${std.text.show(e)}\n") ?? return 2; 1 },
+        }
+    }
+}

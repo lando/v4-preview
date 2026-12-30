@@ -1,0 +1,71 @@
+namespace http1
+
+@repr(transparent) pub struct Parser { priv raw: u64 }
+
+pub extern service Native {
+    fn open(connect: i32) -> Option<Parser> = "lando_http1_open"
+    fn free(p: Parser) = "lando_http1_free"
+    fn feed(p: Parser, input: [u8], mut body: [u8]) -> i32 = "lando_http1_feed"
+    fn status(p: Parser) -> u16 = "lando_http1_status"
+    fn headers(p: Parser, mut out: [u8]) -> i32 = "lando_http1_headers"
+    fn done(p: Parser) -> i32 = "lando_http1_done"
+}
+
+@derive(Copy, Eq, Show)
+pub enum Failure { Protocol }
+
+pub struct Header { pub name: str, pub value: str }
+
+pub fn headers(p: Parser) -> Vec<Header> needs { Native } fails { Failure } {
+    let raw = std.bytes.Bytes.zeroed(65536)
+    let n = Native.headers(p, mut raw.slice_mut(0, 65536))
+    if n < 0 { fail .Protocol }
+    let lines = std.text.split(raw.to_str_range(0, n.to_u64()) ?? fail .Protocol, "\n")
+    let fields = Vec.new<Header>()
+    let transfer = false
+    let i = 0u64
+    while i + 1 < lines.len() {
+        let name = std.text.ascii_lower_str(lines[i])
+        let value = lines[i + 1].trim()
+        if name == "transfer-encoding" {
+            if transfer || std.text.ascii_lower_str(value) != "chunked" { fail .Protocol }
+            transfer = true
+        }
+        fields.push(Header { name, value })
+        i += 2
+    }
+    fields
+}
+
+test "fragmented informational, chunked response and trailers" {
+    provide { Native } {
+        let p = Native.open(0) ?? fail Failure.Protocol
+        defer Native.free(p)
+        let bytes = [0u8; 128]
+        assert Native.feed(p, "HTTP/1.1 103 Early Hints\r\nX: no\r\n\r\nHTTP/1.1 200 OK\r\nTrans", mut bytes) == 0
+        assert Native.status(p) == 0
+        assert Native.feed(p, "fer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\nLocation: /bad\r\n\r\n", mut bytes) == 3
+        assert Native.status(p) == 200 && Native.done(p) == 1
+        assert bytes[0] == 'a' && bytes[1] == 'b' && bytes[2] == 'c'
+        let fields = headers(p)?
+        assert fields.len() == 1 && fields[0].name == "transfer-encoding" && fields[0].value == "chunked"
+    }
+}
+
+test "truncated, ambiguous and surplus response bytes fail framing" {
+    provide { Native } {
+        for wire in [
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabc",
+            "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\nx",
+            "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nxy",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n",
+        ] {
+            let p = Native.open(0) ?? fail Failure.Protocol
+            defer Native.free(p)
+            let bytes = [0u8; 128]
+            assert Native.feed(p, wire, mut bytes) < 0 ||
+                (Native.done(p) == 0 && Native.feed(p, "", mut bytes) < 0)
+        }
+    }
+}

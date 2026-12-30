@@ -1,0 +1,49 @@
+namespace fetch
+
+@derive(Copy)
+@repr(transparent) priv struct Session { priv raw: u64 }
+@repr(transparent) priv struct Hash { priv raw: u64 }
+
+priv extern service Bridge {
+    fn tls_new(host: std.ffi.CStr) -> Option<Session> = "lando_fetch_tls_new"
+    fn tls_free(s: Session) = "lando_fetch_tls_free"
+    fn pem(s: Session, roots: std.ffi.CStr) -> i32 = "lando_fetch_pem"
+    fn crl(s: Session, pem: std.ffi.CStr) -> i32 = "lando_fetch_crl"
+    fn der(s: Session, root: [u8], mode: i32) -> i32 = "lando_fetch_der"
+    fn supply(s: Session, wire: [u8]) -> i32 = "lando_fetch_supply"
+    fn drain(s: Session, mut wire: [u8]) -> i32 = "lando_fetch_drain"
+    fn handshake(s: Session) -> i32 = "lando_fetch_handshake"
+    fn read(s: Session, mut plain: [u8]) -> i32 = "lando_fetch_read"
+    fn write(s: Session, plain: [u8]) -> i32 = "lando_fetch_write"
+    fn hash_new() -> Option<Hash> = "lando_fetch_hash_new"
+    fn hash_update(h: Hash, bytes: [u8]) -> i32 = "lando_fetch_hash_update"
+    fn hash_finish(h: Hash, mut out: [u8]) -> i32 = "lando_fetch_hash_finish"
+    fn hash_free(h: Hash) = "lando_fetch_hash_free"
+}
+
+pub bundle Native = { Bridge, http1.Native, X509 }
+
+priv fn digest(h: Hash) -> str needs { Bridge } fails { Failure } {
+    let bytes = [0u8; 32]
+    if Bridge.hash_finish(h, mut bytes) != 0 { fail .Persist }
+    std.enc.hex_32(bytes)
+}
+
+pub linear struct Sha256 { priv hash: Hash }
+
+pub fn sha256_start() -> Sha256 needs { Native } fails { Failure } {
+    Sha256 { hash: Bridge.hash_new() ?? fail .Persist }
+}
+
+pub fn sha256_update(mut state: Sha256, bytes: [u8]) needs { Native } fails { Failure } {
+    if Bridge.hash_update(state.hash, bytes) != 0 { fail .Persist }
+}
+
+pub fn sha256_close(move state: Sha256) needs { Native } {
+    let Sha256 { hash } = state
+    Bridge.hash_free(hash)
+}
+
+pub fn sha256_finish(mut state: Sha256) -> str needs { Native } fails { Failure } {
+    digest(state.hash)?
+}
