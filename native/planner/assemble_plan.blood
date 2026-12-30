@@ -187,7 +187,7 @@ struct ServiceFacts {
     port: Option<i64>,
 }
 
-fn encode_uri_component(text: str) -> str {
+pub fn encode_uri_component(text: str) -> str {
     let hex = "0123456789ABCDEF"
     let out = std.bytes.Bytes.new()
     for i in 0..text.len() {
@@ -205,7 +205,7 @@ fn encode_uri_component(text: str) -> str {
     out.to_str() ?? ""
 }
 
-fn encode_env_component(value: plan.EnvironmentValue) -> Option<plan.EnvironmentValue> {
+pub fn encode_env_component(value: plan.EnvironmentValue) -> Option<plan.EnvironmentValue> {
     match value {
         .String { value } => .Some(.String { value: encode_uri_component(value) }),
         .SecretRef { value } => .Some(.BoundText { value: plan.BoundText {
@@ -233,7 +233,7 @@ fn encode_env_component(value: plan.EnvironmentValue) -> Option<plan.Environment
     }
 }
 
-fn concat_env_values(values: Vec<plan.EnvironmentValue>) -> Option<plan.EnvironmentValue> {
+pub fn concat_env_values(values: Vec<plan.EnvironmentValue>) -> Option<plan.EnvironmentValue> {
     let parts = Vec.new<plan.BoundTextPart>()
     for value in values {
         match value {

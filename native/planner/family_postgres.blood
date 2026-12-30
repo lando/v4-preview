@@ -363,6 +363,7 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
             "PostgreSQL has no artifact for this reference.", "Choose a supported PostgreSQL version."))
     }
     draft.artifact = .Some(ref_artifact(ref_value.clone()))
+    apply_client_version_provenance(mut draft, "postgres".clone())
     let creds = match resolve_database_creds(name.clone(), "postgres".clone(), draft.config.clone(),
         ctx.data_name.clone(), "lando".clone(), DATA_DEFAULT_PASSWORD.clone(), .None) {
         .Ok(value) => value.creds, .Err(issue) => return .Err(issue),

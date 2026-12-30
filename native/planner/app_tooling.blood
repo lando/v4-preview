@@ -86,7 +86,7 @@ fn contributed_task_value(task: ToolingTaskSpec, service: str) -> std.json.Value
     fields.push(("service", json_str(service)))
     if task.cmd.len() > 0 { fields.push(("cmd", json_str_array(task.cmd))) }
     if task.cmds.len() > 0 { fields.push(("cmds", json_str_array(task.cmds))) }
-    fields.push(("description", json_str(task.description)))
+    if !task.description.is_empty() { fields.push(("description", json_str(task.description.clone()))) }
     if task.wrapper { fields.push(("wrapper", json_bool(true))) }
     match task.when_stopped {
         .Some(value) => fields.push(("whenStopped", json_str(value))),
@@ -154,7 +154,7 @@ pub fn effective_tooling_value(ctx: PlannerContext, document: Document, drafts: 
                     let p = Vec.new<PathPart>()
                     p.push(PathPart { key: "services" })
                     p.push(PathPart { key: draft.name.clone() })
-                    p.push(PathPart { key: "type" })
+                    if draft.config.r#type is .Some(_) { p.push(PathPart { key: "type" }) }
                     p
                 })),
                 ("overrides", json_array([])),

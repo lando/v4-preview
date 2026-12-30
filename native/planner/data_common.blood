@@ -507,7 +507,7 @@ pub fn command_healthcheck(command: Vec<str>, start: f64, interval: f64, timeout
 pub fn tcp_healthcheck(port: u64, start: f64, interval: f64, timeout: f64, retries: i64, command: Option<Vec<str>>) -> plan.HealthcheckPlan {
     plan.HealthcheckPlan {
         kind: .Tcp,
-        command: match command { .Some(argv) => .Some(.Argv { value: argv }), .None => .None },
+        command: match command { .Some(argv) => .Some(.Argv { value: argv.clone() }), .None => .None },
         target: .Some(plan.HealthcheckPlanTarget { port: port.to_i64(), transport: .Tcp, names: [], primary: false }),
         interval_seconds: interval, timeout_seconds: timeout, retries,
         start_period_seconds: .Some(start),
@@ -661,7 +661,7 @@ pub fn mysql_tool_shell_word(family: str, tool: str) -> str {
         if i > 0 { list.push(" ") }
         list.push(names[i].clone())
     }
-    "\"$(for tool in ${list}; do command -v \"$tool\" >/dev/null 2>&1 && { printf %s \"$tool\"; exit 0; }; done; printf %s ${names[0]})\"".clone()
+    "\"$(for tool in ${list}; do command -v \"$$tool\" >/dev/null 2>&1 && { printf %s \"$$tool\"; exit 0; }; done; printf %s ${names[0]})\"".clone()
 }
 
 pub fn mysql_tool_argv(family: str, tool: str, args: Vec<str>) -> Vec<str> {
@@ -826,4 +826,132 @@ pub fn env_map(entries: Vec<(str, plan.EnvironmentValue)>) -> Map<str, plan.Envi
     let map = Map.new<str, plan.EnvironmentValue>()
     for entry in entries { map.insert(entry.0.clone(), entry.1.clone()) }
     map
+}
+
+pub fn database_client_env(family: str, creds: plan.ServiceCreds, port: u64, password_override: Option<plan.EnvironmentValue>) -> Map<str, plan.EnvironmentValue> {
+    let password: plan.EnvironmentValue = match password_override {
+        .Some(value) => value.clone(),
+        .None => creds.password.clone(),
+    }
+    if family == "mysql" || family == "mariadb" {
+        return env_map([("MYSQL_PWD".clone(), password.clone())])
+    }
+    if family == "postgres" {
+        return env_map([("PGPASSWORD".clone(), password.clone())])
+    }
+    if family == "mssql" {
+        let map = Map.new<str, plan.EnvironmentValue>()
+        map.insert("SQLCMDPASSWORD".clone(), password.clone())
+        map.insert("SA_PASSWORD".clone(), password.clone())
+        map.insert("MSSQL_SA_PASSWORD".clone(), password.clone())
+        return map
+    }
+    let parts = Vec.new<plan.EnvironmentValue>()
+    parts.push(.String { value: "mongodb://".clone() })
+    match encode_env_component(.String { value: creds.user.clone() }) {
+        .Some(value) => parts.push(value), .None => {},
+    }
+    parts.push(.String { value: ":".clone() })
+    match encode_env_component(password.clone()) {
+        .Some(value) => parts.push(value), .None => {},
+    }
+    parts.push(.String { value: "@127.0.0.1:${port}/".clone() })
+    match encode_env_component(.String { value: creds.database.clone() }) {
+        .Some(value) => parts.push(value), .None => {},
+    }
+    parts.push(.String { value: "?authSource=admin".clone() })
+    let url: plan.EnvironmentValue = .String { value: "".clone() }
+    match concat_env_values(parts) {
+        .Some(value) => url = value, .None => {},
+    }
+    env_map([("MONGO_URI".clone(), url)])
+}
+
+fn official_image_tag(image: str, repository: str) -> Option<str> {
+    let canonical = canonical_image_reference(image.clone())
+    if !is_official_image(image, repository) || canonical.contains("@") { return .None }
+    let last_slash = canonical.rfind("/") ?? 0u64
+    let tail = canonical[last_slash + 1..].clone()
+    let colon = tail.rfind(":") ?? tail.len()
+    if colon == tail.len() { return .None }
+    .Some(tail[colon + 1..].clone())
+}
+
+fn numeric_tag_series(tag: str) -> Option<Vec<str>> {
+    let end = tag.len()
+    let i = 0u64
+    let last_digit_end = 0u64
+    while i < tag.len() {
+        let b = tag.byte(i)
+        if b >= 48 && b <= 57 { i += 1; last_digit_end = i; continue }
+        if b == 46 { i += 1; continue }
+        break
+    }
+    if last_digit_end == 0 { return .None }
+    let rest = tag[last_digit_end..].clone()
+    if !rest.is_empty() {
+        if !rest.starts_with("-") { return .None }
+        for j in 1..rest.len() {
+            let c = rest.byte(j)
+            let ok = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 46 || c == 95 || c == 45
+            if !ok { return .None }
+        }
+    }
+    let numeric = tag[0..last_digit_end].clone()
+    let parts = Vec.new<str>()
+    for part in numeric.split(".") { parts.push(part.clone()) }
+    .Some(parts)
+}
+
+pub fn official_image_series(image: str, repository: str, depth: u64) -> Option<str> {
+    let .Some(tag) = official_image_tag(image, repository) else { return .None }
+    let .Some(parts) = numeric_tag_series(tag) else { return .None }
+    if parts.len() < depth { return .None }
+    let out = ""
+    for i in 0..depth {
+        if i > 0 { out.push(".") }
+        out.push(parts[i].clone())
+    }
+    .Some(out)
+}
+
+pub fn database_client_version_provenance(config: ServiceConfig, repository: str) -> Option<Map<str, std.json.Value>> {
+    match config.build.clone() {
+        .Some(build) => if object_field(build, "context") is .Some(_) { return .None },
+        .None => {},
+    }
+    let depth: u64 = if repository == "mariadb" || repository == "mysql" { 2 } else { 1 }
+    let value: Option<str> = match config.image.clone() {
+        .Some(image) => match official_image_series(image.clone(), repository.clone(), depth) {
+            .Some(series) => .Some(series),
+            .None => {
+                if repository == "mysql" && official_image_tag(image, repository.clone()) is .Some(_) { return .None }
+                .None
+            },
+        },
+        .None => .None,
+    }
+    if value is .None {
+        let .Some(reference) = config.r#type.clone() else { return .None }
+        let sep = reference.find(":") ?? reference.len()
+        if sep > 0 && sep + 1 < reference.len() {
+            let version = reference[sep + 1..].clone()
+            if !version.is_empty() {
+                let map = Map.new<str, std.json.Value>()
+                map.insert("@lando/service-lando/database-client-version".clone(), json_str(version))
+                return .Some(map)
+            }
+        }
+        return .None
+    }
+    let map = Map.new<str, std.json.Value>()
+    map.insert("@lando/service-lando/database-client-version".clone(), json_str(value ?? ""))
+    .Some(map)
+}
+
+pub fn apply_client_version_provenance(mut draft: ServiceDraft, repository: str) {
+    match database_client_version_provenance(draft.config.clone(), repository) {
+        .Some(map) => draft.provenance = .Some(map),
+        .None => {},
+    }
 }

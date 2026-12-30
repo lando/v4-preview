@@ -188,10 +188,21 @@ pub fn primary_service_name(document: Document) -> str {
     ""
 }
 
+fn inferred_reference(image: str, name: str) -> bool {
+    image == name || image.starts_with("${name}:")
+}
+
 pub fn service_reference(config: ServiceConfig) -> str {
     match config.r#type {
         .Some(reference) => reference.clone(),
-        .None => "lando",
+        .None => {
+            let .Some(image) = config.image.clone() else { return "lando".clone() }
+            if inferred_reference(image.clone(), "postgres") { return "postgres".clone() }
+            if inferred_reference(image.clone(), "mysql") { return "mysql".clone() }
+            if inferred_reference(image.clone(), "mariadb") { return "mariadb".clone() }
+            if inferred_reference(image.clone(), "redis") { return "redis".clone() }
+            "lando".clone()
+        },
     }
 }
 
