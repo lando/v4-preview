@@ -7,15 +7,23 @@ pub struct CertsFacts {
     pub detail: str = ""
     pub remediation: str = ""
     pub trusted: bool = false
-    pub stores_degraded: Vec<str> = []
-    pub stores_detail: Option<str> = .None
+    pub windows: Option<setup.TrustStore> = .None
     pub failure_reason: str = ""
     pub failure_detail: str = ""
 }
 
 pub fn certs_check(facts: CertsFacts) -> Finding {
     if facts.status == "selected" {
-        if facts.trusted && facts.stores_degraded.is_empty() {
+        let windows_untrusted = facts.windows is .Some(store) && store.state != "trusted"
+        let windows_solution: Option<Solution> = if windows_untrusted && facts.windows is .Some(store) {
+            let where = if store.location is .Some(location) { " at $location" } else { "" }
+            let why = if store.detail is .Some(detail) { ": $detail" } else { "" }
+            let message = "${store.name}$where does not trust the local CA$why"
+            if !(message.ends_with(".") || message.ends_with("!") || message.ends_with("?")) { message.push(".") }
+            if store.remediation is .Some(remedy) { message.push(" $remedy") }
+            .Some(manual(ui.redactor([]).text(message)))
+        } else { .None }
+        if facts.trusted && !windows_untrusted {
             let context: Vec<(str, ContextValue)> = [
                 kv("subsystem", "certs"),
                 kv("subsystemId", facts.subsystem_id.clone()),
@@ -32,11 +40,11 @@ pub fn certs_check(facts: CertsFacts) -> Finding {
                 kv("ready", "true"),
                 kv("certsTrusted", "true"),
             ]
-            let reason = if facts.stores_degraded.contains("untrusted") { "store-untrusted" } else { "store-unknown" }
+            let reason = if facts.windows is .Some(store) && store.state == "untrusted" { "store-untrusted" } else { "store-unknown" }
             let context = append_context(context, "certsReason", reason)
             let context = if facts.fix { append_context(context, "fixOutcome", "skipped-manual") } else { context }
             let solutions: Vec<Solution> = []
-            for store in facts.stores_degraded { solutions.push(manual(store)) }
+            if windows_solution is .Some(solution) { solutions.push(solution.clone()) }
             let finding = warn_check("certs", context, solutions)
             return with_recovery(finding, "manual")
         }
@@ -48,10 +56,12 @@ pub fn certs_check(facts: CertsFacts) -> Finding {
             kv("certsReason", "untrusted"),
         ]
         let context = if facts.fix { append_context(context, "fixOutcome", "skipped-manual") } else { context }
-        let finding = warn_check("certs", context, [manual_cmd(
+        let solutions: Vec<Solution> = [manual_cmd(
             "Browsers will warn on HTTPS URLs until this machine trusts the local CA. Run `lando setup` without `--skip-install-ca`.",
             "lando setup",
-        )])
+        )]
+        if windows_solution is .Some(solution) { solutions.push(solution.clone()) }
+        let finding = warn_check("certs", context, solutions)
         return with_recovery(finding, "manual")
     }
     if facts.status == "root-unavailable" {

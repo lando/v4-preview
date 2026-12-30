@@ -72,7 +72,8 @@ fn system_trusts_root(root_pem: str, host: state.Host) -> bool needs { std.sys.F
     false
 }
 
-pub fn observe_certs(paths: state.Paths, host: state.Host, env: state.Env, fix: bool) -> CertsFacts needs { std.sys.Fs, std.os.Libc } {
+pub fn observe_certs(paths: state.Paths, host: state.Host, env: state.Env, fix: bool) -> CertsFacts
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
     let binary_name = if host is .Win32 { "mkcert.exe" } else { "mkcert" }
     let binary = join_path(paths.bin_dir.clone(), binary_name.clone())
     let version_marker = join_path(paths.bin_dir.clone(), ".mkcert.version")
@@ -119,6 +120,8 @@ pub fn observe_certs(paths: state.Paths, host: state.Host, env: state.Env, fix: 
         }
     }
     let trusted = system_trusts_root(root_pem, host)
+    let windows: Option<setup.TrustStore> =
+        if host is .Wsl { setup.inspect_windows_trust(root_file, root_pem) } else { .None }
     CertsFacts {
         fix,
         status: "selected",
@@ -126,6 +129,7 @@ pub fn observe_certs(paths: state.Paths, host: state.Host, env: state.Env, fix: 
         detail: "",
         remediation: "",
         trusted,
+        windows,
     }
 }
 

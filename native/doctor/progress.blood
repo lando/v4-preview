@@ -63,7 +63,7 @@ pub fn render_progress(report: Report) -> str fails { ui.TaskError } {
         } else if checks.is_empty() && (report.skipped.any { skip => skip.section == child.id }) {
             text.push(display.consume(.Complete { index: i, kind: .Info, duration, summary: .Some("$label · skipped") })?)
         } else {
-            text.push(display.consume(.Complete { index: i, kind: .Done, duration, summary: .Some(label) })?)
+            text.push(display.consume(.Complete { index: i, kind: .Done, duration, summary: .None })?)
         }
     }
     let summary = if report.summary.failed != 0 { "doctor · ${progress_quantity(report.summary.failed, "problem")} found" }
