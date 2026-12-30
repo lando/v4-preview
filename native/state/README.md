@@ -105,7 +105,13 @@ pub fn plugin_state_root(paths, plugin_id) -> str
 pub fn app_mutation_key(app: AppRef, canonical_root: str) -> str
 ```
 
-App mutation locks use `operation-locks/app-<sha256(canonicalRoot)>` (or the
-scratch/global id seed), router mutation uses
-`plugin-state/@lando/proxy-traefik/locks/routes.lock.lck`, and in-use uses
-`in-use.lck` shared by commands and exclusive for uninstall.
+App mutation locks canonicalize a missing app root through its nearest existing
+parent and refuse dangling symlinks. The key is
+`app-<sha256(canonicalRoot)>` for a user app and `app-<sha256(id\0canonical)>`
+for scratch and global identities. User and scratch locks live under
+`<userDataRoot>/operation-locks/`, the global app lock lives under
+`<dirname(globalRoot)>/.lando-global-<key>/<key>.lck`, and the global policy
+lock lives under `<dirname(policy)>/operation-locks/<key>.lck`. Same-process
+nested acquisition of a held key reuses the outer lock instead of deadlocking.
+Router mutation uses `plugin-state/@lando/proxy-traefik/locks/routes.lock.lck`,
+and in-use uses `in-use.lck` shared by commands and exclusive for uninstall.
