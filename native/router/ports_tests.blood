@@ -1,0 +1,78 @@
+namespace router
+
+fn acquired(paths: RoutePaths, lists: PortLists, serving: Vec<u64>, refused: Map<u64, str>) -> TraefikPublishPorts
+    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Env, state.StateHost } fails { PortError } {
+    match state.with_router_mutation(installation_paths(paths), { held => try acquire_ports(held, paths, lists, serving, refused) }) {
+        .Ok(.Ok(ports)) => ports,
+        .Ok(.Err(error)) => fail error,
+        .Err(_) => fail PortError { tag: "lock", message: "", remediation: "" },
+    }
+}
+
+fn free_port() -> u64 needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.local_port(listener)?.to_u64()
+}
+
+test "an occupied preferred port falls back, is recorded, and stays while the router serves it" {
+    provide { std.sys.Host, state.StateHost } {
+        let dir = create_temp_dir("router-ports-")?
+        defer remove_temp_dir(dir)
+        let paths = route_paths("${dir.path}/data/global")
+        // Three ports nothing uses; the first one stays taken.
+        let taken = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move taken)
+        let (a, b, c) = (std.sys.Net.local_port(taken)?.to_u64(), free_port()?, free_port()?)
+        let lists = port_lists(PortSettings { http: .Some(a), http_fallbacks: .Some([b]), https: .Some(c), https_fallbacks: .Some([]) })?
+        let ports = acquired(paths, lists, [], Map.new<u64, str>())?
+        assert (ports.http, ports.https) == (b, c)
+        let file = acquisition_state_file(proxy_paths(paths))
+        assert std.sys.Fs.read_text(file)? == "{\"httpPort\":$b,\"httpsPort\":$c,\"fingerprint\":{\"http\":[$a,$b],\"https\":[$c],\"bindAddress\":\"127.0.0.1\"},\"engine\":{\"providerId\":\"lando\"},\"helperInstalled\":false,\"socketsActive\":false,\"mode\":\"fallback\",\"fallbackReasons\":{\"http\":\"occupied\"}}\n"
+
+        // Its own container holds the pair now, so nothing may move it.
+        let before = std.sys.Fs.stat(file)?.inode
+        assert acquired(paths, lists, [b, c], Map.new<u64, str>())?.http == b
+        assert std.sys.Fs.stat(file)?.inode == before
+
+        let refused = Map.new<u64, str>()
+        refused.insert(b, "permission-denied")
+        let none = try acquired(paths, lists, [], refused)
+        assert none is .Err(error) && error.tag == "RouterPortsExhausted"
+    }
+}
+
+test "a recorded port helper keeps its forwarding targets" {
+    provide { std.sys.Host, state.StateHost } {
+        let dir = create_temp_dir("router-ports-helper-")?
+        defer remove_temp_dir(dir)
+        let paths = route_paths("${dir.path}/data/global")
+        let file = acquisition_state_file(proxy_paths(paths))
+        std.sys.Fs.make_dir_all(dynamic_config_dir(proxy_paths(paths)))?
+        let text = "{\"httpPort\":80,\"httpsPort\":443,\"fingerprint\":{\"http\":[80],\"https\":[443],\"bindAddress\":\"127.0.0.1\"},\"helperInstalled\":true,\"socketsActive\":true,\"mode\":\"socket-helper\",\"bindHttpPort\":48080,\"bindHttpsPort\":48443}\n"
+        std.sys.Fs.write(file, std.bytes.of_str(text))?
+        let ports = acquired(paths, port_lists(PortSettings {})?, [], Map.new<u64, str>())?
+        assert (ports.http, ports.https, ports.advertised_http, ports.advertised_https) == (48080, 48443, 80, 443)
+        assert std.sys.Fs.read_text(file)? == text
+    }
+}
+
+test "port settings that cannot work together are refused" {
+    assert (try port_lists(PortSettings { http: .Some(443) })) is .Err(_)
+    assert (try port_lists(PortSettings { https: .Some(80) })) is .Err(_)
+    assert (try port_lists(PortSettings { http: .Some(9000), https: .Some(9000) })) is .Err(_)
+    assert port_lists(PortSettings { bind_address: .Some("localhost") })?.bind_address == "127.0.0.1"
+}
+
+test "engine port refusals name the port and the reason" {
+    let refusal = publish_refusal("rootlessport cannot expose privileged port 80, you can add 'net.ipv4.ip_unprivileged_port_start=80' to /etc/sysctl.conf (currently 1024), or choose a larger port number", [80, 8443])
+    assert refusal is .Some(denied) && denied.reason == "permission-denied" && denied.ports == [80] && denied.unprivileged_start == .Some(1024)
+    for body in ["rootlessport listen tcp 127.0.0.1:8080: bind: address already in use",
+        "Listen failed for HOST TCP port 127.0.0.1/8080: Address already in use (os error 98)",
+        "Bind for 0.0.0.0:8080 failed: port is already allocated",
+        "failed to bind host port 127.0.0.1:8080:10.89.0.2:80/tcp: address already in use"] {
+        let refusal = publish_refusal(body, [8080, 8443])
+        assert refusal is .Some(taken) && taken.reason == "occupied" && taken.ports == [8080]
+    }
+    assert publish_refusal("listen tcp 127.0.0.1:9999: bind: address already in use", [8080, 8443]).is_none()
+}

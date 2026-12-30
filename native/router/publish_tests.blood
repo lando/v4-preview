@@ -222,6 +222,14 @@ test "acquisition state advertises fallback ports from the recorded JSON" {
     assert parsed.https_port == Option.Some(4444)
 }
 
+test "socket helper publishes the recorded loopback hops but advertises the privileged ports" {
+    let text = r#"{"mode":"socket-helper","httpPort":80,"httpsPort":443,"bindHttpPort":48080,"bindHttpsPort":48443,"helperInstalled":true,"socketsActive":true,"fingerprint":{"http":[80],"https":[443],"bindAddress":"127.0.0.1"}}"#
+    let ports = resolve_traefik_publish_ports(parse_acquisition_state(text))
+    assert ports.http == 48080 && ports.https == 48443
+    assert ports.advertised_http == 80 && ports.advertised_https == 443
+    assert ports.bind_address == "127.0.0.1"
+}
+
 test "live graph comparison requires every owner router and no leftover slug" {
     let owner = owned(test_owner("alpha", "/srv/alpha"))
     let routes = Vec.new<plan.RoutePlan>()
