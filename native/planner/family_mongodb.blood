@@ -53,8 +53,8 @@ fn apply_mongodb_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     if config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
     if config.user is .Some(user) { draft.user = .Some(user.clone()) }
     draft.data_version = .Some(mongodb_data_version())
-    draft.healthcheck = .Some(tcp_healthcheck(take_port(draft), 30.0, 10.0, 5.0, 5, .None))
-    draft.readiness = .Some(tcp_healthcheck(take_port(draft), 30.0, 10.0, 5.0, 5,
+    draft.healthcheck = .Some(tcp_healthcheck(port_number(take_port(draft)), 30.0, 10.0, 5.0, 5, .None))
+    draft.readiness = .Some(tcp_healthcheck(port_number(take_port(draft)), 30.0, 10.0, 5.0, 5,
         .Some(["bash", "-ec", mongodb_readiness_script()])))
     draft.readiness_source = .Some(.Contributed)
     add_tooling_task(mut draft, ToolingTaskSpec {
@@ -123,8 +123,3 @@ pub fn mongodb_family() -> Family {
 }
 
 
-fn mongodb_types() -> Vec<TypeDef> {
-    [TypeDef { id: "mongodb", family: "mongodb", base: "lando" }]
-}
-
-fn mongodb_claims() -> Vec<str> { [] }

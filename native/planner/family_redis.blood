@@ -151,8 +151,3 @@ pub fn redis_family() -> Family {
 }
 
 
-fn redis_types() -> Vec<TypeDef> {
-    [TypeDef { id: "redis", family: "redis", base: "lando" }]
-}
-
-fn redis_claims() -> Vec<str> { [] }

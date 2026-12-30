@@ -177,8 +177,3 @@ pub fn solr_family() -> Family {
 }
 
 
-fn solr_types() -> Vec<TypeDef> {
-    [TypeDef { id: "solr", family: "solr", base: "lando" }]
-}
-
-fn solr_claims() -> Vec<str> { [] }

@@ -68,8 +68,3 @@ pub fn meilisearch_family() -> Family {
 }
 
 
-fn meilisearch_types() -> Vec<TypeDef> {
-    [TypeDef { id: "meilisearch", family: "meilisearch", base: "lando" }]
-}
-
-fn meilisearch_claims() -> Vec<str> { [] }

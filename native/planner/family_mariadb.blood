@@ -11,8 +11,3 @@ pub fn mariadb_family() -> Family {
 }
 
 
-fn mariadb_types() -> Vec<TypeDef> {
-    [TypeDef { id: "mariadb", family: "mariadb", base: "lando" }]
-}
-
-fn mariadb_claims() -> Vec<str> { [] }

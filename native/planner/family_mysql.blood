@@ -11,8 +11,3 @@ pub fn mysql_family() -> Family {
 }
 
 
-fn mysql_types() -> Vec<TypeDef> {
-    [TypeDef { id: "mysql", family: "mysql", base: "lando" }]
-}
-
-fn mysql_claims() -> Vec<str> { [] }

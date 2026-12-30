@@ -17,7 +17,7 @@ fn apply_memcached_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
     if config.entrypoint is .Some(_) { draft.entrypoint = draft.authored_entrypoint.clone() }
     if config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
     if config.user is .Some(user) { draft.user = .Some(user.clone()) }
-    draft.healthcheck = .Some(tcp_healthcheck(take_port(draft), 30.0, 10.0, 5.0, 5, .None))
+    draft.healthcheck = .Some(tcp_healthcheck(port_number(take_port(draft)), 30.0, 10.0, 5.0, 5, .None))
 }
 
 fn memcached_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
@@ -61,8 +61,3 @@ pub fn memcached_family() -> Family {
 }
 
 
-fn memcached_types() -> Vec<TypeDef> {
-    [TypeDef { id: "memcached", family: "memcached", base: "lando" }]
-}
-
-fn memcached_claims() -> Vec<str> { [] }

@@ -97,8 +97,3 @@ pub fn opensearch_family() -> Family {
 }
 
 
-fn opensearch_types() -> Vec<TypeDef> {
-    [TypeDef { id: "opensearch", family: "opensearch", base: "lando" }]
-}
-
-fn opensearch_claims() -> Vec<str> { [] }

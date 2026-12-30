@@ -96,8 +96,3 @@ pub fn elasticsearch_family() -> Family {
 }
 
 
-fn elasticsearch_types() -> Vec<TypeDef> {
-    [TypeDef { id: "elasticsearch", family: "elasticsearch", base: "lando" }]
-}
-
-fn elasticsearch_claims() -> Vec<str> { [] }

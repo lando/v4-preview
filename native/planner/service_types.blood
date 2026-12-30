@@ -22,7 +22,6 @@ pub struct ImageIdentity {
     pub project_user_uid: i64 = 0,
     pub project_user_gid: i64 = 0,
     pub project_user_default: bool = false,
-    pub prepared_homes: Vec<str> = [],
 }
 
 pub struct TypeDef {

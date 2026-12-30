@@ -99,8 +99,8 @@ fn apply_rabbitmq_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
         },
     }
     add_service_volume(mut draft, ctx.data_slug.clone(), "rabbitmq-data", RABBITMQ_DATA.clone())
-    draft.healthcheck = .Some(tcp_healthcheck(take_port(draft), 30.0, 10.0, 5.0, 5, .None))
-    draft.readiness = .Some(tcp_healthcheck(take_port(draft), 30.0, 10.0, 5.0, 5,
+    draft.healthcheck = .Some(tcp_healthcheck(port_number(take_port(draft)), 30.0, 10.0, 5.0, 5, .None))
+    draft.readiness = .Some(tcp_healthcheck(port_number(take_port(draft)), 30.0, 10.0, 5.0, 5,
         .Some(["rabbitmq-diagnostics", "-q", "ping"])))
     draft.readiness_source = .Some(.Contributed)
     let config = draft.config.clone()

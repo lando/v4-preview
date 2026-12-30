@@ -133,8 +133,3 @@ pub fn mssql_family() -> Family {
 }
 
 
-fn mssql_types() -> Vec<TypeDef> {
-    [TypeDef { id: "mssql", family: "mssql", base: "lando" }]
-}
-
-fn mssql_claims() -> Vec<str> { [] }
