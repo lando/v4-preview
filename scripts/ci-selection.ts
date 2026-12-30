@@ -107,6 +107,7 @@ const platformBuildSelections = TEST_SELECTIONS.filter(
   ({ id, jobs }) =>
     id === "native-lock" ||
     id === "windows-private-file-access" ||
+    id === "windows-program-lookup" ||
     id === "staged-create-portable" ||
     id === "git-portable" ||
     jobs.some(({ job }) => job.startsWith("build-")),
@@ -183,6 +184,8 @@ const platformBuildTestSupport: ReadonlySet<string> = new Set([
   "core/test/_support/git-recipe-http.ts",
   "core/test/_support/git-repository.ts",
   "core/test/_support/temp-cwd.ts",
+  "core/test/bin/fixtures/program-lookup-embedded.ts",
+  "core/test/bin/fixtures/program-lookup-run-cli.ts",
   "core/test/build/fixtures/host-execution-process.ts",
   "core/test/build/fixtures/opentui-acceptance.ts",
   "core/test/build/fixtures/opentui-loader-probe-preload.ts",
@@ -216,6 +219,7 @@ const affectsPlatformBuild = (path: string): boolean =>
   /^scripts\/install\.(?:ps1|sh)$/u.test(path) ||
   path === "scripts/render-installers.ts" ||
   path === "engine/src/runtime/libc.ts" ||
+  path === "engine/src/runtime/windows-program-lookup.ts" ||
   path === "engine/src/scratch-app/backup-exclusion.ts" ||
   path === "engine/src/operations/plugin-scaffold.ts" ||
   path.startsWith("core/src/plugins/authoring-kit/") ||
