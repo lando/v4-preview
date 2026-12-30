@@ -5,6 +5,7 @@ layer ImageProgress: provider_runtime.ImageProgress needs { std.sys.Stdio } {
         let name = match stage { .Pulling => "pulling", .Building => "building", .Ready => "ready" }
         std.sys.Stdio.eprintln("image $name: $service")
     }
+    fn note(text: str) -> () { std.sys.Stdio.eprintln(text) }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Signals, std.os.Libc } {
@@ -265,6 +266,15 @@ fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: Opt
                         provider_runtime.stop(engine, locked, target, token)?
                     }
                     if stopped is .Err(error) { return report_failure("restart", error) }
+                }
+                if std.sys.Env.var("LANDO_PROVIDER_DEV_SECRET") is .Some(text) {
+                    let held = provider_runtime.no_secret_environment()
+                    for service in plan.services.values_view() {
+                        let values = Map.new<str, str>()
+                        for (key, value) in service.environment.entries() { if value is .SecretRef(_) { values.insert(key.clone(), text.clone()) } }
+                        held.bind(service.name, move values)
+                    }
+                    prepared.deliver(move held)
                 }
                 let report = match try provider_runtime.apply(locked, prepared, token) {
                     .Ok(value) => value,

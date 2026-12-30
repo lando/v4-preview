@@ -17,7 +17,7 @@ CANARY = helpers["CANARY"]
 DIRECT = helpers["DIRECT"]
 UNSUPPORTED = {
     "json": (2, helpers["UNSUPPORTED_STDOUT"], b""),
-    "yaml": (2, b"", b"This operation is unavailable in the native preview. Use the complete Lando CLI.\n"),
+    "yaml": (2, b"", b"This operation is unavailable in the native preview. This build cannot do this. Change or remove the options you passed, or use another command.\n"),
 }
 MISSING = object()
 SELECTORS = (

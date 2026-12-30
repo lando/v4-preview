@@ -18,6 +18,16 @@ priv fn required_input(spec: CommandSpec, kind: str, field: str, options: Vec<st
 priv fn input_issue(spec: CommandSpec, input: CommandInput) -> Option<InputIssue> {
     let arg = input.positionals.get_cloned(0) ?? ""
     let id = spec.id
+    if id == "meta:update" && is_set(input, "rollback") {
+        for flag in ["channel", "only", "trust-git", "check"] {
+            if !input.values(flag).is_empty() {
+                return .Some(InputIssue { kind: "flag", field: flag.clone(), reason: "invalid", early: true,
+                    message: "--rollback cannot be used with --$flag.",
+                    remedy: if flag == "check" { "Use --rollback --dry-run to preview the previous build." }
+                        else { "Run lando update --rollback without channel, plugin selection or trust flags." } })
+            }
+        }
+    }
     match spec.input_policy {
         "owned" => return .None,
         "nonblank-arg" => {
@@ -117,10 +127,183 @@ fn predispatch_error(id: str, inv: Invocation, move error: ui.TaggedError, statu
     machine_output(ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error }) }, status, inv)
 }
 
+fn command_refusal(id: str, inv: Invocation, move failure: ui.Failure) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    if !is_machine(inv) { return text_failure(inv, cli_report(id, failure), 1) }
+    let extra: Vec<(str, std.json.Value)> = [("commandId", .Str(id.clone()))]
+    for field in failure.extra { extra.push((field.key.clone(), .Str(field.value.clone()))) }
+    predispatch_error(id, inv, move ui.TaggedError {
+        tag: failure.code, message: failure.body, remediation: failure.remediation, extra,
+    }, 1)
+}
+
+// Plugin commands name their own surplus arguments.
+priv fn surplus_argument(spec: CommandSpec, input: CommandInput) -> Option<str> {
+    let core = ["app:", "apps:", "meta:"].any({ prefix => spec.id.starts_with(prefix) })
+    if !core || !spec.strict || spec.args.any({ arg => arg.multiple }) { return .None }
+    input.positionals.get_cloned(spec.args.len())
+}
+
+priv fn structure_example(spec: CommandSpec) -> str {
+    let words: Vec<str> = [if spec.spellings.is_empty() { spec.id.clone() } else { spec.spellings[spec.spellings.len() - 1].clone() }]
+    if !spec.usage.is_empty() { words.push(spec.usage.clone()) }
+    else {
+        for arg in spec.args {
+            let name = std.text.ascii_upper_str(arg.name)
+            words.push(if arg.required { "<$name>" } else { "[$name]" })
+        }
+    }
+    std.text.join(words, " ")
+}
+
+// `app:config set` runs `app:config:set`, but its input is checked against the family that takes the verb.
+struct ConfigFamily { spec: CommandSpec, input: CommandInput, verb: str }
+
+fn config_family(id: str, inv: Invocation) -> Option<ConfigFamily> {
+    let family = if inv.owner.is_empty() { id.clone() } else { canonical(inv.owner) }
+    if !(family is "app:config" | "meta:global:config") { return .None }
+    let .Some(spec) = load_spec(family) else { return .None }
+    let args: Vec<str> = []
+    if id != family {
+        let verb = id[family.len() + 1..].clone()
+        // Describe answers under its own name.
+        if verb == "describe" { return .None }
+        args.push(verb)
+    }
+    for arg in inv.rest { args.push(arg.clone()) }
+    let input = parse_command(spec, args)
+    let verb = input.positionals.get_cloned(0) ?? "view"
+    .Some(ConfigFamily { spec, input, verb })
+}
+
+/// What a command was given. A family verb keeps the flags only its family names, such as `--path`.
+fn command_input(spec: CommandSpec, inv: Invocation) -> CommandInput {
+    if inv.owner.is_empty() { return parse_command(spec, inv.rest) }
+    let .Some(call) = config_family(spec.id, inv) else { return parse_command(spec, inv.rest) }
+    let input = call.input
+    let words: Vec<str> = []
+    for i in 1..input.positionals.len() { words.push(input.positionals[i].clone()) }
+    if words.is_empty() && call.verb == "unset" && input.values("path").get_cloned(0) is .Some(key) { words.push(key) }
+    input.positionals = words
+    input
+}
+
+priv fn verb_accepts(family: str, verb: str, kind: str, field: str) -> bool {
+    if verb is "view" | "get" {
+        if kind == "arg" { return verb == "get" && field == "key" }
+        return field == "path" || family == "app:config" && (field == "source" || field == "summary" && verb == "view")
+    }
+    if field == "path" { return verb is "unset" | "describe" }
+    let .Some(spec) = load_spec("$family:$verb") else { return false }
+    if kind == "arg" { spec.args.any({ arg => arg.name == field }) } else { spec.flags.any({ flag => flag.name == field }) }
+}
+
+priv fn flag_conflict(field: str, message: str, remedy: str) -> InputIssue {
+    InputIssue { early: true, kind: "flag", field: field.clone(), reason: "conflict", message: message.clone(), remedy: remedy.clone() }
+}
+
+priv fn config_family_issue(call: ConfigFamily) -> Option<InputIssue> {
+    let family = call.spec.id
+    let verb = call.verb
+    let verbs = call.spec.args[0].options
+    if !verbs.contains(verb) {
+        return .Some(InputIssue { early: true, kind: "arg", field: "subcommand", reason: "option",
+            message: "$family does not accept that subcommand.",
+            remedy: "subcommand takes one of: ${std.text.join(verbs, ", ")}." })
+    }
+    for i in 1..call.spec.args.len() {
+        let field = call.spec.args[i].name
+        if i < call.input.positionals.len() && !verb_accepts(family, verb, "arg", field) {
+            return .Some(InputIssue { early: true, kind: "arg", field: field.clone(), reason: "unexpected",
+                message: "The $verb subcommand does not take a $field argument.",
+                remedy: "Remove the extra $field argument." })
+        }
+    }
+    for flag in call.spec.flags {
+        let field = flag.name
+        if call.input.values(field).is_empty() || verb_accepts(family, verb, "flag", field) { continue }
+        let supported = verbs.filter { name => verb_accepts(family, name, "flag", field) }
+        return .Some(flag_conflict(field, "The $verb subcommand does not take --$field.",
+            "Remove --$field. It applies only to: ${std.text.join(supported, ", ")}."))
+    }
+    if call.input.values("path").is_empty() { return .None }
+    if call.input.positionals.len() > 1 {
+        return .Some(flag_conflict("path", "The key was supplied twice.", "Pass the key either as an argument or with --path."))
+    }
+    if call.input.values("summary").is_empty() { return .None }
+    .Some(flag_conflict("summary", "--summary requires a full view.", "Remove --summary or --path."))
+}
+
+fn config_family_error(call: ConfigFamily, inv: Invocation) -> Option<support.Response>
+    needs { std.sys.Env, std.sys.Fs } {
+    if surplus_argument(call.spec, call.input) is .Some(extra) {
+        return .Some(unexpected_argument(call.spec.id, structure_example(call.spec), extra, inv))
+    }
+    config_family_issue(call).map { move issue => input_issue_response(call.spec.id, inv, issue) }
+}
+
 fn validate_catalog_input(spec: CommandSpec, input: CommandInput, inv: Invocation) -> Option<support.Response>
-    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, state.StateHost } {
     let id = spec.id
-    if input_issue(spec, input) is .Some(issue) { return .Some(input_issue_response(id, inv, issue)) }
+    if surplus_argument(spec, input) is .Some(extra) {
+        return .Some(unexpected_argument(id, structure_example(spec), extra, inv))
+    }
+    if id is "meta:recipes:describe" | "meta:recipes:validate" &&
+        input.positionals.is_empty() && !inv.json_list {
+        let describe = id == "meta:recipes:describe"
+        return .Some(command_refusal(id, inv, ui.Failure {
+            code: "NotImplementedError",
+            body: if describe { "recipes:describe requires a recipe ref." } else { "recipes:validate requires a recipe path." },
+            remediation: if describe { "Example: lando recipes:describe lamp" } else { "Example: lando recipes:validate ./" },
+        }))
+    }
+    if id == "apps:scratch:run" && input.positionals.is_empty() {
+        let tag = "ScratchAppError"
+        let message = "apps:scratch:run requires a command to run."
+        let remediation = "Pass the tool command after `--`, e.g. `lando run -- composer install`."
+        if is_machine(inv) {
+            return .Some(predispatch_error(id, inv, move ui.TaggedError {
+                tag, message, remediation, operation: .Some("run"),
+            }, 1))
+        }
+        return .Some(text_failure(inv, cli_report(id, ui.Failure { code: tag, body: message, remediation,
+            extra: [ui.Detail { key: "operation", value: "run" }] }), 1))
+    }
+    if id == "apps:scratch:start" {
+        let fork = is_set(input, "fork")
+        let from = first_value(input, "from").map { move value => value.trim().clone() }
+        let has_recipe = !(from ?? "").is_empty()
+        let targeted = first_value(input, "source").is_some()
+        let missing_fork = targeted && !fork
+        let conflict = if fork { has_recipe || (targeted && from.is_some()) } else { !has_recipe }
+        if missing_fork || conflict {
+            let tag = "ScratchSourceUnresolvedError"
+            let ref = ui.redactor([]).text(from ?? "")
+            let source = if missing_fork && has_recipe { "recipe:$ref" }
+                else if !missing_fork && fork { "fork+recipe:$ref" }
+                else { "none" }
+            let message = if missing_fork { "apps:scratch:start --source <path> requires --fork." }
+                else { "apps:scratch:start requires exactly one of --fork or --from <recipe-ref>." }
+            let remediation = if missing_fork { "Pass --fork with --source <path>, or drop --source." }
+                else { "Pass exactly one of --fork or --from <recipe-ref>." }
+            if is_machine(inv) {
+                return .Some(predispatch_error(id, inv, move ui.TaggedError {
+                    tag, message, remediation, extra: [("source", .Str(source)), ("attempts", .List(std.buf.new<std.json.Value>()))],
+                }, 1))
+            }
+            return .Some(text_failure(inv, cli_report(id, ui.Failure { code: tag, body: message, remediation,
+                extra: [ui.Detail { key: "source", value: source }] }), 1))
+        }
+    }
+    if input_issue(spec, input) is .Some(issue) {
+        if spec.input_policy == "remote-name" {
+            let names = remote_name_hints(inv)
+            if !names.is_empty() {
+                issue.message.push(" Configured remotes: ${std.text.join(names, ", ")}.")
+                issue.remedy = "Pass the remote to remove, e.g. `lando app:remote:remove ${names[0]}`."
+            }
+        }
+        return .Some(input_issue_response(id, inv, issue))
+    }
     let first = input.positionals.get_cloned(0) ?? ""
     let fields: Vec<ui.Detail> = []
     let tag = ""

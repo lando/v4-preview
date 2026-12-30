@@ -110,6 +110,8 @@ pub struct StartedArtifact {
     pub r#ref: str,
     @std.Json(omit_empty)
     pub digest: Option<str> = .None,
+    /// `built`, `reused` or `referenced`.
+    pub outcome: str,
 }
 
 @derive(std.Json)
@@ -211,7 +213,14 @@ pub struct BuiltImageRemoval {
     pub removed: u64 = 0,
     pub released: u64 = 0,
     @std.Json(rename: "inUse")
-    pub in_use: Vec<str> = [],
+    pub in_use: Vec<BuiltImageInUse> = [],
+}
+
+@derive(std.Json)
+pub struct BuiltImageInUse {
+    pub r#ref: str,
+    pub containers: Vec<str>,
+    pub reason: str,
 }
 
 @derive(std.Json)
@@ -220,6 +229,8 @@ pub struct DestroyResult {
     pub outcome: str,
     @std.Json(rename: "servicesDestroyed")
     pub services_destroyed: Vec<str>,
+    @std.Json(omit_empty)
+    pub containers: Option<Vec<ContainerStop>> = .None,
     @std.Json(rename: "dataVolumesRemoved")
     pub data_volumes_removed: bool,
     @std.Json(rename: "cacheVolumesRemoved")
@@ -449,6 +460,84 @@ pub struct InfoResult {
     pub services: Vec<ServiceInfo>,
     @std.Json(rename: "hostProxy", omit_empty)
     pub host_proxy: Option<HostProxy> = .None,
-    @std.Json(rename: "fileSync")
-    pub file_sync: ProjectFiles,
+    @std.Json(rename: "fileSync", omit_empty)
+    pub file_sync: Option<ProjectFiles> = .None,
+}
+
+/// Work on a global service that an earlier command left unfinished.
+@derive(std.Json, Eq)
+pub struct PendingWork {
+    pub phase: str,
+    pub services: Vec<str>,
+    pub message: str,
+}
+
+@derive(std.Json)
+pub struct GlobalServiceStatus {
+    pub app: str = "global",
+    pub service: str,
+    pub api: u64 = 4,
+    pub r#type: str,
+    pub provider: str,
+    pub primary: bool,
+    pub status: str,
+    pub connections: Vec<Connection> = [],
+    pub routes: Vec<Route> = [],
+    pub desired: str,
+    @std.Json(omit_empty)
+    pub policy: Option<std.json.Value> = .None,
+    pub pending: Vec<PendingWork> = [],
+}
+
+@derive(std.Json)
+pub struct GlobalStatus {
+    pub app: str = "global",
+    pub materialized: bool,
+    @std.Json(omit_empty)
+    pub revision: Option<i64> = .None,
+    @std.Json(rename: "policyState")
+    pub policy_state: str,
+    @std.Json(rename: "runtimeState")
+    pub runtime_state: str,
+    pub services: Vec<GlobalServiceStatus>,
+    pub pending: Vec<PendingWork>,
+    pub diagnostics: Vec<str>,
+}
+
+@derive(std.Json)
+pub struct GlobalStopResult {
+    pub app: str = "global",
+    pub outcome: str = "unchanged",
+    /// Whether the generated global Landofile exists.
+    pub materialized: bool,
+    @std.Json(rename: "servicesStopped")
+    pub services_stopped: Vec<str> = [],
+    pub containers: Vec<ContainerStop> = [],
+    @std.Json(rename: "shutdownObservations", omit_empty)
+    pub shutdown_observations: Option<Vec<ShutdownObservation>> = .None,
+}
+
+@derive(std.Json)
+pub struct GlobalRebuildResult {
+    pub app: str,
+    pub materialized: bool,
+    @std.Json(rename: "servicesRebuilt")
+    pub services_rebuilt: Vec<StartedService>,
+}
+
+@derive(std.Json)
+pub struct GlobalDestroyResult {
+    pub app: str = "global",
+    pub outcome: str = "unchanged",
+    pub materialized: bool,
+    @std.Json(rename: "servicesDestroyed")
+    pub services_destroyed: Vec<str> = [],
+    @std.Json(rename: "dataVolumesRemoved")
+    pub data_volumes_removed: bool = false,
+    @std.Json(rename: "cacheVolumesRemoved")
+    pub cache_volumes_removed: bool = false,
+    @std.Json(rename: "shutdownObservations", omit_empty)
+    pub shutdown_observations: Option<Vec<ShutdownObservation>> = .None,
+    @std.Json(rename: "builtImages")
+    pub built_images: BuiltImageRemoval = BuiltImageRemoval {},
 }

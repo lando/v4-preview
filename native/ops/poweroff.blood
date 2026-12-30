@@ -1,0 +1,143 @@
+namespace ops
+
+@derive(std.Json, Eq)
+pub struct PoweroffTarget {
+    pub kind: str,
+    pub appId: str,
+    pub appRoot: str,
+    pub providerId: str,
+}
+
+@derive(std.Json)
+pub struct PoweroffFailure {
+    pub kind: str,
+    pub appId: str,
+    pub appRoot: str,
+    pub providerId: str,
+    pub _tag: str,
+    pub message: str,
+    pub remediation: str,
+}
+
+pub struct PoweroffInventory {
+    pub users: Vec<PoweroffTarget> = [],
+    pub globals: Vec<PoweroffTarget> = [],
+    pub scratch_ids: Vec<str> = [],
+    pub failures: Vec<PoweroffFailure> = [],
+    /// Lando's own runtime was never installed.
+    pub runtime_missing: bool = false,
+}
+
+fn inventory_target(provider: str) -> PoweroffTarget {
+    PoweroffTarget { kind: "user", appId: provider.clone(), appRoot: "", providerId: provider.clone() }
+}
+
+pub fn PoweroffTarget.failure(target: PoweroffTarget, tag: str, message: str, remediation: str) -> PoweroffFailure {
+    PoweroffFailure { kind: target.kind.clone(), appId: target.appId.clone(), appRoot: target.appRoot.clone(),
+        providerId: target.providerId.clone(), _tag: tag.clone(), remediation: remediation.clone(),
+        message: if target.appRoot.is_empty() { message.clone() } else { "${target.appId} (${target.appRoot}): $message" } }
+}
+
+fn inventory_failure(target: PoweroffTarget, error: Failure) -> PoweroffFailure {
+    target.failure(error.tag(), error.message(), error.remediation())
+}
+
+fn silent_engine(provider: str) -> Failure {
+    let engine = if provider == "docker" { "Docker" } else { "Podman" }
+    .ProviderUnavailable {
+        message: "$engine stopped answering: no reply for 60 seconds while checking the engine.", operation: "engine-liveness",
+        remediation: if provider == "lando" { "Run `lando setup` to restart the Lando runtime, then try again. If setup can't stop the stuck runtime, restart your computer first." }
+            else { "Check that $engine is running, and restart it if it is stuck. Then run `lando doctor` and try again." },
+    }
+}
+
+/// What runs for this installation, by the labels Lando gave it. `pending` holds
+/// the apps whose start was interrupted, which may run without an applied plan.
+pub fn poweroff_inventory(paths: state.Paths, version: str, pending: Vec<PoweroffTarget>, cancel: provider_runtime.CancelToken) -> PoweroffInventory
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } fails { Failure } {
+    require_supported_host("lando poweroff", false)?
+    let inventory = PoweroffInventory {}
+    for provider in ["lando", "docker", "podman"] {
+        let label = inventory_target(provider)
+        let has_records = pending.any { target => target.providerId == provider }
+        match try provider_runtime.list_applied(paths, provider) {
+            .Ok(records) => if !records.is_empty() { has_records = true },
+            .Err(error) => inventory.failures.push(inventory_failure(label, provider_failure(error, "list"))),
+        }
+        match try provider_runtime.gc_ownership(paths, provider) {
+            .Ok(rows) => if !rows.is_empty() { has_records = true },
+            .Err(error) => inventory.failures.push(inventory_failure(label, provider_failure(error, "resource-ownership"))),
+        }
+        let engine = match try reach_engine(provider_runtime.EngineSelection {
+            paths: paths.clone(), core_version: version.clone(), placement: .Desired { provider: provider.clone() },
+        }, cancel) {
+            .Ok(.Engine(found)) => found.clone(),
+            .Ok(.Down(.Idle)) => continue,
+            .Ok(.Down(observed)) if !has_records => {
+                if observed is .Missing { inventory.runtime_missing = true }
+                continue
+            },
+            .Ok(.Down(state)) => {
+                inventory.failures.push(inventory_failure(label, runtime_failure(state)))
+                continue
+            },
+            .Err(.Cancelled) => fail .Cancelled,
+            .Err(error) if !has_records => {
+                if error is .ManagedNotInstalled { .. } { inventory.runtime_missing = true }
+                continue
+            },
+            .Err(error) => {
+                inventory.failures.push(inventory_failure(label, error))
+                continue
+            },
+        }
+        match try provider_runtime.engine_replies(engine, cancel) {
+            .Ok(true) => {},
+            .Ok(false) => {
+                if has_records { inventory.failures.push(inventory_failure(label, silent_engine(provider))) }
+                continue
+            },
+            .Err(error) => {
+                let failure = provider_failure(error, "getStatus")
+                if failure is .Cancelled { fail failure }
+                inventory.failures.push(inventory_failure(label, failure))
+                continue
+            },
+        }
+        let rows = match try provider_runtime.installation_containers(engine, paths.roots.user_data_root, cancel) {
+            .Ok(found) => found,
+            .Err(error) => {
+                inventory.failures.push(inventory_failure(label, provider_failure(error, "list")))
+                continue
+            },
+        }
+        for row in rows {
+            let run = row.run
+            if run.labels.lookup(provider_runtime.PROVIDER_LABEL) is .Some(owner) && owner != provider { continue }
+            let running = !(run.status is "absent" | "exited" | "dead")
+            if run.labels.lookup(provider_runtime.SCRATCH_LABEL).is_some() {
+                if running && !inventory.scratch_ids.contains(row.app) { inventory.scratch_ids.push(row.app.clone()) }
+                continue
+            }
+            if !running && row.app != "global" { continue }
+            let target = PoweroffTarget { kind: if row.app == "global" { "global" } else { "user" },
+                appId: row.app.clone(), appRoot: run.labels.lookup(provider_runtime.APP_ROOT_LABEL) ?? "", providerId: provider.clone() }
+            if !std.path.is_abs(target.appRoot) || target.appRoot == "/" || std.path.normalize(target.appRoot) != target.appRoot {
+                inventory.failures.push(target.failure("AppResolveError",
+                    "The container for ${row.app}/${run.service} has no proven app root.",
+                    "Restore the container's app-root label or remove it through its owning provider, then retry `lando poweroff`."))
+                continue
+            }
+            if target.kind == "global" {
+                if !inventory.globals.contains(target) { inventory.globals.push(target.clone()) }
+            } else if !inventory.users.contains(target) { inventory.users.push(target.clone()) }
+        }
+    }
+    for target in pending {
+        if !(inventory.users.any { known => known.providerId == target.providerId && known.appRoot == target.appRoot }) {
+            inventory.users.push(target.clone())
+        }
+    }
+    inventory.users.sort_by { a, b => std.text.cmp("${a.appRoot}\0${a.appId}", "${b.appRoot}\0${b.appId}") }
+    inventory
+}

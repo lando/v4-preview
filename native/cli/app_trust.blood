@@ -18,7 +18,7 @@ priv fn planner_trust_refusal(document: landofile.LoadScoped, issue: planner.Iss
         app_root: document.root.clone(),
         items: [trust.ApprovalItem { kind: "plan-exposure", file: document.entry_file.clone(), path }],
         message: if unsupported { "Native Lando does not support $setting yet, so it approved nothing." } else { issue.message.clone() },
-        remediation: if unsupported { "Use the reference Lando CLI to review this setting." } else { issue.remediation.clone() },
+        remediation: if unsupported { "Change or remove this setting, then retry." } else { issue.remediation.clone() },
     })
 }
 
@@ -26,7 +26,7 @@ priv fn review_input(paths: state.Paths, root: trust.ProjectRoot) -> Result<trus
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
     match try ops.read_project(root, paths) {
         .Ok(input) => .Ok(input),
-        .Err(.Unread(outcome)) => .Err(trust.load_refusal(root, std.path.join(root.path(), ".lando.yml"), outcome)),
+        .Err(.Unread(report)) => .Err(trust.load_refusal(root, std.path.join(root.path(), ".lando.yml"), report.outcome)),
         .Err(.NeedsPlugins { document }) => .Err(.Project(trust.HostApprovalRequired {
             app_root: root.path(), items: [trust.ApprovalItem { kind: "plan-exposure", file: document.entry_file.clone() }],
             message: "Lando could not review the selected plugin plan.",

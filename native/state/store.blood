@@ -16,7 +16,12 @@ pub enum BucketCodec { Json, Binary }
 pub enum CorruptPolicy { Fail, Discard, Quarantine }
 
 @derive(Copy, Eq, Show)
-pub enum VersionPolicy { Fail, Discard }
+pub enum VersionPolicy {
+    Fail,
+    Discard,
+    /// The older record is handed to the reader, which knows its earlier shapes.
+    Upgrade,
+}
 
 pub struct BucketSpec {
     priv key: str
@@ -286,7 +291,7 @@ fn read_unlocked(bucket: Bucket) -> Result<Option<Json>, StoreError> needs { std
                 stored_version: envelope.version, supported_version: bucket.spec.version,
             })
         }
-        return .Ok(.None)
+        if bucket.spec.older is .Discard { return .Ok(.None) }
     }
     .Ok(.Some(envelope.data))
 }

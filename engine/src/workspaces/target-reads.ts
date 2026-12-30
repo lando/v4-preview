@@ -12,7 +12,7 @@ import {
 import type { TargetBucket } from "./journal.ts";
 import { failureError, info, nextActions, recoveryAccess, recoveryActions } from "./receipts.ts";
 import { guardRemovalAuthority } from "./removal-authority.ts";
-import { allowedScope, offerIn, requestIn, sameScope, workspaceIn } from "./selectors.ts";
+import { allowedScope, currentRequestIn, offerIn, requestIn, sameScope, workspaceIn } from "./selectors.ts";
 import type { TargetState, TargetWorkspace } from "./state.ts";
 import type { TargetLocks } from "./target-locks.ts";
 import { settledOutcome } from "./target-request-schema.ts";
@@ -51,10 +51,45 @@ export const scopedWorkspace = Effect.fnUntraced(function* (
   return item;
 });
 
-const observe = (context: TargetContext, input: ScopeAccess, item: TargetWorkspace, now: number) =>
+const changedByOwner = ["creating", "starting", "stopping", "removing"] as const satisfies ReadonlyArray<
+  TargetWorkspace["state"]
+>;
+
+const deadOwner = Effect.fnUntraced(function* (
+  context: TargetContext,
+  state: TargetState | null,
+  item: TargetWorkspace,
+) {
+  if (!changedByOwner.some((phase) => phase === item.state)) return false;
+  const request = state === null ? undefined : currentRequestIn(state, item);
+  if (request?.result.state !== "in-flight") return false;
+  const probe = yield* Effect.result(context.locks.reconciliationContended(item.id));
+  if (probe._tag === "Failure" || probe.success) return false;
+  const latest = yield* context.bucket.get;
+  const latestItem = latest === null ? undefined : workspaceIn(latest, item.id);
+  if (
+    latest === null ||
+    latestItem === undefined ||
+    latestItem.generation !== item.generation ||
+    latestItem.currentRequest !== item.currentRequest
+  )
+    return false;
+  const latestRequest = currentRequestIn(latest, latestItem);
+  return (
+    latestRequest?.intent.requestId === request.intent.requestId && latestRequest.result.state === "in-flight"
+  );
+});
+
+const observe = (
+  context: TargetContext,
+  state: TargetState | null,
+  input: ScopeAccess,
+  item: TargetWorkspace,
+  now: number,
+) =>
   Effect.scoped(
     Effect.gen(function* (): Effect.fn.Return<
-      WorkspaceInfo,
+      { readonly info: WorkspaceInfo; readonly deadOwner: boolean },
       import("@lando/sdk/errors").StateStoreError,
       import("effect").Scope.Scope
     > {
@@ -64,19 +99,26 @@ const observe = (context: TargetContext, input: ScopeAccess, item: TargetWorkspa
           ? undefined
           : yield* Effect.result(context.capabilities.lifecycle.observe(item));
       const runtime = observation?._tag === "Success" ? observation.success.runtime : "unknown";
-      const state =
+      const seen =
         runtime === "running" && item.state === "stopped"
           ? "running"
           : (runtime === "absent" || runtime === "stopped") && item.state === "running"
             ? "stopped"
             : item.state;
+      const dead = yield* deadOwner(context, state, item);
+      const shown = dead ? "partial" : seen;
+      const recorded = info(item, { now, fresh: runtime !== "unknown" });
+      const { reason: _reason, ...withoutReason } = recorded;
       return {
-        ...info(item, { now, fresh: runtime !== "unknown" }),
-        ...(input.origin.origin === "native" && input.origin.surface === "cli" && item.checkout
-          ? { directory: item.checkout.root }
-          : {}),
-        state,
-        uses,
+        info: {
+          ...(shown === item.state ? recorded : withoutReason),
+          ...(input.origin.origin === "native" && input.origin.surface === "cli" && item.checkout
+            ? { directory: item.checkout.root }
+            : {}),
+          state: shown,
+          uses,
+        },
+        deadOwner: dead,
       };
     }),
   ).pipe(guardRemovalAuthority);
@@ -86,14 +128,23 @@ const observedActions = Effect.fnUntraced(function* (
   bucket: TargetBucket,
   intent: WorkspaceIntent,
   generation: number,
+  ownerIsDead: boolean,
 ) {
   const latest = yield* bucket.get;
-  const item = latest && workspaceIn(latest, intent.workspaceId);
-  const journal = latest && requestIn(latest, intent.scope, intent.requestId)?.result;
-  if (!latest || item?.generation !== generation || !journal || journal.state === "settled")
+  if (latest === null) return recoveryActions(intent, "inspect");
+  const item = workspaceIn(latest, intent.workspaceId);
+  const journal = requestIn(latest, intent.scope, intent.requestId)?.result;
+  if (item === undefined || item.generation !== generation || !journal || journal.state === "settled")
     return recoveryActions(intent, "inspect");
-  return nextActions(intent, journal, {
-    workspace: info(item, { now: yield* Clock.currentTimeMillis }),
+  const current =
+    ownerIsDead && journal.state === "in-flight" ? { ...journal, state: "checkpoint" as const } : journal;
+  const now = yield* Clock.currentTimeMillis;
+  const workspace =
+    ownerIsDead && item.state !== "running" && item.state !== "stopped"
+      ? { ...info(item, { now }), state: "partial" as const }
+      : info(item, { now });
+  return nextActions(intent, current, {
+    workspace,
     access: recoveryAccess(latest, intent),
   });
 });
@@ -139,12 +190,14 @@ export const makeTargetReads = (context: TargetContext) => ({
         item.generation !== unfinished.generation ||
         item.currentRequest !== request?.intent.requestId);
     const journal = superseded ? undefined : unfinished;
+    const observed = item && !failure ? yield* observe(context, state, input, item, now) : undefined;
     const base =
-      item && !failure
-        ? yield* observe(context, input, item, now)
+      observed !== undefined
+        ? observed.info
         : request?.result.state === "settled"
           ? request.result.receipt.workspace
           : undefined;
+    const ownerIsDead = observed?.deadOwner === true;
     const git = context.capabilities.git;
     const head =
       item && base && !failure && git !== undefined && item.checkout !== undefined
@@ -160,7 +213,7 @@ export const makeTargetReads = (context: TargetContext) => ({
       const activation = intent.method === "create" || intent.method === "start";
       next =
         journal && activation && !failure
-          ? yield* observedActions(context.bucket, intent, journal.generation)
+          ? yield* observedActions(context.bucket, intent, journal.generation, ownerIsDead)
           : nextActions(intent, journal, { workspace: base, access: failure ? "inspect" : "resume" });
     } else if (state && (unknown?.method === "create" || unknown?.method === "start")) {
       const offer = offerIn(state, input.scope.offer);
@@ -216,7 +269,7 @@ export const makeTargetReads = (context: TargetContext) => ({
     const now = yield* Clock.currentTimeMillis;
     return yield* Effect.forEach(
       (state?.workspaces ?? []).filter((item) => allowedScope(input, item.scope, true)),
-      (item) => observe(context, input, item, now),
+      (item) => Effect.map(observe(context, state, input, item, now), ({ info: row }) => row),
     );
   }),
 });

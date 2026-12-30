@@ -7,7 +7,7 @@ namespace ops
 /// Why a project has no plan. It keeps what was read, so that each command can
 /// say it in its own words.
 pub enum ProjectRefusal {
-    Unread(landofile.Outcome),
+    Unread(landofile.LoadReport),
     /// Only the app's plugins can plan it.
     NeedsPlugins { document: landofile.LoadScoped },
     Unplanned { document: landofile.LoadScoped, issue: planner.Issue },
@@ -25,8 +25,24 @@ pub fn find_project(cwd: str, paths: state.Paths) -> landofile.SearchResult need
 /// this runs then no longer matches what the user approved.
 pub fn read_project(root: trust.ProjectRoot, paths: state.Paths) -> trust.ProjectInput
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { ProjectRefusal } {
-    let outcome = landofile.load(.OnDisk { root: root.path() }).outcome
-    let document = match outcome { .Ready(value) => value.clone(), other => fail .Unread(other.clone()) }
+    let notes = Vec.new<Warning>()
+    read_project_as(root, paths, .None, mut notes)?
+}
+
+/// Read and plan the Landofile in `root` as the scratch app `shape` names.
+/// The project keeps its services; only its name and what would tie it to the
+/// folder it was copied from change.
+fn read_project_as(root: trust.ProjectRoot, paths: state.Paths, shape: Option<ScratchShape>, mut notes: Vec<Warning>) -> trust.ProjectInput
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { ProjectRefusal } {
+    let report = landofile.load(.OnDisk { root: root.path() })
+    let document = match report.outcome { .Ready(value) => value.clone(), _ => fail .Unread(report.clone()) }
+    let authored = planner.object_str(document.document, "name")
+    // The user reviews the Landofile as it is written, whatever name the app runs under.
+    let written = document.clone()
+    if shape is .Some(scratch) {
+        document.document = named_document(document.document, scratch.id)
+        document.pending = document.pending.filter { site => !(site.destination.len() > 0 && site.destination[0] is .Key("name")) }
+    }
     for setting in ["x-lando-plugins", "x-lando-post-start"] {
         if landofile.object_get(document.document, setting).is_some() { fail .NeedsPlugins { document } }
     }
@@ -41,13 +57,20 @@ pub fn read_project(root: trust.ProjectRoot, paths: state.Paths) -> trust.Projec
     }
     let config = plan_config(paths, root.path(), facts, settings)
     config.agents = agents.clone()
+    config.scratch = shape.is_some()
     let planned = match planner.resolve_plan(document, facts, config) {
         .Ok(admitted) => admitted.desired().to_owned(),
         .Err(issue) => fail .Unplanned { document, issue },
     }
+    if shape is .Some(scratch) {
+        planned = match shape_scratch_plan(planned, scratch, authored, mut notes) {
+            .Ok(shaped) => shaped,
+            .Err(issue) => fail .Unplanned { document, issue },
+        }
+    }
     // The planner reads event steps, but no command runs them yet.
     if first_event_step(settings) is .Some(path) { fail .Unplanned { document, issue: planner.unsupported_setting(path) } }
-    trust.ProjectInput { document, plan: planned, agents }
+    trust.ProjectInput { document: written, plan: planned, agents }
 }
 
 pub fn first_event_step(settings: planner.Document) -> Option<Vec<str>> {

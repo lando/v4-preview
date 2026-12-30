@@ -1,0 +1,59 @@
+namespace landofile
+
+fn validation_summary(issues: Vec<Issue>) -> (str, str) {
+    let unknown = issues.any { issue => issue.kind is .Some(.Unexpected) }
+    let values = issues.any { issue => !(issue.kind is .Some(.Unexpected)) }
+    let noun = if issues.len() == 1 { "issue" } else { "issues" }
+    let count = "(${issues.len()} $noun)."
+    if unknown && !values { return ("Landofile contains unknown keys $count", "Remove unknown keys or correct their spelling.") }
+    if unknown {
+        return ("Landofile has unknown keys and invalid values $count",
+            "Remove unknown keys or correct their spelling. Fix each listed value.")
+    }
+    ("Landofile has invalid values $count", "Fix each listed value.")
+}
+
+pub fn Issue.expression_validation(issue: Issue) -> Option<Issue> {
+    if issue.path.is_empty() { return .None }
+    if issue.tag != "ConfigExpressionError" &&
+        !(issue.tag == "LandofileParseError" && format_path(issue.path) != "lando") { return .None }
+    let detail = issue.clone()
+    detail.line = 0
+    detail.column = 0
+    if issue.tag == "LandofileParseError" { detail.suggestion = "" }
+    .Some(detail)
+}
+
+pub fn path_json(path: Vec<PathPart>) -> std.json.Value {
+    let parts = std.buf.new<std.json.Value>()
+    for part in path {
+        parts.push(match part {
+            .Key(key) => .Str(key.clone()),
+            .Index(index) => std.json.Value.from_u64(index),
+        })
+    }
+    .List(parts)
+}
+
+pub fn Issue.validation_json(issue: Issue) -> std.json.Value {
+    let wire = std.json.object()
+    if !issue.rule.is_empty() { wire.push("rule", .Str(issue.rule.clone())) }
+    if !issue.reason.is_empty() { wire.push("reason", .Str(issue.reason.clone())) }
+    wire.push("path", path_json(issue.path))
+    if issue.kind is .Some(kind) {
+        let text = match kind { .Type => "type", .Value => "value", .Missing => "missing", .Unexpected => "unexpected" }
+        wire.push("kind", .Str(text))
+    }
+    wire.push("message", .Str(issue.message.clone()))
+    if !issue.suggestion.is_empty() { wire.push("suggestion", .Str(issue.suggestion.clone())) }
+    if !issue.file.is_empty() {
+        let source = std.json.object()
+        source.push("file", .Str(issue.file.clone()))
+        source.push("layer", .Str(layer_name(issue.layer)))
+        source.push("path", path_json(issue.authored_path))
+        wire.push("source", source.finish())
+    }
+    if issue.line != 0 { wire.push("line", std.json.Value.from_u64(issue.line)) }
+    if issue.column != 0 { wire.push("column", std.json.Value.from_u64(issue.column)) }
+    wire.finish()
+}

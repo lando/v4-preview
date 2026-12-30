@@ -25,7 +25,7 @@ fn unreviewable_refusal(root: ProjectRoot, all: Vec<DiscoveredApproval>) -> Opti
     if failed.is_empty() { return .None }
     .Some(project_refusal(root.path(), failed,
         "Native Lando can't approve the listed host access.",
-        "Use the reference Lando CLI to review these settings."))
+        "Change or remove the listed settings, then retry. This build cannot review them."))
 }
 
 fn checked_snapshot(facts: ObservedFacts, relative: str) -> OperationDecision {
@@ -66,7 +66,7 @@ pub fn load_refusal(root: ProjectRoot, file: str, outcome: landofile.Outcome) ->
             let path = load_path(issue.path)
             if kind == "typescript" {
                 what = "the executable TypeScript Landofile"
-                remediation = "Use the reference Lando CLI to review executable TypeScript."
+                remediation = "Write the Landofile as YAML instead. This build cannot run TypeScript Landofiles."
             } else if !path.is_empty() { what = "`${landofile.format_path(issue.path)}`" }
             items.push(ApprovalItem { kind: kind.clone(), file: issue.file.clone(), path,
                 detail: if kind == "typescript" { [issue.message.clone()] } else { [] } })
@@ -75,13 +75,13 @@ pub fn load_refusal(root: ProjectRoot, file: str, outcome: landofile.Outcome) ->
             match gap {
                 .RemoteInclude { site, .. } => {
                     what = "the remote include at `${landofile.format_path(site)}`"
-                    remediation = "Use the reference Lando CLI to review remote includes."
+                    remediation = "Copy the included file into the project and include it by path. This build cannot verify remote includes."
                     items.push(ApprovalItem { kind: "git-credentials", file: file.clone(), path: load_path(site),
                         detail: ["Native Lando cannot verify this remote include."] })
                 },
                 .ScriptLandofile { file: script, .. } => {
                     what = "the executable TypeScript Landofile"
-                    remediation = "Use the reference Lando CLI to review executable TypeScript."
+                    remediation = "Write the Landofile as YAML instead. This build cannot run TypeScript Landofiles."
                     items.push(ApprovalItem { kind: "typescript", file: script.clone(),
                         detail: ["Native Lando cannot verify this executable Landofile."] })
                 },

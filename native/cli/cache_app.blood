@@ -148,7 +148,7 @@ layer CommandCacheDirectories: cache.CacheDirectories needs { CompletionSymbols,
         if CompletionSymbols.directory(directory, 1) != 1 && CompletionSymbols.directory(directory, 0) != 1 {
             return false
         }
-        if (try std.sys.Fs.make_dir_all(directory)).is_err() { return false }
+        if (try state.make_dirs(directory)).is_err() { return false }
         CompletionSymbols.directory(directory, 0) == 1
     }
     fn slot_safe(directory: str) -> bool { CompletionSymbols.cache_slot_safe(directory) == 1 }

@@ -314,6 +314,19 @@ describe("dispatcher-owned tokens", () => {
     );
   });
 
+  test("a reserved name stays reserved once a built-in has a colon alias under it", () => {
+    const facts = {
+      ...builtIns,
+      aliases: [...builtIns.aliases, ["workspace:list", "apps:workspace:list"] as const],
+    };
+    expect(
+      resolveCommandNamespace({ builtIns: facts, tooling: tooling("workspace") }).lookup("workspace"),
+    ).toEqual({
+      kind: "reserved",
+      reason: "reserved-name",
+    });
+  });
+
   test("namespace heads come from built-in colon ids and aliases", () => {
     expect([...commandNamespaceHeads(builtIns)].toSorted()).toEqual(["app", "apps", "meta", "sources"]);
   });

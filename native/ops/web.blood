@@ -55,17 +55,17 @@ fn web_view(request: Request, command: str) -> WebView
             (plan.applied_record(project.plan, .None), placement)
         },
     }
-    let engine = match reach_engine(provider_runtime.EngineSelection {
-        paths: paths.clone(), core_version: request.version.clone(), placement,
-    }, request.cancel)? {
+    let selection = site.engine_for(placement)
+    if record.primary_service is .Some(name) { selection.readiness = .Service { app: record.topology(), name: name.clone() } }
+    let engine = match reach_engine(selection, site.cancel)? {
         .Engine(value) => value,
         .Down(observed) => fail unreachable_container(observed, first_container(record, [])),
     }
     let runs = observe_app(engine, record.id, record_root(record), request.cancel)?
     let enabled = !(record.router is .Some(policy) && !policy.enabled)
     let serving = enabled && !record.routes.is_empty() && global_services_up(paths, request.version, request.cancel)?.contains(TRAEFIK)
-    let view = if serving { view_router(paths, record_owner(record), true)? } else { RouterView.Files { ports: .None, serving: false } }
-    let web = WebView { record: record.clone(), serving: view is .Files { serving: true, ports: .Some(_) } }
+    let view = if serving { view_router(paths, record, true) } else { RouterView.Observed { ports: .None, served: .None } }
+    let web = WebView { record: record.clone(), serving: view is .Observed { ports: .Some(_), served: .Some(_) } }
     let up = false
     for service in record.services.values_view() {
         let run = runs.lookup(service.name)

@@ -166,7 +166,7 @@ def tag(row):
 
 UNSUPPORTED = (
     '{"apiVersion":"v4","command":"cli:native","ok":false,"error":{"_tag":"NativeUnsupportedError",'
-    '"message":"This operation is unavailable in the native preview.","remediation":"Use the complete Lando CLI."},'
+    '"message":"This operation is unavailable in the native preview.","remediation":"This build cannot do this. Change or remove the options you passed, or use another command."},'
     '"warnings":[],"deprecations":[]}'
 )
 REFUSALS = {
@@ -174,7 +174,7 @@ REFUSALS = {
     ('{"_tag":"result","envelope":' + UNSUPPORTED + "}\n", ""),
     (
         "",
-        "This operation is unavailable in the native preview. Use the complete Lando CLI.\n",
+        "This operation is unavailable in the native preview. This build cannot do this. Change or remove the options you passed, or use another command.\n",
     ),
 }
 

@@ -1,0 +1,88 @@
+namespace router
+
+// Which of an app's routes Traefik serves now, from its own live graph.
+
+/// A route by its place in the asked list, and the scheme it is served under.
+pub struct ServedRoute { pub index: u64, pub scheme: str }
+
+/// The entry `name` of the group `group`, for example a router by its name.
+fn graph_entry(graph: std.json.Value, group: str, name: str) -> Option<std.json.Value> {
+    let entries = graph.get_view(group) ?? return .None
+    match entries.get_view("$name@file") { .Some(found) => .Some(found.to_owned()), .None => .None }
+}
+
+fn entry_text(entry: std.json.Value, key: str) -> str {
+    match entry.get_view(key) { .Some(found) => found.as_str() ?? "", .None => "" }
+}
+
+fn entry_list(entry: std.json.Value, key: str) -> Vec<str> {
+    let list = entry.get_view(key) ?? return []
+    let out = Vec.new<str>()
+    for i in 0..list.len() { if list.at_view(i) is .Some(item) { out.push((item.as_str() ?? "").clone()) } }
+    out
+}
+
+fn works(entry: std.json.Value) -> bool { entry_text(entry, "status") == "enabled" && entry_list(entry, "error").is_empty() }
+
+fn file_reference(name: str) -> str { if name.ends_with("@file") { name.clone() } else { "$name@file" } }
+
+/// Whether the router at `at` sends exactly this route to exactly this app.
+fn serves_route(graph: std.json.Value, owner: Owner, route: plan.RoutePlan, scheme: str, at: u64) -> bool {
+    let name = "${route_namespace(owner)}$at"
+    let entry = graph_entry(graph, "routers", "$name-$scheme") ?? return false
+    let priority: Option<i64> = match entry.get_view("priority") { .Some(found) => found.as_i64(), .None => .None }
+    let secure = match entry.get_view("tls") { .Some(found) => !found.is_null(), .None => false }
+    let entrypoints = entrypoints_for(scheme)
+    if !works(entry) || entry_text(entry, "rule") != route_rule(route) || priority != .Some(route_priority_value(route).to_i64()) ||
+        file_reference(entry_text(entry, "service")) != "$name@file" || secure != (scheme == "https") ||
+        entry_list(entry, "entryPoints") != entrypoints || entry_list(entry, "using") != entrypoints { return false }
+
+    let backend = graph_entry(graph, "services", name) ?? return false
+    let balancer = backend.get_view("loadBalancer") ?? return false
+    let servers = balancer.get_view("servers") ?? return false
+    let target = servers.at_view(0) ?? return false
+    let transport = match balancer.get_view("serversTransport") { .Some(found) => found.as_str() ?? "", .None => "" }
+    let transported = if route.backend.tls is .Some(_) { transport.starts_with("${route_namespace(owner)}tls-") } else { transport.is_empty() }
+    if !works(backend) || !transported || servers.len() != 1 || entry_text(target.to_owned(), "url") != route_backend_url(route, owner.id) { return false }
+
+    let filters = route.filters ?? []
+    let expected = [file_reference("$name-f$i-${filter_kind_text(filters[i])}") for i in 0..filters.len()]
+    if [file_reference(item) for item in entry_list(entry, "middlewares")] != expected { return false }
+    expected.all { item => graph_entry(graph, "middlewares", std.text.strip_suffix(item, "@file") ?? item) is .Some(found) && works(found) }
+}
+
+/// The routes this answer of Traefik proves. None when it is not a route graph.
+pub fn routes_in_graph(text: str, owner: Owner, routes: Vec<plan.RoutePlan>) -> Option<Vec<ServedRoute>> {
+    let graph = std.json.Value.parse(text) ?? return .None
+    if graph.get_view("routers").is_none() || graph.get_view("services").is_none() { return .None }
+    let served = Vec.new<ServedRoute>()
+    for index in 0..routes.len() {
+        for scheme in route_schemes(routes[index]) {
+            // One service's routes may be asked about alone, so the place in the file can differ.
+            let count = match graph.get_view("services") { .Some(services) => services.len(), .None => 0u64 }
+            for at in 0..count {
+                if !serves_route(graph, owner, routes[index], scheme, at) { continue }
+                served.push(ServedRoute { index, scheme: scheme.clone() })
+                break
+            }
+        }
+    }
+    .Some(served)
+}
+
+/// Ask the running Traefik. None when it did not answer, on the plain port or on a port these routes need.
+fn ask_traefik(paths: RoutePaths, owner: Owner, routes: Vec<plan.RoutePlan>) -> Option<Vec<ServedRoute>>
+    needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots } {
+    let .Ok(ports) = live_advertised(paths) else { return .None }
+    let files = proxy_paths(paths)
+    let saved = match read_optional(default_domain_file(files)) { .Ok(.Some(text)) => normalize_default_domain(text), _ => "" }
+    let domain = if saved.is_empty() { DEFAULT_ROUTER_DOMAIN.clone() } else { saved }
+    let direct = fetch.Trust { trust_host: false, allow_private_hosts: ["127.0.0.1", "localhost"], proxy: .Some(fetch.Proxy {}) }
+    if routes.any({ route => route_schemes(route).contains("https") }) {
+        let trust = direct.clone()
+        trust.ca_certs = [default_issuer_file(files, domain)]
+        if http_exchange("https://traefik.$domain:${ports.https}/", trust, .Some("127.0.0.1")) is .Err(_) { return .None }
+    }
+    let .Ok((status, text)) = http_exchange("http://traefik.$domain:${ports.http}/api/rawdata", direct, .Some("127.0.0.1")) else { return .None }
+    if status == 200 { routes_in_graph(text, owner, routes) } else { .None }
+}

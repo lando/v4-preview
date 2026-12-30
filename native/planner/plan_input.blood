@@ -171,6 +171,8 @@ pub struct PlanConfig {
     pub engine: EngineFacts = EngineFacts {},
     /// The app that holds the services all apps share, such as the router.
     pub global: bool = false,
+    /// A scratch app runs under an id Lando made, apart from any project.
+    pub scratch: bool = false,
 }
 
 // Fills in the app's name and the router's domain, which every other setting may

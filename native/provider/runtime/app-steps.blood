@@ -179,7 +179,6 @@ fn settle(client: Client, topology: plan.AppPlanBase, mut started: Map<str, Star
     if service_health_completes(topology, name) {
         wait_completed(client, row.service, row.container, control)?
     } else {
-        wait_healthy(client, topology, row.service, row.container, control)?
         wait_ready(client, topology, row.service, row.container, control)?
     }
     started.insert(name.clone(), StartedService { service: row.service.clone(), container: row.container.clone(), settled: true })
@@ -196,27 +195,32 @@ fn realized_service(client: Client, service: plan.ServicePlan, image: RealizedIm
 @derive(std.Json)
 struct DependencyJob { consumers: Vec<str> = [] }
 
+/// The services a job installs dependencies for; none for any other service.
+fn dependency_consumers(service: plan.ServicePlan) -> Option<Vec<str>> fails { Failure } {
+    let marker = service.extensions.lookup("@lando/core/dependency-environment") ?? return .None
+    let job = std.json.decode<DependencyJob>(marker.encode()) catch {
+        _ => fail Failure.InvalidPlan { message: "Dependency job ${service.name} does not name the services it runs for." }
+    }
+    .Some(job.consumers)
+}
+
 /// Jobs that install dependencies and have nothing to do: every service that uses them keeps running.
 fn idle_jobs(client: Client, topology: plan.AppPlanBase, scope: ApplyScope, images: Map<str, RealizedImage>, control: engineapi.Control)
     -> Set<str> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let idle = Set.new<str>()
     for name in topology.services.keys_view() {
         let service = topology.services.lookup(name) ?? continue
-        let marker = service.extensions.lookup("@lando/core/dependency-environment") ?? continue
-        let job = std.json.decode<DependencyJob>(marker.encode()) catch {
-            _ => fail Failure.InvalidPlan { message: "Dependency job $name does not name the services it runs for." }
-        }
+        let consumers = dependency_consumers(service)? ?? continue
         let needed = client.runtime.refresh
-        for consumer in job.consumers {
+        for consumer in consumers {
             if needed { break }
             let user = topology.services.lookup(consumer) ?? continue
             if scope.untouched(user).is_some() { continue }
             let image = images.lookup(consumer) ?? fail Failure.MissingService { service: consumer.clone() }
-            let identity = create_identity(topology, realized_service(client, user, image)?)?
-            needed = match inspect_container(client, container_name(topology, consumer), control)? {
-                .Some(found) => !(found.State is .Some(state) && state.Running && created_from(found, identity)),
-                .None => true,
-            }
+            let realized = realized_service(client, user, image)?
+            let found = inspect_container(client, container_name(topology, consumer), control)?
+            let change = judge_container(client, topology, create_identity(topology, realized)?.expected(realized), found, false, scope.previous)?
+            needed = !(change is .Kept)
         }
         if !needed { idle.insert(name.clone()) }
     }
@@ -224,7 +228,7 @@ fn idle_jobs(client: Client, topology: plan.AppPlanBase, scope: ApplyScope, imag
 }
 
 fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, records: BuildRecords, control: engineapi.Control,
-    images: Map<str, RealizedImage>, mut created_ids: Vec<str>)
+    images: Map<str, RealizedImage>, secrets: SecretEnvironment, mut created_ids: Vec<str>)
     -> (ApplyReport, Map<str, plan.ServicePlan>) needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
         std.sys.Clock, std.sys.Process, state.StateHost }
     fails { Failure } {
@@ -236,7 +240,7 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
     let started = Map.new<str, StartedService>()
     let idle = idle_jobs(client, plan, scope, images, control)?
     for wave in activation_waves(plan)? {
-        start_services(client, plan, scope, wave, idle, control, images, mut created_ids, mut report, mut applied, mut started)?
+        start_services(client, plan, scope, wave, idle, control, images, secrets, mut created_ids, mut report, mut applied, mut started)?
         // A build step can use every service that started, so none runs before that.
         run_app_steps(client, plan, started, wave, records, control)?
         for name in wave { settle(client, plan, mut started, name, control)? }

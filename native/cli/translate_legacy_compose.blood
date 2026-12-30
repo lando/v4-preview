@@ -45,7 +45,7 @@ fn lower_literal_raw(doc: config.Document, parsed: config.ParsedSource, input: C
                 let range = parsed.entry(at) ?? return .None
                 notes.push(TranslateDiagnostic {
                     kind: if split.truncated { "needs-review" } else { "rewritten" }, sourceId: input.file.clone(),
-                    keyPath: ["services", input.name.clone(), section.clone(), key.clone()], span: legacy_span(range),
+                    keyPath: [.Key("services"), .Key(input.name.clone()), .Key(section.clone()), .Key(key.clone())], span: .Some(legacy_span(range)),
                     message: if split.truncated {
                         "Compose $key stops at an unquoted shell operator, so only the arguments before it were kept; the rest never ran."
                     } else { "Split scalar Compose $key into arguments to preserve execution without a shell." },

@@ -45,14 +45,19 @@ priv fn mongo_startup_version(client: Client, topology: plan.AppPlanBase, servic
     result?
 }
 
+fn effective_readiness(service: plan.ServicePlan) -> Option<plan.HealthcheckPlan> {
+    if service.readiness.is_some() { service.readiness.clone() } else { service.healthcheck.clone() }
+}
+
 fn wait_ready(client: Client, topology: plan.AppPlanBase, service: plan.ServicePlan, id: str,
     control: engineapi.Control)
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
-    let probe = service.readiness ?? return
+    // Asking here sees a service ready sooner than the engine's own healthcheck interval.
+    let probe = effective_readiness(service) ?? return
     let argv = probe_argv(topology, service, probe)?
     if argv.is_empty() { return }
     let timeout = duration_ns(probe.timeout_seconds)? / 1000000
-    let interval = std.num.max(250u64, duration_ns(probe.interval_seconds)? / 1000000)
+    let interval = duration_ns(probe.interval_seconds)? / 1000000
     let grace = duration_ns(probe.start_period_seconds ?? 0.0)?
     let started = std.perf.now_ns()
     let failures = 0i64
@@ -71,8 +76,9 @@ fn wait_ready(client: Client, topology: plan.AppPlanBase, service: plan.ServiceP
             .Err(error) => fail error,
         }
         if code == 0 { return }
-        if std.perf.now_ns() - started >= grace { failures += 1 }
+        let starting = std.perf.now_ns() - started < grace
+        if !starting { failures += 1 }
         if failures >= limit { fail Failure.Refused { message: "Service ${service.name} did not become ready in time." } }
-        std.sys.Clock.sleep(std.time.millis(interval.to_i64()))
+        std.sys.Clock.sleep(std.time.millis(std.num.max(1u64, if starting { std.num.min(1000u64, interval) } else { interval }).to_i64()))
     }
 }

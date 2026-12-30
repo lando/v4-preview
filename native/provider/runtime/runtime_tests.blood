@@ -150,6 +150,28 @@ test "container ownership refuses foreign app roots and services" {
     assert !container_labels_owned(p, "web", labels_from_map(foreign))
 }
 
+test "scratch container and private network ownership require the exact scratch label pair" {
+    let p = sample()
+    let labels = labels_from_map(private_network_labels(p))
+    labels.service = .Some("web")
+    labels.scratch = .Some("TRUE")
+    labels.scratch_id = .Some("demo")
+    assert !container_labels_owned(p, "web", labels)
+    assert !network_labels_owned(p, "lando-demo", labels)
+    let scratch = std.json.object()
+    scratch.push("id", .Str("demo"))
+    p.extensions.insert("@lando/core/scratch", scratch.finish())
+    assert container_labels_owned(p, "web", labels)
+    assert network_labels_owned(p, "lando-demo", labels)
+    labels.scratch_id = .Some("other")
+    assert !container_labels_owned(p, "web", labels)
+    assert !network_labels_owned(p, "lando-demo", labels)
+    labels.scratch_id = .None
+    labels.scratch = .None
+    assert !container_labels_owned(p, "web", labels)
+    assert !network_labels_owned(p, "lando-demo", labels)
+}
+
 test "service attachments include the app bridge and shared aliases" {
     let p = sample()
     let per_app = plan.PerAppBridgePlan { name: "lando-demo", driver: .Some("bridge"), aliases: .None }

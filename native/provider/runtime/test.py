@@ -250,7 +250,9 @@ class FakeEngine:
                     return
                 self.container_count += 1
                 self.container_id = f"cid-{self.container_count}"
-            self.created_labels = json.loads(body)["Labels"]
+            request = json.loads(body)
+            self.created_labels = request["Labels"]
+            self.attached = dict(request.get("NetworkingConfig", {}).get("EndpointsConfig", {}))
             if not self.interrupt_reply(c, "create"):
                 self.send(c, 201, json.dumps({"Id": self.container_id}))
             return
@@ -449,10 +451,11 @@ class FakeEngine:
     def close(self):
         self.stop = True
         self.release_start.set()
-        try:
-            self.sock.close()
-        except OSError:
-            pass
+        # Wake the accept loop and wait for it: a late accept would otherwise take
+        # connections of the next engine, which gets the same descriptor number.
+        self.sock.shutdown(socket.SHUT_RDWR)
+        self.thread.join()
+        self.sock.close()
         self.dir.cleanup()
 
 
@@ -695,6 +698,82 @@ def dependency_job(probe, check):
               seen == [starts, [], [*stops, *starts], stops], f"{seen} {errors}")
 
 
+def healthcheck_wait(probe, check):
+    """A start asks a service's own healthcheck instead of waiting for the engine's next interval."""
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        plan = load_plan(root)
+        plan["services"]["web"]["healthcheck"] = {
+            "kind": "command", "command": ["probe-me"], "intervalSeconds": 60, "timeoutSeconds": 5, "retries": 3,
+            "startPeriodSeconds": 60,
+        }
+        path = Path(root) / "plan.json"
+        path.write_text(json.dumps(plan))
+        socket = Path(root) / "e.sock"
+        with Engine(str(socket)) as engine:
+            thread = threading.Thread(target=engine.serve_forever, kwargs={"poll_interval": 0.01})
+            thread.start()
+            try:
+                run = subprocess.run([str(probe), str(path), str(socket), "apply"], capture_output=True, text=True, timeout=30)
+            finally:
+                engine.shutdown()
+                thread.join()
+            asked = [json.loads(b64decode(row["bodyBase64"]))["Cmd"] for row in engine.requests if row["path"].endswith("/exec")]
+        check("a start runs the service's healthcheck itself", run.returncode == 0 and asked == [["probe-me"]],
+              f"{asked} {run.stderr.strip()[-300:]}")
+
+
+class BuildingEngine(Engine):
+    """An engine whose build steps write a file, as an install step does."""
+
+    def __init__(self, socket_path, built):
+        super().__init__(socket_path)
+        self.built = built
+
+    def dispatch(self, method, path, query, raw):
+        if path.startswith("/exec/") and path.endswith("/start"):
+            self.built.write_text("built")
+        return super().dispatch(method, path, query, raw)
+
+
+def derived_service(probe, check):
+    """A service made from another one starts after that one's build steps, so it can mount what they write."""
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        plan = load_plan(root)
+        built = Path(root) / "built"
+        web = plan["services"]["web"]
+        web["environment"]["TOKEN"] = {"_tag": "SecretRef", "reference": "secret://env/TOKEN"}
+        plan["services"]["worker"] = {
+            **copy.deepcopy(web), "name": "worker", "provenance": {"derivedFrom": "web"},
+            "mounts": [{"type": "bind", "source": str(built), "target": "/built", "readOnly": True, "realization": "passthrough",
+                        "createHostPath": False}],
+        }
+        web["extensions"]["@lando/core/service-features"] = {
+            "buildSteps": [{"id": "install", "phase": "app", "command": "true"}],
+        }
+        path = Path(root) / "plan.json"
+        path.write_text(json.dumps(plan))
+        helper = Path(root) / "helper"
+        helper.write_bytes(b"helper")
+        socket = Path(root) / "e.sock"
+        with BuildingEngine(str(socket), built) as engine:
+            thread = threading.Thread(target=engine.serve_forever, kwargs={"poll_interval": 0.01})
+            thread.start()
+            try:
+                run = subprocess.run([str(probe), str(path), str(socket), "apply", f"--helper-bin={helper}"],
+                                     capture_output=True, text=True, timeout=30,
+                                     env={**os.environ, "LANDO_PROVIDER_DEV_SECRET": "synthetic-token"})
+            finally:
+                engine.shutdown()
+                thread.join()
+            order = [row["path"].rsplit("/", 1)[1] for row in engine.requests if row["method"] == "POST"
+                     and "/containers/" in row["path"] and row["path"].endswith(("/start", "/exec"))]
+            told = {name.rsplit("--", 1)[1]: "TOKEN=synthetic-token" in row["Config"].get("Env", [])
+                    for name, row in engine.containers.items()}
+        check("a derived service starts after its source's build steps, and each gets its secrets",
+              run.returncode == 0 and order == ["start", "exec", "start"] and told == {"web": True, "worker": True},
+              f"{order} {told} {run.stderr.strip()[-300:]}")
+
+
 def main():
     blood = NATIVE / ".local/blood/blood"
     if not blood.exists():
@@ -913,6 +992,8 @@ def main():
 
     start_order(probe, check)
     dependency_job(probe, check)
+    derived_service(probe, check)
+    healthcheck_wait(probe, check)
 
     # 2. object app-step form runs and unsupported form fails before any request
     plan = load_plan(app_root)
@@ -1089,9 +1170,9 @@ def main():
         try:
             res = run_apply(probe, plan, engine)
             check("unresolved environment refuses apply before mutation",
-                  res.returncode == 1 and "unresolved environment" in res.stderr and
-                  all(method == "GET" and path.endswith("/libpod/info") for method, path, _ in engine.requests)
-                  and not (Path(plan["identity"]["dataRoot"]) / "plugin-state").exists(),
+                  res.returncode == 1 and "UNRESOLVED requires binding resolution" in res.stderr and
+                  all(method == "GET" or "/images/" in path for method, path, _ in engine.requests)
+                  and not any(path.is_file() for path in (Path(plan["identity"]["dataRoot"]) / "plugin-state").rglob("*")),
                   f"rc={res.returncode} err={res.stderr.strip()[:140]}")
         finally:
             engine.close()

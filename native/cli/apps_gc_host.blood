@@ -92,7 +92,7 @@ fn gc_cleanup(paths: state.Paths, inventory: MissingInventory, row: MissingApp, 
         if workers != [item.clone() for item in inventory.workers if item.root == row.root] { return held.clone() }
         if row.workerState && !row.appliedState && row.ownershipMembers.is_empty() && row.services.is_empty() &&
             row.dataVolumes.is_empty() && row.cacheVolumes.is_empty() && row.apps.len() == 1 {
-            if (try router.stop_workers(lock.app, data, .Retire)).is_err() { return held.clone() }
+            if !router.stop_workers(lock.app, data, .Retire).is_empty() { return held.clone() }
             return RootCleanup { outcome: "destroyed", reason: "Cleanup completed.", ..held.clone() }
         }
         for provider in row.providers {

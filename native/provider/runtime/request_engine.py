@@ -16,7 +16,7 @@ from typing import NamedTuple, TypedDict
 from urllib.parse import parse_qs, unquote, urlsplit
 import json
 import re
-from request_trace import Json, READ_METHODS, Request
+from request_trace import Json, READ_METHODS, Request, container_id
 
 
 class Reply(NamedTuple):
@@ -259,7 +259,7 @@ class Engine(ThreadingMixIn, UnixStreamServer):
                 return response(409, {"message": "Container name is already in use"})
             # A recreated container is a new container.
             self.creations[name] += 1
-            identifier = sha256(f"{name}#{self.creations[name]}".encode()).hexdigest()
+            identifier = container_id(name[1:], self.creations[name])
             self.containers[name] = {
                 "Id": identifier, "Name": name, "Config": body, "HostConfig": body.get("HostConfig", {}),
                 "State": {"Running": False, "Status": "created", "StartedAt": "0001-01-01T00:00:00Z"},

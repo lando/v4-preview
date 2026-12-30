@@ -32,6 +32,14 @@ for command in db:export db:import; do
     failure "$reference" "$command" >"$home/reference.json"
     failure "$native" "$command" >"$home/native.json"
     diff -u "$home/reference.json" "$home/native.json"
+    for implementation in reference native; do
+        if env -i HOME="$home" PATH=/usr/bin:/bin TERM=dumb LANDO_TELEMETRY=0 \
+            "${!implementation}" "$command" dump.sql >"$home/$implementation.txt" 2>&1; then
+            echo "$command unexpectedly accepted an app with no applied plan" >&2
+            exit 1
+        fi
+    done
+    diff -u "$home/reference.txt" "$home/native.txt"
     test ! -e dump.sql
-    printf '%s: missing-plan refusal matches the reference\n' "$command"
+    printf '%s: missing-plan refusal matches the reference in text and JSON\n' "$command"
 done

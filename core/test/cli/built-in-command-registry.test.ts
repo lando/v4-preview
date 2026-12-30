@@ -76,6 +76,24 @@ describe("built-in command registry contract", () => {
     }
   });
 
+  test("workspace commands are hidden aliases of their canonical ids", async () => {
+    const registry = await import("../../src/cli/built-in-command-registry.ts");
+
+    expect(registry.resolveBuiltInCommand("workspace:create")?.id).toBe("apps:workspace:create");
+    expect(registry.resolveBuiltInCommand("workspace:list")?.id).toBe("apps:workspace:list");
+    expect(registry.resolveBuiltInCommand("workspace:status")?.id).toBe("apps:workspace:status");
+    for (const [id, bootstrap] of [
+      ["apps:workspace:create", "app"],
+      ["apps:workspace:list", "minimal"],
+      ["apps:workspace:status", "provider"],
+    ] as const) {
+      const meta = registry.builtInCommandCatalog[id]?.meta;
+      expect(meta?.hidden, id).toBe(true);
+      expect(meta?.bootstrap, id).toBe(bootstrap);
+      expect(meta?.appIndependent, id).toBe(true);
+    }
+  });
+
   test("registry construction rejects mismatched keys and duplicate token ownership", async () => {
     // Given: synthetic registrations covering every invalid ownership shape.
     const registry = await import("../../src/cli/built-in-command-registry.ts");

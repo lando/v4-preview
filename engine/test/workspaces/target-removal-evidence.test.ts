@@ -115,6 +115,6 @@ test.each([
       requestId: intent.requestId,
     });
     expect(status.pending).toMatchObject({ delivery: "unfinished", completed: [] });
-    expect(status.workspace?.state).toBe(storageFailed ? "removing" : "partial");
+    expect(status.workspace?.state).toBe("partial");
   }).pipe(Effect.scoped, Effect.runPromise),
 );

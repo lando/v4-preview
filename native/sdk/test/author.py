@@ -38,7 +38,7 @@ def descriptor(cli: Shell) -> None:
 
 
 def outside_package(cli: Shell) -> None:
-    for name in ("build", "link", "test"):
+    for name in ("build", "link", "test", "publish"):
         command = f"meta:plugin:{name}"
         reply = json.loads(cli.run(command, "--format=json", status=1))
         assert reply["command"] == command and not reply["ok"]
@@ -49,6 +49,47 @@ def outside_package(cli: Shell) -> None:
         assert (str(cli.cwd / "plugin.json") if name == "link" else command) in issue["message"]
     (cli.cwd / "plugin.json").symlink_to("absent")
     cli.refuse("PluginStorageError", "meta:plugin:build")
+
+
+def unlink(cli: Shell) -> None:
+    owner = "@garden/tools"
+    command = "meta:plugin:unlink"
+    cli.install(EXAMPLE)
+    cli.refuse("PluginUnlinkNotLinkedError", command, owner, "--yes")
+    assert cli.run(COMMAND, "Ada") == "Welcome to the garden, Ada!\n"
+    cli.run("plugin:remove", owner)
+    cli.install(EXAMPLE, link=True)
+    assert json.loads(cli.run(command, "--json")) == ["pluginName", "registryEntry", "action"]
+    cli.refuse("PluginManifestError", command, "../outside")
+    result = json.loads(cli.run(command, owner, "-y", "--format=json"))["result"]
+    assert result == {"pluginName": owner, "registryEntry": str(cli.registry), "action": "removed"}
+    assert json.loads(cli.run("plugin:list")) == []
+    cli.refuse("PluginUnlinkNotLinkedError", command, owner)
+    cli.run("plugin:link", EXAMPLE)
+    cli.refuse("PluginUntrustedError", COMMAND)
+
+
+def publish_preview(cli: Shell) -> None:
+    cli.run("plugin:new", "herbs")
+    cli.cwd = cli.cwd / "herbs"
+    command = "meta:plugin:publish"
+    registry = "http://127.0.0.1:4431/"
+    preview = (command, "--dry-run", "--format=json")
+    cli.env["NPM_CONFIG_USERCONFIG"] = str(cli.home / ".npmrc")
+    for flag in ("--tag=bad tag", "--registry=file:///tmp", "--registry=https://private-canary@localhost/"):
+        cli.refuse("PluginPublishValidationError", command, "--dry-run", flag)
+    assert not list(cli.cwd.glob("*.tgz"))
+    result = json.loads(cli.run(*preview, "--registry", registry))["result"]
+    assert result["tested"] and result["rebuilt"] and result["registry"] == registry
+    archive, = cli.cwd.glob("*.tgz")
+    with tarfile.open(archive) as built:
+        assert result["packageContents"] == built.getnames() == ["plugin.json", "index.js"]
+    assert json.loads(cli.run(*preview, "--no-test", "--registry", registry))["result"]["rebuilt"] is False
+    archive.write_text("not a release")
+    cli.refuse("PluginStorageError", command, "--dry-run", "--no-test")
+    (cli.cwd / "index.js").write_text("() => { throw 'private-canary' }")
+    cli.refuse("PluginPublishValidationError", command, "--dry-run")
+    assert not cli.registry.exists()
 
 
 def author(cli: Shell) -> None:
@@ -196,6 +237,7 @@ def release(cli: Shell) -> None:
     local.symlink_to("selection")
     cli.refuse("PluginDocumentError", *plan)
     local.unlink()
+    cli.run("app:trust")
     cli.run("start", "--dry-run", "--format=json")
     cli.cwd = first.parent / "second"
     cli.cwd.mkdir()
@@ -217,7 +259,7 @@ def release(cli: Shell) -> None:
 
 
 if __name__ == "__main__":
-    for check in (outside_package, pins, descriptor, author, typescript_only, scaffold, release):
+    for check in (outside_package, unlink, publish_preview, pins, descriptor, author, typescript_only, scaffold, release):
         with tempfile.TemporaryDirectory() as tmp:
             check(Shell(Path(tmp), Path(sys.argv[1]).resolve(strict=True)))
             print(f"Native plugin {check.__name__} passed")

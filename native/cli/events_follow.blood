@@ -1,0 +1,15 @@
+namespace lando
+
+// This is an operational refusal in the reference, not a CLI usage error.
+fn events_follow(id: str, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    let spec = load_spec(id) ?? return unsupported(inv)
+    let input = parse_command(spec, inv.rest)
+    if command_flags(id, input, inv) is .Some(error) { return error }
+    if input.positionals.get_view(0) is .Some(arg) { return unexpected_argument(id, "events", arg, inv) }
+    if refused_output(id, spec, inv) is .Some(response) { return response }
+    let notice = spec.unavailable ?? return unsupported(inv)
+    command_refusal(id, inv, ui.Failure {
+        code: "NotImplementedError", body: "Command $id is not implemented. ${notice.summary}",
+        remediation: notice.remediation,
+    })
+}

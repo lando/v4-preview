@@ -193,7 +193,7 @@ fn runtime_base_remedy(rejected: RuntimeBaseRejected) -> str {
     "Make ${quote_value(rejected.path)} readable by your user so Lando can check its permissions."
 }
 
-fn managed_runtime_base_remediation(rejected: Vec<RuntimeBaseRejected>) -> str {
+pub fn managed_runtime_base_remediation(rejected: Vec<RuntimeBaseRejected>) -> str {
     if rejected.is_empty() {
         return "Ensure /run/user/$(id -u) exists, is owned by your user, and has mode 0700 (owner-only, or group-write through a group only your user can use), or export XDG_RUNTIME_DIR to a directory with the same properties."
     }

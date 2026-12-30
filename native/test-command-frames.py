@@ -17,6 +17,24 @@ def main(native: Path) -> None:
         app.mkdir()
         env = environment(directory)
 
+        for command, flags, code, expected in (
+            ("meta:events:follow", ("--format=json",), 1, "NotImplementedError"),
+            ("events", ("extra", "--format=json"), 2, "InvalidCliInvocationError"),
+            ("events", ("--json",), 0, []),
+            ("events", ("--jq=.ok",), 1, False),
+        ):
+            ran = subprocess.run(
+                [native, command, *flags], cwd=app, env=env, stdin=subprocess.DEVNULL,
+                capture_output=True, check=False, timeout=15,
+            )
+            assert (ran.returncode, ran.stderr) == (code, b""), ran
+            answer = json.loads(ran.stdout)
+            if "--format=json" in flags:
+                assert answer["command"] == answer["error"]["commandId"] == "meta:events:follow"
+                assert answer["error"]["_tag"] == expected
+            else:
+                assert answer == expected
+
         for fmt in ("json", "ndjson"):
             for command, argv, code, failure in (
                 ("app:exec", ("--service=fixture-private-service", "--", "echo", "fixture-private-word"),
@@ -82,6 +100,67 @@ def main(native: Path) -> None:
             )
             assert ran.returncode == 1 and not ran.stdout, ran
             assert f"code: {tag}".encode() in ran.stderr.splitlines(), ran
+
+        (app / ".lando.yml").write_text("name: demo\nservices:\n  web:\n    type: nope:1\n", encoding="utf-8")
+        for command in ("start", "info"):
+            for fmt in ("text", "json"):
+                ran = subprocess.run(
+                    [native, command, f"--format={fmt}"], cwd=app, env=env, stdin=subprocess.DEVNULL,
+                    capture_output=True, check=False, timeout=15,
+                )
+                assert ran.returncode == 1, ran
+                if fmt == "text":
+                    assert not ran.stdout, ran
+                    assert b"code: LandofileValidationError" in ran.stderr.splitlines(), ran
+                    assert b"services.web.type:" in ran.stderr and b"nope:1" in ran.stderr, ran
+                else:
+                    assert not ran.stderr, ran
+                    result = json.loads(ran.stdout.splitlines()[-1])
+                    error = result.get("envelope", result)["error"]
+                    assert error["_tag"] == "LandofileValidationError", error
+                    issue, = error["issues"]
+                    assert (issue["rule"], issue["path"]) == ("landofile.service", ["services", "web", "type"])
+                    assert issue["source"]["file"] == str(app.resolve() / ".lando.yml")
+
+        for command, flags, tag in (
+            ("recipes:describe", (), "NotImplementedError"),
+            ("recipes:validate", (), "NotImplementedError"),
+            ("scratch:start", (), "ScratchSourceUnresolvedError"),
+            ("scratch:start", ("--fork", "--from=toolbox"), "ScratchSourceUnresolvedError"),
+            ("scratch:run", ("--",), "ScratchAppError"),
+        ):
+            ran = subprocess.run(
+                [native, command, "--format=json", *flags], cwd=app, env=env, stdin=subprocess.DEVNULL,
+                capture_output=True, check=False, timeout=15,
+            )
+            assert (ran.returncode, ran.stderr) == (1, b""), ran
+            result = json.loads(ran.stdout.splitlines()[-1])
+            assert result.get("envelope", result)["error"]["_tag"] == tag, result
+
+        (app / ".lando.yml").write_text("name: demo\nservices:\n  web:\n    image: nginx\n", encoding="utf-8")
+        lockfile = app / ".lando.lock.yml"
+        for command, flags, fields in (
+            ("app:includes:update", ("--check", "--no-network"), {"checkMode": True, "noNetwork": True, "wrote": False}),
+            ("app:includes:verify", (), {"ok": True, "failures": []}),
+        ):
+            ran = subprocess.run(
+                [native, command, "--format=json", *flags], cwd=app, env=env, stdin=subprocess.DEVNULL,
+                capture_output=True, check=False, timeout=15,
+            )
+            assert (ran.returncode, ran.stderr) == (0, b""), ran
+            report = json.loads(ran.stdout)["result"]
+            assert report["entries"] == [] and report["lockfilePath"] == str(lockfile)
+            assert all(report[key] == value for key, value in fields.items()), report
+            assert not lockfile.exists()
+
+            lockfile.write_text("pins belonging to another operation\n", encoding="utf-8")
+            refused = subprocess.run(
+                [native, command, "--format=json", *flags], cwd=app, env=env, stdin=subprocess.DEVNULL,
+                capture_output=True, check=False, timeout=15,
+            )
+            assert refused.returncode != 0, refused
+            assert lockfile.read_text(encoding="utf-8") == "pins belonging to another operation\n"
+            lockfile.unlink()
     print("Command lifecycle frames, early boundaries, and input redaction passed")
 
 

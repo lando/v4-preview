@@ -1,16 +1,17 @@
 namespace lando
 
 fn imported_database(request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
-    needs { HostSignals, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
+    needs { provider_runtime.ImageProgress, HostSignals, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
         std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, state.StateHost, fetch.Native } {
     let id = "db:import"
     if input.positionals.len() != 1 { return not_ported(id, "Import without exactly one dump path", inv) }
     let asked = ops.DbImportRequest { file: input.positionals[0].clone(), service: first_value(input, "service"),
         confirmed: is_set(input, "yes") }
     let interactive = inv.format == "text" && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2)
+    let leftover: Option<ops.Failure> = .None
     match try ops.db_import(request, asked, { service =>
         if interactive { ask_yes_no("Import and replace data in ${quote_project(service)}? (y/N): ") } else { .No }
-    }) {
+    }, { problem => leftover = .Some(problem.clone()) }) {
         .Ok(result) => {
             let blocks: Vec<ui.Block> = [ui.items(.KeyValue, [ui.Item { label: "Service", value: result.service.clone() },
                 ui.Item { label: "Recovery snapshot", value: result.recoverySnapshotId.clone() }], "")]
@@ -19,13 +20,17 @@ fn imported_database(request: ops.Request, input: CommandInput, inv: Invocation)
                     label: "Removed the MariaDB sandbox line; the client refuses client commands through its own option instead.",
                 }], ""))
             }
+            let warnings: Vec<ops.Warning> = if leftover is .Some(problem) {
+                [ops.Warning { code: "LANDO_IMPORT_STAGING_LEFT", message: problem.message(), remediation: problem.remediation(),
+                    context: [("service", result.service.clone())] }]
+            } else { [] }
             completed(id, std.json.encode(result), ui.plain_document(ui.Document {
                 title: "Saved recovery snapshot ${result.recoverySnapshotId}", blocks,
                 next_steps: ["lando db:restore ${result.recoverySnapshotId} --service ${result.service} --yes"],
-            }), [], inv)
+            }), warnings, inv)
         },
         .Err(error) => {
-            let reply = ops_failure(id, error, "", inv)
+            let reply = failure_with_cleanup(id, error, leftover, "", inv)
             if inv.format == "text" && error is .DatabaseImportExit { stderr_tail, .. } && !stderr_tail.is_empty() {
                 reply.notice = ui.escape_diagnostic(stderr_tail.trim_end())
             }
