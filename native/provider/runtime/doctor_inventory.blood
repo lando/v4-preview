@@ -152,7 +152,7 @@ pub fn running_container_pids(engine: CheckedEngine, cancel: CancelToken) -> Vec
     needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let client = engine_client(engine, cancel)?
     let response = get(client, "/libpod/containers/json", control_of(cancel), "container.pids")?
-    if response.status != 200 { fail Failure.Http { operation: "container.pids", status: response.status } }
+    if response.status != 200 { fail Failure.Http { operation: "container.pids", status: response.status, body: std.Redacted.new(body_text(response)) } }
     let rows = std.json.decode<Vec<ContainerPid>>(body_text(response)) ?? fail Failure.InvalidJson { operation: "container.pids" }
     let pids = Vec.new<u64>()
     for row in rows {

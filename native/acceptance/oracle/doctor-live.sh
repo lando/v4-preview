@@ -6,7 +6,7 @@ lab=$(realpath -- "${1:?disposable engine home}")
 reference=$(realpath -- "${2:?reference binary}")
 native=$(realpath -- "${3:?native binary}")
 case "$lab" in /tmp/opencode/bl-eng-*) ;; *) exit 2 ;; esac
-[[ -d "$lab/apps" && -x $reference && -x $native ]] || exit 2
+[[ -d "$lab/apps" && -x $reference && -x $native && ${reference##*/} = lando && ${native##*/} = lando ]] || exit 2
 data=$lab/.local/share/lando
 socket=$data/runtime/run/podman.sock
 [[ ! -e $socket && ! -L $socket && -d "$data/runtime/bin" ]] || exit 2
@@ -32,6 +32,9 @@ close_engine() {
 }
 
 cleanup() {
+    if [[ -n ${applied:-} && -f "$out/applied.json" ]]; then mv -- "$out/applied.json" "$applied"; fi
+    if [[ -n ${route:-} && -f "$out/route.yml" ]]; then mv -- "$out/route.yml" "$route"; fi
+    if [[ -n ${cert:-} && -f "$out/route.crt" ]]; then cp -- "$out/route.crt" "$cert"; fi
     close_engine || printf 'Disposable runtime may still be active: %s\n' "$socket" >&2
     cp -- "$out/config.original" "$conf"
     printf 'Captures: %s\n' "$out"
@@ -147,7 +150,7 @@ cert="$dynamic/certs/$owner.crt"
 cp -- "$cert" "$out/route.crt"
 printf 'invalid replacement certificate\n' > "$cert"
 compare certificate-replaced
-cp -- "$out/route.crt" "$cert"
+mv -- "$out/route.crt" "$cert"
 
 api 'volumes/create' -H 'Content-Type: application/json' \
     --data "{\"Name\":\"$app-unowned\",\"Labels\":{\"dev.lando.app\":\"$app\"}}" > "$out/unowned-volume.json"

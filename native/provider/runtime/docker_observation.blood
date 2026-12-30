@@ -4,7 +4,7 @@ pub fn docker_info(socket: str, cancel: CancelToken) -> std.json.Value
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let client = Client { runtime: Runtime { dialect: .Docker, socket: socket.clone() } }
     let response = get(client, "/info", control_of(cancel), "engine.info")?
-    if response.status != 200 { fail Failure.Http { operation: "engine.info", status: response.status } }
+    if response.status != 200 { fail Failure.Http { operation: "engine.info", status: response.status, body: std.Redacted.new(body_text(response)) } }
     let info = parse_or_fail(response, "engine.info")?
     if !(info is .Object { .. }) { fail Failure.InvalidJson { operation: "engine.info" } }
     info
@@ -14,7 +14,7 @@ pub fn docker_has_running_containers(socket: str, cancel: CancelToken) -> bool
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let client = Client { runtime: Runtime { dialect: .Docker, socket: socket.clone() } }
     let response = get(client, "/containers/json", control_of(cancel), "container.list")?
-    if response.status != 200 { fail Failure.Http { operation: "container.list", status: response.status } }
+    if response.status != 200 { fail Failure.Http { operation: "container.list", status: response.status, body: std.Redacted.new(body_text(response)) } }
     let .List(rows) = parse_or_fail(response, "container.list")? else { fail Failure.InvalidJson { operation: "container.list" } }
     for row in rows.view_of() {
         if jstr(row, "State") == .Some("running") && jstr(row, "Id").is_some() { return true }

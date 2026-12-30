@@ -5,9 +5,10 @@ pub fn inspect_static_project(paths: state.Paths, project: landofile.LoadScoped)
     if !project.pending.is_empty() || (project.dependencies.any { dependency =>
         dependency is .HostEnvironment { .. } || dependency is .Include { .. }
     }) { return false }
-    let .Ok(document) = planner.typed_document(project) else { return false }
+    let .Ok(document) = planner.project_document(project) else { return false }
     let .Ok(host) = try host_facts() else { return false }
     let config = planner.PlanConfig { data_root: paths.roots.user_data_root.clone(),
-        data_name: document.name.clone(), resolved_at: iso_now(), files: project_files(project.root, document) }
+        data_name: document.name.clone(), host_provider: host_provider(),
+        resolved_at: iso_now(), files: project_files(project.root, document) }
     (try planner.plan_app(project, host, config)).is_ok()
 }
