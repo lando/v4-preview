@@ -147,6 +147,26 @@ def config_bad_yaml(base, home, env):
     conf("router: [unterminated\n")(base, home, env)
 
 
+def app(extra: str = ""):
+    def setup(base: Path, _home: Path, _env: dict[str, str]) -> None:
+        (base / ".lando.yml").write_text(
+            f"name: demo\n{extra}services:\n  web:\n    type: node:22\n  db:\n    type: postgres\n")
+    return setup
+
+
+def windows_debugger(base: Path, home: Path, env: dict[str, str]) -> None:
+    conf("debugger:\n  host: windows\n")(base, home, env)
+
+
+def wsl(*, args=("--section=debugger-host",), setup=None, route=True, release="6.6.0-microsoft-standard-WSL2", wslinfo="echo nat", env=None):
+    """A host that looks like WSL: its kernel release, its default route, and a stand-in `wslinfo`."""
+    return {
+        "args": list(args), "setup": setup, "listeners": [],
+        "wsl": {"route": route, "release": release, "wslinfo": wslinfo},
+        "env": {"WSL_DISTRO_NAME": "Ubuntu", "WSL_INTEROP": "/run/WSL/1_interop", **(env or {})},
+    }
+
+
 def landofile_bad_yaml(base: Path, _home: Path, _env: dict[str, str]) -> None:
     (base / ".lando.yml").write_text("services: [\n")
 
@@ -331,6 +351,24 @@ def acquisition_fallback(base, home, env):
 
 
 SCENARIOS = {
+    "app": {"setup": app(), "listeners": []},
+    "app-invalid-setting": {"setup": app("sshAgent: host\n"), "listeners": []},
+    "app-provider": {"setup": app("provider: docker\n"), "listeners": []},
+    "app-docker": {"args": ["--provider=docker", "--section=provider"], "setup": app(), "listeners": []},
+    "app-podman": {"args": ["--provider=podman", "--section=provider"], "setup": app(), "listeners": []},
+    "app-unloadable": {"args": ["--section=provider"], "setup": landofile_bad_name, "listeners": []},
+    "wsl": wsl(args=()),
+    "wsl-no-route": wsl(args=(), route=False),
+    "wsl-app": wsl(args=(), setup=app()),
+    "wsl-mirrored": wsl(wslinfo="echo mirrored"),
+    "wsl-wslinfo-fails": wsl(wslinfo="exit 1"),
+    "wsl-wslinfo-hangs": wsl(wslinfo="exec sleep 20"),
+    "wsl-wslinfo-out-of-time": wsl(wslinfo="exec sleep 20", env={"LANDO_DOCTOR_SECTION_BUDGET_MS": "1500"}),
+    "wsl-no-wslinfo": wsl(wslinfo=None),
+    "wsl-other-kernel": wsl(release="6.6.0-generic"),
+    "wsl-address": wsl(setup=debugger_set),
+    "wsl-windows": wsl(setup=windows_debugger),
+    "wsl-windows-no-route": wsl(setup=windows_debugger, route=False),
     "fresh": {"setup": None, "listeners": []},
     **{
         f"engine-{fault}": {
@@ -455,6 +493,15 @@ def normalize(text: str, root: Path) -> str:
     return text
 
 
+def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Refuse an object that names a key twice, which most JSON readers hide."""
+    keys = [key for key, _ in pairs]
+    twice = {key for key in keys if keys.count(key) > 1}
+    if twice:
+        raise SystemExit(f"A JSON object repeats {sorted(twice)}")
+    return dict(pairs)
+
+
 def start_fixture(program: str, arguments: list[str]) -> subprocess.Popen[str]:
     proc = subprocess.Popen(
         [sys.executable, "-c", program, *arguments],
@@ -523,6 +570,25 @@ def invoke(binary: Path, name: str, spec: dict, fmt: str):
                     'for i in 1 2 3 4 5 6 7; do touch "$TMPDIR/$i"; done; exec "$@"',
                     "doctor-tmpfs", *command,
                 ]
+            if spec.get("wsl"):
+                fake = spec["wsl"]
+                (root / "osrelease").write_text(fake["release"] + "\n")
+                tools = root / "tools"
+                tools.mkdir()
+                if fake["wslinfo"] is None:
+                    env["PATH"] = str(tools)
+                else:
+                    (tools / "wslinfo").write_text(f"#!/bin/sh\n{fake['wslinfo']}\n")
+                    (tools / "wslinfo").chmod(0o755)
+                    env["PATH"] = f"{tools}:{env['PATH']}"
+                route = ("/usr/sbin/ip link add eth0 type dummy; /usr/sbin/ip addr add 172.20.0.2/20 dev eth0; "
+                         "/usr/sbin/ip link set eth0 up; /usr/sbin/ip route add default via 172.20.0.1; ") if fake["route"] else ""
+                command = [
+                    "/usr/bin/unshare", "--user", "--map-current-user", "--mount", "--net", "--keep-caps", "/bin/sh", "-eu", "-c",
+                    f'/usr/bin/mount --bind "$0" /proc/sys/kernel/osrelease; /usr/sbin/ip link set lo up; {route}'
+                    'exec /usr/bin/setpriv --ambient-caps=-all --inh-caps=-all "$@"',
+                    str(root / "osrelease"), *command,
+                ]
             proc = subprocess.run(
                 command, cwd=root, env=env, stdin=subprocess.DEVNULL,
                 capture_output=True, text=True, timeout=30,
@@ -532,6 +598,8 @@ def invoke(binary: Path, name: str, spec: dict, fmt: str):
         finally:
             for listener in listeners:
                 stop_listener(listener)
+        if fmt == "json":
+            json.loads(proc.stdout, object_pairs_hook=unique)
         return {
             "argv": ["doctor", *spec.get("args", []), *([] if fmt == "text" else [f"--format={fmt}"])],
             "code": proc.returncode,

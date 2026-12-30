@@ -26,13 +26,17 @@ fn proc_umask(stdout: str) -> Option<str> {
     .None
 }
 
-fn observe_legacy_resources(paths: state.Paths, app_context: bool, provider: str, version: str, ends: u64) -> Lando3LeftoversFacts
+fn observe_legacy_resources(paths: state.Paths, selected: ProviderFacts, version: str, ends: u64) -> Lando3LeftoversFacts
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
-    let facts = Lando3LeftoversFacts { app_context, provider_id: provider.clone() }
-    if !app_context || provider != "docker" { return facts }
+    let provider = selected.id
+    let facts = Lando3LeftoversFacts { provider_id: provider.clone() }
     let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return facts }
     let .Ok(.Some(root)) = try landofile.discover(cwd) else { return facts }
     let report = landofile.inspect_without_environment(root)
+    // An app whose Landofile cannot be loaded does not count as one.
+    if report.outcome is .Invalid { .. } { return facts }
+    facts.app_context = true
+    if provider != "docker" && provider != "podman" { return facts }
     let .Ready(project) = report.outcome else { return facts }
     let name = project.document.get_view("name") ?? return facts
     let name = name.as_str() ?? return facts
@@ -45,13 +49,17 @@ fn observe_legacy_resources(paths: state.Paths, app_context: bool, provider: str
         }
     }
     if slug.is_empty() { return facts }
+    facts.project = slug.clone()
+    if selected.failure is .Some(failure) {
+        facts.failure = .Some(failure.clone())
+        return facts
+    }
     let .Ok(record) = try provider_runtime.resolve_applied_plan(paths, root, .None, .Exact) else { return facts }
     let placement = if record is .Some(plan) && plan.provider == provider { provider_runtime.Placement.Recorded { plan } }
         else { provider_runtime.Placement.Desired { provider: provider.clone() } }
     let .Ok(engine) = try ops.connect_engine(provider_runtime.EngineSelection {
         paths: paths.clone(), core_version: version.clone(), placement,
     }, provider_runtime.CancelToken.before(ends)) else { return facts }
-    facts.project = slug.clone()
     facts.resources = (try provider_runtime.inspect_legacy_resources(engine, slug, root, provider_runtime.CancelToken.before(ends))).ok()
     facts
 }

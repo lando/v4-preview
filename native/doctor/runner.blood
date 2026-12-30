@@ -153,7 +153,7 @@ pub fn inspect(move version: str, options: DoctorOptions) -> Inspection needs {a
             let finding = filesystem_watch_check(observe_filesystem_watch(host, env))
             findings.push(at("filesystem-watch", finding))
         } else if section == "debugger-host" {
-            let result = observe_debugger(sources.tree, host, options)
+            let result = observe_debugger(sources.tree, host, budget.section_ms)
             for finding in result.findings { findings.push(finding.clone()) }
             for skip in result.skipped { skipped.push(skip.clone()) }
         } else if section == "app-listeners" {

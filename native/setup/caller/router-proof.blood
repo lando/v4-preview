@@ -21,12 +21,12 @@ layer RouterFixture(paths: state.Paths, hop: socket_proxy.PortState): socket_pro
 }
 
 layer RejectAnyCall: socket_proxy.Runner {
-    fn install(command: socket_proxy.CheckedCommand) fails { socket_proxy.Failure } { fail .InstallFailed }
+    fn install(command: socket_proxy.CheckedCommand) fails { socket_proxy.Failure } { fail .InstallFailed { exit: .None } }
 }
 
 layer PrintCommand: socket_proxy.Runner needs { std.sys.Stdio } {
     fn install(command: socket_proxy.CheckedCommand) fails { socket_proxy.Failure } {
-        if emit(std.json.encode(command.argv())) != 0 { fail .InstallFailed }
+        if emit(std.json.encode(command.argv())) != 0 { fail .InstallFailed { exit: .None } }
     }
 }
 

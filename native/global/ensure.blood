@@ -89,6 +89,13 @@ pub fn adopt_port_helper(ctx: EnsureRuntimeContext, http: u64, https: u64)
     with_router(ctx.paths, { held => try router.record_port_helper(held, routes, lists, http, https) })?
 }
 
+/// Remember a port helper that was installed but does not answer yet.
+pub fn note_port_helper(ctx: EnsureRuntimeContext)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } fails { GlobalError } {
+    let routes = router.route_paths(ctx.paths.global_app_root)
+    with_router(ctx.paths, { held => try router.note_port_helper(held, routes) })?
+}
+
 /// Start `services` of a loaded plan. The router gets its host ports first, and
 /// other ones when the engine turns those down.
 fn apply_global(ctx: EnsureRuntimeContext, lock: state.AppMutation, loaded: LoadedGlobal, services: Vec<str>, lists: router.PortLists)
@@ -229,7 +236,7 @@ fn with_router<R>(paths: state.Paths, body: (state.RouterMutation) -> Result<R, 
 fn port_warning(ctx: EnsureRuntimeContext, lists: router.PortLists, ports: router.TraefikPublishPorts) -> Vec<GlobalWarning>
     needs { std.sys.Net, std.sys.Process, std.sys.Fs } {
     if lists.bind_address != "127.0.0.1" { return [] }
-    let notice = socket_proxy.start_notice(ctx.paths, lists.http[0] == 80 && ports.advertised_http != 80,
+    let notice = socket_proxy.start_notice(ctx.paths, ctx.offered_helper, lists.http[0] == 80 && ports.advertised_http != 80,
         lists.https[0] == 443 && ports.advertised_https != 443) ?? return []
     [GlobalWarning {
         code: "LANDO_ROUTER_HELPER_UNAVAILABLE", message: notice.message.clone(), remediation: notice.remediation ?? "",

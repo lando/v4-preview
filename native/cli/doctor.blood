@@ -122,7 +122,8 @@ fn doctor(id: str, inv: Invocation) -> support.Response needs {acquire.Sources,
         let done = provide { LineEvents } { doctor.run_repair(inspection, repair, full, options) }
         full = done.report.clone()
         for warning in done.warnings {
-            if narrated { std.sys.Stdio.eprintln(doctor_warning(warning)) }
+            // The router's warnings reach only the machine formats, as in the reference.
+            if narrated && repair != .Router { std.sys.Stdio.eprintln(doctor_warning(warning)) }
             warnings.push(warning.clone())
         }
     }

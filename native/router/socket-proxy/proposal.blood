@@ -55,7 +55,7 @@ pub service Runner {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Failure { NotObserved, InvalidRequest, ForeignUnit, LegacyUnit, NoHops, Changed, NotApproved, InstallFailed }
+pub enum Failure { NotObserved, InvalidRequest, ForeignUnit, LegacyUnit, NoHops, Changed, NotApproved, InstallFailed { exit: Option<u8> } }
 
 pub fn Failure.message(error: Failure) -> str {
     match error {
@@ -66,7 +66,18 @@ pub fn Failure.message(error: Failure) -> str {
         .NoHops => "No proven free router hop pair is available.",
         .Changed => "The port helper's situation changed after setup planned it (the engine, ports or helper files changed), so Lando changed nothing and keeps its fallback ports.",
         .NotApproved => "The port helper change was not approved.",
-        .InstallFailed => "Installing the port helper failed.",
+        .InstallFailed { exit: .Some(3) } => "The helper's ownership changed while Lando installed it.",
+        .InstallFailed { exit: .Some(4) } => "Installing the helper needs `flock`, which this host lacks.",
+        .InstallFailed { exit: .Some(5) } => "A helper file is a symlink, so Lando refused to write it.",
+        .InstallFailed { .. } => "The helper install script failed.",
+    }
+}
+
+/// The message with the install script's exit code, when it has one to report.
+pub fn Failure.reason(error: Failure) -> str {
+    match error {
+        .InstallFailed { exit: .Some(code) } if code != 3 => "${error.message()} (exit $code)",
+        _ => error.message(),
     }
 }
 

@@ -2,36 +2,89 @@ namespace doctor
 
 fn global_warning(warning: globalapp.GlobalWarning) -> ui.CommandWarning {
     let remediation: Option<str> = if warning.remediation.is_empty() { .None } else { .Some(warning.remediation.clone()) }
-    ui.CommandWarning { code: warning.code.clone(), message: warning.message.clone(), remediation }
+    let context = Map.new<str, str>()
+    for (key, value) in warning.context { context.insert(key.clone(), value.clone()) }
+    ui.CommandWarning { code: warning.code.clone(), message: warning.message.clone(), remediation,
+        context: if context.is_empty() { .None } else { .Some(context) } }
+}
+
+const HELPER_UNAVAILABLE: str = "LANDO_ROUTER_HELPER_UNAVAILABLE"
+
+/// Why the port helper does not serve ports 80 and 443.
+struct HelperTrouble { message: str, reason: str, remediation: str, installed: bool = false }
+
+fn helper_unavailable(trouble: HelperTrouble, ports: Option<RouterSelection>) -> ui.CommandWarning {
+    let context = Map.new<str, str>()
+    if ports is .Some(kept) {
+        context.insert("httpPort", "${kept.http.port}")
+        context.insert("httpsPort", "${kept.https.port}")
+    }
+    context.insert("reason", trouble.reason.clone())
+    ui.CommandWarning {
+        code: HELPER_UNAVAILABLE.clone(), message: trouble.message.clone(), context: .Some(context),
+        remediation: .Some(trouble.remediation.clone()),
+    }
+}
+
+/// Ask the router through the helper just installed. URLs move to ports 80 and
+/// 443 only when both answer.
+fn helper_trouble() -> Option<HelperTrouble> needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let silent = Vec.new<str>()
+    for (name, role, port) in [("HTTP", "http", 80u64), ("HTTPS", "https", 443u64)] {
+        let answered = false
+        for attempt in 0..3 {
+            if attempt > 0 { std.sys.Clock.sleep(std.time.millis(50)) }
+            answered = tcp_probe("127.0.0.1", port, 200) == "open" && probe_http("127.0.0.1", port, role, 500)
+            if answered { break }
+        }
+        if !answered { silent.push(name.clone()) }
+    }
+    if silent.is_empty() { return .None }
+    let reason = "Forward probe failed: ${std.text.join(silent, ", ")}."
+    .Some(HelperTrouble {
+        message: "The helper is installed but its sockets are not active yet. $reason", reason,
+        remediation: "Run `lando setup` again.", installed: true,
+    })
 }
 
 /// Start Traefik through the global app, after offering the helper that serves
 /// ports 80 and 443 when this host needs it. Returns why it could not.
 fn set_up_router(paths: state.Paths, config: state.Json, env: state.Env, options: DoctorOptions, version: str, mut warnings: Vec<ui.CommandWarning>)
-    -> Option<str> needs {acquire.Sources, 
-    std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random,
+    -> Option<str> needs {
+    acquire.Sources, fetch.Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random,
     engineapi.UnixConnector, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
     let ctx = globalapp.runtime_ensure_context(paths, env, version)
+    ctx.offered_helper = true
+    let trouble: Option<HelperTrouble> = .None
     match setup.plan_router(paths, config.get("router") ?? .Null) {
         .Ok(.Some(offer)) => match setup.offer_router(offer, options.terminal) {
             .NotOffered => {},
             .Declined { summary, reason, manual } =>
                 warnings.push(skipped_change("proxy-traefik:install-socket-helper", summary, reason, manual)),
             .Refused(error) => return .Some(error.message()),
-            .Failed(error) => warnings.push(ui.CommandWarning {
-                code: "LANDO_ROUTER_HELPER_UNAVAILABLE", message: error.message(),
-                remediation: .Some("Review the helper with `lando doctor`, then rerun `lando setup`. Lando keeps its fallback ports."),
+            .Failed(error) => trouble = .Some(HelperTrouble {
+                message: error.message(), reason: error.reason(), remediation: setup.Failure.RouterChange(error).remediation(),
             }),
-            .Installed { http, https } => match try globalapp.adopt_port_helper(ctx, http, https) {
-                .Ok(_) => {},
-                .Err(error) => return .Some(error.message.clone()),
+            .Installed { http, https } => {
+                trouble = helper_trouble()
+                if trouble.is_none() && (try globalapp.adopt_port_helper(ctx, http, https)) is .Err(error) { return .Some(error.message.clone()) }
             },
         },
         .Ok(.None) => {},
         .Err(error) => return .Some(error.message()),
     }
-    match try globalapp.ensure_global_services(ctx, ["traefik"]) {
-        .Ok(done) => { for warning in done.warnings { warnings.push(global_warning(warning)) }; .None },
+    let started = try globalapp.ensure_global_services(ctx, ["traefik"])
+    if trouble is .Some(found) {
+        if found.installed && started.is_ok() && (try globalapp.note_port_helper(ctx)) is .Err(error) { return .Some(error.message.clone()) }
+        warnings.push(helper_unavailable(found, router_selection(paths)))
+    }
+    match started {
+        .Ok(done) => {
+            for warning in done.warnings {
+                if trouble.is_none() || warning.code != HELPER_UNAVAILABLE { warnings.push(global_warning(warning)) }
+            }
+            .None
+        },
         .Err(error) => .Some(match error.tag {
             "AppPlacementError" | "ProxySetupError" | "RouterPortsExhausted" | "RouterPortPinMismatch" | "RouterWatcherError" => error.message.clone(),
             _ => "Traefik ingress setup failed.",
@@ -52,8 +105,8 @@ fn observe_router(paths: state.Paths, config: state.Json, version: str, ends: u6
 }
 
 fn repair_router(paths: state.Paths, config: state.Json, env: state.Env, options: DoctorOptions, version: str, mut warnings: Vec<ui.CommandWarning>)
-    -> Finding needs {acquire.Sources, 
-    std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random,
+    -> Finding needs {
+    acquire.Sources, fetch.Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random,
     engineapi.UnixConnector, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
     let budget = doctor_budget(env).section_ms
     let before = seen_router(observe_router(paths, config, version, ends_in(budget))) ?? RouterFacts {}

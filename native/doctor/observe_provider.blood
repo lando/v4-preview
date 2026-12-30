@@ -821,7 +821,7 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         findings.push(at("provider", finding))
     }
     // Lando 3 plugin contributions.
-    findings.push(at("provider", lando3_leftovers_check(observe_legacy_resources(paths, options.app, id, version, ends_in(budget.probe_ms)))))
+    findings.push(at("provider", lando3_leftovers_check(observe_legacy_resources(paths, facts, version, ends_in(budget.probe_ms)))))
     let shadow_facts = observe_executable_location(env.clone(), platform.clone())
     findings.push(at("provider", lando3_shadow_check(shadow_facts)))
     let readiness = observe_setup_readiness(paths)

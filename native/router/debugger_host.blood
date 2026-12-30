@@ -17,6 +17,29 @@ priv fn windows_gateway(table: str) -> Option<str> {
     address
 }
 
+/// Why the Windows host could not be found.
+pub struct DebuggerMiss { pub reason: str, pub networking_mode: Option<str> = .None }
+
+/// The address of the Windows host under WSL 2 with NAT networking. `wslinfo`
+/// gets at most `wait_ms`.
+pub fn windows_debugger_host(wait_ms: u64) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { DebuggerMiss } {
+    if !(platform.host() is .Linux | .Wsl) { fail DebuggerMiss { reason: "not-wsl" } }
+    let release = std.sys.Fs.read_text("/proc/sys/kernel/osrelease") ?? fail DebuggerMiss { reason: "not-wsl" }
+    let kernel = release.ascii_lower_str()
+    if !kernel.contains("microsoft-standard") && !kernel.contains("wsl2") { fail DebuggerMiss { reason: "not-wsl" } }
+    let cmd = std.sys.command("wslinfo")
+    cmd.args = ["--networking-mode"]
+    cmd.timeout_ns = wait_ms * 1_000_000
+    let mode = match try std.sys.run_bytes(cmd, 4096) {
+        .Ok(output) => if output.timed_out || !(output.status is .Code { code: 0 }) { fail DebuggerMiss { reason: "wslinfo-failed" } }
+            else { std.sys.decode_utf8_lossy(output.stdout).trim() },
+        .Err(error) => if error.kind is .NotFound { "nat" } else { fail DebuggerMiss { reason: "wslinfo-failed" } },
+    }
+    if mode != "nat" { fail DebuggerMiss { reason: "networking-mode", networking_mode: .Some(mode) } }
+    let table = std.sys.Fs.read_text("/proc/net/route") ?? fail DebuggerMiss { reason: "no-default-route" }
+    windows_gateway(table) ?? fail DebuggerMiss { reason: "no-default-route" }
+}
+
 priv fn debugger_host(app: plan.AppPlan, configured: Option<str>) -> Option<str>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { overlays.Error } {
     let .Some(host) = configured else { return .None }
@@ -25,18 +48,5 @@ priv fn debugger_host(app: plan.AppPlan, configured: Option<str>) -> Option<str>
     }
     if !consumer { return .None }
     if host != "windows" { return .Some(host.clone()) }
-    if !(platform.host() is .Linux | .Wsl) { fail .DebuggerUnavailable("not-wsl") }
-    let release = std.sys.Fs.read_text("/proc/sys/kernel/osrelease") ?? fail .DebuggerUnavailable("not-wsl")
-    let kernel = release.ascii_lower_str()
-    if !kernel.contains("microsoft-standard") && !kernel.contains("wsl2") { fail .DebuggerUnavailable("not-wsl") }
-    let cmd = std.sys.command("wslinfo")
-    cmd.args = ["--networking-mode"]
-    cmd.timeout_ns = 2_000_000_000
-    let mode = try { std.sys.Process.run(cmd)?.stdout.trim() } catch {
-        std.sys.IoError { kind: .NotFound, .. } => "nat",
-        _ => fail .DebuggerUnavailable("wslinfo-failed"),
-    }
-    if mode != "nat" { fail .DebuggerUnavailable("networking-mode") }
-    let table = std.sys.Fs.read_text("/proc/net/route") ?? fail .DebuggerUnavailable("no-default-route")
-    .Some(windows_gateway(table) ?? fail .DebuggerUnavailable("no-default-route"))
+    .Some(try { windows_debugger_host(2_000)? } catch { DebuggerMiss { reason, .. } => fail .DebuggerUnavailable(reason) })
 }

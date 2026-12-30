@@ -399,34 +399,61 @@ pub fn mcp_check(facts: McpFacts) -> Finding {
     fail_check("mcp", context, solutions)
 }
 
+/// What looking for the Windows host gave.
+pub enum WindowsHost {
+    Found(str),
+    Missing(router.DebuggerMiss),
+    TimedOut,
+}
+
 pub struct DebuggerFacts {
-    pub fix: bool = false
     pub platform: str = "linux"
     pub configured_host: Option<str> = .None
+    /// Set when doctor looked for the Windows host.
+    pub windows: Option<WindowsHost> = .None
+}
+
+const DEBUGGER_UNAVAILABLE: str = "Cannot resolve the Windows debugger host. Automatic discovery requires WSL 2 with NAT networking."
+const DEBUGGER_REMEDY: str = "Set the reachable IDE address with `lando config set debugger.host <address>`, or use the Lando host with `lando config unset debugger.host`. Run `lando doctor` to inspect debugger host configuration and discovery."
+
+/// Whether the answer depends on where the Windows host is.
+fn debugger_needs_windows(platform: str, configured: Option<str>) -> bool {
+    if configured is .Some(host) { host == "windows" } else { platform == "wsl" }
+}
+
+fn debugger_context(facts: DebuggerFacts, effective: str, note: str, rest: Vec<(str, str)>) -> Vec<(str, ContextValue)> {
+    let safe = ui.redactor([])
+    let context: Vec<(str, ContextValue)> = [
+        kv("subsystem", "debugger-host"), kv("platform", facts.platform), kv("alias", "debugger.lando.internal"),
+        kv("configuredHost", safe.text(facts.configured_host ?? "unset")), kv("effectiveHost", safe.text(effective)),
+        kv("ideReachability", "unobserved"), kv("note", note),
+    ]
+    for (key, value) in rest { context.push(kv(key, safe.text(value))) }
+    context
 }
 
 pub fn debugger_host_finding(facts: DebuggerFacts) -> Option<Finding> {
     if facts.platform != "wsl" && facts.configured_host is .None { return .None }
-    let configured = facts.configured_host ?? ""
-    let base: Vec<(str, ContextValue)> = [
-        kv("subsystem", "debugger-host"),
-        kv("platform", facts.platform.clone()),
-        kv("alias", "debugger.lando.internal"),
-        kv("configuredHost", if configured.is_empty() { "unset" } else { configured.clone() }),
-        kv("effectiveHost", if configured == "windows" { "unresolved" } else if configured.is_empty() { "host-gateway" } else { configured.clone() }),
-        kv("ideReachability", "unobserved"),
-        kv("note", "Configuration/discovery only; no TCP connection was attempted."),
-    ]
-    if facts.configured_host is .Some(host) && host != "windows" {
-        let context = append_context(base, "source", "configured-address")
-        let context = append_context(context, "networkingMode", "unobserved")
-        let finding = pass_check("debugger-host", context)
-        return .Some(with_recovery(finding, "manual"))
+    let chosen = facts.configured_host == .Some("windows")
+    let quiet = "Configuration/discovery only; no TCP connection was attempted."
+    let source = if chosen { "windows-discovery" } else { "default" }
+    let .Some(windows) = facts.windows else {
+        let context = debugger_context(facts, facts.configured_host ?? "host-gateway", quiet, [("source", "configured-address"), ("networkingMode", "unobserved")])
+        return .Some(with_recovery(pass_check("debugger-host", context), "manual"))
     }
-    // Discovery for windows/config unset is runtime-shaped; on non-WSL default it is skipped above.
-    let context = append_context(base, "source", "default")
-    let context = append_context(context, "effectiveHost", "host-gateway")
-    let context = append_context(context, "networkingMode", "unobserved")
-    let finding = pass_check("debugger-host", context)
+    let (failure, reason, mode, message, remediation) = match windows {
+        .Found(address) => {
+            let context = debugger_context(facts, if chosen { address } else { "host-gateway" }, quiet,
+                [("source", source), ("windowsHost", address.clone()), ("networkingMode", "nat")])
+            return .Some(with_recovery(pass_check("debugger-host", context), "manual"))
+        },
+        .Missing(miss) => ("DebuggerHostUnavailableError", miss.reason.clone(), (miss.networking_mode ?? "unobserved").clone(), DEBUGGER_UNAVAILABLE.clone(), DEBUGGER_REMEDY.clone()),
+        .TimedOut => ("ProbeTimeoutError", "timeout", "unobserved", "Windows debugger discovery did not complete within its diagnostic budget.",
+            "Windows debugger discovery exceeded its diagnostic budget. Rerun lando doctor, set debugger.host to an explicit IDE address, or unset debugger.host to use the host gateway."),
+    }
+    let rest: Vec<(str, str)> = [("source", source), ("failure", failure), ("reason", reason), ("networkingMode", mode),
+        ("message", message), ("remediation", remediation.clone())]
+    let finding = if chosen { warn_check("debugger-host", debugger_context(facts, "unresolved", quiet, rest), [manual(ui.redactor([]).text(remediation))]) }
+        else { pass_check("debugger-host", debugger_context(facts, "host-gateway", "The host gateway remains selected. Windows discovery is an optional observation while debugger.host is unset; no configuration change is required.", rest)) }
     .Some(with_recovery(finding, "manual"))
 }
