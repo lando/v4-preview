@@ -114,5 +114,16 @@ pub fn discover_project(input: ProjectInput, facts: ObservedFacts, operation: Op
     if operation is .Review || operation is .Script { .. } {
         for item in script_approvals(facts, operation) { out.push(item.clone()) }
     }
-    out
+    out.map { found => only_if_shown(found) }
+}
+
+// Consent covers only what the user was shown. An item without a description
+// would let one approval cover a command nobody saw.
+fn only_if_shown(found: DiscoveredApproval) -> DiscoveredApproval {
+    match found {
+        .Grant(grant) => if grant.item.detail.is_empty() {
+            unreviewable(grant.item, "Native Lando cannot show what this would do yet, so it cannot ask you to approve it.")
+        } else { found.clone() },
+        .Unreviewable { .. } => found.clone(),
+    }
 }
