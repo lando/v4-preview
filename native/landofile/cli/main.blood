@@ -1,6 +1,6 @@
-namespace landofile
+namespace landofile_cli
 
-priv fn layer_name(layer: Layer) -> str {
+priv fn layer_name(layer: landofile.Layer) -> str {
     match layer {
         .Base => "base",
         .Dist => "dist",
@@ -11,12 +11,12 @@ priv fn layer_name(layer: Layer) -> str {
     }
 }
 
-priv fn issue_error(issue: Issue) -> Error {
-    Error {
+priv fn issue_error(issue: landofile.Issue) -> landofile.Error {
+    landofile.Error {
         tag: issue.tag.clone(),
         message: issue.message.clone(),
         remediation: issue.suggestion.clone(),
-        path: format_path(issue.path),
+        path: landofile.format_path(issue.path),
         file: issue.file.clone(),
         layer: layer_name(issue.layer),
         line: issue.line,
@@ -24,13 +24,13 @@ priv fn issue_error(issue: Issue) -> Error {
     }
 }
 
-priv fn fail_json(err: Error) -> u8 needs { std.sys.Stdio } {
+priv fn fail_json(err: landofile.Error) -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln(std.json.encode(err))
     if err.tag == "Unsupported" || err.tag == "LandofileTypeScriptUnsupportedError" ||
         err.tag == "LandofileRemoteIncludeUnsupportedError" { 2 } else { 1 }
 }
 
-priv fn fail_issues(file: str, issues: Vec<Issue>) -> u8 needs { std.sys.Stdio } {
+priv fn fail_issues(file: str, issues: Vec<landofile.Issue>) -> u8 needs { std.sys.Stdio } {
     if issues.len() == 1 { return fail_json(issue_error(issues[0])) }
     let n = issues.len()
     let body = "{\"tag\":\"LandofileLoadError\",\"message\":\"Landofile loading failed with $n problems.\",\"file\":"
@@ -54,7 +54,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio
         std.sys.Stdio.eprintln("Usage: landofile load DIRECTORY")
         return 2
     }
-    let report = load(.OnDisk { root: args[1].clone() })
+    let report = landofile.load(.OnDisk { root: args[1].clone() })
     match report.outcome {
         .Ready(scoped) => {
             std.sys.Stdio.write_out("${scoped.document.encode()}\n")?
