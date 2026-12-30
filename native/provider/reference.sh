@@ -14,7 +14,7 @@ if [[ ${1:-} == --unix-info ]]; then
     unix_info=true
     python3 -B unix/stage.py "$2" "$stage/lib"
     cp -R probe "$stage/"
-    cp unix/test_appread.py "$stage/native-appread.py"
+    cp unix/test_appread.py unix/labels.mjs "$stage/"
 else
     probe=${1:-"$stage/provider"}
     if [[ $# == 0 ]]; then
@@ -102,5 +102,7 @@ if $unix_info; then
     grep '(NEEDED)' "$stage/appread-needed"
     needed=$(awk '/\(NEEDED\)/ { gsub(/[\[\]]/, "", $NF); print $NF }' "$stage/appread-needed")
     [[ $needed == libc.so.6 ]]
-    PYTHONPATH="$stage/native/provider" python3 -B "$stage/native-appread.py" "$stage/appread-probe" -v
+    bun build --compile --external @typescript/typescript6 labels.mjs --outfile "$stage/labels-reference"
+    LANDO_TEST_SERVICE_LABELS=$(env -i "$stage/labels-reference") \
+        PYTHONPATH="$stage/native/provider" python3 -B "$stage/test_appread.py" "$stage/appread-probe" -v
 fi

@@ -50,10 +50,22 @@ integration work.
 
 - A Docker `provider.Engine` bound to its admitted socket and cancellation
   descriptor, with `.Auto` for normal negotiation.
-- `AppScope { app, project_root, engine_fingerprint }`. Supply the canonical
-  absolute project root and the expected legacy Docker ID fingerprint from
-  admitted evidence. This API checks the spelling of the root and equality of
-  its engine label. The host owns canonicalization and endpoint admission.
+- `AppScope { app, project_root, data_root, binding }`. Supply the canonical
+  absolute project root and optional canonical Lando data root. `.None` means
+  the producer is expected to omit the data-root label. An unknown root is
+  insufficient evidence. This slice supports ordinary user apps only.
+- Set `binding: .ObserveSelected` to observe the admitted Docker endpoint when
+  no applied binding is available. The first budgeted info read obtains a
+  private fingerprint and the final info read must match it. There is no need
+  for a separate doctor invocation or a public fingerprint. The result source
+  is `.SelectedEndpoint`.
+- Set `binding: .RecordedFingerprint(fingerprint)` only from an independently
+  validated applied record for this app, provider, project root and data root.
+  Fresh info must match the record before any container reads and again before
+  returning. A failure must not fall through to `.ObserveSelected`. The result
+  source `.MatchedFingerprint` records that fingerprint comparison. The host owns
+  applied-plan provenance and assembly because engine agreement alone does not
+  establish which plan produced a container.
 - `.None` for an app list or `.Some(AppTarget { service, container_id })`
   for a known service and full recorded container ID.
 - A fresh remaining invocation budget of 0–5,000 whole milliseconds.
@@ -64,26 +76,31 @@ are 64 lowercase hexadecimal characters. The original deadline covers info,
 one optional negotiation, scoped list, optional inspect and final info.
 Publish the result only after the host revalidates its outer deadline.
 
-`Listed` carries only service names, full IDs, normalized states and parked
-flags. An empty list means no rows matched. `Inspected` carries the existing
-projected inspection, including bounded status and health fields.
-`Absent` means the requested full ID was absent from the scoped list or its
-inspection returned 404, followed by a matching final engine observation.
-`IdentityMismatch` fails the whole read for missing or conflicting
-app/root/provider/service labels, duplicate IDs, or mismatched inspection ID
-or service. `EngineIdentityUnverified` means the engine failed the expected
-Docker fingerprint check. Other typed failures cover transport unavailability,
-malformed replies, size, deadline and cancellation. The adapter publishes no
-raw info body, labels, environment, or health log. Matching observations
-can miss an intervening replacement or a copy with the same daemon ID.
+The result carries `source` and a `Listed`, `Inspected`, or `Absent`
+projection. Listed results carry service names, normalized states and parked
+flags. Inspections add supported health and exit fields. Full container IDs
+remain internal. An empty list means no rows matched. `Absent` means neither
+the requested full ID nor another instance of its service appeared, or that
+the exact inspection returned 404. Both cases require a matching final engine
+observation. Another observed ID for the requested service fails the read.
+
+The label contract follows the actual TypeScript service producer and ordinary
+service ownership reader. App, root and service labels are mandatory. An absent
+provider label is supported because the host independently selects Docker.
+An explicit contradictory provider, legacy app, owner or data-root label is
+refused. Scratch, role and agent-session labels, duplicate keys, duplicate IDs
+and duplicate service matches are refused. The adapter does not publish raw
+responses, IDs, environment or health logs. Matching fingerprints can miss an
+intervening replacement or a copy with the same daemon ID.
 
 The separately compiled internal probe exposes:
 
 ```sh
-provider docker /absolute/socket app-list APP ROOT FINGERPRINT MS
-provider docker /absolute/socket app-inspect APP ROOT FINGERPRINT MS SERVICE FULL_ID
+provider docker /absolute/socket app-list APP ROOT FINGERPRINT|observe MS
+provider docker /absolute/socket app-inspect APP ROOT FINGERPRINT|observe MS SERVICE FULL_ID
 ```
 
 The alternate-link test command drives these entries through private peers.
+The fixture produces its labels with the compiled upstream service-create label writer.
 It checks exact request order and path, negotiated prefix reuse, final identity
 refusal, absence, redaction, deadlines and cancellation.

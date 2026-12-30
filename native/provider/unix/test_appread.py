@@ -1,6 +1,7 @@
 """Compiled provider CLI tests. The peer helper binds a fresh temp Unix socket."""
 import copy
 import hashlib
+import os
 import json
 import socket
 import time
@@ -12,8 +13,8 @@ from test_transport import LIST, peer, request
 APP, ROOT, SERVICE, CID = "demo", "/synthetic/demo", "web", "a" * 64
 ENGINE = {"ID": "PRIVATE-unique-engine"}
 FINGERPRINT = hashlib.sha256(b'["docker","PRIVATE-unique-engine"]').hexdigest()
-LABELS = {"dev.lando.app": APP, "dev.lando.app-root": ROOT, "dev.lando.provider": "docker",
-          "dev.lando.service": SERVICE, "ignored": "PRIVATE"}
+LABELS = json.loads(os.environ["LANDO_TEST_SERVICE_LABELS"])
+assert "dev.lando.provider" not in LABELS
 ROW = {"Id": CID, "State": "running", "Names": ["/PRIVATE"], "Labels": LABELS}
 INSPECT = {"Id": CID, "Config": {"Labels": LABELS, "Env": ["SECRET=PRIVATE"]},
            "State": {"Running": True, "Health": {"Status": "healthy", "Log": [{"Output": "PRIVATE"}]}}}
@@ -32,9 +33,15 @@ class AppRead(unittest.TestCase):
     def test_list_and_inspect(self):
         first = [reply(INFO, ENGINE), reply(SCOPED, [ROW])]
         result = self.sequence(LIST_ARGS, first + [reply(INFO, ENGINE)])
-        self.assertEqual(result, {"Listed": {"0": [{"service": SERVICE, "containerId": CID, "status": "running"}]}})
+        self.assertEqual(result, {"source": "MatchedFingerprint", "result": {"Listed": {"0": [{"service": SERVICE, "status": "running"}]}}})
         result = self.sequence(INSPECT_ARGS, first + [reply(ITEM, INSPECT), reply(INFO, ENGINE)])
-        self.assertEqual(result["Inspected"]["0"]["health"], "healthy")
+        self.assertEqual(result["result"]["Inspected"]["0"]["health"], "healthy")
+        self.assertNotIn(CID, json.dumps(result))
+        current_args = LIST_ARGS.copy()
+        current_args[4] = "observe"
+        observed = self.sequence(current_args, first + [reply(INFO, ENGINE)])
+        self.assertEqual(observed["source"], "SelectedEndpoint")
+        self.assertEqual(observed["result"], {"Listed": {"0": [{"service": SERVICE, "status": "running"}]}})
 
     def test_negotiates_once_and_reuses_prefix(self):
         first = ("/v1.43/info", 400, "Min-API-Version: 1.44\r\n", b"client version 1.43 is too old")
@@ -42,21 +49,42 @@ class AppRead(unittest.TestCase):
             reply(path, data, version="1.44") for path, data in
             [(INFO, ENGINE), (SCOPED, [ROW]), (ITEM, INSPECT), (INFO, ENGINE)]
         ])
-        self.assertEqual(result["Inspected"]["0"]["service"], SERVICE)
+        self.assertEqual(result["result"]["Inspected"]["0"]["service"], SERVICE)
+        self.assertNotIn(CID, json.dumps(result))
 
     def test_absent_from_list_or_inspect(self):
         for rows, inspect in [([], []), ([ROW], [reply(ITEM, {"message": "PRIVATE"}, 404)])]:
             self.assertEqual(self.sequence(INSPECT_ARGS,
-                [reply(INFO, ENGINE), reply(SCOPED, rows)] + inspect + [reply(INFO, ENGINE)]), "Absent")
+                [reply(INFO, ENGINE), reply(SCOPED, rows)] + inspect + [reply(INFO, ENGINE)]),
+                {"source": "MatchedFingerprint", "result": "Absent"})
 
     def test_refuses_foreign_or_duplicate_rows(self):
-        for label in ("dev.lando.app", "dev.lando.app-root", "dev.lando.provider", "dev.lando.service"):
+        for label in ("dev.lando.app", "dev.lando.app-root", "dev.lando.service"):
             row = copy.deepcopy(ROW)
             del row["Labels"][label]
             err = self.sequence(INSPECT_ARGS, [reply(INFO, ENGINE), reply(SCOPED, [row])], 1)
             self.assertIn("identity changed", err["message"])
         err = self.sequence(LIST_ARGS, [reply(INFO, ENGINE), reply(SCOPED, [ROW, ROW])], 1)
         self.assertIn("identity changed", err["message"])
+
+    def test_rejects_contradictory_labels_and_replacement_service(self):
+        for key, value in [
+            ("dev.lando.provider", "podman"), ("dev.lando.role", "data-helper"),
+            ("dev.lando.scratch", "TRUE"), ("dev.lando.scratch-id", APP),
+            ("dev.lando.data-root", "/PRIVATE"), ("dev.lando.owner", "PRIVATE"),
+            ("com.lando.app", "PRIVATE"), ("dev.lando.agent-session", "PRIVATE"),
+        ]:
+            for mode in ("list", "inspect"):
+                expected = copy.deepcopy(ROW if mode == "list" else INSPECT)
+                (expected["Labels"] if mode == "list" else expected["Config"]["Labels"])[key] = value
+                steps = [reply(INFO, ENGINE), reply(SCOPED, [expected if mode == "list" else ROW])]
+                if mode == "inspect":
+                    steps.append(reply(ITEM, expected))
+                self.assertIn("identity changed", self.sequence(INSPECT_ARGS, steps, 1)["message"])
+        changed = dict(ROW, Id="b" * 64)
+        for args, rows in [(INSPECT_ARGS, [changed]), (LIST_ARGS, [ROW, changed])]:
+            steps = [reply(INFO, ENGINE), reply(SCOPED, rows)]
+            self.assertIn("identity changed", self.sequence(args, steps, 1)["message"])
 
     def test_refuses_changed_read(self):
         first = [reply(INFO, ENGINE), reply(SCOPED, [ROW])]

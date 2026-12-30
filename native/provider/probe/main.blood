@@ -86,7 +86,7 @@ fn diagnostic(backend: provider.Backend, operation: str, error: provider.Failure
 
 fn usage() -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("Usage: provider [--cancel-stdin] docker|podman|lando /absolute/socket info|capabilities|list [APP]|inspect APP ID|doctor|inspect-bound APP ID FINGERPRINT")
-    std.sys.Stdio.eprintln("Docker app reads: app-list APP ROOT FINGERPRINT MS | app-inspect APP ROOT FINGERPRINT MS SERVICE ID")
+    std.sys.Stdio.eprintln("Docker app reads: app-list APP ROOT FINGERPRINT|observe MS | app-inspect APP ROOT FINGERPRINT|observe MS SERVICE ID")
     2
 }
 
@@ -159,7 +159,7 @@ fn doctor_output(read: DockerRead) -> u8 needs { provider.Transport, std.sys.Std
 fn app_output(engine: provider.Engine, args: Vec<str>) -> str needs { provider.Transport } fails { provider.Failure } {
     let ms = std.json.decode<u64>(args[6]) ?? fail .InvalidRequest
     let scope = provider.AppScope { app: args[3].clone(), project_root: args[4].clone(),
-        engine_fingerprint: args[5].clone() }
+        binding: if args[5] == "observe" { .ObserveSelected } else { .RecordedFingerprint(args[5].clone()) } }
     let target: Option<provider.AppTarget> = if args.len() == 9 {
         .Some(provider.AppTarget { service: args[7].clone(), container_id: args[8].clone() })
     } else { .None }
