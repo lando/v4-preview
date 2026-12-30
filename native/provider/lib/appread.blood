@@ -88,7 +88,7 @@ fn scoped_json(body: str) -> bool {
 }
 
 fn docker_fingerprint(mut engine: Engine, deadline: u64) -> str needs { Transport } fails { Failure } {
-    let body = read_until(mut engine, "/info", .InvalidInfo, deadline)?
+    let body = read_until(mut engine, "/info", .InvalidInfo, deadline, .CompleteResponse)?
     if !scoped_json(body) { fail .InvalidInfo }
     let doc = std.json.decode<std.json.Value>(body) ?? fail .InvalidInfo
     if (try doc.get("BuildahVersion")).is_ok() { fail .EngineIdentityUnverified }
@@ -131,7 +131,7 @@ fn podman_version_supported(version: str) -> bool {
 
 fn scoped_engine(mut engine: Engine, deadline: u64) -> ScopedEngineEvidence needs { Transport } fails { Failure } {
     if engine.backend == .Docker { return .DockerFingerprint(docker_fingerprint(mut engine, deadline)?) }
-    let body = read_until(mut engine, "/libpod/info", .InvalidInfo, deadline)?
+    let body = read_until(mut engine, "/libpod/info", .InvalidInfo, deadline, .CompleteResponse)?
     if !scoped_json(body) { fail .InvalidInfo }
     let doc = std.json.decode<std.json.Value>(body) ?? fail .InvalidInfo
     let host = doc.get("host") ?? fail .EngineIdentityUnverified
@@ -179,7 +179,7 @@ fn observe_scoped(mut engine: Engine, scope: AppScope, target: Option<AppTarget>
         if expected != .DockerFingerprint(recorded.clone()) { fail .EngineIdentityUnverified }
         .MatchedFingerprint
     } else { .SelectedEndpoint }
-    let body = read_until(mut engine, list_route(.Some(scope.app.clone())), .InvalidList, deadline)?
+    let body = read_until(mut engine, list_route(.Some(scope.app.clone())), .InvalidList, deadline, .CompleteResponse)?
     if !scoped_json(body) { fail .InvalidList }
     // Validate every listed row before decode_rows can omit unlabelled rows.
     let listed = std.json.decode<Vec<Row>>(body) ?? fail .InvalidList
@@ -217,7 +217,7 @@ fn inspect_scoped(mut engine: Engine, scope: AppScope, item: AppTarget, rows: Ve
             continue
         }
         if row.service != item.service { fail .IdentityMismatch }
-        let body = match try read_until(mut engine, "/containers/${item.container_id}/json", .InvalidInspect, deadline) {
+        let body = match try read_until(mut engine, "/containers/${item.container_id}/json", .InvalidInspect, deadline, .CompleteResponse) {
             .Ok(data) => data,
             .Err(.Http(404)) => return .Absent,
             .Err(error) => fail error,

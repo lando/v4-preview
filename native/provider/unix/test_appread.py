@@ -27,6 +27,18 @@ def reply(path, data, status=200, version="1.43"):
     return ("/v" + version + path, status, "", json.dumps(data).encode())
 
 
+def assert_requires_complete_responses(test, args, wire, info_path, info, row, inspected):
+    phases = [(info_path, info), (SCOPED, [row]), (ITEM, inspected), (info_path, info)]
+    for status in (201, 206):
+        for index, (path, data) in enumerate(phases):
+            with test.subTest(status=status, phase=index):
+                steps = [wire(*phase) for phase in phases[:index]]
+                # A valid empty array still cannot establish a complete inventory.
+                steps.append(wire(path, [] if path == SCOPED else data, status))
+                error = test.sequence(args, steps, 1)
+                test.assertIn(f"HTTP {status}", error["message"])
+
+
 class AppRead(unittest.TestCase):
     sequence = harness.Transport.sequence
 
@@ -57,6 +69,9 @@ class AppRead(unittest.TestCase):
             self.assertEqual(self.sequence(INSPECT_ARGS,
                 [reply(INFO, ENGINE), reply(SCOPED, rows)] + inspect + [reply(INFO, ENGINE)]),
                 {"source": "MatchedFingerprint", "result": "Absent"})
+
+    def test_requires_complete_app_responses(self):
+        assert_requires_complete_responses(self, INSPECT_ARGS, reply, INFO, ENGINE, ROW, INSPECT)
 
     def test_refuses_foreign_or_duplicate_rows(self):
         for label in ("dev.lando.app", "dev.lando.app-root", "dev.lando.service"):
@@ -176,16 +191,9 @@ class PodmanAppRead(unittest.TestCase):
                 error = self.sequence(self.inspect_args, ordered + [self.info(key)], 1)
                 self.assertIn("could not be verified", error["message"])
 
-    def test_partial_http_success_cannot_supply_observations(self):
-        info = self.fixture["info"]
-        list_call = self.wire(SCOPED, [self.row])
-        for steps in [
-            [self.wire(self.info_path, info, 206)],
-            [self.info(), self.wire(SCOPED, [], 206)],
-            [self.info(), list_call, self.wire(ITEM, self.inspect, 206)],
-            [self.info(), list_call, self.wire(ITEM, self.inspect), self.wire(self.info_path, info, 206)],
-        ]:
-            self.assertIn("HTTP 206", self.sequence(self.inspect_args, steps, 1)["message"])
+    def test_requires_complete_app_responses(self):
+        assert_requires_complete_responses(self, self.inspect_args, self.wire, self.info_path,
+                                           self.fixture["info"], self.row, self.inspect)
 
     def test_requires_native_rootless_and_complete_tuple(self):
         for bad_host, bad_store in [

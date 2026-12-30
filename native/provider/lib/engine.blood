@@ -29,17 +29,19 @@ pub fn id(backend: Backend) -> str {
     match backend { .Docker => "docker", .Podman => "podman", .Lando => "lando" }
 }
 
+enum ReadMode { LegacySuccess, CompleteResponse }
+
 fn read(mut engine: Engine, route: str, malformed: Failure) -> str needs { Transport } fails { Failure } {
-    read_until(mut engine, route, malformed, 0)?
+    read_until(mut engine, route, malformed, 0, .LegacySuccess)?
 }
 
-fn read_until(mut engine: Engine, route: str, malformed: Failure, deadline: u64) -> str needs { Transport } fails { Failure } {
-    if engine.backend != .Docker { return attempt(mut engine, "/v6.0.0", route, malformed, false, deadline)? }
+fn read_until(mut engine: Engine, route: str, malformed: Failure, deadline: u64, mode: ReadMode) -> str needs { Transport } fails { Failure } {
+    if engine.backend != .Docker { return attempt(mut engine, "/v6.0.0", route, malformed, false, deadline, mode)? }
     let prefix = if engine.docker_api == .V144 { "/v1.44" } else { "/v1.43" }
-    attempt(mut engine, prefix, route, malformed, engine.docker_api == .Auto, deadline)?
+    attempt(mut engine, prefix, route, malformed, engine.docker_api == .Auto, deadline, mode)?
 }
 
-fn attempt(mut engine: Engine, prefix: str, route: str, malformed: Failure, negotiate: bool, deadline: u64) -> str needs { Transport } fails { Failure } {
+fn attempt(mut engine: Engine, prefix: str, route: str, malformed: Failure, negotiate: bool, deadline: u64, mode: ReadMode) -> str needs { Transport } fails { Failure } {
     if deadline != 0 { check_budget(deadline, engine.cancel_fd)? }
     let out = Vec.filled<u8>(4194304, 0)
     let size = [0u64; 3]
@@ -69,12 +71,12 @@ fn attempt(mut engine: Engine, prefix: str, route: str, malformed: Failure, nego
         let high = decode_body(maximum, size[2], .IncompatibleApi)?
         if retry_docker(body, low, high)? {
             engine.docker_api = .V144
-            return attempt(mut engine, "/v1.44", route, malformed, false, deadline)?
+            return attempt(mut engine, "/v1.44", route, malformed, false, deadline, mode)?
         }
     }
     if status < 200 || status >= 300 { fail .Http(status) }
-    // Only complete 200 responses can establish a scoped Podman observation.
-    if deadline != 0 && engine.backend == .Podman && status != 200 { fail .Http(status) }
+    // Partial or alternate success responses cannot establish a scoped observation.
+    if mode is .CompleteResponse && status != 200 { fail .Http(status) }
     decode_body(out.view_of(), size[0], malformed)?
 }
 
@@ -120,7 +122,7 @@ fn check_budget(deadline: u64, cancel: i32) needs { Transport } fails { Failure 
 fn info_until(engine: Engine, deadline: u64) -> std.json.Value needs { Transport } fails { Failure } {
     let docker = engine.backend == .Docker
     let session = engine.clone()
-    let body = read_until(mut session, if docker { "/info" } else { "/libpod/info" }, .InvalidInfo, deadline)?
+    let body = read_until(mut session, if docker { "/info" } else { "/libpod/info" }, .InvalidInfo, deadline, .LegacySuccess)?
     match try std.json.decode<std.json.Value>(if docker && body.is_empty() { "{}" } else { body }) {
         .Ok(value) => value,
         .Err(_) => fail .InvalidInfo,
