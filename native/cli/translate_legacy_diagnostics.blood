@@ -58,25 +58,6 @@ fn dropped_plugin_setting(file: str, key: str, range: config.SourceRange) -> Tra
     }
 }
 
-fn all_comments_dropped(comments: Vec<config.SourceRange>, dropped: Vec<config.SourceRange>) -> bool {
-    let owned = Set.new<u64>()
-    for range in dropped {
-        let above = range.start.line
-        for i in 0..comments.len() {
-            let index = comments.len() - 1 - i
-            let comment = comments[index]
-            let line = comment.start.line
-            if comment.start.offset > range.start.offset && line <= range.end.line && range.start.column == 1 {
-                owned.insert(index)
-            } else if line + 1 == above && comment.start.column == range.start.column {
-                owned.insert(index)
-                above = line
-            }
-        }
-    }
-    owned.len() == comments.len()
-}
-
 fn order_legacy_diagnostics(left: TranslateDiagnostic, right: TranslateDiagnostic) -> Ordering {
     let .Some(left_span) = left.span else { return if right.span.is_none() { .Equal } else { .Less } }
     let .Some(right_span) = right.span else { return .Greater }

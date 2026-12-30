@@ -14,7 +14,7 @@ fn show_legacy_preview(id: str, inv: Invocation, path: str, sources: Vec<landofi
     for output in plan.targets {
         let content = "$TRANSLATE_HEADER\n"
         if output.document.len() > 0 {
-            let .Ok(yaml) = try ui.yaml_redacted_preview(redactor, output.document) else {
+            let .Ok(yaml) = try ui.yaml_redacted_preview(redactor, output.document, output.layout) else {
                 return not_implemented(id, inv)
             }
             content.push(yaml)
