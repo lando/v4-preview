@@ -5,6 +5,5 @@ Package {
     deps: [
         Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random] }
         Dep { name: "plan", caps: [] }
-        Dep { name: "engineapi", caps: [.Net] }
     ]
 }

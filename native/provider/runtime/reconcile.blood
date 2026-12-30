@@ -281,3 +281,9 @@ fn reconcile_base(client: Client, plan: plan.AppPlanBase, service_name: str,
     }
     report
 }
+
+pub fn reconcile_app_networks(client: Client, plan: plan.AppPlanBase, service: str,
+    apps: Vec<plan.AppPlanBase>, aliases: Vec<str>, token: CancelToken)
+    -> ReconcileReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    reconcile_base(client, plan, service, apps, aliases, control_of(token))?
+}

@@ -161,6 +161,9 @@ class FakeEngine:
             self.send(c, 200, b"")
             return
         if route.endswith("/start") and "/containers/" in route and "/exec/" not in route:
+            if self.scenario == "cancel":
+                time.sleep(30)
+                return
             self.send(c, 204, b"")
             return
         # ---- remove flow ----
@@ -174,18 +177,28 @@ class FakeEngine:
                 self.send(c, 200, json.dumps([{"Id": "globalcid", "Labels": {"dev.lando.app": "global"}},
                                               {"Id": "othercid", "Labels": {"dev.lando.app": "other"}}]))
             else:
-                self.send(c, 200, "[]")
+                labels = self.labels_json()
+                labels["dev.lando.service"] = "web"
+                self.send(c, 200, json.dumps([{
+                    "Id": "cid", "Names": ["/lando-app--web"], "Labels": labels,
+                    "State": "running", "Status": "Up",
+                }]))
+            return
+        if route.startswith("/v6.0.0/containers/") and method == "DELETE":
+            self.send(c, 204, b"")
             return
         if route.startswith("/v6.0.0/containers/") and route.endswith("/json") and method == "GET":
             name = route[len("/v6.0.0/containers/"):-5]
             import urllib.parse
             name = urllib.parse.unquote(name)
-            if name == "cid" or (self.scenario != "apply" and name == "lando-app--web"):
+            if name == "cid" or (self.scenario not in ("apply", "cancel") and name == "lando-app--web"):
                 labels = self.labels_json()
                 labels["dev.lando.service"] = "web"
+                running = self.scenario != "cancel"
                 self.send(c, 200, json.dumps({
                     "Id": "cid",
-                    "State": {"Status": "running", "Running": True, "ExitCode": 0},
+                    "Name": "/lando-app--web",
+                    "State": {"Status": "running" if running else "created", "Running": running, "ExitCode": 0},
                     "Config": {"Labels": labels},
                 }))
             elif self.scenario == "remove" and name.startswith("lando-app"):
@@ -407,6 +420,59 @@ def main():
               res.returncode == 0 and disconnected == ["globalcid"] and "othercid" not in disconnected
               and any(m == "DELETE" and p.endswith("/networks/appnetid") for m, p, _ in engine.requests),
               f"rc={res.returncode} disconnects={engine.disconnect_ids} err={res.stderr.strip()[:160]}")
+    finally:
+        engine.close()
+
+    # 5. observe lists owned containers without a desired-plan inspect by name
+    plan = load_plan(app_root)
+    engine = FakeEngine(plan, "observe")
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", dir=engine.dir.name, delete=False) as f:
+            json.dump(plan, f)
+            plan_path = f.name
+        res = subprocess.run([str(probe), plan_path, engine.path, "observe"],
+                             capture_output=True, text=True, timeout=30)
+        out = json.loads(res.stdout) if res.stdout.strip().startswith("{") else {}
+        services = out.get("services") or []
+        check("observe lists labeled containers without desired plan lookup",
+              res.returncode == 0 and services and services[0].get("containerId") == "cid"
+              and services[0].get("service") == "web" and services[0].get("running") is True,
+              f"rc={res.returncode} out={res.stdout.strip()[:180]} err={res.stderr.strip()[:120]}")
+    finally:
+        engine.close()
+
+    # 6. cancelled apply removes containers it created
+    plan = load_plan(app_root)
+    engine = FakeEngine(plan, "cancel")
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", dir=engine.dir.name, delete=False) as f:
+            json.dump(plan, f)
+            plan_path = f.name
+        proc = subprocess.Popen([str(probe), plan_path, engine.path, "apply"],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        deadline = time.time() + 10
+        created = False
+        while time.time() < deadline:
+            with engine.lock:
+                created = any("/containers/create" in p for _, p, _ in engine.requests)
+            if created:
+                break
+            time.sleep(0.05)
+        if created:
+            proc.send_signal(2)  # SIGINT
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+        else:
+            proc.kill()
+            proc.wait(timeout=5)
+        with engine.lock:
+            deleted = [p for m, p, _ in engine.requests if m == "DELETE" and "/containers/" in p]
+        check("cancelled apply rolls back created containers",
+              created and proc.returncode == 130 and any("cid" in p for p in deleted),
+              f"created={created} rc={proc.returncode} deleted={deleted} err={(proc.stderr.read() if proc.stderr else '')[:160]}")
     finally:
         engine.close()
 

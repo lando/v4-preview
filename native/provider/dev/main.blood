@@ -3,7 +3,7 @@ namespace provider_dev
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Signals } {
     let args = std.os.args()
     if args.len() < 3 {
-        std.sys.Stdio.eprintln("usage: provider_dev <plan.json> <socket> <apply|stop|remove|exec|logs|inspect> [options] [-- command...]")
+        std.sys.Stdio.eprintln("usage: provider_dev <plan.json> <socket> <apply|stop|remove|exec|logs|inspect|observe> [options] [-- command...]")
         return 2
     }
     let plan_path = args[0].clone()
@@ -110,7 +110,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
         },
         .None => .None,
     }
-    let runtime = provider_runtime.Runtime.new(.Podman, socket, helper_root, runtime_cache, acquisition)
+    let data_root = match record.identity {
+        .Some(identity) => identity.data_root ?? "",
+        .None => "",
+    }
+    let runtime = provider_runtime.Runtime.new(.Podman, socket, data_root, runtime_cache, helper_root, acquisition)
     let client = provider_runtime.Client { runtime }
 
     // A signalfd becomes readable when SIGINT/SIGTERM arrives, cancelling any
@@ -130,13 +134,16 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
         .Some(borrowed) => cancel_fd = borrowed.raw_fd(),
         .None => {},
     }
-    let control = engineapi.Control { cancel_fd, deadline_ms: 0 }
+    let token = provider_runtime.CancelToken { cancel_fd, deadline_ms: 0 }
 
     let effective_stdin = match stdin_file {
-        .Some(path) => std.sys.Fs.read_text(path) ?? stdin_text.clone(),
-        .None => stdin_text.clone(),
+        .Some(path) => match try std.sys.Fs.read(path) {
+            .Ok(value) => value,
+            .Err(_) => std.bytes.of_str(stdin_text.clone()),
+        },
+        .None => std.bytes.of_str(stdin_text.clone()),
     }
-    let status = dispatch(action, client, executable, record, control, mut_services, command, follow, timestamps,
+    let status = dispatch(action, client, executable, record, token, mut_services, command, follow, timestamps,
         tail_option, remove_volumes, user_option, cwd_option, effective_stdin)
     std.sys.Signals.close(watcher) ?? ()
     status
@@ -162,31 +169,35 @@ fn derive_cache_root(plan: plan.AppliedAppPlan) -> str {
     "${data_root}/cache"
 }
 
+fn quoted_names(names: Vec<str>) -> str {
+    let items = Vec.new<str>()
+    for name in names { items.push(provider_runtime.q(name)) }
+    provider_runtime.json_array(items)
+}
+
 fn dispatch(action: str, client: provider_runtime.Client, executable: plan.ExecutablePlan,
-    plan: plan.AppliedAppPlan, control: engineapi.Control, services: Vec<str>, command: Vec<str>, follow: bool,
+    plan: plan.AppliedAppPlan, token: provider_runtime.CancelToken, services: Vec<str>, command: Vec<str>, follow: bool,
     timestamps: bool, tail: Option<i64>, remove_volumes: bool, user: Option<str>,
-    cwd: Option<str>, stdin_text: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
+    cwd: Option<str>, stdin: Vec<u8>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
     match action {
         "apply" => {
-            let report = match try provider_runtime.apply(client, executable, control) {
+            let report = match try provider_runtime.apply(client, executable, token) {
                 .Ok(value) => value,
                 .Err(error) => return report_failure("apply", error),
             }
-            let items = Vec.new<str>()
-            for name in report.services { items.push(provider_runtime.q(name)) }
-            std.sys.Stdio.write_out(std.bytes.of_str("{\"ok\":true,\"services\":${provider_runtime.json_array(items)}}\n")) ?? ()
+            std.sys.Stdio.write_out(std.bytes.of_str("{\"ok\":true,\"services\":${quoted_names(report.services)},\"created\":${quoted_names(report.created)},\"reused\":${quoted_names(report.reused)},\"started\":${quoted_names(report.started)}}\n")) ?? ()
             0
         },
         "stop" => {
-            match try provider_runtime.stop(client, plan, control) {
-                .Ok(_) => {},
+            let report = match try provider_runtime.stop(client, plan, token) {
+                .Ok(value) => value,
                 .Err(error) => return report_failure("stop", error),
             }
-            std.sys.Stdio.write_out(std.bytes.of_str("{\"ok\":true}\n")) ?? ()
+            std.sys.Stdio.write_out(std.bytes.of_str("{\"ok\":true,\"stopped\":${quoted_names(report.stopped)}}\n")) ?? ()
             0
         },
         "remove" => {
-            let report = match try provider_runtime.remove(client, plan, control, remove_volumes) {
+            let report = match try provider_runtime.remove(client, plan, token, remove_volumes) {
                 .Ok(value) => value,
                 .Err(error) => return report_failure("remove", error),
             }
@@ -206,7 +217,8 @@ fn dispatch(action: str, client: provider_runtime.Client, executable: plan.Execu
                 std.sys.Stdio.eprintln("exec needs --service and a command after --")
                 return 2
             }
-            let result = match try provider_runtime.exec_command(client, plan, service, command, stdin_text, user, cwd, control) {
+            let options = provider_runtime.ExecOptions { stdin: stdin.clone(), user: user.clone(), cwd: cwd.clone() }
+            let result = match try provider_runtime.exec_command(client, plan, service, command, options, token) {
                 .Ok(value) => value,
                 .Err(error) => return report_failure("exec", error),
             }
@@ -215,57 +227,30 @@ fn dispatch(action: str, client: provider_runtime.Client, executable: plan.Execu
             if ok { 0 } else { 1 }
         },
         "logs" => {
-            let selected = if services.is_empty() {
-                let all = Vec.new<str>()
-                let keys = plan.services.keys_view()
-                for i in 0..keys.len() { all.push(keys[i].clone()) }
-                all
-            } else {
-                services
+            let options = provider_runtime.LogOptions { services: services.clone(), follow, timestamps, tail, since: .None }
+            let stream = match try provider_runtime.open_log_stream(client, plan, options, token) {
+                .Ok(value) => value,
+                .Err(error) => return report_failure("logs", error),
             }
-            if follow && selected.len() > 1 {
-                std.sys.Stdio.eprintln("following more than one service at once is not implemented")
-                return 2
-            }
-            for service in selected {
-                let follower = match try provider_runtime.open_logs(client, plan, service.clone(), follow, tail, timestamps, control) {
-                    .Ok(value) => value,
-                    .Err(error) => {
-                        match error {
-                            .Transport { reason, .. } => if reason is .Cancelled { return 130 },
-                            _ => {},
+            loop {
+                match try provider_runtime.LogStream.next(mut stream) {
+                    .Ok(.Some(line)) => {
+                        let prefix = if line.service.is_empty() { "" } else { "${line.service} | " }
+                        let text = "${prefix}${line.line}\n"
+                        if line.stream == "stderr" {
+                            std.sys.Stdio.eprintln(text)
+                        } else {
+                            std.sys.Stdio.write_out(std.bytes.of_str(text)) ?? ()
                         }
+                    },
+                    .Ok(.None) => break,
+                    .Err(error) => {
+                        stream.close()
                         return report_failure("logs", error)
                     },
                 }
-                let opened = match follower {
-                    .Some(value) => value,
-                    .None => continue,
-                }
-                let opened = opened
-                loop {
-                    let next = try provider_runtime.LogFollower.next(mut opened)
-                    match next {
-                        .Ok(.Some(chunk)) => {
-                            if chunk.stream == 2 {
-                                std.sys.Stdio.eprintln(std.bytes.to_str(chunk.data.view_of()) ?? "")
-                            } else {
-                                std.sys.Stdio.write_out(chunk.data.view_of()) ?? ()
-                            }
-                        },
-                        .Ok(.None) => break,
-                        .Err(error) => {
-                            opened.close()
-                            match error {
-                                .Transport { reason, .. } => if reason is .Cancelled { return 130 },
-                                _ => {},
-                            }
-                            return report_failure("logs", error)
-                        },
-                    }
-                }
-                opened.close()
             }
+            stream.close()
             0
         },
         "inspect" => {
@@ -279,17 +264,45 @@ fn dispatch(action: str, client: provider_runtime.Client, executable: plan.Execu
             }
             let rows = Vec.new<str>()
             for service in selected {
-                match try provider_runtime.inspect_service(client, plan, service.clone(), control) {
+                match try provider_runtime.inspect_service(client, plan, service.clone(), token) {
                     .Ok(.Some(observation)) => {
                         let health = match observation.health {
                             .Some(value) => provider_runtime.q(value),
                             .None => "null",
                         }
-                        rows.push("{\"service\":${provider_runtime.q(observation.service)},\"containerId\":${provider_runtime.q(observation.container_id)},\"status\":${provider_runtime.q(observation.status)},\"running\":${observation.running},\"health\":$health}")
+                        rows.push("{\"service\":${provider_runtime.q(observation.service)},\"containerId\":${provider_runtime.q(observation.container_id)},\"containerName\":${provider_runtime.q(observation.container_name)},\"status\":${provider_runtime.q(observation.status)},\"running\":${observation.running},\"health\":$health}")
                     },
                     .Ok(.None) => rows.push("{\"service\":${provider_runtime.q(service)},\"status\":\"absent\"}"),
                     .Err(error) => return report_failure("inspect", error),
                 }
+            }
+            std.sys.Stdio.write_out(std.bytes.of_str("{\"ok\":true,\"services\":${provider_runtime.json_array(rows)}}\n")) ?? ()
+            0
+        },
+        "observe" => {
+            let app_root: Option<str> = match plan.identity {
+                .Some(identity) => Option.Some(identity.app_root.clone()),
+                .None => Option.Some(plan.root.clone()),
+            }
+            let data_root: Option<str> = match plan.identity {
+                .Some(identity) => identity.data_root,
+                .None => Option.None,
+            }
+            let service: Option<str> = if services.is_empty() { Option.None } else { Option.Some(services[0].clone()) }
+            let target = provider_runtime.ObserveTarget {
+                app: plan.id.clone(), app_root, data_root, service, container_id: .None,
+            }
+            let found = match try provider_runtime.observe(client, target, token) {
+                .Ok(value) => value,
+                .Err(error) => return report_failure("observe", error),
+            }
+            let rows = Vec.new<str>()
+            for observation in found {
+                let health = match observation.health {
+                    .Some(value) => provider_runtime.q(value),
+                    .None => "null",
+                }
+                rows.push("{\"service\":${provider_runtime.q(observation.service)},\"containerId\":${provider_runtime.q(observation.container_id)},\"containerName\":${provider_runtime.q(observation.container_name)},\"status\":${provider_runtime.q(observation.status)},\"running\":${observation.running},\"health\":$health}")
             }
             std.sys.Stdio.write_out(std.bytes.of_str("{\"ok\":true,\"services\":${provider_runtime.json_array(rows)}}\n")) ?? ()
             0

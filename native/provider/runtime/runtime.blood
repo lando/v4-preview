@@ -73,6 +73,8 @@ struct ContainerState {
     Running: bool = false
     ExitCode: i64 = 0
     Health: Option<ContainerHealth> = .None
+    StartedAt: Option<str> = .None
+    FinishedAt: Option<str> = .None
 }
 
 @derive(std.Json)
@@ -94,6 +96,7 @@ struct ContainerNetworkSettings {
 @derive(std.Json)
 struct ContainerInspect {
     Id: str = ""
+    Name: str = ""
     State: Option<ContainerState> = .None
     Config: Option<ContainerConfig> = .None
     NetworkSettings: Option<ContainerNetworkSettings> = .None
@@ -136,7 +139,10 @@ struct CreateResponse {
 @derive(std.Json)
 struct ListRow {
     Id: str = ""
+    Names: Option<Vec<str>> = .None
     Labels: Option<Map<str, str>> = .None
+    State: Option<str> = .None
+    Status: Option<str> = .None
 }
 
 fn features_of(service: plan.ServicePlan) -> Features fails { Failure } {
@@ -278,6 +284,29 @@ fn expect_status(response: engineapi.Response, operation: str, body: str) fails 
 pub struct ApplyReport {
     pub services: Vec<str>,
     pub created: Vec<str>,
+    pub reused: Vec<str>,
+    pub started: Vec<str>,
+}
+
+pub struct StopReport {
+    pub stopped: Vec<str>,
+}
+
+fn is_cancel_failure(error: Failure) -> bool {
+    match error {
+        .Transport { reason, .. } => reason is .Cancelled || reason is .Timeout,
+        _ => false,
+    }
+}
+
+fn rollback_created(client: Client, ids: Vec<str>) needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let control = engineapi.Control { cancel_fd: -1, deadline_ms: 8000 }
+    for id in ids {
+        match try remove_container_by_id(client, id.clone(), control) {
+            .Ok(_) => {},
+            .Err(_) => {},
+        }
+    }
 }
 
 // --- Networks -----------------------------------------------------------------
@@ -568,7 +597,8 @@ fn append_frames(mut mux: engineapi.Multiplexer, chunk: [u8],
 }
 
 fn exec_argv(client: Client, container: str, argv: Vec<str>, user: Option<str>,
-    workdir: Option<str>, env: Vec<(str, str)>, control: engineapi.Control, stdin_bytes: Vec<u8>)
+    workdir: Option<str>, env: Vec<(str, str)>, control: engineapi.Control, stdin_bytes: Vec<u8>,
+    tty: bool)
     -> (str, i64, str) needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
     let has_stdin = !stdin_bytes.is_empty()
     let parts = Vec.new<(str, str)>()
@@ -576,7 +606,7 @@ fn exec_argv(client: Client, container: str, argv: Vec<str>, user: Option<str>,
     parts.push(("AttachStderr", "true"))
     parts.push(("AttachStdin", if has_stdin { "true" } else { "false" }))
     parts.push(("Cmd", std.json.encode(argv)))
-    parts.push(("Tty", "false"))
+    parts.push(("Tty", if tty { "true" } else { "false" }))
     match user {
         .Some(name) => parts.push(("User", q(name))),
         .None => {},
@@ -893,13 +923,13 @@ fn preflight(client: Client, plan: plan.AppPlanBase) needs { std.sys.Fs } fails 
     }
 }
 
-fn apply_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
+fn apply_services(client: Client, plan: plan.AppPlanBase, control: engineapi.Control, mut created_ids: Vec<str>)
     -> ApplyReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock }
     fails { Failure } {
-    preflight(client, plan)?
-    ensure_networks(client, plan, control)?
-    ensure_volumes(client, plan, control)?
-    let report = ApplyReport { services: Vec.new<str>(), created: Vec.new<str>() }
+    let report = ApplyReport {
+        services: Vec.new<str>(), created: Vec.new<str>(),
+        reused: Vec.new<str>(), started: Vec.new<str>(),
+    }
     let order = service_order(plan)
     for service_name in order {
         let service = match plan.services.lookup(service_name.clone()) {
@@ -930,10 +960,12 @@ fn apply_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control
         let container_id = match still_there {
             .Some(found) => {
                 verify_container_owned(plan, service.name, found)?
+                report.reused.push(service.name.clone())
                 found.Id.clone()
             },
             .None => {
                 let id = create_container(client, plan, service, image.clone(), request, control)?
+                created_ids.push(id.clone())
                 report.created.push(service.name.clone())
                 id
             },
@@ -946,7 +978,10 @@ fn apply_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control
             },
             .None => false,
         }
-        if !running { start_container(client, container_id, control)? }
+        if !running {
+            start_container(client, container_id, control)?
+            report.started.push(service.name.clone())
+        }
         // Connect remaining Docker networks.
         for attachment in service_attachments(plan, service.name) {
             if client.runtime.dialect is .Docker && attachment.name != (app_network_name(plan) ?? "") {
@@ -968,7 +1003,7 @@ fn apply_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control
             let command = app_command(service.name, step.clone(), app_index)?
             app_index += 1
             let (user, env) = app_step_identity(service, step.clone(), command)
-            let (_, exit_code, _) = exec_argv(client, container_id, command.argv, user, command.cwd, env, control, Vec.new<u8>())?
+            let (_, exit_code, _) = exec_argv(client, container_id, command.argv, user, command.cwd, env, control, Vec.new<u8>(), command.tty)?
             if exit_code != 0 && step.advisory is .None {
                 fail Failure.Refused { message: "App build step ${step.id} for ${service.name} failed with exit code ${exit_code}.".clone() }
             }
@@ -983,10 +1018,28 @@ fn apply_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control
     report
 }
 
-pub fn apply(client: Client, executable: plan.ExecutablePlan, control: engineapi.Control)
+fn apply_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
     -> ApplyReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock }
     fails { Failure } {
-    apply_base(client, executable.desired().topology(), control)?
+    preflight(client, plan)?
+    ensure_networks(client, plan, control)?
+    ensure_volumes(client, plan, control)?
+    let created_ids = Vec.new<str>()
+    match try apply_services(client, plan, control, mut created_ids) {
+        .Ok(report) => report,
+        .Err(error) => {
+            if is_cancel_failure(error) {
+                rollback_created(client, created_ids)
+            }
+            fail error
+        },
+    }
+}
+
+pub fn apply(client: Client, executable: plan.ExecutablePlan, token: CancelToken)
+    -> ApplyReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock }
+    fails { Failure } {
+    apply_base(client, executable.desired().topology(), control_of(token))?
 }
 
 fn service_health_completes(plan: plan.AppPlanBase, service_name: str) -> bool {
@@ -1012,7 +1065,8 @@ fn stop_container(client: Client, reference: str, control: engineapi.Control)
 }
 
 fn stop_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
-    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> StopReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let stopped = Vec.new<str>()
     let order = service_order(plan)
     // Reverse dependency order for stop.
     let i = order.len()
@@ -1028,14 +1082,22 @@ fn stop_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
         match found {
             .Some(inspect) => {
                 verify_container_owned(plan, service.name, inspect)?
-                stop_container(client, inspect.Id, control)?
+                let running = match inspect.State {
+                    .Some(state) => state.Running,
+                    .None => false,
+                }
+                if running {
+                    stop_container(client, inspect.Id, control)?
+                    stopped.push(service.name.clone())
+                }
             },
             .None => {},
         }
     }
+    StopReport { stopped }
 }
 
-pub fn stop(client: Client, record: plan.AppliedAppPlan, control: engineapi.Control)
-    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
-    stop_base(client, record.topology(), control)?
+pub fn stop(client: Client, record: plan.AppliedAppPlan, token: CancelToken)
+    -> StopReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    stop_base(client, record.topology(), control_of(token))?
 }
