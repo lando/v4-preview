@@ -43,13 +43,17 @@ pub fn RouterElevation.text(access: RouterElevation) -> str {
     "Administrator access: $state"
 }
 
+/// A program can be a link, as `sudo` is where it stands for another implementation.
+fn is_program(path: str) -> bool needs { std.sys.Fs } {
+    let target = std.sys.Fs.resolve(path) ?? return false
+    (try std.sys.Fs.stat(target)) is .Ok(info) && info.kind is .File && (info.mode & 0o111u16) != 0
+}
+
 fn host_command_path(name: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
     for dir in host_value("PATH").split(":") {
         if !dir.starts_with("/") { continue }
         let program = std.path.join(dir, name)
-        if (try std.sys.Fs.stat(program)) is .Ok(info) && info.kind is .File && (info.mode & 73u16) != 0 {
-            return .Some(program.clone())
-        }
+        if is_program(program) { return .Some(program) }
     }
     .None
 }
@@ -60,8 +64,7 @@ fn sudo_ok(program: str, args: Vec<str>, timeout: u64) -> bool needs { std.sys.E
 
 fn has_askpass() -> bool needs { std.sys.Fs, std.sys.Env } {
     let path = host_value("SUDO_ASKPASS")
-    !path.is_empty() && (try std.sys.Fs.stat(path)) is .Ok(info) &&
-        info.kind is .File && (info.mode & 73u16) != 0
+    !path.is_empty() && is_program(path)
 }
 
 fn runs_as_root() -> bool needs { std.sys.Fs } {

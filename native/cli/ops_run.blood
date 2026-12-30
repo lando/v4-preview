@@ -344,15 +344,18 @@ fn destroy_question(keep_data: bool) -> str {
 }
 
 /// Why the command may not go on: the user said no, or nobody could be asked.
-fn confirm_lifecycle(id: str, move steps: Vec<str>, question: str, input: CommandInput, inv: Invocation)
-    needs { HostSignals, std.sys.Poll, std.sys.Stdio } fails { ops.Failure } {
+fn confirm_lifecycle(id: str, move steps: Vec<str>, question: str, input: CommandInput, inv: Invocation, alternative: str = "")
+    needs { HostSignals, std.sys.Env, std.sys.Poll, std.sys.Stdio } fails { ops.Failure } {
     if is_set(input, "yes") { return }
-    if inv.format != "text" || !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(2) {
-        fail .Confirmation { command: id.clone(), steps }
+    // Nobody watches a CI job, even one with a terminal.
+    let ci = state.Env.from_process().get_non_empty("CI") ?? "false"
+    if inv.format != "text" || is_set(input, "no-interactive") || !(ci is "false" | "0") ||
+        !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(2) {
+        fail .Confirmation { command: id.clone(), steps, alternative: alternative.clone() }
     }
     match ask_yes_no(question) {
         .Yes => {},
-        .No => fail .Confirmation { command: id.clone(), steps, declined: true },
+        .No => fail .Confirmation { command: id.clone(), steps, declined: true, alternative: alternative.clone() },
         .Interrupted => fail .Cancelled,
     }
 }

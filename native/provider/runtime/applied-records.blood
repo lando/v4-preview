@@ -12,7 +12,10 @@ fn provider_plugin(provider: str) -> str fails { Failure } {
 }
 
 fn state_failure(operation: str, error: state.StoreError) -> Failure {
-    Failure.State { operation: operation.clone(), message: error.message.clone(), remediation: error.remediation.clone() }
+    Failure.State {
+        operation: operation.clone(), message: error.message.clone(), remediation: error.remediation.clone(),
+        newer: error.reason == "version" && error.stored_version > error.supported_version,
+    }
 }
 
 // container-runtime/src/applied-state-read.ts unreadableAppliedStateError.
@@ -106,6 +109,32 @@ pub fn list_applied(paths: state.Paths, provider: str) -> Vec<plan.AppliedAppPla
         }
     }
     records
+}
+
+/// A record that names no app Lando can trust, and where it is.
+pub struct UnreadableRecord { pub path: str, pub failure: Failure }
+
+/// The records `list_applied` cannot read. Empty when the folder itself is the problem.
+pub fn unreadable_applied(paths: state.Paths, provider: str) -> Vec<UnreadableRecord>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let base = state.plugin_state_root(paths, provider_plugin(provider)?)
+    if provider == "podman" {
+        return match try list_applied(paths, provider) {
+            .Ok(_) => [],
+            .Err(failure) => [UnreadableRecord { path: "$base/applied-plans.json", failure }],
+        }
+    }
+    let dir = std.path.join(base, "applied-plans")
+    let entries = std.sys.Fs.list(dir) ?? return []
+    let names = [entry.name.clone() for entry in entries if entry.name.ends_with(".json")]
+    names.sort()
+    let out = Vec.new<UnreadableRecord>()
+    for name in names {
+        if (try read_applied_plan(paths, provider, name[0..name.len() - 5])) is .Err(failure) {
+            out.push(UnreadableRecord { path: std.path.join(dir, name), failure: failure.clone() })
+        }
+    }
+    out
 }
 
 pub fn resolve_applied_plan(paths: state.Paths, root: str, provider: Option<str>, mode: AppliedResolution)
