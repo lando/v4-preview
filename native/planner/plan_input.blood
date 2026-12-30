@@ -158,6 +158,10 @@ pub struct Document {
     pub service_defaults: Option<std.json.Value> = .None,
     pub configs: Option<std.json.Value> = .None,
     pub secrets: Option<std.json.Value> = .None,
+    @std.Json(rename: "sshAgent")
+    pub ssh_agent: Option<std.json.Value> = .None,
+    @std.Json(rename: "gpgAgent")
+    pub gpg_agent: Option<std.json.Value> = .None,
 }
 
 // What planning observes besides the Landofile and the host.
@@ -177,7 +181,9 @@ pub fn identity_scoped(loaded: landofile.LoadScoped) -> std.Result<std.json.Valu
     let out = loaded.document.clone()
     for site in loaded.pending {
         if is_invocation_site(site) || reads_scope(site, "services") || reads_scope(site, "service") || reads_scope(site, "env") && is_command_path(site.destination) { continue }
-        out = replace_at(out, site.destination, read_setting(scope, path_words(site.destination), site.template, false)?)
+        if reads_literal_secret(site) { continue }
+        let next = read_setting(scope, site)?
+        if !holds_command_secret(site, next) { out = replace_at(out, site.destination, next) }
     }
     .Ok(out)
 }

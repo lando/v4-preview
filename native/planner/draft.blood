@@ -19,6 +19,9 @@ pub struct PlannerContext {
     // The entries of the app's top-level `configs` and `secrets`.
     pub configs: Option<std.json.Value> = .None,
     pub secrets: Option<std.json.Value> = .None,
+    // Whether services use the user's own SSH agent, and its GPG agent.
+    pub host_ssh_agent: bool = false,
+    pub gpg_forward: bool = false,
 }
 
 pub struct FeatureSpec {
@@ -373,6 +376,8 @@ pub fn planner_context(document: Document, loaded: landofile.LoadScoped, move ho
         repo_group_key: config.repo_group_key, source: loaded.entry_file.clone(), resolved_at: config.resolved_at,
         files: config.files, capabilities: config.capabilities, router_enabled,
         configs: document.configs.clone(), secrets: document.secrets.clone(),
+        host_ssh_agent: object_str(document.ssh_agent ?? json_null(), "mode") == .Some("host"),
+        gpg_forward: object_field(document.gpg_agent ?? json_null(), "forward") == .Some(.Bool { value: true }),
     }
 }
 

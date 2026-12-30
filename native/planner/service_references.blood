@@ -13,15 +13,7 @@ fn fact_reads(site: landofile.Site, mut out: Vec<str>) {
 }
 
 // The settings whose expressions this planner fills in.
-fn is_planned_expression(path: Vec<landofile.PathPart>) -> bool {
-    let words = path_words(path)
-    if words.len() < 3 { return false }
-    match words[2] {
-        "environment" | "command" | "entrypoint" | "extraArgs" | "routes" | "healthcheck" | "readiness" => true,
-        "dotenv" => words.len() > 3 && words[3] == "values",
-        _ => false,
-    }
-}
+fn is_planned_expression(path: Vec<landofile.PathPart>) -> bool { path.len() > 2 && path[0] is .Key("services") }
 
 // A service reads its own port where its container uses it, and its public
 // address in its environment only.
@@ -38,22 +30,26 @@ fn takes_own_fact(document: Document, words: Vec<str>, member: str) -> bool {
     }
 }
 
-// A short entry is split at its colon or equals sign before anything reads an
+// A short entry is split at its colon or equals sign before planning reads an
 // expression in it, so it can hold none.
 fn is_split_entry(authored: Vec<landofile.PathPart>) -> bool {
     if authored.len() != 4 || !(authored[3] is .Index(_)) { return false }
-    match path_words(authored)[2] { "volumes" | "devices" | "sysctls" | "extra_hosts" => true, _ => false }
+    match path_words(authored)[2] { "volumes" | "devices" | "sysctls" => true, _ => false }
 }
 
 // Text the app's own name settled. The loader has already refused an expression
 // where a setting takes only certain text, such as a user or an image.
 fn is_settled(resolved: std.json.Value, site: landofile.Site, words: Vec<str>) -> bool {
     match words[0] {
-        "services" if words.len() > 2 => if is_split_entry(site.origin.authored_path) { return false },
-        "configs" | "secrets" | "networks" => {},
+        "services" if words.len() > 2 => {},
+        "configs" | "secrets" | "networks" | "sshAgent" | "gpgAgent" => {},
         _ => if !is_extension(words[0]) { return false },
     }
-    value_at(resolved, site.destination) is .Some(.Str { value: text }) && !text.contains("{{")
+    match value_at(resolved, site.destination) {
+        .Some(.Str { value: text }) => !text.contains("{{") && !text.contains("$${secret:"),
+        .Some(.Object { .. }) => landofile.secret_binding_path(site.destination),
+        _ => false,
+    }
 }
 
 // The services in the order they settle: each group reads only earlier ones.
@@ -62,7 +58,8 @@ fn settling_order(document: Document, resolved: std.json.Value, pending: Vec<lan
     for site in pending {
         let .Key(root) = site.destination[0] else { continue }
         let words = path_words(site.destination)
-        if root == "tooling" || root == "events" || is_settled(resolved, site, words) { continue }
+        if is_split_entry(site.origin.authored_path) { return .Err(unsupported_setting(words)) }
+        if is_command_path(site.destination) || is_settled(resolved, site, words) { continue }
         if root != "services" || !is_planned_expression(site.destination) { return .Err(unsupported_setting(words)) }
         for read in site_reads(site) {
             let .Path { head, segs } = read else { continue }

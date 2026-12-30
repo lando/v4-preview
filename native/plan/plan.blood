@@ -18,6 +18,9 @@ priv fn encode_wire<T: Wire>(value: T) -> str {
     std.json.Writer.finish(move w)
 }
 
+/// One build secret as a plan stores it, for keys derived from the image build.
+pub fn encode_build_secret(secret: BuildSecretPlan) -> str { encode_wire(secret) }
+
 /// Reads one event step in the shape a plan stores.
 pub fn decode_event_step(text: str) -> CompiledEventStep fails { DecodeError } { decode_wire<CompiledEventStep>(text)? }
 

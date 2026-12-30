@@ -93,6 +93,10 @@ priv fn lookup_origin(origins: Origins, path: Vec<PathPart>) -> Option<ValueOrig
     .None
 }
 
+pub fn path_starts_with(path: Vec<PathPart>, prefix: Vec<PathPart>) -> bool {
+    path.len() >= prefix.len() && path_eq(path[0..prefix.len()].to_vec(), prefix)
+}
+
 priv fn path_eq(a: Vec<PathPart>, b: Vec<PathPart>) -> bool {
     if a.len() != b.len() { return false }
     for i in 0..a.len() {
@@ -111,6 +115,8 @@ pub struct Site {
     pub destination: Vec<PathPart> = [],
     pub template: Template,
     pub phase: Phase = .Load,
+    // The user's variables this site reads that are set. The template keeps the reads.
+    pub environment: std.json.Value = json_object(),
 }
 
 pub struct Snapshot {

@@ -121,7 +121,7 @@ fn dep_build_json(context: str, args: Option<Map<str, str>>, target: Option<str>
     json_object(fields)
 }
 
-fn dep_artifact_key(draft: ServiceDraft) -> std.json.Value {
+fn dep_artifact_key(draft: ServiceDraft, secrets: Vec<plan.BuildSecretPlan>) -> std.json.Value {
     let default_user = match draft.user.clone() { .Some(user) => user, .None => "root" }
     let steps = Vec.new<std.json.Value>()
     for step in draft.build_steps.clone() {
@@ -130,10 +130,11 @@ fn dep_artifact_key(draft: ServiceDraft) -> std.json.Value {
         keyed.user = .Some((step.user ?? default_user).clone())
         steps.push(build_step_value(keyed))
     }
-    json_object([
-        ("base", dep_artifact_json(draft.artifact.clone())),
-        ("steps", json_array(steps)),
-    ])
+    let fields = [("base", dep_artifact_json(draft.artifact.clone())), ("steps", json_array(steps))].to_vec()
+    let values: Vec<std.json.Value> = []
+    for secret in secrets { values.push(std.json.Value.parse(plan.encode_build_secret(secret)) catch { std.json.Bad { .. } => json_null() }) }
+    if !values.is_empty() { fields.push(("buildSecrets", json_array(values))) }
+    json_object(fields)
 }
 
 fn dep_build_key(group_kind: str, identity: std.json.Value, target: str, source: str, owner: str, artifact_sha: str, mapping: Option<str>, platform: std.json.Value) -> std.json.Value {
@@ -180,7 +181,7 @@ pub fn prepare_dependency_environments(ctx: PlannerContext, mut drafts: Vec<Serv
                     "Choose a distinct target for the dependency environment."))
             }
             let owner = if project is .Some(user) { "${user.uid}:${user.gid}" } else { draft.user ?? "root" }
-            let artifact_sha = sha256_hex(canonical_json(dep_artifact_key(draft)))
+            let artifact_sha = sha256_hex(canonical_json(dep_artifact_key(draft, build_secrets(ctx, draft)?)))
             let key_value = dep_build_key(intent.kind, intent.identity, target, source, owner, artifact_sha,
                 if project is .Some(_) { .Some("keep-id") } else { .None },
                 object_field(draft.extensions.lookup("compose") ?? json_null(), "platform") ?? json_null())
@@ -409,7 +410,7 @@ pub fn finish_dependency_environments(ctx: PlannerContext, groups: Vec<DepEnvGro
             environment, user: .Some("root"), process_user: .User { value: plan.ServiceProcessUserUser { user: "root" } },
             project_user: rep.project_user.clone(), project_user_explanation: .None, home: .None,
             working_directory: .Some(app_bind.target.clone()), document_root: .None,
-            mounts: dep_order_mounts(job_mounts), secret_files: if secret_files.is_empty() { .None } else { .Some(secret_files) }, endpoints: [], planned_port: .None, routes: [], depends_on: [],
+            mounts: dep_order_mounts(job_mounts), secret_files: if secret_files.is_empty() { .None } else { .Some(secret_files) }, build_secrets: rep.build_secrets.clone(), endpoints: [], planned_port: .None, routes: [], depends_on: [],
             healthcheck: .Some(plan.HealthcheckPlan {
                 kind: .None { command: .None, target: .None, url: .None, port: .None },
                 interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5,

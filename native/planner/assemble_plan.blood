@@ -1,7 +1,7 @@
 namespace planner
 
 fn apply_features(ctx: PlannerContext, mut draft: ServiceDraft) {
-    let ordered = compose_feature_list(draft.base.clone(), draft.features.clone())
+    let ordered = compose_feature_list(ctx, draft.base.clone(), draft.features.clone())
     draft.features = ordered
     for feature in draft.features.clone() {
         let apply = feature.apply
@@ -259,6 +259,23 @@ fn key_value_connection_url(draft: ServiceDraft) -> Option<plan.EnvironmentValue
     concat_env_values(parts)
 }
 
+// Lando encodes these in the service's connection URL, so none can hold a
+// secret the project already encoded.
+fn check_url_credentials(draft: ServiceDraft) -> std.Result<(), Issue> {
+    let credentials: Vec<(str, Option<plan.EnvironmentValue>)> = match draft.database {
+        .Some(.Connection { value }) => if value.family is .Mssql { [] } else { [("creds.password", .Some(value.creds.password.clone()))] },
+        .Some(.NonSqlCreds { value }) => [("creds.password", .Some(value.password.clone()))],
+        _ => if draft.plan_type == "minio" { ["MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD"].to_vec().map { name => ("environment.$name", json_env_value(draft.config.environment.lookup(name) ?? json_null())) } } else { [] },
+    }
+    for credential in credentials {
+        let .Some(value) = credential.1 else { continue }
+        if encode_env_component(value) is .Some(_) { continue }
+        let setting = "services.${draft.name}.${credential.0}"
+        return .Err(expression_error(setting.split("."), "Repeated binding encoding is unsupported.", "Give $setting the plain value; Lando encodes it in the connection URL."))
+    }
+    .Ok(())
+}
+
 fn build_service_facts(drafts: Vec<ServiceDraft>) -> Map<str, ServiceFacts> {
     let facts = Map.new<str, ServiceFacts>()
     for draft in drafts {
@@ -443,6 +460,7 @@ fn resolve_services(ctx: PlannerContext, document: Document) -> std.Result<Vec<S
             service_type_id: reference, base: "lando", features: [], routes: authored_routes(name, config.routes)?,
         }
         resolve_family(ctx, config, mut draft)?
+        check_url_credentials(draft)?
         apply_route_certificate_defaults(ctx, mut draft)
         if draft.config.init is .Some(authored) { draft.init = .Some(authored) }
         drafts.push(draft)
@@ -460,6 +478,7 @@ pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move con
     check_secrets(document)?
     resolved = settle_service_settings(ctx, resolved, document, loaded.pending, order)?
     document = typed_document(loaded.entry_file, resolved)?
+    validate_claims(resolved, document)?
     let origins = authored_origins(loaded.origins)
     let resolved_at = match parse_resolved_at(ctx.resolved_at.clone()) {
         .Ok(value) => value,
@@ -535,10 +554,12 @@ pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move con
     let file_sync_policy = build_file_sync_policy(services, all_drafts)
     let networking = build_networking(ctx, document.networks, all_drafts)
     let extensions = Map.new<str, std.json.Value>()
-    extensions.insert("@lando/core/ssh-agent", json_object([("mode", json_str("sidecar"))]))
-    extensions.insert("@lando/core/gpg-agent", json_object([("forward", json_bool(false))]))
+    extensions.insert("@lando/core/ssh-agent", ssh_agent_value(ctx))
+    extensions.insert("@lando/core/gpg-agent", gpg_agent_value(ctx))
     extensions.insert("@lando/core/effective-tooling", effective_tooling_value(tooling, origins, document, drafts))
-    extensions.insert("@lando/core/invocation-authority", invocation_authority_value(document, loaded, tooling)?)
+    let effective = document.clone()
+    effective.tooling = tooling.tasks.clone()
+    extensions.insert("@lando/core/invocation-authority", invocation_authority_value(effective, loaded, tooling, scope)?)
     let compose: Vec<(str, std.json.Value)> = []
     if document.configs is .Some(configs) { compose.push(("configs", config_definitions(configs))) }
     if resolved is .Object { keys, values } {

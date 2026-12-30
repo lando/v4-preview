@@ -66,6 +66,14 @@ priv fn merged(mut doc: config.Document, base: u64, overlay: u64) -> u64 fails {
     }
 }
 
+// `KEY=value` lists as maps, so an expression is read in its own value.
+priv fn assigned(mut doc: config.Document, root: u64) -> u64 fails { Error } {
+    try { config.normalize_assignments(mut doc, root)? } catch {
+        config.Diagnostic { tag, file, layer, line, column, path, message, remediation } =>
+            fail mapped(config.Diagnostic { tag, file, layer, line, column, path, message, remediation }),
+    }
+}
+
 priv fn decoded_root(mut doc: config.Document, id: u64) -> u64 fails { Error } {
     try { config.decode(mut doc, id)? } catch {
         config.Diagnostic { tag, file, layer, line, column, path, message, remediation } =>
@@ -290,15 +298,17 @@ priv fn layer_digest(content: str) -> str {
     "sha256:${std.enc.hex_str(std.crypto.sha256(content))}"
 }
 
-priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, file: str, move sources: Vec<AuthoredSource>, move deps: Vec<Dependency>) -> Document fails { Error } {
+priv fn finish(mut doc: config.Document, composed: u64, env: Scope, folder: str, file: str, move sources: Vec<AuthoredSource>, move deps: Vec<Dependency>) -> Document fails { Error } {
+    let root = assigned(mut doc, composed)?
     let scope = recipe_from_arena(doc, root)
     scope.env = env.env.clone()
     let sites = Sites {}
     let issues: Vec<Error> = []
     let written = written_values(doc)
     let evaluated = eval_sites(mut doc, root, scope, [], written, mut sites, mut issues)?
+    check_command_secrets(doc, root, sites, mut issues)
     if issues.len() > 0 {
-        return Document { root: folder.clone(), file: file.clone(), pending: sites.pending, sources, dependencies: deps, issues }
+        return Document { root: folder.clone(), file: file.clone(), pending: authored_sites(sites.pending), sources, dependencies: deps, issues }
     }
     let named = ensure_name(mut doc, evaluated, folder)
     let report = config.Diagnostics {}
@@ -317,12 +327,12 @@ priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, fil
         })
     }
     if issues.len() > 0 || decoded.is_none() {
-        return Document { root: folder.clone(), file: file.clone(), pending: sites.pending, sources, dependencies: deps, issues }
+        return Document { root: folder.clone(), file: file.clone(), pending: authored_sites(sites.pending), sources, dependencies: deps, issues }
     }
     let ordered = config.order_fields(mut doc, decoded ?? named)
     check_derived(doc, ordered, mut issues)
     if issues.len() > 0 {
-        return Document { root: folder.clone(), file: file.clone(), pending: sites.pending, sources, dependencies: deps, issues }
+        return Document { root: folder.clone(), file: file.clone(), pending: authored_sites(sites.pending), sources, dependencies: deps, issues }
     }
     let origins = Origins {}
     collect_origins(doc, ordered, [], written, mut origins)
@@ -331,8 +341,8 @@ priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, fil
         root: folder.clone(),
         file: file.clone(),
         origins,
-        pending: settled_sites(doc, ordered, scope, sites)?,
-        environment: sites.environment,
+        pending: settled_pending(doc, ordered, scope, sites)?,
+        environment: settled_environment(doc, ordered, sites),
         sources,
         dependencies: deps,
     }

@@ -55,14 +55,18 @@ After family resolution and feature application, `assemble_plan.blood` derives r
 | Mounts, volumes, tmpfs, excludes and includes | `service_mounts.blood` |
 | Mount targets Lando or the kernel owns | `reserved_paths.blood` |
 | Top-level `configs` and the files services mount from them | `config_grants.blood` |
-| Top-level `secrets`, secret grants and `*_FILE` variables | `secret_files.blood` |
+| Top-level `secrets`, secret grants, build secrets and `*_FILE` variables | `secret_files.blood` |
 | App networks, aliases and the DNS and container names they claim | `service_networks.blood`, `networks.blood` |
 | Files and directories `configFiles` puts at a daemon's config path | `config_files.blood` |
 | Inherited proxy and CA certificates, and `NO_PROXY` | `network_trust.blood` |
 | Compose builds, `build` scripts, `pull_policy`, prepare jobs | `image_builds.blood` |
 | Which services and own facts an expression may read | `service_references.blood` |
 | The value of an expression planning can settle | `service_expressions.blood` |
-| Expressions a run reads, and the environment values an approval shows | `invocation_sites.blood` |
+| Expressions a run reads, the values they keep from planning, and what an approval shows | `invocation_sites.blood` |
+| Tasks from the Landofile and from services, `toolingDefaults`, and where each part was written | `app_tooling.blood` |
+| Shell syntax a host command can't use | `host_shell.blood` |
+| Where a command may hold a secret | `../landofile/shell_context.blood` |
+| Values that bind a secret at load; planning binds those that also read the app or a service | `../landofile/eval.blood` (`eval_binding`), `service_expressions.blood` |
 | Event steps | `app_events.blood` |
 
 A setting or value no rule covers is refused by name. Nothing is skipped.

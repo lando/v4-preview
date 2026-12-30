@@ -14,6 +14,8 @@ struct ReadScope {
     slug: str,
     recipe: std.json.Value,
     facts: Map<str, ServiceFacts>,
+    // The user's variables that the setting reads.
+    environment: std.json.Value = json_object([]),
     // The service whose setting this is, and the port it listens on.
     service: str = "",
     port: Option<i64> = .None,
@@ -21,6 +23,12 @@ struct ReadScope {
 
 fn app_scope(document: std.json.Value, slug: str) -> ReadScope {
     ReadScope { slug: slug.clone(), recipe: object_field(object_field(document, "recipe") ?? json_null(), "options") ?? json_null(), facts: Map.new<str, ServiceFacts>() }
+}
+
+fn site_scope(app: ReadScope, site: landofile.Site) -> ReadScope {
+    let scope = app.clone()
+    scope.environment = site.environment.clone()
+    scope
 }
 
 fn unsupported_read(path: Vec<str>, expr: landofile.Expr) -> Issue {
@@ -45,6 +53,8 @@ fn reading_of(value: Option<plan.EnvironmentValue>) -> Reading {
         .Some(bound) => .Bound { value: bound.clone() },
     }
 }
+
+fn secret_binding(name: str) -> plan.EnvironmentValue { .SecretRef { value: plan.SecretRef { _tag: .SecretRef, reference: name.clone() } } }
 
 fn text_reading(text: Option<str>) -> Reading { if text is .Some(value) { .Plain { value: json_str(value) } } else { .Missing } }
 
@@ -81,11 +91,11 @@ fn service_reading(scope: ReadScope, service: str, members: Vec<str>) -> Option<
 
 fn path_reading(scope: ReadScope, head: str, names: Vec<str>) -> Option<Reading> {
     match head {
-        // The loader fills in every variable that is set.
-        "env" => .Some(.Missing),
+        "env" => if names.len() == 1 { .Some(if object_field(scope.environment, names[0]) is .Some(value) { .Plain { value } } else { .Missing }) } else { .None },
         "app" => if names.len() == 1 && (names[0] == "name" || names[0] == "slug") { .Some(text_reading(.Some(scope.slug.clone()))) } else { .None },
         "router" => if names.len() == 1 && names[0] == "defaultDomain" { .Some(text_reading(.Some("lndo.site"))) } else { .None },
         "service" => if names.len() != 1 { .None } else if names[0] == "port" { .Some(port_reading(scope.port)) } else if is_route_fact(names[0]) { .Some(route_reading(scope.service, names[0])) } else { .None },
+        "secrets" => if names.len() == 1 && landofile.secret_reference_ok(names[0]) { .Some(.Bound { value: secret_binding(names[0]) }) } else { .None },
         "services" => if names.is_empty() { .None } else { service_reading(scope, names[0], names[1..].to_vec()) },
         _ => .None,
     }
@@ -185,11 +195,16 @@ fn takes_scalar(value: std.json.Value, path: Vec<str>) -> bool {
 
 // What a setting holds once its expressions are read. Only one that takes a
 // binding may read a secret or a public address.
-fn read_setting(scope: ReadScope, path: Vec<str>, template: landofile.Template, bindable: bool) -> std.Result<std.json.Value, Issue> {
+fn read_setting(app: ReadScope, site: landofile.Site) -> std.Result<std.json.Value, Issue> {
+    let scope = site_scope(app, site)
+    let path = path_words(site.destination)
+    let template = site.template
+    let bindable = landofile.secret_binding_path(site.destination) || landofile.secret_command_path(site.destination)
     let values: Vec<plan.EnvironmentValue> = []
     for piece in template.pieces {
         match piece {
             .Text(text) => values.push(.String { value: text.clone() }),
+            .Secret { name, .. } => values.push(secret_binding(name)),
             .Code(expr) => match require_reading(path, expr, read_expression(scope, path, expr)?)? {
                 .Bound { value } => values.push(value.clone()),
                 .Plain { value } => {
@@ -248,7 +263,7 @@ fn settle_service_settings(ctx: PlannerContext, resolved: std.json.Value, docume
                 if owner.planned_port is .Some(port) { scope.port = .Some(port_number(port).to_i64()) }
             }
             if value_at(out, site.destination) is .None { return .Err(unsupported_setting(path)) }
-            out = replace_at(out, site.destination, read_setting(scope, path, site.template, path[2] == "environment")?)
+            out = replace_at(out, site.destination, read_setting(scope, site)?)
         }
         waiting = waiting.filter { site => !group.contains(path_words(site.destination)[1]) }
     }

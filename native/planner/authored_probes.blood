@@ -193,6 +193,7 @@ fn probe_merge(
         let .Some(cmd) = command else {
             return .Err(validation_issue(probe_path_append(path, "command"), "Command probe requires a command.", "Set command or choose another probe kind."))
         }
+        if role == "readiness" && execution_target is .Some(.Host) && fields.raw_command is .Some(.Str { value: text }) { check_host_command(text, probe_path_append(path, "command"))? }
         .Command { command: cmd, target, url, port: port_value }
     } else if kind_name == "http" {
         let .Some(raw_url) = url.clone() else {
