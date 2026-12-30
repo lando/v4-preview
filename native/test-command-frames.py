@@ -15,9 +15,6 @@ def main(native: Path) -> None:
         root = Path(directory)
         app = root / "app"
         app.mkdir()
-        project = root / "project"
-        project.mkdir()
-        (project / ".lando.yml").write_text("name: demo\nservices:\n  web:\n    type: node:22\n")
         env = environment(directory)
 
         for fmt in ("json", "ndjson"):
@@ -28,9 +25,8 @@ def main(native: Path) -> None:
                 ("schedule:run", (), 2, "CommandInputValidationError"),
                 ("app:rebuild", (), 1, "CommandConfirmationError"),
             ):
-                cwd = project if command == "app:rebuild" else app
                 ran = subprocess.run(
-                    [native, f"--format={fmt}", command, *argv], cwd=cwd, env=env,
+                    [native, f"--format={fmt}", command, *argv], cwd=app, env=env,
                     stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=15,
                 )
                 assert (ran.returncode, ran.stderr) == (code, b""), ran
@@ -41,7 +37,7 @@ def main(native: Path) -> None:
                 assert first["event"] == started["_tag"] == f"cli-{command}-init"
                 assert last["event"] == finished["_tag"] == f"cli-{command}-error"
                 assert started["commandId"] == result["envelope"]["command"] == command
-                assert started["cwd"] == str(cwd.resolve())
+                assert started["cwd"] == str(app.resolve())
                 identity = UUID(hex=started["invocationId"])
                 assert identity.version == 4 and identity.hex == started["invocationId"]
                 assert all(finished[field] == started[field] for field in
@@ -74,6 +70,18 @@ def main(native: Path) -> None:
             result = json.loads(ran.stdout)
             assert result.get("_tag") == tagged, result
             assert result.get("envelope", result)["error"]["_tag"] == error, result
+
+        for flags, tag in (
+            ((), "CommandConfirmationError"),
+            (("--yes",), "LandofileNotFoundError"),
+            (("--dry-run",), "LandofileNotFoundError"),
+        ):
+            ran = subprocess.run(
+                [native, "rebuild", *flags], cwd=app, env=env, stdin=subprocess.DEVNULL,
+                capture_output=True, check=False, timeout=15,
+            )
+            assert ran.returncode == 1 and not ran.stdout, ran
+            assert f"code: {tag}".encode() in ran.stderr.splitlines(), ran
     print("Command lifecycle frames, early boundaries, and input redaction passed")
 
 

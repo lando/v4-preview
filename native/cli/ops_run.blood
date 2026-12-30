@@ -58,6 +58,11 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
         return argument_error(id, if id == "app:info" { "info" } else { "list" }, input.positionals[0], inv)
     }
     if !(id is "app:exec" | "db:export" | "db:import") && !input.positionals.is_empty() { return not_ported(id, "An argument", inv) }
+    if id == "app:rebuild" && !previews {
+        if (try confirm_lifecycle(id, [ops.REBUILD_STEP.clone()], REBUILD_QUESTION, input, inv)) is .Err(error) {
+            return ops_failure(id, error, "", inv)
+        }
+    }
     let request = ops.Request {
         version: version(), consent: approval_consent(inv),
         services: if id == "app:info" { [] } else { input.values("service") },
