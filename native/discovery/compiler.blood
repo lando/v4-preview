@@ -248,10 +248,10 @@ pub fn refresh_static(paths: Roots, cwd: str, version: str) -> Manifest
 // Only the host can attest completeness. Unknown overrides may change
 // command ownership, so an unsupported observation also blocks cache reads.
 priv fn system_plugins(paths: Roots) -> Option<str> {
-    system_plugins_with_opt_out(paths, .Unconfirmed)
+    system_plugins_with_opt_out(paths)
 }
 
-priv fn system_plugins_with_opt_out(paths: Roots, opt_out: support.TelemetryOptOut) -> Option<str> {
+priv fn system_plugins_with_opt_out(paths: Roots) -> Option<str> {
     let .Some(host) = paths.installation else { return .None }
     for root in [paths.cache.clone(), paths.data.clone(), paths.conf.clone()] {
         if !root.starts_with("/") || root.contains("\0") { return .None }
@@ -259,14 +259,9 @@ priv fn system_plugins_with_opt_out(paths: Roots, opt_out: support.TelemetryOptO
     if !host.complete || !host.system_plugin_root.starts_with("/") || host.system_plugin_root.contains("\0") {
         return .None
     }
-    let allowed: Vec<str> = ["LANDO_USER_CONF_ROOT", "LANDO_USER_DATA_ROOT", "LANDO_USER_CACHE_ROOT",
-        "LANDO_SYSTEM_PLUGIN_ROOT", "LANDO_CONFIG__SYSTEM_PLUGIN_ROOT", "LANDO_CONFIG__USER_CONF_ROOT",
-        "LANDO_CONFIG__USER_DATA_ROOT", "LANDO_CONFIG__USER_CACHE_ROOT"]
     let seen = Set.new<str>()
     for key in host.environment_names {
         if key.is_empty() || key.contains("=") || !safe_text(key) || !seen.insert(key.clone()) { return .None }
-        if opt_out is .Explicit && (key == "LANDO_CONFIG__TELEMETRY__ENABLED" || key == "LANDO_SHELL_PROFILE") { continue }
-        if key.starts_with("LANDO_") && !allowed.contains(key) { return .None }
     }
     .Some(std.path.join(host.system_plugin_root, "plugins"))
 }

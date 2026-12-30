@@ -1,0 +1,68 @@
+namespace lando
+
+fn installation_sources() -> state.Sources needs { std.sys.Env, std.sys.Fs } {
+    state.read_sources(state.current_host(), state.Env.from_process(), state.RootOverrides {}, true, true)
+}
+
+fn installation_paths(required: Vec<str>) -> Result<state.Paths, state.RootError> needs { std.sys.Env, std.sys.Fs } {
+    let sources = installation_sources()
+    match sources.resolve_roots(required) {
+        .Ok(roots) => .Ok(state.paths_for(roots, sources.host)),
+        .Err(error) => .Err(error),
+    }
+}
+
+fn in_use(paths: state.Paths) -> Result<state.LockHandle, state.LockError>
+    needs { state.StateHost, std.sys.Clock, std.sys.Process, std.sys.Fs } {
+    state.acquire_in_use(paths, .Shared)
+}
+
+fn cli_report(id: str, move primary: ui.Failure) -> ui.Report needs { std.sys.Env, std.sys.Fs } {
+    let report = ui.Report { command_id: id.clone(), primary }
+    if installation_paths(["userCacheRoot"]) is .Ok(paths) {
+        report.logs_dir = paths.logs_dir
+        report.cache_dir = paths.roots.user_cache_root
+    }
+    report
+}
+
+fn cli_failure(id: str, inv: Invocation, report: ui.Report, status: u8) -> support.Response {
+    let failure = report.primary
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("_tag", failure.code)
+    out.field_str("message", failure.body)
+    out.field_str("remediation", failure.remediation)
+    out.field_opt("issues", failure.structured.issues)
+    for detail in failure.extra {
+        if detail.key != "issues" { out.field_str(detail.key, detail.value) }
+    }
+    out.end_object()
+    let redactor = ui.redactor([])
+    let payload = redactor.text(out.finish())
+    if inv.format == "json" {
+        return support.Response { text: support.envelope(id, false, payload), status }
+    }
+    if inv.format == "yaml" {
+        let .Ok(value) = try std.json.Value.parse(payload) else { return not_implemented(id, inv) }
+        let .Ok(yaml) = try ui.yaml_document(value) else { return not_implemented(id, inv) }
+        let body = "apiVersion: v4\ncommand: $id\nok: false\nerror:\n"
+        for line in yaml.lines() { body.push("  $line\n") }
+        body.push("warnings: []\ndeprecations: []")
+        return support.Response { text: body, status }
+    }
+    support.failure(redactor.text(ui.plain_report(report)), status)
+}
+
+fn installation_root_failure(id: str, inv: Invocation, error: state.RootError) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    cli_failure(id, inv, cli_report(id, ui.Failure {
+        code: "ConfigError", body: error.message.clone(),
+        remediation: "Resolve the reported configuration issues and retry.",
+    }), 1)
+}
+
+fn in_use_failure(id: str, inv: Invocation, error: state.LockError) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    cli_failure(id, inv, cli_report(id, ui.Failure {
+        code: "GlobalConfigLockError", body: error.message(), remediation: error.remediation(),
+    }), 1)
+}

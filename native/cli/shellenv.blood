@@ -1,38 +1,103 @@
 namespace lando
 
-// This subset needs neither quoting substitutions nor PATH-list escaping.
-// In particular, neither replacement can introduce another template marker.
-priv fn literal_path(path: str) -> bool {
-    if !path.starts_with("/") || path.len() < 2 || path != std.path.normalize(path) { return false }
-    for c in path.chars() {
-        if c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 { continue }
-        if c != 45 && c != 46 && c != 47 && c != 95 { return false }
+priv fn shellenv_name(name: str) -> str needs { std.sys.Env } {
+    match name {
+        "sh" | "bash" | "zsh" | "ksh" | "posix" => "posix",
+        "fish" => "fish",
+        "pwsh" | "powershell" => "powershell",
+        "csh" | "tcsh" => "csh",
+        _ => match default_shell() {
+            "fish" => "fish",
+            "csh" | "tcsh" => "csh",
+            _ => "posix",
+        },
     }
-    true
 }
 
-// Emit JSON data only. With no data root there can be no install record.
-// Resolve the running binary, never argv[0] or a PATH lookup.
-fn shellenv(inv: Invocation) -> support.Response needs { EnvironmentNames, std.sys.Env, std.sys.Fs } {
-    if !(std.os.target() is .Linux) || inv.help || inv.format != "json" || inv.json_list ||
-        !inv.fields.is_empty() || inv.rest.len() != 1 || !inv.rest[0].starts_with("--shell=") {
-        return unsupported(inv)
+priv fn shell_quote(shell: str, text: str) -> str {
+    match shell {
+        "fish" => "'${text.replace("\\", "\\\\").replace("'", "\\'")}'",
+        "csh" => "'${text.replace("'", "'\\''").replace("!", "\\!").replace("\n", "\\\n")}'",
+        "powershell" => "'${text.replace("'", "''")}'",
+        _ => "'${text.replace("'", r#"'"'"'"#)}'",
     }
-    let name = inv.rest[0][8..].clone()
-    let body = shell_template(match name {
-        "sh" | "bash" | "zsh" | "ksh" => "posix",
-        "pwsh" => "powershell",
-        "tcsh" => "csh",
-        _ => name.clone(),
-    })
-    if body.is_empty() { return unsupported(inv) }
-    // Same bounded environment and absent data root required for static lint.
-    if lint_paths() is .None { return unsupported(inv) }
-    let .Ok(.Some(data)) = try std.sys.Env.var_strict("LANDO_USER_DATA_ROOT") else { return unsupported(inv) }
-    if !literal_path(data) { return unsupported(inv) }
-    let .Ok(exe) = try std.sys.Fs.read_link("/proc/self/exe") else { return unsupported(inv) }
-    let .Ok(bin) = try std.path.parent(exe) else { return unsupported(inv) }
-    if !literal_path(exe) || !literal_path(bin) { return unsupported(inv) }
-    let text = body.replace("%DATA%", data).replace("%BIN%", bin)
-    support.line(ui.json_envelope(ui.Envelope { command: "meta:shellenv", outcome: .Success(.Str(text)) }))
+}
+
+priv fn shellenv_render(shell: str, root: str, bin: str) -> str {
+    if shell == "csh" && (bin.contains("*") || bin.contains("?") || bin.contains("[")) {
+        let data = shell_quote(shell, root)
+        let quoted = shell_quote(shell, bin)
+        return "setenv LANDO_USER_DATA_ROOT $data;\nif ( $$#path == 0 ) set path = ( $quoted );\nif ( \"$$path[1]\" != $quoted ) set path = ( $quoted $$path:q );"
+    }
+    let template = shell_template(shell)
+    let quoted_root = shell_quote(shell, root)
+    let quoted_bin = shell_quote(shell, bin)
+    let result = ""
+    let start = 0u64
+    while start < template.len() {
+        let end = template.len()
+        let replacement = ""
+        let token_size = 0u64
+        for token in ["'%DATA%'", "'%BIN%'", "':%BIN%:'"] {
+            let at = template.find_from(token, start) ?? template.len()
+            if at >= end { continue }
+            end = at
+            token_size = token.len()
+            replacement = match token {
+                "'%DATA%'" => quoted_root.clone(),
+                "'%BIN%'" => quoted_bin.clone(),
+                _ => shell_quote(shell, ":$bin:"),
+            }
+        }
+        result.push(template[start..end])
+        result.push(replacement)
+        start = end + token_size
+    }
+    result
+}
+
+priv fn recorded_executable(paths: state.Paths) -> Option<str> needs { std.sys.Fs } {
+    let .Ok(info) = try std.sys.Fs.stat(paths.install_record_file) else { return .None }
+    if !(info.kind is .File) { return .None }
+    let text: Option<str> = try std.sys.Fs.read_text(paths.install_record_file)
+    let .Some(text) = text else { return .None }
+    let .Ok(record) = try std.json.Value.parse(text) else { return .None }
+    let .Ok(version) = try record.get("version") else { return .None }
+    if version.as_u64() != .Some(1u64) { return .None }
+    let .Ok(target) = try { record.get("data")?.get("executable")?.get("path")? } else { return .None }
+    let .Str(path) = target else { return .None }
+    if !path.starts_with("/") || !(std.sys.Fs.exists(path) ?? false) { return .None }
+    .Some(path)
+}
+
+fn shellenv(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    let id = "meta:shellenv"
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    let input = parse_command(spec, inv.rest)
+    if input.positionals.get_view(0) is .Some(extra) { return argument_error(id, "shellenv", extra, inv) }
+    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    let paths = match installation_paths(["userDataRoot"]) {
+        .Ok(paths) => paths,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let bin = paths.bin_dir.clone()
+    if recorded_executable(paths) is .Some(path) { bin = std.path.parent(path) ?? bin }
+    else if std.os.target() is .Linux {
+        let .Ok(current) = try std.sys.Fs.read_link("/proc/self/exe") else { return not_implemented(id, inv) }
+        if current.ends_with("/lando") { bin = std.path.parent(current) ?? bin }
+    } else { return not_implemented(id, inv) }
+    if bin.contains("\r") || bin.contains("\n") || bin.contains(":") {
+        let message = "The Lando directory ${std.json.encode(bin)} cannot be placed on PATH."
+        return cli_failure(id, inv, cli_report(id, ui.Failure {
+            code: "PathEnvironmentError", body: message,
+            remediation: "Choose a Lando install directory without a PATH separator or line break.",
+            extra: [ui.Detail { key: "directory", value: bin }],
+        }), 1)
+    }
+    let requested = input.values("shell").get_cloned(0) ?? ""
+    let text = shellenv_render(shellenv_name(requested), paths.roots.user_data_root, bin)
+    if inv.json_list { return support.line("[]") }
+    if !inv.fields.is_empty() { return command_projection_error(id, inv, [], "non_object_result") }
+    if inv.format == "text" && !inv.has_jq { return support.line(text) }
+    present(.Object { command: id.clone(), value: .Str(text) }, inv)
 }

@@ -1,0 +1,527 @@
+{
+  "[]": [
+    0,
+    "Lando  VERSION  linux-x64\n\nUSAGE\n  lando <command> [flags]\n\nCOMMON\n  start    Start the current Lando app. (app:start)\n  stop     Stop the current Lando app. (app:stop)\n  restart  Restart the current app (stop + start). (app:restart)\n  rebuild  Rebuild artifacts and restart the current app. (app:rebuild)\n  destroy  Destroy the current Lando app and its data volumes, including databases. (app:destroy)\n  info     Print provider-neutral runtime info for the current app. (app:info)\n  check    Re-run the URL checks for the running app. (app:check)\n  logs     Stream logs from the current app. (app:logs)\n  exec     Run a command in a Lando service. (app:exec)\n  ssh      Open an interactive shell in a Lando service (alias of `exec --tty --interactive` with bash when present, otherwise sh). (app:ssh)\n  init     Generate a new Lando app. (apps:init)\n  list     List Lando apps applied across discovered providers on this host. (apps:list)\n  setup    Run host setup (provider, CA, router, shell integration). (meta:setup)\n  doctor   Run diagnostics for app config, host/provider setup, and plugin-contributed checks. (meta:doctor)\n\nMORE\n  lando help app             Config, remotes, share, includes\n  lando help apps            Poweroff and scratch apps\n  lando help meta            Config, setup, updates, and diagnostics\n  lando help plugin          Install and author plugins\n  lando help global          Host-level global app\n  lando help recipes         Bundled recipes\n  lando help scratch         Short-lived scratch apps.\n  lando help agent           Project-local agent skill packs for this app.\n  lando help checkpoint      Capture, inspect, and restore checkpoints of app data.\n  lando help snapshots       Inspect and clean up provider snapshot data.\n  lando help sources         Inspect and clean up the remote source cache.\n  lando help storage         Inspect, reset, and prune this app's data volumes.\n  lando help templates       Inspect project templates.\n  lando help worktree        Manage isolated Lando apps in linked Git worktrees.\n  lando help db              Bundled database import, export, snapshot, restore, and reset commands.\n  lando help github-actions  Offline GitHub Actions workflow inspection and planning for Lando.\n  lando help profile         The opinionated `lando` service base.\n  lando help schedule        Bundled per-service scheduled jobs for Lando.\n  lando help --all           Every command and alias\n  lando <command> --help\n",
+    ""
+  ],
+  "[\"--help\"]": [
+    0,
+    "Lando  VERSION  linux-x64\n\nUSAGE\n  lando <command> [flags]\n\nCOMMON\n  start    Start the current Lando app. (app:start)\n  stop     Stop the current Lando app. (app:stop)\n  restart  Restart the current app (stop + start). (app:restart)\n  rebuild  Rebuild artifacts and restart the current app. (app:rebuild)\n  destroy  Destroy the current Lando app and its data volumes, including databases. (app:destroy)\n  info     Print provider-neutral runtime info for the current app. (app:info)\n  check    Re-run the URL checks for the running app. (app:check)\n  logs     Stream logs from the current app. (app:logs)\n  exec     Run a command in a Lando service. (app:exec)\n  ssh      Open an interactive shell in a Lando service (alias of `exec --tty --interactive` with bash when present, otherwise sh). (app:ssh)\n  init     Generate a new Lando app. (apps:init)\n  list     List Lando apps applied across discovered providers on this host. (apps:list)\n  setup    Run host setup (provider, CA, router, shell integration). (meta:setup)\n  doctor   Run diagnostics for app config, host/provider setup, and plugin-contributed checks. (meta:doctor)\n\nMORE\n  lando help app             Config, remotes, share, includes\n  lando help apps            Poweroff and scratch apps\n  lando help meta            Config, setup, updates, and diagnostics\n  lando help plugin          Install and author plugins\n  lando help global          Host-level global app\n  lando help recipes         Bundled recipes\n  lando help scratch         Short-lived scratch apps.\n  lando help agent           Project-local agent skill packs for this app.\n  lando help checkpoint      Capture, inspect, and restore checkpoints of app data.\n  lando help snapshots       Inspect and clean up provider snapshot data.\n  lando help sources         Inspect and clean up the remote source cache.\n  lando help storage         Inspect, reset, and prune this app's data volumes.\n  lando help templates       Inspect project templates.\n  lando help worktree        Manage isolated Lando apps in linked Git worktrees.\n  lando help db              Bundled database import, export, snapshot, restore, and reset commands.\n  lando help github-actions  Offline GitHub Actions workflow inspection and planning for Lando.\n  lando help profile         The opinionated `lando` service base.\n  lando help schedule        Bundled per-service scheduled jobs for Lando.\n  lando help --all           Every command and alias\n  lando <command> --help\n",
+    ""
+  ],
+  "[\"-h\"]": [
+    0,
+    "Lando  VERSION  linux-x64\n\nUSAGE\n  lando <command> [flags]\n\nCOMMON\n  start    Start the current Lando app. (app:start)\n  stop     Stop the current Lando app. (app:stop)\n  restart  Restart the current app (stop + start). (app:restart)\n  rebuild  Rebuild artifacts and restart the current app. (app:rebuild)\n  destroy  Destroy the current Lando app and its data volumes, including databases. (app:destroy)\n  info     Print provider-neutral runtime info for the current app. (app:info)\n  check    Re-run the URL checks for the running app. (app:check)\n  logs     Stream logs from the current app. (app:logs)\n  exec     Run a command in a Lando service. (app:exec)\n  ssh      Open an interactive shell in a Lando service (alias of `exec --tty --interactive` with bash when present, otherwise sh). (app:ssh)\n  init     Generate a new Lando app. (apps:init)\n  list     List Lando apps applied across discovered providers on this host. (apps:list)\n  setup    Run host setup (provider, CA, router, shell integration). (meta:setup)\n  doctor   Run diagnostics for app config, host/provider setup, and plugin-contributed checks. (meta:doctor)\n\nMORE\n  lando help app             Config, remotes, share, includes\n  lando help apps            Poweroff and scratch apps\n  lando help meta            Config, setup, updates, and diagnostics\n  lando help plugin          Install and author plugins\n  lando help global          Host-level global app\n  lando help recipes         Bundled recipes\n  lando help scratch         Short-lived scratch apps.\n  lando help agent           Project-local agent skill packs for this app.\n  lando help checkpoint      Capture, inspect, and restore checkpoints of app data.\n  lando help snapshots       Inspect and clean up provider snapshot data.\n  lando help sources         Inspect and clean up the remote source cache.\n  lando help storage         Inspect, reset, and prune this app's data volumes.\n  lando help templates       Inspect project templates.\n  lando help worktree        Manage isolated Lando apps in linked Git worktrees.\n  lando help db              Bundled database import, export, snapshot, restore, and reset commands.\n  lando help github-actions  Offline GitHub Actions workflow inspection and planning for Lando.\n  lando help profile         The opinionated `lando` service base.\n  lando help schedule        Bundled per-service scheduled jobs for Lando.\n  lando help --all           Every command and alias\n  lando <command> --help\n",
+    ""
+  ],
+  "[\"help\"]": [
+    0,
+    "Lando  VERSION  linux-x64\n\nUSAGE\n  lando <command> [flags]\n\nCOMMON\n  start    Start the current Lando app. (app:start)\n  stop     Stop the current Lando app. (app:stop)\n  restart  Restart the current app (stop + start). (app:restart)\n  rebuild  Rebuild artifacts and restart the current app. (app:rebuild)\n  destroy  Destroy the current Lando app and its data volumes, including databases. (app:destroy)\n  info     Print provider-neutral runtime info for the current app. (app:info)\n  check    Re-run the URL checks for the running app. (app:check)\n  logs     Stream logs from the current app. (app:logs)\n  exec     Run a command in a Lando service. (app:exec)\n  ssh      Open an interactive shell in a Lando service (alias of `exec --tty --interactive` with bash when present, otherwise sh). (app:ssh)\n  init     Generate a new Lando app. (apps:init)\n  list     List Lando apps applied across discovered providers on this host. (apps:list)\n  setup    Run host setup (provider, CA, router, shell integration). (meta:setup)\n  doctor   Run diagnostics for app config, host/provider setup, and plugin-contributed checks. (meta:doctor)\n\nMORE\n  lando help app             Config, remotes, share, includes\n  lando help apps            Poweroff and scratch apps\n  lando help meta            Config, setup, updates, and diagnostics\n  lando help plugin          Install and author plugins\n  lando help global          Host-level global app\n  lando help recipes         Bundled recipes\n  lando help scratch         Short-lived scratch apps.\n  lando help agent           Project-local agent skill packs for this app.\n  lando help checkpoint      Capture, inspect, and restore checkpoints of app data.\n  lando help snapshots       Inspect and clean up provider snapshot data.\n  lando help sources         Inspect and clean up the remote source cache.\n  lando help storage         Inspect, reset, and prune this app's data volumes.\n  lando help templates       Inspect project templates.\n  lando help worktree        Manage isolated Lando apps in linked Git worktrees.\n  lando help db              Bundled database import, export, snapshot, restore, and reset commands.\n  lando help github-actions  Offline GitHub Actions workflow inspection and planning for Lando.\n  lando help profile         The opinionated `lando` service base.\n  lando help schedule        Bundled per-service scheduled jobs for Lando.\n  lando help --all           Every command and alias\n  lando <command> --help\n",
+    ""
+  ],
+  "[\"version\"]": [
+    0,
+    "VERSION\n",
+    ""
+  ],
+  "[\"meta:version\"]": [
+    0,
+    "VERSION\n",
+    ""
+  ],
+  "[\"-V\"]": [
+    0,
+    "VERSION\n",
+    ""
+  ],
+  "[\"-v\"]": [
+    0,
+    "VERSION\n",
+    ""
+  ],
+  "[\"--version\"]": [
+    0,
+    "VERSION\n",
+    ""
+  ],
+  "[\"version\", \"--\"]": [
+    0,
+    "VERSION\n",
+    ""
+  ],
+  "[\"version\", \"--help\"]": [
+    0,
+    "Print the Lando version.\n\nlando version runs meta:version (built-in alias).\n\nUSAGE\n  lando version\n\nALIASES\n  meta:version\n\nGlobal flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`.\n",
+    ""
+  ],
+  "[\"meta:version\", \"-h\"]": [
+    0,
+    "Print the Lando version.\n\nUSAGE\n  lando version\n\nALIASES\n  meta:version\n\nGlobal flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`.\n",
+    ""
+  ],
+  "[\"--version\", \"--format=json\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:version\",\"ok\":true,\"result\":{\"core\":\"VERSION\",\"bun\":\"1.5.0\",\"platform\":\"linux\"},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"version\", \"--format\", \"yaml\"]": [
+    0,
+    "apiVersion: v4\ncommand: meta:version\nok: true\nresult:\n  core: VERSION\n  bun: 1.5.0\n  platform: linux\nwarnings: []\ndeprecations: []\n",
+    ""
+  ],
+  "[\"version\", \"--format\", \"table\"]": [
+    2,
+    "",
+    "meta:version does not support result format \"table\". Allowed: text, json, yaml.\n  ↳ Use --format=<value> where <value> is one of: text, json, yaml.\ncode: RendererSelectionError\ncommandId: meta:version\nvalue: table\nsource: flag\n"
+  ],
+  "[\"version\", \"--format\", \"ndjson\"]": [
+    2,
+    "{\"_tag\":\"result\",\"envelope\":{\"apiVersion\":\"v4\",\"command\":\"meta:version\",\"ok\":false,\"error\":{\"_tag\":\"RendererSelectionError\",\"message\":\"meta:version does not support result format \\\"ndjson\\\". Allowed: text, json, yaml.\",\"remediation\":\"Use --format=<value> where <value> is one of: text, json, yaml.\",\"value\":\"ndjson\",\"source\":\"flag\"},\"warnings\":[],\"deprecations\":[]}}\n",
+    ""
+  ],
+  "[\"-j\", \"version\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:version\",\"ok\":true,\"result\":{\"core\":\"VERSION\",\"bun\":\"1.5.0\",\"platform\":\"linux\"},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"version\", \"--json\"]": [
+    0,
+    "[\"core\",\"bun\",\"platform\"]\n",
+    ""
+  ],
+  "[\"version\", \"--json=core\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:version\",\"ok\":true,\"result\":{\"core\":\"VERSION\"},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"version\", \"--json=platform,core\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:version\",\"ok\":true,\"result\":{\"platform\":\"linux\",\"core\":\"VERSION\"},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"version\", \"--json=foo\"]": [
+    1,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:version\",\"ok\":false,\"error\":{\"_tag\":\"JsonProjectionError\",\"message\":\"Unknown projection key.\",\"remediation\":\"Pass a key from the command result.\",\"reason\":\"unknown_key\",\"keys\":[\"foo\"],\"available\":[\"core\",\"bun\",\"platform\"]},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"version\", \"--renderer\", \"json\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:version\",\"ok\":true,\"result\":{\"core\":\"VERSION\",\"bun\":\"1.5.0\",\"platform\":\"linux\"},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"version\", \"--color\", \"never\"]": [
+    0,
+    "VERSION\n",
+    ""
+  ],
+  "[\"version\", \"--jq\", \".\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:version\",\"ok\":true,\"result\":{\"core\":\"VERSION\",\"bun\":\"1.5.0\",\"platform\":\"linux\"},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"version\", \"--jq\", \".core\"]": [
+    0,
+    "null\n",
+    ""
+  ],
+  "[\"version\", \"--jq\", \"keys\"]": [
+    0,
+    "[\"apiVersion\",\"command\",\"deprecations\",\"ok\",\"result\",\"warnings\"]\n",
+    ""
+  ],
+  "[\"version\", \"--jq\", \".result.core\"]": [
+    0,
+    "VERSION\n",
+    ""
+  ],
+  "[\"--format=json\", \"version\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:version\",\"ok\":true,\"result\":{\"core\":\"VERSION\",\"bun\":\"1.5.0\",\"platform\":\"linux\"},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"version\", \"--format=json\", \"--color\", \"never\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:version\",\"ok\":true,\"result\":{\"core\":\"VERSION\",\"bun\":\"1.5.0\",\"platform\":\"linux\"},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"--color=never\", \"version\", \"--format=json\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:version\",\"ok\":true,\"result\":{\"core\":\"VERSION\",\"bun\":\"1.5.0\",\"platform\":\"linux\"},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"--help\", \"--version\"]": [
+    0,
+    "Lando  VERSION  linux-x64\n\nUSAGE\n  lando <command> [flags]\n\nCOMMON\n  start    Start the current Lando app. (app:start)\n  stop     Stop the current Lando app. (app:stop)\n  restart  Restart the current app (stop + start). (app:restart)\n  rebuild  Rebuild artifacts and restart the current app. (app:rebuild)\n  destroy  Destroy the current Lando app and its data volumes, including databases. (app:destroy)\n  info     Print provider-neutral runtime info for the current app. (app:info)\n  check    Re-run the URL checks for the running app. (app:check)\n  logs     Stream logs from the current app. (app:logs)\n  exec     Run a command in a Lando service. (app:exec)\n  ssh      Open an interactive shell in a Lando service (alias of `exec --tty --interactive` with bash when present, otherwise sh). (app:ssh)\n  init     Generate a new Lando app. (apps:init)\n  list     List Lando apps applied across discovered providers on this host. (apps:list)\n  setup    Run host setup (provider, CA, router, shell integration). (meta:setup)\n  doctor   Run diagnostics for app config, host/provider setup, and plugin-contributed checks. (meta:doctor)\n\nMORE\n  lando help app             Config, remotes, share, includes\n  lando help apps            Poweroff and scratch apps\n  lando help meta            Config, setup, updates, and diagnostics\n  lando help plugin          Install and author plugins\n  lando help global          Host-level global app\n  lando help recipes         Bundled recipes\n  lando help scratch         Short-lived scratch apps.\n  lando help agent           Project-local agent skill packs for this app.\n  lando help checkpoint      Capture, inspect, and restore checkpoints of app data.\n  lando help snapshots       Inspect and clean up provider snapshot data.\n  lando help sources         Inspect and clean up the remote source cache.\n  lando help storage         Inspect, reset, and prune this app's data volumes.\n  lando help templates       Inspect project templates.\n  lando help worktree        Manage isolated Lando apps in linked Git worktrees.\n  lando help db              Bundled database import, export, snapshot, restore, and reset commands.\n  lando help github-actions  Offline GitHub Actions workflow inspection and planning for Lando.\n  lando help profile         The opinionated `lando` service base.\n  lando help schedule        Bundled per-service scheduled jobs for Lando.\n  lando help --all           Every command and alias\n  lando <command> --help\n",
+    ""
+  ],
+  "[\"--version\", \"--help\"]": [
+    0,
+    "Lando  VERSION  linux-x64\n\nUSAGE\n  lando <command> [flags]\n\nCOMMON\n  start    Start the current Lando app. (app:start)\n  stop     Stop the current Lando app. (app:stop)\n  restart  Restart the current app (stop + start). (app:restart)\n  rebuild  Rebuild artifacts and restart the current app. (app:rebuild)\n  destroy  Destroy the current Lando app and its data volumes, including databases. (app:destroy)\n  info     Print provider-neutral runtime info for the current app. (app:info)\n  check    Re-run the URL checks for the running app. (app:check)\n  logs     Stream logs from the current app. (app:logs)\n  exec     Run a command in a Lando service. (app:exec)\n  ssh      Open an interactive shell in a Lando service (alias of `exec --tty --interactive` with bash when present, otherwise sh). (app:ssh)\n  init     Generate a new Lando app. (apps:init)\n  list     List Lando apps applied across discovered providers on this host. (apps:list)\n  setup    Run host setup (provider, CA, router, shell integration). (meta:setup)\n  doctor   Run diagnostics for app config, host/provider setup, and plugin-contributed checks. (meta:doctor)\n\nMORE\n  lando help app             Config, remotes, share, includes\n  lando help apps            Poweroff and scratch apps\n  lando help meta            Config, setup, updates, and diagnostics\n  lando help plugin          Install and author plugins\n  lando help global          Host-level global app\n  lando help recipes         Bundled recipes\n  lando help scratch         Short-lived scratch apps.\n  lando help agent           Project-local agent skill packs for this app.\n  lando help checkpoint      Capture, inspect, and restore checkpoints of app data.\n  lando help snapshots       Inspect and clean up provider snapshot data.\n  lando help sources         Inspect and clean up the remote source cache.\n  lando help storage         Inspect, reset, and prune this app's data volumes.\n  lando help templates       Inspect project templates.\n  lando help worktree        Manage isolated Lando apps in linked Git worktrees.\n  lando help db              Bundled database import, export, snapshot, restore, and reset commands.\n  lando help github-actions  Offline GitHub Actions workflow inspection and planning for Lando.\n  lando help profile         The opinionated `lando` service base.\n  lando help schedule        Bundled per-service scheduled jobs for Lando.\n  lando help --all           Every command and alias\n  lando <command> --help\n",
+    ""
+  ],
+  "[\"help\", \"-v\"]": [
+    2,
+    "",
+    "Nonexistent flag: -v\n  ↳ Remove the unknown flag or run the command with --help to inspect supported flags.\ncode: UnknownCliFlagError\ncommandId: cli:help\nflag: -v\n"
+  ],
+  "[\"--version\", \"start\"]": [
+    0,
+    "VERSION\n",
+    ""
+  ],
+  "[\"version\", \"extra\"]": [
+    2,
+    "",
+    "Unexpected argument: extra\n  ↳ Example: lando version\ncode: InvalidCliInvocationError\ncommandId: meta:version\n"
+  ],
+  "[\"version\", \"--bad\"]": [
+    2,
+    "",
+    "Nonexistent flag: --bad\n  ↳ Remove the unknown flag or run the command with --help to inspect supported flags.\ncode: UnknownCliFlagError\ncommandId: meta:version\nflag: --bad\n"
+  ],
+  "[\"no-such-xyz\"]": [
+    2,
+    "",
+    "Unknown command \"no-such-xyz\".\n  ↳ Run `lando help --all` to list commands.\ncode: UnknownCommandError\ncommandId: cli:unknown-command\ncommandToken: no-such-xyz\n"
+  ],
+  "[\"--format\", \"json\", \"no-such-xyz\"]": [
+    2,
+    "{\"apiVersion\":\"v4\",\"command\":\"cli:unknown-command\",\"ok\":false,\"error\":{\"_tag\":\"UnknownCommandError\",\"message\":\"Unknown command \\\"no-such-xyz\\\".\",\"remediation\":\"Run `lando help --all` to list commands.\",\"commandToken\":\"no-such-xyz\",\"suggestions\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"startt\"]": [
+    2,
+    "",
+    "Unknown command \"startt\".\n  ↳ Did you mean `lando start`?\ncode: UnknownCommandError\ncommandId: cli:unknown-command\ncommandToken: startt\nsuggestions: start\n"
+  ],
+  "[\"startt\", \"--format=json\"]": [
+    2,
+    "{\"apiVersion\":\"v4\",\"command\":\"cli:unknown-command\",\"ok\":false,\"error\":{\"_tag\":\"UnknownCommandError\",\"message\":\"Unknown command \\\"startt\\\".\",\"remediation\":\"Did you mean `lando start`?\",\"commandToken\":\"startt\",\"suggestions\":[\"start\"]},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"strat\", \"-j\"]": [
+    2,
+    "{\"apiVersion\":\"v4\",\"command\":\"cli:unknown-command\",\"ok\":false,\"error\":{\"_tag\":\"UnknownCommandError\",\"message\":\"Unknown command \\\"strat\\\".\",\"remediation\":\"Did you mean `lando start`?\",\"commandToken\":\"strat\",\"suggestions\":[\"start\"]},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"recipes\"]": [
+    0,
+    "Bundled recipes (28):\nnode-postgres     Node + Postgres\nwordpress         WordPress\nbedrock           Bedrock\nlaravel           Laravel\nsymfony           Symfony\nlamp              LAMP Starter\nbackdrop          Backdrop\ncraft             Craft CMS\njoomla            Joomla\nlemp              LEMP Starter\nnode-api          Node API\nmean              MEAN\nastro             Astro\nsveltekit         SvelteKit\nnextjs            Next.js\ndjango            Django\ndrupal            Drupal\ndrupal-cms        Drupal CMS\ndrupal-contrib    Drupal contrib\nwordpress-plugin  WordPress plugin\nfastapi           FastAPI\nrails             Ruby on Rails\njekyll            Jekyll\nhugo              Hugo\neleventy          Eleventy\nempty             Empty Landofile\nnode-ts           Node + environment expressions\ntoolbox           Toolbox\n",
+    ""
+  ],
+  "[\"recipes\", \"--format=json\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:recipes:list\",\"ok\":true,\"result\":{\"recipes\":[{\"id\":\"node-postgres\",\"title\":\"Node + Postgres\",\"description\":\"Minimal Node.js + Postgres scaffold.\"},{\"id\":\"wordpress\",\"title\":\"WordPress\",\"description\":\"WordPress with PHP, MariaDB, and an optional Redis cache.\"},{\"id\":\"bedrock\",\"title\":\"Bedrock\",\"description\":\"Roots Bedrock WordPress with Composer, PHP, MariaDB, and an optional Redis cache.\"},{\"id\":\"laravel\",\"title\":\"Laravel\",\"description\":\"Laravel with PHP, MariaDB, PostgreSQL, SQLite or MySQL, optional Redis, an optional queue worker, and an optional scheduler job.\"},{\"id\":\"symfony\",\"title\":\"Symfony\",\"description\":\"Symfony with PHP, PostgreSQL, MariaDB or MySQL, and optional Redis.\"},{\"id\":\"lamp\",\"title\":\"LAMP Starter\",\"description\":\"Generic LAMP starter with Apache, PHP, and MariaDB or MySQL.\"},{\"id\":\"backdrop\",\"title\":\"Backdrop\",\"description\":\"Backdrop CMS with Apache PHP and MariaDB.\"},{\"id\":\"craft\",\"title\":\"Craft CMS\",\"description\":\"Craft CMS 5 with Apache PHP and MariaDB or MySQL.\"},{\"id\":\"joomla\",\"title\":\"Joomla\",\"description\":\"Joomla with Apache PHP and MariaDB.\"},{\"id\":\"lemp\",\"title\":\"LEMP Starter\",\"description\":\"Generic LEMP starter with nginx, PHP, and MariaDB.\"},{\"id\":\"node-api\",\"title\":\"Node API\",\"description\":\"Node API with an Express, Fastify, or Hono framework picker and an optional Postgres database.\"},{\"id\":\"mean\",\"title\":\"MEAN\",\"description\":\"MEAN-style Node API with MongoDB and optional Redis.\"},{\"id\":\"astro\",\"title\":\"Astro\",\"description\":\"Astro frontend with an optional content-source database picker.\"},{\"id\":\"sveltekit\",\"title\":\"SvelteKit\",\"description\":\"SvelteKit frontend with an adapter picker and optional database.\"},{\"id\":\"nextjs\",\"title\":\"Next.js\",\"description\":\"Next.js frontend with optional database and Auth helper picker.\"},{\"id\":\"django\",\"title\":\"Django\",\"description\":\"Django with PostgreSQL or SQLite, Redis, and an optional Celery worker.\"},{\"id\":\"drupal\",\"title\":\"Drupal\",\"description\":\"Drupal with PHP, a database, and project-local Drush.\"},{\"id\":\"drupal-cms\",\"title\":\"Drupal CMS\",\"description\":\"Drupal CMS with PHP, a database, and project-local Drush.\"},{\"id\":\"drupal-contrib\",\"title\":\"Drupal contrib\",\"description\":\"Drupal contrib extension with a container Drupal site, nested app mount, and project-local test tooling.\"},{\"id\":\"wordpress-plugin\",\"title\":\"WordPress plugin\",\"description\":\"WordPress plugin or theme with a container WordPress site, nested app mount, and project-local PHPUnit.\"},{\"id\":\"fastapi\",\"title\":\"FastAPI\",\"description\":\"FastAPI with PostgreSQL and Redis.\"},{\"id\":\"rails\",\"title\":\"Ruby on Rails\",\"description\":\"Ruby on Rails with PostgreSQL or SQLite and Redis.\"},{\"id\":\"jekyll\",\"title\":\"Jekyll\",\"description\":\"Jekyll static site with a Ruby build service and an nginx static frontend.\"},{\"id\":\"hugo\",\"title\":\"Hugo\",\"description\":\"Hugo static site with a Node-based build helper and an nginx static frontend.\"},{\"id\":\"eleventy\",\"title\":\"Eleventy\",\"description\":\"Eleventy static site with a Node-based build helper and an nginx static frontend.\"},{\"id\":\"empty\",\"title\":\"Empty Landofile\",\"description\":\"Blank Landofile starter with no service opinion — pick services manually.\"},{\"id\":\"node-ts\",\"title\":\"Node + environment expressions\",\"description\":\"Node service whose canonical Landofile reads its version and environment defaults from the host environment.\"},{\"id\":\"toolbox\",\"title\":\"Toolbox\",\"description\":\"Disposable tool-runner default — one general-purpose CLI service on a pinned image.\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"recipes\", \"--format=yaml\"]": [
+    0,
+    "apiVersion: v4\ncommand: meta:recipes:list\nok: true\nresult:\n  recipes:\n    - id: node-postgres\n      title: \"Node + Postgres\"\n      description: \"Minimal Node.js + Postgres scaffold.\"\n    - id: wordpress\n      title: WordPress\n      description: \"WordPress with PHP, MariaDB, and an optional Redis cache.\"\n    - id: bedrock\n      title: Bedrock\n      description: \"Roots Bedrock WordPress with Composer, PHP, MariaDB, and an optional Redis cache.\"\n    - id: laravel\n      title: Laravel\n      description: \"Laravel with PHP, MariaDB, PostgreSQL, SQLite or MySQL, optional Redis, an optional queue worker, and an optional scheduler job.\"\n    - id: symfony\n      title: Symfony\n      description: \"Symfony with PHP, PostgreSQL, MariaDB or MySQL, and optional Redis.\"\n    - id: lamp\n      title: \"LAMP Starter\"\n      description: \"Generic LAMP starter with Apache, PHP, and MariaDB or MySQL.\"\n    - id: backdrop\n      title: Backdrop\n      description: \"Backdrop CMS with Apache PHP and MariaDB.\"\n    - id: craft\n      title: \"Craft CMS\"\n      description: \"Craft CMS 5 with Apache PHP and MariaDB or MySQL.\"\n    - id: joomla\n      title: Joomla\n      description: \"Joomla with Apache PHP and MariaDB.\"\n    - id: lemp\n      title: \"LEMP Starter\"\n      description: \"Generic LEMP starter with nginx, PHP, and MariaDB.\"\n    - id: node-api\n      title: \"Node API\"\n      description: \"Node API with an Express, Fastify, or Hono framework picker and an optional Postgres database.\"\n    - id: mean\n      title: MEAN\n      description: \"MEAN-style Node API with MongoDB and optional Redis.\"\n    - id: astro\n      title: Astro\n      description: \"Astro frontend with an optional content-source database picker.\"\n    - id: sveltekit\n      title: SvelteKit\n      description: \"SvelteKit frontend with an adapter picker and optional database.\"\n    - id: nextjs\n      title: Next.js\n      description: \"Next.js frontend with optional database and Auth helper picker.\"\n    - id: django\n      title: Django\n      description: \"Django with PostgreSQL or SQLite, Redis, and an optional Celery worker.\"\n    - id: drupal\n      title: Drupal\n      description: \"Drupal with PHP, a database, and project-local Drush.\"\n    - id: drupal-cms\n      title: \"Drupal CMS\"\n      description: \"Drupal CMS with PHP, a database, and project-local Drush.\"\n    - id: drupal-contrib\n      title: \"Drupal contrib\"\n      description: \"Drupal contrib extension with a container Drupal site, nested app mount, and project-local test tooling.\"\n    - id: wordpress-plugin\n      title: \"WordPress plugin\"\n      description: \"WordPress plugin or theme with a container WordPress site, nested app mount, and project-local PHPUnit.\"\n    - id: fastapi\n      title: FastAPI\n      description: \"FastAPI with PostgreSQL and Redis.\"\n    - id: rails\n      title: \"Ruby on Rails\"\n      description: \"Ruby on Rails with PostgreSQL or SQLite and Redis.\"\n    - id: jekyll\n      title: Jekyll\n      description: \"Jekyll static site with a Ruby build service and an nginx static frontend.\"\n    - id: hugo\n      title: Hugo\n      description: \"Hugo static site with a Node-based build helper and an nginx static frontend.\"\n    - id: eleventy\n      title: Eleventy\n      description: \"Eleventy static site with a Node-based build helper and an nginx static frontend.\"\n    - id: empty\n      title: \"Empty Landofile\"\n      description: \"Blank Landofile starter with no service opinion — pick services manually.\"\n    - id: node-ts\n      title: \"Node + environment expressions\"\n      description: \"Node service whose canonical Landofile reads its version and environment defaults from the host environment.\"\n    - id: toolbox\n      title: Toolbox\n      description: \"Disposable tool-runner default — one general-purpose CLI service on a pinned image.\"\nwarnings: []\ndeprecations: []\n",
+    ""
+  ],
+  "[\"recipes\", \"--json\"]": [
+    0,
+    "[\"recipes\"]\n",
+    ""
+  ],
+  "[\"recipes\", \"list\"]": [
+    0,
+    "Bundled recipes (28):\nnode-postgres     Node + Postgres\nwordpress         WordPress\nbedrock           Bedrock\nlaravel           Laravel\nsymfony           Symfony\nlamp              LAMP Starter\nbackdrop          Backdrop\ncraft             Craft CMS\njoomla            Joomla\nlemp              LEMP Starter\nnode-api          Node API\nmean              MEAN\nastro             Astro\nsveltekit         SvelteKit\nnextjs            Next.js\ndjango            Django\ndrupal            Drupal\ndrupal-cms        Drupal CMS\ndrupal-contrib    Drupal contrib\nwordpress-plugin  WordPress plugin\nfastapi           FastAPI\nrails             Ruby on Rails\njekyll            Jekyll\nhugo              Hugo\neleventy          Eleventy\nempty             Empty Landofile\nnode-ts           Node + environment expressions\ntoolbox           Toolbox\n",
+    ""
+  ],
+  "[\"recipes\", \"list\", \"--format=json\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:recipes:list\",\"ok\":true,\"result\":{\"recipes\":[{\"id\":\"node-postgres\",\"title\":\"Node + Postgres\",\"description\":\"Minimal Node.js + Postgres scaffold.\"},{\"id\":\"wordpress\",\"title\":\"WordPress\",\"description\":\"WordPress with PHP, MariaDB, and an optional Redis cache.\"},{\"id\":\"bedrock\",\"title\":\"Bedrock\",\"description\":\"Roots Bedrock WordPress with Composer, PHP, MariaDB, and an optional Redis cache.\"},{\"id\":\"laravel\",\"title\":\"Laravel\",\"description\":\"Laravel with PHP, MariaDB, PostgreSQL, SQLite or MySQL, optional Redis, an optional queue worker, and an optional scheduler job.\"},{\"id\":\"symfony\",\"title\":\"Symfony\",\"description\":\"Symfony with PHP, PostgreSQL, MariaDB or MySQL, and optional Redis.\"},{\"id\":\"lamp\",\"title\":\"LAMP Starter\",\"description\":\"Generic LAMP starter with Apache, PHP, and MariaDB or MySQL.\"},{\"id\":\"backdrop\",\"title\":\"Backdrop\",\"description\":\"Backdrop CMS with Apache PHP and MariaDB.\"},{\"id\":\"craft\",\"title\":\"Craft CMS\",\"description\":\"Craft CMS 5 with Apache PHP and MariaDB or MySQL.\"},{\"id\":\"joomla\",\"title\":\"Joomla\",\"description\":\"Joomla with Apache PHP and MariaDB.\"},{\"id\":\"lemp\",\"title\":\"LEMP Starter\",\"description\":\"Generic LEMP starter with nginx, PHP, and MariaDB.\"},{\"id\":\"node-api\",\"title\":\"Node API\",\"description\":\"Node API with an Express, Fastify, or Hono framework picker and an optional Postgres database.\"},{\"id\":\"mean\",\"title\":\"MEAN\",\"description\":\"MEAN-style Node API with MongoDB and optional Redis.\"},{\"id\":\"astro\",\"title\":\"Astro\",\"description\":\"Astro frontend with an optional content-source database picker.\"},{\"id\":\"sveltekit\",\"title\":\"SvelteKit\",\"description\":\"SvelteKit frontend with an adapter picker and optional database.\"},{\"id\":\"nextjs\",\"title\":\"Next.js\",\"description\":\"Next.js frontend with optional database and Auth helper picker.\"},{\"id\":\"django\",\"title\":\"Django\",\"description\":\"Django with PostgreSQL or SQLite, Redis, and an optional Celery worker.\"},{\"id\":\"drupal\",\"title\":\"Drupal\",\"description\":\"Drupal with PHP, a database, and project-local Drush.\"},{\"id\":\"drupal-cms\",\"title\":\"Drupal CMS\",\"description\":\"Drupal CMS with PHP, a database, and project-local Drush.\"},{\"id\":\"drupal-contrib\",\"title\":\"Drupal contrib\",\"description\":\"Drupal contrib extension with a container Drupal site, nested app mount, and project-local test tooling.\"},{\"id\":\"wordpress-plugin\",\"title\":\"WordPress plugin\",\"description\":\"WordPress plugin or theme with a container WordPress site, nested app mount, and project-local PHPUnit.\"},{\"id\":\"fastapi\",\"title\":\"FastAPI\",\"description\":\"FastAPI with PostgreSQL and Redis.\"},{\"id\":\"rails\",\"title\":\"Ruby on Rails\",\"description\":\"Ruby on Rails with PostgreSQL or SQLite and Redis.\"},{\"id\":\"jekyll\",\"title\":\"Jekyll\",\"description\":\"Jekyll static site with a Ruby build service and an nginx static frontend.\"},{\"id\":\"hugo\",\"title\":\"Hugo\",\"description\":\"Hugo static site with a Node-based build helper and an nginx static frontend.\"},{\"id\":\"eleventy\",\"title\":\"Eleventy\",\"description\":\"Eleventy static site with a Node-based build helper and an nginx static frontend.\"},{\"id\":\"empty\",\"title\":\"Empty Landofile\",\"description\":\"Blank Landofile starter with no service opinion — pick services manually.\"},{\"id\":\"node-ts\",\"title\":\"Node + environment expressions\",\"description\":\"Node service whose canonical Landofile reads its version and environment defaults from the host environment.\"},{\"id\":\"toolbox\",\"title\":\"Toolbox\",\"description\":\"Disposable tool-runner default — one general-purpose CLI service on a pinned image.\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"--format=json\", \"recipes\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:recipes:list\",\"ok\":true,\"result\":{\"recipes\":[{\"id\":\"node-postgres\",\"title\":\"Node + Postgres\",\"description\":\"Minimal Node.js + Postgres scaffold.\"},{\"id\":\"wordpress\",\"title\":\"WordPress\",\"description\":\"WordPress with PHP, MariaDB, and an optional Redis cache.\"},{\"id\":\"bedrock\",\"title\":\"Bedrock\",\"description\":\"Roots Bedrock WordPress with Composer, PHP, MariaDB, and an optional Redis cache.\"},{\"id\":\"laravel\",\"title\":\"Laravel\",\"description\":\"Laravel with PHP, MariaDB, PostgreSQL, SQLite or MySQL, optional Redis, an optional queue worker, and an optional scheduler job.\"},{\"id\":\"symfony\",\"title\":\"Symfony\",\"description\":\"Symfony with PHP, PostgreSQL, MariaDB or MySQL, and optional Redis.\"},{\"id\":\"lamp\",\"title\":\"LAMP Starter\",\"description\":\"Generic LAMP starter with Apache, PHP, and MariaDB or MySQL.\"},{\"id\":\"backdrop\",\"title\":\"Backdrop\",\"description\":\"Backdrop CMS with Apache PHP and MariaDB.\"},{\"id\":\"craft\",\"title\":\"Craft CMS\",\"description\":\"Craft CMS 5 with Apache PHP and MariaDB or MySQL.\"},{\"id\":\"joomla\",\"title\":\"Joomla\",\"description\":\"Joomla with Apache PHP and MariaDB.\"},{\"id\":\"lemp\",\"title\":\"LEMP Starter\",\"description\":\"Generic LEMP starter with nginx, PHP, and MariaDB.\"},{\"id\":\"node-api\",\"title\":\"Node API\",\"description\":\"Node API with an Express, Fastify, or Hono framework picker and an optional Postgres database.\"},{\"id\":\"mean\",\"title\":\"MEAN\",\"description\":\"MEAN-style Node API with MongoDB and optional Redis.\"},{\"id\":\"astro\",\"title\":\"Astro\",\"description\":\"Astro frontend with an optional content-source database picker.\"},{\"id\":\"sveltekit\",\"title\":\"SvelteKit\",\"description\":\"SvelteKit frontend with an adapter picker and optional database.\"},{\"id\":\"nextjs\",\"title\":\"Next.js\",\"description\":\"Next.js frontend with optional database and Auth helper picker.\"},{\"id\":\"django\",\"title\":\"Django\",\"description\":\"Django with PostgreSQL or SQLite, Redis, and an optional Celery worker.\"},{\"id\":\"drupal\",\"title\":\"Drupal\",\"description\":\"Drupal with PHP, a database, and project-local Drush.\"},{\"id\":\"drupal-cms\",\"title\":\"Drupal CMS\",\"description\":\"Drupal CMS with PHP, a database, and project-local Drush.\"},{\"id\":\"drupal-contrib\",\"title\":\"Drupal contrib\",\"description\":\"Drupal contrib extension with a container Drupal site, nested app mount, and project-local test tooling.\"},{\"id\":\"wordpress-plugin\",\"title\":\"WordPress plugin\",\"description\":\"WordPress plugin or theme with a container WordPress site, nested app mount, and project-local PHPUnit.\"},{\"id\":\"fastapi\",\"title\":\"FastAPI\",\"description\":\"FastAPI with PostgreSQL and Redis.\"},{\"id\":\"rails\",\"title\":\"Ruby on Rails\",\"description\":\"Ruby on Rails with PostgreSQL or SQLite and Redis.\"},{\"id\":\"jekyll\",\"title\":\"Jekyll\",\"description\":\"Jekyll static site with a Ruby build service and an nginx static frontend.\"},{\"id\":\"hugo\",\"title\":\"Hugo\",\"description\":\"Hugo static site with a Node-based build helper and an nginx static frontend.\"},{\"id\":\"eleventy\",\"title\":\"Eleventy\",\"description\":\"Eleventy static site with a Node-based build helper and an nginx static frontend.\"},{\"id\":\"empty\",\"title\":\"Empty Landofile\",\"description\":\"Blank Landofile starter with no service opinion — pick services manually.\"},{\"id\":\"node-ts\",\"title\":\"Node + environment expressions\",\"description\":\"Node service whose canonical Landofile reads its version and environment defaults from the host environment.\"},{\"id\":\"toolbox\",\"title\":\"Toolbox\",\"description\":\"Disposable tool-runner default — one general-purpose CLI service on a pinned image.\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"recipes\", \"--format=table\"]": [
+    0,
+    "Bundled recipes (28):\nnode-postgres     Node + Postgres\nwordpress         WordPress\nbedrock           Bedrock\nlaravel           Laravel\nsymfony           Symfony\nlamp              LAMP Starter\nbackdrop          Backdrop\ncraft             Craft CMS\njoomla            Joomla\nlemp              LEMP Starter\nnode-api          Node API\nmean              MEAN\nastro             Astro\nsveltekit         SvelteKit\nnextjs            Next.js\ndjango            Django\ndrupal            Drupal\ndrupal-cms        Drupal CMS\ndrupal-contrib    Drupal contrib\nwordpress-plugin  WordPress plugin\nfastapi           FastAPI\nrails             Ruby on Rails\njekyll            Jekyll\nhugo              Hugo\neleventy          Eleventy\nempty             Empty Landofile\nnode-ts           Node + environment expressions\ntoolbox           Toolbox\n",
+    ""
+  ],
+  "[\"completion\", \"-h\"]": [
+    0,
+    "Print the tab completion script for your shell.\n\nlando completion runs meta:completion (built-in alias).\n\nUSAGE\n  lando completion [SHELL]\n\nALIASES\n  meta:completion\n\nARGUMENTS\n  shell  Shell to print the script for. Defaults to your $SHELL, or PowerShell on Windows. (bash, zsh, fish, powershell, pwsh)\n\nEXAMPLES\n  lando completion zsh > ~/.zfunc/_lando\n  lando completion fish | source\n\nGlobal flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`.\n",
+    ""
+  ],
+  "[\"help\", \"completion\"]": [
+    0,
+    "Print the tab completion script for your shell.\n\nlando completion runs meta:completion (built-in alias).\n\nUSAGE\n  lando completion [SHELL]\n\nALIASES\n  meta:completion\n\nARGUMENTS\n  shell  Shell to print the script for. Defaults to your $SHELL, or PowerShell on Windows. (bash, zsh, fish, powershell, pwsh)\n\nEXAMPLES\n  lando completion zsh > ~/.zfunc/_lando\n  lando completion fish | source\n\nGlobal flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`.\n",
+    ""
+  ],
+  "[\"completion\", \"bash\", \"--format=json\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:completion\",\"ok\":true,\"result\":\"# lando completion 1 bash\\n__lando_complete() {\\n  local line=${COMP_LINE:0:COMP_POINT} word glue reply value header= drop= i n=-1\\n  local breaks=${COMP_WORDBREAKS//[!:=@]/}\\n  local words=() plain=() found=()\\n  # Bash splits a word at COMP_WORDBREAKS characters such as \\\":\\\"; rejoin what the line holds together.\\n  for ((i = 0; i <= COMP_CWORD; i++)); do\\n    word=${COMP_WORDS[i]}\\n    glue=$line\\n    line=${line#\\\"${line%%[![:space:]]*}\\\"}\\n    if ((n < 0)) || [[ $glue != \\\"$line\\\" || -z $word ]]; then n=$((n + 1)); words[n]=; fi\\n    if [[ $line == \\\"$word\\\"* ]]; then line=${line#\\\"$word\\\"}; else word=$line; line=; fi\\n    words[n]=${words[n]}$word\\n  done\\n  for word in \\\"${words[@]}\\\"; do plain+=(\\\"${word//[\\\\\\\\\\\\\\\"\\\\']/}\\\"); done\\n  # The trailing \\\":\\\" matters: bash 5 execs a substitution's last command with SHLVL one lower, and\\n  # Lando's command index can depend on the whole environment.\\n  reply=$(command lando __internal:complete 1 bash \\\"$n\\\" \\\"${plain[@]}\\\" 2>/dev/null; :)\\n  while IFS= read -r line; do\\n    if [[ -n $header ]]; then\\n      found+=(\\\"${line%%$'\\\\t'*}\\\")\\n    elif [[ $line == 'lando-completion 1 '* ]]; then\\n      header=$line\\n    else\\n      return 0\\n    fi\\n  done <<<\\\"$reply\\\"\\n  # Bash replaces only the text after the last word break outside quotes.\\n  local current=${words[n]} lead\\n  lead=${current%%[\\\\\\\\\\\\\\\"\\\\']*}\\n  if [[ -n $breaks && $lead == *[$breaks]* ]]; then\\n    lead=${lead%\\\"${lead##*[$breaks]}\\\"}\\n    current=${current#\\\"$lead\\\"}\\n    drop=${lead//\\\\\\\\/}\\n  fi\\n  COMPREPLY=()\\n  for value in \\\"${found[@]+\\\"${found[@]}\\\"}\\\"; do\\n    value=${value#\\\"$drop\\\"}\\n    case $current in\\n      \\\\\\\"*) value=${value//\\\\\\\\/\\\\\\\\\\\\\\\\}; value=${value//\\\\\\\"/\\\\\\\\\\\\\\\"}; value=${value//\\\\$/\\\\\\\\\\\\$}; value=${value//\\\\`/\\\\\\\\\\\\`} ;;\\n      \\\\'*) value=${value//\\\\'/\\\\'\\\\\\\\\\\\'\\\\'} ;;\\n      *) printf -v value %q \\\"$value\\\" ;;\\n    esac\\n    COMPREPLY+=(\\\"$value\\\")\\n  done\\n  if type compopt >/dev/null 2>&1; then\\n    [[ $header == *' files' ]] || compopt +o default +o bashdefault 2>/dev/null\\n    if ((${#COMPREPLY[@]} == 1)) && [[ ${COMPREPLY[0]} == *[.=:/] ]]; then compopt -o nospace 2>/dev/null; fi\\n  elif ((${#COMPREPLY[@]} == 1)); then\\n    # Bash 3.2 has no compopt, so spaces are added here and \\\"nothing\\\" repeats the word. An open quote\\n    # is closed after the text, which would put the space inside it.\\n    [[ ${COMPREPLY[0]} == *[.=:/] || $current == [\\\\\\\"\\\\']* ]] || COMPREPLY[0]+=' '\\n  elif ((${#COMPREPLY[@]} == 0)) && [[ $header == *' none' ]]; then\\n    COMPREPLY=(\\\"$current\\\")\\n  fi\\n}\\nif type compopt >/dev/null 2>&1; then\\n  complete -o default -o bashdefault -F __lando_complete lando\\nelse\\n  complete -o default -o nospace -F __lando_complete lando\\nfi\",\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"start\", \"-h\"]": [
+    0,
+    "Start the current Lando app.\n\nlando start always runs app:start.\n\nUSAGE\n  lando start [--service SERVICE] [--no-snapshot] [--restore-point ID] [--park] [--dry-run] [--web]\n\nALIASES\n  app:start\n\nFLAGS\n  --dry-run                Report what the command would change and which secrets it needs, without changing anything.\n  --no-interactive         Never prompt.\n  --no-snapshot            Skip restore points before databases change version.\n  --park                   Park the named services: run Lando's holding process instead of each service's own, so you can work in it before its command works. Prerequisites start normally; `lando start` runs the service's own process again.\n  --restore-point <value>  Database restore point id to go back to if the selected version can't open newer data (repeatable).\n  --service, -s <value>    Service to start, with its prerequisites (repeatable).\n  --web                    Save a local HTML status report and open it in a browser when running in a desktop terminal.\n\nGlobal flags (--format (text, json, yaml, ndjson), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`.\n",
+    ""
+  ],
+  "[\"app:start\", \"-h\"]": [
+    0,
+    "Start the current Lando app.\n\nUSAGE\n  lando start [--service SERVICE] [--no-snapshot] [--restore-point ID] [--park] [--dry-run] [--web]\n\nALIASES\n  app:start\n\nFLAGS\n  --dry-run                Report what the command would change and which secrets it needs, without changing anything.\n  --no-interactive         Never prompt.\n  --no-snapshot            Skip restore points before databases change version.\n  --park                   Park the named services: run Lando's holding process instead of each service's own, so you can work in it before its command works. Prerequisites start normally; `lando start` runs the service's own process again.\n  --restore-point <value>  Database restore point id to go back to if the selected version can't open newer data (repeatable).\n  --service, -s <value>    Service to start, with its prerequisites (repeatable).\n  --web                    Save a local HTML status report and open it in a browser when running in a desktop terminal.\n\nGlobal flags (--format (text, json, yaml, ndjson), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`.\n",
+    ""
+  ],
+  "[\"start\", \"--help\"]": [
+    0,
+    "Start the current Lando app.\n\nlando start always runs app:start.\n\nUSAGE\n  lando start [--service SERVICE] [--no-snapshot] [--restore-point ID] [--park] [--dry-run] [--web]\n\nALIASES\n  app:start\n\nFLAGS\n  --dry-run                Report what the command would change and which secrets it needs, without changing anything.\n  --no-interactive         Never prompt.\n  --no-snapshot            Skip restore points before databases change version.\n  --park                   Park the named services: run Lando's holding process instead of each service's own, so you can work in it before its command works. Prerequisites start normally; `lando start` runs the service's own process again.\n  --restore-point <value>  Database restore point id to go back to if the selected version can't open newer data (repeatable).\n  --service, -s <value>    Service to start, with its prerequisites (repeatable).\n  --web                    Save a local HTML status report and open it in a browser when running in a desktop terminal.\n\nGlobal flags (--format (text, json, yaml, ndjson), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`.\n",
+    ""
+  ],
+  "[\"exec\", \"web\", \"echo\", \"--format=json\"]": [
+    1,
+    "",
+    "No .lando.yml or .lando.ts found. Searched from <ROOT> through /; stopped at the filesystem root.\n  ↳ Run `lando init` in <ROOT> to create an app.\ncode: LandofileNotFoundError\ncommandId: app:exec\ncwd: <ROOT>\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n"
+  ],
+  "[\"logs\", \"--tail\", \"5\", \"--help\"]": [
+    0,
+    "Stream logs from the current app.\n\nlando logs always runs app:logs.\n\nUSAGE\n  lando logs [--service SERVICE] [--build]\n\nALIASES\n  app:logs\n\nFLAGS\n  --build                Show saved build output instead of service logs.\n  --follow, -f           Stream new log lines until interrupted.\n  --no-viewer            Reserved for the interactive log viewer; accepted as a no-op until the viewer exists (does not change follow behavior).\n  --service, -s <value>  Filter logs to a specific planned service (repeatable).\n  --since <value>        Only show logs since a duration (e.g. 30s, 15m, 2h) or an RFC3339 timestamp.\n  --source <value>       Select a declared source id, or `console` for all container logs. Console aliases and redirects select a native stdout/stderr pipe; aliases on the same pipe share its logs.\n  --tail <integer>       Show last N lines per service.\n  --timestamps, -t       Show each line's timestamp in text output.\n\nGlobal flags (--format (text, json, yaml, ndjson), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`.\n",
+    ""
+  ],
+  "[\"version\", \"--format=text\", \"--json=core\"]": [
+    2,
+    "{\"apiVersion\":\"v4\",\"command\":\"cli:json-control\",\"ok\":false,\"error\":{\"_tag\":\"JsonProjectionError\",\"message\":\"JSON projection requires an envelope format.\",\"remediation\":\"Use --format=json or --format=yaml, or omit --format when projecting or using --jq.\",\"reason\":\"format_conflict\",\"keys\":[\"core\"],\"available\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"version\", \"--color\", \"bad\"]": [
+    2,
+    "",
+    "Unsupported color value \"bad\" from flag. Allowed: auto, always, never.\n  ↳ Use --color=<value> or LANDO_COLOR=<value> where <value> is one of: auto, always, never.\ncode: ColorSelectionError\ncommandId: cli:color-selection\nvalue: bad\nsource: flag\n"
+  ],
+  "[\"version\", \"--format\"]": [
+    2,
+    "",
+    "--format requires a value (one of: text, json, yaml, table, ndjson).\n  ↳ Use --format=<value> where <value> is one of: text, json, yaml, table, ndjson. Use --json or -j as a shortcut for --format=json.\ncode: RendererSelectionError\ncommandId: cli:format-selection\nsource: flag\n"
+  ],
+  "[\"--format\", \"bad\", \"--version\"]": [
+    2,
+    "",
+    "Unsupported result format value \"bad\" from flag. Allowed: text, json, yaml, table, ndjson.\n  ↳ Use --format=<value> where <value> is one of: text, json, yaml, table, ndjson. Use --json or -j as a shortcut for --format=json.\ncode: RendererSelectionError\ncommandId: cli:format-selection\nvalue: bad\nsource: flag\n"
+  ],
+  "[\"--bad\"]": [
+    2,
+    "",
+    "Unknown command \"--bad\".\n  ↳ Run `lando help --all` to list commands.\ncode: UnknownCommandError\ncommandId: cli:unknown-command\ncommandToken: --bad\n"
+  ],
+  "[\"app:config\", \"--format=ndjson\"]": [
+    2,
+    "{\"_tag\":\"result\",\"envelope\":{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":false,\"error\":{\"_tag\":\"RendererSelectionError\",\"message\":\"app:config does not support result format \\\"ndjson\\\". Allowed: text, json, yaml, table.\",\"remediation\":\"Use --format=<value> where <value> is one of: text, json, yaml, table.\",\"value\":\"ndjson\",\"source\":\"flag\"},\"warnings\":[],\"deprecations\":[]}}\n",
+    ""
+  ],
+  "[\"app:config\", \"--sourc\"]": [
+    2,
+    "",
+    "Nonexistent flag: --sourc\n  ↳ Remove the unknown flag or run the command with --help to inspect supported flags.\ncode: UnknownCliFlagError\ncommandId: app:config\nflag: --sourc\n"
+  ],
+  "[\"app:start\", \"--service\"]": [
+    2,
+    "",
+    "--service has a malformed value.\n  ↳ Supply a non-empty value for --service.\ncode: MalformedCliFlagValueError\ncommandId: app:start\nflag: service\nissue: missing\n"
+  ],
+  "[\"app:start\", \"--no-service\"]": [
+    2,
+    "",
+    "Nonexistent flag: --no-service\n  ↳ Remove the unknown flag or run the command with --help to inspect supported flags.\ncode: UnknownCliFlagError\ncommandId: app:start\nflag: --no-service\n"
+  ],
+  "[\"app:start\", \"--dry-run=1\"]": [
+    2,
+    "",
+    "--dry-run has a malformed value.\n  ↳ Do not supply a value for --dry-run.\ncode: MalformedCliFlagValueError\ncommandId: app:start\nflag: dry-run\nissue: unexpected\n"
+  ],
+  "[\"version\", \"--format=json\", \"--json=core\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:version\",\"ok\":true,\"result\":{\"core\":\"VERSION\"},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"--json=core\", \"version\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:version\",\"ok\":true,\"result\":{\"core\":\"VERSION\"},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"--jq=.result.core\", \"version\"]": [
+    0,
+    "VERSION\n",
+    ""
+  ],
+  "[\"--format=yaml\", \"version\"]": [
+    0,
+    "apiVersion: v4\ncommand: meta:version\nok: true\nresult:\n  core: VERSION\n  bun: 1.5.0\n  platform: linux\nwarnings: []\ndeprecations: []\n",
+    ""
+  ],
+  "[\"version\", \"-j\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:version\",\"ok\":true,\"result\":{\"core\":\"VERSION\",\"bun\":\"1.5.0\",\"platform\":\"linux\"},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"completion\", \"bash\"]": [
+    0,
+    "# lando completion 1 bash\n__lando_complete() {\n  local line=${COMP_LINE:0:COMP_POINT} word glue reply value header= drop= i n=-1\n  local breaks=${COMP_WORDBREAKS//[!:=@]/}\n  local words=() plain=() found=()\n  # Bash splits a word at COMP_WORDBREAKS characters such as \":\"; rejoin what the line holds together.\n  for ((i = 0; i <= COMP_CWORD; i++)); do\n    word=${COMP_WORDS[i]}\n    glue=$line\n    line=${line#\"${line%%[![:space:]]*}\"}\n    if ((n < 0)) || [[ $glue != \"$line\" || -z $word ]]; then n=$((n + 1)); words[n]=; fi\n    if [[ $line == \"$word\"* ]]; then line=${line#\"$word\"}; else word=$line; line=; fi\n    words[n]=${words[n]}$word\n  done\n  for word in \"${words[@]}\"; do plain+=(\"${word//[\\\\\\\"\\']/}\"); done\n  # The trailing \":\" matters: bash 5 execs a substitution's last command with SHLVL one lower, and\n  # Lando's command index can depend on the whole environment.\n  reply=$(command lando __internal:complete 1 bash \"$n\" \"${plain[@]}\" 2>/dev/null; :)\n  while IFS= read -r line; do\n    if [[ -n $header ]]; then\n      found+=(\"${line%%$'\\t'*}\")\n    elif [[ $line == 'lando-completion 1 '* ]]; then\n      header=$line\n    else\n      return 0\n    fi\n  done <<<\"$reply\"\n  # Bash replaces only the text after the last word break outside quotes.\n  local current=${words[n]} lead\n  lead=${current%%[\\\\\\\"\\']*}\n  if [[ -n $breaks && $lead == *[$breaks]* ]]; then\n    lead=${lead%\"${lead##*[$breaks]}\"}\n    current=${current#\"$lead\"}\n    drop=${lead//\\\\/}\n  fi\n  COMPREPLY=()\n  for value in \"${found[@]+\"${found[@]}\"}\"; do\n    value=${value#\"$drop\"}\n    case $current in\n      \\\"*) value=${value//\\\\/\\\\\\\\}; value=${value//\\\"/\\\\\\\"}; value=${value//\\$/\\\\\\$}; value=${value//\\`/\\\\\\`} ;;\n      \\'*) value=${value//\\'/\\'\\\\\\'\\'} ;;\n      *) printf -v value %q \"$value\" ;;\n    esac\n    COMPREPLY+=(\"$value\")\n  done\n  if type compopt >/dev/null 2>&1; then\n    [[ $header == *' files' ]] || compopt +o default +o bashdefault 2>/dev/null\n    if ((${#COMPREPLY[@]} == 1)) && [[ ${COMPREPLY[0]} == *[.=:/] ]]; then compopt -o nospace 2>/dev/null; fi\n  elif ((${#COMPREPLY[@]} == 1)); then\n    # Bash 3.2 has no compopt, so spaces are added here and \"nothing\" repeats the word. An open quote\n    # is closed after the text, which would put the space inside it.\n    [[ ${COMPREPLY[0]} == *[.=:/] || $current == [\\\"\\']* ]] || COMPREPLY[0]+=' '\n  elif ((${#COMPREPLY[@]} == 0)) && [[ $header == *' none' ]]; then\n    COMPREPLY=(\"$current\")\n  fi\n}\nif type compopt >/dev/null 2>&1; then\n  complete -o default -o bashdefault -F __lando_complete lando\nelse\n  complete -o default -o nospace -F __lando_complete lando\nfi\n",
+    ""
+  ],
+  "[\"completion\", \"zsh\", \"--format=json\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:completion\",\"ok\":true,\"result\":\"#compdef lando\\n# lando completion 1 zsh\\n_lando() {\\n  local -a reply open closed\\n  local line value\\n  reply=(\\\"${(@f)$(command lando __internal:complete 1 zsh $((CURRENT - 1)) \\\"${(@Q)words[1,CURRENT-1]}\\\" \\\"${(Q)PREFIX}\\\" 2>/dev/null)}\\\")\\n  [[ $reply[1] == 'lando-completion 1 '* ]] || return 1\\n  for line in \\\"${(@)reply[2,-1]}\\\"; do\\n    value=${line%%$'\\\\t'*}\\n    # _describe splits an entry at its first unescaped \\\":\\\".\\n    if [[ $line == *$'\\\\t'* ]]; then line=:${line#*$'\\\\t'}; else line=; fi\\n    line=${${value//\\\\\\\\/\\\\\\\\\\\\\\\\}//:/\\\\\\\\:}$line\\n    if [[ $value == *[.=:/] ]]; then open+=(\\\"$line\\\"); else closed+=(\\\"$line\\\"); fi\\n  done\\n  local ret=1\\n  (( $#closed )) && _describe -V lando closed && ret=0\\n  (( $#open )) && _describe -V lando open -S '' && ret=0\\n  (( ret )) && [[ $reply[1] == *' files' ]] && _files && ret=0\\n  return ret\\n}\\nif [[ ${funcstack[1]-} == _lando ]]; then\\n  # Autoloaded from fpath: this first call has to complete too.\\n  _lando \\\"$@\\\"\\nelif (( ${+functions[compdef]} )); then\\n  compdef _lando lando\\nfi\",\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"recipes\", \"--format=json\", \"--json\"]": [
+    0,
+    "[\"recipes\"]\n",
+    ""
+  ],
+  "[\"version\", \"--format=json\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:version\",\"ok\":true,\"result\":{\"core\":\"VERSION\",\"bun\":\"1.5.0\",\"platform\":\"linux\"},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"version\", \"--format\", \"json\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:version\",\"ok\":true,\"result\":{\"core\":\"VERSION\",\"bun\":\"1.5.0\",\"platform\":\"linux\"},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"recipes\", \"--format\", \"json\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:recipes:list\",\"ok\":true,\"result\":{\"recipes\":[{\"id\":\"node-postgres\",\"title\":\"Node + Postgres\",\"description\":\"Minimal Node.js + Postgres scaffold.\"},{\"id\":\"wordpress\",\"title\":\"WordPress\",\"description\":\"WordPress with PHP, MariaDB, and an optional Redis cache.\"},{\"id\":\"bedrock\",\"title\":\"Bedrock\",\"description\":\"Roots Bedrock WordPress with Composer, PHP, MariaDB, and an optional Redis cache.\"},{\"id\":\"laravel\",\"title\":\"Laravel\",\"description\":\"Laravel with PHP, MariaDB, PostgreSQL, SQLite or MySQL, optional Redis, an optional queue worker, and an optional scheduler job.\"},{\"id\":\"symfony\",\"title\":\"Symfony\",\"description\":\"Symfony with PHP, PostgreSQL, MariaDB or MySQL, and optional Redis.\"},{\"id\":\"lamp\",\"title\":\"LAMP Starter\",\"description\":\"Generic LAMP starter with Apache, PHP, and MariaDB or MySQL.\"},{\"id\":\"backdrop\",\"title\":\"Backdrop\",\"description\":\"Backdrop CMS with Apache PHP and MariaDB.\"},{\"id\":\"craft\",\"title\":\"Craft CMS\",\"description\":\"Craft CMS 5 with Apache PHP and MariaDB or MySQL.\"},{\"id\":\"joomla\",\"title\":\"Joomla\",\"description\":\"Joomla with Apache PHP and MariaDB.\"},{\"id\":\"lemp\",\"title\":\"LEMP Starter\",\"description\":\"Generic LEMP starter with nginx, PHP, and MariaDB.\"},{\"id\":\"node-api\",\"title\":\"Node API\",\"description\":\"Node API with an Express, Fastify, or Hono framework picker and an optional Postgres database.\"},{\"id\":\"mean\",\"title\":\"MEAN\",\"description\":\"MEAN-style Node API with MongoDB and optional Redis.\"},{\"id\":\"astro\",\"title\":\"Astro\",\"description\":\"Astro frontend with an optional content-source database picker.\"},{\"id\":\"sveltekit\",\"title\":\"SvelteKit\",\"description\":\"SvelteKit frontend with an adapter picker and optional database.\"},{\"id\":\"nextjs\",\"title\":\"Next.js\",\"description\":\"Next.js frontend with optional database and Auth helper picker.\"},{\"id\":\"django\",\"title\":\"Django\",\"description\":\"Django with PostgreSQL or SQLite, Redis, and an optional Celery worker.\"},{\"id\":\"drupal\",\"title\":\"Drupal\",\"description\":\"Drupal with PHP, a database, and project-local Drush.\"},{\"id\":\"drupal-cms\",\"title\":\"Drupal CMS\",\"description\":\"Drupal CMS with PHP, a database, and project-local Drush.\"},{\"id\":\"drupal-contrib\",\"title\":\"Drupal contrib\",\"description\":\"Drupal contrib extension with a container Drupal site, nested app mount, and project-local test tooling.\"},{\"id\":\"wordpress-plugin\",\"title\":\"WordPress plugin\",\"description\":\"WordPress plugin or theme with a container WordPress site, nested app mount, and project-local PHPUnit.\"},{\"id\":\"fastapi\",\"title\":\"FastAPI\",\"description\":\"FastAPI with PostgreSQL and Redis.\"},{\"id\":\"rails\",\"title\":\"Ruby on Rails\",\"description\":\"Ruby on Rails with PostgreSQL or SQLite and Redis.\"},{\"id\":\"jekyll\",\"title\":\"Jekyll\",\"description\":\"Jekyll static site with a Ruby build service and an nginx static frontend.\"},{\"id\":\"hugo\",\"title\":\"Hugo\",\"description\":\"Hugo static site with a Node-based build helper and an nginx static frontend.\"},{\"id\":\"eleventy\",\"title\":\"Eleventy\",\"description\":\"Eleventy static site with a Node-based build helper and an nginx static frontend.\"},{\"id\":\"empty\",\"title\":\"Empty Landofile\",\"description\":\"Blank Landofile starter with no service opinion — pick services manually.\"},{\"id\":\"node-ts\",\"title\":\"Node + environment expressions\",\"description\":\"Node service whose canonical Landofile reads its version and environment defaults from the host environment.\"},{\"id\":\"toolbox\",\"title\":\"Toolbox\",\"description\":\"Disposable tool-runner default — one general-purpose CLI service on a pinned image.\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"version\", \"--format=yaml\"]": [
+    0,
+    "apiVersion: v4\ncommand: meta:version\nok: true\nresult:\n  core: VERSION\n  bun: 1.5.0\n  platform: linux\nwarnings: []\ndeprecations: []\n",
+    ""
+  ],
+  "[\"--format=yaml\", \"recipes\"]": [
+    0,
+    "apiVersion: v4\ncommand: meta:recipes:list\nok: true\nresult:\n  recipes:\n    - id: node-postgres\n      title: \"Node + Postgres\"\n      description: \"Minimal Node.js + Postgres scaffold.\"\n    - id: wordpress\n      title: WordPress\n      description: \"WordPress with PHP, MariaDB, and an optional Redis cache.\"\n    - id: bedrock\n      title: Bedrock\n      description: \"Roots Bedrock WordPress with Composer, PHP, MariaDB, and an optional Redis cache.\"\n    - id: laravel\n      title: Laravel\n      description: \"Laravel with PHP, MariaDB, PostgreSQL, SQLite or MySQL, optional Redis, an optional queue worker, and an optional scheduler job.\"\n    - id: symfony\n      title: Symfony\n      description: \"Symfony with PHP, PostgreSQL, MariaDB or MySQL, and optional Redis.\"\n    - id: lamp\n      title: \"LAMP Starter\"\n      description: \"Generic LAMP starter with Apache, PHP, and MariaDB or MySQL.\"\n    - id: backdrop\n      title: Backdrop\n      description: \"Backdrop CMS with Apache PHP and MariaDB.\"\n    - id: craft\n      title: \"Craft CMS\"\n      description: \"Craft CMS 5 with Apache PHP and MariaDB or MySQL.\"\n    - id: joomla\n      title: Joomla\n      description: \"Joomla with Apache PHP and MariaDB.\"\n    - id: lemp\n      title: \"LEMP Starter\"\n      description: \"Generic LEMP starter with nginx, PHP, and MariaDB.\"\n    - id: node-api\n      title: \"Node API\"\n      description: \"Node API with an Express, Fastify, or Hono framework picker and an optional Postgres database.\"\n    - id: mean\n      title: MEAN\n      description: \"MEAN-style Node API with MongoDB and optional Redis.\"\n    - id: astro\n      title: Astro\n      description: \"Astro frontend with an optional content-source database picker.\"\n    - id: sveltekit\n      title: SvelteKit\n      description: \"SvelteKit frontend with an adapter picker and optional database.\"\n    - id: nextjs\n      title: Next.js\n      description: \"Next.js frontend with optional database and Auth helper picker.\"\n    - id: django\n      title: Django\n      description: \"Django with PostgreSQL or SQLite, Redis, and an optional Celery worker.\"\n    - id: drupal\n      title: Drupal\n      description: \"Drupal with PHP, a database, and project-local Drush.\"\n    - id: drupal-cms\n      title: \"Drupal CMS\"\n      description: \"Drupal CMS with PHP, a database, and project-local Drush.\"\n    - id: drupal-contrib\n      title: \"Drupal contrib\"\n      description: \"Drupal contrib extension with a container Drupal site, nested app mount, and project-local test tooling.\"\n    - id: wordpress-plugin\n      title: \"WordPress plugin\"\n      description: \"WordPress plugin or theme with a container WordPress site, nested app mount, and project-local PHPUnit.\"\n    - id: fastapi\n      title: FastAPI\n      description: \"FastAPI with PostgreSQL and Redis.\"\n    - id: rails\n      title: \"Ruby on Rails\"\n      description: \"Ruby on Rails with PostgreSQL or SQLite and Redis.\"\n    - id: jekyll\n      title: Jekyll\n      description: \"Jekyll static site with a Ruby build service and an nginx static frontend.\"\n    - id: hugo\n      title: Hugo\n      description: \"Hugo static site with a Node-based build helper and an nginx static frontend.\"\n    - id: eleventy\n      title: Eleventy\n      description: \"Eleventy static site with a Node-based build helper and an nginx static frontend.\"\n    - id: empty\n      title: \"Empty Landofile\"\n      description: \"Blank Landofile starter with no service opinion — pick services manually.\"\n    - id: node-ts\n      title: \"Node + environment expressions\"\n      description: \"Node service whose canonical Landofile reads its version and environment defaults from the host environment.\"\n    - id: toolbox\n      title: Toolbox\n      description: \"Disposable tool-runner default — one general-purpose CLI service on a pinned image.\"\nwarnings: []\ndeprecations: []\n",
+    ""
+  ],
+  "[\"recipes\", \"--format\", \"yaml\"]": [
+    0,
+    "apiVersion: v4\ncommand: meta:recipes:list\nok: true\nresult:\n  recipes:\n    - id: node-postgres\n      title: \"Node + Postgres\"\n      description: \"Minimal Node.js + Postgres scaffold.\"\n    - id: wordpress\n      title: WordPress\n      description: \"WordPress with PHP, MariaDB, and an optional Redis cache.\"\n    - id: bedrock\n      title: Bedrock\n      description: \"Roots Bedrock WordPress with Composer, PHP, MariaDB, and an optional Redis cache.\"\n    - id: laravel\n      title: Laravel\n      description: \"Laravel with PHP, MariaDB, PostgreSQL, SQLite or MySQL, optional Redis, an optional queue worker, and an optional scheduler job.\"\n    - id: symfony\n      title: Symfony\n      description: \"Symfony with PHP, PostgreSQL, MariaDB or MySQL, and optional Redis.\"\n    - id: lamp\n      title: \"LAMP Starter\"\n      description: \"Generic LAMP starter with Apache, PHP, and MariaDB or MySQL.\"\n    - id: backdrop\n      title: Backdrop\n      description: \"Backdrop CMS with Apache PHP and MariaDB.\"\n    - id: craft\n      title: \"Craft CMS\"\n      description: \"Craft CMS 5 with Apache PHP and MariaDB or MySQL.\"\n    - id: joomla\n      title: Joomla\n      description: \"Joomla with Apache PHP and MariaDB.\"\n    - id: lemp\n      title: \"LEMP Starter\"\n      description: \"Generic LEMP starter with nginx, PHP, and MariaDB.\"\n    - id: node-api\n      title: \"Node API\"\n      description: \"Node API with an Express, Fastify, or Hono framework picker and an optional Postgres database.\"\n    - id: mean\n      title: MEAN\n      description: \"MEAN-style Node API with MongoDB and optional Redis.\"\n    - id: astro\n      title: Astro\n      description: \"Astro frontend with an optional content-source database picker.\"\n    - id: sveltekit\n      title: SvelteKit\n      description: \"SvelteKit frontend with an adapter picker and optional database.\"\n    - id: nextjs\n      title: Next.js\n      description: \"Next.js frontend with optional database and Auth helper picker.\"\n    - id: django\n      title: Django\n      description: \"Django with PostgreSQL or SQLite, Redis, and an optional Celery worker.\"\n    - id: drupal\n      title: Drupal\n      description: \"Drupal with PHP, a database, and project-local Drush.\"\n    - id: drupal-cms\n      title: \"Drupal CMS\"\n      description: \"Drupal CMS with PHP, a database, and project-local Drush.\"\n    - id: drupal-contrib\n      title: \"Drupal contrib\"\n      description: \"Drupal contrib extension with a container Drupal site, nested app mount, and project-local test tooling.\"\n    - id: wordpress-plugin\n      title: \"WordPress plugin\"\n      description: \"WordPress plugin or theme with a container WordPress site, nested app mount, and project-local PHPUnit.\"\n    - id: fastapi\n      title: FastAPI\n      description: \"FastAPI with PostgreSQL and Redis.\"\n    - id: rails\n      title: \"Ruby on Rails\"\n      description: \"Ruby on Rails with PostgreSQL or SQLite and Redis.\"\n    - id: jekyll\n      title: Jekyll\n      description: \"Jekyll static site with a Ruby build service and an nginx static frontend.\"\n    - id: hugo\n      title: Hugo\n      description: \"Hugo static site with a Node-based build helper and an nginx static frontend.\"\n    - id: eleventy\n      title: Eleventy\n      description: \"Eleventy static site with a Node-based build helper and an nginx static frontend.\"\n    - id: empty\n      title: \"Empty Landofile\"\n      description: \"Blank Landofile starter with no service opinion — pick services manually.\"\n    - id: node-ts\n      title: \"Node + environment expressions\"\n      description: \"Node service whose canonical Landofile reads its version and environment defaults from the host environment.\"\n    - id: toolbox\n      title: Toolbox\n      description: \"Disposable tool-runner default — one general-purpose CLI service on a pinned image.\"\nwarnings: []\ndeprecations: []\n",
+    ""
+  ],
+  "[\"version\", \"--format=text\"]": [
+    0,
+    "VERSION\n",
+    ""
+  ],
+  "[\"--format=text\", \"version\"]": [
+    0,
+    "VERSION\n",
+    ""
+  ],
+  "[\"version\", \"--format\", \"text\"]": [
+    0,
+    "VERSION\n",
+    ""
+  ],
+  "[\"recipes\", \"--format=text\"]": [
+    0,
+    "Bundled recipes (28):\nnode-postgres     Node + Postgres\nwordpress         WordPress\nbedrock           Bedrock\nlaravel           Laravel\nsymfony           Symfony\nlamp              LAMP Starter\nbackdrop          Backdrop\ncraft             Craft CMS\njoomla            Joomla\nlemp              LEMP Starter\nnode-api          Node API\nmean              MEAN\nastro             Astro\nsveltekit         SvelteKit\nnextjs            Next.js\ndjango            Django\ndrupal            Drupal\ndrupal-cms        Drupal CMS\ndrupal-contrib    Drupal contrib\nwordpress-plugin  WordPress plugin\nfastapi           FastAPI\nrails             Ruby on Rails\njekyll            Jekyll\nhugo              Hugo\neleventy          Eleventy\nempty             Empty Landofile\nnode-ts           Node + environment expressions\ntoolbox           Toolbox\n",
+    ""
+  ],
+  "[\"--format=text\", \"recipes\"]": [
+    0,
+    "Bundled recipes (28):\nnode-postgres     Node + Postgres\nwordpress         WordPress\nbedrock           Bedrock\nlaravel           Laravel\nsymfony           Symfony\nlamp              LAMP Starter\nbackdrop          Backdrop\ncraft             Craft CMS\njoomla            Joomla\nlemp              LEMP Starter\nnode-api          Node API\nmean              MEAN\nastro             Astro\nsveltekit         SvelteKit\nnextjs            Next.js\ndjango            Django\ndrupal            Drupal\ndrupal-cms        Drupal CMS\ndrupal-contrib    Drupal contrib\nwordpress-plugin  WordPress plugin\nfastapi           FastAPI\nrails             Ruby on Rails\njekyll            Jekyll\nhugo              Hugo\neleventy          Eleventy\nempty             Empty Landofile\nnode-ts           Node + environment expressions\ntoolbox           Toolbox\n",
+    ""
+  ],
+  "[\"recipes\", \"--format\", \"text\"]": [
+    0,
+    "Bundled recipes (28):\nnode-postgres     Node + Postgres\nwordpress         WordPress\nbedrock           Bedrock\nlaravel           Laravel\nsymfony           Symfony\nlamp              LAMP Starter\nbackdrop          Backdrop\ncraft             Craft CMS\njoomla            Joomla\nlemp              LEMP Starter\nnode-api          Node API\nmean              MEAN\nastro             Astro\nsveltekit         SvelteKit\nnextjs            Next.js\ndjango            Django\ndrupal            Drupal\ndrupal-cms        Drupal CMS\ndrupal-contrib    Drupal contrib\nwordpress-plugin  WordPress plugin\nfastapi           FastAPI\nrails             Ruby on Rails\njekyll            Jekyll\nhugo              Hugo\neleventy          Eleventy\nempty             Empty Landofile\nnode-ts           Node + environment expressions\ntoolbox           Toolbox\n",
+    ""
+  ],
+  "[\"--format=json\", \"completion\", \"bash\"]": [
+    0,
+    "{\"apiVersion\":\"v4\",\"command\":\"meta:completion\",\"ok\":true,\"result\":\"# lando completion 1 bash\\n__lando_complete() {\\n  local line=${COMP_LINE:0:COMP_POINT} word glue reply value header= drop= i n=-1\\n  local breaks=${COMP_WORDBREAKS//[!:=@]/}\\n  local words=() plain=() found=()\\n  # Bash splits a word at COMP_WORDBREAKS characters such as \\\":\\\"; rejoin what the line holds together.\\n  for ((i = 0; i <= COMP_CWORD; i++)); do\\n    word=${COMP_WORDS[i]}\\n    glue=$line\\n    line=${line#\\\"${line%%[![:space:]]*}\\\"}\\n    if ((n < 0)) || [[ $glue != \\\"$line\\\" || -z $word ]]; then n=$((n + 1)); words[n]=; fi\\n    if [[ $line == \\\"$word\\\"* ]]; then line=${line#\\\"$word\\\"}; else word=$line; line=; fi\\n    words[n]=${words[n]}$word\\n  done\\n  for word in \\\"${words[@]}\\\"; do plain+=(\\\"${word//[\\\\\\\\\\\\\\\"\\\\']/}\\\"); done\\n  # The trailing \\\":\\\" matters: bash 5 execs a substitution's last command with SHLVL one lower, and\\n  # Lando's command index can depend on the whole environment.\\n  reply=$(command lando __internal:complete 1 bash \\\"$n\\\" \\\"${plain[@]}\\\" 2>/dev/null; :)\\n  while IFS= read -r line; do\\n    if [[ -n $header ]]; then\\n      found+=(\\\"${line%%$'\\\\t'*}\\\")\\n    elif [[ $line == 'lando-completion 1 '* ]]; then\\n      header=$line\\n    else\\n      return 0\\n    fi\\n  done <<<\\\"$reply\\\"\\n  # Bash replaces only the text after the last word break outside quotes.\\n  local current=${words[n]} lead\\n  lead=${current%%[\\\\\\\\\\\\\\\"\\\\']*}\\n  if [[ -n $breaks && $lead == *[$breaks]* ]]; then\\n    lead=${lead%\\\"${lead##*[$breaks]}\\\"}\\n    current=${current#\\\"$lead\\\"}\\n    drop=${lead//\\\\\\\\/}\\n  fi\\n  COMPREPLY=()\\n  for value in \\\"${found[@]+\\\"${found[@]}\\\"}\\\"; do\\n    value=${value#\\\"$drop\\\"}\\n    case $current in\\n      \\\\\\\"*) value=${value//\\\\\\\\/\\\\\\\\\\\\\\\\}; value=${value//\\\\\\\"/\\\\\\\\\\\\\\\"}; value=${value//\\\\$/\\\\\\\\\\\\$}; value=${value//\\\\`/\\\\\\\\\\\\`} ;;\\n      \\\\'*) value=${value//\\\\'/\\\\'\\\\\\\\\\\\'\\\\'} ;;\\n      *) printf -v value %q \\\"$value\\\" ;;\\n    esac\\n    COMPREPLY+=(\\\"$value\\\")\\n  done\\n  if type compopt >/dev/null 2>&1; then\\n    [[ $header == *' files' ]] || compopt +o default +o bashdefault 2>/dev/null\\n    if ((${#COMPREPLY[@]} == 1)) && [[ ${COMPREPLY[0]} == *[.=:/] ]]; then compopt -o nospace 2>/dev/null; fi\\n  elif ((${#COMPREPLY[@]} == 1)); then\\n    # Bash 3.2 has no compopt, so spaces are added here and \\\"nothing\\\" repeats the word. An open quote\\n    # is closed after the text, which would put the space inside it.\\n    [[ ${COMPREPLY[0]} == *[.=:/] || $current == [\\\\\\\"\\\\']* ]] || COMPREPLY[0]+=' '\\n  elif ((${#COMPREPLY[@]} == 0)) && [[ $header == *' none' ]]; then\\n    COMPREPLY=(\\\"$current\\\")\\n  fi\\n}\\nif type compopt >/dev/null 2>&1; then\\n  complete -o default -o bashdefault -F __lando_complete lando\\nelse\\n  complete -o default -o nospace -F __lando_complete lando\\nfi\",\"warnings\":[],\"deprecations\":[]}\n",
+    ""
+  ],
+  "[\"version\", \"--color=never\"]": [
+    0,
+    "VERSION\n",
+    ""
+  ],
+  "[\"--color=never\", \"--help\"]": [
+    0,
+    "Lando  VERSION  linux-x64\n\nUSAGE\n  lando <command> [flags]\n\nCOMMON\n  start    Start the current Lando app. (app:start)\n  stop     Stop the current Lando app. (app:stop)\n  restart  Restart the current app (stop + start). (app:restart)\n  rebuild  Rebuild artifacts and restart the current app. (app:rebuild)\n  destroy  Destroy the current Lando app and its data volumes, including databases. (app:destroy)\n  info     Print provider-neutral runtime info for the current app. (app:info)\n  check    Re-run the URL checks for the running app. (app:check)\n  logs     Stream logs from the current app. (app:logs)\n  exec     Run a command in a Lando service. (app:exec)\n  ssh      Open an interactive shell in a Lando service (alias of `exec --tty --interactive` with bash when present, otherwise sh). (app:ssh)\n  init     Generate a new Lando app. (apps:init)\n  list     List Lando apps applied across discovered providers on this host. (apps:list)\n  setup    Run host setup (provider, CA, router, shell integration). (meta:setup)\n  doctor   Run diagnostics for app config, host/provider setup, and plugin-contributed checks. (meta:doctor)\n\nMORE\n  lando help app             Config, remotes, share, includes\n  lando help apps            Poweroff and scratch apps\n  lando help meta            Config, setup, updates, and diagnostics\n  lando help plugin          Install and author plugins\n  lando help global          Host-level global app\n  lando help recipes         Bundled recipes\n  lando help scratch         Short-lived scratch apps.\n  lando help agent           Project-local agent skill packs for this app.\n  lando help checkpoint      Capture, inspect, and restore checkpoints of app data.\n  lando help snapshots       Inspect and clean up provider snapshot data.\n  lando help sources         Inspect and clean up the remote source cache.\n  lando help storage         Inspect, reset, and prune this app's data volumes.\n  lando help templates       Inspect project templates.\n  lando help worktree        Manage isolated Lando apps in linked Git worktrees.\n  lando help db              Bundled database import, export, snapshot, restore, and reset commands.\n  lando help github-actions  Offline GitHub Actions workflow inspection and planning for Lando.\n  lando help profile         The opinionated `lando` service base.\n  lando help schedule        Bundled per-service scheduled jobs for Lando.\n  lando help --all           Every command and alias\n  lando <command> --help\n",
+    ""
+  ],
+  "[\"--help\", \"--color=never\"]": [
+    0,
+    "Lando  VERSION  linux-x64\n\nUSAGE\n  lando <command> [flags]\n\nCOMMON\n  start    Start the current Lando app. (app:start)\n  stop     Stop the current Lando app. (app:stop)\n  restart  Restart the current app (stop + start). (app:restart)\n  rebuild  Rebuild artifacts and restart the current app. (app:rebuild)\n  destroy  Destroy the current Lando app and its data volumes, including databases. (app:destroy)\n  info     Print provider-neutral runtime info for the current app. (app:info)\n  check    Re-run the URL checks for the running app. (app:check)\n  logs     Stream logs from the current app. (app:logs)\n  exec     Run a command in a Lando service. (app:exec)\n  ssh      Open an interactive shell in a Lando service (alias of `exec --tty --interactive` with bash when present, otherwise sh). (app:ssh)\n  init     Generate a new Lando app. (apps:init)\n  list     List Lando apps applied across discovered providers on this host. (apps:list)\n  setup    Run host setup (provider, CA, router, shell integration). (meta:setup)\n  doctor   Run diagnostics for app config, host/provider setup, and plugin-contributed checks. (meta:doctor)\n\nMORE\n  lando help app             Config, remotes, share, includes\n  lando help apps            Poweroff and scratch apps\n  lando help meta            Config, setup, updates, and diagnostics\n  lando help plugin          Install and author plugins\n  lando help global          Host-level global app\n  lando help recipes         Bundled recipes\n  lando help scratch         Short-lived scratch apps.\n  lando help agent           Project-local agent skill packs for this app.\n  lando help checkpoint      Capture, inspect, and restore checkpoints of app data.\n  lando help snapshots       Inspect and clean up provider snapshot data.\n  lando help sources         Inspect and clean up the remote source cache.\n  lando help storage         Inspect, reset, and prune this app's data volumes.\n  lando help templates       Inspect project templates.\n  lando help worktree        Manage isolated Lando apps in linked Git worktrees.\n  lando help db              Bundled database import, export, snapshot, restore, and reset commands.\n  lando help github-actions  Offline GitHub Actions workflow inspection and planning for Lando.\n  lando help profile         The opinionated `lando` service base.\n  lando help schedule        Bundled per-service scheduled jobs for Lando.\n  lando help --all           Every command and alias\n  lando <command> --help\n",
+    ""
+  ],
+  "[\"version\", \"--color=always\"]": [
+    0,
+    "VERSION\n",
+    ""
+  ],
+  "[\"--color=always\", \"--help\"]": [
+    0,
+    "\u001b[1mLando  VERSION  linux-x64\u001b[0m\n\n\u001b[2mUSAGE\u001b[0m\n  \u001b[36mlando <command> [flags]\u001b[0m\n\n\u001b[2mCOMMON\u001b[0m\n  \u001b[36mstart\u001b[0m    Start the current Lando app. \u001b[2m(app:start)\u001b[0m\n  \u001b[36mstop\u001b[0m     Stop the current Lando app. \u001b[2m(app:stop)\u001b[0m\n  \u001b[36mrestart\u001b[0m  Restart the current app (stop + start). \u001b[2m(app:restart)\u001b[0m\n  \u001b[36mrebuild\u001b[0m  Rebuild artifacts and restart the current app. \u001b[2m(app:rebuild)\u001b[0m\n  \u001b[36mdestroy\u001b[0m  Destroy the current Lando app and its data volumes, including databases. \u001b[2m(app:destroy)\u001b[0m\n  \u001b[36minfo\u001b[0m     Print provider-neutral runtime info for the current app. \u001b[2m(app:info)\u001b[0m\n  \u001b[36mcheck\u001b[0m    Re-run the URL checks for the running app. \u001b[2m(app:check)\u001b[0m\n  \u001b[36mlogs\u001b[0m     Stream logs from the current app. \u001b[2m(app:logs)\u001b[0m\n  \u001b[36mexec\u001b[0m     Run a command in a Lando service. \u001b[2m(app:exec)\u001b[0m\n  \u001b[36mssh\u001b[0m      Open an interactive shell in a Lando service (alias of `exec --tty --interactive` with bash when present, otherwise sh). \u001b[2m(app:ssh)\u001b[0m\n  \u001b[36minit\u001b[0m     Generate a new Lando app. \u001b[2m(apps:init)\u001b[0m\n  \u001b[36mlist\u001b[0m     List Lando apps applied across discovered providers on this host. \u001b[2m(apps:list)\u001b[0m\n  \u001b[36msetup\u001b[0m    Run host setup (provider, CA, router, shell integration). \u001b[2m(meta:setup)\u001b[0m\n  \u001b[36mdoctor\u001b[0m   Run diagnostics for app config, host/provider setup, and plugin-contributed checks. \u001b[2m(meta:doctor)\u001b[0m\n\n\u001b[2mMORE\u001b[0m\n  \u001b[36mlando help app\u001b[0m             Config, remotes, share, includes\n  \u001b[36mlando help apps\u001b[0m            Poweroff and scratch apps\n  \u001b[36mlando help meta\u001b[0m            Config, setup, updates, and diagnostics\n  \u001b[36mlando help plugin\u001b[0m          Install and author plugins\n  \u001b[36mlando help global\u001b[0m          Host-level global app\n  \u001b[36mlando help recipes\u001b[0m         Bundled recipes\n  \u001b[36mlando help scratch\u001b[0m         Short-lived scratch apps.\n  \u001b[36mlando help agent\u001b[0m           Project-local agent skill packs for this app.\n  \u001b[36mlando help checkpoint\u001b[0m      Capture, inspect, and restore checkpoints of app data.\n  \u001b[36mlando help snapshots\u001b[0m       Inspect and clean up provider snapshot data.\n  \u001b[36mlando help sources\u001b[0m         Inspect and clean up the remote source cache.\n  \u001b[36mlando help storage\u001b[0m         Inspect, reset, and prune this app's data volumes.\n  \u001b[36mlando help templates\u001b[0m       Inspect project templates.\n  \u001b[36mlando help worktree\u001b[0m        Manage isolated Lando apps in linked Git worktrees.\n  \u001b[36mlando help db\u001b[0m              Bundled database import, export, snapshot, restore, and reset commands.\n  \u001b[36mlando help github-actions\u001b[0m  Offline GitHub Actions workflow inspection and planning for Lando.\n  \u001b[36mlando help profile\u001b[0m         The opinionated `lando` service base.\n  \u001b[36mlando help schedule\u001b[0m        Bundled per-service scheduled jobs for Lando.\n  \u001b[36mlando help --all\u001b[0m           Every command and alias\n  \u001b[36mlando <command> --help\u001b[0m\n",
+    ""
+  ],
+  "[\"--help\", \"--color=always\"]": [
+    0,
+    "\u001b[1mLando  VERSION  linux-x64\u001b[0m\n\n\u001b[2mUSAGE\u001b[0m\n  \u001b[36mlando <command> [flags]\u001b[0m\n\n\u001b[2mCOMMON\u001b[0m\n  \u001b[36mstart\u001b[0m    Start the current Lando app. \u001b[2m(app:start)\u001b[0m\n  \u001b[36mstop\u001b[0m     Stop the current Lando app. \u001b[2m(app:stop)\u001b[0m\n  \u001b[36mrestart\u001b[0m  Restart the current app (stop + start). \u001b[2m(app:restart)\u001b[0m\n  \u001b[36mrebuild\u001b[0m  Rebuild artifacts and restart the current app. \u001b[2m(app:rebuild)\u001b[0m\n  \u001b[36mdestroy\u001b[0m  Destroy the current Lando app and its data volumes, including databases. \u001b[2m(app:destroy)\u001b[0m\n  \u001b[36minfo\u001b[0m     Print provider-neutral runtime info for the current app. \u001b[2m(app:info)\u001b[0m\n  \u001b[36mcheck\u001b[0m    Re-run the URL checks for the running app. \u001b[2m(app:check)\u001b[0m\n  \u001b[36mlogs\u001b[0m     Stream logs from the current app. \u001b[2m(app:logs)\u001b[0m\n  \u001b[36mexec\u001b[0m     Run a command in a Lando service. \u001b[2m(app:exec)\u001b[0m\n  \u001b[36mssh\u001b[0m      Open an interactive shell in a Lando service (alias of `exec --tty --interactive` with bash when present, otherwise sh). \u001b[2m(app:ssh)\u001b[0m\n  \u001b[36minit\u001b[0m     Generate a new Lando app. \u001b[2m(apps:init)\u001b[0m\n  \u001b[36mlist\u001b[0m     List Lando apps applied across discovered providers on this host. \u001b[2m(apps:list)\u001b[0m\n  \u001b[36msetup\u001b[0m    Run host setup (provider, CA, router, shell integration). \u001b[2m(meta:setup)\u001b[0m\n  \u001b[36mdoctor\u001b[0m   Run diagnostics for app config, host/provider setup, and plugin-contributed checks. \u001b[2m(meta:doctor)\u001b[0m\n\n\u001b[2mMORE\u001b[0m\n  \u001b[36mlando help app\u001b[0m             Config, remotes, share, includes\n  \u001b[36mlando help apps\u001b[0m            Poweroff and scratch apps\n  \u001b[36mlando help meta\u001b[0m            Config, setup, updates, and diagnostics\n  \u001b[36mlando help plugin\u001b[0m          Install and author plugins\n  \u001b[36mlando help global\u001b[0m          Host-level global app\n  \u001b[36mlando help recipes\u001b[0m         Bundled recipes\n  \u001b[36mlando help scratch\u001b[0m         Short-lived scratch apps.\n  \u001b[36mlando help agent\u001b[0m           Project-local agent skill packs for this app.\n  \u001b[36mlando help checkpoint\u001b[0m      Capture, inspect, and restore checkpoints of app data.\n  \u001b[36mlando help snapshots\u001b[0m       Inspect and clean up provider snapshot data.\n  \u001b[36mlando help sources\u001b[0m         Inspect and clean up the remote source cache.\n  \u001b[36mlando help storage\u001b[0m         Inspect, reset, and prune this app's data volumes.\n  \u001b[36mlando help templates\u001b[0m       Inspect project templates.\n  \u001b[36mlando help worktree\u001b[0m        Manage isolated Lando apps in linked Git worktrees.\n  \u001b[36mlando help db\u001b[0m              Bundled database import, export, snapshot, restore, and reset commands.\n  \u001b[36mlando help github-actions\u001b[0m  Offline GitHub Actions workflow inspection and planning for Lando.\n  \u001b[36mlando help profile\u001b[0m         The opinionated `lando` service base.\n  \u001b[36mlando help schedule\u001b[0m        Bundled per-service scheduled jobs for Lando.\n  \u001b[36mlando help --all\u001b[0m           Every command and alias\n  \u001b[36mlando <command> --help\u001b[0m\n",
+    ""
+  ],
+  "[\"version\", \"--color=auto\"]": [
+    0,
+    "VERSION\n",
+    ""
+  ],
+  "[\"--color=auto\", \"--help\"]": [
+    0,
+    "Lando  VERSION  linux-x64\n\nUSAGE\n  lando <command> [flags]\n\nCOMMON\n  start    Start the current Lando app. (app:start)\n  stop     Stop the current Lando app. (app:stop)\n  restart  Restart the current app (stop + start). (app:restart)\n  rebuild  Rebuild artifacts and restart the current app. (app:rebuild)\n  destroy  Destroy the current Lando app and its data volumes, including databases. (app:destroy)\n  info     Print provider-neutral runtime info for the current app. (app:info)\n  check    Re-run the URL checks for the running app. (app:check)\n  logs     Stream logs from the current app. (app:logs)\n  exec     Run a command in a Lando service. (app:exec)\n  ssh      Open an interactive shell in a Lando service (alias of `exec --tty --interactive` with bash when present, otherwise sh). (app:ssh)\n  init     Generate a new Lando app. (apps:init)\n  list     List Lando apps applied across discovered providers on this host. (apps:list)\n  setup    Run host setup (provider, CA, router, shell integration). (meta:setup)\n  doctor   Run diagnostics for app config, host/provider setup, and plugin-contributed checks. (meta:doctor)\n\nMORE\n  lando help app             Config, remotes, share, includes\n  lando help apps            Poweroff and scratch apps\n  lando help meta            Config, setup, updates, and diagnostics\n  lando help plugin          Install and author plugins\n  lando help global          Host-level global app\n  lando help recipes         Bundled recipes\n  lando help scratch         Short-lived scratch apps.\n  lando help agent           Project-local agent skill packs for this app.\n  lando help checkpoint      Capture, inspect, and restore checkpoints of app data.\n  lando help snapshots       Inspect and clean up provider snapshot data.\n  lando help sources         Inspect and clean up the remote source cache.\n  lando help storage         Inspect, reset, and prune this app's data volumes.\n  lando help templates       Inspect project templates.\n  lando help worktree        Manage isolated Lando apps in linked Git worktrees.\n  lando help db              Bundled database import, export, snapshot, restore, and reset commands.\n  lando help github-actions  Offline GitHub Actions workflow inspection and planning for Lando.\n  lando help profile         The opinionated `lando` service base.\n  lando help schedule        Bundled per-service scheduled jobs for Lando.\n  lando help --all           Every command and alias\n  lando <command> --help\n",
+    ""
+  ],
+  "[\"--help\", \"--color=auto\"]": [
+    0,
+    "Lando  VERSION  linux-x64\n\nUSAGE\n  lando <command> [flags]\n\nCOMMON\n  start    Start the current Lando app. (app:start)\n  stop     Stop the current Lando app. (app:stop)\n  restart  Restart the current app (stop + start). (app:restart)\n  rebuild  Rebuild artifacts and restart the current app. (app:rebuild)\n  destroy  Destroy the current Lando app and its data volumes, including databases. (app:destroy)\n  info     Print provider-neutral runtime info for the current app. (app:info)\n  check    Re-run the URL checks for the running app. (app:check)\n  logs     Stream logs from the current app. (app:logs)\n  exec     Run a command in a Lando service. (app:exec)\n  ssh      Open an interactive shell in a Lando service (alias of `exec --tty --interactive` with bash when present, otherwise sh). (app:ssh)\n  init     Generate a new Lando app. (apps:init)\n  list     List Lando apps applied across discovered providers on this host. (apps:list)\n  setup    Run host setup (provider, CA, router, shell integration). (meta:setup)\n  doctor   Run diagnostics for app config, host/provider setup, and plugin-contributed checks. (meta:doctor)\n\nMORE\n  lando help app             Config, remotes, share, includes\n  lando help apps            Poweroff and scratch apps\n  lando help meta            Config, setup, updates, and diagnostics\n  lando help plugin          Install and author plugins\n  lando help global          Host-level global app\n  lando help recipes         Bundled recipes\n  lando help scratch         Short-lived scratch apps.\n  lando help agent           Project-local agent skill packs for this app.\n  lando help checkpoint      Capture, inspect, and restore checkpoints of app data.\n  lando help snapshots       Inspect and clean up provider snapshot data.\n  lando help sources         Inspect and clean up the remote source cache.\n  lando help storage         Inspect, reset, and prune this app's data volumes.\n  lando help templates       Inspect project templates.\n  lando help worktree        Manage isolated Lando apps in linked Git worktrees.\n  lando help db              Bundled database import, export, snapshot, restore, and reset commands.\n  lando help github-actions  Offline GitHub Actions workflow inspection and planning for Lando.\n  lando help profile         The opinionated `lando` service base.\n  lando help schedule        Bundled per-service scheduled jobs for Lando.\n  lando help --all           Every command and alias\n  lando <command> --help\n",
+    ""
+  ],
+  "[\"version\", \"--renderer=bad\"]": [
+    2,
+    "",
+    "Unsupported renderer value \"bad\" from flag. Allowed: lando, json, plain, verbose.\n  ↳ Use --renderer=<value> where <value> is one of: lando, json, plain, verbose.\ncode: RendererSelectionError\ncommandId: cli:renderer-selection\nvalue: bad\nsource: flag\n"
+  ],
+  "[\"--renderer=bad\", \"--version\"]": [
+    2,
+    "",
+    "Unsupported renderer value \"bad\" from flag. Allowed: lando, json, plain, verbose.\n  ↳ Use --renderer=<value> where <value> is one of: lando, json, plain, verbose.\ncode: RendererSelectionError\ncommandId: cli:renderer-selection\nvalue: bad\nsource: flag\n"
+  ],
+  "[\"version\", \"--log-level=bad\"]": [
+    2,
+    "",
+    "Unsupported log level value \"bad\" from flag. Allowed: none, error, warn, info, debug, trace.\n  ↳ Use --log-level=<value> where <value> is one of: none, error, warn, info, debug, trace.\ncode: LogLevelSelectionError\ncommandId: cli:log-level-selection\nvalue: bad\nsource: flag\n"
+  ],
+  "[\"--log-level=bad\", \"--version\"]": [
+    2,
+    "",
+    "Unsupported log level value \"bad\" from flag. Allowed: none, error, warn, info, debug, trace.\n  ↳ Use --log-level=<value> where <value> is one of: none, error, warn, info, debug, trace.\ncode: LogLevelSelectionError\ncommandId: cli:log-level-selection\nvalue: bad\nsource: flag\n"
+  ],
+  "[\"version\", \"--color=bad\"]": [
+    2,
+    "",
+    "Unsupported color value \"bad\" from flag. Allowed: auto, always, never.\n  ↳ Use --color=<value> or LANDO_COLOR=<value> where <value> is one of: auto, always, never.\ncode: ColorSelectionError\ncommandId: cli:color-selection\nvalue: bad\nsource: flag\n"
+  ],
+  "[\"--color=bad\", \"--version\"]": [
+    2,
+    "",
+    "Unsupported color value \"bad\" from flag. Allowed: auto, always, never.\n  ↳ Use --color=<value> or LANDO_COLOR=<value> where <value> is one of: auto, always, never.\ncode: ColorSelectionError\ncommandId: cli:color-selection\nvalue: bad\nsource: flag\n"
+  ],
+  "[\"version\", \"--format=bad\"]": [
+    2,
+    "",
+    "Unsupported result format value \"bad\" from flag. Allowed: text, json, yaml, table, ndjson.\n  ↳ Use --format=<value> where <value> is one of: text, json, yaml, table, ndjson. Use --json or -j as a shortcut for --format=json.\ncode: RendererSelectionError\ncommandId: cli:format-selection\nvalue: bad\nsource: flag\n"
+  ],
+  "[\"--format=bad\", \"--version\"]": [
+    2,
+    "",
+    "Unsupported result format value \"bad\" from flag. Allowed: text, json, yaml, table, ndjson.\n  ↳ Use --format=<value> where <value> is one of: text, json, yaml, table, ndjson. Use --json or -j as a shortcut for --format=json.\ncode: RendererSelectionError\ncommandId: cli:format-selection\nvalue: bad\nsource: flag\n"
+  ]
+}

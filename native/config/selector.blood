@@ -15,11 +15,11 @@ priv fn selector_index(raw: str) -> Option<u64> {
 }
 
 priv fn segments(text: str) -> Option<Vec<Segment>> {
-    if text.is_empty() || text.len() > 512 { return .None }
+    if text.is_empty() || text.len() > 4096 { return .None }
     let parts = Vec.new<Segment>()
     let i = 0u64
     while i < text.len() {
-        if parts.len() >= 64 { return .None }
+        if parts.len() >= 512 { return .None }
         if text.byte(i) == '[' {
             i += 1
             let start = i
@@ -86,4 +86,22 @@ pub fn select_authored(doc: Document, root: u64, selector: str) -> Selection {
     if doc.indirect { return .Unknown }
     let .Some(parts) = segments(selector) else { return .Unknown }
     walk_selector(doc,root,parts)
+}
+
+pub fn select_json(value: std.json.Value, selector: str) -> Result<Option<std.json.Value>, ()> {
+    let .Some(parts) = segments(selector) else { return .Err(()) }
+    let current = value.clone()
+    for part in parts {
+        let next: Option<std.json.Value> = match part {
+            .Key(key) => (try current.get(key)).ok(),
+            .Index(index) => if current.is_array() { (try current.at(index)).ok() } else { .None },
+            .Bare(key) => if current.is_array() {
+                let .Some(index) = selector_index(key) else { return .Ok(.None) }
+                (try current.at(index)).ok()
+            } else { (try current.get(key)).ok() },
+        }
+        let .Some(found) = next else { return .Ok(.None) }
+        current = found
+    }
+    .Ok(.Some(current))
 }
