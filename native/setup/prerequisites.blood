@@ -1,0 +1,319 @@
+namespace setup
+
+const PROVIDER_OWNER: str = "@lando/provider-lando"
+const UIDMAP_ID: str = "provider-lando:install-uidmap"
+const SUBUIDS_ID: str = "provider-lando:add-subuids"
+const SUBGIDS_ID: str = "provider-lando:add-subgids"
+const UIDMAP_BY_HAND: str = "Install newuidmap and newgidmap using the host's trusted package manager (`sudo apt-get install uidmap` or `sudo dnf install shadow-utils`), then rerun `lando setup`."
+const SUBID_START: u64 = 100000
+const SUBID_COUNT: u64 = 65536
+const MAX_SAFE_INTEGER: u64 = 9007199254740991
+// Package installation may wait for other apt runs.
+const PREREQUISITE_TIMEOUT_NS: u64 = 1_800_000_000_000
+
+/// Where the managed runtime can keep its private directory, as doctor observes it.
+pub struct RuntimeBase { pub usable: bool, pub rejected: Vec<RejectedBase>, pub remedy: str }
+
+@derive(std.Json)
+pub struct RejectedBase { pub path: str, pub reason: str, @std.Json(omit_empty) pub mode: Option<str> = .None }
+
+@derive(std.Json)
+pub struct HostRelease { pub id: str, pub versionId: str }
+
+@derive(Copy, Eq)
+enum IdKind { User, Group }
+
+fn IdKind.file(kind: IdKind) -> str { if kind == .User { "/etc/subuid" } else { "/etc/subgid" } }
+
+struct SubordinateRange { kind: IdKind, user: str, start: u64, count: u64 }
+
+enum PrerequisiteKind { Uidmap, Range(SubordinateRange), Delegate { active: bool }, Linger { user: str, uid: u64 } }
+pub struct Prerequisite { priv kind: PrerequisiteKind, priv change: HostChange }
+
+pub fn Prerequisite.change(prerequisite: Prerequisite) -> HostChange { prerequisite.change.clone() }
+
+struct SubordinateEntry { user: str, start: u64, count: u64 }
+
+@derive(Copy, Eq)
+enum RangeVerdict { Ok, Missing, TooSmall, Overlap }
+
+fn plain_number(text: str) -> Option<u64> {
+    let value = text.trim()
+    if value.starts_with("+") { return .None }
+    let parsed = std.text.parse_u64(value) ?? return .None
+    if parsed <= MAX_SAFE_INTEGER { .Some(parsed) } else { .None }
+}
+
+fn parse_subordinate_ids(text: str) -> Vec<SubordinateEntry> {
+    let entries = Vec.new<SubordinateEntry>()
+    for line in text.split("\n") {
+        if line.trim().is_empty() || line.trim().starts_with("#") { continue }
+        let fields = line.trim().split(":")
+        if fields.len() != 3 || fields[0].trim().is_empty() { continue }
+        if plain_number(fields[1]) is .Some(start) && plain_number(fields[2]) is .Some(count) && start + count <= MAX_SAFE_INTEGER {
+            entries.push(SubordinateEntry { user: fields[0].trim().clone(), start, count })
+        }
+    }
+    entries
+}
+
+fn ranges_meet(start: u64, count: u64, other: SubordinateEntry) -> bool {
+    start < other.start + other.count && other.start < start + count
+}
+
+fn judge_ranges(entries: Vec<SubordinateEntry>, user: str) -> RangeVerdict {
+    let owned = entries.filter { entry => entry.user == user }
+    if owned.is_empty() { return .Missing }
+    if !owned.any({ entry => entry.count >= SUBID_COUNT }) { return .TooSmall }
+    for other in entries {
+        if other.user != user && owned.any({ entry => ranges_meet(entry.start, entry.count, other) }) { return .Overlap }
+    }
+    .Ok
+}
+
+fn next_subordinate_start(entries: Vec<SubordinateEntry>) -> u64 {
+    let start = SUBID_START
+    for entry in entries { start = std.num.max(start, entry.start + entry.count) }
+    start
+}
+
+fn read_subordinate_ids(kind: IdKind) -> Vec<SubordinateEntry> needs { std.sys.Fs } {
+    parse_subordinate_ids(read_text_optional(kind.file()) ?? "")
+}
+
+fn has_uidmap_tools() -> bool needs { std.sys.Fs, std.sys.Env } {
+    let dirs = host_value("PATH").split(":").filter { dir => !dir.is_empty() }
+    for tool in ["newuidmap", "newgidmap"] {
+        let found = false
+        for dir in dirs { if path_exists(std.path.join(dir, tool)) { found = true; break } }
+        if !found { return false }
+    }
+    true
+}
+
+fn parse_host_release(text: str) -> Option<HostRelease> {
+    let id: Option<str> = .None
+    let version: Option<str> = .None
+    for line in text.split("\n") {
+        let pair = std.text.split_once(line, "=") ?? continue
+        let value = pair.after.trim()
+        if value.starts_with("\"") || value.starts_with("'") { value = value[1..].clone() }
+        if value.ends_with("\"") || value.ends_with("'") { value = value[..value.len() - 1].clone() }
+        if pair.before == "ID" { id = .Some(value.clone()) }
+        if pair.before == "VERSION_ID" { version = .Some(value.clone()) }
+    }
+    if id is .Some(name) && version is .Some(number) { .Some(HostRelease { id: name, versionId: number }) } else { .None }
+}
+
+fn has_host_systemd() -> bool needs { std.sys.Fs } {
+    path_exists("/run/systemd/system") || (read_text_optional("/proc/1/comm") ?? "").trim() == "systemd"
+}
+
+fn account_name() -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if (try socket_proxy.effective_account()) is .Ok(user) { user } else { host_value("USER") }
+}
+
+fn uidmap_prerequisite(host: HostRelease) -> Prerequisite {
+    let details = Map.new<str, str>()
+    details.insert("distribution", host.id.clone())
+    details.insert("version", host.versionId.clone())
+    Prerequisite { kind: .Uidmap, change: HostChange {
+        id: UIDMAP_ID.clone(), owner: PROVIDER_OWNER.clone(), stage: "provider", summary: "Install the uidmap package",
+        reason: "Rootless Podman needs newuidmap and newgidmap before the managed runtime can start.",
+        requirement: "required", details, steps: [
+            ChangeStep { id: "update", summary: "Refresh apt package metadata", argv: ["/usr/bin/apt-get", "update"] },
+            ChangeStep { id: "install", summary: "Install uidmap",
+                argv: ["/usr/bin/apt-get", "install", "--yes", "--no-install-recommends", "uidmap"] },
+        ],
+        undo: undo_by_hand("uidmap is a shared system package. Remove it with `sudo apt-get remove uidmap` only if nothing else needs it."),
+    } }
+}
+
+fn range_prerequisite(range: SubordinateRange) -> Prerequisite {
+    let (noun, letter, flag, id) = match range.kind {
+        .User => ("user", "UID", "subuids", SUBUIDS_ID.clone()),
+        .Group => ("group", "GID", "subgids", SUBGIDS_ID.clone()),
+    }
+    let file = range.kind.file()
+    let span = "${range.start}-${range.start + range.count - 1}"
+    let details = Map.new<str, str>()
+    details.insert("file", file.clone())
+    details.insert("range", span.clone())
+    details.insert("user", range.user.clone())
+    Prerequisite { kind: .Range(range.clone()), change: HostChange {
+        id, owner: PROVIDER_OWNER.clone(), stage: "provider", summary: "Add subordinate $noun IDs $span for ${range.user}",
+        reason: "Rootless Podman needs a subordinate $letter range for your user in $file.",
+        requirement: "required", details,
+        steps: [ChangeStep { id: "add", summary: "Add $span to $file",
+            argv: ["/usr/sbin/usermod", "--add-$flag", span.clone(), range.user.clone()] }],
+        undo: undo_steps("Remove subordinate $noun IDs $span for ${range.user}", [
+            ChangeStep { id: "remove", summary: "Remove $span from $file",
+                argv: ["/usr/sbin/usermod", "--del-$flag", span, range.user.clone()] },
+        ]),
+    } }
+}
+
+/// Inspect the host read-only and propose what the managed runtime needs, in the order setup applies it.
+pub fn plan_prerequisites(paths: state.Paths, base: RuntimeBase) -> Result<Vec<Prerequisite>, Failure>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if !(paths.host is .Linux) { return .Ok([]) }
+    let host = parse_host_release(read_text_optional("/etc/os-release") ?? "")
+    let user = account_name()
+    let planned = Vec.new<Prerequisite>()
+    if !has_uidmap_tools() {
+        let supported = host is .Some(release) && (release.id == "ubuntu" || release.id == "debian")
+        if !supported {
+            return .Err(.UnsupportedHost { prerequisite: "uidmap-tools", host: host.clone(), remediation: UIDMAP_BY_HAND.clone(),
+                message: if host is .Some(release) { "Automatic uidmap provisioning is not supported on ${release.id}." }
+                    else { "Automatic uidmap provisioning requires a recognized Linux distribution." } })
+        }
+        if host is .Some(release) { planned.push(uidmap_prerequisite(release)) }
+    }
+    if !user.is_empty() {
+        for kind in [IdKind.User, IdKind.Group] {
+            let entries = read_subordinate_ids(kind)
+            if judge_ranges(entries, user) == .Missing {
+                planned.push(range_prerequisite(SubordinateRange { kind, user: user.clone(),
+                    start: next_subordinate_start(entries), count: SUBID_COUNT }))
+            }
+        }
+    }
+    for offer in plan_user_manager(host, user, base)? { planned.push(offer.clone()) }
+    .Ok(planned)
+}
+
+/// What still keeps rootless Podman from starting, in the order a user should fix it.
+pub fn check_prerequisites(base: RuntimeBase) -> Result<(), Failure> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let user = account_name()
+    let ranges = [judge_ranges(read_subordinate_ids(.User), user), judge_ranges(read_subordinate_ids(.Group), user)].to_vec()
+    let missing: Option<(str, str, str)> = if ranges.contains(.Missing) {
+        .Some(("subid", "Rootless Podman requires subordinate UID/GID ranges for your user.",
+            "Add a range for your user to /etc/subuid and /etc/subgid, e.g. `sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $$USER`, then rerun `lando setup`."))
+    } else if ranges.contains(.TooSmall) {
+        .Some(("subid-range", "Rootless Podman requires one contiguous subordinate UID/GID range with at least 65536 IDs.",
+            "Assign a single range of at least 65536 IDs, e.g. `sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $$USER`, then rerun `lando setup`."))
+    } else if ranges.contains(.Overlap) {
+        .Some(("subid-overlap", "Rootless Podman requires subordinate UID/GID ranges that do not overlap another user's allocation.",
+            "Inspect /etc/subuid and /etc/subgid, reassign a non-conflicting range for your user, then rerun `lando setup`."))
+    } else if !has_uidmap_tools() {
+        .Some(("uidmap-tools", "Rootless Podman requires the newuidmap/newgidmap helper binaries.",
+            "Install the uidmap tools (`sudo apt-get install uidmap` or `sudo dnf install shadow-utils`), then rerun `lando setup`."))
+    } else if !session_is_delegated(current_uid()?) {
+        .Some(("cgroups-v2-delegation", "Rootless Podman requires cgroups v2 controller delegation for your user session.",
+            if has_host_systemd() { "Enable systemd user cgroup delegation (create ${DELEGATE_FILE} with `Delegate=cpu cpuset io memory pids`), run `systemctl daemon-reload`, then rerun `lando setup`. Alternatively, run `lando setup --provider=docker`." }
+                else { NO_SYSTEMD_REMEDIATION.clone() }))
+    } else if !base.usable {
+        .Some(("xdg-runtime-dir", "Rootless Podman requires a private runtime directory base for your session.",
+            "${base.remedy} Then rerun `lando setup`."))
+    } else { .None }
+    let .Some((prerequisite, message, remediation)) = missing else { return .Ok(()) }
+    let candidates: Vec<RejectedBase> = if prerequisite == "xdg-runtime-dir" { base.rejected.clone() } else { [] }
+    .Err(.MissingPrerequisite { prerequisite, candidates, message, remediation })
+}
+
+struct StepFailure { message: str, remediation: str }
+
+fn prerequisite_failure(change: HostChange, text: StepFailure, step: Option<(str, StepExit)>) -> Failure {
+    .ChangeFailed { change: change.id.clone(), message: text.message.clone(), remediation: text.remediation.clone(),
+        step: step.clone() }
+}
+
+struct PrerequisiteRun { session: SudoSession, cancel: i32, changed: bool = false }
+
+fn run_step(mut run: PrerequisiteRun, change: HostChange, id: str, input: Option<str>, text: StepFailure,
+    owns_ticket: view std.cell.Cell<bool>) -> Result<(), Failure>
+    needs { std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Poll } {
+    let interrupted = StepFailure { message: "Interrupted during this change: ${change.summary}.", remediation: "Rerun `lando setup`." }
+    for step in change.steps {
+        if step.id != id { continue }
+        if host_change_cancelled(run.cancel) { return .Err(prerequisite_failure(change, interrupted, .None)) }
+        let command = elevated_command(run.session, step.argv, owns_ticket) ??
+            return .Err(.Privilege { purpose: run.session.purpose.clone(), denial: .LostCredentials })
+        if host_change_cancelled(run.cancel) { return .Err(prerequisite_failure(change, interrupted, .None)) }
+        let exit = run_elevated(command, input, PREREQUISITE_TIMEOUT_NS)
+        if exit.code != 0 { return .Err(prerequisite_failure(change, text, .Some((id.clone(), exit)))) }
+        run.changed = true
+        return .Ok(())
+    }
+    .Err(prerequisite_failure(change, text, .None))
+}
+
+/// `false` means the host already has the change.
+fn make_change(mut run: PrerequisiteRun, item: Prerequisite, owns_ticket: view std.cell.Cell<bool>) -> Result<bool, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Poll } {
+    let change = item.change
+    match item.kind {
+        .Uidmap => {
+            if has_uidmap_tools() { return .Ok(false) }
+            let remediation = "Resolve the apt-get failure, then rerun `lando setup`; or install uidmap yourself."
+            run_step(mut run, change, "update", .None,
+                StepFailure { message: "Failed to refresh apt-get package metadata.", remediation: remediation.clone() }, owns_ticket)?
+            run_step(mut run, change, "install", .None, StepFailure { message: "Failed to install uidmap.", remediation }, owns_ticket)?
+            if !has_uidmap_tools() {
+                return .Err(prerequisite_failure(change, StepFailure {
+                    message: "uidmap installation completed, but newuidmap/newgidmap remain unavailable.",
+                    remediation: "Verify /usr/bin/newuidmap and /usr/bin/newgidmap are executable, then rerun `lando setup`." }, .None))
+            }
+        },
+        .Range(range) => {
+            let file = range.kind.file()
+            let entries = read_subordinate_ids(range.kind)
+            if entries.any({ entry => entry.user == range.user }) { return .Ok(false) }
+            let step = change.steps[0]
+            let span = step.argv[2]
+            if entries.any({ entry => ranges_meet(range.start, range.count, entry) }) {
+                return .Err(.ChangeStale { change: change.id.clone(), reason: "$file gained a range that overlaps $span",
+                    message: "$file changed after setup planned $span, so Lando added nothing." })
+            }
+            run_step(mut run, change, "add", .None, StepFailure {
+                message: "Failed to add a subordinate ${if range.kind == .User { "UID" } else { "GID" }} range.",
+                remediation: "Add a range for your user to $file yourself, for example `sudo usermod ${step.argv[1]} $span ${range.user}`, then rerun `lando setup`." },
+                owns_ticket)?
+        },
+        .Delegate { active } => write_delegation(mut run, change, active, owns_ticket)?,
+        .Linger { user, uid } => return enable_lingering(mut run, change, user, uid, owns_ticket),
+    }
+    .Ok(true)
+}
+
+/// Record the change, make it, then settle the record: kept once any privileged step
+/// succeeded, restored to what it was otherwise.
+fn apply_prerequisite(paths: state.Paths, item: Prerequisite, mut run: PrerequisiteRun, owns_ticket: view std.cell.Cell<bool>)
+    -> Result<bool, Failure> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock,
+        std.sys.Random, std.sys.Poll, state.StateHost } {
+    let change = item.change
+    let bucket = state.host_change_receipts_bucket(paths)
+    let previous = receipt_entry(bucket, change.id)?
+    let receipt = HostReceipt { id: change.id.clone(), owner: change.owner.clone(), summary: change.summary.clone(),
+        phase: "applying", startedAt: iso_utc_now(), attempt: .Some(new_host_attempt()?), facts: change.details.clone(), undo: change.undo.clone() }
+    let begun = receipt_write(bucket, previous, receipt)?
+    run.changed = false
+    let made = make_change(mut run, item, owns_ticket)
+    if run.changed {
+        for step in change.steps {
+            if step.stdin is .Some(input) && input.sha256 is .Some(digest) { receipt.facts.insert("stdin.${step.id}.sha256", digest.clone()) }
+        }
+        receipt.phase = "applied"
+        receipt.appliedAt = .Some(iso_utc_now())
+        receipt.attempt = .None
+        let settled = receipt_write(bucket, .Some(begun), receipt)
+        if made.is_ok() && settled is .Err(error) { return .Err(error) }
+    } else {
+        let dropped = receipt_replace(bucket, change.id, .Some(begun), previous)
+        if made.is_ok() && dropped is .Err(error) { return .Err(error) }
+    }
+    made
+}
+
+/// Make the approved changes; each row reports one of them.
+pub fn install_prerequisites(paths: state.Paths, approved: Vec<Prerequisite>, session: SudoSession,
+    owns_ticket: view std.cell.Cell<bool>, cancel: i32) -> Result<Vec<str>, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Poll, state.StateHost } {
+    let rows = Vec.new<str>()
+    let run = PrerequisiteRun { session: session.clone(), cancel }
+    for item in approved {
+        let applied = apply_prerequisite(paths, item, mut run, owns_ticket)?
+        rows.push("{\"id\":${std.json.encode(item.change.id)},\"outcome\":\"${if applied { "applied" } else { "already-satisfied" }}\"}")
+    }
+    .Ok(rows)
+}
