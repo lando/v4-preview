@@ -9,7 +9,7 @@ neither a TS compiler nor a package manager ships in Lando.
 
 | Model | Cost and author experience | Authority and portability |
 | --- | --- | --- |
-| Embedded QuickJS in a worker (chosen) | Static engine plus one re-exec on command use, no VM on discovery or planning. Familiar JS, ordinary tests for pure functions, bounded diagnostics rather than a live debugger. | No OS bindings, no module loader, host defines every input. Linux x64 already has seccomp, pidfd and process limits. Refuse execution elsewhere until equivalent supervision exists. |
+| Embedded QuickJS in a worker (chosen) | Static engine plus one re-exec per command step, worker resolver or worker subscriber. Discovery and declarative planning use no VM. | No OS bindings or module loader. Linux x64 has seccomp, pidfd and process limits. Refuse execution elsewhere until equivalent supervision exists. |
 | WASM component without WASI | New engine, bindings and component toolchain. Good fuel and memory model, but TS authors would usually ship a JS runtime too. Debugging spans two toolchains. | Explicit imports and portable memory isolation are attractive. Still need a process boundary and native-work time limits for each host. |
 | Arbitrary executable over pipes | Small CLI, potentially large per-architecture downloads, interpreter startup and dependency drift. Best language choice and native debugging. | Pipes alone do not remove ambient access. The loader itself would require filesystem policy before the first instruction. Linux namespaces, a macOS sandbox and Windows restricted tokens / jobs all need separate qualification. |
 
@@ -33,7 +33,7 @@ duplicate IDs, unsupported APIs and nonempty capabilities are errors.
 ```json
 {
   "api": 3, "name": "@garden/tools", "version": "1.0.0", "capabilities": [],
-  "serviceTypes": [{"id":"garden","base":"l337","artifacts":{"default":"nginx:alpine"},"port":80}],
+  "serviceTypes": [{"id":"garden","base":"l337","artifacts":{"default":"nginx:alpine"},"port":80,"resolution":{}}],
   "commands": [{"id":"garden:greet","summary":"Greet a visitor."}],
   "entry": "index.js"
 }
@@ -41,11 +41,15 @@ duplicate IDs, unsupported APIs and nonempty capabilities are errors.
 
 Service types are family contributions. `base`, optional built-in `extends`,
 versions and artifacts, image identity, planned port, project file requests
-and a resolution feed the planner. That resolution carries normalized
-defaults, service feature references, peer facts, tooling and launchers,
-log sources and certificate intent. A worker resolver gets the supplied
-config, service, app, data name, host facts and only authorized declared
-files. Its result passes the same resolution decoder as a literal. Planner
+and a resolution feed the planner. Specify either `resolution` or `worker: true`.
+Both produce a `TypeResolution`: optional `defaults` (one `DraftEdit`)
+and `features` (IDs from this package's `serviceFeatures`). Edits can set
+process, environment, endpoints, storage, app mount, build steps, probes,
+dependencies, tooling and launchers. They can refine a parent connection
+or copy its typed password into an environment field, not read its value.
+There are no guest fields for peer facts, log sources or certificate intent.
+A worker resolver gets redacted service config, service name, app name,
+data name, host facts and only authorized declared files. Planner
 validation and lowering are never guest operations. Reject unsupported
 edits before emitting a partial plan. Service and app features have numeric
 priority and ordered edits; app selectors choose siblings. Substitutions
@@ -66,8 +70,7 @@ after eight steps. Author tests have no broker authority. Subscribers
 select events by family and optionally command. Only a redacted event
 projection goes to the worker, never command arguments, output or errors.
 No guest OS callbacks, secret resolution, stdio, async jobs, arbitrary paths
-or environment. A
-directory or a tar/tar.gz (including npm's `package/` wrapper) is transport,
+or environment. A directory or a tar/tar.gz (including npm's `package/` wrapper) is transport,
 not executable input. Only the two contract files constitute the plugin.
 
 ## Admission, not replay
@@ -92,8 +95,12 @@ versions and digests. No code, service defaults, file requests or callbacks.
 Neither `--trust-project`, a name wildcard, a serialized proposal, a challenge
 nor the old `plugin-trust.yml` authoring-root list can authorize execution.
 
-`ServiceTypeSource` projects only admitted families from the invocation's
-selected snapshot into the planner. No JSON decoder for authority. A command
+`sdk_planning.resolve(plugins, request, redactor)` takes the invocation's
+`sdk.Plugins` and a `planner.PlanRequest` including `raw_document`. It
+provides `planner.DraftSource` to `planner.resolve_with_drafts`, composes
+service features by priority (native first on ties), then applies sibling
+edits before route selection. The admitted plan must also round-trip through
+the plan codec. There is no JSON decoder for authority. A command
 result is display data, never a plan input. Rebuild the snapshot per plan; a future
 plan cache must include the selection, consent and input facts or replan.
 Approval for applying a plan, using a provider, reading project files or
