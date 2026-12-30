@@ -96,7 +96,8 @@ test "wrong-name certificate pair is reissued on apply" {
         let _ = apply_routes(paths.clone(), Option.Some(ca), [simple_route("app.alpha.lndo.site")?], owner.clone())?
         let replaced = std.sys.Fs.read_text(certs.0.clone())?
         let replaced_key = std.sys.Fs.read_text(certs.1.clone())?
-        assert certificate_pair_is_current(CertificateMaterial { certificate: replaced.clone(), private_key: replaced_key }, ["app.alpha.lndo.site"], now, LEAF_RENEWAL_MARGIN_MS, Option.Some(root_pem.clone()))
+        let observed = std.sys.Clock.wall().ns / 1000000
+        assert certificate_pair_is_current(CertificateMaterial { certificate: replaced.clone(), private_key: replaced_key }, ["app.alpha.lndo.site"], observed, LEAF_RENEWAL_MARGIN_MS, Option.Some(root_pem.clone()))
         assert replaced != other.0.certificate
     }
 }
