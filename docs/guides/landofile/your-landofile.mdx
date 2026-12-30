@@ -482,7 +482,7 @@ Run `lando app:config:lint` to check directive placement before you start the ap
 
 ## Set, unset, and edit from the CLI
 
-`lando app:config set`, `unset`, and `edit` change `.lando.yml`, the canonical layer. They don't touch the merged result. `set` and `unset` refuse a TypeScript or templated file; `edit` opens a templated `.lando.yml` as you wrote it. To have `set` or `unset` change `.lando.local.yml` instead, see [Write to `.lando.local.yml`](#write-to-landolocalyml). The file keeps its permissions, so a Landofile only you can read stays that way. Reach for them when you want one key changed and validated from a script or a shell, without opening the file.
+`lando app:config set`, `unset`, and `edit` change `.lando.yml`, the canonical layer. They don't touch the merged result. `set` and `unset` refuse a TypeScript or templated file; `edit` opens a templated `.lando.yml` as you wrote it. To have `set` or `unset` change `.lando.local.yml` instead, see [Write to `.lando.local.yml`](#write-to-landolocalyml). To apply a plugin-recommended change, see [Apply a recommended Landofile upgrade](./config-upgrade.mdx). The file keeps its permissions, so a Landofile only you can read stays that way. Reach for them when you want one key changed and validated from a script or a shell, without opening the file.
 
 ```sh
 lando app:config set services.web.port 4000

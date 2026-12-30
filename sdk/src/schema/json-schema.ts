@@ -45,6 +45,7 @@ import {
 import { CommandWarningCode } from "./command-warning-codes.ts";
 import { GlobalConfig, TelemetryConfig } from "./config.ts";
 import { ConfigLintResult } from "./config-lint.ts";
+import { ConfigUpgrade, ConfigUpgradeCommandResult } from "./config-upgrade.ts";
 import { CreateResult } from "./create-result.ts";
 import { DataRootResource, DataRootResourceRemoval } from "./data-root-resource.ts";
 import { DeprecationNotice, DeprecationNoticeJsonShape, getSchemaDeprecation } from "./deprecation.ts";
@@ -253,6 +254,8 @@ const rawPublicSchemaRegistry = schemaRegistry({
   RemoteTestResult,
   RemoteEnvironment,
   ConfigLintResult,
+  ConfigUpgrade,
+  ConfigUpgradeCommandResult,
 });
 
 const titleFromSchemaName = (schemaName: string): string =>

@@ -1335,6 +1335,10 @@ for (const format of ["json", "yaml"] as const) {
   </Scenario>
 </Guide>
 
+## Recommend a Landofile upgrade
+
+Export a `configUpgrades` array on the plugin module next to `doctorChecks`. Entries are data only: core lists, documents, and applies them without running plugin code. Duplicate ids across loaded plugins fail plugin load. See [Apply a recommended Landofile upgrade](../landofile/config-upgrade.mdx).
+
 ## Next
 
 - [Test and build a plugin](./test-and-build-plugin.mdx)

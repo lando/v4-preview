@@ -25,6 +25,7 @@ const EXPECTED_DEFAULT_ALLOWLIST = [
   "app:config:describe",
   "app:config:get",
   "app:config:lint",
+  "app:config:upgrade",
   "app:config:view",
   "app:exec",
   "app:info",

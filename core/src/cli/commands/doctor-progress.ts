@@ -30,6 +30,7 @@ export const DOCTOR_SECTION_LABELS = {
   "app-version-constraints": "App version constraints",
   deprecations: "Deprecations",
   "app-config": "App config",
+  "config-upgrades": "Config upgrades",
 } as const satisfies Record<DoctorSectionId, string>;
 
 export interface DoctorSectionOutcome {

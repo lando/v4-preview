@@ -43,6 +43,29 @@ describe("makePluginCapabilityIndex", () => {
     }
   });
 
+  test("rejects duplicate configUpgrades ids across modules", () => {
+    const upgrade = {
+      id: "fixture.shared",
+      reason: "shared",
+      changes: [{ op: "set" as const, path: "environment.FOO", value: "1" }],
+      rebuild: false,
+    };
+    const makeModule = (name: string): LandoPluginModule => ({
+      name,
+      manifest: Schema.decodeSync(PluginManifest)({ name, version: "1.0.0", api: 4 }),
+      configUpgrades: [upgrade],
+    });
+
+    const result = makePluginCapabilityIndex([makeModule("@lando/first"), makeModule("@lando/second")]);
+
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isFailure(result) && result.failure instanceof PluginDescriptorMismatchError) {
+      expect(result.failure.kind).toBe("configUpgrades");
+      expect(result.failure.pluginName).toBe("@lando/second");
+      expect(result.failure.provided).toEqual(["fixture.shared"]);
+    }
+  });
+
   test("rejects duplicate contribution ids across modules", () => {
     // Given: two modules declaring and providing the same subscriber id.
     const modules = [

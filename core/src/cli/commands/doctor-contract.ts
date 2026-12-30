@@ -39,6 +39,7 @@ export const DOCTOR_SECTION_IDS = [
   "app-version-constraints",
   "deprecations",
   "app-config",
+  "config-upgrades",
 ] as const;
 
 export const DOCTOR_SELF_CHECK_NAME = "doctor-self";

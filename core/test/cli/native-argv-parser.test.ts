@@ -463,6 +463,10 @@ describe("native argv parser seam", () => {
       "--dry-run",
       "--yes",
     ]);
+    expect(normalizeCompiledCommandArgv(["app", "config", "upgrade", "fixture.example-env"])).toEqual([
+      "app:config:upgrade",
+      "fixture.example-env",
+    ]);
     expect(normalizeCompiledCommandArgv(["meta", "global", "restart"])).toEqual(["meta:global:restart"]);
     expect(normalizeCompiledCommandArgv(["global", "rebuild"])).toEqual(["global:rebuild"]);
     expect(normalizeCompiledCommandArgv(["meta", "global", "rebuild"])).toEqual(["meta:global:rebuild"]);

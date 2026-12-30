@@ -187,6 +187,15 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     ],
   },
   {
+    feature: "cli-config-upgrade",
+    guide: "docs/guides/landofile/config-upgrade.mdx",
+    sources: [
+      "core/src/cli/commands/app-config-upgrade.ts",
+      "core/src/cli/commands/config-upgrade-notice.ts",
+      "core/src/cli/commands/doctor-config-upgrades.ts",
+    ],
+  },
+  {
     feature: "cli-confirmation",
     guide: "docs/guides/cli/interactive-prompts.mdx",
     sources: [

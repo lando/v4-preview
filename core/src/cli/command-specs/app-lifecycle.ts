@@ -27,6 +27,7 @@ import {
   renderPlainAppCacheRefreshResult,
 } from "../commands/app-cache-refresh";
 import { buildCheckSummary, renderPlainCheckAppResult } from "../commands/check";
+import { maybePublishConfigUpgradeNotice } from "../commands/config-upgrade-notice";
 import { renderInfoAppResult } from "../commands/info-render";
 import {
   type OpenAppResult,
@@ -121,9 +122,11 @@ export const startSpec = {
     return error === undefined ? Effect.succeed(input) : Effect.fail(error);
   },
   run: Effect.fnUntraced(function* (input: unknown) {
-    return isPreview(input)
-      ? yield* previewAppChanges({ operation: "start", ...startOptionsFromInput(input) })
-      : yield* runStartCommand(input);
+    if (isPreview(input))
+      return yield* previewAppChanges({ operation: "start", ...startOptionsFromInput(input) });
+    const result = yield* runStartCommand(input);
+    yield* maybePublishConfigUpgradeNotice(input).pipe(Effect.ignore);
+    return result;
   }),
   prepareExecution: prepareWebStart(runStartCommand),
   render: (result) =>

@@ -23,6 +23,7 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { readJsonFrame } from "@lando/state-store/read-json";
 import { DateTime, Effect, Option, Predicate } from "effect";
 import { appToolingCompilationCachePath } from "../cache/paths.ts";
+import { forgetConfigUpgradeApp } from "../config-upgrade/state.ts";
 import { PLUGIN_COMMAND_INPUTS_NAMESPACE } from "../plugins/plugin-package-root.ts";
 import { BuildOwner } from "../services/build-owner.ts";
 import { makeBuildTranscriptAppDir } from "../services/build-transcript.ts";
@@ -216,6 +217,7 @@ const retireFolderRecords = Effect.fnUntraced(function* (
     ...(yield* retirePluginCommandInputs(paths, root)),
     ...(yield* retireManagedFiles(paths, root)),
   ];
+  yield* forgetConfigUpgradeApp(root);
   for (const kind of RUN_DIRECTORY_KINDS)
     results.push(...(yield* retireRunDirectories(paths, root, kind, reportedRunDirectories)));
   // Last, and only once nothing else is left: its command cache is how `apps:gc` finds a deleted app.

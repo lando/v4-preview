@@ -20,7 +20,7 @@ Doctor checks the provider setup persisted, or the one `LANDO_PROVIDER` names fo
 
 ## Read the report
 
-Doctor runs one section at a time under the same live task list `lando start` paints, with one row per section: `provider`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, and `debugger-host`. `--app` adds `app-listeners`, `database-credentials`, `unused-volumes`, `app-version-constraints`, and `app-config` rows, and `--deprecations` adds a `deprecations` row. A row closes with `✓` for a clean section, `!` when it passed with warnings, and `✗` when a check failed or doctor could not run the section. A section where doctor inspected nothing closes as skipped.
+Doctor runs one section at a time under the same live task list `lando start` paints, with one row per section: `provider`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, and `debugger-host`. `--app` adds `app-listeners`, `database-credentials`, `unused-volumes`, `app-version-constraints`, `app-config`, and `config-upgrades` rows, and `--deprecations` adds a `deprecations` row. A row closes with `✓` for a clean section, `!` when it passed with warnings, and `✗` when a check failed or doctor could not run the section. A section where doctor inspected nothing closes as skipped.
 
 The terminal report starts with the Lando version. When doctor checks a provider, the header shows its ID, version, kind, how Lando selected it, and the runtime status. If another setting names a different provider, the header shows that setting too. Use `--all` to see every selection input.
 
@@ -50,7 +50,7 @@ To run specific sections, repeat `--section`:
 lando doctor --section mcp --section filesystem-watch --format=json
 ```
 
-Sections run in report order. Selecting `app-config`, `app-listeners`, `database-credentials`, `unused-volumes`,
+Sections run in report order. Selecting `app-config`, `config-upgrades`, `app-listeners`, `database-credentials`, `unused-volumes`,
 `app-version-constraints`, or `deprecations` enables it without `--app` or
 `--deprecations`. Unselected sections have no progress row, finding, or skipped
 entry. Doctor always checks global config and includes it in structured output.
@@ -682,7 +682,7 @@ Each check has a `section`, a `name`, a `status` (`pass`, `warn`, or `fail`), a 
 
 Repeatable findings have a `subject`, such as an app root, journal path, or container name. Grouped text rows show up to three subjects and the number remaining, falling back to finding names when subjects are absent. Text shows the first three items of each context array unless you use `--all`, `--status`, or `--limit`, which print every record in full; it never splits scalar strings at commas. JSON and YAML preserve full arrays.
 
-The `section` is one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `template-consents`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, or `app-config`. To read one section, filter on it:
+The `section` is one of `global-config`, `provider`, `app-listeners`, `database-credentials`, `unused-volumes`, `certificate-authority`, `network-trust`, `subsystems`, `global-app`, `mcp`, `accelerated-starts`, `lando-roots`, `state-compatibility`, `template-consents`, `missing-app-roots`, `orphaned-volume-snapshots`, `legacy-snapshot-catalogs`, `filesystem-watch`, `debugger-host`, `app-version-constraints`, `deprecations`, `app-config`, or `config-upgrades`. To read one section, filter on it:
 
 ```sh
 lando doctor --format=json | jq '.result.checks[] | select(.section == "subsystems")'
@@ -690,6 +690,8 @@ lando doctor --format=json | jq '.result.summary'
 ```
 
 With `--app`, the `app-config` section holds one check per Landofile lint violation. The check's `name` is the rule id and its `details` is the violation. Doctor reuses `lando app:config:lint`, including the path that keeps resolve-stage findings next to isolable local load failures, so the same Landofile never disagrees between the two commands. A clean Landofile yields a single passing `app-config-lint` check.
+
+The `config-upgrades` section reads the same recommended Landofile upgrades as `lando app:config:upgrade`. Pending and conflicting ids are warnings with the apply command. Dismissed upgrades pass. See [Apply a recommended Landofile upgrade](../landofile/config-upgrade.mdx).
 
 Lint omissions appear in `result.skipped` under `section: app-config`, not as failed checks. The `check` names the stage and, when known, the effective path. Run `lando app:config:lint --format=json` for the structured omission reason and authored source.
 

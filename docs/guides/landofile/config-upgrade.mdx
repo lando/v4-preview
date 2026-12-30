@@ -1,0 +1,108 @@
+---
+id: config-upgrade
+provider: test
+platforms: [darwin, linux, win32]
+timeout: 60000
+tags: [docs, landofile, config, upgrade]
+---
+
+# Apply a recommended Landofile upgrade
+
+Plugins can recommend a Landofile change. From the app directory, list the ones that still match:
+
+```sh
+lando app:config:upgrade
+```
+
+Each row names the upgrade, why it exists, which services it would change, and the exact command that applies it. JSON is the same list under `result.upgrades`.
+
+```sh
+lando app:config:upgrade --format=json
+```
+
+This repository ships the command and the plugin API. Bundled plugins do not register an upgrade yet, so a typical app prints:
+
+```text
+No recommended Landofile upgrades.
+```
+
+## Apply one upgrade
+
+Pass the id from the listing. Lando writes `.lando.yml` by default, fills only absent values, and leaves a different value you already wrote alone. One upgrade runs per command. There is no `--all`.
+
+```sh
+lando app:config:upgrade fixture.example-env
+```
+
+`--dry-run` prints what would change and writes nothing. `--local` writes `.lando.local.yml` instead. If a higher layer already has that key, the command refuses before writing and names the file. It never edits dist, upstream, or included files. For `.lando.ts`, a templated Landofile, or YAML anchors and merge keys, it keeps the existing refusal and prints the YAML snippet to add by hand.
+
+When the upgrade sets `rebuild: true`, a successful write ends with `Run lando rebuild to use it.`
+
+Applying an upgrade that already matches the file succeeds and reports no change.
+
+## Hide the start notice
+
+The first interactive `lando start` for an app prints one combined notice on stderr. It names each pending upgrade, the apply command, and how to hide it. JSON, YAML, MCP, CI, and a non-TTY run skip that notice and do not count as showing it.
+
+Hide one notice without changing the Landofile:
+
+```sh
+lando app:config:upgrade fixture.example-env --dismiss
+```
+
+The upgrade stays in the listing and you can still apply it. Dismissal is per user and per app. An applied upgrade drops out of the listing because the config no longer matches. Removing the key later does not bring the notice back.
+
+`lando doctor --app` has a `config-upgrades` section that reads the same list. MCP can list upgrades. Apply and dismiss stay on the host CLI.
+
+## Register an upgrade in a plugin
+
+Put a `configUpgrades` array on the plugin module next to `doctorChecks`. Entries are data only. Core never runs plugin code to list, document, or apply them. Duplicate ids across loaded plugins fail plugin load.
+
+```ts
+configUpgrades: [
+  {
+    id: "service-lando.example",
+    reason: "Why the user should apply this change.",
+    docsUrl: "https://docs.example/upgrade",
+    appliesTo: {
+      recipes: ["lamp"],
+      serviceTypes: ["php"],
+      versions: ["8.3"],
+      fields: { "environment.EXAMPLE": { absent: true } },
+      image: "stock",
+    },
+    changes: [{ op: "set", path: "environment.EXAMPLE", value: "1" }],
+    rebuild: true,
+  },
+],
+```
+
+`appliesTo` is optional. Paths in `changes` are relative to each matched service. `op` is `set`, `unset`, or `append`. Two upgrades that write different values at the same service path are both listed as `conflicting`. Identical writes are listed once.
+
+<Guide>
+  <Scenario id="list-empty" render>
+    <Step name="list-recommended-upgrades">
+      <UseFixture name="demo" />
+      <Run command="lando app:config:upgrade" />
+      <Verify command="lando app:config:upgrade --format=json" expect={{ stdout: { regex: "\"upgrades\":\\s*\\[\\s*\\]" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="unknown-id" render={false} reason="An unknown upgrade id fails closed and names the listing command">
+    <Step name="apply-missing">
+      <UseFixture name="demo" />
+      <Verify command="lando app:config:upgrade missing.upgrade --format=json" expectExit={1} expect={{ stdout: { regex: "ConfigUpgradeNotFoundError" } }} />
+    </Step>
+  </Scenario>
+  <Scenario id="dismiss-requires-id" render={false} reason="--dismiss without an id is a usage error">
+    <Step name="dismiss-without-id">
+      <UseFixture name="demo" />
+      <Verify command="lando app:config:upgrade --dismiss" expectExit={2} />
+    </Step>
+  </Scenario>
+  <Scenario id="doctor-section" render={false} reason="Doctor --app includes the config-upgrades section">
+    <Step name="doctor-config-upgrades">
+      <UseFixture name="demo" />
+      <Verify command="lando doctor --app --section config-upgrades --format=json" expect={{ stdout: { regex: "\"section\":\\s*\"config-upgrades\"" } }} />
+    </Step>
+  </Scenario>
+</Guide>

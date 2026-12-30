@@ -37,6 +37,7 @@ import { renderAppConfigExplainResult } from "../../src/cli/commands/app-config-
 import { renderConfigLintResult } from "../../src/cli/commands/app-config-lint.ts";
 import { renderAppConfigMigrateResult } from "../../src/cli/commands/app-config-migrate-output.ts";
 import { renderConfigTranslateResult } from "../../src/cli/commands/app-config-translate-output.ts";
+import { renderConfigUpgradeResult } from "../../src/cli/commands/app-config-upgrade.ts";
 import { renderIncludesUpdateResult } from "../../src/cli/commands/app-includes-update.ts";
 import { renderIncludesVerifyResult } from "../../src/cli/commands/app-includes-verify.ts";
 import { renderAppsGcReport } from "../../src/cli/commands/apps-gc.ts";
@@ -628,6 +629,25 @@ const surfaces: ReadonlyArray<{
           noMutation: "already-current",
           edges: [],
           next: "",
+        },
+        ctx,
+      ),
+  },
+  {
+    name: "app:config:upgrade",
+    render: (ctx) =>
+      renderConfigUpgradeResult(
+        {
+          upgrades: [
+            {
+              id: "fixture.example-env",
+              reason: "Set a fixture environment key on matching PHP 8.3 services.",
+              rebuild: true,
+              services: ["web"],
+              status: "pending",
+              command: "lando app:config:upgrade fixture.example-env",
+            },
+          ],
         },
         ctx,
       ),
