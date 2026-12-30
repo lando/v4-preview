@@ -1,0 +1,89 @@
+namespace setup
+
+@derive(Copy)
+pub enum DirectoryPrivacy { OwnerOnly, RemoveOtherWriters }
+
+pub struct DirectoryPrivacyTarget {
+    priv path: str,
+    priv uid: u32,
+    priv device: u64,
+    priv inode: u64,
+    priv mode: u32,
+    priv policy: DirectoryPrivacy,
+}
+
+pub enum DirectoryRepair { Recovered, Skipped, Failed(str) }
+
+pub fn plan_directory_privacy(path: str, policy: DirectoryPrivacy, uid: u32) -> Option<DirectoryPrivacyTarget>
+    needs { std.sys.Fs, std.os.Libc } {
+    if !std.os.linux() || !path.starts_with("/") || path == "/" ||
+        (try std.sys.Fs.resolve(path)) != .Ok(path.clone()) { return .None }
+    let .Ok(stat) = try std.os.lstat_bytes(path) else { return .None }
+    let mode = std.sys.stat_mode(stat).to_u32()
+    if mode & 0o170000 != 0o040000 || std.sys.stat_uid(stat) != uid { return .None }
+    let parent = std.path.parent(path) ?? return .None
+    let current = parent.clone()
+    loop {
+        let .Ok(folder) = try std.os.lstat_bytes(current) else { return .None }
+        let owner = std.sys.stat_uid(folder)
+        let mode = std.sys.stat_mode(folder).to_u32()
+        if mode & 0o170000 != 0o040000 || (owner != 0 && owner != uid) ||
+            (mode & 0o022 != 0 && !(owner == 0 && mode & 0o1000 != 0)) { return .None }
+        if current == "/" { break }
+        current = std.path.parent(current) ?? return .None
+    }
+    .Some(DirectoryPrivacyTarget {
+        path: path.clone(), uid, device: std.sys.stat_dev(stat), inode: std.sys.stat_ino(stat), mode, policy,
+    })
+}
+
+pub fn repair_directory_privacy(target: DirectoryPrivacyTarget, terminal: bool) -> DirectoryRepair
+    needs { std.sys.Fs, std.sys.Stdio, std.os.Libc } {
+    if !terminal { return .Skipped }
+    if !approve_host_prompt("Make ${target.path} private? ") { return .Failed("Approval was declined.") }
+    let .Some(current) = plan_directory_privacy(target.path, target.policy, target.uid) else {
+        return .Failed("The directory changed after approval.")
+    }
+    if current.device != target.device || current.inode != target.inode || current.mode != target.mode {
+        return .Failed("The directory changed after approval.")
+    }
+    let .Ok(fd) = try std.os.DirFd.open_dir_nofollow(target.path) else { return .Failed("The directory could not be opened.") }
+    defer std.os.DirFd.close_quiet(move fd)
+    let .Ok(stat) = try std.os.DirFd.fstatat(fd, ".", 0) else { return .Failed("The directory identity could not be checked.") }
+    if std.sys.stat_dev(stat) != target.device || std.sys.stat_ino(stat) != target.inode ||
+        std.sys.stat_uid(stat) != target.uid || std.sys.stat_mode(stat).to_u32() != target.mode {
+        return .Failed("The directory changed after approval.")
+    }
+    let mode = match target.policy {
+        .OwnerOnly => 0o700u32,
+        .RemoveOtherWriters => target.mode & 0o7755,
+    }
+    if (try std.os.fchmod(fd.raw_fd(), mode)).is_err() { return .Failed("The directory's permissions could not be tightened.") }
+    .Recovered
+}
+
+pub fn repair_root_ownership(targets: Vec<state.OwnershipTarget>, terminal: bool) -> DirectoryRepair
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    if !terminal { return .Skipped }
+    let names = targets.map { target => std.json.encode(target.path) }
+    if !approve_host_prompt("Give these root-owned Lando paths back to your account?\n${std.text.join(names, "\n")}\n") {
+        return .Failed("Approval was declined.")
+    }
+    let .Ok(program) = try std.sys.Process.self_path() else { return .Failed("The repair executable could not be located.") }
+    let owns_ticket = std.cell.Cell.new(false)
+    let allowance = require_sudo(RouterInteraction { yes: false, terminal }, "return ownership of Lando's files", owns_ticket)
+    let session = match allowance {
+        .Ok(session) => session.clone(),
+        .Err(error) => return .Failed(error.message()),
+    }
+    defer close_setup_privilege(.Some(session.clone()), owns_ticket)
+    for target in targets {
+        let command: Vec<str> = [program.clone(), "__internal:repair-root-ownership", std.json.encode(target)]
+        let .Some(args) = checked_sudo_args(session, command, owns_ticket) else { return .Failed("The approved sudo session was lost.") }
+        let .Some(output) = run_capture(session.program, args, 7_000_000_000) else { return .Failed("The root ownership repair could not run.") }
+        if !(output.status is .Code { code: 0 }) {
+            return .Failed("The ownership repair could not finish for ${std.json.encode(target.path)}.")
+        }
+    }
+    .Recovered
+}

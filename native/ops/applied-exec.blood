@@ -1,0 +1,86 @@
+namespace ops
+
+pub service ActivationHooks {
+    fn before_apply(desired: plan.AppPlan) fails { Failure };
+    fn after_start(desired: plan.AppPlan, applied: AppliedSession) fails { Failure };
+}
+
+pub struct AppliedSession {
+    priv engine: provider_runtime.CheckedEngine
+    priv provider: str
+    priv lock: state.AppMutation
+    priv cancel: provider_runtime.CancelToken
+}
+
+pub fn with_applied(request: Request, use: (AppliedSession) -> ())
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost }
+    fails { Failure } {
+    require_supported_host("app:exec", false)?
+    let paths = installation()?
+    let root = app_root(request.cwd)?
+    let record = match try provider_runtime.resolve_applied_plan(paths, root, .None, .Exact) {
+        .Ok(.Some(found)) => found,
+        .Ok(.None) => fail .Tooling { message: "No applied app was found.", remediation: "Start this app first." },
+        .Err(error) => fail provider_failure(error, "inspect"),
+    }
+    if record_root(record) != root {
+        fail .NotPorted { command: "app:exec", feature: "A different app root" }
+    }
+    let engine = connect_engine(provider_runtime.EngineSelection {
+        paths: paths.clone(), core_version: request.version.clone(), placement: .Recorded { plan: record.clone() },
+    }, request.cancel)?
+    let app = state.AppRef { id: record.id.clone(), root, kind: "user", name: record.name.clone() }
+    mutate_app(paths, app, { lock => use(AppliedSession { engine: engine.clone(),
+        provider: record.provider.clone(), lock: lock.clone(), cancel: request.cancel }) })?
+}
+
+pub struct AppliedCommand {
+    pub service: str
+    pub argv: Vec<str>
+    pub user: Option<str>
+    pub dir: Option<str>
+    pub deadline_ms: u64
+}
+
+priv fn refused_action() -> Failure {
+    .Tooling { message: "This action does not match an approved running service.",
+        remediation: "Check the applied app and the action approval." }
+}
+
+pub fn AppliedSession.exec_target(session: AppliedSession, service: str, deadline_ms: u64)
+    -> (plan.AppliedAppPlan, provider_runtime.OwnedContainer)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll,
+        engineapi.UnixConnector, state.StateHost } fails { Failure } {
+    let record = match try provider_runtime.read_applied_plan(session.lock.installation(), session.provider, session.lock.app.id) {
+        .Ok(.Some(value)) => value,
+        .Ok(.None) => fail refused_action(),
+        .Err(error) => fail provider_failure(error, "inspect"),
+    }
+    let cancel = provider_runtime.CancelToken { cancel_fd: session.cancel.cancel_fd, deadline_ms }
+    let target = verified(session.engine, session.lock, record, cancel)?
+    let owned = provider_runtime.verified_exec_target(session.engine, session.lock, target, service, cancel) catch {
+        error => fail provider_failure(error, "inspect"),
+    }
+    (record, owned)
+}
+
+pub fn AppliedSession.execute(session: AppliedSession, command: AppliedCommand,
+    authorized: (plan.AppliedAppPlan) -> bool, emit: (str, [u8]) -> bool) -> i64
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Net, std.sys.Poll,
+        engineapi.UnixConnector, std.sys.Stdio, state.StateHost } fails { Failure } {
+    let (record, owned) = session.exec_target(command.service, command.deadline_ms)?
+    let service = record.services.lookup(command.service) ?? fail refused_action()
+    let cancel = provider_runtime.CancelToken { cancel_fd: session.cancel.cancel_fd, deadline_ms: command.deadline_ms }
+    let (user, env) = match command.user {
+        .Some(chosen) => (Option.Some(chosen.clone()), Vec.new<(str, str)>()),
+        .None => project_identity(service),
+    }
+    let cwd = if command.dir.is_some() { command.dir.clone() } else { container_cwd(service, .None, record.root) }
+    let spec = provider_runtime.ExecSpec { argv: supervised(command.argv)?, user, env, cwd, attach_stdin: true }
+    if !authorized(record) { fail refused_action() }
+    let stream = match try provider_runtime.open_exec(session.engine, owned, spec, cancel) {
+        .Ok(value) => value,
+        .Err(error) => fail provider_failure(error, "exec"),
+    }
+    finish_exec(move stream, false, emit, command.service)?
+}

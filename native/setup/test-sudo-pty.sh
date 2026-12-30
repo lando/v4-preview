@@ -138,7 +138,8 @@ for name, answers, cached, expires, expected in [
             assert (home / "anchor.pem").read_bytes() == (home / ".local/share/mkcert/rootCA.pem").read_bytes()
         else:
             assert not (home / "anchor.pem").exists(), name
-            assert not (home / ".local").exists(), name
+            left = [str(path.relative_to(home)) for path in (home / ".local").rglob("*") if not path.is_dir()]
+            assert left == [".local/share/lando/in-use.lck"], (name, left)
         print(f"{name}: passed")
 
 

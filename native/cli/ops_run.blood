@@ -42,8 +42,10 @@ layer AppImageProgress: provider_runtime.ImageProgress needs { std.sys.Stdio } {
 }
 
 fn ops_command(id: str, inv: Invocation) -> support.Response
-    needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio,
-        std.sys.Unix, engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
+    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, ops.ActivationHooks,
+        HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio,
+        std.sys.Unix, engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, fetch.Native } {
+    let began = std.sys.Clock.now()
     let spec = load_spec(id) ?? return unsupported(inv)
     if refused_output(id, spec, inv) is .Some(refusal) { return refusal }
     let input = parse_command(spec, inv.rest)
@@ -64,6 +66,28 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
         }, "", inv),
         cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() },
     }
+    let observer: Option<str> = .None
+    let activating = !previews && id is "app:start" | "app:restart" | "app:rebuild"
+    if activating || previews {
+        ops.recover_activation(request, id) catch { error => return ops_failure(id, error, "", inv) }
+    }
+    if id != "apps:list" && selected_source() is .Some((pin, roots, document)) {
+        match try desired_project(roots, document, []) {
+            .Ok(project) => {
+                if activating {
+                    for task in project.tasks { if !task.approved { return plugin_failure(id, inv, .Capability) } }
+                    if project.observes_terminal && id == "app:start" && inv.format != "text" {
+                        observer = .Some(project.activation.clone())
+                    }
+                    project.desired.extensions.insert("@lando/sdk/activation", .Str(project.activation.clone()))
+                    PluginBudget.pause_for_lifecycle()
+                }
+                let planned = plugin_trust_input(document, project) catch { error => return plugin_failure(id, inv, error) }
+                request.planned = .Some((pin, planned))
+            },
+            .Err(error) => return plugin_failure(id, inv, error),
+        }
+    }
     if previews {
         return match try ops.check_preview(request, id) {
             .Ok(_) => not_ported(id, "--dry-run", inv),
@@ -71,7 +95,19 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
         }
     }
     match id {
-        "app:start" => started(id, "ready", "Start", rerun_command("start", input), provide { AppImageProgress } { try ops.start(request, { root, items => ask_approval(root, items) }) }, inv),
+        "app:start" => provide { AppImageProgress } {
+            let outcome = try ops.start(request, { root, items => ask_approval(root, items) })
+            let result = started(id, "ready", "Start", rerun_command("start", input), outcome, inv)
+            if observer is .Some(activation) {
+                PluginBudget.resume()
+                let event = sdk.CommandTerminal { commandId: id.clone(), durationMs: (std.sys.Clock.now() - began) / 1000000,
+                    failureTag: match outcome { .Ok(_) => .None, .Err(problem) => .Some(problem.error.tag()) } }
+                // A failed observer cannot change the command outcome.
+                let frames = terminal_frames(activation, event) ?? []
+                if !frames.is_empty() { result.text = "${std.text.join(frames, "\n")}\n${result.text}" }
+            }
+            result
+        },
         "app:restart" => started(id, "restarted", "Restart", rerun_command("restart", input), provide { AppImageProgress } { try ops.restart(request, { root, items => ask_approval(root, items) }) }, inv),
         "app:rebuild" => {
             if unconfirmed(id, [ops.REBUILD_STEP.clone()], REBUILD_QUESTION, input, inv) is .Some(refusal) { return refusal }
@@ -96,6 +132,8 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
         },
         "app:exec" => executed(id, request, input, inv),
         "db:export" => exported_database(request, input, inv),
+        "db:snapshot" => snapshot_database(request, input, inv),
+        "db:snapshots" => listed_database_snapshots(request, input, inv),
         _ => match try ops.list(request, ops.ListFilter {
             path: first_value(input, "path") ?? "", statuses: input.values("status"),
             scratch: is_set(input, "all") || is_set(input, "include-scratch"),
@@ -302,6 +340,10 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
     let extra = Vec.new<ui.Detail>()
     let steps = Vec.new<str>()
     for field in fields {
+        if error is .ConnectUnavailable { .. } && field.0 == "operation" {
+            extra.push(ui.Detail { key: "cause", value: "ContainerTransportError" })
+            extra.push(ui.Detail { key: "kind", value: "connect" })
+        }
         match field.1 {
             .Str(value) => if field.0 != "commandId" { extra.push(ui.Detail { key: field.0.clone(), value: value.clone() }) },
             .Object { .. } => if field.0 == "cause" {
@@ -318,12 +360,13 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
         extra.push(ui.Detail { key: "items", value: "\n${std.text.join(blocks, "\n\n")}\n" })
     }
     let cache = match try ops.installation() { .Ok(paths) => paths.roots.user_cache_root, .Err(_) => "" }
-    let report = ui.plain_report(ui.Report {
+    let reply = text_failure(inv, ui.Report {
         primary: ui.Failure { code: error.tag(), body: message.clone(), remediation: error.remediation(), extra },
         command_id: id.clone(), steps,
         logs_dir: if cache.is_empty() { "Unavailable" } else { "$cache/logs" }, cache_dir: if cache.is_empty() { "Unavailable" } else { cache },
-    })
-    support.Response { text: if notice.is_empty() { report } else { "$report\n⚠ $notice" }, stderr: true, status }
+    }, status)
+    if !notice.is_empty() { reply.text.push("\n⚠ $notice") }
+    reply
 }
 
 /// What a failed start left behind and what to do next.

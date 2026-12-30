@@ -30,12 +30,14 @@ priv fn record_evidence(series: plan.ServiceDataVersionSeries, contents: Vec<Opt
     sql.recorded_data_version(records, series.depth)
 }
 
-priv fn retained_verdict(contract: plan.ServiceDataVersion, found: provider_runtime.RetainedDataEvidence) -> sql.VersionVerdict {
+priv fn retained_verdict(contract: Option<plan.ServiceDataVersion>, found: provider_runtime.RetainedDataEvidence) -> sql.VersionVerdict {
     match found {
-        .Empty => .Compatible,
+        .Empty | .ServerChecksVersion => .Compatible,
         .Unknown(reason) => .Unknown(reason.clone()),
+        .InUse => .Unknown("the database volume is in use"),
         .Records { contents, planned } => {
-            let series = contract.series.clone() ?? return .Unknown("this service type records no version in its data")
+            let version = contract ?? return .Unknown("this service type records no version in its data")
+            let series = version.series.clone() ?? return .Unknown("this service type records no version in its data")
             let data = record_evidence(series, contents)
             let desired = planned.clone().and_then { move value => sql.parse_image_series(value, series.depth) }
             sql.judge_offline_version(data, desired, series.depth)
@@ -47,8 +49,8 @@ fn admit_retained_versions(topology: plan.AppPlanBase, reads: Vec<provider_runti
     for result in reads {
         let service = topology.services.get_cloned(result.service) ??
             fail .ServiceNotFound { app: topology.name.clone(), service: result.service.clone(), available: [] }
-        let contract = service.data_version.clone() ?? continue
-        let verdict = retained_verdict(contract, result.evidence)
+        let verdict = retained_verdict(service.data_version, result.evidence)
+        let label = if service.data_version is .Some(contract) { contract.label.clone() } else { "database" }
         let name = service.name
         let image = image_of(service)
         let selector = if image.starts_with("${service.r#type}:") { "type" } else { "image" }
@@ -56,13 +58,13 @@ fn admit_retained_versions(topology: plan.AppPlanBase, reads: Vec<provider_runti
             .Compatible => continue,
             .Upgrade { from, to } => {
                 (.Mismatch { direction: .Upgrade, from: from.clone(), to: to.clone() },
-                    "Service $name: no container was created or replaced. Moving recorded ${contract.label} data from $from to $to requires a database upgrade.",
-                    "Select ${contract.label} $from again, start the database and run `lando db:export dump.sql.gz --service $name`. Verify the dump and use the reference Lando CLI for the upgrade. No restore point was saved.")
+                    "Service $name: no container was created or replaced. Moving recorded $label data from $from to $to requires a database upgrade.",
+                    "Select $label $from again, start the database and run `lando db:export dump.sql.gz --service $name`. Verify the dump and use the reference Lando CLI for the upgrade. No restore point was saved.")
             },
             .Downgrade { from, to } => {
                 (.Mismatch { direction: .Downgrade, from: from.clone(), to: to.clone() },
-                    "Service $name: no container was created or replaced. ${contract.label} $to cannot open data with recorded ${contract.label} version $from.",
-                    "Restore the previous compatible ${contract.label} $from configuration under `services.$name`. To move to the older version, prefer an export taken before the upgrade. Importing across versions is not guaranteed.")
+                    "Service $name: no container was created or replaced. $label $to cannot open data with recorded $label version $from.",
+                    "Restore the previous compatible $label $from configuration under `services.$name`. To move to the older version, prefer an export taken before the upgrade. Importing across versions is not guaranteed.")
             },
             .Unknown(reason) => {
                 (.Unverified,

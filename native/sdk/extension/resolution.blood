@@ -1,0 +1,221 @@
+namespace sdk
+
+@derive(std.Json)
+pub struct ResolverHost {
+    pub os: str
+    pub arch: str
+}
+
+@derive(std.Json)
+priv struct ResolverService {
+    r#type: str
+    port: Option<u64>
+    environment: Map<str, str>
+}
+
+pub struct ServiceInput {
+    pub name: str
+    pub appName: str
+    pub dataName: str
+    pub reference: str
+    pub port: Option<u64>
+    pub host: ResolverHost
+}
+
+pub struct ResolverFile { pub text: str, pub sha256: str }
+
+// Resolver reads have their own consent, independent of command requests.
+pub service ResolverInputs {
+    fn read(owner: RequestOwner, file: ProjectRead) -> Option<ResolverFile> fails { PluginError };
+    fn environment(owner: RequestOwner, service: str, name: str) -> Option<str> fails { PluginError };
+}
+
+@derive(std.Json)
+priv struct FileInput {
+    path: str
+    present: bool
+    text: Option<str> = .None
+    sha256: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct ResolveStep {
+    kind: str = "resolve"
+    name: str
+    appName: str
+    dataName: str
+    service: ResolverService
+    host: ResolverHost
+    projectFiles: Vec<FileInput>
+}
+
+pub struct ServiceContribution {
+    pub definition: TypeDef
+    pub artifact: Option<str>
+    pub port: Option<u64>
+    pub defaults: Option<ServiceDefaults>
+    pub features: Vec<PluginFeature>
+}
+
+pub struct ServiceFacts {
+    pub service: str
+    pub app: str
+    pub dataName: str
+    pub version: str
+    pub port: Option<u64>
+}
+
+// Parse each placeholder once. Neither a substituted value nor a guest
+// string is interpreted as a Landofile, environment or secret expression.
+priv fn interpolate(value: str, facts: ServiceFacts) -> str fails { PluginError } {
+    let output = ""
+    let start = 0u64
+    while (try std.text.find_from(value, "{{", start)) is .Ok(at) {
+        let end = std.text.find_from(value, "}}", at+2) ?? fail .Manifest
+        output.push(value[start..at])
+        let key = value[at+2..end].trim()
+        let before = output.len()
+        match key {
+            "service" => output.push(facts.service),
+            "app" => output.push(facts.app),
+            "dataName" => output.push(facts.dataName),
+            "version" => output.push(facts.version),
+            "port" => {
+                let port = facts.port ?? fail .Document
+                output.push("$port")
+            },
+            _ => fail .Manifest,
+        }
+        if before == output.len() { fail .Document }
+        if output.len() > 16384 { fail .Limit }
+        start = end + 2
+    }
+    output.push(value[start..])
+    if output.contains("\0") || output.contains("$${") || output.contains("{{") || output.contains("}}") { fail .Manifest }
+    output
+}
+
+priv fn edit_args(argv: Vec<str>, facts: ServiceFacts) -> Vec<str> fails { PluginError } {
+    let out: Vec<str> = []
+    for arg in argv { out.push(interpolate(arg, facts)?) }
+    out
+}
+
+priv fn materialize(move edit: ServiceDefaults, facts: ServiceFacts) -> ServiceDefaults fails { PluginError } {
+    edit.command = edit_args(edit.command, facts)?
+    edit.entrypoint = edit_args(edit.entrypoint, facts)?
+    edit.user = interpolate(edit.user, facts)?
+    let environment = Map.new<str, str>()
+    for key in edit.environment.keys_view() {
+        let value = edit.environment.lookup(key) ?? fail .Manifest
+        environment.insert(key.clone(), interpolate(value, facts)?)
+    }
+    edit.environment = environment
+    for i in 0..edit.endpoints.len() {
+        if edit.endpoints[i].port.is_none() { edit.endpoints[i].port = .Some(facts.port ?? fail .Document) }
+    }
+    for i in 0..edit.tooling.len() { edit.tooling[i].cmd = edit_args(edit.tooling[i].cmd, facts)? }
+    for i in 0..edit.launchers.len() { edit.launchers[i].argv = edit_args(edit.launchers[i].argv, facts)? }
+    if edit.healthcheck is .Some(probe) {
+        let updated = probe.clone()
+        updated.argv = edit_args(probe.argv, facts)?
+        edit.healthcheck = .Some(updated)
+    }
+    validate_defaults(edit)?
+    edit
+}
+
+priv fn resolve_features(move features: Vec<PluginFeature>, facts: ServiceFacts) -> Vec<PluginFeature> fails { PluginError } {
+    for i in 0..features.len() {
+        let defaults = features[i].defaults.clone()
+        features[i].defaults = materialize(move defaults, facts)?
+    }
+    features
+}
+
+pub fn Plugins.app_features(plugins: Plugins, id: str, facts: ServiceFacts) -> Vec<PluginFeature> fails { PluginError } {
+    let selected: Vec<PluginFeature> = []
+    for row in plugins.selected {
+        if !row.info.active { continue }
+        for feature in row.package.manifest.appFeatures {
+            if row.info.conflicts.contains(feature.id) { fail .Collision }
+            if feature.selectors is .Some(filter) {
+                if !filter.names.is_empty() && !filter.names.contains(facts.service) { continue }
+                if !filter.types.is_empty() && !filter.types.contains(id) { continue }
+            }
+            selected.push(feature.clone())
+        }
+    }
+    resolve_features(move selected, facts)?
+}
+
+priv fn worker_resolution(package: PackageSnapshot, def: TypeDef, input: ServiceInput) -> TypeResolution
+    needs { PluginWorker, ResolverInputs } fails { PluginError } {
+    let owner = request_owner(package, def.id)
+    let files: Vec<FileInput> = []
+    for file in def.projectFiles {
+        let .Some(reply) = ResolverInputs.read(owner, file)? else {
+            files.push(FileInput { path: file.path.clone(), present: false })
+            continue
+        }
+        if reply.text.len() > file.maxBytes { fail .Limit }
+        files.push(FileInput { path: file.path.clone(), present: true, text: .Some(reply.text), sha256: .Some(reply.sha256) })
+    }
+    let environment = Map.new<str, str>()
+    for name in def.environmentInputs {
+        if ResolverInputs.environment(owner, input.name, name)? is .Some(value) {
+            environment.insert(name.clone(), value.clone())
+        }
+    }
+    let step = ResolveStep { name: input.name.clone(), appName: input.appName.clone(), dataName: input.dataName.clone(),
+        service: ResolverService { r#type: input.reference.clone(), port: input.port, environment },
+        host: input.host.clone(), projectFiles: files }
+    let wire = checked_worker(owner, package.source, std.json.encode(step))?
+    if (std.json.Cursor.new(wire).str_or("kind", "") ?? fail .Execution) == "failure" {
+        let _ = command_result(wire)?
+        fail .Document
+    }
+    let resolution = std.json.decode<TypeResolution>(wire) ?? fail .Execution
+    validate_resolution(resolution, package.manifest.serviceFeatures)?
+    resolution
+}
+
+pub fn Plugins.resolve_type(plugins: Plugins, input: ServiceInput) -> Option<ServiceContribution>
+    needs { PluginWorker, ResolverInputs } fails { PluginError } {
+    let parts = input.reference.split(":")
+    let id = parts[0]
+    for row in plugins.selected {
+        if row.info.active && row.info.services.contains(id) && row.info.conflicts.contains(id) { fail .Collision }
+    }
+    for row in plugins.selected {
+        if !row.info.active || !row.info.services.contains(id) { continue }
+        if row.info.conflicts.contains(id) { fail .Collision }
+        let package = row.package
+        let index = package.manifest.serviceTypes.find_index { item => item.id == id } ?? fail .Manifest
+        let def = package.manifest.serviceTypes[index]
+        let version = parts.get(1) ?? ""
+        if parts.len() > 2 || parts.len() == 2 && !def.versions.contains(version) { fail .Document }
+        if !def.aliasOf.is_empty() { return .None }
+        let key = if version.is_empty() { "default" } else { version.clone() }
+        let artifact = def.artifacts.lookup(key)
+        if artifact.is_none() && def.extends.is_empty() { fail .Document }
+        let port = input.port
+        if port is .Some(number) && !valid_port(number) { fail .Document }
+        let facts = ServiceFacts { service: input.name.clone(), app: input.appName.clone(), dataName: input.dataName.clone(),
+            version: version.clone(), port: if port.is_some() { port } else { def.port } }
+        let res = if def.worker { worker_resolution(package, def, input)? } else { def.resolution.clone() ?? fail .Manifest }
+        let features: Vec<PluginFeature> = []
+        for name in res.features {
+            if row.info.conflicts.contains(name) { fail .Collision }
+            let found = package.manifest.serviceFeatures.find_index { item => item.id == name } ?? fail .Manifest
+            features.push(package.manifest.serviceFeatures[found].clone())
+        }
+        let defaults: Option<ServiceDefaults> = if res.defaults is .Some(value) {
+            let edit = value.clone()
+            .Some(materialize(move edit, facts)?)
+        } else { .None }
+        return .Some(ServiceContribution { definition: def.clone(), artifact, port: facts.port,
+            defaults, features: resolve_features(move features, facts)? })
+    }
+    .None
+}

@@ -1,0 +1,39 @@
+namespace lando
+
+test "bundled completions decode their input descriptions" {
+    let undecodable: Vec<str> = []
+    for entry in commands(Manifest { name: "" }) {
+        if !entry.inputs_json.is_empty() && (try std.json.decode<Target>(entry.inputs_json)).is_err() {
+            undecodable.push(entry.id.clone())
+        }
+    }
+    assert undecodable == []
+}
+
+test "canonical ids and fixed spellings take precedence over completion aliases" {
+    let index = Index { status: "fresh", manifest: Manifest { name: "demo",
+        tasks: [Task { name: "mine", summary: "" }, Task { name: "db:export", summary: "" }],
+        aliases: Aliases { custom: [Binding { name: "uninstall", id: "app:mine" }, Binding { name: "start", id: "app:mine" }] } } }
+    let entries = commands(index.manifest)
+    assert resolve(entries, "start") is .Some(a) && a.id == "app:start"
+    assert resolve(entries, "uninstall") is .Some(b) && b.id == "app:mine"
+    assert resolve(entries, "db:export") is .Some(c) && c.source == "plugin"
+    assert resolve(entries, "app:db:export") is .Some(d) && d.source == "tooling"
+}
+
+test "completion never offers sensitive flag values" {
+    let inputs: Vec<Input> = [Input { name: "key", flag: true, sensitive: true, options: ["secret"] },
+        Input { name: "env", flag: true, options: ["dev", "prod"] }]
+    let task = Task { name: "deploy", summary: "", target: Target { inputs } }
+    let index = Index { status: "fresh", manifest: Manifest { name: "app", tasks: [task] } }
+    assert answer(["deploy", "--key"], "", index) == "lando-completion 1 none\n"
+    assert answer(["deploy"], "--env=p", index) == "lando-completion 1 none\n--env=prod\n"
+}
+
+test "completion descriptions cannot add shell candidates" {
+    assert description_text("  abc\t\n d  ") == "abc d"
+    let long = ""
+    for _ in 0..159 { long.push("é") }
+    assert description_text("${long}ab") == "$long…"
+    assert description_text("${long}a") == "${long}a"
+}

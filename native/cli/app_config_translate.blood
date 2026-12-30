@@ -26,7 +26,7 @@ priv fn list_translate_codecs(id: str, inv: Invocation) -> support.Response {
     safe_config_result(id, inv, payload, std.text.join(text, "\n"))
 }
 
-priv fn translate_failure(id: str, inv: Invocation, error: landofile.TranslationSourceError) -> support.Response
+fn translate_failure(id: str, inv: Invocation, error: landofile.TranslationSourceError) -> support.Response
     needs { std.sys.Fs, std.sys.Env } {
     cli_failure(id, inv, cli_report(id, ui.Failure {
         code: "ConfigTranslateError", body: error.message.clone(), remediation: error.remediation.clone(),
@@ -102,15 +102,16 @@ fn app_config_translate(id: str, inv: Invocation) -> support.Response
         .Ok(root) => root,
         .Err(error) => return error,
     }
-    let handle = match in_use(paths) {
-        .Ok(handle) => handle,
-        .Err(error) => return in_use_failure(id, inv, error),
-    }
-    defer handle.release()
+    let write = input.values("write").contains("true")
     let path = match landofile.translation_entry(root) {
         .Path(path) => path,
         .Conflict { layer, yaml, typescript } => return translate_form_conflict(id, inv, layer, yaml, typescript),
         .Missing => return not_implemented(id, inv),
+    }
+    if write {
+        try { landofile.recover_project(root, paths.roots.user_data_root)? } catch {
+            error => return app_load_failure(id, inv, root, error),
+        }
     }
     let sources = try { landofile.translation_sources(root, input.values("file"))? } catch {
         landofile.TranslationSourceError { message, remediation } =>
@@ -126,7 +127,8 @@ fn app_config_translate(id: str, inv: Invocation) -> support.Response
             remediation: "Choose --to from: lando4.",
         })
     }
-    if input.values("from").get_cloned(0) is .Some(from) {
+    let from = input.values("from").get_cloned(0)
+    if from is .Some(from) {
         if !(translate_codecs().any { codec => codec.id == from }) {
             return translate_failure(id, inv, landofile.TranslationSourceError {
                 message: "No config translator with id ${std.json.encode(from)} is registered.",
@@ -134,5 +136,20 @@ fn app_config_translate(id: str, inv: Invocation) -> support.Response
             })
         }
     }
-    not_implemented(id, inv)
+    if !input.values("file").is_empty() {
+        return not_implemented(id, inv)
+    }
+    let selected = from ?? (if landofile.detect_translation(sources).legacy_signals.is_empty() { "lando4" } else { "lando3" })
+    if selected != "lando3" { return not_implemented(id, inv) }
+    match plan_legacy_preview(root, sources) {
+        .Ready(plan) => if write { write_legacy_translation(id, inv, path, paths.roots.user_data_root, plan, sources) }
+            else { show_legacy_preview(id, inv, path, sources, plan) },
+        .RecipeRefused(error) => show_legacy_recipe_refusal(id, inv, error),
+        .Unported(file) => cli_failure(id, inv, cli_report(id, ui.Failure {
+            code: "NativeTranslationUnsupportedError",
+            body: "Native conversion cannot yet translate $file.",
+            remediation: "Use the TypeScript Lando CLI for this conversion. No project files were changed.",
+            extra: [ui.Detail { key: "file", value: file }],
+        }), 2),
+    }
 }

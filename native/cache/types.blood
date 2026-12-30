@@ -21,12 +21,23 @@ pub struct Payload {
     pub services: Vec<str> = [],
     pub file: str = "",
     pub content: str = "",
+    pub environment_names: Vec<str> = [],
+    pub environment_hash: str = "",
+    pub includes: Vec<str> = [],
+    pub project_files: Vec<ProjectFile> = [],
     pub modified: f64 = 0.0,
     pub size: u32 = 0,
     pub tooling: str = "",
     pub fingerprint: str = "",
     pub generated: f64 = 0.0,
     pub entries: Vec<Entry> = [],
+}
+
+@derive(std.Json, Eq)
+pub struct ProjectFile {
+    pub path: str = "",
+    pub digest: Option<str> = .None,
+    pub size: u32 = 0,
 }
 
 @derive(Copy, Show, Eq)

@@ -20,7 +20,7 @@ fn has_installed_plugins(data_root: str, system_root: str) -> bool needs { std.s
     false
 }
 
-fn lint_paths() -> Option<discovery.Roots> needs { std.sys.Env, std.sys.Fs } {
+fn lint_paths() -> Option<state.Paths> needs { std.sys.Env, std.sys.Fs } {
     let env = state.Env.from_process()
     let host = state.current_host()
     let sources = state.read_sources(host, env.clone(), state.RootOverrides {}, true, true)
@@ -45,9 +45,7 @@ fn lint_paths() -> Option<discovery.Roots> needs { std.sys.Env, std.sys.Fs } {
     // Installed plugin discovery is not part of this lint adapter. Refuse only
     // when plugin state could change the result instead of refusing any root shape.
     if has_installed_plugins(roots.user_data_root.clone(), roots.system_plugin_root.clone()) { return .None }
-    .Some(discovery.Roots {
-        cache: roots.user_cache_root.clone(), data: roots.user_data_root.clone(), conf: roots.user_conf_root.clone(),
-    })
+    .Some(state.paths_for(roots, host))
 }
 
 // Only conf and cache may also be real, empty directories.

@@ -1,0 +1,38 @@
+namespace provider_runtime
+
+fn database_helper_labels(database: DatabaseVolume, provider: str) -> str
+    needs { std.sys.Fs, std.sys.Process } fails { Failure } {
+    let pid = std.text.show(std.sys.Process.pid())
+    let pid_domain = std.sys.Fs.read_link("/proc/self/ns/pid") ?? fail helper_identity_refusal()
+    if (std.sys.Fs.read_link("/proc/self") ?? "") != pid || pid_domain.is_empty() {
+        fail helper_identity_refusal()
+    }
+    let machine_id = std.sys.Fs.read_text("/etc/machine-id") ?? std.sys.Fs.read_text("/var/lib/dbus/machine-id") ??
+        fail helper_identity_refusal()
+    let machine = machine_id.trim()
+    if machine.is_empty() { fail helper_identity_refusal() }
+    let stat = std.sys.Fs.read_text("/proc/self/stat") ?? fail helper_identity_refusal()
+    let close = last_index(stat, ")")
+    if close < 0 { fail helper_identity_refusal() }
+    let fields = stat[close.to_u64() + 1..stat.len()].trim().split(" ").filter { part => !part.is_empty() }
+    if fields.len() <= 19 { fail helper_identity_refusal() }
+    let start: Option<u64> = try std.num.parse_u64(fields[19])
+    if start.is_none() { fail helper_identity_refusal() }
+    let labels: Vec<(str, str)> = [
+        (ROLE_LABEL, q("data-helper")),
+        (PROVIDER_LABEL, q(provider)),
+        ("dev.lando.helper-lifecycle", q("process")),
+        ("dev.lando.helper-owner-machine", q(sha256_hex(machine)[0..32])),
+        ("dev.lando.helper-owner-pid-domain", q(pid_domain)),
+        ("dev.lando.helper-owner-pid", q(pid)),
+        ("dev.lando.helper-owner-start", q(fields[19])),
+        (STORE_LABEL, q(database.store().name)),
+    ]
+    let boot = std.sys.Fs.read_text("/proc/sys/kernel/random/boot_id") ?? ""
+    if !boot.trim().is_empty() { labels.push(("dev.lando.helper-owner-boot", q(boot.trim()))) }
+    json_object(labels)
+}
+
+priv fn helper_identity_refusal() -> Failure {
+    .Refused { message: "Could not establish an owner identity for the recovery helper." }
+}

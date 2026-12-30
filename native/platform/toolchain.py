@@ -344,6 +344,8 @@ def build(workspace, entry, target, out, *, cc=None, pkg_cache=None):
             runpy.run_path(str(workspace / "fetch/stage.py"))["install_notices"](workspace, package / "licenses")
         if linux_product:
             check_linux_raw(workspace, target, env)
+            if (workspace / "cli/sdk_eval.c").is_file():
+                subprocess.run(["bash", "sdk/runtime/build-product.sh", target, package / "licenses/quickjs"], cwd=workspace, env=env, check=True)
             # Blood can reuse a C object compiled with different sysroot headers.
             cache = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="lando-build-"))).resolve()
             if cache.is_relative_to(workspace.resolve()):

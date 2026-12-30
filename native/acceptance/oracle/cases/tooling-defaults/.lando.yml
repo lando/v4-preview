@@ -1,0 +1,22 @@
+name: tooling-defaults
+primary: web
+toolingDefaults:
+  service: web
+  dir: /srv
+  env: { SHARED: "{{ services.db.port }}", OWN: under, TOKEN: "${secret:DEPLOY}" }
+  vars: { region: "{{ args.region }}", tier: 2 }
+services:
+  web: { type: node:22 }
+  db: { type: postgres }
+tooling:
+  deploy:
+    cmd: "deploy {{ vars.region }}"
+    summary: Deploy one region
+    args: { region: {} }
+    env: { OWN: over }
+  old:
+    service: db
+    dir: /tmp
+    cmds: ["true", { cmd: "echo {{ vars.tier }}", env: { STEP: "1" } }]
+    args: { region: {} }
+    deprecated: { since: 4.0.0, note: Use deploy., replacement: deploy }

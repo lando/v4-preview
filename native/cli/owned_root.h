@@ -27,8 +27,8 @@ static inline int lando_system_tmp(int fd, const struct stat *entry,
            !fstatfs(fd, &fs) && fs.f_type == TMPFS_MAGIC;
 }
 
-/* Pin an existing physical private directory. No creation or absence proof. */
-static inline int lando_open_owned_private_dir(const char *path) {
+/* Pin an existing physical project directory. No creation or absence proof. */
+static inline int lando_open_owned_project_dir(const char *path) {
     if (path[0] != '/' || !path[1]) return -1;
     const int flags = O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
     const uid_t owner = geteuid();
@@ -51,7 +51,7 @@ static inline int lando_open_owned_private_dir(const char *path) {
         fd = child;
         if (fstat(fd, &entry)) goto fail;
         if (leaf) {
-            if (entry.st_uid != owner || (entry.st_mode & 07777) != 0700 ||
+            if (entry.st_uid != owner || ((entry.st_mode & 0022) && !(entry.st_mode & S_ISVTX)) ||
                 !lando_local_storage(fd)) goto fail;
             return fd;
         }

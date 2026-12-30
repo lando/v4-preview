@@ -1,4 +1,4 @@
-// Narrow Linux authored config edits. No user-supplied filenames enter this boundary.
+// Linux Landofile publication. No user-supplied filenames enter this boundary.
 #define _GNU_SOURCE
 #include <stddef.h>
 #include <stdint.h>
@@ -12,19 +12,19 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/file.h>
-#include <sys/random.h>
 #include <sys/stat.h>
 #include <sys/vfs.h>
 #include <unistd.h>
 
 #include "ordinary.h"
 #include "owned_root.h"
+#include "../state/single_file.h"
 
 // Shared with bundled Template publication. Returns zero for protected paths.
 extern uint64_t lando_template_cwd_v1(uint8_t *out, size_t capacity);
 
 #define ROOT_LIMIT 4096
-#define FILE_LIMIT 4096
+#define FILE_LIMIT 65536
 #define FRAME_LIMIT (2 * FILE_LIMIT + 1024)
 static const char canonical[] = ".lando.yml";
 static const char local[] = ".lando.local.yml";
@@ -50,14 +50,15 @@ static int stable(const struct stat *a, const struct stat *b) {
 
 static int open_root(const uint8_t *root, size_t size) {
     char cwd[ROOT_LIMIT];
-    if (size < 2 || size >= sizeof(cwd) ||
-        lando_template_cwd_v1((uint8_t *)cwd, sizeof(cwd)) != size || memcmp(root, cwd, size))
+    size_t cwd_size = lando_template_cwd_v1((uint8_t *)cwd, sizeof(cwd));
+    if (size < 2 || size > cwd_size || memcmp(root, cwd, size) ||
+        (size != cwd_size && cwd[size] != '/'))
         return -1;
-    int fd = lando_open_owned_private_dir(cwd);
+    cwd[size] = 0;
+    int fd = lando_open_owned_project_dir(cwd);
     if (fd < 0) return -1;
     struct stat named, current;
-    if (fstat(fd, &named) || stat(".", &current) || !identity(&named, &current) ||
-        (named.st_mode & 07777) != 0700 || named.st_uid != geteuid()) {
+    if (fstat(fd, &named) || stat(cwd, &current) || !identity(&named, &current)) {
         close(fd);
         return -1;
     }
@@ -121,7 +122,6 @@ static int read_source(int dir, int proc, const char *name, int optional, struct
     int ok = 0;
     if (!fstat(pin, s) && S_ISREG(s->st_mode) && s->st_nlink == 1 &&
         s->st_uid == geteuid() && !(s->st_mode & 07022) &&
-        (!optional || (s->st_mode & 0777) == 0600) &&
         s->st_size >= 0 && s->st_size <= FILE_LIMIT) {
         char path[32];
         snprintf(path, sizeof(path), "%d", pin);
@@ -137,7 +137,7 @@ static int read_source(int dir, int proc, const char *name, int optional, struct
                     offset += (size_t)n;
                 }
                 ok = offset == out->size && !memchr(out->text, 0, offset) &&
-                     !memchr(out->text, '|', offset) && !fstat(fd, &after) && stable(s, &after);
+                     !fstat(fd, &after) && stable(s, &after);
             }
             if (close(fd)) ok = 0;
         }
@@ -155,7 +155,7 @@ static int witness(char *out, size_t size, const struct source *src) {
                     (intmax_t)s->st_ctim.tv_sec, s->st_ctim.tv_nsec);
 }
 
-static size_t capture(int dir, uint8_t *out, size_t cap, int *present, struct source *base) {
+static size_t capture(int dir, uint8_t *out, size_t cap, struct source *base, struct source *overlay) {
     struct stat root;
     struct source a = {0}, b = {0};
     if (!known_layers(dir) || fstat(dir, &root)) return 0;
@@ -171,40 +171,54 @@ static size_t capture(int dir, uint8_t *out, size_t cap, int *present, struct so
                      (uintmax_t)root.st_dev, (uintmax_t)root.st_ino, x, y);
     if (n < 0 || (size_t)n >= sizeof(id) || a.size + b.size + 2 + (size_t)n > cap) return 0;
     memcpy(out, a.text, a.size);
-    out[a.size] = '|';
+    out[a.size] = 0;
     memcpy(out + a.size + 1, b.text, b.size);
-    out[a.size + b.size + 1] = '|';
+    out[a.size + b.size + 1] = 0;
     memcpy(out + a.size + b.size + 2, id, (size_t)n);
-    *present = b.present;
     if (base) *base = a;
+    if (overlay) *overlay = b;
     return a.size + b.size + 2 + (size_t)n;
 }
 
-static int unchanged(int dir, const uint8_t *root, size_t size,
-                     const uint8_t *frame, size_t len, int *present, struct source *base) {
+struct config_edit {
+    int dir;
+    const uint8_t *root, *frame, *body;
+    size_t root_size, frame_size, body_size;
+    struct source base, overlay;
+    int local;
+};
+
+static enum lando_publication unchanged(void *context) {
+    struct config_edit *edit = context;
     uint8_t current[FRAME_LIMIT];
-    return root_matches(dir, root, size) && capture(dir, current, sizeof(current), present, base) == len &&
-           memcmp(frame, current, len) == 0 && root_matches(dir, root, size);
+    if (!root_matches(edit->dir, edit->root, edit->root_size)) return LANDO_PUBLICATION_FAILED;
+    size_t len = capture(edit->dir, current, sizeof(current), &edit->base, &edit->overlay);
+    if (!root_matches(edit->dir, edit->root, edit->root_size)) return LANDO_PUBLICATION_FAILED;
+    if (len != edit->frame_size || memcmp(edit->frame, current, len)) return LANDO_PUBLICATION_CHANGED;
+    return LANDO_PUBLICATION_SAVED;
 }
 
-static int link_staged(int proc, int file, int dir, const char *name) {
-    char fd[32];
-    snprintf(fd, sizeof(fd), "%d", file);
-    return linkat(proc, fd, dir, name, AT_SYMLINK_FOLLOW) == 0;
-}
-
-static int staged_name(int dir, const char *name, int file) {
-    struct stat named, temp;
-    return !fstatat(dir, name, &named, AT_SYMLINK_NOFOLLOW) &&
-           !fstat(file, &temp) && identity(&named, &temp);
+static int settled(void *context, int file) {
+    struct config_edit *edit = context;
+    int dir = edit->dir, proc = open_proc();
+    if (proc < 0) return 0;
+    struct source result = {0};
+    struct stat staged;
+    const char *name = edit->local ? local : canonical;
+    int ok = root_matches(dir, edit->root, edit->root_size) && known_layers(dir) &&
+             source_matches(dir, edit->local ? canonical : local, edit->local ? &edit->base : &edit->overlay) &&
+             read_source(dir, proc, name, 0, &result) &&
+             !fstat(file, &staged) && stable(&result.stat, &staged) &&
+             result.size == edit->body_size && !memcmp(result.text, edit->body, result.size) &&
+             source_matches(dir, name, &result) && root_matches(dir, edit->root, edit->root_size);
+    return close(proc) == 0 && ok;
 }
 
 uint64_t lando_edit_observe_v1(const uint8_t *root, size_t size, uint8_t *out, size_t cap) {
     if (!lando_ordinary_process()) return 0;
     int dir = open_root(root, size);
     if (dir < 0) return 0;
-    int present;
-    size_t len = flock(dir, LOCK_SH | LOCK_NB) == 0 ? capture(dir, out, cap, &present, NULL) : 0;
+    size_t len = flock(dir, LOCK_SH | LOCK_NB) == 0 ? capture(dir, out, cap, NULL, NULL) : 0;
     if (len && !root_matches(dir, root, size)) len = 0;
     close(dir);
     return len;
@@ -213,64 +227,28 @@ uint64_t lando_edit_observe_v1(const uint8_t *root, size_t size, uint8_t *out, s
 uint64_t lando_edit_commit_v1(const uint8_t *root, size_t size, const uint8_t *frame,
                               size_t len, const uint8_t *body, size_t bytes, uint64_t publish) {
     if (!lando_ordinary_process() || !len || len > FRAME_LIMIT || bytes > FILE_LIMIT ||
-        publish > 1 || (bytes && (memchr(body, 0, bytes) || memchr(body, '|', bytes))))
+        publish > 2 || (bytes && memchr(body, 0, bytes)))
         return 0;
     int dir = open_root(root, size);
     if (dir < 0) return 0;
-    int success = 0, present = 0, file = -1, proc = -1, linked = 0;
-    char name[64];
-    struct source base;
-    if (flock(dir, LOCK_EX | LOCK_NB) || !unchanged(dir, root, size, frame, len, &present, &base))
-        goto done;
-    if (!publish) {
-        success = 1;
-        goto done;
+    struct config_edit edit = {
+        .dir = dir, .root = root, .frame = frame, .body = body,
+        .root_size = size, .frame_size = len, .body_size = bytes,
+        .local = publish == 1,
+    };
+    enum lando_publication result = flock(dir, LOCK_EX | LOCK_NB)
+        ? LANDO_PUBLICATION_FAILED : unchanged(&edit);
+    if (publish && result == LANDO_PUBLICATION_SAVED) {
+        const struct source *target = edit.local ? &edit.overlay : &edit.base;
+        struct lando_single_file request = {
+            .directory = dir, .name = edit.local ? local : canonical, .body = body, .length = bytes,
+            .mode = target->stat.st_mode & 0777, .exists = target->present,
+            .context = &edit, .check = unchanged, .settled = settled,
+        };
+        result = lando_publish_single_file(&request);
     }
-    proc = open_proc();
-    if (proc < 0) goto done;
-    file = openat(dir, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600);
-    if (file < 0 || fchmod(file, 0600)) goto done;
-    for (size_t offset = 0; offset < bytes;) {
-        ssize_t n = write(file, body + offset, bytes - offset);
-        if (n <= 0) goto done;
-        offset += (size_t)n;
-    }
-    if (fsync(file) || !root_matches(dir, root, size)) goto done;
-    if (present) {
-        uint64_t nonce;
-        if (getrandom(&nonce, sizeof(nonce), GRND_NONBLOCK) != sizeof(nonce)) goto done;
-        snprintf(name, sizeof(name), ".config-edit-%016" PRIx64, nonce);
-        if (!link_staged(proc, file, dir, name)) goto done;
-        linked = 1;
-    }
-    if (!unchanged(dir, root, size, frame, len, &present, &base)) goto done;
-    if (linked) {
-        // The directory lock coordinates native edits. Linux has no inode CAS
-        // for rename, so another same-UID writer can race this final check.
-        if (!staged_name(dir, name, file) || renameat(dir, name, dir, local)) goto done;
-        linked = 0;
-    } else if (!link_staged(proc, file, dir, local)) goto done;
-
-    // From this point publication happened. A failed sync or verification is
-    // uncertain settlement, never a refusal or a reason to undo publication.
-    success = 2;
-    int synced = fsync(dir) == 0;
-    struct source result = {0};
-    struct stat staged, former;
-    if (synced && root_matches(dir, root, size) && known_layers(dir) &&
-        source_matches(dir, canonical, &base) &&
-        read_source(dir, proc, local, 1, &result) && result.present &&
-        !fstat(file, &staged) && stable(&result.stat, &staged) &&
-        result.size == bytes && !memcmp(result.text, body, bytes) &&
-        source_matches(dir, local, &result) &&
-        (!present || (fstatat(dir, name, &former, AT_SYMLINK_NOFOLLOW) && errno == ENOENT)) &&
-        root_matches(dir, root, size)) success = 1;
-done:
-    if (linked && staged_name(dir, name, file)) unlinkat(dir, name, 0);
-    if (proc >= 0) close(proc);
-    if (file >= 0) close(file);
     close(dir);
-    return success;
+    return result;
 }
 #else
 uint64_t lando_edit_observe_v1(const uint8_t *root, size_t size, uint8_t *out, size_t cap) {

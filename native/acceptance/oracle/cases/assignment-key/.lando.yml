@@ -1,0 +1,3 @@
+name: assignment-key
+services:
+  web: { type: node:22, labels: ["{{ env.HOME }}=x"] }

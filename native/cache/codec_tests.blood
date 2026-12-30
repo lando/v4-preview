@@ -7,7 +7,7 @@ priv fn slice_bytes(bytes: Vec<u8>, start: u64, end: u64) -> Vec<u8> {
 }
 
 priv fn sample() -> Payload {
-    let revision = input_revision(true)
+    let revision = no_input_revision()
     let entries = Vec.new<Entry>()
     entries.push(Entry { id: "app:lint", summary: "", service: "web", revision: revision.clone(), program: "echo" })
     entries.push(Entry { id: "app:npm", summary: "Run npm inside the web service.", service: "web",
@@ -15,6 +15,7 @@ priv fn sample() -> Payload {
     Payload {
         version: "4.0.0-dev+48d4e9187", name: "demo", services: ["web"],
         file: "/tmp/app/.lando.yml", content: std.enc.hex_str(std.crypto.sha256("demo")),
+        environment_hash: std.enc.hex_str(std.crypto.sha256("[]")),
         modified: 1700000000000.0, size: 64, tooling: std.enc.hex_str(std.crypto.sha256("tooling")),
         fingerprint: entries_hash(entries), generated: 1700000000000.0, entries,
     }
@@ -38,12 +39,36 @@ test "decode refuses a truncated or foreign header" {
     assert (try decode(slice_bytes(bytes, 0, bytes.len() - 1))).is_err()
 }
 
-test "write_index publishes owner-only bytes" {
-    provide { std.sys.MemFs } {
-        std.sys.Fs.make_dir_all("/cache/apps/demo")?
-        let bytes = encode(sample())?
-        write_index("/cache/apps/demo/commands.bin", bytes.view_of())?
-        let read = std.sys.Fs.read_regular_bounded_nofollow("/cache/apps/demo/commands.bin", 1048576)?
+test "publishing writes the same command index to both slots" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, TestCacheDirectories, state.StateHost } {
+        std.sys.Fs.make_dir_all("/app")?
+        std.sys.Fs.write("/app/.lando.yml", b"name: demo\n")?
+        let report = landofile.load(.OnDisk { root: "/app" })
+        let .Some(snapshot) = report.input_snapshot else { assert false; return }
+        let source = observe_sources("/app", "demo", report.authored_sources, [], snapshot)?
+        let .Ok(path) = publish("/cache", "/app", sample(), source, snapshot) else { assert false; return }
+        let tooling = tooling_cache_path("/cache", "/app")
+        let read = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576)?
+        assert read.view_of() == std.sys.Fs.read_regular_bounded_nofollow(tooling, 1048576)?.view_of()
         assert decode(read.into_vec())? == sample()
+    }
+}
+
+layer TestCacheDirectories: CacheDirectories needs { std.sys.Fs } {
+    fn prepare(directory: str) -> bool { (try std.sys.Fs.make_dir_all(directory)).is_ok() }
+    fn slot_safe(directory: str) -> bool { (try std.sys.Fs.lstat(directory)).is_ok() }
+}
+
+test "publishing refuses changed include bytes without creating either cache" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, TestCacheDirectories, state.StateHost } {
+        std.sys.Fs.make_dir_all("/app")?
+        std.sys.Fs.write("/app/.lando.yml", b"name: demo\nincludes: [fragment.yml]\n")?
+        std.sys.Fs.write("/app/fragment.yml", b"services:\n  web: {type: 'node:22'}\n")?
+        let report = landofile.load(.OnDisk { root: "/app" })
+        let .Some(snapshot) = report.input_snapshot else { assert false; return }
+        let source = observe_sources("/app", "demo", report.authored_sources, ["fragment.yml"], snapshot)?
+        std.sys.Fs.write("/app/fragment.yml", b"services:\n  web: {type: 'node:24'}\n")?
+        assert publish("/cache", "/app", sample(), source, snapshot) is .Err(.Changed)
+        assert !std.sys.Fs.exists("/cache")?
     }
 }

@@ -233,6 +233,12 @@ fn uninstall(paths: state.Paths, input: CommandInput, inv: Invocation) -> suppor
             outcome: if plan.failed { .Some("failed") } else { .None } })
         return uninstall_output(plan, inv)
     }
+    if plan.refused && plan.mode == "purge" && inv.format == "text" && input.values("no-interactive") != ["true"] &&
+        std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2) {
+        let question = "Destroy this installation's apps and data volumes, remove the managed CLI, and delete the entire data folder ${paths.roots.user_data_root}, cache and configuration, including files you added? (y/N): "
+        confirm = ask_yes_no(question) is .Yes
+        plan.refused = !confirm
+    }
     if dry || !confirm { return uninstall_output(uninstall_plan(paths, move plan, changes), inv) }
     match state.with_in_use(paths, .Exclusive, { =>
         let root: Option<std.sys.Stat> = if plan.mode == "purge" { install_stat(paths.roots.user_data_root) ?? .None } else { .None }

@@ -40,8 +40,6 @@ curl -qfsS --unix-socket "$socket" 'http://localhost/v6.0.0/containers/json?all=
     python3 -c 'import json,sys; assert json.load(sys.stdin) == []'
 lando uninstall uninstall --keep-data --yes
 test -S "$socket" && test -x "$runtime/bin/nft"
-# Retire the test's imported image through its own daemon before purging host files.
-run "$runtime/bin/podman" --url "unix://$socket" image rm docker.io/library/alpine:3.20.3
 lando purge uninstall --purge --yes
 test ! -S "$socket" && test ! -e "$home/.local/share/lando" && test ! -e "$home/.cache/lando"
 test ! -e "$home/privileged.log"

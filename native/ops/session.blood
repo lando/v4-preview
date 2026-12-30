@@ -28,36 +28,45 @@ fn AppSession.record(session: AppSession) -> plan.AppliedAppPlan {
     }
 }
 
+/// Recover before a caller loads selected service definitions. The guarded
+/// Landofile read still rejects a transaction begun after recovery.
+pub fn recover_activation(request: Request, command: str)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    require_supported_host(command, true)?
+    let paths = installation()?
+    let root = app_root(request.cwd)?
+    try { landofile.recover_project(root, paths.roots.user_data_root)? } catch {
+        error => fail .Landofile { tag: error.tag.clone(), message: error.message.clone(),
+            remediation: error.remediation.clone(), file: error.file.clone() },
+    }
+}
+
 fn open_session(request: Request, command: str, mutates: bool) -> AppSession
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
     require_supported_host(command, mutates)?
     let paths = installation()?
     let root = app_root(request.cwd)?
-    if mutates {
-        try { landofile.recover_project(root, paths.roots.user_data_root)? } catch {
-            error => fail .Landofile { tag: error.tag.clone(), message: error.message.clone(),
-                remediation: error.remediation.clone(), file: error.file.clone() },
-        }
-    }
     let pin = match trust.observe_project_root(root) {
         .Ok(value) => value,
         .Err(refusal) => fail trust_failure(refusal),
     }
-    let project = load_project(command, root, paths)?
+    let project = match request.planned {
+        .None => load_project(command, root, paths)?,
+        .Some((observed, input)) => {
+            let value = input.plan
+            if pin != observed || input.document.root != root || value.root != root ||
+                !value.events.is_empty() ||
+                !(value.identity is .Some(identity) && identity.app_root == root &&
+                    identity.data_root == .Some(paths.roots.user_data_root.clone())) {
+                fail .NotPorted { command: command.clone(), feature: "An incompatible project plan" }
+            }
+            input.clone()
+        },
+    }
     let desired = project.plan.clone()
     let applied = applied_at(command, paths, desired)?
-    if applied.is_none() || command is "app:start" | "app:restart" | "app:rebuild" { require_selected_provider(command, project)? }
     AppSession { root, pin, paths, project, desired, applied, cancel: request.cancel, version: request.version.clone(),
         wanted: request.services.clone() }
-}
-
-/// `provider:` in the Landofile wins over the environment. Without either the
-/// app runs on the managed engine, the only one these commands can open.
-fn require_selected_provider(command: str, project: trust.ProjectInput) needs { std.sys.Env } fails { Failure } {
-    let selected = std.text.trim(std.sys.Env.var("LANDO_PROVIDER") ?? "")
-    if selected.is_empty() || selected == PROVIDER_ID { return }
-    if (try project.document.document.get("provider")) is .Ok(_) { return }
-    fail .NotPorted { command: command.clone(), feature: "A provider other than lando" }
 }
 
 fn app_root(cwd: str) -> str needs { std.sys.Fs } fails { Failure } {
@@ -91,20 +100,24 @@ fn load_project(command: str, root: str, paths: state.Paths) -> trust.ProjectInp
         .Blocked { gaps } => fail blocked_landofile(command, root, gaps),
         .Invalid { issues } => fail invalid_landofile(root, issues),
     }
-    let document = match planner.typed_document(scoped) {
+    if landofile.object_get(scoped.document, "x-lando-plugins").is_some() ||
+        landofile.object_get(scoped.document, "x-lando-post-start").is_some() {
+        fail .Plan { message: "This app requires a selected plugin plan.", remediation: "Review the app with `lando plugin:plan --full`." }
+    }
+    let document = match planner.project_document(scoped) {
         .Ok(value) => value,
         .Err(issue) => fail plan_failure(command, issue),
     }
     let has_events = document.events is .Some(value) && !(value is .Null)
     let base = match try planner.plan_app(scoped, host_facts()?, planner.PlanConfig {
         data_root: paths.roots.user_data_root.clone(), data_name: document.name.clone(),
+        host_provider: host_provider(),
         resolved_at: iso_now(), files: project_files(root, document),
     }) {
         .Ok(value) => value,
         .Err(issue) => fail plan_failure(command, issue),
     }
     if has_events { fail .NotPorted { command: command.clone(), feature: "The Landofile setting events" } }
-    if base.provider != PROVIDER_ID { fail .NotPorted { command: command.clone(), feature: "A provider other than lando" } }
     trust.ProjectInput { document: scoped, plan: executable(base) }
 }
 
@@ -187,28 +200,12 @@ fn project_file(path: str) -> Option<planner.FileFact> needs { std.sys.Fs } {
     })
 }
 
-/// Connect to the engine that holds this app, and refuse a different one.
-fn AppSession.engine(session: AppSession, helper: Option<str>) -> provider_runtime.CheckedEngine
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
-    open_engine(session.paths, session.version, helper, session.recorded_engine(), session.refresh, session.cancel)?
-}
-
-fn AppSession.recorded_engine(session: AppSession) -> Option<provider_runtime.EngineIdentity> {
-    let record = session.applied ?? return .None
-    let id = record.engine_identity ?? return .None
-    .Some(provider_runtime.EngineIdentity { fingerprint: id.fingerprint.clone(), endpoint: id.endpoint.clone() })
-}
-
-fn open_engine(paths: state.Paths, version: str, helper: Option<str>, expected: Option<provider_runtime.EngineIdentity>,
-    refresh: bool, cancel: provider_runtime.CancelToken) -> provider_runtime.CheckedEngine
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
-    let runtime = provider_runtime.Runtime.new(.Podman, paths.provider_socket_path,
-        paths.roots.user_data_root, paths.roots.user_cache_root, helper, .None)
-    runtime.core_version = version.clone()
-    runtime.refresh = refresh
-    match try provider_runtime.open_engine(runtime, expected, cancel) {
-        .Ok(engine) => engine,
-        .Err(error) => fail provider_failure(error, "connect"),
+fn AppSession.engine_selection(session: AppSession, readiness: provider_runtime.Readiness) -> provider_runtime.EngineSelection {
+    provider_runtime.EngineSelection {
+        paths: session.paths.clone(), core_version: session.version.clone(), readiness: readiness.clone(),
+        placement: session.applied.clone().map({ move record => provider_runtime.Placement.Recorded { plan: record } }) ??
+            .Desired { provider: session.desired.provider.clone() },
+        refresh: session.refresh,
     }
 }
 
@@ -217,7 +214,12 @@ fn open_engine(paths: state.Paths, version: str, helper: Option<str>, expected: 
 fn AppSession.mutate(session: AppSession, act: (state.AppMutation) -> ())
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
     let app = state.AppRef { id: session.desired.id.clone(), root: session.root.clone(), kind: "user", name: session.desired.name.clone() }
-    match state.with_in_use(session.paths, .Shared, { => state.with_app_mutation(session.paths, app, act) }) {
+    mutate_app(session.paths, app, act)?
+}
+
+fn mutate_app(paths: state.Paths, app: state.AppRef, act: (state.AppMutation) -> ())
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    match state.with_in_use(paths, .Shared, { => state.with_app_mutation(paths, app, act) }) {
         .Ok(.Ok(_)) => {},
         .Ok(.Err(error)) => fail lock_failure(error),
         .Err(error) => fail lock_failure(error),

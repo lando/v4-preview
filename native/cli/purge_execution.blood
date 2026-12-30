@@ -1,10 +1,34 @@
 namespace lando
 
-priv fn remove_purge_items(files: PurgeFiles, step: str, data: str) needs { std.os.Libc } fails { PurgeRefusal } {
-    for item in files.items {
+priv fn remove_purge_items(files: PurgeFiles, step: str, data: str) needs { std.os.Libc, std.sys.Fs } fails { PurgeRefusal } {
+    let links = Map.new<str, std.sys.Stat>()
+    for original in files.items {
+        let item = original.clone()
         if item.step != step || item.path == data { continue }
+        if step == "host-proxy-sessions" {
+            // The router consumes the record, credentials and endpoint. A
+            // remaining socket or record is not proof of a stopped worker.
+            if purge_path_status(item.path) == "skipped" { continue }
+            if item.info.kind == .Other || item.path.ends_with("/worker.json") {
+                fail purge_block(step, "An unverified worker endpoint or record remains at ${item.path}.")
+            }
+        }
+        if item.path == "$data/ssh/ssh-agent.sock" && purge_path_status(item.path) == "skipped" { continue }
+        let key = "${item.info.dev}:${item.info.inode}"
+        if links.lookup(key) is .Some(updated) { item.info = updated }
         if !purge_unlink(item) {
             fail purge_block(step, "An inspected entry changed or could not be removed at ${item.path}. Check the installation and retry.")
+        }
+        // Unlink changes ctime on every remaining name of this helper inode.
+        if item.info.kind == .File && item.info.nlink > 1 {
+            let changed = purge_block(step, "A container helper changed while retiring its links.")
+            let next = for other in files.items {
+                if other.info.dev != item.info.dev || other.info.inode != item.info.inode { continue }
+                if (install_stat(other.path) ?? fail changed) is .Some(info) { break info }
+            } else { fail changed }
+            if next.dev != item.info.dev || next.inode != item.info.inode || next.nlink + 1 != item.info.nlink ||
+                next.len != item.info.len || next.mode != item.info.mode { fail changed }
+            links.insert(key, next)
         }
     }
 }
@@ -15,29 +39,28 @@ priv fn checked_runtime(paths: state.Paths, files: PurgeFiles, stopped: bool) ->
     needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { PurgeRefusal } {
     let error = purge_block("runtime-service", "The managed runtime changed during inspection. Check its state and retry.")
     let private = setup.purge_private_dir(paths, !stopped) ?? fail error
-    if files.live && private != files.private_dir { fail error }
-    if !files.live && !private.is_empty() && purge_path_status(private) != "skipped" { fail error }
-    let current = PurgeFiles { private_dir: files.private_dir.clone() }
+    if (files.live || files.resume.is_some()) && private != files.private_dir { fail error }
+    if !files.live && files.resume.is_none() && !private.is_empty() && purge_path_status(private) != "skipped" { fail error }
+    let current = PurgeFiles { private_dir: files.private_dir.clone(), inspect_layers: true }
     let targets: Vec<str> = [paths.runtime_dir.clone()]
-    if files.live { targets.push(private.clone()) }
+    if files.live || files.resume.is_some() && purge_path_status(private) != "skipped" { targets.push(private.clone()) }
     purge_mounts(targets)?
     for target in targets { collect_purge(paths, target, mut current)? }
     if current.live != !stopped || current.storage != files.storage { fail error }
     let originals = Map.new<str, std.sys.Stat>()
     for item in files.items { originals.insert(item.path.clone(), item.info) }
-    let bookkeeping: Vec<str> = [
-        "${files.private_dir}/crun",
-        "${paths.runtime_storage_dir}/overlay-layers", "${paths.runtime_storage_dir}/overlay-layers/layers.lock",
-        "${paths.runtime_run_dir}/overlay-layers", "${paths.runtime_run_dir}/overlay-layers/mountpoints.lock",
-    ]
     for item in current.items {
+        let dynamic = files.live && !stopped && (item.path.starts_with("${paths.runtime_storage_dir}/") ||
+            item.path.starts_with("${paths.runtime_run_dir}/overlay") || item.path.starts_with("${paths.runtime_run_dir}/networks/") ||
+            item.path == "${files.private_dir}/crun")
+        if dynamic { continue }
         if originals.lookup(item.path) is .Some(old) {
             if old.dev != item.info.dev || old.inode != item.info.inode || old.kind != item.info.kind { fail error }
             if old.kind != .Dir && old.changed.ns != item.info.changed.ns &&
                 !(files.live && (item.path == "${paths.runtime_run_dir}/service.log" ||
                     item.path == "${paths.runtime_storage_dir}/storage.lock" ||
                     item.path == "${paths.runtime_storage_dir}/db.sql" || item.step == "private")) { fail error }
-        } else if !files.live || !bookkeeping.contains(item.path) { fail error }
+        } else { fail error }
     }
     current
 }
@@ -47,15 +70,37 @@ priv fn purge_runtime(paths: state.Paths, mut files: PurgeFiles)
         std.sys.Poll, std.os.Libc, state.StateHost, HostSignals } fails { PurgeRefusal } {
     let blocked = purge_block("runtime-service", "Could not safely stop and retire the managed runtime. Check its state and retry.")
     let .Ok(_) = setup.purge_runtime(paths, files.live,
-        { => setup.purge_private_dir(paths, true) == .Some(files.private_dir.clone()) &&
-            purge_inventory(paths) == files.inventory && (try checked_runtime(paths, files, false)).is_ok() },
         { =>
-            let .Ok(current) = try checked_runtime(paths, files, true) else { return false }
-            (try remove_purge_items(current, "runtime-service", paths.roots.user_data_root)).is_ok() &&
-                (try remove_purge_items(current, "private", paths.roots.user_data_root)).is_ok()
+            if files.resume is .Some(saved) {
+                if !setup.resume_purge(paths, saved.generation, files.private_dir) ||
+                    (try remove_purge_items(files, "service", paths.roots.user_data_root)).is_err() { return Option.None }
+            }
+            if !files.live { return Option.Some(files.clone()) }
+            if setup.purge_private_dir(paths, true) != .Some(files.private_dir.clone()) { return .None }
+            let token = provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd(), deadline_ms: 60000 }
+            let engine = provider_runtime.managed_engine(paths, token) ?? return .None
+            let before = provider_runtime.managed_inventory(engine, files.records, token) ?? return .None
+            if files.inventory != .Some(before.clone()) || !before.owned || before.counts.pod != 0 { return .None }
+            if !ops.purge_applied(paths, engine.for_purge(before), files.records, token) { return .None }
+            for item in files.items {
+                if item.step == "claims" && purge_path_status(item.path) != "skipped" { return .None }
+            }
+            provider_runtime.retire_private_images(paths, before.images, token) ?? return .None
+            let after = purge_inventory(paths, []) ?? return .None
+            if after.counts.container != 0 || after.counts.pod != 0 || after.counts.volume != 0 || after.counts.image != 0 { return .None }
+            let ready = checked_runtime(paths, files, false) ?? return .None
+            let generation = setup.purge_generation(paths) ?? return .None
+            save_checkpoint(paths, ready, generation) ?? return .None
+            .Some(ready)
+        },
+        { checked =>
+            let .Ok(current) = try checked_runtime(paths, checked, true) else { return false }
+            (try remove_purge_items(current, "private", paths.roots.user_data_root)).is_ok() &&
+                (try remove_purge_items(current, "runtime-service", paths.roots.user_data_root)).is_ok()
         }) else { fail blocked }
+    if files.live || files.resume.is_some() { clear_checkpoint(paths, "runtime-service")? }
     let base = state.setup_plugin_state_dir(paths)
-    if files.live {
+    if files.live || files.resume.is_some() {
         // Shutdown commits a stopped receipt by atomic replacement.
         for i in 0..files.items.len() {
             if files.items[i].path == "$base/runtime-shutdown.json" {
@@ -99,26 +144,51 @@ priv fn execute_approved(paths: state.Paths, mut files: PurgeFiles, mut report: 
     // A publisher may have completed between inspection and lock acquisition.
     // Directory ctime also catches new entries that were not in our snapshot.
     for item in files.items {
-        let changed = purge_block("user-data-root", "The installation changed during inspection at ${item.path}. Retry the purge.")
+        if item.step == "sentinel" && purge_path_status(item.path) == "skipped" { continue }
+        let changed = purge_block("user-data-root", "The installation changed at ${item.path} during inspection. Retry the purge.")
         let current = std.sys.Fs.lstat(item.path) ?? fail changed
         let overlay = files.live && (item.path == paths.runtime_run_dir || item.path == paths.runtime_storage_dir ||
-            item.path == files.private_dir)
+            item.path == files.private_dir || item.path == "${paths.runtime_run_dir}/service.log")
+        // Reading a provider bucket acquires and releases a sibling sentinel.
+        let bucket = item.info.kind == .Dir && (item.path.ends_with("/applied-plans") || item.path.ends_with("/resource-ownership") ||
+            item.path == state.setup_plugin_state_dir(paths) || item.path == state.plugin_state_root(paths, "@lando/provider-podman"))
         if current.dev != item.info.dev || current.inode != item.info.inode ||
-            !overlay && current.changed.ns != item.info.changed.ns { fail changed }
+            !overlay && !bucket && current.changed.ns != item.info.changed.ns { fail changed }
+    }
+    if (try router.stop_all_workers(paths.roots.user_data_root)) is .Err(_) {
+        fail purge_block("host-proxy-sessions", "Could not verify and stop all app workers. Check worker ownership and retry.")
     }
     for i in 0..report.steps.len() {
         let step = report.steps[i]
         if step.status != "owned" { continue }
-        if step.id == "runtime-service" {
+        if step.id == "running-apps" {
+            purge_shared(paths, files, mut report)?
+        } else if step.id == "runtime-service" && !files.dangling_runtime {
             purge_runtime(paths, mut files)?
             if report.engines is .Some(observed) {
                 let engines = observed.clone()
                 for j in 0..engines.len() {
-                    if engines[j].scope == "private-storage" { engines[j].result = .Some(PurgeReset {}) }
+                    if engines[j].scope == "private-storage" && files.inventory is .Some(before) {
+                        engines[j].result = .Some(PurgeReset { removed: ["container $id" for id in before.containers] })
+                    }
                 }
                 report.engines = .Some(engines)
             }
+        } else if step.id == "caches" {
+            if read_checkpoint(paths, "caches")?.is_none() { save_checkpoint(paths, files, "")? }
+            remove_purge_items(files, step.id, paths.roots.user_data_root)?
+            clear_checkpoint(paths, "caches")?
         } else {
+            if step.id == "user-data-root" {
+                for item in files.items {
+                    if item.step == "sentinel" && purge_path_status(item.path) != "skipped" && !purge_unlink(item) {
+                        fail purge_block(step.id, "A stale operation lock changed during cleanup.")
+                    }
+                }
+                if files.resume.is_some() && purge_path_status(paths.runtime_dir) == "skipped" {
+                    clear_checkpoint(paths, "runtime-service")?
+                }
+            }
             remove_purge_items(files, step.id, paths.roots.user_data_root)?
         }
         report.steps[i].outcome = .Some("completed")

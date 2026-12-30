@@ -27,11 +27,12 @@ records are run.
 
 The stored setup-to-purge comparison uses the managed runtime, the
 checksum-verified native source cache, and an Alpine `3.20.3` image archive
-under `LANDO_SETUP_MIRROR`. Both host privilege tools are fakes. This fixture
-retires its imported base image through the daemon before purge: native purge
-still refuses to traverse image-layer entries owned by subordinate IDs. The
+under `LANDO_SETUP_MIRROR`. Both host privilege tools are fakes. The
 comparison covers five normalized reference results, not every uninstall row.
 It skips Traefik and the SSH agent on both sides.
+
+Native deliberately does not include Bun. `meta:bun` and `meta:x` refuse
+instead of starting another runtime. Run `bun` or `bun x` directly.
 
 | Upstream | User-visible today | Behavior or maintenance | Native owner and acceptance |
 |---|---|---|---|
@@ -128,9 +129,26 @@ lando init --agent-skills --yes --format=json && cat .agents/skills/lando/SKILL.
 
 ### Intentional CLI differences
 
+Native server database imports stage and verify a copy off the live volume, then
+publish it with the reference volume swap protocol. Either CLI can discard
+unfinished staging or finish an interrupted publication. The pre-import
+recovery point uses the shared snapshot catalog; an interrupted snapshot is
+not usable until its sidecar commits. An interrupted TypeScript logical
+import can leave partial writes on the live volume. Restore its recovery point
+with `lando db:restore <snapshot-id> --service <service>` before retrying.
+
+MongoDB without a readable offline version starts directly, as in TypeScript.
+An FCV refusal can write a WiredTiger shutdown checkpoint. The recovery proof
+is that the original image opens the retained volume and returns the same
+documents, not that the raw volume hash stays unchanged.
+
 Native masks `x-data.pin` and `x-data.pwd` in `app:config` **resolved**, **raw**
 and **merged** views. The current TypeScript CLI prints their values. Names
 such as `pinned` and `pwdless` are not masked.
+
+Native creates new authored Landofiles at `0600` because local overlays can
+contain secrets. The reference uses `0644` under umask `022`. Both preserve the
+mode of an existing file.
 
 Native checks the bytes and private mode of a pending removal's backup again
 before unlinking the source. TypeScript recovery calls

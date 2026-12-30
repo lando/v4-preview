@@ -505,11 +505,12 @@ fn authored(id: str, inv: Invocation) -> support.Response needs { std.sys.Fs, st
     if req.source == "resolved" && (inv.trust_project || !parts.is_empty() && parts[0] == "variants") {
         return unsupported(inv)
     }
-    let .Some(paths) = discovery.roots() else { return unsupported(inv) }
-    let .Ok(found) = try discovery.find_app(".", paths.data) else { return unsupported(inv) }
-    let .Some(root) = found else {
+    let .Ok(paths) = installation_paths(["userDataRoot"]) else { return unsupported(inv) }
+    let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return unsupported(inv) }
+    let .Ok(found) = try landofile.search(cwd, [paths.global_app_root.clone(), paths.scratch_dir.clone()]) else { return unsupported(inv) }
+    let .Found(root) = found else {
         if req.source != "resolved" || inv.format != "json" { return unsupported(inv) }
-        let missing: Option<support.Response> = try missing_view(id, inv, paths.data)
+        let missing: Option<support.Response> = try missing_view(id, inv, paths.roots.user_data_root)
         return missing ?? unsupported(inv)
     }
     let .Some(location) = authored_root(root, req, inv.trust_project) else { return unsupported(inv) }

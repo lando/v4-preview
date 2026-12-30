@@ -14,7 +14,7 @@ priv fn entry(mut w: Wire, mut e: Entry) fails { Invalid } {
     constant(mut w, "sourceKind", "tooling")?
     constant(mut w, "visibility", "public")?
     constant(mut w, "_tag", "Ready")?
-    e.service = field(mut w, "service", e.service)?
+    e.service = optional_string(mut w, "service", e.service)?
     key(mut w, "input")?
     tag(mut w, 2)?
     empty(mut w, "flags")?
@@ -33,11 +33,11 @@ priv fn entry(mut w: Wire, mut e: Entry) fails { Invalid } {
     fixed(mut w, 1)?
     fixed(mut w, 0)?
     tag(mut w, 2)?
-    constant(mut w, "kind", "service")?
-    constant(mut w, "name", e.service)?
+    constant(mut w, "kind", if e.service.is_empty() { "primary" } else { "service" })?
+    if !e.service.is_empty() { constant(mut w, "name", e.service)? }
     end(mut w)?
     end(mut w)?
-    e.program = field(mut w, "program", e.program)?
+    e.program = optional_string(mut w, "program", e.program)?
     check(e.program.len() <= 64)?
     end(mut w)?
     if w.reading {
@@ -77,23 +77,31 @@ priv fn traverse(mut w: Wire, mut p: Payload) fails { Invalid } {
     key(mut w, "sourceEnvironment")?
     tag(mut w, 2)?
     constant(mut w, "_tag", "Names")?
-    empty(mut w, "names")?
-    constant(mut w, "hash", std.enc.hex_str(std.crypto.sha256("[]")))?
+    p.environment_names = strings(mut w, "names", p.environment_names)?
+    p.environment_hash = digest_field(mut w, "hash", p.environment_hash)?
     end(mut w)?
     p.content = digest_field(mut w, "sourceContentHash", p.content)?
-    empty(mut w, "sourceLocalIncludePaths")?
+    p.includes = strings(mut w, "sourceLocalIncludePaths", p.includes)?
     empty(mut w, "sourceReferencedFiles")?
     key(mut w, "sourceProjectFiles")?
     tag(mut w, 1)?
-    fixed(mut w, 2)?
-    let i = 0u32
-    for path in ["package.json", ".yarnrc.yml"] {
-        fixed(mut w, i)?
-        i += 1
+    let projects = word(mut w, p.project_files.len().to_u32())?
+    check(projects <= 64)?
+    for i in 0..projects.to_u64() {
+        fixed(mut w, i.to_u32())?
+        if w.reading { p.project_files.push(ProjectFile {}) }
         tag(mut w, 2)?
-        constant(mut w, "path", path)?
+        p.project_files[i].path = field(mut w, "path", p.project_files[i].path)?
         key(mut w, "present")?
-        tag(mut w, 8)?
+        let present = w.reading && w.pos < w.bytes.len() && w.bytes[w.pos] == 9 ||
+            !w.reading && p.project_files[i].digest.is_some()
+        tag(mut w, if present { 9 } else { 8 })?
+        if present {
+            key(mut w, "size")?
+            tag(mut w, 5)?
+            p.project_files[i].size = word(mut w, p.project_files[i].size)?
+            p.project_files[i].digest = .Some(digest_field(mut w, "sha256", p.project_files[i].digest ?? "")?)
+        }
         end(mut w)?
     }
     end(mut w)?
@@ -118,7 +126,8 @@ priv fn traverse(mut w: Wire, mut p: Payload) fails { Invalid } {
         fixed(mut w, j.to_u32())?
         if w.reading { p.entries.push(Entry {}) }
         entry(mut w, mut p.entries[j])?
-        check(ids.insert(p.entries[j].id.clone()) && p.services.contains(p.entries[j].service))?
+        check(ids.insert(p.entries[j].id.clone()) &&
+            (p.entries[j].service.is_empty() || p.services.contains(p.entries[j].service)))?
     }
     end(mut w)?
     end(mut w)?

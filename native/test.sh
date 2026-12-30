@@ -22,10 +22,16 @@ if [[ $(uname -s) == Linux ]]; then
     else
         printf '%s\n' 'Offline setup-to-purge comparison needs LANDO_SETUP_MIRROR.'
     fi
+    python3 -B provider/runtime/test-gc.py dist/lando
+    python3 -B -m acquire.test_plugins dist/lando
 fi
 .local/blood/blood --frozen build landofile_cli.main --release -o dist/landofile
-python3 -B provider/runtime/test.py
+python3 -B provider/runtime/test-request-trace.py
+python3 -B provider/runtime/test.py --with-request-selection
+python3 -B provider/runtime/test-selection.py dist/lando
 python3 -B acceptance/oracle/corpus.py check dist/landofile
+.local/blood/blood --frozen build planner_cli.main --release -o dist/planner
+python3 -B acceptance/oracle/plans.py check dist/planner
 python3 -B -m fetch.test
 python3 -B -m unittest acquire.test acquire.test_npm acquire.test_git
 python3 -B test-maintenance.py dist/lando
@@ -39,9 +45,21 @@ python3 test-lint.py "$@"
 python3 test-recipes.py "$@"
 if [[ $(uname -s) == Linux ]]; then
     python3 -B acceptance/oracle/doctor.py check dist/lando
+    python3 -B acceptance/oracle/doctor-privacy.py dist/lando
+    if [[ $(uname -m) == x86_64 && ${LANDO_BUILD_SDK_ENGINE:-on} != off ]]; then
+        python3 -B sdk/test/native_plugins.py dist/lando
+        python3 -B -m sdk.test.installed_plans dist/lando
+        python3 -B -m sdk.test.consent dist/lando
+        python3 -B -m sdk.test.author dist/lando
+        python3 -B -m sdk.test.ports dist/lando
+        clang -O2 sdk/runtime/test-worker.c cli/raw_observation.c -o .local/test-sdk-worker
+        .local/test-sdk-worker
+    fi
     python3 -B acceptance/oracle/init.py check dist/lando
     python3 -B acceptance/oracle/migrate.py dist/lando
     python3 -B -m acceptance.oracle.translate_detect dist/lando
+    python3 -B -m acceptance.oracle.translate_layers dist/lando
+    python3 -B -m acceptance.oracle.translate_recovery dist/lando
     python3 -B acceptance/oracle/init-skills.py dist/lando
     python3 -B acceptance/oracle/init-terminal.py dist/lando
     python3 -B acceptance/oracle/init-recovery.py dist/lando

@@ -30,6 +30,19 @@ pub fn read_canonical_yaml(root: str) -> std.json.Value needs { std.sys.Fs, std.
     from_config(doc, parsed)
 }
 
+pub fn recipe_source_view(file: str, source: str, options: std.json.Value, retain_variants: bool)
+    -> std.json.Value fails { Error } {
+    let doc = config.document()
+    let scope = Scope { recipe: options.clone(), has_recipe: true }
+    let root = parsed_root(mut doc, file, "canonical", source, scope)?
+    if !retain_variants && doc.get(root, "variants") is .Some(variants) {
+        let body = drop_key(mut doc, root, "variants")
+        let selected = apply_variants(mut doc, body, variants, scope, file)?
+        return from_config(doc, selected)
+    }
+    from_config(doc, root)
+}
+
 pub fn inspect_recipe_yaml(root: str) -> std.json.Value
     needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { Error, std.sys.IoError } {
     let file = std.path.join(root, ".lando.yml")
@@ -65,10 +78,10 @@ pub fn authored_namespace(root: str, fold: bool) -> Vec<AuthoredLayer>
             let overlay = compose_source(mut doc, parsed, file, layer, Scope { root: root.clone() }, 0, mut composition)?
             if composition.issues.len() > 0 { fail composition.issues[0].clone() }
             if !composition.includes.is_empty() { includes = true }
-            let pending: Vec<Site> = []
+            let sites = Sites {}
             let problems: Vec<Error> = []
             let files = FileEvaluation { root: .Some(root.clone()) }
-            let _ = eval_sites(mut doc, overlay, Scope { root: root.clone() }, [], Map.new<u64, Written>(), mut pending, mut problems, mut files)?
+            let _ = eval_sites(mut doc, overlay, Scope { root: root.clone() }, [], Map.new<u64, Written>(), mut sites, mut problems, mut files)?
             for error in problems {
                 if error.remediation.starts_with("Write {{ env.") { fail error.clone() }
             }
