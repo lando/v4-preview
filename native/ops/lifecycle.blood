@@ -62,10 +62,22 @@ fn attempt(request: Request, how: Activation, ask: (str, Vec<trust.ApprovalItem>
     needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress, SecretOutput }
     fails { Failure } {
-    let command = how.command()
-    let session = open_session(request, command, true)?
+    let session = open_session(request, how.command(), true)?
+    AppSession.attempt(move session, how, request.consent, ask)?
+}
+
+/// The command a failure names: a scratch app is only ever started by its own.
+fn AppSession.command(session: AppSession, how: Activation) -> str {
+    if session.scratch.is_some() { "apps:scratch:start" } else { how.command() }
+}
+
+fn AppSession.attempt(move session: AppSession, how: Activation, consent: Consent, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Attempt
+    needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress, SecretOutput }
+    fails { Failure } {
+    let command = session.command(how)
     ActivationHooks.before_apply(session.desired)?
-    session.require_approval(command, request.consent, ask)?
+    session.require_approval(command, consent, ask)?
     let _ = session.admit(how)?
     let selected = session.engine_selection(.App { id: session.desired.id.clone() })
     let reached = reach_engine(selected, session.cancel)?
@@ -98,7 +110,7 @@ fn AppSession.admit(mut session: AppSession, how: Activation) -> Vec<str>
     let selection = session.selection(how)?
     session.refresh = how == .Rebuild
     session.require_own_name()?
-    if session.applied is .Some(record) { refuse_unported_changes(how.command(), record, session.desired)? }
+    if session.applied is .Some(record) { refuse_unported_changes(session.command(how), record, session.desired)? }
     selection
 }
 
@@ -117,8 +129,8 @@ fn AppSession.activate_locked(session: AppSession, how: Activation, engine: prov
     fails { Failure } {
     // Another command may have changed the app while this one waited for the lock.
     session.require_own_name()?
-    let applied = applied_at(how.command(), session.paths, session.desired)?
-    if applied is .Some(record) { refuse_unported_changes(how.command(), record, session.desired)? }
+    let applied = applied_at(session.command(how), session.paths, session.desired)?
+    if applied is .Some(record) { refuse_unported_changes(session.command(how), record, session.desired)? }
     let before = observe_app(engine, session.desired.id, desired_root(session.desired), session.cancel)?
     // Preparing pulls and builds images, which can read a folder outside the project.
     ActivationHooks.before_apply(session.desired)?
@@ -506,14 +518,20 @@ pub fn ShutdownObservation.text(ending: ShutdownObservation) -> str {
 }
 
 @derive(Copy)
-enum DestroyScope { App { had_record: bool, keep_data: bool, keep_images: bool = true }, Missing { volumes: bool, caches: bool }, Purge }
+enum DestroyScope {
+    App { had_record: bool, keep_data: bool, keep_images: bool = true },
+    Missing { volumes: bool, caches: bool },
+    Purge,
+    /// A scratch app never starts again, so its caches go with its data.
+    Scratch { keep_volumes: bool },
+}
 
 fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutation, record: plan.AppliedAppPlan,
     cancel: provider_runtime.CancelToken, scope: DestroyScope) -> Completed<DestroyResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost } fails { Failure } {
     let paths = lock.installation()
     // A purge removes only what was listed for approval, so it stops nothing beyond that.
-    let down = stop_containers(engine, lock, record, scope is .App { .. }, cancel)?
+    let down = stop_containers(engine, lock, record, scope is .App { .. } | .Scratch { .. }, cancel)?
     let unstopped = if scope is .Purge { [] } else { retire_app_workers(lock.app, paths) }
     let runs = observe_app(engine, record.id, record_root(record), cancel)?
     let (stops, endings) = shutdown_facts(record, down, runs)
@@ -533,6 +551,10 @@ fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutatio
             (true, !volumes && !caches)
         },
         .Purge => (true, false),
+        .Scratch { keep_volumes } => {
+            target.stores = [store.clone() for store in record.stores if !(store.scope is .Global)]
+            (true, keep_volumes)
+        },
     }
     let removed = match try provider_runtime.remove(engine, lock, verified(engine, lock, target, cancel)?,
         cancel, !keep_data) {
@@ -542,10 +564,11 @@ fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutatio
     if !(scope is .Purge) && !keep_data { abandoned = provider_runtime.reclaim_destroyed_app(engine, lock, target, cancel) }
     for stop in mut stops { stop.action = "removed" }
     // Purge retires prepared files through its no-follow installation snapshot.
-    if scope is .App { .. } { let _ = remove_prepared_files(record, paths)? }
+    if scope is .App { .. } | .Scratch { .. } { let _ = remove_prepared_files(record, paths)? }
     let images = match scope {
         .App { keep_images, .. } => provider_runtime.release_builds(.Some(engine.clone()), lock, record, keep_images, cancel),
         .Missing { caches, .. } => provider_runtime.release_builds(.Some(engine.clone()), lock, record, !caches, cancel),
+        .Scratch { .. } => provider_runtime.release_builds(.Some(engine.clone()), lock, record, true, cancel),
         // A purge removes the whole image store itself.
         .Purge => provider_runtime.BuiltImages {},
     }

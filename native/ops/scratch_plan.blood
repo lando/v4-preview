@@ -1,0 +1,155 @@
+namespace ops
+
+const ROUTE_HOSTNAME_ENV: str = "@lando/core/route-hostname-env"
+const ROUTER_DOMAIN: str = "lndo.site"
+
+/// How a scratch app differs from the project its Landofile was written for.
+pub struct ScratchShape {
+    pub id: str,
+    /// The folder the Landofile was copied from. It stands for a project that has no name of its own.
+    pub source_root: str,
+    /// Route hostnames get the scratch id, so a scratch app never answers for its source.
+    pub suffix_hostnames: bool = true,
+}
+
+fn named_document(document: std.json.Value, name: str) -> std.json.Value {
+    let .Object { keys, values } = document else { return document.clone() }
+    let out = std.json.object()
+    let named = false
+    for at in 0..keys.view_of().len() {
+        let key = keys.view_of()[at]
+        if key == "name" {
+            named = true
+            out.push("name", .Str(name.clone()))
+        } else { out.push(key.clone(), values.view_of()[at].clone()) }
+    }
+    if !named { out.push("name", .Str(name.clone())) }
+    out.finish()
+}
+
+pub fn scratch_extension(id: str, project_root: str, project_identity: str) -> std.json.Value {
+    let out = std.json.object()
+    out.push("id", .Str(id.clone()))
+    out.push("projectRoot", .Str(project_root.clone()))
+    out.push("projectIdentity", .Str(project_identity.clone()))
+    out.finish()
+}
+
+/// Whether `path` is `root` or lies below it, by name alone.
+fn path_within(root: str, path: str) -> bool {
+    path == root || path.starts_with(if root.ends_with("/") { root.clone() } else { "$root/" })
+}
+
+/// Whether a mount source stays inside the scratch root once links are followed.
+/// A source that does not exist yet is judged by the nearest folder that does.
+fn source_contained(root: str, source: str) -> bool needs { std.sys.Fs } {
+    if !path_within(root, std.path.normalize(source)) { return false }
+    let real_root = std.sys.Fs.resolve(root) ?? return false
+    let at = std.path.normalize(source)
+    loop {
+        if (try std.sys.Fs.resolve(at)) is .Ok(real) { return path_within(real_root, real) }
+        let parent = std.path.parent(at) ?? return false
+        if parent == at { return false }
+        at = parent
+    }
+}
+
+/// The plan of a project, made the plan of one scratch app: binds that leave
+/// its folder are dropped and noted, routes are renamed and the plan says whose it is.
+fn shape_scratch_plan(planned: plan.AppPlan, shape: ScratchShape, authored: Option<str>, mut notes: Vec<Warning>) -> Result<plan.AppPlan, planner.Issue> needs { std.sys.Fs } {
+    let out = planned.clone()
+    for name in planned.services.keys_view() {
+        let service = planned.services.lookup(name) ?? continue
+        let kept = Vec.new<plan.MountPlan>()
+        for mount in service.mounts {
+            if mount is .Bind { value } && value.relative_to is .Some(.App) && !source_contained(planned.root, value.source) {
+                notes.push(Warning {
+                    code: "LANDO_SCRATCH_MOUNT_DROPPED",
+                    message: "Scratch isolation dropped mount $name:${value.target} because its source escapes the scratch root.",
+                    remediation: "Use a mount source inside the scratch root if the service needs this mount.",
+                    context: [("service", name.clone()), ("target", value.target.clone())],
+                })
+                continue
+            }
+            kept.push(mount.clone())
+        }
+        if kept.len() != service.mounts.len() {
+            let next = service.clone()
+            next.mounts = kept
+            out.services.insert(name.clone(), next)
+        }
+    }
+    if shape.suffix_hostnames && !out.routes.is_empty() { out = suffix_routes(out, shape.id)? }
+    out.extensions.insert(SCRATCH.clone(), scratch_extension(shape.id, planned.root, authored ?? shape.source_root.clone()))
+    .Ok(out)
+}
+
+/// `hostname` with the scratch id on the label before its domain, kept within DNS limits.
+fn suffix_hostname(hostname: str, id: str) -> Option<str> {
+    let labels = std.text.split(hostname, ".")
+    let lower = std.text.ascii_lower_str(hostname)
+    let domain_labels: u64 = if lower == ROUTER_DOMAIN || lower.ends_with(".$ROUTER_DOMAIN") { std.text.split(ROUTER_DOMAIN, ".").len() } else { 2 }
+    if labels.len() < domain_labels + 1 { return .None }
+    let at = labels.len() - domain_labels - 1
+    let target = labels[at].clone()
+    let suffix = "--$id"
+    if target == id || target.ends_with(suffix) { return .Some(hostname.clone()) }
+    let room = std.num.min(63u64, 253u64 + target.len() - std.num.min(hostname.len(), 253u64 + target.len()))
+    if room < suffix.len() { return .None }
+    let available = room - suffix.len()
+    if target.len() <= available { labels[at] = "$target$suffix" } else {
+        let digest = planner.sha256_hex(std.text.ascii_lower_str(target))[0..8].clone()
+        if available < digest.len() { return .None }
+        let length = std.num.min(12u64, if available > digest.len() { available - digest.len() - 1 } else { 0 })
+        let head = target[0..length].clone()
+        while head.ends_with("-") { head = head[0..head.len() - 1].clone() }
+        let prefix = if target.contains("*") && !head.contains("*") { "*" } else { head }
+        if !prefix.is_empty() && length < 1 { return .None }
+        labels[at] = if prefix.is_empty() { "$digest$suffix" } else { "$prefix-$digest$suffix" }
+    }
+    .Some(std.text.join(labels, "."))
+}
+
+fn suffix_routes(planned: plan.AppPlan, id: str) -> Result<plan.AppPlan, planner.Issue> {
+    let out = planned.clone()
+    let renamed = Map.new<str, str>()
+    let sources = Map.new<str, str>()
+    for at in 0..planned.routes.len() {
+        let route = planned.routes[at]
+        let .Some(hostname) = suffix_hostname(route.hostname, id) else {
+            return .Err(planner.validation_issue(["routes"], "Cannot suffix scratch route ${route.hostname} for service ${route.service} within DNS limits.",
+                "Choose a shorter route or domain, or keep the hostname with `--no-hostname-suffix`."))
+        }
+        let was = std.text.ascii_lower_str(route.hostname)
+        if sources.lookup(std.text.ascii_lower_str(hostname)) is .Some(previous) && previous != was {
+            return .Err(planner.validation_issue(["routes"], "Scratch route ${route.hostname} for service ${route.service} and route $previous both rewrite to $hostname.",
+                "Choose different hostnames for these routes in the source Landofile."))
+        }
+        sources.insert(std.text.ascii_lower_str(hostname), was)
+        renamed.insert(route.hostname.clone(), hostname.clone())
+        out.routes[at].hostname = hostname
+    }
+    for name in planned.services.keys_view() {
+        let service = planned.services.lookup(name) ?? continue
+        let next = service.clone()
+        // Only the variables the planner itself filled from a route may follow the route.
+        if service.extensions.lookup(ROUTE_HOSTNAME_ENV) is .Some(filled) && filled.get_view("keys") is .Some(.List(keys)) {
+            for at in 0..keys.len() {
+                let .Str(key) = keys[at] else { continue }
+                if service.environment.lookup(key) is .Some(.String { value }) && renamed.lookup(value) is .Some(hostname) {
+                    next.environment.insert(key.clone(), .String { value: hostname })
+                }
+            }
+        }
+        if service.certs is .Some(certs) {
+            let sans = Vec.new<str>()
+            for san in certs.sans {
+                let published = renamed.lookup(san) ?? san.clone()
+                if !sans.contains(published) { sans.push(published) }
+            }
+            next.certs = .Some(plan.CertificatePlan { cn: certs.cn.clone(), sans, ca_id: certs.ca_id.clone() })
+        }
+        out.services.insert(name.clone(), next)
+    }
+    .Ok(out)
+}

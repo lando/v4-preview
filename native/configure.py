@@ -232,7 +232,6 @@ def write_handlers():
         ("meta:recipes:describe", "recipes(id, inv)"),
         ("meta:templates:describe", "describe_template(inv, host)"),
         ("meta:templates:trust", "template_trust_list(id, inv)"),
-        ("apps:scratch:list", "scratch_list(id, inv)"),
         ("app:config", "app_config_read(id, inv)"),
         ("app:config:set", "app_config_mutation(id, inv)"),
         ("app:config:unset", "app_config_mutation(id, inv)"),

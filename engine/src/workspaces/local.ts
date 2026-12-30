@@ -14,11 +14,15 @@ import type { WorkspaceGitCapability, WorkspaceLifecycleCapability } from "./cap
 import { workspaceClient } from "./client.ts";
 import type { RecordedWorkspace } from "./client-list.ts";
 import type { WorkspaceScope } from "./intent.ts";
+import { type CreateWorkspaceOptions, createWorkspace } from "./local/lifecycle.ts";
 import { workspaceDetails, workspaceHead, workspaceObserver } from "./local/observe.ts";
+import type { ProjectLocation } from "./local/project.ts";
 import { unavailable } from "./receipts.ts";
 import { makeWorkspaceTarget } from "./target.ts";
 
 export { type WorkspaceListResult, WorkspaceListResultSchema } from "./client-list.ts";
+export type { CreateWorkspaceOptions } from "./local/lifecycle.ts";
+export type { WorkspaceDetails } from "./local/observe.ts";
 export { type ProjectLocation, whereAmI } from "./local/project.ts";
 
 type Inventory = Effect.Effect<HostInventory, never, Scope.Scope>;
@@ -171,7 +175,7 @@ const listRead = (project: string, env: Readonly<Record<string, string | undefin
         inventoryEffect("apps:workspace:list", retryCommand, env, paths),
       );
       const host = yield* makeEngineGitHost();
-      const observer = workspaceObserver(inventory);
+      const observer = workspaceObserver(host, inventory);
       const target = yield* makeWorkspaceTarget({
         git: gitCapability(host),
         lifecycle: lifecycleCapability(observer),
@@ -218,7 +222,7 @@ const statusRead = (
         inventoryEffect("apps:workspace:status", retryCommand, env, paths),
       );
       const host = yield* makeEngineGitHost();
-      const observer = workspaceObserver(inventory);
+      const observer = workspaceObserver(host, inventory);
       const target = yield* makeWorkspaceTarget({
         git: gitCapability(host),
         lifecycle: lifecycleCapability(observer),
@@ -251,5 +255,14 @@ export const openLocalWorkspaceReads = Effect.fn("Workspaces.openLocalReads")(fu
   return {
     list: listRead(project, env, paths),
     status: (selector: string, requestId?: string) => statusRead(project, env, paths, selector, requestId),
+  };
+});
+
+export const openLocalWorkspaces = Effect.fn("Workspaces.openLocal")(function* (location: ProjectLocation) {
+  const paths = yield* PathsService;
+  const env = (yield* resolveScopedHostEnv()) ?? {};
+  const inventory = inventoryEffect("apps:workspace:create", "lando workspace:list", env, paths);
+  return {
+    create: (options: CreateWorkspaceOptions) => createWorkspace(location, options, inventory),
   };
 });

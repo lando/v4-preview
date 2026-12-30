@@ -62,6 +62,12 @@ pub enum Failure {
     HooksSkipped { reason: str },
     /// Another app already uses this app's name.
     NameTaken { taken: NameTaken },
+    /// A scratch app command failed at `operation`. `scratch` names the app only while it still exists.
+    Scratch { operation: str, scratch: Option<str> = .None, message: str, remediation: str, cause: Option<std.json.Value> = .None },
+    ScratchNotFound { reference: str, suggestions: Vec<str>, message: str, remediation: str },
+    ScratchIdInvalid { id: str },
+    /// Neither a fork nor a recipe could be read as the source of a new scratch app.
+    ScratchSourceUnresolved { message: str, source: str, remediation: str },
     Cancelled,
 }
 
@@ -109,6 +115,10 @@ pub fn Failure.tag(failure: Failure) -> str {
         .AppState { .. } => "AppResolveError",
         .HooksSkipped { .. } => "LandofileEventsSkippedError",
         .NameTaken { .. } => "AppIdCollisionError",
+        .Scratch { .. } => "ScratchAppError",
+        .ScratchNotFound { .. } => "ScratchAppNotFoundError",
+        .ScratchIdInvalid { .. } => "ScratchAppIdInvalidError",
+        .ScratchSourceUnresolved { .. } => "ScratchSourceUnresolvedError",
         .Cancelled => "CommandCancelledError",
     }
 }
@@ -130,7 +140,9 @@ pub fn Failure.message(failure: Failure) -> str {
         .State { message, .. } | .Locked { message, .. } | .ProviderUnavailable { message, .. } |
         .EngineUnreachable { message, .. } |
         .Provider { message, .. } | .HelperUnavailable { message } | .Certificate { message, .. } |
-        .Routes { message, .. } | .Tooling { message, .. } | .AppState { message, .. } => message.clone(),
+        .Routes { message, .. } | .Tooling { message, .. } | .AppState { message, .. } | .Scratch { message, .. } |
+        .ScratchNotFound { message, .. } | .ScratchSourceUnresolved { message, .. } => message.clone(),
+        .ScratchIdInvalid { .. } => "A scratch app id or name is required.",
         .Global { error } => error.message.clone(),
         .HooksSkipped { reason } => "Landofile events cannot run ($reason), and this destroy removes data.",
         .NoAppliedDatabasePlan { .. } => "No applied database plan is available for this app.",
@@ -173,7 +185,9 @@ pub fn Failure.remediation(failure: Failure) -> str {
         .AgentUnavailable { remediation, .. } | .Landofile { remediation, .. } | .Plan { remediation, .. } | .State { remediation, .. } |
         .Locked { remediation, .. } | .ProviderUnavailable { remediation, .. } |
         .Provider { remediation, .. } | .Certificate { remediation, .. } | .Routes { remediation, .. } |
-        .Tooling { remediation, .. } | .AppState { remediation, .. } => remediation.clone(),
+        .Tooling { remediation, .. } | .AppState { remediation, .. } | .Scratch { remediation, .. } |
+        .ScratchNotFound { remediation, .. } | .ScratchSourceUnresolved { remediation, .. } => remediation.clone(),
+        .ScratchIdInvalid { .. } => "Pass a scratch id or the --name it was started with, e.g. `lando apps:scratch:info scratch-my-app-abc123`.",
         .Global { error } => error.remediation.clone(),
         .HooksSkipped { .. } => "Fix the Landofile so its pre-destroy steps can run, or rerun with --yes to remove the data without them.",
         .NoAppliedDatabasePlan { .. } => "Run `lando start` to apply the database plan, then retry.",
@@ -265,6 +279,20 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
             out.push(("dataVersion", finding.finish()))
         },
         .LandofileNotFound { cwd, .. } => out.push(("cwd", text_value(cwd))),
+        .Scratch { operation, scratch, cause, .. } => {
+            out.push(("operation", text_value(operation)))
+            if scratch is .Some(id) { out.push(("scratchId", text_value(id))) }
+            if cause is .Some(value) { out.push(("cause", value.clone())) }
+        },
+        .ScratchNotFound { reference, suggestions, .. } => {
+            out.push(("id", text_value(reference)))
+            out.push(("suggestions", list_value(suggestions)))
+        },
+        .ScratchIdInvalid { id } => out.push(("id", text_value(id))),
+        .ScratchSourceUnresolved { source, .. } => {
+            out.push(("source", text_value(source)))
+            out.push(("attempts", list_value([])))
+        },
         .Landofile { tag, file, location, .. } => {
             if tag == "Lando3LandofileDetected" {
                 out.push(("appRoot", text_value(std.path.parent(file) ?? "")))
@@ -558,4 +586,14 @@ fn route_failure(app: str, error: router.RouteError) -> Failure {
         .Io { message } => (message.clone(), "Check that the Lando data root is writable, then retry."),
     }
     .Routes { app: app.clone(), message: "Traefik route application failed for $app.\n$message", remediation }
+}
+
+/// A failure as the cause another failure reports.
+fn Failure.as_cause(failure: Failure) -> std.json.Value {
+    let out = std.json.object()
+    for field in failure.fields() { out.push(field.0.clone(), field.1.clone()) }
+    out.push("_tag", text_value(failure.tag()))
+    out.push("message", text_value(failure.message()))
+    out.push("remediation", text_value(failure.remediation()))
+    out.finish()
 }
