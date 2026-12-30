@@ -1445,13 +1445,16 @@ fn observe_advertised_snapshot(host: str, port: u64, role: str) -> AdvertisedPor
     AdvertisedPortSnapshot { port, listening: true, http_ok: probe_http(host, port, role) }
 }
 
+fn advertised_probe_host(bind: str) -> str {
+    if bind == "0.0.0.0" { "127.0.0.1" }
+        else if bind == "::" { "::1" }
+        else { bind.clone() }
+}
+
 pub fn observe_advertised_proxy_ports(paths: state.Paths) -> (str, Vec<AdvertisedPortSnapshot>) needs {
     std.sys.Fs, std.sys.Net, std.sys.Poll } {
     let pair = advertised_pair(paths)
-    let bind = pair.2
-    let host = if bind == "0.0.0.0" { "127.0.0.1" }
-        else if bind == "::" { "::1" }
-        else { bind.clone() }
+    let host = advertised_probe_host(pair.2)
     (host.clone(), [
         observe_advertised_snapshot(host.clone(), pair.0, "http"),
         observe_advertised_snapshot(host, pair.1, "https"),

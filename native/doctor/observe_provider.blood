@@ -638,7 +638,8 @@ pub fn observe_socket_proxy(paths: state.Paths, host: state.Host, config_tree: s
 
 pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, host: state.Host,
     env: state.Env, options: DoctorOptions) -> ProviderSectionResult needs {
-    std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Process, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Process, std.sys.Clock, state.StateHost,
+    engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let platform = host_platform_name(host)
     let family = host_platform_family(host)
     let selection = selection_from_inputs(options.provider.clone(), env.clone(), config_tree.clone())
@@ -655,6 +656,13 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
     let result = selected_provider_check(facts.clone())
     let findings: Vec<Finding> = [at("provider", result.finding)]
     let skipped: Vec<Skip> = []
+    if id == "lando" {
+        if artifact_refresh_finding(paths, paths.provider_socket_path) is .Some(finding) {
+            findings.push(at("provider", finding))
+        }
+    } else if facts.state == "running" {
+        skipped.push(unchecked("provider", "artifact-refresh", "The selected provider's artifact refresh identity is unavailable."))
+    }
     // Provider contributions in bundled plugin order.
     if id == "lando" && family == "linux" {
         if host is .Wsl {
@@ -697,8 +705,23 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
     if proxy_tls_check(observe_proxy_tls(paths.clone())) is .Some(finding) {
         findings.push(at("provider", finding))
     }
-    for finding in proxy_loopback_ports_checks(observe_proxy_loopback_ports(paths.clone(), host)) {
-        findings.push(at("provider", finding.clone()))
+    if facts.state == "running" {
+        let pair = acquisition_publish_pair(paths)
+        let bin = resolve_runtime_bin_dir(paths)
+        let bin_opt: Option<str> = if bin.is_empty() { .None } else { .Some(bin) }
+        let http = observe_loopback_snapshot(pair.0, "http", bin_opt, platform)
+        if http.kind == "leftover-rootlessport" {
+            skipped.push(unchecked("provider", "proxy-loopback-ports", "The HTTP forwarder could not be associated with a stopped router."))
+        } else {
+            for finding in proxy_loopback_ports_checks([http]) { findings.push(at("provider", finding.clone())) }
+        }
+        if tcp_probe("127.0.0.1", pair.1, 200) != "refused" {
+            skipped.push(unchecked("provider", "proxy-loopback-ports", "The HTTPS forwarder's HTTP response was not verified."))
+        }
+    } else {
+        for finding in proxy_loopback_ports_checks(observe_proxy_loopback_ports(paths.clone(), host)) {
+            findings.push(at("provider", finding.clone()))
+        }
     }
     let claim = preferred_claim(paths.clone())
     let bin = resolve_runtime_bin_dir(paths.clone())
@@ -708,9 +731,19 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         claim, bin_opt, current_root) {
         findings.push(at("provider", finding.clone()))
     }
-    let advertised = observe_advertised_proxy_ports(paths.clone())
-    if advertised_proxy_ports_check(advertised.0, advertised.1) is .Some(finding) {
-        findings.push(at("provider", finding))
+    if facts.state == "running" {
+        let (http, https, bind) = advertised_pair(paths)
+        let host = advertised_probe_host(bind)
+        let snapshot = observe_advertised_snapshot(host, http, "http")
+        if advertised_proxy_ports_check(host, [snapshot]) is .Some(finding) { findings.push(at("provider", finding)) }
+        if tcp_probe(host, https, 200) != "refused" {
+            skipped.push(unchecked("provider", "proxy-advertised-ports", "The advertised HTTPS port's HTTP response was not verified."))
+        }
+    } else {
+        let advertised = observe_advertised_proxy_ports(paths.clone())
+        if advertised_proxy_ports_check(advertised.0, advertised.1) is .Some(finding) {
+            findings.push(at("provider", finding))
+        }
     }
     if router_file_watcher_check(observe_watcher_record(paths.clone()), platform_name.clone()) is .Some(finding) {
         findings.push(at("provider", finding))
@@ -754,22 +787,29 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         findings.push(at("provider", runtime_service_check(facts, recorded)))
     }
     if facts.available && facts.state != "idle" {
-        let umask = exec_umask_check(ExecUmaskFacts {
-            engine_version: facts.runtime_version.clone(),
-            exec_umask: "unprobed",
-            effective_exec_umask: "unprobed",
-            compensating: false,
-            probe_status: "unprobed",
-        })
-        findings.push(at("provider", umask))
+        match observe_umask(paths, facts) {
+            .Observed(umask) => findings.push(at("provider", exec_umask_check(umask))),
+            .Absent => findings.push(at("provider", exec_umask_check(ExecUmaskFacts {
+                engine_version: facts.runtime_version.clone(), exec_umask: "unprobed", effective_exec_umask: "unprobed",
+                compensating: false, probe_status: "unprobed",
+            }))),
+            .NotPorted(reason) => skipped.push(unchecked("provider", "exec-umask", reason)),
+        }
     }
     if facts.state == "running" {
-        for check in ["provider-advisory", "artifact-refresh", "host-proxy-transport", "runtime-oom"] {
-            skipped.push(Skip {
-                section: "provider", check: .Some(check.clone()),
-                reason: "Not checked: this runtime diagnostic is not yet implemented in native doctor.",
-            })
+        skipped.push(unchecked("provider", "provider-advisory", "The selected provider's advisory details are unavailable."))
+        if id == "lando" {
+            match observe_oom(paths) {
+                .Observed(events) => for event in events { findings.push(oom_finding(event)) },
+                .Absent => {},
+                .NotPorted(reason) => skipped.push(unchecked("provider", "runtime-oom", reason)),
+            }
         }
+    }
+    if facts.state == "running" || facts.state == "idle" {
+        let host_proxy = observe_host_proxy(paths, id, facts.state == "idle")
+        for finding in host_proxy.findings { findings.push(finding.clone()) }
+        for skip in host_proxy.skipped { skipped.push(skip.clone()) }
     }
     ProviderSectionResult { provider: .Some(result.provider), findings, skipped }
 }

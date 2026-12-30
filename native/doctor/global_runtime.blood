@@ -1,0 +1,81 @@
+namespace doctor
+
+fn router_runtime_state(paths: state.Paths, runtime: Observation<provider_runtime.CheckedEngine>) -> Observation<str>
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    let engine = match runtime {
+        .Observed(engine) => engine,
+        .Absent => return .Absent,
+        .NotPorted(reason) => return .NotPorted(reason.clone()),
+    }
+    let file = router.routing_state_file(router.ProxyPaths { global_app_root: paths.global_app_root.clone() })
+    let marker = match try std.sys.Fs.read_regular_bounded_nofollow(file, 4096) {
+        .Ok(bytes) => std.bytes.to_str(bytes) ?? "",
+        .Err(err) if err.kind is .NotFound => return .Observed("stopped"),
+        .Err(_) => return .NotPorted("Traefik's routing marker could not be read."),
+    }
+    let lines = marker.trim().split("\n")
+    if lines.len() != 2 || !lines[0].starts_with("http://") || !lines[1].starts_with("https://") { return .Observed("stopped") }
+    let .Ok(rows) = try provider_runtime.observe(engine, provider_runtime.ObserveTarget {
+        app: "global", app_root: .Some(paths.global_app_root.clone()), data_root: .Some(paths.roots.user_data_root.clone()),
+        service: .Some("traefik"),
+    }, .{ deadline_ms: 1500 }) else { return .NotPorted("Traefik's container state could not be read.") }
+    if rows.len() > 1 { return .NotPorted("More than one container claims the Traefik service.") }
+    .Observed(if rows.len() == 1 && rows[0].status == "running" { "running" } else { "stopped" })
+}
+
+fn router_acquisition_context(paths: state.Paths, running: bool) -> Vec<(str, ContextValue)> needs { std.sys.Fs } {
+    let context = Vec.new<(str, ContextValue)>()
+    let .Some(root) = acquisition_file(paths) else { return context }
+    if !valid_acquisition_state(root) { return context }
+    let mode = json_field_str(root, "mode") ?? return context
+    let (http, https, _) = advertised_pair(paths)
+    context.push(kv("acquisitionMode", if mode == "socket-helper" { "helper" } else { mode.clone() }))
+    context.push(kv("httpPort", "$http"))
+    context.push(kv("httpsPort", "$https"))
+    let reasons = root.get_view("fallbackReasons") ?? .Null
+    let refused = root.get_view("refusedBy") ?? .Null
+    for scheme in ["http", "https"] {
+        if json_field_str(reasons, scheme) is .Some(reason) { context.push(kv("${scheme}FallbackReason", reason)) }
+        if json_field_str(refused, scheme) == .Some("engine") { context.push(kv("${scheme}RefusedBy", "engine")) }
+    }
+    if running && mode == "fallback" { context.push(kv("urlHint", "Run lando info in the app to see its URL.")) }
+    context
+}
+
+fn managed_ssh_facts(paths: state.Paths, runtime: Observation<provider_runtime.CheckedEngine>, fix: bool) -> Observation<SshFacts>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, state.StateHost, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    let engine = match runtime {
+        .Absent => return .Absent,
+        .NotPorted(reason) => return .NotPorted(reason.clone()),
+        .Observed(engine) => engine,
+    }
+    let .Ok(record) = try provider_runtime.read_applied_plan(paths, "lando", "global") else {
+        return .NotPorted("The global app's applied plan could not be verified.")
+    }
+    let .Some(record) = record else { return .Absent }
+    let .Some(sidecar) = record.services.lookup("ssh-agent") else { return .Absent }
+    let facts = SshFacts { fix }
+    for mount in sidecar.mounts {
+        if mount is .Volume(volume) && volume.target == router.SSH_AGENT_DIRECTORY {
+            facts.delivery = "runtime-volume"
+            facts.runtime_volume = .Some(volume.store.clone())
+        }
+    }
+    if facts.runtime_volume.is_none() {
+        return .NotPorted("The managed SSH socket delivery used by this global app is not available to doctor.")
+    }
+    let .Ok(state) = try provider_runtime.inspect_service(engine, record, "ssh-agent", .{ deadline_ms: 1500 }) else {
+        return .NotPorted("The SSH sidecar container could not be inspected.")
+    }
+    let .Some(state) = state else { return .Observed(move facts) }
+    if !state.running { return .Observed(move facts) }
+    let .Some(probe) = sidecar.readiness else { return .Observed(move facts) }
+    let .Command { command, .. } = probe.kind else { return .Observed(move facts) }
+    if probe.execution_target == .Some(plan.HealthcheckPlanExecutionTarget.Host) { return .Observed(move facts) }
+    let .Ok(result) = try provider_runtime.exec_command(engine, record, "ssh-agent", provider_runtime.command_argv(command),
+        .{ user: probe.user.clone() }, .{ deadline_ms: (probe.timeout_seconds * 1000.0).to_u64() }) else {
+        return .NotPorted("The SSH sidecar readiness command could not be completed.")
+    }
+    facts.upstream_reachable = result.exit_code == 0
+    .Observed(move facts)
+}

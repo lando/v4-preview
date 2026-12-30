@@ -149,23 +149,16 @@ pub struct RemoveReport {
     pub volumes: u64,
 }
 
+fn app_filter(app: str) -> str { "{\"label\":[${q("${APP_LABEL}=$app")}]}" }
+
 fn app_container_list_path(app: str) -> str {
-    let filters = "{\"label\":[${q("${APP_LABEL}=$app")}]}"
-    engineapi.path_with_query("/containers/json", [("all", "true"), ("filters", filters)])
+    engineapi.path_with_query("/containers/json", [("all", "true"), ("filters", app_filter(app))])
 }
 
 fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control, remove_volumes: bool)
     -> RemoveReport needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let report = RemoveReport { containers: 0, networks: 0, volumes: 0 }
-    let list_path = app_container_list_path(plan.id)
-    let listing = get(client, list_path, control, "container.list")?
-    if listing.status != 200 {
-        fail Failure.Http { operation: "container.list", status: listing.status, body: std.Redacted.new(body_text(listing)) }
-    }
-    let rows = match try std.json.decode<Vec<ListRow>>(body_text(listing)) {
-        .Ok(value) => value,
-        .Err(_) => fail Failure.InvalidJson { operation: "container.list" },
-    }
+    let rows = list_container_rows(client, app_filter(plan.id), control)?
     for row in rows {
         if row.Id.is_empty() { continue }
         let found = inspect_container(client, row.Id, control)?
@@ -364,6 +357,15 @@ fn mounts_of(inspect: ContainerInspect) -> Vec<ObservedMount> {
         })
     }
     out
+}
+
+fn list_container_rows(client: Client, filters: str, control: engineapi.Control) -> Vec<ListRow>
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let path = engineapi.path_with_query(engineapi.build_path(["containers", "json"]),
+        [("all", "true"), ("filters", filters.clone())])
+    let listing = get(client, path, control, "container.list")?
+    if listing.status != 200 { fail Failure.Http { operation: "container.list", status: listing.status, body: std.Redacted.new(body_text(listing)) } }
+    std.json.decode<Vec<ListRow>>(body_text(listing)) ?? fail Failure.InvalidJson { operation: "container.list" }
 }
 
 fn publications_of(inspect: ContainerInspect) -> Vec<ObservedPublication> {
@@ -640,6 +642,7 @@ fn dummy_follower(client: Client, control: engineapi.Control)
 pub fn exec_command(engine: CheckedEngine, record: plan.AppliedAppPlan, service: str,
     argv: Vec<str>, options: ExecOptions, token: CancelToken)
     -> ExecResult needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
+    verify_record_placement(engine, record)?
     let client = engine_client(engine, token)?
     exec_base(client, record.topology(), service, argv, options, control_of(token))?
 }
