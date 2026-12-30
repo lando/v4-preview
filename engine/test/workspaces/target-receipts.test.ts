@@ -214,7 +214,7 @@ const activationFailure = Effect.fail(
 );
 
 for (const method of ["create", "start"] as const) {
-  test(`partial ${method} with a held claim offers stop first, which supersedes the original request`, () =>
+  test(`partial ${method} with a held claim offers a superseding start and stop before resuming`, () =>
     check(
       Effect.gen(function* () {
         const h = yield* fixture({
@@ -242,6 +242,7 @@ for (const method of ["create", "start"] as const) {
         const byWorkspace = { args: { workspace: workspaceId }, flags: {}, on: "client" } as const;
         const byRequest = { args: {}, flags: { request: requestId }, on: "client" } as const;
         const choices = [
+          { ...byWorkspace, kind: "supersede", id: "apps:workspace:start", reason: "finish-partial" },
           { ...byWorkspace, kind: "supersede", id: "apps:workspace:stop", reason: "release-held-claim" },
           { ...byWorkspace, kind: "inspect", id: "apps:workspace:status", reason: "learn-outcome" },
           { ...byRequest, kind: "resume", id: `apps:workspace:${method}`, reason: "resume-same-machine" },

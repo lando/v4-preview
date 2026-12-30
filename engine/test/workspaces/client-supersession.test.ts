@@ -106,7 +106,14 @@ test.each(["receipt", "failure", "owner", "lost"] as const)(
                 ...settled(intent, { state: "partial" }),
                 delivery: "unfinished",
                 next: [
-                  ...recoveryActions(intent),
+                  {
+                    kind: "supersede",
+                    id: "apps:workspace:start",
+                    args: { workspace: workspaceId },
+                    flags: {},
+                    on: "client",
+                    reason: "finish-partial",
+                  },
                   {
                     kind: "supersede",
                     id: "apps:workspace:stop",
@@ -115,6 +122,7 @@ test.each(["receipt", "failure", "owner", "lost"] as const)(
                     on: "client",
                     reason: "release-held-claim",
                   },
+                  ...recoveryActions(intent),
                 ],
               } as const;
               const pending = {

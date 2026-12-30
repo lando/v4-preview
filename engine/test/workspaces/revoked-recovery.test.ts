@@ -49,7 +49,12 @@ const checkpoint = (client: Effect.Success<ReturnType<typeof workspaceClient>>, 
     if (!(failure instanceof WorkspaceNotStartedError) || !failure.context) return yield* failure;
     const { workspaceId, requestId, delivery, next } = failure.context.receipt;
     expect(delivery).toBe("unfinished");
-    expect(next.map(({ kind }) => kind).sort()).toEqual(["inspect", "resume", "supersede"]);
+    expect(next.map(({ kind, id }) => `${kind}:${id}`).sort()).toEqual([
+      "inspect:apps:workspace:status",
+      `resume:apps:workspace:${method}`,
+      "supersede:apps:workspace:start",
+      "supersede:apps:workspace:stop",
+    ]);
     const read = (query: Omit<Parameters<typeof h.target.status>[0], "origin">) =>
       h.target.status({ ...query, origin: ssh(query) });
     const activeStatus = yield* client.status(workspaceId, read);
@@ -97,12 +102,18 @@ test.each(["create", "start"] as const)(
           workspaceId,
           directory: join(h.root, `tree-${workspaceId}`),
         });
-        expect(native.next.map(({ kind }) => kind).sort()).toEqual(["inspect", "supersede"]);
+        expect(native.next.map(({ kind, id }) => `${kind}:${id}`).sort()).toEqual([
+          "inspect:apps:workspace:status",
+          "supersede:apps:workspace:stop",
+        ]);
 
         const status = yield* client.status(workspaceId, read);
 
         expect(status.pending).toMatchObject({ requestId, method, delivery: "unfinished" });
-        expect(status.next.map(({ kind }) => kind).sort()).toEqual(["inspect", "supersede"]);
+        expect(status.next.map(({ kind, id }) => `${kind}:${id}`).sort()).toEqual([
+          "inspect:apps:workspace:status",
+          "supersede:apps:workspace:stop",
+        ]);
         expect(status.workspace).toMatchObject({ workspaceId, name: create.name, state: "partial" });
         expect(status.workspace?.directory).toBeUndefined();
       }).pipe(Effect.scoped),
@@ -157,7 +168,12 @@ test(
         yield* open(),
         "start",
       );
-      expect(activeStatus.next.map(({ kind }) => kind).sort()).toEqual(["inspect", "resume", "supersede"]);
+      expect(activeStatus.next.map(({ kind, id }) => `${kind}:${id}`).sort()).toEqual([
+        "inspect:apps:workspace:status",
+        "resume:apps:workspace:start",
+        "supersede:apps:workspace:start",
+        "supersede:apps:workspace:stop",
+      ]);
       const started = yield* Deferred.make<void>();
       const reply = yield* Deferred.make<void>();
       const status = yield* Effect.forkScoped(
@@ -177,7 +193,10 @@ test(
       const observed = yield* Fiber.join(status);
 
       expect(observed.pending).toMatchObject({ requestId, delivery: "unfinished" });
-      expect(observed.next.map(({ kind }) => kind).sort()).toEqual(["inspect", "supersede"]);
+      expect(observed.next.map(({ kind, id }) => `${kind}:${id}`).sort()).toEqual([
+        "inspect:apps:workspace:status",
+        "supersede:apps:workspace:stop",
+      ]);
     }).pipe(Effect.scoped),
   ),
 );
