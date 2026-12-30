@@ -3347,6 +3347,27 @@
     ]
   },
   {
+    "label": "trust outside a project",
+    "args": [
+      "app:trust"
+    ],
+    "code": 1,
+    "out": "",
+    "err": "No project Landofile was found.\n  ↳ Run this command from a directory inside the project.\ncode: LandofileNotFoundError\ncommandId: app:trust\ncwd: <ROOT>/app\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
     "label": "recipe-managed",
     "args": [
       "app:config:explain",

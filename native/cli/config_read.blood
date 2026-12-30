@@ -68,7 +68,7 @@ priv fn installation_view(sources: state.Sources, raw: bool) -> state.Json {
 }
 
 fn meta_config(id: str, inv: Invocation) -> support.Response
-    needs { state.StateHost, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    needs { std.sys.Env, std.sys.Fs } {
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
     let input = parse_command(spec, inv.rest)
@@ -83,15 +83,9 @@ fn meta_config(id: str, inv: Invocation) -> support.Response
     if sources.has_errors() || sources.has_env_rejections() || !sources.valid_installation() {
         return not_implemented(id, inv)
     }
-    let paths = match sources.resolve_roots(["userDataRoot"]) {
-        .Ok(roots) => state.paths_for(roots, sources.host),
-        .Err(error) => return installation_root_failure(id, inv, error),
+    if sources.resolve_roots(["userDataRoot"]) is .Err(error) {
+        return installation_root_failure(id, inv, error)
     }
-    let handle = match in_use(paths) {
-        .Ok(handle) => handle,
-        .Err(error) => return in_use_failure(id, inv, error),
-    }
-    defer handle.release()
     let .Ok(value) = try std.json.Value.parse(state.encode_json(installation_view(sources, raw))) else { return not_implemented(id, inv) }
     let out = std.json.object()
     let format = if inv.format == "text" { "table" } else { inv.format.clone() }

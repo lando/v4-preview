@@ -99,7 +99,7 @@ priv fn canonical_init_root(path: str) -> str needs { std.sys.Fs } fails { std.s
 }
 
 fn run_bundled_init(inv: Invocation) -> Option<u8>
-    needs { templates.Publication, state.StateHost, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+    needs { templates.Publication, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
     if canonical(inv.command) != "apps:init" || inv.help || inv.version || !inv.error.is_empty() ||
         inv.has_jq || (inv.format != "text" && inv.format != "json" && inv.format != "yaml") { return .None }
     let .Some(spec) = load_spec("apps:init") else { return .None }
@@ -124,16 +124,7 @@ fn run_bundled_init(inv: Invocation) -> Option<u8>
         return .Some(init_unavailable(inv, recipe, "installation roots could not be resolved."))
     }
     let paths = state.paths_for(roots, host)
-    .Some(match state.with_in_use(paths, .Shared, { => {
-        initialize_with_sources(inv, input, rows, destination, recipe, paths)
-    } }) {
-        .Ok(status) => status,
-        .Err(.Timeout { .. }) => init_failure(inv, InitDiagnostic {
-            tag: "LandoInUseError", message: "Lando is being uninstalled.",
-            remediation: "Wait for uninstall to finish, then try again.", fields: [("reason", "uninstall-running")],
-        }),
-        .Err(error) => init_unavailable(inv, recipe, error.message()),
-    })
+    .Some(initialize_with_sources(inv, input, rows, destination, recipe, paths))
 }
 
 priv fn initialize_with_sources(inv: Invocation, input: CommandInput, rows: Vec<InitManifest>, destination: str, recipe: str, paths: state.Paths) -> u8

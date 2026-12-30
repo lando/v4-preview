@@ -49,7 +49,6 @@ app:config:translate/app/text
 app:config:translate/empty/json
 app:config:translate/empty/text
 app:destroy/app/json
-app:destroy/app/text
 app:destroy/empty/json
 app:destroy/empty/text
 app:exec/app/json
@@ -66,8 +65,6 @@ app:includes:verify/empty/json
 app:includes:verify/empty/text
 app:info/app/json
 app:info/app/text
-app:info/empty/json
-app:info/empty/text
 app:logs/app/json
 app:logs/app/text
 app:logs/empty/json
@@ -114,8 +111,6 @@ app:remote:test/empty/json
 app:remote:test/empty/text
 app:restart/app/json
 app:restart/app/text
-app:restart/empty/json
-app:restart/empty/text
 app:share/app/json
 app:share/app/text
 app:share/empty/json
@@ -139,11 +134,8 @@ app:ssh/empty/text
 app:start/app/json
 app:start/app/text
 app:start/empty/json
-app:start/empty/text
 app:stop/app/json
 app:stop/app/text
-app:stop/empty/json
-app:stop/empty/text
 app:storage:list/app/json
 app:storage:list/app/text
 app:storage:list/empty/json
@@ -156,10 +148,6 @@ app:storage:reset/app/json
 app:storage:reset/app/text
 app:storage:reset/empty/json
 app:storage:reset/empty/text
-app:trust/app/json
-app:trust/app/text
-app:trust/empty/json
-app:trust/empty/text
 app:worktree:create/app/json
 app:worktree:create/app/text
 app:worktree:create/empty/json
@@ -182,10 +170,6 @@ apps:gc/empty/json
 apps:gc/empty/text
 apps:init/empty/json
 apps:init/empty/text
-apps:list/app/json
-apps:list/app/text
-apps:list/empty/json
-apps:list/empty/text
 apps:poweroff/app/json
 apps:poweroff/app/text
 apps:poweroff/empty/json

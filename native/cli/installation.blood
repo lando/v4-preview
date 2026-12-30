@@ -12,11 +12,6 @@ fn installation_paths(required: Vec<str>) -> Result<state.Paths, state.RootError
     }
 }
 
-fn in_use(paths: state.Paths) -> Result<state.LockHandle, state.LockError>
-    needs { state.StateHost, std.sys.Clock, std.sys.Process, std.sys.Fs } {
-    state.acquire_in_use(paths, .Shared)
-}
-
 fn cli_report(id: str, move primary: ui.Failure) -> ui.Report needs { std.sys.Env, std.sys.Fs } {
     let report = ui.Report { command_id: id.clone(), primary }
     if installation_paths(["userCacheRoot"]) is .Ok(paths) {
@@ -62,7 +57,16 @@ fn installation_root_failure(id: str, inv: Invocation, error: state.RootError) -
 }
 
 fn in_use_failure(id: str, inv: Invocation, error: state.LockError) -> support.Response needs { std.sys.Env, std.sys.Fs } {
-    cli_failure(id, inv, cli_report(id, ui.Failure {
-        code: "GlobalConfigLockError", body: error.message(), remediation: error.remediation(),
-    }), 1)
+    let failure = match error {
+        .Timeout { .. } | .Busy { .. } => ui.Failure {
+            code: "LandoInUseError", body: "Lando is being uninstalled.",
+            remediation: "Wait for uninstall to finish, then try again.",
+            extra: [ui.Detail { key: "reason", value: "uninstall-running" }],
+        },
+        .Cancelled { .. } | .Unsafe { .. } | .Io { .. } => ui.Failure {
+            code: "LandoInUseError", body: error.message(), remediation: error.remediation(),
+            extra: [ui.Detail { key: "reason", value: "unavailable" }],
+        },
+    }
+    cli_failure(id, inv, cli_report(id, failure), 1)
 }

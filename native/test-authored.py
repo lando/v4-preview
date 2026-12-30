@@ -178,6 +178,7 @@ def acceptance_cases():
     yield "missing set value", VALID, ["app:config", "set", "name", "--local", "--format=json"]
     yield "missing unset key", VALID, ["app:config:unset", "--format=json"]
     yield "missing editor", VALID, ["app:config:edit", "--format=json"]
+    yield "trust outside a project", {}, ["app:trust"]
     yield from explain_cases()
 
 

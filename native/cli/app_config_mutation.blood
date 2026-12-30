@@ -20,7 +20,7 @@ priv fn write_input_failure(id: str, inv: Invocation, error: WriteInputIssue) ->
 }
 
 fn app_config_mutation(id: str, inv: Invocation) -> support.Response
-    needs { state.StateHost, std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    needs { std.sys.Fs, std.sys.Env } {
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
     let input = parse_command(spec, inv.rest)
@@ -31,11 +31,6 @@ fn app_config_mutation(id: str, inv: Invocation) -> support.Response
         .Ok(paths) => paths,
         .Err(error) => return installation_root_failure(command, inv, error),
     }
-    let lock = match in_use(paths) {
-        .Ok(lock) => lock,
-        .Err(error) => return in_use_failure(command, inv, error),
-    }
-    defer lock.release()
     if !edit && input.positionals.len() < (if set { 2 } else { 1 }) {
         let verb = if set { "set" } else { "unset" }
         let second = if set { " and a <value>" } else { "" }

@@ -165,11 +165,6 @@ fn refresh_app_cache(inv: Invocation) -> support.Response
         .Ok(paths) => paths,
         .Err(error) => return installation_root_failure(id, inv, error),
     }
-    let lock = match in_use(paths) {
-        .Ok(lock) => lock,
-        .Err(error) => return in_use_failure(id, inv, error),
-    }
-    defer lock.release()
     let .Ok(start) = try std.sys.Fs.resolve(".") else { return not_implemented(id, inv) }
     let report = loaded_cache_app(start, paths)
     let .Ready(document) = report.outcome else {

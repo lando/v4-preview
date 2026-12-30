@@ -110,10 +110,18 @@ fn render_trust_result(result: TrustResult, inv: Invocation) -> support.Response
     }
 }
 
-fn trust_error(tag: str, message: str, remediation: str, fields: Vec<state.Field>, inv: Invocation) -> support.Response {
+fn trust_error(tag: str, message: str, remediation: str, fields: Vec<state.Field>, inv: Invocation) -> support.Response
+    needs { std.sys.Fs, std.sys.Env } {
     if inv.format == "" || inv.format == "text" {
-        let redactor = ui.redactor([])
-        return support.failure("${ui.escape_diagnostic(redactor.text(message))}\n${ui.escape_diagnostic(redactor.text(remediation))}", 1)
+        let details: Vec<ui.Detail> = []
+        for field in fields {
+            if field.value is state.Json.Str(value) {
+                details.push(ui.Detail { key: field.key.clone(), value: value.clone() })
+            }
+        }
+        return cli_failure("app:trust", inv, cli_report("app:trust", ui.Failure {
+            code: tag.clone(), body: message.clone(), remediation: remediation.clone(), extra: details,
+        }), 1)
     }
     let all: Vec<state.Field> = [trust_text("_tag", tag), trust_text("message", message), trust_text("remediation", remediation)]
     for field in fields { all.push(field.clone()) }
@@ -121,7 +129,8 @@ fn trust_error(tag: str, message: str, remediation: str, fields: Vec<state.Field
     support.Response { text: support.envelope("app:trust", false, json.encode()), status: 1 }
 }
 
-fn render_trust_refusal(refusal: trust.Refusal, inv: Invocation) -> support.Response {
+fn render_trust_refusal(refusal: trust.Refusal, inv: Invocation) -> support.Response
+    needs { std.sys.Fs, std.sys.Env } {
     match refusal {
         .Project(error) => trust_error("HostApprovalRequiredError", error.message, error.remediation,
             [trust_text("appRoot", error.app_root), state.Field { key: "items", value: item_list(error.items) }], inv),

@@ -127,11 +127,6 @@ fn app_config_read(id: str, inv: Invocation) -> support.Response
         .Ok(paths) => paths,
         .Err(error) => return installation_root_failure(id, inv, error),
     }
-    let handle = match in_use(paths) {
-        .Ok(handle) => handle,
-        .Err(error) => return in_use_failure(id, inv, error),
-    }
-    defer handle.release()
     let root = match config_app_root(id, inv, paths) {
         .Ok(root) => root,
         .Err(error) => return error,
@@ -163,16 +158,11 @@ fn app_config_read(id: str, inv: Invocation) -> support.Response
 }
 
 fn app_config_validate(id: str, inv: Invocation) -> support.Response
-    needs { state.StateHost, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    needs { std.sys.Env, std.sys.Fs } {
     let paths = match installation_paths(["userDataRoot"]) {
         .Ok(paths) => paths,
         .Err(error) => return installation_root_failure(id, inv, error),
     }
-    let handle = match in_use(paths) {
-        .Ok(handle) => handle,
-        .Err(error) => return in_use_failure(id, inv, error),
-    }
-    defer handle.release()
     let root = match config_app_root(id, inv, paths) {
         .Ok(root) => root,
         .Err(error) => return error,
