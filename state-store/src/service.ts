@@ -10,7 +10,7 @@ import {
   StateStore,
   type StateStoreShape,
 } from "@lando/sdk/services";
-import { Effect, Layer, Option, Schema, Scope } from "effect";
+import { Context, Effect, Layer, Option, Schema, Scope } from "effect";
 
 import { writeFileAtomicScoped } from "./atomic.ts";
 import { type StateBucketBackend, buildStateBucket } from "./bucket.ts";
@@ -81,6 +81,24 @@ const makeDiskBucketBackend = (privateFileAccess: PrivateFileAccess): StateBucke
   withLock: (file, operation, body) => withAdvisoryLockUsing(privateFileAccess)(file, operation, body),
 });
 
+const RetainedOperationLockKey = Context.Reference<string | undefined>(
+  "@lando/state-store/RetainedOperationLockKey",
+  { defaultValue: () => undefined },
+);
+
+/** Keep the acquired sentinel so an idle operation can be inspected without creating a lock file. */
+export const withRetainedOperationLock = <A, E, R>(
+  store: StateStoreShape,
+  key: string,
+  body: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | StateStoreError, R> =>
+  store
+    .withLock(key, body.pipe(Effect.provideService(RetainedOperationLockKey, undefined)), {
+      mode: "exclusive",
+      wait: "operation",
+    })
+    .pipe(Effect.provideService(RetainedOperationLockKey, key));
+
 /**
  * Build the {@link StateStoreShape}: `open` resolves and containment-checks a
  * bucket's path (no read/write IO) and returns a {@link StateBucket} closure.
@@ -104,24 +122,25 @@ export const makeStateStore = (
           ),
         ),
     ),
-    withLock: Effect.fn("StateStore.withLock")(
-      <A, E, R>(key: string, body: Effect.Effect<A, E, R>, lockOptions?: StateLockOptions) => {
-        if (lockOptions !== undefined && !Schema.is(StateLockOptions)(lockOptions)) {
-          return Effect.fail(invalidLockOptionsError("withLock"));
-        }
-        return resolveStatePath("userData", "operation-locks", key, "withLock", roots, "lock").pipe(
-          Effect.flatMap((resolved) =>
-            Effect.scopedWith((scope) =>
-              acquireAdvisoryLockAt(`${resolved.file}${ADVISORY_LOCK_SUFFIX}`, "withLock", {
-                privateFileAccess: options.privateFileAccess,
-                resource: key,
-                ...lockOptions,
-              }).pipe(Effect.provideService(Scope.Scope, scope), Effect.andThen(body)),
-            ),
-          ),
-        );
-      },
-    ),
+    withLock: Effect.fn("StateStore.withLock")(function* <A, E, R>(
+      key: string,
+      body: Effect.Effect<A, E, R>,
+      lockOptions?: StateLockOptions,
+    ) {
+      if (lockOptions !== undefined && !Schema.is(StateLockOptions)(lockOptions)) {
+        return yield* invalidLockOptionsError("withLock");
+      }
+      const retainSentinel = (yield* RetainedOperationLockKey) === key;
+      const resolved = yield* resolveStatePath("userData", "operation-locks", key, "withLock", roots, "lock");
+      return yield* Effect.scopedWith((scope) =>
+        acquireAdvisoryLockAt(`${resolved.file}${ADVISORY_LOCK_SUFFIX}`, "withLock", {
+          privateFileAccess: options.privateFileAccess,
+          resource: key,
+          ...lockOptions,
+          retainSentinel,
+        }).pipe(Effect.provideService(Scope.Scope, scope), Effect.andThen(body)),
+      );
+    }),
   });
 };
 
