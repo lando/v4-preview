@@ -169,9 +169,9 @@ pub fn write_host_proxy_credentials(run_dir: str, credentials: SessionCredential
     }
     let body = "{\"version\":1,\"app\":${json_quote(credentials.app)},\"session\":${json_quote(credentials.session)},\"token\":${json_quote(credentials.token)}}"
     let path = "${dir.directory}/${HOST_PROXY_CREDENTIALS_NAME}"
-    match state.write_atomic(path, body, .Some(CREDENTIALS_MODE)) {
+    match atomic_replace(path, body, CREDENTIALS_MODE) {
         .Ok(_) => .Ok(()),
-        .Err(e) => .Err(hp_error(e.message)),
+        .Err(e) => match e { RouteError.Io { message } => .Err(hp_error(message)), _ => .Err(hp_error("Unable to write host-proxy credentials.")) },
     }
 }
 

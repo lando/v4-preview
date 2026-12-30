@@ -1,59 +1,69 @@
 namespace router
 
-fn store_io(error: state.StoreError) -> RouteError {
-    RouteError.Io { message: error.message.clone() }
+fn lock_io(error: state.LockError) -> RouteError {
+    RouteError.Io { message: state.LockError.message(error) }
 }
 
-fn acquire_route_lock(paths: RoutePaths) -> Result<state.LockHandle, RouteError> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc } {
-    let lock_dir = std.path.parent(paths.lock_path) ?? "/"
-    match ensure_directory(lock_dir, 493) {
-        .Ok(_) => {},
-        .Err(e) => return .Err(route_io(e.message)),
-    }
-    let owner = state.LockOwner {
-        pid: std.sys.Process.pid(),
-        token: "router",
-        created_at_ms: (std.sys.Clock.wall().ns / 1000000).to_u64(),
-        resource: "the router configuration",
-        command: "routes",
-    }
-    match state.lock_acquire(paths.lock_path.clone(), owner, 600000) {
-        .Ok(lock) => .Ok(lock),
-        .Err(.Timeout { .. }) => .Err(route_io("Timed out waiting for the router mutation lock.")),
-        .Err(.Io { message }) => .Err(route_io(message)),
-    }
+fn user_data_root(paths: RoutePaths) -> str {
+    std.path.parent(paths.global_app_root) ?? paths.global_app_root.clone()
 }
 
-fn replace_locked(_held: state.LockHandle, path: str, content: str, mode: u32) -> Result<(), RouteError> needs { std.sys.Fs } {
+/// Installation paths for the data root that owns this router tree.
+pub fn installation_paths(paths: RoutePaths) -> state.Paths needs { std.sys.Env } {
+    let data = user_data_root(paths)
+    let host = state.current_host()
+    state.paths_for(state.Roots {
+        user_conf_root: data.clone(),
+        user_cache_root: data.clone(),
+        user_data_root: data.clone(),
+        system_plugin_root: data.clone(),
+    }, host)
+}
+
+fn atomic_replace(path: str, content: str, mode: u32) -> Result<(), RouteError> needs { std.sys.Fs } {
     let parent = std.path.parent(path) ?? "/"
     match try std.sys.Fs.make_dir_all(parent.clone()) {
         .Ok(_) => {},
         .Err(_) => return .Err(route_io("Unable to create directory ${parent}.")),
     }
-    match state.write_atomic(path.clone(), content, .Some(mode)) {
+    let file = match try std.sys.AtomicFile.create(path.clone(), mode) {
+        .Ok(file) => file,
+        .Err(_) => return .Err(route_io("Unable to write ${path}.")),
+    }
+    if (try file.write_all(std.bytes.of_str(content))).is_err() {
+        file.abort()
+        return .Err(route_io("Unable to write ${path}."))
+    }
+    match try file.commit_durable(.Ordered) {
         .Ok(_) => .Ok(()),
-        .Err(e) => .Err(store_io(e)),
+        .Err(_) => .Err(route_io("Unable to write ${path}.")),
     }
 }
 
-fn remove_locked(_held: state.LockHandle, path: str) -> Result<state.Removal, RouteError> needs { std.sys.Fs } {
-    match state.remove_file(path) {
-        .Ok(result) => .Ok(result),
-        .Err(e) => .Err(store_io(e)),
+fn replace_locked(_held: state.RouterMutation, path: str, content: str, mode: u32) -> Result<(), RouteError> needs { std.sys.Fs } {
+    atomic_replace(path, content, mode)
+}
+
+fn remove_locked(_held: state.RouterMutation, path: str) -> Result<(), RouteError> needs { std.sys.Fs } {
+    match try std.sys.Fs.remove(path.clone()) {
+        .Ok(_) => .Ok(()),
+        .Err(e) => match e.kind {
+            .NotFound => .Ok(()),
+            _ => .Err(route_io("Unable to remove ${path}.")),
+        },
     }
 }
 
-fn withdrawal_obligation_file(paths: RoutePaths, owner: Owner) -> str {
-    "${paths.global_app_root}/proxy-traefik/pending-withdrawals/${owner.owner_key}.json"
-}
-
-fn persist_withdrawal_obligation(held: state.LockHandle, paths: RoutePaths, owner: Owner) -> Result<(), RouteError> needs { std.sys.Fs } {
+fn persist_withdrawal_obligation(held: state.RouterMutation, paths: RoutePaths, owner: Owner) -> Result<(), RouteError> needs { std.sys.Fs } {
     let file = withdrawal_obligation_file(paths, owner.clone())
     let body = "{\"id\":${json_quote(owner.id)},\"ownerKey\":${json_quote(owner.owner_key)}}\n"
     replace_locked(held, file, body, 384)
 }
 
-fn clear_withdrawal_obligation(held: state.LockHandle, paths: RoutePaths, owner: Owner) -> Result<(), RouteError> needs { std.sys.Fs } {
-    let _ = remove_locked(held, withdrawal_obligation_file(paths, owner))?
-    .Ok(())
+fn clear_withdrawal_obligation(held: state.RouterMutation, paths: RoutePaths, owner: Owner) -> Result<(), RouteError> needs { std.sys.Fs } {
+    remove_locked(held, withdrawal_obligation_file(paths, owner))
+}
+
+fn withdrawal_obligation_file(paths: RoutePaths, owner: Owner) -> str {
+    "${paths.global_app_root}/proxy-traefik/pending-withdrawals/${owner.owner_key}.json"
 }

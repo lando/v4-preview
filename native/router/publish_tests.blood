@@ -26,7 +26,7 @@ fn write_state(root_file: str, cert: str, key: str) -> Result<(), RouteError> ne
 }
 
 test "apply writes route file, certificates and TLS config, reuses current material, and withdraws only its owner" {
-    provide { std.sys.Host, std.os.Libc, OpenSslCli, FileGraphProof } {
+    provide { std.sys.Host, std.os.Libc, OpenSslCli, FileGraphProof, state.StateHost } {
         let dir = create_temp_dir("router-publish-")?
         defer remove_temp_dir(dir)
         let data_root = "${dir.path}/data"
@@ -79,7 +79,7 @@ test "apply writes route file, certificates and TLS config, reuses current mater
 }
 
 test "wrong-name certificate pair is reissued on apply" {
-    provide { std.sys.Host, std.os.Libc, OpenSslCli, FileGraphProof } {
+    provide { std.sys.Host, std.os.Libc, OpenSslCli, FileGraphProof, state.StateHost } {
         let dir = create_temp_dir("router-publish-reissue-")?
         defer remove_temp_dir(dir)
         let ca = "${dir.path}/caroot"
@@ -102,7 +102,7 @@ test "wrong-name certificate pair is reissued on apply" {
 }
 
 test "uncoverable HTTPS hostname and unattributable route file fail before writing" {
-    provide { std.sys.Host, std.os.Libc, OpenSslCli, FileGraphProof } {
+    provide { std.sys.Host, std.os.Libc, OpenSslCli, FileGraphProof, state.StateHost } {
         let dir = create_temp_dir("router-publish-refuse-")?
         defer remove_temp_dir(dir)
         let ca = "${dir.path}/caroot"
@@ -118,14 +118,16 @@ test "uncoverable HTTPS hostname and unattributable route file fail before writi
         let refused = apply_routes(paths.clone(), Option.Some(ca.clone()), [bad], owner.clone())
         assert refused is .Err(_)
         assert !std.sys.Fs.exists(route_file(p.clone(), owned(owner.clone())))?
-        assert state.write_atomic(route_file(p.clone(), owned(owner.clone())), "http:\n  routers: {}\n", .Some(420)) is .Ok
+        let planted = route_file(p.clone(), owned(owner.clone()))
+        std.sys.Fs.make_dir_all(std.path.parent(planted.clone()) ?? "/")?
+        std.sys.write_text(planted, "http:\n  routers: {}\n")?
         let refused2 = apply_routes(paths.clone(), Option.Some(ca), [simple_route("app.alpha.lndo.site")?], owner)
         assert refused2 is .Err(_)
     }
 }
 
 test "publication recovers after a crash at key, cert, owner YAML and withdrawal" {
-    provide { std.sys.Host, std.os.Libc, OpenSslCli, FileGraphProof } {
+    provide { std.sys.Host, std.os.Libc, OpenSslCli, FileGraphProof, state.StateHost } {
         let dir = create_temp_dir("router-publish-recover-")?
         defer remove_temp_dir(dir)
         let ca = "${dir.path}/caroot"
@@ -138,23 +140,23 @@ test "publication recovers after a crash at key, cert, owner YAML and withdrawal
         let certs = app_certificate_files(p.clone(), owned(owner.clone()))
         let file = route_file(p.clone(), owned(owner.clone()))
         let now = std.sys.Clock.wall().ns / 1000000
-        let _ = state.remove_file(certs.0.clone())?
+        remove_if_present(certs.0.clone())?
         let _ = apply_routes(paths.clone(), Option.Some(ca.clone()), [route.clone()], owner.clone())?
         assert certificate_pair_is_current(
             CertificateMaterial { certificate: std.sys.Fs.read_text(certs.0.clone())?, private_key: std.sys.Fs.read_text(certs.1.clone())? },
             ["app.alpha.lndo.site"], now, LEAF_RENEWAL_MARGIN_MS, Option.Some(root_pem.clone()),
         )
-        let _ = state.remove_file(certs.1.clone())?
+        remove_if_present(certs.1.clone())?
         let _ = apply_routes(paths.clone(), Option.Some(ca.clone()), [route.clone()], owner.clone())?
         assert std.sys.Fs.exists(certs.1.clone())?
         let before = std.sys.Fs.stat(certs.0.clone())?
-        let _ = state.remove_file(file.clone())?
+        remove_if_present(file.clone())?
         let _ = apply_routes(paths.clone(), Option.Some(ca.clone()), [route.clone()], owner.clone())?
         assert std.sys.Fs.exists(file.clone())?
         assert std.sys.Fs.stat(certs.0.clone())?.inode == before.inode
         let pending = "${p.global_app_root}/proxy-traefik/pending-withdrawals/${RouteOwner.owner_key(owner)}.json"
         std.sys.Fs.make_dir_all("${p.global_app_root}/proxy-traefik/pending-withdrawals")?
-        assert state.write_atomic(pending.clone(), "{\"id\":\"alpha\"}\n", .Some(384)) is .Ok
+        std.sys.write_text(pending.clone(), "{\"id\":\"alpha\"}\n")?
         withdraw_owner_routes(paths.clone(), owner.clone())?
         assert !std.sys.Fs.exists(file)?
         assert !std.sys.Fs.exists(certs.0)?
@@ -164,7 +166,7 @@ test "publication recovers after a crash at key, cert, owner YAML and withdrawal
 }
 
 test "warm apply repairs issuer-only drift without rewriting certificates" {
-    provide { std.sys.Host, std.os.Libc, OpenSslCli, FileGraphProof } {
+    provide { std.sys.Host, std.os.Libc, OpenSslCli, FileGraphProof, state.StateHost } {
         let dir = create_temp_dir("router-publish-issuer-")?
         defer remove_temp_dir(dir)
         let ca = "${dir.path}/caroot"
@@ -179,7 +181,7 @@ test "warm apply repairs issuer-only drift without rewriting certificates" {
         let before_cert = std.sys.Fs.stat(certs.0.clone())?
         let before_key = std.sys.Fs.stat(certs.1.clone())?
         let before_route = std.sys.Fs.stat(file.clone())?
-        assert state.write_atomic(issuer.clone(), "stale-issuer\n", .Some(420)) is .Ok
+        std.sys.write_text(issuer.clone(), "stale-issuer\n")?
         let _ = apply_routes(paths.clone(), Option.Some(ca), [simple_route("app.alpha.lndo.site")?], owner)?
         assert std.sys.Fs.read_text(issuer)? == root_pem
         assert std.sys.Fs.stat(certs.0.clone())?.inode == before_cert.inode
@@ -202,7 +204,7 @@ test "stale CAROOT lock file does not block setup" {
         defer remove_temp_dir(dir)
         let ca = "${dir.path}/caroot"
         std.sys.Fs.make_dir_all(ca.clone())?
-        assert state.write_atomic("${ca}/.lando-root.lock", "stale", .Some(384)) is .Ok
+        std.sys.write_text("${ca}/.lando-root.lock", "stale")?
         let pem = ensure_root(ca, "tester", "host")?
         assert root_pem_is_usable(pem)
     }

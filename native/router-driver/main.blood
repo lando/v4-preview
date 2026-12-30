@@ -23,7 +23,7 @@ fn write_out(text: str) -> bool needs { std.sys.Stdio } {
 }
 
 fn publish_plan(global_root: str, caroot: str, text: str) -> u8
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.os.Libc, router.CertificateCrypto, router.RouteProof } {
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost } {
     let envelope = match try std.json.Value.parse(text) {
         .Ok(v) => v,
         .Err(_) => return 1,
@@ -59,7 +59,7 @@ fn publish_plan(global_root: str, caroot: str, text: str) -> u8
     }
 }
 
-fn withdraw_plan(global_root: str, text: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc } {
+fn withdraw_plan(global_root: str, text: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, std.os.Libc, state.StateHost } {
     let envelope = match try std.json.Value.parse(text) {
         .Ok(v) => v,
         .Err(_) => return 1,
@@ -93,7 +93,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             .Ok(Option.None) => return 1,
             .Err(_) => return 1,
         }
-        provide { std.sys.Host, std.os.Libc, router.OpenSslCli, fetch.Native, router.TraefikProof } {
+        provide { std.sys.Host, std.os.Libc, router.OpenSslCli, fetch.Native, router.TraefikProof, state.StateHost } {
             return publish_plan(args[1].clone(), args[2].clone(), text)
         }
     }
@@ -104,7 +104,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             .Ok(Option.None) => return 1,
             .Err(_) => return 1,
         }
-        provide { std.sys.Host, std.os.Libc } {
+        provide { std.sys.Host, std.os.Libc, state.StateHost } {
             return withdraw_plan(args[1].clone(), text)
         }
     }
