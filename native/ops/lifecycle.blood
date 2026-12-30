@@ -108,10 +108,7 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
     let record = change.record
     session.recheck_approval()?
     if change.stop_first { let _ = stop_containers(change.engine, change.lock, change.previous ?? record, session.cancel)? }
-    let outcome = match try provider_runtime.apply(change.engine, change.lock, prepared, session.cancel) {
-        .Ok(value) => value,
-        .Err(error) => fail provider_failure(error, "apply"),
-    }
+    let outcome = apply_with_retained_data(session, change, prepared)?
     if !record.routes.is_empty() {
         if change.serves_routes { publish_routes(record, session.paths)? }
     } else { let _ = withdraw_routes(record, session.paths)? }

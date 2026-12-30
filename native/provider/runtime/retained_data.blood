@@ -1,0 +1,220 @@
+namespace provider_runtime
+
+pub enum RetainedDataEvidence {
+    Empty,
+    Records { contents: Vec<Option<str>>, planned: Option<str> },
+    Unknown(str),
+}
+
+pub struct RetainedDataRead {
+    pub service: str,
+    pub evidence: RetainedDataEvidence,
+}
+
+struct RetainedStore {
+    service: str,
+    store: plan.DataStorePlan,
+    contract: plan.ServiceDataVersion,
+    lock_key: str,
+}
+
+struct RetainedCheck {
+    client: Client,
+    paths: state.Paths,
+    cancel: CancelToken,
+    stores: Vec<RetainedStore>,
+    keys: Vec<str>,
+}
+
+priv fn retained_stores(topology: plan.AppPlanBase, socket: str) -> Vec<RetainedStore> fails { Failure } {
+    let stores: Vec<RetainedStore> = []
+    for name in topology.services.keys_view() {
+        let service = topology.services.get_cloned(name) ?? continue
+        let contract = service.data_version.clone() ?? continue
+        let mounts = service.mounts.filter { mount => mount_target(mount) == contract.target }
+        if mounts.len() != 1 {
+            fail Failure.Refused { message: "The database volume mount for $name could not be verified." }
+        }
+        let .Volume { value } = mounts[0] else {
+            fail Failure.Refused { message: "The database volume mount for $name could not be verified." }
+        }
+        if value.subpath.is_some() {
+            fail Failure.Refused { message: "The database volume mount for $name is not the whole volume." }
+        }
+        let store = topology.stores.find { entry => entry.name == value.store } ?? fail Failure.Refused {
+            message: "The database volume for $name is not in the app plan.",
+        }
+        if store.scope == .Global || store.kind != .Some(.Data) {
+            fail Failure.Refused { message: "The database volume for $name is not app data." }
+        }
+        let endpoint_key = if socket.starts_with("/") { "endpoint:unix://$socket" } else { "endpoint:$socket" }
+        let key = json_string_array([endpoint_key, store.name.clone()])
+        stores.push(RetainedStore { service: name.clone(), store: store.clone(), contract, lock_key: key })
+    }
+    stores
+}
+
+priv fn locate_retained_volume(check: RetainedCheck, topology: plan.AppPlanBase, store: plan.DataStorePlan)
+    -> Option<OwnedVolume> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let response = get(check.client, volume_path(check.client, store.name), control_of(check.cancel), "volume.version.inspect")?
+    if response.status == 404 { return .None }
+    if response.status != 200 { fail Failure.Http { operation: "volume.version.inspect", status: response.status } }
+    let body = parse_or_fail(response, "volume.version.inspect")?
+    let labels = body.get_view("Labels") ?? .Null
+    let ownership = labels_from_map(decode_string_map(labels))
+    let instance = ownership.instance ?? ""
+    if jstr(body, "Name") != .Some(store.name.clone()) || instance.is_empty() ||
+        !volume_labels_owned(topology, store, ownership) {
+        fail Failure.Refused { message: "Volume ${store.name} is not verifiably owned by this app; refusing to reuse it." }
+    }
+    .Some(owned_volume(store.name, instance))
+}
+
+priv fn version_relative_paths(contract: plan.ServiceDataVersion) -> Option<Vec<str>> {
+    let files: Vec<str> = []
+    let prefix = "${contract.target}/"
+    if contract.series is .Some(series) {
+        for row in series.records {
+            let .Pattern { value } = row else { return .None }
+            if !value.path.starts_with(prefix) { return .None }
+            let relative = value.path[prefix.len()..].clone()
+            if relative.split("/").any({ part => part == "" || part == "." || part == ".." }) { return .None }
+            files.push(relative)
+        }
+    }
+    .Some(files)
+}
+
+priv fn decode_offline_records(text: str, count: u64) -> RetainedDataEvidence {
+    let frames = text.split("\0")
+    let unreadable = RetainedDataEvidence.Unknown("its version record could not be read")
+    if frames.len() != count + 2 || !frames[frames.len() - 1].is_empty() { return unreadable }
+    if frames[0] == "interrupted" {
+        return .Unknown("an interrupted restore, import, or upgrade left the database storage in a partial state")
+    }
+    let contents: Vec<Option<str>> = []
+    for i in 1..count + 1 {
+        let frame = frames[i]
+        if frame == "-" { contents.push(.None) }
+        else if frame.starts_with("+") && frame.len() <= 4097 { contents.push(.Some(frame[1..].clone())) }
+        else { return unreadable }
+    }
+    if contents.all({ member => member.is_none() }) {
+        return if frames[0] == "empty" { .Empty } else if frames[0] == "populated" {
+            .Unknown("the database storage is not empty and has no version record")
+        } else { unreadable }
+    }
+    if frames[0] != "populated" { return unreadable }
+    .Records { contents, planned: .None }
+}
+
+priv fn awake_on_volume(check: RetainedCheck, volume: OwnedVolume) -> bool
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let filters = "{\"volume\":[${q(owned_volume_name(volume))}]}"
+    let path = engineapi.path_with_query("/containers/json", [("all", "false"), ("filters", filters)])
+    let response = get(check.client, path, control_of(check.cancel), "volume.version.consumers")?
+    if response.status != 200 { fail Failure.Http { operation: "volume.version.consumers", status: response.status } }
+    let .List { items } = parse_or_fail(response, "volume.version.consumers")? else {
+        fail Failure.InvalidJson { operation: "volume.version.consumers" }
+    }
+    !items.view_of().is_empty()
+}
+
+priv fn probe_retained_volume(check: RetainedCheck, topology: plan.AppPlanBase, target: RetainedStore)
+    -> RetainedDataEvidence needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let volume = locate_retained_volume(check, topology, target.store)? ?? return .Empty
+    if awake_on_volume(check, volume)? { return .Unknown("the database volume is in use") }
+    let files = version_relative_paths(target.contract) ?? return .Unknown("its version record could not be read")
+    let raw = offline_version_records(check.client, volume, files, check.cancel)?
+    let current = locate_retained_volume(check, topology, target.store)?
+    if !(current is .Some(value) && owned_volume_generation(value) == owned_volume_generation(volume)) ||
+        awake_on_volume(check, volume)? {
+        return .Unknown("the database volume changed during version verification")
+    }
+    decode_offline_records(raw, files.len())
+}
+
+priv fn with_retained_locks(check: RetainedCheck, index: u64, use: () -> Result<(), Failure>)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    if index == check.keys.len() { return use()? }
+    let key = check.keys[index]
+    let digest = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(key)))
+    let path = state.join_for(.Linux, [check.paths.roots.user_data_root.clone(), "operation-locks", "$digest.lck"])
+    let owner = state.LockOwner { token: "volume-version-${std.sys.Process.pid()}", resource: "database volume" }
+    let options = state.LockOptions { wait: .Operation }
+    let handle = match state.lock_acquire_simple(.Sentinel { path: path.clone() }, owner, options) {
+        .Ok(value) => value,
+        .Err(error) => fail Failure.State {
+            operation: "volume.version.lock", message: error.message(), remediation: error.remediation(),
+        },
+    }
+    defer handle.release()
+    with_retained_locks(check, index + 1, use)?
+}
+
+priv fn pin_version_image(check: RetainedCheck, target: RetainedStore, service: plan.ServicePlan)
+    -> Option<(str, plan.ServicePlan)> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let series = target.contract.series ?? return .None
+    let version = series.image_version ?? return .None
+    let .Some(.Ref { value: artifact }) = service.artifact else { return .None }
+    if features_of(service)?.buildSteps.any({ step => step.phase != "app" }) { return .None }
+    let control = control_of(check.cancel)
+    let local = local_image(check.client, service, artifact, control)?
+    let digest = local.artifact.digest.clone() ?? return .None
+    let response = get(check.client, image_path(check.client, local.reference), control, "volume.version.image")?
+    if response.status != 200 { return .None }
+    let body = parse_or_fail(response, "volume.version.image")?
+    let image = match try std.json.decode<ImageInspect>(body_text(response)) {
+        .Ok(value) => value,
+        .Err(_) => return .None,
+    }
+    if repo_digest(image, local.reference) != .Some(digest) { return .None }
+    let config = body.get_view("Config") ?? return .None
+    let .List { items } = config.get_view("Env") ?? return .None else { return .None }
+    let prefix = "${version.env}="
+    let found: Option<str> = .None
+    for item in items.view_of() {
+        if item is .Str { value } && value.starts_with(prefix) {
+            if found.is_some() { return .None }
+            found = .Some(value[prefix.len()..].clone())
+        }
+    }
+    let pinned = service.clone()
+    pinned.artifact = .Some(.Ref { value: local.artifact.clone() })
+    .Some((found ?? return .None, pinned))
+}
+
+// The continuation consumes the prepared plan while the reference physical-volume locks are held.
+pub fn with_retained_data(engine: CheckedEngine, locked: state.AppMutation, prepared: PreparedApply,
+    token: CancelToken, use: (PreparedApply, Vec<RetainedDataRead>) -> ())
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost }
+    fails { Failure } {
+    let client = engine_client(engine, token)?
+    require_locked_app(locked, prepared.plan)?
+    let stores = retained_stores(prepared.plan, client.runtime.socket)?
+    let keys: Vec<str> = []
+    for item in stores {
+        if !keys.contains(item.lock_key) { keys.push(item.lock_key.clone()) }
+    }
+    keys.sort()
+    let check = RetainedCheck { client, paths: locked.installation(), cancel: token, stores, keys }
+    with_retained_locks(check, 0, { => try {
+        let current = prepared.clone()
+        let reads: Vec<RetainedDataRead> = []
+        for target in check.stores {
+            let evidence = probe_retained_volume(check, current.plan, target)?
+            if evidence is .Records { contents, .. } {
+                let service = current.plan.services.get_cloned(target.service) ?? fail Failure.MissingService { service: target.service.clone() }
+                if pin_version_image(check, target, service)? is .Some(image) {
+                    current.plan.services.insert(target.service.clone(), image.1)
+                    reads.push(RetainedDataRead {
+                        service: target.service.clone(), evidence: .Records { contents: contents.clone(), planned: .Some(image.0) },
+                    })
+                    continue
+                }
+            }
+            reads.push(RetainedDataRead { service: target.service.clone(), evidence })
+        }
+        use(current, reads)
+    } })?
+}

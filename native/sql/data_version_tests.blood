@@ -1,0 +1,23 @@
+namespace sql
+
+test "offline series distinguish upgrades and downgrades from compatible patch releases" {
+    let .Some(maria10) = parse_data_series("10.6.20-MariaDB", .V2) else { assert false; return }
+    let .Some(maria11) = parse_data_series("11.4.5", .V2) else { assert false; return }
+    let pg15 = parse_data_series("15.13", .V1)
+    let .Some(pg15_record) = parse_data_series("15\n", .V1) else { assert false; return }
+    assert judge_offline_version(.Recorded(maria10.clone()), .Some(maria11.clone()), .V2) is .Upgrade { from, to } &&
+        from == "10.6.20" && to == "11.4.5"
+    assert judge_offline_version(.Recorded(maria11), .Some(maria10), .V2) is .Downgrade { .. }
+    assert judge_offline_version(.Recorded(pg15_record.clone()), pg15, .V1) is .Compatible
+    assert judge_offline_version(.Recorded(pg15_record), parse_data_series("16", .V1), .V1) is .Upgrade { .. }
+}
+
+test "conflicting records can prove a downgrade but cannot authorize a start" {
+    let .Some(old) = parse_data_series("10.6.20", .V2) else { assert false; return }
+    let .Some(newer) = parse_data_series("11.4.5", .V2) else { assert false; return }
+    let evidence = recorded_data_version([old.clone(), newer.clone()], .V2)
+    assert judge_offline_version(evidence, .Some(old), .V2) is .Downgrade { .. }
+    assert judge_offline_version(evidence, .Some(newer), .V2) is .Unknown(_)
+    assert judge_offline_version(.Empty, .None, .V1) is .Compatible
+    assert judge_offline_version(.Unknown("no record"), .None, .V1) is .Unknown(_)
+}

@@ -1,0 +1,92 @@
+namespace sql
+
+pub struct DataSeries {
+    priv major: u64,
+    priv minor: Option<u64>,
+    pub text: str,
+}
+
+pub enum VersionEvidence {
+    Empty,
+    Recorded(DataSeries),
+    Floor(DataSeries),
+    Unknown(str),
+}
+
+pub enum VersionVerdict {
+    Compatible,
+    Upgrade { from: str, to: str },
+    Downgrade { from: str, to: str },
+    Unknown(str),
+}
+
+pub fn parse_data_series(text: str, depth: plan.ServiceDataVersionSeriesDepth) -> Option<DataSeries> {
+    let numbers: Vec<u64> = []
+    let at = 0u64
+    loop {
+        let start = at
+        while at < text.len() && std.text.is_ascii_digit(text.byte(at)) { at += 1 }
+        if start == at { return .None }
+        numbers.push(std.num.parse_u64(text[start..at].clone()) ?? return .None)
+        if at == text.len() || text.byte(at) != 46 || numbers.len() == 3 { break }
+        at += 1
+    }
+    if depth == .V2 && numbers.len() < 2 { return .None }
+    .Some(DataSeries {
+        major: numbers[0], minor: if numbers.len() < 2 { .None } else { .Some(numbers[1]) },
+        text: text[..at].clone(),
+    })
+}
+
+pub fn parse_image_series(text: str, depth: plan.ServiceDataVersionSeriesDepth) -> Option<DataSeries> {
+    let version = text.clone()
+    if (try text.find(":")) is .Ok(colon) {
+        let _ = std.num.parse_u64(text[..colon].clone()) ?? return .None
+        version = text[colon + 1..].clone()
+    }
+    let series = parse_data_series(version, depth) ?? return .None
+    series.text = if depth == .V1 { std.text.show(series.major) }
+        else { "${series.major}.${series.minor ?? return .None}" }
+    .Some(series)
+}
+
+priv fn compare_series(left: DataSeries, right: DataSeries, depth: plan.ServiceDataVersionSeriesDepth) -> i64 {
+    if left.major < right.major { return -1 }
+    if left.major > right.major { return 1 }
+    if depth == .V1 { return 0 }
+    let from = left.minor ?? 0
+    let to = right.minor ?? 0
+    if from < to { -1 } else if from > to { 1 } else { 0 }
+}
+
+pub fn recorded_data_version(records: Vec<DataSeries>, depth: plan.ServiceDataVersionSeriesDepth) -> VersionEvidence {
+    if records.is_empty() { return .Unknown("the database storage is not empty and has no version record") }
+    let latest = records[0].clone()
+    let conflict = false
+    for candidate in records {
+        let order = compare_series(candidate, latest, depth)
+        if order != 0 { conflict = true }
+        if order > 0 { latest = candidate.clone() }
+    }
+    if conflict { .Floor(latest) } else { .Recorded(latest) }
+}
+
+pub fn judge_offline_version(evidence: VersionEvidence, planned: Option<DataSeries>,
+    depth: plan.ServiceDataVersionSeriesDepth) -> VersionVerdict {
+    match evidence {
+        .Empty => .Compatible,
+        .Unknown(reason) => .Unknown(reason.clone()),
+        .Recorded(from) => {
+            let to = planned ?? return .Unknown("its image does not state a version")
+            let order = compare_series(from, to, depth)
+            if order == 0 { .Compatible }
+            else if order < 0 { .Upgrade { from: from.text.clone(), to: to.text.clone() } }
+            else { .Downgrade { from: from.text.clone(), to: to.text.clone() } }
+        },
+        .Floor(from) => {
+            let to = planned ?? return .Unknown("its image does not state a version")
+            if compare_series(from, to, depth) > 0 { .Downgrade { from: from.text.clone(), to: to.text.clone() } }
+            else { .Unknown("an interrupted upgrade left conflicting version records on disk") }
+        },
+    }
+}
