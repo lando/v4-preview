@@ -8,6 +8,7 @@ pub struct PlannerContext {
     pub data_root: str,
     pub app_name: str,
     pub slug: str,
+    pub data_name: str,
     pub data_slug: str,
     pub repo_group_key: Option<str>,
     pub source: str,
@@ -220,9 +221,10 @@ pub fn passthrough_bind(source: str, target: str, read_only: bool) -> plan.Mount
 }
 
 pub fn context_from_request(move req: PlanRequest, slug: str, data_slug: str) -> PlannerContext {
+    let data_name = if req.data_name.is_empty() { req.document.name.clone() } else { req.data_name.clone() }
     PlannerContext {
         host: req.host, app_root: req.app_root, data_root: req.data_root,
-        app_name: req.document.name.clone(), slug: slug.clone(), data_slug: data_slug.clone(),
+        app_name: req.document.name.clone(), slug: slug.clone(), data_name, data_slug: data_slug.clone(),
         repo_group_key: req.repo_group_key.clone(), source: req.source, resolved_at: req.resolved_at, files: req.files,
         capabilities: req.capabilities,
     }

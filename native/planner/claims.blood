@@ -66,8 +66,18 @@ fn check_route(value: std.json.Value, path: [str], index: u64) -> std.Result<(),
     let vs = values.view_of()
     for i in 0..ks.len() {
         let key = ks[i]
-        if !string_list(["hostname", "scheme", "pathPrefix"], key) {
+        if !string_list(["hostname", "scheme", "pathPrefix", "endpoint"], key) {
             return .Err(unsupported_setting(append_str_path(path, key)))
+        }
+        if key == "endpoint" {
+            match vs[i] {
+                .Str { value } => if value.is_empty() { return .Err(unsupported_setting(append_str_path(path, key))) },
+                .Number { value } => {
+                    let n = std.num.parse_i64(value.text.clone()) ?? 0i64
+                    if n < 1 || n > 65535 { return .Err(unsupported_setting(append_str_path(path, key))) }
+                },
+                _ => return .Err(unsupported_setting(append_str_path(path, key))),
+            }
         }
         if key == "pathPrefix" {
             match vs[i] {
@@ -116,14 +126,46 @@ fn check_build(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
     let vs = values.view_of()
     for i in 0..ks.len() {
         let key = ks[i]
-        if key != "artifact" && key != "app" {
-            return .Err(unsupported_setting(append_str_path(path, key)))
+        let key_path = append_str_path(path, key)
+        if key == "context" || key == "dockerfile" || key == "dockerfileInline" || key == "dockerfile_inline" || key == "target" {
+            match vs[i] {
+                .Str { .. } => continue,
+                _ => return .Err(unsupported_setting(key_path)),
+            }
         }
-        let .List { items } = vs[i] else { return .Err(unsupported_setting(append_str_path(path, key))) }
+        if key == "args" {
+            match vs[i].clone() {
+                .Object { keys: akeys, values: avals } => {
+                    let aks = akeys.view_of()
+                    let avs = avals.view_of()
+                    for a in 0..aks.len() {
+                        match avs[a] {
+                            .Str { .. } => {},
+                            _ => return .Err(unsupported_setting(key_path.clone())),
+                        }
+                    }
+                    continue
+                },
+                .List { items } => {
+                    for item in items.view_of() {
+                        match item {
+                            .Str { .. } => {},
+                            _ => return .Err(unsupported_setting(key_path.clone())),
+                        }
+                    }
+                    continue
+                },
+                _ => return .Err(unsupported_setting(key_path)),
+            }
+        }
+        if key != "artifact" && key != "app" {
+            return .Err(unsupported_setting(key_path))
+        }
+        let .List { items } = vs[i] else { return .Err(unsupported_setting(key_path)) }
         let xs = items.view_of()
         for j in 0..xs.len() {
             if xs[j] is .Str { value: _ } { continue }
-            let entry_path = append_index_path(append_str_path(path, key), j)
+            let entry_path = append_index_path(key_path.clone(), j)
             match check_object_keys(xs[j].clone(), entry_path.clone(), ["run", "user"]) {
                 .Ok(_) => {},
                 .Err(issue) => return .Err(issue),

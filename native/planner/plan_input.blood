@@ -32,6 +32,7 @@ pub struct Capabilities {
 pub struct RouteConfig {
     pub hostname: str = "",
     pub scheme: str = "",
+    pub endpoint: Option<std.json.Value> = .None,
     @std.Json(rename: "pathPrefix")
     pub path_prefix: str = "",
 }

@@ -353,27 +353,35 @@ fn resolve_home(ctx: PlannerContext, draft: ServiceDraft, project_user: Option<p
         return HomeResult { home: .Disabled { value: plan.ServiceHomePlanDisabled {} }, mount: .None }
     }
     let identity = draft.image_identity.clone()
-    let known_user: Option<str> = match project_user.clone() {
-        .Some(user) => .Some(user.name.clone()),
-        .None => if identity.default_user.is_empty() { .None } else { .Some(identity.default_user.clone()) },
-    }
-    let command_user: Option<str> = match project_user {
+    let command_user: Option<str> = match project_user.clone() {
         .Some(user) => .Some(user.name.clone()),
         .None => draft.user.clone(),
+    }
+    let command_principal: Option<str> = match command_user.clone() {
+        .Some(raw) => .Some(user_principal(raw)),
+        .None => .None,
+    }
+    let custom = draft.custom_image || (identity.default_user.is_empty() && identity.homes.len() == 0 && draft.config.image is .Some(_))
+    if custom {
+        return HomeResult {
+            home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .CustomImage, user: command_principal } },
+            mount: .None,
+        }
+    }
+    let known_user: Option<str> = match project_user.clone() {
+        .Some(user) => .Some(user.name.clone()),
+        .None => match draft.user.clone() {
+            .Some(raw) => .Some(user_principal(raw)),
+            .None => if identity.default_user.is_empty() { .None } else { .Some(identity.default_user.clone()) },
+        },
     }
     let effective_user: Option<str> = match command_user {
         .Some(user) => .Some(user),
         .None => if identity.default_user.is_empty() { .None } else { .Some(identity.default_user.clone()) },
     }
     if identity.default_user.is_empty() && identity.homes.len() == 0 {
-        if draft.custom_image || draft.config.image is .Some(_) {
-            return HomeResult {
-                home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .CustomImage, user: .None } },
-                mount: .None,
-            }
-        }
         return HomeResult {
-            home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .NoIdentity, user: .None } },
+            home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .NoIdentity, user: command_principal } },
             mount: .None,
         }
     }

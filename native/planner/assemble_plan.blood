@@ -45,6 +45,53 @@ fn scheme_from_text(text: str) -> plan.RoutePlanScheme {
     if text == "http" { .Http } else { .Https }
 }
 
+fn route_endpoint_for(draft: ServiceDraft, endpoint: Option<EndpointSpec>, route: RouteConfig) -> Option<EndpointSpec> {
+    match route.endpoint.clone() {
+        .None => endpoint,
+        .Some(.Str { value: name }) => {
+            for candidate in draft.endpoints.clone() {
+                if candidate.name == name { return .Some(candidate.clone()) }
+            }
+            .None
+        },
+        .Some(.Number { value }) => {
+            let port = std.num.parse_u64(value.text.clone()) ?? 0u64
+            for candidate in draft.endpoints.clone() {
+                if port_number(candidate.port) == port { return .Some(candidate.clone()) }
+            }
+            let parsed = plan.Port.checked(port.to_i64()) catch { _ => return .None }
+            .Some(EndpointSpec {
+                protocol: "http".clone(), port: parsed, name: "".clone(), primary: false,
+            })
+        },
+        _ => .None,
+    }
+}
+
+fn route_endpoint_field(route: RouteConfig) -> Option<plan.RouteEndpoint> {
+    match route.endpoint {
+        .Some(.Str { value }) => .Some(.String { value: value.clone() }),
+        .Some(.Number { value }) => {
+            let port = std.num.parse_u64(value.text.clone()) ?? 0u64
+            if port >= 1 && port <= 65535 { .Some(.Number { value: port.to_f64() }) } else { .None }
+        },
+        _ => .None,
+    }
+}
+
+fn route_schemes(text: str) -> Vec<plan.RoutePlanScheme> {
+    let out = Vec.new<plan.RoutePlanScheme>()
+    if text == "both" {
+        out.push(.Http)
+        out.push(.Https)
+    } else if text == "http" {
+        out.push(.Http)
+    } else {
+        out.push(.Https)
+    }
+    out
+}
+
 fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
     let routes = Vec.new<plan.RoutePlan>()
     let infos = Vec.new<Option<RouteInfo>>()
@@ -54,42 +101,38 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
         let selected: Option<RouteInfo> = .None
         let hostnames = Vec.new<str>()
         if draft.config.routes.len() > 0 {
-            let target_protocol: Option<plan.RouteBackendProtocol> = match endpoint.clone() {
-                .Some(target) => .Some(backend_protocol(target.protocol)),
-                .None => .None,
-            }
-            let target_port: Option<plan.Port> = match endpoint {
-                .Some(target) => .Some(target.port),
-                .None => .None,
-            }
-            for route in draft.config.routes {
-                let hostname = evaluate_route_template(route.hostname.clone(), ctx)
-                let scheme = scheme_from_text(route.scheme.clone())
-                let .Some(protocol) = target_protocol else { continue }
-                let .Some(port) = target_port else { continue }
+            for route in draft.config.routes.clone() {
+                let hostname = evaluate_route_template(route.hostname.clone(), ctx.clone())
+                let target = route_endpoint_for(draft.clone(), endpoint.clone(), route.clone())
+                let .Some(target) = target else { continue }
+                let endpoint_field = route_endpoint_field(route.clone())
                 let prefix: Option<str> = if route.path_prefix.is_empty() { .None } else { .Some(route.path_prefix.clone()) }
                 let priority = route_priority(hostname.clone(), route.path_prefix.clone())
-                let index = routes.len()
-                routes.push(plan.RoutePlan {
-                    priority: .Some(priority), hostname: hostname.clone(), scheme,
-                    service: draft.name.clone(), path_prefix: prefix,
-                    backend: plan.RouteBackend {
-                        service: draft.name.clone(), protocol, port,
-                    },
-                })
-                hostnames.push(hostname.clone())
-                match selected {
-                    .Some(existing) => {
-                        let indexes = existing.indexes.clone()
-                        indexes.push(index)
-                        selected = .Some(RouteInfo { hostname: existing.hostname.clone(), indexes, hostnames: hostnames.clone() })
-                    },
-                    .None => {
-                        let indexes = Vec.new<u64>()
-                        indexes.push(index)
-                        selected = .Some(RouteInfo { hostname: hostname.clone(), indexes, hostnames: hostnames.clone() })
-                        hosts.insert(draft.name.clone(), hostname)
-                    },
+                for scheme in route_schemes(route.scheme.clone()) {
+                    let index = routes.len()
+                    routes.push(plan.RoutePlan {
+                        priority: .Some(priority), hostname: hostname.clone(), scheme,
+                        service: draft.name.clone(), endpoint: endpoint_field.clone(), path_prefix: prefix.clone(),
+                        backend: plan.RouteBackend {
+                            service: draft.name.clone(),
+                            protocol: backend_protocol(target.protocol.clone()),
+                            port: target.port,
+                        },
+                    })
+                    hostnames.push(hostname.clone())
+                    match selected {
+                        .Some(existing) => {
+                            let indexes = existing.indexes.clone()
+                            indexes.push(index)
+                            selected = .Some(RouteInfo { hostname: existing.hostname.clone(), indexes, hostnames: hostnames.clone() })
+                        },
+                        .None => {
+                            let indexes = Vec.new<u64>()
+                            indexes.push(index)
+                            selected = .Some(RouteInfo { hostname: hostname.clone(), indexes, hostnames: hostnames.clone() })
+                            hosts.insert(draft.name.clone(), hostname.clone())
+                        },
+                    }
                 }
             }
             if selected is .Some(info) {
