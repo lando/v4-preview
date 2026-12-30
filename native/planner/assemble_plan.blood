@@ -85,7 +85,7 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
                 let backend = plan.RouteBackend {
                     service: draft.name.clone(), protocol, port: target.port,
                     host: if use_cert { .Some(internal_alias.clone()) } else { .None },
-                    tls: if use_cert { .Some(plan.RouteBackendTls { ca_id: "mkcert".clone(), server_name: internal_alias.clone() }) } else { .None },
+                    tls: if use_cert { .Some(plan.RouteBackendTls { ca_id: "mkcert", server_name: internal_alias.clone() }) } else { .None },
                 }
                 let index = routes.len()
                 routes.push(plan.RoutePlan {
@@ -126,7 +126,7 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
                     let backend = plan.RouteBackend {
                         service: draft.name.clone(), protocol, port: target.port,
                         host: if use_cert { .Some(internal_alias.clone()) } else { .None },
-                        tls: if use_cert { .Some(plan.RouteBackendTls { ca_id: "mkcert".clone(), server_name: internal_alias.clone() }) } else { .None },
+                        tls: if use_cert { .Some(plan.RouteBackendTls { ca_id: "mkcert", server_name: internal_alias.clone() }) } else { .None },
                     }
                     let priority = route_priority(hostname.clone(), "")
                     routes.push(plan.RoutePlan {
@@ -318,7 +318,7 @@ pub fn concat_env_values(values: Vec<plan.EnvironmentValue>) -> Option<plan.Envi
             }),
         }
     }
-    if merged.len() == 0 { return .Some(.String { value: "".clone() }) }
+    if merged.len() == 0 { return .Some(.String { value: "" }) }
     if merged.len() == 1 {
         match merged[0].clone() {
             .String { value } => return .Some(.String { value: value.clone() }),
@@ -343,7 +343,7 @@ fn database_connection_url(draft: ServiceDraft) -> Option<plan.EnvironmentValue>
     parts.push(.String { value: "${scheme}://".clone() })
     let .Some(user) = encode_env_component(.String { value: connection.creds.user.clone() }) else { return .None }
     parts.push(user)
-    parts.push(.String { value: ":".clone() })
+    parts.push(.String { value: ":" })
     let .Some(password) = encode_env_component(connection.creds.password.clone()) else { return .None }
     parts.push(password)
     parts.push(.String { value: "@${draft.name}:${plan.Port.number(connection.port)}/".clone() })
@@ -360,13 +360,13 @@ fn key_value_connection_url(draft: ServiceDraft) -> Option<plan.EnvironmentValue
         _ => .None,
     }
     let parts = Vec.new<plan.EnvironmentValue>()
-    parts.push(.String { value: "redis://".clone() })
+    parts.push(.String { value: "redis://" })
     match password {
         .Some(value) => {
-            parts.push(.String { value: ":".clone() })
+            parts.push(.String { value: ":" })
             let .Some(encoded) = encode_env_component(value) else { return .None }
             parts.push(encoded)
-            parts.push(.String { value: "@".clone() })
+            parts.push(.String { value: "@" })
         },
         .None => {},
     }
@@ -431,7 +431,7 @@ fn fact_member_value(member: str, facts: Map<str, ServiceFacts>, service: str, p
         tag: "Unsupported",
         path: path.clone(),
         message: "Unsupported service expression services.${service}.${member}.".clone(),
-        remediation: "Use services.<name>.connectionUrl, .port, or .creds.<member>.".clone(),
+        remediation: "Use services.<name>.connectionUrl, .port, or .creds.<member>.",
     })
 }
 
@@ -450,7 +450,7 @@ fn eval_service_expression(expr: str, draft: ServiceDraft, facts: Map<str, Servi
             return .Err(Issue {
                 tag: "Unsupported", path: path.clone(),
                 message: "Unsupported service expression ${trimmed}.".clone(),
-                remediation: "Use services.<name>.connectionUrl, .port, or .creds.<member>.".clone(),
+                remediation: "Use services.<name>.connectionUrl, .port, or .creds.<member>.",
             })
         }
         let service = rest[0..dot].clone()
@@ -467,7 +467,7 @@ fn eval_service_expression(expr: str, draft: ServiceDraft, facts: Map<str, Servi
     .Err(Issue {
         tag: "Unsupported", path: path.clone(),
         message: "Unsupported expression ${trimmed}.".clone(),
-        remediation: "Use services.<name>.connectionUrl, .port, or .creds.<member>.".clone(),
+        remediation: "Use services.<name>.connectionUrl, .port, or .creds.<member>.",
     })
 }
 
@@ -500,7 +500,7 @@ fn eval_env_template(key: str, text: str, draft: ServiceDraft, facts: Map<str, S
         .None => .Err(Issue {
             tag: "Unsupported", path: path.clone(),
             message: "Unsupported secret and route mix in environment.${key}.".clone(),
-            remediation: "Split the value into separate variables.".clone(),
+            remediation: "Split the value into separate variables.",
         }),
     }
 }
@@ -555,7 +555,7 @@ fn refuse_missing_draft_dependencies(drafts: Vec<ServiceDraft>) -> std.Result<()
             if found { continue }
             if !edge.required { continue }
             return .Err(validation_issue(
-                ["services".clone(), draft.name.clone(), "depends_on".clone()],
+                ["services", draft.name.clone(), "depends_on"],
                 "Service ${draft.name} depends on missing service ${edge.service} with condition ${edge.condition}. Add service ${edge.service} to services or set required: false on this dependency.",
                 "Add service ${edge.service} to services or set required: false on this dependency.",
             ))
@@ -571,7 +571,7 @@ fn refuse_missing_dependencies(document: Document) -> std.Result<(), Issue> {
             if document.services.contains(edge.service.clone()) { continue }
             if !edge.required { continue }
             return .Err(validation_issue(
-                ["services".clone(), name.clone(), "depends_on".clone()],
+                ["services", name.clone(), "depends_on"],
                 "Service ${name} depends on missing service ${edge.service} with condition ${edge.condition}. Add service ${edge.service} to services or set required: false on this dependency.",
                 "Add service ${edge.service} to services or set required: false on this dependency.",
             ))
@@ -585,7 +585,7 @@ fn refuse_routes_without_http(drafts: Vec<ServiceDraft>) -> std.Result<(), Issue
         if draft.config.routes.len() == 0 { continue }
         if select_http_endpoint(draft.clone()) is .Some(_) { continue }
         return .Err(validation_issue(
-            ["services".clone(), draft.name.clone(), "routes".clone()],
+            ["services", draft.name.clone(), "routes"],
             "Route for service ${draft.name} does not resolve to an HTTP endpoint.",
             "Declare an HTTP endpoint for service ${draft.name} using protocol: http or https; publishing a TCP port does not declare HTTP.",
         ))
@@ -603,7 +603,7 @@ fn refuse_unimplemented_php_db_client(drafts: Vec<ServiceDraft>) -> std.Result<(
     }
     if !has_db { return .Ok(()) }
     for name in php_names {
-        return .Err(unsupported_setting(["services".clone(), name.clone(), "dbClient".clone()]))
+        return .Err(unsupported_setting(["services", name.clone(), "dbClient"]))
     }
     .Ok(())
 }
@@ -639,7 +639,7 @@ fn refuse_unused_fields(request: PlanRequest, drafts: Vec<ServiceDraft>) -> std.
                 let field = fks[k].clone()
                 if field == "type" { continue }
                 if field_is_used(used.clone(), field.clone()) { continue }
-                return .Err(unsupported_setting(["services".clone(), name.clone(), field]))
+                return .Err(unsupported_setting(["services", name.clone(), field]))
             }
         }
     }

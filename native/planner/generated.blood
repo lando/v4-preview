@@ -699,7 +699,7 @@ pub fn mongodb_data_version() -> plan.ServiceDataVersion {
 }
 
 pub fn postgres_migration(settings: Vec<str>) -> plan.ServiceDataMigration {
-    let dump_command: Vec<str> = ["bash".clone(), "-c".clone(), r####"set -euo pipefail
+    let dump_command: Vec<str> = ["bash", "-c", r####"set -euo pipefail
 unset LC_ALL PGDATABASE PGUSER PGHOST PGPORT PGSERVICE PGPASSWORD PGCLIENTENCODING
 # A database or role can carry settings that would stop a dump, a load, or the queries here.
 export PGOPTIONS='-c default_transaction_read_only=off -c statement_timeout=0'
@@ -930,8 +930,8 @@ wait "$child" || { child=''; fail dump-failed "$(sed -n 's/^pg_dump\(all\)*: *er
 child=''
 stop_server || fail old-server "$(last_error "$work/log")"
 echo "SELECT 'lando-postgres-dump-complete';"
-"####, "lando-postgres-migration".clone()]
-    let load_command: Vec<str> = ["bash".clone(), "-c".clone(), r####"set -euo pipefail
+"####, "lando-postgres-migration"]
+    let load_command: Vec<str> = ["bash", "-c", r####"set -euo pipefail
 unset LC_ALL PGDATABASE PGUSER PGHOST PGPORT PGSERVICE PGPASSWORD PGCLIENTENCODING
 # A database or role can carry settings that would stop a dump, a load, or the queries here.
 export PGOPTIONS='-c default_transaction_read_only=off -c statement_timeout=0'
@@ -1156,7 +1156,7 @@ rm -f "$data/postmaster.opts"
 [ -z "$owner" ] || chown -R "$owner" "$data"
 # Nothing was flushed so far, and Lando moves the old data aside right after this.
 sync
-"####, "lando-postgres-migration".clone()]
+"####, "lando-postgres-migration"]
     let file: Option<str> = .None
     for setting in settings.clone() {
         let prefix = "config_file="

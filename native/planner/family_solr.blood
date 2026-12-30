@@ -43,7 +43,7 @@ fn solr_precreate_script(has_config: bool) -> str {
 
 fn solr_stop_port(name: str, config: ServiceConfig, port: u64) -> std.Result<u64, Issue> {
     if config.command is .Some(_) { return .Ok(0u64) }
-    let authored = config.environment.lookup("STOP_PORT".clone())
+    let authored = config.environment.lookup("STOP_PORT")
     match authored {
         .None => {
             let stop = port.to_i64() - 1000i64
@@ -59,13 +59,13 @@ fn solr_stop_port(name: str, config: ServiceConfig, port: u64) -> std.Result<u64
         .Some(raw) => match raw {
             .Str { value } => match parse_port_text(.Some(.Str { value: value.clone() })) {
                 .Some(stop) => .Ok(stop),
-                .None => .Err(env_key_issue(name, "STOP_PORT".clone(),
-                    "STOP_PORT requires a literal TCP port number from 1 to 65535.".clone(),
-                    "Set STOP_PORT to a distinct TCP port number from 1 to 65535, or remove it and set port: above 1000.".clone())),
+                .None => .Err(env_key_issue(name, "STOP_PORT",
+                    "STOP_PORT requires a literal TCP port number from 1 to 65535.",
+                    "Set STOP_PORT to a distinct TCP port number from 1 to 65535, or remove it and set port: above 1000.")),
             },
-            _ => .Err(env_key_issue(name, "STOP_PORT".clone(),
-                "STOP_PORT requires a literal TCP port number from 1 to 65535.".clone(),
-                "Set STOP_PORT to a distinct TCP port number from 1 to 65535, or remove it and set port: above 1000.".clone())),
+            _ => .Err(env_key_issue(name, "STOP_PORT",
+                "STOP_PORT requires a literal TCP port number from 1 to 65535.",
+                "Set STOP_PORT to a distinct TCP port number from 1 to 65535, or remove it and set port: above 1000.")),
         },
     }
 }
@@ -79,27 +79,27 @@ fn apply_solr_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     if config.command is .Some(_) {
         draft.command = draft.authored_command.clone()
         draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-            daemon: "Solr".clone(), port: take_port(draft), setting: "-p ${port}".clone(),
+            daemon: "Solr", port: take_port(draft), setting: "-p ${port}".clone(),
         } })
     } else if cores.len() == 0 {
-        draft.command = .Some(.Argv { value: ["solr-foreground".clone(), "-p".clone(), "${port}".clone()] })
+        draft.command = .Some(.Argv { value: ["solr-foreground", "-p", "${port}".clone()] })
     } else {
         let argv = Vec.new<str>()
-        argv.push("bash"); argv.push("-c"); argv.push(solr_precreate_script(has_config_dir)); argv.push("lando-solr-precreate".clone())
+        argv.push("bash"); argv.push("-c"); argv.push(solr_precreate_script(has_config_dir)); argv.push("lando-solr-precreate")
         argv.push("${port}".clone())
         for core in cores { argv.push(core.clone()) }
         draft.command = .Some(.Argv { value: argv })
     }
     add_service_volume(mut draft, ctx.data_slug.clone(), "solr-data", SOLR_DATA.clone())
     add_data_tree(mut draft, DataTreeSpec {
-        target: SOLR_DATA.clone(), owner: "planned-user".clone(),
-        seeded_owners: .Some(["solr".clone(), "8983".clone()]),
+        target: SOLR_DATA.clone(), owner: "planned-user",
+        seeded_owners: .Some(["solr", "8983"]),
     })
     if has_config_dir {
         add_config_file_mount(ctx.clone(), mut draft, "dir", SOLR_CONFIG_TARGET.clone())
     }
     draft.healthcheck = .Some(command_healthcheck([
-        "bash".clone(), "-c".clone(), "curl -sf http://localhost:${port}/solr/admin/info/system".clone(),
+        "bash", "-c", "curl -sf http://localhost:${port}/solr/admin/info/system".clone(),
     ], 60.0, 15.0, 10.0, 5))
     if config.entrypoint is .Some(_) { draft.entrypoint = draft.authored_entrypoint.clone() }
     if config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
@@ -118,7 +118,7 @@ fn solr_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     }
     match draft.config.config_files.clone() {
         .Some(files) => if files.server is .Some(_) || files.php is .Some(_) {
-            return .Err(data_refuse(name.clone(), "configFiles".clone()))
+            return .Err(data_refuse(name.clone(), "configFiles"))
         },
         .None => {},
     }
@@ -131,11 +131,11 @@ fn solr_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
         .Ok(value) => value, .Err(issue) => return .Err(issue),
     }
     if stop > 0 {
-        match assert_port_reservation(name.clone(), port, "Solr".clone(), [(stop, "loopback stop listener (STOP_PORT)".clone())]) {
+        match assert_port_reservation(name.clone(), port, "Solr", [(stop, "loopback stop listener (STOP_PORT)")]) {
             .Some(issue) => return .Err(issue), .None => {},
         }
     }
-    draft.plan_type = "solr".clone()
+    draft.plan_type = "solr"
     draft.service_type_id = reference_type.type_id.clone()
     draft.base = "lando"
     match require_port(draft.name.clone(), port.to_i64()) {
@@ -143,14 +143,14 @@ fn solr_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
         .Err(issue) => return .Err(issue),
     }
     draft.app_mount_target = .None
-    draft.image_identity = data_identity_prepared("solr".clone(), [("solr".clone(), "/home/solr".clone())], ["solr".clone()])
+    draft.image_identity = data_identity_prepared("solr", [("solr", "/home/solr")], ["solr"])
     let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
-        return .Err(validation_issue(["services".clone(), name.clone(), "type".clone()],
+        return .Err(validation_issue(["services", name.clone(), "type"],
             "Solr has no artifact for this reference.", "Choose a supported Solr version."))
     }
     draft.artifact = .Some(ref_artifact(ref_value))
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "http".clone(), port: take_port(draft), name: name.clone(), primary: true,
+        protocol: "http", port: take_port(draft), name: name.clone(), primary: true,
     })
     prepare_authored_process(port, mut draft)
     register_data_features(mut draft, SOLR_FEATURE_ID.clone(), apply_solr_feature)
@@ -159,7 +159,7 @@ fn solr_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
 }
 
 pub fn solr_family() -> Family {
-    Family { id: "solr".clone(), types: solr_types, claims: solr_claims, resolve: solr_family_resolve }
+    Family { id: "solr", types: solr_types, claims: solr_claims, resolve: solr_family_resolve }
 }
 
 

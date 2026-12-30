@@ -5,22 +5,22 @@ const NGINX_APP_MOUNT_TARGET: str = "/app"
 const NGINX_FPM_PORT: u64 = 9000u64
 
 fn nginx_claims() -> Vec<str> {
-    ["backend".clone(), "uploadDirs".clone(), "webroot".clone()]
+    ["backend", "uploadDirs", "webroot"]
 }
 
 fn nginx_identity() -> ImageIdentity {
     let homes = Map.new<str, str>()
-    homes.insert("root".clone(), "/root".clone())
+    homes.insert("root", "/root")
     ImageIdentity {
-        default_user: "root".clone(), homes,
-        project_user_name: "nginx".clone(), project_user_uid: 101, project_user_gid: 101,
+        default_user: "root", homes,
+        project_user_name: "nginx", project_user_uid: 101, project_user_gid: 101,
         project_user_default: true,
     }
 }
 
 fn nginx_types() -> Vec<TypeDef> {
     [TypeDef {
-        id: "nginx".clone(), family: "nginx".clone(), base: "lando".clone(),
+        id: "nginx", family: "nginx", base: "lando",
         default_artifact: NGINX_DEFAULT_IMAGE.clone(), default_port: .Some(80),
         image_identity: nginx_identity(),
     }]
@@ -28,7 +28,7 @@ fn nginx_types() -> Vec<TypeDef> {
 
 fn nginx_issue(name: str, tail: [str], message: str, remedy: str) -> Issue {
     let path = Vec.new<str>()
-    path.push("services".clone())
+    path.push("services")
     path.push(name.clone())
     for part in tail { path.push(part.clone()) }
     validation_issue(path, message, remedy)
@@ -45,7 +45,7 @@ fn nginx_trim(value: str) -> str {
 fn nginx_backend(config: ServiceConfig) -> str {
     match config.backend.clone() {
         .Some(value) => nginx_trim(value),
-        .None => "".clone(),
+        .None => "",
     }
 }
 
@@ -67,23 +67,23 @@ fn nginx_runs_as_root(user: Option<str>) -> bool {
 }
 
 fn nginx_resolve_webroot(name: str, config: ServiceConfig) -> std.Result<str, Issue> {
-    let authored = match config.webroot.clone() { .Some(value) => value.clone(), .None => ".".clone() }
+    let authored = match config.webroot.clone() { .Some(value) => value.clone(), .None => "." }
     if php_app_mount_disabled(config.clone()) && !authored.starts_with("/") {
-        return .Err(nginx_issue(name, ["webroot".clone()],
+        return .Err(nginx_issue(name, ["webroot"],
             "nginx webroot \"${authored}\" is relative to the app mount, but appMount is false.".clone(),
-            "Set webroot to an absolute container path, or remove appMount: false.".clone()))
+            "Set webroot to an absolute container path, or remove appMount: false."))
     }
     let mount = php_app_mount_target(config.clone())
     if !php_webroot_safe(authored.clone()) {
-        return .Err(nginx_issue(name, ["webroot".clone()],
+        return .Err(nginx_issue(name, ["webroot"],
             "nginx webroot must be a path relative to the app mount (${mount}), such as public, or an absolute container path, using only letters, digits, '.', '_', '-', and '/'.".clone(),
-            "Set webroot to a safe relative path or an absolute container path.".clone()))
+            "Set webroot to a safe relative path or an absolute container path."))
     }
     let resolved = php_path_resolve(mount.clone(), authored.clone())
     if !authored.starts_with("/") && resolved != mount && !resolved.starts_with("${mount}/") {
-        return .Err(nginx_issue(name, ["webroot".clone()],
+        return .Err(nginx_issue(name, ["webroot"],
             "nginx webroot ${authored} leaves the app mount (${mount}).".clone(),
-            "Use an absolute container path instead.".clone()))
+            "Use an absolute container path instead."))
     }
     .Ok(resolved)
 }
@@ -126,25 +126,25 @@ fn nginx_launcher_command(user: Option<str>, http_block: Vec<str>) -> Vec<str> {
     script.push("LANDO_NGINX_CONF")
     script.push("if [ -w /run ]; then ln -sf ${NGINX_PID_PATH} ${NGINX_IMAGE_PID_PATH}; fi".clone())
     script.push("exec nginx -c ${NGINX_CONFIG_PATH} -g 'daemon off;'".clone())
-    ["sh".clone(), "-c".clone(), std.text.join(script, "\n")]
+    ["sh", "-c", std.text.join(script, "\n")]
 }
 
 fn nginx_error_page_lines() -> Vec<str> {
     [
-        "  error_page 403 /_lando/errors/403.html;".clone(),
-        "  error_page 404 /_lando/errors/404.html;".clone(),
-        "  location ^~ /_lando/errors/ {".clone(),
-        "    internal;".clone(),
+        "  error_page 403 /_lando/errors/403.html;",
+        "  error_page 404 /_lando/errors/404.html;",
+        "  location ^~ /_lando/errors/ {",
+        "    internal;",
         "    alias ${NGINX_ERROR_ALIAS}/;".clone(),
-        "  }".clone(),
+        "  }",
     ]
 }
 
 fn nginx_hidden_path_lines() -> Vec<str> {
     [
-        "  location ~ /\\.(?!well-known(?:/|$$)) {".clone(),
-        "    return 403;".clone(),
-        "  }".clone(),
+        "  location ~ /\\.(?!well-known(?:/|$$)) {",
+        "    return 403;",
+        "  }",
     ]
 }
 
@@ -240,20 +240,20 @@ fn nginx_add_inline(ctx: PlannerContext, config: ServiceConfig, mut draft: Servi
 fn nginx_add_log_sources(generated: bool, mut draft: ServiceDraft) {
     if generated {
         draft.log_sources.push(.Console { value: plan.LogSourceConsole {
-            id: "access".clone(), label: .Some("nginx access log".clone()), stream: .Stdout,
+            id: "access", label: .Some("nginx access log"), stream: .Stdout,
         } })
         draft.log_sources.push(.Console { value: plan.LogSourceConsole {
-            id: "error".clone(), label: .Some("nginx error log".clone()), stream: .Stderr,
+            id: "error", label: .Some("nginx error log"), stream: .Stderr,
         } })
     } else {
         draft.log_sources.push(.File { value: plan.LogSourceFile {
-            id: "access".clone(), label: .Some("nginx access log".clone()),
-            path: "/var/log/nginx/access.log".clone(), stream: .Stdout, strategy: .Redirect,
+            id: "access", label: .Some("nginx access log"),
+            path: "/var/log/nginx/access.log", stream: .Stdout, strategy: .Redirect,
             required: .Some(false), timestamps: .Some(false),
         } })
         draft.log_sources.push(.File { value: plan.LogSourceFile {
-            id: "error".clone(), label: .Some("nginx error log".clone()),
-            path: "/var/log/nginx/error.log".clone(), stream: .Stderr, strategy: .Redirect,
+            id: "error", label: .Some("nginx error log"),
+            path: "/var/log/nginx/error.log", stream: .Stderr, strategy: .Redirect,
             required: .Some(false), timestamps: .Some(false),
         } })
     }
@@ -277,7 +277,7 @@ fn apply_nginx_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     let backend = nginx_backend(config.clone())
     if !backend.is_empty() {
         let edges = draft.config.depends_on.clone()
-        edges.push(DependencyConfig { service: backend.clone(), condition: "service_healthy".clone(), required: true })
+        edges.push(DependencyConfig { service: backend.clone(), condition: "service_healthy", required: true })
         draft.config.depends_on = edges
     }
     let generated = nginx_generated_launcher(config.clone())
@@ -288,7 +288,7 @@ fn apply_nginx_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
         draft.command = .Some(.Argv { value: nginx_command(config.clone(), webroot.clone(), port_u, NGINX_FPM_PORT) })
     } else {
         draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-            daemon: "nginx".clone(), port, setting: "listen ${port_u};".clone(),
+            daemon: "nginx", port, setting: "listen ${port_u};".clone(),
         } })
     }
     if draft.authored_command is .Some(command) { draft.command = .Some(command.clone()) }
@@ -304,18 +304,18 @@ fn nginx_family_resolve(ctx: PlannerContext, config: ServiceConfig, mut draft: S
     }
     let backend = nginx_backend(config.clone())
     if backend.contains("\n") || backend.contains("\r") {
-        return .Err(nginx_issue(draft.name.clone(), ["backend".clone()],
-            "nginx configuration lines cannot contain a line break.".clone(),
-            "Set backend to a single service name.".clone()))
+        return .Err(nginx_issue(draft.name.clone(), ["backend"],
+            "nginx configuration lines cannot contain a line break.",
+            "Set backend to a single service name."))
     }
     if backend.is_empty() && config.upload_dirs.len() > 0 {
-        return .Err(unsupported_setting(["services".clone(), draft.name.clone(), "uploadDirs".clone()]))
+        return .Err(unsupported_setting(["services", draft.name.clone(), "uploadDirs"]))
     }
     php_validate_upload_dirs(draft.name.clone(), config.upload_dirs.clone())?
     let webroot = nginx_resolve_webroot(draft.name.clone(), config.clone())?
-    draft.plan_type = "nginx".clone()
-    draft.service_type_id = "nginx".clone()
-    draft.base = "lando".clone()
+    draft.plan_type = "nginx"
+    draft.service_type_id = "nginx"
+    draft.base = "lando"
     let port = match require_port(draft.name.clone(), (config.port ?? 80u64).to_i64()) {
         .Ok(value) => value,
         .Err(issue) => return .Err(issue),
@@ -333,7 +333,7 @@ fn nginx_family_resolve(ctx: PlannerContext, config: ServiceConfig, mut draft: S
 }
 
 pub fn nginx_family() -> Family {
-    Family { id: "nginx".clone(), types: nginx_types, claims: nginx_claims, resolve: nginx_family_resolve }
+    Family { id: "nginx", types: nginx_types, claims: nginx_claims, resolve: nginx_family_resolve }
 }
 
 fn nginx_php_fpm_declare(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
@@ -344,7 +344,7 @@ fn nginx_php_fpm_apply(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
     let fpm_ports = Map.new<str, u64>()
     for draft in drafts.clone() {
         if !draft.plan_type.starts_with("php:") { continue }
-        let via = match draft.config.via.clone() { .Some(value) => value.clone(), .None => "apache".clone() }
+        let via = match draft.config.via.clone() { .Some(value) => value.clone(), .None => "apache" }
         if via != "fpm" { continue }
         fpm_ports.insert(draft.name.clone(), match draft.planned_port { .Some(port) => port_number(port), .None => NGINX_FPM_PORT })
     }
@@ -365,7 +365,7 @@ fn nginx_php_fpm_apply(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
 
 pub fn nginx_php_fpm_wire_feature() -> AppFeature {
     AppFeature {
-        id: "service-lando.nginx.php-fpm.wire".clone(),
+        id: "service-lando.nginx.php-fpm.wire",
         declare_endpoints: nginx_php_fpm_declare,
         apply: nginx_php_fpm_apply,
     }
