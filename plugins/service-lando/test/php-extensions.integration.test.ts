@@ -45,7 +45,6 @@ describe.skipIf(socket === undefined)("PHP extensions — live provider", () => 
     try {
       // When
       const script = `
-$packed = igbinary_serialize(new class { public $a = 1; });
 echo json_encode([
   "truncated" => @igbinary_unserialize(substr(igbinary_serialize([1, 2, 3]), 0, 10)),
   "unknown class" => get_class(igbinary_unserialize(str_replace("stdClass", "NoClass1", igbinary_serialize(new stdClass)))),
