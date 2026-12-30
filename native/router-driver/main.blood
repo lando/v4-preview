@@ -86,6 +86,9 @@ fn withdraw_plan(global_root: str, text: str) -> u8 needs { std.sys.Fs, std.sys.
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args()
     if args.is_empty() { return 2 }
+    if args[0] == "overlay" {
+        provide { std.sys.Host, std.os.Libc } { return overlay_case() }
+    }
     if args[0] == "publish" {
         if args.len() < 4 { return 2 }
         let text = match router.read_text_optional(args[3].clone()) {
