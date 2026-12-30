@@ -126,9 +126,31 @@ fn command_refusal(id: str, inv: Invocation, move failure: ui.Failure) -> suppor
     }, 1)
 }
 
+// Plugin commands name their own surplus arguments.
+priv fn surplus_argument(spec: CommandSpec, input: CommandInput) -> Option<str> {
+    let core = ["app:", "apps:", "meta:"].any({ prefix => spec.id.starts_with(prefix) })
+    if !core || !spec.strict || spec.args.any({ arg => arg.multiple }) { return .None }
+    input.positionals.get_cloned(spec.args.len())
+}
+
+priv fn structure_example(spec: CommandSpec) -> str {
+    let words: Vec<str> = [if spec.spellings.is_empty() { spec.id.clone() } else { spec.spellings[spec.spellings.len() - 1].clone() }]
+    if !spec.usage.is_empty() { words.push(spec.usage.clone()) }
+    else {
+        for arg in spec.args {
+            let name = std.text.ascii_upper_str(arg.name)
+            words.push(if arg.required { "<$name>" } else { "[$name]" })
+        }
+    }
+    std.text.join(words, " ")
+}
+
 fn validate_catalog_input(spec: CommandSpec, input: CommandInput, inv: Invocation) -> Option<support.Response>
     needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let id = spec.id
+    if surplus_argument(spec, input) is .Some(extra) {
+        return .Some(unexpected_argument(id, structure_example(spec), extra, inv))
+    }
     if id is "meta:recipes:describe" | "meta:recipes:validate" &&
         input.positionals.is_empty() && !inv.json_list {
         let describe = id == "meta:recipes:describe"
