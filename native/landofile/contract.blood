@@ -202,46 +202,13 @@ pub struct LoadReport {
     pub outcome: Outcome,
 }
 
-priv fn leftover_paths(value: std.json.Value, path: Vec<PathPart>, mut found: Vec<Vec<PathPart>>) {
-    if value is .Str(text) {
-        if text.contains("{{") || text.contains("$${") { found.push(path.clone()) }
-        return
-    }
-    if value is .List(items) {
-        for i in 0..items.len() {
-            let next = path.clone()
-            next.push(.Index(i))
-            leftover_paths(items[i].clone(), next, mut found)
-        }
-        return
-    }
-    if value is .Object { keys, values } {
-        for i in 0..keys.len() {
-            let next = path.clone()
-            next.push(.Key(keys[i].clone()))
-            leftover_paths(values[i].clone(), next, mut found)
-        }
-    }
-}
-
 pub fn LoadScoped.from_document(doc: Document) -> Outcome {
-    let leftover: Vec<Vec<PathPart>> = []
-    leftover_paths(doc.value, [], mut leftover)
-    if leftover.len() > 0 {
-        let gaps: Vec<Gap> = []
-        for path in leftover {
-            let site = path.clone()
-            gaps.push(.PendingSite {
-                path: site.clone(),
-                phase: .Service,
-                origin: Origin { source_id: doc.file.clone(), layer: .Canonical, file: doc.file.clone(), authored_path: site },
-            })
-        }
-        return .Blocked { gaps }
-    }
     .Ready(LoadScoped {
         root: doc.root.clone(),
         entry_file: doc.file.clone(),
         document: doc.value.clone(),
+        origins: doc.origins.clone(),
+        pending: doc.pending.clone(),
+        dependencies: doc.dependencies.clone(),
     })
 }

@@ -4,6 +4,10 @@ pub struct Document {
     pub value: std.json.Value,
     pub root: str = "",
     pub file: str = "",
+    pub origins: Origins = Origins {},
+    pub pending: Vec<Site> = [],
+    pub sources: Vec<AuthoredSource> = [],
+    pub dependencies: Vec<Dependency> = [],
 }
 
 priv fn layer_stem(layer: str) -> str {
@@ -14,110 +18,7 @@ priv fn layer_names() -> Vec<str> {
     ["base", "dist", "upstream", "canonical", "local", "user"]
 }
 
-priv fn refuse_includes(value: std.json.Value, file: str) fails { Error } {
-    let .Some(includes) = object_get(value, "includes") else { return }
-    if includes is .List(items) {
-        for i in 0..items.len() {
-            let item = items[i].clone()
-            let source = if item is .Str(s) { s.clone() } else { as_text(object_get(item, "source") ?? json_null()) }
-            if source.starts_with("http://") || source.starts_with("https://") || source.starts_with("git+") ||
-                source.starts_with("npm:") || source.starts_with("github:") {
-                fail Error.remote_include(file, source)
-            }
-        }
-        fail Error.unsupported(file, "includes", "Local includes are parsed but not yet acquired in this slice.")
-    }
-}
-
-priv fn drop_key(mut doc: config.Document, id: u64, key: str) -> u64 {
-    let node = doc.nodes[id].clone()
-    let keys: Vec<str> = []
-    let children: Vec<u64> = []
-    for i in 0..node.keys.len() {
-        if node.keys[i] == key { continue }
-        keys.push(node.keys[i].clone())
-        children.push(node.children[i])
-    }
-    node.keys = keys
-    node.children = children
-    doc.add(move node)
-}
-
-priv fn parsed_root(mut doc: config.Document, file: str, layer: str, content: str) -> u64 fails { Error } {
-    try { config.parse(mut doc, file, layer, content)? } catch {
-        config.Diagnostic { tag, file, layer, line, column, path, message, remediation } =>
-            fail Error.from_config(config.Diagnostic { tag, file, layer, line, column, path, message, remediation }),
-    }
-}
-
-priv fn decoded_root(mut doc: config.Document, id: u64) -> u64 fails { Error } {
-    try { config.decode(mut doc, id)? } catch {
-        config.Diagnostic { tag, file, layer, line, column, path, message, remediation } =>
-            fail Error.from_config(config.Diagnostic { tag, file, layer, line, column, path, message, remediation }),
-    }
-}
-
-priv fn compile_value(value: std.json.Value, env: Scope, file: str, folder: str) -> Document fails { Error } {
-    refuse_includes(value, file)?
-    let scope = recipe_scope(value)
-    scope.env = env.env.clone()
-    let out = rewrite(value, scope, file, "")?
-    out = apply_variants(out, scope, file)?
-    out = rewrite(out, scope, file, "")?
-    if !object_has(out, "name") { out = object_put(out, "name", json_str(folder.clone())) }
-    out = wrap_services(out)
-    Document { value: order_document(out), file: file.clone(), root: folder.clone() }
-}
-
-pub fn compile_yaml(file: str, content: str, folder: str, env: Scope) -> Document fails { Error } {
-    if file.ends_with(".ts") { fail Error.typescript(file) }
-    let doc = config.document()
-    let parsed = parsed_root(mut doc, file, "canonical", content)?
-    let variants = if doc.get(parsed, "variants") is .Some(id) { from_config(doc, id) } else { json_null() }
-    let stripped = if variants.is_null() { parsed } else { drop_key(mut doc, parsed, "variants") }
-    let decoded = decoded_root(mut doc, stripped)?
-    let value = from_config(doc, decoded)
-    if !variants.is_null() { value = object_put(value, "variants", variants) }
-    compile_value(value, env, file, folder)?
-}
-
-pub fn compile_layers(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str, env: Scope) -> Document fails { Error } {
-    let doc = config.document()
-    let current = 0u64
-    let started = false
-    for i in 0..contents.len() {
-        if files[i].ends_with(".ts") { fail Error.typescript(files[i]) }
-        let overlay = parsed_root(mut doc, files[i], layers[i], contents[i])?
-        current = if started {
-            try { config.merge(mut doc, current, overlay)? } catch {
-                config.Diagnostic { tag, file, layer, line, column, path, message, remediation } =>
-            fail Error.from_config(config.Diagnostic { tag, file, layer, line, column, path, message, remediation }),
-            }
-        } else { overlay }
-        started = true
-    }
-    if !started { fail Error.syntax(folder, "No eligible Landofile layer found at $folder.", "Specify a directory containing a Landofile.") }
-    let file = if files.len() > 0 { files[files.len()-1].clone() } else { folder.clone() }
-    let variants = if doc.get(current, "variants") is .Some(id) { from_config(doc, id) } else { json_null() }
-    let stripped = if variants.is_null() { current } else { drop_key(mut doc, current, "variants") }
-    let decoded = decoded_root(mut doc, stripped)?
-    let value = from_config(doc, decoded)
-    if !variants.is_null() { value = object_put(value, "variants", variants) }
-    compile_value(value, env, file, folder)?
-}
-
 pub fn Document.json(doc: Document) -> str { doc.value.encode() }
-
-pub fn env_scope() -> Scope needs { std.sys.Env } {
-    let scope = Scope {}
-    if std.sys.Env.var("LANDO_NODE_VERSION") is .Some(v) {
-        scope.env = object_put(scope.env, "LANDO_NODE_VERSION", json_str(v))
-    }
-    if std.sys.Env.var("LOG_LEVEL") is .Some(v) {
-        scope.env = object_put(scope.env, "LOG_LEVEL", json_str(v))
-    }
-    scope
-}
 
 priv fn present(entries: Vec<std.sys.DirEntry>, name: str) -> bool {
     for entry in entries { if entry.name == name { return true } }
@@ -171,13 +72,7 @@ pub fn load_directory(root: str) -> Document needs { std.sys.Fs, std.sys.Env } f
     }
     let parts = root.split("/")
     let name = if parts.is_empty() { root.clone() } else { parts[parts.len() - 1].clone() }
-    let env = env_scope()
-    if files.len() == 1 && layers[0] == "canonical" {
-        let loaded = compile_yaml(files[0], contents[0], name, env)?
-        loaded.root = root.clone()
-        return loaded
-    }
-    let loaded = compile_layers(files, layers, contents, name, env)?
+    let loaded = compile_contents(files, layers, contents, name)?
     loaded.root = root.clone()
     loaded
 }
@@ -194,11 +89,11 @@ pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env }
         .OnDisk { root } => {
             try {
                 let doc = load_directory(root)?
-                let source = AuthoredSource { file: doc.file.clone(), layer: .Canonical }
+                let sources = doc.sources.clone()
                 match LoadScoped.from_document(doc) {
-                    .Ready(scoped) => LoadReport { authored_sources: [source], outcome: .Ready(scoped) },
-                    .Blocked { gaps } => LoadReport { authored_sources: [source], outcome: .Blocked { gaps } },
-                    .Invalid { issues } => LoadReport { authored_sources: [source], issues: issues.clone(), outcome: .Invalid { issues } },
+                    .Ready(scoped) => LoadReport { authored_sources: sources, outcome: .Ready(scoped) },
+                    .Blocked { gaps } => LoadReport { outcome: .Blocked { gaps } },
+                    .Invalid { issues } => LoadReport { issues: issues.clone(), outcome: .Invalid { issues } },
                 }
             } catch {
                 Error { tag, message, remediation, path, file, layer, line, column, expression } => {

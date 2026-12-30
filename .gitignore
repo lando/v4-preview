@@ -63,6 +63,8 @@ pnpm-lock.yaml
 !docs/guides/**/fixtures/**/.lando.local.yml
 # The vendored Lando 3 corpus keeps its upstream local layers byte for byte.
 !plugins/lando3/test/fixtures/corpus/**/.lando.local.yml
+# Oracle extra cases ship a local layer so variants cannot override it.
+!native/acceptance/oracle/cases/**/.lando.local.yml
 
 # Sisyphus agent workspace (project-local)
 .sisyphus/

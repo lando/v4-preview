@@ -1,0 +1,133 @@
+namespace landofile
+
+priv fn blank(origin: config.Node, kind: config.Kind) -> config.Node {
+    let node = origin.clone()
+    node.kind = kind
+    node.text = ""
+    node.keys = []
+    node.children = []
+    node.directive = ""
+    node
+}
+
+priv fn into_node(mut doc: config.Document, origin: config.Node, value: std.json.Value) -> u64 {
+    if value is .Null {
+        let node = blank(origin, .Null)
+        node.text = "null"
+        return doc.add(move node)
+    }
+    if value is .Bool(b) {
+        let node = blank(origin, .Bool)
+        node.text = if b { "true" } else { "false" }
+        return doc.add(move node)
+    }
+    if value is .Str(s) {
+        let node = blank(origin, .String)
+        node.text = s.clone()
+        return doc.add(move node)
+    }
+    if value is .List(items) {
+        let children: Vec<u64> = []
+        for i in 0..items.len() { children.push(into_node(mut doc, origin.clone(), items[i].clone())) }
+        let node = blank(origin, .Array)
+        node.children = children
+        return doc.add(move node)
+    }
+    if value is .Object { keys, values } {
+        let out_keys: Vec<str> = []
+        let children: Vec<u64> = []
+        for i in 0..keys.len() {
+            out_keys.push(keys[i].clone())
+            children.push(into_node(mut doc, origin.clone(), values[i].clone()))
+        }
+        let node = blank(origin, .Object)
+        node.keys = out_keys
+        node.children = children
+        return doc.add(move node)
+    }
+    let node = blank(origin, .Number)
+    node.text = value.encode()
+    doc.add(move node)
+}
+
+priv fn origin_of(node: config.Node, path: Vec<PathPart>) -> Origin {
+    Origin {
+        source_id: node.file.clone(),
+        layer: Layer.from_name(node.layer),
+        file: node.file.clone(),
+        authored_path: path.clone(),
+        line: node.line,
+        column: node.column,
+    }
+}
+
+priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<PathPart>, mut pending: Vec<Site>) -> u64 fails { Error } {
+    let node = doc.nodes[id].clone()
+    if !has_opener(node.text) { return id }
+    let tpl = parse_template(node.text)?
+    if template_deferred(tpl) {
+        pending.push(Site {
+            id: format_path(path),
+            origin: origin_of(node, path.clone()),
+            destination: path.clone(),
+            template: tpl,
+            phase: template_phase(tpl),
+        })
+        return id
+    }
+    if template_reads_recipe(tpl) && !scope.has_recipe {
+        fail Error.expression(node.file, format_path(path), node.text,
+            "The Landofile records no recipe options.",
+            "Record recipe options before using recipe expressions.")
+    }
+    into_node(mut doc, node, eval_template(tpl, scope)?)
+}
+
+priv fn eval_sites(mut doc: config.Document, id: u64, scope: Scope, path: Vec<PathPart>, mut pending: Vec<Site>) -> u64 fails { Error } {
+    let node = doc.nodes[id].clone()
+    if node.kind == .String { return eval_string(mut doc, id, scope, path, mut pending)? }
+    if node.kind != .Object && node.kind != .Array { return id }
+    let changed = false
+    for i in 0..node.children.len() {
+        let next_path = path.clone()
+        if node.kind == .Object { next_path.push(.Key(node.keys[i].clone())) }
+        else { next_path.push(.Index(i)) }
+        let child = eval_sites(mut doc, node.children[i], scope, next_path, mut pending)?
+        if child != node.children[i] {
+            node.children[i] = child
+            changed = true
+        }
+    }
+    if changed { return doc.add(move node) }
+    id
+}
+
+priv fn collect_env_node(doc: config.Document, id: u64, mut names: Vec<str>) fails { Error } {
+    let node = doc.nodes[id]
+    if node.kind == .String {
+        if has_opener(node.text) { template_env_names(parse_template(node.text)?, mut names) }
+        return
+    }
+    if node.kind == .Object || node.kind == .Array {
+        for child in node.children { collect_env_node(doc, child, mut names)? }
+    }
+}
+
+priv fn collect_origins(doc: config.Document, id: u64, path: Vec<PathPart>, mut origins: Origins) {
+    let node = doc.nodes[id]
+    let origin = origin_of(node.clone(), path.clone())
+    origins.entries.push(OriginEntry { path: path.clone(), value: origin.clone(), key: origin.clone() })
+    if node.kind == .Object {
+        for i in 0..node.keys.len() {
+            let next = path.clone()
+            next.push(.Key(node.keys[i].clone()))
+            collect_origins(doc, node.children[i], next, mut origins)
+        }
+    } else if node.kind == .Array {
+        for i in 0..node.children.len() {
+            let next = path.clone()
+            next.push(.Index(i))
+            collect_origins(doc, node.children[i], next, mut origins)
+        }
+    }
+}

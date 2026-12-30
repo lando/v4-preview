@@ -372,3 +372,78 @@ pub fn template_deferred(tpl: Template) -> bool {
     }
     false
 }
+
+priv fn env_seg(seg: Seg, mut names: Vec<str>) {
+    match seg {
+        .Prop(n) | .Key(n) => {
+            if !names.contains(n) { names.push(n.clone()) }
+        },
+        .Dyn(inner) => collect_env_names(std.Box.get(inner), mut names),
+        .Index(_) => {},
+    }
+}
+
+pub fn collect_env_names(expr: Expr, mut names: Vec<str>) {
+    match expr {
+        .Literal(_) => {},
+        .Path { head, segs } => {
+            if head == "env" && segs.len() > 0 { env_seg(segs[0], mut names) }
+            for seg in segs {
+                if seg is .Dyn(inner) { collect_env_names(std.Box.get(inner), mut names) }
+            }
+        },
+        .Call { args, .. } => {
+            for a in args { collect_env_names(a, mut names) }
+        },
+        .Cond { pred, yes, no } => {
+            collect_env_names(std.Box.get(pred), mut names)
+            collect_env_names(std.Box.get(yes), mut names)
+            collect_env_names(std.Box.get(no), mut names)
+        },
+    }
+}
+
+pub fn template_env_names(tpl: Template, mut names: Vec<str>) {
+    for piece in tpl.pieces {
+        if piece is .Code(expr) { collect_env_names(expr, mut names) }
+    }
+}
+
+priv fn first_deferred_phase(expr: Expr) -> Phase {
+    match expr {
+        .Literal(_) => .Load,
+        .Path { head, segs } => {
+            if head == "args" || head == "flags" { return .Invoke }
+            if head == "app" || head == "router" || head == "secrets" { return .Identity }
+            if head == "service" || head == "services" { return .Service }
+            for seg in segs {
+                if seg is .Dyn(inner) {
+                    let phase = first_deferred_phase(std.Box.get(inner))
+                    if !(phase is .Load) { return phase }
+                }
+            }
+            .Load
+        },
+        .Call { args, .. } => {
+            for a in args {
+                let phase = first_deferred_phase(a)
+                if !(phase is .Load) { return phase }
+            }
+            .Load
+        },
+        .Cond { pred, yes, no } => {
+            let phase = first_deferred_phase(std.Box.get(pred))
+            if !(phase is .Load) { return phase }
+            phase = first_deferred_phase(std.Box.get(yes))
+            if !(phase is .Load) { return phase }
+            first_deferred_phase(std.Box.get(no))
+        },
+    }
+}
+
+pub fn template_phase(tpl: Template) -> Phase {
+    for piece in tpl.pieces {
+        if piece is .Code(expr) && deferred_scopes(expr) { return first_deferred_phase(expr) }
+    }
+    .Load
+}
