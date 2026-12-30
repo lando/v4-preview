@@ -1,0 +1,256 @@
+namespace provider_runtime
+
+// Images Lando built. The index names the ones a later start may use again: the
+// last five of each service, and for a week those of a destroyed app. Every other
+// image with this installation's build label is removed.
+
+const RELEASE_MS: i64 = 604_800_000
+const RELEASED_LIMIT: u64 = 10
+const HISTORY_LIMIT: u64 = 5
+const INDEX_LIMIT: u64 = 2000
+const BUILT_IMAGE_PREFIX: str = "lando-build-"
+
+pub struct ImageInUse {
+    pub reference: str,
+    pub containers: Vec<str>,
+    pub reason: str,
+}
+
+pub struct BuiltImages {
+    pub removed: u64 = 0,
+    /// Kept for the next start of the app they belong to.
+    pub released: u64 = 0,
+    pub in_use: Vec<ImageInUse> = [],
+    /// Why unused images may be left. The next build tries again.
+    pub incomplete: Option<Failure> = .None,
+}
+
+enum IndexChange {
+    /// A build of `owner` finished, or its earlier result is used again.
+    Used(state.Json),
+    /// An app is gone. `keep` leaves its latest images for a week.
+    Dropped { owner: str, provider: str, keep: bool },
+}
+
+fn index_rows(index: state.Json, name: str) -> Vec<state.Json> fails { Failure } {
+    let .Some(.List(rows)) = index.get(name) else { fail invalid_record("artifact-build-results.decode") }
+    rows
+}
+
+fn read_index(paths: state.Paths) -> state.Json needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    match state.artifact_build_results_bucket(paths).read() {
+        .Ok(.Some(value)) => value,
+        .Ok(.None) => .Obj([state.Field { key: "results", value: .List([]) }, state.Field { key: "claims", value: .List([]) }]),
+        .Err(error) => fail state_failure("artifact-build-results.read", error),
+    }
+}
+
+fn released_at(row: state.Json) -> Option<i64> {
+    let at = std.time.parse_rfc3339(json_string(row, "releasedAt") ?? return .None) ?? return .Some(0)
+    .Some(at.ns / 1_000_000)
+}
+
+fn build_usable(row: state.Json, now: i64) -> bool {
+    json_string(row, "outcome") == .Some("complete") &&
+        (match released_at(row) { .Some(at) => now - at <= RELEASE_MS, .None => true })
+}
+
+fn build_slot(row: state.Json) -> Vec<Option<str>> {
+    [json_string(row, "owner"), json_string(row, "providerId"), json_string(row, "service")]
+}
+
+fn same_build(a: state.Json, b: state.Json) -> bool {
+    build_slot(a) == build_slot(b) && json_string(a, "buildKey") == json_string(b, "buildKey")
+}
+
+fn build_of(row: state.Json, owner: str, provider: str) -> bool {
+    json_string(row, "owner") == .Some(owner.clone()) && json_string(row, "providerId") == .Some(provider.clone())
+}
+
+/// The rows to keep, in last-use order. Only `owner`'s own history is shortened.
+fn rotated(rows: Vec<state.Json>, owner: str, now: i64) -> Vec<state.Json> {
+    let recent = Vec.new<(i64, u64)>()
+    for i in 0..rows.len() {
+        if released_at(rows[i]) is .Some(at) && now - at <= RELEASE_MS { recent.push((at, i)) }
+    }
+    recent.sort_by { a, b => if a.0 > b.0 || a.0 == b.0 && a.1 > b.1 { .Less } else { .Greater } }
+    let kept = Vec.new<state.Json>()
+    for i in 0..rows.len() {
+        let row = rows[i].clone()
+        if row.get("releasedAt").is_some() {
+            for j in 0..recent.len() { if j < RELEASED_LIMIT && recent[j].1 == i { kept.push(row.clone()) } }
+            continue
+        }
+        let later = 0u64
+        for j in i + 1..rows.len() {
+            if rows[j].get("releasedAt").is_none() && build_slot(rows[j]) == build_slot(row) { later += 1 }
+        }
+        if json_string(row, "owner") != .Some(owner.clone()) || later < HISTORY_LIMIT { kept.push(row) }
+    }
+    if kept.len() <= INDEX_LIMIT { kept } else { kept.slice(kept.len() - INDEX_LIMIT, kept.len()) }
+}
+
+fn changed_rows(rows: Vec<state.Json>, change: IndexChange, at: str, now: i64) -> Vec<state.Json> {
+    match change {
+        .Used(row) => {
+            let used = row.remove_path(["releasedAt"]).put_path(["completedAt"], .Str(at.clone()))
+            let next = [other.clone() for other in rows if !same_build(other, used)]
+            next.push(used.clone())
+            rotated(next, json_string(used, "owner") ?? "", now)
+        },
+        .Dropped { owner, provider, keep } => {
+            let next = Vec.new<state.Json>()
+            let latest = Map.new<str, state.Json>()
+            for row in rows {
+                if !build_of(row, owner, provider) {
+                    next.push(row.clone())
+                } else if keep && json_string(row, "outcome") == .Some("complete") && json_string(row, "artifactOrigin") == .Some("build") {
+                    latest.insert(json_string(row, "service") ?? "", row.clone())
+                }
+            }
+            for service in latest.keys_view() {
+                if latest.lookup(service) is .Some(row) { next.push(row.put_path(["releasedAt"], .Str(at.clone()))) }
+            }
+            rotated(next, owner, now)
+        },
+    }
+}
+
+fn change_index(paths: state.Paths, change: IndexChange) -> Vec<state.Json>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let wall = std.sys.Clock.wall()
+    let at = std.time.format_rfc3339(wall)
+    let now = wall.ns / 1_000_000
+    // The build lock is held, so nothing changes the index between this and the write.
+    let index = read_index(paths)?
+    let next = changed_rows(index_rows(index, "results")?, change, at, now)
+    let changed = index.put_path(["results"], .List(next.clone()))
+    if state.artifact_build_results_bucket(paths).mutate({ _ => state.Change.Set(changed.clone()) }) is .Err(error) {
+        fail state_failure("artifact-build-results.write", error)
+    }
+    next
+}
+
+/// Images this installation's index or a build of another process still needs.
+fn needed_images(index: state.Json) -> (Vec<str>, bool) needs { std.sys.Process } fails { Failure } {
+    let names = Vec.new<str>()
+    for row in index_rows(index, "results")? {
+        for key in ["artifactRef", "artifactDigest"] { if json_string(row, key) is .Some(name) { names.push(bare_image(name)) } }
+    }
+    let building = false
+    for claim in index_rows(index, "claims")? {
+        let pid = (claim.get("pid") ?? continue).as_u64() ?? continue
+        if (try std.sys.Process.kill(pid, 0)) is .Err(error) && error.code == std.os.ESRCH { continue }
+        building = true
+        if json_string(claim, "artifactRef") is .Some(name) { names.push(bare_image(name)) }
+    }
+    (names, building)
+}
+
+fn bare_image(reference: str) -> str {
+    let name = local_image_name(reference)
+    std.text.strip_prefix(name, "sha256:") ?? name.clone()
+}
+
+/// The name a build gives its base image while it runs.
+fn names_build_base(name: str) -> bool {
+    name.starts_with(BUILT_IMAGE_PREFIX) && (name.split(":").len() == 2 && name.split(":")[1].starts_with("base-"))
+}
+
+/// Remove this installation's built images that nothing needs. The build lock is held.
+fn sweep_built_images(client: Client, paths: state.Paths, control: engineapi.Control) -> BuiltImages
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let store = build_store(paths)?
+    let (needed, building) = needed_images(read_index(paths)?)?
+    let out = BuiltImages {}
+    let tried = Vec.new<str>()
+    let filters = json_object([("label", json_string_array(["$BUILD_STORE_LABEL=$store"]))])
+    // An untagged parent only shows up once its children are gone.
+    loop {
+        let progress = false
+        let listed = get(client, engineapi.path_with_query("/images/json", [("filters", filters.clone())]), control, "image.list")?
+        if listed.status != 200 {
+            fail Failure.Http { operation: "image.list", status: listed.status, body: std.Redacted.new(body_text(listed)) }
+        }
+        let images = std.json.decode<Vec<ListedImage>>(body_text(listed)) ?? fail Failure.InvalidJson { operation: "image.list" }
+        for image in images {
+            let names = [local_image_name(name) for name in image.RepoTags ?? [] if name != "<none>:<none>"]
+            let temporary = !names.is_empty() && names.all({ name => names_build_base(name) })
+            if needed.contains(bare_image(image.Id)) && !temporary { continue }
+            if names.any({ name => needed.contains(name) || !name.starts_with("$BUILT_IMAGE_PREFIX$store-") }) { continue }
+            if building && names.all({ name => names_build_base(name) }) { continue }
+            let removed = false
+            let used = false
+            let targets: Vec<str> = if names.is_empty() { [image.Id.clone()] } else { names.clone() }
+            for target in targets {
+                if tried.contains(target) { continue }
+                tried.push(target.clone())
+                progress = true
+                match remove_built_image(client, target, control)? {
+                    .Removed => removed = true,
+                    .Absent => {},
+                    .InUse(found) => { used = true; out.in_use.push(found.clone()) },
+                }
+            }
+            if removed && !used && !temporary { out.removed += 1 }
+        }
+        if !progress { return out }
+    }
+}
+
+@derive(std.Json)
+struct ListedImage {
+    Id: str
+    RepoTags: Option<Vec<str>> = .None
+}
+
+@derive(std.Json)
+struct ListedNames { Names: Vec<str> = [] }
+
+enum ImageRemoval { Removed, Absent, InUse(ImageInUse) }
+
+fn remove_built_image(client: Client, reference: str, control: engineapi.Control) -> ImageRemoval
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let path = engineapi.build_path(["images", reference.clone()])
+    let response = delete(client, "$path?noprune=true", control, "image.remove")?
+    if response.status == 200 || response.status == 204 { return .Removed }
+    if response.status == 404 { return .Absent }
+    if response.status != 409 {
+        fail Failure.Http { operation: "image.remove", status: response.status, body: std.Redacted.new(body_text(response)) }
+    }
+    let filters = json_object([("ancestor", json_string_array([bare_image(reference)]))])
+    let users = get(client, engineapi.path_with_query("/containers/json", [("all", "true"), ("filters", filters)]), control, "container.list")?
+    let rows = if users.status == 200 { std.json.decode<Vec<ListedNames>>(body_text(users)) ?? [] } else { [] }
+    let containers = Vec.new<str>()
+    for row in rows { for name in row.Names { containers.push(std.text.strip_prefix(name, "/") ?? name.clone()) } }
+    let body = parse_json(body_text(response))
+    let reason = (body.and_then { move value => jstr(value, "message") }) ?? "Image $reference is in use."
+    .InUse(ImageInUse { reference: reference.clone(), containers, reason })
+}
+
+/// An app is destroyed: forget what its builds left and remove the images nothing
+/// else needs. `keep` leaves its latest images for a week, so a new start is quick.
+pub fn release_builds(engine: CheckedEngine, locked: state.AppMutation, record: plan.AppliedAppPlan, keep: bool, token: CancelToken) -> BuiltImages
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    match try drop_builds(engine, build_records(locked, record.topology()), record.provider, keep, token) {
+        .Ok(images) => images,
+        .Err(error) => BuiltImages { incomplete: .Some(error) },
+    }
+}
+
+fn drop_builds(engine: CheckedEngine, store: BuildRecords, provider: str, keep: bool, token: CancelToken) -> BuiltImages
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let category = if store.scratch { "scratch" } else { "owners" }
+    let _ = try std.sys.Fs.remove_tree("${store.paths.roots.user_data_root}/builds/$category/${build_segment(store.owner)}")
+    if !index_rows(read_index(store.paths)?, "results")?.any({ row => build_of(row, store.owner, provider) }) { return BuiltImages {} }
+    let lock = acquire_build_lock(store)?
+    defer lock.release()
+    let rows = change_index(store.paths, .Dropped { owner: store.owner.clone(), provider: provider.clone(), keep })?
+    let released = rows.filter({ row => build_of(row, store.owner, provider) }).len()
+    let out = match try sweep_built_images(engine_client(engine, token)?, store.paths, control_of(token)) {
+        .Ok(found) => found,
+        .Err(error) => BuiltImages { incomplete: .Some(error) },
+    }
+    out.released = released
+    out
+}

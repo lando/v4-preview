@@ -278,7 +278,12 @@ fn pull_image(client: Client, reference: str, control: engineapi.Control)
     }
 }
 
+/// Where the image a service runs came from.
+@derive(Copy, Eq)
+pub enum ImageOrigin { Built, Reused, Referenced }
+
 struct RealizedImage {
+    origin: ImageOrigin = .Referenced,
     reference: str,
     artifact: plan.ArtifactRef,
     id: Option<str> = .None,
@@ -336,6 +341,16 @@ fn image_steps(service: plan.ServicePlan) -> Vec<BuildStep> fails { Failure } {
     features_of(service)?.buildSteps.filter { step => step.phase != "app" }
 }
 
+/// What this installation labels and names its built images with.
+fn build_store(paths: state.Paths) -> str needs { std.sys.Fs } fails { Failure } {
+    match state.canonical_missing_app_root(paths.roots.user_cache_root) {
+        .Ok(path) => sha256_hex(path)[0..8].clone(),
+        .Err(error) => fail Failure.State {
+            operation: "artifact.cache-root", message: error.message(), remediation: error.remediation(),
+        },
+    }
+}
+
 /// An image Lando builds, and how a later command finds it again.
 struct ArtifactBuild {
     tag: str,
@@ -350,19 +365,13 @@ fn artifact_build(client: Client, records: BuildRecords, plan: plan.AppPlanBase,
         let local = source ?? fail invalid_record("artifact.source")
         artifact_json(.Some(.Ref { value: local.artifact.clone() }))
     }
-    let cache_root = match state.canonical_missing_app_root(records.paths.roots.user_cache_root) {
-        .Ok(path) => path,
-        .Err(error) => fail Failure.State {
-            operation: "artifact.cache-root", message: error.message(), remediation: error.remediation(),
-        },
-    }
-    let store = sha256_hex(cache_root)[0..8]
+    let store = build_store(records.paths)?
     let key_text = artifact_build_key(client.runtime.core_version, plan, service, input)?
     let tag = "lando-build-${store}-${component(service.provider, 64)}-${component(service.name, 128)}-${key_text[0..24]}"
     ArtifactBuild {
         tag: tag.clone(), store: store.clone(),
         built: RealizedImage {
-            reference: tag.clone(),
+            origin: .Built, reference: tag.clone(),
             artifact: plan.ArtifactRef { r#ref: tag.clone(), origin: .Some(.Build) },
             context_digest: if context is .Some(snapshot) { .Some(snapshot.digest.clone()) } else { .None },
             stale: if source is .Some(local) { local.stale.clone() } else { .None },
@@ -386,8 +395,9 @@ fn reusable_build(client: Client, records: BuildRecords, service: plan.ServicePl
     let owned = local.Config.clone().and_then { move cfg => cfg.Labels }.and_then { move labels => labels.lookup(BUILD_STORE_LABEL) }
     if owned != .Some(build.store.clone()) { fail Failure.Refused { message: "The derived image name is already owned by another build store." } }
     if !(from_context || build.receipt.sourceArtifactDigest.is_some()) || client.runtime.refresh ||
-        service.pull_policy is .Some(.Build) || !artifact_record_exists(records, build.receipt)? { return .None }
+        service.pull_policy is .Some(.Build) || artifact_record(records, build.receipt)?.is_none() { return .None }
     let built = build.built.clone()
+    built.origin = .Reused
     built.config = local.Config
     .Some(built)
 }
@@ -415,7 +425,10 @@ fn ensure_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, s
     let started_at = std.sys.Clock.now()
     let build = artifact_build(client, records, plan, service, context, source)?
     let tag = build.tag.clone()
-    if reusable_build(client, records, service, build, context.is_some(), control)? is .Some(found) { return found }
+    if reusable_build(client, records, service, build, context.is_some(), control)? is .Some(found) {
+        keep_build(records, build.receipt)?
+        return found
+    }
     ImageProgress.image(service.name, .Building)
     let labels = "{\"${BUILD_STORE_LABEL}\":\"${build.store}\"}"
     let query: Vec<(str, str)> = [("t", tag.clone()), ("labels", labels), ("forcerm", "true")]
@@ -479,6 +492,8 @@ fn ensure_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, s
     receipt.durationMs = (std.sys.Clock.now() - started_at).to_f64() / 1000000.0
     receipt.completedAt = std.time.format_rfc3339(std.sys.Clock.wall())
     write_artifact_build(records, receipt)?
+    // What this build replaced may be the last use of an older image. A failure leaves it for the next build.
+    let _ = try sweep_built_images(client, records.paths, control)
     built
 }
 

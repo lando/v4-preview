@@ -30,7 +30,7 @@ priv fn run_lifecycle(id: str, request: ops.Request, input: CommandInput, inv: I
             let options = ops.DestroyOptions { confirmed: true, keep_data }
             confirm_lifecycle(id, ops.destroy_steps(options), destroy_question(keep_data), input, inv)?
             let done = ops.destroy(request, options)?
-            completed(id, std.json.encode(done.value), destroy_line(done.value), done.warnings, inv)
+            completed(id, std.json.encode(done.value), destroy_text(done.value), done.warnings, inv)
         },
         _ => fail .NotPorted { command: id.clone(), feature: "Lifecycle operation" },
     }

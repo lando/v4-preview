@@ -279,20 +279,20 @@ fn started_service(record: plan.AppliedAppPlan, service: plan.ServicePlan, befor
     } else if outcome.started.contains(service.name) { "started" } else { "kept" }
     StartedService {
         name: service.name.clone(), container: StartedContainer {
-            reason: if how == .Rebuild && action == "replaced" { Option.Some("reconcile") } else { Option.None }, action,
+            reason: if action == "replaced" { replaced_because(outcome, service.name) } else { Option.None }, action,
         },
-        artifact: started_artifact(service, after),
+        artifact: outcome.images.lookup(service.name).map { move image => StartedArtifact {
+            r#ref: image.reference, digest: image.digest,
+            outcome: match image.origin { .Built => "built", .Reused => "reused", .Referenced => "referenced" },
+        } },
         connections: project_connections(record, service, state, after),
         routes: project_routes(record, service, state, view), state,
     }
 }
 
-fn started_artifact(service: plan.ServicePlan, run: Option<provider_runtime.ServiceObservation>) -> Option<StartedArtifact> {
-    if run is .Some(found) && built_image(found) is .Some(image) { return .Some(StartedArtifact { r#ref: image }) }
-    match service.artifact {
-        .Some(.Ref(value)) => .Some(StartedArtifact { r#ref: value.r#ref.clone(), digest: value.digest.clone() }),
-        _ => .None,
-    }
+fn replaced_because(outcome: provider_runtime.ApplyOutcome, service: str) -> Option<str> {
+    for row in outcome.replaced { if row.0 == service { return .Some(row.1.clone()) } }
+    .None
 }
 
 fn start_warnings(record: plan.AppliedAppPlan, serves_routes: bool) -> Vec<Warning> {
@@ -483,7 +483,7 @@ fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutatio
         if (try router.stop_workers(lock.app, paths.roots.user_data_root, .Retire)) is .Err(error) { fail worker_failure(error) }
     }
     let runs = observe_app(engine, record.id, record_root(record), cancel)?
-    let (_, endings) = shutdown_facts(record, down, runs)
+    let (stops, endings) = shutdown_facts(record, down, runs)
     // Removing the containers also retires the applied record, so routes go first.
     let withdrawn = withdraw_routes(record, paths)?
     let target = record.clone()
@@ -504,10 +504,18 @@ fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutatio
         .Ok(report) => report,
         .Err(error) => fail provider_failure(error, "destroy"),
     }
+    for stop in mut stops { stop.action = "removed" }
     // Purge retires prepared files through its no-follow installation snapshot.
     if scope is .App { .. } { let _ = remove_prepared_files(record, paths)? }
+    let images = match scope {
+        .App { .. } => provider_runtime.release_builds(engine, lock, record, true, cancel),
+        .Missing { caches, .. } => provider_runtime.release_builds(engine, lock, record, !caches, cancel),
+        // A purge removes the whole image store itself.
+        .Purge => provider_runtime.BuiltImages {},
+    }
     let changed = had_record || withdrawn || removed.containers + removed.networks + removed.volumes > 0
     let warnings = shutdown_warnings(endings)
+    if images.incomplete is .Some(error) { warnings.push(images_left(provider_failure(error, "image.remove"), record.provider)) }
     let destroyed = Vec.new<str>()
     for receipt in down.receipts { destroyed.push(receipt.service.clone()) }
     Completed {
@@ -515,9 +523,23 @@ fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutatio
             app: record.name.clone(), outcome: if changed { "destroyed" } else { "unchanged" },
             services_destroyed: destroyed, data_volumes_removed: removed.volumes > 0, cache_volumes_removed: false,
             snapshots_removed: 0,
+            containers: if stops.is_empty() { Option.None } else { Option.Some(stops) },
             shutdown_observations: if changed { Option.Some(endings) } else { Option.None },
+            built_images: .Some(BuiltImageRemoval {
+                removed: images.removed, released: images.released,
+                in_use: [KeptImage { r#ref: image.reference.clone(), containers: image.containers.clone(), reason: image.reason.clone() } for image in images.in_use],
+            }),
         },
         warnings,
+    }
+}
+
+fn images_left(cause: Failure, provider: str) -> Warning {
+    Warning {
+        code: "LANDO_BUILT_IMAGE_CLEANUP_FAILED",
+        message: "Built image cleanup failed on provider $provider: ${cause.message()}",
+        remediation: "Restore access to the provider; the next build on that provider removes unused images.",
+        context: [("provider", provider.clone()), ("phase", "image")],
     }
 }
 

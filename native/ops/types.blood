@@ -110,6 +110,8 @@ pub struct StartedArtifact {
     pub r#ref: str,
     @std.Json(omit_empty)
     pub digest: Option<str> = .None,
+    /// `built`, `reused` or `referenced`.
+    pub outcome: str,
 }
 
 @derive(std.Json)
@@ -211,7 +213,14 @@ pub struct BuiltImageRemoval {
     pub removed: u64 = 0,
     pub released: u64 = 0,
     @std.Json(rename: "inUse")
-    pub in_use: Vec<str> = [],
+    pub in_use: Vec<KeptImage> = [],
+}
+
+@derive(std.Json)
+pub struct KeptImage {
+    pub r#ref: str,
+    pub containers: Vec<str>,
+    pub reason: str,
 }
 
 @derive(std.Json)
@@ -220,6 +229,8 @@ pub struct DestroyResult {
     pub outcome: str,
     @std.Json(rename: "servicesDestroyed")
     pub services_destroyed: Vec<str>,
+    @std.Json(omit_empty)
+    pub containers: Option<Vec<ContainerStop>> = .None,
     @std.Json(rename: "dataVolumesRemoved")
     pub data_volumes_removed: bool,
     @std.Json(rename: "cacheVolumesRemoved")

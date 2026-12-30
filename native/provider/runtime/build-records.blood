@@ -168,58 +168,46 @@ struct ArtifactBuildReceipt {
     completedAt: str,
 }
 
-fn artifact_record_exists(store: BuildRecords, receipt: ArtifactBuildReceipt) -> bool
+/// The record of an earlier run of the same build, this app's own if it has one.
+fn artifact_record(store: BuildRecords, receipt: ArtifactBuildReceipt) -> Option<state.Json>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
-    let current = match state.artifact_build_results_bucket(store.paths).read() {
-        .Ok(.Some(value)) => value,
-        .Ok(.None) => return false,
-        .Err(error) => fail state_failure("artifact-build-results.read", error),
+    let now = std.sys.Clock.wall().ns / 1_000_000
+    let found: Option<state.Json> = .None
+    for row in index_rows(read_index(store.paths)?, "results")? {
+        if json_string(row, "providerId") != .Some(receipt.providerId.clone()) ||
+            json_string(row, "service") != .Some(receipt.service.clone()) ||
+            json_string(row, "buildKey") != .Some(receipt.buildKey.clone()) || !build_usable(row, now) { continue }
+        let own = json_string(row, "owner") == .Some(receipt.owner.clone())
+        if own || !(found is .Some(before) && json_string(before, "owner") == .Some(receipt.owner.clone())) { found = .Some(row.clone()) }
     }
-    let .Some(.List(rows)) = current.get("results") else { fail invalid_record("artifact-build-results.decode") }
-    for row in rows {
-        if artifact_record_slot(row, receipt) && json_string(row, "artifactRef") == .Some(receipt.artifactRef.clone()) &&
-            json_string(row, "sourceArtifactRef") == receipt.sourceArtifactRef &&
-            json_string(row, "sourceArtifactDigest") == receipt.sourceArtifactDigest &&
-            json_string(row, "outcome") == .Some("complete") && row.get("releasedAt").is_none() { return true }
-    }
-    false
+    let row = found ?? return .None
+    if json_string(row, "artifactRef") != .Some(receipt.artifactRef.clone()) ||
+        json_string(row, "sourceArtifactRef") != receipt.sourceArtifactRef ||
+        json_string(row, "sourceArtifactDigest") != receipt.sourceArtifactDigest { return .None }
+    found
 }
 
 fn json_string(value: state.Json, key: str) -> Option<str> {
     (value.get(key) ?? return .None).as_str_value()
 }
 
-fn artifact_record_slot(row: state.Json, receipt: ArtifactBuildReceipt) -> bool {
-    json_string(row, "owner") == .Some(receipt.owner.clone()) &&
-        json_string(row, "providerId") == .Some(receipt.providerId.clone()) &&
-        json_string(row, "service") == .Some(receipt.service.clone()) &&
-        json_string(row, "buildKey") == .Some(receipt.buildKey.clone())
-}
-
 fn write_artifact_build(store: BuildRecords, receipt: ArtifactBuildReceipt)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
     write_build_transcript(receipt.transcriptPath, "Artifact build completed.\n")?
     let value = state.parse_json(std.json.encode(receipt)) ?? fail invalid_record("artifact-build-results.encode")
-    let invalid = false
-    let stored = state.artifact_build_results_bucket(store.paths).mutate { current =>
-        let index = current ?? state.Json.Obj([
-            state.Field { key: "results", value: .List([]) },
-            state.Field { key: "claims", value: .List([]) },
-        ])
-        let .Some(.List(entries)) = index.get("results") else {
-            invalid = true
-            return state.Change.Keep
-        }
-        if !(index.get("claims") is .Some(.List(_))) {
-            invalid = true
-            return state.Change.Keep
-        }
-        let rows = [row.clone() for row in entries if !artifact_record_slot(row, receipt)]
-        rows.push(value.clone())
-        state.Change.Set(index.put_path(["results"], .List(rows)))
+    let _ = change_index(store.paths, .Used(value))?
+}
+
+/// Remember that this app still uses the build, so it outlives the ones it does not.
+fn keep_build(store: BuildRecords, receipt: ArtifactBuildReceipt)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let row = artifact_record(store, receipt)? ?? return
+    let own = row.put_path(["owner"], .Str(receipt.owner.clone()))
+    let last: Option<state.Json> = .None
+    for other in index_rows(read_index(store.paths)?, "results")? {
+        if other.get("releasedAt").is_none() && build_slot(other) == build_slot(own) { last = .Some(other.clone()) }
     }
-    if invalid { fail invalid_record("artifact-build-results.decode") }
-    if stored is .Err(error) { fail state_failure("artifact-build-results.write", error) }
+    if !(last is .Some(current) && same_build(current, own)) { let _ = change_index(store.paths, .Used(own))? }
 }
 
 fn acquire_build_lock(store: BuildRecords) -> state.LockHandle

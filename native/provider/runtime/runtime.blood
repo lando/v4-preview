@@ -1261,9 +1261,16 @@ pub fn apply(locked: state.AppMutation, prepared: PreparedApply, token: CancelTo
         let record = prepared.record.clone()
         record.services = realized
         persist_applied(locked, record)?
+        let images = Map.new<str, ServiceImage>()
+        for name in prepared.images.keys_view() {
+            let image = prepared.images.lookup(name) ?? continue
+            images.insert(name.clone(), ServiceImage {
+                reference: image.artifact.r#ref.clone(), digest: image.artifact.digest.clone(), origin: image.origin,
+            })
+        }
         ApplyOutcome {
             services: report.services, created: report.created,
-            reused: report.reused, started: report.started, replaced: report.replaced, stale: report.stale,
+            reused: report.reused, started: report.started, replaced: report.replaced, images, stale: report.stale,
         }
     } {
         .Ok(outcome) => outcome,
