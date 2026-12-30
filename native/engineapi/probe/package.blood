@@ -1,0 +1,6 @@
+Package {
+    name: "engineapi_probe"
+    entry: "engineapi_probe.main"
+    caps: [.Env, .Net, .Stdio]
+    deps: [Dep { name: "engineapi", caps: [.Net] }]
+}
