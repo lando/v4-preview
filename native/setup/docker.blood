@@ -90,13 +90,30 @@ fn external_identity(provider: ExternalProvider, socket: str) -> Result<provider
     let dialect: provider_runtime.Dialect = match provider { .Docker => .Docker, .Podman => .Podman }
     let runtime = provider_runtime.Runtime { dialect, socket: socket.clone() }
     match try provider_runtime.open_engine(move runtime, .None, provider_runtime.CancelToken { deadline_ms: 3000 }) {
-        .Ok(checked) => .Ok(checked.identity()),
+        .Ok(checked) => {
+            if provider is .Podman && !supported_podman_version(checked.server_version() ?? "") {
+                return .Err(unavailable("The Podman server version does not satisfy the required minimum 6.0.0.",
+                    "Upgrade system Podman to version 6.0.0 or later, then retry."))
+            }
+            .Ok(checked.identity())
+        },
         .Err(_) => match provider {
             .Docker => .Err(docker_missing()),
             .Podman => .Err(socket_failure("The external Podman API socket is not reachable.",
                 "Start the existing Podman service and rerun `lando setup --provider=podman`.")),
         },
     }
+}
+
+fn supported_podman_version(version: str) -> bool {
+    let start = std.text.strip_prefix(version, "v") ?? version.clone()
+    let core = start[..(start.find("-") ?? start.len())].clone()
+    let numeric = core[..(core.find("+") ?? core.len())].clone()
+    let parts = numeric.split(".")
+    if parts.len() != 3 { return false }
+    let minor: Option<u64> = try std.text.parse_u64(parts[1])
+    let patch: Option<u64> = try std.text.parse_u64(parts[2])
+    (std.text.parse_u64(parts[0]) ?? 0) >= 6 && minor.is_some() && patch.is_some()
 }
 
 fn can_select_external(paths: state.Paths) -> Result<(), Failure> needs { std.sys.Fs } {
