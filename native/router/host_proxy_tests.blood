@@ -1,0 +1,261 @@
+namespace router
+
+fn hp_session() -> HostProxySession {
+    HostProxySession {
+        app_id: "demo", app_root: "/srv/demo", session_id: "s1", token: "tok", control_token: "ctl",
+    }
+}
+
+fn hp_options() -> HostProxyOptions {
+    HostProxyOptions {
+        session: hp_session(), allowlist: ["version", "info"], mount_container_root: "/app",
+        mount_host_root: "/srv/demo", caller_service: "web",
+    }
+}
+
+fn hp_request(method: str, path: str, headers: Vec<(str, str)>, body: str) -> HttpRequest {
+    HttpRequest { method: method.clone(), path: path.clone(), headers: headers.clone(), body: body.clone() }
+}
+
+fn hp_auth_headers() -> Vec<(str, str)> {
+    [("authorization", "Bearer tok"), ("x-lando-host-proxy-app", "demo"), ("x-lando-host-proxy-session", "s1"), ("x-lando-host-proxy-caller", "web")]
+}
+
+test "host-proxy authentication failures and recursion limits match the reference reasons" {
+    let opts = hp_options()
+    let missing = evaluate_request(hp_request("POST", "/runLando", [], "{}"), opts.clone())
+    match missing {
+        .Error { failure: f } => {
+            assert f.status == 401 && f.tag == "HostProxyAuthenticationError" && f.reason == Option.Some("missing")
+        },
+        _ => assert false,
+    }
+    let cross_headers: Vec<(str, str)> = [
+        ("authorization", "Bearer tok"), ("x-lando-host-proxy-app", "other"),
+        ("x-lando-host-proxy-session", "s1"),
+    ]
+    let cross = evaluate_request(hp_request("POST", "/runLando", cross_headers, "{}"), opts.clone())
+    match cross {
+        .Error { failure: f } => { assert f.reason == Option.Some("cross-app") },
+        _ => assert false,
+    }
+    let stale_headers: Vec<(str, str)> = [
+        ("authorization", "Bearer wrong"), ("x-lando-host-proxy-app", "demo"),
+        ("x-lando-host-proxy-session", "s1"),
+    ]
+    let stale = evaluate_request(hp_request("POST", "/runLando", stale_headers, "{}"), opts.clone())
+    match stale {
+        .Error { failure: f } => { assert f.reason == Option.Some("stale") },
+        _ => assert false,
+    }
+    let deep_headers: Vec<(str, str)> = [
+        ("authorization", "Bearer tok"), ("x-lando-host-proxy-app", "demo"),
+        ("x-lando-host-proxy-session", "s1"), ("x-lando-host-proxy-depth", "3"),
+    ]
+    let deep = evaluate_request(hp_request("POST", "/runLando", deep_headers, "{\"_tag\":\"runLando\",\"argv\":[\"version\"],\"cwd\":\"/app\",\"tty\":false}"), opts.clone())
+    match deep {
+        .Error { failure: f } => {
+            assert f.tag == "HostProxyRecursionError" && f.message == "Nested host-proxy runLando calls are not allowed."
+        },
+        _ => assert false,
+    }
+    let busy = HostProxyOptions { active: 16, ..opts.clone() }
+    let busy_action = evaluate_request(hp_request("POST", "/runLando", hp_auth_headers(), "{\"_tag\":\"runLando\",\"argv\":[\"version\"],\"cwd\":\"/app\",\"tty\":false}"), busy)
+    match busy_action {
+        .Error { failure: f } => { assert f.status == 429 && f.tag == "HostProxyBackpressureError" },
+        _ => assert false,
+    }
+}
+
+test "host-proxy authorizes runLando, enforces the allowlist, and remaps cwd inside the mount" {
+    let opts = hp_options()
+    let body = "{\"_tag\":\"runLando\",\"argv\":[\"info\",\"--format=json\"],\"cwd\":\"/app/sub\",\"tty\":false,\"env\":{\"LANDO_X\":\"1\"}}"
+    let action = evaluate_request(hp_request("POST", "/runLando", hp_auth_headers(), body), opts.clone())
+    match action {
+        .RunLando { request: request, depth: depth, caller: caller } => {
+            assert depth == 0 && caller == "web"
+            assert request.cwd == "/srv/demo/sub"
+            assert request.argv == ["info", "--format=json"]
+            assert request.env.contains(("LANDO_HOST_PROXY_DEPTH", "1"))
+        },
+        _ => assert false,
+    }
+    // Outside the app mount collapses to the host app root.
+    assert remap_container_cwd("/other/path", "/app", "/srv/demo") == "/srv/demo"
+    assert remap_container_cwd("/application", "/app", "/srv/demo") == "/srv/demo"
+    // A command outside the allowlist is refused.
+    let denied_body = "{\"_tag\":\"runLando\",\"argv\":[\"destroy\"],\"cwd\":\"/app\",\"tty\":false}"
+    let denied = evaluate_request(hp_request("POST", "/runLando", hp_auth_headers(), denied_body), opts.clone())
+    match denied {
+        .Error { failure: f } => { assert f.tag == "HostProxyCommandNotAllowedError" },
+        _ => assert false,
+    }
+    // Flags and help are not allowlisted against.
+    let help_body = "{\"_tag\":\"runLando\",\"argv\":[\"--version\"],\"cwd\":\"/app\",\"tty\":false}"
+    assert evaluate_request(hp_request("POST", "/runLando", hp_auth_headers(), help_body), opts.clone()) is .RunLando { .. }
+    // Method and path rejections match the reference routes.
+    let wrong_method = evaluate_request(hp_request("GET", "/runLando", hp_auth_headers(), ""), opts.clone())
+    match wrong_method {
+        .Error { failure: f } => { assert f.status == 405 },
+        _ => assert false,
+    }
+    let missing_path = evaluate_request(hp_request("POST", "/nope", hp_auth_headers(), ""), opts.clone())
+    match missing_path {
+        .Error { failure: f } => { assert f.status == 404 },
+        _ => assert false,
+    }
+}
+
+test "host-proxy control plane requires control token and credentials" {
+    let opts = hp_options()
+    let identify_headers: Vec<(str, str)> = [
+        ("x-lando-host-proxy-control", "ctl"), ("authorization", "Bearer tok"),
+        ("x-lando-host-proxy-app", "demo"), ("x-lando-host-proxy-session", "s1"),
+    ]
+    assert evaluate_request(hp_request("GET", "/_lando/host-proxy/identify", identify_headers.clone(), ""), opts.clone()) is .Identify
+    let wrong_control: Vec<(str, str)> = [("x-lando-host-proxy-control", "bad")]
+    let denied = evaluate_request(hp_request("GET", "/_lando/host-proxy/identify", wrong_control, ""), opts.clone())
+    match denied {
+        .Error { failure: f } => { assert f.status == 401 && f.message == "unauthorized" },
+        _ => assert false,
+    }
+    let wrong_creds: Vec<(str, str)> = [("x-lando-host-proxy-control", "ctl"), ("authorization", "Bearer wrong")]
+    let denied2 = evaluate_request(hp_request("GET", "/_lando/host-proxy/identify", wrong_creds, ""), opts.clone())
+    match denied2 {
+        .Error { failure: f } => { assert f.status == 401 },
+        _ => assert false,
+    }
+    let shutdown_headers: Vec<(str, str)> = [("x-lando-host-proxy-control", "ctl")]
+    assert evaluate_request(hp_request("POST", "/_lando/host-proxy/shutdown", shutdown_headers, ""), opts) is .Shutdown
+}
+
+test "host-proxy open target validation follows scheme, containment and path rules" {
+    let allowed = validate_open_url("https://example.test/x", [])
+    assert allowed.ok
+    let file_url = validate_open_url("file:///etc/passwd", [])
+    assert !file_url.ok && file_url.code == "scheme-not-allowed"
+    assert file_url.message == "Reveal app files by path, not file: URLs."
+    let bad_scheme = validate_open_url("weird://host/x", [])
+    assert !bad_scheme.ok && bad_scheme.message == "The requested URL scheme is not allowed."
+    let custom = validate_open_url("myapp://host/x", ["myapp"])
+    assert custom.ok
+    let escaped = validate_open_path("/app", "/srv/demo", "/app/../etc/passwd")
+    assert !escaped.ok && escaped.code == "command-not-allowed"
+    let inside = validate_open_path("/app", "/srv/demo", "/app/sub/file")
+    assert inside.ok
+    let sibling = validate_open_path("/app", "/srv/demo", "/application/file")
+    assert !sibling.ok
+}
+
+test "host-proxy HTTP framing round-trips requests and responses" {
+    let request = parse_http_request("POST /runLando?ignored=1 HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer tok\r\nContent-Length: 2\r\n\r\n{}")
+    match request {
+        .Some(req) => {
+            assert req.method == "POST" && req.path == "/runLando?ignored=1" && req.body == "{}"
+            assert header_value(req, "authorization") == "Bearer tok"
+        },
+        .None => assert false,
+    }
+    let rendered = render_http_response(HttpResponse { status: 401, content_type: "application/x-ndjson", body: "x\n", close: true })
+    assert rendered.starts_with("HTTP/1.1 401 Unauthorized\r\n")
+    assert rendered.contains("content-type: application/x-ndjson\r\n")
+    assert rendered.contains("content-length: 2\r\n")
+    assert rendered.contains("connection: close\r\n")
+    assert rendered.ends_with("\r\n\r\nx\n")
+}
+
+test "host-proxy run directory keeps its generation and credentials across resets" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = create_temp_dir("router-hp-")?
+        defer remove_temp_dir(dir)
+        let run_dir = host_proxy_run_dir("${dir.path}/data", "Demo App", "/srv/Demo App")
+        assert run_dir.ends_with("/run/Demo-App-${app_root_fingerprint("/srv/Demo App")}")
+        assert sanitize_app_name("///") == "unnamed"
+        assert sanitize_app_name("...") == "unnamed"
+        assert sanitize_app_name("a b--c") == "a-b--c"
+        let first = ensure_host_proxy_container_directory(run_dir.clone())?
+        assert first.generation.len() == 32 && is_lower_hex_32(first.generation)
+        let second = ensure_host_proxy_container_directory(run_dir.clone())?
+        assert second.generation == first.generation
+        let _ = write_host_proxy_credentials(run_dir.clone(), SessionCredentials { app: "demo", session: "s1", token: "tok" })?
+        let creds_path = "${first.directory}/${HOST_PROXY_CREDENTIALS_NAME}"
+        assert std.sys.Fs.read_text(creds_path.clone())? == "{\"version\":1,\"app\":\"demo\",\"session\":\"s1\",\"token\":\"tok\"}"
+        assert (std.sys.Fs.stat(creds_path.clone())?.mode & 511) == 292
+        let _ = write_atomic("${first.directory}/${HOST_PROXY_SOCKET_NAME}", "sock", 438)?
+        reset_host_proxy_run_directory(run_dir.clone())
+        assert std.sys.Fs.exists("${first.directory}/${HOST_PROXY_GENERATION_NAME}")?
+        assert !std.sys.Fs.exists(creds_path)?
+        assert !std.sys.Fs.exists("${first.directory}/${HOST_PROXY_SOCKET_NAME}")?
+        let third = ensure_host_proxy_container_directory(run_dir)?
+        assert third.generation == first.generation
+    }
+}
+
+test "host-proxy contract digest matches the reference canonical form" {
+    let contract = host_proxy_run_lando_contract(HostProxyFeatureSession {
+        app_id: "demo", session_id: "s1", token: "t1",
+        shim_path: "/data/run/demo-abc/lando", shim_digest: Option.Some("abc123"),
+        container_generation: Option.Some("0123456789abcdef0123456789abcdef"),
+        transport: "unix-socket",
+        socket_path: Option.Some("/data/run/demo-abc/container/sock"),
+    })
+    assert contract.contract_digest == "e136e37eb79fbe34"
+    assert contract.env.contains(("LANDO_HOST_PROXY_SOCKET", "/run/lando/host-proxy/sock"))
+    assert contract.mounts.len() == 4
+}
+
+test "helper materialization delivers by digest with shims and profile files" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = create_temp_dir("router-helper-")?
+        defer remove_temp_dir(dir)
+        let cache = "${dir.path}/cache"
+        let helper = resolve_container_helper("../core/container-helper/dist", cache, "x64")?
+        assert helper.path.starts_with(cache) && helper.path.ends_with("/lando-container-helper")
+        assert helper.digest.len() == 64
+        let delivery = container_helper_delivery(helper.clone())
+        assert delivery.target == "/run/lando/helper"
+        assert delivery.source == "${cache}/linux-x64"
+        assert delivery.executable == "/run/lando/helper/${helper.digest}/lando-container-helper"
+        let shim = container_helper_command_mount(helper.clone(), "lando-create-project")
+        assert std.sys.Fs.read_text(shim)? == "#!/bin/sh\n# Lando scaffold engine shim: execute the current helper for this architecture.\nexec /run/lando/helper/engines/lando-create-project \"$@\"\n"
+        let stub = container_helper_profile_stub_path(helper.clone())
+        assert std.sys.Fs.read_text(stub)? == container_helper_profile_stub()
+        let hook = container_helper_profile_hook_path(helper.clone())
+        assert std.sys.Fs.read_text(hook)? == container_helper_profile_hook()
+        // A second resolve reuses the same digest path without a new digest directory.
+        let again = resolve_container_helper("../core/container-helper/dist", cache, "x64")?
+        assert again.digest == helper.digest && again.path == helper.path
+    }
+}
+
+test "scan classification and info URL facts follow reference behavior" {
+    assert connection_url("web.app.internal", 80, "http", "") == "http://web.app.internal"
+    assert connection_url("web.app.internal", 8443, "https", "/api") == "https://web.app.internal:8443/api"
+    assert connection_host("0.0.0.0") == "localhost"
+    assert connection_authority("127.0.0.1", 8080, "http", "") == "127.0.0.1:8080"
+    assert connection_authority("::1", 443, "https", "") == "[::1]"
+    let ok = classify_scan(ScanObservation { kind: "response", status: 200 }, [], "http://app.lndo.site", Option.None, [])
+    assert ok.verdict == .Ready
+    let gateway = classify_scan(ScanObservation { kind: "response", status: 502 }, [], "http://app.lndo.site", Option.None, [])
+    assert gateway.verdict == .ServiceError
+    let app_error = classify_scan(ScanObservation { kind: "response", status: 404 }, [], "http://app.lndo.site", Option.None, [])
+    assert app_error.verdict == .AppError
+    let no_route = classify_scan(ScanObservation { kind: "response", status: 404, router_marker: Option.Some("no-route") }, [], "http://app.lndo.site", Option.None, [])
+    assert no_route.verdict == .LandoError && no_route.cause == Option.Some("no-route")
+    let expected_codes = classify_scan(ScanObservation { kind: "response", status: 418 }, [418], "http://app.lndo.site", Option.None, [])
+    assert expected_codes.verdict == .Ready
+    let idle = classify_scan(ScanObservation { kind: "transport", transport_reason: Option.Some("connection-refused") }, [], "http://localhost:3000", Option.Some(3000), [])
+    assert idle.verdict == .Expected
+    let routed = classify_scan(ScanObservation { kind: "response", status: 302, location: Option.Some("https://app.lndo.site/x") }, [], "http://app.lndo.site", Option.None, ["https://app.lndo.site"])
+    assert routed.verdict == .Ready
+    let bad_redirect = classify_scan(ScanObservation { kind: "response", status: 302, location: Option.Some("https://other.test/x") }, [], "http://app.lndo.site", Option.None, [])
+    assert bad_redirect.verdict == .AppError
+    let route = Route { priority: 65540, hostname: "web.app.lndo.site", scheme: "both", service: "web", backend: Backend { service: "web", protocol: "http", port: 80 } }
+    let facts = route_facts(route.clone(), 443)
+    assert facts.url == "https://web.app.lndo.site" && facts.hostname == "web.app.lndo.site" && facts.public_port == "443"
+    let routes: Vec<Route> = [Route { priority: 2, hostname: "*.app.lndo.site", scheme: "https", service: "web", backend: Backend { service: "web", protocol: "http", port: 80 } }, route]
+    match primary_concrete_route(routes, "web") {
+        .Some(found) => { assert found.hostname == "web.app.lndo.site" },
+        .None => assert false,
+    }
+}
