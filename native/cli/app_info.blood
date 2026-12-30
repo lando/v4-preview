@@ -37,7 +37,16 @@ priv fn default_podman_endpoint() -> bool needs { CompletionSymbols } {
     true
 }
 
-// Admit only the static Node service type verified against compiled TS.
+// Keep the admitted authored selectors and their canonical planner IDs explicit.
+priv fn info_desired_type(reference: str) -> str {
+    match reference {
+        "node:22" => "node:22",
+        "postgres:17" => "postgres",
+        "redis:7" => "redis",
+        _ => "",
+    }
+}
+
 priv fn info_desired_plan(content: str, shape: StaticPreviewApp) -> Option<app.Plan> {
     let doc = config.document()
     let .Ok(root) = try config.parse(mut doc, ".lando.yml", "canonical", content) else { return .None }
@@ -46,12 +55,14 @@ priv fn info_desired_plan(content: str, shape: StaticPreviewApp) -> Option<app.P
     for name in shape.services {
         let .Some(service) = doc.get(services, name) else { return .None }
         let .Some(kind) = doc.get(service, "type") else { return .None }
-        if doc.nodes[kind].text != "node:22" || !static_slug(name) { return .None }
-        declarations.push(app.Service { name: name.clone(), reference: "node:22" })
+        let reference = doc.nodes[kind].text.clone()
+        if info_desired_type(reference).is_empty() || !static_slug(name) { return .None }
+        declarations.push(app.Service { name: name.clone(), reference })
     }
     let .Ok(plan) = try app.plan(app.Config { name: shape.name.clone(), services: declarations }, app.builtins()) else { return .None }
-    if plan.primary.is_empty() { return .None }
-    for item in plan.services { if item.typeId != "node:22" { return .None } }
+    for item in plan.services {
+        if item.typeId != info_desired_type(item.config.reference) { return .None }
+    }
     .Some(plan)
 }
 

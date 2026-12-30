@@ -35,9 +35,11 @@ and checks its private tuple across the bounded observation. This weak
 evidence supports only selected-endpoint service rows. It cannot satisfy
 a recorded fingerprint or prove applied ownership or storage continuity.
 
-When the admitted data root is verified absent, a type-only Node 22
-project with a resolved static primary service also gets desired service
-metadata in declaration order. A listed service retains its projected
+When the admitted data root is verified absent, type-only projects using
+the literal selectors `node:22`, `postgres:17`, and `redis:7` also get
+desired service metadata in declaration order. A single service is primary.
+In a multi-service project, `web` is primary when declared, and otherwise
+no service is primary. A listed service retains its projected
 runtime state. A declared service omitted by the filtered list has
 `runtimeObserved: false` and `status: unknown`. TypeScript inspects those
 services by canonical name and can distinguish a confirmed 404. Existing
@@ -51,7 +53,10 @@ Run `python3 -B native/test-app-info-parity.py <native> <reference>`.
 The reference is a compile-only CLI without release helper packaging.
 The test opts only the TypeScript invocations into its test socket
 overrides. Native uses the canonical private Docker or Podman endpoint.
-It compares metadata and listed states for both providers. Created, exited,
+It compares metadata and listed states for both providers, including a
+mixed project, a single database, and a multi-service project without
+`web`. A registry-supported but unverified version retains the narrower
+observation. Created, exited,
 dead and removing map to stopped. Running, paused and restarting retain
 their names. An opaque listed state maps to unknown with runtime evidence.
 An unlisted service remains unknown without runtime evidence. The

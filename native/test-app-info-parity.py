@@ -9,20 +9,32 @@ import tempfile
 import threading
 
 
-def invoke(binary, kind, provider, state):
+NODE_APP = {"web": "node:22", "worker": "node:22"}
+MIXED_APP = {"database": "postgres:17", "web": "node:22", "cache": "redis:7"}
+METADATA_FIELDS = ("app", "service", "api", "type", "provider", "primary")
+DATABASE_APP = {"database": "postgres:17"}
+NO_WEB_APP = {"cache": "redis:7", "database": "postgres:17"}
+
+
+def invoke(binary, kind, provider, state, services, *, existing_data=False):
     with tempfile.TemporaryDirectory(prefix="info-compare-") as tmp:
         root = Path(tmp)
         app, data, runtime = (root / name for name in ("app", "data", "runtime"))
         for path in (app, runtime, runtime / "podman", root / "home", root / "tmp"):
             path.mkdir(mode=0o700)
+        if existing_data:
+            data.mkdir(mode=0o700)
         (root / ".lando.stop").touch()
-        authored = b"name: oracle\nservices:\n  web:\n    type: node:22\n  worker:\n    type: node:22\n"
+        authored = ("name: oracle\nservices:\n" + "".join(
+            f"  {name}:\n    type: {selector}\n" for name, selector in services.items()
+        )).encode()
+        listed_service = next(iter(services)) if "web" not in services else "web"
         (app / ".lando.yml").write_bytes(authored)
         path = runtime / ("podman/podman.sock" if provider == "podman" else "docker.sock")
         trace = []
         labels = {"dev.lando.app": "oracle", "dev.lando.app-root": str(app),
-                  "dev.lando.data-root": str(data), "dev.lando.service": "web"}
-        row = {"Id": "a" * 64, "State": state, "Names": ["/lando-oracle--web"], "Labels": labels}
+                  "dev.lando.data-root": str(data), "dev.lando.service": listed_service}
+        row = {"Id": "a" * 64, "State": state, "Names": [f"/lando-oracle--{listed_service}"], "Labels": labels}
         info = {"ID": "EngineCanary", "ServerVersion": "28.1.2", "OSType": "linux",
                 "Architecture": "x86_64", "OperatingSystem": "Synthetic", "NCPU": 2, "MemTotal": 2147483648,
                 "SecurityOptions": ["name=rootless"]}
@@ -50,7 +62,7 @@ def invoke(binary, kind, provider, state):
                 elif route.endswith("/version"):
                     value = {"ApiVersion": "1.44", "MinAPIVersion": "1.41", "Version": "28.1.2",
                              "Os": "linux", "Arch": "amd64"}
-                elif state is not None and route.endswith("/containers/lando-oracle--web/json"):
+                elif state is not None and route.endswith(f"/containers/lando-oracle--{listed_service}/json"):
                     value = {"Id": row["Id"], "Config": {"Labels": labels},
                              "State": {"Running": state in {"running", "paused", "restarting"},
                                        "Paused": state == "paused", "Restarting": state == "restarting",
@@ -106,8 +118,28 @@ def invoke(binary, kind, provider, state):
         return value, trace
 
 
+def check_projection_keys(result, provider):
+    assert result.keys() == {"app", "providerId", "observationSource", "services"}
+    assert result["providerId"] == provider
+    assert result["observationSource"] == "selected-endpoint"
+    for row in result["services"]:
+        assert row.keys() == {*METADATA_FIELDS, "status", "runtimeObserved"}
+
+
+def check_fallback(native, provider):
+    controls = (
+        ({"web": "node:22", "database": "postgres:18"}, False),
+        ({"web": "node:22", "database": "postgres:17:17"}, False),
+        (MIXED_APP, True),
+    )
+    for services, existing_data in controls:
+        for state in (None, "running"):
+            result, _ = invoke(native, "native", provider, state, services, existing_data=existing_data)
+            rows = [] if state is None else [{"service": "web", "status": "running"}]
+            assert result == {"providerId": provider, "observationSource": "selected-endpoint", "services": rows}
+
+
 def check(native, reference):
-    fields = ("app", "service", "api", "type", "provider", "primary")
     # Native uses the filtered list; TypeScript also inspects the canonical name.
     # Each fixture supplies the same status in both responses.
     cases = (
@@ -121,26 +153,37 @@ def check(native, reference):
         ("removing", "stopped", "stopped"),
         ("opaque-status-canary", "unknown", "unknown"),
     )
+    projects = (
+        (NODE_APP, "web", cases),
+        (MIXED_APP, "web", cases[:2]),
+        (DATABASE_APP, "database", cases[:2]),
+        (NO_WEB_APP, None, cases[:2]),
+    )
+    pair_count = 0
     for provider in ("docker", "podman"):
-        for state, ts_status, native_status in cases:
-            truth, trace = invoke(reference, "ts", provider, state)
-            result, _ = invoke(native, "native", provider, state)
-            assert truth["app"] == result["app"] == "oracle"
-            assert result["observationSource"] == "selected-endpoint"
-            a = [{k: row[k] for k in fields} for row in truth["services"]]
-            b = [{k: row[k] for k in fields} for row in result["services"]]
-            assert [row["service"] for row in a] == ["web", "worker"]
-            assert a == b
-            for name in ("web", "worker"):
-                assert any(url.endswith(f"/containers/lando-oracle--{name}/json") for url in trace)
-            for upstream, row in zip(truth["services"], result["services"], strict=True):
-                listed = state is not None and row["service"] == "web"
-                assert row["runtimeObserved"] == listed
-                assert upstream["status"] == (ts_status if listed else "stopped"), (provider, state, upstream["status"])
-                assert row["status"] == (native_status if listed else "unknown"), (provider, state, row["status"])
-                assert not {"connections", "routes", "mounts", "fileSync"} & row.keys()
-            assert not {"fileSync", "hostProxy", "appliedStateIssue"} & result.keys()
-    print(f"{2 * len(cases)} compiled Docker/Podman pairs verified app and service metadata and status mappings.")
+        for services, primary, states in projects:
+            for state, ts_status, native_status in states:
+                truth, trace = invoke(reference, "ts", provider, state, services)
+                result, _ = invoke(native, "native", provider, state, services)
+                assert truth["app"] == result["app"] == "oracle"
+                check_projection_keys(result, provider)
+                a = [{k: row[k] for k in METADATA_FIELDS} for row in truth["services"]]
+                b = [{k: row[k] for k in METADATA_FIELDS} for row in result["services"]]
+                assert [row["service"] for row in a] == list(services)
+                assert [row["service"] for row in a if row["primary"]] == ([primary] if primary else [])
+                assert a == b
+                listed_service = "web" if "web" in services else next(iter(services))
+                for name in services:
+                    assert any(url.endswith(f"/containers/lando-oracle--{name}/json") for url in trace)
+                for upstream, row in zip(truth["services"], result["services"], strict=True):
+                    listed = state is not None and row["service"] == listed_service
+                    assert row["runtimeObserved"] == listed
+                    assert upstream["status"] == (ts_status if listed else "stopped"), (provider, state, upstream["status"])
+                    assert row["status"] == (native_status if listed else "unknown"), (provider, state, row["status"])
+                pair_count += 1
+        check_fallback(native, provider)
+    print(f"{pair_count} compiled Docker/Podman pairs verified app and service metadata and status mappings.")
+    print("Twelve existing-data or unverified-selector controls retained the narrower observation.")
     print("Unlisted services stayed unknown; TypeScript inspected them and reported stopped. Native wrote no fixture files.")
 
 
