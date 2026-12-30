@@ -74,6 +74,18 @@ instead of starting another runtime. Run `bun` or `bun x` directly.
 
 ## Reference qualification
 
+### Intentional difference: a rejected database dump does not change live data
+
+Native imports load the dump into an isolated copy. If the database client
+rejects the dump, native discards that copy and resumes the original volume.
+The reference can leave statements executed before the error in the live
+database. Native reports the rejected SQL and the recovery point without
+directing the user to restore data that did not change.
+
+The physical copy requires a quiet source. Copying files while the server
+can write them would not yield a consistent database or preserve writes made
+after the copy.
+
 ### Intentional difference: a build secret is not a context file
 
 TypeScript packs an included file as ordinary context data

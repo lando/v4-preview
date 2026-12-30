@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # bash native/sql/test-import-live.sh NATIVE REFERENCE [DISPOSABLE_ENGINE_NAME]
 set -euo pipefail
+umask 022
 native=$(realpath "$1")
 reference=$(realpath "$2")
 name=${3:-sql-import-$(date +%s)-$$}
 [[ $name =~ ^[a-z0-9-]+$ ]]
 family_filter=${LANDO_IMPORT_FAMILY:-pg}
-[[ $family_filter =~ ^(pg|maria|mysql)$ ]]
+[[ $family_filter =~ ^(pg|maria|maria-failure|mysql)$ ]]
 engine=$HOME/.local/opt/bl/e/$name
 socket=$engine/.local/share/lando/runtime/run/podman.sock
 run() { sh "$HOME/.local/opt/bl/tools/bl-env.sh" "$engine" "$@"; }
@@ -128,8 +129,108 @@ prove_server() (
     done
 )
 
+prove_failed_maria() (
+    config "imaria-failure-$$" mariadb:11.4
+    maria 'CREATE TABLE proof (id int PRIMARY KEY); INSERT INTO proof VALUES (42); CREATE VIEW v AS SELECT id FROM proof'
+    local query='SELECT id FROM v; SHOW TABLES'
+    maria "$query" >before
+    printf '%s\n' 'CREATE TABLE half (id int);' 'CREATE VIEW v AS SELECT id FROM proof;' >duplicate.sql
+    printf '%s\n' 'CREATE TABLE half (id int);' 'CREATE TABL `Staged-Import-Password`;' >broken.sql
+    gzip -c broken.sql >broken.gz
+    head -c 12 broken.gz >truncated.gz
+
+    local dump rc
+    for dump in duplicate.sql broken.sql truncated.gz; do
+        rc=0
+        run "$native" db:import "$dump" --service db --yes --format=json >"$dump.json" || rc=$?
+        test "$rc" -eq 1
+        maria "$query" >after
+        diff -u before after
+        assert_no_staging
+        case "$dump" in
+            duplicate.sql|broken.sql)
+                local code=1064
+                if [[ $dump == duplicate.sql ]]; then code=1050; fi
+                jq -e -s --arg code "ERROR $code" '
+                    map((.envelope // .) | .error // empty) |
+                    any(._tag == "DataTransferError" and .operation == "exec" and .exitCode == 1 and
+                        .reason == "exit" and (.stderrTail | contains($code)) and
+                        (.recoverySnapshotId | length > 0))
+                ' "$dump.json" >/dev/null
+                if grep -Fq 'Staged-Import-Password' "$dump.json"; then
+                    echo "Database password escaped in $dump diagnostics" >&2
+                    exit 1
+                fi
+                if [[ $dump == broken.sql ]]; then
+                    jq -e -s 'any(.[]; ((.envelope // .).error.stderrTail // "") | contains("[redacted]"))' "$dump.json" >/dev/null
+                fi
+                local snapshot
+                snapshot=$(jq -er -s '[.[] | (.envelope // .) | .error.recoverySnapshotId // empty] | first' "$dump.json")
+                local sidecar
+                sidecar=$(find "$engine/.local/share/lando/snapshots" -name "$snapshot.json" -print -quit)
+                test -f "$sidecar"
+                test -f "${sidecar%.json}.tar.zst"
+                ;;
+        esac
+    done
+
+    {
+        printf '%s\n' 'CREATE TABLE half (id int);' 'SELECT SLEEP(45);'
+        awk 'BEGIN { for (i=0; i<500000; i++) print "-- padding to keep the import stream open while the staged server waits" }'
+    } >slow.sql
+    local pid deadline active fd
+    set -m
+    sh "$HOME/.local/opt/bl/tools/bl-env.sh" "$engine" "$native" db:import slow.sql --service db --yes --format=json \
+        >interrupted.json &
+    pid=$!
+    deadline=$((SECONDS + 150))
+    active=false
+    while kill -0 "$pid" 2>/dev/null && (( SECONDS < deadline )); do
+        for fd in /proc/"$pid"/fd/*; do
+            if [[ $(readlink "$fd" 2>/dev/null || :) == "$PWD/slow.sql" ]]; then
+                if awk '$1 == "pos:" { exit !($2 > 0) }' "/proc/$pid/fdinfo/${fd##*/}" 2>/dev/null; then
+                    active=true
+                    break 2
+                fi
+            fi
+        done
+        sleep 0.05
+    done
+    kill -INT "$pid" 2>/dev/null || :
+    rc=0
+    wait "$pid" || rc=$?
+    if [[ $active != true || $rc != 130 ]]; then
+        cat interrupted.json >&2
+        echo "Expected to interrupt the staged data stream (stream active=$active, exit=$rc)" >&2
+        exit 1
+    fi
+    maria "$query" >after
+    diff -u before after
+    assert_no_staging
+
+    run "$reference" stop --format=json >stopped.json
+    rc=0
+    run "$native" db:import broken.sql --service db --yes --format=json >stopped-import.json || rc=$?
+    test "$rc" -eq 1
+    if run "$reference" exec --service=db --format=json -- true >stopped-exec.json; then
+        echo 'Import started a database that was stopped before the command' >&2
+        exit 1
+    fi
+    jq -e -s 'any(.[]; (.envelope // .).error | ._tag == "ServiceExecError" and .details.containerState == "exited")' stopped-exec.json >/dev/null
+    assert_no_staging
+    printf '%s\n' 'MariaDB: invalid SQL, duplicate view, truncated gzip, and a stream interrupt left the original database ready'
+)
+
+assert_no_staging() {
+    curl -fsS --unix-socket "$socket" 'http://d/v1.41/volumes' |
+        jq -e '.Volumes | type == "array" and all(.[]; .Name | startswith("lando-db-stage-") | not)' >/dev/null
+    curl -fsS --unix-socket "$socket" 'http://d/v1.41/containers/json?all=true' |
+        jq -e '[.[] | .Names[] | select(startswith("/lando-db-server-") or startswith("/lando-db-storage-") or startswith("/lando-volume-archive-"))] | length == 0' >/dev/null
+}
+
 case "$family_filter" in
     pg) prove_postgres ;;
+    maria-failure) prove_failed_maria ;;
     maria|mysql)
         type=mariadb:11.4
         if [[ $family_filter == mysql ]]; then type=mysql:8.0; fi
@@ -137,5 +238,6 @@ case "$family_filter" in
             'CREATE TABLE proof (id int PRIMARY KEY, word varbinary(16)); INSERT INTO proof VALUES (1,0xE99BAAF09FA7AA),(2,NULL)' \
             "CREATE TABLE proof (id int PRIMARY KEY, word varbinary(16)); INSERT INTO proof VALUES (3,0xFF00)" \
             'SELECT id, HEX(word) FROM proof ORDER BY id' sql
+        if [[ $family_filter == maria ]]; then prove_failed_maria; fi
         ;;
 esac
