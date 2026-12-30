@@ -115,6 +115,7 @@ fn AppSession.activate_locked(session: AppSession, how: Activation, engine: prov
     // Preparing pulls and builds images, which can read a folder outside the project.
     ActivationHooks.before_apply(session.desired)?
     session.recheck_approval()?
+    let urls = prepare_route_url_bindings(session.desired, session.paths, serves_routes)?
     let base = prepare_certificates(session.desired.clone(), session.paths)?
     let config = session.overlay_config(engine, helper)?
     session.recheck_approval()?
@@ -123,7 +124,7 @@ fn AppSession.activate_locked(session: AppSession, how: Activation, engine: prov
         .Err(error) => fail worker_failure(error),
     }
     let result = provide { router.RunningOverlays(started) } {
-        try session.activate_projected(base, how, engine, lock, move applied, move before, serves_routes)
+        try session.activate_projected(base, how, engine, lock, move applied, move before, serves_routes, urls)
     }
     if !(result is .Ok(.Done(_)) | .Ok(.Broke(StartFailure { error: .GpgHome { .. }, .. }))) {
         if (try started.rollback()) is .Err(error) { fail worker_failure(error) }
@@ -133,7 +134,7 @@ fn AppSession.activate_locked(session: AppSession, how: Activation, engine: prov
 
 priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, how: Activation, engine: provider_runtime.CheckedEngine,
     lock: state.AppMutation, move applied: Option<plan.AppliedAppPlan>,
-    move before: Map<str, provider_runtime.ServiceObservation>, serves_routes: bool) -> Attempt
+    move before: Map<str, provider_runtime.ServiceObservation>, serves_routes: bool, urls: PreparedRouteUrls) -> Attempt
     needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
         std.os.Libc, overlays.Host, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { Failure } {
@@ -151,13 +152,13 @@ priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, h
             admit_retained_versions(record.topology(), open.filter { read => read.evidence is .Unknown(_) | .InUse })?
             session.recheck_approval()?
             ActivationHooks.before_apply(desired)?
-            let prepared = session.prepare_projected(desired, engine, lock, selection)?
+            let prepared = session.prepare_projected(desired, engine, lock, selection, urls)?
             let (checked, bound) = provider_runtime.bind_retained_images(prepared, open) catch {
                 error => fail provider_failure(error, "volume.version"),
             }
             admit_retained_versions(record.topology(), bound)?
             let change = Change { engine: engine.clone(), lock: lock.clone(), record: record.clone(),
-                previous: applied.clone(), before: before.clone(), serves_routes, how, selection: selection.clone() }
+                previous: applied.clone(), before: before.clone(), serves_routes, how, selection: selection.clone(), urls: urls.clone() }
             match try session.apply(change, checked) {
                 .Ok(value) => {
                     if facts.ssh.is_none() && needs_managed_ssh(base) { value.warnings.push(agent_unavailable()) }
@@ -171,7 +172,7 @@ priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, h
 }
 
 priv fn AppSession.prepare_projected(session: AppSession, desired: plan.AppPlan, engine: provider_runtime.CheckedEngine,
-    lock: state.AppMutation, selection: Vec<str>) -> provider_runtime.PreparedApply
+    lock: state.AppMutation, selection: Vec<str>, urls: PreparedRouteUrls) -> provider_runtime.PreparedApply
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random,
         engineapi.UnixConnector, state.StateHost, provider_runtime.ImageProgress } fails { Failure } {
     let access: Option<trust.BuildSecretAccess> = if desired.services.keys_view().any({ name =>
@@ -184,7 +185,7 @@ priv fn AppSession.prepare_projected(session: AppSession, desired: plan.AppPlan,
         }
     } else { .None }
     let executable = plan.admit(desired.clone()) catch { plan.AdmissionError { issues } => fail inadmissible(issues) }
-    match try provider_runtime.prepare(engine, lock, executable, selection, session.cancel, move access) {
+    match try provider_runtime.prepare(engine, lock, executable, selection, session.cancel, move access, urls.bindings) {
         .Ok(value) => value,
         .Err(error) => fail provider_failure(error, "apply"),
     }
@@ -198,6 +199,7 @@ struct Change {
     previous: Option<plan.AppliedAppPlan>,
     before: Map<str, provider_runtime.ServiceObservation>,
     serves_routes: bool,
+    urls: PreparedRouteUrls,
     how: Activation,
     selection: Vec<str>,
 }
@@ -227,7 +229,9 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
     let up = services_up(record, after)
     let served = if whole { record.clone() } else { only_routes(record, up) }
     let view = if !served.routes.is_empty() && change.serves_routes {
-        RouterView.Receipt { served: publish_routes(served, session.paths)? }
+        let receipt = publish_routes(served, session.paths)?
+        change.urls.verify(receipt.authorities)?
+        RouterView.Receipt { served: receipt }
     } else {
         if served.routes.is_empty() { let _ = withdraw_routes(record, session.paths)? }
         view_router(session.paths, record_owner(record), change.serves_routes)?
