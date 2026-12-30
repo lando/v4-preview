@@ -825,6 +825,47 @@ fn terminate_managed_pause(private_dir: str, uid: u64) -> bool needs { std.sys.F
     }
 }
 
+/// A failed or interrupted build can leave its working container mounted, and
+/// each mount keeps a process alive after the runtime exits.
+fn reclaim_build_containers(paths: state.Paths) needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    let endpoint = engineapi.Endpoint.Unix { path: paths.provider_socket_path.clone() }
+    let control = engineapi.Control { deadline_ms: 10000 }
+    let response = engineapi.request(endpoint, engineapi.Request {
+        method: .Get, path: "/v6.0.0/libpod/containers/json?all=true&external=true", control,
+    }) ?? return
+    if response.status < 200 || response.status >= 300 { return }
+    let rows = std.json.decode<Vec<ContainerRow>>(std.bytes.to_str(response.body.clone()) ?? return) ?? return
+    for row in rows {
+        if row.State != .Some("storage") { continue }
+        let id = row.Id.clone() ?? continue
+        let _ = try engineapi.request(endpoint, engineapi.Request {
+            method: .Delete, path: "/v6.0.0/libpod/containers/$id?force=true", control,
+        })
+    }
+}
+
+/// Podman keeps the monitor of a finished exec for five minutes. Without its
+/// container's own monitor it watches nothing.
+fn reap_exec_monitors(paths: state.Paths) needs { std.sys.Fs, std.sys.Process } {
+    let conmon = "${paths.runtime_bin_dir}/conmon"
+    let live = Vec.new<str>()
+    let execs = Vec.new<(u64, str)>()
+    let entries = std.sys.Fs.list("/proc") ?? return
+    for entry in entries {
+        let pid = std.num.parse_u64(entry.name) ?? continue
+        let argv = process_argv(pid) ?? continue
+        if argv[0] != conmon { continue }
+        let id = argument_after(argv, "-c") ?? continue
+        if argv.contains("--exec-attach") || argv.contains("--exec-process-spec") { execs.push((pid, id)) } else { live.push(id) }
+    }
+    for found in execs { if !live.contains(found.1) { let _ = try std.sys.Process.kill(found.0, 9) } }
+}
+
+fn argument_after(argv: Vec<str>, flag: str) -> Option<str> {
+    for i in 1..argv.len() { if argv[i - 1] == flag { return .Some(argv[i].clone()) } }
+    .None
+}
+
 /// `require_quiet` leaves the runtime up while a container may still use it.
 fn teardown_runtime(paths: state.Paths, private_dir: str, uid: u64, require_quiet: bool) -> Result<ShutdownResult, Failure>
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, engineapi.UnixConnector, std.sys.Net,
@@ -836,6 +877,7 @@ fn teardown_runtime(paths: state.Paths, private_dir: str, uid: u64, require_quie
         is_service_pid(paths.clone(), recorded, uid)) {
         return .Ok(ShutdownResult { state: "idle", pid: .None, quiescent: false, running_containers: .None, warning: .None })
     }
+    reclaim_build_containers(paths)
     let inventory = container_inventory(paths.clone())
     if require_quiet {
         let .Some(found) = inventory else { return .Err(.ShutdownInventory) }
@@ -843,6 +885,7 @@ fn teardown_runtime(paths: state.Paths, private_dir: str, uid: u64, require_quie
     }
     let running = inventory.clone().map { move found => found.running }
     let exited = terminate_pid(recorded)
+    reap_exec_monitors(paths)
     if !exited {
         return .Ok(ShutdownResult {
             state: "running",

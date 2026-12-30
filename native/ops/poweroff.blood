@@ -42,6 +42,15 @@ fn inventory_failure(target: PoweroffTarget, error: Failure) -> PoweroffFailure 
     target.failure(error.tag(), error.message(), error.remediation())
 }
 
+fn silent_engine(provider: str) -> Failure {
+    let engine = if provider == "docker" { "Docker" } else { "Podman" }
+    .ProviderUnavailable {
+        message: "$engine stopped answering: no reply for 60 seconds while checking the engine.", operation: "engine-liveness",
+        remediation: if provider == "lando" { "Run `lando setup` to restart the Lando runtime, then try again. If setup can't stop the stuck runtime, restart your computer first." }
+            else { "Check that $engine is running, and restart it if it is stuck. Then run `lando doctor` and try again." },
+    }
+}
+
 /// What runs for this installation, by the labels Lando gave it. `pending` holds
 /// the apps whose start was interrupted, which may run without an applied plan.
 pub fn poweroff_inventory(paths: state.Paths, version: str, pending: Vec<PoweroffTarget>, cancel: provider_runtime.CancelToken) -> PoweroffInventory
@@ -63,16 +72,29 @@ pub fn poweroff_inventory(paths: state.Paths, version: str, pending: Vec<Powerof
             paths: paths.clone(), core_version: version.clone(), placement: .Desired { provider: provider.clone() },
         }, cancel) {
             .Ok(.Engine(found)) => found.clone(),
-            .Ok(.Down(.Idle | .Missing)) if !has_records => continue,
             .Ok(.Down(.Idle)) => continue,
+            .Ok(.Down(_)) if !has_records => continue,
             .Ok(.Down(state)) => {
                 inventory.failures.push(inventory_failure(label, runtime_failure(state)))
                 continue
             },
             .Err(.Cancelled) => fail .Cancelled,
-            .Err(_) if provider != "lando" && !has_records => continue,
+            .Err(_) if !has_records => continue,
             .Err(error) => {
                 inventory.failures.push(inventory_failure(label, error))
+                continue
+            },
+        }
+        match try provider_runtime.engine_replies(engine, cancel) {
+            .Ok(true) => {},
+            .Ok(false) => {
+                if has_records { inventory.failures.push(inventory_failure(label, silent_engine(provider))) }
+                continue
+            },
+            .Err(error) => {
+                let failure = provider_failure(error, "getStatus")
+                if failure is .Cancelled { fail failure }
+                inventory.failures.push(inventory_failure(label, failure))
                 continue
             },
         }
