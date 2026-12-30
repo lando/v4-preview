@@ -248,7 +248,7 @@ fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: Opt
                         .Err(_) => { std.sys.Stdio.eprintln("Could not verify build secret access."); return 1 },
                     }
                 } else { .None }
-                let prepared = match try provider_runtime.prepare(engine, locked, desired, token, move access) {
+                let prepared = match try provider_runtime.prepare(engine, locked, desired, [], token, move access) {
                     .Ok(value) => value,
                     .Err(error) => return report_failure(action, error),
                 }

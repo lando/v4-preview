@@ -1,0 +1,491 @@
+namespace doctor
+
+pub struct ProxyTlsFacts {
+    pub applicable: bool = false
+    pub https_apps: u64 = 0
+    pub default_config_present: bool = false
+    pub default_certificate_ready: bool = false
+    pub apps_missing_certificates: u64 = 0
+}
+
+pub fn proxy_tls_check(facts: ProxyTlsFacts) -> Option<Finding> {
+    if !facts.applicable || facts.https_apps == 0 { return .None }
+    let ready = facts.default_config_present && facts.default_certificate_ready &&
+        facts.apps_missing_certificates == 0
+    let context: Vec<(str, ContextValue)> = [
+        kv("proxyId", "traefik"),
+        kv("httpsApps", "${facts.https_apps}"),
+        kv("defaultTlsConfig", if facts.default_config_present { "present" } else { "missing" }),
+        kv("defaultCertificate", if facts.default_certificate_ready { "present" } else { "missing" }),
+        kv("appsMissingCertificates", "${facts.apps_missing_certificates}"),
+    ]
+    let solutions: Vec<Solution> = if ready { [] } else {
+        [
+            manual_cmd("Run setup to restore the proxy TLS material.", "lando setup"),
+            manual("Ensure an active CertificateAuthority plugin is configured, then run setup again."),
+        ]
+    }
+    let finding = if ready { pass_check("proxy-tls", context) } else { warn_check("proxy-tls", context, solutions) }
+    let finding = with_runtime_status(finding, if ready { "tls-ready" } else { "tls-material-missing" })
+    let finding = with_runtime(finding, Runtime { running: ready })
+    .Some(with_contributor(finding, "proxy-tls"))
+}
+
+pub struct LoopbackPortSnapshot {
+    pub port: u64
+    pub listening: bool = false
+    pub comm: str = ""
+    pub pid: Option<u64> = .None
+    pub exe: Option<str> = .None
+    pub owner_runtime_bin_dir: Option<str> = .None
+    pub kind: str = "idle"
+}
+
+fn port_strings(snapshots: Vec<LoopbackPortSnapshot>) -> Vec<str> {
+    let values: Vec<str> = []
+    for snapshot in snapshots { values.push("${snapshot.port}") }
+    values
+}
+
+fn loopback_leftover_report(snapshots: Vec<LoopbackPortSnapshot>) -> Finding {
+    let first = snapshots[0]
+    let holder = if first.comm.is_empty() { "rootlessport" } else { first.comm.clone() }
+    let context: Vec<(str, ContextValue)> = [
+        kv("host", "127.0.0.1"),
+        kvs("ports", port_strings(snapshots.clone())),
+        kv("holder", holder),
+    ]
+    let solutions: Vec<Solution> = [
+        manual_cmd("Stop the global app so leftover proxy loopback ports can be released.", "lando global:stop"),
+        manual("If global:stop does not release the port, terminate the leftover rootlessport process manually before retrying."),
+        manual_cmd("If the managed runtime is broken after reaping, restore it and retry start.", "lando setup"),
+    ]
+    let finding = warn_check("proxy-loopback-ports", context, solutions)
+    let finding = with_runtime_status(finding, "leftover-rootlessport")
+    let finding = with_runtime(finding, Runtime { running: false })
+    with_contributor(finding, "proxy-loopback-ports")
+}
+
+fn loopback_other_root_report(snapshots: Vec<LoopbackPortSnapshot>) -> Finding {
+    let first = snapshots[0]
+    let holder = if first.comm.is_empty() { "rootlessport" } else { first.comm.clone() }
+    let mut_context: Vec<(str, ContextValue)> = [
+        kv("host", "127.0.0.1"),
+        kvs("ports", port_strings(snapshots.clone())),
+        kv("holder", holder),
+    ]
+    let owner_bin = first.owner_runtime_bin_dir
+    if owner_bin is .Some(value) { mut_context.push(kv("ownerRuntimeBinDir", value.clone())) }
+    if first.pid is .Some(pid) { mut_context.push(kv("pid", "${pid}")) }
+    let second = if owner_bin is .Some(value) {
+        "Stop the Lando install whose runtime bin is ${value}, or point this Lando at that data root (LANDO_USER_DATA_ROOT), or choose free router ports for this root.".clone()
+    } else {
+        "Stop the other Lando install that owns the forwarder, or point this Lando at that data root (LANDO_USER_DATA_ROOT), or choose free router ports for this root."
+    }
+    let solutions: Vec<Solution> = [
+        manual("Another Lando data root's live rootlessport forwarder holds these loopback ports. Do not terminate that process from this data root."),
+        manual(second),
+    ]
+    let finding = warn_check("proxy-loopback-ports", mut_context, solutions)
+    let finding = with_runtime_status(finding, "other-data-root-forwarder")
+    let finding = with_runtime(finding, Runtime { running: true })
+    with_contributor(finding, "proxy-loopback-ports")
+}
+
+pub fn proxy_loopback_ports_checks(snapshots: Vec<LoopbackPortSnapshot>) -> Vec<Finding> {
+    let leftover: Vec<LoopbackPortSnapshot> = []
+    let other_root: Vec<LoopbackPortSnapshot> = []
+    for snapshot in snapshots {
+        if snapshot.listening && snapshot.kind == "leftover-rootlessport" {
+            leftover.push(snapshot.clone())
+        } else if snapshot.listening && snapshot.kind == "other-data-root-forwarder" {
+            other_root.push(snapshot.clone())
+        }
+    }
+    let findings: Vec<Finding> = []
+    if !leftover.is_empty() { findings.push(loopback_leftover_report(leftover)) }
+    if !other_root.is_empty() { findings.push(loopback_other_root_report(other_root)) }
+    findings
+}
+
+pub struct PreferredHostPortSnapshot {
+    pub port: u64
+    pub listening: bool = false
+    pub comm: Option<str> = .None
+    pub pid: Option<u64> = .None
+    pub cmdline: Option<str> = .None
+    pub exe: Option<str> = .None
+    pub owner_runtime_bin_dir: Option<str> = .None
+    pub kind: Option<str> = .None
+}
+
+pub struct PreferredHostPortClaim {
+    pub mode: Option<str> = .None
+    pub http_port: Option<u64> = .None
+    pub https_port: Option<u64> = .None
+}
+
+pub fn comm_looks_like_rootlessport(comm: str) -> bool {
+    let lower = std.text.ascii_lower_str(comm)
+    if lower.contains("rootlessport") { return true }
+    if lower.contains("rootlessp") {
+        let at = lower.find("rootlessp") ?? return false
+        let after = at + 9
+        return after >= lower.len() || lower.byte(after) == 32 || lower.byte(after) == 9 ||
+            lower.byte(after) == 10 || lower.byte(after) == 13
+    }
+    false
+}
+
+fn claims_port(claim: PreferredHostPortClaim, port: u64) -> bool {
+    if claim.mode is .Some(mode) && mode == "socket-helper" { return true }
+    if claim.http_port is .Some(value) && value == port { return true }
+    if claim.https_port is .Some(value) && value == port { return true }
+    false
+}
+
+fn preferred_is_leftover(snapshot: PreferredHostPortSnapshot) -> bool {
+    if snapshot.kind is .Some(kind) {
+        if kind == "leftover-rootlessport" { return true }
+        if kind == "other-data-root-router" { return false }
+    }
+    if snapshot.comm is .Some(comm) { return comm_looks_like_rootlessport(comm) }
+    false
+}
+
+pub fn classify_occupancy_holder(comm: Option<str>, cmdline: Option<str>) -> str {
+    let haystack = "${comm ?? ""} ${cmdline ?? ""}".clone()
+    let haystack = std.text.ascii_lower_str(haystack)
+    if haystack.contains("ddev") { return "ddev" }
+    if haystack.contains("landoproxyhyperion") || haystack.contains("landoproxy") { return "lando3" }
+    if haystack.contains("docksal-vhost-proxy") || haystack.contains("fin") { return "docksal" }
+    if haystack.contains("apache2") || haystack.contains("httpd") { return "apache" }
+    if haystack.contains("nginx") { return "nginx" }
+    if haystack.contains("caddy") { return "caddy" }
+    if haystack.contains("w3wp") || haystack.contains("iisexpress") || haystack.contains("iis") ||
+        haystack.contains("http.sys") { return "iis" }
+    "unknown"
+}
+
+fn occupancy_solutions(kind: str, comm: Option<str>, pid: Option<u64>) -> Vec<Solution> {
+    if kind == "ddev" {
+        return [
+            manual_cmd("Power off DDEV so it releases ports 80 and 443.", "ddev poweroff"),
+            manual_cmd("Move the DDEV router off 80/443 onto 8080/8443.", "ddev config global --router-http-port=8080 --router-https-port=8443"),
+            manual_cmd("Restart DDEV after changing router ports so the new bind takes effect.", "ddev restart"),
+        ]
+    }
+    if kind == "lando3" {
+        return [manual_cmd("Power off Lando v3 in that install so landoproxy releases 80/443.", "lando poweroff")]
+    }
+    if kind == "docksal" {
+        return [manual_cmd("Stop the Docksal proxy (docksal-vhost-proxy) so it releases 80/443.", "fin stop")]
+    }
+    if kind == "apache" {
+        let unit = if comm is .Some(value) && value == "httpd" { "httpd" } else { "apache2" }
+        return [manual_cmd("Stop the system Apache service so it no longer binds 80/443.", "sudo systemctl stop $unit")]
+    }
+    if kind == "nginx" {
+        return [manual_cmd("Stop the system nginx service so it no longer binds 80/443.", "sudo systemctl stop nginx")]
+    }
+    if kind == "caddy" {
+        return [manual_cmd("Stop Caddy so it no longer binds 80/443.", "sudo systemctl stop caddy")]
+    }
+    if kind == "iis" {
+        return [manual("Stop the IIS site or HTTP.sys binding on ports 80/443.")]
+    }
+    let has_comm = comm is .Some(value) && !value.is_empty()
+    let has_pid = pid is .Some(_)
+    let who = if has_comm && has_pid {
+        "process \"${comm ?? ""}\" (pid ${pid ?? 0})".clone()
+    } else if has_comm {
+        "process \"${comm ?? ""}\"".clone()
+    } else if has_pid {
+        "pid ${pid ?? 0}".clone()
+    } else {
+        "the process holding the port"
+    }
+    [manual("Stop $who, or change router.httpPort / router.httpsPort so Lando uses free ports.")]
+}
+
+fn occupancy_context(snapshots: Vec<PreferredHostPortSnapshot>, holder: str,
+    comm: Option<str>, pid: Option<u64>) -> Vec<(str, ContextValue)> {
+    let ports: Vec<str> = []
+    for snapshot in snapshots { ports.push("${snapshot.port}") }
+    let context: Vec<(str, ContextValue)> = [
+        kv("host", "127.0.0.1"),
+        kvs("ports", ports),
+        kv("holder", holder),
+    ]
+    let context = if comm is .Some(value) { append_context(context, "comm", value.clone()) } else { context }
+    let context = if pid is .Some(value) { append_context(context, "pid", "${value}") } else { context }
+    context
+}
+
+pub fn preferred_host_ports_checks(snapshots: Vec<PreferredHostPortSnapshot>,
+    claim: PreferredHostPortClaim, runtime_bin_dir: Option<str>, current_root: Option<str>) -> Vec<Finding> {
+    let occupied: Vec<PreferredHostPortSnapshot> = []
+    for snapshot in snapshots {
+        if !snapshot.listening { continue }
+        if claims_port(claim, snapshot.port) { continue }
+        if preferred_is_leftover(snapshot.clone()) { continue }
+        occupied.push(snapshot.clone())
+    }
+    let peer: Vec<PreferredHostPortSnapshot> = []
+    let others: Vec<PreferredHostPortSnapshot> = []
+    for snapshot in occupied {
+        if snapshot.kind is .Some(kind) && kind == "other-data-root-router" {
+            peer.push(snapshot.clone())
+        } else {
+            others.push(snapshot.clone())
+        }
+    }
+    let reports: Vec<Finding> = []
+    if !others.is_empty() {
+        let mut_classified = others[0].clone()
+        for snapshot in others {
+            if snapshot.port == 80u64 { mut_classified = snapshot.clone(); break }
+        }
+        let kind = classify_occupancy_holder(mut_classified.comm.clone(), mut_classified.cmdline.clone())
+        let context = occupancy_context(others.clone(), kind.clone(), mut_classified.comm.clone(), mut_classified.pid)
+        let solutions = occupancy_solutions(kind, mut_classified.comm.clone(), mut_classified.pid)
+        let finding = warn_check("preferred-host-ports", context, solutions)
+        let finding = with_runtime_status(finding, "preferred-port-occupied")
+        let finding = with_runtime(finding, Runtime { running: false })
+        reports.push(with_contributor(finding, "preferred-host-ports"))
+    }
+    if !peer.is_empty() {
+        let first = peer[0].clone()
+        let owner_bin = match first.owner_runtime_bin_dir.clone() {
+            .Some(value) => Option.Some(value),
+            .None => runtime_bin_dir_of_exe_opt(first.exe.clone()),
+        }
+        let data_root = runtime_data_root_of(owner_bin.clone(), runtime_bin_dir.clone(), current_root.clone())
+        let mut_context = occupancy_context(peer.clone(), "lando-router", first.comm.clone(), first.pid)
+        if owner_bin is .Some(value) { mut_context.push(kv("ownerRuntimeBinDir", value.clone())) }
+        if data_root is .Some(value) { mut_context.push(kv("ownerDataRoot", value.clone())) }
+        let second = if data_root is .Some(root) {
+            "Stop the Lando install whose data root is ${root} (run `lando global:stop` with `LANDO_USER_DATA_ROOT` set to that root), or use this install's fallback ports under router:.".clone()
+        } else {
+            "Stop the other Lando install's global services, or use this install's fallback ports under router:."
+        }
+        let solutions: Vec<Solution> = [
+            manual("Another Lando install's live router holds these preferred ports. Do not stop that rootlessport process from this data root."),
+            manual(second),
+        ]
+        let finding = warn_check("preferred-host-ports", mut_context, solutions)
+        let finding = with_runtime_status(finding, "other-data-root-router")
+        let finding = with_runtime(finding, Runtime { running: true })
+        reports.push(with_contributor(finding, "preferred-host-ports"))
+    }
+    reports
+}
+
+pub struct AdvertisedPortSnapshot {
+    pub port: u64
+    pub listening: bool = false
+    pub http_ok: bool = false
+}
+
+pub fn advertised_proxy_ports_check(host: str, snapshots: Vec<AdvertisedPortSnapshot>) -> Option<Finding> {
+    let broken: Vec<str> = []
+    for snapshot in snapshots {
+        if snapshot.listening && !snapshot.http_ok { broken.push("${snapshot.port}") }
+    }
+    if broken.is_empty() { return .None }
+    let context: Vec<(str, ContextValue)> = [
+        kv("host", host),
+        kvs("ports", broken),
+    ]
+    let solutions: Vec<Solution> = [
+        manual_cmd("Restart the global proxy so advertised URLs reach Traefik again.", "lando global:restart"),
+        manual_cmd("If restart does not fix it, restore the managed runtime and retry.", "lando setup"),
+    ]
+    let finding = warn_check("proxy-advertised-ports", context, solutions)
+    let finding = with_runtime_status(finding, "advertised-port-unhealthy")
+    let finding = with_runtime(finding, Runtime { running: false })
+    .Some(with_contributor(finding, "proxy-advertised-ports"))
+}
+
+pub struct WatcherFacts {
+    pub present: bool = false
+    pub observed_at: str = ""
+    pub provider_id: str = ""
+    pub watcher_host: str = ""
+    pub failure_class: str = ""
+    pub detail: str = ""
+}
+
+fn watcher_remediations(failure_class: str, watcher_host: str, platform: str) -> Vec<Solution> {
+    if failure_class == "inotify-limit" {
+        let first = if platform == "wsl" {
+            "WSL 2 distributions share one kernel. Stop unnecessary watchers under the same user ID across all distributions, including editors and sync tools, then run lando global:restart."
+        } else {
+            "Stop unnecessary file watchers on ${watcher_host}, then run lando global:restart.".clone()
+        }
+        let where = if platform == "wsl" { "the shared WSL kernel" } else { watcher_host.clone() }
+        return [
+            manual_cmd(first, "lando global:restart"),
+            manual_cmd("Read the configured inotify limits on ${watcher_host}. These limits do not show current usage.",
+                "cat /proc/sys/fs/inotify/max_user_watches /proc/sys/fs/inotify/max_user_instances"),
+            manual("If allocation still fails, ask an administrator to inspect inotify usage, file-descriptor limits, and kernel resources on $where before changing limits. Lando never changes sysctl for you."),
+        ]
+    }
+    if failure_class == "permission" {
+        return [
+            manual_cmd("Fix ownership or mode of the Lando proxy config directory on ${watcher_host} as your own user, then run lando global:restart.", "lando global:restart"),
+            manual("Verify the runtime user on ${watcher_host} can read the mounted config directory."),
+        ]
+    }
+    if failure_class == "disk" {
+        return [
+            manual_cmd("Free space or check the filesystem backing the Lando config directory on ${watcher_host}, then run lando global:restart.", "lando global:restart"),
+            manual("Inspect disk health on ${watcher_host}."),
+        ]
+    }
+    [
+        manual_cmd("Run lando global:restart on ${watcher_host}, then re-check with lando doctor.", "lando global:restart"),
+        manual("Read the captured detail and the Traefik logs on ${watcher_host}."),
+    ]
+}
+
+pub fn router_file_watcher_check(facts: WatcherFacts, platform: str) -> Option<Finding> {
+    if !facts.present { return .None }
+    let context: Vec<(str, ContextValue)> = [
+        kv("proxyId", "traefik"),
+        kv("failureClass", facts.failure_class.clone()),
+        kv("watcherHost", facts.watcher_host.clone()),
+        kv("providerId", facts.provider_id.clone()),
+        kv("observedAt", facts.observed_at.clone()),
+        kv("detail", facts.detail.clone()),
+        kv("observation", "Doctor has not independently revalidated this persisted router startup observation."),
+    ]
+    let solutions = watcher_remediations(facts.failure_class.clone(), facts.watcher_host.clone(), platform)
+    let finding = fail_check("router-file-watcher", context, solutions)
+    let finding = with_runtime_status(finding, "file-watcher-failed")
+    let finding = with_runtime(finding, Runtime { running: false })
+    .Some(with_contributor(finding, "router-file-watcher"))
+}
+
+pub struct LegacyRouteFacts {
+    pub generated: Vec<str> = []
+    pub unrecognized: Vec<str> = []
+}
+
+fn legacy_file_fields(prefix: str, files: Vec<str>) -> Vec<(str, ContextValue)> {
+    if files.is_empty() { return [] }
+    let listed: Vec<str> = []
+    let length = 0u64
+    for file in files {
+        let next_length = length + file.len() + if listed.is_empty() { 0u64 } else { 2u64 }
+        if next_length > 2000u64 || listed.len() >= 64u64 { break }
+        listed.push(file.clone())
+        length = next_length
+    }
+    let fields: Vec<(str, ContextValue)> = [
+        kv("${prefix}Count", "${files.len()}"),
+        kvs("${prefix}Files", listed.clone()),
+    ]
+    if listed.len() < files.len() { fields.push(kv("${prefix}FilesTruncated", "true")) }
+    fields
+}
+
+pub fn legacy_route_files_check(facts: LegacyRouteFacts, platform: str) -> Option<Finding> {
+    if facts.generated.is_empty() && facts.unrecognized.is_empty() { return .None }
+    let mut_context: Vec<(str, ContextValue)> = [kv("proxyId", "traefik")]
+    for field in legacy_file_fields("generated", facts.generated.clone()) { mut_context.push(field.clone()) }
+    for field in legacy_file_fields("unrecognized", facts.unrecognized.clone()) { mut_context.push(field.clone()) }
+    let solutions: Vec<Solution> = []
+    if !facts.generated.is_empty() {
+        solutions.push(manual_cmd(
+            "These route files use the layout an older Lando wrote and keep publishing hostnames no app can withdraw. Lando removes them on the next routed app start; run `lando setup` to remove them now. Each app republishes its own routes when it starts.",
+            "lando setup"))
+    }
+    if !facts.unrecognized.is_empty() {
+        let restart = if platform == "win32" { ", run `lando global:restart` so Traefik reloads its route configuration," } else { "" }
+        let description = "Lando does not recognize these route files as its own, so it leaves them alone. Delete the ones you no longer need${restart} then start the apps whose routes you still need: `lando start` in a user app, `lando global:start` for global services, or the scratch app's own command."
+        if platform == "win32" {
+            solutions.push(manual_cmd(description, "lando global:restart"))
+        } else {
+            solutions.push(manual(description))
+        }
+    }
+    let severity = if !facts.unrecognized.is_empty() { "warn" } else { "info" }
+    let finding = warn_check("legacy-route-files", mut_context, solutions)
+    finding.severity = severity
+    let finding = with_runtime_status(finding, "legacy-route-files")
+    .Some(with_contributor(finding, "legacy-route-files"))
+}
+
+fn normalize_proc_exe(raw: str) -> str {
+    let value = raw.clone()
+    let suffix = " (deleted)"
+    if value.ends_with(suffix) { value = value[..value.len() - suffix.len()].clone() }
+    value.trim().clone()
+}
+
+fn normalize_lexical_path(path: str) -> str {
+    let text = path.replace("\\", "/")
+    let absolute = text.starts_with("/")
+    let parts = text.split("/")
+    let stack: Vec<str> = []
+    for part in parts {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." {
+            if !stack.is_empty() && stack[stack.len() - 1] != ".." {
+                let kept: Vec<str> = []
+                for i in 0..stack.len() - 1 { kept.push(stack[i].clone()) }
+                stack = kept
+            } else if !absolute {
+                stack.push(part.clone())
+            }
+            continue
+        }
+        stack.push(part.clone())
+    }
+    let out = if absolute { "/" } else { "" }
+    for i in 0..stack.len() {
+        if i > 0 { out.push("/") }
+        out.push(stack[i].clone())
+    }
+    if out.is_empty() { "." } else { out }
+}
+
+fn runtime_bin_dir_of_exe_opt(exe: Option<str>) -> Option<str> {
+    let .Some(raw) = exe else { return .None }
+    let normalized = normalize_lexical_path(normalize_proc_exe(raw))
+    if normalized.is_empty() { return .None }
+    let marker = "/runtime/bin/"
+    let indexed = normalized.rfind(marker) ?? return .None
+    .Some(normalized[..indexed + "/runtime/bin".len()].clone())
+}
+
+fn runtime_data_root_of(owner_bin: Option<str>, this_bin: Option<str>, current_root: Option<str>) -> Option<str> {
+    let .Some(owner) = owner_bin else { return .None }
+    let normalized = normalize_lexical_path(owner)
+    if this_bin is .Some(candidate) && normalize_lexical_path(candidate.clone()) == normalized {
+        return current_root.clone()
+    }
+    let suffix = "/runtime/bin"
+    if !normalized.ends_with(suffix) { return .None }
+    let root = normalized[..normalized.len() - suffix.len()].clone()
+    if root.is_empty() { .None } else { .Some(root) }
+}
+
+pub fn path_within(root: str, candidate: str) -> bool {
+    let base = normalize_lexical_path(root)
+    let path = normalize_lexical_path(candidate)
+    if base == "/" { return path.starts_with("/") }
+    path == base || (path.starts_with(base.clone()) && path.byte(base.len()) == 47)
+}
+
+pub fn classify_rootlessport_origin(exe: Option<str>, this_runtime_bin_dir: Option<str>) -> str {
+    let .Some(raw) = exe else { return "unknown" }
+    let normalized_exe = normalize_proc_exe(raw)
+    if normalized_exe.is_empty() { return "unknown" }
+    if this_runtime_bin_dir is .Some(bin) && !bin.is_empty() {
+        if path_within(bin, normalized_exe.clone()) { return "this-runtime" }
+    }
+    if runtime_bin_dir_of_exe_opt(.Some(normalized_exe)).is_none() { return "unknown" }
+    "other-data-root"
+}

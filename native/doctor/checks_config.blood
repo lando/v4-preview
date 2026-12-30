@@ -1,0 +1,66 @@
+namespace doctor
+
+pub struct ConfigFailure {
+    pub message: str
+    pub path: Option<str> = .None
+    pub remediation: str
+    pub command: Option<str> = .None
+    pub details: Option<std.json.Value> = .None
+}
+
+pub fn global_config_check(failure: Option<ConfigFailure>) -> Finding {
+    if failure is .None {
+        return pass_check("global-config", [])
+    }
+    let .Some(detail) = failure else { return pass_check("global-config", []) }
+    let fields: Vec<(str, ContextValue)> = []
+    fields.push(kv("message", detail.message.clone()))
+    if detail.path is .Some(path) { fields.push(kv("path", path)) }
+    let command = detail.command ?? "lando config validate"
+    let finding = fail_check("global-config", fields, [manual_cmd(detail.remediation.clone(), command)])
+    if detail.details is .Some(value) { with_details(finding, value.clone()) } else { finding }
+}
+
+pub struct NetworkTrustFailure {
+    pub kind: str
+    pub message: str
+    pub remediation: str
+}
+
+pub struct NetworkTrustFacts {
+    pub ca_configured: bool = false
+    pub ca_count: u64 = 0
+    pub ca_loaded: u64 = 0
+    pub ca_trust_host: bool = true
+    pub ca_inherit: bool = true
+    pub proxy_configured: bool = false
+    pub proxy_inherit: bool = false
+    pub no_proxy_count: u64 = 0
+    pub failure: Option<NetworkTrustFailure> = .None
+}
+
+pub fn network_trust_check(facts: NetworkTrustFacts) -> Finding {
+    if facts.failure is .Some(failure) {
+        let finding = warn_check("network-trust", [
+            kv("failure", failure.kind.clone()),
+            kv("message", failure.message.clone()),
+            kv("remediation", failure.remediation.clone()),
+        ], [manual_cmd(failure.remediation.clone(), "lando setup")])
+        return with_recovery(finding, "manual")
+    }
+    let finding = pass_check("network-trust", [
+        kv("caConfigured", bool_text(facts.ca_configured)),
+        kv("caCount", "${facts.ca_count}"),
+        kv("caLoaded", "${facts.ca_loaded}"),
+        kv("caTrustHost", bool_text(facts.ca_trust_host)),
+        kv("caInherit", bool_text(facts.ca_inherit)),
+        kv("proxyConfigured", bool_text(facts.proxy_configured)),
+        kv("proxyInherit", bool_text(facts.proxy_inherit)),
+        kv("noProxyCount", "${facts.no_proxy_count}"),
+    ])
+    with_recovery(finding, "manual")
+}
+
+pub fn bool_text(value: bool) -> str {
+    if value { "true" } else { "false" }
+}

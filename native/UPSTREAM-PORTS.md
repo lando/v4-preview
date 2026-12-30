@@ -125,3 +125,7 @@ To reproduce on a disposable Lando 3 app with a `.lando.recipe.yml` layer:
 3. Run `lando app:config`. TypeScript succeeds and removes the source despite
    the damaged backup. Native must leave the source and journal in place and
    name both paths in the error.
+
+Native `doctor` does not echo a malformed `DOCKER_HOST` endpoint: a value
+that cannot be parsed can contain credentials that cannot be separated
+from the rest of the endpoint.
