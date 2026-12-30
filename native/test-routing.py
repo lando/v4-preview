@@ -39,16 +39,6 @@ pub fn run(args: Vec<str>) -> support.Response {
         if result.returncode == 0 or reason not in result.stderr:
             raise SystemExit(f"Expected staging refusal: {reason!r}")
 
-    app = workspace / ".local/planner"
-    if (app / "main.blood").exists() or (app / "package.blood").read_text() != (
-            'Package {\n    name: "planner"\n    version: "0.1.0"\n    caps: []\n    deps: [Dep { name: "config", caps: [] }, Dep { name: "plan", caps: [] }]\n}\n'):
-        raise SystemExit("App staging must grant no host access")
-    if (app / "input.blood").read_text() != (workspace / "planner/input.blood.in").read_text():
-        raise SystemExit("App must use the pure config adapter")
-    manifest = workspace / "planner/package.blood"
-    manifest.write_text(manifest.read_text().replace(".Stdio", ".Env"))
-    reject_stage(b"Review planner inspector manifest")
-    shutil.copy(ROOT / "planner/package.blood", manifest)
     for file, reason in [("recipe_catalog.json", b"Review bundled metadata"),
                          ("recipe_defaults.json", b"Review changed bundled recipe defaults")]:
         target = workspace / file

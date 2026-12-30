@@ -1,0 +1,133 @@
+namespace router
+
+test "start observes the ready global store, private proxy generation and only existing debugger aliases" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = create_temp_dir("router-start-")?
+        defer remove_temp_dir(dir)
+        let app = plan.decode(std.sys.Fs.read_text("plan/fixtures/hugo.json")?)?
+        let global = app.clone()
+        std.sys.Fs.create_dir("${dir.path}/global")?
+        std.sys.Fs.symlink("${dir.path}/global", "${dir.path}/alias")?
+        global.root = "${dir.path}/alias"
+        global.id = "global"
+        global.identity = .None
+        let sidecar = global.services.get("web")?
+        sidecar.name = "ssh-agent"
+        sidecar.mounts = [.Volume(plan.VolumeMountPlan {
+            store: "plugin-owned-agent", target: "/run/lando/ssh-agent", read_only: false,
+        })]
+        global.services.insert("ssh-agent", move sidecar)
+        let web = app.services.get("web")?
+        web.host_aliases.push(plan.HostAliasPlan { hostname: "debugger.lando.internal", ip: "host-gateway" })
+        app.services.insert("web", move web)
+        let run = host_proxy_run_dir(dir.path, app.id, app.root)
+        let published = ensure_host_proxy_container_directory(run)?
+        let _ = write_host_proxy_credentials(run, SessionCredentials {
+            app: app.id.clone(), session: "canary-private-session", token: "canary-private-token",
+        })?
+        let config = OverlayConfig {
+            data_root: dir.path.clone(), home: dir.path.clone(), agents: .BindDirectory,
+            proxy: .Published { helper_digest: "abc123", transport: .Local },
+            ready_global: .Some(plan.applied_record(move global, .None)),
+            debugger_host: .Some("192.0.2.11"),
+        }
+        provide { engineapi.UnixConnector.Live, StartOverlays(config) } {
+            let facts = overlays.observe(app)?
+            assert facts.proxy is .Some(p) && p.generation == published.generation
+            let applied = overlays.project(app, facts)?
+            let service = applied.services.get("web")?
+            assert service.mounts.any { mount => mount is .Volume(v) && v.store == "plugin-owned-agent" && v.read_only }
+            assert service.host_aliases[0].ip == "host-gateway"
+            assert service.host_aliases[1].ip == "192.0.2.11"
+            assert !plan.encode(applied).contains("canary-private-")
+        }
+        let generation = "${published.directory}/.generation"
+        std.sys.Fs.rename(generation, "$generation.old")?
+        std.sys.Fs.symlink("$generation.old", generation)?
+        provide { engineapi.UnixConnector.Live, StartOverlays(config) } {
+            assert (try overlays.observe(app)) is .Err(.Unavailable { feature: .Proxy, reason: "container-generation" })
+        }
+    }
+}
+
+test "GPG approval and capability checks precede probing and disabled forwarding never probes" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = create_temp_dir("router-gpg-")?
+        defer remove_temp_dir(dir)
+        let app = plan.decode(std.sys.Fs.read_text("plan/fixtures/hugo.json")?)?
+        app.set_gpg_agent(plan.GpgAgent { forward: true })?
+        let web = app.services.get("web")?
+        web.extensions.insert("@lando/core/gpg-agent", std.json.Value.parse(r#"{"forward":true}"#)?)
+        app.services.insert("web", move web)
+        let config = OverlayConfig {
+            data_root: dir.path.clone(), home: dir.path.clone(), agents: .Unsupported, proxy: .Unsupported,
+        }
+        provide { engineapi.UnixConnector.Live, StartOverlays(config) } {
+            assert (try overlays.observe(app)) is .Err(.ApprovalRequired(.Gpg))
+        }
+        config.gpg = .ApprovedHost(.Some("${dir.path}/missing"))
+        provide { engineapi.UnixConnector.Live, StartOverlays(config) } {
+            assert (try overlays.observe(app)) is .Err(.Unavailable { feature: .Gpg, reason: "capability-missing" })
+        }
+        config.gpg = .Disabled
+        provide { engineapi.UnixConnector.Live, StartOverlays(config) } {
+            assert overlays.observe(app)?.gpg.is_none()
+        }
+    }
+}
+
+test "host SSH needs approval and an explicit missing socket never falls through to discovery" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = create_temp_dir("router-host-")?
+        defer remove_temp_dir(dir)
+        let app = plan.decode(std.sys.Fs.read_text("plan/fixtures/hugo.json")?)?
+        app.set_ssh_agent(plan.SshAgent { mode: .Host })?
+        let config = OverlayConfig {
+            data_root: dir.path.clone(), home: dir.path.clone(), agents: .BindDirectory, proxy: .Unsupported,
+        }
+        provide { engineapi.UnixConnector.Live, StartOverlays(config) } {
+            assert (try overlays.observe(app)) is .Err(.ApprovalRequired(.Ssh))
+        }
+        config.ssh = .ApprovedHost(.Some("${dir.path}/absent"))
+        provide { engineapi.UnixConnector.Live, StartOverlays(config) } {
+            assert (try overlays.observe(app)) is .Err(.Unavailable { feature: .Ssh, reason: "socket-missing" })
+        }
+        config.ssh = .Managed
+        provide { engineapi.UnixConnector.Live, StartOverlays(config) } {
+            assert overlays.observe(app)?.ssh.is_none()
+        }
+    }
+}
+
+priv layer RecordedSessions: overlays.Host {
+    fn observe(_app: plan.AppPlan) -> overlays.Facts {
+        overlays.Facts {
+            ssh: .Some(overlays.Ssh { mount: .Volume("global-agent") }),
+            proxy: .Some(overlays.Proxy {
+                shim_path: "/data/run/demo-abc/lando", shim_digest: "abc123",
+                generation: "0123456789abcdef0123456789abcdef",
+            }),
+        }
+    }
+}
+
+test "activation projects SSH and the reference host-proxy contract without persisting session credentials" {
+    provide { std.sys.SystemFs, RecordedSessions } {
+        let app = plan.decode(std.sys.Fs.read_text("plan/fixtures/hugo.json")?)?
+        let web = app.services.get("web")?
+        web.environment.insert("LANDO_HOST_PROXY_TOKEN", .String("canary-old-token"))
+        web.environment.insert("LANDO_HOST_PROXY_SESSION", .String("canary-old-session"))
+        let original = web.mounts.len()
+        app.services.insert("web", move web)
+        let facts = overlays.observe(app)?
+        let projected = overlays.project(app, facts)?
+        let service = projected.services.get("web")?
+        let transport = service.extensions.get("@lando/core/host-proxy-transport")?
+        assert transport.get("contractDigest")?.as_str() == .Some("e136e37eb79fbe34")
+        assert service.environment.get("LANDO_HOST_PROXY_SOCKET")? is .String("/run/lando/host-proxy/sock")
+        assert service.environment.get("SSH_AUTH_SOCK")? is .String("/run/lando/ssh-agent/agent.sock")
+        assert service.mounts.len() == original + 5
+        assert !plan.encode(projected).contains("canary-old-")
+        assert app.services.get("web")?.mounts.len() == original
+    }
+}

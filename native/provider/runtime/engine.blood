@@ -129,3 +129,42 @@ fn engine_client(engine: CheckedEngine, token: CancelToken)
     }
     clone_client(engine.client)
 }
+
+@derive(std.Json, Eq, Copy)
+pub struct StorageInventory {
+    pub container: u64
+    pub pod: u64
+    pub volume: u64
+    pub network: u64
+    pub image: u64
+}
+
+fn inventory_count(engine: CheckedEngine, token: CancelToken, path: str) -> u64
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let client = engine_client(engine, token)?
+    let response = get(client, path, control_of(token), "uninstall.inventory")?
+    if response.status != 200 { fail Failure.Refused { message: "Cannot read the managed inventory." } }
+    let items = parse_or_fail(response, "uninstall.inventory")?
+    if !items.is_array() { fail Failure.InvalidJson { operation: "uninstall.inventory" } }
+    items.len()
+}
+
+// Never infer private placement from a socket name or a data-root label.
+pub fn managed_inventory(paths: state.Paths, token: CancelToken) -> StorageInventory
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let runtime = Runtime { dialect: .Podman, socket: paths.provider_socket_path.clone(),
+        data_root: paths.roots.user_data_root.clone(), cache_root: paths.roots.user_cache_root.clone() }
+    let engine = open_engine(move runtime, .None, token)?
+    // The local proof names the process, not where it keeps its data. Ask it.
+    let observed = read_engine_identity(engine_client(engine, token)?, control_of(token))?
+    if observed.1 != paths.runtime_storage_dir {
+        fail Failure.Refused { message: "Podman storage does not match this installation." }
+    }
+    StorageInventory {
+        container: inventory_count(engine, token, "/libpod/containers/json?all=true")?,
+        pod: inventory_count(engine, token, "/libpod/pods/json")?,
+        volume: inventory_count(engine, token, "/libpod/volumes/json")?,
+        network: inventory_count(engine, token, "/libpod/networks/json")?,
+        image: inventory_count(engine, token, "/libpod/images/json?all=true")?,
+    }
+}

@@ -7,25 +7,25 @@ enum Attempt {
     Broke { failure: StartFailure },
 }
 
-pub fn start(request: Request) -> Completed<StartResult>
+pub fn start(request: Request, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Completed<StartResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { StartFailure } {
-    activate(request, "app:start", false)?
+    activate(request, "app:start", false, ask)?
 }
 
-pub fn restart(request: Request) -> Completed<StartResult>
+pub fn restart(request: Request, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Completed<StartResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { StartFailure } {
-    activate(request, "app:restart", true)?
+    activate(request, "app:restart", true, ask)?
 }
 
-fn activate(request: Request, command: str, stop_first: bool) -> Completed<StartResult>
+fn activate(request: Request, command: str, stop_first: bool, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Completed<StartResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { StartFailure } {
-    match try attempt(request, command, stop_first) {
+    match try attempt(request, command, stop_first, ask) {
         .Ok(.Done(value)) => value,
         .Ok(.Broke(failure)) => fail failure,
         .Err(error) => fail StartFailure { error },
@@ -33,12 +33,13 @@ fn activate(request: Request, command: str, stop_first: bool) -> Completed<Start
 }
 
 /// Everything that can refuse runs before the first change: the plan, the
-/// helper, the engine, the global services and the local CA.
-fn attempt(request: Request, command: str, stop_first: bool) -> Attempt
+/// user's approval, the helper, the engine, the global services and the local CA.
+fn attempt(request: Request, command: str, stop_first: bool, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Attempt
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { Failure } {
     let session = open_session(request, command, true)?
+    session.require_approval(command, request.consent, ask)?
     if session.applied is .Some(record) { refuse_unported_changes(command, record, session.desired)? }
     let helper = deliver_helper(session.paths)?
     let engine = session.engine(.Some(helper))?
@@ -63,22 +64,17 @@ fn AppSession.activate_locked(session: AppSession, command: str, stop_first: boo
     // Another command may have changed the app while this one waited for the lock.
     let applied = applied_at(command, session.paths, session.desired)?
     if applied is .Some(record) { refuse_unported_changes(command, record, session.desired)? }
+    // Preparing pulls and builds images, which can read a folder outside the project.
+    session.recheck_approval()?
     let desired = prepare_certificates(session.desired.clone(), session.paths)?
     let record = plan.applied_record(desired.clone(), .Some(recorded_identity(engine)))
     let access: Option<trust.BuildSecretAccess> = if desired.services.keys_view().any({ name =>
         let service = desired.services.get_view(name) ?? return false
         !(service.build_secrets ?? []).is_empty()
     }) {
-        let .Ok(root) = trust.observe_project_root(session.root) else {
-            fail .HostApproval { message: "Lando could not verify the project root for build secret access.", app_root: session.root.clone() }
-        }
-        let .Ready(document) = landofile.load(.OnDisk { root: session.root.clone() }).outcome else {
-            fail .HostApproval { message: "Lando could not verify the Landofile for build secret access.", app_root: session.root.clone() }
-        }
-        match trust.admit_build_secrets(session.paths, root, trust.ProjectInput { document, plan: desired.clone() }) {
+        match trust.admit_build_secrets(session.paths, session.pin, session.project) {
             .Ok(value) => .Some(value),
-            .Err(.Project(refusal)) => fail .HostApproval { message: refusal.message.clone(), app_root: session.root.clone() },
-            .Err(_) => fail .HostApproval { message: "Lando could not verify build secret access.", app_root: session.root.clone() },
+            .Err(refusal) => fail trust_failure(refusal),
         }
     } else { .None }
     let executable = plan.admit(desired) catch { plan.AdmissionError { issues } => fail inadmissible(issues) }
@@ -110,6 +106,7 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
         std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost }
     fails { Failure } {
     let record = change.record
+    session.recheck_approval()?
     if change.stop_first { let _ = stop_containers(change.engine, change.lock, change.previous ?? record, session.cancel)? }
     let outcome = match try provider_runtime.apply(change.lock, prepared, session.cancel) {
         .Ok(value) => value,

@@ -12,7 +12,7 @@ test "bundle pins cover Linux x64 and arm64 with HTTPS and SHA-256" {
     assert arch_name() == "x64"
 }
 
-test "setup plan refuses unsupported provider, platform and unported steps before mutation" {
+test "setup plan refuses unsupported provider and platform before mutation" {
     provide { std.sys.SystemFs, std.sys.Env.Test, std.os.Libc } {
         let roots = state.Roots {
             user_conf_root: "/tmp/opencode/platform/setup-plan/conf",
@@ -44,12 +44,6 @@ test "setup plan refuses unsupported provider, platform and unported steps befor
             _ => false,
         }
         assert platform_rejected
-        let partial = SetupOptions { provider: "lando" }
-        let unported_rejected = match plan_setup(paths, partial) {
-            .Err(.UnportedSetup { .. }) => true,
-            _ => false,
-        }
-        assert unported_rejected
     }
 }
 

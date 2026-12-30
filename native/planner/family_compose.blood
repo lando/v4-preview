@@ -82,5 +82,5 @@ fn compose_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
 fn compose_claims() -> Vec<str> { [] }
 
 pub fn compose_family() -> Family {
-    Family { id: "compose", types: compose_types, claims: compose_claims, resolve: compose_family_resolve }
+    Family { id: "compose", base: "l337", claims: compose_claims, resolve: compose_family_resolve }
 }

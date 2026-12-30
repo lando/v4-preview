@@ -1,0 +1,261 @@
+namespace setup
+
+const HELPER_ID: str = "proxy-traefik:install-socket-helper"
+const HELPER_STEP: str = "Write the socket units and polkit rule, then start the sockets"
+const CREDENTIALS_REMEDIATION: str = "Run `sudo -v` in this terminal and rerun within sudo's credential timeout, or set `SUDO_ASKPASS` to an askpass program. In a terminal, rerun without `--no-interactive` and sudo asks for your password itself."
+
+pub struct RouterOffer {
+    priv paths: state.Paths,
+    priv request: socket_proxy.Request,
+    priv proposal: socket_proxy.Proposal,
+}
+
+pub struct RouterInteraction {
+    pub yes: bool,
+    pub terminal: bool,
+}
+
+pub struct ApprovedRouterOffer {
+    priv offer: RouterOffer,
+    priv approved: socket_proxy.ApprovedProposal,
+    priv sudo: str,
+}
+
+@derive(Copy)
+pub enum RouterElevation { Cached, Required, WillPrompt, Unavailable }
+
+pub fn RouterElevation.json(elevation: RouterElevation) -> str {
+    match elevation {
+        .Cached => "{\"state\":\"cached\"}",
+        .Required => "{\"state\":\"required\",\"detail\":${std.json.encode(CREDENTIALS_REMEDIATION)}}",
+        .WillPrompt => "{\"state\":\"will-prompt\"}",
+        .Unavailable => "{\"state\":\"unavailable\",\"detail\":\"sudo is not installed or is not on PATH.\"}",
+    }
+}
+
+pub fn RouterElevation.text(elevation: RouterElevation) -> str {
+    match elevation {
+        .Cached => "Administrator access: sudo already has your credentials.",
+        .Required => "Administrator access: not available to this run. ${CREDENTIALS_REMEDIATION}",
+        .WillPrompt => "Administrator access: sudo asks for your password once.",
+        .Unavailable => "Administrator access: not available to this run. sudo is not installed or is not on PATH.",
+    }
+}
+
+pub fn plan_router(paths: state.Paths, config: state.Json) -> Result<Option<RouterOffer>, Failure>
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Process } {
+    if config.get("enabled") == .Some(state.Json.Bool(false)) ||
+        config.get("portHelper") == .Some(state.Json.Bool(false)) { return .Ok(.None) }
+    if (config.get("httpPort").is_some() && config.get("httpPort") != .Some(state.Json.Num("80"))) ||
+        (config.get("httpsPort").is_some() && config.get("httpsPort") != .Some(state.Json.Num("443"))) ||
+        (config.get("bindAddress").is_some() && config.get("bindAddress") != .Some(state.Json.Str("127.0.0.1"))) {
+        return .Ok(.None)
+    }
+    if !(std.sys.Fs.exists("/run/systemd/system") ?? false) { return .Ok(.None) }
+    let request = match try socket_request(paths) {
+        .Ok(value) => value,
+        .Err(error) => return .Err(.RouterChange(error)),
+    }
+    let proposed = provide { socket_proxy.LinuxHost(paths) } { try socket_proxy.plan(request) }
+    match proposed {
+        .Ok(.Some(proposal)) => .Ok(.Some(RouterOffer { paths: paths.clone(), request, proposal })),
+        .Ok(.None) | .Err(.ForeignUnit | .NotObserved | .NoHops) => .Ok(.None),
+        .Err(error) => .Err(.RouterChange(error)),
+    }
+}
+
+fn socket_request(paths: state.Paths) -> socket_proxy.Request needs { std.sys.Fs, std.sys.Process }
+    fails { socket_proxy.Failure } {
+    socket_proxy.Request {
+        root: socket_proxy.canonical_root(paths.roots.user_data_root)?,
+        user: socket_proxy.effective_account()?,
+    }
+}
+
+fn consent_status(offer: RouterOffer, interaction: RouterInteraction) -> str {
+    match offer.proposal.consent() {
+        .Standard if interaction.yes => "approved",
+        .Standard if interaction.terminal => "ask",
+        .Standard => "skipped",
+        .InteractiveOnly if interaction.terminal && !interaction.yes => "ask",
+        .InteractiveOnly => "not-offered",
+    }
+}
+
+@derive(std.Json)
+struct RouterChangeDetails { httpTarget: str, httpsTarget: str }
+
+@derive(std.Json)
+struct RouterChangeStep { id: str, summary: str, argv: Vec<str>, privileged: bool, when: str }
+
+@derive(std.Json)
+struct RouterChangeUndo { _tag: str, detail: str }
+
+@derive(std.Json)
+struct RouterChangeDescription {
+    id: str, owner: str, stage: str, summary: str, reason: str, consent: str,
+    persistent: bool, requirement: str, details: RouterChangeDetails, steps: Vec<RouterChangeStep>, undo: RouterChangeUndo,
+}
+
+@derive(std.Json)
+struct RouterPreview { change: RouterChangeDescription, approval: str, approvedBy: Vec<str> }
+
+pub fn router_preview(offer: RouterOffer, interaction: RouterInteraction) -> str {
+    let details = offer.proposal.details()
+    let preview = RouterPreview {
+        change: RouterChangeDescription {
+            id: HELPER_ID.clone(), owner: "@lando/proxy-traefik", stage: "proxy",
+            summary: details.summary, reason: details.reason,
+            consent: if offer.proposal.consent() is .Standard { "standard" } else { "interactive-only" },
+            persistent: false, requirement: "recommended",
+            details: RouterChangeDetails { httpTarget: "${details.http_target}", httpsTarget: "${details.https_target}" },
+            steps: [RouterChangeStep { id: "install", summary: HELPER_STEP.clone(),
+                argv: offer.proposal.argv(), privileged: true, when: "always" }],
+            undo: RouterChangeUndo { _tag: "manual", detail: "`lando uninstall --purge` removes the helper's units and polkit rule." },
+        },
+        approval: match consent_status(offer, interaction) {
+            "ask" => "will-ask",
+            "skipped" => "will-skip",
+            decision => decision.clone(),
+        },
+        approvedBy: if offer.proposal.consent() is .Standard { ["--yes"] } else { [] },
+    }
+    std.json.encode(preview)
+}
+
+pub fn router_preview_text(offer: RouterOffer, interaction: RouterInteraction) -> str {
+    let info = offer.proposal.details()
+    let text = ""
+    if offer.proposal.consent() is .InteractiveOnly { text.push("Approved separately:\n") }
+    let note = match consent_status(offer, interaction) {
+        "approved" => "approved",
+        "ask" => "this run asks",
+        "skipped" => "this run skips it; --yes approves it",
+        _ => "not offered in this run; only a terminal run can approve it",
+    }
+    let argv = offer.proposal.argv()
+    let script = argv[2]
+    let digest = sha256_hex(std.bytes.of_str(script))
+    text.push("- ${info.summary} (recommended, $note)\n  ${info.reason}\n  $$ sudo /bin/sh -c <script, ${script.len()} bytes, sha256 ${digest[0..12]}…>\n")
+    text.push("  undo: `lando uninstall --purge` removes the helper's units and polkit rule.")
+    text
+}
+
+fn sudo_path() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    for dir in host_value("PATH").split(":") {
+        if !dir.starts_with("/") { continue }
+        let program = std.path.join(dir, "sudo")
+        if (try std.sys.Fs.stat(program)) is .Ok(info) && info.kind is .File && (info.mode & 73u16) != 0 {
+            return .Some(program.clone())
+        }
+    }
+    .None
+}
+
+fn sudo_ok(program: str, args: Vec<str>, timeout: u64) -> bool needs { std.sys.Env, std.sys.Process } {
+    run_capture(program, args, timeout) is .Some(output) && output.status is .Code { code: 0 }
+}
+
+pub fn host_elevation(interaction: RouterInteraction) -> RouterElevation
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let .Some(program) = sudo_path() else { return .Unavailable }
+    if sudo_ok(program, ["-n", "-v"], 2_000_000_000) { .Cached }
+    else if interaction.terminal { .WillPrompt }
+    else { .Required }
+}
+
+fn offer_summary(offer: RouterOffer) -> str {
+    let info = offer.proposal.details()
+    "${info.summary}\n${info.reason}\nAccount: ${info.account}\nTargets: 127.0.0.1:80 -> 127.0.0.1:${info.http_target}, 127.0.0.1:443 -> 127.0.0.1:${info.https_target}\nFiles: ${std.text.join(info.paths, ", ")}\n"
+}
+
+fn approve_host_prompt(summary: str, yes: bool) -> bool needs { std.sys.Stdio } {
+    if (try std.sys.Stdio.write_err_bytes(std.bytes.of_str(summary))).is_err() { return false }
+    if yes { return true }
+    if (try std.sys.Stdio.write_err_bytes(b"Apply this host change? [y/N] ")).is_err() { return false }
+    let input = std.bytes.Bytes.new()
+    if (try std.sys.Stdio.read_in_max(mut input, 64)).is_err() { return false }
+    let answer = (std.bytes.to_str(input) ?? "").trim().lower()
+    answer == "y" || answer == "yes"
+}
+
+pub fn approve_router(offer: RouterOffer, interaction: RouterInteraction) -> Result<Option<ApprovedRouterOffer>, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    let decision: socket_proxy.Decision = match consent_status(offer, interaction) {
+        "approved" => if approve_host_prompt(offer_summary(offer), true) { .YesFlag } else { return .Err(.RouterChange(.NotApproved)) },
+        "ask" => if approve_host_prompt(offer_summary(offer), false) { .Terminal } else { return .Ok(.None) },
+        _ => return .Ok(.None),
+    }
+    let approved = socket_proxy.approve(offer.proposal, decision) ?? return .Err(.RouterChange(.NotApproved))
+    let sudo = require_sudo(interaction, "--skip-proxy")?
+    .Ok(.Some(ApprovedRouterOffer { offer: offer.clone(), approved, sudo }))
+}
+
+fn require_sudo(interaction: RouterInteraction, opt_out: str) -> Result<str, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let .Some(sudo) = sudo_path() else {
+        return .Err(unavailable("Administrator access is unavailable: sudo is not installed.",
+            "Install sudo or run `lando setup $opt_out`."))
+    }
+    if !sudo_ok(sudo, ["-n", "-v"], 2_000_000_000) &&
+        !(interaction.terminal && sudo_ok(sudo, ["-v"], 60_000_000_000)) {
+        return .Err(unavailable("Administrator access is required for the approved host change.",
+            "Authorize sudo in a terminal or run `lando setup $opt_out`."))
+    }
+    .Ok(sudo)
+}
+
+layer SudoSocketRunner(program: str): socket_proxy.Runner needs { std.sys.Process, std.sys.Env } {
+    fn install(command: socket_proxy.CheckedCommand) fails { socket_proxy.Failure } {
+        let args: Vec<str> = ["-n", "--"]
+        for arg in command.argv() { args.push(arg.clone()) }
+        let output = run_capture(program, args, 30_000_000_000) ?? fail .InstallFailed
+        match output.status {
+            .Code { code: 0 } => {},
+            .Code { code: 3 | 5 } => fail .Changed,
+            _ => fail .InstallFailed,
+        }
+    }
+}
+
+pub fn install_router(approval: ApprovedRouterOffer, runtime: ReadyRuntime, terminal: bool) -> Result<(), Failure>
+    needs { std.sys.Fs, std.sys.Env, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio } {
+    let offer = approval.offer
+    let cold = offer.proposal.cold()
+    let launch = runtime.launched_engine()
+    let result: Result<(), socket_proxy.Failure> = provide { socket_proxy.LinuxHost(offer.paths), SudoSocketRunner(approval.sudo) } {
+        if cold {
+            if launch is .Some(witness) { try socket_proxy.apply_after_launch(approval.approved, witness) }
+            else { .Err(socket_proxy.Failure.Changed) }
+        } else { try socket_proxy.apply(approval.approved) }
+    }
+    match result {
+        .Ok(_) => return .Ok(()),
+        .Err(.Changed) if terminal => {},
+        .Err(error) => return .Err(.RouterChange(error)),
+    }
+    let fresh = provide { socket_proxy.LinuxHost(offer.paths) } { try socket_proxy.plan(offer.request) }
+    let .Ok(.Some(proposal)) = fresh else { return .Err(.RouterChange(.Changed)) }
+    if proposal.cold() || (cold && !(launch is .Some(witness) && proposal.matches_launch(witness))) {
+        return .Err(.RouterChange(.Changed))
+    }
+    let changed = RouterOffer { paths: offer.paths.clone(), request: offer.request.clone(), proposal }
+    if !approve_host_prompt(offer_summary(changed), false) { return .Err(.RouterChange(.Changed)) }
+    let confirmed = socket_proxy.approve(changed.proposal, .Terminal) ?? return .Err(.RouterChange(.Changed))
+    let applied = provide { socket_proxy.LinuxHost(offer.paths), SudoSocketRunner(approval.sudo) } {
+        try socket_proxy.apply(confirmed)
+    }
+    match applied { .Ok(_) => .Ok(()), .Err(error) => .Err(.RouterChange(error)) }
+}
+
+pub fn router_outcome(offer: Option<RouterOffer>, approval: Option<ApprovedRouterOffer>) -> Option<str> {
+    if offer.is_none() { return .None }
+    let outcome = if approval.is_some() { "applied" } else { "declined" }
+    .Some("{\"id\":\"${HELPER_ID}\",\"outcome\":\"$outcome\"}")
+}
+
+pub fn router_declined_notice(offer: Option<RouterOffer>, approval: Option<ApprovedRouterOffer>) -> Option<str> {
+    if approval.is_none() && offer is .Some(helper) && helper.proposal.consent() is .InteractiveOnly {
+        .Some(socket_proxy.Failure.LegacyUnit.message())
+    } else { .None }
+}

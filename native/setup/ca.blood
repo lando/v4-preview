@@ -67,7 +67,7 @@ fn new_local_ca() -> Result<fetch.CertificateMaterial, Failure>
 }
 
 fn ensure_ca_locked(root: str) -> Result<(), Failure>
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Env, state.StateHost, fetch.CertificateCrypto } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.os.Libc, state.StateHost, fetch.CertificateCrypto } {
     let cert_path = std.path.join(root, ROOT_CERT.clone())
     let key_path = std.path.join(root, ROOT_KEY.clone())
     let stage = std.path.join(root, ROOT_STAGE.clone())
@@ -76,10 +76,14 @@ fn ensure_ca_locked(root: str) -> Result<(), Failure>
     if read_ca_file(cert_path)? is .Some(cert) {
         // Only a matching pending key proves this is our interrupted publication,
         // rather than a certificate-only install made outside Lando.
-        if private_ca_stage(stage) && state.own_dir(stage) is .Ok(dir) &&
-            read_ca_file(staged_key)? is .Some(key) && fetch.CertificateCrypto.key_matches(cert, key) {
-            if ca_key_absent(key_path) { link_ca_file(staged_key, key_path)? }
-            clear_ca_stage(dir)
+        if private_ca_stage(stage) && state.own_dir(stage) is .Ok(dir) {
+            if read_ca_file(staged_key)? is .Some(key) && fetch.CertificateCrypto.key_matches(cert, key) {
+                if ca_key_absent(key_path) { link_ca_file(staged_key, key_path)? }
+                clear_ca_stage(dir, stage)?
+            } else if (try std.sys.Fs.list(stage)) is .Ok(entries) && entries.is_empty() {
+                // Earlier builds and a crash during cleanup can leave just the directory.
+                remove_empty_ca_stage(stage)?
+            }
         }
         return .Ok(())
     }
@@ -101,17 +105,30 @@ fn ensure_ca_locked(root: str) -> Result<(), Failure>
     // Publish it first so even an interrupted native setup cannot trigger reissuance there.
     link_ca_file(staged_cert, cert_path)?
     link_ca_file(staged_key, key_path)?
-    clear_ca_stage(dir)
-    .Ok(())
+    clear_ca_stage(dir, stage)
 }
 
-fn clear_ca_stage(dir: state.OwnedDir) needs { std.sys.Fs } {
-    let _ = state.remove_file(dir, ROOT_KEY.clone())
-    let _ = state.remove_file(dir, ROOT_CERT.clone())
+fn clear_ca_stage(dir: state.OwnedDir, stage: str) -> Result<(), Failure> needs { std.sys.Fs, std.os.Libc } {
+    if state.remove_file(dir, ROOT_CERT.clone()).is_err() || state.remove_file(dir, ROOT_KEY.clone()).is_err() {
+        return .Err(ca_failure("Could not remove the staged local CA files."))
+    }
+    remove_empty_ca_stage(stage)
 }
 
-fn ensure_local_ca() -> Result<(), Failure>
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, state.StateHost, fetch.CertificateCrypto } {
+fn remove_empty_ca_stage(stage: str) -> Result<(), Failure> needs { std.os.Libc } {
+    match try std.os.rmdir(stage) {
+        .Ok(_) => .Ok(()),
+        .Err(_) => .Err(ca_failure("Could not remove the empty local CA staging directory.")),
+    }
+}
+
+struct EnsuredCa {
+    path: str,
+    pem: str,
+}
+
+fn ensure_local_ca() -> Result<EnsuredCa, Failure>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.os.Libc, state.StateHost, fetch.CertificateCrypto } {
     let root = ca_root(state.Env.from_process())?
     if state.ensure_owned_dir(root, 448).is_err() {
         return .Err(ca_failure("Could not prepare the mkcert CA directory."))
@@ -122,7 +139,11 @@ fn ensure_local_ca() -> Result<(), Failure>
         .Ok(handle) => handle,
         .Err(_) => return .Err(ca_failure("Could not lock the mkcert CA directory.")),
     }
-    let result = ensure_ca_locked(root)
-    lock.release()
-    result
+    defer lock.release()
+    ensure_ca_locked(root)?
+    let path = std.path.join(root, ROOT_CERT.clone())
+    let .Some(pem) = read_ca_file(path)? else {
+        return .Err(ca_failure("The local CA certificate was not published."))
+    }
+    .Ok(EnsuredCa { path, pem })
 }

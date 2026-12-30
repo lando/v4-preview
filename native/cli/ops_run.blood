@@ -56,15 +56,15 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
     }
     if id != "app:exec" && !input.positionals.is_empty() { return not_ported(id, "An argument", inv) }
     let request = ops.Request {
-        version: version(),
+        version: version(), consent: approval_consent(inv),
         cwd: std.sys.Fs.resolve(".") ?? return ops_failure(id, .State {
             message: "Lando could not read the current directory.", path: ".", remediation: "Change to a directory that exists, then retry.",
         }, "", inv),
         cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() },
     }
     match id {
-        "app:start" => provide { AppImageProgress } { started(id, "ready", "Start", "start", try ops.start(request), inv) },
-        "app:restart" => provide { AppImageProgress } { started(id, "restarted", "Restart", "restart", try ops.restart(request), inv) },
+        "app:start" => provide { AppImageProgress } { started(id, "ready", "Start", "start", try ops.start(request, { root, items => ask_approval(root, items) }), inv) },
+        "app:restart" => provide { AppImageProgress } { started(id, "restarted", "Restart", "restart", try ops.restart(request, { root, items => ask_approval(root, items) }), inv) },
         "app:stop" => match try ops.stop(request) {
             .Ok(done) => completed(id, std.json.encode(done.value), stop_line(done.value), done.warnings, inv),
             .Err(error) => ops_failure(id, error, "", inv),
@@ -187,7 +187,9 @@ fn completed(id: str, payload: str, text: str, warnings: Vec<ops.Warning>, inv: 
 fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
     let status: u8 = match error { .Cancelled => 130, .NotPorted { .. } => 2, _ => 1 }
     let fields = error.fields()
+    let wanted: Vec<trust.ApprovalItem> = match error { .HostApproval { refusal, .. } => refusal.items.clone(), _ => [] }
     if inv.format == "json" || inv.format == "ndjson" {
+        if !wanted.is_empty() { fields.push(("items", approval_items(wanted))) }
         let tagged = ui.TaggedError { tag: error.tag(), message: error.message(), remediation: error.remediation(), extra: fields }
         return support.Response { text: ops_document(id, .Failure(ui.CommandFailure { error: tagged }), []), status }
     }
@@ -199,6 +201,10 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
             .List(items) => for i in 0..items.len() { if field.0 == "steps" && items[i] is .Str(step) { steps.push(step.clone()) } },
             _ => {},
         }
+    }
+    if error is .HostApproval { refusal, declined } && !declined {
+        let blocks = wanted.map { item => human_item(item, refusal.app_root) }
+        extra.push(ui.Detail { key: "items", value: "\n${std.text.join(blocks, "\n\n")}\n" })
     }
     let cache = match try ops.installation() { .Ok(paths) => paths.roots.user_cache_root, .Err(_) => "" }
     let report = ui.plain_report(ui.Report {
@@ -221,6 +227,10 @@ fn incomplete_notice(label: str, rerun: str, failure: ops.StartFailure) -> str {
     }
     let next = if names_other { "." } else { "; $retry" }
     "$label did not complete. Resources were left in place. Running: ${listed(left.running)}; created/stopped: ${listed(left.stopped)}; unverified: ${listed(left.unverified)}. Inspect `lando info` and `lando logs`$next Run `lando stop` to shut down or `lando destroy --keep-data` to tear down the app without deleting named data volumes."
+}
+
+fn approval_items(items: Vec<trust.ApprovalItem>) -> std.json.Value {
+    ui.redactor([]).value(json_value(state.encode_json(item_list(items)))) ?? std.json.Value.Str("[redacted]")
 }
 
 fn listed(names: Vec<str>) -> str { if names.is_empty() { "none" } else { std.text.join(names, ", ") } }

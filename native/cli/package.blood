@@ -10,15 +10,16 @@ Package {
         Dep { name: "acquire", caps: [], allow_ffi: true }
         Dep { name: "fetch", caps: [], allow_ffi: true }
         Dep { name: "templates", caps: [.Stdio], allow_ffi: true }
-        Dep { name: "landofile", caps: [.Env, .Fs] }
-        Dep { name: "planner", caps: [] }
+        Dep { name: "landofile", caps: [.Env, .Fs, .Stdio] }
+        Dep { name: "planner", caps: [.Fs, .Env] }
         Dep { name: "sdk", caps: [] }
         Dep { name: "selection", caps: [] }
         Dep { name: "doctorread", caps: [] }
         Dep { name: "provider", caps: [], allow_ffi: true }
+        Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random, .Clock, .Env, .Process] }
         Dep { name: "support", caps: [] }
         Dep { name: "ops", caps: [.Fs, .Env, .Net, .Clock, .Random, .Process, .Stdio], allow_ffi: true }
-        Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random, .Clock, .Env, .Process] }
+        Dep { name: "router", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }
         Dep { name: "engineapi", caps: [.Net] }
         Dep { name: "ui", caps: [.Env, .Stdio] }
         Dep { name: "discovery", caps: [.Fs, .Env, .Stdio, .Clock, .Process] }
@@ -27,7 +28,6 @@ Package {
         Dep { name: "configcli", caps: [.Fs, .Env, .Stdio] }
         Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
         Dep { name: "setup", caps: [.Fs, .Env, .Process, .Clock, .Net, .Random, .Stdio], allow_ffi: true }
-        Dep { name: "router", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }
         Dep { name: "helper-payload", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }
         Dep { name: "plan", caps: [] }
     ]

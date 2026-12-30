@@ -7,6 +7,11 @@ reference behavior, and the column names which reach a user today. The later mai
 Workspace rows at the end; the planned `apps:workspace:*` CLI is not wired.
 The TypeScript merge gives them no native parity credit.
 
+Native uninstall intentionally refuses two records the reference accepts: a
+recorded executable path containing a `..` component, even if it resolves back
+to the expected directory, and a world-writable install record. Neither is
+trusted as proof of ownership. Both the executable and record stay in place.
+
 | Upstream | User-visible today | Behavior or maintenance | Native owner and acceptance |
 |---|---|---|---|
 | #4390 | no - CI and nightly install reporting | Nightly install coverage and failure reporting | Platform and acceptance. Port coverage/reporting when native distribution qualifies. |

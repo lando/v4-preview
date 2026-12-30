@@ -184,3 +184,52 @@ fn managed_identity(proof: ManagedEngine) -> EngineIdentity needs { std.sys.Fs }
     let fingerprint = identity_fingerprint(["podman", name, storage])
     EngineIdentity { fingerprint, endpoint: proof.paths.provider_socket_path.clone() }
 }
+
+pub struct ManagedEngineObservation {
+    pub fingerprint: str,
+    pub instance: str,
+    pub rootless: bool,
+}
+
+pub struct ManagedLaunchProcess {
+    priv pid: u64,
+    priv start: u64,
+}
+
+pub fn capture_managed_launch(pid: u32) -> ManagedLaunchProcess needs { std.sys.Fs } fails { Failure } {
+    let process = process_identity(pid.to_u64())?
+    ManagedLaunchProcess { pid: process.pid, start: process.start }
+}
+
+fn observation_control() -> engineapi.Control {
+    engineapi.Control { deadline_ms: 5000 }
+}
+
+pub fn observe_managed_engine(paths: state.Paths) -> ManagedEngineObservation
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    observe_managed_proof(verify_managed(paths, observation_control())?)?
+}
+
+pub struct LaunchedManagedEngine {
+    priv observed: ManagedEngineObservation,
+}
+
+pub fn LaunchedManagedEngine.observation(launch: LaunchedManagedEngine) -> ManagedEngineObservation {
+    launch.observed.clone()
+}
+
+pub fn observe_launched_engine(paths: state.Paths, expected: ManagedLaunchProcess) -> LaunchedManagedEngine
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let proof = verify_managed(paths, observation_control())?
+    if proof.launch.pid != expected.pid || proof.launch.start != expected.start { fail managed_refused() }
+    LaunchedManagedEngine { observed: observe_managed_proof(proof)? }
+}
+
+fn observe_managed_proof(proof: ManagedEngine) -> ManagedEngineObservation needs { std.sys.Fs } fails { Failure } {
+    let identity = managed_identity(proof)?
+    ManagedEngineObservation {
+        fingerprint: identity.fingerprint,
+        instance: "${proof.launch.pid}:${proof.launch.start}:${proof.serving.pid}:${proof.serving.start}:${proof.socket.dev}:${proof.socket.inode}:${proof.socket.inode_hi}:${proof.record.digest}",
+        rootless: proof.peer.uid != 0,
+    }
+}

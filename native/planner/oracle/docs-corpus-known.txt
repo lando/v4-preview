@@ -1,0 +1,1 @@
+# Named refusals only. WRONG-exit-0 is never listed. The list may only shrink.

@@ -110,10 +110,10 @@ pub fn discover_project(input: ProjectInput, facts: ObservedFacts, operation: Op
     if !(operation is .Script { .. }) {
         collect_exposures(input, source, facts, mut out)
     }
-    collect_code(input, source, facts, operation, mut out)
     if operation is .Review || operation is .Script { .. } {
         for item in script_approvals(facts, operation) { out.push(item.clone()) }
     }
+    collect_code(input, source, facts, operation, mut out)
     out.map { found => only_if_shown(found) }
 }
 

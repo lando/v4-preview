@@ -37,7 +37,7 @@ Name every other difference as a defect or a deliberate decision.
 | `acquire` | Verified source snapshots, cache entries and leases for build inputs and includes | `fetch`, files, locks |
 | `provider` | Plan lowering, apply, stop, remove, exec, logs, build, pull, ownership. Docker and Podman dialects | `engineapi` |
 | `state` | Lando roots, installation config, atomic versioned stores, locks, app registry, applied plans | `Fs` |
-| `router` | Global app, Traefik configuration, certificate authority and leaves, host proxy | `state`, `provider` |
+| `router` | Global app, Traefik configuration, certificate authority and leaves, host proxy, socket-helper ownership and apply-time revalidation | `state`, `provider`, host port and unit observations |
 | `ops` | Lifecycle operations over the services above. Emits typed events, returns typed results | services only |
 | `sdk` | Plugin contract, discovery, trust, isolated execution, contributions | worker process |
 | `ui` | Envelopes, NDJSON frames, tables, prompts, redaction | `Stdio`, `Tty` |

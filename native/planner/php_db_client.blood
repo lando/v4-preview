@@ -1,0 +1,138 @@
+namespace planner
+
+// The database clients a stock PHP image installs, so tooling in a PHP service
+// can reach the app's databases.
+
+const DB_CLIENT_VERSION_KEY: str = "@lando/service-lando/database-client-version"
+const DB_CLIENT_REMEDIATION: str = "Set dbClient: auto, dbClient: false, or a supported client such as dbClient: \"mariadb:11.4\"."
+
+enum DbClientChoice { Auto, Disabled, Install(str, str) }
+
+fn db_client_choice(name: str, authored: Option<std.json.Value>) -> std.Result<DbClientChoice, Issue> {
+    match authored {
+        .None => return .Ok(.Auto),
+        .Some(.Bool { value: false }) => return .Ok(.Disabled),
+        .Some(.Str { value }) => {
+            if value == "auto" { return .Ok(.Auto) }
+            let colon = value.find(":") ?? 0
+            if colon > 0 && php_db_client_command(value[0..colon], value[colon + 1..]) is .Some(_) {
+                return .Ok(.Install(value[0..colon].clone(), value[colon + 1..].clone()))
+            }
+        },
+        _ => {},
+    }
+    .Err(validation_issue(["services", name.clone(), "dbClient"], "Unsupported database client.", DB_CLIENT_REMEDIATION))
+}
+
+fn db_client_default(family: str) -> Option<str> {
+    match family {
+        "mariadb" => .Some("11.4"),
+        "mongodb" => .Some("7"),
+        "mysql" => .Some("8.0"),
+        "postgres" => .Some("18"),
+        _ => .None,
+    }
+}
+
+fn database_version(draft: ServiceDraft) -> Option<str> {
+    if draft.provenance is .Some(facts) {
+        if facts.lookup(DB_CLIENT_VERSION_KEY) is .Some(.Str { value }) {
+            if !value.is_empty() { return .Some(value.clone()) }
+        }
+    }
+    if has_build_context(draft.config) { return .None }
+    let .Some(image) = draft.config.image else { return .None }
+    let family = draft.plan_type.clone()
+    let depth: u64 = if family == "mariadb" || family == "mysql" { 2 } else { 1 }
+    official_image_series(image, if family == "mongodb" { "mongo" } else { family }, depth)
+}
+
+fn series_below(left: str, right: str) -> bool {
+    let a = left.split(".")
+    let b = right.split(".")
+    for i in 0..a.len() {
+        if i >= b.len() { return false }
+        let x = std.num.parse_u64(a[i]) ?? 0
+        let y = std.num.parse_u64(b[i]) ?? 0
+        if x != y { return x < y }
+    }
+    a.len() < b.len()
+}
+
+// MariaDB and MySQL clients follow the server closely, so Lando installs one
+// only when it knows the version every such database runs.
+fn undecided_db_client(service: str, reason: str, remediation: str) -> Issue {
+    validation_issue(["services", service.clone(), "dbClient"],
+        "Automatic client selection on ${service} failed ${reason}.", remediation)
+}
+
+fn detected_db_clients(service: str, drafts: Vec<ServiceDraft>) -> std.Result<Vec<(str, str)>, Issue> {
+    let highest = Map.new<str, str>()
+    let mysql: Vec<str> = []
+    for draft in drafts {
+        let family = draft.plan_type.clone()
+        let .Some(fallback) = db_client_default(family) else { continue }
+        let known = database_version(draft)
+        let supported = known is .Some(version) && php_db_client_command(family, version) is .Some(_)
+        if !supported && (family == "mariadb" || family == "mysql") {
+            if known is .Some(version) {
+                return .Err(undecided_db_client(service, "for database service \"${draft.name}\" running ${family} ${version}",
+                    "Set dbClient: false on the PHP service, or choose a compatible client."))
+            }
+            if family == "mysql" && draft.config.image is .Some(_) {
+                return .Err(undecided_db_client(service, "because Lando can't tell which MySQL version ${draft.name}'s image runs",
+                    "Set dbClient to the version ${draft.name} runs, or false to install no client."))
+            }
+        }
+        let version = if supported { known ?? fallback } else { fallback }
+        if family == "mysql" && !mysql.contains(version) { mysql.push(version.clone()) }
+        let current = highest.lookup(family)
+        if current is .None || current is .Some(value) && series_below(value, version) { highest.insert(family, version) }
+    }
+    if mysql.len() > 1 {
+        return .Err(undecided_db_client(service, "because the app runs MySQL ${std.text.join(mysql, " and ")}",
+            "Set dbClient to one of these versions, or false to install no client."))
+    }
+    let installs: Vec<(str, str)> = []
+    for family in ["mariadb", "mongodb", "mysql", "postgres"] {
+        if highest.lookup(family) is .Some(version) { installs.push((family.clone(), version.clone())) }
+    }
+    .Ok(installs)
+}
+
+fn install_db_client(mut draft: ServiceDraft, family: str, version: str) {
+    let .Some(command) = php_db_client_command(family, version) else { return }
+    let .Some(source) = php_db_client_source(family, version) else { return }
+    let inputs = Map.new<str, std.json.Value>()
+    inputs.insert("dbClient", json_object([("family", json_str(family)), ("version", json_str(version)), ("source", source)]))
+    add_build_step(mut draft, BuildStepSpec {
+        id: "service-lando.php:db-client:${family}", phase: "build", command: .Shell { value: command }, user: .Some("root"),
+        build_key_inputs: .Some(inputs), depends_on: [php_prerequisites_step_id()],
+    })
+}
+
+fn runs_stock_php(draft: ServiceDraft) -> bool {
+    if !draft.plan_type.starts_with("php:") { return false }
+    let .Some(facts) = draft.provenance else { return false }
+    let .Some(policy) = facts.lookup(PHP_RUNTIME_POLICY_PROVENANCE) else { return false }
+    object_str(policy, "artifactSource") == .Some("stock")
+}
+
+fn apply_db_clients(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
+    for i in 0..drafts.len() {
+        let draft = drafts[i].clone()
+        if !runs_stock_php(draft) { continue }
+        let installs: Vec<(str, str)> = match db_client_choice(draft.name, draft.config.db_client)? {
+            .Disabled => [],
+            .Install(family, version) => [(family.clone(), version.clone())],
+            .Auto => detected_db_clients(draft.name, drafts)?,
+        }
+        for (family, version) in installs { install_db_client(mut draft, family, version) }
+        drafts[i] = draft
+    }
+    .Ok(())
+}
+
+pub fn php_db_client_feature() -> AppFeature {
+    AppFeature { id: "service-lando.php.db-client", declare_endpoints: declare_no_endpoints, apply: apply_db_clients }
+}

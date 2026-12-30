@@ -1,0 +1,129 @@
+namespace socket_proxy
+
+const UNIT_DIR: str = "/etc/systemd/system"
+const RULE_PATH: str = "/etc/polkit-1/rules.d/10-lando-proxy.rules"
+
+fn artifact_paths() -> Vec<str> {
+    ["${UNIT_DIR}/lando-proxy-http.socket", "${UNIT_DIR}/lando-proxy-http.service",
+        "${UNIT_DIR}/lando-proxy-https.socket", "${UNIT_DIR}/lando-proxy-https.service", RULE_PATH.clone()].to_vec()
+}
+
+fn artifacts(units: Units) -> Vec<Artifact> {
+    [units.http_socket.clone(), units.http_service.clone(), units.https_socket.clone(),
+        units.https_service.clone(), units.polkit.clone()].to_vec()
+}
+
+struct Install {
+    request: Request,
+    ownership: Ownership,
+    facts: Units,
+    proxyd: str,
+    http_target: u16,
+    https_target: u16,
+}
+
+fn quote_shell(value: str) -> str {
+    let out = "'"
+    let parts = value.split("'")
+    for i in 0..parts.len() {
+        if i != 0 { out.push("'\\''") }
+        out.push(parts[i])
+    }
+    out.push("'")
+    out
+}
+
+fn marker(polkit: bool) -> str {
+    if polkit { "// lando-proxy-socket-helper" } else { "# lando-proxy-socket-helper" }
+}
+
+fn owner_prefix(polkit: bool) -> str {
+    if polkit { "// lando-data-root:" } else { "# lando-data-root:" }
+}
+
+fn owner_stamp(root: str, polkit: bool) -> str {
+    "${owner_prefix(polkit)} ${std.json.encode(root)}"
+}
+
+fn check_artifact(path: str, fact: Artifact, install: Install, polkit: bool) -> str fails { Failure } {
+    let file = quote_shell(path)
+    let out = "[ ! -L $file ] || exit 5\n"
+    match fact {
+        .Absent => { out.push("[ ! -e $file ] || exit 3"); return out },
+        .Regular(text) => {
+            let digest = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(text).view_of()))
+            out.push("[ -f $file ] || exit 3\n")
+            out.push("current_digest=\"$(sha256sum -- $file)\"\n")
+            out.push("[ \"$${current_digest%% *}\" = '$digest' ] || exit 3\n")
+        },
+        .Unreadable if polkit => { out.push("[ -f $file ] || exit 3\n") },
+        .Unsafe | .Unreadable => fail .ForeignUnit,
+    }
+    out.push("grep -Fxq -- ${quote_shell(marker(polkit))} $file || exit 3\n")
+    let count: u8 = match install.ownership {
+        .Absent => fail .ForeignUnit,
+        .Legacy => 0,
+        .Owned => {
+            out.push("grep -Fxq -- ${quote_shell(owner_stamp(install.request.root, polkit))} $file || exit 3\n")
+            1
+        },
+        .RemovedOwner(root) => {
+            out.push("grep -Fxq -- ${quote_shell(owner_stamp(root, polkit))} $file || exit 3\n")
+            1
+        },
+    }
+    out.push("[ \"$(grep -Ec '^(#|//) lando-data-root:' $file || true)\" = $count ] || exit 3")
+    out
+}
+
+fn socket_body(scheme: str, port: u16, install: Install) -> str {
+    "[Unit]\nDescription=Lando proxy $scheme socket\n\n[Socket]\nListenStream=127.0.0.1:$port\nAccept=no\nFreeBind=yes\nSocketUser=${install.request.user}\n"
+}
+
+fn service_body(scheme: str, socket: str, port: u16, install: Install) -> str {
+    "[Unit]\nDescription=Lando proxy $scheme forwarder\nRequires=$socket\nAfter=$socket\n\n[Service]\nType=notify\nExecStart=${install.proxyd} 127.0.0.1:$port\nUser=${install.request.user}\nPrivateTmp=yes\nNoNewPrivileges=yes\nProtectSystem=strict\nProtectHome=yes\nRestart=on-failure\n"
+}
+
+fn rule_body(user: str) -> str {
+    let account = std.json.encode(user)
+    "polkit.addRule(function (action, subject) {\n  if (action.id !== \"org.freedesktop.systemd1.manage-units\") {\n    return polkit.Result.NOT_HANDLED;\n  }\n  if (subject.user !== $account) {\n    return polkit.Result.NOT_HANDLED;\n  }\n  var unit = action.lookup(\"unit\");\n  var verb = action.lookup(\"verb\");\n  if (unit === null || verb === null) {\n    return polkit.Result.NOT_HANDLED;\n  }\n  if (!/^lando-proxy-[a-z0-9_-]+\\.(socket|service)$/.test(unit)) {\n    return polkit.Result.NOT_HANDLED;\n  }\n  if (!/^(start|stop|restart|try-restart|reload|reload-or-restart)$/.test(verb)) {\n    return polkit.Result.NOT_HANDLED;\n  }\n  return polkit.Result.YES;\n});\n"
+}
+
+fn install_script(install: Install) -> str fails { Failure } {
+    let lines = Vec.new<str>()
+    lines.push("set -eu")
+    lines.push("command -v flock >/dev/null 2>&1 || { printf '%s\\n' 'Install flock (util-linux), then run lando setup again.' >&2; exit 4; }")
+    lines.push("exec 9>/run/lock/lando-proxy-helper.lock")
+    lines.push("flock -x 9")
+    if install.ownership is .RemovedOwner(root) {
+        let prior = quote_shell(root)
+        lines.push("[ ! -e $prior ] && [ ! -L $prior ] || exit 3")
+    }
+    let paths = artifact_paths()
+    let facts = artifacts(install.facts)
+    for i in 0..paths.len() {
+        lines.push(check_artifact(paths[i], facts[i], install, i == 4)?)
+    }
+    if install.ownership is .RemovedOwner(_) || install.ownership is .Legacy {
+        lines.push("systemctl stop lando-proxy-http.socket lando-proxy-https.socket lando-proxy-http.service lando-proxy-https.service")
+    }
+    lines.push("mkdir -p ${UNIT_DIR} /etc/polkit-1/rules.d")
+    let bodies = [
+        socket_body("HTTP", 80, install), service_body("HTTP", "lando-proxy-http.socket", install.http_target, install),
+        socket_body("HTTPS", 443, install), service_body("HTTPS", "lando-proxy-https.socket", install.https_target, install),
+        rule_body(install.request.user),
+    ]
+    for i in 0..paths.len() {
+        let header = "${marker(i == 4)}\n${owner_stamp(install.request.root, i == 4)}"
+        lines.push("cat > ${paths[i]} <<'LANDO_PROXY_EOF'\n$header\n${bodies[i]}LANDO_PROXY_EOF")
+    }
+    lines.push("if getent group polkitd >/dev/null 2>&1; then chown root:polkitd ${RULE_PATH}; else chown root:root ${RULE_PATH}; fi")
+    lines.push("chmod 0644 ${RULE_PATH}")
+    let units = std.text.join(paths[0..4].to_vec(), " ")
+    lines.push("chown root:root $units")
+    lines.push("chmod 0644 $units")
+    lines.push("systemctl daemon-reload")
+    lines.push("systemctl try-restart lando-proxy-http.service lando-proxy-https.service")
+    lines.push("systemctl start lando-proxy-http.socket lando-proxy-https.socket")
+    std.text.join(lines, "\n")
+}

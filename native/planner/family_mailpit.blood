@@ -1,0 +1,137 @@
+namespace planner
+
+// Mailpit and MailHog catch the mail an app sends and show it in a web page.
+
+const MAILPIT_IMAGE: str = "docker.io/axllent/mailpit:v1.30.1"
+const MAILHOG_IMAGE: str = "mailhog/mailhog:v1.0.1"
+const MAIL_SMTP_PORT: u64 = 1025
+const MAIL_WEB_PORT: u64 = 8025
+
+fn mail_bind(draft: ServiceDraft, variable: str, fallback: u64) -> std.Result<(str, u64), Issue> {
+    let .Some(raw) = draft.config.environment.lookup(variable) else { return .Ok(("0.0.0.0:${fallback}", fallback)) }
+    let .Some(bind) = parse_wildcard_bind(raw) else {
+        return .Err(env_key_issue(draft.name, variable,
+            "${variable} requires literal text with a wildcard bind address and a TCP port from 1 to 65535.",
+            "Use :port, 0.0.0.0:port, or [::]:port for app-network reachability, or manage the listener explicitly with a Compose service."))
+    }
+    .Ok(bind)
+}
+
+fn resolve_mail(mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let port = resolve_tool(mut draft, MAIL_SMTP_PORT)?
+    let planned = port_number(port)
+    let daemon = draft.plan_type.clone()
+    let prefix = if daemon == "mailpit" { "MP" } else { "MH" }
+    let (smtp_address, _) = mail_bind(draft, "${prefix}_SMTP_BIND_ADDR", planned)?
+    let (ui_address, ui_port) = mail_bind(draft, "${prefix}_UI_BIND_ADDR", MAIL_WEB_PORT)?
+    let (api_address, api_port) = if daemon == "mailhog" { mail_bind(draft, "MH_API_BIND_ADDR", MAIL_WEB_PORT)? } else { (ui_address.clone(), ui_port) }
+    if ui_address != api_address && ui_port == api_port {
+        return .Err(env_key_issue(draft.name, "MH_API_BIND_ADDR",
+            "MailHog opens separate HTTP sockets when UI and API bind addresses differ, but their ports collide.",
+            "Use identical MH_UI_BIND_ADDR and MH_API_BIND_ADDR strings to share one listener, or use distinct ports."))
+    }
+    refuse(assert_bind_variable(draft.name, draft.config.environment, "${prefix}_SMTP_BIND_ADDR", planned))?
+    refuse(assert_port_reservation(draft.name, planned, daemon, [(ui_port, "HTTP UI listener"), (api_port, "HTTP API listener")]))?
+    draft.normalized_environment.insert("${prefix}_SMTP_BIND_ADDR", .String { value: smtp_address })
+    add_endpoint(mut draft, EndpointSpec { protocol: "tcp", port, name: "smtp", primary: true })
+    add_endpoint(mut draft, EndpointSpec { protocol: "http", port: port_value(ui_port), name: "ui", primary: false })
+    if ui_address != api_address {
+        add_endpoint(mut draft, EndpointSpec { protocol: "http", port: port_value(api_port), name: "api", primary: false, scan_path: .Some("/api/v2/messages") })
+    }
+    .Ok(())
+}
+
+fn apply_mailpit_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
+    draft.healthcheck = .Some(command_healthcheck(["/mailpit", "readyz"], 15.0, 10.0, 5.0, 5))
+    apply_tool_process(mut draft, MAILPIT_IMAGE)
+}
+
+fn apply_mailhog_feature(_ctx: PlannerContext, mut draft: ServiceDraft) { apply_tool_process(mut draft, MAILHOG_IMAGE) }
+
+fn resolve_mailpit(_ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    if draft.name.starts_with("-") || draft.name.starts_with(".") {
+        return .Err(validation_issue(["services", draft.name.clone()],
+            "Mailpit service names must start with a letter, digit, or underscore and contain only letters, digits, underscores, dots, or hyphens.",
+            "Rename the mailpit service so it starts with a letter, digit, or underscore and uses only letters, digits, underscores, dots, or hyphens."))
+    }
+    resolve_mail(mut draft)?
+    draft.features.push(feature_spec("service-lando.mailpit", 600, apply_mailpit_feature))
+    .Ok(())
+}
+
+fn resolve_mailhog(_ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    resolve_mail(mut draft)?
+    draft.features.push(feature_spec("service-lando.mailhog", 600, apply_mailhog_feature))
+    .Ok(())
+}
+
+fn mailpit_claims() -> Vec<str> { ["mailFrom"] }
+
+fn mailhog_claims() -> Vec<str> { [] }
+
+pub fn mailpit_family() -> Family { Family { id: "mailpit", base: "lando", claims: mailpit_claims, resolve: resolve_mailpit } }
+
+pub fn mailhog_family() -> Family { Family { id: "mailhog", base: "lando", claims: mailhog_claims, resolve: resolve_mailhog } }
+
+// The PHP services one Mailpit serves: the listed ones, or all of them.
+fn mail_senders(mail: ServiceDraft, php: Vec<str>) -> std.Result<Vec<str>, Issue> {
+    let items = match mail.config.mail_from {
+        .None => return .Ok(php.clone()),
+        .Some(.List { items }) => items.view_of().to_vec(),
+        .Some(_) => return .Ok([]),
+    }
+    let out: Vec<str> = []
+    for item in items {
+        let .Str { value } = item else { continue }
+        if !php.contains(value) {
+            return .Err(validation_issue(["services", mail.name.clone(), "mailFrom"],
+                "Mailpit service ${mail.name} mailFrom target ${value} is not a resolved PHP service.",
+                "Choose existing PHP service names in mailFrom, omit it for all PHP services, or set it to false."))
+        }
+        if !out.contains(value) { out.push(value.clone()) }
+    }
+    .Ok(out)
+}
+
+// msmtp comes from the Debian release the PHP image is built on.
+fn msmtp_step_for(draft: ServiceDraft) -> std.Result<(str, str), Issue> {
+    if draft.provenance is .Some(facts) && facts.lookup(PHP_RUNTIME_POLICY_PROVENANCE) is .Some(policy) {
+        if json_field(policy, "baseFamily") is .Some(base) && object_str(base, "kind") == .Some("known") {
+            if msmtp_step(object_str(base, "family") ?? "") is .Some(step) { return .Ok(step) }
+        }
+    }
+    .Err(validation_issue(["services", draft.name.clone(), "image"],
+        "Mailpit cannot pin msmtp for PHP service ${draft.name}: its image proves no supported base image family.",
+        "Use a canonical php:<version>-<via>-bookworm or php:<version>-<via>-bullseye reference without a replacement build. Leave ${draft.name} out of mailFrom by listing other services, or set mailFrom: false."))
+}
+
+fn apply_mailpit_wire(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
+    let php: Vec<str> = []
+    for draft in drafts { if uses_feature(draft, "service-lando.php") { php.push(draft.name.clone()) } }
+    for mail in drafts.clone() {
+        if mail.plan_type != "mailpit" { continue }
+        let senders = mail_senders(mail, php)?
+        let port = draft_port_number(mail, MAIL_SMTP_PORT)
+        for i in 0..drafts.len() {
+            if !senders.contains(drafts[i].name) { continue }
+            let draft = drafts[i].clone()
+            let (command, pin) = msmtp_step_for(draft)?
+            env_text(mut draft, "LANDO_MAIL_HOST", mail.name)
+            env_text(mut draft, "LANDO_MAIL_PORT", "${port}")
+            add_dependency(mut draft, mail.name, .ServiceStarted, true)
+            let inputs = Map.new<str, std.json.Value>()
+            inputs.insert("mailpit", json_object([("host", json_str(mail.name)), ("port", json_u64(port))]))
+            inputs.insert("msmtp", std.json.Value.parse(pin) catch { std.json.Bad { .. } => .Null })
+            add_build_step(mut draft, BuildStepSpec {
+                id: "service-lando.php:mailpit", phase: "build", user: .Some("root"), build_key_inputs: .Some(inputs),
+                command: shell_command(command.replace("{{HOST}}", mail.name).replace("{{PORT}}", "${port}")),
+            })
+            drafts[i] = draft
+        }
+    }
+    .Ok(())
+}
+
+pub fn mailpit_wire_feature() -> AppFeature {
+    AppFeature { id: "service-lando.mailpit.wire", declare_endpoints: declare_no_endpoints, apply: apply_mailpit_wire }
+}

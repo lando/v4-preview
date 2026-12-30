@@ -1,0 +1,65 @@
+namespace planner
+
+// Where the Landofile wrote each value, found by the value's path in the app.
+
+pub struct AuthoredOrigins {
+    by_path: Map<str, landofile.Origin>,
+}
+
+fn origin_key(path: Vec<landofile.PathPart>) -> str {
+    let key = ""
+    for part in path {
+        match part {
+            .Key(name) => key.push("${name}\0"),
+            .Index(at) => key.push("[${at}\0"),
+        }
+    }
+    key
+}
+
+pub fn authored_origins(origins: landofile.Origins) -> AuthoredOrigins {
+    let by_path = Map.new<str, landofile.Origin>()
+    for entry in origins.entries { by_path.insert(origin_key(entry.path), entry.value.clone()) }
+    AuthoredOrigins { by_path }
+}
+
+pub fn AuthoredOrigins.exact(origins: AuthoredOrigins, path: Vec<landofile.PathPart>) -> Option<landofile.Origin> {
+    origins.by_path.lookup(origin_key(path))
+}
+
+// A value the Landofile does not hold belongs to its nearest written parent.
+pub fn AuthoredOrigins.nearest(origins: AuthoredOrigins, path: Vec<landofile.PathPart>) -> Option<landofile.Origin> {
+    for drop in 0..path.len() + 1 {
+        if origins.exact(path[0..path.len() - drop].to_vec()) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+pub fn layer_text(layer: landofile.Layer) -> str {
+    match layer {
+        .Base => "base", .Dist => "dist", .Upstream => "upstream",
+        .Canonical => "canonical", .Local => "local", .User => "user",
+    }
+}
+
+pub fn path_json(path: Vec<landofile.PathPart>) -> std.json.Value {
+    json_array(path.map { part => match part { .Key(name) => json_str(name), .Index(at) => json_u64(at) } })
+}
+
+pub fn origin_json(origin: landofile.Origin) -> std.json.Value {
+    json_object([
+        ("file", json_str(origin.file)),
+        ("layer", json_str(layer_text(origin.layer))),
+        ("path", path_json(origin.authored_path)),
+    ])
+}
+
+pub fn child_path(path: Vec<landofile.PathPart>, part: landofile.PathPart) -> Vec<landofile.PathPart> {
+    let out = path.clone()
+    out.push(part.clone())
+    out
+}
+
+pub fn path_words(path: Vec<landofile.PathPart>) -> Vec<str> {
+    path.map { part => match part { .Key(name) => name.clone(), .Index(at) => "${at}" } }
+}

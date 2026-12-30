@@ -1,0 +1,5 @@
+name: dotnet-basic
+services:
+  app:
+    type: dotnet:8.0
+    command: [dotnet, run]
