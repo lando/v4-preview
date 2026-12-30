@@ -4,6 +4,8 @@ enum ReplacementFailure {
     Ownership(OwnershipFailure), Record(InstallProblem), Permission, Protected(str), UnsafePath(str),
     NoPrevious(str), Probe, Restore, Downgrade, Minimum,
     Unverified(str), Download(fetch.Failure), InvalidRelease, LegacyPlugins,
+    Replay { channel: str, cached: str, manifest: str }
+    Freshness(state.StoreError)
 }
 
 struct BuildFile { path: str, build: InstalledBuild, stat: std.sys.Stat }

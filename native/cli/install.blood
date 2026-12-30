@@ -69,6 +69,13 @@ priv fn executable_error(paths: state.Paths, inv: Invocation, error: Replacement
             "Install a current Lando release manually."),
         .InvalidRelease => maintenance_failure(inv, "UpdateManifestError", "Invalid release version, platform or channel.",
             "Choose a channel with a release for this platform."),
+        .Replay { channel, cached, manifest } => maintenance_error(inv, ui.TaggedError {
+            tag: "UpdateManifestReplayError",
+            message: "Update manifest $channel channel version $manifest is older than previously observed signed version $cached. Refusing possible manifest replay.",
+            remediation: "Wait for a signed release at least as new as $cached and retry `lando update`.",
+            extra: [("channel", .Str(channel.clone())), ("cachedVersion", .Str(cached.clone())), ("manifestVersion", .Str(manifest.clone()))],
+        }),
+        .Freshness(problem) => maintenance_error(inv, freshness_error(problem)),
         .Download(cause) => maintenance_failure(inv, fetch.download_tag(cause), "Cannot download the verified Lando release.",
             fetch.remediation(cause)),
     }

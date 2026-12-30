@@ -49,7 +49,7 @@ struct CoreUpdate {
 }
 
 fn update_core(paths: state.Paths, input: CommandInput) -> CoreUpdate
-    needs { std.sys.Fs, std.sys.Process, std.sys.Random, std.os.Libc, state.StateHost, fetch.Native,
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.os.Libc, state.StateHost, fetch.Native,
         fetch.Downloader, ReleaseChannel } fails { ReplacementFailure } {
     let current = release_version(version()) ?? fail .InvalidRelease
     let rollback = input.values("rollback") == ["true"]
@@ -57,12 +57,15 @@ fn update_core(paths: state.Paths, input: CommandInput) -> CoreUpdate
     let channel = input.values("channel").get_cloned(0) ?? current.channel()
     let release: Option<VerifiedRelease> = if rollback { .None } else {
         let metadata = ReleaseChannel.verified(channel)?
-        if metadata.channel != channel || metadata.platform != "linux-${setup.arch_name()}" ||
-            !install_digest(metadata.build.sha256) || metadata.build.size == 0 { fail .InvalidRelease }
-        let latest = release_version(metadata.build.version) ?? fail .InvalidRelease
-        let minimum = release_version(metadata.minimum) ?? fail .InvalidRelease
+        if metadata.channel != channel || !(channel is "stable" | "next" | "dev") ||
+            metadata.platform != "linux-${setup.arch_name()}" || !metadata.url.starts_with("https://") ||
+            !install_digest(metadata.build.sha256) || metadata.build.sha256 == std.text.repeat("0", 64) ||
+            metadata.build.size == 0 { fail .InvalidRelease }
+        let latest = manifest_version(metadata.build.version) ?? fail .InvalidRelease
+        let minimum = manifest_version(metadata.minimum) ?? fail .InvalidRelease
         if current.order(minimum) is .Less { fail .Minimum }
         if current.order(latest) is .Greater { fail .Downgrade }
+        observe_release(paths, metadata, if preview { .Preview } else { .Advance })?
         if preview {
             return CoreUpdate { updatedCore: false, fromVersion: version(), toVersion: metadata.build.version.clone(),
                 coreUpdateAvailable: current.order(latest) is .Less }
@@ -86,7 +89,15 @@ fn update_core(paths: state.Paths, input: CommandInput) -> CoreUpdate
     }
     if preview { result.coreUpdateAvailable = true }
     else {
-        let saved = replace_build(target, candidate)?
+        let saved = replace_build(target, candidate) catch {
+            problem => {
+                if release is .Some(verified) && problem is .Probe | .Restore | .Permission {
+                    let failure: ReleaseObservation = if problem is .Permission { .PermissionFailure } else { .ProbeFailure }
+                    observe_release(paths, verified, failure)?
+                }
+                fail problem
+            },
+        }
         result.updatedCore = saved.sha256 != live.build.sha256
         result.toVersion = saved.version
     }

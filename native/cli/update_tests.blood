@@ -58,11 +58,38 @@ test "core release preview and verified loopback replacement" {
         assert preview.coreUpdateAvailable && !preview.updatedCore && preview.toVersion == "5.0.0"
         assert same_install_file(original, std.sys.Fs.lstat(live)?)
         assert !(std.sys.Fs.exists("${paths.bin_dir}/.lando-install")?)
+        let floor = "$root/data/update-manifest-state.json"
+        assert !(std.sys.Fs.exists(floor)?) && !(std.sys.Fs.exists("$floor.lck")?)
+        let apply = parse_command(spec, ["--channel=next"])
+        let legacy = r#"{"version":1,"data":{"next":{"latest":"4.1.0","lastFailure":{"category":"launch_probe_failure","targetVersion":"5.1.0","platform":"linux-x64"}},"stable":{"latest":"6.0.0"}}}"#
+        state.write_atomic_bytes(floor, std.bytes.of_str(legacy), .Some(0o600))?
+        for request in [input.clone(), apply.clone()] {
+            let refused = provide { TestRelease(release) } { try update_core(paths, request) }
+            assert refused is .Err(.Replay { channel: "next", cached: "5.1.0", manifest: "5.0.0" })
+            assert std.sys.Fs.read_text(floor)? == legacy
+        }
+        for corrupt in [r#"{"version":3,"data":{}}"#, r#"{"version":2,"data":{"nex":{"latest":"6.0.0"}}}"#,
+            r#"{"version":2,"data":{"dev":{"latest":"garbage"}}}"#, legacy.replace("\"version\":1", "\"version\":2"),
+            legacy.replace("launch_probe_failure", "unknown"), legacy.replace("\"next\"", "\"dev\":{},\"dev\"")] {
+            state.write_atomic_bytes(floor, std.bytes.of_str(corrupt), .Some(0o600))?
+            for request in [input.clone(), apply.clone()] {
+                let refused = provide { TestRelease(release) } { try update_core(paths, request) }
+                let .Err(.Freshness(problem)) = refused else { assert false; return }
+                if corrupt.contains("\"version\":3") {
+                    assert problem.stored_version == 3 && problem.supported_version == 2
+                } else { assert problem.reason == "decode" }
+                assert std.sys.Fs.read_text(floor)? == corrupt
+            }
+        }
+        let valid = legacy.replace("5.1.0", "4.9.0").replace(r#""stable":{"latest":"6.0.0"}"#,
+            r#""stable":{"latest":"5.9.0","lastFailure":{"category":"permission_failure","targetVersion":"6.0.0","platform":"linux-arm64"}}"#)
+        state.write_atomic_bytes(floor, std.bytes.of_str(valid), .Some(0o600))?
+        let available = provide { TestRelease(release) } { update_core(paths, input)? }
+        assert available.coreUpdateAvailable && std.sys.Fs.read_text(floor)? == valid
         // The TLS suite supplies an ephemeral origin. Expected digests are
         // fixed here and never read from that origin or the environment.
         if server.is_none() { return }
         assert url.starts_with("https://localhost:")
-        let apply = parse_command(spec, ["--channel=next"])
         for route in ["size", "digest", "broken"] {
             let candidate = release.clone()
             candidate.url = "$url/$route"
@@ -75,6 +102,11 @@ test "core release preview and verified loopback replacement" {
             if route == "size" { assert refused is .Err(.Download(.SizeMismatch)) }
             if route == "digest" { assert refused is .Err(.Download(.Checksum)) }
             if route == "broken" { assert refused is .Err(.Probe) }
+            let .Some(observed) = state.parse_json(std.sys.Fs.read_text(floor)?) else { assert false; return }
+            assert observed.get_path(["data", "next", "latest"]) == .Some(.Str("5.0.0"))
+            if route == "size" {
+                assert observed.get_path(["data", "next", "lastFailure", "targetVersion"]) == .Some(.Str("4.9.0"))
+            }
             assert same_install_file(original, std.sys.Fs.lstat(live)?)
             assert read_install(paths.install_record_file)? is .Some(before) && before.data.executable.builds.len() == 1
         }
@@ -85,5 +117,20 @@ test "core release preview and verified loopback replacement" {
         let restored = provide { ReleaseChannel.Unavailable } { update_core(paths, rollback)? }
         assert restored.updatedCore && restored.toVersion == "4.0.0"
         assert stable_file_digest(live, std.sys.Fs.lstat(live)?)? == previous.sha256
+        let .Some(saved) = state.parse_json(std.sys.Fs.read_text(floor)?) else { assert false; return }
+        assert saved.get("version") == .Some(.Num("2"))
+        assert saved.get_path(["data", "next", "latest"]) == .Some(.Str("5.0.0"))
+        assert saved.get_path(["data", "stable", "latest"]) == .Some(.Str("6.0.0"))
+        assert saved.get_path(["data", "stable", "lastFailure", "platform"]) == .Some(.Str("linux-arm64"))
+        assert saved.get_path(["data", "next", "lastFailure", "category"]) == .Some(.Str("launch_probe_failure"))
+        assert saved.get_path(["data", "next", "lastFailure", "targetVersion"]) == .Some(.Str("5.0.0"))
+        assert std.sys.Fs.lstat(floor)?.mode & 0o777 == 0o600
+        let delayed = release.clone()
+        delayed.build.version = "4.9.0"
+        observe_release(paths, delayed, .PermissionFailure)?
+        let replay = provide { TestRelease(delayed) } { try update_core(paths, input) }
+        assert replay is .Err(.Replay { channel: "next", cached: "5.0.0", manifest: "4.9.0" })
+        let .Some(after) = state.parse_json(std.sys.Fs.read_text(floor)?) else { assert false; return }
+        assert after.get_path(["data", "next", "lastFailure", "targetVersion"]) == .Some(.Str("4.9.0"))
     }
 }
