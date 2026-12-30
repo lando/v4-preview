@@ -113,8 +113,7 @@ fn write_atomic_bytes(path: str, content: Vec<u8>, mode: Option<u32>) -> Result<
     }
 }
 
-/// Atomic file replace for state-owned files outside versioned buckets.
-pub fn write_atomic(path: str, content: str, mode: Option<u32>) -> Result<(), StoreError> needs { std.sys.Fs } {
+fn write_atomic(path: str, content: str, mode: Option<u32>) -> Result<(), StoreError> needs { std.sys.Fs } {
     write_atomic_bytes(path, std.bytes.of_str(content), mode)
 }
 
@@ -177,7 +176,7 @@ fn lock_error(error: LockError, resource: str, path: str) -> StoreError {
 }
 
 fn acquire_bucket_lock(bucket: Bucket) -> Result<LockHandle, StoreError>
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } {
     let owner = LockOwner {
         token: "state-${std.sys.Process.pid()}-${now_ms()}",
         resource: bucket.spec.key.clone(),
@@ -248,7 +247,7 @@ fn remove_bucket_file(bucket: Bucket) -> Result<(), StoreError> needs { std.sys.
 }
 
 pub fn Bucket.read(bucket: Bucket) -> Result<Option<Json>, StoreError>
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } {
     if !bucket.spec.lock_advisory && bucket.spec.corrupt is .Fail {
         return read_unlocked(bucket)
     }
@@ -262,7 +261,7 @@ pub fn Bucket.read(bucket: Bucket) -> Result<Option<Json>, StoreError>
 }
 
 pub fn Bucket.mutate(bucket: Bucket, change: (Option<Json>) -> Change) -> Result<Option<Json>, StoreError>
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } {
     let handle = match acquire_bucket_lock(bucket.clone()) {
         .Ok(handle) => handle,
         .Err(error) => return .Err(error),
@@ -297,7 +296,7 @@ pub fn Bucket.mutate(bucket: Bucket, change: (Option<Json>) -> Change) -> Result
 
 pub fn Bucket.transition(bucket: Bucket, transitions: Transitions, operation: str,
     state_of: (Option<Json>) -> str, next: (str, Option<Json>) -> Option<Json>) -> Result<TransitionOutcome, StoreError>
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } {
     let handle = match acquire_bucket_lock(bucket.clone()) {
         .Ok(handle) => handle,
         .Err(error) => return .Err(error),
@@ -454,7 +453,7 @@ test "envelopes use the reference two-space JSON bytes" {
 }
 
 test "buckets mutate under one lock and remove without tombstones" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, StateHost } {
         let root = "/tmp/opencode/platform/state-bucket-mutate"
         let _ = try std.sys.Fs.remove_tree(root.clone())
         std.sys.Fs.make_dir_all(root.clone())?
@@ -489,7 +488,7 @@ fn test_state_name(value: Option<Json>) -> str {
 }
 
 test "bucket transitions skip settled writes and remove tombstones" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, StateHost } {
         let root = "/tmp/opencode/platform/state-bucket-transition"
         let _ = try std.sys.Fs.remove_tree(root.clone())
         std.sys.Fs.make_dir_all(root.clone())?
@@ -517,7 +516,7 @@ test "bucket transitions skip settled writes and remove tombstones" {
 }
 
 test "bucket quarantine holds the lock and leaves a corrupt sibling" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, StateHost } {
         let root = "/tmp/opencode/platform/state-bucket-corrupt"
         let _ = try std.sys.Fs.remove_tree(root.clone())
         std.sys.Fs.make_dir_all(root.clone())?

@@ -134,7 +134,12 @@ fn read_user_config(paths: Paths) -> Result<Json, ConfigEditError> needs { std.s
 
 /// Set one installation config key in config.yml. A JSON value sets structured data;
 /// other text is a string. Empty maps and lists are preserved.
-pub fn set_config(paths: Paths, key_path: Vec<str>, raw_value: str) -> Result<Json, ConfigEditError> needs { std.sys.Fs } {
+fn publish_config(paths: Paths, document: str) -> Result<(), StoreError> needs { std.sys.Fs, StateHost } {
+    let dir = ensure_owned_dir(paths.config_dir.clone(), 493)?
+    publish_file(dir, "config.yml", std.bytes.of_str(document), .None)
+}
+
+pub fn set_config(paths: Paths, key_path: Vec<str>, raw_value: str) -> Result<Json, ConfigEditError> needs { std.sys.Fs, StateHost } {
     if key_path.is_empty() { return .Err(ConfigEditError {
         message: "Config key cannot be empty.", path: paths.config_file.clone(),
     }) }
@@ -149,17 +154,17 @@ pub fn set_config(paths: Paths, key_path: Vec<str>, raw_value: str) -> Result<Js
     let tree = read_user_config(paths.clone())?
     let updated = tree.put_path(key_path.clone(), value)
     let document = encode_yaml(updated.clone())
-    match write_atomic(paths.config_file.clone(), document, .None) {
+    match publish_config(paths.clone(), document) {
         .Ok(_) => .Ok(updated),
         .Err(error) => .Err(ConfigEditError { message: error.message, path: paths.config_file.clone() }),
     }
 }
 
-pub fn unset_config(paths: Paths, key_path: Vec<str>) -> Result<Json, ConfigEditError> needs { std.sys.Fs } {
+pub fn unset_config(paths: Paths, key_path: Vec<str>) -> Result<Json, ConfigEditError> needs { std.sys.Fs, StateHost } {
     let tree = read_user_config(paths.clone())?
     let updated = tree.remove_path(key_path)
     let document = encode_yaml(updated.clone())
-    match write_atomic(paths.config_file.clone(), document, .None) {
+    match publish_config(paths.clone(), document) {
         .Ok(_) => .Ok(updated),
         .Err(error) => .Err(ConfigEditError { message: error.message, path: paths.config_file.clone() }),
     }
@@ -199,7 +204,7 @@ test "yaml emits nested maps and sequences that reparse" {
 }
 
 test "config get, set and unset round trip through config.yml" {
-    provide { std.sys.SystemFs } {
+    provide { std.sys.SystemFs, StateHost } {
         let root = "/tmp/opencode/platform/state-edit"
         let _ = try std.sys.Fs.remove_tree(root.clone())
         std.sys.Fs.make_dir_all("$root/conf")?

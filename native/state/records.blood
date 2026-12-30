@@ -124,7 +124,7 @@ fn app_mutation_sentinel(paths: Paths, app: AppRef) -> Result<str, LockError> ne
 }
 
 pub fn with_app_mutation<R>(paths: Paths, app: AppRef, use: (AppMutation) -> R) -> Result<R, LockError>
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, StateHost } {
     let sentinel = match app_mutation_sentinel(paths.clone(), app.clone()) {
         .Ok(path) => path,
         .Err(error) => return .Err(error),
@@ -154,7 +154,7 @@ priv fn router_mutation_sentinel(paths: Paths) -> str {
 }
 
 pub fn with_router_mutation<R>(paths: Paths, use: (RouterMutation) -> R) -> Result<R, LockError>
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, StateHost } {
     let sentinel = router_mutation_sentinel(paths.clone())
     let owner = LockOwner {
         token: "router-${std.sys.Process.pid()}-${now_ms()}",
@@ -175,7 +175,7 @@ priv fn in_use_sentinel(paths: Paths) -> str {
 }
 
 pub fn with_in_use<R>(paths: Paths, mode: InUseMode, use: () -> R) -> Result<R, LockError>
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, StateHost } {
     let sentinel = in_use_sentinel(paths)
     let owner = LockOwner { token: "in-use-${std.sys.Process.pid()}-${now_ms()}" }
     let options = match mode {
@@ -192,7 +192,7 @@ pub fn with_in_use<R>(paths: Paths, mode: InUseMode, use: () -> R) -> Result<R, 
 }
 
 test "app mutation locks exclude each other by canonical root" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, StateHost } {
         let root = "/tmp/opencode/platform/state-app-lock"
         let _ = try std.sys.Fs.remove_tree(root.clone())
         std.sys.Fs.make_dir_all("$root/app")?
@@ -220,7 +220,7 @@ test "app mutation locks exclude each other by canonical root" {
 }
 
 test "router mutation lock uses the proxy plugin lock name" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, StateHost } {
         let paths = paths_for(Roots {
             user_conf_root: "/tmp/c", user_cache_root: "/tmp/k",
             user_data_root: "/tmp/opencode/platform/state-router-lock", system_plugin_root: "/tmp/s",

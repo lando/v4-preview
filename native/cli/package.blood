@@ -18,6 +18,6 @@ Package {
         Dep { name: "discovery", caps: [.Fs, .Env, .Stdio] }
         Dep { name: "config", caps: [] }
         Dep { name: "configcli", caps: [.Fs, .Env, .Stdio] }
-        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process] }
+        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
     ]
 }

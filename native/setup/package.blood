@@ -2,7 +2,7 @@ Package {
     name: "setup"
     caps: [.Fs, .Env, .Process, .Clock, .Net]
     deps: [
-        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process] }
+        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
         Dep { name: "engineapi", caps: [.Net] }
         Dep { name: "platform", caps: [.Env, .Process] }
         Dep { name: "support", caps: [] }

@@ -1,5 +1,10 @@
 namespace state
 
+pub extern service StateHost {
+    fn fd_owner(fd: i32) -> i64 = "lando_state_fd_owner_v1"
+}
+
+
 @derive(Copy, Eq, Show)
 pub enum LockMode { Shared, Exclusive }
 
@@ -212,7 +217,7 @@ fn owner_record(owner: LockOwner) -> LockRecord needs { std.sys.Clock, std.sys.P
 enum OpenSend { Acquired(LockHandle), Contended(Option<LockRecord>), Replaced, Failed(LockError) }
 
 // One open/acquire attempt. Every failure closes the descriptor.
-fn attempt(path: str, record: LockRecord, options: LockOptions) -> OpenSend needs { std.sys.Fs } {
+fn attempt(path: str, record: LockRecord, options: LockOptions) -> OpenSend needs { std.sys.Fs, StateHost } {
     let created = false
     let primary = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path.clone()), .ReadWriteCreateNew, 384)
     let opened: Result<std.os.Fd, std.sys.IoError> = match primary {
@@ -250,10 +255,27 @@ fn attempt(path: str, record: LockRecord, options: LockOptions) -> OpenSend need
             return OpenSend.Failed(LockError.Io { path: path.clone(), message: "Could not inspect the lock file." })
         },
     }
+    if held.kind is .File && held.nlink == 0 {
+        close_quiet(fd)
+        return OpenSend.Replaced
+    }
     if !sentinel_ok(held) || (created && (held.mode & 63u16) != 0) {
         close_quiet(fd)
         return OpenSend.Failed(LockError.Unsafe { path: path.clone(), defect: "not a private regular file with one link" })
     }
+    let raw = std.os.Fd.borrow(fd).raw_fd()
+    match StateHost.fd_owner(raw) {
+        0 => {},
+        -2 => {
+            close_quiet(fd)
+            return OpenSend.Failed(LockError.Unsafe { path: path.clone(), defect: "owned by another user" })
+        },
+        _ => {
+            close_quiet(fd)
+            return OpenSend.Failed(LockError.Io { path: path.clone(), message: "Could not inspect the lock file owner." })
+        },
+    }
+
     let named = match try std.sys.Fs.lstat(path.clone()) {
         .Ok(info) => info,
         .Err(error) => {
@@ -261,6 +283,10 @@ fn attempt(path: str, record: LockRecord, options: LockOptions) -> OpenSend need
             if error.kind is .NotFound { return OpenSend.Replaced }
             return OpenSend.Failed(LockError.Io { path: path.clone(), message: "Could not inspect the lock path." })
         },
+    }
+    if named.kind is .File && named.nlink == 0 {
+        close_quiet(fd)
+        return OpenSend.Replaced
     }
     if !sentinel_ok(named) {
         close_quiet(fd)
@@ -300,10 +326,20 @@ fn attempt(path: str, record: LockRecord, options: LockOptions) -> OpenSend need
             return OpenSend.Replaced
         },
     }
-    if !same_inode(now_named, held.dev, held.inode, held.inode_hi) || !sentinel_ok(now_named) {
+    if now_named.kind is .File && now_named.nlink == 0 {
         let _ = try std.sys.Fs.lock(fd, .Unlock)
         close_quiet(fd)
         return OpenSend.Replaced
+    }
+    if !same_inode(now_named, held.dev, held.inode, held.inode_hi) {
+        let _ = try std.sys.Fs.lock(fd, .Unlock)
+        close_quiet(fd)
+        return OpenSend.Replaced
+    }
+    if !sentinel_ok(now_named) {
+        let _ = try std.sys.Fs.lock(fd, .Unlock)
+        close_quiet(fd)
+        return OpenSend.Failed(LockError.Unsafe { path: path.clone(), defect: "not a private regular file with one link" })
     }
     if options.mode is .Exclusive {
         let bytes = encode_lock_record(record)
@@ -335,7 +371,7 @@ fn attempt(path: str, record: LockRecord, options: LockOptions) -> OpenSend need
 
 pub fn lock_acquire_with(location: LockLocation, owner: LockOwner, options: LockOptions,
     cancelled: () -> bool, on_wait: (Option<LockRecord>, u64) -> ()) -> Result<LockHandle, LockError>
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } {
     let path = resolve_lock_path(location)?
     let record = owner_record(owner)
     let budget = match options.timeout_ms {
@@ -351,7 +387,18 @@ pub fn lock_acquire_with(location: LockLocation, owner: LockOwner, options: Lock
         match attempt(path, record, options.clone()) {
             .Acquired(handle) => return .Ok(handle),
             .Replaced => {
-                // Another holder released and unlinked the sentinel; retry immediately once.
+                // A released sentinel is replaced, not unsafe. Back off so retries cannot spin.
+                let waited = (std.sys.Clock.now() - started) / 1_000_000
+                if waited >= budget {
+                    return .Err(LockError.Timeout {
+                        path: path.clone(), resource: record.resource.clone(), holder: holder.clone(),
+                        timeout_ms: budget, waited_ms: waited,
+                    })
+                }
+                std.sys.Clock.sleep(std.time.millis(delay.to_i64()))
+                let next = delay * 2
+                if next > max_delay { delay = max_delay } else { delay = next }
+                continue
             },
             .Contended(seen) => {
                 holder = seen.clone()
@@ -387,13 +434,13 @@ pub fn lock_acquire_with(location: LockLocation, owner: LockOwner, options: Lock
 }
 
 pub fn lock_acquire_simple(location: LockLocation, owner: LockOwner, options: LockOptions) -> Result<LockHandle, LockError>
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } {
     lock_acquire_with(location, owner, options, { => false }, { _candidate, _waited => () })
 }
 
 // Sentinel-path entry used by dependency-free callers and the lock race harness.
 pub fn lock_acquire(path: str, owner: LockOwner, timeout_ms: u64) -> Result<LockHandle, LockError>
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } {
     lock_acquire_simple(LockLocation.Sentinel { path: path.clone() }, owner, LockOptions { timeout_ms: .Some(timeout_ms) })
 }
 
@@ -418,7 +465,7 @@ pub fn LockHandle.release(move handle: LockHandle) needs { std.sys.Fs } {
 }
 
 test "exclusive locks exclude and unlink on release" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, StateHost } {
         let root = "/tmp/opencode/platform/state-lock2"
         let _ = try std.sys.Fs.remove_tree(root.clone())
         std.sys.Fs.make_dir_all(root.clone())?
@@ -442,7 +489,7 @@ test "exclusive locks exclude and unlink on release" {
 }
 
 test "a symlinked lock path is refused without touching its target" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, StateHost } {
         let root = "/tmp/opencode/platform/state-lock-sym"
         let _ = try std.sys.Fs.remove_tree(root.clone())
         std.sys.Fs.make_dir_all(root.clone())?
@@ -463,7 +510,7 @@ test "a symlinked lock path is refused without touching its target" {
 }
 
 test "shared locks coexist and exclusive excludes" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, StateHost } {
         let root = "/tmp/opencode/platform/state-lock-shared"
         let _ = try std.sys.Fs.remove_tree(root.clone())
         std.sys.Fs.make_dir_all(root.clone())?
