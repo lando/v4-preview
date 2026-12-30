@@ -34,7 +34,8 @@ fn env_files(input: ProjectInput, value: state.Json, path: Vec<state.Json>, mut 
 }
 
 fn bind_item(input: ProjectInput, authored: state.Json, name: str, target: str) -> ApprovalItem {
-    if authored.get("volumes") is .Some(.List(mounts)) {
+    for key in ["volumes", "mounts"] {
+        let .Some(.List(mounts)) = authored.get(key) else { continue }
         for i in 0..mounts.len() {
             let value = mounts[i]
             let matches = match value {
@@ -45,7 +46,7 @@ fn bind_item(input: ProjectInput, authored: state.Json, name: str, target: str) 
                 _ => string_at(value, "target") == .Some(target.clone()),
             }
             if matches {
-                let at = key_path(["services", name.clone(), "volumes"])
+                let at = key_path(["services", name.clone(), key.clone()])
                 at.push(.Num(std.text.show(i)))
                 return item_at(input, "bind-mount", at)
             }
@@ -180,7 +181,7 @@ fn shown(text: str) -> str {
     if bare && !text.is_empty() { text.clone() } else { std.json.encode(text).replace("`", "\\u0060") }
 }
 
-fn outside_lines(use: PathUse, physical: str) -> Vec<str> {
+fn outside_lines(use: PathUse, physical: str, displayed: str) -> Vec<str> {
     let place = shown(physical)
     let lines: Vec<str> = match use.digest {
         .EnvironmentFile { service } => {
@@ -213,7 +214,7 @@ fn outside_lines(use: PathUse, physical: str) -> Vec<str> {
             lines
         },
     }
-    if use.source != physical { lines.push("  The project calls it ${shown(use.source)}, which leads there.") }
+    if displayed != physical { lines.push("  The project calls it ${shown(displayed)}, which leads there.") }
     lines
 }
 
@@ -225,11 +226,15 @@ fn path_approval(use: PathUse, facts: ObservedFacts) -> Option<DiscoveredApprova
     let .Some(.Resolved(physical)) = location else {
         return .Some(unreviewable(use.item, "Lando could not verify where the host path leads."))
     }
-    if inside(facts.root.path(), physical) { return .None }
+    let root = facts.root.path()
+    if inside(root, physical) { return .None }
+    let displayed = if use.source == root { "." }
+        else if inside(root, use.source) { use.source[root.len() + 1..].clone() }
+        else { use.source.clone() }
     let item = use.item.clone()
-    item.detail = outside_lines(use, physical)
+    item.detail = outside_lines(use, physical, displayed)
     item.outside = .Some(.List([.Obj([
-        put("path", use.source),
+        put("path", displayed),
         state.Field { key: "leadsTo", value: .Obj([put("kind", "path"), put("target", physical)]) },
     ])]))
     let scope = use.scope.clone()

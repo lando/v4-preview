@@ -1,0 +1,87 @@
+namespace lando
+
+struct InitReview {
+    name: str, directory: str, recipe: str, rendered: RenderedInit, options: std.json.Value,
+    config: state.Json,
+}
+
+priv fn review_value(value: std.json.Value, scope: landofile.Scope) -> std.json.Value {
+    if value is .Str(text) && text.contains("{{") {
+        return try { landofile.eval_template(landofile.parse_template(text)?, scope)? } catch {
+            landofile.Error { .. } => .Null,
+        }
+    }
+    value.clone()
+}
+
+fn render_init_review(review: InitReview, reduced: bool) -> str {
+    let title = diagnostic_token(review.name)
+    let directory = diagnostic_token(review.directory)
+    let text = "Initialize $title\n\nDestination\n  $directory\n\nWill write\n"
+    for file in review.rendered.files {
+        if !reduced || file.path == ".lando.yml" { text.push("  ${file.path}\n") }
+    }
+    if reduced {
+        text.push("\nScaffold withheld; existing files stay unchanged\n")
+        for file in review.rendered.files {
+            if file.path != ".lando.yml" { text.push("  ${file.path}\n") }
+        }
+        text.push("  Only the Landofile will be created.\n")
+    }
+    text.push("\nServices\n")
+    let doc = config.document()
+    let parsed: Option<u64> = try config.parse(mut doc, ".lando.yml", "canonical", review.rendered.landofile)
+    let source: std.json.Value = if parsed is .Some(root) { landofile.from_config(doc, root) } else { .Null }
+    let services = landofile.object_get(source, "services") ?? .Null
+    let names = landofile.object_keys(services)
+    if names.is_empty() { text.push("  No concrete service declarations to display.\n") }
+    let router_default = review.config.get_path(["router", "defaultDomain"].to_vec())
+    let domain = if router_default is .Some(state.Json.Str(value)) { value.clone() } else { "lndo.site" }
+    let router_active = !(review.config.get_path(["router", "enabled"].to_vec()) is .Some(state.Json.Bool(false)))
+    let scope = init_scope(review.name, review.options)
+    scope.has_recipe = true
+    scope.recipe = review.options.clone()
+    let router = landofile.object_put(landofile.json_object(), "defaultDomain", landofile.json_str(domain))
+    scope.vars = landofile.object_put(scope.vars, "router", router)
+    let route_text = ""
+    let unresolved = 0u64
+    let unique: Vec<str> = []
+    for name in names {
+        let service = landofile.object_get(services, name) ?? .Null
+        let type = review_value(landofile.object_get(service, "type") ?? .Null, scope)
+        let suffix = if type is .Str(label) { "  ${diagnostic_token(label)}" } else { "" }
+        text.push("  ${diagnostic_token(name)}$suffix\n")
+        if !router_active { continue }
+        for route in init_list(landofile.object_get(service, "routes") ?? .Null) {
+            let host = if route is .Str(_) { review_value(route, scope) }
+                else { review_value(landofile.object_get(route, "hostname") ?? .Null, scope) }
+            let .Str(hostname) = host else { unresolved += 1; continue }
+            if hostname.contains("*") || !field_text(route, "endpoint").is_empty() ||
+                landofile.object_get(service, "endpoints").is_some() { unresolved += 1; continue }
+            let scheme = field_text(route, "scheme")
+            let schemes: Vec<str> = if scheme == "both" { ["http", "https"] }
+                else if scheme == "http" { ["http"] } else { ["https"] }
+            for protocol in schemes {
+                let key = if protocol == "http" { "httpPort" } else { "httpsPort" }
+                let port = review.config.get_path(["router", key.clone()].to_vec())
+                let suffix = if port is .Some(state.Json.Num(number)) && number != "80" && number != "443" { ":$number" } else { "" }
+                let url = "$protocol://$hostname$suffix${field_text(route, "pathPrefix")}"
+                if unique.contains(url) { continue }
+                unique.push(url.clone())
+                route_text.push("  ${diagnostic_token(name)}  ${diagnostic_token(url)}\n")
+            }
+        }
+    }
+    text.push("\nConfigured URL candidates\n$route_text")
+    if !router_active { text.push("  Routing is disabled by configuration.\n") }
+    else if !unique.is_empty() {
+        text.push("  Provisional configured URLs; reachability and router ports are not verified.\n")
+        if unresolved > 0 { text.push("  $unresolved additional route declaration(s) remain unresolved.\n") }
+    } else if unresolved > 0 {
+        text.push("  Configured URLs depend on unresolved configuration.\n")
+    } else { text.push("  No explicit URL is determined by this configuration; routes may be supplied at startup.\n") }
+    let version = field_text(landofile.object_get(source, "recipe") ?? .Null, "version")
+    text.push("\nPreparation notes\n  Recipe ${review.recipe}@$version generated the canonical layer.\n")
+    text.push("  ↳ After initialization, review .lando.yml with lando app:config.\n\n")
+    text
+}

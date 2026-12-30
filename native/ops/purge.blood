@@ -4,7 +4,7 @@ namespace ops
 // lock, evaluate project files or call ensure_ready during teardown.
 pub fn purge_applied(paths: state.Paths, engine: provider_runtime.CheckedEngine, records: Vec<plan.AppliedAppPlan>,
     cancel: provider_runtime.CancelToken) -> bool
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, std.os.Libc, state.StateHost } {
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost } {
     for record in records {
         let app = state.AppRef { id: record.id.clone(), root: record.root.clone(), kind: "user", name: record.name.clone() }
         let result = state.with_app_mutation(paths, app, { lock =>

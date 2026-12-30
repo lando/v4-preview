@@ -87,7 +87,7 @@ fn purge_plan(paths: state.Paths, mut report: UninstallReport) needs { std.sys.F
 }
 
 fn purge_inventory(paths: state.Paths, records: Vec<plan.AppliedAppPlan>) -> Option<provider_runtime.ManagedInventory>
-    needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, HostSignals } {
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, HostSignals } {
     let cancel_fd = HostSignals.cancel_fd()
     let token = provider_runtime.CancelToken { cancel_fd, deadline_ms: 5000 }
     let engine = provider_runtime.managed_engine(paths, token) ?? return .None
@@ -95,7 +95,7 @@ fn purge_inventory(paths: state.Paths, records: Vec<plan.AppliedAppPlan>) -> Opt
 }
 
 fn prepare_purge(paths: state.Paths, mut report: UninstallReport, binary: UninstallStep, profiles: Vec<InstalledProfile>) -> PurgeFiles
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll, state.StateHost, HostSignals, fetch.Native } fails { PurgeRefusal } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, state.StateHost, HostSignals, fetch.Native } fails { PurgeRefusal } {
     let roots = paths.roots
     let env = state.Env.from_process()
     if purge_location(paths) is .Some(reason) { fail reason.clone() }

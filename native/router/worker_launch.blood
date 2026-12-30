@@ -1,0 +1,117 @@
+namespace router
+
+priv fn prepare_worker(mut child: std.sys.IoChild, site: WorkerSite, input: WorkerInput)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Poll, engineapi.UnixConnector,
+        std.sys.Net, std.os.Libc } fails { WorkerError } {
+    child.write_all(std.json.encode(input)) ?? fail .Launch
+    child.close_stdin()
+    // The worker reports only its loopback port (zero for the Unix proxy).
+    let ready = std.bytes.Bytes.new()
+    let until = std.perf.now_ns() + 5_000_000_000
+    loop {
+        let now = std.perf.now_ns()
+        if now >= until || (child.read_stdout_within(mut ready, until - now) ?? 0) == 0 { fail .Launch }
+        if ready.len() > 6 { fail .Launch }
+        if ready.view_of()[ready.len() - 1] == '\n' { break }
+    }
+    let port = std.num.parse_u64((ready.to_str() ?? fail .Launch).trim()) ?? fail .Launch
+    if port > 65535 || (port == 0) != (site.feature == .Proxy) { fail .Launch }
+    let record = WorkerRecord { input: input.clone(), pid: child.pid().to_u64(), port: port.to_u16() }
+    record.verify(site)?
+    if site.feature == .Proxy {
+        let credentials = SessionCredentials { app: input.app.clone(), session: input.session.clone(), token: input.token.clone() }
+        if write_host_proxy_credentials(site.directory(), credentials).is_err() { fail .Delivery }
+    }
+    if atomic_replace("${site.directory()}/worker.json", record.encode(site), 0o600).is_err() { fail .Delivery }
+}
+
+priv fn spawn_worker(site: WorkerSite, input: WorkerInput, exe: str)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Poll, engineapi.UnixConnector,
+        std.sys.Net, std.os.Libc } fails { WorkerError } {
+    let cmd = std.sys.command(exe)
+    cmd.args = [if site.feature == .Proxy { PROXY_COMMAND } else { RELAY_COMMAND }, "--app-id", input.app.clone()]
+    cmd.env = .Some(["PATH=/usr/bin:/bin", "HOME=${std.sys.Env.var("HOME") ?? ""}", "LANDO_TELEMETRY=0"])
+    std.sys.in_dir(mut cmd, input.root)
+    let child = std.sys.spawn_io(cmd, .{
+        stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: false, detached: true,
+    }) ?? fail .Launch
+    if (try prepare_worker(mut child, site, input)) is .Err(error) {
+        child.abort()
+        fail error
+    }
+    if child.detach() is .Err(error) {
+        let std.sys.IoDetachError { child: failed, error: _ } = error
+        failed.abort()
+        fail .Launch
+    }
+}
+
+priv fn worker_token() -> str needs { std.sys.Random } fails { WorkerError } {
+    let .Ok(value) = make_host_proxy_token() else { fail .Launch }
+    value
+}
+
+priv struct WorkerStart {
+    priv provider: str
+    priv upstream: str
+    priv helper: Option<ContainerHelperArtifact>
+    priv mount: Option<WorkerMount>
+}
+
+priv fn install_shim(site: WorkerSite, helper: ContainerHelperArtifact)
+    needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
+    let path = "${site.directory()}/lando"
+    if entry_mode(path)? == .Some(0x8000 | 0o755) &&
+        (try std.sys.Fs.read_regular_bounded_nofollow(path, 67108864)) is .Ok(current) &&
+        sha256_bytes_hex(current.view_of()) == helper.digest { return }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(helper.path, 67108864) ?? fail .Delivery
+    if sha256_bytes_hex(bytes.view_of()) != helper.digest { fail .Delivery }
+    if write_atomic_bytes(path, bytes.view_of(), 0o755).is_err() { fail .Delivery }
+}
+
+priv fn start_one(site: WorkerSite, spec: WorkerStart) -> Option<str>
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Poll, engineapi.UnixConnector,
+        std.sys.Net, std.os.Libc, state.StateHost } fails { WorkerError } {
+    let lock = site.claim()?
+    defer lock.release()
+    let _ = site.prepare(true)?
+    let exe = std.sys.Process.self_path() ?? fail .Launch
+    let stat = std.sys.Fs.stat(exe) ?? fail .Launch
+    let entry = "$exe:${stat.dev}:${stat.inode}:${stat.len}:${stat.modified.ns}:${stat.changed.ns}"
+    let shim = match spec.helper { .Some(helper) => helper.digest.clone(), .None => "" }
+    let configuration: Vec<str> = [site.kind(), site.directory(), site.app.root.clone(),
+        spec.provider.clone(), spec.upstream.clone(), entry, shim, std.json.encode(spec.mount)]
+    let digest = sha256_hex(std.json.encode(configuration))
+    let current = site.read_record()?
+    if current is .Some(record) && record.alive() {
+        record.verify(site)?
+        if record.input.digest == digest && record.input.provider == spec.provider &&
+            owned_mode(site.endpoint()) == .Some(0xc000 | 0o666) {
+            if spec.helper is .Some(helper) {
+                install_shim(site, helper)?
+                let credentials = SessionCredentials {
+                    app: site.app.id.clone(), session: record.input.session.clone(), token: record.input.token.clone(),
+                }
+                if write_host_proxy_credentials(site.directory(), credentials).is_err() { fail .Delivery }
+            }
+            return .None
+        }
+        record.shutdown(site)?
+    }
+    site.clear(.Stop)?
+    if spec.helper is .Some(helper) {
+        if ensure_host_proxy_container_directory(site.directory()).is_err() { fail .Delivery }
+        install_shim(site, helper)?
+    }
+    let input = WorkerInput {
+        app: site.app.id.clone(), root: site.app.root.clone(), provider: spec.provider.clone(), data: site.data.clone(),
+        kind: site.kind(), upstream: spec.upstream.clone(), digest, session: (std.Uuid.v4() ?? fail .Launch).text(),
+        control: worker_token()?, token: if site.feature == .Proxy { worker_token()? } else { "" },
+        mount: spec.mount.clone(),
+    }
+    if (try spawn_worker(site, input, exe)) is .Err(error) {
+        site.clear(.Stop)?
+        fail error
+    }
+    .Some(input.session)
+}

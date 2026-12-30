@@ -17,7 +17,7 @@ fn matches_claim(paths: state.Paths, records: Vec<plan.AppliedAppPlan>, path: st
 }
 
 fn shared_engines(paths: state.Paths, env: state.Env, mut files: PurgeFiles) -> Vec<PurgeEngine>
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost, std.sys.Net, std.sys.Unix, std.sys.Poll, HostSignals }
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost, std.sys.Net, engineapi.UnixConnector, std.sys.Poll, HostSignals }
     fails { PurgeRefusal } {
     let blocked = purge_block("running-apps", "Cannot verify a shared engine. Check the configured Unix socket and retry.")
     let uid = std.os.current_euid() ?? fail blocked
@@ -78,7 +78,7 @@ fn shared_engines(paths: state.Paths, env: state.Env, mut files: PurgeFiles) -> 
 
 fn purge_shared(paths: state.Paths, files: PurgeFiles, mut report: UninstallReport)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, state.StateHost, std.os.Libc,
-        std.sys.Net, std.sys.Unix, std.sys.Poll, HostSignals } fails { PurgeRefusal } {
+        std.sys.Net, engineapi.UnixConnector, std.sys.Poll, HostSignals } fails { PurgeRefusal } {
     let token = provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd(), deadline_ms: 60000 }
     for shared in files.shared {
         let blocked = purge_block("running-apps", "Shared engine cleanup did not finish. Check ownership and retry.")

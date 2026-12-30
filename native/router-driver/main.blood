@@ -86,6 +86,18 @@ fn withdraw_plan(global_root: str, text: str) -> u8 needs { std.sys.Fs, std.sys.
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args()
     if args.is_empty() { return 2 }
+    if router.worker_command(args) {
+        provide { std.sys.Host, std.os.Libc } { return router.run_worker(args) }
+    }
+    if args[0] == "stop-all-workers" && args.len() == 2 {
+        provide { std.sys.Host, std.os.Libc, state.StateHost, engineapi.UnixConnector.Live } {
+            router.stop_all_workers(args[1]) ?? return 5
+            return 0
+        }
+    }
+    if args[0] == "overlay" || args[0] == "start-workers" || args[0] == "stop-workers" || args[0] == "retire-workers" {
+        provide { std.sys.Host, std.os.Libc, state.StateHost, engineapi.UnixConnector.Live } { return overlay_case(args[0]) }
+    }
     if args[0] == "publish" {
         if args.len() < 4 { return 2 }
         let text = match router.read_text_optional(args[3].clone()) {

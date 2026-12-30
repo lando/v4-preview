@@ -1,0 +1,140 @@
+namespace router
+
+// Each direction has one bounded buffer. Stop reading until its peer drains it.
+linear struct RelayEnd {
+    fd: std.os.Fd
+    pending: std.bytes.Bytes
+    registered: bool = true
+}
+
+linear struct RelayPair {
+    id: u64
+    local: RelayEnd
+    upstream: RelayEnd
+}
+
+fn RelayPair.close(move pair: RelayPair) needs { std.sys.Net } {
+    let RelayPair { local, upstream, id: _ } = pair
+    let RelayEnd { fd: client, .. } = local
+    let RelayEnd { fd: agent, .. } = upstream
+    std.sys.Net.close_quiet(move client)
+    std.sys.Net.close_quiet(move agent)
+}
+
+priv fn accept_pair(listener: std.os.Fd, path: str, id: u64) -> RelayPair
+    needs { std.sys.Net, std.sys.Unix } fails { std.sys.IoError } {
+    let local = std.sys.Unix.accept(listener)?
+    errdefer std.sys.Net.close_quiet(move local)
+    let upstream = std.sys.Unix.connect(path)?
+    errdefer std.sys.Net.close_quiet(move upstream)
+    std.sys.Net.set_nonblocking(local, true)?
+    std.sys.Net.set_nonblocking(upstream, true)?
+    RelayPair {
+        id, local: RelayEnd { fd: local, pending: std.bytes.Bytes.new() },
+        upstream: RelayEnd { fd: upstream, pending: std.bytes.Bytes.new() },
+    }
+}
+
+priv fn pump(mut source: RelayEnd, mut target: RelayEnd, event: std.sys.PollEvent) -> bool
+    needs { std.sys.Net } fails { std.sys.IoError } {
+    if event.error { return false }
+    if event.writable && !source.pending.is_empty() {
+        let sent = std.sys.Net.send_from(source.fd, source.pending, 0)?
+        source.pending.consume(sent)
+    }
+    if event.readable && target.pending.is_empty() {
+        return std.sys.Net.recv_upto(source.fd, mut target.pending, 16384)? != 0
+    }
+    !event.hangup
+}
+
+priv fn watch_end(mut poll: std.sys.Poller, mut pair: RelayPair, local: bool)
+    needs { std.sys.Poll } fails { std.sys.IoError } {
+    let read = if local { pair.upstream.pending.is_empty() } else { pair.local.pending.is_empty() }
+    let write = if local { !pair.local.pending.is_empty() } else { !pair.upstream.pending.is_empty() }
+    let interest = std.sys.Interest.empty()
+    if read { interest = interest.with(.Readable) }
+    if write { interest = interest.with(.Writable) }
+    let fd = if local { pair.local.fd.borrow().raw_fd() } else { pair.upstream.fd.borrow().raw_fd() }
+    let token = if local { pair.id } else { pair.id + 1 }
+    let registered = if local { pair.local.registered } else { pair.upstream.registered }
+    if interest.is_empty() {
+        if registered { std.sys.Poll.deregister(mut poll, fd)? }
+    } else if registered {
+        std.sys.Poll.modify(mut poll, fd, .{ raw: token }, interest)?
+    } else {
+        std.sys.Poll.register(mut poll, fd, .{ raw: token }, interest)?
+    }
+    if local { pair.local.registered = !interest.is_empty() } else { pair.upstream.registered = !interest.is_empty() }
+}
+
+priv fn relay_event(mut poll: std.sys.Poller, mut pair: RelayPair, event: std.sys.PollEvent) -> bool
+    needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let keep = if event.token.raw == pair.id {
+        pump(mut pair.local, mut pair.upstream, event)?
+    } else {
+        pump(mut pair.upstream, mut pair.local, event)?
+    }
+    if keep {
+        watch_end(mut poll, mut pair, true)?
+        watch_end(mut poll, mut pair, false)?
+    }
+    keep
+}
+
+priv fn identify_relay(listener: std.os.Fd, record: WorkerRecord)
+    needs { std.sys.Net, std.sys.Poll } {
+    let client = std.sys.Net.accept(listener) ?? return
+    defer std.sys.Net.close_quiet(move client)
+    let supplied = control_line(client, record.input.control.len() + 1) ?? return
+    if constant_time_equal(supplied, record.input.control) {
+        std.sys.Net.send(client, "${record.identity()}\n") ?? ()
+    }
+}
+
+priv fn serve_relay(listener: std.os.Fd, input: WorkerInput)
+    needs { std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.Unix, std.sys.Stdio } fails { std.sys.IoError } {
+    let control = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move control)
+    let record = WorkerRecord {
+        input: input.clone(), pid: std.sys.Process.pid().to_u64(), port: std.sys.Net.local_port(control)?,
+    }
+    let poll = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut poll) ?? ()
+    let read = std.sys.Interest.of(.Readable)
+    std.sys.Poll.register_fd(mut poll, listener.borrow(), .{ raw: 0 }, read)?
+    std.sys.Poll.register_fd(mut poll, control.borrow(), .{ raw: 1 }, read)?
+    let pairs = Vec.new_linear<RelayPair>()
+    defer pairs.drain_with { move pair => pair.close() }
+    let next = 2u64
+    let events: Vec<std.sys.PollEvent> = []
+    std.sys.Stdio.write_out_no_sigpipe("${record.port}\n")?
+    loop {
+        let count = std.sys.Poll.wait(mut poll, mut events, .None)?
+        for i in 0..count {
+            let event = events[i]
+            if event.token.raw == 1 {
+                identify_relay(control, record)
+            } else if event.token.raw == 0 {
+                if pairs.len_linear() >= 128 {
+                    std.sys.Net.close_quiet(std.sys.Unix.accept(listener)?)
+                    continue
+                }
+                let pair = accept_pair(listener, input.upstream, next) ?? continue
+                next += 2
+                if (try std.sys.Poll.register_fd(mut poll, pair.local.fd.borrow(), .{ raw: pair.id }, read)).is_err() ||
+                    (try std.sys.Poll.register_fd(mut poll, pair.upstream.fd.borrow(), .{ raw: pair.id + 1 }, read)).is_err() {
+                    pair.close()
+                } else { pairs.push_linear(move pair) }
+            } else {
+                for j in 0..pairs.len_linear() {
+                    if pairs.view_linear()[j].id != (event.token.raw & ~1u64) { continue }
+                    let pair = pairs.swap_remove(j) ?? break
+                    if relay_event(mut poll, mut pair, event) ?? false { pairs.push_linear(move pair) }
+                    else { pair.close() }
+                    break
+                }
+            }
+        }
+    }
+}

@@ -27,40 +27,9 @@ fn has_build_context(config: ServiceConfig) -> bool {
     }
 }
 
-fn target_depth(target: str) -> u64 {
-    let depth = 0u64
-    for part in target.split("/") {
-        if !part.is_empty() { depth += 1 }
-    }
-    depth
-}
-
-fn mount_target(mount: plan.MountPlan) -> str {
-    match mount {
-        .Bind { value } => value.target.clone(),
-        .Volume { value } => value.target.clone(),
-        .Tmpfs { value } => value.target.clone(),
-        .Inline { value } => value.target.clone(),
-    }
-}
-
-fn order_mounts(mounts: Vec<plan.MountPlan>) -> Vec<plan.MountPlan> {
-    let out = mounts.clone()
-    out.sort_by { left, right =>
-        let dl = target_depth(mount_target(left))
-        let dr = target_depth(mount_target(right))
-        if dl < dr { .Less } else if dl > dr { .Greater } else {
-            let tl = mount_target(left)
-            let tr = mount_target(right)
-            if tl < tr { .Less } else if tl > tr { .Greater } else { .Equal }
-        }
-    }
-    out
-}
-
 fn has_mount_target(mounts: Vec<plan.MountPlan>, target: str) -> bool {
     for mount in mounts {
-        if mount_target(mount) == target { return true }
+        if plan.mount_target(mount) == target { return true }
     }
     false
 }

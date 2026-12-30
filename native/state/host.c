@@ -12,6 +12,7 @@
 int64_t lando_state_fd_owner_v1(int32_t fd) { (void)fd; return 0; }
 int64_t lando_state_consent_owner_v1(int32_t fd) { (void)fd; return -1; }
 int64_t lando_state_consent_mode_v1(int32_t fd) { (void)fd; return -1; }
+int64_t lando_state_managed_mode_v1(int32_t fd, uint32_t mode) { (void)fd; (void)mode; return -1; }
 int64_t lando_state_account_v1(unsigned char *out, size_t cap) { (void)out; (void)cap; return -1; }
 #else
 #include <pwd.h>
@@ -29,6 +30,9 @@ int64_t lando_state_consent_owner_v1(int32_t fd) {
 }
 int64_t lando_state_consent_mode_v1(int32_t fd) {
     return fchmod(fd, 0600);
+}
+int64_t lando_state_managed_mode_v1(int32_t fd, uint32_t mode) {
+    return fchmod(fd, mode);
 }
 // The system's record of the current user as "name\0home\0uid\0gid", or -1.
 int64_t lando_state_account_v1(unsigned char *out, size_t cap) {

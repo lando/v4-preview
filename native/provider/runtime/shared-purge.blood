@@ -46,7 +46,7 @@ fn ResourceKind.path(kind: ResourceKind, id: str) -> str {
 }
 
 fn scoped_rows(engine: CheckedEngine, kind: ResourceKind, token: CancelToken) -> Vec<std.json.Value>
-    needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll } fails { Failure } {
+    needs { std.sys.Fs, std.sys.Net, engineapi.UnixConnector, std.sys.Poll } fails { Failure } {
     match kind {
         .Container => inventory_rows(engine, token, "/containers/json?all=true")?,
         .Network => inventory_rows(engine, token, "/networks")?,
@@ -65,7 +65,7 @@ fn scoped_rows(engine: CheckedEngine, kind: ResourceKind, token: CancelToken) ->
 // A data-root label selects a candidate, not permission to delete it.
 // Inspect by immutable ID (or volume name plus instance), never an ID prefix.
 fn inspect_scoped(client: Client, kind: ResourceKind, id: str, control: engineapi.Control) -> Option<ScopedInspection>
-    needs { std.sys.Net, std.sys.Unix, std.sys.Poll } fails { Failure } {
+    needs { std.sys.Net, engineapi.UnixConnector, std.sys.Poll } fails { Failure } {
     let invalid = invalid_record("uninstall.ownership")
     let suffix = if kind is .Container | .Image { "/json" } else { "" }
     let response = get(client, "${kind.path(id)}$suffix", control, "uninstall.inspect")?
@@ -111,7 +111,7 @@ fn inspect_scoped(client: Client, kind: ResourceKind, id: str, control: engineap
 // Applied-plan destroy uses the same approval as the residual sweep. In
 // particular a volume recreated at the approved name is not the same volume.
 fn check_purge_scope(client: Client, kind: ResourceKind, id: str, control: engineapi.Control)
-    needs { std.sys.Net, std.sys.Unix, std.sys.Poll } fails { Failure } {
+    needs { std.sys.Net, engineapi.UnixConnector, std.sys.Poll } fails { Failure } {
     let .Some(scope) = client.purge_scope else { return }
     let fresh = inspect_scoped(client, kind, id, control)? ?? fail invalid_record("uninstall.changed")
     if fresh.attached || !scope.contains(fresh.item) { fail invalid_record("uninstall.changed") }
@@ -141,8 +141,8 @@ fn coherent_resource(kind: ResourceKind, name: str, labels: Map<str, str>) -> bo
 }
 
 pub fn open_shared(move runtime: Runtime, token: CancelToken) -> ScopedSweep
-    needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll } fails { Failure } {
-    let peer = engineapi.unix_peer(runtime.socket) ?? fail invalid_record("uninstall.socket")
+    needs { std.sys.Fs, std.sys.Net, engineapi.UnixConnector, std.sys.Poll } fails { Failure } {
+    let peer = engineapi.unix_peer(runtime.socket, control_of(token)) ?? fail invalid_record("uninstall.socket")
     let engine = open_engine(move runtime, .None, token)?
     engine.client.shared_peer = .Some(peer)
     let sweep = inspect_shared(engine, token)?
@@ -151,7 +151,7 @@ pub fn open_shared(move runtime: Runtime, token: CancelToken) -> ScopedSweep
 }
 
 fn inspect_shared(engine: CheckedEngine, token: CancelToken) -> ScopedSweep
-    needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll } fails { Failure } {
+    needs { std.sys.Fs, std.sys.Net, engineapi.UnixConnector, std.sys.Poll } fails { Failure } {
     let runtime = engine.client.runtime
     if engine.client.managed.is_some() || runtime.data_root.is_empty() { fail invalid_record("uninstall.shared") }
     let resources = Vec.new<ScopedResource>()
@@ -184,7 +184,7 @@ fn inspect_shared(engine: CheckedEngine, token: CancelToken) -> ScopedSweep
 }
 
 pub fn sweep_shared(sweep: ScopedSweep, token: CancelToken, destroyed: bool) -> SweepReceipt
-    needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll } {
+    needs { std.sys.Fs, std.sys.Net, engineapi.UnixConnector, std.sys.Poll } {
     let receipt = SweepReceipt {}
     let .Ok(remaining) = try inspect_shared(sweep.engine, token) else {
         receipt.failed.push("Cannot verify the engine inventory after app cleanup")
@@ -230,7 +230,7 @@ pub fn sweep_shared(sweep: ScopedSweep, token: CancelToken, destroyed: bool) -> 
 enum Removal { Removed, Absent, Attached }
 
 fn remove_scoped(engine: CheckedEngine, item: ScopedResource, token: CancelToken) -> Removal
-    needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll } fails { Failure } {
+    needs { std.sys.Fs, std.sys.Net, engineapi.UnixConnector, std.sys.Poll } fails { Failure } {
     let kind = item.kind
     let id = item.id
     let control = control_of(token)

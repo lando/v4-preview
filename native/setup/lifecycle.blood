@@ -174,7 +174,7 @@ fn is_service_pid(paths: state.Paths, pid: u32, uid: u64) -> bool needs { std.sy
 }
 
 fn ping_socket_until(paths: state.Paths, deadline_ms: u64) -> bool
-    needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let endpoint = engineapi.Endpoint.Unix { path: paths.provider_socket_path.clone() }
     let control = engineapi.Control { deadline_ms }
     let request = engineapi.Request { method: .Get, path: "/v6.0.0/libpod/_ping", control }
@@ -184,12 +184,12 @@ fn ping_socket_until(paths: state.Paths, deadline_ms: u64) -> bool
     }
 }
 
-fn ping_socket(paths: state.Paths) -> bool needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+fn ping_socket(paths: state.Paths) -> bool needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     ping_socket_until(paths, 1500)
 }
 
 fn container_inventory(paths: state.Paths) -> Option<Inventory>
-    needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let endpoint = engineapi.Endpoint.Unix { path: paths.provider_socket_path.clone() }
     let control = engineapi.Control { deadline_ms: 10000 }
     let request = engineapi.Request { method: .Get, path: "/v6.0.0/libpod/containers/json?all=true", control }
@@ -215,12 +215,12 @@ fn container_inventory(paths: state.Paths) -> Option<Inventory>
 }
 
 fn count_running_containers(paths: state.Paths) -> Option<u64>
-    needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     match container_inventory(paths) { .Some(value) => .Some(value.running), .None => .None }
 }
 
 fn require_runtime_quiescent_for_replacement(paths: state.Paths) -> Result<(), Failure>
-    needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     match container_inventory(paths) {
         .Some(value) if value.running == 0 => .Ok(()),
         .Some(value) => .Err(unavailable(
@@ -568,7 +568,7 @@ fn cleanup_launch_files(paths: state.Paths) needs { std.sys.Fs, state.StateHost 
 }
 
 fn wait_for_readiness(paths: state.Paths, pid: u32, private_dir: str, uid: u64, log_path: str) -> Result<(), Failure>
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    needs { std.sys.Fs, std.sys.Clock, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let started = std.sys.Clock.now()
     let budget_ns = 45_000_000_000u64
     loop {
@@ -596,10 +596,11 @@ fn wait_for_readiness(paths: state.Paths, pid: u32, private_dir: str, uid: u64, 
 pub struct Launched {
     pub pid: u32
     pub container_cgroups: str
+    pub engine: Option<provider_runtime.LaunchedManagedEngine>
 }
 
 fn launch_runtime(paths: state.Paths, private_dir: str, uid: u64, bundle_version: str) -> Result<Launched, Failure>
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost } {
     ensure_runtime_layout(paths.clone())?
     let host_path = host_value("PATH")
@@ -672,6 +673,10 @@ fn launch_runtime(paths: state.Paths, private_dir: str, uid: u64, bundle_version
         },
     }
     let pid32 = pid
+    let process: Option<provider_runtime.ManagedLaunchProcess> = match try provider_runtime.capture_managed_launch(pid32) {
+        .Ok(value) => .Some(value),
+        .Err(_) => .None,
+    }
     match record_launch(paths.clone(), pid32, private_dir.clone(), host_path, bundle_version.clone()) {
         .Ok(_) => {},
         .Err(failure) => {
@@ -704,11 +709,17 @@ fn launch_runtime(paths: state.Paths, private_dir: str, uid: u64, bundle_version
             return .Err(failure)
         },
     }
-    .Ok(Launched { pid: pid32, container_cgroups: placement })
+    let engine: Option<provider_runtime.LaunchedManagedEngine> = if process is .Some(expected) {
+        match try provider_runtime.observe_launched_engine(paths, expected) {
+            .Ok(value) => .Some(value),
+            .Err(_) => .None,
+        }
+    } else { .None }
+    .Ok(Launched { pid: pid32, container_cgroups: placement, engine })
 }
 
 fn inspect_healthy(paths: state.Paths, private_dir: str, host_path: str, uid: u64, expected_version: str) -> Option<u32>
-    needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     if !ping_socket(paths.clone()) { return .None }
     let .Some(pid) = recorded_pid(paths.clone()) else { return .None }
     if !runtime_is_owned(paths, pid, private_dir, uid, host_path, expected_version) { return .None }
@@ -729,7 +740,7 @@ fn adopt_healthy_generation(paths: state.Paths) -> Result<bool, Failure>
 }
 
 fn needs_delegated_relaunch(paths: state.Paths, pid: u32, uid: u64) -> bool
-    needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.os.Libc } {
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc } {
     let .Some(_) = delegated_scope_base(uid) else { return false }
     if recorded_cgroups(paths.clone(), pid) == .Some("delegated") { return false }
     count_running_containers(paths) == .Some(0)
@@ -806,7 +817,7 @@ fn terminate_managed_pause(private_dir: str, uid: u64) -> bool needs { std.sys.F
 }
 
 fn teardown_runtime(paths: state.Paths, private_dir: str, uid: u64) -> Result<ShutdownResult, Failure>
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.os.Libc, state.StateHost } {
     let .Some(recorded) = recorded_pid(paths.clone()) else {
         return .Ok(ShutdownResult { state: "idle", pid: .None, quiescent: false, running_containers: .None, warning: .None })

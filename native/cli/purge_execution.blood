@@ -57,7 +57,7 @@ priv fn checked_runtime(paths: state.Paths, files: PurgeFiles, stopped: bool) ->
 }
 
 priv fn purge_runtime(paths: state.Paths, mut files: PurgeFiles)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.os.Libc, state.StateHost, HostSignals } fails { PurgeRefusal } {
     let blocked = purge_block("runtime-service", "Could not safely stop and retire the managed runtime. Check its state and retry.")
     let .Ok(_) = setup.purge_runtime(paths, files.live,
@@ -111,7 +111,7 @@ priv fn purge_runtime(paths: state.Paths, mut files: PurgeFiles)
 }
 
 fn execute_purge(paths: state.Paths, mut files: PurgeFiles, mut report: UninstallReport)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.os.Libc, state.StateHost, HostSignals } fails { PurgeRefusal } {
     if files.source_lock is .Some(item) {
         let busy = purge_block("caches", "Source acquisition is busy or the publisher lock changed. Retry after all leases end.")
@@ -130,7 +130,7 @@ fn execute_purge(paths: state.Paths, mut files: PurgeFiles, mut report: Uninstal
 }
 
 priv fn execute_approved(paths: state.Paths, mut files: PurgeFiles, mut report: UninstallReport)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.os.Libc, state.StateHost, HostSignals } fails { PurgeRefusal } {
     // A publisher may have completed between inspection and lock acquisition.
     // Directory ctime also catches new entries that were not in our snapshot.

@@ -87,26 +87,7 @@ fn artifact_json(artifact: Option<plan.Artifact>) -> str {
             }
             cj_obj(mut pairs)
         },
-        .Some(.Build { value }) => {
-            let pairs = Vec.new<(str, str)>()
-            pairs.push(("kind", cj_str("build")))
-            pairs.push(("context", cj_str(value.context)))
-            match value.content_hash {
-                .Some(hash) => pairs.push(("contentHash", cj_str(hash))),
-                .None => {},
-            }
-            match value.target {
-                .Some(target) => pairs.push(("target", cj_str(target))),
-                .None => {},
-            }
-            cj_obj(mut pairs)
-        },
-        .Some(.InlineBuild { value }) => {
-            let pairs = Vec.new<(str, str)>()
-            pairs.push(("kind", cj_str("inlineBuild")))
-            pairs.push(("context", cj_str(value.context)))
-            cj_obj(mut pairs)
-        },
+        .Some(value) => canonical_json_value(std.json.Value.parse(plan.encode_artifact(value)) ?? .Null),
     }
 }
 
@@ -131,14 +112,15 @@ fn artifact_provenance(service: plan.ServicePlan) -> str {
     identity
 }
 
-fn with_realized_artifact(service: plan.ServicePlan, artifact: plan.ArtifactRef) -> plan.ServicePlan fails { Failure } {
+fn with_realized_artifact(service: plan.ServicePlan, artifact: plan.ArtifactRef, context_digest: Option<str>) -> plan.ServicePlan fails { Failure } {
     let realized = service.clone()
     realized.artifact = .Some(.Ref { value: artifact.clone() })
-    let retained = json_object([
+    let fields: Vec<(str, str)> = [
         ("source", q(artifact_provenance(service))),
         ("realized", q(artifact_input_identity(realized))),
-    ])
-    let parsed = parse_json(retained) ?? fail Failure.InvalidJson { operation: "artifact.identity" }
+    ]
+    if context_digest is .Some(digest) { fields.push(("contextDigest", q(digest))) }
+    let parsed = parse_json(json_object(fields)) ?? fail Failure.InvalidJson { operation: "artifact.identity" }
     realized.extensions.insert("@lando/container-runtime/create-artifact", parsed.clone())
     realized
 }
@@ -400,6 +382,9 @@ struct CreateIdentity {
 
 fn create_identity(plan: plan.AppPlanBase, service: plan.ServicePlan)
     -> CreateIdentity needs { std.sys.Fs } fails { Failure } {
+    if !(service.artifact is .Some(.Ref { .. })) {
+        fail Failure.Unsupported { feature: "unrealized artifact create identity" }
+    }
     let labels = create_labels(plan, service)?
     let fingerprint = "v5:${sha256_hex(create_projection_json(plan, service, labels)?)}"
     put(mut labels, CREATE_CONFIG_LABEL, fingerprint)
@@ -409,9 +394,6 @@ fn create_identity(plan: plan.AppPlanBase, service: plan.ServicePlan)
 fn validate_create_identity(service: plan.ServicePlan) fails { Failure } {
     if service.environment.len() != env_of_service(service).len() {
         fail Failure.InvalidPlan { message: "Service ${service.name} has unresolved environment values.".clone() }
-    }
-    if service.artifact.is_none() || !(service.artifact is .Some(.Ref { .. })) {
-        fail Failure.Unsupported { feature: "unrealized artifact create identity" }
     }
     if service.parked.is_some() || service.dotenv.is_some() || service.readiness.is_some() ||
         service.secret_files.is_some() || service.extensions.contains("@lando/core/build-prepare") {

@@ -1,9 +1,9 @@
 Package {
     name: "planner"
     version: "0.1.0"
-    caps: [.Fs, .Env]
+    caps: [.Fs, .Env, .Clock, .Process]
     deps: [
-        Dep { name: "landofile", caps: [.Fs, .Env] }
+        Dep { name: "landofile", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
         Dep { name: "config", caps: [] }
         Dep { name: "plan", caps: [] }
     ]
