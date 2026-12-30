@@ -57,9 +57,12 @@ fn web_view(request: Request, command: str) -> WebView
             (plan.applied_record(project.plan, .None), placement)
         },
     }
-    let engine = connect_engine(provider_runtime.EngineSelection {
+    let engine = match reach_engine(provider_runtime.EngineSelection {
         paths: paths.clone(), core_version: request.version.clone(), placement,
-    }, request.cancel)?
+    }, request.cancel)? {
+        .Engine(value) => value,
+        .Down(observed) => fail unreachable_container(observed, first_container(record, [])),
+    }
     let runs = observe_app(engine, record.id, record_root(record), request.cancel)?
     let enabled = !(record.router is .Some(policy) && !policy.enabled)
     let serving = enabled && !record.routes.is_empty() && global_services_up(paths, request.version, request.cancel)?.contains(TRAEFIK)

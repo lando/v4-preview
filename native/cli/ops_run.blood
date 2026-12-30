@@ -329,6 +329,7 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
     let extra = Vec.new<ui.Detail>()
     let steps = Vec.new<str>()
     for field in fields {
+        if error is .Web(_) && field.0 == "app" { continue }
         if error is .ConnectUnavailable { .. } && field.0 == "operation" {
             extra.push(ui.Detail { key: "cause", value: "ContainerTransportError" })
             extra.push(ui.Detail { key: "kind", value: "connect" })
@@ -339,7 +340,12 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
                 extra.push(ui.Detail { key: "cause", value: json_text(.Some(field.1.clone()), "_tag") })
                 extra.push(ui.Detail { key: "kind", value: json_text(.Some(field.1.clone()), "kind") })
             },
-            .List(items) => for i in 0..items.len() { if field.0 == "steps" && items[i] is .Str(step) { steps.push(step.clone()) } },
+            .List(items) => {
+                let names = Vec.new<str>()
+                for i in 0..items.len() { if items[i] is .Str(name) { names.push(name.clone()) } }
+                if field.0 == "steps" { steps = names }
+                else if field.0 == "installOptions" { extra.push(ui.Detail { key: field.0.clone(), value: std.text.join(names, ", ") }) }
+            },
             _ => {},
         }
     }
