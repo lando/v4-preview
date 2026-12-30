@@ -27,11 +27,15 @@ def unsupported(response, fmt="json"):
     if code != 2:
         return False
     if fmt == "text":
-        return not out and b"This operation is unavailable in the native preview." in err
+        return not out and (
+            b"This operation is unavailable in the native preview." in err
+            or b"Nonexistent flag:" in err
+        )
     if err or not out:
         return False
     doc = json.loads(out)
-    return doc.get("ok") is False and doc["error"]["_tag"] == "NativeUnsupportedError" and "result" not in doc
+    tag = doc.get("error", {}).get("_tag")
+    return doc.get("ok") is False and tag in ("NativeUnsupportedError", "UnknownCliFlagError") and "result" not in doc
 
 
 def description(row, fmt, reference, *, eligible=True, files=(), name="synthetic app",

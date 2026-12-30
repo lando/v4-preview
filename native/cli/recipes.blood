@@ -127,7 +127,7 @@ fn recipes(id: str, inv: Invocation) -> support.Response needs { EnvironmentName
             return stock_description(row, inv)
         }
     }
-    unsupported(inv)
+    not_implemented(id, inv)
 }
 
 test "recipe projections follow requested order and never imply readiness" {
