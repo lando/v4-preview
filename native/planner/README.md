@@ -18,7 +18,7 @@ pub fn plan_app(loaded: landofile.LoadScoped, move facts: HostFacts, move config
 
 ## Service family author guide
 
-Settled core shape (php/data CORE is in the trunk): `ServiceDraft` carries `planned_port: Option<plan.Port>`, `readiness`/`readiness_source`, `log_sources: Vec<LogSource>`, `certs`, build-step `user`/`acquisitions`/`depends_on`/`build_key_inputs`, tooling `user`/`dir`/`env`, `normalized_environment`, and `generated_certificate_port`. `assemble_plan` first resolves the services without the settings that read another service, takes the ports, credentials and URLs from that, writes those settings into the document and resolves again. Then come `declare_app_endpoints`, then routes (HTTPS backends get mkcert TLS + internal alias), then app features, then `finalize_service`. Families register in `builtin_families` only and must not edit `assemble_plan`, `draft`, `finalize`, `finalize_helpers`, or `plan_input`.
+Settled core shape (php/data CORE is in the trunk): `ServiceDraft` carries `planned_port: Option<plan.Port>`, `readiness`/`readiness_source`, `log_sources: Vec<LogSource>`, `certs`, build-step `user`/`acquisitions`/`depends_on`/`build_key_inputs`, tooling `user`/`dir`/`env`, `normalized_environment`, and `generated_certificate_port`. `assemble_plan` first fills in the settings that read another service, in the order services read each other: it resolves the services without the settings still open, takes the ports, credentials and URLs from that, and writes the next group of settings into the document. Then it resolves every service. Then come `declare_app_endpoints`, then routes (HTTPS backends get mkcert TLS + internal alias), then app features, then `finalize_service`. Families register in `builtin_families` only and must not edit `assemble_plan`, `draft`, `finalize`, `finalize_helpers`, or `plan_input`.
 
 A service family is one file plus one registration entry. Do not edit the draft, shared features or app assembly to add a family.
 
@@ -76,6 +76,9 @@ A proxy or CA certificate from Lando's own config or environment is not an input
 ```sh
 # Build the standalone planner oracle binary (typed plan package included)
 ../planner/build-tool.sh /tmp/plan-tool
+
+# Load and plan every documented Landofile and compare the stored reference plans (test.sh runs this)
+python3 acceptance/oracle/plans.py check /tmp/plan-tool
 
 # Compare the bundled recipes and the local fixtures with their reference plans
 python3 oracle/compare.py /tmp/plan-tool

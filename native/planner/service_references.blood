@@ -56,7 +56,8 @@ fn is_settled(resolved: std.json.Value, site: landofile.Site, words: Vec<str>) -
     value_at(resolved, site.destination) is .Some(.Str { value: text }) && !text.contains("{{")
 }
 
-pub fn check_service_references(document: Document, resolved: std.json.Value, pending: Vec<landofile.Site>) -> std.Result<(), Issue> {
+// The services in the order they settle: each group reads only earlier ones.
+fn settling_order(document: Document, resolved: std.json.Value, pending: Vec<landofile.Site>) -> std.Result<Vec<Vec<str>>, Issue> {
     let reads = Map.new<str, Vec<str>>()
     for site in pending {
         let .Key(root) = site.destination[0] else { continue }
@@ -80,6 +81,7 @@ pub fn check_service_references(document: Document, resolved: std.json.Value, pe
         }
         reads.insert(words[1].clone(), found)
     }
+    let order: Vec<Vec<str>> = []
     let settled = Set.new<str>()
     let waiting = document.services.keys()
     while !waiting.is_empty() {
@@ -91,10 +93,12 @@ pub fn check_service_references(document: Document, resolved: std.json.Value, pe
                 remediation: "Break the service connection reference cycle.",
             })
         }
-        for name in waiting { if !blocked.contains(name) { settled.insert(name.clone()) } }
+        let ready = waiting.filter { name => !blocked.contains(name) }
+        for name in ready { settled.insert(name.clone()) }
+        order.push(ready)
         waiting = blocked
     }
-    .Ok(())
+    .Ok(order)
 }
 
 // `{{ service.port }}` needs a port the service type or the author named.

@@ -454,11 +454,11 @@ pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move con
     let resolved = identity_scoped(loaded)?
     let document = typed_document(loaded.entry_file, resolved)?
     validate_claims(resolved, document)?
-    check_service_references(document, resolved, loaded.pending)?
+    let order = settling_order(document, resolved, loaded.pending)?
     let ctx = planner_context(document, loaded, move host, move config, router_enabled(resolved))
     check_configs(ctx, document)?
     check_secrets(document)?
-    resolved = settle_service_settings(ctx, resolved, document, loaded.pending)?
+    resolved = settle_service_settings(ctx, resolved, document, loaded.pending, order)?
     document = typed_document(loaded.entry_file, resolved)?
     let origins = authored_origins(loaded.origins)
     let resolved_at = match parse_resolved_at(ctx.resolved_at.clone()) {

@@ -45,7 +45,7 @@ def diff_paths(expected, actual, diffs, path="", show=8):
     elif expected != actual:
         diffs.append(path)
 
-def project_files(root, document=None):
+def project_files(root, document=None, home=HOST["home"]):
     files = {}
     services = list((document or {}).get("services", {}).values())
     config = [os.path.normpath(path) for service in services for path in (service.get("configFiles") or {}).values() if path]
@@ -60,7 +60,7 @@ def project_files(root, document=None):
     # Planning reads each file a top-level config names, wherever it is.
     for entry in ((document or {}).get("configs") or {}).values():
         if entry.get("file"):
-            path = os.path.normpath(Path(root) / re.sub(r"^~(?=/|$)", HOST["home"], entry["file"]))
+            path = os.path.normpath(Path(root) / re.sub(r"^~(?=/|$)", str(home), entry["file"]))
             files[os.path.relpath(path, root) if path.startswith(f"{root}/") else path] = {"present": os.path.isfile(path)}
     for name in config:
         for directory, folders, names in os.walk(Path(root) / name):
@@ -76,11 +76,13 @@ def project_files(root, document=None):
     return files
 
 def corpus_input(recipe, document, root):
+    # The reference ran with HOME beside its apps.
+    home = root.parents[1] / "home"
     return {
-        "document": document, "host": HOST, "appRoot": str(root),
+        "document": document, "host": HOST | {"env_home": str(home)}, "appRoot": str(root),
         "dataRoot": str(ORACLE / "recipes" / "home" / ".local" / "share" / "lando"),
         "dataName": document.get("name", recipe), "resolvedAt": FIXED_TIME,
-        "source": str(root / ".lando.yml"), "files": project_files(root, document),
+        "source": str(root / ".lando.yml"), "files": project_files(root, document, home),
     }
 
 def fixture_input(fixture):
@@ -89,8 +91,9 @@ def fixture_input(fixture):
     captured["loadRoot"] = str(HERE / "fixtures" / "apps" / fixture.name)
     return captured
 
-def run_planner(payload):
-    run = subprocess.run([str(BINARY)], input=json.dumps({"plan": payload}).encode(),
+def run_planner(payload, env=None):
+    env = env or {"HOME": payload["host"].get("env_home", HOST["home"]), "PATH": os.environ["PATH"]}
+    run = subprocess.run([str(BINARY)], input=json.dumps({"plan": payload}).encode(), env=env,
                          capture_output=True, timeout=120)
     return run.returncode, run.stdout.decode(), run.stderr.decode().strip()
 

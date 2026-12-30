@@ -8,7 +8,9 @@ pub struct HostFacts {
     pub user: str,
     pub uid: str,
     pub gid: str,
+    // The account's home. `$HOME` can name another one, and `~` follows it.
     pub home: str,
+    pub env_home: Option<str> = .None,
     pub arch: str = "",
 }
 

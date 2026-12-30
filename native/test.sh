@@ -7,6 +7,8 @@ BLOOD_NO_VERDICT_CACHE=1 .local/blood/blood --frozen test --release
 python3 -B engineapi/test.py
 .local/blood/blood --frozen build landofile_cli.main --release -o dist/landofile
 python3 -B acceptance/oracle/corpus.py check dist/landofile
+.local/blood/blood --frozen build planner_cli.main --release -o dist/planner
+python3 -B acceptance/oracle/plans.py check dist/planner
 python3 -B -m fetch.test
 python3 -B -m unittest acquire.test acquire.test_npm acquire.test_git
 python3 -B acceptance/oracle/cli.py check dist/lando
