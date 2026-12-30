@@ -37,8 +37,12 @@ fn prepare_command(id: str, mut inv: Invocation) -> Option<support.Response>
     if id == "meta:doctor" { return .None }
     let .Some(spec) = load_spec(id) else { return .None }
     let input = parse_command(spec, inv.rest)
-    if command_flags(id, input, inv) is .Some(error) { return .Some(error) }
+    let family = config_family(id, inv)
+    if family is .Some(call) {
+        if command_flags(call.spec.id, call.input, inv) is .Some(error) { return .Some(error) }
+    } else if command_flags(id, input, inv) is .Some(error) { return .Some(error) }
     if inv.help || inv.version || inv.json_list || !format_allowed(spec, inv.format) { return .None }
+    if family is .Some(call) && config_family_error(call, inv) is .Some(error) { return .Some(error) }
     if validate_catalog_input(spec, input, inv) is .Some(error) { return .Some(error) }
     prepare_project(spec, input, mut inv)
 }
@@ -88,7 +92,7 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
         let flag = inv.rest[0]
         if unknown_log_flag(flag) { return flag_error(id, flag, inv) }
     }
-    if !id.is_empty() && !inv.rest.contains("--preview") {
+    if !id.is_empty() && !(id.starts_with("meta:recipes:") && inv.rest.contains("--preview")) {
         if prepare_command(id, mut inv) is .Some(error) { return error }
     }
     if id.starts_with("app:worktree:") {
@@ -185,7 +189,7 @@ fn command_needs_in_use(id: str, inv: Invocation) -> bool {
     if (spec.in_use_lock ?? (if spec.cold { "skip" } else { "shared" })) == "skip" { return false }
     // Lock admission must use the same option grammar as package dispatch.
     if id.starts_with("plugin:") { return (try plugin_options(id, inv.rest)).is_ok() }
-    let parsed = parse_command(spec, inv.rest)
+    let parsed = command_input(spec, inv)
     if !parsed.error.is_empty() { return false }
     if id == "meta:update" && parsed.values("only") != ["plugins"] { return false }
     if input_rejected_before_lifecycle(spec, parsed) { return false }

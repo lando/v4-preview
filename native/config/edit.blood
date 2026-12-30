@@ -189,7 +189,7 @@ priv fn EditSyntax.aliases(s: EditSyntax, scope: yaml.NodeId, target: yaml.NodeI
         let selector = if map {
             let field = s.tree.as_str(key) ?? fail .Syntax
             if field == "<<" { fail .Reference }
-            edit_key_path(path, field)
+            key_path(path, field)
         } else { "$path[$index]" }
         s.aliases(value, target, selector, mut found)?
         index += 1

@@ -95,7 +95,7 @@ fn publish_database_stage(stage: DatabaseStage, snapshot: str)
 }
 
 fn clear_database_publication(catalog: state.OwnedDir, directory: str, filename: str)
-    needs { std.sys.Fs } fails { Failure } {
+    needs { std.sys.Fs, state.StateHost } fails { Failure } {
     state.remove_file(catalog, filename) catch { error => fail database_journal_error(error) }
     std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(directory)) ??
         fail stage_refused("Could not durably settle the database publication.")

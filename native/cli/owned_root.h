@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 #include <sys/vfs.h>
 #include <unistd.h>
+#include "../state/private_write.h"
 
 static inline int lando_local_storage(int fd) {
     struct statfs fs;
@@ -25,6 +26,12 @@ static inline int lando_system_tmp(int fd, const struct stat *entry,
     struct statfs fs;
     return entry->st_uid == anchor_owner && anchor_owner != owner &&
            !fstatfs(fd, &fs) && fs.f_type == TMPFS_MAGIC;
+}
+
+/* Another account must not be able to replace this entry. */
+static inline int lando_owner_writes(const struct stat *entry) {
+    return lando_state_write_access_v1(entry->st_mode, entry->st_gid, entry->st_uid, entry->st_uid) ==
+           LANDO_WRITE_PRIVATE;
 }
 
 /* Pin an existing physical project directory. No creation or absence proof. */
@@ -51,12 +58,15 @@ static inline int lando_open_owned_project_dir(const char *path) {
         fd = child;
         if (fstat(fd, &entry)) goto fail;
         if (leaf) {
-            if (entry.st_uid != owner || ((entry.st_mode & 0022) && !(entry.st_mode & S_ISVTX)) ||
+            if (entry.st_uid != owner || (!lando_owner_writes(&entry) && !(entry.st_mode & S_ISVTX)) ||
                 !lando_local_storage(fd)) goto fail;
             return fd;
         }
 
-        int trusted = (entry.st_uid == owner || entry.st_uid == 0) && !(entry.st_mode & 0022);
+        /* Inside a user namespace the system owner is whoever owns /. */
+        int system = entry.st_uid == 0 || entry.st_uid == anchor.st_uid;
+        int trusted = entry.st_uid == owner ? lando_owner_writes(&entry)
+                                            : system && !(entry.st_mode & 0022);
         int system_tmp = p == path + 1 && !strcmp(name, "tmp") &&
                          lando_system_tmp(fd, &entry, anchor.st_uid, owner);
         if (!trusted && !system_tmp)

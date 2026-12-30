@@ -1,0 +1,49 @@
+namespace lando
+
+fn includes_without_pins(id: str, inv: Invocation) -> support.Response
+    needs { std.sys.Fs, std.sys.Env, state.StateHost } {
+    let spec = load_spec(id) ?? return not_implemented(id, inv)
+    if refused_output(id, spec, inv) is .Some(error) { return error }
+    let input = parse_command(spec, inv.rest)
+    if !input.positionals.is_empty() { return not_implemented(id, inv) }
+    let paths = match installation_paths(["userDataRoot"]) {
+        .Ok(value) => value,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let root = match config_app_root(id, inv, paths) {
+        .Ok(value) => value,
+        .Err(error) => return error,
+    }
+    let report = landofile.load(.OnDisk { root: root.clone() })
+    if !(report.outcome is .Ready(_)) { return not_implemented(id, inv) }
+    let .Some(snapshot) = report.input_snapshot else { return not_implemented(id, inv) }
+    let lockfile = std.path.join(root, ".lando.lock.yml")
+    // The loader reports remote includes as blocked. Existing pins may be
+    // stale even when no remote includes remain, so they need full reconciliation.
+    if !((try std.sys.Fs.lstat(lockfile)) is .Err(error) && error.kind is .NotFound) ||
+        !landofile.inputs_unchanged(snapshot) { return not_implemented(id, inv) }
+
+    let empty = std.json.Value.List(std.buf.new<std.json.Value>())
+    let out = std.json.object()
+    out.push("lockfilePath", .Str(lockfile.clone()))
+    out.push("entries", empty.clone())
+    let text = if id == "app:includes:verify" {
+        out.push("mismatches", empty.clone())
+        out.push("failures", empty)
+        out.push("ok", .Bool(true))
+        "$lockfile: verified 0 includes (0 ok, 0 mismatch, 0 missing, 0 stale).\n  (no remote includes to verify)"
+    } else {
+        let check = is_set(input, "check")
+        let offline = is_set(input, "no-network")
+        out.push("removed", empty.clone())
+        out.push("drift", .Bool(false))
+        out.push("wrote", .Bool(false))
+        out.push("checkMode", .Bool(check))
+        out.push("noNetwork", .Bool(offline))
+        out.push("requestedSources", empty)
+        let verb = if check { "would refresh" } else { "checked" }
+        let suffix = if offline { " [offline]" } else { "" }
+        "$lockfile: $verb 0 includes$suffix (0 added, 0 updated, 0 unchanged).\n  (no remote includes to lock)"
+    }
+    safe_config_result(id, inv, out.finish(), text)
+}

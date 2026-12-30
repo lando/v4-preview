@@ -105,7 +105,14 @@ function dataTables() {
 
 // Image facts of every bundled service type: published artifacts, and the accounts inside them.
 function catalogTables() {
-  const outLines = ["", "pub fn catalog_type(id: str) -> Option<CatalogType> {", "    match id {"];
+  const ids = Array.from(serviceTypes.keys()).sort();
+  const outLines = [
+    "",
+    `fn catalog_type_ids() -> Vec<str> { ${vecStr(ids)} }`,
+    "",
+    "pub fn catalog_type(id: str) -> Option<CatalogType> {",
+    "    match id {",
+  ];
   for (const [id, type] of serviceTypes) {
     const { artifacts = {}, identity, versions } = type;
     const fields = [];
