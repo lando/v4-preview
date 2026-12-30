@@ -1,0 +1,101 @@
+namespace doctor
+
+fn listener_skip(check: Option<str>, reason: str) -> Skip {
+    Skip { section: "app-listeners", check: check.clone(), reason: reason.clone() }
+}
+
+fn listener_authority(facts: ops.ServiceListener, port: u64) -> str {
+    match facts.authority {
+        .Some(.Application(value)) if value.port.number().to_u64() == port => {
+            let names = value.variables.map { variable => "`$variable`" }
+            let vars = if names.len() < 2 { std.text.join(names, "") } else {
+                "${std.text.join(names.slice(0, names.len() - 1), ", ")} and ${names[names.len() - 1]}"
+            }
+            " Make your server listen on 0.0.0.0:$port; your application owns this listener and Lando sets $vars to $port."
+        },
+        .Some(.Launcher(value)) if value.port.number().to_u64() == port =>
+            " Pass `${value.setting}` to ${value.daemon} in your command or entrypoint; Lando sets the listener from port: only in its own launcher.",
+        .Some(.Image(value)) if value.port.number().to_u64() == port => {
+            let where = if value.file is .Some(file) { " in $file" } else { "" }
+            " Set `${value.setting}`$where for ${value.daemon} in your image, build, or mounted file; Lando sets the listener from port: only in configuration it owns."
+        },
+        _ => "",
+    }
+}
+
+fn listener_check(app: str, provider: str, facts: ops.ServiceListener) -> Result<Finding, Skip> {
+    let safe = ui.redactor([])
+    let name = safe.text(facts.name)
+    let check: Option<str> = .Some("app-listener:$name")
+    let .Some(port) = facts.port else {
+        return .Err(listener_skip(check, "No expected TCP listener is recorded in the applied plan."))
+    }
+    if !facts.running {
+        return .Err(listener_skip(check, "The service is not running; no listener observation was attempted."))
+    }
+    let .Some(bindings) = facts.bindings else {
+        return .Err(listener_skip(check, "TCP listener observation is unavailable; this is not evidence of an absent listener."))
+    }
+    let matching = bindings.filter { binding => binding.port == port }
+    let ports = Set.new<u64>()
+    let primary = Vec.new<str>()
+    let rest = Vec.new<str>()
+    for binding in bindings {
+        let text = "${binding.address}:${binding.port}"
+        if ports.insert(binding.port) { primary.push(text) } else { rest.push(text) }
+    }
+    for text in rest { primary.push(text.clone()) }
+    let state = if matching.is_empty() { "not-listening" }
+        else if (matching.all { binding => binding.loopback }) { "loopback-only" }
+        else { "listening" }
+    let message = match state {
+        "not-listening" => "No TCP listener was observed on planned port $port at this instant. If the application is still starting, rerun `lando doctor --app`.",
+        "loopback-only" => "only loopback TCP bindings observed on $port, so other services can't reach it",
+        _ => "TCP $port has a non-loopback binding; this does not prove application readiness.",
+    }
+    let displayed_app = safe.text(app)
+    let context = [
+        kv("providerId", provider), kv("app", displayed_app), kv("service", name), kv("port", "${port}"),
+        kv("listenerState", state), kv("finding", message), kvs("bindings", primary.slice(0, std.num.min(primary.len(), 16u64))),
+    ].to_vec()
+    let authority = listener_authority(facts, port)
+    let action = if state == "not-listening" {
+        let alternative = if !authority.is_empty() && facts.alternate_port_allowed && !bindings.is_empty() {
+            ", or set `port: ${bindings[0].port}` if that is the port it uses"
+        } else { "" }
+        "Make $name listen on $port$alternative."
+    } else {
+        let hint = if facts.authority is .Some(.Application(value)) && value.port.number().to_u64() == port && value.daemon == "Sinatra" {
+            " (for Sinatra in development, pass -o 0.0.0.0 or set :bind, \"0.0.0.0\")"
+        } else { "" }
+        "Bind it to all interfaces (0.0.0.0) instead of loopback$hint."
+    }
+    let finding = if state == "listening" { pass_check("app-listener", context) } else {
+        warn_check("app-listener", context, [manual(safe.text("$action$authority"))])
+    }
+    .Ok(at("app-listeners", with_subject(finding, "$displayed_app/$name:$port")))
+}
+
+fn app_listener_section(observation: ops.ListenerInspection) -> SectionResult {
+    match observation {
+        .NoAppliedPlan => SectionResult { skipped: [listener_skip(.None, "No applied plan was found for the current app; no listeners were observed.")] },
+        .Idle(provider) => SectionResult { skipped: [listener_skip(.None, "Provider $provider holding the applied app is idle; no listeners were inspected.")] },
+        .Unverified => SectionResult { skipped: [listener_skip(.Some("app-listener"), "Not checked: applied listener inspection could not complete; no listener verdict was made.")] },
+        .Services { app, provider, services } => {
+            let result = SectionResult {}
+            for service in services {
+                match listener_check(app, provider, service) {
+                    .Ok(finding) => result.findings.push(finding),
+                    .Err(skip) => result.skipped.push(skip),
+                }
+            }
+            result
+        },
+    }
+}
+
+fn observe_app_listeners(paths: state.Paths, version: str) -> SectionResult needs {
+    std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, engineapi.UnixConnector, state.StateHost } {
+    let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return app_listener_section(.Unverified) }
+    app_listener_section(ops.inspect_app_listeners(paths, cwd, version))
+}

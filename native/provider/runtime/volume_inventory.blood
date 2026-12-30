@@ -1,0 +1,49 @@
+namespace provider_runtime
+
+pub struct UnusedVolumes {
+    pub names: Vec<str>,
+    pub ownership_incomplete: bool,
+}
+
+/// Read-only inventory. Never infer app ownership from a volume name or engine selection.
+pub fn inspect_unused_volumes(engine: CheckedEngine, desired: plan.AppPlanBase, token: CancelToken) -> UnusedVolumes
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let client = engine_client(engine, token)?
+    let filter = json_object([("label", json_string_array(["${APP_LABEL}=${data_id(desired)}"]))])
+    let path = engineapi.path_with_query("/volumes", [("filters", filter)])
+    let response = get(client, path, control_of(token), "volume.list")?
+    if response.status != 200 { fail Failure.Http { operation: "volume.list", status: response.status } }
+    let doc = parse_or_fail(response, "volume.list")?
+    let volumes = doc.get_view("Volumes") ?? fail Failure.InvalidJson { operation: "volume.list" }
+    let warnings = doc.get_view("Warnings") ?? .Null
+    if !warnings.is_null() && (!warnings.is_array() || warnings.len() > 0) {
+        fail Failure.Refused { message: "The engine did not return a complete volume inventory." }
+    }
+    let result = UnusedVolumes { names: [], ownership_incomplete: false }
+    if volumes.is_null() { return result }
+    let .List(items) = volumes else { fail Failure.InvalidJson { operation: "volume.list" } }
+    let planned = Set.new<str>()
+    for store in desired.stores { planned.insert(store.name.clone()) }
+    let selector = "${desired.provider}:${data_id(desired)}:${owner_key(desired)}:data"
+    for item in items.view_of() {
+        let name = jstr(item, "Name") ?? fail Failure.InvalidJson { operation: "volume.list" }
+        let labels = decode_string_map(item.get_view("Labels") ?? .Null)
+        if labels.lookup(APP_LABEL) != .Some(data_id(desired)) || planned.contains(name) ||
+            labels.contains("dev.lando.agent-session") { continue }
+        if labels.lookup(SCOPE_LABEL) == .Some("global") || labels.contains(KIND_LABEL) { continue }
+        if labels.lookup(VOLUME_OWNER_LABEL) != .Some(app_root(desired)) ||
+            labels.lookup(VOLUME_SELECTOR_LABEL) != .Some(selector.clone()) ||
+            labels.lookup(STORE_LABEL) != .Some(name.clone()) || (labels.lookup(VOLUME_INSTANCE_LABEL) ?? "").is_empty() ||
+            !(labels.lookup(SCOPE_LABEL) is .Some("app") || labels.lookup(SCOPE_LABEL) is .Some("service")) { continue }
+        if labels.lookup(DATA_ROOT_LABEL) != data_root(desired) {
+            if labels.lookup(DATA_ROOT_LABEL).is_none() { result.ownership_incomplete = true }
+            continue
+        }
+        if labels.lookup(PROVIDER_LABEL) is .Some(owner) && owner != desired.provider { continue }
+        if labels.lookup(APP_ROOT_LABEL) is .Some(root) && root != app_root(desired) { continue }
+        if labels.lookup(OWNER_LABEL) is .Some(owner) && owner != owner_key(desired) { continue }
+        if labels.lookup("com.lando.app") is .Some(app) && app != data_id(desired) { continue }
+        result.names.push(name)
+    }
+    result
+}
