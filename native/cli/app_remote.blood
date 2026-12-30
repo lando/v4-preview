@@ -6,7 +6,7 @@ fn app_remote(id: str, inv: Invocation) -> support.Response needs {
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
     let input = parse_command(spec, inv.rest)
     let remote = input.values("remote").get_cloned(0)
-    let paths = match installation_paths(["userDataRoot"]) {
+    let paths = match installation_paths(["userDataRoot", "systemPluginRoot"]) {
         .Ok(value) => value,
         .Err(error) => return installation_root_failure(id, inv, error),
     }
@@ -18,12 +18,38 @@ fn app_remote(id: str, inv: Invocation) -> support.Response needs {
         error => return app_load_failure(id, inv, root, error),
     }
     let report = landofile.load(.OnDisk { root: root.clone() })
-    let .Ready(app) = report.outcome else { return unsupported(inv) }
+    let .Ready(app) = report.outcome else {
+        let .Some(issue) = report.issues.get_view(0) else { return unsupported(inv) }
+        let error = as_load_error(issue)
+        if id == "app:remote:add" {
+            // An edit may leave other mistakes in the file, but not one it cannot read past.
+            if error.tag != "LandofileParseError" { return unsupported(inv) }
+            error.layer = ""
+        } else if !report.validation_issues.is_empty() {
+            return report_landofile_issues(id, inv, issue, report.validation_issues)
+        }
+        return app_load_failure(id, inv, root, error)
+    }
+    let checks = id is "app:remote:test" | "app:remote:setup" | "app:remote:env:list"
+    let entry: Option<str> = .None
+    if checks {
+        let wanted = remote ?? (input.positionals.get_cloned(0) ?? "").split("@")[0].clone()
+        entry = match chosen_remote(id, inv, app.document, wanted) {
+            .Ok(source) => source,
+            .Err(error) => return error,
+        }
+    }
     for dep in app.dependencies {
         if dep is .HostEnvironment(name) && std.sys.Env.var(name).is_some() { return unsupported(inv) }
     }
     let redacted = ui.redactor([]).value(app.document) ?? return unsupported(inv)
     if id == "app:remote:list" { return remote_list(id, inv, redacted, remote) }
+    if checks {
+        // A plugin may supply the source, and native plugins cannot.
+        if dir_has_content(std.path.join(paths.roots.user_data_root, "plugins")) ||
+            dir_has_content(std.path.join(paths.roots.system_plugin_root, "plugins")) { return unsupported(inv) }
+        return no_remote_source(id, inv, entry)
+    }
     if !edit_environment() { return unsupported(inv) }
     let name = input.positionals.get_cloned(0) ?? (remote ?? "default")
     let source_name = input.positionals.get_cloned(1) ?? "local"
@@ -36,15 +62,13 @@ fn app_remote(id: str, inv: Invocation) -> support.Response needs {
         config = landofile.object_put(config, part[..eq].clone(), .Str(part[eq+1..part.len()].clone()))
     }
     let .Some(source) = edit_source(root) else { return unsupported(inv) }
-    for body in [source.canonical.clone(), source.local.clone()] {
-        let .Some(tree) = edit_authored(body) else { return unsupported(inv) }
-        if landofile.object_get(tree, "variants").is_some() || landofile.object_get(tree, "includes").is_some() {
-            return unsupported(inv)
-        }
-    }
     let key = "remotes[${std.json.encode(name)}]"
-    if config_selector(edit_authored(source.local) ?? .Null, key) is .Ok(.Some(_)) { return unsupported(inv) }
     let file = std.path.join(root, ".lando.yml")
+    match remote_owner_error(root, source, name) {
+        .Ok(.None) => {},
+        .Ok(.Some(failure)) => return remote_failure(id, inv, .Some(name), failure),
+        .Err(_) => return unsupported(inv),
+    }
     let write = ConfigWrite { root, file: file.clone(), local: false, dry: false, source }
     let .Some(candidate) = key_candidate(write, "set", key, .Set(config)) else {
         return write_rejected(id, inv, file, "The remote is not valid for the Landofile.")
@@ -75,4 +99,104 @@ priv fn remote_list(id: str, inv: Invocation, document: std.json.Value, remote: 
         }
     }
     safe_config_result(id, inv, .List(rows), if lines.is_empty() { "No remotes configured." } else { std.text.join(lines, "\n") })
+}
+
+priv struct RemoteProblem { message: str, remedy: str }
+
+priv fn remote_failure(id: str, inv: Invocation, name: Option<str>, problem: RemoteProblem) -> support.Response
+    needs { std.sys.Fs, std.sys.Env } {
+    let extra: Vec<ui.Detail> = []
+    if name is .Some(value) { extra.push(ui.Detail { key: "remote", value: ui.redactor([]).text(value) }) }
+    cli_failure(id, inv, cli_report(id, ui.Failure {
+        code: "RemoteError", body: problem.message.clone(), remediation: problem.remedy.clone(), extra,
+    }), 1)
+}
+
+/// The source of the remote these arguments select, or what was asked for when none is configured.
+priv fn chosen_remote(id: str, inv: Invocation, document: std.json.Value, wanted: str) -> Result<Option<str>, support.Response>
+    needs { std.sys.Fs, std.sys.Env } {
+    let remotes = landofile.object_get(document, "remotes") ?? .Null
+    let names = landofile.object_keys(remotes)
+    names.sort()
+    let safe = ui.redactor([])
+    let listed = std.text.join([safe.text(name) for name in names], ", ")
+    if wanted.is_empty() {
+        if names.len() > 1 {
+            return .Err(remote_failure(id, inv, .None, RemoteProblem {
+                message: "This app has ${names.len()} remotes: $listed.",
+                remedy: "Choose one with --remote=${safe.text(names[0])}." }))
+        }
+        if names.is_empty() { return .Ok(.None) }
+    } else if !names.contains(wanted) {
+        if names.is_empty() { return .Ok(.Some(wanted.clone())) }
+        let hint = match config.key_suggestion(names, wanted) { .Some(text) => "$text ", .None => "" }
+        return .Err(remote_failure(id, inv, .Some(wanted.clone()), RemoteProblem {
+            message: "Unknown remote \"${safe.text(wanted)}\". Available remotes: $listed.",
+            remedy: "${hint}Select a configured name with --remote." }))
+    }
+    let entry = landofile.object_get(remotes, if wanted.is_empty() { names[0] } else { wanted }) ?? .Null
+    let .Some(source) = (landofile.object_get(entry, "source") ?? .Null).as_str() else { return .Err(unsupported(inv)) }
+    .Ok(.Some(source))
+}
+
+priv fn no_remote_source(id: str, inv: Invocation, requested: Option<str>) -> support.Response
+    needs { std.sys.Fs, std.sys.Env } {
+    let tag = "RemoteProviderUnavailableError"
+    let safe = requested.clone().map { move name => ui.redactor([]).text(name) }
+    let message = match safe {
+        .Some(name) => "No RemoteSource is installed for $name.", .None => "No RemoteSource is installed.",
+    }
+    let remediation = "Install a RemoteSource plugin for this remote, then rerun the command."
+    let options: Vec<str> = ["lando plugin:add <remote-source-plugin>", "lando setup --provider=<provider-with-remotes>"]
+    if is_machine(inv) {
+        let extra: Vec<(str, std.json.Value)> = []
+        if safe is .Some(name) { extra.push(("requested", .Str(name.clone()))) }
+        let rows = std.buf.new<std.json.Value>()
+        for option in options { rows.push(.Str(option.clone())) }
+        extra.push(("installOptions", .List(rows)))
+        return predispatch_error(id, inv, move ui.TaggedError { tag, message, remediation, extra }, 1)
+    }
+    let extra: Vec<ui.Detail> = []
+    if safe is .Some(name) { extra.push(ui.Detail { key: "requested", value: name.clone() }) }
+    extra.push(ui.Detail { key: "installOptions", value: std.text.join(options, ", ") })
+    text_failure(inv, cli_report(id, ui.Failure { code: tag, body: message, remediation, extra }), 1)
+}
+
+priv fn has_remote(tree: std.json.Value, name: str) -> bool {
+    landofile.object_has(landofile.object_get(tree, "remotes") ?? .Null, name)
+}
+
+/// Why the canonical file is not the place to set this remote. `Err` when that cannot be told.
+priv fn remote_owner_error(root: str, source: EditSource, name: str) -> Result<Option<RemoteProblem>, ()> {
+    let file = std.path.join(root, ".lando.yml")
+    let doc = config.document()
+    let .Ok(top) = try config.parse(mut doc, file, "canonical", source.canonical) else { return .Err(()) }
+    if doc.get(top, "remotes") is .Some(node) && doc.nodes[node].directive == "!override" {
+        return .Ok(.Some(RemoteProblem {
+            message: "Cannot edit $name under remotes: !override in $file.",
+            remedy: "Edit remotes directly in $file. Keep !override on the mapping to hide lower layers." }))
+    }
+    let .Some(canonical) = edit_authored(source.canonical) else { return .Err(()) }
+    if has_remote(canonical, name) { return .Ok(.None) }
+    let overlay = std.path.join(root, ".lando.local.yml")
+    let .Some(local) = edit_authored(source.local) else { return .Err(()) }
+    for (place, tree) in [(file.clone(), canonical), (overlay.clone(), local)] {
+        // An include may define the remote too, and only a full load can say so.
+        if landofile.object_has(tree, "includes") { return .Err(()) }
+        if landofile.object_get(tree, "variants") is .Some(.List(variants)) {
+            for i in 0..variants.len() {
+                if !has_remote(landofile.object_get(variants[i], "config") ?? .Null, name) { continue }
+                let selector = config.key_path("variants[$i].config.remotes", name)
+                return .Ok(.Some(RemoteProblem {
+                    message: "Remote $name is defined in a variant, not under top-level remotes in $file.",
+                    remedy: "Edit `$selector` directly in $place." }))
+            }
+        }
+        if place != file && has_remote(tree, name) {
+            return .Ok(.Some(RemoteProblem {
+                message: "Remote $name comes from the local layer, not $file.",
+                remedy: "Edit `${config.key_path("remotes", name)}` in $place." }))
+        }
+    }
+    .Ok(.None)
 }
