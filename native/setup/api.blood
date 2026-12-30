@@ -158,7 +158,7 @@ fn apply_locked(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
         if generation_ok {
             let healthy_pid = inspect_healthy(paths.clone(), previous_dir, host_path.clone(), uid, RUNTIME_VERSION.clone())
             if healthy_pid is .Some(pid) {
-                if !needs_delegated_relaunch(paths.clone(), pid, uid) {
+                if can_keep_service_placement(paths, pid, uid)? {
                     let adopted = adopt_existing_setup(paths.clone(), plan.bundle, previous_dir, uid, host_path)?
                     cleanup_old_backups(paths)
                     return .Ok(adopted)
@@ -288,7 +288,7 @@ fn ensure_linux_locked(paths: state.Paths) -> Result<ReadyRuntime, Failure>
     let podman = podman_version(paths.clone())
     if adopt_healthy_generation(paths.clone())? {
         if inspect_healthy(paths.clone(), private_dir.clone(), host_path.clone(), uid, installed_version.clone()) is .Some(pid) {
-            if !needs_delegated_relaunch(paths.clone(), pid, uid) {
+            if can_keep_service_placement(paths, pid, uid)? {
                 let cgroups = recorded_cgroups(paths.clone(), pid) ?? "shared"
                 cleanup_old_backups(paths.clone())
                 return .Ok(ready_from_launch(paths.clone(), installed_version, podman, pid, cgroups, true))

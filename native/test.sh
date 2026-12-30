@@ -23,6 +23,9 @@ if [[ $(uname -s) == Linux ]]; then
     if [[ ${LANDO_TEST_HOST_UNDO:-} == 1 ]]; then bash setup/test-user-manager.sh; fi
     if [[ -n ${LANDO_SETUP_MIRROR:-} ]]; then
         bash setup/test-setup-purge.sh "$LANDO_SETUP_MIRROR"
+        if [[ ${LANDO_TEST_SETUP_RECOVERY:-} == 1 ]]; then
+            bash setup/test-setup-recovery.sh "$LANDO_SETUP_MIRROR"
+        fi
     else
         printf '%s\n' 'Offline setup-to-purge comparison needs LANDO_SETUP_MIRROR.'
     fi
