@@ -91,7 +91,10 @@ fn poweroff_command(inv: Invocation) -> support.Response
     let token = provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() }
     let journals = MissingInventory { report: AppsGcReport { prune: false } }
     scan_gc_journals(paths, .None, mut journals)
-    let inventory = ops.poweroff_inventory(paths, version(), pending_starts(journals), token)
+    let inventory = match try ops.poweroff_inventory(paths, version(), pending_starts(journals), token) {
+        .Ok(found) => found,
+        .Err(error) => return ops_failure(POWER_OFF, error, "", inv),
+    }
     let kept = match admit_poweroff_scratch(paths, inventory.scratch_ids, is_set(input, "keep-scratch")) {
         .Ok(count) => count,
         .Err(error) if error.tag == "NativeUnsupportedError" =>

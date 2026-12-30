@@ -24,6 +24,8 @@ pub struct PoweroffInventory {
     pub globals: Vec<PoweroffTarget> = [],
     pub scratch_ids: Vec<str> = [],
     pub failures: Vec<PoweroffFailure> = [],
+    /// Providers whose engine answered.
+    pub engines: Vec<str> = [],
 }
 
 fn inventory_target(provider: str) -> PoweroffTarget {
@@ -43,18 +45,14 @@ fn inventory_failure(target: PoweroffTarget, error: Failure) -> PoweroffFailure 
 /// What runs for this installation, by the labels Lando gave it. `pending` holds
 /// the apps whose start was interrupted, which may run without an applied plan.
 pub fn poweroff_inventory(paths: state.Paths, version: str, pending: Vec<PoweroffTarget>, cancel: provider_runtime.CancelToken) -> PoweroffInventory
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } {
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } fails { Failure } {
+    require_supported_host("lando poweroff", false)?
     let inventory = PoweroffInventory {}
     for provider in ["lando", "docker", "podman"] {
         let label = inventory_target(provider)
         let has_records = pending.any { target => target.providerId == provider }
         match try provider_runtime.list_applied(paths, provider) {
-            .Ok(records) => for record in records {
-                has_records = true
-                if record.extensions.lookup(SCRATCH).is_some() && !inventory.scratch_ids.contains(record.id) {
-                    inventory.scratch_ids.push(record.id.clone())
-                }
-            },
+            .Ok(records) => if !records.is_empty() { has_records = true },
             .Err(error) => inventory.failures.push(inventory_failure(label, provider_failure(error, "list"))),
         }
         match try provider_runtime.gc_ownership(paths, provider) {
@@ -71,6 +69,7 @@ pub fn poweroff_inventory(paths: state.Paths, version: str, pending: Vec<Powerof
                 inventory.failures.push(inventory_failure(label, runtime_failure(state)))
                 continue
             },
+            .Err(.Cancelled) => fail .Cancelled,
             .Err(_) if provider != "lando" && !has_records => continue,
             .Err(error) => {
                 inventory.failures.push(inventory_failure(label, error))
@@ -84,6 +83,7 @@ pub fn poweroff_inventory(paths: state.Paths, version: str, pending: Vec<Powerof
                 continue
             },
         }
+        inventory.engines.push(provider.clone())
         for row in rows {
             let run = row.run
             if run.labels.lookup(provider_runtime.PROVIDER_LABEL) is .Some(owner) && owner != provider { continue }

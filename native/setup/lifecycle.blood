@@ -825,7 +825,8 @@ fn terminate_managed_pause(private_dir: str, uid: u64) -> bool needs { std.sys.F
     }
 }
 
-fn teardown_runtime(paths: state.Paths, private_dir: str, uid: u64) -> Result<ShutdownResult, Failure>
+/// `require_quiet` leaves the runtime up while a container may still use it.
+fn teardown_runtime(paths: state.Paths, private_dir: str, uid: u64, require_quiet: bool) -> Result<ShutdownResult, Failure>
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.os.Libc, state.StateHost } {
     let .Some(recorded) = recorded_pid(paths.clone()) else {
@@ -835,20 +836,28 @@ fn teardown_runtime(paths: state.Paths, private_dir: str, uid: u64) -> Result<Sh
         is_service_pid(paths.clone(), recorded, uid)) {
         return .Ok(ShutdownResult { state: "idle", pid: .None, quiescent: false, running_containers: .None, warning: .None })
     }
-    let .Some(inventory) = container_inventory(paths.clone()) else { return .Err(.ShutdownInventory) }
-    if !inventory.blockers.is_empty() { return .Err(.ShutdownBusy { containers: inventory.blockers.clone() }) }
+    let inventory = container_inventory(paths.clone())
+    if require_quiet {
+        let .Some(found) = inventory else { return .Err(.ShutdownInventory) }
+        if !found.blockers.is_empty() { return .Err(.ShutdownBusy { containers: found.blockers.clone() }) }
+    }
+    let running = inventory.clone().map { move found => found.running }
     let exited = terminate_pid(recorded)
     if !exited {
         return .Ok(ShutdownResult {
             state: "running",
             pid: .Some(recorded),
             quiescent: false,
-            running_containers: .Some(0),
+            running_containers: running,
             warning: .None,
         })
     }
     let _ = remove_owned(paths.runtime_run_dir.clone(), "podman.sock")
     let _ = remove_owned(paths.runtime_run_dir.clone(), "podman.pid")
+    // The pause process holds the namespaces of containers that still run.
+    if !(inventory is .Some(found) && found.blockers.is_empty()) {
+        return .Ok(ShutdownResult { state: "stopped", pid: .Some(recorded), quiescent: false, running_containers: running, warning: .None })
+    }
     let selected: Option<str> = match private_dir_from_launch_record(paths.clone()) {
         .Some(value) => Option.Some(value),
         .None => match resolve_runtime_base(paths.clone()) {
@@ -858,14 +867,14 @@ fn teardown_runtime(paths: state.Paths, private_dir: str, uid: u64) -> Result<Sh
     }
     let .Some(private) = selected else {
         return .Ok(ShutdownResult {
-            state: "stopped", pid: .Some(recorded), quiescent: false, running_containers: .Some(0),
+            state: "stopped", pid: .Some(recorded), quiescent: false, running_containers: running,
             warning: .Some("Skipped private pause cleanup because no usable private runtime directory base was found."),
         })
     }
     let base = match try std.path.parent(private.clone()) { .Ok(value) => value, .Err(_) => "" }
     if base.is_empty() || prove_runtime_base(base.clone(), uid) != .Ok(base.clone()) {
         return .Ok(ShutdownResult {
-            state: "stopped", pid: .Some(recorded), quiescent: false, running_containers: .Some(0),
+            state: "stopped", pid: .Some(recorded), quiescent: false, running_containers: running,
             warning: .Some("Skipped private pause cleanup because the selected runtime base is no longer usable."),
         })
     }
@@ -874,7 +883,7 @@ fn teardown_runtime(paths: state.Paths, private_dir: str, uid: u64) -> Result<Sh
         state: "stopped",
         pid: .Some(recorded),
         quiescent: cleaned,
-        running_containers: .Some(0),
+        running_containers: running,
         warning: .None,
     })
 }
