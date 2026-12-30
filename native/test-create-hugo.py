@@ -132,7 +132,14 @@ with tempfile.TemporaryDirectory(dir="/tmp", prefix="lando-hugo-") as directory:
     protected = work / ".lando"
     protected.mkdir()
     (work / "scripts").rename(protected / "scripts")
-    refuse = init(protected, ["init", "scripts", "--recipe=hugo", "--yes", "-j"])
-    assert refuse.returncode != 0 and not (protected / "scripts/.lando.yml").exists()
+    scripts = protected / "scripts"
+    before = file_state(scripts)
+    for cwd, destination in ((protected, "scripts"), (scripts, ".")):
+        refuse = init(cwd, ["init", destination, "--recipe=hugo", "--yes", "-j"])
+        assert refuse.returncode == 1 and not refuse.stderr
+        assert json.loads(refuse.stdout)["error"]["_tag"] == "TemplateTargetError"
+        assert file_state(scripts) == before
+        assert not (scripts / ".lando.yml").exists()
+    print("Both protected .lando/scripts init spellings refused without changes")
 
 print("Hugo init preserved the complete starter, refused unsafe inputs and published one Landofile under concurrency")

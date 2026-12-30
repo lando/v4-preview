@@ -29,21 +29,24 @@ static bool component(const char *s, size_t n, const char *name) {
     return strlen(name) == n && !strncasecmp(s, name, n);
 }
 
-uint64_t lando_template_cwd_v1(uint8_t *out, size_t capacity) {
-    char *cwd = (char *)out;
-    if (!capacity || !getcwd(cwd, capacity) || cwd[0] != '/') return 0;
-    size_t len = strlen(cwd);
-    if (!safe_ascii(cwd, len, false)) return 0;
+static bool permitted_path(const char *path) {
+    if (path[0] != '/' || !safe_ascii(path, strlen(path), false)) return false;
     bool lando = false;
-    const char *p = cwd + 1;
+    const char *p = path + 1;
     while (*p) {
         size_t n = strcspn(p, "/");
-        if (component(p, n, ".git") || (lando && component(p, n, "scripts"))) return 0;
+        if (component(p, n, ".git") || (lando && component(p, n, "scripts"))) return false;
         lando = component(p, n, ".lando");
         p += n;
         if (*p) p++;
     }
-    return len;
+    return true;
+}
+
+uint64_t lando_template_cwd_v1(uint8_t *out, size_t capacity) {
+    char *cwd = (char *)out;
+    if (!capacity || !getcwd(cwd, capacity) || !permitted_path(cwd)) return 0;
+    return strlen(cwd);
 }
 
 // Ordinary names exclude hidden files. The plan parser handles the Landofile separately.
@@ -400,14 +403,13 @@ uint64_t lando_template_init_hugo_v1(const uint8_t *cwd, size_t cwd_len,
         memcmp(cwd, actual, current)) return TARGET;
     memcpy(path, cwd, cwd_len);
     path[cwd_len] = 0;
+    if (!permitted_path((char *)path)) return TARGET;
     int parent;
     if (cwd_len == current) {
         parent = open(".", DIR_FLAGS);
     } else {
         if (path[current] != '/' || !leaf((char *)path + current + 1, cwd_len - current - 1, true))
             return TARGET;
-        if (!strcasecmp(strrchr((char *)actual, '/') + 1, ".lando") &&
-            !strcasecmp((char *)path + current + 1, "scripts")) return TARGET;
         int here = open(".", DIR_FLAGS);
         if (here < 0) return IO;
         parent = owned_path((char *)actual, here) ? openat(here, (char *)path + current + 1, DIR_FLAGS) : -1;
