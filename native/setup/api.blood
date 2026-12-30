@@ -30,7 +30,7 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
         ))
     }
     match installation.host {
-        .Linux => {},
+        .Linux | .Wsl => {},
         _ => return .Err(unavailable(
             "Native managed runtime setup is implemented for Linux only.",
             "Run Lando on Linux. This build does not support this platform.",
@@ -340,10 +340,6 @@ pub fn ensure_ready(target: ManagedTarget) -> Result<ReadyRuntime, Failure>
                 adopted: true,
             })
         },
-        .Wsl => .Err(unavailable(
-            "Native ensure_ready does not implement the WSL managed runtime.",
-            "Run Lando on Linux. This build does not support WSL.",
-        )),
         .MacOSMachine => .Err(unavailable(
             "Native ensure_ready does not implement the macOS Podman machine.",
             "Run Lando on Linux. This build does not support macOS.",
@@ -395,10 +391,6 @@ pub fn shutdown(target: ManagedTarget) -> Result<ShutdownResult, Failure>
             running_containers: .None,
             warning: .Some("External runtime targets are not owned or stopped by Lando."),
         }),
-        .Wsl => .Err(unavailable(
-            "Native shutdown does not implement the WSL managed runtime.",
-            "Run Lando on Linux. This build does not support WSL.",
-        )),
         .MacOSMachine => .Err(unavailable(
             "Native shutdown does not implement the macOS Podman machine.",
             "Run Lando on Linux. This build does not support macOS.",
