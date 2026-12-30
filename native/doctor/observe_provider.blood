@@ -147,7 +147,7 @@ fn resolve_docker_endpoint(env: state.Env, platform: str) -> DockerEndpointObs {
     }
 }
 
-fn docker_provider_facts(selection: Selection, platform: str, env: state.Env) -> (ProviderFacts, DockerEndpointObs)
+fn docker_provider_facts(selection: Selection, platform: str, env: state.Env, ping_ms: u64) -> (ProviderFacts, DockerEndpointObs)
     needs { std.sys.Fs, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let endpoint = resolve_docker_endpoint(env, platform)
     if endpoint.failure_message is .Some(_) {
@@ -175,7 +175,7 @@ fn docker_provider_facts(selection: Selection, platform: str, env: state.Env) ->
             capabilities_json: .Some(docker_capabilities()),
             platform: platform.clone(),
         }
-        match try provider_runtime.docker_info(endpoint.socket_path, .{ deadline_ms: 5000 }) {
+        match try provider_runtime.docker_info(endpoint.socket_path, .{ deadline_ms: ping_ms }) {
             .Ok(info) => {
                 facts.state = "running"
                 facts.status_message = .Some("ready")
@@ -192,7 +192,7 @@ fn docker_provider_facts(selection: Selection, platform: str, env: state.Env) ->
                 facts.available = false
                 facts.failure_kind = "silent"
                 facts.failure = .Some(ProviderFailure { tag: "ProviderUnavailableError",
-                    message: "Docker did not answer within 5 seconds.",
+                    message: "Docker did not answer within ${seconds(ping_ms)} seconds.",
                     remediation: "Check that Docker is running, and restart it if it is stuck. Then run `lando doctor` and try again.",
                 })
                 return (facts, endpoint)
@@ -227,7 +227,7 @@ fn docker_provider_facts(selection: Selection, platform: str, env: state.Env) ->
     (facts, endpoint)
 }
 
-fn lando_provider_facts(selection: Selection, platform: str, paths: state.Paths) -> ProviderFacts
+fn lando_provider_facts(selection: Selection, platform: str, paths: state.Paths, ping_ms: u64) -> ProviderFacts
     needs { std.sys.Fs, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     if managed_bundle_version(paths).is_none() {
         let message = "The managed runtime bundle is not installed."
@@ -245,7 +245,20 @@ fn lando_provider_facts(selection: Selection, platform: str, paths: state.Paths)
             status_probe: .Some("failure"), platform: platform.clone(),
         }
     }
-    if (try provider_runtime.check_managed_api(paths, provider_runtime.CancelToken { deadline_ms: 1500 })) is .Ok(pid) {
+    let answer = try provider_runtime.check_managed_api(paths, .{ deadline_ms: ping_ms })
+    if answer is .Err(.Transport { reason: .Timeout, .. }) {
+        return ProviderFacts {
+            selection: selection.clone(), id: "lando", name: "lando", kind: "managed", version: "unknown",
+            available: false, failure_kind: "silent",
+            failure: .Some(ProviderFailure {
+                tag: "ProviderUnavailableError",
+                message: "Podman did not answer within ${seconds(ping_ms)} seconds.",
+                remediation: "Run `lando setup` to restart the Lando runtime, then try again. If setup can't stop the stuck runtime, restart your computer first.",
+            }),
+            platform: platform.clone(),
+        }
+    }
+    if answer is .Ok(pid) {
         return ProviderFacts {
             selection: selection.clone(), id: "lando", name: "Lando Runtime Provider",
             kind: "managed", version: "4.0.0-dev",
@@ -430,7 +443,7 @@ fn split_words(text: str) -> Vec<str> {
     words
 }
 
-pub fn observe_managed_runtime_cgroups(provider_id: str, host: state.Host, paths: state.Paths) -> ManagedRuntimeCgroupFacts
+pub fn observe_managed_runtime_cgroups(provider_id: str, host: state.Host, paths: state.Paths, ends: u64) -> ManagedRuntimeCgroupFacts
     needs { std.sys.Fs, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let family = host_platform_family(host)
     let (uid, _) = read_uid_gid()
@@ -504,8 +517,8 @@ pub fn observe_managed_runtime_cgroups(provider_id: str, host: state.Host, paths
     let service_cgroup: Option<str> = if cgroup_path is .Some(path) && !path.is_empty() { .Some(path.clone()) } else { .None }
     let missing = 0u64
     let unreadable = placement == "delegated"
-    if placement == "delegated" && managed_runtime(paths) is .Observed(engine) {
-        if (try provider_runtime.running_container_pids(engine, .{ deadline_ms: 1500 })) is .Ok(pids) {
+    if placement == "delegated" && managed_runtime(paths, ends) is .Observed(engine) {
+        if (try provider_runtime.running_container_pids(engine, provider_runtime.CancelToken.before(ends))) is .Ok(pids) {
             unreadable = false
             for pid in pids {
                 if read_text_optional("/proc/$pid/cgroup") is .Some(text) &&
@@ -528,7 +541,7 @@ pub fn observe_managed_runtime_cgroups(provider_id: str, host: state.Host, paths
     }
 }
 
-pub fn observe_managed_runtime_current(provider_id: str, host: state.Host, paths: state.Paths) -> ManagedRuntimeCurrentFacts
+pub fn observe_managed_runtime_current(provider_id: str, host: state.Host, paths: state.Paths, ends: u64) -> ManagedRuntimeCurrentFacts
     needs { std.sys.Fs, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let marker = join_path(paths.runtime_bin_dir.clone(), ".runtime-installed-version")
     let installed: Option<str> = match read_text_optional(marker) {
@@ -550,7 +563,7 @@ pub fn observe_managed_runtime_current(provider_id: str, host: state.Host, paths
     }
     if installed is .Some(version) && !version_less(version, "0.1.9") {
         facts.native_health_scheduling = "next-launch"
-        if managed_runtime(paths) is .Observed(engine) &&
+        if managed_runtime(paths, ends) is .Observed(engine) &&
             (try provider_runtime.managed_scheduler(engine)) is .Ok((.Some(launch_version), ack)) &&
             !version_less(launch_version, "0.1.9") {
             facts.native_health_scheduling = if ack { "scheduled" } else { "unacknowledged" }
@@ -701,12 +714,13 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
     engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let platform = host_platform_name(host)
     let family = host_platform_family(host)
+    let budget = doctor_budget(env)
     let selection = selection_from_inputs(options.provider.clone(), env.clone(), config_tree.clone())
     let id = selection.provider_id.clone()
     let docker: Option<(ProviderFacts, DockerEndpointObs)> =
-        if id == "docker" { .Some(docker_provider_facts(selection, platform, env)) } else { .None }
+        if id == "docker" { .Some(docker_provider_facts(selection, platform, env, budget.ping_ms)) } else { .None }
     let facts = if id == "lando" {
-        lando_provider_facts(selection.clone(), platform.clone(), paths.clone())
+        lando_provider_facts(selection.clone(), platform.clone(), paths.clone(), budget.ping_ms)
     } else if docker is .Some((facts, _)) {
         facts.clone()
     } else if id == "podman" {
@@ -738,10 +752,10 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         if managed_runtime_dir_check(observe_managed_runtime_dir("lando", host, paths.clone(), env.clone())) is .Some(finding) {
             findings.push(at("provider", finding))
         }
-        if managed_runtime_cgroup_check(observe_managed_runtime_cgroups("lando", host, paths.clone())) is .Some(finding) {
+        if managed_runtime_cgroup_check(observe_managed_runtime_cgroups("lando", host, paths.clone(), ends_in(budget.probe_ms))) is .Some(finding) {
             findings.push(at("provider", finding))
         }
-        if managed_runtime_current_check(observe_managed_runtime_current("lando", host, paths.clone())) is .Some(finding) {
+        if managed_runtime_current_check(observe_managed_runtime_current("lando", host, paths.clone(), ends_in(budget.probe_ms))) is .Some(finding) {
             findings.push(at("provider", finding))
         }
     }
@@ -766,7 +780,7 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
     if proxy_tls_check(observe_proxy_tls(paths.clone())) is .Some(finding) {
         findings.push(at("provider", finding))
     }
-    for finding in proxy_loopback_ports_checks(observe_proxy_loopback_ports(paths.clone(), host)) {
+    for finding in proxy_loopback_ports_checks(observe_proxy_loopback_ports(paths.clone(), host, budget.probe_ms)) {
         findings.push(at("provider", finding.clone()))
     }
     let claim = preferred_claim(paths.clone())
@@ -777,7 +791,7 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         claim, bin_opt, current_root) {
         findings.push(at("provider", finding.clone()))
     }
-    let advertised = observe_advertised_proxy_ports(paths.clone())
+    let advertised = observe_advertised_proxy_ports(paths.clone(), budget.probe_ms)
     if advertised_proxy_ports_check(advertised.0, advertised.1) is .Some(finding) {
         findings.push(at("provider", finding))
     }
@@ -806,7 +820,7 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         findings.push(at("provider", finding))
     }
     // Lando 3 plugin contributions.
-    findings.push(at("provider", lando3_leftovers_check(observe_legacy_resources(paths, options.app, id, version))))
+    findings.push(at("provider", lando3_leftovers_check(observe_legacy_resources(paths, options.app, id, version, ends_in(budget.probe_ms)))))
     let shadow_facts = observe_executable_location(env.clone(), platform.clone())
     findings.push(at("provider", lando3_shadow_check(shadow_facts)))
     let readiness = observe_setup_readiness(paths)
@@ -818,13 +832,14 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         findings.push(at("provider", runtime_service_check(facts, recorded)))
     }
     if facts.available && facts.state != "idle" {
+        let ends = ends_in(budget.probe_ms)
         let umask: Observation<ExecUmaskFacts> = if facts.state == "running" && docker is .Some((_, endpoint)) {
-            match try provider_runtime.docker_has_running_containers(endpoint.socket_path, .{ deadline_ms: 1500 }) {
-                .Ok(true) => observe_umask(paths, facts, version),
+            match try provider_runtime.docker_has_running_containers(endpoint.socket_path, provider_runtime.CancelToken.before(ends)) {
+                .Ok(true) => observe_umask(paths, facts, version, ends),
                 .Ok(false) => .Absent,
                 .Err(_) => .NotPorted("The Docker container inventory could not be read."),
             }
-        } else { observe_umask(paths, facts, version) }
+        } else { observe_umask(paths, facts, version, ends) }
         match umask {
             .Observed(umask) => findings.push(at("provider", exec_umask_check(umask))),
             .Absent => findings.push(at("provider", exec_umask_check(ExecUmaskFacts {
@@ -836,7 +851,7 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
     }
     if facts.state == "running" {
         if id == "lando" {
-            match observe_oom(paths) {
+            match observe_oom(paths, ends_in(budget.probe_ms)) {
                 .Observed(events) => for event in events { findings.push(oom_finding(event)) },
                 .Absent => {},
                 .NotPorted(reason) => skipped.push(unchecked("provider", "runtime-oom", reason)),

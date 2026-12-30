@@ -1136,12 +1136,12 @@ fn tcp_probe(host: str, port: u64, timeout_ms: u64) -> str needs { std.sys.Net }
     }
 }
 
-fn probe_http(host: str, port: u64, role: str) -> bool needs { fetch.Native, std.sys.Net, std.sys.Poll } {
+fn probe_http(host: str, port: u64, role: str, total_ms: u64) -> bool needs { fetch.Native, std.sys.Net, std.sys.Poll } {
     let addr = match try std.sys.SocketAddr.parse_ip(host, port.to_u16()) {
         .Ok(value) => value,
         .Err(_) => return false,
     }
-    fetch.responds(addr, role == "https", 500)
+    fetch.responds(addr, role == "https", .{ deadline_ms: total_ms, idle_ms: 500 })
 }
 
 fn acquisition_file(paths: state.Paths) -> Option<std.json.Value> needs { std.sys.Fs } {
@@ -1250,7 +1250,7 @@ fn resolve_runtime_bin_dir(paths: state.Paths) -> str needs { std.sys.Fs } {
     }
 }
 
-fn observe_loopback_snapshot(port: u64, role: str, runtime_bin_dir: Option<str>, platform: str)
+fn observe_loopback_snapshot(port: u64, role: str, runtime_bin_dir: Option<str>, platform: str, probe_ms: u64)
     -> LoopbackPortSnapshot needs {
     fetch.Native, std.sys.Fs, std.sys.Net, std.sys.Poll } {
     if platform != "linux" && platform != "wsl" { return LoopbackPortSnapshot { port } }
@@ -1265,7 +1265,7 @@ fn observe_loopback_snapshot(port: u64, role: str, runtime_bin_dir: Option<str>,
         .None => "unknown",
     }
     let other_root = origin == "other-data-root"
-    if !other_root && probe_http("127.0.0.1", port, role) {
+    if !other_root && probe_http("127.0.0.1", port, role, probe_ms) {
         return LoopbackPortSnapshot { port, listening: true, kind: "healthy-proxy" }
     }
     let .Some(value) = holder else {
@@ -1284,15 +1284,15 @@ fn observe_loopback_snapshot(port: u64, role: str, runtime_bin_dir: Option<str>,
     }
 }
 
-pub fn observe_proxy_loopback_ports(paths: state.Paths, host: state.Host) -> Vec<LoopbackPortSnapshot> needs { fetch.Native,
+pub fn observe_proxy_loopback_ports(paths: state.Paths, host: state.Host, probe_ms: u64) -> Vec<LoopbackPortSnapshot> needs { fetch.Native,
     std.sys.Fs, std.sys.Net, std.sys.Poll } {
     let platform = host_platform_name(host)
     let pair = acquisition_publish_pair(paths.clone())
     let bin = resolve_runtime_bin_dir(paths)
     let runtime_bin: Option<str> = if bin.is_empty() { Option.None } else { Option.Some(bin) }
     [
-        observe_loopback_snapshot(pair.0, "http", runtime_bin.clone(), platform.clone()),
-        observe_loopback_snapshot(pair.1, "https", runtime_bin.clone(), platform.clone()),
+        observe_loopback_snapshot(pair.0, "http", runtime_bin.clone(), platform.clone(), probe_ms),
+        observe_loopback_snapshot(pair.1, "https", runtime_bin.clone(), platform.clone(), probe_ms),
     ]
 }
 
@@ -1343,12 +1343,12 @@ pub fn observe_preferred_host_ports(paths: state.Paths, host: state.Host) -> Vec
     ]
 }
 
-fn observe_advertised_snapshot(host: str, port: u64, role: str) -> AdvertisedPortSnapshot needs { fetch.Native,
+fn observe_advertised_snapshot(host: str, port: u64, role: str, probe_ms: u64) -> AdvertisedPortSnapshot needs { fetch.Native,
     std.sys.Net, std.sys.Poll } {
     if tcp_probe(host.clone(), port, 200u64) != "open" {
         return AdvertisedPortSnapshot { port }
     }
-    AdvertisedPortSnapshot { port, listening: true, http_ok: probe_http(host, port, role) }
+    AdvertisedPortSnapshot { port, listening: true, http_ok: probe_http(host, port, role, probe_ms) }
 }
 
 fn advertised_probe_host(bind: str) -> str {
@@ -1357,13 +1357,13 @@ fn advertised_probe_host(bind: str) -> str {
         else { bind.clone() }
 }
 
-pub fn observe_advertised_proxy_ports(paths: state.Paths) -> (str, Vec<AdvertisedPortSnapshot>) needs { fetch.Native,
+pub fn observe_advertised_proxy_ports(paths: state.Paths, probe_ms: u64) -> (str, Vec<AdvertisedPortSnapshot>) needs { fetch.Native,
     std.sys.Fs, std.sys.Net, std.sys.Poll } {
     let pair = advertised_pair(paths)
     let host = advertised_probe_host(pair.2)
     (host.clone(), [
-        observe_advertised_snapshot(host.clone(), pair.0, "http"),
-        observe_advertised_snapshot(host, pair.1, "https"),
+        observe_advertised_snapshot(host.clone(), pair.0, "http", probe_ms),
+        observe_advertised_snapshot(host, pair.1, "https", probe_ms),
     ])
 }
 
