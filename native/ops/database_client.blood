@@ -52,3 +52,18 @@ priv fn database_query_failed(command: str) -> Failure {
     .Provider { operation: command.clone(), message: "Lando could not verify the database connection.",
         remediation: "Check that the database is running and that its credentials match the applied plan." }
 }
+
+fn wait_for_database_query(engine: provider_runtime.CheckedEngine, container: provider_runtime.OwnedContainer,
+    token: provider_runtime.CancelToken, spec: provider_runtime.ExecSpec, command: str) -> str
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
+    let limit = std.perf.now_ns() + 30_000_000_000
+    loop {
+        let attempt = provider_runtime.CancelToken { cancel_fd: token.cancel_fd, deadline_ms: 2500 }
+        match try database_query(engine, container, attempt, spec, command) {
+            .Ok(value) => return value.clone(),
+            .Err(.Cancelled) => fail .Cancelled,
+            .Err(error) => if std.perf.now_ns() >= limit { fail error.clone() },
+        }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+}
