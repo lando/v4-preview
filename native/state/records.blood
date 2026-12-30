@@ -58,16 +58,18 @@ fn plugin_state(paths: Paths, plugin_id: str) -> str {
     join_for(.Linux, [paths.roots.user_data_root.clone(), "plugin-state", plugin_id.clone()])
 }
 
+pub const APPLIED_PLAN_VERSION: u64 = 28
+
 pub fn applied_plan_bucket(paths: Paths, provider_plugin: str, app_id: str) -> Bucket {
     let path = join_for(.Linux, [
         plugin_state(paths, provider_plugin), "applied-plans", "${app_id}.json",
     ])
-    make_bucket(path, "applied-plans/${app_id}.json".clone(), 28, .Json, .Some(384), true, .Fail, .Fail, false)
+    make_bucket(path, "applied-plans/${app_id}.json".clone(), APPLIED_PLAN_VERSION, .Json, .Some(384), true, .Fail, .Fail, false)
 }
 
 pub fn applied_plans_record_bucket(paths: Paths, provider_plugin: str) -> Bucket {
     let path = join_for(.Linux, [plugin_state(paths, provider_plugin), "applied-plans.json"])
-    make_bucket(path, "applied-plans.json", 28, .Json, .Some(384), true, .Fail, .Fail, false)
+    make_bucket(path, "applied-plans.json", APPLIED_PLAN_VERSION, .Json, .Some(384), true, .Fail, .Fail, false)
 }
 
 pub fn resource_ownership_bucket(paths: Paths, provider_plugin: str, owner_key: str) -> Bucket {

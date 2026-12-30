@@ -21,7 +21,8 @@ pub enum Failure {
     InvalidPlan { message: str },
     InvalidJson { operation: str },
     Unsupported { feature: str },
-    State { operation: str, message: str, remediation: str },
+    /// `detail` is the part of `message` that says what was wrong with the record, when known.
+    State { operation: str, message: str, remediation: str, detail: str = "" },
 }
 
 pub struct Runtime {
