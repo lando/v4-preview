@@ -6,32 +6,6 @@ struct RoutePass {
     hosts: Map<str, str>,
 }
 
-pub service DraftSource {
-    fn resolve(ctx: PlannerContext, mut draft: ServiceDraft) -> std.Result<(), Issue>;
-    fn features(ctx: PlannerContext, mut draft: ServiceDraft) -> std.Result<(), Issue>;
-    fn app(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue>;
-}
-
-pub fn apply_feature(ctx: PlannerContext, feature: FeatureSpec, mut draft: ServiceDraft) {
-    let apply = feature.apply
-    apply(ctx, mut draft)
-    draft.applied_features.push(feature.id.clone())
-}
-
-priv layer BuiltinDrafts: DraftSource {
-    fn resolve(ctx: PlannerContext, mut draft: ServiceDraft) -> std.Result<(), Issue> {
-        let config = draft.config.clone()
-        resolve_family(ctx, config, mut draft)
-    }
-    fn features(ctx: PlannerContext, mut draft: ServiceDraft) -> std.Result<(), Issue> {
-        for feature in compose_feature_list(draft.base, draft.features) {
-            apply_feature(ctx, feature, mut draft)
-        }
-        .Ok(())
-    }
-    fn app(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> { .Ok(()) }
-}
-
 fn select_cert_endpoint(draft: ServiceDraft) -> Option<EndpointSpec> {
     let .Some(_) = draft.generated_certificate_port else { return .None }
     let active = match draft.config.tls.clone() {
@@ -43,6 +17,15 @@ fn select_cert_endpoint(draft: ServiceDraft) -> Option<EndpointSpec> {
         if endpoint.protocol == "https" { return .Some(endpoint.clone()) }
     }
     .None
+}
+
+fn apply_features(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let ordered = compose_feature_list(draft.base.clone(), draft.features.clone())
+    draft.features = ordered
+    for feature in draft.features.clone() {
+        let apply = feature.apply
+        apply(ctx, mut draft)
+    }
 }
 
 fn select_http_endpoint(draft: ServiceDraft) -> Option<EndpointSpec> {
@@ -556,7 +539,7 @@ pub fn plan_app(move loaded: LoadScoped, move facts: HostFacts, move config: Pla
         source: loaded.source, files: config.files, capabilities: config.capabilities,
         raw_document: loaded.raw_document,
     }
-    match resolve_plan(request) {
+    match assemble(request, loaded.contributions) {
         .Ok(admitted) => plan.AppPlan.topology(plan.ExecutablePlan.desired(admitted)),
         .Err(issue) => fail issue,
     }
@@ -690,11 +673,11 @@ fn committed_literal_digests(document: Document) -> Option<Vec<str>> {
 }
 
 pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Issue> {
-    provide { BuiltinDrafts } { resolve_with_drafts(request, []) }
+    assemble(request, Contributions {})
 }
 
-pub fn resolve_with_drafts(request: PlanRequest, installed: Vec<TypeDef>) -> std.Result<plan.ExecutablePlan, Issue> needs { DraftSource } {
-    match validate_claims(request, installed) {
+fn assemble(request: PlanRequest, contributions: Contributions) -> std.Result<plan.ExecutablePlan, Issue> {
+    match validate_claims(request, contributions.types) {
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),
     }
@@ -724,9 +707,18 @@ pub fn resolve_with_drafts(request: PlanRequest, installed: Vec<TypeDef>) -> std
     }
     for i in 0..drafts.len() {
         let draft = drafts[i].clone()
-        match DraftSource.resolve(ctx, mut draft) {
+        let config = draft.config.clone()
+        if contributions.services.get_view(draft.name) is .Some(intent) {
+            for launcher in intent.launchers { add_launcher(mut draft, launcher) }
+        }
+        match resolve_family(ctx, config, mut draft) {
             .Ok(()) => {},
             .Err(issue) => return .Err(issue),
+        }
+        if contributions.services.get_view(draft.name) is .Some(intent) {
+            if intent.type_id is .Some(id) { draft.service_type_id = id.clone() }
+            if intent.reference is .Some(reference) { draft.plan_type = reference.clone() }
+            for task in intent.tooling { add_tooling_task(mut draft, task) }
         }
         apply_route_certificate_defaults(mut draft)
         drafts[i] = draft
@@ -738,11 +730,33 @@ pub fn resolve_with_drafts(request: PlanRequest, installed: Vec<TypeDef>) -> std
     }
     for i in 0..drafts.len() {
         let draft = drafts[i].clone()
-        if DraftSource.features(ctx, mut draft) is .Err(issue) { return .Err(issue) }
+        apply_features(ctx, mut draft)
+        if contributions.services.get_view(draft.name) is .Some(intent) {
+            if intent.identity is .Some(identity) {
+                // The contributed artifact is a family default, not an authored image override.
+                draft.config.image = .None
+                draft.image_identity = identity.clone()
+            }
+            for item in intent.endpoints {
+                for existing in draft.endpoints {
+                    if existing.name == item.name || existing.primary && item.primary {
+                        return .Err(unsupported_setting(["services", draft.name.clone(), "endpoints"]))
+                    }
+                }
+                add_endpoint(mut draft, item)
+            }
+            if intent.healthcheck.is_some() { draft.healthcheck = intent.healthcheck.clone() }
+            if intent.password_env is .Some(key) && !draft.config.environment.contains(key) {
+                let .Some(.Connection(db)) = draft.database else {
+                    return .Err(unsupported_setting(["services", draft.name.clone(), "connectionPasswordEnv"]))
+                }
+                let password = db.creds.password.clone()
+                env_set(mut draft, key.clone(), password)
+            }
+        }
         drafts[i] = draft
     }
     declare_app_endpoints(ctx, mut drafts)
-    if DraftSource.app(ctx, mut drafts) is .Err(issue) { return .Err(issue) }
     match refuse_routes_without_http(drafts.clone()) {
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),

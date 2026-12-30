@@ -156,8 +156,10 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         }
         data_tree_values.push(json_object(fields))
     }
+    let feature_ids = Vec.new<str>()
+    for feature in draft.features.clone() { feature_ids.push(feature.id.clone()) }
     let features_value = json_object([
-        ("featureIds", json_str_array(draft.applied_features)),
+        ("featureIds", json_str_array(feature_ids)),
         ("dataTrees", json_array(data_tree_values)),
         ("buildSteps", json_array(build_values)),
     ])

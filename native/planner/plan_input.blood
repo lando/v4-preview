@@ -161,7 +161,24 @@ pub struct PlanRequest {
     pub raw_document: Option<std.json.Value> = .None,
 }
 
+pub struct ServiceIntent {
+    pub type_id: Option<str> = .None,
+    pub reference: Option<str> = .None,
+    pub identity: Option<ImageIdentity> = .None,
+    pub endpoints: Vec<EndpointSpec> = [],
+    pub healthcheck: Option<plan.HealthcheckPlan> = .None,
+    pub tooling: Vec<ToolingTaskSpec> = [],
+    pub launchers: Vec<LauncherSpec> = [],
+    pub password_env: Option<str> = .None,
+}
+
+pub struct Contributions {
+    pub types: Vec<TypeDef> = [],
+    pub services: Map<str, ServiceIntent> = Map.new<str, ServiceIntent>(),
+}
+
 pub struct LoadScoped {
+    pub contributions: Contributions = Contributions {},
     pub document: Document,
     pub source: str = "",
     pub raw_document: Option<std.json.Value> = .None,

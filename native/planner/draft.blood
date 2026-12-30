@@ -109,7 +109,6 @@ pub struct ServiceDraft {
     pub service_type_id: str,
     pub base: str,
     pub features: Vec<FeatureSpec>,
-    pub applied_features: Vec<str> = [],
     pub artifact: Option<plan.Artifact> = .None,
     pub command: Option<plan.CommandSpec> = .None,
     pub entrypoint: Option<plan.CommandSpec> = .None,
