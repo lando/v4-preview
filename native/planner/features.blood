@@ -12,11 +12,14 @@ pub fn feature_env(ctx: PlannerContext, mut draft: ServiceDraft) {
     draft.authored_env_keys = keys.clone()
     for key in keys {
         let .Some(raw) = draft.config.environment.lookup(key.clone()) else { continue }
-        if draft.environment.contains(key.clone()) { continue }
         match json_env_value(raw) {
             .Some(value) => env_set(mut draft, key, value),
             .None => {},
         }
+    }
+    for key in draft.normalized_environment.keys_view() {
+        let .Some(value) = draft.normalized_environment.lookup(key.clone()) else { continue }
+        env_set(mut draft, key.clone(), value.clone())
     }
     env_text(mut draft, "LANDO", "ON")
     env_text(mut draft, "LANDO_APP_NAME", ctx.app_name.clone())

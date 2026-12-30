@@ -114,6 +114,7 @@ pub struct ServiceDraft {
     pub authored_entrypoint: Option<plan.CommandSpec> = .None,
     pub user: Option<str> = .None,
     pub environment: Map<str, plan.EnvironmentValue> = Map.new<str, plan.EnvironmentValue>(),
+    pub normalized_environment: Map<str, plan.EnvironmentValue> = Map.new<str, plan.EnvironmentValue>(),
     pub authored_env_keys: Vec<str> = [],
     pub app_mount: Option<AppMountSpec> = .None,
     pub mounts: Vec<plan.MountPlan> = [],

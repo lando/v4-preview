@@ -4,7 +4,7 @@ namespace planner
 // and callers; the planner core only consumes the Family interface.
 
 pub fn builtin_families() -> Vec<Family> {
-    [lando_family(), node_family(), static_family(), compose_family()]
+    [lando_family(), node_family(), static_family(), compose_family(), postgres_family()]
 }
 
 pub fn resolve_family(ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
