@@ -61,7 +61,6 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
         }
     }
     if metadata_help(args, inv, host, observation) is .Some(answer) { return answer }
-    if inv.command == "experimental:config:fold" { return fold(inv) }
     if inv.help && !inv.command.is_empty() && inv.command != "help" && inv.format == "text" {
         return help(inv.command, inv, host)
     }
@@ -73,15 +72,11 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
     if id == "meta:version" || inv.version && !inv.help && (inv.command.is_empty() || !id.is_empty()) {
         return finish(inv, print_version(inv, host))
     }
-    if id == "meta:shellenv" { return finish(inv, shellenv(inv)) }
     if id == "app:logs" && inv.format == "ndjson" && !inv.help && inv.rest.len() == 1 {
         let flag = inv.rest[0]
         if unknown_log_flag(flag) { return flag_error(id, flag, inv) }
     }
-    if id == "meta:completion" {
-        if inv.help && inv.format == "text" { return help(inv.command, inv, host) }
-        return finish(inv, completion_script(inv))
-    }
+    if run_registered(id, inv, host) is .Some(response) { return finish(inv, response) }
     if inv.command == "help" || inv.command.is_empty() && (inv.help || inv.rest.is_empty()) {
         if inv.rest.is_empty() && (inv.format == "ndjson" || inv.format == "table") {
             return unsupported_format("cli:help", inv)
@@ -102,10 +97,6 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
         if raw_missing_request(args, inv) { return raw_installation(inv, .MissingView) }
         return finish(inv, describe_installation(args, inv))
     }
-    if id == "app:config:lint" { return finish(inv, lint(inv)) }
-    if id == "app:config" || id == "app:config:validate" { return finish(inv, authored(id, inv)) }
-    if id == "meta:templates:describe" { return finish(inv, describe_template(inv, host)) }
-    if id == "meta:recipes:list" || id == "meta:recipes:describe" { return finish(inv, recipes(id, inv)) }
     if route(key, args) is .Some(status) { return status }
     if !id.is_empty() {
         if command_flags(id, inv) is .Some(error) { return error }

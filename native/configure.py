@@ -185,6 +185,28 @@ if Path("cli/help.blood").is_file():
     RESERVED.update(plugin_ids)
 
 
+def write_handlers():
+    # Direct-call glue. Blood cannot store needs-bearing function values.
+    rows = [
+        ("meta:version", "print_version(inv, host)"),
+        ("meta:completion", "completion_script(inv)"),
+        ("meta:shellenv", "shellenv(inv)"),
+        ("meta:recipes:list", "recipes(id, inv)"),
+        ("meta:recipes:describe", "recipes(id, inv)"),
+        ("meta:templates:describe", "describe_template(inv, host)"),
+        ("app:config", "authored(id, inv)"),
+        ("app:config:validate", "authored(id, inv)"),
+        ("app:config:lint", "lint(inv)"),
+        ("experimental:config:fold", "fold(inv)"),
+    ]
+    with open("cli/handlers.blood", "w") as out:
+        print("namespace lando\n", file=out)
+        print("fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs { EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty } {", file=out)
+        for command_id, call in rows:
+            print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
+        print("    .None\n}", file=out)
+
+
 def write_routes(owners):
     routes = {}
     for name in owners:
@@ -209,4 +231,5 @@ def write_routes(owners):
 
 
 if __name__ == "__main__":
+    write_handlers()
     write_routes(())
