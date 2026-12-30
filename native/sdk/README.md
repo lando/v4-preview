@@ -168,6 +168,7 @@ lando plugin:list
 lando help garden:greet
 lando garden:greet --lang=fr Léa
 lando plugin:plan
+lando app:trust
 lando start --dry-run --format=json
 ```
 

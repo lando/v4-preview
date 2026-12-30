@@ -7,11 +7,14 @@ pub struct HelperUnavailable {
     pub message: str,
 }
 
-/// Deliver the in-container helper and return the directory to mount. The
-/// embedded build is unpacked unless `LANDO_CONTAINER_HELPER_DIR` names another.
-pub fn deliver_helper(paths: state.Paths) -> str
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, helper_payload.HelperPayload, state.StateHost }
-    fails { HelperUnavailable } {
+struct HelperSource {
+    arch: str,
+    build: HelperArch,
+    binary: str,
+    embedded: bool,
+}
+
+fn helper_source_of(paths: state.Paths) -> HelperSource needs { std.sys.Env } fails { HelperUnavailable } {
     let (arch, build): (str, HelperArch) = match std.os.host_arch_raw() {
         .Some(.X86_64) => ("x64", .X64),
         .Some(.Aarch64) => ("arm64", .Arm64),
@@ -20,8 +23,31 @@ pub fn deliver_helper(paths: state.Paths) -> str
     let chosen = std.sys.Env.var("LANDO_CONTAINER_HELPER_DIR") ?? ""
     let embedded = chosen.is_empty()
     let base = if embedded { "${paths.tool_downloads_dir}/container-helper/embedded" } else { chosen.clone() }
-    let source = "$base/linux-$arch/lando-container-helper"
-    if embedded { unpack_helper(arch, source)? }
+    HelperSource { arch, build, binary: "$base/linux-$arch/lando-container-helper", embedded }
+}
+
+/// The directory `deliver_helper` would return and the digest of the helper in it. Writes nothing.
+pub fn locate_helper(paths: state.Paths) -> (str, str)
+    needs { std.sys.Env, std.sys.Fs, helper_payload.HelperPayload } fails { HelperUnavailable } {
+    let source = helper_source_of(paths)?
+    let digest = if source.embedded {
+        match helper_payload.HelperPayload.read(source.arch) {
+            .Ok(value) => value.digest.clone(),
+            .Err(error) => fail HelperUnavailable { message: error.message.clone() },
+        }
+    } else { file_digest(source.binary) ?? fail HelperUnavailable { message: "Container helper not found: ${source.binary}" } }
+    (delivered_helper_root(paths, source.build), digest)
+}
+
+/// Deliver the in-container helper and return the directory to mount. The
+/// embedded build is unpacked unless `LANDO_CONTAINER_HELPER_DIR` names another.
+pub fn deliver_helper(paths: state.Paths) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, helper_payload.HelperPayload, state.StateHost }
+    fails { HelperUnavailable } {
+    let helper = helper_source_of(paths)?
+    let source = helper.binary
+    let build = helper.build
+    if helper.embedded { unpack_helper(helper.arch, source)? }
     match try helper_directory(source, paths, build) {
         .Ok(directory) => directory,
         .Err(error) => fail HelperUnavailable {

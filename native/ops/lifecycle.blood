@@ -66,10 +66,7 @@ fn attempt(request: Request, how: Activation, ask: (str, Vec<trust.ApprovalItem>
     let session = open_session(request, command, true)?
     ActivationHooks.before_apply(session.desired)?
     session.require_approval(command, request.consent, ask)?
-    let _ = session.selection(how)?
-    session.refresh = how == .Rebuild
-    session.require_own_name()?
-    if session.applied is .Some(record) { refuse_unported_changes(command, record, session.desired)? }
+    let _ = session.admit(how)?
     let selected = session.engine_selection(.App { id: session.desired.id.clone() })
     let reached = reach_engine(selected, session.cancel)?
     if reached is .Down(.Missing) {
@@ -92,6 +89,17 @@ fn attempt(request: Request, how: Activation, ask: (str, Vec<trust.ApprovalItem>
     let done: Result<Attempt, Failure> = .Err(.Cancelled)
     session.mutate({ lock => done = try session.activate_locked(how, engine, lock, globals.contains(TRAEFIK), helper) })?
     done?
+}
+
+/// Refuse what the command cannot do with this app, and return the services it
+/// acts on. A preview is held to exactly this.
+fn AppSession.admit(mut session: AppSession, how: Activation) -> Vec<str>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let selection = session.selection(how)?
+    session.refresh = how == .Rebuild
+    session.require_own_name()?
+    if session.applied is .Some(record) { refuse_unported_changes(how.command(), record, session.desired)? }
+    selection
 }
 
 /// The services this command acts on; empty for the whole app. A restart does

@@ -255,11 +255,10 @@ def write_handlers():
         for command_id, call in rows:
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
         print("    .None\n}\n", file=out)
-        print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, std.sys.Env, std.sys.Fs, std.sys.Tty,
+        print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, DoctorHost, provider.Transport, std.sys.Env, std.sys.Fs, std.sys.Tty,
     ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, std.sys.Clock, state.StateHost } {
     if describe_bundled_create(inv) is .Some(response) { return .Some(response) }
     if destroy_preview_args(inv) { return .Some(destroy_preview()) }
-    if canonical(inv.command) == "app:start" && project_operation(inv) is .Some(response) { return .Some(response) }
     .None
 }""", file=out)
 

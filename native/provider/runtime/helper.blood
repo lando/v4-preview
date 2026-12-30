@@ -2,12 +2,16 @@ namespace provider_runtime
 
 pub enum HelperArch { X64, Arm64 }
 
+fn delivered_helper_root(paths: state.Paths, arch: HelperArch) -> str {
+    let platform = match arch { .X64 => "linux-x64", .Arm64 => "linux-arm64" }
+    "${paths.tool_downloads_dir}/container-helper/$platform"
+}
+
 pub fn helper_directory(source_bin: str, paths: state.Paths, arch: HelperArch)
     -> str needs { std.sys.Fs, std.sys.Random, state.StateHost } fails { Failure } {
     let bytes = std.sys.Fs.read(source_bin) ?? fail Failure.Io { operation: "helper.read", path: source_bin.clone() }
     let digest = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
-    let platform = match arch { .X64 => "linux-x64", .Arm64 => "linux-arm64" }
-    let root = "${paths.tool_downloads_dir}/container-helper/${platform}"
+    let root = delivered_helper_root(paths, arch)
     let immutable = "${root}/${digest}"
     let file = "lando-container-helper"
     let artifact = "${immutable}/${file}"

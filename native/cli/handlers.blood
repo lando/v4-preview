@@ -53,10 +53,9 @@ fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Res
     .None
 }
 
-fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, std.sys.Env, std.sys.Fs, std.sys.Tty,
+fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, DoctorHost, provider.Transport, std.sys.Env, std.sys.Fs, std.sys.Tty,
     ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, std.sys.Clock, state.StateHost } {
     if describe_bundled_create(inv) is .Some(response) { return .Some(response) }
     if destroy_preview_args(inv) { return .Some(destroy_preview()) }
-    if canonical(inv.command) == "app:start" && project_operation(inv) is .Some(response) { return .Some(response) }
     .None
 }

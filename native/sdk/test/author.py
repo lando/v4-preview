@@ -196,6 +196,7 @@ def release(cli: Shell) -> None:
     local.symlink_to("selection")
     cli.refuse("PluginDocumentError", *plan)
     local.unlink()
+    cli.run("app:trust")
     cli.run("start", "--dry-run", "--format=json")
     cli.cwd = first.parent / "second"
     cli.cwd.mkdir()

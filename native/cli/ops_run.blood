@@ -6,9 +6,9 @@ namespace lando
 /// Flags the reference has and the native command does not do yet.
 fn unported_flags(id: str) -> Vec<str> {
     match id {
-        "app:start" => ["dry-run", "park", "web", "no-snapshot", "restore-point"],
-        "app:restart" => ["dry-run", "no-snapshot", "restore-point"],
-        "app:rebuild" => ["dry-run", "no-snapshot", "restore-point"],
+        "app:start" => ["park", "web", "no-snapshot", "restore-point"],
+        "app:restart" => ["no-snapshot", "restore-point"],
+        "app:rebuild" => ["no-snapshot", "restore-point"],
         "app:destroy" => ["dry-run", "provider", "root", "purge", "purge-caches"],
         "app:info" => ["deep", "create-config", "web"],
         "app:exec" => ["interactive"],
@@ -52,7 +52,7 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
     let previews = id is "app:start" | "app:restart" | "app:rebuild" && is_set(input, "dry-run")
     if previews && inv.trust_project { return preview_conflict(id, inv) }
     for name in unported_flags(id) {
-        if is_set(input, name) && !(previews && name == "dry-run") { return not_ported(id, "--$name", inv) }
+        if is_set(input, name) { return not_ported(id, "--$name", inv) }
     }
     if (id == "app:info" || id == "apps:list") && !input.positionals.is_empty() {
         return argument_error(id, if id == "app:info" { "info" } else { "list" }, input.positionals[0], inv)
@@ -102,8 +102,8 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
         }
     }
     if previews {
-        return match try ops.check_preview(request, id) {
-            .Ok(_) => not_ported(id, "--dry-run", inv),
+        return match try ops.preview(request, id) {
+            .Ok(result) => completed(id, std.json.encode(result), preview_text(result), [], inv),
             .Err(error) => ops_failure(id, error, "", inv),
         }
     }

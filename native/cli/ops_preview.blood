@@ -1,0 +1,78 @@
+namespace lando
+
+// What `--dry-run` of start, restart and rebuild prints.
+
+/// Completes "keeps running, unless ...".
+fn open_fact_text(fact: str) -> str {
+    match fact {
+        "image-build" => "the new image is different",
+        "host-proxy" => "its connection to Lando on this machine changes",
+        "agent-forwarding" => "its SSH or GPG agent connection changes",
+        "other-settings" => "its other settings changed",
+        _ => fact.clone(),
+    }
+}
+
+fn replacement_text(reason: str, operation: str) -> str {
+    match reason {
+        "reconcile" => "because the $operation replaces every container it covers",
+        "publish-port" => "because its published ports changed",
+        "bind-source" => "because a mounted host path changed",
+        "network" => "because it was missing a network",
+        "data-root" => "because an earlier Lando version created it",
+        _ => "because its configuration changed",
+    }
+}
+
+fn settled_text(action: str, operation: str) -> str {
+    match action {
+        "keep" => "keeps running",
+        "start" => if operation == "start" { "starts its existing container" } else { "restarts its existing container" },
+        _ => "gets a new container",
+    }
+}
+
+fn preview_row(row: ops.PreviewedService, operation: str) -> ui.Item {
+    let item = ui.Item { label: row.service.clone(), value: settled_text(row.action, operation) }
+    match row.action {
+        "replace" => {
+            item.value = "is replaced ${replacement_text(row.reason ?? "", operation)}"
+            if row.changed_settings is .Some(names) { item.detail = .Some("Changed since the last start: ${std.text.join(names, ", ")}") }
+        },
+        "undecided" => {
+            let facts = [open_fact_text(fact) for fact in row.open ?? []]
+            item.value = "${settled_text(row.otherwise ?? "", operation)}, unless ${std.text.join(facts, ", or ")}"
+        },
+        "unknown" => item.value = "unknown; the notes say why",
+        _ => {},
+    }
+    item
+}
+
+fn preview_text(result: ops.PreviewResult) -> str {
+    let sections: Vec<ui.Section> = [ui.Section { title: "Services", blocks: [ui.items(.Rows,
+        [preview_row(row, result.operation) for row in result.services], "No services.")] }]
+    if !result.image_builds.is_empty() {
+        sections.push(ui.Section { title: "Images Lando builds first",
+            blocks: [ui.items(.List, [ui.Item { label: name.clone() } for name in result.image_builds], "")] })
+    }
+    if !result.volumes_left_unused.is_empty() {
+        sections.push(ui.Section { title: "Data volumes no service uses anymore",
+            blocks: [ui.items(.Rows, [ui.Item { label: name.clone(), value: "Lando keeps its data" } for name in result.volumes_left_unused], "")] })
+    }
+    if !result.secrets.is_empty() {
+        let rows = Vec.new<ui.Item>()
+        for secret in result.secrets {
+            let need = if secret.needed == "maybe" { "May be needed" } else { "Needed" }
+            let place = if secret.source == "host-file" { "a file on this machine" } else { "a variable on this machine" }
+            rows.push(ui.Item { label: secret.name.clone(), value: secret.status.clone(),
+                detail: .Some("$need by ${std.text.join(secret.services, ", ")}, from $place"), remedy: secret.remediation.clone() })
+        }
+        sections.push(ui.Section { title: "Secrets", blocks: [ui.items(.Rows, rows, "")] })
+    }
+    if !result.notes.is_empty() {
+        sections.push(ui.Section { title: "Notes", blocks: [ui.items(.List, [ui.Item { label: note.message.clone() } for note in result.notes], "")] })
+    }
+    ui.plain_document(ui.Document { title: "What lando ${result.operation} would do",
+        subtitle: .Some("${result.app}: nothing was changed"), sections })
+}

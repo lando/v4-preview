@@ -160,26 +160,17 @@ fn plan_step(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, 
     let name = container_name(plan, service.name)
     recover_replaced(client, plan, service.name, name, control)?
     let step = EnsureStep {
-        service: realized, name: name.clone(), image: image.clone(), identity, change: .Created, container: .None, running: false,
+        service: realized.clone(), name: name.clone(), image: image.clone(), identity, change: .Created, container: .None, running: false,
     }
     if inspect_container(client, name, control)? is .Some(found) {
         step.container = .Some(owned_container_id(verify_container_owned(plan, service.name, found)?))
-        step.running = found.State is .Some(state) && state.Running
-        step.change = if !created_from(found, step.identity) || client.runtime.refresh { .Replaced }
-            else if step.running { .Kept } else { .Started }
+        step.running = container_running(found)
+        step.change = match judge_container(client, plan, step.identity.expected(realized), .Some(found), false, .None)? {
+            .Kept => .Kept, .Started => .Started, .Replaced { .. } => .Replaced, .Created => .Created,
+            .Undecided { .. } => fail Failure.Refused { message: "Lando could not decide what to do with service ${service.name}.".clone() },
+        }
     }
     step
-}
-
-/// Whether the container came from exactly this create request and was finished:
-/// its first start proves that the environment upload completed.
-fn created_from(found: ContainerInspect, identity: CreateIdentity) -> bool {
-    if found.State is .Some(state) && !state.Running &&
-        (state.Status == "created" || (state.StartedAt ?? "").starts_with("0001-01-01T00:00:00")) { return false }
-    let config = found.Config ?? return false
-    let labels = config.Labels ?? return false
-    labels.lookup(CREATE_CONFIG_LABEL) == .Some(identity.fingerprint.clone()) &&
-        labels.lookup(HOST_PROXY_CONTRACT_LABEL) == identity.labels.lookup(HOST_PROXY_CONTRACT_LABEL)
 }
 
 fn replaced_name(name: str) -> str { "$name--replaced" }

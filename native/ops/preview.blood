@@ -1,0 +1,294 @@
+namespace ops
+
+// What start, restart or rebuild would do. The request is admitted by the same
+// code as the command, and the provider decides about each container with the
+// functions an apply uses. Nothing is started, written, pulled or asked.
+
+@derive(std.Json)
+pub struct PreviewedService {
+    pub service: str,
+    pub action: str,
+    @std.Json(omit_empty)
+    pub reason: Option<str> = .None,
+    @std.Json(rename: "changedSettings", omit_empty)
+    pub changed_settings: Option<Vec<str>> = .None,
+    @std.Json(omit_empty)
+    pub otherwise: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub open: Option<Vec<str>> = .None,
+}
+
+@derive(std.Json)
+pub struct PreviewedRemoval {
+    pub service: str,
+    pub observed: bool,
+}
+
+@derive(std.Json)
+pub struct PreviewedSecret {
+    pub name: str,
+    pub source: str,
+    pub services: Vec<str>,
+    pub needed: str,
+    pub status: str,
+    @std.Json(omit_empty)
+    pub message: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub remediation: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct PreviewNote {
+    pub code: str,
+    pub message: str,
+}
+
+@derive(std.Json)
+pub struct PreviewResult {
+    @std.Json(rename: "dryRun")
+    pub dry_run: bool = true,
+    pub app: str,
+    pub operation: str,
+    pub runtime: str,
+    pub services: Vec<PreviewedService>,
+    @std.Json(rename: "imageBuilds")
+    pub image_builds: Vec<str>,
+    pub removed: Vec<PreviewedRemoval> = [],
+    @std.Json(rename: "volumesLeftUnused")
+    pub volumes_left_unused: Vec<str>,
+    pub secrets: Vec<PreviewedSecret>,
+    pub notes: Vec<PreviewNote>,
+}
+
+/// `command` is `app:start`, `app:restart` or `app:rebuild`.
+pub fn preview(request: Request, command: str) -> PreviewResult
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector,
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } fails { Failure } {
+    let how: Activation = match command { "app:start" => .Start, "app:restart" => .Restart, _ => .Rebuild }
+    let session = open_session(request, how.command(), true)?
+    session.check_approval()?
+    let selection = session.admit(how)?
+    let selected = session.engine_selection(.App { id: session.desired.id.clone() })
+    let reached = reach_engine(selected, session.cancel)?
+    let certificates = match try router.project_certificates(session.desired.clone(), session.paths) {
+        .Ok(value) => value,
+        // Without a runtime nothing is promised, so a computer before `lando setup` still gets its preview.
+        .Err(error) => if reached is .Down(_) { router.ProjectedCertificates { desired: session.desired.clone() } } else {
+            fail certificate_failure(error)
+        },
+    }
+    let (runtime, seen): (str, Option<provider_runtime.Forecast>) = match reached {
+        .Engine(engine) => ("running", .Some(session.forecast(how, engine, certificates, selection)?)),
+        .Down(.Idle) => ("idle", .None),
+        .Down(_) => ("unavailable", .None),
+    }
+    let names = session.desired.services.keys().filter { name => selection.is_empty() || selection.contains(name) }
+    let rows = Vec.new<PreviewedService>()
+    let unsettled = Vec.new<str>()
+    match seen {
+        .Some(found) => for row in found.services {
+            rows.push(previewed(row))
+            if !row.image_settled { unsettled.push(row.name.clone()) }
+        },
+        .None => for name in names {
+            rows.push(PreviewedService { service: name.clone(), action: "unknown" })
+            unsettled.push(name.clone())
+        },
+    }
+    let topology = session.desired.topology()
+    let builds = match seen {
+        .Some(found) => found.builds.clone(),
+        .None => if how == .Rebuild {
+            provider_runtime.refreshed_builds(topology, names) catch { error => fail provider_failure(error, "apply") }
+        } else { [] },
+    }
+    let notes = Vec.new<PreviewNote>()
+    if seen.is_none() {
+        notes.push(PreviewNote { code: "runtime-not-observed",
+            message: "The container runtime is not running, and the preview does not start it. Lando did not read any container or image." })
+    }
+    let unread = session.unread_versions(names, unsettled, seen.map { move found => found.volumes })
+    if !unread.is_empty() {
+        notes.push(PreviewNote { code: "data-version-unchecked",
+            message: "The preview does not read the stored data of ${std.text.join(unread, ", ")}, and it downloads no image. The command can do both. If the data is then from another version than the image, Lando moves it to the image's version, or refuses if it cannot." })
+    }
+    if !certificates.due.is_empty() {
+        notes.push(PreviewNote { code: "certificate-renewal", message: "Lando issues a new certificate for ${std.text.join(certificates.due, ", ")}." })
+    }
+    PreviewResult {
+        app: session.desired.name.clone(), operation: command[4..].clone(), runtime, services: rows,
+        secrets: session.previewed_secrets(names, builds, unsettled), image_builds: builds,
+        volumes_left_unused: session.unused_volumes(selection), notes,
+    }
+}
+
+fn previewed(row: provider_runtime.ServiceForecast) -> PreviewedService {
+    let out = PreviewedService { service: row.name.clone(), action: "" }
+    match row.change {
+        .Kept => out.action = "keep",
+        .Started => out.action = "start",
+        .Created => out.action = "create",
+        .Replaced { reason } => {
+            out.action = "replace"
+            out.reason = .Some(reason.clone())
+            if !row.changed_settings.is_empty() { out.changed_settings = .Some(row.changed_settings.clone()) }
+        },
+        .Undecided { running, open } => {
+            out.action = "undecided"
+            out.otherwise = .Some(if running { "keep" } else { "start" })
+            out.open = .Some(open.clone())
+        },
+    }
+    out
+}
+
+/// Ask the provider about the plan the command would hand it.
+fn AppSession.forecast(session: AppSession, how: Activation, engine: provider_runtime.CheckedEngine, certificates: router.ProjectedCertificates, selection: Vec<str>)
+    -> provider_runtime.Forecast
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector,
+        std.os.Libc, helper_payload.HelperPayload, state.StateHost } fails { Failure } {
+    let base = certificates.desired
+    let (directory, helper) = locate_helper(session.paths)?
+    let config = session.overlay_config(engine, helper)?
+    let facts = match try observe_overlays(base, config) {
+        .Ok(value) => value,
+        // The command starts the worker that publishes this.
+        .Err(.Unavailable { feature: .Proxy, .. }) => {
+            config.proxy = .Unsupported
+            observe_overlays(base, config) catch { error => fail worker_failure(.Overlay(error)) }
+        },
+        .Err(error) => fail worker_failure(.Overlay(error)),
+    }
+    let desired = overlays.project(base, facts) catch { error => fail worker_failure(.Overlay(error)) }
+    let _ = plan.admit(desired.clone()) catch { plan.AdmissionError { issues } => fail inadmissible(issues) }
+    let open = Map.new<str, Vec<str>>()
+    for name in base.services.keys_view() {
+        let service = base.services.lookup(name) ?? continue
+        let missing = Vec.new<str>()
+        if facts.proxy.is_none() && overlays.eligible(service, .Proxy) { missing.push("host-proxy") }
+        if facts.ssh.is_none() && overlays.eligible(service, .Ssh) { missing.push("agent-forwarding") }
+        if !missing.is_empty() { open.insert(name.clone(), missing) }
+    }
+    match try provider_runtime.forecast(engine.clone().with_helper(directory), session.paths, provider_runtime.ForecastRequest {
+        desired, selection: selection.clone(), record: session.applied.clone(), stops_first: how != .Start, open,
+        pending: certificates.files.clone(),
+    }, session.cancel) {
+        .Ok(value) => value,
+        .Err(error) => fail provider_failure(error, "apply"),
+    }
+}
+
+fn observe_overlays(base: plan.AppPlan, config: router.OverlayConfig) -> overlays.Facts
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.os.Libc }
+    fails { overlays.Error } {
+    provide { router.StartOverlays(config) } { overlays.observe(base)? }
+}
+
+/// Databases whose stored version only the command reads: an earlier start does
+/// not vouch for the data, or the image can still turn out to be another version.
+fn AppSession.unread_versions(session: AppSession, names: Vec<str>, unsettled: Vec<str>, volumes: Option<Vec<str>>) -> Vec<str> {
+    names.filter { name =>
+        let service = session.desired.services.lookup(name) ?? return false
+        if service.data_version.is_none() { return false }
+        let stored = mounted_stores(service)
+        let exists = match volumes { .Some(found) => stored.any({ store => found.contains(store) }), .None => true }
+        let vouched = session.applied is .Some(record) && record.services.contains(name)
+        exists && (!vouched || unsettled.contains(name) && !names_version(image_of(service)))
+    }
+}
+
+fn readable(path: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.open(path, .Read) {
+        .Ok(file) => { std.sys.Fs.close_quiet(move file); true },
+        .Err(_) => false,
+    }
+}
+
+fn names_version(image: str) -> bool {
+    let parts = image.split(":")
+    let tag = parts[parts.len() - 1].clone()
+    for i in 0..tag.len() { if tag.byte(i) >= 48 && tag.byte(i) <= 57 { return !tag.contains("/") } }
+    false
+}
+
+fn mounted_stores(service: plan.ServicePlan) -> Vec<str> {
+    let out = Vec.new<str>()
+    for mount in service.mounts { if mount is .Volume { value } { out.push(value.store.clone()) } }
+    out
+}
+
+/// Data volumes no service mounts after the command. Lando keeps them.
+fn AppSession.unused_volumes(session: AppSession, selection: Vec<str>) -> Vec<str> {
+    let record = session.applied ?? return []
+    let mounted = Vec.new<str>()
+    for name in session.desired.services.keys_view() {
+        let recorded: Option<plan.ServicePlan> = if selection.is_empty() || selection.contains(name) { .None } else { record.services.lookup(name) }
+        for store in mounted_stores(recorded ?? session.desired.services.lookup(name) ?? continue) { mounted.push(store.clone()) }
+    }
+    let out = Vec.new<str>()
+    for store in record.stores {
+        if !(store.kind is .Some(.Data)) || mounted.contains(store.name) || out.contains(store.name) { continue }
+        for name in record.services.keys_view() {
+            if record.services.lookup(name) is .Some(service) && mounted_stores(service).contains(store.name) {
+                out.push(store.name.clone())
+                break
+            }
+        }
+    }
+    out.sort()
+    out
+}
+
+/// The secrets a build needs. Values are never read.
+fn AppSession.previewed_secrets(session: AppSession, names: Vec<str>, builds: Vec<str>, unsettled: Vec<str>) -> Vec<PreviewedSecret>
+    needs { std.sys.Env, std.sys.Fs } {
+    let out = Vec.new<PreviewedSecret>()
+    for name in names {
+        let certain = builds.contains(name)
+        if !certain && !unsettled.contains(name) { continue }
+        for secret in (session.desired.services.lookup(name).and_then { move service => service.build_secrets }) ?? [] {
+            let row = PreviewedSecret { name: "", source: "", services: [name.clone()], needed: if certain { "yes" } else { "maybe" }, status: "available" }
+            let refused: Option<(str, str)> = match secret.source {
+                .File { value } => {
+                    let path = value.path
+                    row.name = path.clone()
+                    row.source = "host-file"
+                    let unreadable = ("Lando could not read $path for secret ${secret.name}.", "Check that $path is a file you can read.")
+                    match try std.sys.Fs.stat(path) {
+                        .Ok(found) => if !(found.kind is .File) {
+                            .Some(("Secret ${secret.name} reads $path, which is not a regular file.",
+                                "Point secrets.${secret.name}.file at a regular file."))
+                        } else if readable(path) { .None } else { .Some(unreadable) },
+                        .Err(error) => if error.kind == .NotFound {
+                            .Some(("Secret ${secret.name} reads $path, which does not exist.",
+                                "Create $path on this machine, or change secrets.${secret.name}.file."))
+                        } else { .Some(unreadable) },
+                    }
+                },
+                .Environment { value } => {
+                    row.name = value.variable.clone()
+                    row.source = "host-variable"
+                    if std.sys.Env.var(value.variable).is_some() { .None } else {
+                        .Some(("Secret ${secret.name} reads the environment variable ${value.variable}, which is not set.",
+                            "Set ${value.variable} in the shell that runs lando, or change secrets.${secret.name}.environment."))
+                    }
+                },
+                .Value { .. } => continue,
+            }
+            if refused is .Some(text) {
+                row.status = "missing"
+                row.message = .Some(text.0.clone())
+                row.remediation = .Some(text.1.clone())
+            }
+            let known = false
+            for other in mut out {
+                if other.name != row.name || other.source != row.source { continue }
+                known = true
+                if !other.services.contains(name) { other.services.push(name.clone()) }
+                if certain { other.needed = "yes" }
+            }
+            if !known { out.push(row) }
+        }
+    }
+    out
+}

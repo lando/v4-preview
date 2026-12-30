@@ -121,6 +121,11 @@ struct ContainerNetworkSettings {
 }
 
 @derive(std.Json)
+struct ContainerHostConfig {
+    PortBindings: Option<Map<str, Option<Vec<ContainerPort>>>> = .None
+}
+
+@derive(std.Json)
 struct ContainerInspect {
     Id: str = ""
     Image: str = ""
@@ -128,6 +133,7 @@ struct ContainerInspect {
     State: Option<ContainerState> = .None
     Config: Option<ContainerConfig> = .None
     NetworkSettings: Option<ContainerNetworkSettings> = .None
+    HostConfig: Option<ContainerHostConfig> = .None
     Mounts: Option<Vec<ContainerMount>> = .None
     RestartCount: Option<i64> = .None
 }
@@ -319,6 +325,7 @@ pub struct ApplyReport {
     pub created: Vec<str>,
     pub reused: Vec<str>,
     pub started: Vec<str>,
+    pub replaced: Vec<(str, str)> = [],
     pub stale: Vec<StaleImage> = [],
 }
 
@@ -939,7 +946,8 @@ fn service_order(plan: plan.AppPlanBase) -> Vec<str> {
     ordered
 }
 
-fn preflight(client: Client, plan: plan.AppPlanBase) needs { std.sys.Fs } fails { Failure } {
+/// `pending` names files the command writes before it applies.
+fn preflight(client: Client, plan: plan.AppPlanBase, pending: Vec<str>) needs { std.sys.Fs } fails { Failure } {
     let keys = plan.services.keys_view()
     for i in 0..keys.len() {
         let service = match plan.services.lookup(keys[i].clone()) {
@@ -971,6 +979,7 @@ fn preflight(client: Client, plan: plan.AppPlanBase) needs { std.sys.Fs } fails 
         for mount in service.mounts {
             match mount {
                 .Bind { value } => {
+                    if pending.contains(value.source) { continue }
                     if value.create_host_path is .Some(false) {
                         if !(std.sys.Fs.exists(value.source) ?? false) {
                             fail Failure.Refused {
@@ -1043,16 +1052,15 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
         }
         let identity = create_identity(plan, prepared_service)?
         let reusable: Option<OwnedContainer> = .None
-        if inspect_container(client, name, control)? is .Some(found) {
-            let owned = verify_container_owned(plan, service.name, found)?
-            if created_from(found, identity) && !client.runtime.refresh {
-                reusable = .Some(owned)
-            } else {
-                if found.State is .Some(state) && state.Running {
-                    stop_container(client, owned_container_id(owned), control)?
-                }
+        let found = inspect_container(client, name, control)?
+        let change = judge_container(client, plan, identity.expected(prepared_service), found, false, scope.previous)?
+        if found is .Some(current) {
+            let owned = verify_container_owned(plan, service.name, current)?
+            if change is .Replaced { reason } {
+                report.replaced.push((service.name.clone(), reason.clone()))
+                if container_running(current) { stop_container(client, owned_container_id(owned), control)? }
                 remove_container_by_id(client, owned_container_id(owned), control)?
-            }
+            } else { reusable = .Some(owned) }
         }
         let container_id = match reusable {
             .Some(owned) => {
@@ -1142,6 +1150,41 @@ fn image_source(plan: plan.AppPlanBase, service: str) -> str fails { Failure } {
     }
 }
 
+fn check_build_secrets(client: Client, topology: plan.AppPlanBase) fails { Failure } {
+    for name in topology.services.keys_view() {
+        let service = topology.services.lookup(name) ?? continue
+        for secret in service.build_secrets ?? [] {
+            if !(client.runtime.dialect is .Podman) {
+                fail Failure.Refused { message: "This engine cannot safely mount build secret ${secret.name}.".clone() }
+            }
+            if dockerfile_input(service.artifact).is_none() {
+                fail Failure.Refused { message: "Build secret ${secret.name} requires a Dockerfile build.".clone() }
+            }
+        }
+    }
+}
+
+/// The service whose image each of `names` runs, and the build contexts those images need.
+fn image_inputs(topology: plan.AppPlanBase, names: Vec<str>, secrets: Option<trust.BuildSecretAccess>)
+    -> (Map<str, str>, Map<str, BuildContext>) needs { std.sys.Fs } fails { Failure } {
+    let contexts = Map.new<str, BuildContext>()
+    let has_context = topology.services.keys_view().any { name =>
+        topology.services.lookup(name).and_then({ move service => dockerfile_input(service.artifact) }).is_some()
+    }
+    let protected = if has_context { protected_sources(topology, secrets)? } else { [] }
+    let sources = Map.new<str, str>()
+    for name in names {
+        let source = image_source(topology, name)?
+        sources.insert(name.clone(), source.clone())
+        if contexts.contains(source) { continue }
+        let service = topology.services.lookup(source) ?? fail Failure.MissingService { service: source.clone() }
+        if dockerfile_input(service.artifact) is .Some(input) {
+            contexts.insert(source.clone(), snapshot_context(input, protected)?)
+        }
+    }
+    (sources, contexts)
+}
+
 /// Get everything `desired` needs before anything of the app changes: images are
 /// pulled or built here. `selection` limits this and the apply to those services.
 pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan, selection: Vec<str>, token: CancelToken,
@@ -1152,38 +1195,16 @@ pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.E
     let current = desired.desired().to_owned()
     let topology = desired.desired().topology()
     require_locked_app(locked, topology)?
-    let contexts = Map.new<str, BuildContext>()
-    for name in topology.services.keys_view() {
-        let service = topology.services.lookup(name) ?? continue
-        for secret in service.build_secrets ?? [] {
-            if !(client.runtime.dialect is .Podman) {
-                fail Failure.Refused { message: "This engine cannot safely mount build secret ${secret.name}.".clone() }
-            }
-            if !(secrets is .Some(access) && access.matches(current)) {
-                fail Failure.Refused { message: "Build secret ${secret.name} has no reviewed access.".clone() }
-            }
-            if dockerfile_input(service.artifact).is_none() {
-                fail Failure.Refused { message: "Build secret ${secret.name} requires a Dockerfile build.".clone() }
-            }
-        }
+    check_build_secrets(client, topology)?
+    let needs_secrets = topology.services.keys_view().any { name =>
+        !(topology.services.lookup(name).and_then({ move service => service.build_secrets }) ?? []).is_empty()
     }
-    let has_context = topology.services.keys_view().any { name =>
-        topology.services.lookup(name).and_then({ move service => dockerfile_input(service.artifact) }).is_some()
+    if needs_secrets && !(secrets is .Some(access) && access.matches(current)) {
+        fail Failure.Refused { message: "This app's build secrets have no reviewed access." }
     }
-    let protected = if has_context { protected_sources(topology, secrets)? } else { [] }
-    let sources = Map.new<str, str>()
     let order = service_order(topology)
-    for name in order {
-        if !selection.is_empty() && !selection.contains(name) { continue }
-        let source = image_source(topology, name)?
-        sources.insert(name.clone(), source.clone())
-        if contexts.contains(source) { continue }
-        let service = topology.services.lookup(source) ?? fail Failure.MissingService { service: source.clone() }
-        if dockerfile_input(service.artifact) is .Some(input) {
-            contexts.insert(source.clone(), snapshot_context(input, protected)?)
-        }
-    }
-    preflight(client, topology)?
+    let (sources, contexts) = image_inputs(topology, order.filter { name => selection.is_empty() || selection.contains(name) }, secrets)?
+    preflight(client, topology, [])?
     let paths = locked.installation()
     if read_applied_plan(paths, topology.provider, topology.id)? is .Some(record) {
         require_locked_app(locked, record.topology())?
@@ -1242,7 +1263,7 @@ pub fn apply(locked: state.AppMutation, prepared: PreparedApply, token: CancelTo
         persist_applied(locked, record)?
         ApplyOutcome {
             services: report.services, created: report.created,
-            reused: report.reused, started: report.started, stale: report.stale,
+            reused: report.reused, started: report.started, replaced: report.replaced, stale: report.stale,
         }
     } {
         .Ok(outcome) => outcome,

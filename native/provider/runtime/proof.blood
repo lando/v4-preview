@@ -66,6 +66,8 @@ pub struct ApplyOutcome {
     pub created: Vec<str>
     pub reused: Vec<str>
     pub started: Vec<str>
+    /// Services whose container was replaced, and why.
+    pub replaced: Vec<(str, str)> = []
     pub stale: Vec<StaleImage> = []
 }
 
