@@ -9,21 +9,21 @@ enum Attempt {
 
 pub fn start(request: Request) -> Completed<StartResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { StartFailure } {
     activate(request, "app:start", false)?
 }
 
 pub fn restart(request: Request) -> Completed<StartResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { StartFailure } {
     activate(request, "app:restart", true)?
 }
 
 fn activate(request: Request, command: str, stop_first: bool) -> Completed<StartResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { StartFailure } {
     match try attempt(request, command, stop_first) {
         .Ok(.Done(value)) => value,
@@ -36,7 +36,7 @@ fn activate(request: Request, command: str, stop_first: bool) -> Completed<Start
 /// helper, the engine, the global services and the local CA.
 fn attempt(request: Request, command: str, stop_first: bool) -> Attempt
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { Failure } {
     let session = open_session(request, command, true)?
     if session.applied is .Some(record) { refuse_unported_changes(command, record, session.desired)? }
@@ -58,7 +58,7 @@ fn attempt(request: Request, command: str, stop_first: bool) -> Attempt
 fn AppSession.activate_locked(session: AppSession, command: str, stop_first: bool, engine: provider_runtime.CheckedEngine,
     lock: state.AppMutation, serves_routes: bool) -> Attempt
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
-        std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost }
+        std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { Failure } {
     // Another command may have changed the app while this one waited for the lock.
     let applied = applied_at(command, session.paths, session.desired)?
@@ -111,7 +111,7 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
     fails { Failure } {
     let record = change.record
     if change.stop_first { let _ = stop_containers(change.engine, change.lock, change.previous ?? record, session.cancel)? }
-    let outcome = match try provider_runtime.apply(change.engine, change.lock, prepared, session.cancel) {
+    let outcome = match try provider_runtime.apply(change.lock, prepared, session.cancel) {
         .Ok(value) => value,
         .Err(error) => fail provider_failure(error, "apply"),
     }
