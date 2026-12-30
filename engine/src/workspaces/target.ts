@@ -49,9 +49,6 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
     const input = makeInput(dispatch.origin, intent);
     if (input.digest !== dispatch.digest)
       return yield* failureError({ tag: "request", reason: "intent-changed" }, receipt(intent));
-    if (intent.method === "remove" && dispatch.origin.origin === "ssh" && intent.includeIgnored) {
-      return yield* failureError({ tag: "remove", reason: "not-host" }, receipt(intent));
-    }
     let preflight: PreflightEvidence = "unread";
     let preflightWarnings: readonly string[] = [];
     let enteredOwnerScope = false;

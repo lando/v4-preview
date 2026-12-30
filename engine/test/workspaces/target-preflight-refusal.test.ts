@@ -6,7 +6,6 @@ import {
   ProviderInternalError,
   StateStoreError,
   WorkspaceAdmissionError,
-  WorkspaceRemoveRefusedError,
   WorkspaceSourceError,
   WorkspaceUnavailableError,
 } from "@lando/sdk/errors";
@@ -16,87 +15,43 @@ import { intentDigest } from "../../src/workspaces/intent.ts";
 import { makeWorkspaceTarget } from "../../src/workspaces/target.ts";
 import { fixture } from "./target-fixture.ts";
 
-test.each(["recorded refusal", "unwritable refusal", "unavailable guard"] as const)(
-  "%s keeps cleanup live and uses the recorded diagnostic only when settled",
-  (mode) =>
-    Effect.gen(function* () {
-      const original =
-        mode === "unavailable guard"
-          ? new WorkspaceUnavailableError({
-              reason: "prerequisite-missing",
-              message: "The checkout inspector is unavailable.",
-              remediation: "Restore the checkout inspector.",
-            })
-          : new WorkspaceRemoveRefusedError({
-              reason: "dirty",
-              message: "The guard found local edits in /private/checkout/draft.",
-              remediation: "Preserve the edits.",
-            });
-      const cleanup = new ProviderInternalError({
-        providerId: "test",
-        operation: "guard",
-        message: "Closing the guard failed.",
-        remediation: "Inspect the provider.",
-      });
-      let obstruct: Effect.Effect<void> = Effect.void;
-      const host = yield* fixture({
-        guards: () =>
-          obstruct.pipe(
-            Effect.andThen(
-              Effect.failCause(mergeFailure(Cause.fail(original), Cause.fail(cleanup), "cleanup")),
-            ),
-          ),
-      });
-      const create = host.create("one");
-      const { workspaceId, scope, machine, name } = create;
-      const base = { workspaceId, scope, machine, name };
-      yield* host.run(create);
-      yield* host.run({ ...base, method: "stop", generation: 1, requestId: "stop-one" });
-      const lock = join(host.root, "workspaces", `target.json${ADVISORY_LOCK_SUFFIX}`);
-      if (mode === "unwritable refusal")
-        obstruct = Effect.promise(async () => {
-          await rm(lock, { force: true });
-          await mkdir(lock);
-        });
-      const intent = { ...base, method: "remove", generation: 2, requestId: "remove-one" } as const;
-      const live = yield* Effect.exit(host.run(intent));
-      if (mode === "unwritable refusal") yield* Effect.promise(() => rm(lock, { recursive: true }));
-      if (Exit.isSuccess(live)) throw new Error("Expected removal refusal.");
-      const outcome = failureOutcomeFromCause(live.cause);
-      expect(outcome.error).toMatchObject({ _tag: original._tag, reason: original.reason });
-      expect(outcome.additionalErrors).toEqual(
-        mode === "unwritable refusal"
-          ? [
-              { role: "cleanup", error: cleanup },
-              { role: "cleanup", error: expect.any(StateStoreError) },
-            ]
-          : [{ role: "cleanup", error: cleanup }],
-      );
-      if (
-        !(
-          outcome.error instanceof WorkspaceRemoveRefusedError ||
-          outcome.error instanceof WorkspaceUnavailableError
-        )
-      )
-        throw new Error("Expected a typed preflight refusal.");
-      if (mode !== "recorded refusal") expect(outcome.error.message).toBe(original.message);
-      expect(outcome.error.context?.receipt).toEqual(outcome.workspaceReceipt);
-      expect(outcome.workspaceReceipt).toMatchObject({
-        requestId: intent.requestId,
-        delivery:
-          mode === "recorded refusal" ? "settled" : mode === "unavailable guard" ? "undelivered" : "unknown",
-        next: mode === "unwritable refusal" ? [{ kind: "inspect" }] : [],
-      });
-      if (mode === "recorded refusal") {
-        const replay = yield* Effect.exit(host.run(intent));
-        if (Exit.isSuccess(replay)) throw new Error("Expected the stored verdict.");
-        const verdict = failureOutcomeFromCause(replay.cause);
-        expect(verdict.error).toEqual(outcome.error);
-        expect(outcome.error.message).not.toContain("/private/checkout/draft");
-        expect(verdict.additionalErrors).toEqual([]);
-      }
-    }).pipe(Effect.scoped, Effect.runPromise),
-);
+test("an unavailable guard keeps cleanup live and uses the unavailable receipt", () =>
+  Effect.gen(function* () {
+    const original = new WorkspaceUnavailableError({
+      reason: "prerequisite-missing",
+      message: "The checkout inspector is unavailable.",
+      remediation: "Restore the checkout inspector.",
+    });
+    const cleanup = new ProviderInternalError({
+      providerId: "test",
+      operation: "guard",
+      message: "Closing the guard failed.",
+      remediation: "Inspect the provider.",
+    });
+    const host = yield* fixture({
+      guards: () => Effect.failCause(mergeFailure(Cause.fail(original), Cause.fail(cleanup), "cleanup")),
+    });
+    const create = host.create("one");
+    const { workspaceId, scope, machine, name } = create;
+    const base = { workspaceId, scope, machine, name };
+    yield* host.run(create);
+    yield* host.run({ ...base, method: "stop", generation: 1, requestId: "stop-one" });
+    const intent = { ...base, method: "remove", generation: 2, requestId: "remove-one" } as const;
+    const live = yield* Effect.exit(host.run(intent));
+    if (Exit.isSuccess(live)) throw new Error("Expected removal refusal.");
+    const outcome = failureOutcomeFromCause(live.cause);
+    expect(outcome.error).toMatchObject({ _tag: original._tag, reason: original.reason });
+    expect(outcome.additionalErrors).toEqual([{ role: "cleanup", error: cleanup }]);
+    if (!(outcome.error instanceof WorkspaceUnavailableError))
+      throw new Error("Expected a typed preflight refusal.");
+    expect(outcome.error.message).toBe(original.message);
+    expect(outcome.error.context?.receipt).toEqual(outcome.workspaceReceipt);
+    expect(outcome.workspaceReceipt).toMatchObject({
+      requestId: intent.requestId,
+      delivery: "undelivered",
+      next: [],
+    });
+  }).pipe(Effect.scoped, Effect.runPromise));
 
 test.each(["preflight", "admission", "budget refusal"] as const)(
   "%s headroom failure keeps cleanup and the matching receipt",

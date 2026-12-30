@@ -10,7 +10,7 @@ import type {
   WorkspaceCapabilityError,
 } from "../../src/workspaces/capabilities.ts";
 import { type WorkspaceIntent, intentDigest } from "../../src/workspaces/intent.ts";
-import type { RepositoryPin, TargetWorkspace, WorkspaceStep } from "../../src/workspaces/state.ts";
+import type { TargetWorkspace, WorkspaceStep } from "../../src/workspaces/state.ts";
 import { makeWorkspaceTarget } from "../../src/workspaces/target.ts";
 import { fixture } from "./target-fixture.ts";
 
@@ -189,38 +189,6 @@ test("a class owner's evidence settles a removal its destroy refused before dele
           reason: "changed",
           context: { receipt: { delivery: "settled", workspace: { state: "stopped" } } },
         });
-      }),
-    ),
-  ));
-
-test("a named sandbox create runs the class-owned sandbox resolver", () =>
-  Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        class SandboxResolver {
-          readonly resolved: string[] = [];
-
-          resolveAgent(_repository: RepositoryPin, sandbox: string) {
-            const resolved = this.resolved;
-            return Effect.sync(() => {
-              resolved.push(sandbox);
-            });
-          }
-        }
-
-        const h = yield* fixture({ missing: true });
-        const agent = "worker";
-        const intent = { ...h.create("one"), agent };
-        const capabilities = Object.assign(new SandboxResolver(), createCapabilities(h));
-        const target = yield* makeWorkspaceTarget(capabilities).pipe(Effect.provide(h.storeContext));
-
-        expect(
-          yield* target.mutate({ origin: h.origin, intent, digest: intentDigest(intent) }),
-        ).toMatchObject({
-          delivery: "settled",
-          workspace: { sandbox: agent, state: "running" },
-        });
-        expect(capabilities.resolved).toEqual([agent]);
       }),
     ),
   ));

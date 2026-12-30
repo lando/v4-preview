@@ -440,3 +440,72 @@ test("changed after dispatch cannot settle a remove when deletion evidence is un
       expect([...h.checkouts]).toEqual(["one"]);
     }),
   ));
+
+test("an SSH includeIgnored refusal is recorded, replayed, and guards or deletes nothing", () =>
+  check(
+    Effect.gen(function* () {
+      let guarded = 0;
+      let performed = 0;
+      const h = yield* fixture({
+        guards: () =>
+          Effect.sync(() => {
+            guarded += 1;
+            return { _tag: "Inspected", inspectionDigest: "b".repeat(64) } as const;
+          }),
+        before: ({ entry }) => {
+          if (entry.step === "destroy" || entry.step === "prune") performed += 1;
+          return Effect.void;
+        },
+      });
+      const { create, origin } = yield* offeredSource(h);
+      yield* h.run(create, origin);
+      const base = {
+        scope: create.scope,
+        machine: create.machine,
+        workspaceId: create.workspaceId,
+        name: create.name,
+      };
+      yield* h.run({ ...base, method: "stop", requestId: "stop-one", generation: 1 }, origin);
+      guarded = 0;
+      performed = 0;
+      const remove = {
+        ...base,
+        method: "remove",
+        requestId: "remove-ignored",
+        generation: 2,
+        includeIgnored: true,
+      } as const;
+
+      const live = yield* Effect.flip(h.run(remove, origin));
+      expect(live).toMatchObject({
+        _tag: "WorkspaceRemoveRefusedError",
+        reason: "not-host",
+        context: {
+          receipt: {
+            requestId: remove.requestId,
+            method: "remove",
+            delivery: "settled",
+            next: [],
+          },
+        },
+      });
+      const status = yield* h.target.status({
+        origin,
+        scope: create.scope,
+        workspaceId: create.workspaceId,
+        requestId: remove.requestId,
+        method: "remove",
+      });
+      expect(status.pending).toMatchObject({
+        requestId: remove.requestId,
+        method: "remove",
+        delivery: "settled",
+        outcome: "not-host",
+      });
+      expect(yield* Effect.flip(h.run(remove, origin))).toEqual(live);
+      expect(guarded).toBe(0);
+      expect(performed).toBe(0);
+      expect([...h.deleted]).toEqual([]);
+      expect([...h.checkouts]).toEqual([create.workspaceId]);
+    }),
+  ));
