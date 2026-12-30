@@ -39,6 +39,7 @@ layer AppImageProgress: provider_runtime.ImageProgress needs { std.sys.Stdio } {
             .Ready => {},
         }
     }
+    fn note(text: str) -> () { std.sys.Stdio.eprintln(ui.plain_message(.Info { body: ui.escape_diagnostic(text) })) }
 }
 
 fn ops_command(id: str, inv: Invocation) -> support.Response
@@ -141,8 +142,8 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
         },
         "app:exec" => executed(id, request, input, inv),
         "db:export" => exported_database(request, input, inv),
-        "db:import" => imported_database(request, input, inv),
-        "db:snapshot" => snapshot_database(request, input, inv),
+        "db:import" => provide { AppImageProgress } { imported_database(request, input, inv) },
+        "db:snapshot" => provide { AppImageProgress } { snapshot_database(request, input, inv) },
         "db:snapshots" => listed_database_snapshots(request, input, inv),
         _ => match try ops.list(request, ops.ListFilter {
             path: first_value(input, "path") ?? "", statuses: input.values("status"),
@@ -314,6 +315,12 @@ fn completed(id: str, payload: str, text: str, warnings: Vec<ops.Warning>, inv: 
 }
 
 fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    failure_with_cleanup(id, error, .None, notice, inv)
+}
+
+/// The failure, and after it a cleanup problem that must not take its place.
+fn failure_with_cleanup(id: str, error: ops.Failure, cleanup: Option<ops.Failure>, notice: str, inv: Invocation) -> support.Response
+    needs { std.sys.Env, std.sys.Fs } {
     let status: u8 = match error { .Cancelled => 130, .NotPorted { .. } => 2, _ => 1 }
     let message = match error { .Provider { .. } | .ProviderUnavailable { .. } => engine_text(error.message()), _ => error.message() }
     let fields = error.fields()
@@ -324,7 +331,10 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
     if is_machine(inv) {
         if !wanted.is_empty() { fields.push(("items", approval_items(wanted))) }
         let tagged = ui.TaggedError { tag: error.tag(), message, remediation: error.remediation(), issues, extra: fields }
-        return machine_output(ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error: tagged }) }, status, inv)
+        return machine_output(ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error: tagged,
+            additional: if cleanup is .Some(problem) { [ui.Secondary { role: .Cleanup, error: ui.TaggedError {
+                tag: problem.tag(), message: problem.message(), remediation: problem.remediation(), extra: problem.fields() } }] } else { [] },
+        }) }, status, inv)
     }
     let extra = Vec.new<ui.Detail>()
     let steps = Vec.new<str>()
@@ -362,6 +372,8 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
         primary: ui.Failure { code: error.tag(), body: message.clone(), remediation: error.remediation(), extra,
             structured: ui.StructuredDetails { issues } },
         command_id: id.clone(), steps,
+        additional: if cleanup is .Some(problem) { [ui.AdditionalError { role: .Cleanup, failure: ui.Failure {
+            code: problem.tag(), body: problem.message(), remediation: problem.remediation() } }] } else { [] },
         logs_dir: if cache.is_empty() { "Unavailable" } else { "$cache/logs" }, cache_dir: if cache.is_empty() { "Unavailable" } else { cache },
     }, status)
     if !notice.is_empty() { reply.text.push("\n⚠ $notice") }

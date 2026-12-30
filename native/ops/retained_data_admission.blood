@@ -45,6 +45,41 @@ priv fn retained_verdict(contract: Option<plan.ServiceDataVersion>, found: provi
     }
 }
 
+/// Whether a server of version `serving` opens data with these records: the same series, and for MySQL and
+/// MariaDB no older patch than the one that wrote it.
+fn server_opens(contract: Option<plan.ServiceDataVersion>, found: provider_runtime.RetainedDataEvidence, serving: str) -> bool {
+    let .Records { contents, .. } = found else { return false }
+    let read = provider_runtime.RetainedDataEvidence.Records { contents: contents.clone(), planned: .Some(serving.clone()) }
+    if !(retained_verdict(contract, read) is .Compatible) { return false }
+    let series = contract.clone().and_then { move value => value.series } ?? return false
+    if series.depth == .V1 { return true }
+    let running = version_patch(serving) ?? return false
+    contents.all { content =>
+        let .Some(text) = content else { return true }
+        version_patch(text) is .Some(written) && written <= running
+    }
+}
+
+priv fn version_patch(text: str) -> Option<u64> {
+    let parts = text.trim().split(".")
+    if parts.len() < 3 { return .None }
+    let end = 0u64
+    while end < parts[2].len() && std.text.is_ascii_digit(parts[2].byte(end)) { end += 1 }
+    try std.num.parse_u64(parts[2][..end].clone())
+}
+
+test "only a server of the same series and no older patch opens settled data" {
+    let series = plan.ServiceDataVersionSeries { depth: .V2, records: [], upgrade: .Marker { value: .InPlace } }
+    let contract = Option.Some(plan.ServiceDataVersion { target: "/var/lib/mysql", label: "MariaDB", series: .Some(series), refusals: [] })
+    let wrote = provider_runtime.RetainedDataEvidence.Records { contents: [.Some("11.4.5-MariaDB")], planned: .None }
+    assert server_opens(contract, wrote, "11.4.5-MariaDB-ubu2404")
+    assert server_opens(contract, wrote, "11.4.10-MariaDB")
+    assert !server_opens(contract, wrote, "11.4.4-MariaDB")
+    assert !server_opens(contract, wrote, "11.8.5-MariaDB")
+    assert !server_opens(contract, wrote, "")
+    assert !server_opens(contract, .Unknown("unreadable"), "11.4.5")
+}
+
 fn admit_retained_versions(topology: plan.AppPlanBase, reads: Vec<provider_runtime.RetainedDataRead>) fails { Failure } {
     for result in reads {
         let service = topology.services.get_cloned(result.service) ??

@@ -40,8 +40,10 @@ tar -cf - --numeric-owner --exclude='./.lando-volume-witness.json' --exclude='./
 test -f "/lando-copy/$1"
 "####
 
+/// Loads a copy of the data and swaps it in. `leftover` gets the name of a copy that could not be removed,
+/// which changes nothing about the import itself.
 pub fn import_into_database(database: DatabaseVolume, launch: DatabaseStageLaunch, snapshot: str,
-    run: (OwnedContainer) -> Result<(), Failure>)
+    run: (OwnedContainer) -> Result<(), Failure>, leftover: (str) -> ())
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock,
         std.sys.Random, std.sys.Process, state.StateHost } fails { Failure } {
     if !database.target.nested_targets.is_empty() {
@@ -50,7 +52,7 @@ pub fn import_into_database(database: DatabaseVolume, launch: DatabaseStageLaunc
     let id = (std.Uuid.v4() ?? fail stage_refused("Could not allocate the database staging identity.")).text()
     let stage = DatabaseStage { database: database.clone(), id: id.clone(), name: "lando-db-stage-$id" }
     let result = try load_database_stage(stage, launch, snapshot, run)
-    remove_database_stage(stage)?
+    if (try remove_database_stage(stage)).is_err() { leftover(stage.name) }
     result?
 }
 
@@ -80,8 +82,9 @@ priv fn load_database_stage(stage: DatabaseStage, launch: DatabaseStageLaunch, s
     ])
     let container = create_container(client, "lando-db-server-${stage.id}", ContainerRequest { body, gateway_priority: false }, control)?
     let ran = try run_database_stage(client, container, control, run)
-    remove_container_by_id(client, container, engineapi.Control { deadline_ms: 5000 })?
+    let removed = try remove_container_by_id(client, container, engineapi.Control { deadline_ms: 5000 })
     ran?
+    removed?
     publish_database_stage(stage, snapshot)?
 }
 
@@ -167,8 +170,9 @@ fn stage_helper(stage: DatabaseStage, mounts: Vec<str>, script: Vec<str>, contro
         if code == 88 { fail stage_space_failure(client, id, control)? }
         if code != 0 { fail stage_refused("The database storage helper exited with status $code.") }
     }
-    remove_container_by_id(client, id, engineapi.Control { deadline_ms: 5000 })?
+    let removed = try remove_container_by_id(client, id, engineapi.Control { deadline_ms: 5000 })
     outcome?
+    removed?
 }
 
 priv fn stage_space_failure(client: Client, id: str, control: engineapi.Control) -> Failure
