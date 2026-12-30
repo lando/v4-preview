@@ -34,8 +34,14 @@ retain their separate policies.
    source receipt before returning suggestions. Cache contents and CLI
    words supply no authority to open additional inputs.
 
-Only apps/tooling-<key>/commands.v1.json is consumed. No named copy or LCAC
-file is required. Every acquired record must be a same-user single-link
+Completion reads the current generation in
+`apps/tooling-<root-key>-<generation>/commands.v1.json`. If that slot is
+provably absent it can read the previous fixed
+`apps/tooling-<root-key>/commands.v1.json` location. A fixed record must
+still match the entire independently generated current body. A corrupt
+or uncertain generation never falls back to the fixed slot. No named
+copy or LCAC file is required by completion. Every acquired record must
+be a same-user single-link
 regular file, exactly 0600, at most 1 MiB. Walk from the filesystem root
 without symlinks. Restrict ancestor ownership and writable directories,
 allowing sticky administrative ancestors. Below the cache root reject
@@ -70,8 +76,8 @@ reuse, changes reverted between samples or changes after the final check.
 The filesystem allowlist is limited to ext4, tmpfs, Btrfs, XFS and overlay
 types and cannot attest an overlay's backing store. Run only in disposable
 local trees in tests. Windows and macOS fall back to built-in completions.
-The shipped main has no static-3 producer or refresh binding. Existing
-read-only records can be used only after full rederivation and recheck.
+Existing read-only records can be used only after full rederivation
+and recheck.
 
 ## Built CLI regression
 
@@ -93,33 +99,44 @@ and static service information. Node image references and the unversioned
 Postgres default come from pinned bundled declarations. Artifact details for
 other services are omitted. Typing this response does not build an app plan.
 
-Both slots are checked before publication. A slot must be missing or
-byte-identical to the current rederived record. Existing different bytes,
-unsafe modes, symlinks and uncertain observations cause refusal. On Linux,
-each missing slot is written and synced in an unnamed inode, then linked
-into the pinned private cache directory without replacement. The named
-slot is published first and rechecked before attempting the tooling slot.
-The tooling slot remains authoritative for completion. A retry can fill a
-missing slot if the other is still byte-identical to current source.
-Concurrent refreshes never replace an existing name.
+The root key is the existing twelve hex digits of the app-root digest.
+The generation suffix is the full SHA-256 hex digest of
+`static-3-generation-v1\0<source-identity-hex>\0<canonical-record-bytes>`
+where the separators are NUL bytes. The identity covers the pinned app
+directory and source file device and inode. The canonical record includes
+the source stamp, current root, version and projected metadata. The
+producer returns the real named path with the generation suffix. The
+reader rederives its tooling path from current observations, with no
+directory listing or mutable pointer.
+
+Both generation slots are checked before publication. A slot must be
+missing or byte-identical to the current rederived record. Existing
+different bytes, unsafe modes, symlinks and uncertain observations cause
+refusal. On Linux each missing slot is written and synced in an unnamed
+inode, then linked into the pinned private cache directory without
+replacement. The named slot is published first and rechecked before
+attempting the tooling slot. The tooling slot remains authoritative for
+completion. A retry can fill a missing slot if the other is still
+byte-identical to current source. New observations derive new slots
+without modifying previous generations or cleaning them up.
 
 The pair has no atomic multi-file commit. A late failure can leave a valid
-named record or empty private directories. A changed source can leave
-stale records that completion refuses. Exact matching, mode and owner are
-insufficient to prove which process created an older record. Revalidation
-followed by rename cannot conditionally replace the observed inode on
-ordinary Linux; a different writer could substitute it between those calls.
-Stale-slot replacement remains unsupported pending exclusive custody or a
-versioned publication design that preserves unrelated entries. The reader
-never uses the named slot as a fallback. O_TMPFILE and procfs are required.
+named record or empty private directories. The source and destination
+rechecks are observations and provide no transaction across files.
 Record visibility is atomic per file, without directory crash durability.
+O_TMPFILE and procfs are required for publication. Fixed records hold no
+inode receipt and can qualify only by current byte equivalence after the
+same source rederivation. The current generation is checked before and
+after any fixed-slot fallback.
 
-Run `python3 -B refresh_check.py /path/to/lando /path/to/pinned/reference`
-with the build stamp above. The test runs all seven historical scenarios,
-validates the actual named and tooling artifacts with the historical
-predicate, and compares native and pinned reference output. It substitutes
-only the actual native JSON index path for the reference binary index path
-in first-refresh comparisons. The full historical gate is unchanged and
-still differs at that path and at stale recompile. Legacy LCAC publication,
-runtime plans, access to installed plugins and non-Linux publication are
-outside this subset.
+With the build stamp above, run
+`python3 -B generation_check.py /path/to/lando /path/to/pinned/reference`.
+This separate qualification runs all seven historical scenarios through both
+compiled entrypoints, including stale recompile and simultaneous retained
+generations. It substitutes only the actual native JSON artifact path for
+the reference binary artifact path in refresh comparisons. The official
+historical gate is unchanged. It still expects fixed paths and reference
+response bytes. The previous fixed-slot producer test, `refresh_check.py`,
+belongs to the fixed-slot release at f1c638635. Legacy LCAC writes, runtime
+plans, installed plugin activation, garbage collection and non-Linux
+publication are outside this subset.

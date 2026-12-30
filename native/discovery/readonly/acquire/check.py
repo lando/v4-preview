@@ -32,14 +32,15 @@ def build(work):
     for path in [
                  DISC / "installed/handles/observe.c", DISC / "installed/handles/observe.h",
                  DISC / "installed/handles/pinned.h", DISC.parent / "cli/ordinary.h",
-                 DISC.parent / "cli/names.c", DISC.parent / "cli/raw_observation.c"]:
+                 DISC.parent / "cli/names.c", DISC.parent / "cli/raw_observation.c",
+                 DISC.parent / "cli/installed_registry.h"]:
         shutil.copy(path, host)
     lookup = (DISC.parent / "cli/completion_lookup.c").read_text()
     (host / "lookup.c").write_text(lookup.replace("../discovery/installed/handles/pinned.h", "pinned.h"))
     manifest = host / "package.blood"
     manifest.write_text(manifest.read_text().rstrip().removesuffix("}") +
-        '    ffi: Ffi { symbols: ["lando_environment_names_v1", "lando_directory", "lando_tooling", '
-        '"lando_admit", "lando_source"], '
+        '    ffi: Ffi { symbols: ["lando_environment_names_v1", "lando_directory", "lando_tooling", "lando_generation_status", '
+        '"lando_admit", "lando_source", "lando_static_cache_create"], '
         'common: Link { c_sources: ["lookup.c", "names.c", "raw_observation.c"] } }\n}\n')
     stamp = (DISC.parent / "cli/stamp.blood").read_text()
     assert f'fn version() -> str {{ "{VERSION}" }}' in stamp
@@ -63,7 +64,7 @@ def combined_link(host):
     expected = {
         "lando_ordinary_process", "lando_raw_missing_v1",
         "lando_begin", "lando_begin_app", "lando_read", "lando_stable", "lando_finish", "lando_discard",
-        "lando_admit", "lando_directory", "lando_tooling", "lando_source",
+        "lando_admit", "lando_directory", "lando_tooling", "lando_generation_status", "lando_source",
     }
     for flags in ([], ["-DLANDO_NO_HANDLES"]):
         for name in ("observe", "raw_observation", "lookup"):

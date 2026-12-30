@@ -6,6 +6,7 @@ extern service CompletionSymbols {
     fn names(mut out: [u8]) -> u64 = "lando_environment_names_v1"
     fn directory(path: [u8], missing: u64) -> u64 = "lando_directory"
     fn tooling(cache: [u8], key: [u8], mut out: [u8]) -> u64 = "lando_tooling"
+    fn generation(cache: [u8], key: [u8], body: [u8]) -> u64 = "lando_generation_status"
 }
 
 layer CompletionHost: discovery.Startup needs { CompletionSymbols } {
@@ -15,6 +16,9 @@ layer CompletionHost: discovery.Startup needs { CompletionSymbols } {
     fn directory(path: [u8], missing: u64) -> u64 { CompletionSymbols.directory(path, missing) }
     fn tooling(cache: [u8], key: [u8], mut out: [u8]) -> u64 {
         CompletionSymbols.tooling(cache, key, mut out)
+    }
+    fn generation(cache: [u8], key: [u8], body: [u8]) -> u64 {
+        CompletionSymbols.generation(cache, key, body)
     }
 }
 

@@ -251,12 +251,12 @@ static int same_dir(int a, int b) {
 }
 
 // Return a pinned private directory, a confirmed missing child, or refusal.
-static int private_child(int parent, const char *leaf) {
+static int cache_child(int parent, const char *leaf, int writing) {
     int fd = lando_pin(parent, leaf);
     if (fd < 0) return errno == ENOENT ? -2 : -1;
     struct stat s;
     if (!fstat(fd, &s) && S_ISDIR(s.st_mode) && s.st_uid == geteuid() &&
-        (s.st_mode & 07777) == 0700) return fd;
+        (writing ? (s.st_mode & 07777) == 0700 : !(s.st_mode & 022))) return fd;
     close(fd);
     return -1;
 }
@@ -293,13 +293,13 @@ static int cache_parent(const uint8_t *cache, size_t len, char path[4096], char 
 enum Slot { CONFLICT, MISSING, CURRENT };
 
 static enum Slot cache_slot(const uint8_t *cache, size_t len, const char *bucket,
-                            const uint8_t *body, size_t size) {
+                            const uint8_t *body, size_t size, int writing) {
     char path[4096], *leaf;
     int dir = cache_parent(cache, len, path, &leaf);
     if (dir < 0) return CONFLICT;
     const char *parts[] = {leaf, "apps", bucket};
     for (size_t i = 0; i < 3; i++) {
-        int child = private_child(dir, parts[i]);
+        int child = cache_child(dir, parts[i], writing);
         close(dir);
         if (child < 0) return child == -2 ? MISSING : CONFLICT;
         dir = child;
@@ -339,7 +339,7 @@ static int create_slot(const uint8_t *cache, size_t len, const char *bucket,
     int deepest = parent;
     size_t existing = 0;
     for (; existing < 3; existing++) {
-        int next = private_child(deepest, parts[existing]);
+        int next = cache_child(deepest, parts[existing], 1);
         if (next == -2) break;
         if (next < 0) goto done;
         dirs[existing] = deepest = next;
@@ -364,7 +364,7 @@ static int create_slot(const uint8_t *cache, size_t len, const char *bucket,
     if (fsync(file) || !source_matches(root, root_len, source, size, identity, modified, check)) goto done;
     for (size_t i = existing; i < 3; i++) {
         if (mkdirat(deepest, parts[i], 0700)) goto done;
-        dirs[i] = private_child(deepest, parts[i]);
+        dirs[i] = cache_child(deepest, parts[i], 1);
         if (dirs[i] < 0) goto done;
         deepest = dirs[i];
     }
@@ -372,7 +372,7 @@ static int create_slot(const uint8_t *cache, size_t len, const char *bucket,
     int observed = walk((const uint8_t *)path, strlen(path), 0);
     int same = same_dir(observed, parent);
     for (size_t i = 0; same && i < 3; i++) {
-        int next = private_child(observed, parts[i]);
+        int next = cache_child(observed, parts[i], 1);
         close(observed);
         observed = next;
         same = same_dir(observed, dirs[i]);
@@ -392,6 +392,34 @@ done:
 }
 #endif
 
+#ifdef LANDO_HANDLES
+enum { GENERATION_KEY_LEN = 12 + 1 + 64 };
+
+static int valid_generation_key(const uint8_t *key, size_t n) {
+    if (!key || n != GENERATION_KEY_LEN || key[12] != '-') return 0;
+    for (size_t i = 0; i < n; i++) {
+        uint8_t c = key[i];
+        if (i != 12 && !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f')) return 0;
+    }
+    return 1;
+}
+#endif
+
+// 0 = unproven or conflict, 1 = proven absent, 2 = exact current bytes.
+uint64_t lando_generation_status(const uint8_t *cache, size_t len,
+                                 const uint8_t *key, size_t n,
+                                 const uint8_t *body, size_t size) {
+#ifdef LANDO_HANDLES
+    if (!lando_admit() || !valid_generation_key(key, n) || !body || !size || size > 1048576) return 0;
+    char bucket[sizeof("tooling-") + GENERATION_KEY_LEN];
+    snprintf(bucket, sizeof(bucket), "tooling-%.*s", (int)n, key);
+    return cache_slot(cache, len, bucket, body, size, 0);
+#else
+    (void)cache; (void)len; (void)key; (void)n; (void)body; (void)size;
+    return 0;
+#endif
+}
+
 uint64_t lando_static_cache_create(const uint8_t *cache, size_t len,
                                   const uint8_t *key, size_t n,
                                   const uint8_t *name, size_t name_len,
@@ -400,39 +428,36 @@ uint64_t lando_static_cache_create(const uint8_t *cache, size_t len,
                                   const uint8_t *identity, size_t identity_len,
                                   uint64_t modified, const uint8_t *body, size_t body_len) {
 #ifdef LANDO_HANDLES
-    if (!lando_admit() || !key || n != 12 || !name || !name_len || name_len > 96 ||
+    if (!lando_admit() || !valid_generation_key(key, n) || !name || !name_len || name_len > 96 ||
         !source || !size || size > 1048576 || !identity || identity_len != 64 ||
         !body || !body_len || body_len > 1048576) return 0;
-    for (size_t i = 0; i < n; i++) {
-        if (!(key[i] >= '0' && key[i] <= '9') && !(key[i] >= 'a' && key[i] <= 'f')) return 0;
-    }
     for (size_t i = 0; i < name_len; i++) {
         uint8_t c = name[i];
         if (!(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') &&
             !(c >= '0' && c <= '9') && c != '-' && c != '_' && c != '.') return 0;
     }
-    char named[96 + 1 + 12 + 1], tooling[sizeof("tooling-000000000000")];
+    char named[96 + 1 + GENERATION_KEY_LEN + 1], tooling[sizeof("tooling-") + GENERATION_KEY_LEN];
     snprintf(named, sizeof(named), "%.*s-%.*s", (int)name_len, name, (int)n, key);
     snprintf(tooling, sizeof(tooling), "tooling-%.*s", (int)n, key);
     if (!strcmp(named, tooling)) return 0;
 
     // Preflight both slots before any mutation. Invalid or uncertain entries
     // are never repair targets. Publish the completion-authoritative slot last.
-    if (cache_slot(cache, len, named, body, body_len) == CONFLICT ||
-        cache_slot(cache, len, tooling, body, body_len) == CONFLICT) return 0;
+    if (cache_slot(cache, len, named, body, body_len, 1) == CONFLICT ||
+        cache_slot(cache, len, tooling, body, body_len, 1) == CONFLICT) return 0;
     const char *slots[] = {named, tooling};
     for (size_t i = 0; i < 2; i++) {
-        enum Slot current = cache_slot(cache, len, slots[i], body, body_len);
+        enum Slot current = cache_slot(cache, len, slots[i], body, body_len, 1);
         if (current == CONFLICT) return 0;
-        if (i == 1 && cache_slot(cache, len, named, body, body_len) != CURRENT) return 0;
+        if (i == 1 && cache_slot(cache, len, named, body, body_len, 1) != CURRENT) return 0;
         if (current == MISSING &&
             !create_slot(cache, len, slots[i], root, root_len, source, size, identity, modified, body, body_len) &&
-            cache_slot(cache, len, slots[i], body, body_len) != CURRENT) return 0;
+            cache_slot(cache, len, slots[i], body, body_len, 1) != CURRENT) return 0;
     }
     uint8_t *check = malloc(size + 40);
     if (!check) return 0;
-    int ok = cache_slot(cache, len, named, body, body_len) == CURRENT &&
-             cache_slot(cache, len, tooling, body, body_len) == CURRENT &&
+    int ok = cache_slot(cache, len, named, body, body_len, 1) == CURRENT &&
+             cache_slot(cache, len, tooling, body, body_len, 1) == CURRENT &&
              source_matches(root, root_len, source, size, identity, modified, check);
     free(check);
     return ok;

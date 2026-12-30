@@ -6,6 +6,7 @@ pub service Startup {
     fn names(mut out: [u8]) -> u64;
     fn directory(path: [u8], missing: u64) -> u64;
     fn tooling(cache: [u8], key: [u8], mut out: [u8]) -> u64;
+    fn generation(cache: [u8], key: [u8], body: [u8]) -> u64;
 }
 
 // The CLI owns publication. Completion requires only Startup.
@@ -105,6 +106,7 @@ priv fn static_observation(version: str, reader: bool) -> Option<StaticObservati
     let opt_out = support.telemetry_opt_out(frame, value)
     if !(opt_out is .Explicit) { return .None }
     let .Some(paths) = startup_roots(frame, opt_out) else { return .None }
+    if reader && Startup.directory(paths.cache, 0) != 1 { return .None }
     let .Some(system) = system_plugins_with_opt_out(paths, opt_out) else { return .None }
     let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return .None }
     let root = cwd.clone()
@@ -119,9 +121,6 @@ priv fn static_observation(version: str, reader: bool) -> Option<StaticObservati
     let scratch = "${paths.data}/scratch"
     if root == "${paths.data}/global" || root == scratch || root.starts_with("$scratch/") ||
         cwd == "${paths.data}/global" || cwd == scratch || cwd.starts_with("$scratch/") { return .None }
-
-    let body_before: Option<str> = if reader { read_tooling(paths.cache, root) } else { .None }
-    if reader && body_before.is_none() { return .None }
 
     // Reconstruct static-3 from actual observed bytes and the fixed absent inputs.
     let deps = static_dependencies()
@@ -156,21 +155,41 @@ priv fn static_observation(version: str, reader: bool) -> Option<StaticObservati
     let record = Record { version: version.clone(), root: root.clone(),
         observed, proof, manifest: manifest.clone() }
     let body = std.json.encode(record)
-    if body.len() > 1048576 || reader && body_before != .Some(body.clone()) { return .None }
+    if body.len() > 1048576 { return .None }
 
     let .Some(last_paths) = startup_roots(frame, opt_out) else { return .None }
     let .Some(last_system) = system_plugins_with_opt_out(last_paths, opt_out) else { return .None }
     if last_paths.cache != paths.cache || last_paths.data != paths.data ||
         last_paths.conf != paths.conf || last_system != system { return .None }
-    if reader && read_tooling(paths.cache, root) != .Some(body.clone()) { return .None }
+
     let .Some(now) = read_authored(root) else { return .None }
     if now != source { return .None }
     let services: Vec<StaticService> = if reader { [] } else { static_service_results(config_data, manifest) }
     .Some(StaticObservation { paths, source, record, body, services })
 }
 
+priv fn generation_key(observation: StaticObservation) -> str {
+    let identity = observation.source.identity
+    let body = observation.body
+    let root_hash = digest(observation.record.root)
+    let generation = digest("static-3-generation-v1\0$identity\0$body")
+    "${root_hash[0..12]}-$generation"
+}
+
 priv fn acquire_index(version: str) -> Option<Index> needs { Startup, std.sys.Fs, std.sys.Env } {
     let .Some(observation) = static_observation(version, true) else { return .None }
+    let key = generation_key(observation)
+    let cache = observation.paths.cache
+    let root = observation.record.root
+    let status = Startup.generation(cache, key, observation.body)
+    if status != 2 {
+        // The fixed-slot reader is read-only compatibility. A conflict at
+        // the current generation is never a reason to consult the old slot.
+        if status != 1 || read_tooling(cache, root) != .Some(observation.body.clone()) ||
+            Startup.generation(cache, key, observation.body) != 1 { return .None }
+    }
+    let .Some(now) = read_authored(root) else { return .None }
+    if now != observation.source { return .None }
     .Some(Index { status: "fresh", root: observation.record.root, manifest: observation.record.manifest })
 }
 
@@ -181,7 +200,7 @@ pub fn refresh_invocation(version: str) -> Option<StaticRefresh>
     let .Some(observation) = static_observation(version, false) else { return .None }
     let root = observation.record.root
     let cache = observation.paths.cache
-    let key = digest(root)[0..12]
+    let key = generation_key(observation)
     if cache == root || cache.starts_with("$root/") || root.starts_with("$cache/") { return .None }
     let paths = observation.paths.clone()
     let .Some(installation) = paths.installation else { return .None }
@@ -193,7 +212,7 @@ pub fn refresh_invocation(version: str) -> Option<StaticRefresh>
     if StaticCacheWriter.create(cache, key, sanitized(manifest.name), root, source.text, source.identity,
         source.modified, observation.body) != 1 { return .None }
     .Some(StaticRefresh { app: manifest.name.clone(), tasks: manifest.tasks.len(),
-        path: "${named_dir(paths, root, manifest.name)}/commands.v1.json",
+        path: "$cache/apps/${sanitized(manifest.name)}-$key/commands.v1.json",
         services: observation.services.clone() })
 }
 
