@@ -215,8 +215,8 @@ priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<P
             return id
         }
         let result = try { eval_template(tpl, scope)? } catch {
-            Error { tag, message, remediation, path: err_path, file, layer, line, column, expression } => {
-                issues.push(locate(Error { tag, message, remediation, path: err_path, file, layer, line, column, expression }, node, path))
+            Error { message, remediation, .. } => {
+                issues.push(Error.expression(node.file, format_path(path), node.text, message, remediation))
                 return id
             },
         }
