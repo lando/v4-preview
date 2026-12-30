@@ -200,6 +200,8 @@ def write_handlers():
         ("meta:recipes:list", "recipes(id, inv)"),
         ("meta:recipes:describe", "recipes(id, inv)"),
         ("meta:templates:describe", "describe_template(inv, host)"),
+        ("meta:templates:trust", "template_trust_list(id, inv)"),
+        ("apps:scratch:list", "scratch_list(id, inv)"),
         ("app:config", "app_config_read(id, inv)"),
         ("app:config:set", "app_config_mutation(id, inv)"),
         ("app:config:unset", "app_config_mutation(id, inv)"),
@@ -208,13 +210,18 @@ def write_handlers():
         ("app:config:migrate", "app_config_migrate(id, inv)"),
         ("app:config:validate", "app_config_validate(id, inv)"),
         ("app:config:lint", "lint(inv)"),
+        ("app:remote:list", "app_remote(id, inv)"),
+        ("app:remote:add", "app_remote(id, inv)"),
+        ("app:agent:skills:install", "app_skills(id, inv)"),
+        ("app:agent:skills:update", "app_skills(id, inv)"),
+        ("app:agent:skills:remove", "app_skills(id, inv)"),
         ("app:trust", "app_trust(inv)"),
         ("experimental:config:fold", "fold(inv)"),
     ]
     with open("cli/handlers.blood", "w") as out:
         print("namespace lando\n", file=out)
         print("""fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs {
-    EnvironmentNames, CompletionSymbols, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
+    EnvironmentNames, CompletionSymbols, ConfigEditFiles, templates.Publication, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
     engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, std.sys.Stdio, acquire.Sources, state.StateHost, fetch.CertificateCrypto } {""", file=out)
         for command_id, call in rows:
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)

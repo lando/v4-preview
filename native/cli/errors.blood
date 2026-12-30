@@ -114,23 +114,12 @@ priv fn Diagnostic.emit(d: Diagnostic, inv: Invocation) -> support.Response {
     if !d.suggestions.is_empty() {
         extra.push(ui.Detail { key: "suggestions", value: std.text.join(d.suggestions, ", ") })
     }
-    let plain = ui.plain_report(ui.Report {
+    text_failure(inv, ui.Report {
         primary: ui.Failure {
             code: d.tag.clone(), body: d.message.clone(), remediation: d.remedy.clone(), extra,
         },
         command_id: d.command.clone(), usage: true,
-    })
-    if inv.policy.renderer != "lando" || !inv.policy.stderr.color || format != "text" || !inv.error.is_empty() {
-        return support.failure(plain, 2)
-    }
-    let result = ""
-    let footer = false
-    for row in plain.lines() {
-        if row.starts_with("code: ") { footer = true }
-        if !result.is_empty() { result.push("\n") }
-        result.push(if footer { "\x1b[2m$row\x1b[22m" } else { row.clone() })
-    }
-    support.failure(result, 2)
+    }, 2)
 }
 
 fn selection_error(inv: Invocation) -> support.Response {

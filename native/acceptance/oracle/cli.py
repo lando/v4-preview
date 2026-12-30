@@ -111,6 +111,8 @@ def refused(command_id: str, row: dict[str, str | int]) -> bool:
     if int(row["code"]) == 0:
         return False
     text = f"{row['out']}{row['err']}"
+    if command_id in ("meta:bun", "meta:x"):
+        return int(row["code"]) == 2 and command_id in text and "NativeBunUnavailableError" in text
     return "NotImplementedError" in text and command_id in text
 
 

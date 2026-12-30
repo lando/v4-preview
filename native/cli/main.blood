@@ -34,7 +34,7 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
 }
 
 fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs {
-    WorktreeGit, EnvironmentNames, CompletionSymbols, HostSignals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
+    WorktreeGit, EnvironmentNames, CompletionSymbols, ConfigEditFiles, templates.Publication, HostSignals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     std.sys.Clock, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
     helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof,
     fetch.Native, fetch.CertificateCrypto, acquire.Sources } {
@@ -124,6 +124,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
         return provide { CompletionSymbols, state.StateHost } { complete_invocation(args) }
     }
     let host = ui.host()
+    if host.stderr_tty { host.stderr_columns = terminal_columns(2) }
     let inv = parse(args, host)
     let id = canonical(inv.command)
     provide { templates.Publication, state.StateHost, EnvironmentNames, ConfigEditFiles, InstalledRegistry,
@@ -205,12 +206,6 @@ fn execute_invocation(args: Vec<str>, host: ui.Host, inv: Invocation) -> u8 need
         let reply = unsupported(Invocation { format: "json" })
         let terminal = ui.committer()
         return terminal.commit([ui.line(.Stdout, reply.text)], reply.status)
-    }
-    let scoped = scoped_config(inv)
-    if scoped is .Some(response) {
-        let terminal = ui.committer()
-        let channel: ui.Channel = if response.stderr { .Stderr } else { .Stdout }
-        return terminal.commit([ui.line(channel, response.text)], response.status)
     }
     let installed: Option<support.Response> = if inv.command == "help" && inv.rest == ["--all"] && inv.format == "text" && inv.error.is_empty() {
         installed_catalog(inv, host)

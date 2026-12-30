@@ -7,6 +7,21 @@ pub enum Selection { Found(u64), Missing, Unknown }
 
 priv enum Segment { Bare(str), Key(str), Index(u64) }
 
+priv fn mapping_key(part: Segment) -> Option<str> {
+    match part {
+        .Key(key) | .Bare(key) => .Some(key.clone()),
+        .Index(_) => .None,
+    }
+}
+
+priv fn sequence_index(part: Segment) -> Option<u64> {
+    match part {
+        .Index(index) => .Some(index),
+        .Bare(key) => if key.len() > 1 && key.starts_with("0") { .None } else { selector_index(key) },
+        .Key(_) => .None,
+    }
+}
+
 priv fn selector_index(raw: str) -> Option<u64> {
     if raw.len() > 16 || !decimal_digits(raw) { return .None }
     let index = std.num.parse_u64(raw) ?? 9007199254740992
@@ -60,21 +75,11 @@ priv fn walk_selector(doc: Document, root: u64, parts: Vec<Segment>) -> Selectio
         if id >= doc.nodes.len() { return .Unknown }
         let node = doc.nodes[id]
         if node.kind == .Object {
-            let key = match part {
-                .Key(key) | .Bare(key) => key.clone(),
-                .Index(_) => return .Unknown,
-            }
+            let .Some(key) = mapping_key(part) else { return .Unknown }
             let .Some(child) = doc.get(id,key) else { return .Missing }
             id = child
         } else if node.kind == .Array {
-            let index = match part {
-                .Index(value) => value,
-                .Bare(key) => {
-                    if key.len() > 1 && key.starts_with("0") { return .Unknown }
-                    selector_index(key) ?? { return .Unknown }
-                },
-                .Key(_) => return .Unknown,
-            }
+            let .Some(index) = sequence_index(part) else { return .Unknown }
             if index >= node.children.len() { return .Missing }
             id = node.children[index]
         } else { return .Unknown }

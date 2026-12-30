@@ -61,7 +61,14 @@ fn cli_failure(id: str, inv: Invocation, report: ui.Report, status: u8) -> suppo
         body.push("warnings: []\ndeprecations: []")
         return support.Response { text: body, status }
     }
-    support.failure(redactor.text(ui.plain_report(report)), status)
+    text_failure(inv, report, status)
+}
+
+fn text_failure(inv: Invocation, report: ui.Report, status: u8) -> support.Response {
+    support.failure(ui.redactor([]).text(ui.text_report(report, ui.ReportStyle {
+        dim: inv.policy.renderer == "lando" && inv.policy.stderr.styled,
+        columns: inv.diagnostic_columns,
+    })), status)
 }
 
 fn installation_root_failure(id: str, inv: Invocation, error: state.RootError) -> support.Response needs { std.sys.Env, std.sys.Fs } {

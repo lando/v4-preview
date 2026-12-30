@@ -11,9 +11,9 @@ fn setup_failure(inv: Invocation, error: setup.Failure, status: u8) -> support.R
         let text = ui.yaml_envelope(doc) ?? ui.json_envelope(doc)
         return support.Response { text, status }
     }
-    support.failure(ui.plain_report(ui.Report { command_id: "meta:setup", usage: status == 2,
+    text_failure(inv, ui.Report { command_id: "meta:setup", usage: status == 2,
         primary: ui.Failure { code: error.tag(), body: error.message(), remediation: error.remediation() },
-    }), status)
+    }, status)
 }
 
 fn setup_config_failure() -> setup.Failure {

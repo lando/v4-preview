@@ -1,5 +1,15 @@
 namespace state
 
+pub fn scratch_registry_bucket(paths: Paths) -> Bucket {
+    let path = join_for(paths.host, [paths.roots.user_data_root.clone(), "scratch", "registry.bin"])
+    make_bucket(path, "registry.bin", 4, .Json, .Some(0o600), false, .Fail, .Fail, false)
+}
+
+pub fn template_consents_bucket(paths: Paths) -> Bucket {
+    let path = join_for(paths.host, [paths.roots.user_conf_root.clone(), "template-consents.json"])
+    make_bucket(path, "template-consents.json", 2, .Json, .Some(0o600), false, .Fail, .Fail, false)
+}
+
 pub fn sha256_hex(bytes: Vec<u8>) -> str {
     std.enc.hex_32(std.crypto.sha256(bytes))
 }

@@ -1,0 +1,274 @@
+namespace config
+
+pub enum ConfigChange { Set(std.json.Value), Unset }
+pub enum ConfigChangeError { Path, Syntax, Reference }
+
+@derive(Copy)
+pub struct EditMember {
+    pub start: u64,
+    pub header: u64,
+    pub value_start: u64,
+    pub value_end: u64,
+    pub column: u64,
+    pub block: bool,
+}
+
+pub enum EditSite {
+    Replace(EditMember),
+    Remove { member: EditMember, only_child_of: Option<EditMember>, kind: Kind },
+    Insert { offset: u64, indent: u64, key: Option<str>, value: std.json.Value },
+    FlowItem { start: u64, end: u64, append: bool, quote: str },
+    Expand { holder: EditMember, children: Vec<str> },
+    ReplaceCollection { holder: EditMember, value: std.json.Value },
+    AnchorScalar { member: EditMember, aliases: Vec<str> },
+    Unchanged,
+}
+
+pub struct ConfigEdit {
+    pub site: EditSite,
+    pub expected: std.json.Value,
+    pub affected_paths: Vec<str> = [],
+}
+
+priv fn alter(current: std.json.Value, path: Vec<Segment>, at: u64, change: ConfigChange)
+    -> std.json.Value fails { ConfigChangeError } {
+    let tail = at + 1 == path.len()
+    let container = if current is .Null && !(change is .Unset) { std.json.object().finish() } else { current.clone() }
+    match container {
+        .Object { keys, values } => {
+            let key = mapping_key(path[at]) ?? fail .Path
+            if key == "<<" || key == "__proto__" { fail .Path }
+            let out = std.json.object()
+            let found = false
+            for i in 0..keys.len() {
+                if keys[i] != key { out.push(keys[i].clone(), values[i].clone()); continue }
+                found = true
+                if tail {
+                    if change is .Set(value) { out.push(key.clone(), value.clone()) }
+                } else {
+                    out.push(key.clone(), alter(values[i], path, at + 1, change)?)
+                }
+            }
+            if !found && change is .Set(value) {
+                out.push(key, if tail { value.clone() } else { alter(.Null, path, at + 1, change)? })
+            }
+            out.finish()
+        },
+        .List(items) => {
+            let index = sequence_index(path[at]) ?? fail .Path
+            if index > items.len() || index == items.len() && !tail { fail .Path }
+            let out = std.buf.new<std.json.Value>()
+            for i in 0..items.len() {
+                if i != index { out.push(items[i].clone()); continue }
+                if tail {
+                    if change is .Set(value) { out.push(value.clone()) }
+                } else {
+                    out.push(alter(items[i], path, at + 1, change)?)
+                }
+            }
+            if index == items.len() && change is .Set(value) { out.push(value.clone()) }
+            .List(out)
+        },
+        .Null if change is .Unset => .Null,
+        _ => fail .Path,
+    }
+}
+
+priv struct EditSyntax {
+    text: view str,
+    tree: yaml.Doc,
+    spans: Vec<SourceSpan>,
+}
+
+priv fn EditSyntax.span(s: EditSyntax, id: yaml.NodeId) -> SourceSpan {
+    s.spans[id.idx.to_u64()]
+}
+
+priv fn EditSyntax.member(s: EditSyntax, key: Option<yaml.NodeId>, value: yaml.NodeId) -> EditMember {
+    let val = s.span(value)
+    let mark = if key is .Some(k) { s.span(k) } else { val }
+    let start = mark.start
+    let header = if key.is_some() { mark.end + 1 } else { val.start }
+    let marker = start
+    if key.is_none() {
+        while marker > 0 && s.text.byte(marker - 1) == ' ' { marker -= 1 }
+        if marker > 0 && s.text.byte(marker - 1) == '-' { marker -= 1 } else { marker = start }
+    }
+    EditMember { start: marker, header, value_start: val.start, value_end: val.end,
+        column: mark.at.column - 1 - (start - marker),
+        block: mark.at.line != val.at.line }
+}
+
+priv fn EditSyntax.replaces_reference(s: EditSyntax, member: EditMember) -> bool {
+    for i in 0..s.spans.len() {
+        if s.spans[i].start < member.value_start || s.spans[i].start >= member.value_end { continue }
+        let node = yaml.NodeId { idx: i.to_u32() }
+        if s.tree.anchor(node).is_some() || s.tree.tag(node).is_some() || s.tree.kind(node) == .Alias { return true }
+    }
+    false
+}
+
+priv fn EditSyntax.locate(s: EditSyntax, root: yaml.NodeId, path: Vec<Segment>, change: ConfigChange)
+    -> EditSite fails { ConfigChangeError } {
+    let scope = root
+    let parent: Option<EditMember> = .None
+    for at in 0..path.len() {
+        if s.tree.kind(scope) == .Alias || s.tree.tag(scope).is_some() { fail .Reference }
+        let map = s.tree.kind(scope) == .Map
+        if !map && s.tree.kind(scope) != .Seq { fail .Path }
+        if s.tree.is_flow(scope) {
+            let .Some(holder) = parent else { fail .Syntax }
+            return s.flow(scope, holder, path, at, change)?
+        }
+        let key: Option<str> = if map { .Some(mapping_key(path[at]) ?? fail .Path) } else { .None }
+        let index = if map { 0 } else { sequence_index(path[at]) ?? fail .Path }
+        let child = s.tree.first_child(scope)
+        let last: Option<EditMember> = .None
+        let first: Option<EditMember> = .None
+        let count = 0u64
+        let target: Option<(yaml.NodeId, EditMember)> = .None
+        while child is .Some(k) {
+            let value = if map { s.tree.next_child(scope, k) ?? fail .Syntax } else { k }
+            let member = s.member(if map { .Some(k) } else { .None }, value)
+            if first.is_none() { first = .Some(member) }
+            last = .Some(member)
+            if (map && s.tree.as_str(k) == key) || (!map && count == index) { target = .Some((value, member)) }
+            count += 1
+            child = s.tree.next_child(scope, value)
+        }
+        let tail = at + 1 == path.len()
+        if target is .Some((value, member)) {
+            if !tail {
+                parent = .Some(member)
+                scope = value
+                continue
+            }
+            if change is .Set(data) && s.tree.kind(value) == .Scalar && s.tree.anchor(value).is_some() &&
+                s.tree.tag(value).is_none() && !(data.is_array() || data.is_object()) {
+                let start = member.value_start
+                while start < member.value_end && s.text.byte(start) > 32 { start += 1 }
+                while start < member.value_end && s.text.byte(start) == ' ' { start += 1 }
+                if start >= member.value_end || s.text.byte(start) == '|' || s.text.byte(start) == '>' { fail .Reference }
+                let aliases: Vec<str> = []
+                s.aliases(root, value, "", mut aliases)?
+                return .AnchorScalar { member: EditMember { value_start: start, ..member }, aliases }
+            }
+            if s.replaces_reference(member) { fail .Reference }
+            return match change {
+                .Set(_) => .Replace(member),
+                .Unset => .Remove { member, only_child_of: if count == 1 { parent } else { .None },
+                    kind: if map { .Object } else { .Array } },
+            }
+        }
+        let .Set(data) = change else { return .Unchanged }
+        if !map && index != count { fail .Path }
+        let indent = if first is .Some(member) {
+            member.column
+        } else if parent is .Some(member) { member.column + 2 } else { 0 }
+        let offset = if last is .Some(member) { member.value_end } else { s.text.len() }
+        return .Insert { offset, indent, key, value: if tail { data.clone() } else { alter(.Null, path, at + 1, change)? } }
+    }
+    fail .Path
+}
+
+priv fn EditSyntax.aliases(s: EditSyntax, scope: yaml.NodeId, target: yaml.NodeId, path: str, mut found: Vec<str>)
+    fails { ConfigChangeError } {
+    if s.tree.tag(scope).is_some() { fail .Reference }
+    if s.tree.kind(scope) == .Alias {
+        let resolved = s.tree.resolve(scope) ?? fail .Reference
+        if resolved.idx == target.idx { found.push(path.clone()) }
+        else if s.tree.kind(resolved) != .Scalar { fail .Reference }
+        return
+    }
+    let map = s.tree.kind(scope) == .Map
+    let item = s.tree.first_child(scope)
+    let index = 0u64
+    while item is .Some(key) {
+        let value = if map { s.tree.next_child(scope, key) ?? fail .Syntax } else { key }
+        let selector = if map {
+            let field = s.tree.as_str(key) ?? fail .Syntax
+            if field == "<<" { fail .Reference }
+            edit_key_path(path, field)
+        } else { "$path[$index]" }
+        s.aliases(value, target, selector, mut found)?
+        index += 1
+        item = s.tree.next_child(scope, value)
+    }
+}
+
+priv fn EditSyntax.flow(s: EditSyntax, scope: yaml.NodeId, holder: EditMember, path: Vec<Segment>,
+    at: u64, change: ConfigChange) -> EditSite fails { ConfigChangeError } {
+    let map = s.tree.kind(scope) == .Map
+    let items: Vec<yaml.NodeId> = []
+    let children: Vec<str> = []
+    let child = s.tree.first_child(scope)
+    while child is .Some(k) {
+        let value = if map { s.tree.next_child(scope, k) ?? fail .Syntax } else { k }
+        let field = s.span(k)
+        let item = s.span(value)
+        let lead = if map { "${s.text[field.start..field.end]}:" } else { "-" }
+        children.push("$lead ${s.text[item.start..item.end]}")
+        items.push(value)
+        child = s.tree.next_child(scope, value)
+    }
+    if !map && !items.is_empty() && at + 1 == path.len() {
+        let index = sequence_index(path[at]) ?? fail .Path
+        if index > items.len() { fail .Path }
+        if index == items.len() {
+            let end = s.span(items[index - 1]).end
+            if change is .Set(data) && !data.is_array() && !data.is_object() {
+                return .FlowItem { start: end, end, append: true, quote: "" }
+            }
+        } else {
+            let id = items[index]
+            let item = s.span(id)
+            if s.replaces_reference(s.member(.None, id)) { fail .Reference }
+            if change is .Unset {
+                let start = if index == items.len() - 1 && index > 0 { s.span(items[index - 1]).end } else { item.start }
+                let end = if index + 1 < items.len() { s.span(items[index + 1]).start } else { item.end }
+                return .FlowItem { start, end, append: false, quote: "" }
+            }
+            if change is .Set(data) && !data.is_array() && !data.is_object() {
+                let quote = match s.tree.scalar_style(id) {
+                    .Single => "'", .Double => "\"", _ => "",
+                }
+                return .FlowItem { start: item.start, end: item.end, append: false, quote }
+            }
+        }
+    }
+    if children.is_empty() {
+        let .Set(data) = change else { fail .Path }
+        let nested = if map { alter(std.json.object().finish(), path, at, change)? }
+            else if at + 1 == path.len() { let out = std.buf.new<std.json.Value>(); out.push(data.clone()); std.json.Value.List(out) }
+            else { fail .Path }
+        return .ReplaceCollection { holder, value: nested }
+    }
+    .Expand { holder, children }
+}
+
+pub fn plan_config_edit(text: str, selector: str, change: ConfigChange) -> ConfigEdit fails { ConfigChangeError } {
+    let path = segments(selector) ?? fail .Path
+    let doc = document()
+    let parsed = parse(mut doc, "", "canonical", text) ?? fail .Syntax
+    let original = std.json.Value.parse(json(doc, parsed, false)) ?? fail .Syntax
+    let expected = alter(original, path, 0, change)?
+    if expected.encode() == original.encode() { return ConfigEdit { site: .Unchanged, expected } }
+    let tree = yaml.parse_with(text, yaml.Options { max_depth: 64, max_input_bytes: 65536, validate_aliases: true }) ?? fail .Syntax
+    let spans = source_spans(tree, text, "", "canonical") ?? fail .Syntax
+    let .Some(root) = tree.root_id() else {
+        let .Set(data) = change else { fail .Syntax }
+        let affected_paths = edit_impact(original, expected, selector)
+        return ConfigEdit { site: .Insert { offset: text.len(), indent: 0, key: mapping_key(path[0]),
+            value: if path.len() == 1 { data.clone() } else { alter(.Null, path, 1, change)? } }, expected, affected_paths }
+    }
+    let syntax = EditSyntax { text, tree: move tree, spans: move spans }
+    let site = syntax.locate(root, path, change)?
+    if site is .AnchorScalar { aliases, .. } {
+        for selector in aliases {
+            let alias = segments(selector) ?? fail .Path
+            expected = alter(expected, alias, 0, change)?
+        }
+    }
+    let affected_paths = edit_impact(original, expected, selector)
+    ConfigEdit { site, expected, affected_paths }
+}

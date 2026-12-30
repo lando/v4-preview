@@ -156,10 +156,8 @@ fn as_load_error(issue: landofile.Issue) -> landofile.Error {
 
 fn reserved_app_failure(id: str, inv: Invocation, slug: str) -> Option<support.Response>
     needs { std.sys.Fs, std.sys.Env } {
-    let global = slug == "global" || slug.starts_with("global-") && slug.len() == 23 && hex_suffix(slug, 16)
-    let scratch = slug.starts_with("scratch-") && slug.len() > 15 &&
-        slug.byte(slug.len() - 7) == '-' && hex_suffix(slug, 6)
-    if !global && !scratch { return .None }
+    if !reserved_app_slug(slug) { return .None }
+    let scratch = slug.starts_with("scratch-")
     let base = if scratch { slug[..slug.len()-7].clone() } else { slug.clone() }
     while scratch && base.starts_with("scratch-") { base = base[8..].clone() }
     let suggested = if scratch && !base.is_empty() && std.text.is_ascii_alpha(base.byte(0)) { base }
@@ -174,6 +172,11 @@ fn reserved_app_failure(id: str, inv: Invocation, slug: str) -> Option<support.R
         remediation: "Rename the project in your Landofile, e.g. name: $suggested.",
         extra: [ui.Detail { key: "reserved", value: slug.clone() }, ui.Detail { key: "suggested", value: suggested }],
     }), 1))
+}
+
+fn reserved_app_slug(slug: str) -> bool {
+    slug == "global" || slug.starts_with("global-") && slug.len() == 23 && hex_suffix(slug, 16) ||
+        slug.starts_with("scratch-") && slug.len() > 15 && slug.byte(slug.len() - 7) == '-' && hex_suffix(slug, 6)
 }
 
 priv fn hex_suffix(text: str, size: u64) -> bool {
