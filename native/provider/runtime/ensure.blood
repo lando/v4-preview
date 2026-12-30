@@ -127,7 +127,7 @@ fn ensure_services(engine: CheckedEngine, locked: state.AppMutation, prepared: P
         shared
     } else { .None }
     for step in steps {
-        let id = run_step(client, plan, step, shared_network, control, mut trace)?
+        let id = run_step(client, plan, step, prepared.secrets, shared_network, control, mut trace)?
         // The record is what says a running service was seen ready, so one it does not describe is asked.
         if !(step.change is .Kept) || !recorded || !step.healthy { wait_service_ready(client, plan, step.service, id, control, mut trace)? }
         outcome.services.push(EnsuredService { name: step.service.name.clone(), change: step.change, image: step.image.used() })
@@ -204,7 +204,7 @@ fn rename_container(client: Client, id: str, name: str, control: engineapi.Contr
 
 /// Bring one service up and return its container. Each change is noted before it
 /// is asked for, because an answer that never came may still have happened.
-fn run_step(client: Client, plan: plan.AppPlanBase, step: EnsureStep, shared_network: Option<OwnedNetwork>,
+fn run_step(client: Client, plan: plan.AppPlanBase, step: EnsureStep, secrets: SecretEnvironment, shared_network: Option<OwnedNetwork>,
     control: engineapi.Control, mut trace: EnsureTrace)
     -> str needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random } fails { Failure } {
     let service = step.service.name.clone()
@@ -224,10 +224,11 @@ fn run_step(client: Client, plan: plan.AppPlanBase, step: EnsureStep, shared_net
         }
         return current
     }
-    let request = build_container_request(client, plan, step.service, step.image, step.identity)?
+    let created = secrets.creation(step.service)?
+    let request = build_container_request(client, plan, created, step.image, step.identity)?
     trace.undo.push((service, .Remove { name: step.name.clone() }))
     let id = create_container(client, step.name, request, control)?
-    seed_service_environment(client, step.service, id, control)?
+    seed_service_environment(client, created, id, control)?
     connect_service_networks(client, plan, step.service.name, id, shared_network, control)?
     start_container(client, id, control)?
     id

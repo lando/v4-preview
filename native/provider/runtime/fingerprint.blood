@@ -146,16 +146,18 @@ fn entrypoint_argv(command: Option<plan.CommandSpec>) -> Option<Vec<str>> {
 
 fn env_json(service: plan.ServicePlan) -> str {
     let pairs = Vec.new<(str, str)>()
-    let env = env_of_service(service)
-    for pair in env {
-        if pair.0 == "LANDO_HOST_IP" { continue }
-        if is_proxy_env(pair.0) { continue }
-        if pair.0 == "SSH_AUTH_SOCK" && ssh_overlay(service) { continue }
+    for (key, value) in service.environment.entries() {
+        if key == "LANDO_HOST_IP" || is_proxy_env(key) { continue }
+        let .String(text) = value else {
+            if environment_descriptor_json(value) is .Some(descriptor) { pairs.push((key.clone(), descriptor)) }
+            continue
+        }
+        if key == "SSH_AUTH_SOCK" && ssh_overlay(service) { continue }
         if gpg_overlay(service) && (
-            pair.0 == "GNUPGHOME" && pair.1 == "/tmp/lando-gnupg" ||
-            pair.0 == "LANDO_GPG_AGENT_SOCKET" || pair.0 == "LANDO_GPG_KEYRING"
+            key == "GNUPGHOME" && text == "/tmp/lando-gnupg" ||
+            key == "LANDO_GPG_AGENT_SOCKET" || key == "LANDO_GPG_KEYRING"
         ) { continue }
-        pairs.push((pair.0.clone(), cj_str(pair.1)))
+        pairs.push((key.clone(), cj_str(text)))
     }
     cj_obj(mut pairs)
 }
@@ -455,7 +457,7 @@ fn create_identity(plan: plan.AppPlanBase, service: plan.ServicePlan)
 }
 
 fn validate_create_identity(service: plan.ServicePlan) fails { Failure } {
-    if service.environment.len() != env_of_service(service).len() {
+    if service.environment.entries().any({ entry => entry.1 is .RouteText(_) }) {
         fail Failure.InvalidPlan { message: "Service ${service.name} has unresolved environment values.".clone() }
     }
     if service.parked.is_some() || service.dotenv.is_some() ||

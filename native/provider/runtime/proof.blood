@@ -52,6 +52,7 @@ pub struct PreparedApply {
     /// containers and what was recorded about them.
     priv selection: Vec<str>
     priv images: Map<str, RealizedImage>
+    priv secrets: SecretEnvironment
 }
 
 @derive(Copy)
