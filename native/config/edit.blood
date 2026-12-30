@@ -44,9 +44,9 @@ priv fn alter(current: std.json.Value, path: Vec<Segment>, at: u64, change: Conf
                 if keys[i] != key { out.push(keys[i].clone(), values[i].clone()); continue }
                 found = true
                 if tail {
-                    if change is .Set(value) { out.push(key.clone(), value.clone()) }
+                    if change is .Set(value) { out.push(key, value) }
                 } else {
-                    out.push(key.clone(), alter(values[i], path, at + 1, change)?)
+                    out.push(key, alter(values[i], path, at + 1, change)?)
                 }
             }
             if !found && change is .Set(value) {
