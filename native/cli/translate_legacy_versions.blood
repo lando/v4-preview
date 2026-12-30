@@ -43,6 +43,7 @@ priv fn legacy_default_version(family: str) -> Option<str> {
         "mysql" => .Some("5.7"),
         "nginx" => .Some("1.29"),
         "node" => .Some("14"),
+        "php" => .Some("7.4"),
         "postgres" => .Some("10"),
         "python" => .Some("3.7"),
         "redis" => .Some("7.4"),
@@ -176,6 +177,7 @@ priv fn legacy_version_name(family: str) -> str {
         "mssql" => "SQL Server",
         "mysql" => "MySQL",
         "node" => "Node.js",
+        "php" => "PHP",
         "postgres" => "PostgreSQL",
         _ => "${std.text.ascii_upper_str(family[..1].clone())}${family[1..]}",
     }
@@ -185,6 +187,7 @@ fn legacy_version_note(file: str, changes: Vec<LegacyVersionChange>) -> Option<T
     let first = changes.get_cloned(0) ?? return .None
     let moves: Vec<str> = []
     let settings: Vec<str> = []
+    let upgrades: Vec<str> = []
     let touches_database = false
     for change in changes {
         let from = if change.from.is_empty() { "(unspecified)" } else { change.from.clone() }
@@ -192,11 +195,18 @@ fn legacy_version_note(file: str, changes: Vec<LegacyVersionChange>) -> Option<T
         if !moves.contains(description) { moves.push(description) }
         settings.push("services.${change.service}.type")
         if change.family is "mariadb" | "mongodb" | "mssql" | "mysql" | "postgres" { touches_database = true }
+        let from = change.from
+        if change.family == "php" && change.to.starts_with("8.") &&
+            !from.is_empty() && (from.byte(0) is '5' | '7') &&
+            (from.len() == 1 || !std.text.is_ascii_digit(from.byte(1))) {
+            let note = "Check that the app supports PHP ${change.to}. "
+            if !upgrades.contains(note) { upgrades.push(note) }
+        }
     }
     let backup = if touches_database { "Export the database with Lando 3 before you start this app in Lando 4. " } else { "" }
     .Some(TranslateDiagnostic {
         kind: "needs-review", sourceId: file.clone(), keyPath: ["services", first.service.clone(), "type"], span: first.span,
         message: "Lando 4 doesn't have every version this app ran in Lando 3, so these change: ${joined_version_list(moves, "and")}.",
-        remediation: "${backup}To use a different version, change ${joined_version_list(settings, "or")}.",
+        remediation: "${std.text.join(upgrades, "")}${backup}To use a different version, change ${joined_version_list(settings, "or")}.",
     })
 }

@@ -19,6 +19,7 @@ fn lower_literal_catalog(doc: config.Document, parsed: config.ParsedSource, inpu
     let written = doc.nodes[index]
     if written.kind != .String || !written.directive.is_empty() || written.text.contains("{{") { return .None }
     let family = written.text.split(":")[0]
+    if family == "php" { return lower_literal_php(doc, parsed, input) }
     if family is "dotnet" | "go" | "node" | "python" | "ruby" { return lower_literal_builder(doc, parsed, input) }
     let range = parsed.entry(index) ?? return .None
     let selected = select_legacy_type(LegacyTypeAt {

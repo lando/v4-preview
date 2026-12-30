@@ -14,6 +14,7 @@ struct TranslateDiagnostic {
     span: TranslateSpan,
     message: str,
     remediation: str,
+    @std.Json(omit_empty) compatibility: Option<LegacyPhpCompatibility> = .None,
 }
 
 fn legacy_span(range: config.SourceRange) -> TranslateSpan {
@@ -64,6 +65,11 @@ fn public_translation_diagnostics(entries: Vec<TranslateDiagnostic>, redactor: u
         kind: entry.kind.clone(), sourceId: redactor.text(entry.sourceId),
         keyPath: entry.keyPath.map { key => redactor.text(key) }, span: entry.span,
         message: redactor.text(entry.message), remediation: redactor.text(entry.remediation),
+        compatibility: entry.compatibility.clone().map { move review => LegacyPhpCompatibility {
+            _tag: review._tag.clone(), service: redactor.text(review.service), phpVersion: review.phpVersion.clone(),
+            configured: review.configured.clone(), missing: review.missing.clone(), uncertain: review.uncertain.clone(),
+            unavailable: review.unavailable.clone(), appendSelector: review.appendSelector.map { move path => redactor.text(path) },
+        } },
     } }
 }
 
@@ -71,6 +77,7 @@ priv struct DiagnosticSiblings {
     diagnostic: TranslateDiagnostic,
     parent: Vec<str>,
     leaves: Vec<str>,
+    entries: Vec<TranslateDiagnostic>,
 }
 
 @derive(std.Json)
@@ -89,19 +96,21 @@ priv fn sibling_notes(entries: Vec<TranslateDiagnostic>, kind: str) -> Vec<Diagn
         let length = diagnostic.keyPath.len()
         let parent: Vec<str> = if length == 0 { [] } else { diagnostic.keyPath.slice(0, length - 1) }
         let location: Option<Vec<str>> = if length == 0 { .None } else { .Some(parent.clone()) }
-        let group = std.json.encode(DiagnosticGroupKey {
+        let group = if diagnostic.compatibility is .Some(review) { legacy_php_review_key(review) }
+        else { std.json.encode(DiagnosticGroupKey {
             source: diagnostic.sourceId.clone(), parent: location,
             message: diagnostic.message.clone(), remediation: diagnostic.remediation.clone(),
-        })
+        }) }
         let index = indexed.get(group) ?? groups.len()
         let leaf = diagnostic.keyPath.get_cloned(if length == 0 { 0 } else { length - 1 })
         if index == groups.len() {
             indexed.insert(group, index)
             let leaves: Vec<str> = []
             if leaf is .Some(name) { leaves.push(name) }
-            groups.push(DiagnosticSiblings { diagnostic: diagnostic.clone(), parent, leaves })
+            groups.push(DiagnosticSiblings { diagnostic: diagnostic.clone(), parent, leaves, entries: [diagnostic.clone()] })
         } else if leaf is .Some(name) {
             groups[index].leaves.push(name)
+            groups[index].entries.push(diagnostic.clone())
         }
     }
     groups
@@ -118,6 +127,10 @@ fn legacy_diagnostics_text(diagnostics: Vec<TranslateDiagnostic>) -> str {
         let count = (diagnostics.filter { item => item.kind == kind }).len()
         for group in sibling_notes(diagnostics, kind) {
             let item = group.diagnostic
+            if item.compatibility.is_some() {
+                body.push(legacy_php_review_text(group.entries))
+                continue
+            }
             let path = if group.leaves.len() > 1 {
                 let segments = group.parent.clone()
                 segments.push("{${std.text.join(group.leaves, ", ")}}")

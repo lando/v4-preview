@@ -214,6 +214,25 @@ services:
     assert check(binaries, app, ("--from", "lando3", "--format=text")).returncode == 0
 
 
+def verify_php_review(binaries: tuple[Path, ...], root: Path) -> None:
+    app = App(root / "app-php", root / "home-php")
+    app.root.mkdir()
+    app.home.mkdir()
+    _ = (app.root / ".lando.yml").write_text(
+        "name: legacy-php\nservices:\n  web: {type: php:7.4}\n  cli: {type: php:7.4, via: cli}\n"
+    )
+    preview = check(binaries, app, ("--from", "lando3"))
+    assert preview.returncode == 0, preview
+    assert json.loads(preview.stdout)["result"]["diagnostics"][1]["compatibility"] == {
+        "_tag": "PhpExtensions", "service": "web", "phpVersion": "8.1", "configured": [],
+        "missing": ["apcu", "bz2", "calendar", "exif", "gettext", "imagick", "imap",
+                    "ldap", "memcached", "redis", "soap"],
+        "uncertain": [], "unavailable": ["oauth"], "appendSelector": "services.web.extensions[+]",
+    }
+    text = check(binaries, app, ("--from", "lando3", "--format=text"))
+    assert text.returncode == 0 and b"(.lando.yml:services.web.type, .lando.yml:services.cli.type)" in text.stdout
+
+
 def verify(binaries: tuple[Path, ...]) -> None:
     with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="translate-layers-") as tmp:
         root = Path(tmp)
@@ -239,6 +258,7 @@ def verify(binaries: tuple[Path, ...]) -> None:
         verify_catalog_versions(binaries, root)
         verify_tooling(binaries, root)
         verify_shell_builder(binaries, root)
+        verify_php_review(binaries, root)
     print("Converted layers, catalog versions and tooling; preserved backup bytes, permissions, and symlink safety")
 
 

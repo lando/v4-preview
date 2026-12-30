@@ -55,6 +55,9 @@ priv fn apply_translation_plan(root: str, data: str, plan: TranslatePlan, source
     if !(sources.any { source => source.name == ".lando.recipe.yml" }) {
         conditions.push(state.ManagedCondition { path: ".lando.recipe.yml", digest: .None })
     }
+    if (plan.diagnostics.any { diagnostic => diagnostic.compatibility.is_some() }) {
+        conditions.push(state.ManagedCondition { path: "composer.json", digest: .None })
+    }
     let targets: Vec<state.ManagedTarget> = []
     for output in plan.targets {
         let target = output.target

@@ -128,7 +128,7 @@ priv fn lower_literal_layer(doc: config.Document, parsed: config.ParsedSource, f
     .Some(LiteralLayer { value, notes, version_note: legacy_version_note(file, changes) })
 }
 
-fn plan_legacy_preview(root: str, sources: Vec<landofile.TranslationSource>) -> LegacyPreview {
+fn plan_legacy_preview(root: str, sources: Vec<landofile.TranslationSource>) -> LegacyPreview needs { std.sys.Fs } {
     let detection = landofile.detect_translation(sources)
     let docs: Vec<(str, config.Document, config.ParsedSource)> = []
     let previous_recipe: Option<(config.Document, u64)> = .None
@@ -163,6 +163,10 @@ fn plan_legacy_preview(root: str, sources: Vec<landofile.TranslationSource>) -> 
             return .Unported(file.clone())
         }
         let .Some(fragment) = lower_literal_layer(doc, parsed, file) else { return .Unported(file.clone()) }
+        if (fragment.notes.any { note => note.compatibility.is_some() }) {
+            let manifest = try std.sys.Fs.lstat(std.path.join(root, "composer.json"))
+            if docs.len() != 1 || !(manifest is .Err(error) && error.kind is .NotFound) { return .Unported(file.clone()) }
+        }
         let node = doc.nodes[id]
         let dispositions: Vec<config.SourceRange> = []
         let plugin_notes: Vec<TranslateDiagnostic> = []
