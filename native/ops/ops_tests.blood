@@ -89,6 +89,35 @@ test "an address leaves out the port its protocol implies" {
     assert url("http", "::1", 8080, "") == "http://[::1]:8080"
 }
 
+test "info hides runtime agent and proxy mounts only with evidence and preserves authored targets" {
+    provide { std.sys.SystemFs } {
+        let app = plan.decode(std.sys.Fs.read_text("plan/fixtures/hugo.json")?)?
+        let service = app.services.get("web")?
+        service.mounts = [.Bind(plan.BindMountPlan {
+            target: "/usr/local/bin/open", source: "/project/open", read_only: true,
+            realization: .Passthrough, origin: .Some(.Authored),
+        })]
+        let run = provider_runtime.ServiceObservation {
+            service: "web", container_id: "id", container_name: "web", status: "running", running: true,
+            mounts: [
+                .{ kind: "volume", target: "/run/lando/ssh-agent", source: .Some("private-agent") },
+                .{ kind: "bind", target: "/run/lando/host-proxy", source: .Some("private-proxy") },
+                .{ kind: "bind", target: "/usr/local/bin/open", source: .Some("/project/open") },
+                .{ kind: "volume", target: "/data", source: .Some("data") },
+            ],
+        }
+        assert service_mounts(service, .Some(run.clone())).len() == 4
+        run.integrations = .{ proxy: true, ssh: true }
+        let visible = service_mounts(service, .Some(run))
+        assert visible.len() == 2
+        assert visible[0].target == "/usr/local/bin/open" && visible[0].observation == "present"
+        assert visible[1].target == "/data"
+        let record = plan.applied_record(move app, .None)
+        assert proxy_info(record, ["web"]) is .Some(proxy) && proxy.run_lando.availability == "available"
+        assert proxy_info(record, []).is_none()
+    }
+}
+
 test "a stop signal or a clean exit is not a failure" {
     let row = ServiceInfo { app: "shop", service: "web", r#type: "node:lts", provider: "lando", primary: true, status: "stopped" }
     row.exit_code = .Some(0)

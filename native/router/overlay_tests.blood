@@ -31,7 +31,7 @@ test "start observes the ready global store, private proxy generation and only e
             ready_global: .Some(plan.applied_record(move global, .None)),
             debugger_host: .Some("192.0.2.11"),
         }
-        provide { StartOverlays(config) } {
+        provide { engineapi.UnixConnector.Live, StartOverlays(config) } {
             let facts = overlays.observe(app)?
             assert facts.proxy is .Some(p) && p.generation == published.generation
             let applied = overlays.project(app, facts)?
@@ -44,7 +44,7 @@ test "start observes the ready global store, private proxy generation and only e
         let generation = "${published.directory}/.generation"
         std.sys.Fs.rename(generation, "$generation.old")?
         std.sys.Fs.symlink("$generation.old", generation)?
-        provide { StartOverlays(config) } {
+        provide { engineapi.UnixConnector.Live, StartOverlays(config) } {
             assert (try overlays.observe(app)) is .Err(.Unavailable { feature: .Proxy, reason: "container-generation" })
         }
     }
@@ -62,15 +62,15 @@ test "GPG approval and capability checks precede probing and disabled forwarding
         let config = OverlayConfig {
             data_root: dir.path.clone(), home: dir.path.clone(), agents: .Unsupported, proxy: .Unsupported,
         }
-        provide { StartOverlays(config) } {
+        provide { engineapi.UnixConnector.Live, StartOverlays(config) } {
             assert (try overlays.observe(app)) is .Err(.ApprovalRequired(.Gpg))
         }
         config.gpg = .ApprovedHost(.Some("${dir.path}/missing"))
-        provide { StartOverlays(config) } {
+        provide { engineapi.UnixConnector.Live, StartOverlays(config) } {
             assert (try overlays.observe(app)) is .Err(.Unavailable { feature: .Gpg, reason: "capability-missing" })
         }
         config.gpg = .Disabled
-        provide { StartOverlays(config) } {
+        provide { engineapi.UnixConnector.Live, StartOverlays(config) } {
             assert overlays.observe(app)?.gpg.is_none()
         }
     }
@@ -85,15 +85,15 @@ test "host SSH needs approval and an explicit missing socket never falls through
         let config = OverlayConfig {
             data_root: dir.path.clone(), home: dir.path.clone(), agents: .BindDirectory, proxy: .Unsupported,
         }
-        provide { StartOverlays(config) } {
+        provide { engineapi.UnixConnector.Live, StartOverlays(config) } {
             assert (try overlays.observe(app)) is .Err(.ApprovalRequired(.Ssh))
         }
         config.ssh = .ApprovedHost(.Some("${dir.path}/absent"))
-        provide { StartOverlays(config) } {
+        provide { engineapi.UnixConnector.Live, StartOverlays(config) } {
             assert (try overlays.observe(app)) is .Err(.Unavailable { feature: .Ssh, reason: "socket-missing" })
         }
         config.ssh = .Managed
-        provide { StartOverlays(config) } {
+        provide { engineapi.UnixConnector.Live, StartOverlays(config) } {
             assert overlays.observe(app)?.ssh.is_none()
         }
     }

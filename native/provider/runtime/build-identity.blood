@@ -106,8 +106,44 @@ fn artifact_key_step(step: std.json.Value) -> str fails { Failure } {
     cj_obj(mut pairs)
 }
 
-fn artifact_build_key(version: str, service: plan.ServicePlan, artifact: plan.ArtifactRef) -> str fails { Failure } {
-    if service.build_secrets.is_some() { fail Failure.Unsupported { feature: "Build secrets" } }
+fn context_build_identity(context: BuildContext) -> str {
+    let fields: Vec<(str, str)> = [("kind", q("build")), ("contentDigest", q(context.digest))]
+    match context.input.content {
+        .Path(spec) => if spec is .Some(path) { fields.push(("spec", q(path))) },
+        .Inline(text) => fields.push(("specInline", q(text))),
+    }
+    if context.input.args is .Some(args) {
+        let items = Vec.new<(str, str)>()
+        args.for_each { name, value => items.push((name.clone(), q(value))) }
+        fields.push(("args", stable_string_entries(mut items)))
+    }
+    if context.input.target is .Some(target) { fields.push(("target", q(target))) }
+    cj_obj(mut fields)
+}
+
+fn build_secret_identity(app_plan: plan.AppPlanBase, secret: plan.BuildSecretPlan) -> str fails { Failure } {
+    let encoded = parse_json(plan.encode_build_secret(secret)) ?? fail invalid_record("artifact.secret-plan")
+    if secret.source is .File { value } && value.relative_to is .Some(.App) {
+        let scratch = app_plan.extensions.lookup("@lando/core/scratch") ?? std.json.Value.Null
+        let root = jstr(scratch, "projectRoot") ?? app_plan.root.clone()
+        let folder_named = app_plan.extensions.lookup("@lando/core/folder-named") == .Some(std.json.Value.Bool { value: true })
+        let app = jstr(scratch, "projectIdentity") ?? if folder_named { app_plan.root.clone() } else { app_plan.name.clone() }
+        let source = cj_obj(mut [
+            ("kind", q("file")), ("relativeTo", q("app")),
+            ("app", q(app)), ("path", q(std.path.relative(root, value.path))),
+        ])
+        let fields = Vec.new<(str, str)>()
+        for field in ["name", "id", "uid", "gid", "mode"] {
+            let item = encoded.get_view(field) ?? fail invalid_record("artifact.secret-plan")
+            fields.push((field.clone(), canonical_json_value(item)))
+        }
+        fields.push(("source", source))
+        return cj_obj(mut fields)
+    }
+    canonical_json_value(encoded)
+}
+
+fn artifact_build_key(version: str, plan: plan.AppPlanBase, service: plan.ServicePlan, artifact_input: str) -> str fails { Failure } {
     let steps = Vec.new<str>()
     for step in artifact_source_rows(service) { steps.push(artifact_key_step(step)?) }
     let sources = Vec.new<(str, str)>()
@@ -124,11 +160,16 @@ fn artifact_build_key(version: str, service: plan.ServicePlan, artifact: plan.Ar
     sources.sort_by { a, b => utf16_order(a.0, b.0) }
     let settings: Vec<(str, str)> = [
         ("name", q(service.name)), ("type", q(service.r#type)),
-        ("artifact", artifact_json(.Some(.Ref { value: artifact.clone() }))),
+        ("artifact", artifact_input.clone()),
         ("buildSteps", json_array(steps)),
         ("configSources", json_array([pair.1.clone() for pair in sources])),
     ]
     if service.user is .Some(user) { settings.push(("user", q(user))) }
+    if service.build_secrets is .Some(secrets) {
+        let items = Vec.new<str>()
+        for secret in secrets { items.push(build_secret_identity(plan, secret)?) }
+        settings.push(("buildSecrets", json_array(items)))
+    }
     let platform = match std.os.target() {
         .Linux => "linux",
         .MacOs => "darwin",

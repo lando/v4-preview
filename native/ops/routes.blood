@@ -4,7 +4,7 @@ fn global_app_root(paths: state.Paths) -> str { "${paths.roots.user_data_root}/g
 
 /// Global services of this installation that run now.
 fn running_global_services(engine: provider_runtime.CheckedEngine, paths: state.Paths, cancel: provider_runtime.CancelToken) -> Vec<str>
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
     let runs = observe_app(engine, "global", global_app_root(paths), cancel)?
     let names = Vec.new<str>()
     for name in runs.keys_view() {

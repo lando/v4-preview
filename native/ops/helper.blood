@@ -2,9 +2,9 @@ namespace ops
 
 const HELPER_LIMIT: u64 = 67108864
 
-/// Deliver the in-container helper and return the directory to mount. The
+/// The provider mount and proxy shim come from the same immutable artifact. The
 /// embedded build is unpacked unless `LANDO_CONTAINER_HELPER_DIR` names another.
-fn deliver_helper(paths: state.Paths) -> str
+fn deliver_helper(paths: state.Paths) -> (str, router.ContainerHelperArtifact)
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, helper_payload.HelperPayload, state.StateHost }
     fails { Failure } {
     let arch = host_arch() ?? fail .HelperUnavailable { message: "Lando has no container helper for this processor." }
@@ -14,7 +14,11 @@ fn deliver_helper(paths: state.Paths) -> str
         if embedded { "${paths.tool_downloads_dir}/container-helper/embedded" } else { chosen }, arch)
     if embedded { unpack_helper(arch, source)? }
     match try provider_runtime.helper_directory(source, paths, if arch == "arm64" { .Arm64 } else { .X64 }) {
-        .Ok(directory) => directory,
+        .Ok(directory) => {
+            let path = "$directory/engines/${router.CONTAINER_HELPER_FILE}"
+            let digest = file_digest(path) ?? fail .HelperUnavailable { message: "Cannot read the delivered container helper." }
+            (directory, router.ContainerHelperArtifact { path, digest, arch })
+        },
         .Err(.Io { operation, .. }) => fail .HelperUnavailable {
             message: if operation == "helper.read" { "Container helper not found: $source" }
                 else { "Unable to deliver the container helper to ${paths.tool_downloads_dir}/container-helper" },

@@ -12,6 +12,10 @@ pub fn encode(plan: AppPlan) -> str {
     encode_wire(plan)
 }
 
+pub fn encode_artifact(value: Artifact) -> str { encode_wire(value) }
+
+pub fn encode_build_secret(value: BuildSecretPlan) -> str { encode_wire(value) }
+
 priv fn encode_wire<T: Wire>(value: T) -> str {
     let w = std.json.Writer.new()
     Wire.write(value, mut w)

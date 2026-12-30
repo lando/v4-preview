@@ -1,0 +1,95 @@
+namespace provider_runtime
+
+struct IgnorePattern {
+    segments: Vec<str>,
+    keep: bool,
+}
+
+fn ignore_patterns(text: str) -> Vec<IgnorePattern> {
+    let out = Vec.new<IgnorePattern>()
+    for line in text.lines() {
+        let rule = line.trim()
+        if rule.is_empty() || rule.starts_with("#") { continue }
+        let keep = rule.starts_with("!")
+        let pattern = if keep { rule[1..].trim() } else { rule }
+        let start = 0u64
+        let end = pattern.len()
+        while start < end && pattern.byte(start) == 47u8 { start += 1 }
+        while end > start && pattern.byte(end - 1) == 47u8 { end -= 1 }
+        if start != end {
+            let trimmed = pattern[start..end].clone()
+            out.push(IgnorePattern { segments: trimmed.split("/"), keep })
+        }
+    }
+    out
+}
+
+fn glob_prefix(pattern: Vec<(u32, bool)>, text: Vec<u32>, descendants: bool) -> bool {
+    let row = Vec.filled<bool>(text.len() + 1, false)
+    row[0] = true
+    for token in pattern {
+        let next = Vec.filled<bool>(text.len() + 1, false)
+        if token.0 == 42 {
+            next[0] = row[0]
+            for i in 1..text.len() + 1 {
+                next[i] = row[i] || (next[i - 1] && (token.1 || text[i - 1] != 47))
+            }
+        } else {
+            for i in 1..text.len() + 1 {
+                next[i] = row[i - 1] && (text[i - 1] == token.0 || (token.0 == 63 && text[i - 1] != 47))
+            }
+        }
+        row = next
+    }
+    if row[text.len()] { return true }
+    if descendants {
+        for i in 0..text.len() {
+            if row[i] && text[i] == 47 { return true }
+        }
+    }
+    false
+}
+
+fn segment_matches(segment: str, name: str) -> bool {
+    glob_prefix([(c, false) for c in scalars(segment)], scalars(name), false)
+}
+
+fn scalars(value: str) -> Vec<u32> {
+    [std.text.scalar_at(value, at.0) for at in std.text.char_indices(value)]
+}
+
+fn ignore_matches(pattern: IgnorePattern, path: str) -> bool {
+    if pattern.segments.len() == 1 {
+        for name in path.split("/") {
+            if segment_matches(pattern.segments[0], name) { return true }
+        }
+        return false
+    }
+    let tokens = Vec.new<(u32, bool)>()
+    for i in 0..pattern.segments.len() {
+        if i > 0 { tokens.push((47, false)) }
+        let segment = pattern.segments[i]
+        if segment == "**" { tokens.push((42, true)) }
+        else { for c in scalars(segment) { tokens.push((c, false)) } }
+    }
+    glob_prefix(tokens, scalars(path), true)
+}
+
+fn ignored(patterns: Vec<IgnorePattern>, path: str) -> bool {
+    let skip = false
+    for pattern in patterns {
+        if ignore_matches(pattern, path) { skip = !pattern.keep }
+    }
+    skip
+}
+
+fn can_reinclude(pattern: IgnorePattern, directory: Vec<str>) -> bool {
+    if !pattern.keep { return false }
+    if pattern.segments.len() == 1 { return true }
+    for i in 0..directory.len() {
+        let segment = pattern.segments.get_view(i) ?? return false
+        if segment == "**" { return true }
+        if !segment_matches(segment, directory[i]) { return false }
+    }
+    true
+}

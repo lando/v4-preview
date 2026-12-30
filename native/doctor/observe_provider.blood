@@ -148,7 +148,7 @@ fn resolve_docker_endpoint(env: state.Env, platform: str) -> DockerEndpointObs {
 }
 
 fn docker_provider_facts(selection: Selection, platform: str, env: state.Env) -> (ProviderFacts, DockerEndpointObs)
-    needs { std.sys.Fs, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    needs { std.sys.Fs, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let endpoint = resolve_docker_endpoint(env, platform)
     if endpoint.failure_message is .Some(_) {
         let message = if endpoint.failure_message is .Some(value) { value.clone() } else { "" }
@@ -200,7 +200,7 @@ fn docker_provider_facts(selection: Selection, platform: str, env: state.Env) ->
 }
 
 fn lando_provider_facts(selection: Selection, platform: str, paths: state.Paths) -> ProviderFacts
-    needs { std.sys.Fs, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    needs { std.sys.Fs, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     if managed_bundle_version(paths).is_none() {
         let message = "The managed runtime bundle is not installed."
         return ProviderFacts {
@@ -638,7 +638,7 @@ pub fn observe_socket_proxy(paths: state.Paths, host: state.Host, config_tree: s
 
 pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, host: state.Host,
     env: state.Env, options: DoctorOptions) -> ProviderSectionResult needs {
-    std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Process, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let platform = host_platform_name(host)
     let family = host_platform_family(host)
     let selection = selection_from_inputs(options.provider.clone(), env.clone(), config_tree.clone())

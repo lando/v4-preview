@@ -1,7 +1,8 @@
 namespace setup
 
-pub struct DockerSetupPlan {
+pub struct ExternalSetupPlan {
     priv paths: state.Paths,
+    priv provider: ExternalProvider,
     priv socket: str,
     priv identity: provider_runtime.EngineIdentity,
     priv arch: str,
@@ -9,6 +10,17 @@ pub struct DockerSetupPlan {
     priv skip_shell: bool,
     priv skip_proxy: bool,
     priv persist: bool,
+}
+
+@derive(Copy)
+enum ExternalProvider { Docker, Podman }
+
+fn ExternalProvider.id(provider: ExternalProvider) -> str {
+    match provider { .Docker => "docker", .Podman => "podman" }
+}
+
+fn ExternalProvider.label(provider: ExternalProvider) -> str {
+    match provider { .Docker => "Docker", .Podman => "Podman" }
 }
 
 @derive(std.Json)
@@ -73,74 +85,116 @@ fn docker_current_context(base: str) -> Result<str, Failure> needs { std.sys.Fs 
     }
 }
 
-fn docker_identity(socket: str) -> Result<provider_runtime.EngineIdentity, Failure>
-    needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } {
-    let runtime = provider_runtime.Runtime { dialect: .Docker, socket: socket.clone() }
+fn external_identity(provider: ExternalProvider, socket: str) -> Result<provider_runtime.EngineIdentity, Failure>
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    let dialect: provider_runtime.Dialect = match provider { .Docker => .Docker, .Podman => .Podman }
+    let runtime = provider_runtime.Runtime { dialect, socket: socket.clone() }
     match try provider_runtime.open_engine(move runtime, .None, provider_runtime.CancelToken { deadline_ms: 3000 }) {
         .Ok(checked) => .Ok(checked.identity()),
-        .Err(_) => .Err(docker_missing()),
+        .Err(_) => match provider {
+            .Docker => .Err(docker_missing()),
+            .Podman => .Err(socket_failure("The external Podman API socket is not reachable.",
+                "Start the existing Podman service and rerun `lando setup --provider=podman`.")),
+        },
     }
 }
 
-fn can_select_docker(paths: state.Paths) -> Result<(), Failure> needs { std.sys.Fs } {
+fn can_select_external(paths: state.Paths) -> Result<(), Failure> needs { std.sys.Fs } {
     match try std.sys.Fs.lstat(paths.global_app_root) {
         .Err(error) if error.kind is .NotFound => .Ok(()),
         .Ok(info) if info.kind is .Dir => {
             if (try std.sys.Fs.list(paths.global_app_root)) is .Ok(entries) && entries.is_empty() { .Ok(()) }
-            else { .Err(docker_switch_failure()) }
+            else { .Err(external_switch_failure()) }
         },
-        .Err(_) | .Ok(_) => .Err(docker_switch_failure()),
+        .Err(_) | .Ok(_) => .Err(external_switch_failure()),
     }
 }
 
-fn docker_switch_failure() -> Failure {
+fn external_switch_failure() -> Failure {
     config_failure("Native setup cannot change the provider while this installation has global service state.",
         "Use the reference CLI to switch providers without discarding existing global service state.")
 }
 
-pub fn plan_docker_setup(paths: state.Paths, options: SetupOptions, persist: bool) -> Result<DockerSetupPlan, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll } {
-    if !(paths.host is .Linux) { return .Err(docker_endpoint_failure()) }
-    let socket = selected_docker_socket(state.Env.from_process())?
-    let identity = docker_identity(socket)?
-    if persist { can_select_docker(paths)? }
-    .Ok(DockerSetupPlan {
-        paths: paths.clone(), socket, identity, arch: arch_name(),
+fn selected_external_socket(provider: ExternalProvider, paths: state.Paths) -> Result<str, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    let env = state.Env.from_process()
+    if provider is .Docker { return selected_docker_socket(env) }
+    let base = env.get_non_empty("XDG_RUNTIME_DIR") ?? "/run/user/${current_uid()?}"
+    let host = env.get("LANDO_TEST_PODMAN_SOCKET") ?? env.get("DOCKER_HOST") ?? std.path.join(base, "podman/podman.sock")
+    let socket = std.text.strip_prefix(host, "unix://") ?? host.clone()
+    if !socket.starts_with("/") || socket.contains("\0") {
+        return .Err(config_failure("Native Podman setup requires a local Unix engine socket.",
+            "Start the local Podman service and make its Unix socket available to Lando."))
+    }
+    let resolved = std.sys.Fs.resolve(socket) ?? std.path.normalize(socket)
+    let managed = std.sys.Fs.resolve(paths.provider_socket_path) ?? paths.provider_socket_path
+    let recorded: Option<str> = match try std.sys.Fs.read_regular_bounded_nofollow(state.setup_state_path(paths), 65_536) {
+        .Ok(raw) => if (try std.json.decode_bytes<PodmanSetupRecord>(raw.view_of())) is .Ok(record) {
+            record.socketPath
+        } else { .None },
+        _ => .None,
+    }
+    if resolved == managed || (recorded is .Some(path) &&
+        resolved == (std.sys.Fs.resolve(path) ?? std.path.normalize(path))) {
+        return .Err(config_failure("The external Podman socket is already managed by Lando.",
+            "Run `lando setup --provider=lando` or select a separate Podman engine."))
+    }
+    .Ok(resolved)
+}
+
+@derive(std.Json)
+struct PodmanSetupRecord { socketPath: Option<str> = .None }
+
+pub fn plan_external_setup(paths: state.Paths, options: SetupOptions, persist: bool) -> Result<ExternalSetupPlan, Failure>
+    needs { std.sys.Fs, std.sys.Env, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc } {
+    if !(paths.host is .Linux) {
+        return .Err(unavailable("Native setup for external engines is implemented for Linux only.",
+            "Use the reference CLI on this platform."))
+    }
+    let provider: ExternalProvider = if options.provider == "docker" { .Docker } else { .Podman }
+    let socket = selected_external_socket(provider, paths)?
+    let identity = external_identity(provider, socket)?
+    if persist { can_select_external(paths)? }
+    .Ok(ExternalSetupPlan {
+        paths: paths.clone(), provider, socket, identity, arch: arch_name(),
         skip_ca: options.skip_install_ca, skip_shell: options.skip_shell_integration,
         skip_proxy: options.skip_proxy, persist,
     })
 }
 
-fn recheck_docker(plan: DockerSetupPlan) -> Result<(), Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll } {
-    let current = selected_docker_socket(state.Env.from_process())?
-    if current != plan.socket || docker_identity(current)?.fingerprint != plan.identity.fingerprint {
-        return .Err(unavailable("The selected Docker engine changed while setup was running.", "Rerun `lando setup --provider=docker`."))
+fn recheck_external(plan: ExternalSetupPlan) -> Result<(), Failure>
+    needs { std.sys.Fs, std.sys.Env, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc } {
+    let current = selected_external_socket(plan.provider, plan.paths)?
+    let id = plan.provider.id()
+    if current != plan.socket || external_identity(plan.provider, current)?.fingerprint != plan.identity.fingerprint {
+        return .Err(unavailable("The selected ${plan.provider.label()} engine changed while setup was running.",
+            "Rerun `lando setup --provider=$id`."))
     }
-    if plan.persist { can_select_docker(plan.paths)? }
+    if plan.persist { can_select_external(plan.paths)? }
     .Ok(())
 }
 
-pub fn apply_docker_setup(plan: DockerSetupPlan) -> Result<ReadyRuntime, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll,
+pub fn apply_external_setup(plan: ExternalSetupPlan) -> Result<ReadyRuntime, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, engineapi.UnixConnector, std.sys.Net, std.sys.Poll,
         std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
-    recheck_docker(plan)?
+    recheck_external(plan)?
     ensure_mkcert(plan.paths, plan.arch)?
     let ca = ensure_local_ca()?
     let operation = state.with_in_use(plan.paths, .Exclusive, { =>
-        finish_docker_setup(plan, ca)
+        finish_external_setup(plan, ca)
     })
     match operation { .Ok(result) => result, .Err(error) => .Err(lock_failure(error)) }
 }
 
-fn finish_docker_setup(plan: DockerSetupPlan, ca: EnsuredCa) -> Result<ReadyRuntime, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, state.StateHost } {
-    recheck_docker(plan)?
-    if plan.persist && state.set_config(plan.paths, ["defaultProvider"], "docker").is_err() {
-        return .Err(config_failure("Could not record Docker as the default provider.",
-            "Check the installation configuration and rerun `lando setup --provider=docker`."))
+fn finish_external_setup(plan: ExternalSetupPlan, ca: EnsuredCa) -> Result<ReadyRuntime, Failure>
+    needs { std.sys.Fs, std.sys.Env, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc, state.StateHost } {
+    recheck_external(plan)?
+    let id = plan.provider.id()
+    if plan.persist && state.set_config(plan.paths, ["defaultProvider"], id).is_err() {
+        return .Err(config_failure("Could not record ${plan.provider.label()} as the default provider.",
+            "Check the installation configuration and rerun `lando setup --provider=$id`."))
     }
-    let runtime = ReadyRuntime { provider: "docker", socket_path: plan.socket.clone(), runtime_bundle_version: "",
+    let runtime = ReadyRuntime { provider: id, socket_path: plan.socket.clone(), runtime_bundle_version: "",
         runtime_bin_dir: "", pid: .None, container_cgroups: "", podman_version: "", adopted: true, setup_ca: .Some(ca.clone()) }
     write_readiness(plan.paths, .Ready { runtime: runtime.clone(), skip_shell: plan.skip_shell,
         skip_proxy: plan.skip_proxy, skip_ca: plan.skip_ca })?
