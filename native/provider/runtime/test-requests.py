@@ -183,7 +183,6 @@ def main():
         "dialects": dialects,
         "lifecycle": args.lifecycle,
         "corpora": [str(corpus.resolve()) for corpus in args.corpus],
-        "cases": sorted(args.case or []),
         "pinnedCache": str(args.pinned_file_cache.resolve()) if args.pinned_file_cache else None,
     }
     output.mkdir(mode=0o700, exist_ok=True)
@@ -227,7 +226,10 @@ def main():
         app, stored, workspace = case
         completed = workspace / "result.json"
         if completed.exists():
-            return json.loads(completed.read_text())["counts"]
+            previous = json.loads(completed.read_text())
+            if previous["fixture"] != app.name:
+                raise SystemExit(f"{workspace}: corpus order changed; use a new output directory")
+            return previous["counts"]
         if workspace.exists():
             # A partial fixture cannot resume an in-memory engine's state.
             shutil.rmtree(workspace)
