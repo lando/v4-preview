@@ -33,7 +33,7 @@ fn not_ported(id: str, feature: str, inv: Invocation) -> support.Response needs 
 
 fn ops_command(id: str, inv: Invocation) -> support.Response
     needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio,
-        std.sys.Unix, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
+        engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
     let streams = id == "app:start" || id == "app:exec" || id == "db:export"
     let served = inv.format == "text" || inv.format == "json" || inv.format == "ndjson" && streams || inv.format == "table" && id == "apps:list"
     if !served { return not_ported(id, "--format=${inv.format}", inv) }
@@ -81,7 +81,7 @@ fn started(id: str, verb: str, label: str, rerun: str, outcome: Result<ops.Compl
 }
 
 fn destroyed(id: str, request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, std.os.Libc, state.StateHost } {
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost } {
     let keep_data = is_set(input, "keep-data")
     if keep_data && is_set(input, "volumes") { return not_ported(id, "Combining --keep-data with --volumes", inv) }
     match try ops.destroy(request, ops.DestroyOptions { confirmed: is_set(input, "yes"), keep_data }) {
@@ -92,7 +92,7 @@ fn destroyed(id: str, request: ops.Request, input: CommandInput, inv: Invocation
 
 /// Run a command in a service and leave with its exit code.
 fn executed(id: str, request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, state.StateHost } {
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, engineapi.UnixConnector, state.StateHost } {
     let machine = inv.format != "text"
     let words = input.positionals.clone()
     let separator_at: Option<u64> = .None

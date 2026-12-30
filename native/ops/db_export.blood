@@ -28,7 +28,7 @@ struct DumpClient {
 }
 
 fn DumpClient.capture_defaults(client: DumpClient, spec: provider_runtime.ExecSpec) -> sql.MysqlDefaults
-    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.sys.Unix } fails { Failure } {
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio, engineapi.UnixConnector } fails { Failure } {
     let stream = provider_runtime.open_exec(client.engine, client.container, spec, client.cancel) catch {
         error => fail provider_failure(error, DB_EXPORT),
     }
@@ -58,7 +58,7 @@ priv fn defaults_failure() -> Failure {
 
 pub fn db_export(request: Request, asked: DbExportRequest, ask: (str) -> Answer) -> DbExportResult
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process,
-        std.sys.Random, std.sys.Stdio, std.sys.Unix, state.StateHost } fails { Failure } {
+        std.sys.Random, std.sys.Stdio, engineapi.UnixConnector, state.StateHost } fails { Failure } {
     let command = DB_EXPORT
     let session = open_session(request, command, false)?
     let record = session.applied.clone() ?? fail .Provider {

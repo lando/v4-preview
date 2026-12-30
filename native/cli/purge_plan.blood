@@ -98,13 +98,13 @@ priv fn shared_engines(env: state.Env) -> Vec<PurgeEngine> needs { std.sys.Fs } 
 }
 
 fn purge_inventory(paths: state.Paths) -> Option<provider_runtime.StorageInventory>
-    needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, HostSignals } {
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, HostSignals } {
     let cancel_fd = HostSignals.cancel_fd()
     .Some(provider_runtime.managed_inventory(paths, provider_runtime.CancelToken { cancel_fd, deadline_ms: 5000 }) ?? return .None)
 }
 
 fn prepare_purge(paths: state.Paths, mut report: UninstallReport, binary: UninstallStep, profiles: Vec<InstalledProfile>) -> PurgeFiles
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll, state.StateHost, HostSignals, fetch.Native } fails { PurgeRefusal } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, state.StateHost, HostSignals, fetch.Native } fails { PurgeRefusal } {
     let roots = paths.roots
     let env = state.Env.from_process()
     if purge_location(paths) is .Some(reason) { fail reason.clone() }

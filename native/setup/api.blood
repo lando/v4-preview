@@ -40,10 +40,6 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
             "Use the reference CLI on this platform.",
         ))
     }
-    let features = Vec.new<str>()
-    if !options.skip_install_ca { features.push("system certificate trust installation") }
-    if !options.skip_proxy { features.push("proxy ports and private DNS") }
-    if !features.is_empty() { return .Err(.UnportedSetup { features }) }
     let arch = if options.arch.is_empty() { arch_name() } else { options.arch.clone() }
     let .Some(pin) = bundle_pin(arch.clone()) else {
         return .Err(bundle_checksum(
@@ -63,8 +59,8 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
         "one administrative step: enable a systemd user manager (loginctl enable-linger) before launch"
     }
     let skipped = Vec.new<str>()
-    skipped.push("certificate authority trust")
-    skipped.push("proxy")
+    if options.skip_install_ca { skipped.push("certificate authority trust") }
+    if options.skip_proxy { skipped.push("proxy") }
     if options.skip_shell_integration { skipped.push("shell integration") }
     let plan = SetupPlan {
         provider: "lando",
@@ -81,6 +77,8 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
         changes: Vec.new<str>(),
         paths: installation.clone(),
         skip_shell: options.skip_shell_integration,
+        skip_proxy: options.skip_proxy,
+        skip_ca: options.skip_install_ca,
     }
     let final_plan = SetupPlan {
         provider: plan.provider.clone(),
@@ -97,6 +95,8 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
         changes: plan_changes(plan.clone()),
         paths: plan.paths.clone(),
         skip_shell: plan.skip_shell,
+        skip_proxy: plan.skip_proxy,
+        skip_ca: plan.skip_ca,
     }
     .Ok(final_plan)
 }
@@ -116,7 +116,7 @@ fn ready_from_launch(paths: state.Paths, bundle_version: str, podman: str, pid: 
 
 fn adopt_existing_setup(paths: state.Paths, pin: BundlePin, private_dir: str, uid: u64, host_path: str)
     -> Result<ReadyRuntime, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, state.StateHost } {
     write_containers_conf(paths.clone())?
     let podman = podman_version(paths.clone())
@@ -133,7 +133,7 @@ fn adopt_existing_setup(paths: state.Paths, pin: BundlePin, private_dir: str, ui
 }
 
 fn apply_locked(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources } {
     let paths = plan.paths.clone()
     let uid = current_uid()?
@@ -196,24 +196,32 @@ fn apply_locked(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
     let podman = podman_version(paths.clone())
     let runtime = ready_from_launch(paths.clone(), RUNTIME_VERSION.clone(), podman.clone(), launched.pid,
         launched.container_cgroups.clone(), false)
+    runtime.setup_launch = launched.engine.clone()
     write_setup_state(paths.clone(), podman.clone(), plan.bundle)?
     .Ok(runtime)
 }
 
 fn record_setup(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
     write_readiness(plan.paths, .Applying)?
     let outcome: Result<ReadyRuntime, Failure> = match ensure_mkcert(plan.paths, plan.arch) {
         .Ok(_) => match ensure_local_ca() {
-            .Ok(_) => apply_locked(plan),
+            .Ok(ca) => match apply_locked(plan) {
+                .Ok(runtime) => {
+                    runtime.setup_ca = .Some(ca.clone())
+                    .Ok(runtime)
+                },
+                .Err(error) => .Err(error),
+            },
             .Err(error) => .Err(error),
         },
         .Err(error) => .Err(error),
     }
     match outcome {
         .Ok(runtime) => {
-            write_readiness(plan.paths, .Ready { runtime: runtime.clone(), skip_shell: plan.skip_shell })?
+            write_readiness(plan.paths, .Ready { runtime: runtime.clone(), skip_shell: plan.skip_shell,
+                skip_proxy: plan.skip_proxy, skip_ca: plan.skip_ca })?
             .Ok(runtime)
         },
         .Err(error) => {
@@ -224,7 +232,7 @@ fn record_setup(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
 }
 
 pub fn apply_setup(approved: ApprovedSetupPlan) -> Result<ReadyRuntime, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
     let plan = approved.plan.clone()
     let nft_found = for directory in host_value("PATH").split(":") {
@@ -240,7 +248,7 @@ pub fn apply_setup(approved: ApprovedSetupPlan) -> Result<ReadyRuntime, Failure>
 }
 
 fn ensure_linux_locked(paths: state.Paths) -> Result<ReadyRuntime, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost } {
     if path_exists(paths.runtime_dir.clone()) {
         cleanup_stale_stages(paths.clone())
@@ -293,7 +301,7 @@ fn ensure_linux_locked(paths: state.Paths) -> Result<ReadyRuntime, Failure>
 }
 
 pub fn ensure_ready(target: ManagedTarget) -> Result<ReadyRuntime, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost } {
     let paths = target.paths.clone()
     match ManagedTarget.kind(target.clone()) {
@@ -335,7 +343,7 @@ pub fn ensure_ready(target: ManagedTarget) -> Result<ReadyRuntime, Failure>
 }
 
 fn shutdown_locked(paths: state.Paths) -> Result<ShutdownResult, Failure>
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.os.Libc, state.StateHost } {
     let uid = current_uid()?
     let private_dir = match private_dir_from_launch_record(paths.clone()) {
@@ -354,7 +362,7 @@ fn shutdown_locked(paths: state.Paths) -> Result<ShutdownResult, Failure>
 }
 
 pub fn shutdown(target: ManagedTarget) -> Result<ShutdownResult, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.os.Libc, state.StateHost } {
     let paths = target.paths.clone()
     match ManagedTarget.kind(target.clone()) {

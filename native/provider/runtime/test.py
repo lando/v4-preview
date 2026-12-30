@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 NATIVE = HERE.parents[1]
 FIXTURE = HERE / "fixtures/plan.json"
 DAEMON_PAYLOAD = "synthetic-daemon-secret"
+DOCKER_TEST_DIGEST = "sha256:" + "f" * 64
 
 
 def load_plan(fake_root):
@@ -62,6 +63,8 @@ class FakeEngine:
         self.disconnect_ids = []
         self.created_labels = None
         self.running = False
+        self.docker_image = False
+        self.attached = {}
         self.start_entered = threading.Event()
         self.release_start = threading.Event()
         self.stop = False
@@ -144,6 +147,39 @@ class FakeEngine:
             self.requests.append((method, path, body))
         route = path.split("?", 1)[0]
         query = path.split("?", 1)[1] if "?" in path else ""
+        if self.scenario == "docker":
+            if route == "/v1.44/info" and method == "GET":
+                self.send(c, 200, '{"ID":"test-docker-engine","DockerRootDir":"/var/lib/docker"}')
+                return
+            if route == "/v1.44/images/create" and method == "POST":
+                expected = "fromImage=test%2Fimage&tag=1"
+                if self.plan["services"]["web"]["artifact"].get("digest"):
+                    expected = "fromImage=test%2Fimage%3A1%40sha256%3A" + "f" * 64
+                if query != expected:
+                    self.send(c, 400)
+                    return
+                self.docker_image = True
+                self.send(c, 200, '{"status":"Pulled"}\n')
+                return
+            if route.startswith("/v1.44/images/test%2Fimage%3A1") and route.endswith("/json") and method == "GET":
+                if self.docker_image:
+                    self.send(c, 200, '{"Id":"img-1","Config":{"User":""}}')
+                else:
+                    self.send(c, 404)
+                return
+            if not route.startswith("/v1.44/") or "/libpod/" in route:
+                self.send(c, 400)
+                return
+            route = "/v6.0.0/" + route[len("/v1.44/"):]
+            if route.startswith("/v6.0.0/networks/") and route.endswith("/connect") and method == "POST":
+                name = route[len("/v6.0.0/networks/"):-len("/connect")]
+                data = json.loads(body)
+                if name not in self.networks or data.get("Container") != "cid" or self.created_labels is None:
+                    self.send(c, 404)
+                    return
+                self.attached[name] = data["EndpointConfig"]
+                self.send(c, 200)
+                return
         # ---- apply flow ----
         if route.startswith("/v6.0.0/networks/") and method == "GET":
             name = route[len("/v6.0.0/networks/"):]
@@ -154,11 +190,13 @@ class FakeEngine:
             else:
                 self.send(c, 404, '{"message":"not found"}')
             return
-        if route == "/v6.0.0/libpod/networks/create" and method == "POST":
+        create_network = "/v6.0.0/networks/create" if self.scenario == "docker" else "/v6.0.0/libpod/networks/create"
+        if route == create_network and method == "POST":
             data = json.loads(body)
-            name = data.get("name")
+            name = data["Name" if self.scenario == "docker" else "name"]
+            labels = data["Labels" if self.scenario == "docker" else "labels"]
             self.networks[name] = {"Id": "netid-" + name, "Name": name, "Driver": "bridge",
-                                   "Labels": data.get("labels", {})}
+                                   "Labels": labels}
             self.send(c, 201, json.dumps({"Id": self.networks[name]["Id"]}))
             return
         if route == "/v6.0.0/libpod/info" and method == "GET":
@@ -175,6 +213,10 @@ class FakeEngine:
                 self.send(c, 200, json.dumps({"Id": "img-1", "Config": {"Entrypoint": None, "User": ""}}))
             return
         if route in ("/v6.0.0/libpod/images/pull", "/v6.0.0/build") and method == "POST":
+            if self.scenario == "build-cancel":
+                self.start_entered.set()
+                self.release_start.wait(10)
+                return
             status = 502 if self.scenario.endswith("-http") else 200
             self.send(c, status, json.dumps({"error": DAEMON_PAYLOAD}))
             return
@@ -218,13 +260,15 @@ class FakeEngine:
                 }]))
             return
         if route.startswith("/v6.0.0/containers/") and method == "DELETE":
+            if self.scenario == "docker":
+                self.created_labels = None
             self.send(c, 204, b"")
             return
         if route.startswith("/v6.0.0/containers/") and route.endswith("/json") and method == "GET":
             name = route[len("/v6.0.0/containers/"):-5]
             import urllib.parse
             name = urllib.parse.unquote(name)
-            if self.scenario in ("resume", "helper"):
+            if self.scenario in ("resume", "helper", "docker"):
                 if self.created_labels is None or name not in ("cid", "lando-app--web"):
                     self.send(c, 404)
                     return
@@ -232,6 +276,7 @@ class FakeEngine:
                     "Id": "cid", "Name": "/lando-app--web",
                     "State": {"Status": "running" if self.running else "created", "Running": self.running},
                     "Config": {"Labels": self.created_labels},
+                    "NetworkSettings": {"Networks": self.attached},
                 }))
             elif name == "cid" or (self.scenario not in ("apply", "cancel") and name == "lando-app--web"):
                 labels = self.labels_json()
@@ -346,14 +391,17 @@ class FakeEngine:
         self.dir.cleanup()
 
 
-def run_apply(probe, plan, engine, helper=None, stdin_file=None):
+def run_apply(probe, plan, engine, helper=None, stdin_file=None, *, review=False, docker=False):
     with tempfile.NamedTemporaryFile("w", suffix=".json", dir=engine.dir.name, delete=False) as f:
         json.dump(plan, f)
         plan_path = f.name
     args = [str(probe), plan_path, engine.path, "apply"]
     if helper:
         args += [f"--helper-bin={helper}"]
-    return subprocess.run(args, capture_output=True, text=True, timeout=30)
+    if docker:
+        args.append("--docker")
+    env = {**os.environ, "LANDO_PROVIDER_DEV_REVIEW_BUILD_SECRETS": "1" if review else "0"}
+    return subprocess.run(args, capture_output=True, text=True, timeout=30, env=env)
 
 
 def run_exec(probe, plan, engine, argv, stdin_text=None, stdin_file=None):
@@ -445,6 +493,110 @@ def main():
                           f"rc={res.returncode}")
                 finally:
                     engine.close()
+
+    # Exercise actual trust admission and verify refusal happens before the engine sees a build.
+    for alias in ("direct", "symlink", "hardlink", "ignored"):
+        with tempfile.TemporaryDirectory(dir="/tmp") as root:
+            plan = load_plan(root)
+            project = Path(plan["root"])
+            context = project / "context"
+            context.mkdir()
+            (context / "Dockerfile").write_text("FROM scratch\nCOPY . /\n")
+            source = (context if alias in ("direct", "ignored") else project) / "fixture.txt"
+            source.write_bytes(b"synthetic-build-secret")
+            if alias == "symlink":
+                (context / "fixture.txt").symlink_to(source)
+            if alias == "hardlink":
+                (context / "fixture.txt").hardlink_to(source)
+            if alias == "ignored":
+                (context / ".dockerignore").write_text("fixture.txt\n")
+            (project / ".lando.yml").write_text(
+                "name: app\n"
+                "services: {web: {type: lando, build: {context: ./context, secrets: [fixture]}}}\n"
+                f"secrets: {{fixture: {{file: ./{source.relative_to(project)}}}}}\n"
+            )
+            service = plan["services"]["web"]
+            service["artifact"] = {"kind": "build", "context": str(context), "spec": "Dockerfile"}
+            service["buildSecrets"] = [{
+                "name": "fixture", "id": "fixture", "uid": 0, "gid": 0, "mode": 384,
+                "source": {"kind": "file", "path": str(source), "relativeTo": "app"},
+            }]
+            engine = FakeEngine(plan, "build-frame")
+            try:
+                if alias == "direct":
+                    missing = run_apply(probe, plan, engine)
+                    check("a decoded plan cannot authorize a build secret",
+                          missing.returncode == 1 and
+                          not any(method == "POST" for method, _, _ in engine.requests) and
+                          "fixture" in missing.stderr and "reviewed access" in missing.stderr)
+                res = run_apply(probe, plan, engine, review=True)
+                builds = [(path, body) for method, path, body in engine.requests
+                          if method == "POST" and path.startswith("/v6.0.0/build?")]
+                if alias == "ignored":
+                    check("ignored source is delivered only as a Podman build secret",
+                          res.returncode == 1 and len(builds) == 1 and
+                          "secrets=" in builds[0][0] and "nocache=true" in builds[0][0] and
+                          b".lando-secret-" in builds[0][1] and
+                          builds[0][1].count(b"synthetic-build-secret") == 1 and
+                          "synthetic-build-secret" not in res.stdout + res.stderr,
+                          res.stderr.strip())
+                else:
+                    check(f"refuse build secret context {alias} before upload",
+                          res.returncode == 1 and not builds and
+                          "fixture.txt" in res.stderr and ".dockerignore" in res.stderr,
+                          res.stderr.strip())
+            finally:
+                engine.close()
+
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        plan = load_plan(root)
+        project = Path(plan["root"])
+        plan["services"]["web"]["artifact"] = {
+            "kind": "build", "context": str(project), "specInline": "FROM scratch\n",
+        }
+        engine = FakeEngine(plan, "build-cancel")
+        plan_file = Path(engine.dir.name) / "build-cancel.plan"
+        plan_file.write_text(json.dumps(plan))
+        with subprocess.Popen([str(probe), str(plan_file), engine.path, "apply"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+            try:
+                entered = engine.start_entered.wait(5)
+                child.terminate()
+                _, stderr = child.communicate(timeout=5)
+                check("cancelling an image build does not mutate containers",
+                      entered and child.returncode == 130 and
+                      not any("/containers/" in path and method != "GET"
+                              for method, path, _ in engine.requests),
+                      stderr.strip())
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                engine.close()
+
+    for digest in (None, DOCKER_TEST_DIGEST):
+        with tempfile.TemporaryDirectory(dir="/tmp") as root:
+            plan = load_plan(root)
+            plan["provider"] = plan["services"]["web"]["provider"] = "docker"
+            if digest is not None:
+                plan["services"]["web"]["artifact"]["digest"] = digest
+            engine = FakeEngine(plan, "docker")
+            try:
+                first = run_apply(probe, plan, engine, docker=True)
+                warm = run_apply(probe, plan, engine, docker=True)
+                pulls = [path for method, path, _ in engine.requests
+                         if method == "POST" and path.startswith("/v1.44/images/create?")]
+                creates = [path for method, path, _ in engine.requests
+                           if method == "POST" and path.startswith("/v1.44/containers/create?")]
+                source = "tag" if digest is None else "digest"
+                check(f"Docker pulls by {source}, then reuses the same container",
+                      first.returncode == warm.returncode == 0 and
+                      json.loads(first.stdout)["created"] == ["web"] and
+                      json.loads(warm.stdout)["reused"] == ["web"] and
+                      len(pulls) == len(creates) == 1 and
+                      all(path.startswith("/v1.44/") for _, path, _ in engine.requests),
+                      f"first={first.stderr.strip()} warm={warm.stderr.strip()}")
+            finally:
+                engine.close()
 
     # 2. object app-step form runs and unsupported form fails before any request
     plan = load_plan(app_root)

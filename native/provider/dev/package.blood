@@ -2,9 +2,13 @@ Package {
     name: "provider_dev"
     entry: "provider_dev.main"
     caps: [.Env, .Fs, .Net, .Random, .Stdio, .Process, .Clock]
+    ffi: Ffi {}
     deps: [
         Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random, .Clock, .Env, .Process] }
+        Dep { name: "engineapi", caps: [.Net] }
         Dep { name: "plan", caps: [] }
+        Dep { name: "trust", caps: [.Fs, .Env, .Clock, .Process] }
+        Dep { name: "landofile", caps: [.Fs, .Env] }
         Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
     ]
 }

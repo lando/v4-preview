@@ -101,6 +101,13 @@ fn tooling_approvals(input: ProjectInput, name: str, task: state.Json, defaults:
         if site.target is .Unresolved || captures.is_none() {
             out.push(unreviewable(item, "Could not resolve the host tooling from the planned inputs."))
         } else {
+            let step = if site.path[0] == .Str("cmds") {
+                let steps = array(task.get("cmds"))
+                let i = std.num.parse_u64(state.encode_json(site.path[1])) ?? continue
+                steps[i].clone()
+            } else { state.Json.Null }
+            let command = if site.path[0] == .Str("cmd") { task.get("cmd") ?? .Null } else { step.get("cmd") ?? step.clone() }
+            item.detail = describe_tool(name, task, site, command, step) ?? []
             out.push(.Grant(ProjectGrant { scope: "tooling:$name", first: tooling_digest(name, task, captures ?? []), item }))
         }
     }
@@ -234,6 +241,7 @@ fn event_approvals(code: CodeSources, name: str, event: state.Json, mut out: Vec
         if target is .Unresolved {
             out.push(unreviewable(item, "The event's host target cannot be determined."))
         } else if project_captures(code.input, path) is .Some(captures) {
+            item.detail = describe_event(name, step) ?? []
             out.push(.Grant(ProjectGrant { scope: "event:$name", first: event_digest(name, step, paths, captures), item }))
         } else {
             out.push(unreviewable(item, "The event's deferred inputs could not be verified."))

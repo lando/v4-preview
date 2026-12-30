@@ -83,7 +83,7 @@ priv fn uninstall_steps(paths: state.Paths, profiles: Vec<InstalledProfile>, pur
 
 priv fn uninstall_plan(paths: state.Paths, move report: UninstallReport) -> UninstallReport
     needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Clock, fetch.Native, state.StateHost,
-        std.sys.Unix, std.sys.Net, std.sys.Poll, std.os.Libc, HostSignals } {
+        engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc, HostSignals } {
     let file = paths.install_record_file
     let execute = !report.dryRun && !report.refused
     let source = try read_install(file)
@@ -182,7 +182,7 @@ priv fn uninstall_plan(paths: state.Paths, move report: UninstallReport) -> Unin
 
 fn uninstall(paths: state.Paths, input: CommandInput, inv: Invocation) -> support.Response
     needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, state.StateHost,
-        std.sys.Unix, std.sys.Net, std.sys.Poll, std.os.Libc, HostSignals } {
+        engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc, HostSignals } {
     if !input.values("forget-engine").is_empty() { return maintenance_failure(inv, "NativeUnsupportedError",
         "Native uninstall cannot verify --forget-engine waivers.", "Use the complete Lando CLI to review engine claims.") }
     if !input.values("undo").is_empty() { return maintenance_failure(inv, "NativeUnsupportedError",

@@ -122,7 +122,12 @@ fn remove_empty_ca_stage(stage: str) -> Result<(), Failure> needs { std.os.Libc 
     }
 }
 
-fn ensure_local_ca() -> Result<(), Failure>
+struct EnsuredCa {
+    path: str,
+    pem: str,
+}
+
+fn ensure_local_ca() -> Result<EnsuredCa, Failure>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.os.Libc, state.StateHost, fetch.CertificateCrypto } {
     let root = ca_root(state.Env.from_process())?
     if state.ensure_owned_dir(root, 448).is_err() {
@@ -134,7 +139,11 @@ fn ensure_local_ca() -> Result<(), Failure>
         .Ok(handle) => handle,
         .Err(_) => return .Err(ca_failure("Could not lock the mkcert CA directory.")),
     }
-    let result = ensure_ca_locked(root)
-    lock.release()
-    result
+    defer lock.release()
+    ensure_ca_locked(root)?
+    let path = std.path.join(root, ROOT_CERT.clone())
+    let .Some(pem) = read_ca_file(path)? else {
+        return .Err(ca_failure("The local CA certificate was not published."))
+    }
+    .Ok(EnsuredCa { path, pem })
 }
