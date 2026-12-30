@@ -6,6 +6,7 @@
 """A recording Unix HTTP socket with isolated resource state."""
 
 from base64 import b64encode
+from collections import Counter
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn, UnixStreamServer
@@ -122,6 +123,7 @@ class Engine(ThreadingMixIn, UnixStreamServer):
         self.volumes: dict = {}
         self.images: dict[str, ImageRecord] = {}
         self.containers: dict = {}
+        self.creations: Counter[str] = Counter()
         self.execs: set[str] = set()
         self.completion_services = completion_services
 
@@ -255,7 +257,9 @@ class Engine(ThreadingMixIn, UnixStreamServer):
             name = "/" + get("name")
             if name in self.containers:
                 return response(409, {"message": "Container name is already in use"})
-            identifier = sha256(name.encode()).hexdigest()
+            # A recreated container is a new container.
+            self.creations[name] += 1
+            identifier = sha256(f"{name}#{self.creations[name]}".encode()).hexdigest()
             self.containers[name] = {
                 "Id": identifier, "Name": name, "Config": body, "HostConfig": body.get("HostConfig", {}),
                 "State": {"Running": False, "Status": "created", "StartedAt": "0001-01-01T00:00:00Z"},
