@@ -4,11 +4,15 @@ cd -- "$(dirname -- "$0")"
 ./build.sh
 .local/blood/blood --frozen lint
 BLOOD_NO_VERDICT_CACHE=1 .local/blood/blood --frozen test --release
+.local/blood/blood --frozen build setupcaller.main --release -o dist/setupcaller
+bash setup/test-runtime.sh
 python3 -B engineapi/test.py
 .local/blood/blood --frozen build landofile_cli.main --release -o dist/landofile
+python3 -B provider/runtime/test.py
 python3 -B acceptance/oracle/corpus.py check dist/landofile
 python3 -B -m fetch.test
 python3 -B -m unittest acquire.test acquire.test_npm acquire.test_git
+python3 -B test-maintenance.py dist/lando
 python3 -B acceptance/oracle/cli.py check dist/lando
 python3 smoke.py "$@"
 python3 test-cli-diff.py "$@"

@@ -1,0 +1,236 @@
+# provider_runtime
+
+Native container provider for `plan.AppPlan` on Podman (libpod v6 routes) and
+Docker. This package lives at `native/provider/runtime` and is named
+`provider_runtime` while the staged `provider` package still serves CLI
+read-only observation.
+
+## Public API (stable; only additive changes after this commit)
+
+```blood
+namespace provider_runtime
+
+pub enum Dialect { Podman, Docker }
+
+pub struct Runtime {
+    pub dialect: Dialect
+    pub socket: str
+    pub data_root: str = ""
+    pub cache_root: str = ""
+    pub helper_root: Option<str> = .None
+    pub acquisition_root: Option<str> = .None
+}
+pub fn Runtime.new(dialect: Dialect, socket: str, data_root: str, cache_root: str,
+    helper_root: Option<str>, acquisition_root: Option<str>) -> Runtime
+
+pub struct EngineIdentity { pub fingerprint: str, pub endpoint: str }
+pub struct CheckedEngine { /* resolved endpoint, dialect, version, fingerprint, generation */ }
+pub fn open_engine(runtime: Runtime, expected: Option<EngineIdentity>, token: CancelToken)
+    -> CheckedEngine fails { Failure }
+
+pub struct Client { pub runtime: Runtime }
+
+// Cancellation: cancel_fd is the read end of a pipe, socketpair or signalfd;
+// readability, EOF or error cancels the exchange promptly. deadline_ms is a
+// relative total budget (0 = none). The provider never closes cancel_fd.
+pub struct CancelToken {
+    pub cancel_fd: i32 = -1
+    pub deadline_ms: u64 = 0
+}
+pub fn CancelToken.none() -> CancelToken
+
+pub enum Failure {
+    Transport { operation: str, reason: engineapi.Failure },
+    Http { operation: str, status: u64, body: str },
+    Refused { message: str },
+    MissingService { service: str },
+    Io { operation: str, path: str },
+    InvalidPlan { message: str },
+    InvalidJson { operation: str },
+    State { operation: str, message: str, remediation: str },
+    Unsupported { feature: str },
+}
+
+pub struct StopReport { pub stopped: Vec<str> }
+pub struct RemoveReport { pub containers: u64, pub networks: u64, pub volumes: u64 }
+
+// Mutating calls take the caller-held AppMutation (from state.with_app_mutation)
+// and must not acquire or release it. Engine POST/DELETE stay private; they
+// accept only opaque OwnedContainer / OwnedNetwork ids (or a volume name with
+// its generation). Teardown uses VerifiedAppliedTarget, not a fresh desired plan.
+pub struct OwnedContainer { /* opaque native id */ }
+pub struct OwnedNetwork { /* opaque native id */ }
+pub struct OwnedVolume { /* name + generation */ }
+pub struct PreparedApply { /* preflighted plan */ }
+pub struct ApplyOutcome {
+    pub services: Vec<str>
+    pub created: Vec<str>
+    pub reused: Vec<str>
+    pub started: Vec<str>
+}
+pub struct VerifiedAppliedTarget { /* applied topology under the lock */ }
+
+pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan,
+    token: CancelToken) -> PreparedApply fails { Failure }
+pub fn apply(engine: CheckedEngine, locked: state.AppMutation, prepared: PreparedApply,
+    token: CancelToken) -> ApplyOutcome fails { Failure }
+pub fn verify_applied(engine: CheckedEngine, locked: state.AppMutation, record: plan.AppliedAppPlan,
+    token: CancelToken) -> VerifiedAppliedTarget fails { Failure }
+pub fn stop(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAppliedTarget,
+    token: CancelToken) -> StopReport fails { Failure }
+pub fn remove(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAppliedTarget,
+    token: CancelToken, volumes: bool) -> RemoveReport fails { Failure }
+
+pub struct ReconcileFailure { pub network: str, pub reason: str }
+pub struct ReconcileReport { pub failed: Vec<ReconcileFailure> }
+pub fn reconcile_app_networks(engine: CheckedEngine, locked: state.AppMutation, plan: plan.AppPlanBase, service: str,
+    apps: Vec<plan.AppPlanBase>, aliases: Vec<str>,
+    token: CancelToken) -> ReconcileReport fails { Failure }
+
+// Observation does not require a desired plan; ownership labels filter rows.
+pub struct ObserveTarget {
+    pub app: str
+    pub app_root: Option<str> = .None
+    pub data_root: Option<str> = .None
+    pub service: Option<str> = .None
+    pub container_id: Option<str> = .None
+}
+pub struct ServiceObservation {
+    pub service: str
+    pub container_id: str
+    pub container_name: str
+    pub status: str
+    pub running: bool
+    pub health: Option<str> = .None
+    pub exit_code: Option<i64> = .None
+    pub started_at: Option<str> = .None
+    pub finished_at: Option<str> = .None
+}
+pub fn observe(engine: CheckedEngine, target: ObserveTarget, token: CancelToken)
+    -> Vec<ServiceObservation> fails { Failure }
+
+pub struct ExecOptions {
+    pub stdin: Vec<u8> = []
+    pub user: Option<str> = .None
+    pub cwd: Option<str> = .None
+    pub env: Vec<(str, str)> = []
+    pub tty: bool = false
+    pub rows: u64 = 0
+    pub cols: u64 = 0
+}
+pub struct ExecResult { pub exit_code: i64, pub stdout: str, pub stderr: str }
+pub fn exec_command(engine: CheckedEngine, record: plan.AppliedAppPlan, service: str,
+    argv: Vec<str>, options: ExecOptions, token: CancelToken) -> ExecResult fails { Failure }
+
+// Streaming exec/logs (published for blood-ws/run). Bytes in and out, bounded
+// reads/writes, CancelToken, exit via finish, resize while the session is open.
+pub struct ExecSpec {
+    pub argv: Vec<str>
+    pub user: Option<str> = .None
+    pub cwd: Option<str> = .None
+    pub env: Vec<(str, str)> = []
+    pub tty: bool = false
+    pub rows: u64 = 0
+    pub cols: u64 = 0
+    pub attach_stdin: bool = true
+}
+pub struct ExecChunk { pub channel: str, pub bytes: Vec<u8> }
+pub struct ExecExit { pub exit_code: i64 }
+pub linear struct ExecStream { ... }
+pub fn own_container(engine: CheckedEngine, record: plan.AppliedAppPlan, service: str,
+    token: CancelToken) -> OwnedContainer fails { Failure }
+pub fn open_exec(engine: CheckedEngine, target: OwnedContainer, spec: ExecSpec,
+    token: CancelToken) -> ExecStream fails { Failure }
+pub fn ExecStream.write(mut stream: ExecStream, bytes: Vec<u8>) -> u64 fails { Failure }
+pub fn ExecStream.end_stdin(mut stream: ExecStream)
+pub enum ExecRead { Data(ExecChunk), Idle, Eof }
+pub fn ExecStream.read(mut stream: ExecStream, max: u64) -> ExecRead fails { Failure }
+pub fn ExecStream.resize(mut stream: ExecStream, cols: u64, rows: u64) fails { Failure }
+pub fn ExecStream.finish(move stream: ExecStream) -> ExecExit fails { Failure }
+pub fn ExecStream.close(move stream: ExecStream)
+
+pub struct LogTarget { pub service: str, pub container: OwnedContainer }
+pub fn open_logs(engine: CheckedEngine, target: LogTarget, options: LogOptions,
+    token: CancelToken) -> LogStream fails { Failure }
+
+pub struct LogOptions {
+    pub services: Vec<str> = []
+    pub follow: bool = false
+    pub timestamps: bool = false
+    pub tail: Option<i64> = .None
+    pub since: Option<str> = .None
+}
+pub struct LogLine {
+    pub service: str
+    pub stream: str          // "stdout" | "stderr"
+    pub timestamp: Option<str> = .None
+    pub line: str
+}
+pub linear struct LogStream { ... }
+pub fn open_log_stream(engine: CheckedEngine, record: plan.AppliedAppPlan,
+    options: LogOptions, token: CancelToken) -> LogStream fails { Failure }
+pub fn LogStream.next(mut stream: LogStream) -> Option<LogLine> fails { Failure }
+pub fn LogStream.close(move stream: LogStream)
+
+// Durable applied-plan records shared with the reference CLI.
+pub enum AppliedResolution { Exact, Ancestor }
+pub fn resolve_applied_plan(paths: state.Paths, root: str, provider: Option<str>, mode: AppliedResolution)
+    -> Option<plan.AppliedAppPlan> fails { Failure }
+pub fn list_applied(paths: state.Paths, provider: str) -> Vec<plan.AppliedAppPlan> fails { Failure }
+```
+
+Provider functions are effectful services. `prepare`, `apply`, `stop`, `remove`
+and `reconcile_app_networks` take `state.AppMutation` from
+`state.with_app_mutation` and need `{ std.sys.Fs, std.sys.Unix, std.sys.Net,
+std.sys.Poll, std.sys.Random, std.sys.Clock }` as they use the engine; they
+must not acquire or release the app lock. Build acquisition needs
+`acquire.Sources` (the narrow `acquire` service published by the net owner:
+`Sources.file/archive/release` returning a linear `Snapshot`). `observe`,
+`exec_command` and the log stream need `{ std.sys.Fs, std.sys.Unix, std.sys.Net,
+std.sys.Poll }` and `exec_command` also `{ std.sys.Clock }`.
+
+## Module responsibilities
+
+- `model.blood`: pure naming, labels, network membership, store selectors and
+  ownership predicates.
+- `client.blood`: engine HTTP request wrappers, label decoding, helper
+  directory preparation, tar writer.
+- `resources.blood`: network/volume ensure, image inspect/pull, derived builds.
+- `lower.blood`: pure lowering of `plan.AppPlanBase` plus image facts and
+  prepared file copies to typed create requests (no engine I/O), plus the
+  create fingerprint and healthcheck encoding.
+- `runtime.blood`: create/replace/start, dependency order, health/completion
+  gates, app-phase steps, cancellation rollback, apply/stop.
+- `ops.blood`: exec, logs, removal, observation.
+- `applied-records.blood`, `ownership-records.blood`, `build-records.blood`:
+  reference-compatible records through the `state` package.
+
+## Semantics
+
+- **Ownership**: stop, replace and remove inspect labels before mutating.
+  Container, network and volume labels must match app id, app root, data root,
+  owner key and (volumes) selector. A missing/foreign proof is `Refused` before
+  any destructive call.
+- **Strict binds**: a bind with `createHostPath: false` whose source is missing
+  is refused before any mutation; the engine must never create a directory in
+  its place.
+- **Router networks**: removal disconnects only containers labelled as the
+  global app (`dev.lando.app=global`) from an app network before deleting it.
+  `reconcile_app_networks` converges one service container onto the app
+  networks named by `apps` with the given aliases and leaves other apps'
+  networks alone.
+- **Cancellation**: one `CancelToken` (wired from the CLI's `ops.Cancel`
+  service to a pollable descriptor) stops pulls, builds, exec and log follows.
+  A cancelled apply removes containers it created in that attempt.
+- **App build steps**: string commands run `sh -c`, argv arrays exec directly,
+  and provider command spec objects `{command, cwd?, env?, stdin?, tty?}` are
+  honoured. Any other form fails preflight by step id before mutation.
+- **Compose knobs**: all preserved Compose knobs are lowered into typed create
+  request fields or refused by knob name before mutation; no knob is silently
+  dropped.
+- **Durable records**: applied plans, ownership receipts and build results use
+  the reference JSON/LSB1 shapes under the `state` roots. Unreadable or newer
+  ownership or applied records refuse mutation. `apply` records ownership
+  before mutation and writes the realized plan on success; callers must not
+  overwrite it with a desired plan. Composition supplies the core version on
+  `Runtime.core_version` so both CLIs produce the same build keys.

@@ -1,0 +1,227 @@
+namespace provider_runtime
+
+struct BuildRecords {
+    paths: state.Paths,
+    owner: str,
+    scratch: bool,
+}
+
+fn build_records(locked: state.AppMutation, plan: plan.AppPlanBase) -> BuildRecords {
+    let scratch = locked.app.kind == "scratch" ||
+        (plan.extensions.lookup("@lando/core/scratch") is .Some(value) && jstr(value, "id") == .Some(plan.id.clone()))
+    BuildRecords {
+        paths: locked.installation(), owner: if scratch { plan.id.clone() } else { owner_key(plan) }, scratch,
+    }
+}
+
+fn build_segment(value: str) -> str {
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 45 || c == 95) {
+            return "~${std.enc.base64_str(std.bytes.of_str(value).view_of(), .UrlNoPad)}"
+        }
+    }
+    value.clone()
+}
+
+fn app_results(store: BuildRecords) -> state.Bucket {
+    let kind = if store.scratch { "scratch" } else { "root" }
+    state.app_build_results_bucket(store.paths, "${kind}-${build_segment(store.owner)}")
+}
+
+@derive(std.Json)
+struct AppBuildReceipt {
+    phase: str = "app",
+    step: str,
+    service: str,
+    buildKey: str,
+    containerId: str,
+    @std.Json(omit_empty) invalidated: Option<bool> = .None,
+    @std.Json(omit_empty) exitCode: Option<i64> = .None,
+    outcome: str,
+    durationMs: f64,
+    transcriptPath: str,
+    completedAt: str,
+}
+
+struct AppBuildAttempt {
+    service: str,
+    step: str,
+    key: str,
+    container: str,
+}
+
+fn same_step(entry: AppBuildReceipt, attempt: AppBuildAttempt) -> bool {
+    entry.phase == "app" && entry.step == attempt.step && entry.service == attempt.service
+}
+
+fn app_build_entries(current: Option<state.Json>) -> Vec<AppBuildReceipt> fails { Failure } {
+    let value = current ?? return []
+    std.json.decode<Vec<AppBuildReceipt>>(state.encode_json(value)) catch {
+        _ => fail invalid_record("build-results.decode"),
+    }
+}
+
+fn app_build_cached(store: BuildRecords, attempt: AppBuildAttempt) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let previous = match app_results(store).read() {
+        .Ok(value) => app_build_entries(value)?,
+        .Err(error) => fail state_failure("build-results.read", error),
+    }
+    let i = previous.len()
+    while i > 0 {
+        i -= 1
+        let entry = previous[i]
+        if !same_step(entry, attempt) { continue }
+        return entry.buildKey == attempt.key && entry.containerId == attempt.container &&
+            entry.outcome == "complete" && entry.exitCode == .Some(0) && entry.invalidated != .Some(true)
+    }
+    false
+}
+
+fn transcript_path(store: BuildRecords, phase: str, service: str, build_key: str) -> str {
+    let category = if store.scratch { "scratch" } else { "owners" }
+    "${store.paths.roots.user_data_root}/builds/${category}/${build_segment(store.owner)}/${phase}/${build_segment(service)}/${build_key}.log"
+}
+
+fn write_build_transcript(path: str, text: str) needs { std.sys.Fs, state.StateHost } fails { Failure } {
+    let parent = std.path.parent(path) ?? fail invalid_record("build-results.transcript")
+    let name = std.path.file_name(path) ?? fail invalid_record("build-results.transcript")
+    let base = match state.ensure_owned_dir(parent, 493) {
+        .Ok(value) => value,
+        .Err(error) => fail state_failure("build-results.transcript", error),
+    }
+    if state.publish_file(base, name, std.bytes.of_str(text), .Some(384)) is .Err(error) {
+        fail state_failure("build-results.transcript", error)
+    }
+}
+
+fn write_app_build(store: BuildRecords, attempt: AppBuildAttempt, exit: i64, duration: f64)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let path = transcript_path(store, "app", attempt.service, attempt.key)
+    write_build_transcript(path, "Build step exited with status ${exit}.\n")?
+    let receipt = AppBuildReceipt {
+        step: attempt.step.clone(), service: attempt.service.clone(), buildKey: attempt.key.clone(),
+        containerId: attempt.container.clone(), outcome: if exit == 0 { "complete" } else { "fail" },
+        exitCode: .Some(exit), durationMs: duration, transcriptPath: path,
+        completedAt: std.time.format_rfc3339(std.sys.Clock.wall()),
+    }
+    let failure: Option<Failure> = .None
+    let stored = app_results(store).mutate { current =>
+        let entries = match try app_build_entries(current) {
+            .Ok(value) => value,
+            .Err(error) => { failure = .Some(error); return state.Change.Keep },
+        }
+        let keep = Vec.new<AppBuildReceipt>()
+        let seen = 0u64
+        let i = entries.len()
+        while i > 0 {
+            i -= 1
+            let entry = entries[i]
+            if same_step(entry, attempt) {
+                if entry.buildKey == attempt.key || seen == 4 { continue }
+                seen += 1
+            }
+            keep.push(entry.clone())
+        }
+        keep.reverse()
+        keep.push(receipt.clone())
+        match state.parse_json(std.json.encode(keep)) {
+            .Some(next) => state.Change.Set(next),
+            .None => { failure = .Some(invalid_record("build-results.encode")); state.Change.Keep },
+        }
+    }
+    if failure is .Some(error) { fail error }
+    if stored is .Err(error) { fail state_failure("build-results.write", error) }
+}
+
+fn clear_app_builds(store: BuildRecords)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    if app_results(store).mutate({ _ => state.Change.Remove }) is .Err(error) {
+        fail state_failure("build-results.remove", error)
+    }
+}
+
+@derive(std.Json)
+struct ArtifactBuildReceipt {
+    owner: str,
+    providerId: str,
+    phase: str = "artifact",
+    service: str,
+    buildKey: str,
+    artifactRef: str,
+    sourceArtifactRef: str,
+    @std.Json(omit_empty) sourceArtifactDigest: Option<str> = .None,
+    artifactOrigin: str = "build",
+    outcome: str = "complete",
+    durationMs: f64,
+    transcriptPath: str,
+    completedAt: str,
+}
+
+fn artifact_record_exists(store: BuildRecords, receipt: ArtifactBuildReceipt) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let current = match state.artifact_build_results_bucket(store.paths).read() {
+        .Ok(.Some(value)) => value,
+        .Ok(.None) => return false,
+        .Err(error) => fail state_failure("artifact-build-results.read", error),
+    }
+    let .Some(.List(rows)) = current.get("results") else { fail invalid_record("artifact-build-results.decode") }
+    for row in rows {
+        if artifact_record_slot(row, receipt) && json_string(row, "artifactRef") == .Some(receipt.artifactRef.clone()) &&
+            json_string(row, "sourceArtifactRef") == .Some(receipt.sourceArtifactRef.clone()) &&
+            json_string(row, "sourceArtifactDigest") == receipt.sourceArtifactDigest &&
+            json_string(row, "outcome") == .Some("complete") && row.get("releasedAt").is_none() { return true }
+    }
+    false
+}
+
+fn json_string(value: state.Json, key: str) -> Option<str> {
+    (value.get(key) ?? return .None).as_str_value()
+}
+
+fn artifact_record_slot(row: state.Json, receipt: ArtifactBuildReceipt) -> bool {
+    json_string(row, "owner") == .Some(receipt.owner.clone()) &&
+        json_string(row, "providerId") == .Some(receipt.providerId.clone()) &&
+        json_string(row, "service") == .Some(receipt.service.clone()) &&
+        json_string(row, "buildKey") == .Some(receipt.buildKey.clone())
+}
+
+fn write_artifact_build(store: BuildRecords, receipt: ArtifactBuildReceipt)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    write_build_transcript(receipt.transcriptPath, "Artifact build completed.\n")?
+    let value = state.parse_json(std.json.encode(receipt)) ?? fail invalid_record("artifact-build-results.encode")
+    let invalid = false
+    let stored = state.artifact_build_results_bucket(store.paths).mutate { current =>
+        let index = current ?? state.Json.Obj([
+            state.Field { key: "results", value: .List([]) },
+            state.Field { key: "claims", value: .List([]) },
+        ])
+        let .Some(.List(entries)) = index.get("results") else {
+            invalid = true
+            return state.Change.Keep
+        }
+        if !(index.get("claims") is .Some(.List(_))) {
+            invalid = true
+            return state.Change.Keep
+        }
+        let rows = [row.clone() for row in entries if !artifact_record_slot(row, receipt)]
+        rows.push(value.clone())
+        state.Change.Set(index.put_path(["results"], .List(rows)))
+    }
+    if invalid { fail invalid_record("artifact-build-results.decode") }
+    if stored is .Err(error) { fail state_failure("artifact-build-results.write", error) }
+}
+
+fn acquire_build_lock(store: BuildRecords) -> state.LockHandle
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let root = store.paths.roots.user_cache_root
+    match state.lock_acquire_simple(.Target { path: "${root}/built-artifacts" },
+        state.LockOwner { token: "built-artifacts-${std.sys.Process.pid()}", resource: "built images" },
+        state.LockOptions { wait: .Operation, timeout_ms: .Some(120000) }) {
+        .Ok(lock) => lock,
+        .Err(error) => fail Failure.State {
+            operation: "built-artifacts.lock", message: error.message(), remediation: error.remediation(),
+        },
+    }
+}

@@ -91,7 +91,7 @@ priv fn cache_hit(request: Download, path: str, deadline: u64) -> Option<u64>
 }
 
 priv fn save(request: Download, deadline: u64, fd: std.os.Fd) -> u64
-    needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots }
+    needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.TlsRoots }
     fails { Failure } {
     let h = Bridge.hash_new() ?? fail .Persist
     defer Bridge.hash_free(h)
@@ -113,7 +113,7 @@ priv fn save(request: Download, deadline: u64, fd: std.os.Fd) -> u64
 }
 
 priv fn attempt(request: Download, path: str, deadline: u64) -> u64
-    needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots, std.sys.Random }
+    needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.TlsRoots, std.sys.Random }
     fails { Failure } {
     let nonce = std.enc.hex_str(std.sys.Random.bytes(16) ?? fail .Persist)
     let tmp = std.path.join(request.directory, ".lando-fetch-$nonce")
@@ -128,7 +128,7 @@ priv fn attempt(request: Download, path: str, deadline: u64) -> u64
 }
 
 pub layer Downloader.Live: Downloader
-    needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots, std.sys.Random } {
+    needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.TlsRoots, std.sys.Random } {
     fn download(request: Download) -> Receipt fails { Failure } {
         let deadline = until(request.control.deadline_ms, std.u64.MAX)
         let url = std.url.parse(request.url) ?? fail .SourceForbidden

@@ -9,6 +9,7 @@ pub struct Document {
     pub sources: Vec<AuthoredSource> = [],
     pub dependencies: Vec<Dependency> = [],
     pub issues: Vec<Error> = [],
+    pub validation_issues: Vec<Issue> = [],
 }
 
 priv fn layer_stem(layer: str) -> str {
@@ -156,7 +157,8 @@ pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env }
                 if doc.issues.len() > 0 {
                     let issues: Vec<Issue> = []
                     for err in doc.issues { issues.push(Issue.from_error(err)) }
-                    return LoadReport { authored_sources: sources, issues: issues.clone(), outcome: .Invalid { issues } }
+                    return LoadReport { authored_sources: sources, issues: issues.clone(),
+                        validation_issues: doc.validation_issues.clone(), outcome: .Invalid { issues } }
                 }
                 match scoped_from_document(doc) {
                     .Ready(scoped) => LoadReport { authored_sources: sources, outcome: .Ready(scoped) },

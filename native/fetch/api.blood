@@ -27,7 +27,7 @@ pub struct Control {
 @derive(Copy, Eq)
 pub enum Redirect { Follow, Manual, Error }
 
-pub enum Method { Get, Post(Vec<u8>) }
+pub enum Method { Get, Post(Vec<u8>), PostFile(str) }
 
 pub struct Request {
     pub url: str
@@ -36,6 +36,8 @@ pub struct Request {
     pub redirect: Redirect = .Follow
     pub control: Control = Control {}
     pub trust: Trust = Trust {}
+    /// Dial this host or address instead of the URL host. SNI and Host stay the URL host.
+    pub connection_target: Option<str> = .None
 }
 
 pub struct Response {

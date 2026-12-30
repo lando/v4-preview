@@ -1,0 +1,201 @@
+namespace acquire
+
+@derive(std.Json)
+pub struct GcTotals {
+    pub entries: u64 = 0
+    pub bytes: u64 = 0
+    pub eligible: u64 = 0
+    pub eligibleBytes: u64 = 0
+    pub removed: u64 = 0
+    pub removedBytes: u64 = 0
+    pub busy: u64 = 0
+    pub withheld: u64 = 0
+    pub failed: u64 = 0
+}
+
+@derive(std.Json)
+pub struct PackageId { pub name: str, pub version: str, pub registry: str }
+
+@derive(std.Json)
+pub struct GcEntry {
+    pub kind: str
+    pub id: str
+    pub bytes: u64
+    pub lastUsedAt: str
+    pub valid: bool
+    pub protected: bool
+    pub leased: bool
+    pub eligible: bool
+    pub outcome: str
+    @std.Json(omit_empty) pub npm: Vec<PackageId> = []
+    pub reason: str
+}
+
+@derive(std.Json)
+pub struct Leftover {
+    pub kind: str
+    pub id: str
+    pub bytes: u64
+    pub lastUsedAt: str
+    pub eligible: bool
+    pub outcome: str
+    pub reason: str
+    @std.Json(omit_empty) pub pid: Option<u32> = .None
+}
+
+@derive(std.Json)
+pub struct GcReport {
+    pub prune: bool
+    pub olderThanDays: u64
+    pub cutoff: str
+    pub reachability: str = "complete"
+    pub roots: Vec<GcRoot> = []
+    pub entries: Vec<GcEntry> = []
+    pub leftovers: Vec<Leftover> = []
+    pub totals: GcTotals = GcTotals {}
+}
+
+priv struct Inventory {
+    root: str
+    cutoff_ms: i64
+    pins: Pins
+    leased: Set<str> = Set.new<str>()
+    live: bool = false
+    retired: Vec<str> = []
+    report: GcReport
+}
+
+priv fn iso(ms: i64) -> str {
+    let fraction = (ms % 1000 + 1000) % 1000
+    let date = std.time.format_rfc3339(std.time.Timestamp { ns: (ms - fraction) * 1_000_000 })
+    let digits = "${1000 + fraction}"
+    "${date[..19]}.${digits[1..]}Z"
+}
+
+priv fn inspect(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { Failure } {
+    match try std.sys.Fs.lstat(path) {
+        .Ok(info) => .Some(info),
+        .Err(e) => if e.kind is .NotFound { .None } else { fail .Cache },
+    }
+}
+
+priv fn names(path: str) -> Vec<str> needs { std.sys.Fs } fails { Failure } {
+    let .Some(info) = inspect(path)? else { return [] }
+    if info.kind != .Dir { fail .Cache }
+    let files = Vec.new<str>()
+    for item in (std.sys.Fs.list(path) ?? fail .Cache) {
+        files.push(item.name.clone())
+    }
+    files.sort()
+    files
+}
+
+priv fn measure(path: str, depth: u64) -> u64 needs { std.sys.Fs } fails { Failure } {
+    if depth > 256 { fail .Cache }
+    let info = std.sys.Fs.lstat(path) ?? fail .Cache
+    if info.kind != .Dir { return info.len }
+    let size = 0u64
+    for name in names(path)? { size += measure(std.path.join(path, name), depth + 1)? }
+    size
+}
+
+priv fn last_use(path: str, kind: str, id: str) -> Option<i64> needs { std.sys.Fs } fails { Failure } {
+    if !regular(path, .Dir) || !regular(std.path.join(path, "tree"), .Dir) { return .None }
+    let entry = std.path.join(path, "entry.json")
+    let .Some(st) = inspect(entry)? else { return .None }
+    if st.kind != .File || st.len > 1_048_576 { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(entry, 1_048_576) ?? fail .Cache
+    let record = std.json.decode_bytes<Record>(raw.view_of()) ?? return .None
+    if record.version != 1 || record.kind != kind || record.id != id || !hex_id(record.treeDigest, 64) ||
+        record.format != (if kind == "archive" { 2u64 } else { 1u64 }) { return .None }
+    .Some(st.modified.ns / 1_000_000)
+}
+
+priv fn retire(mut view: Inventory, path: str)
+    needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { Failure } {
+    let parent = std.path.parent_in(std.path.host_flavor(), path) ?? fail .Cache
+    if (std.sys.Fs.resolve(parent) ?? fail .Cache) != parent { fail .Cache }
+    let token = (std.Uuid.v4() ?? fail .Cache).text()
+    let aside = std.path.join(view.root, ".gc-${std.sys.Process.pid()}-$token")
+    std.sys.Fs.rename(path, aside) ?? fail .Cache
+    view.retired.push(aside)
+}
+
+priv fn Inventory.entry(mut view: Inventory, kind: str, id: str)
+    needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { Failure } {
+    if !hex_id(id, if kind == "git" { 40 } else { 64 }) { fail .Cache }
+    let flavor = std.path.host_flavor()
+    let path = std.path.join_in(flavor, std.path.join_in(flavor, view.root, kind), id)
+    let bytes = measure(path, 0)?
+    let valid = last_use(path, kind, id)?
+    let mtime = valid ?? (std.sys.Fs.lstat(path) ?? fail .Cache).modified.ns / 1_000_000
+    let leased = view.leased.contains("$kind/$id")
+    let pinned = kind == "git" && view.pins.git.contains(id)
+    let packages = Vec.new<PackageId>()
+    if kind == "archive" {
+        for key in view.pins.indexes.keys_view() {
+            let item = view.pins.indexes.get(key) ?? fail .Cache
+            if item.sha256 != id { continue }
+            if view.pins.packages.contains("${item.name}\0${item.version}") { pinned = true }
+            packages.push(PackageId { name: item.name.clone(), version: item.version.clone(), registry: item.registry.clone() })
+        }
+    }
+    let uncertain = view.pins.incomplete && (kind == "git" || !packages.is_empty())
+    let eligible = !leased && !pinned && !uncertain && (valid.is_none() || mtime < view.cutoff_ms)
+    let outcome = if leased { "busy" } else if uncertain { "withheld" } else { "kept" }
+    let reason = if leased { "leased" } else if uncertain { "incomplete-reachability" }
+        else if pinned { "referenced" } else if eligible { "eligible" } else { "recent" }
+    if eligible && view.report.prune {
+        retire(mut view, path)?
+        outcome = "removed"
+        view.report.totals.removed += 1
+        view.report.totals.removedBytes += bytes
+    }
+    view.report.totals.entries += 1
+    view.report.totals.bytes += bytes
+    if eligible { view.report.totals.eligible += 1; view.report.totals.eligibleBytes += bytes }
+    if leased { view.report.totals.busy += 1 }
+    else if uncertain { view.report.totals.withheld += 1 }
+    view.report.entries.push(GcEntry { kind: kind.clone(), id: id.clone(), bytes, lastUsedAt: iso(mtime),
+        valid: valid.is_some(), protected: pinned, leased, eligible, outcome, npm: packages, reason })
+}
+
+priv fn inventory(root: str, cutoff_ms: i64, move report: GcReport) -> Inventory
+    needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { Failure } {
+    let files = names(root)?
+    let pins = read_indexes(root, files)?
+    report.roots = pins.roots.clone()
+    if pins.incomplete { report.reachability = "incomplete" }
+    let view = Inventory { root: root.clone(), pins, cutoff_ms, report }
+    leases(mut view)?
+    for kind in ["git", "archive", "file"] {
+        for id in names(std.path.join(root, kind))? { view.entry(kind, id)? }
+    }
+    leftovers(mut view, files)?
+    view
+}
+
+pub fn gc(store: Store, days: u64, prune: bool) -> GcReport
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, fetch.Native } fails { Failure } {
+    if days > 100000 || !absolute_roots(store) {
+        fail .InvalidLocator
+    }
+    let cutoff = std.sys.Clock.wall().ns / 1_000_000 - days.to_i64() * 86_400_000
+    let report = GcReport { prune, olderThanDays: days, cutoff: iso(cutoff) }
+    let path = std.path.join(store.user_cache_root, "sources")
+    let .Some(info) = inspect(path)? else { return report }
+    if info.kind != .Dir { fail .Cache }
+    let root = std.sys.Fs.resolve(path) ?? fail .Cache
+    if !prune { return inventory(root, cutoff, move report)?.report }
+    std.sys.Fs.make_dir_all(store.user_data_root) ?? fail .Cache
+    let locks = std.path.join(store.user_data_root, "operation-locks")
+    directory(locks, 0o700)?
+    // A preview grants no authority. Observe pins, leases and last use again
+    // inside the publisher lock, then delete only the detached names outside.
+    let fd = lock_store(std.path.join(locks, "source-cache-${sha(root)?}.lck"))?
+    let result = try inventory(root, cutoff, move report)
+    std.sys.Fs.close_quiet(move fd)
+    let .Ok(view) = result else { fail .Cache }
+    for aside in view.retired { std.sys.Fs.remove_tree(aside) ?? fail .Cache }
+    view.report
+}
