@@ -34,7 +34,8 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
     .None
 }
 
-fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs {
+fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
+    ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, ops.ActivationHooks,
     WorktreeGit, EnvironmentNames, CompletionSymbols, ConfigEditFiles, templates.Publication, HostSignals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     std.sys.Clock, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc,
     helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof,
@@ -61,7 +62,8 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
             if arg == "-v" || arg == "-V" || arg == "--version" { return flag_error("cli:help", arg, inv) }
         }
     }
-    if metadata_help(args, inv, host, observation) is .Some(answer) { return answer }
+    if plugin_request(inv, host) is .Some(answer) { return answer }
+    if metadata_help(args, inv, host) is .Some(answer) { return answer }
     if inv.help && !inv.command.is_empty() && inv.command != "help" && inv.format == "text" {
         return help(inv.command, inv, host)
     }
@@ -122,7 +124,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
         return provide { SdkEvaluator } { SdkEvaluator.worker().to_u8() }
     }
     if !args.is_empty() && args[0] == "__internal:complete" {
-        let installed = provide { EnvironmentNames, InstalledRegistry } { installed_first_word(args) }
+        let installed = provide { state.StateHost, ProjectReader, InstalledRegistry, PluginStorage } { installed_first_word(args) }
         if installed is .Some(reply) {
             return if (try std.sys.Stdio.write_out(reply)).is_ok() { 0 } else { 1 }
         }
@@ -132,7 +134,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     if host.stderr_tty { host.stderr_columns = terminal_columns(2) }
     let inv = parse(args, host)
     let id = canonical(inv.command)
-    provide { templates.Publication, state.StateHost, EnvironmentNames, ConfigEditFiles, InstalledRegistry,
+    provide { templates.Publication, state.StateHost, EnvironmentNames, ConfigEditFiles, InstalledRegistry, ProjectReader, PluginStorage,
         CompletionSymbols, DoctorHost, StartStateSymbols, SdkEvaluator, HostSignals, WorktreeGit,
         engineapi.UnixConnector.Live, NativeObservation,
         std.sys.TlsRoots.Live, std.sys.Dns.Live, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live,
@@ -167,6 +169,8 @@ fn command_needs_in_use(id: str, inv: Invocation) -> bool {
     let .Some(spec) = load_spec(id) else { return false }
     if !format_allowed(spec, inv.format) { return false }
     if (spec.in_use_lock ?? (if spec.cold { "skip" } else { "shared" })) == "skip" { return false }
+    // Lock admission must use the same option grammar as package dispatch.
+    if id.starts_with("plugin:") { return (try plugin_options(id, inv.rest)).is_ok() }
     let parsed = parse_command(spec, inv.rest)
     if !parsed.error.is_empty() { return false }
     // Storage reset validates its required selection before the command lifecycle.
@@ -178,14 +182,15 @@ fn execute_invocation(args: Vec<str>, host: ui.Host, inv: Invocation) -> u8 need
     std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
     std.sys.Unix, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc,
     EnvironmentNames, HostSignals, WorktreeGit, CompletionSymbols, DoctorHost, StartStateSymbols,
-    ConfigEditFiles, InstalledRegistry, SdkEvaluator, provider.Transport, templates.Publication,
+    ConfigEditFiles, InstalledRegistry, ProjectReader, sdk.PluginStore, SdkEvaluator, provider.Transport, templates.Publication,
     engineapi.UnixConnector,
     state.StateHost, helper_payload.HelperPayload, fetch.Native, fetch.CertificateCrypto, acquire.Sources,
     router.CertificateCrypto, router.RouteProof,
 } {
     let id = canonical(inv.command)
     let effectful_metadata = id is "apps:init" | "app:cache:refresh" | "app:trust" |
-        "app:config:validate" | "app:config:set" | "app:config:unset" | "app:config:edit" | "meta:plugin:run"
+        "app:config:validate" | "app:config:set" | "app:config:unset" | "app:config:edit" |
+        "meta:plugin:build" | "meta:plugin:link" | "meta:plugin:test"
     if effectful_metadata && inv.error.is_empty() && inv.json_list && !inv.help && !inv.version {
         let response = if inv.has_jq { version_conflict(inv) }
             else { present(.Keys(schema_keys(id)), inv) }
@@ -212,12 +217,10 @@ fn execute_invocation(args: Vec<str>, host: ui.Host, inv: Invocation) -> u8 need
         let terminal = ui.committer()
         return terminal.commit([ui.line(.Stdout, reply.text)], reply.status)
     }
-    let installed: Option<support.Response> = if inv.command == "help" && inv.rest == ["--all"] && inv.format == "text" && inv.error.is_empty() {
-        installed_catalog(inv, host)
-    } else { Option.None }
-    let declared = installed_declaration_help(args, host)
-    let special = run_special(inv)
-    let response = special ?? installed ?? declared ?? dispatch(args, host, .None)
+    let budget = allowance()
+    let response = provide { InvocationBudget(budget), SupervisedWorker, ProjectServices, ProjectActivation } {
+        run_special(inv) ?? dispatch(args, host)
+    }
     let caught = HostSignals.take()
     if caught != 0 {
         response = interrupted(signal_name(caught), inv)

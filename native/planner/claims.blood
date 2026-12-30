@@ -17,9 +17,9 @@ fn core_service_fields() -> Vec<str> {
     fields
 }
 
-fn allowed_service_field(reference: str, key: str) -> bool {
+fn allowed_service_field(selected: Option<Family>, key: str) -> bool {
     if is_extension(key) || string_list(core_service_fields(), key) { return true }
-    let .Some(family) = family_for(reference) else { return false }
+    let .Some(family) = selected else { return false }
     let claims = family.claims
     claims().contains(key)
 }
@@ -178,7 +178,7 @@ fn check_keys(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
     .Ok(())
 }
 
-pub fn validate_claims(raw: std.json.Value, document: Document) -> std.Result<(), Issue> {
+pub fn validate_claims(raw: std.json.Value, document: Document, installed: Map<str, Family>) -> std.Result<(), Issue> {
     let .Object { keys, values } = raw else { return .Ok(()) }
     check_keys(raw, [])?
     let ks = keys.view_of()
@@ -216,9 +216,10 @@ pub fn validate_claims(raw: std.json.Value, document: Document) -> std.Result<()
                     }
                 },
             }
+            let selected = selected_family(raw_ref, installed)
             for k in 0..fks.len() {
                 let field = fks[k].clone()
-                if !allowed_service_field(raw_ref, field.clone()) {
+                if !allowed_service_field(selected, field) {
                     return .Err(unsupported_setting(["services", name.clone(), field]))
                 }
                 let path = ["services", name.clone(), field.clone()]
@@ -237,7 +238,7 @@ pub fn validate_claims(raw: std.json.Value, document: Document) -> std.Result<()
                 } else if field == "schedule" {
                     match check_jobs(fvs[k], path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
                 } else if field == "tls" {
-                    let generated = if family_for(raw_ref) is .Some(family) { family.base == "lando" } else { true }
+                    let generated = if selected is .Some(family) { family.base == "lando" } else { true }
                     check_tls(fvs[k], path, generated)?
                 } else if field == "outboundProxy" {
                     check_object_keys(fvs[k], path, ["inherit"])?

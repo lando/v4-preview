@@ -363,7 +363,7 @@ priv fn start_preview_plan(location: StartLocation, move boundary: StartBoundary
 }
 
 /// `None` leaves the request to the lifecycle command, which names what it refuses.
-fn start_preview(request: StartPreviewRequest) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, StartStateSymbols, std.sys.Env, std.sys.Fs } {
+fn start_preview(request: StartPreviewRequest, graph: Option<planner.Plan>) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, StartStateSymbols, std.sys.Env, std.sys.Fs } {
     let .Some(frame) = start_preview_environment() else { return .None }
     let .Ok(root) = try std.sys.Fs.resolve(".") else { return .None }
     let .Ok(parent) = try std.path.parent(root) else { return .None }
@@ -395,10 +395,14 @@ fn start_preview(request: StartPreviewRequest) -> Option<support.Response> needs
         }
         return .Some(response)
     }
-    let .Ok(desired) = try planner.fromStrict(source.text) else { return .None }
-    let ordered: Option<planner.StartOrder> = try desired.startOrder()
-    let .Some(order) = ordered else { return .None }
+    let .Some(desired) = graph else { return .None }
+    let selection: Option<Vec<str>> = try planner.select(desired, .Start, [])
+    let .Some(names_in_order) = selection else { return .None }
+    let order: Option<Vec<str>> = try planner.select(desired, .Start, names_in_order)
+    if desired.name != shape.name || names_in_order.is_empty() || order.is_none() {
+        return .None
+    }
     start_preview_plan(location, move boundary, move source, names, StartDesired {
-        name: shape.name, services: order.declaration, stock: shape.stock,
+        name: shape.name, services: names_in_order, stock: shape.stock,
     })
 }

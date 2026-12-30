@@ -1,0 +1,57 @@
+namespace lando
+
+// A connection URL can carry the same password in escaped form.
+priv fn register_credential(mut tokens: Vec<str>, text: str) {
+    if text.is_empty() || tokens.contains(text) { return }
+    tokens.push(text.clone())
+    let encoded = planner.encode_uri_component(text)
+    if encoded != text { tokens.push(encoded) }
+}
+
+priv fn resolver_redactor(document: planner.Document) -> ui.Redactor {
+    let tokens = Vec.new<str>()
+    for name in document.services.keys_view() {
+        let service = document.services.get_view(name) ?? continue
+        if service.creds is .Some(creds) {
+            for password in [creds.password.clone(), creds.root_password.clone()] {
+                if password is .Some(.Str(text)) { register_credential(mut tokens, text) }
+            }
+        }
+        for key in service.environment.keys_view() {
+            if ui.secret_field(key) && service.environment.get_view(key) is .Some(.Str(text)) {
+                register_credential(mut tokens, text.clone())
+            }
+        }
+    }
+    ui.redactor(tokens)
+}
+
+// The planner can copy credentials across services. Register them for the
+// whole project before rendering even a single service's review.
+priv fn plan_redactor(services: Map<str, plan.ServicePlan>) -> ui.Redactor {
+    let tokens = Vec.new<str>()
+    for name in services.keys_view() {
+        let service = services.get_view(name) ?? continue
+        for key in service.environment.keys_view() {
+            if ui.secret_field(key) && service.environment.get_view(key) is .Some(.String(text)) {
+                register_credential(mut tokens, text.clone())
+            }
+        }
+        if service.dotenv is .Some(dotenv) {
+            for key in dotenv.values.keys_view() {
+                if ui.secret_field(key) && dotenv.values.lookup(key) is .Some(text) {
+                    register_credential(mut tokens, text)
+                }
+            }
+        }
+        let .Some(database) = service.database else { continue }
+        let creds = match database {
+            .Sqlite(_) => continue,
+            .Connection(value) => value.creds,
+            .NonSqlCreds(value) => value,
+        }
+        if creds.password is .String(text) { register_credential(mut tokens, text.clone()) }
+        if creds.root_password is .Some(.String(text)) { register_credential(mut tokens, text.clone()) }
+    }
+    ui.redactor(tokens)
+}

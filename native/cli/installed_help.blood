@@ -1,33 +1,6 @@
 namespace lando
 
-// One invocation only. Only the host can supply complete observations,
-// default routing (no tooling or custom aliases), and independent page pins.
-// No paths, cache records or user arguments are sources for this binding.
-struct BoundHelp {
-    priv id: str
-    priv summary: str
-    priv text: str
-    priv json: str
-}
-
-// Keep this constructor off the cold path. No production provider is wired.
-fn bind_help(sources: Vec<sdk.InstalledSource>, disabled: Vec<str>, pin: sdk.PagePin, wire: str)
-    -> BoundHelp fails { sdk.DiscoveryError } {
-    if !(std.os.target() is .Linux) || arch_name(std.os.host_arch_raw()) != "x64" { fail .Unavailable }
-    let occupied = occupied_commands().split(" ")
-    // Require one visible winner after the SDK reserves compiled IDs.
-    // Reject aliases, hidden commands and stale observations.
-    let snapshot = sdk.discover_installed(1, sources, occupied, disabled)?
-    if snapshot.commands.len() != 1 || snapshot.digest != pin.observation { fail .Unavailable }
-    let page = sdk.decode_page(sources, occupied, disabled, pin, wire)?
-    let row = snapshot.commands[0]
-    BoundHelp {
-        id: row.id.clone(), summary: row.summary.clone(),
-        text: sdk.page_help(page, version(), false)?, json: sdk.page_help(page, version(), true)?,
-    }
-}
-
-fn metadata_help(args: Vec<str>, inv: Invocation, host: ui.Host, observed: Option<BoundHelp>) -> Option<support.Response> {
+fn metadata_help(args: Vec<str>, inv: Invocation, host: ui.Host) -> Option<support.Response> {
     let help = inv.help || inv.command == "help"
     if !help && !inv.json_list { return .None }
     let indirect = inv.command == "help" || inv.command.is_empty() && inv.help
@@ -57,20 +30,10 @@ fn metadata_help(args: Vec<str>, inv: Invocation, host: ui.Host, observed: Optio
         return .Some(compiled_metadata(target, help, inv))
     }
     if !help || inv.command.is_empty() { return .None }
-    if observed is .Some(page) && inv.command == "help" && inv.rest == ["--all"] {
-        if args != ["help", "--all"] || inv.format != "text" || !plain { return .Some(unsupported(inv)) }
-        return .Some(installed_listing(page.id, page.summary, inv, host))
-    }
     if !target.contains(":") || !canonical(target).is_empty() || occupied_commands().split(" ").contains(target) {
         return .None
     }
     // With no host observation do not assert that the command is unknown,
     // suggest a replacement or echo an untrusted token.
-    let .Some(page) = observed else { return .Some(unsupported(inv)) }
-    let machine = args.len() == 3 && args[2] == "--format=json"
-    if args.len() != 2 && !machine || !plain ||
-        inv.format != (if machine { "json" } else { "text" }) { return .Some(unsupported(inv)) }
-    let direct = args[0] == page.id && (args[1] == "--help" || args[1] == "-h")
-    if !direct && !(args[0] == "help" && args[1] == page.id) { return .Some(unsupported(inv)) }
-    .Some(support.line(if machine { page.json.clone() } else { page.text.clone() }))
+    .Some(unsupported(inv))
 }

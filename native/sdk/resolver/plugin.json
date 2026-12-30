@@ -1,0 +1,23 @@
+{
+  "api": 3,
+  "name": "@garden/release",
+  "version": "1.0.0",
+  "capabilities": [],
+  "entry": "index.js",
+  "serviceTypes": [
+    {
+      "id": "release-web",
+      "base": "lando",
+      "artifacts": { "default": "nginx:alpine" },
+      "port": 80,
+      "worker": true,
+      "projectFiles": [{ "path": "release.txt", "maxBytes": 128 }]
+    }
+  ],
+  "serviceFeatures": [
+    {
+      "id": "release.http",
+      "defaults": { "endpoints": [{ "name": "web", "protocol": "http", "primary": true }] }
+    }
+  ]
+}

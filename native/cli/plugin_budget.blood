@@ -1,0 +1,120 @@
+namespace lando
+
+@derive(Copy)
+priv enum Charge { Worker(u64), Output(u64), Effect(u64), Check }
+
+priv service PluginBudget {
+    fn preflight(effects: u64, bytes: u64, worker: bool) fails { sdk.PluginError };
+    fn dispatched();
+    fn effects_started() -> u64;
+    fn spend(charge: Charge) fails { sdk.PluginError };
+    fn remaining_ms() -> u64 fails { sdk.PluginError };
+    fn pause_for_lifecycle();
+    fn resume();
+}
+
+test "a late resolver cannot start a worker beyond the invocation deadline" {
+    provide { std.sys.Clock.Test } {
+        let budget = allowance()
+        provide { InvocationBudget(budget) } {
+            PluginBudget.spend(.Worker(512))?
+            std.sys.Clock.Test.advance(std.time.millis(1600))
+            assert (try PluginBudget.spend(.Worker(512))) is .Err(.Limit)
+            PluginBudget.spend(.Effect(128))?
+            std.sys.Clock.Test.advance(std.time.millis(401))
+            assert (try PluginBudget.spend(.Effect(128))) is .Err(.Limit)
+        }
+    }
+}
+
+test "project reads and worker messages share one byte allowance" {
+    provide { std.sys.Clock.Fixed } {
+        let budget = allowance()
+        provide { InvocationBudget(budget) } {
+            for i in 0..15 { PluginBudget.spend(.Effect(32768))? }
+            PluginBudget.spend(.Worker(16384))?
+            PluginBudget.spend(.Output(16384))?
+            assert (try PluginBudget.spend(.Effect(1))) is .Err(.Limit)
+        }
+    }
+}
+
+test "native approval waits and image pulls do not consume or reset the SDK execution window" {
+    provide { std.sys.Clock.Test } {
+        let budget = allowance()
+        provide { InvocationBudget(budget) } {
+            PluginBudget.spend(.Worker(1024))?
+            std.sys.Clock.Test.advance(std.time.millis(400))
+            PluginBudget.pause_for_lifecycle()
+            std.sys.Clock.Test.advance(std.time.millis(3000))
+            PluginBudget.resume()
+            assert PluginBudget.remaining_ms()? == 1600
+            std.sys.Clock.Test.advance(std.time.millis(200))
+            PluginBudget.pause_for_lifecycle()
+            std.sys.Clock.Test.advance(std.time.millis(12000))
+            PluginBudget.resume()
+            assert PluginBudget.remaining_ms()? == 1400
+            std.sys.Clock.Test.advance(std.time.millis(1401))
+            assert (try PluginBudget.spend(.Effect(1))) is .Err(.Limit)
+        }
+    }
+}
+
+priv struct Allowance {
+    started: std.cell.Cell<u64>
+    paused: std.cell.Cell<Option<u64>>
+    workers: std.cell.Cell<u64>
+    effects: std.cell.Cell<u64>
+    bytes: std.cell.Cell<u64>
+    dispatched: std.cell.Cell<u64>
+}
+
+priv fn allowance() -> Allowance needs { std.sys.Clock } {
+    Allowance { started: std.cell.Cell.new(std.sys.Clock.now()), paused: std.cell.Cell.new<Option<u64>>(.None), workers: std.cell.Cell.new(16u64),
+        effects: std.cell.Cell.new(32u64), bytes: std.cell.Cell.new(524288u64), dispatched: std.cell.Cell.new(0u64) }
+}
+
+// Reserve the entire supervised wall window before admitting a child.
+priv layer InvocationBudget(left: view Allowance): PluginBudget needs { std.sys.Clock } {
+    fn preflight(effects: u64, bytes: u64, worker: bool) fails { sdk.PluginError } {
+        let elapsed = std.sys.Clock.now() - left.started.get()
+        if elapsed >= 2_000_000_000 || effects > left.effects.get() || bytes > left.bytes.get() { fail .Limit }
+        if worker && (left.workers.get() == 0 || elapsed > 1_500_000_000) { fail .Limit }
+    }
+    fn dispatched() { left.dispatched.set(left.dispatched.get() + 1) }
+    fn effects_started() -> u64 { left.dispatched.get() }
+    fn pause_for_lifecycle() {
+        left.paused.set(.Some(std.sys.Clock.now()))
+    }
+    fn resume() {
+        if left.paused.get() is .Some(at) {
+            left.started.set(left.started.get() + (std.sys.Clock.now() - at))
+            left.paused.set(.None)
+        }
+    }
+    fn remaining_ms() -> u64 fails { sdk.PluginError } {
+        let elapsed = std.sys.Clock.now() - left.started.get()
+        if elapsed > 1_999_000_000 { fail .Limit }
+        (2_000_000_000u64 - elapsed) / 1_000_000
+    }
+    fn spend(charge: Charge) fails { sdk.PluginError } {
+        let elapsed = std.sys.Clock.now() - left.started.get()
+        if elapsed >= 2_000_000_000 { fail .Limit }
+        let size = match charge {
+            .Worker(input) => {
+                if left.workers.get() == 0 || elapsed > 1_500_000_000 { fail .Limit }
+                left.workers.set(left.workers.get() - 1)
+                input
+            },
+            .Output(output) => output,
+            .Effect(limit) => {
+                if left.effects.get() == 0 { fail .Limit }
+                left.effects.set(left.effects.get() - 1)
+                limit
+            },
+            .Check => 0u64,
+        }
+        if size > left.bytes.get() { fail .Limit }
+        left.bytes.set(left.bytes.get() - size)
+    }
+}
