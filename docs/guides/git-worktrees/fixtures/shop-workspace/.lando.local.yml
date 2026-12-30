@@ -1,0 +1,6 @@
+name: shop-workspace
+x-lando-worktree:
+  slug: shop-workspace
+  hostnames: []
+  ports: []
+  workspace: ws_3f2a9c1e
