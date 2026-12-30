@@ -250,13 +250,6 @@ fn not_implemented(id: str, inv: Invocation) -> support.Response {
             remedy: if id == "meta:bun" { "Run `bun` directly." } else { "Run `bun x` directly." },
         }.emit(inv)
     }
-    if id == "meta:update" {
-        return Diagnostic {
-            command: id.clone(), tag: "NotImplementedError", key: "commandId", detail: id.clone(),
-            message: "Command meta:update is not implemented. Native updates require signed release manifests and offline Sigstore verification.",
-            remedy: "Use the installer that manages this copy, or install a verified release manually. No files were changed.",
-        }.emit(inv)
-    }
     let plan: Option<UnavailableNotice> = Option.None
     if load_spec(id) is .Some(spec) { plan = spec.unavailable }
     let message = if plan is .Some(row) { "Command $id is not implemented. ${row.summary}" }

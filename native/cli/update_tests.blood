@@ -1,0 +1,89 @@
+namespace lando
+
+test "release channels ignore build metadata and compare prerelease numbers numerically" {
+    for pair in [("4.0.0-dev.2+release", "dev"), ("4.0.0-rc.1", "next"), ("4.0.0-next.1", "next"), ("4.0.0+dev", "stable")] {
+        assert release_version(pair.0) is .Some(v) && v.channel() == pair.1
+    }
+    let versions = ["4.0.0-1", "4.0.0-dev", "4.0.0-dev.2", "4.0.0-dev.10", "4.0.0", "4.0.1-dev", "4.1.0", "5.0.0"]
+    for i in 1..versions.len() {
+        let .Some(a) = release_version(versions[i-1]) else { assert false; return }
+        let .Some(b) = release_version(versions[i]) else { assert false; return }
+        assert a.order(b) is .Less && b.order(a) is .Greater
+    }
+    assert release_version("v4.0.0+1") is .Some(a) && release_version("4.0.0+2") is .Some(b) && a.order(b) is .Equal
+    for invalid in ["4.0", "4.x.0", "4.0.0-dev..1", "4.0.0-", "4.0.0+hello+world"] {
+        assert release_version(invalid).is_none()
+    }
+}
+
+priv layer TestRelease(release: view VerifiedRelease): ReleaseChannel {
+    fn verified(channel: str) -> VerifiedRelease fails { ReplacementFailure } {
+        if release.channel != channel { fail .InvalidRelease }
+        release.to_owned()
+    }
+}
+
+test "core release preview and verified loopback replacement" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.Host, std.os.Libc, state.StateHost, fetch.Native, fetch.Downloader.Live } {
+        let dir = std.test.TempDir.with_prefix("lando-release")?
+        defer { dir.close_quiet() }
+        let root = std.sys.Fs.resolve(dir.path())?
+        let paths = state.paths_for(state.Roots { user_data_root: "$root/data", user_cache_root: "$root/cache",
+            user_conf_root: "$root/conf", system_plugin_root: "$root/system" }, .Linux)
+        std.sys.Fs.make_dir_all("$root/data/install")?
+        std.sys.Fs.make_dir_all(paths.bin_dir)?
+        let live = "${paths.bin_dir}/lando"
+        let old = "#!/bin/sh\necho 4.0.0\n"
+        let previous = InstalledBuild { version: "4.0.0", size: old.len(), sha256: std.enc.hex_str(std.crypto.sha256(old)) }
+        let record = InstallRecord { version: 1, data: InstallData { shellProfiles: [],
+            executable: InstalledFile { path: live.clone(), builds: [previous.clone()] } } }
+        std.sys.write_text(paths.install_record_file, std.json.encode(record))?
+        {
+            let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(live), .CreateNew, 0o700)?
+            defer std.sys.Fs.close_quiet(move fd)
+            std.sys.Fs.write_all(fd, std.bytes.of_str(old))?
+        }
+        let original = std.sys.Fs.lstat(live)?
+        let server = std.sys.Env.var("LANDO_TEST_RELEASE_URL")
+        let url = server ?? "https://localhost:1"
+        let next = "#!/bin/sh\necho 5.0.0\n"
+        let release = VerifiedRelease { channel: "next", platform: "linux-${setup.arch_name()}",
+            minimum: "3.0.0", url: "$url/next", build: InstalledBuild { version: "5.0.0",
+                size: next.len(), sha256: std.enc.hex_str(std.crypto.sha256(next)) } }
+        let .Some(spec) = load_spec("meta:update") else { assert false; return }
+        let input = parse_command(spec, ["--channel=next", "--check"])
+        assert input.error.is_empty() && input.values("check") == ["true"]
+        let preview = provide { TestRelease(release) } { update_core(paths, input)? }
+        assert preview.coreUpdateAvailable && !preview.updatedCore && preview.toVersion == "5.0.0"
+        assert same_install_file(original, std.sys.Fs.lstat(live)?)
+        assert !(std.sys.Fs.exists("${paths.bin_dir}/.lando-install")?)
+        // The TLS suite supplies an ephemeral origin. Expected digests are
+        // fixed here and never read from that origin or the environment.
+        if server.is_none() { return }
+        assert url.starts_with("https://localhost:")
+        let apply = parse_command(spec, ["--channel=next"])
+        for route in ["size", "digest", "broken"] {
+            let candidate = release.clone()
+            candidate.url = "$url/$route"
+            if route == "broken" {
+                let broken = "#!/bin/sh\ncase \"$$0\" in */lando) exit 1;; esac\necho 5.0.0\n"
+                candidate.build.size = broken.len()
+                candidate.build.sha256 = std.enc.hex_str(std.crypto.sha256(broken))
+            }
+            let refused = provide { TestRelease(candidate) } { try update_core(paths, apply) }
+            if route == "size" { assert refused is .Err(.Download(.SizeMismatch)) }
+            if route == "digest" { assert refused is .Err(.Download(.Checksum)) }
+            if route == "broken" { assert refused is .Err(.Probe) }
+            assert same_install_file(original, std.sys.Fs.lstat(live)?)
+            assert read_install(paths.install_record_file)? is .Some(before) && before.data.executable.builds.len() == 1
+        }
+        let updated = provide { TestRelease(release) } { update_core(paths, apply)? }
+        assert updated.updatedCore && updated.fromVersion == "4.0.0" && updated.toVersion == "5.0.0"
+        assert stable_file_digest(live, std.sys.Fs.lstat(live)?)? == release.build.sha256
+        let rollback = parse_command(spec, ["--rollback"])
+        let restored = provide { ReleaseChannel.Unavailable } { update_core(paths, rollback)? }
+        assert restored.updatedCore && restored.toVersion == "4.0.0"
+        assert stable_file_digest(live, std.sys.Fs.lstat(live)?)? == previous.sha256
+    }
+}

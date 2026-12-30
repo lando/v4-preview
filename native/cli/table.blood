@@ -74,7 +74,12 @@ pub fn load_spec(id: str) -> Option<CommandSpec> {
     let data = command_spec(id)
     if data.is_empty() { return .None }
     match try std.json.decode<CommandSpec>(data) {
-        .Ok(spec) => .Some(spec),
+        .Ok(spec) => {
+            if id == "meta:update" {
+                spec.flags.push(FlagSpec { name: "check", kind: "boolean", description: "Check for an update without installing it." })
+            }
+            .Some(spec)
+        },
         .Err(_) => .None,
     }
 }

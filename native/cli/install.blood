@@ -1,0 +1,117 @@
+namespace lando
+
+@derive(std.Json)
+struct InstallResult {
+    path: str
+    version: str
+    @std.Json(omit_empty) fromVersion: Option<str>
+    nextCommands: Vec<str>
+    status: str
+}
+
+fn install_running(paths: state.Paths, input: CommandInput) -> InstallResult
+    needs { std.sys.Fs, std.sys.Process, std.sys.Random, std.os.Libc, fetch.Native, fetch.Downloader, state.StateHost }
+    fails { ReplacementFailure } {
+    let target = install_target(paths, input.values("dir").get_cloned(0), true)?
+    let current = release_version(version()) ?? fail .InvalidRelease
+    if target.live is .Some(old) {
+        let installed = release_version(old.build.version) ?? fail .Ownership("record-invalid")
+        if installed.order(current) is .Greater && input.values("allow-downgrade") != ["true"] { fail .Downgrade }
+    }
+    let build = replace_build(target, .Running)?
+    let changed = if target.live is .Some(old) { old.build.sha256 != build.sha256 } else { true }
+    let commands: Vec<str> = ["eval \"$$('${setup.quote_profile_value(.Posix, target.path)}' shellenv)\""]
+    if changed { commands.push("lando setup") }
+    InstallResult { path: target.path.clone(), version: build.version.clone(),
+        fromVersion: if target.live is .Some(old) && changed { .Some(old.build.version.clone()) } else { .None },
+        nextCommands: commands, status: if !changed { "unchanged" } else if target.live.is_some() { "updated" } else { "installed" } }
+}
+
+priv fn executable_error(paths: state.Paths, inv: Invocation, error: ReplacementFailure) -> support.Response {
+    match error {
+        .Ownership(reason) => maintenance_error(inv, ui.TaggedError {
+            tag: "InstallOwnershipError",
+            message: if reason == "no-record" { "Lando 4 has no install record for this executable." }
+                else { "Cannot verify the installed executable ($reason)." },
+            remediation: "Lando never adopts an executable it did not install. Use the installer or package manager that manages this copy, or install Lando 4 in a different directory.",
+            extra: [("reason", .Str(reason.clone())), ("recordFile", .Str(paths.install_record_file.clone()))],
+        }),
+        .Unverified(channel) => maintenance_error(inv, ui.TaggedError {
+            tag: "NativeUnsupportedError",
+            message: "Native core update for channel $channel requires signed release manifests (#4388) and offline Sigstore verification.",
+            remediation: "Install a verified release manually. The executable was not changed.",
+            extra: [("channel", .Str(channel.clone())), ("manifestUrl", .Str("https://update.lando.dev/v4/$channel.json"))],
+        }),
+        .Permission => maintenance_failure(inv, "UpdatePermissionError", "Cannot safely replace the Lando executable.",
+            "Choose a writable directory you own outside Lando's data, cache and config directories, or use the default bin directory."),
+        .LegacyPlugins => maintenance_failure(inv, "UpdatePermissionError",
+            "Cannot verify compatibility with the TypeScript plugin registry.",
+            "Use the installer that manages these plugins, or migrate them to the native SDK before replacing Lando."),
+        .NoPrevious => maintenance_failure(inv, "UpdatePermissionError", "There is no intact previous Lando build to roll back to.",
+            "Install a known-good Lando release instead."),
+        .Probe => maintenance_failure(inv, "UpdateLaunchProbeError", "The candidate failed its --version launch probe.",
+            "Try installing a known-good Lando release."),
+        .Restore => maintenance_failure(inv, "UpdateLaunchProbeError", "The installation changed or could not be restored.",
+            "Inspect the executable and its .lando-install backups before retrying."),
+        .Downgrade => maintenance_failure(inv, "UpdateDowngradeError", "Refusing to replace a newer Lando release.",
+            "Use a newer release or explicitly pass --allow-downgrade to meta:install."),
+        .Minimum => maintenance_failure(inv, "UpdateMinimumVersionError", "This Lando is too old to update itself.",
+            "Install a current Lando release manually."),
+        .InvalidRelease => maintenance_failure(inv, "UpdateManifestError", "Invalid release version, platform or channel.",
+            "Choose a channel with a release for this platform."),
+        .Download(cause) => maintenance_failure(inv, fetch.download_tag(cause), "Cannot download the verified Lando release.",
+            fetch.remediation(cause)),
+    }
+}
+
+fn executable_command(paths: state.Paths, input: CommandInput, inv: Invocation) -> support.Response
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.os.Libc, fetch.Native, fetch.Downloader,
+        state.StateHost, ReleaseChannel } {
+    let id = canonical(inv.command)
+    if !(std.os.target() is .Linux) || input.values("only") == ["plugins"] || !input.values("trust-git").is_empty() {
+        return not_implemented(id, inv)
+    }
+    if input.values("rollback") == ["true"] && (!input.values("channel").is_empty() || input.values("check") == ["true"]) {
+        return maintenance_failure(inv, "ConfigError", "Rollback cannot select a release channel or check for updates.",
+            "Use --rollback --dry-run to preview the previous build.")
+    }
+    let preview = input.values("dry-run") == ["true"] || input.values("check") == ["true"]
+    if preview && input.values("rollback") != ["true"] {
+        return update_result(paths, inv, try update_core(paths, input))
+    }
+    let file = paths.install_record_file
+    let parent = std.path.parent(file) ?? return executable_error(paths, inv, .Permission)
+    if (try install_directory(parent, false, 0o700)) is .Err(error) { return executable_error(paths, inv, error) }
+    let .Ok(guard) = state.acquire_in_use(paths, if preview { .Shared } else { .Exclusive }) else {
+        return maintenance_failure(inv, "LandoInUseError", "Cannot lock this installation.", "Wait for other Lando commands to finish and retry.")
+    }
+    defer guard.release()
+    if preview { return update_result(paths, inv, try update_core(paths, input)) }
+    if id == "meta:update" && (try install_stat(file)) is .Ok(.None) { return executable_error(paths, inv, .Ownership("no-record")) }
+    if (try install_directory(parent, true, 0o700)) is .Err(error) { return executable_error(paths, inv, error) }
+    let .Ok(lock) = state.lock_acquire_simple(.Target { path: file.clone() },
+        state.LockOwner { token: "replace-${std.sys.Process.pid()}", resource: "Lando install record" },
+        state.LockOptions { wait: .Operation }) else { return executable_error(paths, inv, .Permission) }
+    defer lock.release()
+    if id == "meta:update" { return update_result(paths, inv, try update_core(paths, input)) }
+    match try install_running(paths, input) {
+        .Err(error) => executable_error(paths, inv, error),
+        .Ok(result) => {
+            if inv.format == "text" {
+                return support.line("Lando ${result.version} ${result.status}: ${result.path}\n${std.text.join(result.nextCommands, "\n")}")
+            }
+            present(.Object { command: id, value: std.json.Value.parse(std.json.encode(result)) ?? return unsupported(inv) }, inv)
+        },
+    }
+}
+
+priv fn update_result(paths: state.Paths, inv: Invocation, result: Result<CoreUpdate, ReplacementFailure>) -> support.Response {
+    match result {
+        .Err(error) => executable_error(paths, inv, error),
+        .Ok(core) => {
+            let status = if core.updatedCore { "updated" } else if core.coreUpdateAvailable { "available" } else { "unchanged" }
+            if inv.format == "text" { return support.line("Lando ${core.toVersion}: $status") }
+            present(.Object { command: "meta:update", value: std.json.Value.parse(std.json.encode(core)) ?? return unsupported(inv) }, inv)
+        },
+    }
+}

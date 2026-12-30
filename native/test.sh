@@ -14,6 +14,8 @@ bash setup/test-runtime.sh
 python3 -B engineapi/test.py
 if [[ $(uname -s) == Linux ]]; then
     bash setup/test-sudo-pty.sh "$PWD/dist/lando"
+    bash setup/test-install.sh "$PWD/dist/lando"
+    python3 -B -m unittest fetch.test_release
     python3 -B provider/runtime/test-gc.py dist/lando
     python3 -B -m acquire.test_plugins dist/lando
 fi

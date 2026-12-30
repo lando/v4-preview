@@ -39,7 +39,7 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
     WorktreeGit, EnvironmentNames, CompletionSymbols, ConfigEditFiles, templates.Publication, HostSignals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     std.sys.Clock, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc,
     helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof,
-    fetch.Native, fetch.CertificateCrypto, acquire.Sources } {
+    fetch.Native, fetch.Downloader, fetch.CertificateCrypto, acquire.Sources } {
     if args.len() == 2 && args[0] == "__internal:repair-root-ownership" {
         if state.apply_privileged_ownership(args[1]) { return support.Response { text: "", status: 0 } }
         return support.failure("The approved ownership repair could not be completed.", 1)
@@ -82,7 +82,7 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
     if !id.is_empty() && !inv.rest.contains("--preview") {
         if command_flags(id, inv) is .Some(error) { return error }
     }
-    if id is "meta:sources:gc" | "meta:uninstall" | "apps:gc" | "meta:snapshots:gc" {
+    if id is "meta:install" | "meta:update" | "meta:sources:gc" | "meta:uninstall" | "apps:gc" | "meta:snapshots:gc" {
         return maintenance(id, inv)
     }
     if run_registered(id, inv, host) is .Some(response) { return finish(inv, response) }
@@ -165,6 +165,7 @@ fn unlocked_source_inspection(id: str, inv: Invocation) -> bool {
 }
 
 fn command_needs_in_use(id: str, inv: Invocation) -> bool {
+    if id is "meta:install" | "meta:update" { return false }
     if !inv.error.is_empty() || inv.help || inv.version || inv.json_list { return false }
     let .Some(spec) = load_spec(id) else { return false }
     if !format_allowed(spec, inv.format) { return false }
@@ -184,7 +185,7 @@ fn execute_invocation(args: Vec<str>, host: ui.Host, inv: Invocation) -> u8 need
     EnvironmentNames, HostSignals, WorktreeGit, CompletionSymbols, DoctorHost, StartStateSymbols,
     ConfigEditFiles, InstalledRegistry, ProjectReader, sdk.PluginStore, SdkEvaluator, provider.Transport, templates.Publication,
     engineapi.UnixConnector,
-    state.StateHost, helper_payload.HelperPayload, fetch.Native, fetch.CertificateCrypto, acquire.Sources,
+    state.StateHost, helper_payload.HelperPayload, fetch.Native, fetch.Downloader, fetch.CertificateCrypto, acquire.Sources,
     router.CertificateCrypto, router.RouteProof,
 } {
     let id = canonical(inv.command)
