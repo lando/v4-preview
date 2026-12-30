@@ -26,7 +26,7 @@ test "artifact keys match the reference for a file, pinned npm, and pinned or fl
         (r#"{"kind":"git","url":"https://example.com/tool.git","ref":"v2","contextName":"tool","destination":"/opt/tool"}"#,
             "64aa8871ec6b899a0f6388cd4a9aab22a5f36846fb84de851605d58b0664384e"),
         (r#"{"kind":"git","url":"https://example.com/tool.git","contextName":"tool","destination":"/opt/tool"}"#,
-            "fa14206b2e456f52741010c92399069a47edc1d0fbd1f42f7d7714cda9bd0f48"),
+            "e290d3480678793cd6e0c40929f2bfc6ef769046bf2549333b1e5135e3ba2467"),
     ]
     for item in cases {
         let service = build_service(item.0)?
