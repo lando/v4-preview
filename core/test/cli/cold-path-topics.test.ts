@@ -162,6 +162,13 @@ describe("cold-path topic and all help", () => {
     expect(help).not.toContain("TOPICS");
   });
 
+  test("hidden workspace commands add no help topic and no all-help row", () => {
+    const all = render(allHelpPage());
+    expect(isHelpTopic("workspace")).toBe(false);
+    expect(all).not.toContain("workspace:list");
+    expect(all).not.toContain("workspace:status");
+  });
+
   test("forced style wraps headers in SGR and style false stays plain", () => {
     // Given / When
     const styled = render(rootHelpPage(), true);
