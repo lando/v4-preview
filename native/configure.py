@@ -231,7 +231,7 @@ def write_handlers():
         print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, InstalledRegistry, SdkEvaluator, std.sys.Env, std.sys.Fs, std.sys.Tty } {
     if describe_bundled_create(inv) is .Some(response) { return .Some(response) }
     if destroy_preview_args(inv) { return .Some(destroy_preview()) }
-    if start_preview_invocation(inv) is .Some(request) { return .Some(start_preview(request)) }
+    if start_preview_invocation(inv) is .Some(request) && start_preview(request) is .Some(response) { return .Some(response) }
     if canonical(inv.command) == "meta:plugin:inspect" { return plugin_inspect(inv) }
     if canonical(inv.command) == "meta:plugin:run" { return plugin_run(inv) }
     .None

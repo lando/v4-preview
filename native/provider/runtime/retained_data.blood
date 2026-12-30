@@ -3,6 +3,8 @@ namespace provider_runtime
 pub enum RetainedDataEvidence {
     Empty,
     Records { contents: Vec<Option<str>>, planned: Option<str> },
+    /// A running container holds the volume, so its files cannot be read safely.
+    InUse,
     Unknown(str),
 }
 
@@ -137,7 +139,7 @@ priv fn probe_retained_volume(check: RetainedCheck, topology: plan.AppPlanBase, 
         .Err(error) => if !(error.kind is .NotFound) { return .Unknown("its volume publication state could not be read") },
     }
     let volume = locate_retained_volume(check, topology, target.store)? ?? return .Empty
-    if awake_on_volume(check, volume)? { return .Unknown("the database volume is in use") }
+    if awake_on_volume(check, volume)? { return .InUse }
     let files = version_relative_paths(target.contract) ?? return .Unknown("its version record could not be read")
     for file in files {
         let path = "${target.contract.target}/$file"
