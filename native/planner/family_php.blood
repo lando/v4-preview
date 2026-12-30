@@ -548,7 +548,7 @@ fn apply_php_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
             add_host_alias(mut draft, php_debugger_host_alias(), php_host_gateway_target())
         }
     }
-    let port = draft.planned_port ?? 0u64
+    let port_num = match draft.planned_port { .Some(port) => port_number(port), .None => 0u64 }
     let tls_enabled = php_tls_enabled(config.clone(), via.clone(), policy.clone())
     if policy.process_authority == "lando" {
         if via == "apache" {
@@ -563,9 +563,9 @@ fn apply_php_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
                 env_text(mut draft, "WP_CLI_CONFIG_PATH", target)
             }
             let front_controller: Option<str> = if config.framework == .Some("symfony".clone()) { .Some("/index.php".clone()) } else { .None }
-            draft.command = .Some(.Argv { value: php_apache_command(ctx.clone(), draft.name.clone(), config.clone(), webroot.clone(), allow_override, port, config.upload_dirs.clone(), tls_enabled, front_controller) })
+            draft.command = .Some(.Argv { value: php_apache_command(ctx.clone(), draft.name.clone(), config.clone(), webroot.clone(), allow_override, port_num, config.upload_dirs.clone(), tls_enabled, front_controller) })
         } else if via == "fpm" {
-            draft.command = .Some(.Argv { value: php_fpm_command(port, config.clone()) })
+            draft.command = .Some(.Argv { value: php_fpm_command(port_num, config.clone()) })
         } else {
             draft.command = .Some(.Argv { value: php_cli_keep_alive() })
         }
@@ -573,32 +573,37 @@ fn apply_php_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     if draft.authored_command is .Some(command) { draft.command = .Some(command.clone()) }
     if draft.authored_entrypoint is .Some(entrypoint) { draft.entrypoint = .Some(entrypoint.clone()) }
     if config.user is .Some(user) { draft.user = .Some(user.clone()) }
-    if via != "cli" && port > 0 {
-        draft.healthcheck = .Some(plan.HealthcheckPlan {
-            kind: .Tcp,
-            target: .Some(plan.HealthcheckPlanTarget { port: port.to_i64(), transport: .Tcp, names: [], primary: false }),
-            interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5, start_period_seconds: .Some(10.0),
-        })
-        let daemon = if via == "apache" { "Apache".clone() } else { "php-fpm".clone() }
-        let setting = if via == "apache" { "Listen ${port}".clone() } else { "listen = ${port}".clone() }
-        if policy.process_authority == "authored" {
-            draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-                daemon: daemon.clone(), port: port.to_i64(), setting: setting.clone(),
-            } })
-        } else if policy.process_authority == "image-default" {
-            draft.listener_authority = .Some(.Image { value: plan.ListenerAuthorityImage {
-                daemon: daemon.clone(), port: port.to_i64(), setting,
-            } })
+    if via != "cli" {
+        if draft.planned_port is .Some(port) {
+            draft.healthcheck = .Some(plan.HealthcheckPlan {
+                kind: .Tcp { dial: .Listener {
+                    listener: plan.TcpListener { port, names: [], primary: false },
+                    fallback_port: .None,
+                } },
+                interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5, start_period_seconds: .Some(10.0),
+            })
+            let daemon = if via == "apache" { "Apache".clone() } else { "php-fpm".clone() }
+            let setting = if via == "apache" { "Listen ${port_num}".clone() } else { "listen = ${port_num}".clone() }
+            if policy.process_authority == "authored" {
+                draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
+                    daemon: daemon.clone(), port, setting: setting.clone(),
+                } })
+            } else if policy.process_authority == "image-default" {
+                draft.listener_authority = .Some(.Image { value: plan.ListenerAuthorityImage {
+                    daemon: daemon.clone(), port, setting,
+                } })
+            }
+            let protocol = if via == "apache" { "http".clone() } else { "tcp".clone() }
+            add_endpoint(mut draft, EndpointSpec { protocol, port, name: draft.name.clone(), primary: true })
         }
-        let protocol = if via == "apache" { "http".clone() } else { "tcp".clone() }
-        add_endpoint(mut draft, EndpointSpec { protocol, port: port.to_i64(), name: draft.name.clone(), primary: true })
     }
     if tls_enabled {
-        let tls_port = php_tls_listener_port(port)
-        add_endpoint(mut draft, EndpointSpec {
-            protocol: "https".clone(), port: tls_port.to_i64(),
-            name: php_generated_tls_endpoint_name(draft.name.clone()), primary: false,
-        })
+        if draft.generated_certificate_port is .Some(tls_port) {
+            add_endpoint(mut draft, EndpointSpec {
+                protocol: "https".clone(), port: tls_port,
+                name: php_generated_tls_endpoint_name(draft.name.clone()), primary: false,
+            })
+        }
     }
     php_add_extensions_value(mut draft, allow_override, webroot, version, via, policy.clone())
     php_add_log_sources(policy, mut draft)
@@ -756,17 +761,15 @@ fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: Serv
     draft.plan_type = "php:${version}".clone()
     draft.service_type_id = "php:${version}".clone()
     draft.base = "lando".clone()
-    let port: Option<u64> = if via == "apache" {
-        match config.port { .Some(value) => .Some(value), .None => .Some(80) }
-    } else if via == "fpm" {
-        match config.port { .Some(value) => .Some(value), .None => .Some(9000) }
-    } else {
-        .None
+    let planned: Option<plan.Port> = .None
+    if via == "apache" || via == "fpm" {
+        let raw = match config.port { .Some(value) => value, .None => if via == "apache" { 80u64 } else { 9000u64 } }
+        planned = .Some(require_port(draft.name.clone(), raw.to_i64())?)
     }
-    draft.planned_port = port
+    draft.planned_port = planned.clone()
     if via == "apache" && policy.process_authority == "lando" {
-        let plain = port ?? 80u64
-        draft.generated_certificate_port = .Some(php_tls_listener_port(plain))
+        let plain = match planned.clone() { .Some(port) => port_number(port), .None => 80u64 }
+        draft.generated_certificate_port = .Some(require_port(draft.name.clone(), php_tls_listener_port(plain).to_i64())?)
     }
     draft.app_mount_target = .Some(php_app_mount_target(config.clone()))
     draft.app_mount_read_only = .Some(false)
@@ -777,7 +780,7 @@ fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: Serv
                      LauncherSpec { name: ":drupal-local".clone(), argv: php_drupal_local_launcher() }] {
         add_launcher(mut draft, launcher)
     }
-    prepare_authored_process(port ?? 0u64, mut draft)
+    prepare_authored_process(match planned { .Some(port) => port_number(port), .None => 0u64 }, mut draft)
     draft.features.push(feature_spec("service-lando.php", 600, apply_php_feature))
     for task in php_add_tooling(config.clone(), draft.clone(), version.clone(), via.clone(), policy.clone(), mut_composer.clone(), xdebug.clone()) {
         add_tooling_task(mut draft, task)

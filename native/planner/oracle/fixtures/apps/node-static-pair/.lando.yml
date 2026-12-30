@@ -1,0 +1,13 @@
+name: node-static-pair
+services:
+  builder:
+    type: "node:lts"
+    port: 8080
+    command:
+      - ":node-local"
+      - build
+  web:
+    type: "static:nginx"
+    webroot: dist
+    routes:
+      - hostname: app.example.test

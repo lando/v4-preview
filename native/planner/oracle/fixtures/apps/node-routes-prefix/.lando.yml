@@ -1,0 +1,8 @@
+name: node-routes-prefix
+services:
+  web:
+    type: "node:22"
+    routes:
+      - hostname: a.example.test
+        pathPrefix: /v1
+      - hostname: "*.wild.example.test"

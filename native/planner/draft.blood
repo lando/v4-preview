@@ -37,7 +37,7 @@ pub struct AppMountSpec {
     pub includes: Vec<str>,
 }
 
-pub enum StoreScope { Service, Global }
+pub enum StoreScope { Service, App, Global }
 
 pub enum StoreKind { Data, Cache }
 
@@ -76,7 +76,7 @@ pub struct BuildStepSpec {
 
 pub struct EndpointSpec {
     pub protocol: str,
-    pub port: i64,
+    pub port: plan.Port,
     pub name: str,
     pub primary: bool,
 }
@@ -124,8 +124,8 @@ pub struct ServiceDraft {
     pub document_root: Option<str> = .None,
     pub resolved_webroot: Option<str> = .None,
     pub resolved_document_root: Option<str> = .None,
-    pub planned_port: Option<u64> = .None,
-    pub generated_certificate_port: Option<u64> = .None,
+    pub planned_port: Option<plan.Port> = .None,
+    pub generated_certificate_port: Option<plan.Port> = .None,
     pub certs: Option<plan.CertificatePlan> = .None,
     pub app_mount_target: Option<str> = .None,
     pub app_mount_read_only: Option<bool> = .None,
@@ -261,6 +261,30 @@ fn lower_launcher(command: plan.CommandSpec, launchers: Vec<LauncherSpec>) -> pl
         }
     }
     command.clone()
+}
+
+pub fn port_number(port: plan.Port) -> u64 {
+    plan.Port.number(port).to_u64()
+}
+
+pub fn require_port(service: str, value: i64) -> std.Result<plan.Port, Issue> {
+    .Ok(plan.Port.checked(value) catch {
+        _ => return .Err(validation_issue(
+            ["services".clone(), service.clone(), "port".clone()],
+            "Expected a value between 1 and 65535".clone(),
+            "Fix each listed value.".clone(),
+        ))
+    })
+}
+
+pub fn require_named_port(path: Vec<str>, value: i64) -> std.Result<plan.Port, Issue> {
+    .Ok(plan.Port.checked(value) catch {
+        _ => return .Err(validation_issue(
+            path.clone(),
+            "Expected a value between 1 and 65535".clone(),
+            "Fix each listed value.".clone(),
+        ))
+    })
 }
 
 pub fn prepare_authored_process(port: u64, mut draft: ServiceDraft) {

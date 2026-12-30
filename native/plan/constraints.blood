@@ -40,3 +40,112 @@ priv fn check_item_limits(n: std.json.DocNode, key: str, limits: Limits) fails {
         i += 1
     }
 }
+
+priv fn check_first_limits(n: std.json.DocNode, key: str, limits: Limits) fails { DecodeError } {
+    let .Some(value) = n.get(key) else { return }
+    let .Some(first) = value.at(0) else { return }
+    check_limits(first, limits) catch { e => fail at_key(at_index(move e, 0), key) }
+}
+
+priv enum TextRule {
+    Slash, ContainerPath, VersionTriple, Hex56, Hex64, Hex96, Hex128, SecretFileName,
+    AliasHost, RouteHost, Certificate, Ip, Ipv4, Ipv6, HttpUri, Https,
+    Header, Principal, PathPrefix, LowerName, Name, NpmName, BuildFile, BuildPath, Launcher,
+    SecretReference, SqlitePath, LogId, InlineContent, DependencyKind,
+}
+
+priv fn valid_text(s: str, rule: TextRule) -> bool {
+    match rule {
+        .Slash => s.starts_with("/"),
+        .ContainerPath => s.starts_with("/") && !s.contains("\0") && !s.contains("\\"),
+        .VersionTriple => semver_triplet(s),
+        .Hex56 => lower_hex(s, 56),
+        .Hex64 => lower_hex(s, 64),
+        .Hex96 => lower_hex(s, 96),
+        .Hex128 => lower_hex(s, 128),
+        .SecretFileName => valid_chars(s, "_.-") && s != "." && s != "..",
+        .AliasHost => hostname(s, "_-"),
+        .RouteHost => hostname(s, "*-"),
+        .Certificate => certificate_name(s),
+        .Ip => ip_literal(s, .Either),
+        .Ipv4 => ip_literal(s, .Ipv4),
+        .Ipv6 => ip_literal(s, .Ipv6),
+        .HttpUri => {
+            let lower = std.text.ascii_lower_str(s)
+            (lower.starts_with("http://") || lower.starts_with("https://")) && (try std.url.parse_view(s)).is_ok()
+        },
+        .Https => s.starts_with("https://") && s.len() > 8 && no_space(s),
+        .Header => valid_chars(s, "-"),
+        .Principal => container_user(s),
+        .PathPrefix => s.starts_with("/") && no_space(s) && !s.contains("?") && !s.contains("#"),
+        .LowerName => qualified_name(s, true),
+        .Name => qualified_name(s, false),
+        .NpmName => npm_name(s),
+        .BuildFile => build_path(s, false),
+        .BuildPath => build_path(s, true),
+        .Launcher => launcher_name(s),
+        .SecretReference => secret_reference(s),
+        .SqlitePath => sqlite_path(s),
+        .LogId => !s.is_empty() && s != "console",
+        .InlineContent => s.len() <= 65536,
+        .DependencyKind => s.len() <= 32 && reference_name(s),
+    }
+}
+
+priv fn check_text(n: std.json.DocNode, rule: TextRule) fails { DecodeError } {
+    let .Some(s) = n.as_str() else { fail error(.WrongType, "string") }
+    if !valid_text(s, rule) { fail error(.InvalidValue, "valid text for this plan field") }
+    if rule is .InlineContent {
+        let _ = std.json.Doc.parse_bytes_with(n.raw_bytes(), std.json.ParseOptions { surrogates: .Reject }) catch {
+            _ => fail error(.InvalidValue, "well-formed UTF-8 inline mount content"),
+        }
+    }
+}
+
+priv fn check_field_text(n: std.json.DocNode, key: str, rule: TextRule) fails { DecodeError } {
+    if n.get(key) is .Some(value) { check_text(value, rule) catch { e => fail at_key(move e, key) } }
+}
+
+priv fn check_items_text(n: std.json.DocNode, key: str, rule: TextRule) fails { DecodeError } {
+    let .Some(value) = n.get(key) else { return }
+    let i: u64 = 0
+    let it = value.elems()
+    while it.next(value) is .Some(child) {
+        check_text(child, rule) catch { e => fail at_key(at_index(move e, i), key) }
+        i += 1
+    }
+}
+
+priv fn check_launchers(n: std.json.DocNode, key: str) fails { DecodeError } {
+    let .Some(value) = n.get(key) else { return }
+    let it = value.fields()
+    while it.next(value) is .Some(entry) {
+        let name = entry.key_str()
+        if !valid_text(name, .Launcher) || name == ":host" {
+            fail at_key(at_key(error(.InvalidValue, "permitted launcher name"), name), key)
+        }
+        check_limits(entry.value, Limits { min_size: .Some(1) }) catch { e => fail at_key(at_key(move e, name), key) }
+        if entry.value.at(0) is .Some(first) {
+            check_limits(first, Limits { min_size: .Some(1) }) catch { e => fail at_key(at_key(at_index(move e, 0), name), key) }
+        }
+    }
+}
+
+priv fn check_inline_mode(mode: i64) fails { DecodeError } {
+    if mode < 256 || mode & 365 != mode {
+        fail at_key(error(.InvalidValue, "owner-readable mode without write bits (0400-0555)"), "mode")
+    }
+}
+
+priv fn check_secret_parts(parts: Vec<SecretFileValueBoundTextParts>) fails { DecodeError } {
+    for part in parts {
+        if part is .BoundTextReference(_) { return }
+    }
+    fail at_key(error(.InvalidValue, "at least one secret reference"), "parts")
+}
+
+priv fn check_environment_budget(n: std.json.DocNode) fails { DecodeError } {
+    if n.raw_bytes().len >= 1048576 && n.to_value().encode().len() > 1048576 {
+        fail error(.InvalidValue, "environment descriptor up to 1048576 encoded bytes")
+    }
+}

@@ -60,6 +60,15 @@ priv fn require_literal<T: Wire + Eq>(n: std.json.DocNode, key: str, expected: T
 
 priv fn field_is(n: std.json.DocNode, key: str, kind: std.json.Kind) -> bool {
     let .Some(child) = n.get(key) else { return false }
+    node_is(child, kind)
+}
+
+priv fn element_is(n: std.json.DocNode, kind: std.json.Kind) -> bool {
+    let .Some(child) = n.at(0) else { return false }
+    node_is(child, kind)
+}
+
+priv fn node_is(child: std.json.DocNode, kind: std.json.Kind) -> bool {
     match kind {
         .Null => child.is_null(),
         .Bool => child.is_bool(),
@@ -122,6 +131,15 @@ impl Wire for i64 {
         value
     }
     fn write(x: i64, mut w: std.json.Writer) { w.i64(x) }
+}
+
+impl Wire for u64 {
+    fn read(n: std.json.DocNode) -> u64 fails { DecodeError } {
+        let value = Wire.read<i64>(n)?
+        if value < 0 || value > 9007199254740991 { fail error(.InvalidValue, "nonnegative safe integer") }
+        value.to_u64()
+    }
+    fn write(x: u64, mut w: std.json.Writer) { w.u64(x) }
 }
 
 impl Wire for f64 {

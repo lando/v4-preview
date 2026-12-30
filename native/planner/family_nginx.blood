@@ -261,14 +261,17 @@ fn nginx_add_log_sources(generated: bool, mut draft: ServiceDraft) {
 
 fn apply_nginx_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     let config = draft.config.clone()
-    let port = draft.planned_port ?? 80u64
+    let .Some(port) = draft.planned_port else { return }
+    let port_num = port_number(port)
     let webroot = draft.resolved_webroot.clone() ?? NGINX_APP_MOUNT_TARGET.clone()
     let image = match config.image.clone() { .Some(value) => value, .None => NGINX_DEFAULT_IMAGE.clone() }
     draft.artifact = .Some(ref_artifact(image))
     if config.user is .Some(user) { draft.user = .Some(user.clone()) }
     draft.healthcheck = .Some(plan.HealthcheckPlan {
-        kind: .Tcp,
-        target: .Some(plan.HealthcheckPlanTarget { port: port.to_i64(), transport: .Tcp, names: [], primary: false }),
+        kind: .Tcp { dial: .Listener {
+            listener: plan.TcpListener { port, names: [], primary: false },
+            fallback_port: .None,
+        } },
         interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5, start_period_seconds: .Some(10.0),
     })
     let backend = nginx_backend(config.clone())
@@ -282,16 +285,16 @@ fn apply_nginx_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
         nginx_add_inline(ctx.clone(), config.clone(), mut draft, NGINX_DEFAULT_CONF_PATH.clone(), NGINX_DEFAULT_CONF_CONTENT.clone())
         nginx_add_inline(ctx.clone(), config.clone(), mut draft, "${NGINX_ERROR_ALIAS}/403.html".clone(), error_page("403"))
         nginx_add_inline(ctx.clone(), config.clone(), mut draft, "${NGINX_ERROR_ALIAS}/404.html".clone(), error_page("404"))
-        draft.command = .Some(.Argv { value: nginx_command(config.clone(), webroot.clone(), port, NGINX_FPM_PORT) })
+        draft.command = .Some(.Argv { value: nginx_command(config.clone(), webroot.clone(), port_num, NGINX_FPM_PORT) })
     } else {
         draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-            daemon: "nginx".clone(), port: port.to_i64(), setting: "listen ${port};".clone(),
+            daemon: "nginx".clone(), port, setting: "listen ${port_num};".clone(),
         } })
     }
     if draft.authored_command is .Some(command) { draft.command = .Some(command.clone()) }
     if draft.authored_entrypoint is .Some(entrypoint) { draft.entrypoint = .Some(entrypoint.clone()) }
     nginx_add_log_sources(generated, mut draft)
-    add_endpoint(mut draft, EndpointSpec { protocol: "http", port: port.to_i64(), name: draft.name.clone(), primary: true })
+    add_endpoint(mut draft, EndpointSpec { protocol: "http", port, name: draft.name.clone(), primary: true })
 }
 
 fn nginx_family_resolve(ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
@@ -313,14 +316,15 @@ fn nginx_family_resolve(ctx: PlannerContext, config: ServiceConfig, mut draft: S
     draft.plan_type = "nginx".clone()
     draft.service_type_id = "nginx".clone()
     draft.base = "lando".clone()
-    let port = config.port ?? 80u64
+    let raw = config.port ?? 80u64
+    let port = require_port(draft.name.clone(), raw.to_i64())?
     draft.planned_port = .Some(port)
     draft.app_mount_target = .Some(php_app_mount_target(config.clone()))
     draft.app_mount_read_only = .Some(false)
     draft.resolved_webroot = .Some(webroot.clone())
     draft.resolved_document_root = .Some(webroot)
     draft.image_identity = nginx_identity()
-    prepare_authored_process(port, mut draft)
+    prepare_authored_process(port_number(port), mut draft)
     draft.features.push(feature_spec("service-lando.nginx", 600, apply_nginx_feature))
     let _ = ctx
     .Ok(())
@@ -340,7 +344,8 @@ fn nginx_php_fpm_apply(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
         if !draft.plan_type.starts_with("php:") { continue }
         let via = match draft.config.via.clone() { .Some(value) => value.clone(), .None => "apache".clone() }
         if via != "fpm" { continue }
-        fpm_ports.insert(draft.name.clone(), draft.planned_port ?? NGINX_FPM_PORT)
+        let fpm = match draft.planned_port { .Some(port) => port_number(port), .None => NGINX_FPM_PORT }
+        fpm_ports.insert(draft.name.clone(), fpm)
     }
     for i in 0..drafts.len() {
         let draft = drafts[i].clone()
@@ -349,10 +354,10 @@ fn nginx_php_fpm_apply(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
         let backend = nginx_backend(draft.config.clone())
         if backend.is_empty() { continue }
         let .Some(fpm) = fpm_ports.lookup(backend.clone()) else { continue }
-        let port = draft.planned_port ?? 80u64
+        let listen = match draft.planned_port { .Some(port) => port_number(port), .None => 80u64 }
         let webroot = draft.resolved_webroot.clone() ?? NGINX_APP_MOUNT_TARGET.clone()
         let mut_draft = draft
-        mut_draft.command = .Some(.Argv { value: nginx_command(mut_draft.config.clone(), webroot, port, fpm) })
+        mut_draft.command = .Some(.Argv { value: nginx_command(mut_draft.config.clone(), webroot, listen, fpm) })
         drafts[i] = mut_draft
     }
 }

@@ -1,0 +1,5 @@
+name: node-projectuser-false
+services:
+  web:
+    type: "node:22"
+    projectUser: false

@@ -1,0 +1,5 @@
+name: node26-basic
+services:
+  web:
+    type: "node:26"
+    port: 4102
