@@ -1,5 +1,10 @@
 namespace router
 
+priv enum WorkerStart {
+    Relay(str)
+    Proxy { helper: ContainerHelperArtifact, mount: WorkerMount, schemes: Vec<str> }
+}
+
 pub struct StartedWorkers {
     priv app: state.AppRef
     priv provider: str
@@ -28,53 +33,36 @@ pub layer RunningOverlays(started: view StartedWorkers): overlays.Host {
     }
 }
 
-priv fn export_keyring(site: WorkerSite)
-    needs { std.sys.Fs, std.sys.Process, std.os.Libc } fails { WorkerError } {
-    let directory = "${site.directory()}/keyring"
-    let _ = worker_dir(directory, 0o711, true)?
-    for item in [("--export", "pubring.gpg"), ("--export-ownertrust", "otrust.txt")] {
-        let cmd = std.sys.command("gpg")
-        cmd.args = ["--batch", item.0.clone()]
-        cmd.timeout_ns = 30_000_000_000
-        let output = std.sys.run_bytes(cmd, 67108864) ?? fail .KeyringExport
-        if output.truncated || !(output.status is .Code { code: 0 }) { fail .KeyringExport }
-        if write_atomic_bytes("$directory/${item.1}", output.stdout.view_of(), 0o644).is_err() { fail .Delivery }
-    }
-}
-
 /// Called under the app mutation lock. A volume comes from the already-ready
 /// global service; only a local socket needs an app-owned relay.
 pub fn start_workers(app: plan.AppPlan, config: OverlayConfig, helper: Option<ContainerHelperArtifact>) -> StartedWorkers
     needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random, std.os.Libc, engineapi.UnixConnector,
         std.sys.Net, std.sys.Poll, state.StateHost } fails { WorkerError } {
-    let found = match try discover_overlays(app, config, true) {
-        .Ok(value) => value, .Err(error) => fail .Overlay(error),
+    let found = discover_overlays(app, config, true) catch { error => fail WorkerError.Overlay(error) }
+    let started = StartedWorkers {
+        app: .{ id: app.id.clone(), root: app.root.clone() }, provider: app.provider.clone(), facts: found.facts,
     }
-    let owner = state.AppRef { id: app.id.clone(), root: app.root.clone() }
-    let started = StartedWorkers { app: owner.clone(), provider: app.provider.clone(), facts: found.facts }
     if app.id == "global" { return started }
-    if config.agents is .Provider { .. } { fail WorkerError.Delivery }
-    let proxy = config.proxy is .Published { .. } && (app.services.values_view().any { s => overlays.eligible(s, .Proxy) })
-    if proxy {
+    let proxy: Option<WorkerStart> = .None
+    if config.proxy is .Published { .. } && (app.services.values_view().any { s => overlays.eligible(s, .Proxy) }) {
         let .Published { helper_digest, transport: .Local } = config.proxy else { fail WorkerError.Delivery }
-        if !(helper is .Some(h) && h.digest == helper_digest) { fail WorkerError.Delivery }
+        let artifact = helper ?? fail WorkerError.Delivery
+        if artifact.digest != helper_digest { fail WorkerError.Delivery }
+        proxy = .Some(.Proxy { helper: artifact.clone(), mount: proxy_mount(app.topology()), schemes: config.allowed_schemes.clone() })
     }
     let result: Result<(), WorkerError> = try {
         for feature in [overlays.Feature.Gpg, .Ssh, .Proxy] {
-            let site = WorkerSite { app: owner.clone(), data: config.data_root.clone(), feature }
-            let upstream: Option<str> = match feature {
-                .Gpg => found.gpg.clone(), .Ssh => found.ssh.clone(), .Proxy => if proxy { .Some("") } else { .None },
+            let site = config.site(app, feature)
+            let wanted: Option<WorkerStart> = match feature {
+                .Gpg => if found.gpg is .Some(path) { .Some(.Relay(path.clone())) } else { .None },
+                .Ssh => if found.ssh is .Some(path) { .Some(.Relay(path.clone())) } else { .None },
+                .Proxy => proxy.clone(),
             }
-            let .Some(path) = upstream else {
+            let .Some(spec) = wanted else {
                 stop_one(site, .Stop, .None)?
                 continue
             }
-            let spec = WorkerStart {
-                schemes: if feature == .Proxy { config.allowed_schemes.clone() } else { [] },
-                provider: app.provider.clone(), upstream: path, helper: if feature == .Proxy { helper.clone() } else { .None },
-                mount: if feature == .Proxy { .Some(proxy_mount(app.topology())) } else { .None },
-            }
-            if start_one(site, spec)? is .Some(id) { started.acquired.push((site.clone(), id)) }
+            if start_one(site, app.provider, spec)? is .Some(id) { started.acquired.push((site.clone(), id)) }
             match feature {
                 .Gpg => export_keyring(site)?,
                 .Ssh => {},
@@ -87,4 +75,151 @@ pub fn start_workers(app: plan.AppPlan, config: OverlayConfig, helper: Option<Co
         fail error
     }
     started
+}
+
+priv fn export_keyring(site: WorkerSite)
+    needs { std.sys.Fs, std.sys.Process, std.os.Libc } fails { WorkerError } {
+    let directory = site.keyring()
+    let _ = worker_dir(directory, 0o711, true)?
+    for item in [("--export", "pubring.gpg"), ("--export-ownertrust", "otrust.txt")] {
+        let cmd = std.sys.command("gpg")
+        cmd.args = ["--batch", item.0.clone()]
+        cmd.timeout_ns = 30_000_000_000
+        let output = std.sys.run_bytes(cmd, 67108864) ?? fail .KeyringExport
+        if output.truncated || !(output.status is .Code { code: 0 }) { fail .KeyringExport }
+        if write_atomic_bytes("$directory/${item.1}", output.stdout.view_of(), 0o644).is_err() { fail .Delivery }
+    }
+}
+
+priv fn WorkerRecord.publish_credentials(record: WorkerRecord, site: WorkerSite)
+    needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Random } fails { WorkerError } {
+    let w = record.input
+    let credentials = SessionCredentials { app: w.app.clone(), session: w.session.clone(), token: w.token.clone() }
+    if write_host_proxy_credentials(site.directory(), credentials).is_err() { fail .Delivery }
+}
+
+priv fn prepare_worker(mut child: std.sys.IoChild, site: WorkerSite, input: WorkerInput)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Poll, engineapi.UnixConnector,
+        std.sys.Net, std.os.Libc } fails { WorkerError } {
+    child.write_all(std.json.encode(input)) ?? fail .Launch
+    child.close_stdin()
+    // The worker reports only its loopback port (zero for the Unix proxy).
+    let ready = std.bytes.Bytes.new()
+    let until = std.perf.now_ns() + 5_000_000_000
+    loop {
+        let now = std.perf.now_ns()
+        if now >= until || (child.read_stdout_within(mut ready, until - now) ?? 0) == 0 { fail .Launch }
+        if ready.len() > 6 { fail .Launch }
+        if ready.view_of()[ready.len() - 1] == '\n' { break }
+    }
+    let port = std.num.parse_u64((ready.to_str() ?? fail .Launch).trim()) ?? fail .Launch
+    if port > 65535 || (port == 0) != (site.feature == .Proxy) { fail .Launch }
+    let record = WorkerRecord { input: input.clone(), pid: child.pid().to_u64(), port: port.to_u16() }
+    record.verify(site)?
+    if site.feature == .Proxy { record.publish_credentials(site)? }
+    if atomic_replace("${site.directory()}/worker.json", record.encode(site), 0o600).is_err() { fail .Delivery }
+}
+
+priv fn spawn_worker(site: WorkerSite, input: WorkerInput, exe: str)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Poll, engineapi.UnixConnector,
+        std.sys.Net, std.os.Libc } fails { WorkerError } {
+    let cmd = std.sys.command(exe)
+    cmd.args = [if site.feature == .Proxy { PROXY_COMMAND } else { RELAY_COMMAND }, "--app-id", input.app.clone()]
+    cmd.env = .Some(worker_environment(site))
+    std.sys.in_dir(mut cmd, input.root)
+    let child = std.sys.spawn_io(cmd, .{
+        stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: false, detached: true,
+    }) ?? fail .Launch
+    if (try prepare_worker(mut child, site, input)) is .Err(error) {
+        child.abort()
+        fail error
+    }
+    if child.detach() is .Err(error) {
+        let std.sys.IoDetachError { child: failed, error: _ } = error
+        failed.abort()
+        fail .Launch
+    }
+}
+
+// A desktop session belongs to the host, not to the container requesting a URL.
+priv fn worker_environment(site: WorkerSite) -> Vec<str> needs { std.sys.Env } {
+    let env: Vec<str> = ["HOME=${std.sys.Env.var("HOME") ?? ""}", "LANDO_TELEMETRY=0"]
+    let dirs = Vec.new<str>()
+    if site.feature == .Proxy {
+        for dir in (std.sys.Env.var("PATH") ?? "").split(":") {
+            if dir.starts_with("/") && !dir.starts_with(site.app.root) { dirs.push(dir.clone()) }
+        }
+        for key in ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY",
+            "LANDO_USER_CONF_ROOT", "LANDO_USER_DATA_ROOT", "LANDO_USER_CACHE_ROOT"] {
+            if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+        }
+    }
+    dirs.push("/usr/bin")
+    dirs.push("/bin")
+    env.push("PATH=${std.text.join(dirs, ":")}")
+    env
+}
+
+priv fn worker_token() -> str needs { std.sys.Random } fails { WorkerError } {
+    let .Ok(value) = make_host_proxy_token() else { fail .Launch }
+    value
+}
+
+priv fn install_shim(site: WorkerSite, helper: ContainerHelperArtifact)
+    needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
+    let path = "${site.directory()}/lando"
+    if entry_mode(path)? == .Some(0x8000 | 0o755) &&
+        (try std.sys.Fs.read_regular_bounded_nofollow(path, 67108864)) is .Ok(current) &&
+        sha256_bytes_hex(current.view_of()) == helper.digest { return }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(helper.path, 67108864) ?? fail .Delivery
+    if sha256_bytes_hex(bytes.view_of()) != helper.digest { fail .Delivery }
+    if write_atomic_bytes(path, bytes.view_of(), 0o755).is_err() { fail .Delivery }
+}
+
+priv fn start_one(site: WorkerSite, provider: str, spec: WorkerStart) -> Option<str>
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Poll, engineapi.UnixConnector,
+        std.sys.Net, std.os.Libc, state.StateHost } fails { WorkerError } {
+    let lock = site.claim()?
+    defer lock.release()
+    let _ = site.prepare(true)?
+    let exe = std.sys.Process.self_path() ?? fail .Launch
+    let stat = std.sys.Fs.stat(exe) ?? fail .Launch
+    let entry = "$exe:${stat.dev}:${stat.inode}:${stat.len}:${stat.modified.ns}:${stat.changed.ns}"
+    let (upstream, shim, mount, schemes): (str, str, Option<WorkerMount>, Vec<str>) = match spec {
+        .Relay(path) => (path.clone(), "", .None, []),
+        .Proxy { helper, mount, schemes } => ("", helper.digest.clone(), .Some(mount.clone()), schemes.clone()),
+    }
+    let configuration: Vec<str> = [site.kind(), site.directory(), site.app.root.clone(),
+        provider.clone(), upstream.clone(), entry, shim, std.json.encode(mount),
+        std.json.encode(worker_environment(site)), std.json.encode(schemes)]
+    let digest = sha256_hex(std.json.encode(configuration))
+    let current = site.read_record()?
+    if current is .Some(record) && record.alive() {
+        if record.input.digest == digest && record.input.provider == provider &&
+            owned_mode(site.endpoint()) == .Some(0xc000 | 0o666) {
+            record.verify(site)?
+            if spec is .Proxy { helper, .. } {
+                install_shim(site, helper)?
+                record.publish_credentials(site)?
+            }
+            return .None
+        }
+        record.shutdown(site)?
+    }
+    site.clear(.Stop)?
+    if spec is .Proxy { helper, .. } {
+        if ensure_host_proxy_container_directory(site.directory()).is_err() { fail .Delivery }
+        install_shim(site, helper)?
+    }
+    let input = WorkerInput {
+        app: site.app.id.clone(), root: site.app.root.clone(), provider: provider.clone(), data: site.data.clone(),
+        kind: site.kind(), upstream, digest, session: (std.Uuid.v4() ?? fail .Launch).text(),
+        control: worker_token()?, token: if site.feature == .Proxy { worker_token()? } else { "" },
+        mount, schemes,
+    }
+    if (try spawn_worker(site, input, exe)) is .Err(error) {
+        site.clear(.Stop)?
+        fail error
+    }
+    .Some(input.session)
 }

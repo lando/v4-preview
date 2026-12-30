@@ -68,9 +68,8 @@ pub fn run_worker(args: Vec<str>) -> u8
     let site = WorkerSite {
         data: input.data.clone(), app: .{ id: input.app.clone(), root: input.root.clone() }, feature,
     }
-    let mode = if feature == .Proxy { 0o700 } else { 0o711 }
     if owned_mode("${site.data}/run") != .Some(0x4000 | 0o700) ||
-        owned_mode(site.directory()) != .Some(0x4000 | mode) || owned_mode(site.bound()) != .Some(0x4000 | 0o711) { return 2 }
+        owned_mode(site.directory()) != .Some(0x4000 | site.mode()) || owned_mode(site.bound()) != .Some(0x4000 | 0o711) { return 2 }
     let listener = std.sys.Unix.listen_with_mode(site.endpoint(), 128, SOCKET_MODE) ?? return 1
     defer std.sys.Net.close_quiet(move listener)
     if owned_mode(site.endpoint()) != .Some(0xc000 | 0o666) { return 1 }
