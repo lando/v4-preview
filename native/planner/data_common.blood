@@ -188,10 +188,6 @@ pub fn assert_bind_variable(name: str, environment: Map<str, std.json.Value>, ke
                 "Set port: ${pair.1} instead; Lando sets ${key} from port:."))
         },
         .None => {
-            let shown = match raw {
-                .Str { value } => "\"${value}\"",
-                _ => "this value",
-            }
             .Some(env_key_issue(name.clone(), key.clone(),
                 "${key} requires literal text with a wildcard bind address and a TCP port from 1 to 65535.",
                 "Remove it and set port: ${planned} instead."))
@@ -274,33 +270,33 @@ pub fn default_database_name(family: str, data_name: str) -> str {
 
 fn family_env_keys(family: str, field: str) -> Vec<str> {
     if family == "mysql" {
-        if field == "user" { return ["MYSQL_USER".clone()] }
-        if field == "password" { return ["MYSQL_PASSWORD".clone()] }
-        if field == "database" { return ["MYSQL_DATABASE".clone()] }
-        if field == "rootPassword" { return ["MYSQL_ROOT_PASSWORD".clone()] }
+        if field == "user" { return ["MYSQL_USER"] }
+        if field == "password" { return ["MYSQL_PASSWORD"] }
+        if field == "database" { return ["MYSQL_DATABASE"] }
+        if field == "rootPassword" { return ["MYSQL_ROOT_PASSWORD"] }
         return []
     }
     if family == "mariadb" {
-        if field == "user" { return ["MYSQL_USER".clone(), "MARIADB_USER".clone()] }
-        if field == "password" { return ["MYSQL_PASSWORD".clone(), "MARIADB_PASSWORD".clone()] }
-        if field == "database" { return ["MYSQL_DATABASE".clone(), "MARIADB_DATABASE".clone()] }
-        if field == "rootPassword" { return ["MYSQL_ROOT_PASSWORD".clone(), "MARIADB_ROOT_PASSWORD".clone()] }
+        if field == "user" { return ["MYSQL_USER", "MARIADB_USER"] }
+        if field == "password" { return ["MYSQL_PASSWORD", "MARIADB_PASSWORD"] }
+        if field == "database" { return ["MYSQL_DATABASE", "MARIADB_DATABASE"] }
+        if field == "rootPassword" { return ["MYSQL_ROOT_PASSWORD", "MARIADB_ROOT_PASSWORD"] }
         return []
     }
     if family == "postgres" {
-        if field == "user" { return ["POSTGRES_USER".clone()] }
-        if field == "password" { return ["POSTGRES_PASSWORD".clone()] }
-        if field == "database" { return ["POSTGRES_DB".clone()] }
+        if field == "user" { return ["POSTGRES_USER"] }
+        if field == "password" { return ["POSTGRES_PASSWORD"] }
+        if field == "database" { return ["POSTGRES_DB"] }
         return []
     }
     if family == "mongodb" {
-        if field == "user" { return ["MONGO_INITDB_ROOT_USERNAME".clone()] }
-        if field == "password" { return ["MONGO_INITDB_ROOT_PASSWORD".clone()] }
-        if field == "database" { return ["MONGO_INITDB_DATABASE".clone()] }
+        if field == "user" { return ["MONGO_INITDB_ROOT_USERNAME"] }
+        if field == "password" { return ["MONGO_INITDB_ROOT_PASSWORD"] }
+        if field == "database" { return ["MONGO_INITDB_DATABASE"] }
         return []
     }
     if family == "mssql" {
-        if field == "rootPassword" { return ["SA_PASSWORD".clone(), "MSSQL_SA_PASSWORD".clone()] }
+        if field == "rootPassword" { return ["SA_PASSWORD", "MSSQL_SA_PASSWORD"] }
         return []
     }
     []
@@ -355,8 +351,8 @@ fn creds_password_value(name: str, raw: std.json.Value) -> std.Result<plan.Envir
             path.push("services"); path.push(name.clone()); path.push("creds"); path.push("password")
             .Err(Issue {
                 tag: "Unsupported", path,
-                message: "Unsupported credential descriptor.".clone(),
-                remediation: "Use a literal or a secret reference.".clone(),
+                message: "Unsupported credential descriptor.",
+                remediation: "Use a literal or a secret reference.",
             })
         },
     }
@@ -372,14 +368,14 @@ fn unused_creds_issue(name: str, family: str, config: ServiceConfig) -> Option<I
     let .Some(authored) = config.creds else { return .None }
     if (family == "postgres" || family == "mongodb") && authored.root_password is .Some(_) {
         let message = if family == "postgres" {
-            "PostgreSQL has no separate root account; creds.password is the superuser password.".clone()
+            "PostgreSQL has no separate root account; creds.password is the superuser password."
         } else {
-            "MongoDB has no separate root account; creds.user and creds.password are the root account.".clone()
+            "MongoDB has no separate root account; creds.user and creds.password are the root account."
         }
         let suggestion = if family == "postgres" {
-            "Remove creds.rootPassword and set the superuser password with creds.password.".clone()
+            "Remove creds.rootPassword and set the superuser password with creds.password."
         } else {
-            "Remove creds.rootPassword and set the root account with creds.user and creds.password.".clone()
+            "Remove creds.rootPassword and set the root account with creds.user and creds.password."
         }
         return .Some(validation_issue(creds_member_path(name, "rootPassword"), message, suggestion))
     }
@@ -406,7 +402,7 @@ pub fn resolve_database_creds(
     let creds_config = config.creds.clone() ?? CredsConfig {}
     let environment = config.environment.clone()
     if family == "mssql" {
-        let user = match creds_literal(name.clone(), family.clone(), "user".clone(), creds_config.user.clone(), environment.clone()) {
+        let user = match creds_literal(name.clone(), family.clone(), "user", creds_config.user.clone(), environment.clone()) {
             .Ok(value) => value, .Err(issue) => return .Err(issue),
         }
         if user is .Some(value) {
@@ -418,10 +414,10 @@ pub fn resolve_database_creds(
                     "Set creds.user to sa or remove it; the image does not create another login."))
             }
         }
-        let authored_root = match resolve_creds_fact(name.clone(), family.clone(), "rootPassword".clone(), creds_config.root_password.clone(), environment.clone()) {
+        let authored_root = match resolve_creds_fact(name.clone(), family.clone(), "rootPassword", creds_config.root_password.clone(), environment.clone()) {
             .Ok(value) => value, .Err(issue) => return .Err(issue),
         }
-        let authored_password = match resolve_creds_fact(name.clone(), family.clone(), "password".clone(), creds_config.password.clone(), environment.clone()) {
+        let authored_password = match resolve_creds_fact(name.clone(), family.clone(), "password", creds_config.password.clone(), environment.clone()) {
             .Ok(value) => value, .Err(issue) => return .Err(issue),
         }
         if authored_root is .Some(root) && authored_password is .Some(password) {
@@ -443,25 +439,25 @@ pub fn resolve_database_creds(
                 },
             },
         }
-        let database = match creds_literal(name.clone(), family.clone(), "database".clone(), creds_config.database.clone(), environment) {
+        let database = match creds_literal(name.clone(), family.clone(), "database", creds_config.database.clone(), environment) {
             .Ok(value) => value, .Err(issue) => return .Err(issue),
         }
         let db_name = database ?? default_database_name(family, data_name)
         return .Ok(DataCreds { creds: plan.ServiceCreds {
-            user: "sa".clone(), password: password_value.clone(), database: db_name,
+            user: "sa", password: password_value.clone(), database: db_name,
             root_password: .Some(password_value),
         } })
     }
-    let user = match creds_literal(name.clone(), family.clone(), "user".clone(), creds_config.user.clone(), environment.clone()) {
+    let user = match creds_literal(name.clone(), family.clone(), "user", creds_config.user.clone(), environment.clone()) {
         .Ok(value) => value, .Err(issue) => return .Err(issue),
     }
-    let database = match creds_literal(name.clone(), family.clone(), "database".clone(), creds_config.database.clone(), environment.clone()) {
+    let database = match creds_literal(name.clone(), family.clone(), "database", creds_config.database.clone(), environment.clone()) {
         .Ok(value) => value, .Err(issue) => return .Err(issue),
     }
-    let authored_password = match resolve_creds_fact(name.clone(), family.clone(), "password".clone(), creds_config.password.clone(), environment.clone()) {
+    let authored_password = match resolve_creds_fact(name.clone(), family.clone(), "password", creds_config.password.clone(), environment.clone()) {
         .Ok(value) => value, .Err(issue) => return .Err(issue),
     }
-    let authored_root = match resolve_creds_fact(name.clone(), family.clone(), "rootPassword".clone(), creds_config.root_password.clone(), environment.clone()) {
+    let authored_root = match resolve_creds_fact(name.clone(), family.clone(), "rootPassword", creds_config.root_password.clone(), environment.clone()) {
         .Ok(value) => value, .Err(issue) => return .Err(issue),
     }
     let password = match authored_password {
@@ -483,12 +479,12 @@ pub fn resolve_database_creds(
 
 pub fn set_lando_db_env(mut draft: ServiceDraft, creds: plan.ServiceCreds, port: u64) {
     let values = Vec.new<(str, plan.EnvironmentValue)>()
-    values.push(("LANDO_DB_PORT".clone(), .String { value: "${port}".clone() }))
-    values.push(("LANDO_DB_USER".clone(), .String { value: creds.user.clone() }))
-    values.push(("LANDO_DB_PASSWORD".clone(), creds.password.clone()))
-    values.push(("LANDO_DB_NAME".clone(), .String { value: creds.database.clone() }))
+    values.push(("LANDO_DB_PORT", .String { value: "${port}".clone() }))
+    values.push(("LANDO_DB_USER", .String { value: creds.user.clone() }))
+    values.push(("LANDO_DB_PASSWORD", creds.password.clone()))
+    values.push(("LANDO_DB_NAME", .String { value: creds.database.clone() }))
     match creds.root_password.clone() {
-        .Some(value) => values.push(("LANDO_DB_ROOT_PASSWORD".clone(), value)),
+        .Some(value) => values.push(("LANDO_DB_ROOT_PASSWORD", value)),
         .None => {},
     }
     for entry in values {
@@ -554,34 +550,34 @@ pub fn data_root_identity(homes: Vec<(str, str)>) -> ImageIdentity {
 pub fn normalize_database_environment(mut draft: ServiceDraft, family: str, creds: plan.ServiceCreds) {
     let values = Vec.new<(str, plan.EnvironmentValue)>()
     if family == "mariadb" {
-        values.push(("MARIADB_USER".clone(), .String { value: creds.user.clone() }))
-        values.push(("MARIADB_PASSWORD".clone(), creds.password.clone()))
-        values.push(("MARIADB_DATABASE".clone(), .String { value: creds.database.clone() }))
+        values.push(("MARIADB_USER", .String { value: creds.user.clone() }))
+        values.push(("MARIADB_PASSWORD", creds.password.clone()))
+        values.push(("MARIADB_DATABASE", .String { value: creds.database.clone() }))
         match creds.root_password.clone() {
-            .Some(value) => values.push(("MARIADB_ROOT_PASSWORD".clone(), value)),
+            .Some(value) => values.push(("MARIADB_ROOT_PASSWORD", value)),
             .None => {},
         }
     }
     if family == "mariadb" || family == "mysql" {
-        values.push(("MYSQL_USER".clone(), .String { value: creds.user.clone() }))
-        values.push(("MYSQL_PASSWORD".clone(), creds.password.clone()))
-        values.push(("MYSQL_DATABASE".clone(), .String { value: creds.database.clone() }))
+        values.push(("MYSQL_USER", .String { value: creds.user.clone() }))
+        values.push(("MYSQL_PASSWORD", creds.password.clone()))
+        values.push(("MYSQL_DATABASE", .String { value: creds.database.clone() }))
         match creds.root_password.clone() {
-            .Some(value) => values.push(("MYSQL_ROOT_PASSWORD".clone(), value)),
+            .Some(value) => values.push(("MYSQL_ROOT_PASSWORD", value)),
             .None => {},
         }
     } else if family == "postgres" {
-        values.push(("POSTGRES_USER".clone(), .String { value: creds.user.clone() }))
-        values.push(("POSTGRES_PASSWORD".clone(), creds.password.clone()))
-        values.push(("POSTGRES_DB".clone(), .String { value: creds.database.clone() }))
+        values.push(("POSTGRES_USER", .String { value: creds.user.clone() }))
+        values.push(("POSTGRES_PASSWORD", creds.password.clone()))
+        values.push(("POSTGRES_DB", .String { value: creds.database.clone() }))
     } else if family == "mongodb" {
-        values.push(("MONGO_INITDB_ROOT_USERNAME".clone(), .String { value: creds.user.clone() }))
-        values.push(("MONGO_INITDB_ROOT_PASSWORD".clone(), creds.password.clone()))
-        values.push(("MONGO_INITDB_DATABASE".clone(), .String { value: creds.database.clone() }))
+        values.push(("MONGO_INITDB_ROOT_USERNAME", .String { value: creds.user.clone() }))
+        values.push(("MONGO_INITDB_ROOT_PASSWORD", creds.password.clone()))
+        values.push(("MONGO_INITDB_DATABASE", .String { value: creds.database.clone() }))
     } else if family == "mssql" {
-        values.push(("SA_PASSWORD".clone(), creds.password.clone()))
-        values.push(("MSSQL_SA_PASSWORD".clone(), creds.password.clone()))
-        values.push(("SQLCMDPASSWORD".clone(), creds.password.clone()))
+        values.push(("SA_PASSWORD", creds.password.clone()))
+        values.push(("MSSQL_SA_PASSWORD", creds.password.clone()))
+        values.push(("SQLCMDPASSWORD", creds.password.clone()))
     }
     for entry in values {
         draft.normalized_environment.insert(entry.0.clone(), entry.1.clone())
@@ -592,7 +588,7 @@ pub fn canonical_image_reference(reference: str) -> str {
     let slash = reference.find("/") ?? reference.len()
     let first = if slash < reference.len() { reference[0..slash].clone() } else { reference.clone() }
     let explicit_registry = slash < reference.len() && (first.contains(".") || first.contains(":") || first == "localhost")
-    let registry = if explicit_registry { first.clone() } else { "docker.io".clone() }
+    let registry = if explicit_registry { first.clone() } else { "docker.io" }
     let hub = registry == "docker.io" || registry == "index.docker.io" || registry == "registry-1.docker.io"
     let name = if explicit_registry { reference[slash + 1..].clone() } else { reference.clone() }
     if hub && !name.contains("/") { name = "library/${name}".clone() }
@@ -632,16 +628,16 @@ pub fn has_known_launcher(config: ServiceConfig, repository: str, extra_reposito
 
 fn mysql_tool_names(family: str, tool: str) -> Vec<str> {
     if family == "mysql" {
-        if tool == "server" { return ["mysqld".clone()] }
-        if tool == "client" { return ["mysql".clone()] }
-        if tool == "admin" { return ["mysqladmin".clone()] }
-        if tool == "dump" { return ["mysqldump".clone()] }
+        if tool == "server" { return ["mysqld"] }
+        if tool == "client" { return ["mysql"] }
+        if tool == "admin" { return ["mysqladmin"] }
+        if tool == "dump" { return ["mysqldump"] }
         return []
     }
-    if tool == "server" { return ["mariadbd".clone(), "mysqld".clone()] }
-    if tool == "client" { return ["mariadb".clone(), "mysql".clone()] }
-    if tool == "admin" { return ["mariadb-admin".clone(), "mysqladmin".clone()] }
-    if tool == "dump" { return ["mariadb-dump".clone(), "mysqldump".clone()] }
+    if tool == "server" { return ["mariadbd", "mysqld"] }
+    if tool == "client" { return ["mariadb", "mysql"] }
+    if tool == "admin" { return ["mariadb-admin", "mysqladmin"] }
+    if tool == "dump" { return ["mariadb-dump", "mysqldump"] }
     []
 }
 
@@ -672,9 +668,9 @@ pub fn mysql_tool_argv(family: str, tool: str, args: Vec<str>) -> Vec<str> {
 
 pub fn mysql_local_client_args(family: str) -> Vec<str> {
     if family == "mariadb" {
-        return ["--skip-ssl-verify-server-cert".clone(), "--default-character-set=utf8mb4".clone()]
+        return ["--skip-ssl-verify-server-cert", "--default-character-set=utf8mb4"]
     }
-    if family == "mysql" { return ["--default-character-set=utf8mb4".clone()] }
+    if family == "mysql" { return ["--default-character-set=utf8mb4"] }
     []
 }
 
@@ -806,8 +802,8 @@ pub fn catalog_database_source(
 fn catalog_artifact_matches(type_id: str, ref: str) -> bool {
     let versions = data_type_versions(type_id.clone()) ?? []
     for version in versions {
-        match data_type_artifact(type_id.clone(), version) {
-            .Some(artifact) => if canonical_image_reference(artifact) == canonical_image_reference(ref.clone()) { return true },
+        match data_type_artifact(type_id, version) {
+            .Some(artifact) => if canonical_image_reference(artifact) == canonical_image_reference(ref) { return true },
             .None => {},
         }
     }
@@ -826,24 +822,24 @@ pub fn database_client_env(family: str, creds: plan.ServiceCreds, port: u64, pas
         .None => creds.password.clone(),
     }
     if family == "mysql" || family == "mariadb" {
-        return env_map([("MYSQL_PWD".clone(), password.clone())])
+        return env_map([("MYSQL_PWD", password.clone())])
     }
     if family == "postgres" {
-        return env_map([("PGPASSWORD".clone(), password.clone())])
+        return env_map([("PGPASSWORD", password.clone())])
     }
     if family == "mssql" {
         let map = Map.new<str, plan.EnvironmentValue>()
-        map.insert("SQLCMDPASSWORD".clone(), password.clone())
-        map.insert("SA_PASSWORD".clone(), password.clone())
-        map.insert("MSSQL_SA_PASSWORD".clone(), password.clone())
+        map.insert("SQLCMDPASSWORD", password.clone())
+        map.insert("SA_PASSWORD", password.clone())
+        map.insert("MSSQL_SA_PASSWORD", password.clone())
         return map
     }
     let parts = Vec.new<plan.EnvironmentValue>()
-    parts.push(.String { value: "mongodb://".clone() })
+    parts.push(.String { value: "mongodb://" })
     match encode_env_component(.String { value: creds.user.clone() }) {
         .Some(value) => parts.push(value), .None => {},
     }
-    parts.push(.String { value: ":".clone() })
+    parts.push(.String { value: ":" })
     match encode_env_component(password.clone()) {
         .Some(value) => parts.push(value), .None => {},
     }
@@ -851,12 +847,12 @@ pub fn database_client_env(family: str, creds: plan.ServiceCreds, port: u64, pas
     match encode_env_component(.String { value: creds.database.clone() }) {
         .Some(value) => parts.push(value), .None => {},
     }
-    parts.push(.String { value: "?authSource=admin".clone() })
-    let url: plan.EnvironmentValue = .String { value: "".clone() }
+    parts.push(.String { value: "?authSource=admin" })
+    let url: plan.EnvironmentValue = .String { value: "" }
     match concat_env_values(parts) {
         .Some(value) => url = value, .None => {},
     }
-    env_map([("MONGO_URI".clone(), url)])
+    env_map([("MONGO_URI", url)])
 }
 
 fn official_image_tag(image: str, repository: str) -> Option<str> {
@@ -870,7 +866,6 @@ fn official_image_tag(image: str, repository: str) -> Option<str> {
 }
 
 fn numeric_tag_series(tag: str) -> Option<Vec<str>> {
-    let end = tag.len()
     let i = 0u64
     let last_digit_end = 0u64
     while i < tag.len() {
@@ -930,14 +925,14 @@ pub fn database_client_version_provenance(config: ServiceConfig, repository: str
             let version = reference[sep + 1..].clone()
             if !version.is_empty() {
                 let map = Map.new<str, std.json.Value>()
-                map.insert("@lando/service-lando/database-client-version".clone(), json_str(version))
+                map.insert("@lando/service-lando/database-client-version", json_str(version))
                 return .Some(map)
             }
         }
         return .None
     }
     let map = Map.new<str, std.json.Value>()
-    map.insert("@lando/service-lando/database-client-version".clone(), json_str(value ?? ""))
+    map.insert("@lando/service-lando/database-client-version", json_str(value ?? ""))
     .Some(map)
 }
 

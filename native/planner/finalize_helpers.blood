@@ -369,7 +369,7 @@ fn has_command_supervision(draft: ServiceDraft) -> bool {
 
 fn endpoint_plan(spec: EndpointSpec) -> plan.EndpointPlan {
     let scan: Option<plan.EndpointScan> = if spec.protocol == "http" || spec.protocol == "https" {
-        let scan_path: str = match spec.scan_path.clone() { .Some(path) => path, .None => "/".clone() }
+        let scan_path: str = match spec.scan_path.clone() { .Some(path) => path, .None => "/" }
         .Some(plan.EndpointScan { path: .Some(scan_path), ok_codes: .Some([]) })
     } else { .None }
     let protocol: plan.EndpointPlanInternalProtocol = if spec.protocol == "https" { .Https } else if spec.protocol == "http" { .Http } else if spec.protocol == "udp" { .Udp } else { .Tcp }

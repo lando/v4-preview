@@ -146,8 +146,8 @@ function dataVersionFunctions() {
   outLines.push(
     "",
     "pub fn postgres_migration(settings: Vec<str>) -> plan.ServiceDataMigration {",
-    "    let dump_command: Vec<str> = [\"bash\".clone(), \"-c\".clone(), " + raw(dump.command[2]) + ", \"lando-postgres-migration\".clone()]",
-    "    let load_command: Vec<str> = [\"bash\".clone(), \"-c\".clone(), " + raw(load.command[2]) + ", \"lando-postgres-migration\".clone()]",
+    "    let dump_command: Vec<str> = [\"bash\", \"-c\", " + raw(dump.command[2]) + ", \"lando-postgres-migration\"]",
+    "    let load_command: Vec<str> = [\"bash\", \"-c\", " + raw(load.command[2]) + ", \"lando-postgres-migration\"]",
     "    let file: Option<str> = .None",
     "    for setting in settings.clone() {",
     "        let prefix = \"config_file=\"",
