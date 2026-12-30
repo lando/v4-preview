@@ -136,6 +136,22 @@ pub struct PlanRequest {
     pub raw_document: Option<std.json.Value> = .None,
 }
 
+pub struct LoadScoped {
+    pub document: Document,
+    pub source: str = "",
+    pub raw_document: Option<std.json.Value> = .None,
+}
+
+pub struct PlanConfig {
+    pub app_root: str,
+    pub data_root: str,
+    pub data_name: str = "",
+    pub repo_group_key: Option<str> = .None,
+    pub resolved_at: str,
+    pub files: Map<str, FileFact> = Map.new<str, FileFact>(),
+    pub capabilities: Capabilities = Capabilities {},
+}
+
 @derive(std.Json)
 pub struct PlanEnvelope {
     pub plan: PlanRequest,

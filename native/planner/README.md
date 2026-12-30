@@ -9,6 +9,13 @@ The planner turns a resolved Landofile document plus host facts, provider capabi
 - **App features.** `app_features.blood` defines the typed `AppFeature` hook. `declare_endpoints` runs after all service features and before route selection; `apply` runs after routes are computed and before service finalization. Both receive the full mutable draft list, so an app feature selects drafts by type or capability and mutates them (the LEMP PHP-FPM wire is the reference example). Register in `builtin_app_features`; do not edit the core.
 - **TypeDef data.** `service_types.blood` holds plain owned `TypeDef`/`ImageIdentity`/`FileRequest` records: exact IDs, versions/artifacts, extends, planned port and image identity. `lookup_type` tries the exact ID first, then the version fallback, so `node:99` reaches the node family and is refused by the family rather than by prefix matching. Families export their `types` table through `Family.types`; SDK plugin contributions should construct the same plain records without importing planner state.
 - **Admission.** `resolve_plan` admits its `AppPlan` through `plan.admit` before returning; callers encode `ExecutablePlan.desired`.
+- **Ops entry point.** `start`, `info`, `config` and `--dry-run` call `planner.plan_app`. It does not read the environment.
+
+```blood
+pub fn plan_app(loaded: LoadScoped, facts: HostFacts, config: PlanConfig) -> plan.AppPlanBase fails { Issue }
+```
+
+`LoadScoped` is the load-scoped Landofile (`document`, `source`, `raw_document` for claims). `HostFacts` is the invoking host. `PlanConfig` names every other observation: `app_root`, `data_root`, `data_name`, `repo_group_key`, `resolved_at`, `files`, `capabilities`. `resolve_plan(PlanRequest)` remains the JSON-oracle wrapper around the same path.
 
 ## Service family author guide
 

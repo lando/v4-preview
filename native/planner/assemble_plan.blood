@@ -215,6 +215,19 @@ fn service_names(document: Document) -> Vec<str> {
     names
 }
 
+pub fn plan_app(loaded: LoadScoped, facts: HostFacts, config: PlanConfig) -> plan.AppPlanBase fails { Issue } {
+    let request = PlanRequest {
+        document: loaded.document, host: facts, app_root: config.app_root, data_root: config.data_root,
+        data_name: config.data_name, repo_group_key: config.repo_group_key, resolved_at: config.resolved_at,
+        source: loaded.source, files: config.files, capabilities: config.capabilities,
+        raw_document: loaded.raw_document,
+    }
+    match resolve_plan(request) {
+        .Ok(admitted) => plan.AppPlan.topology(plan.ExecutablePlan.desired(admitted)),
+        .Err(issue) => fail issue,
+    }
+}
+
 pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Issue> {
     match validate_claims(request.clone()) {
         .Ok(_) => {},
