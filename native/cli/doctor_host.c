@@ -13,7 +13,7 @@
 #include <time.h>
 #include <unistd.h>
 
-static int root = -1, runtime = -1;
+static int root = -1, runtime = -1, app_scope;
 static struct stat root_id, socket_id;
 static char runtime_name[108];
 static char root_name[PATH_MAX];
@@ -88,7 +88,7 @@ uint64_t lando_doctor_check(uint64_t *ids, size_t n) {
     int fd;
     if (n != 2 || root < 0 || runtime < 0 || stat(".", &cwd) ||
         !same(&root_id, &cwd) || !canonical_descriptor(root, root_name) ||
-        lstat(root_name, &cwd) || !same(&root_id, &cwd) || !outside_app()) return 0;
+        lstat(root_name, &cwd) || !same(&root_id, &cwd) || (!app_scope && !outside_app())) return 0;
     fd = open(runtime_name, O_PATH | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return 0;
     int ok = canonical_descriptor(fd, runtime_name) && !fstat(fd, &dir) && !fstat(runtime, &current) && same(&dir, &current)
@@ -113,14 +113,17 @@ static void release(int *fd) {
 uint64_t lando_doctor_close(void) {
     release(&root);
     release(&runtime);
+    app_scope = 0;
     return 1;
 }
 
-uint64_t lando_doctor_open(const uint8_t *name, size_t len, uint8_t *out, size_t cap) {
+static uint64_t open_runtime(const uint8_t *name, size_t len, uint8_t *out, size_t cap,
+                             int project) {
     char link[64], path[108];
     uint64_t ids[2];
     if (root >= 0 || !lando_ordinary_process() || len == 0 || len >= sizeof(runtime_name) ||
         name[0] != '/' || memchr(name, 0, len)) return 0;
+    app_scope = project;
     memcpy(runtime_name, name, len);
     runtime_name[len] = 0;
     root = open(".", O_PATH | O_DIRECTORY | O_CLOEXEC);
@@ -139,7 +142,20 @@ bad:
     return 0;
 }
 
+uint64_t lando_doctor_open(const uint8_t *name, size_t len, uint8_t *out, size_t cap) {
+    return open_runtime(name, len, out, cap, 0);
+}
+
+// App info uses a separate entry and must bind the returned current root
+// identity to its pinned canonical source before any transport can run.
+uint64_t lando_app_info_open(const uint8_t *name, size_t len, uint8_t *out, size_t cap) {
+    return open_runtime(name, len, out, cap, 1);
+}
+
 #else
+uint64_t lando_app_info_open(const uint8_t *name, size_t len, uint8_t *out, size_t cap) {
+    (void)name; (void)len; (void)out; (void)cap; return 0;
+}
 uint64_t lando_doctor_open(const uint8_t *name, size_t len, uint8_t *out, size_t cap) {
     (void)name; (void)len; (void)out; (void)cap; return 0;
 }

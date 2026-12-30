@@ -5,7 +5,7 @@ fn destroy_preview_args(args: Vec<str>) -> bool {
         args.contains("--dry-run") && args.contains("--format=json")
 }
 
-priv fn preview_roots(root: str) -> Option<Vec<str>> needs { CompletionSymbols, std.sys.Env } {
+fn preview_roots(root: str, app_info: bool) -> Option<Vec<str>> needs { CompletionSymbols, std.sys.Env } {
     if CompletionSymbols.admit() != 1 { return .None }
     let frame = [0u8; 65536]
     let size = CompletionSymbols.names(mut frame)
@@ -15,9 +15,9 @@ priv fn preview_roots(root: str) -> Option<Vec<str>> needs { CompletionSymbols, 
     // Endpoint values are never read. This route has no transport.
     let inert: Vec<str> = ["PATH", "HOME", "TMPDIR", "LANG", "CI", "NO_COLOR", "TERM", "PWD",
         "GIT_CEILING_DIRECTORIES", "LANDO_PROVIDER", "DOCKER_HOST", "LANDO_TEST_DOCKER_SOCKET",
-        "LANDO_TEST_PODMAN_SOCKET"]
+        "LANDO_TEST_PODMAN_SOCKET", "XDG_RUNTIME_DIR"]
     let keys = support.ordered_environment_names(names)
-    for key in keys { if !required.contains(key) && !inert.contains(key) { return .None } }
+    for key in keys { if key == "XDG_RUNTIME_DIR" && !app_info || !required.contains(key) && !inert.contains(key) { return .None } }
     for key in required { if !keys.contains(key) { return .None } }
     let .Ok(value) = try std.sys.Env.var_strict("LANDO_CONFIG__TELEMETRY__ENABLED") else { return .None }
     if !(support.telemetry_opt_out(names, value) is .Explicit) { return .None }
@@ -26,39 +26,54 @@ priv fn preview_roots(root: str) -> Option<Vec<str>> needs { CompletionSymbols, 
         let .Ok(.Some(path)) = try std.sys.Env.var_strict(key) else { return .None }
         if path.len() > 1024 || !path.starts_with("/") || path != std.path.normalize(path) ||
             path == root || path.starts_with("$root/") || root.starts_with("$path/") ||
-            paths.contains(path) || CompletionSymbols.directory(path, 1) != 1 { return .None }
+            paths.contains(path) { return .None }
+        if CompletionSymbols.directory(path, 1) != 1 {
+            if !app_info || key != "LANDO_USER_DATA_ROOT" ||
+                CompletionSymbols.directory(path, 0) != 1 ||
+                CompletionSymbols.directory("$path/plugins", 1) != 1 { return .None }
+        }
         paths.push(path.clone())
     }
     .Some(paths)
 }
 
 @derive(Eq)
-priv struct DestroySource { identity: str, text: str }
+struct DestroySource { identity: str, text: str, device: u64, inode: u64 }
 
-priv fn read_destroy_source(root: str) -> Option<DestroySource> needs { CompletionSymbols } {
+priv fn source_word(bytes: [u8], offset: u64) -> u64 {
+    let word = 0u64
+    for i in 0..8 { word = word * 256 + bytes[offset + 7 - i].to_u64() }
+    word
+}
+
+fn read_destroy_source(root: str) -> Option<DestroySource> needs { CompletionSymbols } {
     let bytes = [0u8; 8232]
     let size = CompletionSymbols.source(root, mut bytes)
     if size <= 40 || size > bytes.len() { return .None }
     let .Ok(text) = try std.bytes.to_str(bytes[40..size]) else { return .None }
-    .Some(DestroySource { identity: std.enc.hex_str(bytes[..40]), text })
+    .Some(DestroySource { identity: std.enc.hex_str(bytes[..40]), text,
+        device: source_word(bytes, 8), inode: source_word(bytes, 16) })
 }
 
-priv fn static_destroy_source(source: str) -> bool {
+struct StaticPreviewApp { name: str, services: Vec<str> }
+
+fn static_preview_app(source: str) -> Option<StaticPreviewApp> {
     let doc = config.document()
-    let .Ok(root) = try config.parse(mut doc, ".lando.yml", "canonical", source) else { return false }
-    if doc.nodes[root].kind != .Object || doc.nodes[root].keys.len() != 2 { return false }
-    let .Some(name) = doc.get(root, "name") else { return false }
-    let .Some(services) = doc.get(root, "services") else { return false }
+    let .Ok(root) = try config.parse(mut doc, ".lando.yml", "canonical", source) else { return .None }
+    if doc.nodes[root].kind != .Object || doc.nodes[root].keys.len() != 2 { return .None }
+    let .Some(name) = doc.get(root, "name") else { return .None }
+    let .Some(services) = doc.get(root, "services") else { return .None }
     if doc.nodes[name].kind != .String || !static_slug(doc.nodes[name].text) ||
-        doc.nodes[services].kind != .Object || doc.nodes[services].keys.is_empty() { return false }
-    for node in doc.nodes { if !node.directive.is_empty() { return false } }
+        doc.nodes[services].kind != .Object || doc.nodes[services].keys.is_empty() { return .None }
+    for node in doc.nodes { if !node.directive.is_empty() { return .None } }
     for service in doc.nodes[services].children {
-        if doc.nodes[service].kind != .Object || doc.nodes[service].keys != ["type"] { return false }
-        let .Some(kind) = doc.get(service, "type") else { return false }
-        if doc.nodes[kind].kind != .String { return false }
-        for part in doc.nodes[kind].text.split(":") { if !view_atom(part) { return false } }
+        if doc.nodes[service].kind != .Object || doc.nodes[service].keys != ["type"] { return .None }
+        let .Some(kind) = doc.get(service, "type") else { return .None }
+        if doc.nodes[kind].kind != .String { return .None }
+        for part in doc.nodes[kind].text.split(":") { if !view_atom(part) { return .None } }
     }
-    (try config.decode(mut doc, root)).is_ok()
+    if (try config.decode(mut doc, root)).is_err() { return .None }
+    .Some(StaticPreviewApp { name: doc.nodes[name].text.clone(), services: doc.nodes[services].keys.clone() })
 }
 
 fn destroy_preview() -> support.Response needs { CompletionSymbols, std.sys.Env, std.sys.Fs } {
@@ -70,9 +85,9 @@ fn destroy_preview() -> support.Response needs { CompletionSymbols, std.sys.Env,
         let part = components[i]
         if !view_atom(part) || ui.secret_field(part) { return refusal }
     }
-    let .Some(paths) = preview_roots(root) else { return refusal }
+    let .Some(paths) = preview_roots(root, false) else { return refusal }
     let .Some(source) = read_destroy_source(root) else { return refusal }
-    if !static_destroy_source(source.text) || preview_roots(root) != .Some(paths) ||
+    if static_preview_app(source.text).is_none() || preview_roots(root, false) != .Some(paths) ||
         read_destroy_source(root) != .Some(source) { return refusal }
 
     // Empty installation roots leave only bundled providers and no records.

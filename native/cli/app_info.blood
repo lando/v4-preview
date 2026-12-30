@@ -1,0 +1,92 @@
+namespace lando
+
+fn app_info_args(args: Vec<str>) -> bool {
+    args == ["app:info", "--format=json"] || args == ["info", "--format=json"]
+}
+
+priv fn info_provider_failure(id: str, message: str) -> support.Response {
+    let provider = std.json.encode(id)
+    let safe = std.json.encode(message)
+    let error = "{\"_tag\":\"ProviderUnavailableError\",\"message\":$safe,\"remediation\":\"Run lando doctor to check the selected runtime.\",\"providerId\":$provider,\"operation\":\"capabilities\"}"
+    support.Response { text: support.envelope("app:info", false, error), status: 1 }
+}
+
+priv fn info_observation(source: DestroySource, origin: ProviderSource) -> Option<HostObservation>
+    needs { DoctorHost } {
+    let ids = [0u64; 2]
+    if DoctorHost.check(mut ids) != 1 || ids[0] != source.device || ids[1] != source.inode {
+        return .None
+    }
+    .Some(HostObservation {
+        root: HostRoot { loan: 1, device: ids[0], inode: ids[1] },
+        selection: HostSelection { provider: "docker", source: origin },
+        registry_provider: "docker",
+        registry: .ReadEndpoint(1),
+    })
+}
+
+fn app_info() -> support.Response needs { CompletionSymbols, DoctorHost, std.sys.Env, std.sys.Fs, provider.Transport } {
+    let refused = unsupported(Invocation { command: "app:info", format: "json" })
+    let started = DoctorHost.monotonic()
+    if started == 0 { return refused }
+    let .Ok(root) = try std.sys.Fs.resolve(".") else { return refused }
+    let .Some(roots) = preview_roots(root, true) else { return refused }
+    let .Some(source) = read_destroy_source(root) else { return refused }
+    // The admitted shape consists solely of a literal name and service types.
+    // It grants no named env, secret, host bind, plugin or hook access.
+    let .Some(app) = static_preview_app(source.text) else { return refused }
+    for service in app.services { if !view_atom(service) { return refused } }
+    let .Ok(env) = try std.sys.Env.var_strict("LANDO_PROVIDER") else { return refused }
+    let env_input: selection.Input = if env is .Some(id) { .Value(id.clone()) } else { .Absent }
+    let inputs = selection.Doctor { flag: .Absent, landofile: .Absent, config: .Absent,
+        invocation: .Absent, environment: .Captured(env_input) }
+    let .Ok(selected) = try selection.resolve(inputs) else { return refused }
+    let id = selected.providerId
+    if id != "docker" && id != "podman" && id != "lando" { return refused }
+    if preview_roots(root, true) != .Some(roots.clone()) || read_destroy_source(root) != .Some(source.clone()) { return refused }
+    if id != "docker" {
+        return info_provider_failure(id, "Native app status cannot observe the selected provider.")
+    }
+
+    let unavailable = info_provider_failure("docker", "No admitted Docker endpoint is available for app status.")
+    let .Ok(.Some(runtime)) = try std.sys.Env.var_strict("XDG_RUNTIME_DIR") else { return unavailable }
+    if runtime != std.path.normalize(runtime) || runtime == root || runtime.starts_with("$root/") {
+        return unavailable
+    }
+    let data = roots[1]
+    let data_present = CompletionSymbols.directory(data, 0)
+    let .Ok(parent) = try std.path.parent(data) else { return refused }
+    let .Ok(canonical) = try std.sys.Fs.resolve(parent) else { return refused }
+    if parent != canonical { return refused }
+    let buffer = [0u8; 108]
+    let size = DoctorHost.app_open(runtime, mut buffer)
+    if size == 0 || size > buffer.len() { return unavailable }
+    defer DoctorHost.close()
+    let origin: ProviderSource = if selected.source == .Env { .Env } else { .Default }
+    let .Some(first) = info_observation(source, origin) else { return unavailable }
+    if preview_roots(root, true) != .Some(roots.clone()) || read_destroy_source(root) != .Some(source.clone()) { return refused }
+    let .Some(last) = info_observation(source, origin) else { return unavailable }
+    let now = DoctorHost.monotonic()
+    let .Ok(context) = try bind_host_read(first, last, started, now, 5000) else { return unavailable }
+    let .Ok(remaining) = try host_read_remaining(context, last, now) else { return unavailable }
+    let .Ok(socket) = try std.bytes.to_str(buffer[..size]) else { return unavailable }
+    let engine = provider.Engine { backend: .Docker, socket }
+    let scope = provider.AppScope { app: app.name.clone(), project_root: root.clone(),
+        data_root: .Some(data.clone()), binding: .ObserveSelected }
+    let observed = try provider.observe_docker_app(engine, scope, .None, remaining)
+    if preview_roots(root, true) != .Some(roots.clone()) || read_destroy_source(root) != .Some(source.clone()) {
+        return refused
+    }
+    if CompletionSymbols.directory(data, 0) != data_present { return unavailable }
+    let .Some(current) = info_observation(source, origin) else { return unavailable }
+    if (try host_read_remaining(context, current, DoctorHost.monotonic())).is_err() { return unavailable }
+    let .Ok(observation) = observed else {
+        return info_provider_failure("docker", "The selected Docker app inventory could not be verified.")
+    }
+    if !(observation.source is .SelectedEndpoint) { return unavailable }
+    let .Listed(rows) = observation.result else { return unavailable }
+    for row in rows { if !app.services.contains(row.service) { return unavailable } }
+    let services = std.json.encode(rows)
+    let body = "{\"providerId\":\"docker\",\"observationSource\":\"selected-endpoint\",\"services\":$services}"
+    support.line(support.envelope("app:info", true, body))
+}
