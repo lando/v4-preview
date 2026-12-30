@@ -781,6 +781,25 @@ def main():
             finally:
                 engine.close()
 
+    for mapping, expected_namespace in (("userns-keep-id", "keep-id:uid=1801,gid=1802"), ("image-renumber", None)):
+        with tempfile.TemporaryDirectory(dir="/tmp") as root:
+            plan = load_plan(root)
+            service = plan["services"]["web"]
+            plan["provider"] = service["provider"] = "docker"
+            service["projectUser"] = {"name": "project", "uid": 1801, "gid": 1802}
+            service["processUser"] = {"source": "project-user", "user": "1801:1802"}
+            service["extensions"]["@lando/core/project-user-mapping"] = mapping
+            engine = FakeEngine(plan, "docker")
+            try:
+                result = run_apply(probe, plan, engine, docker=True)
+                creates = [json.loads(body) for method, path, body in engine.requests
+                           if method == "POST" and "/containers/create?" in path]
+                check(f"Docker lowers the planned {mapping} project user",
+                      result.returncode == 0 and len(creates) == 1 and creates[0]["User"] == "1801:1802" and
+                      creates[0]["HostConfig"].get("UsernsMode") == expected_namespace, result.stderr.strip())
+            finally:
+                engine.close()
+
     # 2. object app-step form runs and unsupported form fails before any request
     plan = load_plan(app_root)
     plan["services"]["web"]["extensions"]["@lando/core/service-features"] = {"buildSteps": [{
