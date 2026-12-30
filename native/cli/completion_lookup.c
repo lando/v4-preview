@@ -320,12 +320,15 @@ static enum Slot cache_slot(const uint8_t *cache, size_t len, const char *bucket
     struct stat before, after;
     enum Slot state = CONFLICT;
     if (!fstat(file, &before) && S_ISREG(before.st_mode) && before.st_uid == geteuid() &&
-        before.st_nlink == 1 && (before.st_mode & 07777) == 0600 && before.st_size == (off_t)size) {
-        uint8_t *data = malloc(size);
-        if (data && lando_read_pin(file, data, size, &before) && !memcmp(data, body, size) &&
-            !fstatat(dir, "commands.bin", &after, AT_SYMLINK_NOFOLLOW) &&
-            lando_equal(&before, &after)) state = CURRENT;
-        free(data);
+        before.st_nlink == 1 && !(before.st_mode & 022)) {
+        if ((before.st_mode & 07777) == 0600 && before.st_size == (off_t)size) {
+            uint8_t *data = malloc(size);
+            if (data && lando_read_pin(file, data, size, &before) && !memcmp(data, body, size) &&
+                !fstatat(dir, "commands.bin", &after, AT_SYMLINK_NOFOLLOW) &&
+                lando_equal(&before, &after)) state = CURRENT;
+            free(data);
+        }
+        if (state != CURRENT && writing) state = MISSING;
     }
     close(file);
     close(dir);
@@ -352,8 +355,17 @@ static int create_slot(const uint8_t *cache, size_t len, const char *bucket,
         dirs[existing] = deepest = next;
     }
     struct stat st;
-    if (existing == 3 &&
-        (!fstatat(deepest, "commands.bin", &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)) goto done;
+    int replace = 0;
+    if (existing == 3) {
+        if (fstatat(deepest, "commands.bin", &st, AT_SYMLINK_NOFOLLOW)) {
+            if (errno != ENOENT) goto done;
+        } else if (!S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1 ||
+                   (st.st_mode & 022)) {
+            goto done;
+        } else {
+            replace = 1;
+        }
+    }
     if (!source_matches(root, root_len, source, size, identity, modified, check)) goto done;
 
     // Keep bytes unnamed until the final no-replace publication. The procfs
@@ -388,6 +400,7 @@ static int create_slot(const uint8_t *cache, size_t len, const char *bucket,
     if (!same || !source_matches(root, root_len, source, size, identity, modified, check)) goto done;
     char fd[24];
     snprintf(fd, sizeof(fd), "%d", file);
+    if (replace && unlinkat(deepest, "commands.bin", 0) && errno != ENOENT) goto done;
     ok = !linkat(proc, fd, deepest, "commands.bin", AT_SYMLINK_FOLLOW);
 done:
     free(check);

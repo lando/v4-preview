@@ -77,7 +77,7 @@ def main():
         if decode.returncode:
             raise SystemExit(f"reference decode refused native bytes: {decode.stderr.decode()}")
 
-        expected.write_bytes(b"{}")
+        tooling.write_bytes(b"{}")
         code, out, err = complete(binary, app, env, ["1", "lando", "lin"])
         if code or err or out != b"lando-completion 1 none\n":
             raise SystemExit(f"corrupt complete: {code} {out!r} {err!r}")
