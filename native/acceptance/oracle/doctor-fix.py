@@ -69,6 +69,12 @@ def run(binary: Path, home: Path, form: str, answer: bytes | None, prefix: list[
     return child.wait(), out.decode(), seen.decode()
 
 
+def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    keys = [key for key, _ in pairs]
+    assert len(keys) == len(set(keys)), f"A JSON object repeats a key: {keys}"
+    return dict(pairs)
+
+
 def normal(text: str, home: Path) -> str:
     text = text.replace(str(home), "HOME")
     text = re.sub(r"4\.0\.0-dev\+\w+", "VERSION", text)
@@ -78,7 +84,7 @@ def normal(text: str, home: Path) -> str:
     lines = []
     for line in text.splitlines():
         try:
-            line = json.dumps(json.loads(line), indent=1, sort_keys=True)
+            line = json.dumps(json.loads(line, object_pairs_hook=unique), indent=1, sort_keys=True)
         except ValueError:
             pass
         lines.append(line)

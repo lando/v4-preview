@@ -92,6 +92,8 @@ def main() -> int:
     refuse, calls = engine / "refuse-install", engine / "sudo-calls"
     env = {"HOME": str(engine), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "C.UTF-8", "TERM": "dumb",
            "USER": os.environ["NAME"], "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}", "LANDO_CONFIG__TELEMETRY__ENABLED": "false"}
+    if os.environ.get("DOCTOR_WSL"):
+        env |= {"WSL_DISTRO_NAME": "Ubuntu", "WSL_INTEROP": "/run/WSL/1_interop"}
 
     def lando(*argv: str) -> None:
         done = subprocess.run([reference, *argv, "--format=json"], cwd=engine, env=env, stdin=subprocess.DEVNULL,
@@ -103,8 +105,20 @@ def main() -> int:
         ports.unlink(missing_ok=True)
         subprocess.run([*BECOME.split(), "sh", "-c", CLEAR], stderr=subprocess.DEVNULL, check=True)
 
-    def observe(binary: Path, form: str, answer: bytes | None) -> list[str]:
+    helper: dict[Path, str] = {}
+    peer = engine / "second-install"
+
+    def install_for_peer() -> None:
+        """Put the helper that the "yes" case installed back, owned by another installation."""
+        for path, text in helper.items():
+            text = text.replace(str(engine / ".local/share/lando"), str(peer))
+            subprocess.run([*BECOME.split(), "sh", "-c", 'cat > "$0" && chmod 644 "$0"', str(path)], input=text, text=True, check=True)
+        subprocess.run([*BECOME.split(), "/usr/bin/systemctl", "start", "lando-proxy-http.socket", "lando-proxy-https.socket"], check=True)
+
+    def observe(binary: Path, form: str, label: str, answer: bytes | None) -> list[str]:
         reset()
+        if label.startswith("peer"):
+            install_for_peer()
         seen = []
         for turn in ("first", "second"):
             calls.unlink(missing_ok=True)
@@ -116,16 +130,35 @@ def main() -> int:
                 seen.append(json.dumps(record, indent=1, sort_keys=True))
             for unit in sorted(UNITS.glob("lando-proxy-*")):
                 seen += [f"-- {unit.name}", unit.read_text().replace(str(engine), "HOME")]
+        if label == "yes":
+            helper.update({path: path.read_text() for path in (*UNITS.glob("lando-proxy-*"), *Path("/etc/polkit-1/rules.d").glob("*lando*"))})
         return "\n".join(seen).splitlines()
+
+    def report(binary: Path, form: str) -> list[str]:
+        """The whole report, with the engine running and no default route to a Windows host."""
+        done = subprocess.run([binary, "doctor", f"--format={form}"], cwd=engine, env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=200)
+        return "\n".join([f"exit {done.returncode}", fix.normal(done.stdout, engine), "-- err", fix.normal(done.stderr, engine)]).splitlines()
 
     failed = 0
     try:
         config.write_text("defaultProvider: lando\n")
         lando("global:start")
         for form in ("text", "json"):
-            for label, answer in (("no", b"n"), ("yes", b"y"), ("yes-install-fails", b"y"), ("no-terminal", None)):
+            want, got = (report(binary, form) for binary in (reference, native))
+            failed += want != got
+            print(f"report {form}: {'equal' if want == got else 'DIFFERENT'}", flush=True)
+            if want != got:
+                print("\n".join(difflib.unified_diff(want, got, "reference", "native", lineterm="", n=2)), flush=True)
+        for form in ("text", "json"):
+            for label, answer in (("no", b"n"), ("yes", b"y"), ("yes-install-fails", b"y"), ("no-terminal", None),
+                                  ("peer", b"y"), ("peer-removed", b"y"), ("peer-removed-declined", b"n")):
                 (refuse.touch if label.endswith("fails") else lambda: refuse.unlink(missing_ok=True))()
-                want, got = (observe(binary, form, answer) for binary in (reference, native))
+                if label == "peer":
+                    peer.mkdir(exist_ok=True)
+                elif peer.exists():
+                    peer.rmdir()
+                want, got = (observe(binary, form, label, answer) for binary in (reference, native))
                 same = want == got
                 if label == "yes" and '"helperInstalled": true' not in "\n".join(want):
                     same = False
@@ -139,6 +172,8 @@ def main() -> int:
     finally:
         refuse.unlink(missing_ok=True)
         calls.unlink(missing_ok=True)
+        if peer.exists():
+            peer.rmdir()
         try:
             reset()
             lando("poweroff")

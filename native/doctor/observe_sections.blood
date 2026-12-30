@@ -371,10 +371,19 @@ pub fn observe_mcp() -> McpFacts {
     }
 }
 
-pub fn observe_debugger(config_tree: state.Json, host: state.Host, options: DoctorOptions) -> SectionResult {
+pub fn observe_debugger(config_tree: state.Json, host: state.Host, budget_ms: u64) -> SectionResult
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let platform = host_platform_name(host)
     let configured = config_str(config_tree, ["debugger", "host"].to_vec())
-    if debugger_host_finding(DebuggerFacts { fix: options.fix, platform: platform.clone(), configured_host: configured }) is .Some(finding) {
+    let windows: Option<WindowsHost> = if debugger_needs_windows(platform, configured) {
+        // `wslinfo` itself gets two seconds; a smaller section budget ends the search first.
+        let left = std.num.min(3_000u64, budget_ms - 100)
+        .Some(match try router.windows_debugger_host(std.num.min(2_000u64, left)) {
+            .Ok(address) => WindowsHost.Found(address.clone()),
+            .Err(miss) => if left < 2_000 && miss.reason == "wslinfo-failed" { WindowsHost.TimedOut } else { WindowsHost.Missing(miss.clone()) },
+        })
+    } else { .None }
+    if debugger_host_finding(DebuggerFacts { platform: platform.clone(), configured_host: configured, windows }) is .Some(finding) {
         return SectionResult { findings: [at("debugger-host", finding)], skipped: [] }
     }
     SectionResult {

@@ -886,6 +886,8 @@ pub struct Lando3LeftoversFacts {
     pub provider_id: str = ""
     pub project: str = ""
     pub resources: Option<provider_runtime.LegacyInventory> = .None
+    /// Why the engine could not be asked.
+    pub failure: Option<ProviderFailure> = .None
 }
 
 pub fn lando3_leftovers_check(facts: Lando3LeftoversFacts) -> Finding {
@@ -903,6 +905,14 @@ pub fn lando3_leftovers_check(facts: Lando3LeftoversFacts) -> Finding {
     if facts.provider_id != "docker" && facts.provider_id != "podman" {
         let finding = pass_check("lando3-leftovers", [kv("reason", "unsupported-provider")])
         return with_contributor(with_runtime_status(finding, "skipped"), "lando3-leftovers")
+    }
+    if facts.failure is .Some(failure) {
+        // Volumes and containers are asked for separately, and each reports why it could not be.
+        let safe = ui.redactor([])
+        let reason = safe.text("${failure.tag}: ${failure.message}")
+        let finding = pass_check_with_solutions("lando3-leftovers", [kv("project", safe.text(facts.project)), kv("providerId", facts.provider_id),
+            kv("reason", "$reason; $reason")], [manual_cmd("Re-run `lando doctor` when the provider is reachable.", "lando doctor")])
+        return with_contributor(with_runtime_status(finding, "unverified"), "lando3-leftovers")
     }
     let .Some(resources) = facts.resources else {
         let finding = pass_check("lando3-leftovers", [kv("reason", "no-inspector")])

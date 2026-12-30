@@ -21,8 +21,12 @@ chmod 700 "$out/bin/sudo"
 run() {
     env -i HOME="$lab" PATH="$out/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
         XDG_RUNTIME_DIR="/run/user/$(id -u)" LANDO_CONFIG__TELEMETRY__ENABLED=false \
-        TERM=dumb LANG=C.UTF-8 "${extra_env[@]}" "$@"
+        TERM=dumb LANG=C.UTF-8 "${wsl[@]}" "${extra_env[@]}" "$@"
 }
+
+# DOCTOR_WSL=1 runs both programs as inside WSL.
+wsl=()
+[[ -z ${DOCTOR_WSL:-} ]] || wsl=(WSL_DISTRO_NAME=Ubuntu WSL_INTEROP=/run/WSL/1_interop)
 
 extra_env=()
 close_engine() {
@@ -107,12 +111,21 @@ import sys
 from pathlib import Path
 
 root, state = Path(sys.argv[1]), sys.argv[2]
+def unique(pairs):
+    keys = [key for key, _ in pairs]
+    if len(keys) != len(set(keys)):
+        sys.exit(f"{state}: a JSON object repeats a key: {keys}")
+    return dict(pairs)
+
 def load(name):
-    report = json.loads((root / f"{state}-{name}.json").read_text())
+    report = json.loads((root / f"{state}-{name}.json").read_text(), object_pairs_hook=unique)
     checks = report["result"]["checks"]
+    ids = [row["id"] for row in checks]
+    if len(ids) != len(set(ids)):
+        sys.exit(f"{state}: {name} repeats a check id")
     return (
         (root / f"{state}-{name}.json.exit").read_text().strip(),
-        {row["id"]: (row["status"], row["context"]) for row in checks},
+        {row["id"]: row for row in checks},
         report["result"]["skipped"],
     )
 
