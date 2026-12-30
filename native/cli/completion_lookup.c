@@ -475,21 +475,22 @@ uint64_t lando_static_cache_create(const uint8_t *cache, size_t len,
 }
 
 #ifdef LANDO_HANDLES
-// List only the proven directory. Its only possible entry is the next
-// component of the provider record path. Never descend into other state.
-static int start_state_directory(int pin, const char *next, int present) {
+// List only the pinned directory. Admit the next receipt component and,
+// at the provider root, the separately checked empty locks directory.
+static int start_state_directory(int pin, const char *next, int present, int locks) {
     int fd = openat(pin, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOATIME);
     if (fd < 0) return 0;
     DIR *dir = fdopendir(fd);
     if (!dir) { close(fd); return 0; }
-    int seen = 0, ok = 0;
+    int seen = 0, seen_locks = 0, ok = 0;
     for (;;) {
         errno = 0;
         struct dirent *entry = readdir(dir);
-        if (!entry) { ok = !errno && seen == present; break; }
+        if (!entry) { ok = !errno && seen == present && seen_locks == locks; break; }
         if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
-        if (!present || seen || strcmp(entry->d_name, next)) break;
-        seen = 1;
+        if (present && !seen && !strcmp(entry->d_name, next)) seen = 1;
+        else if (locks && !seen_locks && !strcmp(entry->d_name, "locks")) seen_locks = 1;
+        else break;
     }
     return !closedir(dir) && ok;
 }
@@ -499,6 +500,15 @@ static int start_state_equal(const struct stat *before, const struct stat *after
            before->st_uid == after->st_uid && before->st_gid == after->st_gid &&
            before->st_nlink == after->st_nlink;
 }
+
+enum { START_STATE_LEVELS = 6, START_STATE_STAMP_FIELDS = 10 };
+
+static void start_state_stamp(uint64_t *out, const struct stat *st) {
+    const uint64_t fields[START_STATE_STAMP_FIELDS] = {st->st_dev, st->st_ino, st->st_size, st->st_uid,
+        st->st_mode, st->st_nlink, st->st_ctim.tv_sec, st->st_ctim.tv_nsec,
+        st->st_mtim.tv_sec, st->st_mtim.tv_nsec};
+    memcpy(out, fields, sizeof(fields));
+}
 #endif
 
 // One observation of the isolated Podman record chain. On failure no bytes
@@ -507,8 +517,9 @@ static int start_state_equal(const struct stat *before, const struct stat *after
 uint64_t lando_start_state_v1(const uint8_t *path, size_t len, uint8_t *identity,
                               size_t identity_len, uint8_t *body, size_t capacity) {
 #ifdef LANDO_HANDLES
-    enum { LEVELS = 6, FIELDS = 10 };
-    if (!path || !identity || identity_len != LEVELS * FIELDS * sizeof(uint64_t) ||
+    enum { LEVELS = START_STATE_LEVELS };
+    uint64_t stamp[LEVELS+1][START_STATE_STAMP_FIELDS] = {{0}};
+    if (!path || !identity || identity_len != sizeof(stamp) ||
         !body || !capacity || len < 3 || len > 4095 || path[0] != '/' ||
         path[len-1] == '/' || memchr(path, 0, len)) return 0;
     char relative[4096];
@@ -519,16 +530,25 @@ uint64_t lando_start_state_v1(const uint8_t *path, size_t len, uint8_t *identity
     *leaf++ = 0;
     const char *names[LEVELS] = {NULL, leaf, "plugin-state", "@lando", "provider-podman", "applied-plans.json"};
     int pins[LEVELS] = {-1, -1, -1, -1, -1, -1};
-    struct stat states[LEVELS], current;
-    uint64_t stamp[LEVELS][FIELDS] = {{0}}, result = 0;
-    int count = 0, fresh_parent = -1;
+    struct stat states[LEVELS], current, locks_state;
+    uint64_t result = 0;
+    int count = 0, fresh_parent = -1, locks = -1;
     pins[0] = walk((const uint8_t *)relative, strlen(relative), 0);
     if (pins[0] < 0 || fstat(pins[0], &states[0])) goto done;
     count = 1;
     for (int i = 1; i < LEVELS; i++) {
         pins[i] = lando_pin(pins[i-1], names[i]);
         if (pins[i] < 0 && errno != ENOENT) goto done;
-        if (i > 1 && !start_state_directory(pins[i-1], names[i], pins[i] >= 0)) goto done;
+        if (i == LEVELS-1 && pins[i] >= 0) {
+            // The completed plugin operation lock leaves an empty locks
+            // directory. A lock entry or uncertain observation refuses.
+            locks = lando_pin(pins[i-1], "locks");
+            if (locks < 0 && errno != ENOENT) goto done;
+            if (locks >= 0 && (fstat(locks, &locks_state) || !S_ISDIR(locks_state.st_mode) ||
+                locks_state.st_uid != geteuid() || (locks_state.st_mode & 07777) != 0700 ||
+                !start_state_directory(locks, NULL, 0, 0))) goto done;
+        }
+        if (i > 1 && !start_state_directory(pins[i-1], names[i], pins[i] >= 0, locks >= 0)) goto done;
         if (pins[i] < 0) break;
         if (fstat(pins[i], &states[i]) || states[i].st_uid != geteuid()) goto done;
         mode_t mode = states[i].st_mode;
@@ -546,19 +566,22 @@ uint64_t lando_start_state_v1(const uint8_t *path, size_t len, uint8_t *identity
         !start_state_equal(&states[0], &current)) goto done;
     if (count < LEVELS &&
         (!fstatat(pins[count-1], names[count], &current, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)) goto done;
+    if (locks >= 0) {
+        if (fstat(locks, &current) || !start_state_equal(&locks_state, &current) ||
+            fstatat(pins[LEVELS-2], "locks", &current, AT_SYMLINK_NOFOLLOW) ||
+            !start_state_equal(&locks_state, &current)) goto done;
+        start_state_stamp(stamp[LEVELS], &locks_state);
+    }
     for (int i = count-1; i >= 0; i--) {
         if (fstat(pins[i], &current) || !start_state_equal(&states[i], &current)) goto done;
         if (i > 0 && (fstatat(pins[i-1], names[i], &current, AT_SYMLINK_NOFOLLOW) ||
             !start_state_equal(&states[i], &current))) goto done;
-        const struct stat *st = &states[i];
-        const uint64_t fields[FIELDS] = {st->st_dev, st->st_ino, st->st_size, st->st_uid,
-            st->st_mode, st->st_nlink, st->st_ctim.tv_sec, st->st_ctim.tv_nsec,
-            st->st_mtim.tv_sec, st->st_mtim.tv_nsec};
-        memcpy(stamp[i], fields, sizeof(fields));
+        start_state_stamp(stamp[i], &states[i]);
     }
     memcpy(identity, stamp, sizeof(stamp));
     result = count == 1 ? 1 : count < LEVELS ? 2 : 2 + (uint64_t)states[LEVELS-1].st_size;
 done:
+    if (locks >= 0) close(locks);
     if (fresh_parent >= 0) close(fresh_parent);
     for (int i = 0; i < LEVELS; i++) if (pins[i] >= 0) close(pins[i]);
     return result;

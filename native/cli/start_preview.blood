@@ -174,7 +174,19 @@ priv fn start_preview_bind(text: str, service: str, location: StartLocation) -> 
         read_only: parts[2] == "ro", sibling_identity: .Some(identity) })
 }
 
-priv struct StartPreview { name: str, exposure: Option<StartExposure> }
+priv struct StartPreview {
+    name: str,
+    exposure: Option<StartExposure>,
+    stock: Option<StockStartTarget>,
+}
+
+priv fn start_stock_target(shape: StartPreview, root: str) -> Option<StockStartTarget> needs { CompletionSymbols } {
+    let .Some(target) = shape.stock else { return .None }
+    // An existing node_modules of any kind can change the shadow-store
+    // decision. The source capture already excludes package.json and .yarnrc.yml.
+    if !start_preview_absent("$root/node_modules", root) { return .None }
+    .Some(target.clone())
+}
 
 priv fn start_preview_shape(doc: config.Document, item: u64, location: StartLocation) -> Option<StartPreview> needs { CompletionSymbols, std.sys.Fs } {
     if doc.nodes.len() > 256 || doc.nodes[item].kind != .Object || doc.nodes[item].keys.len() != 2 { return .None }
@@ -185,12 +197,17 @@ priv fn start_preview_shape(doc: config.Document, item: u64, location: StartLoca
     let services = doc.nodes[group]
     if services.kind != .Object || services.keys.is_empty() || services.keys.len() > 8 { return .None }
     let exposure: Option<StartExposure> = .None
+    let stock: Option<StockStartTarget> = .None
     for i in 0..services.keys.len() {
         let service = services.keys[i]
         let spec = services.children[i]
         if !start_preview_slug(service) || doc.nodes[spec].kind != .Object { return .None }
         let type_id = lint_field(doc, spec, "type")
         if type_id != "node:22" && type_id != "node:24" && type_id != "node:26" { return .None }
+        if services.keys.len() == 1 && doc.nodes[spec].keys.len() == 1 {
+            stock = .Some(StockStartTarget { root: location.root.clone(), name: name.clone(),
+                service: service.clone(), node_type: type_id.clone() })
+        }
         for key in doc.nodes[spec].keys {
             if key == "type" { continue }
             let .Some(field) = doc.get(spec, key) else { return .None }
@@ -224,7 +241,7 @@ priv fn start_preview_shape(doc: config.Document, item: u64, location: StartLoca
     // service with the relevant field and without additional dependencies.
     if exposure.is_some() && (services.keys.len() != 1 ||
         doc.nodes[services.children[0]].keys.len() != 2) { return .None }
-    .Some(StartPreview { name, exposure })
+    .Some(StartPreview { name, exposure, stock })
 }
 
 priv fn start_preview_frame(payload: str, ok: bool) -> support.Response {
@@ -308,16 +325,17 @@ fn start_preview() -> support.Response needs { EnvironmentNames, CompletionSymbo
     let .Ok(desired) = try app.fromStrict(source.text) else { return unsupported(inv) }
     let ordered: Option<app.StartOrder> = try desired.startOrder()
     let .Some(order) = ordered else { return unsupported(inv) }
-    let .Some(recorded) = start_state(data_root) else { return unsupported(inv) }
-    let rows = Vec.new<str>()
-    for name in order.declaration { rows.push("{\"service\":${std.json.encode(name)},\"action\":\"unknown\"}") }
-    let app = std.json.encode(shape.name)
-    let note = "The container runtime is not running, and the preview does not start it. Lando did not read any container or image."
+    let endpoint = "${offline.runtime}/podman/podman.sock"
+    let .Some(recorded) = start_state(data_root, start_stock_target(shape, location.root), endpoint) else { return unsupported(inv) }
     // Compare complete bounded observations again before reporting. This
     // detects changes between samples, without claiming an atomic snapshot.
     if start_preview_boundary(location) != .Some(boundary) ||
         start_preview_capture(location.root) != .Some(source) ||
         start_preview_offline(names) != .Some(offline) ||
-        start_state(data_root) != .Some(recorded) { return unsupported(inv) }
+        start_state(data_root, start_stock_target(shape, location.root), endpoint) != .Some(recorded) { return unsupported(inv) }
+    let rows = Vec.new<str>()
+    for name in order.declaration { rows.push("{\"service\":${std.json.encode(name)},\"action\":\"unknown\"}") }
+    let app = std.json.encode(shape.name)
+    let note = "The container runtime is not running, and the preview does not start it. Lando did not read any container or image."
     start_preview_frame("{\"dryRun\":true,\"app\":$app,\"operation\":\"start\",\"runtime\":\"unavailable\",\"services\":[${std.text.join(rows, ",")}],\"imageBuilds\":[],\"removed\":[],\"volumesLeftUnused\":[],\"secrets\":[],\"notes\":[{\"code\":\"runtime-not-observed\",\"message\":${std.json.encode(note)}}]}", true)
 }
