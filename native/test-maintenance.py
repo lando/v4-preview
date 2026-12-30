@@ -43,6 +43,14 @@ def sources(home: Path) -> None:
     cache = home / ".cache/lando/sources"
     assert json.loads(command(home, "sources:gc"))["result"]["entries"] == []
     assert not cache.exists()
+    sentinel = home / ".local/share/lando/in-use.lck"
+    sentinel.parent.mkdir(parents=True, exist_ok=True)
+    sentinel.touch(mode=0o600)
+    with sentinel.open() as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        for flags in ((), ("--prune",)):
+            blocked = json.loads(command(home, "sources:gc", *flags, status=1))
+            assert blocked["error"]["_tag"] == "LandoInUseError"
     for age in ("-1", "abc"):
         invalid = command(home, "sources:gc", "--prune", f"--older-than={age}", status=2)
         assert json.loads(invalid)["error"]["_tag"] == "MalformedCliFlagValueError"

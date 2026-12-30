@@ -148,11 +148,15 @@ fn uninstall(paths: state.Paths, input: CommandInput, inv: Invocation) -> suppor
     let plan = UninstallReport { dryRun: dry, refused: !dry && !confirm,
         mode: if input.values("purge") == ["true"] { "purge" } else { "keep-data" } }
     if dry || !confirm { return uninstall_output(uninstall_plan(paths, move plan), inv) }
-    let .Ok(result) = state.with_in_use(paths, .Exclusive, { => uninstall_plan(paths, plan.clone()) }) else {
-        return maintenance_failure(inv, "LandoInUseError", "Cannot uninstall while this installation is in use.",
-            "Close other Lando commands and shells, then retry.")
+    match state.with_in_use(paths, .Exclusive, { => uninstall_plan(paths, plan.clone()) }) {
+        .Ok(result) => uninstall_output(result, inv),
+        .Err(.Busy { .. }) | .Err(.Timeout { .. }) => maintenance_failure(inv, "LandoInUseError",
+            "Cannot uninstall while this installation is in use.", "Close other Lando commands and shells, then retry."),
+        .Err(.Unsafe { .. }) | .Err(.Io { .. }) => maintenance_failure(inv, "LandoInUseError",
+            "Cannot lock this installation.", "Check ownership, permissions, and filesystem support for file locking."),
+        .Err(.Cancelled { .. }) => maintenance_failure(inv, "LandoInUseError",
+            "The installation lock wait was cancelled.", "Retry the command when ready."),
     }
-    uninstall_output(result, inv)
 }
 
 priv fn uninstall_output(report: UninstallReport, inv: Invocation) -> support.Response {

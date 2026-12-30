@@ -33,12 +33,24 @@ fn maintenance(id: str, inv: Invocation) -> support.Response
     if days > 100000 { return malformed_flag(id, "older-than", "invalid_integer", inv) }
     let prune = input.values("prune") == ["true"]
     let store = acquire.Store { user_cache_root: roots.user_cache_root.clone(), user_data_root: roots.user_data_root.clone() }
-    let result = if prune {
-        let .Ok(held) = state.with_in_use(paths, .Shared, { => try acquire.gc(store, days, true) }) else {
-            return maintenance_failure(inv, "LandoInUseError", "Cannot lock this installation.", "Wait for uninstall to finish, then retry.")
-        }
-        held
-    } else { try acquire.gc(store, days, false) }
+    match state.with_in_use(paths, .Shared, { => try acquire.gc(store, days, prune) }) {
+        .Ok(held) => gc_output(held, inv),
+        .Err(.Timeout { .. }) | .Err(.Busy { .. }) => maintenance_failure(inv,
+            "LandoInUseError", "Lando is being uninstalled.", "Wait for uninstall to finish, then try again."),
+        .Err(.Unsafe { .. }) | .Err(.Io { .. }) => {
+            // Like the reference, allow inspection if the sentinel is unavailable.
+            // Never authorize deletion without the installation lock.
+            if prune { return maintenance_failure(inv, "LandoInUseError", "Cannot lock this installation.",
+                "Check ownership, permissions, and filesystem support for file locking.") }
+            gc_output(try acquire.gc(store, days, false), inv)
+        },
+        .Err(.Cancelled { .. }) => maintenance_failure(inv, "LandoInUseError",
+            "The installation lock wait was cancelled.", "Retry the command when ready."),
+    }
+}
+
+priv fn gc_output(result: Result<acquire.GcReport, acquire.Failure>, inv: Invocation) -> support.Response {
+    let id = "meta:sources:gc"
     let .Ok(report) = result else {
         return maintenance_failure(inv, "DataTransferError", "Could not inspect or clean the source cache.",
             "Check cache permissions, records and leases, then rerun lando sources:gc.")
