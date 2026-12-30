@@ -74,7 +74,7 @@ fn docker_current_context(base: str) -> Result<str, Failure> needs { std.sys.Fs 
 }
 
 fn docker_identity(socket: str) -> Result<provider_runtime.EngineIdentity, Failure>
-    needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let runtime = provider_runtime.Runtime { dialect: .Docker, socket: socket.clone() }
     match try provider_runtime.open_engine(move runtime, .None, provider_runtime.CancelToken { deadline_ms: 3000 }) {
         .Ok(checked) => .Ok(checked.identity()),
@@ -99,7 +99,7 @@ fn docker_switch_failure() -> Failure {
 }
 
 pub fn plan_docker_setup(paths: state.Paths, options: SetupOptions, persist: bool) -> Result<DockerSetupPlan, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    needs { std.sys.Fs, std.sys.Env, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     if !(paths.host is .Linux) { return .Err(docker_endpoint_failure()) }
     let socket = selected_docker_socket(state.Env.from_process())?
     let identity = docker_identity(socket)?
@@ -112,7 +112,7 @@ pub fn plan_docker_setup(paths: state.Paths, options: SetupOptions, persist: boo
 }
 
 fn recheck_docker(plan: DockerSetupPlan) -> Result<(), Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    needs { std.sys.Fs, std.sys.Env, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let current = selected_docker_socket(state.Env.from_process())?
     if current != plan.socket || docker_identity(current)?.fingerprint != plan.identity.fingerprint {
         return .Err(unavailable("The selected Docker engine changed while setup was running.", "Rerun `lando setup --provider=docker`."))
@@ -122,7 +122,7 @@ fn recheck_docker(plan: DockerSetupPlan) -> Result<(), Failure>
 }
 
 pub fn apply_docker_setup(plan: DockerSetupPlan) -> Result<ReadyRuntime, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll,
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, engineapi.UnixConnector, std.sys.Net, std.sys.Poll,
         std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
     recheck_docker(plan)?
     ensure_mkcert(plan.paths, plan.arch)?
@@ -134,7 +134,7 @@ pub fn apply_docker_setup(plan: DockerSetupPlan) -> Result<ReadyRuntime, Failure
 }
 
 fn finish_docker_setup(plan: DockerSetupPlan, ca: EnsuredCa) -> Result<ReadyRuntime, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, state.StateHost } {
+    needs { std.sys.Fs, std.sys.Env, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, state.StateHost } {
     recheck_docker(plan)?
     if plan.persist && state.set_config(plan.paths, ["defaultProvider"], "docker").is_err() {
         return .Err(config_failure("Could not record Docker as the default provider.",

@@ -57,7 +57,7 @@ priv struct Discovery {
 }
 
 priv fn ssh_delivery(app: plan.AppPlan, config: OverlayConfig, mut found: Discovery) -> Option<overlays.Delivery>
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Poll }
     fails { overlays.Error } {
     if config.agents is .Unsupported { return .None }
     if config.ssh is .ApprovedHost(explicit) {
@@ -79,7 +79,7 @@ priv fn ssh_delivery(app: plan.AppPlan, config: OverlayConfig, mut found: Discov
 }
 
 priv fn gpg_delivery(config: OverlayConfig, run: str, mut found: Discovery) -> Option<overlays.Gpg>
-    needs { std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll }
+    needs { std.sys.Process, std.os.Libc, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Poll }
     fails { overlays.Error } {
     let .ApprovedHost(explicit) = config.gpg else { return .None }
     let mount: overlays.Delivery = match config.agents {
@@ -114,7 +114,7 @@ priv fn published_proxy(run: str, delivery: ProxyDelivery) -> Option<overlays.Pr
 }
 
 priv fn discover_overlays(app: plan.AppPlan, config: OverlayConfig) -> Discovery
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Poll }
     fails { overlays.Error } {
     let found = Discovery { facts: overlays.Facts { debugger_host: debugger_host(app, config.debugger_host)? } }
     if app.id == "global" { return found }
@@ -145,7 +145,7 @@ priv fn discover_overlays(app: plan.AppPlan, config: OverlayConfig) -> Discovery
 }
 
 pub layer StartOverlays(config: view OverlayConfig): overlays.Host
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     fn observe(app: plan.AppPlan) -> overlays.Facts fails { overlays.Error } {
         let found = discover_overlays(app, config)?
         if app.id != "global" && (app.services.values_view().any { s => overlays.eligible(s, .Proxy) }) {

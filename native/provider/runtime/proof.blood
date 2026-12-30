@@ -47,6 +47,8 @@ fn owned_volume_generation(owned: OwnedVolume) -> str {
 pub struct PreparedApply {
     priv plan: plan.AppPlanBase
     priv record: plan.AppliedAppPlan
+    priv contexts: Map<str, BuildContext>
+    priv secrets: Option<trust.BuildSecretAccess>
 }
 
 pub struct ApplyOutcome {
