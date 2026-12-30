@@ -4,7 +4,14 @@ import { JsonProjectionError } from "../errors/command.ts";
 import { emitYamlDocument } from "../yaml/document.ts";
 import { YamlEmitError } from "../yaml/error.ts";
 import { toWellFormedUtf16 } from "../yaml/scalar-codec.ts";
-import { type CommandEnvelopeOptions, encodeCommandEnvelope, fallbackEnvelope } from "./envelope.ts";
+import {
+  type CommandEnvelopeOptions,
+  encodeCommandEnvelope,
+  fallbackEnvelope,
+  hasProjectableResult,
+  projectMaskedResult,
+  validateProjectResultKeys,
+} from "./envelope.ts";
 import { projectStreamResultFrame } from "./frames.ts";
 import { commandResultEnvelopePolicy } from "./output-policies.ts";
 import { canonicalRedactedValue } from "./redacted-json.ts";
@@ -98,12 +105,17 @@ const encodeEnvelopeLine = (
   value: typeof CommandResultEnvelope.Encoded,
   options: EncodeCommandResultOptions,
 ): string => {
-  // The envelope policy preserves the declared warnings field and the structure of its entries.
-  const projected = canonicalRedactedValue(
+  // Mask the whole envelope first, then pick any projected keys out of the
+  // masked document; the projection is not masked a second time.
+  validateProjectResultKeys(options, value.result);
+  const masked = canonicalRedactedValue(
     value,
     options.redactor,
     commandResultEnvelopePolicy(options.resultSchema),
-  ) as Pick<CommandResultEnvelope, "warnings">;
+  ) as typeof CommandResultEnvelope.Encoded;
+  const projected = hasProjectableResult(options)
+    ? { ...masked, result: projectMaskedResult(options, masked.result) }
+    : masked;
   const model = finishCommandWarnings(projected, options);
   if (options.format !== "yaml") return JSON.stringify(model);
   const yaml = emitYamlDocument(model);
@@ -120,6 +132,7 @@ export const encodeCommandResult = (
     Effect.catch((error) => {
       if (error instanceof JsonProjectionError) return Effect.fail(error);
       const fallback = fallbackEnvelope(options);
+      const { projectResultKeys: _projectResultKeys, ...fallbackOptions } = options;
       const yamlFailure = (failure: YamlEmitError) => ({
         _tag: "CommandResultEncodeError",
         message: failure.message,
@@ -129,7 +142,7 @@ export const encodeCommandResult = (
         return Effect.succeed(
           encodeEnvelopeLine(
             error instanceof YamlEmitError ? { ...fallback, error: yamlFailure(error) } : fallback,
-            options,
+            fallbackOptions,
           ),
         );
       } catch (fallbackError) {
@@ -144,7 +157,10 @@ export const encodeCommandResult = (
               warnings: [],
               error: yamlFailure(fallbackError),
             },
-            { ...options, omitted: (options.omitted ?? 0) + (options.warnings?.length ?? 0) },
+            {
+              ...fallbackOptions,
+              omitted: (options.omitted ?? 0) + (options.warnings?.length ?? 0),
+            },
           ),
         );
       }
@@ -155,25 +171,55 @@ export const encodeStreamResultFrame = (
   options: EncodeCommandResultOptions,
 ): Effect.Effect<string, JsonProjectionError> =>
   encodeCommandEnvelope(options).pipe(
-    Effect.catch((error) =>
-      error instanceof JsonProjectionError ? Effect.fail(error) : Effect.succeed(fallbackEnvelope(options)),
+    Effect.flatMap((envelope) =>
+      Effect.try({
+        try: () => validateProjectResultKeys(options, envelope.result),
+        catch: (error) => error,
+      }).pipe(Effect.as({ envelope, projectable: hasProjectableResult(options) })),
     ),
-    Effect.flatMap((envelope) => projectStreamResultFrame(envelope, options.redactor, options.resultSchema)),
-    Effect.map((model) => {
-      if (model._tag === "result")
-        return JSON.stringify({ ...model, envelope: finishCommandWarnings(model.envelope, options) });
-      // The terminal encode-error event has no envelope and no frame follows it. Count every
-      // unavailable warning rather than attempting to serialize any part of the failed input again.
-      const { warnings } = finishCommandWarnings(
-        { warnings: [] },
-        {
-          ...options,
-          omitted: (options.omitted ?? 0) + (options.warnings?.length ?? 0),
+    Effect.catch((error) =>
+      error instanceof JsonProjectionError
+        ? Effect.fail(error)
+        : Effect.succeed({ envelope: fallbackEnvelope(options), projectable: false }),
+    ),
+    Effect.flatMap(({ envelope, projectable }) =>
+      // The frame mask runs on the whole envelope; projected keys are picked
+      // out of the masked result afterwards and are not masked a second time.
+      projectStreamResultFrame(envelope, options.redactor, options.resultSchema).pipe(
+        Effect.map((model) => ({ model, projectable })),
+      ),
+    ),
+    Effect.flatMap(({ model, projectable }) =>
+      Effect.try({
+        try: (): string => {
+          if (model._tag === "result") {
+            const envelope = projectable
+              ? { ...model.envelope, result: projectMaskedResult(options, model.envelope.result) }
+              : model.envelope;
+            return JSON.stringify({ ...model, envelope: finishCommandWarnings(envelope, options) });
+          }
+          // The terminal encode-error event has no envelope and no frame follows it. Count every
+          // unavailable warning rather than attempting to serialize any part of the failed input again.
+          const { warnings } = finishCommandWarnings(
+            { warnings: [] },
+            {
+              ...options,
+              omitted: (options.omitted ?? 0) + (options.warnings?.length ?? 0),
+            },
+          );
+          if (model._tag === "event" && warnings.length > 0) {
+            return JSON.stringify({
+              ...model,
+              payload: Object.assign({}, model.payload, { warnings }),
+            });
+          }
+          return JSON.stringify(model);
         },
-      );
-      if (model._tag === "event" && warnings.length > 0) {
-        return JSON.stringify({ ...model, payload: Object.assign({}, model.payload, { warnings }) });
-      }
-      return JSON.stringify(model);
-    }),
+        catch: (error) => error,
+      }).pipe(
+        Effect.catch((error) =>
+          error instanceof JsonProjectionError ? Effect.fail(error) : Effect.die(error),
+        ),
+      ),
+    ),
   );

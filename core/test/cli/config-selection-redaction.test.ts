@@ -7,7 +7,12 @@ import * as FileSystemLayer from "@lando/engine/services/file-system";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
-import { maskedSelections, redactValueWithPolicy, structuralRedaction } from "@lando/sdk/command-result";
+import {
+  encodeCommandResult,
+  maskedSelections,
+  redactValueWithPolicy,
+  structuralRedaction,
+} from "@lando/sdk/command-result";
 import { emitLandofileYaml } from "@lando/sdk/landofile";
 import { formatValidationIssuePath } from "@lando/sdk/schema";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
@@ -586,6 +591,60 @@ test.each(["raw", "merged", "resolved"] as const)(
     });
   },
 );
+
+test("--json= projection shows the same definitions the full envelope shows", async () => {
+  await withRoot(async (root) => {
+    await writeDocument(root, {
+      services: {
+        "auth-token": {
+          type: "compose",
+          image: "nginx:1.27",
+          environment: { DB_PASSWORD: "literalsecret77" },
+        },
+      },
+    });
+    const redaction = makeRedactionService();
+    const projected = async (input: Input, keys: ReadonlyArray<string>) => {
+      const value = await execute(root, redaction, appConfigSpec, input);
+      const redactor = await Effect.runPromise(
+        redaction.forProfile("secrets", { redactionTokens: redactionTokens(appConfigSpec, value) }),
+      );
+      const line = Effect.runSync(
+        encodeCommandResult({
+          command: "app:config",
+          resultSchema: appConfigSpec.resultSchema,
+          outcome: { _tag: "success", value },
+          redactor,
+          projectResultKeys: keys,
+        }),
+      );
+      expect(line).not.toContain("literalsecret77");
+      return JSON.parse(line).result;
+    };
+    const definition = {
+      type: "compose",
+      image: "nginx:1.27",
+      environment: { DB_PASSWORD: "[redacted]" },
+    };
+    expect(await projected({ flags: { source: "merged" } }, ["landofile"])).toMatchObject({
+      landofile: { services: { "auth-token": definition } },
+    });
+    const raw = await projected({ flags: { source: "raw" } }, ["layers"]);
+    expect(layerDocument(raw.layers)).toMatchObject({
+      services: { "auth-token": definition },
+    });
+    expect(await projected({ args: { subcommand: "get", key: "services" }, flags: {} }, ["value"])).toEqual({
+      value: { "auth-token": definition },
+    });
+    expect(
+      await projected({ flags: { source: "merged" } }, [
+        "landofile.services.auth-token.environment.DB_PASSWORD",
+      ]),
+    ).toEqual({
+      landofile: { services: { "auth-token": { environment: { DB_PASSWORD: "[redacted]" } } } },
+    });
+  });
+});
 
 test.each(["raw", "merged"] as const)(
   "the %s view and what it selects show secret references and secret names, not other text",

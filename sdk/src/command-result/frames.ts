@@ -75,6 +75,21 @@ const RESULT_ENCODE_FAILURE = encodeFailure(
 
 type EncodeFailure = ReturnType<typeof encodeFailure>;
 
+const maskedEncodeFailure = (failure: EncodeFailure, redactor: Redactor) =>
+  canonicalRedactedValue(
+    {
+      _tag: "event",
+      event: failure.event,
+      payload: {
+        _tag: failure.tag,
+        message: failure.message,
+        remediation: internalErrorRemediation,
+      },
+    },
+    redactor,
+    failure.policy,
+  ) as typeof StreamFrame.Encoded;
+
 const projectFrame = (
   frame: typeof StreamFrame.Encoded,
   redactor: Redactor,
@@ -90,25 +105,7 @@ const projectFrame = (
         policy,
       ) as typeof StreamFrame.Encoded,
     catch: (error) => error,
-  }).pipe(
-    Effect.catch(() =>
-      Effect.succeed(
-        canonicalRedactedValue(
-          {
-            _tag: "event",
-            event: failure.event,
-            payload: {
-              _tag: failure.tag,
-              message: failure.message,
-              remediation: internalErrorRemediation,
-            },
-          },
-          redactor,
-          failure.policy,
-        ) as typeof StreamFrame.Encoded,
-      ),
-    ),
-  );
+  }).pipe(Effect.catch(() => Effect.succeed(maskedEncodeFailure(failure, redactor))));
 
 export const projectStreamFrame = (
   frame: typeof StreamFrame.Encoded,
@@ -117,8 +114,9 @@ export const projectStreamFrame = (
 ) => projectFrame(frame, redactor, FRAME_ENCODE_FAILURE, policy);
 
 /**
- * Projects the terminal result frame. Its failure reports the stream-ending event, so a reader can
+ * Masks the terminal result frame. Its failure reports the stream-ending event, so a reader can
  * tell it apart from one frame that could not be encoded and was followed by more frames.
+ * Projected keys are picked out of the masked envelope afterwards, never masked a second time.
  */
 export const projectStreamResultFrame = (
   envelope: typeof CommandResultEnvelope.Encoded,
