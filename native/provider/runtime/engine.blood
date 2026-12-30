@@ -34,7 +34,7 @@ fn nested_str(value: std.json.Value, outer: str, inner: str) -> Option<str> {
 }
 
 fn read_engine_identity(client: Client, control: engineapi.Control)
-    -> (EngineIdentity, str) needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> (EngineIdentity, str) needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let path = if client.runtime.dialect is .Podman { "/libpod/info" } else { "/info" }
     let response = get(client, path, control, "engine.info")?
     if response.status != 200 {
@@ -92,12 +92,12 @@ fn placement_refused(recorded: EngineIdentity, current: EngineIdentity) -> Failu
 }
 
 pub fn open_engine(move runtime: Runtime, expected: Option<EngineIdentity>, token: CancelToken)
-    -> CheckedEngine needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> CheckedEngine needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let client = Client { runtime }
     let generation = ""
     let identity = match managed_paths(client.runtime) {
         .Some(paths) => {
-            let proof = verify_managed(paths)?
+            let proof = verify_managed(paths, control_of(token))?
             let observed = managed_identity(proof)?
             client.managed = .Some(proof)
             observed
@@ -118,7 +118,7 @@ pub fn open_engine(move runtime: Runtime, expected: Option<EngineIdentity>, toke
 }
 
 fn engine_client(engine: CheckedEngine, token: CancelToken)
-    -> Client needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> Client needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     if engine.client.managed is .Some(proof) {
         reverify_managed(proof)?
         return clone_client(engine.client)

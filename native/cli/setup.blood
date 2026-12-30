@@ -22,7 +22,7 @@ fn setup_config_failure() -> setup.Failure {
 }
 
 fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Process,
-    std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
+    std.sys.Clock, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
     acquire.Sources, state.StateHost, fetch.CertificateCrypto } {
     let .Some(spec) = load_spec("meta:setup") else { return unsupported(inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format("meta:setup", inv) }

@@ -7,6 +7,9 @@ BLOOD_NO_VERDICT_CACHE=1 .local/blood/blood --frozen test --release
 .local/blood/blood --frozen build setupcaller.main --release -o dist/setupcaller
 bash setup/test-runtime.sh
 python3 -B engineapi/test.py
+if [[ $(uname -s) == Linux ]]; then
+    python3 -B test-doctor-host.py dist/lando
+fi
 .local/blood/blood --frozen build landofile_cli.main --release -o dist/landofile
 python3 -B provider/runtime/test.py
 python3 -B acceptance/oracle/corpus.py check dist/landofile

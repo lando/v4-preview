@@ -5,6 +5,7 @@ Package {
     ffi: Ffi {}
     deps: [
         Dep { name: "setup", caps: [.Fs, .Env, .Clock, .Process, .Net, .Random, .Stdio], allow_ffi: true }
+        Dep { name: "engineapi", caps: [.Net] }
         Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
     ]
 }

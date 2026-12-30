@@ -84,7 +84,7 @@ fn prefix(runtime: Runtime) -> str {
 
 fn send(client: Client, endpoint: engineapi.Endpoint, method: engineapi.Method, path: str, body: str,
     content_type: str, control: engineapi.Control, operation: str)
-    -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> engineapi.Response needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let req = engineapi.Request {
         method,
         path: "${prefix(client.runtime)}$path",
@@ -98,22 +98,22 @@ fn send(client: Client, endpoint: engineapi.Endpoint, method: engineapi.Method, 
 }
 
 fn get(client: Client, path: str, control: engineapi.Control, operation: str)
-    -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> engineapi.Response needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     send(client, endpoint(client), .Get, path, "", "", control, operation)?
 }
 
 fn delete(client: Client, path: str, control: engineapi.Control, operation: str)
-    -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> engineapi.Response needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     send(client, mutation_endpoint(client)?, .Delete, path, "", "", control, operation)?
 }
 
 fn post_json(client: Client, path: str, body: str, control: engineapi.Control, operation: str)
-    -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> engineapi.Response needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     send(client, mutation_endpoint(client)?, .Post, path, body, "application/json", control, operation)?
 }
 
 fn post_empty(client: Client, path: str, control: engineapi.Control, operation: str)
-    -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> engineapi.Response needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     send(client, mutation_endpoint(client)?, .Post, path, "", "", control, operation)?
 }
 

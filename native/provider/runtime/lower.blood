@@ -290,7 +290,7 @@ fn supervision_stop(service: plan.ServicePlan, compose: Compose) -> Option<Super
 
 fn build_container_request(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, image: str,
     identity: CreateIdentity, control: engineapi.Control)
-    -> ContainerRequest needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> ContainerRequest needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let name = container_name(plan, service.name)
     let env_pairs = env_of_service(service)
     // Compose knobs this provider refuses rather than silently dropping.

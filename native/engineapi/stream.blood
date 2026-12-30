@@ -105,7 +105,7 @@ fn send_upload(mut conn: Connection, req: Request, next: u64 -> Option<Vec<u8>>,
 }
 
 fn begin(endpoint: Endpoint, req: Request)
-    -> (Connection, Head) needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> (Connection, Head) needs { UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let conn = open(endpoint, req.control)?
     let payload = build_request(req)
     let write_result = try conn.write_all(payload, 0)
@@ -124,22 +124,36 @@ fn begin(endpoint: Endpoint, req: Request)
 }
 
 pub fn open_stream(endpoint: Endpoint, req: Request)
-    -> Stream needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> Stream needs { UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    open_response_stream(endpoint, req, .None)?
+}
+
+pub fn open_bounded_stream(endpoint: Endpoint, req: Request, max_bytes: u64)
+    -> Stream needs { UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    open_response_stream(endpoint, req, .Some(max_bytes))?
+}
+
+fn open_response_stream(endpoint: Endpoint, req: Request, budget: Option<u64>)
+    -> Stream needs { UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     validate_request(req)?
     let (conn, head) = begin(endpoint, req)?
+    if head.status == 101 && !req.upgrade {
+        conn.close()
+        fail .Protocol
+    }
     let mode = match try body_mode(req.method, head) {
         .Ok(value) => value,
         .Err(failure) => { conn.close(); fail failure },
     }
     Stream {
         conn, status: head.status, headers: head.headers,
-        dec: Decoder { mode }, eof: false,
+        dec: Decoder { mode, budget }, eof: false,
     }
 }
 
 pub fn open_stream_upload(endpoint: Endpoint, req: Request,
     next: u64 -> Option<Vec<u8>>, length: Option<u64>)
-    -> Stream needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> Stream needs { UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     validate_request(req)?
     let conn = open(endpoint, req.control)?
     let head = match try send_upload(mut conn, req, next, length) {
@@ -164,7 +178,7 @@ pub fn open_stream_upload(endpoint: Endpoint, req: Request,
 
 pub fn request_upload(endpoint: Endpoint, req: Request,
     next: u64 -> Option<Vec<u8>>, length: Option<u64>)
-    -> Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> Response needs { UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     validate_request(req)?
     let conn = open(endpoint, req.control)?
     let head = match try send_upload(mut conn, req, next, length) {
@@ -212,7 +226,7 @@ pub linear struct Duplex {
 }
 
 pub fn open_duplex(endpoint: Endpoint, req: Request)
-    -> Duplex needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> Duplex needs { UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     validate_request(req)?
     let (conn, head) = begin(endpoint, req)?
     let mode = match try body_mode(.Post, head) {

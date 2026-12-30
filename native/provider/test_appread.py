@@ -1,4 +1,4 @@
-"""Compiled provider CLI tests. The peer helper binds a fresh temp Unix socket."""
+"""Scoped observer tests against temporary Unix socket peers."""
 import copy
 import hashlib
 import os
