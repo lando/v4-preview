@@ -204,6 +204,9 @@ def write_handlers():
     rows = [
         ("meta:version", "print_version(inv, host)"),
         ("meta:completion", "completion_script(inv)"),
+        ("meta:events:follow", "events_follow(id, inv)"),
+        ("meta:plugin:unlink", "unlink_plugin(id, inv)"),
+        ("meta:plugin:publish", "publish_plugin(id, inv)"),
         ("meta:shellenv", "shellenv(inv)"),
         ("app:cache:refresh", "refresh_app_cache(inv)"),
         ("app:checkpoint:list", "checkpoint_command(id, inv)"),

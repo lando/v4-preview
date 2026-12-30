@@ -17,6 +17,24 @@ def main(native: Path) -> None:
         app.mkdir()
         env = environment(directory)
 
+        for command, flags, code, expected in (
+            ("meta:events:follow", ("--format=json",), 1, "NotImplementedError"),
+            ("events", ("extra", "--format=json"), 2, "InvalidCliInvocationError"),
+            ("events", ("--json",), 0, []),
+            ("events", ("--jq=.ok",), 1, False),
+        ):
+            ran = subprocess.run(
+                [native, command, *flags], cwd=app, env=env, stdin=subprocess.DEVNULL,
+                capture_output=True, check=False, timeout=15,
+            )
+            assert (ran.returncode, ran.stderr) == (code, b""), ran
+            answer = json.loads(ran.stdout)
+            if "--format=json" in flags:
+                assert answer["command"] == answer["error"]["commandId"] == "meta:events:follow"
+                assert answer["error"]["_tag"] == expected
+            else:
+                assert answer == expected
+
         for fmt in ("json", "ndjson"):
             for command, argv, code, failure in (
                 ("app:exec", ("--service=fixture-private-service", "--", "echo", "fixture-private-word"),
