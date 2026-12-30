@@ -9,7 +9,7 @@ fn match_prior(current: Option<ManagedFile>, prior: Option<PriorFile>) -> bool {
     match (current, prior) {
         (.None, .None) => true,
         (.Some(file), .Some(old)) =>
-            file.digest == old.version.digest && mode_matches(file.mode, old.version.mode),
+            file.stat.nlink == 1 && file.digest == old.version.digest && mode_matches(file.mode, old.version.mode),
         _ => false,
     }
 }
@@ -74,6 +74,7 @@ fn classify_managed(location: ManagedLocation, journal: ManagedJournal, entry: M
             same_inode(target.stat, pending.stat.dev, pending.stat.inode, pending.stat.inode_hi) {
             return .UnlinkStage
         }
+        if target.stat.nlink != 1 { fail .Unsafe(path.clone()) }
         let expected: Option<str> = match stage.data {
             .Hashed(hash) => .Some(hash),
             .Secret => match staged { .Some(file) => .Some(file.digest.clone()), .None => .None },
@@ -98,7 +99,10 @@ fn verify_managed_conditions(root: str, conditions: Vec<ManagedCondition>, lande
     for condition in conditions {
         if landed.contains(condition.path.clone()) { continue }
         let actual: Option<str> = match read_managed_file(root, condition.path)? {
-            .Some(file) => .Some(file.digest),
+            .Some(file) => {
+                if file.stat.nlink != 1 { fail .Unsafe(std.path.join(root, condition.path)) }
+                .Some(file.digest)
+            },
             .None => .None,
         }
         if actual != condition.digest { fail .Changed(std.path.join(root, condition.path)) }

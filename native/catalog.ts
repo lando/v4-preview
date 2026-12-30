@@ -8,6 +8,7 @@ import { HELP_TOPICS, allHelpPage, rootHelpPage, topicHelpPage } from "../core/s
 import { buildCommandCatalog, commandView } from "../core/src/cli/command-catalog";
 import { BUNDLED_COMMAND_DESCRIPTORS } from "../core/src/cli/generated/bundled-command-descriptors";
 import type { HelpPage } from "../core/src/cli/help-page";
+import { hasLifecyclePreview } from "../core/src/cli/lifecycle-preview";
 
 const bundled = BUNDLED_COMMAND_DESCRIPTORS.map((descriptor) => ({
   ...descriptor,
@@ -127,6 +128,8 @@ const metaById = new Map(
       strict: source.strict !== false,
       positional_service: source.positionalService === true,
       cold: source.bootstrap === "none",
+      in_use_lock: builtin?.inUseLock,
+      lifecycle_preview: hasLifecyclePreview(entry.id) || undefined,
       result_keys: resultKeys(entry.id),
       destructive: source.destructive !== undefined && source.destructive !== false,
       deprecation: deprecation === undefined ? null : {

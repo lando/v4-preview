@@ -70,7 +70,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, routes: Ve
         }
     }
     let filled_route_keys = Vec.new<str>()
-    if public_hostname(routes, store_owner(draft)) is .Some(hostname) {
+    if ctx.router_enabled && public_hostname(routes, store_owner(draft)) is .Some(hostname) {
         for key in draft.route_hostname_env_keys.clone() {
             if plan_env_get(draft.environment.clone(), key.clone()) is .None {
                 env_text(mut draft, key, hostname)
@@ -130,28 +130,30 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, routes: Ve
         check_supervised_stop(draft)?
         extension_set(mut draft, "@lando/core/command-supervision", json_str("service-run"))
     }
+    check_credential_files(draft)?
+    let secrets = secret_files(ctx, draft)?
+    check_secret_cover(draft.name, secrets, mounts)?
+    let image_secrets = build_secrets(ctx, draft)?
     let route_refs = Vec.new<plan.RouteRef>()
     for i in 0..routes.len() { if routes[i].service == draft.name { route_refs.push(plan.RouteRef { index: i }) } }
-    let endpoints = planned_endpoints(draft)?
+    let endpoints = planned_endpoints(draft)
     let depends_on = Vec.new<plan.DependencyPlan>()
     for edge in draft.config.depends_on.clone() { depends_on.push(dependency_plan(edge)) }
     for edge in draft.depends_on { depends_on.push(edge.clone()) }
     let planned_port = draft.planned_port
     let source = if ctx.source.is_empty() { "${ctx.app_root}/.lando.yml".clone() } else { ctx.source.clone() }
     let metadata = plan.PlanMetadata { resolved_at, source, runtime: .V4 }
-    let scanner_enabled = match draft.config.scanner { .Some(.Bool { value: false }) => false, _ => true }
-    let scanner = plan.ScanPlan { enabled: scanner_enabled, path: "/", ok_codes: [], retries: 2, timeout_ms: 20000 }
-    let init: Option<bool> = if draft.init { .Some(true) } else { .None }
     plan.order_mounts(mut mounts)
     .Ok(plan.ServicePlan {
         name: draft.name.clone(),
         r#type: draft.plan_type.clone(),
         service_type_id: .Some(draft.service_type_id.clone()),
-        provider: "lando",
+        provider: ctx.provider.clone(),
         artifact: draft.artifact.clone(),
         command: draft.command.clone(),
         entrypoint: draft.entrypoint.clone(),
-        init,
+        init: draft.init,
+        pull_policy: pull_policy(draft)?,
         environment,
         user: draft.user.clone(),
         process_user: process_user(draft, project.user),
@@ -161,6 +163,8 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, routes: Ve
         working_directory: draft.working_directory.clone(),
         document_root: draft.document_root.clone(),
         mounts,
+        secret_files: if secrets.is_empty() { .None } else { .Some(secrets) },
+        build_secrets: if image_secrets.is_empty() { .None } else { .Some(image_secrets) },
         endpoints,
         planned_port,
         routes: route_refs,
@@ -171,7 +175,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, routes: Ve
         listener_authority: draft.listener_authority.clone(),
         data_version: draft.data_version.clone(),
         key_value_endpoint: draft.key_value_endpoint.clone(),
-        scanner: .Some(scanner),
+        scanner: .Some(scan_plan(draft.config.scanner)),
         host_aliases: draft.host_aliases.clone(),
         metadata,
         provenance: draft.provenance.clone(),

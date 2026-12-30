@@ -62,6 +62,8 @@ pub struct CommandSpec {
     pub strict: bool = true,
     pub positional_service: bool = false,
     pub cold: bool = false,
+    pub in_use_lock: Option<str> = .None,
+    pub lifecycle_preview: bool = false,
     pub result_keys: Vec<str> = [],
     pub destructive: bool = false,
     pub deprecation: Option<DeprecationNotice> = .None,

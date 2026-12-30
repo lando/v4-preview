@@ -1,0 +1,100 @@
+namespace planner
+
+// Top-level `configs`, which services mount as read-only files.
+
+enum ConfigText {
+    File { path: str },
+    Content { text: str },
+}
+
+fn definition(definitions: Option<std.json.Value>, name: str) -> Option<std.json.Value> { object_field(definitions ?? json_null(), name) }
+
+fn entry_names(definitions: Option<std.json.Value>) -> Vec<str> {
+    let names: Vec<str> = []
+    if definitions is .Some(.Object { keys, .. }) { for key in keys.view_of() { names.push(key.clone()) } }
+    names
+}
+
+fn config_text(name: str, config: std.json.Value) -> std.Result<ConfigText, Issue> {
+    let path: Vec<str> = ["configs", name.clone()]
+    if object_field(config, "external") is .Some(.Bool { value: true }) {
+        return .Err(validation_issue(append_str_path(path, "external"), "Compose config ${name} uses external: true, which Lando does not realize.",
+            "Remove external and set configs.${name}.content to the text, or configs.${name}.file to a host file."))
+    }
+    let file = object_str(config, "file")
+    let content = object_str(config, "content")
+    if file is .Some(_) && content is .Some(_) {
+        return .Err(validation_issue(path, "Compose config ${name} sets both file and content.", "Keep either configs.${name}.file or configs.${name}.content."))
+    }
+    if content is .Some(text) { return .Ok(.Content { text }) }
+    if file is .Some(host) && !host.is_empty() { return .Ok(.File { path: host }) }
+    .Err(validation_issue(path, "Compose config ${name} has no source.",
+        "Set configs.${name}.content to the text, or configs.${name}.file to a readable host file."))
+}
+
+// Planning reads each file a config names, granted or not.
+fn check_configs(ctx: PlannerContext, document: Document) -> std.Result<(), Issue> {
+    for name in entry_names(document.configs) {
+        let config = definition(document.configs, name) ?? json_null()
+        check_object_keys(config, ["configs", name.clone()], ["file", "content", "external", "name"])?
+        let .File { path: file } = config_text(name, config)? else { continue }
+        let path: Vec<str> = ["configs", name.clone(), "file"]
+        let source = file_source(ctx, path, file)?
+        let .Some(fact) = file_fact(ctx, source) else { return .Err(unsupported_setting(path)) }
+        if !fact.present {
+            return .Err(validation_issue(path, "Unable to read config file ${source} for configs.${name}.",
+                "Create a readable file at that path or remove the configs entry."))
+        }
+    }
+    .Ok(())
+}
+
+fn config_mount(ctx: PlannerContext, draft: ServiceDraft, path: Vec<str>, grant: std.json.Value) -> std.Result<plan.MountPlan, Issue> {
+    // The mount is read-only, and Lando cannot give it another owner.
+    for owner in ["uid", "gid"] {
+        if object_field(grant, owner) is .Some(_) { return .Err(unsupported_setting(append_str_path(path, owner))) }
+    }
+    let name = object_str(grant, "source") ?? ""
+    let .Some(config) = definition(ctx.configs, name) else {
+        return .Err(validation_issue(path, "Service ${draft.name} grants Compose config ${name}, which is not defined under top-level configs.",
+            "Define configs.${name} with file or content, or remove the grant."))
+    }
+    let target = container_target(path, object_str(grant, "target") ?? "/${name}")?
+    let mode = object_field(grant, "mode")
+    match config_text(name, config)? {
+        .Content { text } => inline_file(append_str_path(path, "mode"), target, text, mode),
+        .File { path: file } => {
+            let file_mode: Option<i64> = .None
+            if mode is .Some(raw) {
+                let .Some(bits) = permission_mode(raw) else {
+                    return .Err(validation_issue(append_str_path(path, "mode"), "Compose config mode must be an integer permission mode or an octal string between 0000 and 7777.",
+                        "Use a leading-zero octal mode such as 0444 in YAML, or a quoted octal string such as \"0444\"."))
+                }
+                file_mode = .Some(bits)
+            }
+            .Ok(.Bind { value: plan.BindMountPlan {
+                source: file_source(ctx, path, file)?, target, read_only: true, create_host_path: .Some(false), realization: .Passthrough,
+                origin: .Some(.Authored), relative_to: if is_app_relative(file) { .Some(.App) } else { .None }, file_mode,
+            } })
+        },
+    }
+}
+
+// The app extension keeps every definition but its text, which belongs to the mounts.
+fn config_definitions(definitions: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = definitions else { return definitions.clone() }
+    let out: Vec<(str, std.json.Value)> = []
+    let names = keys.view_of()
+    let entries = values.view_of()
+    for i in 0..names.len() { out.push((names[i].clone(), json_without(entries[i], "content"))) }
+    json_object(out)
+}
+
+fn json_without(raw: std.json.Value, key: str) -> std.json.Value {
+    let .Object { keys, values } = raw else { return raw.clone() }
+    let out: Vec<(str, std.json.Value)> = []
+    let names = keys.view_of()
+    let entries = values.view_of()
+    for i in 0..names.len() { if names[i] != key { out.push((names[i].clone(), entries[i].clone())) } }
+    json_object(out)
+}

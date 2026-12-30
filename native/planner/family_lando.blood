@@ -23,7 +23,7 @@ fn lando_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
                 return .Err(validation_issue(["type"], "The raw type: lando base has no default artifact.", "Set \"image:\" or \"build:\" (Compose build block)."))
             }
         },
-        .None => return .Err(validation_issue(["type"], "The raw type: lando base has no default artifact.", "Set \"image:\" or \"build:\" (Compose build block).")),
+        .None => if !has_build_context(draft.config) { return .Err(validation_issue(["type"], "The raw type: lando base has no default artifact.", "Set \"image:\" or \"build:\" (Compose build block).")) },
     }
     draft.plan_type = "lando"
     draft.service_type_id = "lando"

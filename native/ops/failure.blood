@@ -12,6 +12,10 @@ pub enum Failure {
     HostApproval { refusal: trust.HostApprovalRequired, declined: bool = false },
     State { message: str, remediation: str, path: str },
     Locked { message: str, remediation: str },
+    ProviderNotInstalled { provider: str },
+    ConnectUnavailable { path: str, dialect: provider_runtime.Dialect },
+    ManagedNotInstalled { bin_dir: str, operation: str },
+    PlacementConflict { app: str, root: str, desired: str, recorded: str },
     ProviderUnavailable { message: str, remediation: str, operation: str, details: Option<std.json.Value> = .None },
     /// The engine's socket did not take the request for `path`.
     EngineUnreachable { message: str, path: str },
@@ -46,7 +50,9 @@ pub fn Failure.tag(failure: Failure) -> str {
         .HostApproval { .. } => "HostApprovalRequiredError",
         .State { .. } => "StateStoreError",
         .Locked { .. } => "AppLockTimeoutError",
-        .ProviderUnavailable { .. } | .EngineUnreachable { .. } => "ProviderUnavailableError",
+        .ProviderNotInstalled { .. } => "NoProviderInstalledError",
+        .ConnectUnavailable { .. } | .ManagedNotInstalled { .. } | .ProviderUnavailable { .. } | .EngineUnreachable { .. } => "ProviderUnavailableError",
+        .PlacementConflict { .. } => "AppPlacementError",
         .Provider { .. } => "ProviderInternalError",
         .HelperUnavailable { .. } => "ContainerHelperUnavailableError",
         .Certificate { .. } => "CaError",
@@ -80,6 +86,10 @@ pub fn Failure.message(failure: Failure) -> str {
             let data = if version is .Some(fcv) { "data with MongoDB feature compatibility version $fcv" } else { "the retained data" }
             "Service $service: MongoDB image $image refused $data (exit 62)."
         },
+        .ProviderNotInstalled { provider } => "Runtime provider $provider is not installed.",
+        .ConnectUnavailable { .. } => "Failed to connect to the container runtime socket.",
+        .ManagedNotInstalled { .. } => "The managed runtime bundle is not installed.",
+        .PlacementConflict { app, desired, recorded, .. } => "App $app runs on $recorded, but creation selects $desired.",
         .ServiceNotFound { app, service, .. } => if service.is_empty() { "Service name cannot be empty." }
             else { "Service $service is not defined in $app." },
         .ServiceNotRunning { service, .. } => "Service $service is not running.",
@@ -102,6 +112,14 @@ pub fn Failure.remediation(failure: Failure) -> str {
         .Provider { remediation, .. } | .Certificate { remediation, .. } | .Routes { remediation, .. } |
         .Tooling { remediation, .. } => remediation.clone(),
         .HostApproval { refusal, .. } => refusal.remediation.clone(),
+        .ProviderNotInstalled { .. } => "Run `lando setup` to install a runtime provider.",
+        .ConnectUnavailable { dialect, .. } => match dialect {
+            .Docker => "Start Docker Desktop or Docker Engine, then retry. Run `lando doctor --provider=docker` to see which endpoint Lando resolved and why.",
+            .Podman => "Run `lando doctor` to check the container runtime, then retry the command. Run `lando setup` if the runtime is not installed or healthy.",
+        },
+        .ManagedNotInstalled { .. } => "Run `lando setup` to install the managed runtime.",
+        .PlacementConflict { root, desired, recorded, .. } =>
+            "From $root, run `lando destroy --provider=$recorded --keep-data --yes` before starting on $desired. To keep the existing realization, select $recorded instead.",
         .EngineUnreachable { .. } => UNREACHABLE_REMEDIATION.clone(),
         .DatabaseVersion { refusal } => refusal.remediation.clone(),
         .MongoVersion { service, version, .. } => {
@@ -150,6 +168,43 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
         .Landofile { file, .. } => if !file.is_empty() { out.push(("file", text_value(file))) },
         .HostApproval { refusal, .. } => out.push(("appRoot", text_value(refusal.app_root))),
         .State { path, .. } => if !path.is_empty() { out.push(("path", text_value(path))) },
+        .ConnectUnavailable { path, dialect } => {
+            let (provider, operation) = match dialect { .Docker => ("docker", "docker-api"), .Podman => ("lando", "podman-api") }
+            let details = std.json.object()
+            details.push("method", text_value("GET"))
+            details.push("path", text_value(path))
+            let request = details.finish()
+            let cause = std.json.object()
+            cause.push("kind", text_value("connect"))
+            cause.push("operation", text_value(operation))
+            cause.push("details", request.clone())
+            cause.push("_tag", text_value("ContainerTransportError"))
+            cause.push("message", text_value(failure.message()))
+            cause.push("remediation", text_value("Run `lando doctor` to check the container runtime, then retry the command."))
+            out.push(("providerId", text_value(provider)))
+            out.push(("operation", text_value(operation)))
+            out.push(("details", request))
+            out.push(("cause", cause.finish()))
+        },
+        .ManagedNotInstalled { bin_dir, operation } => {
+            out.push(("providerId", text_value("lando")))
+            out.push(("operation", text_value(operation)))
+            if operation == "setup" {
+                let details = std.json.object()
+                details.push("podmanBin", text_value(std.path.join(bin_dir, "podman")))
+                details.push("runtimeBinDir", text_value(bin_dir))
+                out.push(("details", details.finish()))
+            }
+        },
+        .PlacementConflict { app, root, desired, recorded } => {
+            let ref = std.json.object()
+            ref.push("kind", text_value("user"))
+            ref.push("id", text_value(app))
+            ref.push("root", text_value(root))
+            out.push(("app", ref.finish()))
+            out.push(("desiredProviderId", text_value(desired)))
+            out.push(("realizedProviderId", text_value(recorded)))
+        },
         .ProviderUnavailable { operation, details, .. } => {
             out.push(("providerId", text_value(PROVIDER_ID)))
             out.push(("operation", text_value(operation)))
@@ -239,6 +294,11 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
 
 fn provider_failure(error: provider_runtime.Failure, operation: str) -> Failure {
     match error {
+        .NotInstalled { provider } => return .ProviderNotInstalled { provider: provider.clone() },
+        .ConnectUnavailable { path, dialect } => return .ConnectUnavailable { path: path.clone(), dialect },
+        .ManagedNotInstalled { bin_dir, operation } => return .ManagedNotInstalled { bin_dir: bin_dir.clone(), operation: operation.clone() },
+        .DockerEndpoint => return .ProviderUnavailable { message: "Native Docker requires a local Unix engine socket.",
+            remediation: "Set DOCKER_HOST to a local Unix socket or select a Docker context with a local socket, then retry.", operation: "select" },
         .Transport { reason, .. } => if reason is .Cancelled { return .Cancelled } else {
             return .ProviderUnavailable {
                 message: "Lando could not reach its container engine: ${reason}.",

@@ -436,7 +436,10 @@ fn start_container(client: Client, reference: str, control: engineapi.Control)
 
 fn remove_container_by_id(client: Client, id: str, control: engineapi.Control)
     -> () needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
-    let response = delete(client, engineapi.path_with_query(engineapi.build_path(["containers", id.clone()]), [("force", "true"), ("v", "true")]), control, "container.remove")?
+    check_purge_scope(client, .Container, id, control)?
+    let path = container_path(id)
+    let response = delete(client, if client.purge_scope.is_some() { path }
+        else { engineapi.path_with_query(path, [("force", "true"), ("v", "true")]) }, control, "container.remove")?
     if response.status == 200 || response.status == 204 || response.status == 404 { return }
     fail Failure.Http { operation: "container.remove", status: response.status, body: std.Redacted.new(body_text(response)) }
 }
@@ -1079,16 +1082,15 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
         if owned_container_id(verified) != container_id {
             fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
         }
-        let running = current.State is .Some(state) && state.Running
-        if !running {
-            start_container(client, container_id, control)?
-            report.started.push(service.name.clone())
-        }
-        // Connect remaining Docker networks.
         for attachment in service_attachments(plan, service.name) {
             if client.runtime.dialect is .Docker && attachment.name != (app_network_name(plan) ?? "") {
                 ensure_network_connection(client, attachment.name, container_id, attachment.aliases, control)?
             }
+        }
+        let running = current.State is .Some(state) && state.Running
+        if !running {
+            start_container(client, container_id, control)?
+            report.started.push(service.name.clone())
         }
         // App-phase build steps run inside the started container with the
         // same identity a user command gets.
@@ -1240,6 +1242,7 @@ fn service_health_completes(plan: plan.AppPlanBase, service_name: str) -> bool {
 
 fn stop_container(client: Client, reference: str, control: engineapi.Control)
     -> () needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    check_purge_scope(client, .Container, reference, control)?
     let response = post_empty(client, engineapi.path_with_query(engineapi.build_path(["containers", reference.clone(), "stop"]), []), control, "container.stop")?
     if response.status == 204 || response.status == 304 || response.status == 200 || response.status == 404 { return }
     fail Failure.Http { operation: "container.stop", status: response.status, body: std.Redacted.new(body_text(response)) }

@@ -1,0 +1,334 @@
+namespace landofile
+
+// Where text added to the end of a shell command would land. Lando reads a
+// secret there from a variable, which only an ordinary word or a plain quote
+// passes on unchanged.
+
+// A container runs `sh`; the host runs Bun Shell, which splits words its own way.
+@derive(Copy, Eq)
+pub enum ShellDialect { Posix, Bun }
+
+@derive(Copy, Eq)
+enum Nesting { Top, Command, Backtick, Parameter, Arithmetic, Bracket, Conditional }
+
+@derive(Copy, Eq)
+enum Quote { Open, Single, Double }
+
+struct Frame {
+    nesting: Nesting,
+    quote: Quote = .Open,
+    depth: u64 = 0,
+    word: str = "",
+    // A command name is already behind the current word.
+    command: bool = false,
+    redirect: bool = false,
+}
+
+struct Heredoc { delimiter: str, tabs: bool }
+
+fn is_blank(byte: u8) -> bool { byte == ' ' || byte == '\t' || byte == '\n' }
+
+fn is_operator(byte: u8) -> bool { byte == ';' || byte == '|' || byte == '&' || byte == '(' || byte == ')' }
+
+fn is_command_prefix(word: str) -> bool {
+    match word { "if" | "for" | "then" | "elif" | "else" | "while" | "until" | "do" | "!" | "{" | "}" | "time" => true, _ => false }
+}
+
+pub fn is_assignment(word: str) -> bool {
+    let equals = word.find("=") ?? return false
+    if equals == 0 || word.byte(0) >= '0' && word.byte(0) <= '9' { return false }
+    for i in 0..equals { if !std.text.is_ascii_alnum(word.byte(i)) && word.byte(i) != '_' { return false } }
+    true
+}
+
+fn is_descriptor(word: str) -> bool {
+    for i in 0..word.len() { if word.byte(i) < '0' || word.byte(i) > '9' { return false } }
+    true
+}
+
+fn finish_word(mut frame: Frame) {
+    if frame.word.is_empty() { return }
+    if frame.redirect { frame.redirect = false }
+    else if !is_assignment(frame.word) && (frame.command || !is_command_prefix(frame.word)) { frame.command = true }
+    frame.word = ""
+}
+
+fn start_redirect(mut frame: Frame) {
+    if !is_descriptor(frame.word) { finish_word(mut frame) }
+    frame.word = ""
+    frame.redirect = true
+}
+
+fn byte_at(text: str, at: u64) -> u8 { if at < text.len() { text.byte(at) } else { 0 } }
+
+fn starts_at(text: str, at: u64, prefix: str) -> bool {
+    if at + prefix.len() > text.len() { return false }
+    for i in 0..prefix.len() { if text.byte(at + i) != prefix.byte(i) { return false } }
+    true
+}
+
+// The word after `<<`, and where it ends.
+fn heredoc_delimiter(text: str, from: u64) -> (str, u64) {
+    let end = from
+    while byte_at(text, end) == ' ' || byte_at(text, end) == '\t' { end += 1 }
+    let out = std.bytes.Bytes.new()
+    let quote: Quote = .Open
+    while end < text.len() {
+        let byte = text.byte(end)
+        if quote == .Single && byte == '\'' || quote == .Double && byte == '"' { quote = .Open; end += 1; continue }
+        if quote == .Single { out.push_byte(byte); end += 1; continue }
+        if quote == .Open && (byte == '\'' || byte == '"') { quote = if byte == '"' { .Double } else { .Single }; end += 1; continue }
+        let next = byte_at(text, end + 1)
+        if byte == '\\' && (quote == .Open || next == '\\' || next == '"' || next == '$' || next == '`' || next == '\n') {
+            if end + 1 < text.len() && next != '\n' { out.push_byte(next) }
+            end += 2
+            continue
+        }
+        if quote == .Open && (is_blank(byte) || is_operator(byte) || byte == '<' || byte == '>') { break }
+        out.push_byte(byte)
+        end += 1
+    }
+    (out.to_str() ?? "", if end > text.len() { text.len() } else { end })
+}
+
+// What holds the end of the text, when no reference can go there.
+priv fn shell_refusal(text: str, dialect: ShellDialect) -> Option<str> {
+    let frames: Vec<Frame> = [Frame { nesting: .Top }]
+    let heredocs: Vec<Heredoc> = []
+    let in_heredoc = false
+    let comment = false
+    let escaped = false
+    let dollar = false
+    let lost = false
+    // The shell joins lines at a trailing backslash, so a `$` before one still
+    // takes in whatever comes next.
+    let last = text.len()
+    while last > 1 && text.byte(last - 1) == '\n' && text.byte(last - 2) == '\\' { last -= 2 }
+    let i = 0u64
+    while i < text.len() {
+        let byte = text.byte(i)
+        let at = frames.len() - 1
+        let next = byte_at(text, i + 1)
+        if i + 1 == last { dollar = byte == '$' && !escaped && frames[at].quote != .Single }
+        if in_heredoc {
+            let end = i
+            while end < text.len() && text.byte(end) != '\n' { end += 1 }
+            if end == text.len() { return .Some("a here-document") }
+            let start = i
+            if heredocs[0].tabs { while start < end && text.byte(start) == '\t' { start += 1 } }
+            if text[start..end] == heredocs[0].delimiter { heredocs = heredocs[1..].to_vec() }
+            in_heredoc = !heredocs.is_empty()
+            i = end + 1
+            continue
+        }
+        i += 1
+        if comment {
+            if byte != '\n' { continue }
+            comment = false
+            // Bun Shell reads the newline that ends a comment as a space.
+            if dialect == .Bun { finish_word(mut frames[at]); continue }
+        }
+        if escaped {
+            escaped = false
+            if byte != '\n' { frames[at].word.push("x") }
+            else if dialect == .Bun && frames[at].quote == .Open { finish_word(mut frames[at]) }
+            continue
+        }
+        if frames[at].nesting == .Backtick && byte == '`' {
+            // Bash ends the substitution here even inside a quote, which leaves the rest unclear.
+            if frames[at].quote != .Open { lost = true }
+            frames = frames[0..at].to_vec()
+            continue
+        }
+        if frames[at].quote == .Single {
+            if byte == '\'' { frames[at].quote = .Open }
+            continue
+        }
+        if byte == '\\' { escaped = true; continue }
+        if frames[at].quote == .Open {
+            if byte == '$' && (next == '\'' || next == '"') { return .Some("a `$$'...'` or `$$\"...\"` quoted string") }
+            let boundary = i == 1 || is_blank(text.byte(i - 2)) || is_operator(text.byte(i - 2))
+            if frames[at].nesting == .Command && boundary && starts_at(text, i - 1, "case") && (i + 3 == text.len() || is_blank(text.byte(i + 3))) {
+                return .Some("a `case` statement")
+            }
+        }
+        if byte == '"' {
+            frames[at].word.push("x")
+            frames[at].quote = if frames[at].quote == .Double { .Open } else { .Double }
+            continue
+        }
+        if byte == '\'' && frames[at].quote == .Open {
+            frames[at].word.push("x")
+            frames[at].quote = .Single
+            continue
+        }
+        if byte == '`' {
+            frames[at].word.push("x")
+            frames.push(Frame { nesting: .Backtick })
+            continue
+        }
+        if byte == '$' && (next == '{' || next == '(' || next == '[') {
+            frames[at].word.push("x")
+            let arithmetic = next == '(' && byte_at(text, i + 1) == '('
+            frames.push(if next == '{' { Frame { nesting: .Parameter, depth: 1 } } else if next == '[' { Frame { nesting: .Bracket, depth: 1 } }
+                else if arithmetic { Frame { nesting: .Arithmetic, depth: 2 } } else { Frame { nesting: .Command } })
+            i += if arithmetic { 2 } else { 1 }
+            continue
+        }
+        if frames[at].quote != .Open { continue }
+        let brackets: Option<(u8, u8)> = match frames[at].nesting { .Parameter => .Some(('{', '}')), .Arithmetic => .Some(('(', ')')), .Bracket => .Some(('[', ']')), _ => .None }
+        if brackets is .Some((open, close)) {
+            if byte == open { frames[at].depth += 1 }
+            if byte == close {
+                frames[at].depth -= 1
+                if frames[at].depth == 0 { frames = frames[0..at].to_vec() }
+            }
+            continue
+        }
+        if frames[at].nesting == .Conditional && frames[at].word.is_empty() && byte == ']' && next == ']' {
+            frames = frames[0..at].to_vec()
+            i += 1
+            continue
+        }
+        if byte == '#' && (if dialect == .Posix { frames[at].word.is_empty() } else { i == 1 || is_blank(text.byte(i - 2)) || text.byte(i - 2) == '\r' }) {
+            comment = true
+            continue
+        }
+        if byte == '<' && next == '<' {
+            if byte_at(text, i + 1) == '<' { start_redirect(mut frames[at]); i += 2; continue }
+            let tabs = byte_at(text, i + 1) == '-'
+            let (delimiter, end) = heredoc_delimiter(text, i + if tabs { 2 } else { 1 })
+            heredocs.push(Heredoc { delimiter, tabs })
+            i = end
+            continue
+        }
+        if byte == '\n' && !heredocs.is_empty() { in_heredoc = true }
+        if (byte == '(' && next == '(' || byte == '[' && next == '[') && frames[at].word.is_empty() && !frames[at].command && !frames[at].redirect && frames[at].nesting != .Conditional {
+            frames.push(if byte == '(' { Frame { nesting: .Arithmetic, depth: 2 } } else { Frame { nesting: .Conditional } })
+            i += 1
+            continue
+        }
+        if is_blank(byte) {
+            finish_word(mut frames[at])
+            if byte == '\n' { frames[at].command = false }
+        } else if is_operator(byte) {
+            finish_word(mut frames[at])
+            frames[at].command = false
+        } else if byte == '>' || byte == '<' {
+            start_redirect(mut frames[at])
+        } else {
+            frames[at].word.push(if byte < 128 { text[i - 1..i] } else { "?" })
+        }
+        if frames[at].nesting == .Command {
+            if byte == '(' { frames[at].depth += 1 }
+            if byte == ')' { if frames[at].depth == 0 { frames = frames[0..at].to_vec() } else { frames[at].depth -= 1 } }
+        }
+    }
+    if lost { return .Some("a backtick command substitution") }
+    let inside = frames.map { frame => frame.nesting }
+    if !heredocs.is_empty() { return .Some("a here-document") }
+    if comment { return .Some("a shell comment") }
+    if inside.contains(.Backtick) { return .Some("a backtick command substitution") }
+    if inside.contains(.Arithmetic) || inside.contains(.Bracket) { return .Some("an arithmetic expansion (`$$((...))`, `$$[...]`, or `((...))`)") }
+    if inside.contains(.Conditional) { return .Some("a `[[ ... ]]` conditional expression") }
+    if inside.contains(.Parameter) { return .Some("a `$${...}` parameter expansion") }
+    if escaped { return .Some("an escaped reference") }
+    if dollar { .Some("a position preceded by an unescaped dollar sign") } else { .None }
+}
+
+fn is_template_text(text: str) -> bool { text.contains("{{") || text.contains("$${") }
+
+fn text_field(doc: config.Document, owner: Option<u64>, key: str) -> Option<str> {
+    let id = doc.get(owner?, key)?
+    if doc.nodes[id].kind == .String { .Some(doc.nodes[id].text.clone()) } else { .None }
+}
+
+fn child_at(doc: config.Document, owner: u64, part: PathPart) -> Option<u64> {
+    match part {
+        .Key(name) => doc.get(owner, name),
+        .Index(at) => if doc.nodes[owner].kind == .Array && at < doc.nodes[owner].children.len() { .Some(doc.nodes[owner].children[at]) } else { .None },
+    }
+}
+
+// Where a command runs: its own step's service, else its task's, else the default.
+fn command_service(doc: config.Document, root: u64, path: Vec<PathPart>) -> str {
+    let service = if path_key_at(path, 0) == "tooling" { text_field(doc, doc.get(root, "toolingDefaults"), "service") ?? "" } else { "" }
+    let at = root
+    for part in path {
+        at = child_at(doc, at, part) ?? return service
+        if text_field(doc, .Some(at), "service") is .Some(own) { service = own }
+    }
+    service
+}
+
+// A command of plain text and references is checked now. One that holds an
+// expression is checked when it runs, because only then is its text known.
+fn secret_refusal(tpl: Template, dialect: ShellDialect) -> Option<str> {
+    let text = ""
+    for piece in tpl.pieces {
+        match piece {
+            .Text(part) => text.push(part),
+            .Secret { .. } => {
+                if shell_refusal(text, dialect) is .Some(refusal) { return .Some(refusal) }
+                // The variable that takes its place.
+                text.push("\"$$LANDO_BOUND_SECRET\"")
+            },
+            _ => return .None,
+        }
+    }
+    .None
+}
+
+// A target that only a run knows can be either shell, so both must refuse.
+priv fn command_secret_refusal(doc: config.Document, root: u64, site: Site) -> Option<str> {
+    let service = command_service(doc, root, site.destination)
+    let posix = secret_refusal(site.template, .Posix)
+    if is_template_text(service) { return if secret_refusal(site.template, .Bun) is .Some(_) { posix } else { .None } }
+    if service == ":host" { secret_refusal(site.template, .Bun) } else { posix }
+}
+
+fn is_free_variable(name: str) -> bool {
+    if name.is_empty() || name == "LANDO" || name.starts_with("LANDO_") || name == "__proto__" || name.byte(0) >= '0' && name.byte(0) <= '9' { return false }
+    for i in 0..name.len() { if !std.text.is_ascii_alnum(name.byte(i)) && name.byte(i) != '_' { return false } }
+    true
+}
+
+// A variable for each reference: its own name where that is one, else `SECRET`, `SECRET_2` and so on.
+fn secret_variables(tpl: Template) -> Vec<str> {
+    let references: Vec<str> = []
+    let names: Vec<str> = []
+    for piece in tpl.pieces {
+        let .Secret { name, .. } = piece else { continue }
+        if references.contains(name) { continue }
+        references.push(name.clone())
+        let variable = if is_free_variable(name) { name.clone() } else { "SECRET" }
+        let next = 2u64
+        while names.contains(variable) { variable = "SECRET_$next"; next += 1 }
+        names.push(variable)
+    }
+    names
+}
+
+fn and_list(items: Vec<str>) -> str {
+    let last = items.len() - 1
+    if last == 0 { return items[0].clone() }
+    "${std.text.join(items[0..last].to_vec(), ", ")}${if last > 1 { "," } else { "" }} and ${items[last]}"
+}
+
+// How to pass the secrets in a variable instead.
+priv fn command_secret_advice(tpl: Template, path: Vec<PathPart>) -> str {
+    let names = secret_variables(tpl)
+    let shell = and_list(names.map { name => "$$$name" })
+    let reference = if names.len() > 1 { "references" } else { "reference" }
+    let leaf = path_key_at(path, path.len() - 1)
+    let event = path_key_at(path, 0) == "events"
+    let kind = path_key_at(path, 2)
+    let owner = if event { path[0..3].to_vec() } else if kind == "vars" || kind == "cmds" && leaf == "cmd" { path[0..path.len() - 1].to_vec() } else { path[0..2].to_vec() }
+    let place = format_path(owner)
+    let set = "${and_list(names.map { name => "$place.env.$name" })} to the $${secret:...} $reference"
+    let shorthand = owner.len() == path.len()
+    if shorthand { return "Use the object form: set $place.cmd to this command with $shell in place of the $reference, and $set. The shell reads it when the ${if event { "step" } else { "task" }} runs." }
+    if event { return "Set $set and write $shell in the step's ${if leaf == "defer" { "deferred command" } else { "cmd" }}." }
+    if kind == "vars" { return "Set $set and write $shell in the var command. The var command does not receive the task's env. Set sensitive: true on the var when its output is secret." }
+    "Set $set and write $shell in the command. The shell reads it when the ${if kind == "cmds" && leaf == "cmd" { "step" } else { "task" }} runs."
+}

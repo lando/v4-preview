@@ -228,7 +228,14 @@ pub fn db_snapshot(request: Request, asked: DbSnapshotRequest) -> DbSnapshotResu
                 message: "This app has no applied database plan.", operation: command.clone(), remediation: "Run `lando start` first.",
             }
             let target = database_target(record, asked.service, command)?
-            let engine = session.engine(.None)?
+            if record.provider != "lando" {
+                fail .NotPorted { command: command.clone(), feature: "Database snapshot capture on an external engine" }
+            }
+            let applied = AppSession { applied: .Some(record.clone()), ..session.clone() }
+            let engine = match applied.reach()? {
+                .Engine(value) => value,
+                .Down(observed) => fail runtime_failure(observed),
+            }
             let capture: Option<Failure> = .None
             let observation: Option<Failure> = .None
             provider_runtime.with_quiet_database(engine, locked, record, target.service, session.cancel, { owned, running =>

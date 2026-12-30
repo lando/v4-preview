@@ -1,0 +1,75 @@
+namespace doctor
+
+fn proxy_socket_check(facts: router.ProxyWorkerSocket, idle: bool) -> Finding {
+    let redactor = ui.redactor([])
+    let app = redactor.text(facts.app)
+    let endpoint = facts.endpoint ?? "missing"
+    let context: Vec<(str, ContextValue)> = [
+        kv("appId", app), kv("transport", "unix-socket"), kv("endpoint", redactor.text(endpoint)),
+        kv("privateRunDirectory", bool_text(facts.private)),
+    ]
+    let matches = facts.endpoint == Option.Some(facts.expected.clone())
+    if !matches {
+        context.push(kv("failure", if facts.endpoint.is_some() { "socket-path-mismatch" } else { "socket-path-missing" }))
+    }
+    let privacy_remedy = if matches {
+        "Run `lando start` from the app if the only change was granting extra read or traverse access to its own run or container directory. Lando recreates that layout. Otherwise, inspect the path first: restore missing directories, replace symlinks with real directories, and correct ownership or access before starting."
+    } else {
+        "The host-proxy worker record does not name a socket in the expected location. Inspect the worker state before starting the app."
+    }
+    let finding = if idle {
+        context.push(kv("reachability", "skipped"))
+        if facts.private { pass_check("host-proxy-privacy", context) }
+        else { warn_check("host-proxy-privacy", context, [manual(privacy_remedy)]) }
+    } else {
+        let reachable = facts.reachable == Option.Some(true)
+        context.push(kv("reachability", if reachable { "reachable" } else { "unreachable" }))
+        let wrong_socket = false
+        if facts.metadata is .Some(metadata) {
+            context.push(kv("socketType", metadata.kind))
+            context.push(kv("socketMode", format_mode(metadata.mode)))
+            context.push(kv("socketOwned", bool_text(metadata.owned)))
+            wrong_socket = metadata.kind != "socket" || !metadata.owned
+        } else {
+            context.push(kv("socketType", "missing"))
+            context.push(kv("socketMode", "missing"))
+            context.push(kv("socketOwned", "false"))
+        }
+        if facts.reachable == Option.Some(false) { context.push(kv("failure", "control-probe-failed")) }
+        if reachable { pass_check("host-proxy-transport", context) } else {
+            let remedy = if !facts.private { manual(privacy_remedy) } else if wrong_socket {
+                manual("The host-proxy endpoint is not a socket owned by you. Inspect the endpoint's type and ownership before starting the app.")
+            } else {
+                manual_cmd("The app's host-proxy worker is not running. Run `lando start` in the app to restart it.", "lando start")
+            }
+            warn_check("host-proxy-transport", context, [remedy])
+        }
+    }
+    at("provider", with_subject(finding, app))
+}
+
+fn observe_host_proxy(paths: state.Paths, provider: str, idle: bool) -> SectionResult
+    needs { std.sys.Fs, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    let result = SectionResult {}
+    let .Some(workers) = router.observe_proxy_workers(paths.roots.user_data_root, provider, idle) else {
+        result.skipped.push(Skip { section: "provider", check: .Some("host-proxy-state"),
+            reason: "Not checked: could not read the host-proxy run directory." })
+        return result
+    }
+    for worker in workers {
+        match worker {
+            .Malformed(path) => {
+                let safe = ui.redactor([]).text(path)
+                let finding = warn_check("host-proxy-state", [
+                    kv("workerState", "malformed"), kv("statePath", safe),
+                ], [manual("The persisted host-proxy worker state is unreadable or malformed. Inspect or remove that worker state, then retry.")])
+                result.findings.push(at("provider", with_subject(finding, safe)))
+            },
+            .Unchecked { app, reason } => result.skipped.push(Skip {
+                section: "provider", check: .Some("host-proxy-transport:${ui.redactor([]).text(app)}"), reason: reason.clone(),
+            }),
+            .Unix(facts) => result.findings.push(proxy_socket_check(facts, idle)),
+        }
+    }
+    result
+}

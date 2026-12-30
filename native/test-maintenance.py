@@ -29,6 +29,27 @@ def command(home: Path, *args: str, status: int = 0) -> str:
     return run.stdout
 
 
+def dispatcher_lock(home: Path) -> None:
+    sentinel = home / ".local/share/lando/in-use.lck"
+    command(home, "version")
+    command(home, "help", "app:trust")
+    assert not sentinel.exists()
+
+    error = json.loads(command(home, "app:trust", status=1))["error"]
+    assert error["_tag"] == "LandofileNotFoundError"
+    assert sentinel.stat().st_mode & 0o777 == 0o600 and sentinel.read_bytes() == b""
+
+    with sentinel.open("r+b") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        command(home, "version")
+        command(home, "help", "app:trust")
+        error = json.loads(command(home, "app:trust", status=1))["error"]
+        assert error["_tag"] == "LandoInUseError" and error["reason"] == "uninstall-running"
+
+    error = json.loads(command(home, "app:trust", status=1))["error"]
+    assert error["_tag"] == "LandofileNotFoundError"
+
+
 def entry(cache: Path, kind: str, digit: str) -> Path:
     path = cache / kind / (digit * (40 if kind == "git" else 64))
     (path / "tree").mkdir(parents=True)
@@ -251,6 +272,9 @@ def purge(home: Path) -> None:
 
 
 if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as root:
+        dispatcher_lock(Path(root).resolve())
+    print("Ordinary dispatch respects installation contention; help and version remain unlocked")
     with tempfile.TemporaryDirectory() as root:
         sources(Path(root).resolve())
     print("Source cache preview, age, leases, lockfile pins and prune passed")

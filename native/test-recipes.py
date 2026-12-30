@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import tempfile
 
-from fixtures import environment
+from fixtures import environment, only_installation_lock, snapshot
 from smoke import ROOT, invoke, run
 
 CLI = ROOT / "dist/lando"
@@ -59,12 +59,13 @@ def description(row, fmt, reference, *, eligible=True, files=(), name="synthetic
             target.parent.mkdir(exist_ok=True, parents=True)
             target.symlink_to(root / "home")
 
-        def snapshot():
-            return {p: p.lstat().st_ctime_ns for p in [root, *root.rglob("*")]}
-
-        before = snapshot()
+        before = snapshot(root)
         actual = run(CLI, args, cwd, env)
-        require(before == snapshot(), f"Description changed fixture: {args}")
+        after = snapshot(root)
+        changed_as_expected = before == after if flags else only_installation_lock(
+            before, after, Path(env["LANDO_USER_DATA_ROOT"]).relative_to(root),
+        )
+        require(changed_as_expected, f"Description changed fixture: {args}")
         if not eligible:
             require(unsupported(actual, fmt) and b"synthetic-private" not in b"".join(actual[1:]),
                     f"Expected refusal: {args}, {files}, {name}, {link}")

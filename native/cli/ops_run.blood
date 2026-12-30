@@ -304,6 +304,10 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
     let extra = Vec.new<ui.Detail>()
     let steps = Vec.new<str>()
     for field in fields {
+        if error is .ConnectUnavailable { .. } && field.0 == "operation" {
+            extra.push(ui.Detail { key: "cause", value: "ContainerTransportError" })
+            extra.push(ui.Detail { key: "kind", value: "connect" })
+        }
         match field.1 {
             .Str(value) => if field.0 != "commandId" { extra.push(ui.Detail { key: field.0.clone(), value: value.clone() }) },
             .Object { .. } => if field.0 == "cause" {
@@ -320,12 +324,13 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
         extra.push(ui.Detail { key: "items", value: "\n${std.text.join(blocks, "\n\n")}\n" })
     }
     let cache = match try ops.installation() { .Ok(paths) => paths.roots.user_cache_root, .Err(_) => "" }
-    let report = ui.plain_report(ui.Report {
+    let reply = text_failure(inv, ui.Report {
         primary: ui.Failure { code: error.tag(), body: message.clone(), remediation: error.remediation(), extra },
         command_id: id.clone(), steps,
         logs_dir: if cache.is_empty() { "Unavailable" } else { "$cache/logs" }, cache_dir: if cache.is_empty() { "Unavailable" } else { cache },
-    })
-    support.Response { text: if notice.is_empty() { report } else { "$report\n⚠ $notice" }, stderr: true, status }
+    }, status)
+    if !notice.is_empty() { reply.text.push("\n⚠ $notice") }
+    reply
 }
 
 /// What a failed start left behind and what to do next.

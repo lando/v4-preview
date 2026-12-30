@@ -1,0 +1,14 @@
+name: command-secrets
+primary: web
+services:
+  web: { type: node:22 }
+  db: { type: postgres, creds: { password: "${secret:DB}" } }
+tooling:
+  words: { service: web, cmd: "send ${secret:A} \"${secret:B}\" '${secret:C}'" }
+  nested: { service: web, cmd: "send $(head ${secret:A})" }
+  host: { service: ":host", cmd: "send ${secret:A} 2>&1" }
+  read: { service: web, cmd: "login {{ services.db.creds.password }}" }
+  steps: { service: web, cmds: ["one ${secret:A}", { service: db, cmd: "two ${secret:B}", env: { E: "x ${secret:C}" } }] }
+  var: { service: web, cmd: "x {{ vars.v }}", vars: { v: { sh: "get ${secret:A}" } } }
+events:
+  post-start: [{ service: ":host", cmd: "note ${secret:A}" }]

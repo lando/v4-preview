@@ -108,7 +108,10 @@ pub fn db_export(request: Request, asked: DbExportRequest, ask: (str) -> Answer)
             .Interrupted => fail .Cancelled,
         }
     }
-    let engine = session.engine(.None)?
+    let engine = match session.reach()? {
+        .Engine(value) => value,
+        .Down(observed) => fail runtime_failure(observed),
+    }
     let runs = observe_app(engine, record.id, record_root(record), session.cancel)?
     let run = runs.lookup(service)
     if !(run is .Some(found) && found.running) { fail .ServiceNotRunning { service, state: .None, exit_code: .None } }

@@ -41,6 +41,10 @@ priv fn volume(mut doc: Document, id: u64) -> u64 fails { Diagnostic } {
     let out = blank_like(node,.Object)
     let source = if parts.len() == 1 { "" } else { parts[0].clone() }
     let target = if parts.len() == 1 { parts[0] } else { parts[1] }
+    // The reference reads `d:/data` as a Windows path, not as a volume named d.
+    if source.len() == 1 && std.text.is_ascii_alpha(source.byte(0)) && (target.starts_with("/") || target.starts_with("\\")) {
+        fail unsupported(node,"volumes","A one-letter volume source reads as a Windows drive.")
+    }
     if parts.len() > 1 && source.is_empty() { fail issue(node,"volumes","Missing volume source.","Use source:target.") }
     if parts.len() > 3 || target.is_empty() { fail unsupported(node,"volumes","Unsupported volume syntax.") }
     let bind = path_source(source)

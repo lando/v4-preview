@@ -1,0 +1,12 @@
+name: shorthand-sites
+primary: web
+services:
+  web: { type: node:22 }
+  db: { type: postgres }
+toolingDefaults: { service: web }
+tooling:
+  shout: "echo {{ raw }}"
+  port: "echo {{ services.db.port }}"
+  key: "send ${secret:KEY}"
+events:
+  post-start: ["echo {{ event.name }}"]

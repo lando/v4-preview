@@ -14,11 +14,6 @@ fn php_claims() -> Vec<str> {
     ]
 }
 
-fn php_build_has_context(config: ServiceConfig) -> bool {
-    let .Some(build) = config.build.clone() else { return false }
-    php_json_field(build, "context").is_some()
-}
-
 fn php_image_tag_head_valid(text: str) -> bool {
     if text.is_empty() { return false }
     let first = text.byte(0)
@@ -61,7 +56,7 @@ struct PhpPolicy {
 fn php_policy(config: ServiceConfig, version: str, via: str) -> PhpPolicy {
     let stock_apache = php_image_for(version.clone(), "apache")
     let stock_via = php_image_for(version.clone(), via.clone())
-    let artifact_source = if php_build_has_context(config.clone()) {
+    let artifact_source = if has_build_context(config) {
         "context-build"
     } else {
         match config.image.clone() {
@@ -142,20 +137,7 @@ fn php_policy_provenance(policy: PhpPolicy) -> std.json.Value {
     json_object(fields)
 }
 
-fn php_root_parent(config: ServiceConfig) -> bool {
-    match config.user.clone() {
-        .None => true,
-        .Some(value) => {
-            let colon = value.find(":") ?? value.len()
-            let user = value[0..colon].clone()
-            if user == "root" { return true }
-            let numeric = std.num.parse_u64(user) ?? 999999u64
-            numeric == 0
-        },
-    }
-}
-
-fn php_tls_requested(config: ServiceConfig) -> bool {
+fn tls_cert_requested(config: ServiceConfig) -> bool {
     let .Some(raw) = config.tls.clone() else { return false }
     match php_json_field(raw, "cert") {
         .Some(.Bool { value }) => value,
@@ -164,7 +146,7 @@ fn php_tls_requested(config: ServiceConfig) -> bool {
 }
 
 fn php_tls_enabled(config: ServiceConfig, via: str, policy: PhpPolicy) -> bool {
-    via == "apache" && policy.process_authority == "lando" && php_root_parent(config.clone()) && php_tls_requested(config)
+    via == "apache" && policy.process_authority == "lando" && starts_as_root(config.user) && tls_cert_requested(config)
 }
 
 fn php_composer_packages_command(packages: Vec<(str, str)>) -> Option<BuildStepSpec> {
@@ -315,7 +297,7 @@ fn php_add_apache_build_steps(config: ServiceConfig, tls_enabled: bool, mut draf
     })
     if config.port.is_some() {
         add_build_step(mut draft, BuildStepSpec {
-            id: php_apache_listen_step_id(), phase: "build",
+            id: apache_listen_step_id(), phase: "build",
             command: .Argv { value: php_apache_listen_command() },
             user: .Some("root"),
         })
@@ -330,7 +312,7 @@ fn php_add_apache_build_steps(config: ServiceConfig, tls_enabled: bool, mut draf
 }
 
 fn php_add_ini_and_config_mounts(ctx: PlannerContext, config: ServiceConfig, version: str, policy: PhpPolicy, xdebug: PhpXdebugChoice, mut draft: ServiceDraft) {
-    let ini = php_ini_render("", config.ini.clone(), policy.artifact_source.clone(), policy.base_reason.clone())
+    let ini = php_ini_render("", config.ini.clone(), policy.base_reason.clone())
     if ini.has_value {
         let _ = add_inline_file(mut draft, php_settings_ini_path(), ini.text)
     }
@@ -508,7 +490,7 @@ fn apply_php_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
         if draft.generated_certificate_port is .Some(tls_port) {
             add_endpoint(mut draft, EndpointSpec {
                 protocol: "https", port: tls_port,
-                name: php_generated_tls_endpoint_name(draft.name.clone()), primary: false,
+                name: apache_tls_endpoint_name(draft.name.clone()), primary: false,
             })
         }
     }
@@ -558,6 +540,11 @@ fn php_add_tooling(config: ServiceConfig, draft: ServiceDraft, version: str, via
     let _ = config
     let _ = version
     tasks
+}
+
+pub fn unused_allow_override(name: str) -> Issue {
+    php_issue(name, ["allowOverride"], "Service ${name} sets allowOverride, but Lando cannot configure Apache overrides on this service.",
+        "Use allowOverride only on apache or php (via: apache) services using Lando's generated Apache configuration. Otherwise remove allowOverride and configure AllowOverride in your own server configuration.")
 }
 
 pub fn unguarded_uploads(name: str) -> Issue {
@@ -626,11 +613,10 @@ fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: Serv
     if via != "apache" || policy.process_authority != "lando" {
         if !config.upload_dirs.is_empty() { return .Err(unguarded_uploads(draft.name)) }
         if config.allow_override is .Some(_) {
-            return .Err(php_issue(draft.name, ["allowOverride"], "Service ${draft.name} sets allowOverride, but Lando cannot configure Apache overrides on this service.",
-                "Use allowOverride only on apache or php (via: apache) services using Lando's generated Apache configuration. Otherwise remove allowOverride and configure AllowOverride in your own server configuration."))
+            return .Err(unused_allow_override(draft.name))
         }
     }
-    let ini = php_ini_render(draft.name.clone(), config.ini.clone(), policy.artifact_source.clone(), policy.base_reason.clone())
+    let ini = php_ini_render(draft.name.clone(), config.ini.clone(), policy.base_reason.clone())
     match ini.issue {
         .Some(issue) => return .Err(issue),
         .None => {},
@@ -650,7 +636,7 @@ fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: Serv
             }
         }
     }
-    let config_file = php_config_file(draft.name.clone(), config.config_files.clone(), policy.artifact_source.clone())?
+    let config_file = php_config_file(draft.name.clone(), config.config_files.clone(), policy.base_reason.clone())?
     if ini.has_value {
         mount_target_free(config, ["services", draft.name.clone(), "ini"], php_settings_ini_path(), "writes this service's ini: settings",
             "Mount individual files into /usr/local/etc/php/conf.d instead of the directory, or move these settings into your own mounted file and remove ini:.")?
@@ -671,7 +657,7 @@ fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: Serv
     draft.planned_port = planned
     if via == "apache" && policy.process_authority == "lando" {
         let plain = match planned.clone() { .Some(port) => port_number(port), .None => 80u64 }
-        draft.generated_certificate_port = .Some(require_port(draft.name.clone(), php_tls_listener_port(plain).to_i64())?)
+        draft.generated_certificate_port = .Some(require_port(draft.name.clone(), apache_tls_port(plain).to_i64())?)
     }
     draft.app_mount_target = .Some(php_app_mount_target(config.clone()))
     draft.app_mount_read_only = .Some(false)

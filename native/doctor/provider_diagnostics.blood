@@ -1,0 +1,68 @@
+namespace doctor
+
+fn artifact_refresh_finding(paths: state.Paths, runtime_id: str) -> Option<Finding>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let .Ok(.Some(.Obj(checks))) = state.artifact_pull_checks_bucket(paths).read() else { return .None }
+    let now = std.sys.Clock.wall().ns / 1_000_000
+    let tracked = 0u64
+    let overdue = 0u64
+    let oldest: Option<(str, i64)> = .None
+    for check in checks {
+        let ref = (check.value.get("ref") ?? return .None).as_str_value() ?? return .None
+        let runtime = (check.value.get("runtimeId") ?? return .None).as_str_value() ?? return .None
+        let _ = (check.value.get("platform") ?? return .None).as_str_value() ?? return .None
+        let checked = (check.value.get("checkedAt") ?? return .None).as_u64() ?? return .None
+        let after = (check.value.get("afterMs") ?? return .None).as_u64() ?? return .None
+        if runtime != runtime_id { continue }
+        tracked += 1
+        if now < 0 || now.to_u64() < checked || now.to_u64() - checked < after { continue }
+        overdue += 1
+        if oldest.is_none() || checked.to_i64() < (oldest ?? ("", 0i64)).1 {
+            oldest = .Some((ref.clone(), checked.to_i64()))
+        }
+    }
+    if tracked == 0 { return .None }
+    let context: Vec<(str, ContextValue)> = [kv("tracked", "$tracked"), kv("overdue", "$overdue")]
+    let .Some((ref, checked)) = oldest else { return .Some(pass_check("artifact-refresh", context)) }
+    context.push(kv("oldestRef", ui.redactor([]).text(ref)))
+    context.push(kv("oldestAgeDays", "${(now - checked) / 86_400_000}"))
+    .Some(warn_check("artifact-refresh", context, [
+        manual_cmd("The next start checks the registry. Run lando rebuild to check now.", "lando rebuild"),
+    ]))
+}
+
+fn oom_finding(event: provider_runtime.OomEvent) -> Finding {
+    let safe = ui.redactor([])
+    let app = safe.text(event.app)
+    let service = safe.text(event.service)
+    let context = Vec.new<(str, ContextValue)>()
+    let subject = if event.name is .Some(name) {
+        let name = safe.text(name)
+        context.push(kv("containerName", name))
+        name
+    } else { "$app/$service" }
+    if event.image is .Some(image) { context.push(kv("image", safe.text(image))) }
+    if event.exit_code is .Some(code) { context.push(kv("exitCode", "$code")) }
+    context.push(kv("app", app))
+    context.push(kv("service", service))
+    context.push(kv("oomKilled", "true"))
+    let finding = fail_check("runtime-oom", context, [manual_cmd(
+        "A container was stopped because it ran out of memory (OOMKilled). Increase the Podman machine or runtime memory, reduce the service's memory demand, or inspect the service logs with `lando logs`.",
+        "lando logs",
+    )])
+    at("provider", with_subject(with_runtime_status(with_runtime(finding, Runtime {
+        running: false, message: .Some("oom-killed"),
+    }), "oom-killed"), subject))
+}
+
+fn observe_oom(paths: state.Paths) -> Observation<Vec<provider_runtime.OomEvent>>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    match managed_runtime(paths) {
+        .Observed(engine) => match try provider_runtime.recent_oom_events(engine, .{ deadline_ms: 1500 }) {
+            .Ok(events) => .Observed(events.clone()),
+            .Err(_) => .NotPorted("Container died events could not be inventoried."),
+        },
+        .Absent => .Absent,
+        .NotPorted(reason) => .NotPorted(reason.clone()),
+    }
+}

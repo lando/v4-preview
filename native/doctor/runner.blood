@@ -29,10 +29,6 @@ fn root_failure_from_error(error: state.RootError, config_file: str) -> ConfigFa
     }
 }
 
-/// Checks about running global services and containers. Without an inventory of
-/// them their facts are guesses, so a running runtime reports them unchecked.
-const NEEDS_RUNNING_CONTAINERS: [str; 5] = ["router", "ssh", "exec-umask", "proxy-loopback-ports", "proxy-advertised-ports"]
-
 pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
     std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost } {
     let host = state.current_host()
@@ -121,22 +117,14 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
         } else if section == "template-consents" {
             findings.push(at("template-consents", template_consents_check(observe_template_consents(paths_value.clone()))))
         } else if section == "orphaned-volume-snapshots" {
-            if lstat_host(paths_value.provider_socket_path) is .Some(stat) && stat.kind == "socket" {
-                skipped.push(Skip {
-                    section: "orphaned-volume-snapshots",
-                    check: .Some("orphaned-volume-snapshots"),
-                    reason: "Not checked: native doctor has not inventoried snapshots on the managed runtime.",
-                })
-                continue
+            match snapshot_inventory(paths_value) {
+                .Observed(facts) => findings.push(at(section, orphaned_snapshots_check(facts))),
+                .Absent => findings.push(at(section, orphaned_snapshots_check(OrphanedSnapshotsFacts {
+                    count: 0, size: "0 B", note: .Some("Skipped unavailable providers: lando, podman. No stopped runtime was started."),
+                    failed: .None, error: .None,
+                }))),
+                .NotPorted(reason) => skipped.push(unchecked(section, section, reason)),
             }
-            let finding = orphaned_snapshots_check(OrphanedSnapshotsFacts {
-                count: 0,
-                size: "0 B",
-                note: .Some("Skipped unavailable providers: lando, podman. No stopped runtime was started."),
-                failed: .None,
-                error: .None,
-            })
-            findings.push(at("orphaned-volume-snapshots", finding))
         } else if section == "legacy-snapshot-catalogs" {
             let finding = legacy_snapshot_catalogs_check(observe_legacy_catalogs(paths_value.clone()))
             findings.push(at("legacy-snapshot-catalogs", finding))
@@ -147,18 +135,20 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
             let result = observe_debugger(sources.tree, host, options)
             for finding in result.findings { findings.push(finding.clone()) }
             for skip in result.skipped { skipped.push(skip.clone()) }
-        } else if section == "app-listeners" || section == "database-credentials" || section == "unused-volumes" {
-            // Runtime/app checks are not yet implemented in the native CLI.
-            let check = match section {
-                "app-listeners" => "app-listener",
-                "database-credentials" => "database-credentials",
-                _ => "unused-volumes",
-            }
-            skipped.push(Skip {
-                section: section.clone(),
-                check: .Some(check.clone()),
-                reason: "Not checked: this native doctor does not yet inspect runtime services.",
-            })
+        } else if section == "app-listeners" {
+            let result = observe_app_listeners(paths_value, version)
+            for finding in result.findings { findings.push(finding.clone()) }
+            for skip in result.skipped { skipped.push(skip.clone()) }
+        } else if section == "unused-volumes" {
+            let observation = if (try std.sys.Fs.resolve(".")) is .Ok(cwd) {
+                ops.inspect_app_volumes(paths_value, cwd, version)
+            } else { ops.VolumeInspection.Unverified("Could not resolve the working directory.") }
+            let result = volumes_section(observation)
+            for finding in result.findings { findings.push(finding.clone()) }
+            for skip in result.skipped { skipped.push(skip.clone()) }
+        } else if section == "database-credentials" {
+            let result = observe_database_credentials(paths_value)
+            for skip in result.skipped { skipped.push(skip.clone()) }
         } else if section == "app-version-constraints" {
             skipped.push(Skip {
                 section: section.clone(),
@@ -176,18 +166,6 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
             for finding in result.findings { findings.push(finding.clone()) }
             for skip in result.skipped { skipped.push(skip.clone()) }
         }
-    }
-    if paths is .Some(found) && lstat_host(found.provider_socket_path) is .Some(stat) && stat.kind == "socket" {
-        let observed: Vec<Finding> = []
-        for finding in findings {
-            if NEEDS_RUNNING_CONTAINERS.to_vec().contains(finding.name) {
-                skipped.push(Skip {
-                    section: finding.section.clone(), check: .Some(finding.name.clone()),
-                    reason: "Not checked: native doctor does not yet inspect containers on the managed runtime.",
-                })
-            } else { observed.push(finding.clone()) }
-        }
-        findings = observed
     }
     let full = make_report(version, provider_result, findings, skipped)
     select_view(full, ViewOptions { statuses: options.statuses.clone(), limit: options.limit, after: options.after.clone() })

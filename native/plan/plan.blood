@@ -22,6 +22,9 @@ priv fn encode_wire<T: Wire>(value: T) -> str {
     std.json.Writer.finish(move w)
 }
 
+/// Reads one event step in the shape a plan stores.
+pub fn decode_event_step(text: str) -> CompiledEventStep fails { DecodeError } { decode_wire<CompiledEventStep>(text)? }
+
 pub fn decode_applied(text: str) -> AppliedAppPlan fails { DecodeError } {
     decode_wire<AppliedAppPlan>(text)?
 }

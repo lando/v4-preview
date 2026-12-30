@@ -1,0 +1,105 @@
+namespace landofile
+
+pub struct RecipeSite {
+    pub path: Vec<PathPart>,
+    pub source: str,
+    pub options: Vec<str>,
+    pub template: Template,
+}
+
+priv fn option_reads(expr: Expr, mut names: Vec<str>) {
+    match expr {
+        .Literal(_) => {},
+        .Path { head, segs } => {
+            if head == "recipe" && !segs.is_empty() {
+                match segs[0] {
+                    .Key(name) | .Prop(name) => if !names.contains(name) { names.push(name.clone()) },
+                    .Dyn(_) | .Index(_) => {},
+                }
+            }
+            for seg in segs {
+                if seg is .Dyn(inner) { option_reads(std.Box.get(inner), mut names) }
+            }
+        },
+        .Call { args, .. } => for arg in args { option_reads(arg, mut names) },
+        .Cond { pred, yes, no } => {
+            option_reads(std.Box.get(pred), mut names)
+            option_reads(std.Box.get(yes), mut names)
+            option_reads(std.Box.get(no), mut names)
+        },
+    }
+}
+
+priv fn sites_in(value: std.json.Value, path: Vec<PathPart>, mut sites: Vec<RecipeSite>) {
+    match value {
+        .Str(text) => {
+            if !text.contains("{{") { return }
+            let .Ok(template) = try parse_template(text) else { return }
+            let options: Vec<str> = []
+            for piece in template.pieces {
+                if piece is .Code(expr) { option_reads(expr, mut options) }
+            }
+            if !options.is_empty() { sites.push(RecipeSite { path: path.clone(), source: text.clone(), options, template }) }
+        },
+        .List(values) => {
+            for i in 0..values.len() {
+                let next = path.clone()
+                next.push(.Index(i))
+                sites_in(values[i], next, mut sites)
+            }
+        },
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                if path.is_empty() && keys[i] == "recipe" { continue }
+                let next = path.clone()
+                next.push(.Key(keys[i].clone()))
+                sites_in(values[i], next, mut sites)
+            }
+        },
+        .Null | .Bool(_) | .Number(_) => {},
+    }
+}
+
+pub fn recipe_sites(document: std.json.Value) -> Vec<RecipeSite> {
+    let sites: Vec<RecipeSite> = []
+    sites_in(document, [], mut sites)
+    sites
+}
+
+priv fn mapped_expr(expr: Expr, services: Map<str, str>) -> Expr {
+    match expr {
+        .Literal(value) => .Literal(value.clone()),
+        .Path { head, segs } => {
+            let mapped: Vec<Seg> = []
+            for i in 0..segs.len() {
+                let map_service = head == "services" && i == 0
+                mapped.push(match segs[i] {
+                    .Prop(name) => .Prop(if map_service { services.get(name) ?? name.clone() } else { name.clone() }),
+                    .Key(name) => .Key(if map_service { services.get(name) ?? name.clone() } else { name.clone() }),
+                    .Index(index) => .Index(index),
+                    .Dyn(inner) => .Dyn(std.Box.new(mapped_expr(std.Box.get(inner), services))),
+                })
+            }
+            .Path { head: head.clone(), segs: mapped }
+        },
+        .Call { callee, args } => .Call { callee: callee.clone(), args: [mapped_expr(arg, services) for arg in args] },
+        .Cond { pred, yes, no } => .Cond {
+            pred: std.Box.new(mapped_expr(std.Box.get(pred), services)),
+            yes: std.Box.new(mapped_expr(std.Box.get(yes), services)),
+            no: std.Box.new(mapped_expr(std.Box.get(no), services)),
+        },
+    }
+}
+
+pub fn remains_managed(value: std.json.Value, expected: Template, services: Map<str, str>) -> bool {
+    let .Str(source) = value else { return false }
+    let .Ok(actual) = try parse_template(source) else { return false }
+    if actual.whole != expected.whole || actual.pieces.len() != expected.pieces.len() { return false }
+    for i in 0..expected.pieces.len() {
+        let same = if expected.pieces[i] is .Code(expr) {
+            actual.pieces[i] == Piece.Code(mapped_expr(expr, services))
+        } else { actual.pieces[i] == expected.pieces[i] }
+        if !same { return false }
+    }
+    true
+}

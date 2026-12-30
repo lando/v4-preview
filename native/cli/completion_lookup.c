@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include "../discovery/installed/handles/pinned.h"
+#include "pinned.h"
 #include "ordinary.h"
 
 uint64_t lando_admit(void) {
@@ -109,6 +109,22 @@ uint64_t lando_directory(const uint8_t *path, size_t len, uint64_t missing) {
     return 1;
 #else
     (void)path; (void)len; (void)missing;
+    return 0;
+#endif
+}
+
+uint64_t lando_cache_slot_safe(const uint8_t *path, size_t len) {
+#ifdef LANDO_HANDLES
+    int dir = walk(path, len, 0);
+    if (dir < 0) return 0;
+    struct stat leaf;
+    int safe = fstatat(dir, "commands.bin", &leaf, AT_SYMLINK_NOFOLLOW)
+        ? errno == ENOENT
+        : S_ISREG(leaf.st_mode) && leaf.st_uid == geteuid() && leaf.st_nlink == 1 && !(leaf.st_mode & 022);
+    close(dir);
+    return safe;
+#else
+    (void)path; (void)len;
     return 0;
 #endif
 }
@@ -246,244 +262,6 @@ done:
     return length;
 #else
     (void)root; (void)len; (void)out; (void)capacity;
-    return 0;
-#endif
-}
-
-#ifdef LANDO_HANDLES
-static int same_dir(int a, int b) {
-    struct stat x, y;
-    return a >= 0 && b >= 0 && !fstat(a, &x) && !fstat(b, &y) &&
-        x.st_dev == y.st_dev && x.st_ino == y.st_ino;
-}
-
-// Return a pinned private directory, a confirmed missing child, or refusal.
-static int cache_child(int parent, const char *leaf, int writing) {
-    int fd = lando_pin(parent, leaf);
-    if (fd < 0) return errno == ENOENT ? -2 : -1;
-    struct stat s;
-    if (!fstat(fd, &s) && S_ISDIR(s.st_mode) && s.st_uid == geteuid() &&
-        !(s.st_mode & 022)) return fd;
-    close(fd);
-    return -1;
-}
-
-static int source_matches(const uint8_t *root, size_t root_len,
-                          const uint8_t *source, size_t size, const uint8_t *identity,
-                          uint64_t modified, uint8_t *check) {
-    if (lando_source(root, root_len, check, size + 40) != size + 40 ||
-        memcmp(check + 40, source, size)) return 0;
-    uint8_t stamp[8];
-    wire_u64(stamp, modified);
-    if (memcmp(check, stamp, 8)) return 0;
-    const char hex[] = "0123456789abcdef";
-    for (size_t i = 0; i < 32; i++) {
-        unsigned b = check[8+i];
-        if (identity[2*i] != hex[b >> 4] || identity[2*i+1] != hex[b & 15]) return 0;
-    }
-    return 1;
-}
-#endif
-
-#ifdef LANDO_HANDLES
-static int cache_parent(const uint8_t *cache, size_t len, char path[4096], char **name) {
-    if (!cache || len < 3 || len > 4095 || cache[0] != '/' || memchr(cache, 0, len)) return -1;
-    memcpy(path, cache, len);
-    path[len] = 0;
-    char *leaf = strrchr(path, '/');
-    if (leaf == path || !leaf[1] || !strcmp(leaf + 1, ".") || !strcmp(leaf + 1, "..")) return -1;
-    *leaf++ = 0;
-    *name = leaf;
-    return walk((const uint8_t *)path, strlen(path), 0);
-}
-
-enum Slot { CONFLICT, MISSING, CURRENT };
-
-static enum Slot cache_slot(const uint8_t *cache, size_t len, const char *bucket,
-                            const uint8_t *body, size_t size, int writing) {
-    char path[4096], *leaf;
-    int dir = cache_parent(cache, len, path, &leaf);
-    if (dir < 0) return CONFLICT;
-    const char *parts[] = {leaf, "apps", bucket};
-    for (size_t i = 0; i < 3; i++) {
-        int child = cache_child(dir, parts[i], writing);
-        close(dir);
-        if (child < 0) return child == -2 ? MISSING : CONFLICT;
-        dir = child;
-    }
-    int file = lando_pin(dir, "commands.bin");
-    if (file < 0) {
-        enum Slot state = errno == ENOENT ? MISSING : CONFLICT;
-        close(dir);
-        return state;
-    }
-    struct stat before, after;
-    enum Slot state = CONFLICT;
-    if (!fstat(file, &before) && S_ISREG(before.st_mode) && before.st_uid == geteuid() &&
-        before.st_nlink == 1 && !(before.st_mode & 022)) {
-        if ((before.st_mode & 07777) == 0600 && before.st_size == (off_t)size) {
-            uint8_t *data = malloc(size);
-            if (data && lando_read_pin(file, data, size, &before) && !memcmp(data, body, size) &&
-                !fstatat(dir, "commands.bin", &after, AT_SYMLINK_NOFOLLOW) &&
-                lando_equal(&before, &after)) state = CURRENT;
-            free(data);
-        }
-        if (state != CURRENT && writing) state = MISSING;
-    }
-    close(file);
-    close(dir);
-    return state;
-}
-
-static int create_slot(const uint8_t *cache, size_t len, const char *bucket,
-                       const uint8_t *root, size_t root_len, const uint8_t *source, size_t size,
-                       const uint8_t *identity, uint64_t modified, const uint8_t *body, size_t body_len) {
-    char path[4096], *leaf;
-    int parent = cache_parent(cache, len, path, &leaf);
-    if (parent < 0) return 0;
-    const char *parts[] = {leaf, "apps", bucket};
-    int dirs[] = {-1, -1, -1};
-    int file = -1, proc = -1, ok = 0;
-    uint8_t *check = malloc(size + 40);
-    if (!check) goto done;
-    int deepest = parent;
-    size_t existing = 0;
-    for (; existing < 3; existing++) {
-        int next = cache_child(deepest, parts[existing], 1);
-        if (next == -2) break;
-        if (next < 0) goto done;
-        dirs[existing] = deepest = next;
-    }
-    struct stat st;
-    int replace = 0;
-    if (existing == 3) {
-        if (fstatat(deepest, "commands.bin", &st, AT_SYMLINK_NOFOLLOW)) {
-            if (errno != ENOENT) goto done;
-        } else if (!S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1 ||
-                   (st.st_mode & 022)) {
-            goto done;
-        } else {
-            replace = 1;
-        }
-    }
-    if (!source_matches(root, root_len, source, size, identity, modified, check)) goto done;
-
-    // Keep bytes unnamed until the final no-replace publication. The procfs
-    // fd link permits publishing the unnamed inode without elevated caps.
-    proc = open("/proc/self/fd", O_PATH | O_DIRECTORY | O_CLOEXEC);
-    struct statfs fs;
-    if (proc < 0 || fstatfs(proc, &fs) || fs.f_type != PROC_SUPER_MAGIC) goto done;
-    file = openat(deepest, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600);
-    if (file < 0 || fstat(file, &st) || (st.st_mode & 07777) != 0600) goto done;
-    for (size_t pos = 0; pos < body_len;) {
-        ssize_t wrote = write(file, body + pos, body_len - pos);
-        if (wrote <= 0) goto done;
-        pos += (size_t)wrote;
-    }
-    if (fsync(file) || !source_matches(root, root_len, source, size, identity, modified, check)) goto done;
-    for (size_t i = existing; i < 3; i++) {
-        if (mkdirat(deepest, parts[i], 0700)) goto done;
-        dirs[i] = cache_child(deepest, parts[i], 1);
-        if (dirs[i] < 0) goto done;
-        deepest = dirs[i];
-    }
-
-    int observed = walk((const uint8_t *)path, strlen(path), 0);
-    int same = same_dir(observed, parent);
-    for (size_t i = 0; same && i < 3; i++) {
-        int next = cache_child(observed, parts[i], 1);
-        close(observed);
-        observed = next;
-        same = same_dir(observed, dirs[i]);
-    }
-    if (observed >= 0) close(observed);
-    if (!same || !source_matches(root, root_len, source, size, identity, modified, check)) goto done;
-    char fd[24];
-    snprintf(fd, sizeof(fd), "%d", file);
-    if (replace && unlinkat(deepest, "commands.bin", 0) && errno != ENOENT) goto done;
-    ok = !linkat(proc, fd, deepest, "commands.bin", AT_SYMLINK_FOLLOW);
-done:
-    free(check);
-    if (proc >= 0) close(proc);
-    if (file >= 0) close(file);
-    for (size_t i = 0; i < 3; i++) if (dirs[i] >= 0) close(dirs[i]);
-    close(parent);
-    return ok;
-}
-#endif
-
-#ifdef LANDO_HANDLES
-enum { GENERATION_KEY_LEN = 12 };
-
-static int valid_generation_key(const uint8_t *key, size_t n) {
-    if (!key || n != GENERATION_KEY_LEN) return 0;
-    for (size_t i = 0; i < n; i++) {
-        uint8_t c = key[i];
-        if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f')) return 0;
-    }
-    return 1;
-}
-#endif
-
-// 0 = unproven or conflict, 1 = proven absent, 2 = exact current bytes.
-uint64_t lando_generation_status(const uint8_t *cache, size_t len,
-                                 const uint8_t *key, size_t n,
-                                 const uint8_t *body, size_t size) {
-#ifdef LANDO_HANDLES
-    if (!lando_admit() || !valid_generation_key(key, n) || !body || !size || size > 1048576) return 0;
-    char bucket[sizeof("tooling-") + GENERATION_KEY_LEN];
-    snprintf(bucket, sizeof(bucket), "tooling-%.*s", (int)n, key);
-    return cache_slot(cache, len, bucket, body, size, 0);
-#else
-    (void)cache; (void)len; (void)key; (void)n; (void)body; (void)size;
-    return 0;
-#endif
-}
-
-uint64_t lando_static_cache_create(const uint8_t *cache, size_t len,
-                                  const uint8_t *key, size_t n,
-                                  const uint8_t *name, size_t name_len,
-                                  const uint8_t *root, size_t root_len,
-                                  const uint8_t *source, size_t size,
-                                  const uint8_t *identity, size_t identity_len,
-                                  uint64_t modified, const uint8_t *body, size_t body_len) {
-#ifdef LANDO_HANDLES
-    if (!lando_admit() || !valid_generation_key(key, n) || !name || !name_len || name_len > 96 ||
-        !source || !size || size > 1048576 || !identity || identity_len != 64 ||
-        !body || !body_len || body_len > 1048576) return 0;
-    for (size_t i = 0; i < name_len; i++) {
-        uint8_t c = name[i];
-        if (!(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') &&
-            !(c >= '0' && c <= '9') && c != '-' && c != '_' && c != '.') return 0;
-    }
-    char named[96 + 1 + GENERATION_KEY_LEN + 1], tooling[sizeof("tooling-") + GENERATION_KEY_LEN];
-    snprintf(named, sizeof(named), "%.*s-%.*s", (int)name_len, name, (int)n, key);
-    snprintf(tooling, sizeof(tooling), "tooling-%.*s", (int)n, key);
-    if (!strcmp(named, tooling)) return 0;
-
-    // Preflight both slots before any mutation. Invalid or uncertain entries
-    // are never repair targets. Publish the completion-authoritative slot last.
-    if (cache_slot(cache, len, named, body, body_len, 1) == CONFLICT ||
-        cache_slot(cache, len, tooling, body, body_len, 1) == CONFLICT) return 0;
-    const char *slots[] = {named, tooling};
-    for (size_t i = 0; i < 2; i++) {
-        enum Slot current = cache_slot(cache, len, slots[i], body, body_len, 1);
-        if (current == CONFLICT) return 0;
-        if (i == 1 && cache_slot(cache, len, named, body, body_len, 1) != CURRENT) return 0;
-        if (current == MISSING &&
-            !create_slot(cache, len, slots[i], root, root_len, source, size, identity, modified, body, body_len) &&
-            cache_slot(cache, len, slots[i], body, body_len, 1) != CURRENT) return 0;
-    }
-    uint8_t *check = malloc(size + 40);
-    if (!check) return 0;
-    int ok = cache_slot(cache, len, named, body, body_len, 1) == CURRENT &&
-             cache_slot(cache, len, tooling, body, body_len, 1) == CURRENT &&
-             source_matches(root, root_len, source, size, identity, modified, check);
-    free(check);
-    return ok;
-#else
-    (void)cache; (void)len; (void)key; (void)n; (void)name; (void)name_len; (void)root; (void)root_len;
-    (void)source; (void)size; (void)identity; (void)identity_len; (void)modified; (void)body; (void)body_len;
     return 0;
 #endif
 }

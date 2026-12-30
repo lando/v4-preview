@@ -9,13 +9,22 @@ enum Reached {
     Down(setup.RuntimeState),
 }
 
-/// Start the installed engine if it does not run. Only a command that needs a
-/// running app may call this, and only once everything else that can refuse has.
-fn ensure_engine(paths: state.Paths)
+fn connect_engine(input: provider_runtime.EngineSelection, cancel: provider_runtime.CancelToken) -> provider_runtime.CheckedEngine
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
+    match try provider_runtime.select_engine(input, state.Env.from_process(), cancel) {
+        .Ok(engine) => engine,
+        .Err(error) => fail provider_failure(error, "connect"),
+    }
+}
+
+/// Recover only Lando's installed runtime, never an external engine.
+fn ensure_engine(input: provider_runtime.EngineSelection, cancel: provider_runtime.CancelToken) -> provider_runtime.CheckedEngine
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
         state.StateHost } fails { Failure } {
+    if input.placement.provider() != "lando" { return connect_engine(input, cancel)? }
+    let paths = input.paths.clone()
     let failure = match setup.ensure_ready(setup.ManagedTarget.for_host(paths, state.current_host(), false)) {
-        .Ok(_) => return,
+        .Ok(_) => return connect_engine(input, cancel)?,
         .Err(error) => error,
     }
     let details: Option<std.json.Value> = .None
@@ -29,22 +38,22 @@ fn ensure_engine(paths: state.Paths)
 }
 
 /// Connect to a running engine. It never starts one.
-fn reach_engine(paths: state.Paths, version: str, expected: Option<provider_runtime.EngineIdentity>, cancel: provider_runtime.CancelToken) -> Reached
-    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } fails { Failure } {
-    let first = match try open_engine(paths, version, .None, expected, false, cancel) {
+fn reach_engine(input: provider_runtime.EngineSelection, cancel: provider_runtime.CancelToken) -> Reached
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } fails { Failure } {
+    let first = match try connect_engine(input, cancel) {
         .Ok(engine) => return .Engine(engine),
         .Err(error) => error,
     }
-    if first is .Cancelled { fail first }
-    let observed = setup.observe_runtime(paths)
+    if first is .Cancelled || input.placement.provider() != "lando" { fail first }
+    let observed = setup.observe_runtime(input.paths)
     if observed != .Running { return .Down(observed) }
     // Another command may have started it just now.
-    .Engine(open_engine(paths, version, .None, expected, false, cancel)?)
+    .Engine(connect_engine(input, cancel)?)
 }
 
 fn AppSession.reach(session: AppSession) -> Reached
-    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } fails { Failure } {
-    reach_engine(session.paths, session.version, session.recorded_engine(), session.cancel)?
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } fails { Failure } {
+    reach_engine(session.engine_selection(.Engine), session.cancel)?
 }
 
 /// The failure of a command that needs to know whether the engine runs.
