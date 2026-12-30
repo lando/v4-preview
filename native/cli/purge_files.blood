@@ -5,9 +5,13 @@ struct PurgeItem { path: str, info: std.sys.Stat, step: str }
 struct PurgeFiles {
     items: Vec<PurgeItem> = []
     live: bool = false
+    dangling_runtime: bool = false
     storage: bool = false
     private_dir: str = ""
-    inventory: Option<provider_runtime.StorageInventory> = .None
+    inventory: Option<provider_runtime.ManagedInventory> = .None
+    records: Vec<plan.AppliedAppPlan> = []
+    inspect_layers: bool = false
+    resume: Option<PurgeCheckpoint> = .None
     source_lock: Option<PurgeItem> = .None
 }
 
@@ -115,7 +119,8 @@ fn purge_item_step(paths: state.Paths, path: str, dir: bool) -> str fails { Purg
     if path.starts_with("$cache/") {
         let rel = std.text.strip_prefix(path, "$cache/") ?? fail reject
         let top = std.text.splitn(rel, "/", 3)
-        if dir && (rel is "logs" | "tool-downloads" | "sources") { return "caches" }
+        if dir && (rel is "logs" | "tool-downloads" | "sources" | "build-results-owned") { return "caches" }
+        if rel == "tool-downloads/container-helper" && dir || rel.starts_with("tool-downloads/container-helper/") { return "caches" }
         if top[0] == "logs" && top.len() == 2 && !dir && rel.ends_with(".log") { return "caches" }
         if top[0] == "sources" && top.len() >= 2 {
             if top[1] == ".leases" {
@@ -137,6 +142,7 @@ fn purge_item_step(paths: state.Paths, path: str, dir: bool) -> str fails { Purg
     if path == data { return "user-data-root" }
     let rel = std.text.strip_prefix(path, "$data/") ?? fail reject
     if rel == "in-use.lck" && !dir { return "lock" }
+    if !dir && (rel is ".purge-caches.json" | ".purge-runtime-service.json") { return "checkpoint" }
     if (rel is "install" | "bin") && dir { return "retirement" }
     if (rel is "install/record.json" | "bin/lando") && !dir { return "install" }
     if rel == "bin/mutagen" || rel == "bin/mutagen-agents" {
@@ -152,11 +158,7 @@ fn purge_item_step(paths: state.Paths, path: str, dir: bool) -> str fails { Purg
             !dir && rel.starts_with("runtime/bin/") && (rel[12..] is ".runtime-installed-version" | "systemd-run" |
                 "podman" | "pasta" | "passt" | "fuse-overlayfs" | "rootlessport" | "catatonit" |
                 "gvproxy" | "conmon" | "crun" | "netavark" | "aardvark-dns") ||
-            rel.starts_with("runtime/storage/") ||
-            dir && (rel is "runtime/run/networks" | "runtime/run/networks/rootless-netns" | "runtime/run/overlay" |
-                "runtime/run/overlay-containers" | "runtime/run/overlay-layers" | "runtime/run/overlay-locks") ||
-            !dir && (rel is "runtime/run/podman.pid.launch.json" | "runtime/run/service.log" |
-                "runtime/run/healthcheck-scheduler.pid" | "runtime/run/overlay-layers/mountpoints.lock") ||
+            rel.starts_with("runtime/storage/") || rel.starts_with("runtime/run/") ||
             dir && (rel is "runtime/bin" | "runtime/config" | "runtime/storage" | "runtime/run") { return "runtime-service" }
         fail purge_block("runtime-service", "Unverified managed runtime entry at $path.")
     }
@@ -168,14 +170,22 @@ fn purge_item_step(paths: state.Paths, path: str, dir: bool) -> str fails { Purg
     }
     if rel.starts_with("plugin-state/") {
         let base = state.setup_plugin_state_dir(paths)
-        if dir && (path == "$data/plugin-state/@lando" || path == base || path == "$base/locks") { return "user-data-root" }
+        if dir && (path == "$data/plugin-state/@lando" || path == "$base/locks") { return "user-data-root" }
+        for provider in [base.clone(), "$data/plugin-state/@lando/provider-docker"] {
+            if dir && (path == provider || path == "$provider/applied-plans" || path == "$provider/resource-ownership") { return "user-data-root" }
+            if !dir && path.ends_with(".json") && (path.starts_with("$provider/applied-plans/") ||
+                path.starts_with("$provider/resource-ownership/")) { return "claims" }
+        }
+        if !dir && (path == state.provider_launch_sentinel(paths) || path.ends_with(".json.lck")) { return "sentinel" }
         if !dir && (path == "$base/runtime-generation.json" || path == "$base/runtime-shutdown.json") { return "user-data-root" }
         fail purge_block("running-apps", "Cannot verify provider ownership or engine claims at $path. Resolve them before purging.")
     }
     if dir && (rel is "providers" | "plugin-state" | "setup" | "uninstall" | "operation-locks") { return "user-data-root" }
     if rel == "operation-locks/source-cache-${std.enc.hex_str(std.crypto.sha256("$cache/sources"))}.lck" && !dir { return "user-data-root" }
     if !dir && (rel is "uninstall/report.json" | "setup/readiness.json") { return "user-data-root" }
-    fail reject
+    if rel.starts_with("operation-locks/app-") && rel.ends_with(".lck") && !dir { return "sentinel" }
+    if rel.starts_with("operation-locks/") || rel.starts_with("install/") || rel.starts_with("providers/") { fail reject }
+    "user-data-root"
 }
 
 // Snapshot every entry before the first mutation. A directory is retired only
@@ -185,33 +195,57 @@ fn collect_purge(paths: state.Paths, path: str, mut files: PurgeFiles)
     let unsafe = purge_block("user-data-root", "Cannot verify the ownership, type or access of $path.")
     if path.len() > 4096 || files.items.len() >= 100000 || std.text.split(path, "/").len() > 96 { fail unsafe }
     let .Some(info) = install_stat(path) ?? fail unsafe else { fail unsafe }
-    if info.kind == .Symlink {
-        let step = if path == paths.runtime_dir || path == paths.runtime_storage_dir { "running-apps" } else { "user-data-root" }
-        fail purge_block(step, "Lando does not purge through symbolic links. Review $path and retry.")
-    }
     let dir = info.kind == .Dir
     let private = !files.private_dir.is_empty() && (path == files.private_dir || path.starts_with("${files.private_dir}/"))
     let step = if private {
         let rel = std.text.strip_prefix(path, "${files.private_dir}/") ?? ""
-        if dir && !(rel is "" | "crun" | "libpod" | "libpod/tmp" | "libpod/tmp/events" |
+        if dir && !rel.starts_with("crun/") && !rel.starts_with("libpod/tmp/persist/") &&
+            !(rel is "" | "crun" | "netns" | "libpod" | "libpod/tmp" | "libpod/tmp/events" |
             "libpod/tmp/persist" | "libpod/tmp/exits") { fail unsafe }
-        if !dir && !(rel is "libpod/tmp/alive" | "libpod/tmp/alive.lck" | "libpod/tmp/pause.pid" |
+        if !dir && !rel.starts_with("crun/") && !rel.starts_with("netns/netns-") && !rel.starts_with("libpod/tmp/exits/") &&
+            !(rel is "libpod/tmp/alive" | "libpod/tmp/alive.lck" | "libpod/tmp/pause.pid" |
             "libpod/tmp/events/events.log" | "libpod/tmp/events/events.log.lock") { fail unsafe }
         "private"
+    } else if info.kind == .Symlink {
+        let rel = std.text.strip_prefix(path, "${paths.roots.user_data_root}/") ?? fail unsafe
+        let top = std.text.splitn(rel, "/", 2)
+        if path == paths.runtime_dir || path == paths.runtime_storage_dir {
+            if (try std.sys.Fs.stat(path)) is .Err(error) && error.kind == .NotFound {
+                if path == paths.runtime_dir { files.dangling_runtime = true }
+                "runtime-service"
+            }
+            else { fail purge_block("running-apps", "Lando does not purge relocated storage at $path.") }
+        } else if top[0] is "plugin-state" | "runtime" | "providers" | "bin" | "operation-locks" | "install" |
+            "private-mounts" | "certs" | "global" | "run" | "setup" { fail unsafe }
+        else { "user-data-root" }
     } else { purge_item_step(paths, path, dir)? }
+    let helper = path.starts_with("${paths.roots.user_cache_root}/tool-downloads/container-helper/") ||
+        private && !files.inspect_layers && path.starts_with("${files.private_dir}/crun/") &&
+        (path.ends_with("/seccomp.bpf") || path.starts_with("${files.private_dir}/crun/.cache/seccomp/"))
     if std.sys.stat_uid(std.os.lstat(path) ?? fail unsafe) != (std.os.current_euid() ?? fail unsafe) ||
-        (info.mode & 0o022) != 0 || (!dir && info.nlink != 1) { fail unsafe }
+        info.kind != .Symlink && (info.mode & 0o022) != 0 || (!dir && info.nlink != 1 && !helper) { fail unsafe }
     if path.starts_with("${paths.runtime_storage_dir}/") { files.storage = true }
+    if step == "sentinel" && info.len != 0 {
+        let owner = state.peek_lock(path) ?? fail unsafe
+        if state.lock_holder_alive(owner) { fail unsafe }
+    }
     if step == "service" {
         if path == paths.provider_socket_path && info.kind != .Other || path == paths.provider_pid_path && info.kind != .File { fail unsafe }
         files.live = true
     } else if dir {
-        if (info.mode & 0o700) != 0o700 { fail unsafe }
+        if (info.mode & 0o700) != 0o700 && path != "${files.private_dir}/crun/.empty-directory" { fail unsafe }
         let fd = std.os.DirFd.open_dir_nofollow(path) ?? fail unsafe
         defer fd.close_quiet()
         let entries = fd.list_dir() ?? fail unsafe
         if path == "${paths.roots.user_cache_root}/sources" && !entries.is_empty() && files.source_lock.is_none() {
             fail purge_block("caches", "The source cache has no verified publisher lock. Keep the cache in place.")
+        }
+        // Podman owns the overlay payloads, including subuid files and links.
+        // They must be gone before the retirement snapshot, not walked here.
+        if (path == "${paths.runtime_storage_dir}/overlay" || path == "${paths.runtime_storage_dir}/overlay-containers") &&
+            !files.inspect_layers && files.resume.is_none() {
+            files.items.push(PurgeItem { path: path.clone(), info, step })
+            return
         }
         for entry in entries {
             if entry.name.is_empty() || entry.name == "." || entry.name == ".." || entry.name.contains("/") { fail unsafe }
@@ -219,13 +253,15 @@ fn collect_purge(paths: state.Paths, path: str, mut files: PurgeFiles)
             if entry.name.starts_with(".staging-") || entry.name.starts_with(".gc-") { fail unsafe }
             collect_purge(paths, std.path.join(path, entry.name), mut files)?
         }
-    } else if info.kind != .File { fail unsafe }
+    } else if info.kind != .File && info.kind != .Symlink { fail unsafe }
     if path == state.setup_state_path(paths) && !setup.purge_setup_matches(paths) {
         fail purge_block("managed-provider-runtime", "The provider setup record does not prove this Linux runtime's placement.")
     }
     if path.starts_with("${paths.roots.user_data_root}/operation-locks/") {
         if dir || (info.mode & 0o077) != 0 { fail unsafe }
-        files.source_lock = .Some(PurgeItem { path: path.clone(), info, step: step.clone() })
+        if path.starts_with("${paths.roots.user_data_root}/operation-locks/source-cache-") {
+            files.source_lock = .Some(PurgeItem { path: path.clone(), info, step: step.clone() })
+        }
     }
     files.items.push(PurgeItem { path: path.clone(), info, step })
 }
@@ -249,6 +285,6 @@ fn purge_unlink(item: PurgeItem) -> bool needs { std.os.Libc } {
     let old = item.info
     if now.kind != old.kind || now.dev != old.dev || now.inode != old.inode ||
         now.mode != old.mode || std.sys.stat_uid(raw) != (std.os.current_euid() ?? return false) { return false }
-    if now.kind != .Dir && (now.changed.ns != old.changed.ns || now.nlink != 1) { return false }
+    if now.kind != .Dir && (now.changed.ns != old.changed.ns || now.nlink != old.nlink) { return false }
     (try parent.unlink_at(name, if now.kind == .Dir { std.os.AT_REMOVEDIR } else { 0 })).is_ok()
 }

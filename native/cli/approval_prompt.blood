@@ -19,7 +19,11 @@ fn approval_question(root: str, items: Vec<trust.ApprovalItem>) -> str {
 /// Ask until the answer is clear. No answer at all counts as a no.
 fn ask_approval(root: str, items: Vec<trust.ApprovalItem>) -> ops.Answer
     needs { HostSignals, std.sys.Poll, std.sys.Stdio } {
-    if !say(approval_question(root, items)) { return .No }
+    ask_consent(approval_question(root, items))
+}
+
+fn ask_consent(question: str) -> ops.Answer needs { HostSignals, std.sys.Poll, std.sys.Stdio } {
+    if !say(question) { return .No }
     loop {
         if !answer_ready() {
             let _ = say("\n")

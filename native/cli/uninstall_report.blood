@@ -97,7 +97,10 @@ fn purge_engine_text(engine: PurgeEngine) -> str {
         parts.push("${pair.0} ${pair.1}${if pair.0 == 1 { "" } else { "s" }}")
     }
     text.push("${std.text.join(parts, ", ")}.")
-    if engine.result.is_some() { text.push(" Reset; nothing was removed.") }
+    if engine.result is .Some(result) {
+        if result.removed.is_empty() { text.push(" Reset; nothing was removed.") }
+        else { text.push(" Reset: removed ${std.text.join(result.removed, "; ")}.") }
+    }
     text
 }
 

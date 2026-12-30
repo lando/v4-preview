@@ -182,7 +182,7 @@ priv fn uninstall_plan(paths: state.Paths, move report: UninstallReport) -> Unin
 
 fn uninstall(paths: state.Paths, input: CommandInput, inv: Invocation) -> support.Response
     needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, state.StateHost,
-        std.sys.Unix, std.sys.Net, std.sys.Poll, std.os.Libc, HostSignals } {
+        std.sys.Unix, std.sys.Net, std.sys.Poll, std.os.Libc, std.sys.Stdio, HostSignals } {
     if !input.values("forget-engine").is_empty() { return maintenance_failure(inv, "NativeUnsupportedError",
         "Native uninstall cannot verify --forget-engine waivers.", "Use the complete Lando CLI to review engine claims.") }
     if !input.values("undo").is_empty() { return maintenance_failure(inv, "NativeUnsupportedError",
@@ -197,6 +197,12 @@ fn uninstall(paths: state.Paths, input: CommandInput, inv: Invocation) -> suppor
             target: paths.roots.user_data_root.clone(), status: "manual", detail: reason.detail.clone(),
             outcome: if plan.failed { .Some("failed") } else { .None } })
         return uninstall_output(plan, inv)
+    }
+    if plan.refused && plan.mode == "purge" && inv.format == "text" && input.values("no-interactive") != ["true"] &&
+        std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2) {
+        let question = "Destroy this installation's apps and data volumes, remove the managed CLI, and delete the entire data folder ${paths.roots.user_data_root}, cache and configuration, including files you added? (y/N): "
+        confirm = ask_consent(question) is .Yes
+        plan.refused = !confirm
     }
     if dry || !confirm { return uninstall_output(uninstall_plan(paths, move plan), inv) }
     match state.with_in_use(paths, .Exclusive, { =>

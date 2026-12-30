@@ -137,7 +137,12 @@ fn write_app_build(store: BuildRecords, attempt: AppBuildAttempt, exit: i64, dur
 
 fn clear_app_builds(store: BuildRecords)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
-    if app_results(store).mutate({ _ => state.Change.Remove }) is .Err(error) {
+    // The app lock excludes writers. Don't create an empty cache directory
+    // for a bucket that never existed, especially during installation purge.
+    let bucket = app_results(store)
+    let path = std.path.join(store.paths.roots.user_cache_root, bucket.key())
+    if (try std.sys.Fs.lstat(path)) is .Err(error) && error.kind == .NotFound { return }
+    if bucket.mutate({ _ => state.Change.Remove }) is .Err(error) {
         fail state_failure("build-results.remove", error)
     }
 }

@@ -1,0 +1,18 @@
+namespace ops
+
+// Uninstall already holds exclusive in-use. Do not take a second shared
+// lock, evaluate project files or call ensure_ready during teardown.
+pub fn purge_applied(paths: state.Paths, engine: provider_runtime.CheckedEngine, records: Vec<plan.AppliedAppPlan>,
+    cancel: provider_runtime.CancelToken) -> bool
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, std.os.Libc, state.StateHost } {
+    for record in records {
+        let app = state.AppRef { id: record.id.clone(), root: record.root.clone(), kind: "user", name: record.name.clone() }
+        let result = state.with_app_mutation(paths, app, { lock =>
+            let .Ok(.Some(current)) = try provider_runtime.read_applied_plan(paths, record.provider, record.id) else { return false }
+            if plan.encode_applied(current) != plan.encode_applied(record) { return false }
+            (try destroy_record(engine, lock, current, cancel, .Purge)).is_ok()
+        })
+        if !(result is .Ok(true)) { return false }
+    }
+    true
+}

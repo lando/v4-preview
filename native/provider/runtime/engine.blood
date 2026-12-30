@@ -139,18 +139,23 @@ pub struct StorageInventory {
     pub image: u64
 }
 
-fn inventory_count(engine: CheckedEngine, token: CancelToken, path: str) -> u64
+fn inventory_rows(engine: CheckedEngine, token: CancelToken, path: str) -> Vec<std.json.Value>
     needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     let client = engine_client(engine, token)?
     let response = get(client, path, control_of(token), "uninstall.inventory")?
     if response.status != 200 { fail Failure.Refused { message: "Cannot read the managed inventory." } }
-    let items = parse_or_fail(response, "uninstall.inventory")?
-    if !items.is_array() { fail Failure.InvalidJson { operation: "uninstall.inventory" } }
-    items.len()
+    std.json.decode<Vec<std.json.Value>>(body_text(response)) ?? fail Failure.InvalidJson { operation: "uninstall.inventory" }
 }
 
-// Never infer private placement from a socket name or a data-root label.
-pub fn managed_inventory(paths: state.Paths, token: CancelToken) -> StorageInventory
+@derive(Eq)
+pub struct ManagedInventory {
+    pub counts: StorageInventory
+    pub containers: Vec<str>
+    pub images: Vec<str>
+    pub owned: bool
+}
+
+pub fn managed_engine(paths: state.Paths, token: CancelToken) -> CheckedEngine
     needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     let runtime = Runtime { dialect: .Podman, socket: paths.provider_socket_path.clone(),
         data_root: paths.roots.user_data_root.clone(), cache_root: paths.roots.user_cache_root.clone() }
@@ -160,11 +165,59 @@ pub fn managed_inventory(paths: state.Paths, token: CancelToken) -> StorageInven
     if observed.1 != paths.runtime_storage_dir {
         fail Failure.Refused { message: "Podman storage does not match this installation." }
     }
-    StorageInventory {
-        container: inventory_count(engine, token, "/libpod/containers/json?all=true")?,
-        pod: inventory_count(engine, token, "/libpod/pods/json")?,
-        volume: inventory_count(engine, token, "/libpod/volumes/json")?,
-        network: inventory_count(engine, token, "/libpod/networks/json")?,
-        image: inventory_count(engine, token, "/libpod/images/json?all=true")?,
+    engine
+}
+
+pub fn managed_inventory(engine: CheckedEngine, records: Vec<plan.AppliedAppPlan>, token: CancelToken) -> ManagedInventory
+    needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let containers = Vec.new<str>()
+    let images = Vec.new<str>()
+    let owned = true
+    for row in inventory_rows(engine, token, "/libpod/containers/json?all=true")? {
+        let id = jstr(row, "Id") ?? fail invalid_record("uninstall.container")
+        let labels = read_labels(row)
+        let service = labels.service.clone() ?? ""
+        let found = for record in records {
+            let topology = record.topology()
+            if record.services.lookup(service).is_some() && container_labels_owned(topology, service, labels) {
+                let inspect = inspect_container(engine_client(engine, token)?, container_name(topology, service), control_of(token))?
+                if inspect is .Some(current) && current.Id == id && container_labels_owned(topology, service, container_labels_of(current)) {
+                    break true
+                }
+            }
+        } else { false }
+        if !found || id.is_empty() || containers.contains(id) { owned = false }
+        containers.push(id)
+    }
+    for row in inventory_rows(engine, token, "/libpod/images/json?all=true")? {
+        let id = jstr(row, "Id") ?? fail invalid_record("uninstall.image")
+        if id.len() != 64 || (std.enc.hex_decode_vec(id) ?? fail invalid_record("uninstall.image")).len() != 32 {
+            fail invalid_record("uninstall.image")
+        }
+        images.push(id)
+    }
+    let counts = StorageInventory {
+        container: containers.len(), image: images.len(),
+        pod: inventory_rows(engine, token, "/libpod/pods/json")?.len(),
+        volume: inventory_rows(engine, token, "/libpod/volumes/json")?.len(),
+        network: inventory_rows(engine, token, "/libpod/networks/json")?.len(),
+    }
+    ManagedInventory { counts, containers, images, owned }
+}
+
+// Only the verified private engine can retire its subuid-owned image layers.
+// Never use force: a newly arrived container must prevent removal.
+pub fn retire_private_images(paths: state.Paths, expected: Vec<str>, token: CancelToken)
+    needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let engine = managed_engine(paths, token)?
+    let before = managed_inventory(engine, [], token)?
+    if before.counts.container != 0 || before.counts.pod != 0 || before.counts.volume != 0 ||
+        before.images != expected { fail invalid_record("uninstall.inventory") }
+    for id in before.images {
+        let client = engine_client(engine, token)?
+        let response = delete(client, engineapi.build_path(["libpod", "images", id.clone()]), control_of(token), "uninstall.image")?
+        if response.status != 200 && response.status != 404 {
+            fail Failure.Http { operation: "uninstall.image", status: response.status }
+        }
     }
 }

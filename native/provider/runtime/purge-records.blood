@@ -1,0 +1,33 @@
+namespace provider_runtime
+
+// A receipt can cover several engines. Destroying the current plan does
+// not settle a claim on another engine, even when both use the same id.
+pub fn purge_records(paths: state.Paths, provider: str) -> Vec<plan.AppliedAppPlan>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let records = list_applied(paths, provider)?
+    let plugin = provider_plugin(provider)?
+    let invalid = invalid_record("uninstall.claims")
+    for record in records {
+        let topology = record.topology()
+        if record.id is "global" | "global-policy" || !std.path.is_abs(record.root) ||
+            std.path.normalize(record.root) != record.root ||
+            owner_key(topology) != sha256_hex("owner\0${record.root}") ||
+            data_root(topology) != .Some(paths.roots.user_data_root.clone()) { fail invalid }
+        let bucket = state.resource_ownership_bucket(paths, plugin, owner_key(topology))
+        let .Ok(current) = bucket.read() else { fail invalid }
+        let .Some(raw) = current else { continue }
+        let inventory = checked_inventory(raw, topology)?
+        let expected = plan_receipts(topology)
+        for group in inventory.groups {
+            if group.adoptions is .Some(items) && !items.is_empty() { fail invalid }
+            if group.engine is .Some(placement) {
+                let .Some(engine) = record.engine_identity else { fail invalid }
+                if placement.fingerprint != engine.fingerprint { fail invalid }
+            }
+            for resource in group.resources {
+                if !(expected.any { item => item.identityDigest == resource.identityDigest }) { fail invalid }
+            }
+        }
+    }
+    records
+}

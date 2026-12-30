@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Live Linux check: two isolated installations, no privileged setup.
+set -euo pipefail
+native=$(realpath "${1:-dist/lando}")
+root=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXXXX")
+echo "$root"
+run() {
+    local home=$1
+    shift
+    (cd "$home/app"; exec env -i HOME="$home" PATH="$home/fake:/usr/bin:/bin:/usr/sbin:/sbin" \
+        XDG_RUNTIME_DIR="/run/user/$(id -u)" LANDO_TELEMETRY=0 "$native" "$@" --format=json)
+}
+start() {
+    local home=$1
+    mkdir -p "$home/fake" "$home/app"
+    printf '#!/bin/sh\nexit 1\n' >"$home/fake/sudo"
+    chmod 0700 "$home/fake/sudo"
+    printf 'name: purgetest\nservices:\n  web:\n    type: compose\n    image: nginx:alpine\n' >"$home/app/.lando.yml"
+    run "$home" setup --skip-install-ca --skip-proxy --skip-shell-integration --no-interactive --yes >"$home/setup"
+    run "$home" start >"$home/start"
+}
+data=.local/share/lando
+other=$root/b
+home=$root/a
+cleanup() {
+    for target in "$home" "$other"; do
+        if [[ -S $target/$data/runtime/run/podman.sock ]]; then
+            run "$target" destroy --yes >"$target/cleanup" || true
+            run "$target" poweroff >"$target/poweroff" || true
+        fi
+    done
+}
+trap cleanup EXIT
+start "$other"
+pid=$(<"$other/$data/runtime/run/podman.pid")
+records=plugin-state/@lando/provider-lando
+plan=$records/applied-plans/purgetest.json
+sha256sum "$other/$data/$plan" "$other/$data/$records/resource-ownership/"*.json >"$root/other"
+for mode in ${PURGE_CASES:-running destroyed}; do
+    home=$root/$mode
+    start "$home"
+    dir=$home/$data
+    private=$(jq -er '.env.XDG_RUNTIME_DIR' "$dir/runtime/run/podman.pid.launch.json")
+    mkdir "$dir/extra"
+    echo remove >"$dir/extra/file"
+    ln -s "$other/$data" "$dir/planted"
+    if [[ $mode == destroyed ]]; then run "$home" destroy --yes >"$home/destroy"; fi
+    run "$home" uninstall --purge --dry-run >"$home/preview"
+    jq -e '.result.engines[-1].inspection.counts.image == 1' "$home/preview"
+    if [[ $mode != running && $mode != destroyed ]]; then
+        sources=("$home"/.cache/lando/sources/archive/*/tree/bin/*)
+        [[ -f ${sources[0]} ]]
+        (cd "$home/app"; exec env -i HOME="$home" PATH="$home/fake:/usr/bin:/bin:/usr/sbin:/sbin" \
+            XDG_RUNTIME_DIR="/run/user/$(id -u)" LANDO_TELEMETRY=0 "$native" uninstall --purge --yes --format=json) >"$home/killed" &
+        child=$!
+        deadline=$((SECONDS+30))
+        while ((SECONDS < deadline)); do
+            case $mode in
+                destroy) [[ ! -e $dir/$plan ]] && break ;;
+                shutdown) [[ -f $dir/.purge-runtime-service.json && ! -S $dir/runtime/run/podman.sock ]] && break ;;
+                runtime) [[ -d $dir/runtime && ! -d $private ]] && break ;;
+                caches) [[ -f $dir/.purge-caches.json && ! -f ${sources[0]} ]] && break ;;
+                data) [[ ! -d $home/.cache/lando/sources && ! -e $dir/runtime ]] && break ;;
+                *) exit 2 ;;
+            esac
+        done
+        kill -9 "$child"
+        code=0
+        wait "$child" || code=$?
+        [[ $code == 137 ]]
+    fi
+    run "$home" uninstall --purge --yes >"$home/result" || {
+        jq '.result.steps[] | select(.outcome == "failed")' "$home/result"
+        exit 1
+    }
+    jq -e '.ok and (.result.failed == false)' "$home/result"
+    [[ ! -e $dir && ! -e $private && ! -e $home/.cache/lando && -f $home/app/.lando.yml ]]
+    sha256sum --check "$root/other"
+    [[ $(<"$other/$data/runtime/run/podman.pid") == "$pid" ]]
+    curl -qfsS --max-time 5 --unix-socket "$other/$data/runtime/run/podman.sock" \
+        'http://localhost/v6.0.0/libpod/containers/json?all=true' | jq -e 'length == 1 and .[0].State == "running"'
+    echo "$mode passed"
+done
+run "$other" uninstall --purge --yes >"$other/result"
