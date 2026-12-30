@@ -247,7 +247,8 @@ def worker_plan(cli: Shell) -> None:
     assert plan["services"]["web"]["environment"]["RELEASE"] == "v4.1"
     assert plan["routes"][0]["backend"]["port"] == 8080
     cli.refuse("PluginCapabilityError", "info")
-    cli.refuse("PluginCapabilityError", "start", "--dry-run")
+    denied = json.loads(cli.run("start", "--dry-run", "--format=json", status=1))["envelope"]
+    assert denied["error"]["_tag"] == "PluginCapabilityError"
     first = cli.cwd
     cli.cwd = first.parent / "second"
     cli.cwd.mkdir()
