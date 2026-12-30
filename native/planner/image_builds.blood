@@ -243,7 +243,9 @@ fn prepare_extensions(consumer: Map<str, std.json.Value>) -> Map<str, std.json.V
     out.insert("@lando/core/service-features", json_object([
         ("featureIds", object_field(features, "featureIds") ?? json_array([])), ("buildSteps", json_array(steps)),
     ]))
-    if consumer.lookup("@lando/core/environment-settings") is .Some(settings) { out.insert("@lando/core/environment-settings", settings) }
+    for kept in ["@lando/core/environment-settings", "@lando/core/project-user-mapping"] {
+        if consumer.lookup(kept) is .Some(value) { out.insert(kept.clone(), value) }
+    }
     out
 }
 

@@ -22,8 +22,8 @@ pub fn inspect_app_volumes(paths: state.Paths, cwd: str, version: str) -> Volume
         identity.data_name.clone() ?? document.name.clone()
     } else { document.name.clone() }
     let .Ok(host) = try host_facts() else { return .Unverified("Host facts could not be verified.") }
-    let config = planner.PlanConfig { data_root: paths.roots.user_data_root.clone(),
-        data_name, host_provider: host_provider(), resolved_at: iso_now(), files: project_files(root, document) }
+    let config = plan_config(paths, root, host, document)
+    config.data_name = data_name
     let .Ok(desired) = try planner.plan_app(scoped, host, config) else {
         return .Unverified("The native planner could not resolve the current Landofile.")
     }

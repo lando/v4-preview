@@ -1,0 +1,7 @@
+name: event-data
+services:
+  web: { type: node:22 }
+events:
+  post-start:
+    - { service: ":host", cmd: "echo $LANDO_EVENT_NAME", if: "{{ event.app.name == 'event-data' }}" }
+    - { service: web, cmd: "echo {{ event.app.root }}" }

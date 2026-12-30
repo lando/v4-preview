@@ -103,6 +103,7 @@ fn name_claims(ctx: PlannerContext, draft: ServiceDraft) -> Vec<NameClaim> {
         NameClaim { network: "default", name: draft.name.clone(), service: draft.name.clone(), path: path.clone(), authored: draft.clone_of is .None },
         NameClaim { network: "default", name: internal_name(ctx, draft.name), service: draft.name.clone(), path: path.clone() },
     ]
+    for hostname in draft.config.hostnames { claims.push(NameClaim { network: "default", name: hostname.clone(), service: draft.name.clone(), path: append_str_path(path, "hostnames"), authored: true }) }
     for (network, attachment) in draft.config.networks.entries() {
         let at = append_str_path(append_str_path(path, "networks"), network)
         if network != "default" { claims.push(NameClaim { network: network.clone(), name: internal_name(ctx, draft.name), service: draft.name.clone(), path: at.clone() }) }
@@ -188,7 +189,7 @@ fn build_networking(ctx: PlannerContext, networks: Option<std.json.Value>, draft
     let shared = Map.new<str, Vec<str>>()
     let bridge = Map.new<str, Vec<str>>()
     for draft in drafts {
-        shared.insert(draft.name.clone(), [internal_name(ctx, draft.name)])
+        shared.insert(draft.name.clone(), aliases_for(ctx, draft.name, draft.config.hostnames))
         let .Some(attachment) = draft.config.networks.lookup("default") else { continue }
         if !attachment.aliases.is_empty() { bridge.insert(draft.name.clone(), attachment.aliases.clone()) }
     }

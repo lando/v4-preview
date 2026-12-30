@@ -11,7 +11,7 @@ services:
 
 /// Plan a Landofile in a throwaway directory, as every command does.
 fn planned(name: str, landofile: str) -> (state.Paths, plan.AppPlan)
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure, std.sys.IoError } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure, std.sys.IoError } {
     let root = "/tmp/opencode/platform/ops-$name"
     let _ = try std.sys.Fs.remove_tree(root)
     std.sys.Fs.make_dir_all("$root/app")?
@@ -25,7 +25,7 @@ fn planned(name: str, landofile: str) -> (state.Paths, plan.AppPlan)
 }
 
 test "exec takes the service from the flag, from the first word, or from the primary service" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, state.StateHost } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
         let (_, desired) = planned("exec-words", DATABASE_APP)?
         assert split_words(desired, ExecRequest { service: .Some("db"), words: ["psql", "-l"], separator_at: .Some(0) })? == ("db", ["psql", "-l"])
         assert split_words(desired, ExecRequest { words: ["db", "psql", "-l"], separator_at: .Some(1) })? == ("db", ["psql", "-l"])
@@ -36,7 +36,7 @@ test "exec takes the service from the flag, from the first word, or from the pri
 }
 
 test "exec refuses words it cannot place" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, state.StateHost } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
         let (_, desired) = planned("exec-refuse", DATABASE_APP)?
         for asked in [
             ExecRequest { words: [] },
@@ -50,7 +50,7 @@ test "exec refuses words it cannot place" {
 }
 
 test "a record survives the disk and is found by its app root" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, state.StateHost } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
         let (paths, desired) = planned("records", DATABASE_APP)?
         assert applied_at("app:start", paths, desired)?.is_none()
         let record = plan.applied_record(desired.clone(), .Some(plan.EngineIdentity { fingerprint: "engine-1", endpoint: "/run/engine.sock" }))
@@ -71,7 +71,7 @@ test "a record survives the disk and is found by its app root" {
 }
 
 test "start refuses to change what a database already holds" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, state.StateHost } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
         let (_, desired) = planned("changes", DATABASE_APP)?
         let record = plan.applied_record(desired.clone(), .None)
         assert (try refuse_unported_changes("app:start", record, desired)).is_ok()
@@ -147,7 +147,7 @@ test "engine timestamps become UTC milliseconds and the zero time means never" {
 }
 
 fn session_of(paths: state.Paths, root: str) -> AppSession
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
     let pin = match trust.observe_project_root(root) {
         .Ok(value) => value,
         .Err(refusal) => fail trust_failure(refusal),
@@ -168,7 +168,7 @@ services:
 "
 
 test "a folder outside the project is refused, asked about once, and refused again after it moves" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, state.StateHost } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
         let (paths, desired) = planned("consent", OUTSIDE_MOUNT)?
         let root = desired.root.clone()
         let session = session_of(paths, root)?
@@ -192,7 +192,7 @@ test "a folder outside the project is refused, asked about once, and refused aga
 }
 
 test "what the project does later does not stop a start" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, state.StateHost } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
         let (paths, desired) = planned("later", "$DATABASE_APP\ntooling:\n  build:\n    service: :host\n    cmd: make\n")?
         session_of(paths, desired.root)?.require_approval("app:start", .Unavailable, { _, _ => .No })?
     }
@@ -214,7 +214,7 @@ services:
 "
 
 test "named services start with what they need, and only those" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, state.StateHost } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
         let (paths, desired) = planned("selection", THREE_SERVICES)?
         let session = session_of(paths, desired.root)?
         assert session.selection(.Start)?.is_empty()
@@ -227,7 +227,7 @@ test "named services start with what they need, and only those" {
 }
 
 test "stopping what a running service needs is worth a warning" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, state.StateHost } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
         let (_, desired) = planned("stopped-needs", THREE_SERVICES)?
         let record = plan.applied_record(desired, .None)
         assert dependency_warnings(record, ["web"], ["api", "cache"]).is_empty()
@@ -238,7 +238,7 @@ test "stopping what a running service needs is worth a warning" {
 }
 
 test "a second folder may not take a name in use, and is offered a free one" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, state.StateHost } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
         let (paths, first) = planned("names", DATABASE_APP)?
         let record = plan.applied_record(first.clone(), .None)
         let bucket = state.applied_plan_bucket(paths, "@lando/provider-lando", record.id)
@@ -288,7 +288,7 @@ test "without a runtime nothing runs, and only noted resources need one" {
 }
 
 test "only a database's own data volume needs a known version" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, state.StateHost } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
         let (_, desired) = planned("stored-data", DATABASE_APP)?
         let (Option.Some(web), Option.Some(db)) = (desired.services.lookup("web"), desired.services.lookup("db")) else { assert false; return }
         assert database_stores(desired.stores, web).is_empty()

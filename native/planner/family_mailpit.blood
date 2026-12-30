@@ -65,13 +65,9 @@ fn resolve_mailhog(_ctx: PlannerContext, _config: ServiceConfig, mut draft: Serv
     .Ok(())
 }
 
-fn mailpit_claims() -> Vec<str> { ["mailFrom"] }
+pub fn mailpit_family() -> Family { Family { id: "mailpit", base: "lando", resolve: resolve_mailpit } }
 
-fn mailhog_claims() -> Vec<str> { [] }
-
-pub fn mailpit_family() -> Family { Family { id: "mailpit", base: "lando", claims: mailpit_claims, resolve: resolve_mailpit } }
-
-pub fn mailhog_family() -> Family { Family { id: "mailhog", base: "lando", claims: mailhog_claims, resolve: resolve_mailhog } }
+pub fn mailhog_family() -> Family { Family { id: "mailhog", base: "lando", resolve: resolve_mailhog } }
 
 // The PHP services one Mailpit serves: the listed ones, or all of them.
 fn mail_senders(mail: ServiceDraft, php: Vec<str>) -> std.Result<Vec<str>, Issue> {

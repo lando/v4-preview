@@ -4,7 +4,7 @@ The planner turns a resolved Landofile document plus host facts, provider capabi
 
 ## What changed for family authors
 
-- **Field accounting.** Broadcast a field only when the family implements it. Core-owned service fields live in `claims.blood`; a family adds its own keys in its `claims` function (`Family.claims`). Any raw document, service, route, build or mount key that is not claimed, or a claimed key with an unported shape, fails with tag `Unsupported` and the full path of the offending key before a plan is returned. Do not add a `ServiceConfig` field until the family claims and consumes it.
+- **Service settings.** `claims.blood` lists every setting a service can have. A type that reads one of `READ_OR_REFUSED` (`webroot`, `creds`, `ini` and others) names it in `Family.reads`; on any other type it is an error. A type leaves a setting from `TYPE_FIELDS` alone when it does not read it. Any other key, or a value a rule does not cover, fails with tag `Unsupported` and the full path of the key before a plan is returned.
 - **Base features.** Families no longer repeat the eleven lando feature lines. Core composes base features by priority from `draft.base` (`features.blood: base_features`); a family appends only its own features with priorities and core merges by priority. Base `lando` owns user-id 300, storage 500, env 700, app-mount 800, healthcheck 900, certs 1000, security 1100, ssh-agent 1200, host-proxy 1250, user 2000. A non-lando base such as `l337` gets only what its family declares.
 - **App features.** `app_features.blood` defines the typed `AppFeature` hook. `declare_endpoints` runs after all service features and before route selection; `apply` runs after routes are computed and before service finalization. Both receive the full mutable draft list, so an app feature selects drafts by type or capability and mutates them (the LEMP PHP-FPM wire is the reference example). Register in `builtin_app_features`; do not edit the core. Clones are added after `apply`: `cloned_services.blood` copies a finished parent draft for each `from:` worker and each schedule companion.
 - **Admission.** `resolve_plan` admits its `AppPlan` through `plan.admit` before returning; callers encode `ExecutablePlan.desired`.
@@ -26,7 +26,7 @@ A service family is one file plus one registration entry. Do not edit the draft,
 2. Export a `Family`:
    ```blood
    pub fn <name>_family() -> Family {
-       Family { id: "<name>", base: "lando", claims: <name>_claims, resolve: resolve_<name> }
+       Family { id: "<name>", base: "lando", reads: ["creds"], resolve: resolve_<name> }
    }
    ```
 3. Implement `fn resolve_<name>(ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue>`:
@@ -64,6 +64,13 @@ After family resolution and feature application, `assemble_plan.blood` derives r
 | The value of an expression planning can settle | `service_expressions.blood` |
 | Expressions a run reads, the values they keep from planning, and what an approval shows | `invocation_sites.blood` |
 | Tasks from the Landofile and from services, `toolingDefaults`, and where each part was written | `app_tooling.blood` |
+| Env files, for one service and for all | `env_files.blood`, `../landofile/env_file.blood` |
+| The host files planning reads | `observed_files.blood` |
+| What a provider can do, and the refusals that follow | `capabilities.blood` |
+| Who a service runs as, and whether an image renumbers its user | `service_identity.blood` |
+| Log files a service declares | `service_logs.blood` |
+| Expression helpers, and how JavaScript compares and prints values | `../landofile/helpers.blood`, `../landofile/js_values.blood` |
+| Event data in host commands | `event_host_data.blood`, `../landofile/host_code.blood` |
 | Shell syntax a host command can't use | `host_shell.blood` |
 | Where a command may hold a secret | `../landofile/shell_context.blood` |
 | Values that bind a secret at load; planning binds those that also read the app or a service | `../landofile/eval.blood` (`eval_binding`), `service_expressions.blood` |
@@ -71,7 +78,7 @@ After family resolution and feature application, `assemble_plan.blood` derives r
 
 A setting or value no rule covers is refused by name. Nothing is skipped.
 
-Planning reads no files. For each path a mount excludes, the caller passes a `PlanConfig.files` entry under the path relative to the app root, with `present` true when a file is there or above it. It does the same for each file a top-level config names, under the absolute path when that is outside the app. For each path in a service's `configFiles` it passes the SHA-256 of a file, or the `entries` of a directory and an entry for each path below it. Without its entry the plan is refused. The caller also asks for host approval: a bind mount outside the app plans like any other.
+Planning itself reads no files. The caller passes `PlanConfig.files`, which `observe_files` fills from the document: env files, `configFiles` files and directories, the files top-level configs name, and paths a mount excludes. A path without an entry is refused. The caller also asks for host approval: a bind mount outside the app plans like any other.
 
 A proxy or CA certificate from Lando's own config or environment is not an input yet. Until it is, a caller that has one must not use this plan for a service that inherits it.
 

@@ -196,7 +196,8 @@ def main():
     shutil.copy2(HERE / "request-reference.ts", adapter)
     planner = ref / "native/acceptance/oracle"
     planner.mkdir(parents=True)
-    shutil.copy2(NATIVE / "acceptance/oracle/plan.ts", planner)
+    for name in ("plan.ts", "plan_app.ts"):
+        shutil.copy2(NATIVE / "acceptance/oracle" / name, planner)
     for name in ("core", "engine", "node_modules", "plugins", "sdk"):
         (ref / name).symlink_to(oracle / name, target_is_directory=True)
     dialects = args.dialect or ("docker", "podman")

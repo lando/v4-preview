@@ -26,9 +26,7 @@ fn resolve_adminer(_ctx: PlannerContext, _config: ServiceConfig, mut draft: Serv
     .Ok(())
 }
 
-fn adminer_claims() -> Vec<str> { [] }
-
-pub fn adminer_family() -> Family { Family { id: "adminer", base: "lando", claims: adminer_claims, resolve: resolve_adminer } }
+pub fn adminer_family() -> Family { Family { id: "adminer", base: "lando", resolve: resolve_adminer } }
 
 struct AdminerTarget {
     driver: str,

@@ -33,7 +33,5 @@ pub fn resolve_family(ctx: PlannerContext, config: ServiceConfig, mut draft: Ser
     settle_image_identity(mut draft, reference)
     let resolve = family.resolve
     if resolve(ctx, config, mut draft) is .Err(issue) { return .Err(issue.clone()) }
-    let claims = family.claims
-    for field in claims() { use_field(mut draft, field) }
     .Ok(())
 }

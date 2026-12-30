@@ -32,7 +32,7 @@ fn http_listeners(endpoints: Vec<EndpointSpec>) -> Vec<HttpListener> {
 }
 
 fn has_generated_certificate(draft: ServiceDraft) -> bool {
-    draft.config.tls is .Some(tls) && json_field(tls, "cert") == .Some(.Bool { value: true })
+    draft.base == "lando" && draft.config.tls is .Some(tls) && json_field(tls, "cert") == .Some(.Bool { value: true })
 }
 
 fn is_selected(listener: HttpListener, selector: std.json.Value) -> bool {

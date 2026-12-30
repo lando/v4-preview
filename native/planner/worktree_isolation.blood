@@ -1,0 +1,129 @@
+namespace planner
+
+// The mark `lando worktree:create` leaves in a worktree's own Landofile: the
+// addresses that the checkout it came from already uses.
+
+const WORKTREE_KEY: str = "x-lando-worktree"
+
+pub struct WorktreeIsolation {
+    pub slug: str,
+    pub hostnames: Vec<str>,
+    pub ports: Vec<OccupiedPort>,
+    // The app is a workspace, which cannot run `lando` on the host.
+    pub workspace: bool,
+    // As it was written, for the plan.
+    pub written: std.json.Value,
+}
+
+pub struct OccupiedPort { host_port: u64, bind_address: str, udp: bool }
+
+fn worktree_isolation(resolved: std.json.Value) -> std.Result<Option<WorktreeIsolation>, Issue> {
+    let .Some(written) = object_field(resolved, WORKTREE_KEY) else { return .Ok(.None) }
+    if parse_isolation(written) is .Some(found) { return .Ok(.Some(found)) }
+    .Err(validation_issue([WORKTREE_KEY.clone()], "The worktree isolation marker is malformed.", "Restore the managed .lando.local.yml written by `lando worktree:create`."))
+}
+
+fn parse_isolation(written: std.json.Value) -> Option<WorktreeIsolation> {
+    if check_object_keys(written, [], ["slug", "hostnames", "ports", "workspace"]) is .Err(_) { return .None }
+    let .Some(slug) = object_str(written, "slug") else { return .None }
+    let .Some(.List { items: names }) = object_field(written, "hostnames") else { return .None }
+    let .Some(.List { items: used }) = object_field(written, "ports") else { return .None }
+    if !is_label(slug, '-') || std.text.ascii_lower_str(slug) != slug { return .None }
+    let hostnames: Vec<str> = []
+    for name in names.view_of() {
+        if !(name is .Str { .. }) { return .None }
+        let hostname = raw_string(name) ?? ""
+        if !is_route_pattern(hostname) { return .None }
+        hostnames.push(std.text.ascii_lower_str(hostname))
+    }
+    let ports: Vec<OccupiedPort> = []
+    for entry in used.view_of() {
+        if check_object_keys(entry, [], ["hostPort", "bindAddress", "transport"]) is .Err(_) { return .None }
+        let .Ok(.Some(port)) = port_field(entry, [], "hostPort") else { return .None }
+        let .Some(bind_address) = canonical_address(object_str(entry, "bindAddress") ?? ":") else { return .None }
+        if !bind_address.contains(":") && !is_ipv4_literal(bind_address) { return .None }
+        let transport = object_str(entry, "transport") ?? ""
+        if transport != "tcp" && transport != "udp" { return .None }
+        ports.push(OccupiedPort { host_port: port_number(port), bind_address, udp: transport == "udp" })
+    }
+    let workspace = object_field(written, "workspace")
+    if workspace is .Some(id) && !is_workspace_id(raw_string(id) ?? "") { return .None }
+    .Some(WorktreeIsolation { slug, hostnames, ports, workspace: workspace is .Some(_), written: written.clone() })
+}
+
+fn is_workspace_id(text: str) -> bool {
+    if text.is_empty() || text.len() > 128 || !std.text.is_ascii_alnum(text.byte(0)) { return false }
+    for i in 0..text.len() { let c = text.byte(i); if !std.text.is_ascii_alnum(c) && c != '-' && c != '_' { return false } }
+    true
+}
+
+// A hostname of the other checkout gets the slug. `taken` holds each hostname
+// this app has so far, with the one it was written as.
+fn isolate_routes(ctx: PlannerContext, mut draft: ServiceDraft, mut taken: Map<str, str>) -> std.Result<(), Issue> {
+    let .Some(isolation) = ctx.isolation else { return .Ok(()) }
+    if isolation.hostnames.is_empty() { return .Ok(()) }
+    let .Some(authored) = draft.routes else { return .Ok(()) }
+    let routes = authored.clone()
+    for i in 0..routes.len() {
+        let written = std.text.ascii_lower_str(routes[i].hostname)
+        let found: Option<str> = if isolation.hostnames.contains(written) { suffixed_hostname(written, isolation.slug, "lndo.site") } else { .Some(written.clone()) }
+        let problem = match found {
+            .None => "Cannot suffix worktree route ${written} for service ${draft.name} within DNS limits.",
+            .Some(hostname) => {
+                if isolation.hostnames.contains(hostname) { "Worktree route ${written} for service ${draft.name} still collides at ${hostname}." }
+                else if taken.lookup(hostname) is .Some(other) && other != written { "Worktree routes ${written} and ${other} both resolve to ${hostname}." }
+                else { "" }
+            },
+        }
+        if !problem.is_empty() {
+            return .Err(validation_issue(["services", draft.name.clone(), "routes", "${i}"], problem, "Give the worktree service a distinct hostname on its routes."))
+        }
+        routes[i].hostname = found ?? written.clone()
+        taken.insert(routes[i].hostname.clone(), written)
+    }
+    draft.routes = .Some(routes)
+    .Ok(())
+}
+
+// The label above the domain, or above the last two labels of another domain,
+// carries the suffix. A label that gets too long keeps a digest of itself.
+fn suffixed_hostname(hostname: str, slug: str, domain: str) -> Option<str> {
+    let labels = hostname.split(".")
+    let below = if hostname == domain || hostname.ends_with(".${domain}") { domain.split(".").len() } else { 2u64 }
+    if labels.len() <= below { return .None }
+    let at = labels.len() - below - 1
+    let label = labels[at].clone()
+    let suffix = "--${slug}"
+    if label == slug || label.ends_with(suffix) { return .Some(hostname.clone()) }
+    let others = hostname.len() - label.len()
+    let longest = (if others > 190 { 253i64 - others.to_i64() } else { 63i64 }) - suffix.len().to_i64()
+    if label.len().to_i64() <= longest {
+        labels[at] = "${label}${suffix}"
+    } else {
+        let digest = sha256_hex(label)[0..8].clone()
+        if longest < 8 { return .None }
+        let room = if longest > 21 { 12i64 } else { longest - 9 }
+        let head = if room > 0 { label[0..room.to_u64()].clone() } else { "" }
+        while head.ends_with("-") { head = head[0..head.len() - 1].clone() }
+        if label.contains("*") && !head.contains("*") { head = "*" }
+        if !head.is_empty() && room < 1 { return .None }
+        labels[at] = if head.is_empty() { "${digest}${suffix}" } else { "${head}-${digest}${suffix}" }
+    }
+    .Some(std.text.join(labels, "."))
+}
+
+fn binds_overlap(left: str, right: str) -> bool {
+    left == right || left == "::" || right == "::" || left == "0.0.0.0" && !right.contains(":") || right == "0.0.0.0" && !left.contains(":")
+}
+
+// The engine picks another host port where the other checkout has this one.
+fn isolated_publication(ctx: PlannerContext, protocol: str, publication: plan.EndpointPlanPublishedPublication) -> plan.EndpointPlanPublishedPublication {
+    let out = publication.clone()
+    if ctx.isolation is .Some(isolation) && publication.host_port is .Some(port) {
+        let address = publication.bind_address ?? "127.0.0.1"
+        if isolation.ports.any({ used => used.host_port == port_number(port) && used.udp == (protocol == "udp") && binds_overlap(used.bind_address, address) }) { out.host_port = .None }
+    }
+    out
+}
+
+fn runs_lando_on_host(ctx: PlannerContext) -> bool { !(ctx.isolation is .Some(isolation) && isolation.workspace) }

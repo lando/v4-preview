@@ -64,6 +64,7 @@ fn cert_sans(ctx: PlannerContext, draft: ServiceDraft, hostnames: Vec<str>) -> V
     let candidate = Vec.new<str>()
     candidate.push(draft.name.clone())
     candidate.push(cert_service_internal_alias(ctx.clone(), draft.name.clone()))
+    for hostname in draft.config.hostnames { candidate.push(hostname.clone()) }
     for hostname in hostnames {
         match cert_name_for_hostname(hostname.clone()) {
             .Some(name) => candidate.push(name),

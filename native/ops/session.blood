@@ -29,7 +29,7 @@ fn AppSession.record(session: AppSession) -> plan.AppliedAppPlan {
 }
 
 fn open_session(request: Request, command: str, mutates: bool) -> AppSession
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
     require_supported_host(command, mutates)?
     let paths = installation()?
     let root = app_root(request.cwd)?
@@ -75,7 +75,7 @@ fn no_landofile(cwd: str) -> Failure needs { std.sys.Fs } {
 }
 
 fn load_project(command: str, root: str, paths: state.Paths) -> trust.ProjectInput
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
     let scoped = match landofile.load(.OnDisk { root: root.clone() }).outcome {
         .Ready(value) => value,
         .Blocked { gaps } => fail blocked_landofile(command, root, gaps),
@@ -86,11 +86,9 @@ fn load_project(command: str, root: str, paths: state.Paths) -> trust.ProjectInp
         .Err(issue) => fail plan_failure(command, issue),
     }
     let has_events = document.events is .Some(value) && !(value is .Null)
-    let base = match try planner.plan_app(scoped, host_facts()?, planner.PlanConfig {
-        data_root: paths.roots.user_data_root.clone(), data_name: document.name.clone(),
-        host_provider: host_provider(),
-        resolved_at: iso_now(), files: project_files(root, document),
-    }) {
+    let host = host_facts()?
+    let config = plan_config(paths, root, host, document)
+    let base = match try planner.plan_app(scoped, host, config) {
         .Ok(value) => value,
         .Err(issue) => fail plan_failure(command, issue),
     }
@@ -151,30 +149,6 @@ fn executable(move base: plan.AppPlanBase) -> plan.AppPlan {
         extensions: base.extensions, router: base.router, r#requires: base.r#requires,
         events: Map.new<str, Vec<plan.EventStepPlan>>(),
     }
-}
-
-// Files the planner reads to pick package managers, versions and mounts.
-/// The app's files that this document's plan depends on. A config file reached
-/// through a symlink is left out, and the planner then refuses the app.
-pub fn project_files(root: str, document: planner.Document) -> Map<str, planner.FileFact> needs { std.sys.Fs } {
-    let files = Map.new<str, planner.FileFact>()
-    for name in planner.FAMILY_FILES {
-        if project_file(std.path.join(root, name)) is .Some(fact) { files.insert(name.clone(), fact) }
-    }
-    for name in planner.config_file_paths(document) {
-        let path = std.path.join(root, name)
-        if (std.sys.Fs.resolve(path) ?? "") != path { continue }
-        if project_file(path) is .Some(fact) { files.insert(name.clone(), fact) }
-    }
-    files
-}
-
-fn project_file(path: str) -> Option<planner.FileFact> needs { std.sys.Fs } {
-    let bytes = std.sys.Fs.read(path) ?? return .None
-    .Some(planner.FileFact {
-        present: true, text: std.bytes.to_str(bytes.view_of()) ?? "",
-        sha256: std.enc.hex_str(std.crypto.sha256(bytes.view_of())),
-    })
 }
 
 fn AppSession.engine_selection(session: AppSession, readiness: provider_runtime.Readiness) -> provider_runtime.EngineSelection {

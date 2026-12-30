@@ -1,63 +1,11 @@
 namespace trust
 
-enum EventCommandRule {
-    Never,
-    Always,
-    Flags { flags: Vec<str>, folder: Option<str> = .None, file: Option<str> = .None },
-    Except(Vec<str>),
-    Unlisted,
-}
-
-// The dispatch policy from the reference's Landofile event command catalog.
-fn event_command_rule(command: str) -> EventCommandRule {
-    match command {
-        "app:agent:skills:install" | "app:agent:skills:remove" | "app:agent:skills:update" |
-        "app:cache:refresh" | "app:check" | "app:checkpoint:create" | "app:checkpoint:list" |
-        "app:checkpoint:prune" | "app:checkpoint:remove" | "app:checkpoint:restore" |
-        "app:config:describe" | "app:config:explain" | "app:config:lint" | "app:config:migrate" |
-        "app:config:set" | "app:config:translate" | "app:config:unset" | "app:config:validate" |
-        "app:exec" | "app:includes:update" | "app:includes:verify" | "app:info" |
-        "app:logs" | "app:open" | "app:pull" | "app:push" | "app:rebuild" |
-        "app:remote:add" | "app:remote:env:list" | "app:remote:list" | "app:remote:remove" |
-        "app:remote:setup" | "app:remote:test" | "app:restart" | "app:share:list" | "app:share:stop" |
-        "app:ssh" | "app:start" | "app:stop" | "app:storage:list" | "app:storage:prune" | "app:storage:reset" |
-        "app:worktree:create" | "app:worktree:destroy" | "app:worktree:list" |
-        "apps:list" | "apps:poweroff" | "apps:scratch:destroy" | "apps:scratch:gc" |
-        "apps:scratch:info" | "apps:scratch:list" | "apps:scratch:logs" | "apps:scratch:stop" |
-        "meta:completion" | "meta:global:config:describe" | "meta:global:config:validate" |
-        "meta:global:info" | "meta:global:list" | "meta:global:logs" | "meta:global:rebuild" |
-        "meta:global:reconcile" | "meta:global:restart" | "meta:global:start" | "meta:global:status" | "meta:global:stop" |
-        "meta:recipes:list" | "meta:sources:gc" | "meta:templates:describe" | "meta:templates:list" |
-        "meta:templates:validate" | "meta:version" | "db:creds:apply" | "db:reset" | "db:restore" |
-        "db:snapshot" | "db:snapshots" | "github-actions:list" | "github-actions:plan" | "profile:list" |
-        "profile:show" | "schedule:list" | "schedule:run" => .Never,
-        "app:config:edit" | "app:shell" | "app:trust" | "meta:bun" | "meta:global:config:edit" |
-        "meta:global:config:set" | "meta:global:config:unset" | "meta:global:disable" | "meta:global:enable" |
-        "meta:mcp" | "meta:plugin:add" | "meta:plugin:build" | "meta:plugin:link" | "meta:plugin:publish" |
-        "meta:plugin:remove" | "meta:plugin:test" | "meta:plugin:trust" | "meta:plugin:trust-authoring-root" |
-        "meta:plugin:unlink" | "meta:update" | "meta:x" => .Always,
-        "app:config" => .Except(["view", "get", "set", "unset", "validate", "describe"]),
-        "meta:config" | "meta:global:config" => .Except(["view", "get", "validate", "describe"]),
-        "app:destroy" => .Flags { flags: ["root"], folder: .Some("root") },
-        "app:share" => .Flags { flags: ["target"] },
-        "apps:gc" | "meta:snapshots:gc" => .Flags { flags: ["prune"] },
-        "apps:scratch:run" | "apps:scratch:start" | "meta:recipes:describe" | "meta:recipes:validate" =>
-            .Flags { flags: ["trust"] },
-        "meta:doctor" => .Flags { flags: ["fix"] },
-        "meta:global:destroy" => .Flags { flags: ["volumes", "purge"] },
-        "db:export" | "db:import" => .Flags { flags: [], file: .Some("file") },
-        "db:seed" => .Flags { flags: ["from-app", "from-path"], folder: .Some("from-path"), file: .Some("file") },
-        "db:snapshots:prune" => .Flags { flags: ["from-app", "from-path"], folder: .Some("from-path") },
-        _ => .Unlisted,
-    }
-}
-
 struct EventPath { source: str, folder: bool }
 
 fn event_paths(step: state.Json) -> Vec<EventPath> {
     let paths: Vec<EventPath> = []
     let id = string_at(step, "lando") ?? return paths
-    let .Flags { file, folder, .. } = event_command_rule(id) else { return paths }
+    let .Flags { file, folder, .. } = landofile.event_command_rule(id) else { return paths }
     if file is .Some(key) && step.get_path(["args", key]) is .Some(.Str(path)) {
         paths.push(EventPath { source: path.clone(), folder: false })
     }
@@ -78,7 +26,7 @@ fn literal_event_paths(step: state.Json, facts: ObservedFacts) -> Option<Vec<Eve
     .Some(targets)
 }
 
-fn catalog_host_rule(rule: EventCommandRule, step: state.Json, paths: Vec<EventTarget>) -> bool {
+fn catalog_host_rule(rule: landofile.EventCommandRule, step: state.Json, paths: Vec<EventTarget>) -> bool {
     match rule {
         .Never => false,
         .Always => true,

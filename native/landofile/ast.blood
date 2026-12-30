@@ -3,6 +3,8 @@ namespace landofile
 pub enum Expr {
     Literal(std.json.Value),
     Path { head: str, segs: Vec<Seg> },
+    // A member of a value in parentheses, of a call or of a literal.
+    Access { target: Box<Expr>, segs: Vec<Seg> },
     Call { callee: str, args: Vec<Expr> },
     Cond { pred: Box<Expr>, yes: Box<Expr>, no: Box<Expr> },
 }
@@ -14,12 +16,64 @@ pub enum Seg {
     Dyn(Box<Expr>),
 }
 
+/// A path that an expression reads.
+pub struct Read {
+    pub head: str,
+    pub segs: Vec<Seg>,
+}
+
+/// Every path the expression reads, those in its brackets too, in the order written.
+pub fn Expr.reads(expr: Expr) -> Vec<Read> {
+    let out: Vec<Read> = []
+    collect_reads(expr, mut out)
+    out
+}
+
+/// The path it reads itself. Parentheses can split one, as in `(services.web).url`.
+pub fn Expr.whole_path(expr: Expr) -> Option<Read> {
+    match expr {
+        .Path { head, segs } => .Some(Read { head: head.clone(), segs: segs.clone() }),
+        .Access { target, segs } => {
+            let read = target.get().whole_path()?
+            for seg in segs { read.segs.push(seg.clone()) }
+            .Some(read)
+        },
+        .Literal(_) | .Call { .. } | .Cond { .. } => .None,
+    }
+}
+
+priv fn collect_reads(expr: Expr, mut out: Vec<Read>) {
+    if expr.whole_path() is .Some(read) {
+        out.push(read.clone())
+        dynamic_reads(read.segs, mut out)
+        return
+    }
+    match expr {
+        .Literal(_) | .Path { .. } => {},
+        .Access { target, segs } => { dynamic_reads(segs, mut out); collect_reads(target.get(), mut out) },
+        .Call { args, .. } => for arg in args { collect_reads(arg, mut out) },
+        .Cond { pred, yes, no } => {
+            collect_reads(pred.get(), mut out)
+            collect_reads(yes.get(), mut out)
+            collect_reads(no.get(), mut out)
+        },
+    }
+}
+
+priv fn dynamic_reads(segs: Vec<Seg>, mut out: Vec<Read>) {
+    for seg in segs { if seg is .Dyn(inner) { collect_reads(inner.get(), mut out) } }
+}
+
 pub enum Piece {
     Text(str),
     Code(Expr),
     Shell { name: str, operator: str = "plain" },
     // `encoded` when the run puts the secret in a URL.
     Secret { name: str, encoded: bool = false },
+    // `{{-` drops the space before an expression, and `-}}` the space after it.
+    TrimBefore,
+    TrimAfter,
+    Comment(str),
 }
 
 pub struct Template {
@@ -27,10 +81,22 @@ pub struct Template {
     pub pieces: Vec<Piece> = [],
 }
 
+/// The expression that is all of the template, so its value needs no text around it.
+pub fn Template.sole_code(tpl: Template) -> Option<Expr> {
+    if !tpl.whole { return .None }
+    for piece in tpl.pieces { if piece is .Code(expr) { return .Some(expr.clone()) } }
+    .None
+}
+
+pub fn Template.reads(tpl: Template) -> Vec<Read> {
+    let out: Vec<Read> = []
+    for piece in tpl.pieces { if piece is .Code(expr) { collect_reads(expr, mut out) } }
+    out
+}
+
 pub fn literal_bool(v: bool) -> Expr { .Literal(json_bool(v)) }
 pub fn literal_null() -> Expr { .Literal(json_null()) }
 pub fn literal_str(s: str) -> Expr { .Literal(json_str(s)) }
-pub fn literal_number(text: str) -> Expr { .Literal(json_number_text(text)) }
 pub fn path_expr(head: str) -> Expr { .Path { head: head.clone(), segs: [] } }
 
 pub fn call_expr(callee: str, move args: Vec<Expr>) -> Expr {

@@ -1,0 +1,13 @@
+name: helpers
+services:
+  web:
+    type: node:22
+    environment:
+      JOIN: "{{ join(split('a,b,c', ','), '-') }}"
+      SLICE: "{{ slice('hello', 1, -1) }}{{ slice(['a', 'b', 'c'], -2, 9)[0] }}"
+      PATH_: "{{ path.join('/a/b', '../c.tar.gz') }} {{ path.extname('c.tar.gz') }}"
+      VERSION: "{{ semver.satisfies('1.2.3', '^1.2.0') ? 'new' : 'old' }} {{ semver.compare('1.2.3-rc.1', '1.2.3') }}"
+      JSON: "{{ json({ 'b': 1.50, 'a': [true, null, 'é'] }) }}"
+      CODE: "{{ b64encode('hi') }} {{ url.encodeComponent('a b&c') }}"
+      NUMBER: "{{ number('0x10') }} {{ 1000000000000000000000 }} {{ 0.0000001 }}"
+      GET: "{{ get({ 'x y': ['z'] }, ['x y', 0]) }} {{ default(env.NOPE, 'none') }}"

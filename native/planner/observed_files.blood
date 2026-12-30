@@ -1,17 +1,121 @@
 namespace planner
 
-/// The files at the app's root that language families read.
-pub const FAMILY_FILES: [str; 4] = ["package.json", ".yarnrc.yml", ".nvmrc", "composer.json"]
+// The host files that a plan depends on, as the caller finds them.
 
-/// Every file a service names in `configFiles`, by its path in the app.
-pub fn config_file_paths(document: Document) -> Vec<str> {
-    let files: Vec<str> = []
-    for name in document.services.keys() {
-        let .Some(config) = document.services.lookup(name) else { continue }
-        let .Some(named) = config.config_files else { continue }
-        for file in [named.server.clone(), named.php.clone()] {
-            if file is .Some(path) { files.push(path.clone()) }
+/// Reads what planning needs of the files under `root` and of the host files the
+/// document names. A path it reports nothing about cannot be planned.
+pub fn observe_files(root: str, home: str, document: Document) -> Map<str, FileFact> needs { std.sys.Fs } {
+    let files = Map.new<str, FileFact>()
+    for authored in env_file_paths(document.service_defaults ?? json_null()) { observe_env_file(root, home, authored, mut files) }
+    for config in document.services.values() {
+        if config.config_files is .Some(named) {
+            for file in [named.server.clone(), named.php.clone()] { if file is .Some(path) { observe_config_file(root, path, mut files) } }
+            if named.dir is .Some(path) { observe_directory(root, path, mut files) }
         }
+        if service_reference(config).starts_with("node:") {
+            for path in node_project_files(config) { observe_project_path(root, path, mut files) }
+            observe_project_path(root, lang_normalize_posix(package_root(config)), mut files)
+        }
+        for authored in config.env_file { observe_env_file(root, home, authored, mut files) }
+        if config.app_mount is .Some(mount) { observe_excludes(root, home, mount, mut files) }
+        for mount in config.mounts { observe_excludes(root, home, mount, mut files) }
+    }
+    for config in landofile.object_values(document.configs ?? json_null()) {
+        let .Some(file) = object_str(config, "file") else { continue }
+        let path = named_path(root, home, file)
+        files.insert(fact_key(root, path), FileFact { present: is_file(path) })
     }
     files
+}
+
+// A link anywhere on the way stops here, because no project file may lead through one.
+fn observe_project_path(root: str, path: str, mut files: Map<str, FileFact>) needs { std.sys.Fs } {
+    let at = ""
+    for name in path.split("/") {
+        at = std.path.join(at, name)
+        let found = std.sys.Fs.lstat(std.path.join(root, at)) ?? return
+        if found.kind == .Symlink { files.insert(path.clone(), FileFact { link: .Some(at) }); return }
+        if at.len() < path.len() { continue }
+        let fact = read_file(std.path.join(root, at)) ?? FileFact { entries: .Some([]) }
+        files.insert(path.clone(), fact)
+    }
+}
+
+fn observe_env_file(root: str, home: str, authored: str, mut files: Map<str, FileFact>) needs { std.sys.Fs } {
+    let path = named_path(root, home, authored)
+    if read_file(path) is .Some(fact) { files.insert(fact_key(root, path), fact) }
+}
+
+fn named_path(root: str, home: str, source: str) -> str {
+    lang_normalize_posix(if source == "~" || source.starts_with("~/") { "$home${source[1..]}" } else if source.starts_with("/") { source.clone() } else { "$root/$source" })
+}
+
+fn fact_key(root: str, path: str) -> str { if below(root, path) { path[root.len() + 1..].clone() } else { path.clone() } }
+
+fn is_file(path: str) -> bool needs { std.sys.Fs } { if (try std.sys.Fs.stat(path)) is .Ok(found) { found.kind == .File } else { false } }
+
+fn read_file(path: str) -> Option<FileFact> needs { std.sys.Fs } {
+    if !is_file(path) { return .None }
+    let bytes = std.sys.Fs.read(path) ?? return .None
+    let sha256 = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
+    .Some(FileFact { present: true, text: bytes.into_str_lossy(), sha256 })
+}
+
+// Where a path in the app leads through its links, or nothing when that is outside the app.
+fn inside(root: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    let real_root = std.sys.Fs.resolve(root) ?? return .None
+    let real = std.sys.Fs.resolve(path) ?? return .None
+    if real == real_root || below(real_root, real) { .Some(real) } else { .None }
+}
+
+fn observe_config_file(root: str, authored: str, mut files: Map<str, FileFact>) needs { std.sys.Fs } {
+    let path = named_path(root, "", authored)
+    let real = inside(root, path) ?? return
+    let fact = read_file(real) ?? return
+    let real_root = std.sys.Fs.resolve(root) ?? return
+    let target = fact_key(real_root, real)
+    if target != fact_key(root, path) { fact.link = .Some(target) }
+    files.insert(fact_key(root, path), fact)
+}
+
+fn observe_directory(root: str, authored: str, mut files: Map<str, FileFact>) needs { std.sys.Fs } {
+    let path = named_path(root, "", authored)
+    let real = inside(root, path) ?? return
+    walk_directory(root, path, [real.clone()], mut files)
+    let key = fact_key(root, path)
+    let .Some(fact) = files.lookup(key) else { return }
+    let real_root = std.sys.Fs.resolve(root) ?? return
+    let target = if real == real_root { "" } else { fact_key(real_root, real) }
+    if real != real_root && target != key { fact.link = .Some(target); files.insert(key, fact) }
+}
+
+// A link back to a directory above it is left out, as is anything but files and directories.
+fn walk_directory(root: str, path: str, above: Vec<str>, mut files: Map<str, FileFact>) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(path) ?? return
+    let names: Vec<str> = []
+    for entry in entries {
+        names.push(entry.name.clone())
+        let child = std.path.join(path, entry.name)
+        let real = inside(root, child) ?? continue
+        if read_file(real) is .Some(fact) { files.insert(fact_key(root, child), fact); continue }
+        if above.contains(real) { continue }
+        let next = above.clone()
+        next.push(real)
+        walk_directory(root, child, next, mut files)
+    }
+    files.insert(if path == root { root.clone() } else { fact_key(root, path) }, FileFact { entries: .Some(names) })
+}
+
+// A file at or above a path that a mount excludes keeps its host copy.
+fn observe_excludes(root: str, home: str, mount: std.json.Value, mut files: Map<str, FileFact>) needs { std.sys.Fs } {
+    let source = named_path(root, home, object_str(mount, "source") ?? "")
+    let .Some(.List { items }) = object_field(mount, "excludes") else { return }
+    for item in items.view_of() {
+        let .Str { value: entry } = item else { continue }
+        let path = lang_normalize_posix("$source/$entry")
+        let at = path.clone()
+        let present = is_file(at)
+        while !present && at != "/" { at = std.path.parent(at) ?? "/"; present = is_file(at) }
+        files.insert(fact_key(root, path), FileFact { present })
+    }
 }

@@ -1,0 +1,122 @@
+namespace landofile
+
+/// Why a line of an env file has no key and value.
+@derive(std.Show)
+pub struct EnvFileError { pub line: i64, pub message: str }
+
+struct EnvReader { text: str, at: u64 = 0, line: i64 = 1 }
+
+fn EnvReader.is_line_end(reader: EnvReader) -> bool {
+    reader.at >= reader.text.len() || reader.text.byte(reader.at) == '\n' || reader.text.byte(reader.at) == '\r'
+}
+
+fn EnvReader.skip_blanks(mut reader: EnvReader) {
+    while !reader.is_line_end() {
+        let next = std.text.decode_char(reader.text, reader.at)
+        if !is_js_space(next.c) { return }
+        reader.at += next.len
+    }
+}
+
+fn EnvReader.skip_line_end(mut reader: EnvReader) {
+    if reader.at >= reader.text.len() { return }
+    reader.at += if reader.text.matches_at(reader.at, "\r\n") { 2 } else { 1 }
+    reader.line += 1
+}
+
+fn EnvReader.rest_of_line(mut reader: EnvReader) -> str {
+    let start = reader.at
+    while !reader.is_line_end() { reader.at += 1 }
+    reader.text[start..reader.at].clone()
+}
+
+fn is_env_key(name: str) -> bool {
+    if name.is_empty() || std.text.is_ascii_digit(name.byte(0)) { return false }
+    for i in 0..name.len() { if !std.text.is_ascii_alnum(name.byte(i)) && name.byte(i) != '_' { return false } }
+    true
+}
+
+/// Reads `KEY=value` lines in order. A later line for the same key wins.
+pub fn parse_env_file(text: str) -> Vec<(str, str)> fails { EnvFileError } {
+    let entries: Vec<(str, str)> = []
+    let reader = EnvReader { text: text.clone() }
+    while reader.at < reader.text.len() {
+        reader.skip_blanks()
+        if reader.is_line_end() { reader.skip_line_end(); continue }
+        if reader.text.byte(reader.at) == '#' { let _ = reader.rest_of_line(); continue }
+        entries.push(reader.entry()?)
+        reader.skip_line_end()
+    }
+    entries
+}
+
+fn EnvReader.entry(mut reader: EnvReader) -> (str, str) fails { EnvFileError } {
+    let line = reader.line
+    if reader.text.matches_at(reader.at, "export ") || reader.text.matches_at(reader.at, "export\t") { reader.at += "export".len() }
+    let start = reader.at
+    while !reader.is_line_end() && reader.text.byte(reader.at) != '=' { reader.at += 1 }
+    if reader.is_line_end() { fail EnvFileError { line, message: "Expected KEY=VALUE." } }
+    let key = js_trim(reader.text[start..reader.at])
+    reader.at += 1
+    if !is_env_key(key) { fail EnvFileError { line, message: "Invalid environment variable name ${std.json.Value.Str(key).encode()}." } }
+    if key == "__proto__" { fail EnvFileError { line, message: "The environment variable name \"__proto__\" is reserved." } }
+    reader.skip_blanks()
+    let quote = if reader.is_line_end() { 0u8 } else { reader.text.byte(reader.at) }
+    if quote != '"' && quote != '\'' { return (key, unquoted(reader.rest_of_line())) }
+    let raw = reader.quoted(quote) ?? fail EnvFileError { line, message: "Quoted values must end with the matching quote." }
+    let suffix = js_trim_start(reader.rest_of_line())
+    if !suffix.is_empty() && !suffix.starts_with("#") { fail EnvFileError { line, message: "Quoted values must end with the matching quote." } }
+    (key, if quote == '"' { unescaped(raw) } else { raw.replace("\\'", "'") })
+}
+
+// The text between two quotes, which can span lines.
+fn EnvReader.quoted(mut reader: EnvReader, quote: u8) -> Option<str> {
+    let start = reader.at + 1
+    let end = start
+    while end < reader.text.len() && reader.text.byte(end) != quote { end += if reader.text.byte(end) == '\\' { 2 } else { 1 } }
+    if end >= reader.text.len() { return .None }
+    for i in start..end { if reader.text.byte(i) == '\n' { reader.line += 1 } }
+    reader.at = end + 1
+    .Some(reader.text[start..end].clone())
+}
+
+fn unquoted(text: str) -> str {
+    let end = text.len()
+    for i in 1..text.len() { if text.byte(i) == '#' && (text.byte(i - 1) == ' ' || text.byte(i - 1) == '\t') { end = i; break } }
+    js_trim_end(text[..end])
+}
+
+fn unescaped(raw: str) -> str {
+    let out = ""
+    let at = 0u64
+    while at < raw.len() {
+        if raw.byte(at) != '\\' || at + 1 == raw.len() { let next = std.text.decode_char(raw, at).len; out.push(raw[at..at + next]); at += next; continue }
+        let code = octal_code(raw, at + 1)
+        if code is .Some(char) { out.push_char(char); at += 5; continue }
+        let next = std.text.decode_char(raw, at + 1).len
+        match raw.byte(at + 1) {
+            'a' => out.push("\u{7}"),
+            'b' => out.push("\u{8}"),
+            'f' => out.push("\u{c}"),
+            'n' => out.push("\n"),
+            'r' => out.push("\r"),
+            't' => out.push("\t"),
+            'v' => out.push("\u{b}"),
+            '$' | '"' | '\\' => out.push(raw[at + 1..at + 2]),
+            _ => out.push(raw[at..at + 1 + next]),
+        }
+        at += 1 + next
+    }
+    out
+}
+
+// `\0` and three octal digits name one byte.
+fn octal_code(raw: str, at: u64) -> Option<std.text.Char> {
+    if raw.byte(at) != '0' || at + 4 > raw.len() { return .None }
+    let code = 0u32
+    for i in at + 1..at + 4 {
+        if raw.byte(i) < '0' || raw.byte(i) > '7' { return .None }
+        code = code * 8 + (raw.byte(i) - '0').to_u32()
+    }
+    if code > 255 { .None } else { .Some(std.text.Char(code)) }
+}

@@ -75,6 +75,17 @@ lando exec web -- test -f /copied/fixture-secret.txt
 The final command exits zero on the reference. With `fixture-secret.txt` in
 `context/.dockerignore`, the required mount still works and the copy is absent.
 
+### Intentional difference: an expression in a `sysctls` list entry
+
+TypeScript plans the text of the expression, not its value, for a list entry
+such as `sysctls: ["net.core.somaxconn={{ app.name }}"]`: the kernel setting
+becomes `{{ app.name }}`. Compose list entries turn into a map before the
+expressions are read, and nothing carries the expression's position over to the
+new key, as is done for `environment`. The map form
+`sysctls: {net.core.somaxconn: "{{ app.name }}"}` plans the value in both.
+Native refuses the list form by name. The TypeScript fix is to move the
+position when the list turns into a map.
+
 ### Reference baseline
 
 Keep `48d4e918701ed311fcef13826167c09619fdc4f2` and its existing native

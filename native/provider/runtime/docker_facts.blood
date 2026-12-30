@@ -1,0 +1,56 @@
+namespace provider_runtime
+
+/// What a Docker engine says about how it runs containers.
+pub struct DockerFacts {
+    pub rootless: bool,
+    pub userns_remap: bool,
+    pub arch: str,
+    pub api_version: str,
+}
+
+pub struct DockerEndpointFacts {
+    /// The engine runs in a virtual machine, which hides how container ids map to the host.
+    pub vm_mediated: bool = false,
+    /// Absent when no engine answered.
+    pub live: Option<DockerFacts> = .None,
+}
+
+const VM_SOCKETS: [str; 5] = ["/.colima/", "/.lima/", "/.orbstack/run/", "/.docker/run/", "/.docker/desktop/"]
+
+fn is_vm_socket(path: str) -> bool {
+    for part in VM_SOCKETS { if path.contains(part) { return true } }
+    path.ends_with("/.rd/docker.sock")
+}
+
+fn docker_facts(info: std.json.Value, api_version: str) -> DockerFacts {
+    let facts = DockerFacts {
+        rootless: false, userns_remap: false, arch: jstr(info, "Architecture") ?? "",
+        api_version: api_version.clone(),
+    }
+    if info.get_view("SecurityOptions") is .Some(.List(options)) {
+        for i in 0..options.len() {
+            let option = options.get(i).as_str() ?? continue
+            if option == "name=rootless" { facts.rootless = true }
+            if option == "name=userns" || option.starts_with("name=userns,") { facts.userns_remap = true }
+        }
+    }
+    facts
+}
+
+/// Asks the selected Docker engine about itself. It changes nothing there.
+pub fn ask_docker(env: state.Env, token: CancelToken) -> DockerEndpointFacts needs { std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } {
+    let .Ok(socket) = try selected_docker_socket(env) else { return DockerEndpointFacts {} }
+    let facts = DockerEndpointFacts { vm_mediated: is_vm_socket(socket) }
+    let client = Client { runtime: Runtime.new(.Docker, socket, "", "", .None, .None) }
+    if (try get(client, "/info", control_of(token), "engine.info")) is .Ok(response) && response.status == 200 {
+        if parse_json(body_text(response)) is .Some(info) { facts.live = .Some(docker_facts(info, prefix(client.runtime)["/v".len()..].clone())) }
+    }
+    facts
+}
+
+test "Docker facts keep rootless and remapped engines apart" {
+    let remapped = docker_facts(parse_json(r#"{"Architecture":"x86_64","SecurityOptions":["name=seccomp,profile=builtin","name=userns,mode=x"]}"#) ?? .Null, "1.44")
+    assert remapped.userns_remap && !remapped.rootless && remapped.arch == "x86_64" && remapped.api_version == "1.44"
+    assert docker_facts(parse_json(r#"{"SecurityOptions":["name=rootless"]}"#) ?? .Null, "1.44").rootless
+    assert is_vm_socket("/home/u/.docker/desktop/docker.sock") && !is_vm_socket("/run/user/1000/docker.sock")
+}

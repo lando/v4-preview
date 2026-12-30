@@ -6,6 +6,15 @@ pub fn json_str(value: str) -> std.json.Value {
     .Str { value: value.clone() }
 }
 
+// A Compose switch, which YAML 1.1 may also spell as text.
+fn json_flag(value: std.json.Value) -> bool {
+    match value {
+        .Bool { value: on } => on,
+        .Str { value: text } => match std.text.ascii_lower_str(text) { "true" | "yes" | "on" | "1" => true, _ => false },
+        _ => false,
+    }
+}
+
 pub fn json_bool(value: bool) -> std.json.Value {
     .Bool { value }
 }

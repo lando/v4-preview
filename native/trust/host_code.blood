@@ -1,17 +1,5 @@
 namespace trust
 
-@derive(Copy)
-enum HostTarget { Container, Host, Unresolved }
-
-fn target_of(service: str) -> HostTarget {
-    if service == ":host" { return .Host }
-    if templated(service) {
-        let lead = service.split(r#"{{"#)[0].split(r#"${"#)[0].trim()
-        if ":host".starts_with(lead) { return .Unresolved }
-    }
-    .Container
-}
-
 fn fields(value: state.Json) -> Vec<state.Field> {
     if value is .Obj(members) { members.clone() } else { [] }
 }
@@ -60,11 +48,11 @@ fn project_captures(input: ProjectInput, at: Vec<state.Json>) -> Option<Vec<Capt
     .Some(result)
 }
 
-struct CodeSite { kind: str, path: Vec<state.Json>, target: HostTarget }
+struct CodeSite { kind: str, path: Vec<state.Json>, target: landofile.HostTarget }
 
-fn site_target(value: state.Json, fallback: str) -> HostTarget {
-    if string_at(value, "service") is .Some(service) { target_of(service) }
-    else { target_of(fallback) }
+fn site_target(value: state.Json, fallback: str) -> landofile.HostTarget {
+    if string_at(value, "service") is .Some(service) { landofile.host_target(service) }
+    else { landofile.host_target(fallback) }
 }
 
 fn code_sites(task: state.Json, defaults: state.Json) -> Vec<CodeSite> {
@@ -72,7 +60,7 @@ fn code_sites(task: state.Json, defaults: state.Json) -> Vec<CodeSite> {
     if task.get("disabled") == .Some(.Bool(true)) { return sites }
     let fallback = string_at(task, "service") ?? (string_at(defaults, "service") ?? "")
     if task.get("cmd").is_some() {
-        sites.push(CodeSite { kind: "tooling-command", path: key_path(["cmd"]), target: target_of(fallback) })
+        sites.push(CodeSite { kind: "tooling-command", path: key_path(["cmd"]), target: landofile.host_target(fallback) })
     }
     let steps = array(task.get("cmds"))
     for i in 0..steps.len() {
@@ -149,7 +137,7 @@ struct CodeSources {
 
 fn event_lando(code: CodeSources, step: state.Json, id: str, item: ApprovalItem,
     mut out: Vec<DiscoveredApproval>) -> Option<Vec<EventTarget>> {
-    let rule = event_command_rule(id)
+    let rule = landofile.event_command_rule(id)
     if templated(id) {
         out.push(unreviewable(item, "Could not resolve the event's Lando command."))
         return .None
@@ -227,7 +215,7 @@ fn event_approvals(code: CodeSources, name: str, event: state.Json, mut out: Vec
         let step = steps[i]
         if inactive(step) { continue }
         let .Obj(_) = step else { continue }
-        let target = target_of(string_at(step, "service") ?? "")
+        let target = landofile.host_target(string_at(step, "service") ?? "")
         if target is .Container && step.get("task").is_none() && step.get("lando").is_none() { continue }
         let path: Vec<state.Json> = [.Str("events"), .Str(name.clone()), .Num(std.text.show(i))]
         let item = item_at(code.input, "event-command", path)

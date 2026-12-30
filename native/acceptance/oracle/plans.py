@@ -4,10 +4,12 @@
   plans.py check BIN    load and plan each case with the planner CLI BIN and compare the plans
   plans.py generate     rewrite plans.json.xz from this checkout (needs `bun run bootstrap`)
 
-A plan holds its app's path and keys made from it, so the reference plans every app below ROOT
-and the check plans for the same path. A case in plans-known.txt may be refused by name, never planned
-differently. A listed case that matches fails the check, so the list only shrinks.
+Every case is planned once for each provider, with no engine running. A plan holds its app's path and
+keys made from it, so the reference plans every app below ROOT and the check plans for the same path.
+A case in plans-known.txt (`NAME PROVIDER` lines) may be refused by name, never planned differently.
+A listed case that matches fails the check, so the list only shrinks.
 """
+import itertools
 import json
 import lzma
 import os
@@ -21,9 +23,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import corpus
+import reference
 
 STORE = corpus.HERE / "plans.json.xz"
-KNOWN = set((corpus.HERE / "plans-known.txt").read_text().split())
+KNOWN = {tuple(line.split()) for line in (corpus.HERE / "plans-known.txt").read_text().splitlines()}
+PROVIDERS = ["lando", "docker", "podman"]
 ROOT = Path("/tmp/lando-plan-corpus")
 HOME = ROOT / "home"
 sys.path.insert(0, str(corpus.HERE.parents[1] / "planner" / "oracle"))
@@ -37,41 +41,38 @@ def app_path(name):
     return ROOT / name.replace("/", "-")
 
 
-def reference(item):
-    name, case = item
-    app = app_path(name)
-    corpus.write_files(app, case["files"])
-    answer = app.with_suffix(".json")
-    # Bun can repeat part of a long write to a pipe.
-    with answer.open("w") as out:
-        subprocess.run(["bun", str(corpus.HERE / "plan.ts"), str(app)], cwd=corpus.REPO, stdout=out,
-                       env={"HOME": str(HOME), "PATH": os.environ["PATH"], "LANDO_TELEMETRY": "0"} | case.get("env", {}))
-    found = json.loads(answer.read_text(encoding="utf-8"))
-    return name, {"plan": found["plan"]} if found["ok"] else {"error": found["error"]["_tag"]}
-
-
 def generate():
     cases = json.loads(corpus.STORE.read_text(encoding="utf-8"))
     shutil.rmtree(ROOT, ignore_errors=True)
-    with ThreadPoolExecutor(6) as pool:
-        plans = dict(pool.map(reference, cases.items()))
+    groups = {}
+    for name, case in cases.items():
+        corpus.write_files(app_path(name), case["files"])
+        groups.setdefault(tuple(case.get("env", {}).items()), []).append(name)
+    HOME.mkdir()
+    plans = {provider: {} for provider in PROVIDERS}
+    for provider, (env, names) in itertools.product(PROVIDERS, groups.items()):
+        answers = ROOT / "answers"
+        reference.plan([app_path(name) for name in names], answers, HOME, provider, env=dict(env))
+        for name in names:
+            found = json.loads((answers / f"{app_path(name).name}.json").read_text(encoding="utf-8"))
+            plans[provider][name] = {"plan": found["plan"]} if found["ok"] else {"error": found["error"]["_tag"]}
     shutil.rmtree(ROOT)
     user = pwd.getpwuid(os.getuid())
     host = {"os": platform.system().lower(), "arch": {"x86_64": "x64", "aarch64": "arm64"}[platform.machine()],
             "user": user.pw_name, "uid": str(user.pw_uid), "gid": str(user.pw_gid), "home": user.pw_dir}
-    text = json.dumps({"host": host, "cases": plans}, ensure_ascii=False, separators=(",", ":"))
+    text = json.dumps({"host": host, "providers": plans}, ensure_ascii=False, separators=(",", ":"))
     STORE.write_bytes(lzma.compress(text.encode(), preset=9))
-    print(f"{len(plans)} cases, {sum('plan' in plan for plan in plans.values())} plans")
+    for provider, found in plans.items():
+        print(f"{provider}: {len(found)} cases, {sum('plan' in plan for plan in found.values())} plans")
 
 
-def difference(name, case, expected, host, scratch):
+def difference(provider, name, case, expected, host, scratch):
     app, root = scratch / app_path(name).name, app_path(name)
-    corpus.write_files(app, case["files"])
     answer = json.loads(case["answer"].replace(corpus.ROOT, str(app)))
     document = {} if "_tag" in answer else answer
     payload = compare.corpus_input(name, document, app) | {
         "document": None, "host": host | {"env_home": str(HOME)}, "appRoot": str(root), "loadRoot": str(app),
-        "dataRoot": str(HOME / ".local/share/lando"), "source": str(root / ".lando.yml"),
+        "dataRoot": str(HOME / ".local/share/lando"), "source": str(root / ".lando.yml"), "hostProvider": provider,
     }
     code, out, err = compare.run_planner(payload, {"HOME": str(HOME), "PATH": os.environ["PATH"]} | case.get("env", {}))
     if "error" in expected:
@@ -87,19 +88,23 @@ def check(binary):
     compare.BINARY = Path(binary).resolve()
     stored = json.loads(lzma.decompress(STORE.read_bytes()))
     cases = json.loads(corpus.STORE.read_text(encoding="utf-8"))
-    names = stored["cases"].keys() & cases.keys()
-    if names != stored["cases"].keys():
-        sys.exit(f"plans.json.xz holds cases corpus.json lacks: {sorted(stored['cases'].keys() - names)}")
+    failed = {}
     with tempfile.TemporaryDirectory() as scratch, ThreadPoolExecutor(6) as pool:
-        found = pool.map(lambda name: difference(name, cases[name], stored["cases"][name], stored["host"], Path(scratch)), sorted(names))
-        failed = {name: text for name, text in zip(sorted(names), found) if text}
-    gaps = {name for name, text in failed.items() if name in KNOWN and text.startswith(REFUSED)}
-    for name in sorted(failed.keys() - gaps):
-        print(f"DIFF {name}\n  {failed[name]}")
-    for name in sorted(KNOWN - failed.keys()):
-        print(f"FIXED {name}: remove it from plans-known.txt")
-    plans = sum("plan" in case for case in stored["cases"].values())
-    print(f"Plan corpus: {len(names) - len(failed)}/{len(names)} equal ({plans} plans, {len(names) - plans} refusals), {len(gaps)} known")
+        for name, case in cases.items():
+            corpus.write_files(Path(scratch) / app_path(name).name, case["files"])
+        for provider, plans in stored["providers"].items():
+            if plans.keys() != cases.keys():
+                sys.exit(f"{provider} plans and corpus.json differ in {sorted(plans.keys() ^ cases.keys())}")
+            found = list(pool.map(lambda name: difference(provider, name, cases[name], plans[name], stored["host"], Path(scratch)), plans))
+            failed |= {(name, provider): text for name, text in zip(plans, found) if text}
+            count = sum("plan" in plan for plan in plans.values())
+            print(f"{provider} plans: {found.count(None)}/{len(plans)} equal ({count} plans, {len(plans) - count} refusals)")
+    gaps = {case for case, text in failed.items() if case in KNOWN and text.startswith(REFUSED)}
+    for case in sorted(failed.keys() - gaps):
+        print(f"DIFF {' '.join(case)}\n  {failed[case]}")
+    for case in sorted(KNOWN - failed.keys()):
+        print(f"FIXED {' '.join(case)}: remove it from plans-known.txt")
+    print(f"{len(gaps)} known")
     return 1 if gaps != KNOWN or gaps != failed.keys() else 0
 
 

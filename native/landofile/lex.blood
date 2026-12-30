@@ -56,9 +56,18 @@ fn ident_part(b: u8) -> bool { ident_start(b) || b >= '0' && b <= '9' }
 
 fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
 
+fn json_escape(source: str, at: u64, width: u64) -> Option<str> {
+    if at + width > source.len() || !source.is_char_boundary(at + width) { return .None }
+    let .Ok(value) = try std.json.Value.parse("\"\\${source[at..at + width]}\"") else { return .None }
+    let .Str(text) = value else { return .None }
+    .Some(text.clone())
+}
+
 fn skip_space(mut c: Cursor) {
-    while c.at() is .Some(b) {
-        if b == ' ' || b == '\t' || b == '\n' || b == '\r' { c.advance(1) } else { return }
+    while c.index < c.source.len() {
+        let next = std.text.decode_char(c.source, c.index)
+        if !is_js_space(next.c) { return }
+        c.advance(next.len)
     }
 }
 
@@ -97,18 +106,16 @@ pub fn Cursor.next_token(mut c: Cursor) -> Token fails { Error } {
                 let .Some(esc) = c.at() else {
                     fail Error.syntax("", "Unterminated string literal in expression.", "Close the string.")
                 }
-                match esc {
-                    '"' | '\'' | '\\' | '/' => { text.push(c.source[c.index..c.index+1].clone()); c.advance(1) },
-                    'n' => { text.push("\n"); c.advance(1) },
-                    't' => { text.push("\t"); c.advance(1) },
-                    'r' => { text.push("\r"); c.advance(1) },
-                    _ => fail Error.syntax("", "Invalid escape in expression string.",
-                        "Write \\\\ for a literal backslash, or use a supported JSON escape."),
-                }
+                let width = if esc == 'u' { 5u64 } else { 1u64 }
+                let written: Option<str> = if esc == '\'' && quote == '\'' { .Some("'") } else { json_escape(c.source, c.index, width) }
+                text.push(written ?? fail Error.syntax("", "Invalid escape in expression string.",
+                    "Write \\\\ for a literal backslash, or use a supported JSON escape."))
+                c.advance(width)
                 continue
             }
-            text.push(c.source[c.index..c.index+1].clone())
-            c.advance(1)
+            let next = std.text.decode_char(c.source, c.index).len
+            text.push(c.source[c.index..c.index + next])
+            c.advance(next)
         }
         fail Error.syntax("", "Unterminated string literal in expression.", "Close the string.")
     }

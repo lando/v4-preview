@@ -1,0 +1,55 @@
+namespace planner
+
+// The log files a service writes besides its console.
+
+fn log_source_id(source: plan.LogSource) -> str { match source { .File { value } => value.id.clone(), .Console { value } => value.id.clone() } }
+
+// Adds the files under `logs`, which Lando follows. One with the id of a source
+// that the service type declares takes its place.
+fn add_authored_logs(mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let seen: Vec<str> = []
+    let path: Vec<str> = ["services", draft.name.clone(), "logs"]
+    for i in 0..draft.config.logs.len() {
+        let entry = draft.config.logs[i]
+        let at = append_str_path(path, "$i")
+        let (id, file) = (object_str(entry, "id") ?? "", object_str(entry, "path") ?? "")
+        if seen.contains(id) {
+            return .Err(validation_issue(append_str_path(at, "id"), "Service ${draft.name} declares duplicate log source id $id.", "Use valid log sources with unique ids and absolute in-container paths."))
+        }
+        seen.push(id.clone())
+        let source = plan.LogSource.File { value: plan.LogSourceFile {
+            id: id.clone(), label: object_str(entry, "label"), path: file, stream: if object_str(entry, "stream") == .Some("stdout") { .Stdout } else { .Stderr },
+            strategy: .Follow, required: .Some(false), timestamps: .Some(object_field(entry, "timestamps") == .Some(.Bool { value: true })),
+        } }
+        let place = 0u64
+        while place < draft.log_sources.len() && log_source_id(draft.log_sources[place]) != id { place += 1 }
+        if place < draft.log_sources.len() { draft.log_sources[place] = source } else { draft.log_sources.push(source) }
+    }
+    .Ok(())
+}
+
+// A daemon that logs to a file reaches `lando logs` through a link to the console,
+// made while the image builds.
+fn redirect_log_files(mut draft: ServiceDraft) {
+    let files: Vec<plan.LogSourceFile> = []
+    for source in draft.log_sources {
+        if source is .File { value } && value.strategy is .Redirect { files.push(value.clone()) }
+    }
+    files.sort_by { a, b => if a.id < b.id { .Less } else if a.id > b.id { .Greater } else { .Equal } }
+    let created: Vec<str> = []
+    for file in files {
+        let parent = file.path[0..file.path.rfind("/") ?? 0].clone()
+        if !created.contains(parent) {
+            created.push(parent.clone())
+            add_build_step(mut draft, BuildStepSpec {
+                id: "lando-log-redirect-mkdir:${file.id}", phase: "build", user: .Some("root"),
+                command: argv_command(["mkdir", "-p", parent.clone()]),
+            })
+        }
+        let console = if file.stream is .Stdout { "/dev/stdout" } else { "/dev/stderr" }
+        add_build_step(mut draft, BuildStepSpec {
+            id: "lando-log-redirect:${file.id}", phase: "build", user: .Some("root"),
+            command: argv_command(["ln", "-sf", console, file.path.clone()]),
+        })
+    }
+}
