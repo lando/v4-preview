@@ -1,0 +1,565 @@
+namespace router
+
+pub const HOST_PROXY_CONTRACT_LABEL: str = "dev.lando.host-proxy-contract"
+pub const HOST_PROXY_TRANSPORT_EXTENSION_KEY: str = "@lando/core/host-proxy-transport"
+pub const HOST_PROXY_CONTAINER_DIR: str = "/run/lando/host-proxy"
+pub const HOST_PROXY_CONTAINER_BRIDGE_SOCKET: str = "/run/lando/host-proxy.sock"
+pub const HOST_PROXY_CONTAINER_SOCKET: str = "/run/lando/host-proxy/sock"
+pub const HOST_PROXY_CONTAINER_LANDO: str = "/usr/local/bin/lando"
+pub const HOST_PROXY_COMMAND_TARGETS: [str; 3] = ["/usr/local/bin/lando", "/usr/local/bin/xdg-open", "/usr/local/bin/open"]
+pub const HOST_PROXY_CONTAINER_DIRECTORY_NAME: str = "container"
+pub const HOST_PROXY_SOCKET_NAME: str = "sock"
+pub const HOST_PROXY_CREDENTIALS_NAME: str = "credentials"
+pub const HOST_PROXY_GENERATION_NAME: str = ".generation"
+pub const HOST_PROXY_SHIM_NAMES: [str; 2] = ["lando", "lando.exe"]
+pub const HOST_PROXY_MAX_FRAME_BYTES: u64 = 1048576
+
+@derive(Eq, Show)
+pub struct HostProxyError { pub message: str }
+
+fn hp_error(message: str) -> HostProxyError { HostProxyError { message: message.clone() } }
+pub const DEFAULT_CONCURRENCY: u64 = 16
+pub const DEFAULT_MAX_DEPTH: u64 = 3
+pub const DEFAULT_OPEN_SCHEMES: [str; 16] = [
+    "http", "https", "mailto", "tel", "vscode", "vscode-insiders", "cursor", "phpstorm",
+    "idea", "webstorm", "goland", "pycharm", "rubymine", "clion", "fleet", "zed",
+]
+const RUN_DIRECTORY_MODE: u32 = 448
+const CONTAINER_DIRECTORY_MODE: u32 = 457
+const CREDENTIALS_MODE: u32 = 292
+const SOCKET_MODE: u32 = 438
+
+pub fn sanitize_app_name(app_name: str) -> str {
+    let out = ""
+    let pending_dash = false
+    for c in app_name.chars() {
+        let ok = c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 46 || c == 95 || c == 45
+        if ok {
+            if pending_dash && !out.is_empty() { out.push("-") }
+            pending_dash = false
+            out.push(std.text.from_scalar(c))
+        } else {
+            pending_dash = true
+        }
+    }
+    if out.is_empty() { return "unnamed" }
+    let all_dots = true
+    for c in out.chars() { if c != 46 { all_dots = false } }
+    if all_dots { return "unnamed" }
+    out
+}
+
+pub fn app_root_fingerprint(app_root: str) -> str { let digest = sha256_hex(app_root)
+    digest[0..12].clone() }
+
+pub fn host_proxy_run_dir(user_data_root: str, app_id: str, app_root: str) -> str {
+    "${user_data_root}/run/${sanitize_app_name(app_id)}-${app_root_fingerprint(app_root)}"
+}
+
+pub fn host_proxy_container_directory(run_dir: str) -> str {
+    "${run_dir}/${HOST_PROXY_CONTAINER_DIRECTORY_NAME}"
+}
+
+pub struct ContainerDirectory { pub directory: str, pub generation: str }
+
+fn is_lower_hex_32(value: str) -> bool {
+    if value.len() != 32 { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return false }
+    }
+    true
+}
+
+fn random_hex(bytes: u64) -> str needs { std.sys.Random } {
+    let data = std.sys.Random.bytes(bytes) ?? Vec.new<u8>()
+    std.enc.hex_str(data)
+}
+
+fn read_generation(directory: str) -> Option<str> needs { std.sys.Fs } {
+    let path = "${directory}/${HOST_PROXY_GENERATION_NAME}"
+    if !(std.sys.Fs.exists(path.clone()) ?? false) { return Option.None }
+    let value = std.sys.Fs.read_text(path) ?? ""
+    if !is_lower_hex_32(value) { return Option.None }
+    Option.Some(value)
+}
+
+/// Creates the private run directory and its container-facing directory, keeping an existing generation.
+pub fn ensure_host_proxy_container_directory(run_dir: str) -> Result<ContainerDirectory, HostProxyError> needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.os.Libc } {
+    match ensure_directory(run_dir, RUN_DIRECTORY_MODE) { .Ok(_) => {}, .Err(e) => return .Err(hp_error(e.message)) }
+    let directory = host_proxy_container_directory(run_dir)
+    let existing = std.sys.Fs.exists(directory.clone()) ?? false
+    if !existing {
+        let made = match try std.sys.Fs.create_dir_mode(directory.clone(), CONTAINER_DIRECTORY_MODE) {
+            .Ok(_) => true,
+            .Err(_) => false,
+        }
+        if !made && !(std.sys.Fs.exists(directory.clone()) ?? false) {
+            return .Err(hp_error("Unable to create host-proxy container directory."))
+        }
+    }
+    if !chmod_path(directory.clone(), CONTAINER_DIRECTORY_MODE) {
+        // Windows cannot fchmod directories; non-Windows must be exact.
+        if !(std.os.target() is .Windows) { return .Err(hp_error("Host-proxy container directory has wrong permissions.")) }
+    }
+    let generation = match read_generation(directory.clone()) {
+        .Some(g) => g,
+        .None => {
+            let generated = random_hex(16)
+            let path = "${directory}/${HOST_PROXY_GENERATION_NAME}"
+            let os_path = std.path.OsPath.from_str(path.clone())
+            let created = match try std.sys.Fs.open_mode_os(os_path, .CreateNew, 292) {
+                .Ok(fd) => {
+                    let raw = std.os.into_raw(fd)
+                    let ok = match try std.os.write_raw_all(raw, generated.clone()) {
+                        .Ok(_) => true,
+                        .Err(_) => false,
+                    }
+                    std.os.close_quiet(std.os.from_raw(raw))
+                    ok
+                },
+                .Err(_) => false,
+            }
+            if created { generated } else { read_generation(directory.clone()) ?? return .Err(hp_error("Unable to publish host-proxy generation.")) }
+        },
+    }
+    .Ok(ContainerDirectory { directory: directory, generation: generation })
+}
+
+pub struct SessionCredentials { pub app: str, pub session: str, pub token: str }
+
+pub fn make_host_proxy_token() -> str needs { std.sys.Random } {
+    let bytes = std.sys.Random.bytes(32) ?? Vec.new<u8>()
+    std.enc.base64_str(bytes.view_of(), .UrlNoPad)
+}
+
+pub fn write_host_proxy_credentials(run_dir: str, credentials: SessionCredentials) -> Result<(), HostProxyError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.os.Libc } {
+    let dir = match ensure_host_proxy_container_directory(run_dir) {
+        .Ok(d) => d,
+        .Err(e) => return .Err(e),
+    }
+    let body = "{\"version\":1,\"app\":${json_quote(credentials.app)},\"session\":${json_quote(credentials.session)},\"token\":${json_quote(credentials.token)}}"
+    let path = "${dir.directory}/${HOST_PROXY_CREDENTIALS_NAME}"
+    match write_atomic(path, body, CREDENTIALS_MODE) {
+        .Ok(_) => .Ok(()),
+        .Err(e) => match e { RouteError.Io { message } => .Err(hp_error(message)), _ => .Err(hp_error("Unable to write host-proxy credentials.")) },
+    }
+}
+
+fn remove_tree_quiet(path: str) -> () needs { std.sys.Fs } {
+    let _ = match try std.sys.Fs.remove_tree(path) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+pub fn reset_host_proxy_run_directory(run_dir: str) -> () needs { std.sys.Fs } {
+    let directory = host_proxy_container_directory(run_dir)
+    if !(std.sys.Fs.exists(directory.clone()) ?? false) {
+        remove_tree_quiet(run_dir)
+        return
+    }
+    let entries = match try std.sys.Fs.list(run_dir) {
+        .Ok(v) => v,
+        .Err(_) => return,
+    }
+    for entry in entries {
+        let keep = entry.name == HOST_PROXY_CONTAINER_DIRECTORY_NAME || entry.name == "lando" || entry.name == "lando.exe"
+        if !keep { remove_tree_quiet("${run_dir}/${entry.name}") }
+    }
+    let inner = match try std.sys.Fs.list(directory.clone()) {
+        .Ok(v) => v,
+        .Err(_) => return,
+    }
+    for entry in inner {
+        if entry.name != HOST_PROXY_GENERATION_NAME { remove_tree_quiet("${directory}/${entry.name}") }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pure request model
+// ---------------------------------------------------------------------------
+
+pub struct HttpRequest {
+    pub method: str
+    pub path: str
+    pub headers: Vec<(str, str)>
+    pub body: str
+}
+
+pub struct HttpResponse {
+    pub status: u16
+    pub content_type: str
+    pub body: str
+    pub close: bool
+}
+
+pub struct HostProxySession {
+    pub app_id: str
+    pub app_root: str
+    pub session_id: str
+    pub token: str
+    pub control_token: str
+    pub provider_id: str = "lando"
+    pub transport: str = "unix-socket"
+    pub protocol_version: u64 = 1
+    pub config_digest: str = ""
+    pub pid: u64 = 0
+    pub bridge: str = "none"
+}
+
+pub struct HostProxyOptions {
+    pub session: HostProxySession
+    pub allowlist: Vec<str>
+    pub mount_container_root: str
+    pub mount_host_root: str
+    pub caller_service: str = "unknown"
+    pub max_depth: u64 = DEFAULT_MAX_DEPTH
+    pub concurrency: u64 = DEFAULT_CONCURRENCY
+    pub active: u64 = 0
+    pub config_revision: str = ""
+}
+
+pub struct RunLandoRequest {
+    pub argv: Vec<str>
+    pub cwd: str
+    pub tty: bool
+    pub env: Vec<(str, str)>
+}
+
+pub struct RunLandoResult { pub stdout: str, pub stderr: str, pub exit_code: i64 }
+pub struct OpenResult { pub ok: bool, pub code: str, pub message: str }
+
+pub service HostProxyExecutor {
+    fn run_lando(request: RunLandoRequest) -> RunLandoResult;
+    fn open_url(url: str, allowed: Vec<str>) -> OpenResult;
+    fn open_path(container_root: str, host_root: str, path: str) -> OpenResult;
+    fn configure(body: str) -> bool;
+}
+
+pub struct HostProxyFailure {
+    pub tag: str
+    pub status: u16
+    pub message: str
+    pub reason: Option<str> = Option.None
+    pub remediation: Option<str> = Option.None
+}
+
+pub enum HostProxyAction {
+    Identify
+    Shutdown
+    Configure { body: str }
+    RunLando { request: RunLandoRequest, depth: u64, caller: str }
+    OpenUrl { url: str, depth: u64, caller: str }
+    OpenPath { path: str, depth: u64, caller: str }
+    Error { failure: HostProxyFailure }
+}
+
+pub fn auth_failure(reason: str) -> HostProxyFailure {
+    HostProxyFailure {
+        tag: "HostProxyAuthenticationError", status: 401,
+        message: "Host-proxy runLando authentication failed: ${reason}.",
+        reason: Option.Some(reason.clone()),
+        remediation: Option.Some("Restart the app so the container receives the current host-proxy session token."),
+    }
+}
+
+pub fn invalid_request_failure() -> HostProxyFailure {
+    HostProxyFailure { tag: "HostProxyTransportUnavailableError", status: 400, message: "Invalid host-proxy request." }
+}
+
+pub fn header_value(req: HttpRequest, name: str) -> str {
+    for pair in req.headers {
+        if pair.0 == name { return pair.1.clone() }
+    }
+    ""
+}
+
+pub fn request_headers(req: HttpRequest, options: HostProxyOptions) -> (str, str, str, str, str) {
+    let authorization = header_value(req.clone(), "authorization")
+    let bearer = "Bearer "
+    let token = if authorization.starts_with(bearer) { authorization[bearer.len()..].clone() } else { "" }
+    let session_id = header_value(req.clone(), "x-lando-host-proxy-session")
+    let app_id = header_value(req.clone(), "x-lando-host-proxy-app")
+    let depth = header_value(req.clone(), "x-lando-host-proxy-depth")
+    if depth.is_empty() { depth = "0" }
+    let caller = header_value(req.clone(), "x-lando-host-proxy-caller")
+    if caller.is_empty() { caller = options.caller_service.clone() }
+    (session_id, app_id, token, depth, caller)
+}
+
+fn parse_depth(text: str) -> Option<u64> {
+    let trimmed = text.trim().clone()
+    if trimmed.is_empty() { return Option.Some(0) }
+    let negative = trimmed.starts_with("-")
+    if negative { return Option.None }
+    let digits = if trimmed.starts_with("+") { trimmed[1..].clone() } else { trimmed.clone() }
+    if digits.is_empty() { return Option.None }
+    for i in 0..digits.len() {
+        let c = digits.byte(i)
+        if !(c >= 48 && c <= 57) { return Option.None }
+    }
+    parse_u64_option(digits)
+}
+
+pub fn authentication_failure(headers_session: str, headers_app: str, token: str, session: HostProxySession) -> Option<HostProxyFailure> {
+    if token.is_empty() { return Option.Some(auth_failure("missing")) }
+    if headers_app != session.app_id { return Option.Some(auth_failure("cross-app")) }
+    if headers_session != session.session_id || token != session.token { return Option.Some(auth_failure("stale")) }
+    Option.None
+}
+
+fn constant_time_equal(left: str, right: str) -> bool {
+    // Compare hashes so length and content do not leak through timing.
+    sha256_hex(left) == sha256_hex(right)
+}
+
+pub fn request_body_json(req: HttpRequest) -> Option<std.json.Value> {
+    if req.body.is_empty() { return Option.None }
+    match try std.json.Value.parse(req.body) {
+        .Ok(v) => Option.Some(v),
+        .Err(_) => Option.None,
+    }
+}
+
+fn json_string(value: std.json.Value, key: str) -> Option<str> {
+    let found = try { value.get(key)? } catch { std.NotFound { .. } => return Option.None }
+    match found {
+        .Str { value } => Option.Some(value),
+        _ => Option.None,
+    }
+}
+
+fn json_bool(value: std.json.Value, key: str) -> Option<bool> {
+    let found = try { value.get(key)? } catch { std.NotFound { .. } => return Option.None }
+    match found {
+        .Bool { value } => Option.Some(value),
+        _ => Option.None,
+    }
+}
+
+fn json_string_array(value: std.json.Value, key: str) -> Option<Vec<str>> {
+    let found = try { value.get(key)? } catch { std.NotFound { .. } => return Option.None }
+    match found {
+        .List { .. } => {},
+        _ => return Option.None,
+    }
+    let out = Vec.new<str>()
+    let n = match found { .List { items } => items.len(), _ => 0 }
+    for i in 0..n {
+        let item = try { found.at(i)? } catch { std.NotFound { .. } => return Option.None }
+        match item {
+            .Str { value } => out.push(value),
+            _ => return Option.None,
+        }
+    }
+    Option.Some(out)
+}
+
+fn json_env(value: std.json.Value) -> Vec<(str, str)> {
+    let out = Vec.new<(str, str)>()
+    match value {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                let key = keys[i]
+                match values[i] {
+                    .Str { value } => out.push((key.clone(), value.clone())),
+                    _ => {},
+                }
+            }
+            out
+        },
+        _ => out,
+    }
+}
+
+fn request_pathname(path: str) -> str {
+    let end = path.find("?") ?? path.len()
+    path[0..end].clone()
+}
+
+fn json_error_body(failure: HostProxyFailure) -> str {
+    let out = "{\"_tag\":\"error\",\"tag\":${json_quote(failure.tag)},\"message\":${json_quote(failure.message)}"
+    if failure.reason is .Some(reason) { out.push(",\"reason\":${json_quote(reason)}") }
+    if failure.remediation is .Some(remediation) { out.push(",\"remediation\":${json_quote(remediation)}") }
+    out.push("}")
+    out
+}
+
+pub fn ndjson_error_frame(failure: HostProxyFailure) -> str {
+    let out = "{\"kind\":\"error\",\"code\":${json_quote(failure.tag)},\"message\":${json_quote(failure.message)}"
+    if failure.reason is .Some(reason) { out.push(",\"reason\":${json_quote(reason)}") }
+    if failure.remediation is .Some(remediation) { out.push(",\"remediation\":${json_quote(remediation)}") }
+    out.push("}\n")
+    out
+}
+
+pub fn ndjson_result_frames(result: RunLandoResult) -> str {
+    let out = "{\"kind\":\"stdout\",\"chunk\":${json_quote(result.stdout)}}\n"
+    out.push("{\"kind\":\"stderr\",\"chunk\":${json_quote(result.stderr)}}\n")
+    out.push("{\"kind\":\"exit\",\"code\":${result.exit_code}}\n")
+    out
+}
+
+pub fn remap_container_cwd(container_cwd: str, mount_container_root: str, mount_host_root: str) -> str {
+    let croot = std.path.normalize(mount_container_root)
+    let mut_croot = strip_trailing_slash(croot)
+    let host_root = strip_trailing_slash(mount_host_root)
+    let cwd = strip_trailing_slash(std.path.normalize(container_cwd))
+    if cwd == mut_croot { return host_root }
+    let prefix = "${mut_croot}/"
+    if cwd.starts_with(prefix) {
+        let rel_raw = cwd[prefix.len()..].clone()
+        let rel = std.path.normalize(rel_raw)
+        if rel == ".." || rel.starts_with("../") { return host_root }
+        if rel == "." || rel.is_empty() { return host_root }
+        return "${host_root}/${rel}"
+    }
+    host_root
+}
+
+fn strip_trailing_slash(path: str) -> str {
+    let end = if path.len() > 1 && path.ends_with("/") { path.len() - 1 } else { path.len() }
+    path[0..end].clone()
+}
+
+fn dispatch_run_lando(body: std.json.Value, path: str, depth: u64, caller: str, options: HostProxyOptions) -> HostProxyAction {
+    if path != "/runLando" { return HostProxyAction.Error { failure: invalid_request_failure() } }
+    let tag = json_string(body.clone(), "_tag") ?? ""
+    if tag != "runLando" { return HostProxyAction.Error { failure: invalid_request_failure() } }
+    let argv = json_string_array(body.clone(), "argv") ?? return HostProxyAction.Error { failure: invalid_request_failure() }
+    let cwd = json_string(body.clone(), "cwd") ?? return HostProxyAction.Error { failure: invalid_request_failure() }
+    let tty = json_bool(body.clone(), "tty") ?? false
+    let env_value = try { body.get("env")? } catch { std.NotFound { .. } => std.json.Value.Null }
+    let env = json_env(env_value)
+    let head = if argv.is_empty() { "" } else { argv[0].clone() }
+    let command_id = if head == "open" { "app:open" } else { head.clone() }
+    if !head.starts_with("-") && head != "help" && !options.allowlist.contains(command_id) {
+        return HostProxyAction.Error { failure: HostProxyFailure {
+            tag: "HostProxyCommandNotAllowedError", status: 403,
+            message: "This command is not on the host-proxy runLando allowlist.",
+            remediation: Option.Some("Use an allowlisted built-in command."),
+        } }
+    }
+    let mapped_cwd = remap_container_cwd(cwd.clone(), options.mount_container_root.clone(), options.mount_host_root.clone())
+    let child_env = Vec.new<(str, str)>()
+    for pair in env {
+        if pair.0 != "LANDO_HOST_PROXY_DEPTH" { child_env.push(pair.clone()) }
+    }
+    child_env.push(("LANDO_HOST_PROXY_DEPTH", "${depth + 1}"))
+    HostProxyAction.RunLando {
+        request: RunLandoRequest { argv: argv, cwd: mapped_cwd, tty: tty, env: child_env },
+        depth: depth, caller: caller.clone(),
+    }
+}
+
+pub fn evaluate_request(req: HttpRequest, options: HostProxyOptions) -> HostProxyAction {
+    let path = request_pathname(req.path.clone())
+    let method = req.method.clone()
+    let allowed_path = path == "/runLando" || path == "/openUrl" || path == "/openPath" ||
+        path == "/_lando/host-proxy/identify" || path == "/_lando/host-proxy/shutdown" || path == "/_lando/host-proxy/configure"
+    let is_action_path = path == "/runLando" || path == "/openUrl" || path == "/openPath"
+    let allowed_method = (is_action_path && method == "POST") ||
+        (path == "/_lando/host-proxy/identify" && method == "GET") ||
+        (path == "/_lando/host-proxy/shutdown" && method == "POST") ||
+        (path == "/_lando/host-proxy/configure" && method == "POST")
+    if !allowed_method {
+        return HostProxyAction.Error { failure: HostProxyFailure {
+            tag: "HostProxyTransportUnavailableError", status: if allowed_path { 405 } else { 404 },
+            message: if allowed_path { "Host-proxy method is not allowed." } else { "Host-proxy route was not found." },
+        } }
+    }
+    if path.starts_with("/_lando/host-proxy/") {
+        let control = header_value(req.clone(), "x-lando-host-proxy-control")
+        let mut_has_credentials = false
+        for pair in req.headers {
+            if pair.0 == "authorization" || pair.0 == "x-lando-host-proxy-session" || pair.0 == "x-lando-host-proxy-app" { mut_has_credentials = true }
+        }
+        let has_credentials = mut_has_credentials
+        let headers = request_headers(req.clone(), options.clone())
+        let creds_ok = constant_time_equal(headers.2, options.session.token) &&
+            constant_time_equal(headers.0, options.session.session_id) &&
+            constant_time_equal(headers.1, options.session.app_id)
+        let denied = !constant_time_equal(control, options.session.control_token) ||
+            ((has_credentials || path == "/_lando/host-proxy/configure") && !creds_ok)
+        if denied {
+            return HostProxyAction.Error { failure: HostProxyFailure {
+                tag: "HostProxyAuthenticationError", status: 401, message: "unauthorized",
+            } }
+        }
+        if path == "/_lando/host-proxy/identify" { return HostProxyAction.Identify }
+        if path == "/_lando/host-proxy/configure" { return HostProxyAction.Configure { body: req.body.clone() } }
+        return HostProxyAction.Shutdown
+    }
+    let headers = request_headers(req.clone(), options.clone())
+    if authentication_failure(headers.0.clone(), headers.1.clone(), headers.2.clone(), options.session.clone()) is .Some(failure) {
+        return HostProxyAction.Error { failure: failure }
+    }
+    let parsed_depth = parse_depth(headers.3.clone())
+    if parsed_depth is .None || (parsed_depth ?? 0) >= options.max_depth {
+        let depth = match parsed_depth { .Some(v) => if v > 2147483647 { 2147483647 } else { v }, .None => 0 }
+        let _ = depth
+        return HostProxyAction.Error { failure: HostProxyFailure {
+            tag: "HostProxyRecursionError", status: 500,
+            message: "Nested host-proxy runLando calls are not allowed.",
+            remediation: Option.Some("Run nested Lando lifecycle commands on the host instead of through the container shim."),
+        } }
+    }
+    if options.active >= options.concurrency {
+        return HostProxyAction.Error { failure: HostProxyFailure {
+            tag: "HostProxyBackpressureError", status: 429,
+            message: "The host-proxy runLando transport is saturated.",
+            remediation: Option.Some("Retry after the current in-container Lando command finishes."),
+        } }
+    }
+    let body = request_body_json(req.clone()) ?? return HostProxyAction.Error { failure: invalid_request_failure() }
+    if path == "/runLando" {
+        return dispatch_run_lando(body, path, parsed_depth ?? 0, headers.4.clone(), options)
+    }
+    let tag = json_string(body.clone(), "_tag") ?? ""
+    if path == "/openUrl" {
+        if tag != "openUrl" { return HostProxyAction.Error { failure: invalid_request_failure() } }
+        let url = json_string(body, "url") ?? return HostProxyAction.Error { failure: invalid_request_failure() }
+        return HostProxyAction.OpenUrl { url: url, depth: parsed_depth ?? 0, caller: headers.4.clone() }
+    }
+    if tag != "openPath" { return HostProxyAction.Error { failure: invalid_request_failure() } }
+    let path_value = json_string(body, "path") ?? return HostProxyAction.Error { failure: invalid_request_failure() }
+    HostProxyAction.OpenPath { path: path_value, depth: parsed_depth ?? 0, caller: headers.4.clone() }
+}
+
+pub fn validate_open_url(url_text: str, allowed_schemes: Vec<str>) -> OpenResult {
+    let colon = url_text.find(":") ?? return OpenResult { ok: false, code: "scheme-not-allowed", message: "The requested URL is invalid." }
+    let scheme = lower_ascii(url_text[0..colon])
+    if scheme.is_empty() { return OpenResult { ok: false, code: "scheme-not-allowed", message: "The requested URL is invalid." } }
+    let mut_allowed = false
+    if scheme != "file" {
+        for s in DEFAULT_OPEN_SCHEMES {
+            if lower_ascii(s) == scheme { mut_allowed = true }
+        }
+        for s in allowed_schemes {
+            if lower_ascii(s) == scheme { mut_allowed = true }
+        }
+    }
+    if !mut_allowed {
+        return OpenResult {
+            ok: false, code: "scheme-not-allowed",
+            message: if scheme == "file" { "Reveal app files by path, not file: URLs." } else { "The requested URL scheme is not allowed." },
+        }
+    }
+    // Require an absolute hierarchical URL after the scheme.
+    let rest = url_text[colon + 1..]
+    if !rest.starts_with("//") { return OpenResult { ok: false, code: "scheme-not-allowed", message: "The requested URL is invalid." } }
+    OpenResult { ok: true, code: "", message: "" }
+}
+
+pub fn validate_open_path(container_root: str, root: str, requested: str) -> OpenResult {
+    let root_norm = std.path.normalize(container_root)
+    let path_norm = std.path.normalize(requested)
+    let contained = path_norm == root_norm || path_norm.starts_with("${root_norm}/")
+    if !path_norm.starts_with("/") || !contained {
+        return OpenResult { ok: false, code: "command-not-allowed", message: "The requested path is not an existing path inside the app mount." }
+    }
+    // The caller checks realpath containment and existence on the host side.
+    OpenResult { ok: true, code: "", message: "" }
+}
+

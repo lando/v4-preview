@@ -1,0 +1,223 @@
+namespace router
+
+// ---------------------------------------------------------------------------
+// HTTP wire parsing and responses
+// ---------------------------------------------------------------------------
+
+pub fn parse_http_request(text: str) -> Option<HttpRequest> {
+    let header_end = text.find("\r\n\r\n") ?? return Option.None
+    let head = text[0..header_end].clone()
+    let body = text[header_end + 4..].clone()
+    let lines = head.split("\r\n")
+    if lines.is_empty() { return Option.None }
+    let first = lines[0].split(" ")
+    if first.len() < 3 { return Option.None }
+    let headers = Vec.new<(str, str)>()
+    for i in 1..lines.len() {
+        let line = lines[i]
+        let colon = line.find(":") ?? continue
+        let name = lower_ascii(line[0..colon].trim())
+        let value = line[colon + 1..].trim()
+        headers.push((name, value.clone()))
+    }
+    Option.Some(HttpRequest { method: first[0].clone(), path: first[1].clone(), headers: headers, body: body })
+}
+
+pub fn render_http_response(response: HttpResponse) -> str {
+    let reason = if response.status == 200 { "OK" }
+        else if response.status == 202 { "Accepted" }
+        else if response.status == 400 { "Bad Request" }
+        else if response.status == 401 { "Unauthorized" }
+        else if response.status == 403 { "Forbidden" }
+        else if response.status == 404 { "Not Found" }
+        else if response.status == 405 { "Method Not Allowed" }
+        else if response.status == 429 { "Too Many Requests" }
+        else if response.status == 503 { "Service Unavailable" }
+        else { "Internal Server Error" }
+    let head = "HTTP/1.1 ${response.status} $reason\r\n"
+    let type_line = "content-type: ${response.content_type}\r\n"
+    let len_line = "content-length: ${response.body.len()}\r\n"
+    let conn = if response.close { "connection: close\r\n" } else { "" }
+    "${head}${type_line}${len_line}${conn}\r\n${response.body}"
+}
+
+fn read_http_request(client: std.os.Fd) -> Option<HttpRequest> needs { std.sys.Net } {
+    let buf = std.bytes.Bytes.with_capacity(4096)
+    let needed = 0u64
+    let complete = false
+    let i = 0u64
+    while i < 64 {
+        let n = try { std.sys.Net.recv_upto(client, mut buf, 1048576)? } catch {
+            std.sys.IoError { .. } => return Option.None,
+        }
+        if n == 0 { break }
+        let view = buf.view_of()
+        let header_at = std.bytes.find(view, 0, view.len(), b"\r\n\r\n")
+        if header_at < view.len() {
+            let head_text = try { std.bytes.to_str(view[0..header_at])? } catch {
+                std.Malformed { .. } => return Option.None,
+            }
+            let mut_len = 0u64
+            for line in head_text.split("\r\n") {
+                let colon = line.find(":") ?? continue
+                if lower_ascii(line[0..colon].trim()) == "content-length" {
+                    mut_len = parse_u64_option(line[colon + 1..].trim()) ?? 0
+                }
+            }
+            needed = header_at + 4 + mut_len
+            if view.len() >= needed { complete = true; break }
+        }
+        i += 1
+    }
+    if !complete {
+        if buf.len() == 0 { return Option.None }
+    }
+    let text = buf.into_str_lossy()
+    parse_http_request(text)
+}
+
+fn write_response_to_fd(client: std.os.Fd, response: HttpResponse) -> bool needs { std.sys.Net } {
+    let text = render_http_response(response)
+    match try std.sys.Net.send(client, text) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+/// Serve host-proxy requests over a unix socket until `max_requests` are handled or shutdown arrives.
+pub fn serve_host_proxy(run_dir: str, options: HostProxyOptions, max_requests: u64) -> Result<u64, HostProxyError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Unix, std.os.Libc, HostProxyExecutor } {
+    let dir = match ensure_host_proxy_container_directory(run_dir.clone()) {
+        .Ok(d) => d,
+        .Err(e) => return .Err(e),
+    }
+    let socket_path = "${dir.directory}/${HOST_PROXY_SOCKET_NAME}"
+    delete_quiet(socket_path.clone())
+    let listener = match try std.sys.Unix.listen_with_mode(socket_path.clone(), 16, SOCKET_MODE) {
+        .Ok(v) => v,
+        .Err(_) => return .Err(hp_error("Unable to listen on the host-proxy socket.")),
+    }
+    let raw = std.os.into_raw(listener)
+    let _ = match try std.os.fchmod(raw, 438) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+    let lfd = std.os.from_raw(raw)
+    defer delete_quiet(socket_path.clone())
+    defer std.sys.Fs.close_quiet(move lfd)
+    let handled = 0u64
+    while handled < max_requests {
+        let client = match try std.sys.Unix.accept(lfd) {
+            .Ok(v) => v,
+            .Err(_) => break,
+        }
+        let request = read_http_request(client)
+        if request is .None {
+            let _ = write_response_to_fd(client, HttpResponse { status: 400, content_type: "application/json", body: "{\"_tag\":\"error\",\"tag\":\"HostProxyTransportUnavailableError\",\"message\":\"Invalid host-proxy request.\"}", close: true })
+            std.sys.Net.close_quiet(move client)
+            handled += 1
+            continue
+        }
+        let req = request ?? HttpRequest { method: "", path: "", headers: [], body: "" }
+        let path = request_pathname(req.path)
+        let action = evaluate_request(req, options)
+        let mut_shutdown = false
+        let response: HttpResponse = match action {
+            .Error { failure } => {
+                let status = failure.status
+                if path == "/runLando" {
+                    HttpResponse { status: status, content_type: "application/x-ndjson", body: ndjson_error_frame(failure), close: status != 401 }
+                } else if path == "/openUrl" || path == "/openPath" {
+                    HttpResponse { status: status, content_type: "application/json", body: json_error_body(failure), close: status != 401 }
+                } else {
+                    HttpResponse { status: status, content_type: "application/json", body: json_error_body(failure), close: true }
+                }
+            },
+            .Identify => {
+                let s = options.session
+                let body = "{\"appId\":${json_quote(s.app_id)},\"appRoot\":${json_quote(s.app_root)},\"providerId\":${json_quote(s.provider_id)},\"sessionId\":${json_quote(s.session_id)},\"transport\":${json_quote(s.transport)},\"protocolVersion\":${s.protocol_version},\"configDigest\":${json_quote(s.config_digest)},\"pid\":${s.pid},\"bridge\":${json_quote(s.bridge)}}"
+                HttpResponse { status: 200, content_type: "application/json", body: body, close: false }
+            },
+            .Shutdown => {
+                mut_shutdown = true
+                HttpResponse { status: 202, content_type: "application/json", body: "", close: false }
+            },
+            .Configure { body } => {
+                let ok = HostProxyExecutor.configure(body)
+                if ok {
+                    HttpResponse { status: 200, content_type: "application/json", body: "{\"configured\":true}", close: false }
+                } else {
+                    HttpResponse { status: 503, content_type: "application/json", body: "{\"_tag\":\"error\",\"tag\":\"HostProxyTransportUnavailableError\",\"message\":\"Host-proxy configuration refresh failed; the previous configuration remains active.\"}", close: false }
+                }
+            },
+            .RunLando { request, depth: _, caller: _ } => {
+                let result = HostProxyExecutor.run_lando(request)
+                HttpResponse { status: 200, content_type: "application/x-ndjson", body: ndjson_result_frames(result), close: false }
+            },
+            .OpenUrl { url, depth: _, caller: _ } => {
+                let result = validate_open_url(url.clone(), [])
+                if !result.ok {
+                    HttpResponse { status: 403, content_type: "application/json", body: "{\"_tag\":\"error\",\"code\":\"scheme-not-allowed\",\"message\":${json_quote(result.message)}}", close: false }
+                } else {
+                    let executed = HostProxyExecutor.open_url(url, [])
+                    write_open_result(executed)
+                }
+            },
+            .OpenPath { path: path_value, depth: _, caller: _ } => {
+                let result = validate_open_path(options.mount_container_root, options.mount_host_root, path_value)
+                if !result.ok {
+                    HttpResponse { status: 403, content_type: "application/json", body: "{\"_tag\":\"error\",\"code\":\"command-not-allowed\",\"message\":${json_quote(result.message)}}", close: false }
+                } else {
+                    let executed = HostProxyExecutor.open_path(options.mount_container_root, options.mount_host_root, path_value)
+                    write_open_result(executed)
+                }
+            },
+        }
+        let _ = write_response_to_fd(client, response)
+        std.sys.Net.close_quiet(move client)
+        handled += 1
+        if mut_shutdown { break }
+    }
+    .Ok(handled)
+}
+
+
+fn write_open_result(result: OpenResult) -> HttpResponse {
+    if result.ok {
+        HttpResponse { status: 200, content_type: "application/json", body: "{\"_tag\":\"ok\"}", close: false }
+    } else {
+        let status = if result.code == "scheme-not-allowed" || result.code == "command-not-allowed" { 403 } else { 500 }
+        let code = if result.code.is_empty() { "internal" } else { result.code }
+        HttpResponse { status: status, content_type: "application/json", body: "{\"_tag\":\"error\",\"code\":${json_quote(code)},\"message\":${json_quote(result.message)}}", close: false }
+    }
+}
+
+
+/// Narrow host process implementation of the host-proxy executor. Production wires the CLI
+/// executor here; acceptance runs a host program that prints its argv.
+pub layer ProcessExecutor(program: str): HostProxyExecutor needs { std.sys.Env, std.sys.Process } {
+    fn run_lando(request: RunLandoRequest) -> RunLandoResult {
+        let cmd = std.sys.command(program)
+        for arg in request.argv { std.sys.arg(mut cmd, arg) }
+        if !request.cwd.is_empty() { std.sys.in_dir(mut cmd, request.cwd) }
+        let env = Vec.new<str>()
+        for pair in request.env { env.push("${pair.0}=${pair.1}") }
+        env.push("PATH=${std.sys.Env.var("PATH") ?? "/usr/bin:/bin"}")
+        if std.sys.Env.var("HOME") is .Some(home) { env.push("HOME=$home") }
+        cmd.env = .Some(env)
+        let out = try { std.sys.Process.run_status(cmd)? } catch {
+            std.sys.IoError { .. } => return RunLandoResult { stdout: "", stderr: "spawn failed", exit_code: 127 },
+        }
+        let code = match out.status {
+            .Code { code } => code.to_i64(),
+            _ => 1i64,
+        }
+        RunLandoResult { stdout: out.stdout, stderr: out.stderr, exit_code: code }
+    }
+    fn open_url(url: str, allowed: Vec<str>) -> OpenResult {
+        OpenResult { ok: false, code: "internal", message: "Host opener is not configured." }
+    }
+    fn open_path(container_root: str, host_root: str, path: str) -> OpenResult {
+        OpenResult { ok: false, code: "internal", message: "Host opener is not configured." }
+    }
+    fn configure(body: str) -> bool { false }
+}

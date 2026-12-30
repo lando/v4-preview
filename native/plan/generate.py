@@ -34,6 +34,10 @@ class Generator:
     def project(self, shape: Schema, hint: str) -> str:
         shape, ref = self.resolve(shape)
         name = ref or NAMES.get(hint, hint)
+        if name == "HealthcheckPlan":
+            if "HealthcheckWire" not in self.models:
+                self.record("HealthcheckWire", shape)
+            return name
         if name in self.models and shape.get("type") != "array":
             return name
         if "anyOf" in shape:
@@ -110,13 +114,21 @@ class Generator:
                 writes.append(f"        w.field_{typ}({k}, {literal(constant)})")
                 continue
             owner = "AppPlan" if name == "AppliedAppPlan" and key != "engineIdentity" else name
-            typ = "ResolvedAt" if key == "resolvedAt" else self.project(value, owner + camel(key))
+            bounds = limits(self.resolve(value)[0])
+            if key == "resolvedAt":
+                typ = "ResolvedAt"
+            elif bounds == "min: .Some(1.0), max: .Some(65535.0)" or (name, key) == ("HealthcheckWire", "port"):
+                typ = "Port"
+                bounds = ""
+            elif (name, key) == ("RouteRef", "index"):
+                typ = "u64"
+            else:
+                typ = self.project(value, owner + camel(key))
             field = field_name(key)
             call = "read_key" if key in required else "optional_key"
             wire = "write_key" if key in required else "write_optional"
             fields.append(f"    pub {field}: {typ if key in required else f'Option<{typ}> = .None'},")
             reads.append(f"        let {field} = {call}<{typ}>(n, {k})?")
-            bounds = limits(self.resolve(value)[0])
             if bounds:
                 reads.append(f"        check_field_limits(n, {k}, Limits {{ {bounds} }})?")
             if "items" in value:
@@ -130,7 +142,8 @@ class Generator:
             reads.append("        let database = read_database(n)?")
             writes.append("        write_database(mut w, x.database)")
         keys = ", ".join(allowed_keys)
-        self.models[name] = f"pub struct {name} {{\n" + "\n".join(fields) + "\n}"
+        visibility = "priv" if name == "HealthcheckWire" else "pub"
+        self.models[name] = f"{visibility} struct {name} {{\n" + "\n".join(fields) + "\n}"
         members = ", ".join(f.split(":")[0].split()[-1] for f in fields)
         read = [f"        check_object(n, [{keys}])?", *reads, f"        {name} {{ {members} }}"]
         write = ["        w.begin_object()", *writes, "        w.end_object()"]

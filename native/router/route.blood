@@ -1,0 +1,442 @@
+namespace router
+
+pub const ROUTE_PRIORITY_DIAGNOSTIC: u64 = 1
+pub const ROUTE_PRIORITY_HTTPS_UPGRADE: u64 = 2
+pub const ROUTE_PATH_WEIGHT_CAP: u64 = 65536
+pub const ROUTE_PRIORITY_WILDCARD_BASE: u64 = 2
+pub const ROUTE_PRIORITY_EXACT_BASE: u64 = 65539
+pub const ROUTE_PRIORITY_MAX: u64 = 131075
+pub const TRAEFIK_DASHBOARD_PRIORITY: u64 = 131076
+
+pub const HTTPS_UPGRADE_SERVICE: str = "noop@internal"
+pub const HTTPS_UPGRADE_PORT_ACTION: str = "{{ env `LANDO_PUBLISHED_HTTPS_PORT` }}"
+pub const ROUTE_FILE_METADATA_PREFIX: str = "# lando-route-file: "
+pub const ROUTE_FILE_PREFIX: str = "routes-"
+pub const ROUTE_FILE_SUFFIX: str = ".yml"
+pub const TRAEFIK_CONTAINER_CERTIFICATE_DIR: str = "/etc/traefik/dynamic/certs"
+pub const TRAEFIK_HTTP_PORT: u64 = 80
+pub const TRAEFIK_HTTPS_PORT: u64 = 443
+
+pub struct Owner { pub id: str, pub ownerKey: str }
+
+pub struct TlsFiles { pub certFile: str, pub keyFile: str }
+
+pub struct BackendTransport {
+    pub name: str
+    pub caId: str
+    pub serverName: str
+    pub root: str
+}
+
+pub struct BackendTransportPlan {
+    pub transports: Vec<BackendTransport> = []
+    pub references: Vec<Option<str>> = []
+    pub invalidRoot: bool = false
+}
+
+@derive(Copy)
+pub struct AuthorityPorts { pub http: u64, pub https: u64 }
+
+pub const DEFAULT_AUTHORITY_PORTS: AuthorityPorts = AuthorityPorts { http: 80, https: 443 }
+
+// ---------------------------------------------------------------------------
+// Route rules, names and rendering
+// ---------------------------------------------------------------------------
+
+fn quote_rule_argument(value: str) -> str {
+    let out = "\""
+    for c in value.chars() {
+        if c == 34 { out.push("\\\"") }
+        else if c == 92 { out.push("\\\\") }
+        else if c == 10 { out.push("\\n") }
+        else if c == 9 { out.push("\\t") }
+        else if c == 13 { out.push("\\r") }
+        else if c < 32 || c >= 0x7f && c <= 0x9f || c == 0xfeff { out.push(hex4(c)) }
+        else { out.push(std.text.from_scalar(c)) }
+    }
+    out.push("\"")
+    out
+}
+
+pub fn is_wildcard_hostname(hostname: str) -> bool { hostname.contains("*") }
+
+pub fn route_hostname_match_source(route_hostname: str) -> str {
+    let host = lower_ascii(route_hostname)
+    let out = "^"
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        if c == 42 { out.push("[a-z0-9-]+"); continue }
+        let meta = c == 46 || c == 43 || c == 63 || c == 40 || c == 41 || c == 91 || c == 93 ||
+            c == 123 || c == 125 || c == 94 || c == 36 || c == 124 || c == 92
+        if meta { out.push("\\") }
+        out.push(std.text.from_scalar(c.to_u32()))
+    }
+    out.push("$")
+    out
+}
+
+pub fn route_scheme_text(route: plan.RoutePlan) -> str {
+    match route.scheme { .Http => "http", .Https => "https", .Both => "both" }
+}
+
+fn scheme_is_http(scheme: plan.RoutePlanScheme) -> bool { match scheme { .Http => true, _ => false } }
+fn scheme_is_https(scheme: plan.RoutePlanScheme) -> bool { match scheme { .Https => true, _ => false } }
+
+fn backend_protocol_text(protocol: plan.RouteBackendProtocol) -> str {
+    match protocol { .Http => "http", .Https => "https" }
+}
+
+pub fn route_priority_value(route: plan.RoutePlan) -> u64 {
+    match route.priority {
+        .Some(p) => if p > 0 { p.to_u64() } else { 2 },
+        .None => 2,
+    }
+}
+
+pub fn filter_kind_text(filter: plan.RouteFilter) -> str {
+    match filter {
+        .StripPrefix { .. } => "stripPrefix",
+        .AddPrefix { .. } => "addPrefix",
+        .RequestHeader { .. } => "requestHeader",
+        .ResponseHeader { .. } => "responseHeader",
+        .Redirect { .. } => "redirect",
+    }
+}
+
+pub fn route_rule(route: plan.RoutePlan) -> str {
+    let host = if is_wildcard_hostname(route.hostname) {
+        let source = route_hostname_match_source(route.hostname)
+        "HostRegexp(${quote_rule_argument(source)})"
+    } else {
+        "Host(${quote_rule_argument(route.hostname)})"
+    }
+    if route.path_prefix is .Some(prefix) {
+        return "$host && PathPrefix(${quote_rule_argument(prefix)})"
+    }
+    host
+}
+
+pub fn route_schemes(route: plan.RoutePlan) -> Vec<str> {
+    match route.scheme {
+        .Http => ["http"],
+        .Https => ["https"],
+        .Both => ["http", "https"],
+    }
+}
+
+pub fn entrypoints_for(scheme: str) -> Vec<str> {
+    if scheme == "http" { return ["web", "web-published"] }
+    ["websecure", "websecure-published"]
+}
+
+pub fn route_namespace(owner: Owner) -> str {
+    "route-${owner.ownerKey}-${encode_uri_component(owner.id)}-"
+}
+
+pub fn encode_uri_component(value: str) -> str {
+    let out = ""
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        let allowed = b >= 65 && b <= 90 || b >= 97 && b <= 122 || is_ascii_digit(b) ||
+            b == 45 || b == 95 || b == 46 || b == 33 || b == 126 || b == 42 || b == 39 || b == 40 || b == 41
+        if allowed { out.push(std.text.from_scalar(b.to_u32())) }
+        else { out.push("%"); push_hex_byte(mut out, b) }
+    }
+    out
+}
+
+pub fn route_priority(route: plan.RoutePlan) -> u64 {
+    let base = if is_wildcard_hostname(route.hostname) { ROUTE_PRIORITY_WILDCARD_BASE } else { ROUTE_PRIORITY_EXACT_BASE }
+    let path = if route.path_prefix is .Some(prefix) { prefix.len() } else { 1 }
+    let weight = if path < ROUTE_PATH_WEIGHT_CAP { path } else { ROUTE_PATH_WEIGHT_CAP }
+    base + weight
+}
+
+pub fn route_match_key(route: plan.RoutePlan, scheme: str) -> str {
+    let host = if route.hostname.contains("{{") { route.hostname.clone() } else { lower_ascii(route.hostname) }
+    let path = if route.path_prefix is .Some(prefix) { prefix.clone() } else { "/" }
+    "[\"${scheme}\",${json_quote(host)},${json_quote(path)}]"
+}
+
+pub fn https_upgrade_indexes(routes: Vec<plan.RoutePlan>) -> Vec<u64> {
+    let http_keys = Map.new<str, bool>()
+    for route in routes {
+        if !scheme_is_https(route.scheme) { http_keys.insert(route_match_key(route, "http"), true) }
+    }
+    let indexes = Vec.new<u64>()
+    for i in 0..routes.len() {
+        let route = routes[i]
+        if scheme_is_https(route.scheme) && http_keys.lookup(route_match_key(route, "http")).is_none() { indexes.push(i) }
+    }
+    indexes
+}
+
+fn filter_middleware(filter: plan.RouteFilter) -> Yaml {
+    match filter {
+        .StripPrefix { value } => .Map([("stripPrefix", .Map([("prefixes", .List([.Str(value.prefix.clone())]))]))]),
+        .AddPrefix { value } => .Map([("addPrefix", .Map([("prefix", .Str(value.prefix.clone()))]))]),
+        .RequestHeader { value } => .Map([("headers", .Map([("customRequestHeaders", .Map([(value.header.clone(), .Str(value.value.clone()))]))]))]),
+        .ResponseHeader { value } => .Map([("headers", .Map([("customResponseHeaders", .Map([(value.header.clone(), .Str(value.value.clone()))]))]))]),
+        .Redirect { value } => {
+            let entries = Vec.new<(str, Yaml)>()
+            entries.push(("regex", .Str("^.*$")))
+            entries.push(("replacement", .Str(value.to.clone())))
+            if value.permanent is .Some(permanent) { entries.push(("permanent", .Bool(permanent))) }
+            .Map([("redirectRegex", .Map(entries))])
+        },
+    }
+}
+
+pub fn route_backend_url(route: plan.RoutePlan, app: str) -> str {
+    let host = if route.backend.host is .Some(h) {
+        h.clone()
+    } else {
+        "${route.backend.service}.${app}.internal"
+    }
+    let authority = if host.contains(":") && !host.starts_with("[") {
+        "[$host]"
+    } else { host.clone() }
+    "${backend_protocol_text(route.backend.protocol)}://${authority}:${route.backend.port.number().to_u64()}"
+}
+
+fn backend_transport_name(ns: str, ca_id: str, server_name: str, root: str) -> str {
+    let config = "{\"insecureSkipVerify\":false,\"rootCAs\":[${json_quote(root)}],\"serverName\":${json_quote(server_name)}}"
+    let identity = "{\"caId\":${json_quote(ca_id)},\"config\":$config}"
+    "${ns}tls-${sha256_hex(identity)}"
+}
+
+pub fn sha256_hex(value: str) -> str {
+    std.enc.hex_str(std.crypto.sha256(value))
+}
+
+pub fn root_pem_is_usable(pem: str) -> bool {
+    if !pem.contains("-----BEGIN CERTIFICATE-----") || !pem.contains("-----END CERTIFICATE-----") { return false }
+    // A certificate body is base64 between the markers; reject body text the decoder would refuse.
+    let start = pem.find("-----BEGIN CERTIFICATE-----") ?? return false
+    let after_start = start + "-----BEGIN CERTIFICATE-----".len()
+    let end = pem.find_from("-----END CERTIFICATE-----", after_start) ?? return false
+    let body = pem[after_start..end]
+    let count = 0u64
+    for c in body.chars() {
+        if c == 32 || c == 10 || c == 13 || c == 9 { continue }
+        let ok = c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 43 || c == 47 || c == 61
+        if !ok { return false }
+        count += 1
+    }
+    count >= 4
+}
+
+pub fn plan_backend_transports(routes: Vec<plan.RoutePlan>, owner: Owner, root: Option<str>) -> BackendTransportPlan {
+    let ns = route_namespace(owner)
+    let transports = Vec.new<BackendTransport>()
+    let references = Vec.new<Option<str>>()
+    let names = Map.new<str, bool>()
+    if root is .None {
+        for _ in routes { references.push(.None) }
+        return BackendTransportPlan { transports: transports, references: references, invalidRoot: false }
+    }
+    let root_pem = root ?? ""
+    for route in routes {
+        match route.backend.tls {
+            .Some(t) => {
+                let name = backend_transport_name(ns, t.ca_id, t.server_name, root_pem)
+                if names.lookup(name.clone()).is_none() {
+                    names.insert(name.clone(), true)
+                    transports.push(BackendTransport { name: name.clone(), caId: t.ca_id.clone(), serverName: t.server_name.clone(), root: root_pem.clone() })
+                }
+                references.push(.Some(name))
+            },
+            .None => references.push(.None),
+        }
+    }
+    BackendTransportPlan {
+        transports: transports,
+        references: references,
+        invalidRoot: !transports.is_empty() && !root_pem_is_usable(root_pem),
+    }
+}
+
+pub fn render_traefik_dynamic_config(routes: Vec<plan.RoutePlan>, owner: Owner, tls: Option<TlsFiles>, backend: Option<BackendTransportPlan>) -> str {
+    let ns = route_namespace(owner)
+    let upgrades = https_upgrade_indexes(routes)
+    let router_entries = Vec.new<(str, Yaml)>()
+    let service_entries = Vec.new<(str, Yaml)>()
+    let middleware_entries = Vec.new<(str, Yaml)>()
+    for i in 0..routes.len() {
+        let route = routes[i]
+        let filter_names = Vec.new<str>()
+        match route.filters {
+            .Some(filters) => {
+                for f in 0..filters.len() {
+                    let kind = filter_kind_text(filters[f])
+                    let name = "${ns}${i}-f${f}-${kind}"
+                    filter_names.push(name.clone())
+                    middleware_entries.push((name, filter_middleware(filters[f])))
+                }
+            },
+            .None => {},
+        }
+        let schemes = route_schemes(route)
+        for scheme in schemes {
+            let name = "${ns}${i}-${scheme}"
+            let fields = Vec.new<(str, Yaml)>()
+            fields.push(("rule", .Str(route_rule(route))))
+            fields.push(("entryPoints", .List(map_strings(entrypoints_for(scheme)))))
+            fields.push(("priority", .Num(route_priority_value(route))))
+            fields.push(("service", .Str("${ns}${i}")))
+            if scheme == "https" { fields.push(("tls", .Map([]))) }
+            if !filter_names.is_empty() { fields.push(("middlewares", .List(map_strings(filter_names)))) }
+            router_entries.push((name, .Map(fields)))
+        }
+        let reference: Option<str> = if backend is .Some(plan) && i < plan.references.len() {
+            plan.references[i].clone()
+        } else { Option.None }
+        let lb = Vec.new<(str, Yaml)>()
+        lb.push(("passHostHeader", .Bool(true)))
+        if reference is .Some(reference_name) { lb.push(("serversTransport", .Str("${reference_name}@file"))) }
+        lb.push(("servers", .List([.Map([("url", .Str(route_backend_url(route, owner.id)))])])))
+        service_entries.push(("${ns}${i}", .Map([("loadBalancer", .Map(lb))])))
+    }
+    if !upgrades.is_empty() {
+        let middleware_name = "${ns}https-upgrade"
+        for index in upgrades {
+            let route = routes[index]
+            let fields = Vec.new<(str, Yaml)>()
+            fields.push(("rule", .Str(route_rule(route))))
+            fields.push(("entryPoints", .List(map_strings(entrypoints_for("http")))))
+            fields.push(("priority", .Num(ROUTE_PRIORITY_HTTPS_UPGRADE)))
+            fields.push(("service", .Str(HTTPS_UPGRADE_SERVICE)))
+            fields.push(("middlewares", .List([.Str(middleware_name.clone())])))
+            router_entries.push(("${ns}${index}-upgrade", .Map(fields)))
+        }
+        middleware_entries.push((middleware_name, .Map([("redirectScheme", .Map([("scheme", .Str("https")), ("port", .Action(HTTPS_UPGRADE_PORT_ACTION))]))])))
+    }
+    let http = Vec.new<(str, Yaml)>()
+    if router_entries.is_empty() { http.push(("routers", .Null)) } else { http.push(("routers", .Map(router_entries))) }
+    if service_entries.is_empty() { http.push(("services", .Null)) } else { http.push(("services", .Map(service_entries))) }
+    if !middleware_entries.is_empty() { http.push(("middlewares", .Map(middleware_entries))) }
+    if backend is .Some(plan) && !plan.transports.is_empty() {
+        let entries = Vec.new<(str, Yaml)>()
+        for t in plan.transports {
+            entries.push((t.name.clone(), .Map([
+                ("serverName", .Str(t.serverName.clone())),
+                ("rootCAs", .List([.Str(t.root.clone())])),
+                ("insecureSkipVerify", .Bool(false)),
+            ])))
+        }
+        http.push(("serversTransports", .Map(entries)))
+    }
+    let doc = Vec.new<(str, Yaml)>()
+    doc.push(("http", .Map(http)))
+    if tls is .Some(files) {
+        doc.push(("tls", .Map([("certificates", .List([.Map([("certFile", .Str(files.certFile.clone())), ("keyFile", .Str(files.keyFile.clone()))])]))])))
+    }
+    "${render_route_file_metadata(owner.id)}\n${render_dynamic_yaml(.Map(doc))}"
+}
+
+fn map_strings(values: Vec<str>) -> Vec<Yaml> {
+    let out = Vec.new<Yaml>()
+    for v in values { out.push(.Str(v.clone())) }
+    out
+}
+
+pub fn render_traefik_default_tls_config(files: TlsFiles) -> str {
+    render_dynamic_yaml(.Map([("tls", .Map([("stores", .Map([("default", .Map([("defaultCertificate", .Map([
+        ("certFile", .Str(files.certFile.clone())), ("keyFile", .Str(files.keyFile.clone())),
+    ]))]))]))]))]))
+}
+
+pub fn normalize_default_domain(domain: str) -> str {
+    let trimmed = domain.trim()
+    let end = trimmed.len()
+    let i = end
+    while i > 0 && trimmed.byte(i - 1) == 46 { i -= 1 }
+    lower_ascii(trimmed[0..i])
+}
+
+pub fn render_traefik_dashboard_config(default_domain: str) -> str {
+    let domain = normalize_default_domain(default_domain)
+    let traefik_host = "traefik.${domain}"
+    let rule = "Host(${quote_rule_argument(traefik_host)})"
+    let http_router = Vec.new<(str, Yaml)>()
+    http_router.push(("rule", .Str(rule.clone())))
+    http_router.push(("priority", .Num(TRAEFIK_DASHBOARD_PRIORITY)))
+    http_router.push(("service", .Str("api@internal")))
+    http_router.push(("entryPoints", .List(map_strings(entrypoints_for("http")))))
+    let https_router = Vec.new<(str, Yaml)>()
+    https_router.push(("rule", .Str(rule)))
+    https_router.push(("priority", .Num(TRAEFIK_DASHBOARD_PRIORITY)))
+    https_router.push(("service", .Str("api@internal")))
+    https_router.push(("entryPoints", .List(map_strings(entrypoints_for("https")))))
+    https_router.push(("tls", .Map([])))
+    render_dynamic_yaml(.Map([("http", .Map([("routers", .Map([
+        ("dashboard", .Map(http_router)),
+        ("dashboard-https", .Map(https_router)),
+    ]))]))]))
+}
+
+pub fn render_route_file_metadata(app: str) -> str {
+    "${ROUTE_FILE_METADATA_PREFIX}{\"version\":1,\"app\":${quote_template_text(app)}}"
+}
+
+/// Route file metadata from line 0, or None when absent or invalid.
+pub fn parse_route_file_metadata(content: str) -> Option<(u64, str)> {
+    let lines = content.split("\n")
+    let line = lines[0]
+    if !line.starts_with(ROUTE_FILE_METADATA_PREFIX) { return Option.None }
+    let payload = line[ROUTE_FILE_METADATA_PREFIX.len()..]
+    let decoded = try { std.json.Value.parse(payload)? } catch { std.json.Bad { .. } => return Option.None }
+    match decoded {
+        .Object { .. } => {},
+        _ => return Option.None,
+    }
+    let version = try { decoded.get("version")? } catch { NotFound { .. } => return Option.None }
+    let number = match version {
+        .Number { value } => value,
+        _ => return Option.None,
+    }
+    let parsed = parse_u64_option(number.text) ?? return Option.None
+    if parsed != 1 { return Option.None }
+    let app = try { decoded.get("app")? } catch { NotFound { .. } => return Option.None }
+    let app_name = match app {
+        .Str { value } => value,
+        _ => return Option.None,
+    }
+    Option.Some((1, app_name))
+}
+
+pub fn is_route_file_name(name: str) -> bool {
+    name.starts_with(ROUTE_FILE_PREFIX) && name.ends_with(ROUTE_FILE_SUFFIX)
+}
+
+fn is_lower_hex64(token: str) -> bool {
+    if token.len() != 64 { return false }
+    for i in 0..token.len() {
+        let c = token.byte(i)
+        if !(is_ascii_digit(c) || c >= 97 && c <= 102) { return false }
+    }
+    true
+}
+
+pub fn is_owner_route_file_name(name: str) -> bool {
+    if !is_route_file_name(name) { return false }
+    is_lower_hex64(name[ROUTE_FILE_PREFIX.len()..(name.len() - ROUTE_FILE_SUFFIX.len())])
+}
+
+pub fn is_owner_layout_route_file(name: str, content: str) -> bool {
+    is_owner_route_file_name(name) && parse_route_file_metadata(content) is .Some(_)
+}
+
+pub fn route_reload_digest(values: Vec<Option<str>>) -> str {
+    let parts = Vec.new<str>()
+    for value in values {
+        if value is .Some(v) {
+            parts.push("{\"present\":true,\"value\":${json_quote(v)}}")
+        } else {
+            parts.push("{\"present\":false}")
+        }
+    }
+    let joined = std.text.join(parts, ",")
+    sha256_hex("[$joined]")
+}
+

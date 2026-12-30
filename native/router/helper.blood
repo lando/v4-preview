@@ -1,0 +1,318 @@
+namespace router
+
+pub const CONTAINER_HELPER_FILE: str = "lando-container-helper"
+pub const CONTAINER_HELPER_TARGET: str = "/run/lando/helper"
+pub const CONTAINER_HELPER_PROFILE_TARGET: str = "/etc/profile.d/zz-lando-service-path.sh"
+pub const CONTAINER_HELPER_PROFILE_HOOK_TARGET: str = "/run/lando/helper/profile/service-path.sh"
+pub const CONTAINER_HELPER_ENGINE_EXECUTABLE: str = "/run/lando/helper/engines/lando-container-helper"
+pub const CONTAINER_HELPER_SERVICE_RUN: str = "lando-service-run"
+pub const CONTAINER_HELPER_SCHEDULER: str = "lando-scheduler"
+pub const CONTAINER_HELPER_PARK: str = "lando-park"
+pub const CONTAINER_HELPER_COMMANDS: [str; 4] = [
+    "lando-create-project", "lando-drupal-scaffold", "lando-drupal-cms-scaffold", "lando-drupal-contrib-sync",
+]
+pub const HELPER_SOURCE_LABEL: str = "dev.lando.helper-source"
+
+pub fn container_helper_profile_stub() -> str {
+    "# Lando: keep the service PATH in login shells; the body ships with the helper.\nif [ -r ${CONTAINER_HELPER_PROFILE_HOOK_TARGET} ]; then\n  . ${CONTAINER_HELPER_PROFILE_HOOK_TARGET}\nfi\n"
+}
+
+pub fn container_helper_command_engine(name: str) -> str {
+    "${CONTAINER_HELPER_TARGET}/engines/${name}"
+}
+
+pub fn container_helper_command_shim(name: str) -> str {
+    "#!/bin/sh\n# Lando scaffold engine shim: execute the current helper for this architecture.\nexec ${container_helper_command_engine(name)} \"$@\"\n"
+}
+
+pub struct ContainerHelperArtifact {
+    pub digest: str
+    pub path: str
+    pub arch: str
+}
+
+/// The directory a provider bind-mounts at /run/lando/helper.
+pub fn container_helper_directory(path: str) -> str {
+    let parent = std.path.parent(path) ?? "/"
+    let base = std.path.parent(parent) ?? "/"
+    let last_slash = parent_find_last(parent)
+    let leaf = parent[last_slash + 1..]
+    if leaf.len() == 64 && is_lower_hex_64(leaf) { base } else { parent }
+}
+
+fn parent_find_last(path: str) -> u64 {
+    let i = path.len()
+    while i > 0 {
+        if path.byte(i - 1) == 47 { return i - 1 }
+        i -= 1
+    }
+    0
+}
+
+fn is_lower_hex_64(value: str) -> bool {
+    if value.len() != 64 { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return false }
+    }
+    true
+}
+
+pub struct HelperDelivery { pub source: str, pub target: str, pub executable: str }
+
+pub fn container_helper_delivery(helper: ContainerHelperArtifact) -> HelperDelivery {
+    let source = container_helper_directory(helper.path.clone())
+    let rel = relative_to(source.clone(), helper.path.clone())
+    HelperDelivery {
+        source: source, target: CONTAINER_HELPER_TARGET.clone(),
+        executable: "${CONTAINER_HELPER_TARGET}/${rel}",
+    }
+}
+
+fn relative_to(root: str, path: str) -> str {
+    let prefix = if root.ends_with("/") { root.clone() } else { "${root}/" }
+    if path.starts_with(prefix) { return path[prefix.len()..].clone() }
+    path.clone()
+}
+
+pub fn container_helper_profile_stub_path(helper: ContainerHelperArtifact) -> str {
+    "${container_helper_directory(helper.path.clone())}/profile/zz-lando-service-path.sh"
+}
+
+pub fn container_helper_profile_hook_path(helper: ContainerHelperArtifact) -> str {
+    "${container_helper_directory(helper.path.clone())}/profile/service-path.sh"
+}
+
+pub fn container_helper_command_mount(helper: ContainerHelperArtifact, name: str) -> str {
+    "${container_helper_directory(helper.path.clone())}/shims/${name}"
+}
+
+pub fn container_helper_command_engine_path(helper: ContainerHelperArtifact, name: str) -> str {
+    "${container_helper_directory(helper.path.clone())}/engines/${name}"
+}
+
+pub struct HelperTarget { pub os: str, pub arch: str }
+
+pub fn container_helper_dist_path(dist_root: str, arch: str) -> str {
+    "${dist_root}/linux-${arch}/${CONTAINER_HELPER_FILE}"
+}
+
+pub fn cached_container_helper_path(cache_root: str, arch: str, digest: str) -> str {
+    "${cache_root}/linux-${arch}/${digest}/${CONTAINER_HELPER_FILE}"
+}
+
+fn sha256_bytes_hex(bytes: [u8]) -> str {
+    std.enc.hex_str(std.crypto.sha256(bytes))
+}
+
+fn write_bytes_candidate(path: str, bytes: [u8], mode: u32) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let os_path = std.path.OsPath.from_str(path)
+    let fd = match try std.sys.Fs.open_mode_os(os_path, .ReadWriteCreateTrunc, mode) {
+        .Ok(v) => v,
+        .Err(_) => return false,
+    }
+    let raw = std.os.into_raw(fd)
+    let ok = match try std.os.write_raw_all(raw, bytes) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+    if ok {
+        let _ = match try std.os.fchmod(raw, mode) {
+            .Ok(_) => true,
+            .Err(_) => false,
+        }
+    }
+    std.os.close_quiet(std.os.from_raw(raw))
+    ok
+}
+
+fn write_atomic_bytes(path: str, bytes: [u8], mode: u32) -> Result<(), RouteError> needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let parent = std.path.parent(path) ?? "/"
+    match try std.sys.Fs.make_dir_all(parent) {
+        .Ok(_) => {},
+        .Err(_) => return .Err(RouteError.Io { message: "Unable to create ${parent}." }),
+    }
+    let pid = std.sys.Process.pid()
+    let stamp = std.sys.Clock.wall().ns
+    let attempt = 0u64
+    while attempt < 20 {
+        let candidate = "${path}.lando-stage.${pid}-${stamp}-${attempt}"
+        if write_bytes_candidate(candidate, bytes, mode) {
+            let renamed = match try std.sys.Fs.rename(candidate, path) {
+                .Ok(_) => true,
+                .Err(_) => false,
+            }
+            if renamed { return .Ok(()) }
+            delete_quiet(candidate)
+        }
+        attempt += 1
+    }
+    .Err(RouteError.Io { message: "Unable to write ${path}." })
+}
+
+fn publish_helper_text(path: str, content: str, mode: u32) -> Result<(), RouteError> needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    if std.sys.Fs.exists(path) ?? false {
+        let existing = std.sys.Fs.read_text(path) ?? ""
+        if existing == content { return .Ok(()) }
+    }
+    write_atomic_bytes(path, std.bytes.of_str(content).view_of(), mode)
+}
+
+fn publish_helper_engine(helper: ContainerHelperArtifact, name: str, bytes: [u8]) -> Result<(), RouteError> needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let engine = container_helper_command_engine_path(helper, name)
+    // Copy when hard links are unavailable; content is the same verified binary.
+    if std.sys.Fs.exists(engine.clone()) ?? false {
+        let existing = std.sys.Fs.read(engine.clone()) ?? Vec.new<u8>()
+        if sha256_bytes_hex(existing.view_of()) == helper.digest { return .Ok(()) }
+    }
+    write_atomic_bytes(engine, bytes, 493)
+}
+
+fn publish_container_helper_command(helper: ContainerHelperArtifact, bytes: [u8]) -> Result<(), RouteError> needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    for name in CONTAINER_HELPER_COMMANDS {
+        let _ = publish_helper_text(container_helper_command_mount(helper, name), container_helper_command_shim(name), 493)?
+        let _ = publish_helper_engine(helper, name, bytes)?
+    }
+    let _ = publish_helper_engine(helper, CONTAINER_HELPER_FILE, bytes)?
+    let _ = publish_helper_engine(helper, CONTAINER_HELPER_SERVICE_RUN, bytes)?
+    let _ = publish_helper_engine(helper, CONTAINER_HELPER_SCHEDULER, bytes)?
+    let _ = publish_helper_engine(helper, CONTAINER_HELPER_PARK, bytes)?
+    let _ = publish_helper_text(container_helper_profile_stub_path(helper), container_helper_profile_stub(), 420)?
+    let _ = publish_helper_text(container_helper_profile_hook_path(helper), container_helper_profile_hook(), 420)?
+    .Ok(())
+}
+
+/// Resolve and deliver the in-container helper by digest, then publish its shims and profile files.
+pub fn resolve_container_helper(
+    dist_root: str,
+    cache_root: str,
+    arch: str,
+) -> Result<ContainerHelperArtifact, RouteError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let override_dir: Option<str> = match std.sys.Env.var("LANDO_CONTAINER_HELPER_DIR") {
+        .Some(v) => if v.is_empty() { Option.None } else { Option.Some(v.clone()) },
+        .None => Option.None,
+    }
+    let source_root = match override_dir { .Some(dir) => dir, .None => dist_root.clone() }
+    let source = container_helper_dist_path(source_root, arch)
+    let bytes = match try std.sys.Fs.read(source.clone()) {
+        .Ok(v) => v,
+        .Err(_) => return .Err(RouteError.Io { message: "Container helper not found: ${source}." }),
+    }
+    let digest = sha256_bytes_hex(bytes.view_of())
+    let target = cached_container_helper_path(cache_root, arch, digest.clone())
+    let existing_ok = if std.sys.Fs.exists(target.clone()) ?? false {
+        let current = std.sys.Fs.read(target.clone()) ?? Vec.new<u8>()
+        sha256_bytes_hex(current.view_of()) == digest
+    } else { false }
+    if !existing_ok {
+        if write_atomic_bytes(target.clone(), bytes.view_of(), 493).is_err() {
+            return .Err(RouteError.Io { message: "Unable to deliver the container helper to ${target}." })
+        }
+    }
+    let helper = ContainerHelperArtifact { digest: digest, path: target, arch: arch.clone() }
+    let _ = publish_container_helper_command(helper.clone(), bytes.view_of())?
+    .Ok(helper)
+}
+
+// ---------------------------------------------------------------------------
+// Host-proxy contract overlay and digest
+// ---------------------------------------------------------------------------
+
+pub struct MountBinding { pub source: str, pub target: str, pub read_only: bool }
+
+pub struct HostProxyContract {
+    pub env: Vec<(str, str)>
+    pub mounts: Vec<MountBinding>
+    pub contract_digest: str
+}
+
+fn sorted_env_json(env: Vec<(str, str)>) -> str {
+    let sorted = env.clone()
+    sorted.sort_by { a, b => std.text.cmp(a.0.clone(), b.0.clone()) }
+    let out = "{"
+    for i in 0..sorted.len() {
+        if i > 0 { out.push(",") }
+        out.push("${json_quote(sorted[i].0.clone())}:${json_quote(sorted[i].1.clone())}")
+    }
+    out.push("}")
+    out
+}
+
+fn mounts_json(mounts: Vec<MountBinding>) -> str {
+    let out = "["
+    for i in 0..mounts.len() {
+        if i > 0 { out.push(",") }
+        let m = mounts[i]
+        out.push("{\"readOnly\":${if m.read_only { "true" } else { "false" }},\"source\":${json_quote(m.source.clone())},\"target\":${json_quote(m.target.clone())}}")
+    }
+    out.push("]")
+    out
+}
+
+pub struct HostProxyFeatureSession {
+    pub app_id: str
+    pub session_id: str
+    pub token: str
+    pub shim_path: str
+    pub shim_digest: Option<str> = Option.None
+    pub container_generation: Option<str> = Option.None
+    pub transport: str = "unix-socket"
+    pub socket_path: Option<str> = Option.None
+    pub url: Option<str> = Option.None
+    pub container_url: Option<str> = Option.None
+}
+
+pub fn host_proxy_run_lando_contract(session: HostProxyFeatureSession) -> HostProxyContract {
+    let transport = session.transport.clone()
+    let shim_dir = std.path.parent(session.shim_path.clone()) ?? "/"
+    let container_dir = "${shim_dir}/${HOST_PROXY_CONTAINER_DIRECTORY_NAME}"
+    let env = Vec.new<(str, str)>()
+    env.push(("LANDO_HOST_PROXY_TRANSPORT", transport.clone()))
+    let mounts = Vec.new<MountBinding>()
+    mounts.push(MountBinding { source: container_dir.clone(), target: HOST_PROXY_CONTAINER_DIR.clone(), read_only: true })
+    if transport == "tcp-host-gateway" {
+        let container_url: Option<str> = match session.container_url { .Some(v) => Option.Some(v.clone()), .None => session.url.clone() }
+        if container_url is .Some(u) { env.push(("LANDO_HOST_PROXY_URL", u)) }
+    } else if session.socket_path is .Some(sp) && sp == "${container_dir}/${HOST_PROXY_SOCKET_NAME}" {
+        env.push(("LANDO_HOST_PROXY_SOCKET", HOST_PROXY_CONTAINER_SOCKET.clone()))
+    } else if session.socket_path is .Some(sp) {
+        mounts.push(MountBinding { source: sp.clone(), target: HOST_PROXY_CONTAINER_BRIDGE_SOCKET.clone(), read_only: true })
+        env.push(("LANDO_HOST_PROXY_SOCKET", HOST_PROXY_CONTAINER_BRIDGE_SOCKET.clone()))
+    }
+    env.push(("LANDO_HOST_PROXY_DEPTH", "0"))
+    for target in HOST_PROXY_COMMAND_TARGETS {
+        mounts.push(MountBinding { source: session.shim_path.clone(), target: target.clone(), read_only: true })
+    }
+    let env_json = sorted_env_json(env.clone())
+    let mounts_json_text = mounts_json(mounts.clone())
+    let canonical = "{"
+    let first = true
+    let body = ""
+    if session.container_generation is .Some(g) {
+        body.push("${if first { "" } else { "," }}\"containerGeneration\":${json_quote(g)}")
+        first = false
+    }
+    body.push("${if first { "" } else { "," }}\"env\":$env_json")
+    first = false
+    body.push("${if first { "" } else { "," }}\"mounts\":$mounts_json_text")
+    first = false
+    if session.shim_digest is .Some(d) {
+        body.push("${if first { "" } else { "," }}\"shimDigest\":${json_quote(d)}")
+        first = false
+    }
+    body.push("${if first { "" } else { "," }}\"version\":1")
+    let clean = "${canonical}${body}}"
+    let digest = sha256_hex(clean)[0..16].clone()
+    HostProxyContract { env: env, mounts: mounts, contract_digest: digest }
+}
+
+pub fn host_proxy_contract_labels(contract: HostProxyContract) -> Vec<(str, str)> {
+    let labels = Vec.new<(str, str)>()
+    labels.push((HOST_PROXY_CONTRACT_LABEL.clone(), contract.contract_digest.clone()))
+    labels
+}
+
+/// The environment and mounts the host-proxy overlay adds to an eligible service.
+pub fn host_proxy_overlay_mounts(contract: HostProxyContract) -> Vec<MountBinding> {
+    contract.mounts.clone()
+}
