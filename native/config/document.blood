@@ -81,7 +81,7 @@ fn issue(node: Node, path: str, message: str, remedy: str) -> Diagnostic {
 }
 
 pub fn unsupported(node: Node, path: str, message: str) -> Diagnostic {
-    diagnostic("Unsupported", node, path, message, "Use the TypeScript implementation for this feature.")
+    diagnostic("Unsupported", node, path, message, "Change or remove this setting, then retry. This build does not support it.")
 }
 
 priv fn blank_like(source: Node, kind: Kind) -> Node {

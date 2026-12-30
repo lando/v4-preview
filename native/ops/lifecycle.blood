@@ -306,7 +306,7 @@ fn routes_warning(app: str) -> Warning {
     Warning {
         code: "LANDO_ROUTES_NOT_PUBLISHED",
         message: "Traefik is not running, so this app's URLs do not work yet.",
-        remediation: "Start the app once with the complete Lando CLI, which starts Traefik, then run this command again.",
+        remediation: "Run `lando global:start` to start Traefik, then run this command again.",
         context: [("app", app.clone())],
     }
 }

@@ -6,7 +6,7 @@ fn unsupported(inv: Invocation) -> support.Response {
         let doc = ui.Envelope {
             command: "cli:native",
             outcome: .Failure(ui.CommandFailure { error: ui.TaggedError {
-                tag: "NativeUnsupportedError", message, remediation: "Use the complete Lando CLI.",
+                tag: "NativeUnsupportedError", message, remediation: "This build cannot do this. Change or remove the options you passed, or use another command.",
             } }),
         }
         let text = if inv.format == "json" { ui.json_envelope(doc) } else { ui.result_frame(doc) }
@@ -14,7 +14,7 @@ fn unsupported(inv: Invocation) -> support.Response {
     }
     text_failure(inv, ui.Report { command_id: "cli:native", layout: .Inline,
         primary: ui.Failure { code: "NativeUnsupportedError", body: message,
-            remediation: "Use the complete Lando CLI." } }, 2)
+            remediation: "This build cannot do this. Change or remove the options you passed, or use another command." } }, 2)
 }
 
 fn canonical(token: str) -> str {
