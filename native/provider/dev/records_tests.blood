@@ -1,0 +1,34 @@
+namespace provider_dev
+
+test "resolve applied plan selects the nearest ancestor and never a prefix sibling" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, state.StateHost } {
+        let dir = std.r#test.TempDir.with_prefix("applied-resolution")?
+        defer dir.close()?
+        let root = dir.path()
+        let paths = state.paths_for(state.Roots {
+            user_data_root: "${root}/data", user_cache_root: "${root}/cache",
+            user_conf_root: "${root}/conf", system_plugin_root: "${root}/system",
+        }, .Linux)
+        for pair in [("parent", "${root}/apps/site"), ("child", "${root}/apps/site/packages/child")] {
+            std.sys.Fs.make_dir_all(pair.1)?
+            let record = plan.AppliedAppPlan {
+                id: pair.0.clone(), name: pair.0.clone(), slug: pair.0.clone(), root: pair.1.clone(),
+                provider: "lando", services: Map.new(), routes: [], stores: [], file_sync: [],
+                extensions: Map.new(), metadata: plan.PlanMetadata {
+                    resolved_at: plan.ResolvedAt { epoch_milliseconds: 0 }, source: "test", runtime: .V4,
+                },
+            }
+            let .Some(payload) = state.parse_json(plan.encode_applied(record)) else {
+                assert false
+                return
+            }
+            let bucket = state.applied_plan_bucket(paths, "@lando/provider-lando", pair.0)
+            assert bucket.mutate({ _ => state.Change.Set(payload.clone()) }).is_ok()
+        }
+        let nested = "${root}/apps/site/packages/child/src"
+        assert provider_runtime.resolve_applied_plan(paths, nested, .None, .Exact)?.is_none()
+        let chosen = provider_runtime.resolve_applied_plan(paths, nested, .None, .Ancestor)?
+        assert chosen is .Some(record) && record.id == "child"
+        assert provider_runtime.resolve_applied_plan(paths, "${root}/apps/site-other", .None, .Ancestor)?.is_none()
+    }
+}

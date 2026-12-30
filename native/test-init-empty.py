@@ -32,16 +32,24 @@ with tempfile.TemporaryDirectory(dir="/tmp", prefix="lando-empty-") as temp:
     site.mkdir(mode=0o755)
     layer = site / ".lando.yml"
     cases = [
-        ["init", "--recipe=empty", "--name=shop", "--yes", "-j"],
         ARGS[:-1] + ["--json"],
         ARGS + ["--trust"],
         ARGS + ["--dry-run"],
         ARGS + ["--name=other"],
-        ["init", "child", "--recipe=empty", "--yes", "-j"],
         ["init", ".", "--recipe=./empty", "--yes", "-j"],
     ]
     for args in cases:
         assert run(site, args).returncode != 0 and not list(site.iterdir()), args
+    for args, folder in (
+        (["init", "--recipe=empty", "--name=shop", "--yes", "-j"], "shop"),
+        (["init", "child", "--recipe=empty", "--yes", "-j"], "child"),
+    ):
+        created = run(site, args)
+        assert created.returncode == 0, (args, created.stdout, created.stderr)
+        leaf = site / folder / ".lando.yml"
+        assert leaf.is_file()
+        leaf.unlink()
+        (site / folder).rmdir()
     assert run(site, overrides={"LANDO_CONFIG__PLUGINS": "synthetic"}).returncode == 2
     for name in (".lando.local.yml", ".lando.yaml", ".lando.stop", ".LANDO.YML", "keep.txt"):
         leaf = site / name

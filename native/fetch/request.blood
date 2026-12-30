@@ -58,13 +58,14 @@ priv struct Hop {
     url: std.url.Url
     previous: Option<Locality> = .None
     credentials: bool = true
-    post: bool
+    targeted: bool = false
+    body: Body
 }
 
 priv fn request_head(request: Request, hop: Hop, proxy: Option<std.url.Url>) -> str fails { Failure } {
     let url = hop.url
     let host = authority(url, false)
-    let method = if hop.post { "POST" } else { "GET" }
+    let method = if hop.body is .Empty { "GET" } else { "POST" }
     let path = if url.path.is_empty() { "/" } else { url.path.clone() }
     let query = match url.query { .Some(q) => "?$q", .None => "" }
     let target = if proxy is .Some(_) && url.scheme == "http" { "http://$host$path$query" } else { "$path$query" }
@@ -76,13 +77,17 @@ priv fn request_head(request: Request, hop: Hop, proxy: Option<std.url.Url>) -> 
         let name = std.text.ascii_lower_str(h.name)
         if name == "proxy-authorization" { continue }
         if !hop.credentials && (name is "authorization" | "cookie" | "cookie2") { continue }
-        if !hop.post && request.method is .Post(_) &&
+        if hop.body is .Empty && !(request.method is .Get) &&
             (name is "content-type" | "content-encoding" | "content-language" | "content-location") { continue }
         if name == "accept-encoding" { encoding = true }
         head.push("${h.name}: ${h.value}\r\n")
     }
     if !encoding { head.push("Accept-Encoding: gzip, zstd\r\n") }
-    if hop.post && request.method is .Post(bytes) { head.push("Content-Length: ${bytes.len()}\r\n") }
+    match hop.body {
+        .Empty => {},
+        .Bytes(n) => head.push("Content-Length: $n\r\n"),
+        .File(stat) => head.push("Content-Length: ${stat.len}\r\n"),
+    }
     head.push("\r\n")
     head
 }
@@ -128,8 +133,9 @@ priv fn next_hop(hop: Hop, locality: Locality, status: u16, location: str) -> Ho
     if hop.url.scheme == "https" && url.scheme != "https" { fail .Downgrade }
     let same = hop.url.scheme == url.scheme && port_of(hop.url) == port_of(url) &&
         std.text.ascii_lower_str(hop.url.host) == std.text.ascii_lower_str(url.host)
-    Hop { url, previous: .Some(locality), credentials: hop.credentials && same,
-        post: hop.post && !(status is 301 | 302 | 303) }
+    let body: Body = if status is 301 | 302 | 303 { .Empty } else { hop.body.clone() }
+    if !same && body is .File(_) { fail .RedirectForbidden }
+    Hop { url, previous: .Some(locality), credentials: hop.credentials && same, targeted: hop.targeted && same, body }
 }
 
 priv fn read_response(mut w: Wire, hop: Hop, locality: Locality, redirect: Redirect,
@@ -179,13 +185,13 @@ priv fn read_response(mut w: Wire, hop: Hop, locality: Locality, redirect: Redir
 
 priv fn exchange(request: Request, hop: Hop, total: u64,
     sink: (Response, [u8]) -> Option<Failure>) -> Option<Hop>
-    needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots }
+    needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.TlsRoots }
     fails { Failure } {
     let headers = until(request.control.headers_ms, total)
     let host = std.text.ascii_lower_str(unbracket(hop.url.host))
     let port = port_of(hop.url)
     let secure = hop.url.scheme == "https"
-    let proxy = proxy_for(request.trust, host, port, secure)?
+    let proxy: Option<std.url.Url> = if hop.targeted { .None } else { proxy_for(request.trust, host, port, secure)? }
     let head = request_head(request, hop, proxy)?
     let locality = lexical(host)
     let mirror = false
@@ -194,14 +200,11 @@ priv fn exchange(request: Request, hop: Hop, total: u64,
     }
     if hop.previous is .Some(previous) { locality = allowed(previous, locality, mirror)? }
     let addresses = match proxy {
-        .Some(p) => resolve(unbracket(p.host), port_of(p))?,
+        .Some(p) => resolve(unbracket(p.host), port_of(p), request.control, headers)?,
         .None => {
-            let dial = match request.connection_target {
-                .Some(addr) => std.text.ascii_lower_str(unbracket(addr)),
-                .None => host.clone(),
-            }
-            let direct = resolve(dial, port)?
-            if hop.previous is .Some(previous) {
+            let dial = if hop.targeted { unbracket(request.connection_target ?? fail .InvalidRequest) } else { host.clone() }
+            let direct = resolve(dial, port, request.control, headers)?
+            if !hop.targeted && hop.previous is .Some(previous) {
                 let target = Locality.Public
                 for addr in direct {
                     target = stricter(target, allowed(previous, classify(addr.ip()), mirror)?)
@@ -218,17 +221,17 @@ priv fn exchange(request: Request, hop: Hop, total: u64,
         start_tls(mut w, host, request.trust)?
     }
     send_bytes(mut w, head)?
-    if hop.post && request.method is .Post(bytes) { send_bytes(mut w, bytes)? }
+    send_body(mut w, request.method, hop.body)?
     read_response(mut w, hop, locality, request.redirect, sink)?
 }
 
 priv fn transfer(request: Request, total: u64, sink: (Response, [u8]) -> Option<Failure>)
-    needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots }
+    needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.TlsRoots }
     fails { Failure } {
     let url = std.url.parse(request.url) ?? fail .InvalidRequest
     validate(url)?
     validate_headers(request.headers)?
-    let hop = Hop { url, post: request.method is .Post(_) }
+    let hop = Hop { url, body: prepare_body(request.method)?, targeted: request.connection_target is .Some(_) }
     let redirects = 0u64
     loop {
         let .Some(next) = exchange(request, hop, total, sink)? else { return }
@@ -241,7 +244,7 @@ priv fn transfer(request: Request, total: u64, sink: (Response, [u8]) -> Option<
 // The first callback carries the final headers and no bytes. A successful
 // return, not an empty chunk, proves the response was complete.
 pub fn stream(request: Request, sink: (Response, [u8]) -> Option<Failure>)
-    needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots }
+    needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.TlsRoots }
     fails { Failure } {
     transfer(request, until(request.control.deadline_ms, std.u64.MAX), sink)?
 }

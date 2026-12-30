@@ -33,7 +33,10 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
     .None
 }
 
-fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs { WorktreeGit, RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty } {
+fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs {
+    WorktreeGit, RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty,
+    std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
+    fetch.Native, acquire.Sources, state.StateHost } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
     }
@@ -76,6 +79,9 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
     if !id.is_empty() && !inv.rest.contains("--preview") {
         if command_flags(id, inv) is .Some(error) { return error }
     }
+    if id is "meta:sources:gc" | "meta:uninstall" {
+        return maintenance(id, inv)
+    }
     if run_registered(id, inv, host) is .Some(response) { return finish(inv, response) }
     if inv.command == "help" || inv.command.is_empty() && (inv.help || inv.rest.is_empty()) {
         if inv.rest.is_empty() && (inv.format == "ndjson" || inv.format == "table") {
@@ -106,7 +112,8 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
     unknown(token, inv)
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
+    std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc } {
     let args = std.os.args()
     provide { HostSignals } { HostSignals.install() }
     if args == ["__internal:sdk-worker-v1"] {
@@ -119,6 +126,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         }
         return provide { CompletionSymbols, CompletionHost } { discovery.invocation_completion(args, version()) }
     }
+    let host = ui.host()
+    let inv = parse(args, host)
+    if provide { templates.Publication } { run_named_init(inv) } is .Some(status) { return status }
     let bundled_create = templates.owned_bundled_create(args)
     let bundled_init = bundled_init_request(args)
     if !bundled_create.is_none() || !bundled_init.is_none() {
@@ -134,8 +144,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         let terminal = ui.committer()
         return terminal.commit([ui.line(.Stdout, reply.text)], reply.status)
     }
-    let host = ui.host()
-    let inv = parse(args, host)
     let scoped: Option<support.Response> = provide { EnvironmentNames, ConfigEditFiles } { scoped_config(inv) }
     if scoped is .Some(response) {
         let terminal = ui.committer()
@@ -149,7 +157,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
     }
     let declared = provide { EnvironmentNames, InstalledRegistry } { installed_declaration_help(args, host) }
     let special = provide { EnvironmentNames, CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost, DoctorHost, StartStateSymbols, provider.Transport, InstalledRegistry, SdkEvaluator } { run_special(inv) }
-    let response = special ?? installed ?? declared ?? provide { EnvironmentNames, RawObservation, WorktreeGit } {
+    let response = special ?? installed ?? declared ?? provide { EnvironmentNames, RawObservation, WorktreeGit,
+        std.sys.TlsRoots.Live, std.sys.Dns.Live, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live, state.StateHost } {
         dispatch(args, host, .None)
     }
     let caught = provide { HostSignals } { HostSignals.take() }

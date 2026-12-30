@@ -3,6 +3,15 @@ namespace engineapi
 @derive(Eq, Show)
 pub enum DuplexRead { Data(Vec<u8>), Idle, Eof }
 
+@derive(Eq, Show)
+pub enum DuplexStepResult {
+    Read { data: Vec<u8> }
+    Wrote { count: u64 }
+    WriteClosed
+    Idle
+    Eof
+}
+
 pub linear struct Stream {
     conn: Connection,
     status: u64,
@@ -251,4 +260,48 @@ pub fn Duplex.end_stdin(mut d: Duplex) -> bool needs { std.sys.Net } {
 pub fn Duplex.close(move d: Duplex) needs { std.sys.Net, std.sys.Poll } {
     let Duplex { conn, status, headers, dec, eof } = d
     conn.close()
+}
+
+// One nonblocking duplex step: decode available output, write from outbound at
+// offset when the socket accepts it, or wait up to wait_ms for either direction.
+pub fn Duplex.step(mut d: Duplex, outbound: std.bytes.Bytes, from: u64, wait_ms: u64)
+    -> DuplexStepResult needs { std.sys.Net, std.sys.Poll } fails { Failure } {
+    loop {
+        let piece = pull(mut d.dec, mut d.conn.buf, d.eof)?
+        if piece is .Some(bytes) { return .Read { data: bytes } }
+        if d.dec.done { return .Eof }
+        let writing = from < outbound.len()
+        if writing {
+            match try std.sys.Net.send_from(d.conn.fd, outbound, from) {
+                .Ok(count) => return .Wrote { count },
+                .Err(error) => match error.kind {
+                    .WouldBlock => {},
+                    .BrokenPipe => return .WriteClosed,
+                    .Other { code } => if code == std.os.ECONNRESET { return .WriteClosed } else { fail .Io },
+                    _ => fail .Io,
+                },
+            }
+        }
+        if d.eof { fail .Protocol }
+        let ready = d.conn.await_any(true, writing, wait_ms)?
+        if ready == 0 { return .Idle }
+        if (ready & 1) != 0 {
+            let n = d.conn.recv_once()?
+            if n == 0 { d.eof = true }
+        }
+    }
+}
+
+pub fn Duplex.write_some(mut d: Duplex, outbound: std.bytes.Bytes, from: u64)
+    -> u64 needs { std.sys.Net } fails { Failure } {
+    if from >= outbound.len() { return 0 }
+    match try std.sys.Net.send_from(d.conn.fd, outbound, from) {
+        .Ok(count) => count,
+        .Err(error) => match error.kind {
+            .WouldBlock => 0,
+            .BrokenPipe => 0,
+            .Other { code } => if code == std.os.ECONNRESET { 0 } else { fail .Io },
+            _ => fail .Io,
+        },
+    }
 }

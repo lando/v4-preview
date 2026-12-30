@@ -1,0 +1,146 @@
+namespace provider_runtime
+
+const HOST_PROXY_CONTRACT_LABEL: str = "dev.lando.host-proxy-contract"
+const SSH_AGENT_OVERLAY_LABEL: str = "dev.lando.ssh-agent-overlay"
+const GPG_AGENT_OVERLAY_LABEL: str = "dev.lando.gpg-agent-overlay"
+const SSH_AGENT_DIRECTORY: str = "/run/lando/ssh-agent"
+const GPG_AGENT_DIRECTORY: str = "/run/lando/gpg-agent"
+const GPG_KEYRING_TARGET: str = "/run/lando/gpg-agent-keys"
+
+fn literal_environment(service: plan.ServicePlan, name: str) -> Option<str> {
+    if service.environment.lookup(name.clone()) is .Some(.String { value }) { return .Some(value) }
+    .None
+}
+
+fn ssh_overlay(service: plan.ServicePlan) -> bool {
+    literal_environment(service, "SSH_AUTH_SOCK") == .Some("${SSH_AGENT_DIRECTORY}/agent.sock")
+}
+
+fn gpg_overlay(service: plan.ServicePlan) -> bool {
+    literal_environment(service, "LANDO_GPG_AGENT_SOCKET") == .Some("${GPG_AGENT_DIRECTORY}/S.gpg-agent") &&
+        literal_environment(service, "LANDO_GPG_KEYRING") == .Some(GPG_KEYRING_TARGET.clone())
+}
+
+fn host_proxy_contract(service: plan.ServicePlan) -> Option<str> {
+    let transport = service.extensions.lookup("@lando/core/host-proxy-transport") ?? return .None
+    let digest = jstr(transport, "contractDigest") ?? return .None
+    if digest.len() != 16 { return .None }
+    for i in 0..digest.len() {
+        let byte = digest.byte(i)
+        if !(byte >= 48 && byte <= 57 || byte >= 97 && byte <= 102) { return .None }
+    }
+    .Some(digest)
+}
+
+fn is_proxy_env(name: str) -> bool {
+    let names: Vec<str> = ["LANDO_HOST_PROXY_DEPTH", "LANDO_HOST_PROXY_SOCKET", "LANDO_HOST_PROXY_TRANSPORT",
+        "LANDO_HOST_PROXY_URL"]
+    names.contains(name)
+}
+
+fn is_proxy_mount(target: str) -> bool {
+    let proxy_targets: Vec<str> = ["/run/lando/host-proxy", "/run/lando/host-proxy.sock", "/usr/local/bin/lando",
+        "/usr/local/bin/open", "/usr/local/bin/xdg-open"]
+    proxy_targets.contains(target)
+}
+
+fn is_session_mount(service: plan.ServicePlan, target: str) -> bool {
+    if target == SSH_AGENT_DIRECTORY { return ssh_overlay(service) }
+    if target == GPG_AGENT_DIRECTORY || target == GPG_KEYRING_TARGET { return gpg_overlay(service) }
+    is_proxy_mount(target) && host_proxy_contract(service).is_some()
+}
+
+fn helper_source(service: plan.ServicePlan) -> Option<str> {
+    for mount in service.mounts {
+        if mount is .Bind { value } && value.target == CONTAINER_HELPER_TARGET && value.origin is .Some(.Integration) {
+            return .Some(value.source.clone())
+        }
+    }
+    .None
+}
+
+fn create_labels(plan: plan.AppPlanBase, service: plan.ServicePlan) -> Map<str, str> fails { Failure } {
+    let labels = compose_labels(service)?
+    for reserved in [CREATE_CONFIG_LABEL, HELPER_SOURCE_LABEL, PARKED_LABEL, REDACTED_ENV_LABEL,
+        SECRET_FILES_LABEL, HOST_PROXY_CONTRACT_LABEL, SSH_AGENT_OVERLAY_LABEL, GPG_AGENT_OVERLAY_LABEL] {
+        let _old = labels.remove(reserved.clone())
+    }
+    put(mut labels, APP_LABEL, plan.id)
+    put(mut labels, APP_ROOT_LABEL, plan.root)
+    put(mut labels, SERVICE_LABEL, service.name)
+    if plan.extensions.lookup("@lando/core/scratch") is .Some(scratch) && jstr(scratch, "id") == .Some(plan.id.clone()) {
+        put(mut labels, SCRATCH_LABEL, "TRUE")
+        put(mut labels, SCRATCH_ID_LABEL, plan.id)
+    }
+    if helper_source(service) is .Some(root) { put(mut labels, HELPER_SOURCE_LABEL, root) }
+    if data_root(plan) is .Some(root) { put(mut labels, DATA_ROOT_LABEL, root) }
+    if host_proxy_contract(service) is .Some(digest) { put(mut labels, HOST_PROXY_CONTRACT_LABEL, digest) }
+    if ssh_overlay(service) { put(mut labels, SSH_AGENT_OVERLAY_LABEL, "true") }
+    if gpg_overlay(service) { put(mut labels, GPG_AGENT_OVERLAY_LABEL, "true") }
+    labels
+}
+
+fn mount_target(mount: plan.MountPlan) -> str {
+    match mount {
+        .Bind { value } => value.target.clone(),
+        .Volume { value } => value.target.clone(),
+        .Tmpfs { value } => value.target.clone(),
+        .Inline { value } => value.target.clone(),
+    }
+}
+
+fn target_covers(parent: str, target: str) -> bool {
+    parent == "/" || parent == target || target.starts_with("${parent}/")
+}
+
+fn helper_bind(source: str, target: str) -> plan.MountPlan {
+    .Bind { value: plan.BindMountPlan {
+        source: source.clone(), target: target.clone(), read_only: true, realization: .Passthrough,
+        origin: .Some(.Integration),
+    } }
+}
+
+const HELPER_COMMANDS: [str; 4] = ["lando-create-project", "lando-drupal-scaffold", "lando-drupal-cms-scaffold", "lando-drupal-contrib-sync"]
+
+fn is_helper_mount(target: str) -> bool {
+    if target == CONTAINER_HELPER_TARGET || target == CONTAINER_HELPER_PROFILE_TARGET { return true }
+    for command in HELPER_COMMANDS {
+        if target == "/usr/local/bin/${command}" { return true }
+    }
+    false
+}
+
+fn append_helper_mounts(mut service: plan.ServicePlan, root: str) fails { Failure } {
+    let additions: Vec<plan.MountPlan> = [helper_bind(root, CONTAINER_HELPER_TARGET)]
+    for mount in service.mounts {
+        let target = mount_target(mount)
+        if target_covers(CONTAINER_HELPER_TARGET, target) ||
+            (!(mount is .Tmpfs { .. }) && target_covers(target, CONTAINER_HELPER_TARGET)) {
+            fail Failure.Refused { message: "Service ${service.name} overlaps the reserved helper directory.".clone() }
+        }
+    }
+    for command in HELPER_COMMANDS {
+        let target = "/usr/local/bin/${command}"
+        let covered = false
+        for mount in service.mounts {
+            let parent = mount_target(mount)
+            if parent == target {
+                fail Failure.Refused { message: "Service ${service.name} mounts a reserved helper command.".clone() }
+            }
+            if !(mount is .Tmpfs { .. }) && target_covers(parent, target) { covered = true }
+        }
+        if !covered { additions.push(helper_bind("${root}/shims/${command}", target)) }
+    }
+    let profile_covered = false
+    for mount in service.mounts {
+        let target = mount_target(mount)
+        if target_covers(target, CONTAINER_HELPER_PROFILE_TARGET) &&
+            (!(mount is .Tmpfs { .. }) || target == CONTAINER_HELPER_PROFILE_TARGET) {
+            profile_covered = true
+        }
+    }
+    if !profile_covered {
+        additions.push(helper_bind("${root}/profile/zz-lando-service-path.sh", CONTAINER_HELPER_PROFILE_TARGET))
+    }
+    for mount in move additions { service.mounts.push(move mount) }
+}

@@ -1,0 +1,188 @@
+namespace provider_runtime
+
+fn sample() -> plan.AppPlanBase {
+    let services = Map.new<str, plan.ServicePlan>()
+    let extensions = Map.new<str, std.json.Value>()
+    plan.AppPlanBase {
+        value_model: .Some(.V1),
+        id: "demo",
+        name: "Demo",
+        slug: "demo",
+        root: "/apps/demo",
+        identity: .Some(plan.AppIdentity {
+            app_root: "/apps/demo",
+            data_root: .Some("/data/lando"),
+            owner_key: "ownerdemo",
+        }),
+        provider: "lando",
+        services,
+        primary_service: .None,
+        routes: [],
+        networking: .None,
+        stores: [],
+        file_sync: [],
+        file_sync_policy: .None,
+        committed_literal_digests: .None,
+        metadata: plan.PlanMetadata {
+            resolved_at: plan.ResolvedAt { epoch_milliseconds: 0 },
+            source: "test",
+            runtime: .V4,
+        },
+        extensions,
+        router: .None,
+        r#requires: .None,
+    }
+}
+
+fn sample_store(scope: plan.DataStorePlanScope, kind: Option<plan.DataStorePlanKind>, name: str) -> plan.DataStorePlan {
+    plan.DataStorePlan {
+        name: name.clone(),
+        scope,
+        kind,
+        key: .None,
+        driver: .None,
+        driver_opts: .None,
+    }
+}
+
+test "streaming exec and log types assemble for run callers" {
+    let spec = ExecSpec { argv: ["true"], attach_stdin: false, tty: false, rows: 24, cols: 80 }
+    assert spec.argv.len() == 1
+    assert spec.cols == 80
+    let options = LogOptions { follow: false, tail: .Some(10) }
+    assert !options.follow
+    let token = CancelToken.none()
+    assert token.cancel_fd == -1
+}
+
+test "container names follow the canonical and hashed forms" {
+    let p = sample()
+    assert container_name(p, "web") == "lando-demo--web"
+    let invalid = sample()
+    invalid.slug = "Bad Slug"
+    let named = container_name(invalid, "web")
+    assert named != "lando-Bad Slug--web"
+    assert named.starts_with("lando-bad-slug--web--")
+}
+
+test "volume labels prove ownership and refuse foreign roots" {
+    let p = sample()
+    let store = sample_store(.Service, .Some(.Data), "lando-demo--web--data")
+    let labels = volume_creation_labels(p, store, "instance-1")
+    let owned = labels_from_map(labels)
+    assert volume_labels_owned(p, store, owned)
+    let foreign = labels_from_map(labels)
+    let other = sample()
+    other.id = "other"
+    assert !volume_labels_owned(other, store, foreign)
+    // missing data root label is refused for an identified plan
+    let stripped = Map.new<str, str>()
+    stripped.insert("dev.lando.volume-owner", "/apps/demo")
+    assert !volume_labels_owned(p, store, labels_from_map(stripped))
+}
+
+test "global cache volumes use the shared class labels" {
+    let p = sample()
+    let store = sample_store(.Global, .Some(.Cache), "lando-cache-node-packages")
+    let labels = volume_creation_labels(p, store, "instance-2")
+    let owned = labels_from_map(labels)
+    assert owned.volume_owner == .Some("/.lando/global-cache")
+    assert owned.selector == .Some("lando:@global-cache:${sha256_hex("owner\0/.lando/global-cache")}:cache:global".clone())
+    assert owned.data_root is .None
+    assert volume_labels_owned(p, store, owned)
+    // a foreign project cannot claim the shared cache by changing only the selector
+    let tampered = Map.new<str, str>()
+    tampered.insert("dev.lando.volume-owner", "/apps/demo")
+    tampered.insert("dev.lando.volume-selector", owned.selector ?? "")
+    tampered.insert("dev.lando.scope", "global")
+    tampered.insert("dev.lando.storage-kind", "cache")
+    tampered.insert("dev.lando.store", "lando-cache-node-packages")
+    assert !volume_labels_owned(p, store, labels_from_map(tampered))
+}
+
+test "network labels bind a private bridge to the data root and app" {
+    let p = sample()
+    let labels = private_network_labels(p)
+    assert network_labels_owned(p, "lando-demo", labels_from_map(labels))
+    let other = sample()
+    other.identity = .Some(plan.AppIdentity {
+        app_root: "/apps/demo", data_root: .Some("/data/other"), owner_key: "ownerdemo",
+    })
+    assert !network_labels_owned(other, "lando-demo", labels_from_map(labels))
+    let shared = shared_network_labels(p)
+    let name = shared_network(p) ?? ""
+    assert network_labels_owned(p, name, labels_from_map(shared))
+    let wrong = Map.new<str, str>()
+    wrong.insert("dev.lando.data-root", "/data/other")
+    wrong.insert("dev.lando.network-role", "shared-cross-app")
+    assert !network_labels_owned(p, name, labels_from_map(wrong))
+}
+
+test "container ownership refuses foreign app roots and services" {
+    let p = sample()
+    let labels = Map.new<str, str>()
+    labels.insert("dev.lando.app", "demo")
+    labels.insert("dev.lando.app-root", "/apps/demo")
+    labels.insert("dev.lando.service", "web")
+    labels.insert("dev.lando.data-root", "/data/lando")
+    assert container_labels_owned(p, "web", labels_from_map(labels))
+    assert !container_labels_owned(p, "db", labels_from_map(labels))
+    let foreign = Map.new<str, str>()
+    foreign.insert("dev.lando.app", "demo")
+    foreign.insert("dev.lando.app-root", "/apps/other")
+    foreign.insert("dev.lando.service", "web")
+    foreign.insert("dev.lando.data-root", "/data/lando")
+    assert !container_labels_owned(p, "web", labels_from_map(foreign))
+}
+
+test "service attachments include the app bridge and shared aliases" {
+    let p = sample()
+    let per_app = plan.PerAppBridgePlan { name: "lando-demo", driver: .Some("bridge"), aliases: .None }
+    let aliases = Map.new<str, Vec<str>>()
+    let list = Vec.new<str>()
+    list.push("web.demo.internal")
+    aliases.insert("web", list)
+    let shared = plan.SharedNetworkMembershipPlan { name: "lando_bridge_0123456789abcdef", aliases }
+    let net = plan.NetworkingPlan {
+        per_app_bridge: .Some(per_app),
+        shared_network_membership: .Some(shared),
+        authored_networks: .None,
+    }
+    p.networking = .Some(net)
+    let list = service_attachments(p, "web")
+    assert list.len() == 2
+    assert list[0].name == "lando-demo"
+    assert list[0].aliases.contains("web")
+    assert list[1].name == "lando_bridge_0123456789abcdef"
+    assert list[1].aliases.contains("web.demo.internal")
+}
+
+test "container ownership uses the expected service not the inspected label" {
+    let p = sample()
+    let labels = Map.new<str, str>()
+    labels.insert("dev.lando.app", "demo")
+    labels.insert("dev.lando.app-root", "/apps/demo")
+    labels.insert("dev.lando.service", "web")
+    labels.insert("dev.lando.data-root", "/data/lando")
+    let inspect = ContainerInspect {
+        Id: "abc",
+        Config: .Some(ContainerConfig { Labels: .Some(labels) }),
+    }
+    match try claim_container(p, "web", inspect) {
+        .Ok(owned) => assert owned_container_id(owned) == "abc",
+        .Err(_) => assert false,
+    }
+    match try claim_container(p, "db", inspect) {
+        .Ok(_) => assert false,
+        .Err(.Refused { message }) => assert message.contains("No mutation is authorized"),
+        .Err(_) => assert false,
+    }
+}
+
+test "podman attach-copy diagnostics match the reference regex" {
+    assert is_podman_attach_copy_error("Error: read unixpacket @->/proc/self/fd/16/attach: read: connection reset by peer\n")
+    assert is_podman_attach_copy_error("Error: write unixpacket @->/proc/self/fd/15/attach: write: broken pipe\n")
+    assert !is_podman_attach_copy_error("Error: read unixpacket @->/proc/self/fd/16/attach: read: connection reset by peer\n\n")
+    assert !is_podman_attach_copy_error("real stderr\nError: read unixpacket @->/proc/self/fd/16/attach: read: connection reset by peer\n")
+    assert !is_podman_attach_copy_error("Error: something else\n")
+}

@@ -27,7 +27,7 @@ pub struct Control {
 @derive(Copy, Eq)
 pub enum Redirect { Follow, Manual, Error }
 
-pub enum Method { Get, Post(Vec<u8>) }
+pub enum Method { Get, Post(Vec<u8>), PostFile(str) }
 
 pub struct Request {
     pub url: str

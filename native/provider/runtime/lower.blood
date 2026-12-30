@@ -1,0 +1,524 @@
+namespace provider_runtime
+
+fn octal_mode(mode: i64) -> u64 {
+    if mode <= 0 { return 420 }
+    mode.to_u64()
+}
+
+fn private_copy_path(plan: plan.AppPlanBase, provider: str, container: str, content: [u8], mode: i64)
+    -> str fails { Failure } {
+    let digest = std.enc.hex_str(std.crypto.sha256(content))
+    let root = match data_root(plan) {
+        .Some(value) => value,
+        .None => fail Failure.InvalidPlan {
+            message: "Private file mounts require a plan with a data root.",
+        },
+    }
+    "${root}/private-mounts/${owner_key(plan)}/${provider}/${container}/${digest[0..32]}-${to_octal(mode.to_u64())}"
+}
+
+fn publish_private_copy(path: str, content: [u8], mode: i64) -> str needs { std.sys.Fs } fails { Failure } {
+    let slash = last_index(path, "/")
+    if slash < 0 { fail Failure.Io { operation: "private.path", path: path.clone() } }
+    let slash = slash.to_u64()
+    let parent = path[0..slash].clone()
+    std.sys.Fs.make_dir_all(parent) ?? fail Failure.Io { operation: "private.mkdir", path: path.clone() }
+    if std.sys.Fs.exists(path) ?? false {
+        std.sys.Fs.remove(path) ?? fail Failure.Io { operation: "private.remove", path: path.clone() }
+    }
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, mode.to_u64().to_u32()) ??
+        fail Failure.Io { operation: "private.open", path: path.clone() }
+    let result = try std.sys.Fs.write_all(fd, content)
+    std.sys.Fs.close(fd) ?? ()
+    if result.is_err() { fail Failure.Io { operation: "private.write", path: path.clone() } }
+    path.clone()
+}
+
+pub struct PreparedMounts {
+    pub inline: Map<str, str>,   // target -> host path
+    pub file_binds: Map<str, str>,
+}
+
+fn prepare_private_mounts(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, container: str)
+    -> PreparedMounts needs { std.sys.Fs } fails { Failure } {
+    let inline = Map.new<str, str>()
+    let file_binds = Map.new<str, str>()
+    for mount in service.mounts {
+        match mount {
+            .Inline { value } => {
+                let content = std.bytes.of_str(value.content).view_of()
+                let path = private_copy_path(plan, plan.provider, container, content, value.mode)?
+                let published = publish_private_copy(path, content, value.mode)?
+                inline.insert(value.target.clone(), published)
+            },
+            .Bind { value } => {
+                if value.file_mode is .Some(mode) {
+                    let data = match try std.sys.Fs.read(value.source) {
+                        .Ok(bytes) => bytes,
+                        .Err(_) => fail Failure.Io { operation: "mount.read", path: value.source.clone() },
+                    }
+                    let path = private_copy_path(plan, plan.provider, container, data.view_of(), mode)?
+                    let published = publish_private_copy(path, data.view_of(), mode)?
+                    file_binds.insert(value.target.clone(), published)
+                }
+            },
+            _ => {},
+        }
+    }
+    PreparedMounts { inline, file_binds }
+}
+
+fn requires_long_mount(target: str, source: str) -> bool {
+    target.contains(":") || source.contains(":") || target.contains("\n") || source.contains("\n")
+}
+
+fn mount_suffix(read_only: bool) -> str {
+    if read_only { ":ro" } else { "" }
+}
+
+pub struct ContainerRequest {
+    pub body: str,
+}
+
+fn env_snapshot(environment: Vec<(str, str)>) -> str {
+    let text = "# lando service environment v1\n"
+    for pair in environment {
+        let name = pair.0
+        let valid = !name.is_empty()
+        if valid {
+            for i in 0..name.len() {
+                let c = name.byte(i)
+                let ok = c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 95
+                if !ok { valid = false; break }
+            }
+        }
+        if !valid { continue }
+        let value = pair.1
+        let encoded = ""
+        for i in 0..value.len() {
+            let c = value.byte(i)
+            let literal = c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 ||
+                c == 46 || c == 47 || c == 58 || c == 64 || c == 37 || c == 43 || c == 44 || c == 61 || c == 45
+            if literal {
+                encoded.push(std.text.from_utf8([c]) ?? "")
+            } else {
+                let d = c.to_u64()
+                let oct = to_octal(d)
+                let padded = if oct.len() == 1 { "00${oct}" } else if oct.len() == 2 { "0${oct}" } else { oct }
+                encoded.push("\\0${padded}")
+            }
+        }
+        text.push("${name}=${encoded}\n")
+    }
+    text
+}
+
+
+
+fn exposed_ports(service: plan.ServicePlan) -> Vec<str> {
+    let ports = Vec.new<str>()
+    for endpoint in service.endpoints {
+        match endpoint {
+            .Internal { value } => {
+                let proto = match value.protocol {
+                    .Udp => "udp",
+                    _ => "tcp",
+                }
+                let key = "${value.port.number()}/$proto"
+                if !ports.contains(key) { ports.push(key) }
+            },
+            .Published { value } => {
+                let proto = match value.protocol {
+                    .Udp => "udp",
+                    _ => "tcp",
+                }
+                let key = "${value.port.number()}/$proto"
+                if !ports.contains(key) { ports.push(key) }
+            },
+            .Unix { .. } => {},
+        }
+    }
+    ports.sort()
+    ports
+}
+
+@derive(std.Json)
+struct HealthcheckWire {
+    Test: Vec<str>
+    @std.Json(omit_empty) Interval: Option<u64> = .None
+    @std.Json(omit_empty) Timeout: Option<u64> = .None
+    @std.Json(omit_empty) Retries: Option<i64> = .None
+    @std.Json(omit_empty) StartPeriod: Option<u64> = .None
+    @std.Json(omit_empty) StartInterval: Option<u64> = .None
+}
+
+fn encoded_healthcheck(plan: plan.AppPlanBase, service: plan.ServicePlan) -> Option<str> fails { Failure } {
+    let hc = match service.healthcheck {
+        .Some(value) => value,
+        .None => return .None,
+    }
+    if hc.execution_target is .Some(.Host) || hc.user.is_some() || hc.start_interval_seconds.is_some() {
+        fail Failure.Unsupported { feature: "Service ${service.name} uses an unimplemented healthcheck setting.".clone() }
+    }
+    let checks = Vec.new<str>()
+    match hc.kind {
+        .None => return .Some(std.json.encode(HealthcheckWire { Test: ["NONE"] })),
+        .Command { command, target } => {
+            if target.is_some() { fail Failure.Unsupported { feature: "command healthcheck listener target" } }
+            checks.push("CMD")
+            for part in command_argv(command) { checks.push(part.clone()) }
+        },
+        .Tcp { dial, command } => {
+            let host = service.name.clone()
+            if app_network_name(plan).is_none() {
+                let attachments = service_attachments(plan, service.name)
+                if attachments.is_empty() || attachments[0].aliases.is_empty() {
+                    fail Failure.Refused { message: "No managed network realizes the healthcheck for ${service.name}.".clone() }
+                }
+                host = attachments[0].aliases[0].clone()
+            }
+            let port = match dial {
+                .Port { port } => port.number(),
+                .Listener { listener } => listener.port.number(),
+            }
+            let timeout = number_text(hc.timeout_seconds)
+            checks.push("CMD")
+            checks.push(CONTAINER_HELPER_PROBE.clone())
+            checks.push("probe-tcp")
+            checks.push("--host")
+            checks.push(host)
+            checks.push("--port")
+            checks.push("${port}")
+            checks.push("--timeout")
+            checks.push(timeout)
+            if command_argv_opt(command) is .Some(argv) && !argv.is_empty() {
+                checks.push("--")
+                for part in argv { checks.push(part.clone()) }
+            }
+        },
+        .Http { url } => {
+            let timeout = number_text(hc.timeout_seconds)
+            checks.push("CMD")
+            checks.push(CONTAINER_HELPER_PROBE.clone())
+            checks.push("probe-http")
+            checks.push("--url")
+            checks.push(url.as_str().to_owned())
+            checks.push("--timeout")
+            checks.push(timeout)
+        },
+    }
+    let timing = HealthcheckWire {
+        Test: checks,
+        Interval: .Some(duration_ns(hc.interval_seconds)?),
+        Timeout: .Some(duration_ns(hc.timeout_seconds)?),
+        Retries: .Some(hc.retries),
+        StartPeriod: match hc.start_period_seconds {
+            .Some(seconds) => .Some(duration_ns(seconds)?),
+            .None => .None,
+        },
+    }
+    .Some(std.json.encode(timing))
+}
+
+fn duration_ns(seconds: f64) -> u64 fails { Failure } {
+    if seconds == 0.0 { return 0 }
+    if seconds < 0.001 || seconds >= 9223372036.854776 {
+        fail Failure.InvalidPlan { message: "Healthcheck timing is outside the engine's supported range." }
+    }
+    (seconds * 1000000000.0).round().to_u64()
+}
+
+fn parse_u64_value(value: std.json.Value) -> Option<u64> {
+    if value.as_i64() is .Some(n) && n >= 0 { return .Some(n.to_u64()) }
+    if value.as_u64() is .Some(n) { return .Some(n) }
+    .None
+}
+
+fn compose_stop_signal(compose: Compose) -> Option<str> {
+    match compose.stop_signal {
+        .Some(value) => match value {
+            .Str { value } => .Some(value.clone()),
+            _ => .None,
+        },
+        .None => .None,
+    }
+}
+
+fn compose_stop_timeout(compose: Compose) -> Option<i64> {
+    match compose.stop_grace_period {
+        .Some(value) => match value.as_i64() {
+            .Some(seconds) => .Some(seconds),
+            .None => match value.as_f64() {
+                .Some(seconds) => .Some(seconds.to_i64()),
+                .None => .None,
+            },
+        },
+        .None => .None,
+    }
+}
+
+struct SupervisionStop {
+    signal: str,
+    number: u32,
+    timeout: i64,
+}
+
+fn supervision_stop(service: plan.ServicePlan, compose: Compose) -> Option<SupervisionStop> fails { Failure } {
+    if extension_str(service, "@lando/core/command-supervision") != .Some("service-run") ||
+        helper_source(service).is_none() { return .None }
+    let signal = compose_stop_signal(compose) ?? "SIGTERM"
+    let number = stop_signal_number(signal) ?? fail Failure.InvalidPlan {
+        message: "Service ${service.name} declares an unsupported stop signal.".clone(),
+    }
+    let timeout = compose_stop_timeout(compose) ?? 10
+    if timeout < 0 || timeout > 9223372036 {
+        fail Failure.InvalidPlan { message: "Service ${service.name} declares an unsupported stop timeout.".clone() }
+    }
+    .Some(SupervisionStop { signal, number, timeout })
+}
+
+fn build_container_request(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, image: str,
+    identity: CreateIdentity, control: engineapi.Control)
+    -> ContainerRequest needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let name = container_name(plan, service.name)
+    let env_pairs = env_of_service(service)
+    // Compose knobs this provider refuses rather than silently dropping.
+    let compose = compose_of(service)?
+    let prepared = prepare_private_mounts(client, plan, service, name)?
+
+    // Env array.
+    let env_items = Vec.new<str>()
+    for pair in env_pairs { env_items.push(q("${pair.0}=${pair.1}")) }
+    let env_json = json_array(env_items)
+
+    // Process argv and supervision.
+    let image_inspect = inspect_image(client, image, control)?
+    let image_entrypoint = Vec.new<str>()
+    let image_user = ""
+    match image_inspect {
+        .Some(found) => match found.Config {
+            .Some(config) => {
+                match config.Entrypoint {
+                    .Some(entry) => for part in entry { image_entrypoint.push(part.clone()) },
+                    .None => {},
+                }
+                match config.User {
+                    .Some(user) => image_user = user,
+                    .None => {},
+                }
+            },
+            .None => {},
+        },
+        .None => {},
+    }
+    let authored_entrypoint = entrypoint_argv(service.entrypoint)
+    let cmd = command_argv_opt(service.command)
+    let entrypoint_json = ""
+    let cmd_json = ""
+    match cmd {
+        .Some(argv) => cmd_json = std.json.encode(argv),
+        .None => {},
+    }
+    let stop_signal = ""
+    let stop_timeout = -1i64
+    if supervision_stop(service, compose)? is .Some(stop) {
+        let wrapped = Vec.new<str>()
+        match authored_entrypoint {
+            .Some(argv) => for part in argv { wrapped.push(part.clone()) },
+            .None => for part in image_entrypoint { wrapped.push(part.clone()) },
+        }
+        let entry = Vec.new<str>()
+        entry.push(CONTAINER_HELPER_SERVICE_RUN.clone())
+        entry.push("service-run")
+        entry.push("--stop-signal")
+        entry.push("${stop.number}".clone())
+        entry.push("--stop-timeout")
+        entry.push("${stop.timeout}".clone())
+        entry.push("--")
+        for part in wrapped { entry.push(part.clone()) }
+        entrypoint_json = std.json.encode(entry)
+        stop_signal = stop.signal.clone()
+        stop_timeout = stop.timeout
+    } else {
+        match authored_entrypoint {
+            .Some(argv) => entrypoint_json = std.json.encode(argv),
+            .None => {},
+        }
+        match compose_stop_signal(compose) {
+            .Some(value) => stop_signal = value,
+            .None => {},
+        }
+        match compose_stop_timeout(compose) {
+            .Some(seconds) => stop_timeout = seconds,
+            .None => {},
+        }
+    }
+
+    // Mounts.
+    let binds = Vec.new<str>()
+    let mounts = Vec.new<str>()
+    let tmpfs_pairs = Vec.new<(str, str)>()
+    for mount in service.mounts {
+        match mount {
+            .Bind { value } => {
+                let source = match prepared.file_binds.lookup(value.target) {
+                    .Some(path) => path,
+                    .None => value.source.clone(),
+                }
+                let strict = value.create_host_path is .Some(false)
+                if strict || requires_long_mount(value.target, source) {
+                    let parts = Vec.new<(str, str)>()
+                    parts.push(("Type", q("bind")))
+                    parts.push(("Source", q(source)))
+                    parts.push(("Target", q(value.target)))
+                    parts.push(("ReadOnly", if value.read_only { "true" } else { "false" }))
+                    parts.push(("BindOptions", "{\"CreateMountpoint\":${!strict}}"))
+                    mounts.push(json_object(parts))
+                } else {
+                    binds.push("${source}:${value.target}${mount_suffix(value.read_only)}")
+                }
+            },
+            .Volume { value } => {
+                let subpath: Option<str> = .None
+                match value.subpath {
+                    .Some(raw) => subpath = .Some(raw.clone()),
+                    .None => {},
+                }
+                let long = requires_long_mount(value.target, "")
+                if subpath is .Some(_) { long = true }
+                if long {
+                    let parts = Vec.new<(str, str)>()
+                    parts.push(("Type", q("volume")))
+                    parts.push(("Source", q(value.store)))
+                    parts.push(("Target", q(value.target)))
+                    parts.push(("ReadOnly", if value.read_only { "true" } else { "false" }))
+                    match subpath {
+                        .Some(path) => parts.push(("VolumeOptions", "{\"Subpath\":${q(path)}}")),
+                        .None => {},
+                    }
+                    mounts.push(json_object(parts))
+                } else {
+                    binds.push("${value.store}:${value.target}${mount_suffix(value.read_only)}")
+                }
+            },
+            .Tmpfs { value } => {
+                let option = ""
+                if value.read_only { option.push("ro") }
+                if value.options is .Some(raw) && !raw.is_empty() {
+                    if !option.is_empty() { option.push(",") }
+                    option.push(raw)
+                }
+                tmpfs_pairs.push((value.target.clone(), q(option)))
+            },
+            .Inline { value } => {
+                let source = match prepared.inline.lookup(value.target) {
+                    .Some(path) => path,
+                    .None => fail Failure.Io { operation: "private.lookup", path: value.target.clone() },
+                }
+                let parts = Vec.new<(str, str)>()
+                parts.push(("Type", q("bind")))
+                parts.push(("Source", q(source)))
+                parts.push(("Target", q(value.target)))
+                parts.push(("ReadOnly", "true"))
+                parts.push(("BindOptions", "{\"CreateMountpoint\":false}"))
+                mounts.push(json_object(parts))
+            },
+        }
+    }
+    // HostConfig fields.
+    let host_parts = Vec.new<(str, str)>()
+    match service.init {
+        .Some(flag) => host_parts.push(("Init", if flag { "true" } else { "false" })),
+        .None => {},
+    }
+    if !binds.is_empty() {
+        let items = Vec.new<str>()
+        for bind in binds { items.push(q(bind)) }
+        host_parts.push(("Binds", json_array(items)))
+    }
+    if !mounts.is_empty() { host_parts.push(("Mounts", json_array(mounts))) }
+    if !tmpfs_pairs.is_empty() { host_parts.push(("Tmpfs", json_object(tmpfs_pairs))) }
+    if publication_bindings(service)? is .Some(bindings) { host_parts.push(("PortBindings", bindings)) }
+    if !service.host_aliases.is_empty() {
+        let items = Vec.new<str>()
+        for alias in service.host_aliases { items.push(q("${alias.hostname}:${alias.ip}")) }
+        host_parts.push(("ExtraHosts", json_array(items)))
+    }
+    if service.project_user is .Some(project) {
+        if extension_str(service, "@lando/core/project-user-mapping") != .Some("image-renumber") {
+            host_parts.push(("UsernsMode", q("keep-id:uid=${project.uid},gid=${project.gid}")))
+        }
+    }
+    if client.runtime.dialect is .Podman {
+        host_parts.push(("Sysctls", json_object([("net.ipv4.ip_unprivileged_port_start", q("0"))])))
+        host_parts.push(("LogConfig", "{\"Type\":\"k8s-file\",\"Config\":{\"max-size\":\"30m\"}}"))
+    } else {
+        host_parts.push(("LogConfig", "{\"Type\":\"json-file\",\"Config\":{\"max-size\":\"10m\",\"max-file\":\"3\"}}"))
+    }
+    match compose.restart {
+        .Some(.Str { value }) => host_parts.push(("RestartPolicy", "{\"Name\":${q(value)}}".clone())),
+        _ => {},
+    }
+    match compose.shm_size {
+        .Some(value) => if parse_u64_value(value) is .Some(bytes) {
+            host_parts.push(("ShmSize", "${bytes}".clone()))
+        },
+        .None => {},
+    }
+    let host_config = json_object(host_parts)
+
+    // Networking configuration.
+    let attachments = service_attachments(plan, service.name)
+    let endpoints_parts = Vec.new<(str, str)>()
+    for i in 0..attachments.len() {
+        if client.runtime.dialect is .Docker && i > 0 {
+            continue
+        }
+        let attachment = attachments[i]
+        let aliases = Vec.new<str>()
+        for alias in attachment.aliases { aliases.push(q(alias)) }
+        endpoints_parts.push((attachment.name.clone(), json_object([("Aliases", json_array(aliases))])))
+    }
+    let networking = if endpoints_parts.is_empty() { "" } else {
+        json_object([("EndpointsConfig", json_object(endpoints_parts))])
+    }
+
+    // Body.
+    let parts = Vec.new<(str, str)>()
+    parts.push(("name", q(name)))
+    parts.push(("Image", q(image)))
+    parts.push(("Hostname", q(name)))
+    parts.push(("Env", env_json))
+    if !cmd_json.is_empty() { parts.push(("Cmd", cmd_json)) }
+    if !entrypoint_json.is_empty() { parts.push(("Entrypoint", entrypoint_json)) }
+    if service.working_directory is .Some(dir) { parts.push(("WorkingDir", q(dir))) }
+    let mut_user = ""
+    match service.process_user {
+        .User { value } => mut_user = value.user.clone(),
+        .ProjectUser { value } => mut_user = value.user.clone(),
+        .Image { .. } => {
+            if service.project_user is .Some(_) {
+                mut_user = if image_user.is_empty() { "root" } else { image_user.clone() }
+            }
+        },
+    }
+    if !mut_user.is_empty() { parts.push(("User", q(mut_user))) }
+    match encoded_healthcheck(plan, service)? {
+        .Some(hc) => parts.push(("Healthcheck", hc)),
+        .None => {},
+    }
+    let ports = exposed_ports(service)
+    if !ports.is_empty() {
+        let port_pairs = Vec.new<(str, str)>()
+        for port in ports { port_pairs.push((port.clone(), "{}")) }
+        parts.push(("ExposedPorts", json_object(port_pairs)))
+    }
+    parts.push(("Labels", labels_json(identity.labels)))
+    parts.push(("HostConfig", host_config))
+    if !networking.is_empty() { parts.push(("NetworkingConfig", networking)) }
+    if !stop_signal.is_empty() { parts.push(("StopSignal", q(stop_signal))) }
+    if stop_timeout >= 0 { parts.push(("StopTimeout", "${stop_timeout}")) }
+    ContainerRequest { body: json_object(parts) }
+}
+
+// --- Container lifecycle ------------------------------------------------------

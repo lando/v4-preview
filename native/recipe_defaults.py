@@ -11,7 +11,9 @@ import tempfile
 from pathlib import Path
 
 CATALOG = Path(__file__).with_suffix(".json")
+INIT_MANIFEST = CATALOG.with_name("recipe_init_manifest.json")
 REVIEWED = "cb11f0eac85bc560996823b54272a564b6561f76c57ff051d87b9f30241c1cee"
+INIT_REVIEWED = "312b7556c973697555e4211b48c1a83122b509c21e52a34a6b52c21b0a581f53"
 IDS = ("node-postgres", "toolbox", "empty", "astro", "sveltekit", "nextjs",
        "lamp", "lemp", "joomla", "drupal", "eleventy", "jekyll", "hugo",
        "wordpress", "bedrock", "laravel", "symfony", "backdrop", "craft",
@@ -29,12 +31,47 @@ import { resolveBundledRecipeSource } from "./core/src/recipes/bundled-resolutio
 import { compileResolvedRecipe } from "./core/src/recipes/compiled-source.ts";
 import { prepareRecipeInit } from "./core/src/recipes/prepared-init.ts";
 import { loadRecipeEncoder } from "./core/src/cli/commands/init-preparation.ts";
+import { initOptionPrompts } from "./core/src/cli/commands/init-option-answers.ts";
 const encoder = await loadRecipeEncoder();
 const rows = [];
 for (const id of JSON.parse(process.env.IDS)) {
   const source = await Effect.runPromise(resolveBundledRecipeSource(BUNDLED_RECIPE_SOURCES, id));
   const compiled = await Effect.runPromise(compileResolvedRecipe(source));
   if (!compiled.historyEligible) throw Error(id + ": requires non-declarative evaluation");
+  if (process.env.INIT === "1") {
+    // The recipe-source compiler lowers authored config to a literal tree.
+    // Runtime options go in recipe.options; authored variants stay in the file.
+    const literal = (node) => {
+      switch (node.kind) {
+        case "Literal": return;
+        case "ObjectLiteral": return node.entries.forEach(({value}) => literal(value));
+        case "ArrayLiteral": return node.elements.forEach(literal);
+        default: throw Error(id + ": nonliteral recipe snapshot");
+      }
+    };
+    literal(compiled.snapshot.template.expression);
+    const appName = "lando-native-name-marker";
+    const appRoot = process.env.TMPDIR + "/" + appName;
+    const staticEncoder = {
+      ...encoder,
+      encode: ({ context, fragment }) => encoder.encode({
+        context,
+        fragment: { ...fragment, recipe: { ...fragment.recipe, options: {} } },
+      }),
+    };
+    const prepared = await Effect.runPromise(
+      prepareRecipeInit({compiled, appName, appRoot, answers: {}, encoder: staticEncoder}),
+    );
+    if (prepared.status !== "ready") throw Error(id + ": missing bundled defaults");
+    const options = compiled.snapshot.optionTypes;
+    rows.push({id, source: prepared.preview.landofile, options, defaults: compiled.snapshot.defaults,
+      prompts: initOptionPrompts(compiled.manifest), messages: compiled.manifest.messages ?? [],
+      files: compiled.files.map(({value, content}) => ({
+        ...value, content: new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(content),
+      })),
+    });
+    continue;
+  }
   for (const appName of ["ocean-blue", "second-fixture-869"]) {
     const appRoot = process.env.TMPDIR + "/" + appName;
     const prepared = await Effect.runPromise(prepareRecipeInit({compiled, appName, appRoot, answers: {}, encoder}));
@@ -86,6 +123,12 @@ def generate(checkout):
         yield item
 
 
+def init_manifest(checkout):
+    with tempfile.TemporaryDirectory(dir="/tmp/opencode") as tmp:
+        env = dict(PATH=os.environ["PATH"], TMPDIR=tmp, HOME=tmp, IDS=json.dumps(IDS), INIT="1")
+        return json.loads(subprocess.check_output(["bun", "-e", EXTRACT], cwd=checkout, env=env))
+
+
 def emit(out):
     metadata = CATALOG.with_name("recipe_catalog.json").read_text(encoding="utf-8")
     if hashlib.sha256(metadata.encode()).hexdigest() != "1c78522dcc4c47a0ba0b580d9661315b1bfb8caf6efba0f53b733462a5debb11":
@@ -102,9 +145,22 @@ def emit(out):
             or any([item["destination"] for item in row["outputs"]] != files[row["id"]] for row in rows)):
         raise ValueError("Review stock recipe preparation coverage")
     print(f'fn recipe_defaults() -> str {{ r####"{data}"#### }}', file=out)
+    raw = INIT_MANIFEST.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != INIT_REVIEWED:
+        raise ValueError("Review changed bundled init manifests")
+    manifests = json.loads(raw)
+    data = json.dumps(manifests, ensure_ascii=False, separators=(",", ":"))
+    if ([row["id"] for row in manifests] != list(IDS) or '"####' in data
+            or any(row["source"].count("\nname: lando-native-name-marker\n") != 1
+                   or row["source"].count("\n  options: {}\n") != 1 for row in manifests)):
+        raise ValueError("Malformed bundled init manifest")
+    print(f'fn recipe_init_manifest() -> str {{ r####"{data}"#### }}', file=out)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--init-manifest", action="store_true")
     parser.add_argument("checkout", type=Path)
-    print(json.dumps(list(generate(parser.parse_args().checkout)), ensure_ascii=False, indent=2))
+    args = parser.parse_args()
+    rows = init_manifest(args.checkout) if args.init_manifest else list(generate(args.checkout))
+    print(json.dumps(rows, ensure_ascii=False, indent=2))
