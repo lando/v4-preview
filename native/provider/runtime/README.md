@@ -25,7 +25,7 @@ pub fn Runtime.new(dialect: Dialect, socket: str, data_root: str, cache_root: st
     helper_root: Option<str>, acquisition_root: Option<str>) -> Runtime
 
 pub struct EngineIdentity { pub fingerprint: str, pub endpoint: str }
-pub struct CheckedEngine { /* resolved endpoint, dialect, version, fingerprint, generation */ }
+pub struct CheckedEngine { /* resolved endpoint, dialect, fingerprint, generation */ }
 pub fn open_engine(runtime: Runtime, expected: Option<EngineIdentity>, token: CancelToken)
     -> CheckedEngine fails { Failure }
 
@@ -196,6 +196,15 @@ the create fingerprint; changing the binary digest does not.
 For mixed-CLI runs, use the same core version stamp in both binaries. The
 reference includes that stamp in image and app-step build keys. The standalone
 `provider_dev` probe takes it from `LANDO_CORE_VERSION`.
+
+The Linux managed Podman endpoint is checked against its launch record,
+installed executable, storage arguments, socket inode, and peer credentials.
+The serving PID may be the launcher's rootless re-exec child. Native rechecks
+both process start times and the launch and socket evidence before mutation,
+and matches the connected peer before any request bytes go over the socket.
+This path sends no `/info` or `/version` requests. External endpoints still
+use their daemon-reported identity. Provider entry points which open or
+reverify an engine need `std.sys.Fs` for the managed proof.
 
 Provider functions are effectful services. `prepare`, `apply`, `stop`, `remove`
 and `reconcile_app_networks` take `state.AppMutation` from

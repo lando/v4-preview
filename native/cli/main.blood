@@ -143,8 +143,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     let declared = provide { EnvironmentNames, InstalledRegistry } { installed_declaration_help(args, host) }
     let special = provide { EnvironmentNames, CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost, DoctorHost, StartStateSymbols, provider.Transport, InstalledRegistry, SdkEvaluator } { run_special(inv) }
     let response = special ?? installed ?? declared ?? provide { EnvironmentNames, WorktreeGit,
-        std.sys.TlsRoots.Live, std.sys.Dns.Live, fetch.Native, fetch.Downloader.Live, fetch.CertificateCrypto.Live,
-        acquire.Sources.Live, state.StateHost } {
+        std.sys.TlsRoots.Live, std.sys.Dns.Live, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live, state.StateHost,
+        fetch.CertificateCrypto.Live } {
         dispatch(args, host, .None)
     }
     let caught = provide { HostSignals } { HostSignals.take() }

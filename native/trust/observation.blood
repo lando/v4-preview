@@ -1,0 +1,135 @@
+namespace trust
+
+pub struct ProjectInput {
+    pub document: landofile.LoadScoped
+    pub plan: plan.AppPlan
+}
+
+pub struct ObservedFacts {
+    priv root: ProjectRoot
+    priv names: Set<str>
+    priv paths: Map<str, PhysicalPath>
+    priv scripts: Vec<ObservedScript>
+    priv script_inventory_failure: Option<str>
+}
+
+enum PhysicalPath { Resolved(str), Unreadable }
+
+pub struct ScriptSnapshot {
+    priv relative: str
+    priv physical: str
+    priv bytes: Vec<u8>
+}
+
+pub fn ScriptSnapshot.bytes(script: ScriptSnapshot) -> Vec<u8> { script.bytes.clone() }
+pub fn ScriptSnapshot.physical_path(script: ScriptSnapshot) -> str { script.physical.clone() }
+
+enum ObservedScript {
+    Ready(ScriptSnapshot),
+    Unreviewable { relative: str, file: str, reason: str },
+}
+
+fn inside(root: str, path: str) -> bool {
+    if root == path { return true }
+    let separator = if std.os.target() is .Windows { "\\" } else { "/" }
+    let prefix = if root.ends_with(separator) { root.clone() } else { "$root$separator" }
+    path.starts_with(prefix)
+}
+
+fn physical_path(request: str) -> PhysicalPath needs { std.sys.Fs } {
+    let candidate = request.clone()
+    let missing: Vec<str> = []
+    loop {
+        match try std.sys.Fs.lstat(candidate) {
+            .Ok(info) => {
+                if !missing.is_empty() && !(info.kind is .Dir || info.kind is .Symlink) { return .Unreadable }
+                let physical = std.sys.Fs.resolve(candidate) ?? return .Unreadable
+                for i in 0..missing.len() { physical = std.path.join(physical, missing[missing.len() - 1 - i]) }
+                return .Resolved(physical)
+            },
+            .Err(error) => if !(error.kind is .NotFound) { return .Unreadable },
+        }
+        let parent = std.path.parent(candidate) ?? return .Unreadable
+        if parent == candidate { return .Unreadable }
+        let tail = std.path.file_name(candidate) ?? return .Unreadable
+        missing.push(tail)
+        candidate = parent
+    }
+}
+
+fn read_script(root: str, path: str, relative: str) -> Option<ScriptSnapshot> needs { std.sys.Fs } {
+    let physical = std.sys.Fs.resolve(path) ?? return .None
+    if !inside(root, physical) { return .None }
+    let before = std.sys.Fs.lstat(physical) ?? return .None
+    if !(before.kind is .File) { return .None }
+    let fd = std.sys.Fs.open(physical, .ReadNonBlockNoFollow) ?? return .None
+    defer { std.sys.close_quiet(move fd) }
+    let opened = std.sys.Fs.stat_fd(fd) ?? return .None
+    if opened != before { return .None }
+    // A parent can be replaced by a link between realpath and open.
+    if !(std.os.target() is .Linux) { return .None }
+    let descriptor = std.os.Fd.borrow(fd).raw_fd()
+    if (try std.sys.Fs.resolve("/proc/self/fd/$descriptor")) != .Ok(physical.clone()) { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded_fd(fd, std.sys.MAX_FILE_LEN) ?? return .None
+    if (try std.sys.Fs.stat_fd(fd)) != .Ok(opened) ||
+        (try std.sys.Fs.lstat(physical)) != .Ok(opened) ||
+        (try std.sys.Fs.resolve(path)) != .Ok(physical.clone()) { return .None }
+    .Some(ScriptSnapshot { relative: relative.clone(), physical, bytes: bytes.into_vec() })
+}
+
+fn script_files(root: str, directory: str, mut out: Vec<ObservedScript>) -> Option<str> needs { std.sys.Fs } {
+    let base = std.path.join(root, ".lando/scripts")
+    let dir = std.sys.Fs.resolve(directory) ?? return .Some(directory.clone())
+    if !inside(root, dir) { return .Some(directory.clone()) }
+    let entries = std.sys.Fs.list(directory) ?? return .Some(directory.clone())
+    entries.sort_by { a, b => std.text.cmp(a.name, b.name) }
+    for entry in entries {
+        if entry.name.starts_with(".") { continue }
+        let path = std.path.join(directory, entry.name)
+        let relative = path[base.len() + 1..].clone()
+        if entry.kind is .Dir {
+            if script_files(root, path, mut out) is .Some(failed) { return .Some(failed) }
+        } else if entry.name.ends_with(".bun.sh") {
+            // The reference does not include symlink entries in its script inventory.
+            // Keep them explicit here so a routed script can never disappear from review.
+            if entry.kind is .Symlink {
+                out.push(.Unreviewable { relative, file: path, reason: "A project script is a symbolic link." })
+            } else if read_script(root, path, relative) is .Some(script) {
+                out.push(.Ready(script))
+            } else {
+                out.push(.Unreviewable { relative, file: path, reason: "Lando could not verify the reviewed project script." })
+            }
+        }
+    }
+    .None
+}
+
+pub fn observe_project(root: ProjectRoot, input: ProjectInput) -> Result<ObservedFacts, Refusal>
+    needs { std.sys.Fs, std.sys.Env } {
+    let canonical = root.path()
+    if input.document.root != canonical || input.plan.root != canonical || !root_is_current(root) {
+        return .Err(root_changed(canonical))
+    }
+    let names = Set.new<str>()
+    for pair in std.sys.Env.vars() { let _ = names.insert(pair.0.clone()) }
+    let paths = Map.new<str, PhysicalPath>()
+    for use in path_uses(input) { paths.insert(use.source.clone(), physical_path(use.source)) }
+    if tree(input) is .Some(document) && document.get("events") is .Some(events) {
+        for event in fields(events) {
+            for step in array(.Some(event.value.clone())) {
+                for place in event_paths(step) {
+                    let path = absolute(place.source, canonical)
+                    paths.insert(path.clone(), physical_path(path))
+                }
+            }
+        }
+    }
+    let scripts: Vec<ObservedScript> = []
+    let base = std.path.join(canonical, ".lando/scripts")
+    let failure: Option<str> = match try std.sys.Fs.lstat(base) {
+        .Ok(info) => if info.kind is .Dir { script_files(canonical, base, mut scripts) } else { .Some(base.clone()) },
+        .Err(error) => if error.kind is .NotFound { .None } else { .Some(base.clone()) },
+    }
+    if !root_is_current(root) { return .Err(root_changed(canonical)) }
+    .Ok(ObservedFacts { root: root.clone(), names, paths, scripts, script_inventory_failure: failure })
+}
