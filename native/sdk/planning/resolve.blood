@@ -18,10 +18,10 @@ priv fn definition(def: sdk.TypeDef) -> planner.TypeDef {
 priv fn seed(ctx: planner.PlannerContext, service: sdk.ServiceContribution, mut draft: planner.ServiceDraft) fails { planner.Issue } {
     let def = definition(service.definition)
     let reference = planner.service_reference(draft.config)
-    if draft.config.image.is_none() { draft.config.image = service.artifact.clone() }
     draft.config.port = service.port
     if def.extends is .Some(parent) {
         let config = draft.config.clone()
+        if config.image.is_none() { config.image = service.artifact.clone() }
         config.r#type = .Some(parent.clone())
         draft.config = config.clone()
         if planner.resolve_family(ctx, config, mut draft) is .Err(issue) { fail issue }
@@ -30,14 +30,14 @@ priv fn seed(ctx: planner.PlannerContext, service: sdk.ServiceContribution, mut 
     } else {
         draft.base = def.base.clone()
         draft.plan_type = reference
-        let image = draft.config.image.clone() ?? fail edit_issue(draft, "image")
+        let image = draft.config.image.clone() ?? service.artifact.clone() ?? fail edit_issue(draft, "image")
         draft.artifact = .Some(planner.ref_artifact(image))
     }
     draft.service_type_id = def.id
     if service.port is .Some(value) {
         draft.planned_port = .Some(plan.Port.checked(value.to_i64()) ?? fail edit_issue(draft, "port"))
     }
-    if service.definition.identity.is_some() && draft.config.image == service.artifact {
+    if service.definition.identity.is_some() && draft.config.image.is_none() {
         draft.image_identity = def.image_identity
     }
     if service.defaults is .Some(edit) { apply_edit(ctx, edit, mut draft)? }

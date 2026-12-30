@@ -1,0 +1,737 @@
+namespace setup
+
+// Host facts for runtime ownership. The narrow libc use is limited to no-follow
+// stat metadata that Blood's Fs service does not expose (uid/gid/mode bits).
+
+@derive(Copy, Eq)
+enum HostKind { File, Dir, Symlink, Other }
+
+struct HostStat {
+    kind: HostKind
+    uid: u64
+    gid: u64
+    mode: u32
+}
+
+enum HostProbe {
+    Present(HostStat)
+    Missing
+    Failed
+}
+
+fn host_kind(kind: std.sys.FileKind) -> HostKind {
+    match kind {
+        .File => .File,
+        .Dir => .Dir,
+        .Symlink => .Symlink,
+        _ => .Other,
+    }
+}
+
+fn probe_path(path: str) -> HostProbe needs { std.sys.Fs, std.os.Libc } {
+    let named = match try std.sys.Fs.lstat(path.clone()) {
+        .Ok(info) => info,
+        .Err(error) => if error.kind is .NotFound { return .Missing } else { return .Failed },
+    }
+    let raw = match try std.os.lstat(path) {
+        .Ok(stat) => stat,
+        .Err(_) => return .Failed,
+    }
+    HostProbe.Present(HostStat {
+        kind: host_kind(named.kind),
+        uid: std.sys.stat_uid(raw).to_u64(),
+        gid: std.sys.stat_gid(raw).to_u64(),
+        mode: std.sys.stat_mode(raw).to_u32(),
+    })
+}
+
+fn read_text_optional(path: str) -> Option<str> needs { std.sys.Fs } {
+    let value: Option<str> = try { .Some(std.sys.Fs.read_text(path.clone())?) } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+    value
+}
+
+fn read_bytes_optional(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let value: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(path.clone())?) } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    value
+}
+
+fn path_exists(path: str) -> bool needs { std.sys.Fs } {
+    let found: Option<bool> = try { .Some(std.sys.Fs.exists(path.clone())?) } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    found ?? false
+}
+
+fn first_u64_after(value: str, start: u64) -> Option<u64> {
+    let at = start
+    while at < value.len() {
+        let b = value.byte(at)
+        if b == 32 || b == 9 || b == 10 || b == 13 { at += 1 } else { break }
+    }
+    let begin = at
+    while at < value.len() {
+        let b = value.byte(at)
+        if b < 48 || b > 57 { break }
+        at += 1
+    }
+    if at == begin { return .None }
+    let parsed: Option<u64> = try { .Some(std.num.parse_u64(value[begin..at])?) } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+    parsed
+}
+
+fn status_uid(status: str) -> Option<u64> {
+    for line in status.lines() {
+        if line.starts_with("Uid:") {
+            return first_u64_after(line.clone(), 4)
+        }
+    }
+    .None
+}
+
+fn current_uid() -> Result<u64, Failure> needs { std.sys.Fs } {
+    let .Some(status) = read_text_optional("/proc/self/status") else {
+        return .Err(launch_failure(
+            "Could not determine the current user id from /proc/self/status.",
+            "Boot Linux with procfs mounted and retry `lando setup`.",
+        ))
+    }
+    let .Some(uid) = status_uid(status) else {
+        return .Err(launch_failure(
+            "Could not parse the current user id from /proc/self/status.",
+            "Boot Linux with procfs mounted and retry `lando setup`.",
+        ))
+    }
+    .Ok(uid)
+}
+
+fn process_real_uid(pid: u64) -> Option<u64> needs { std.sys.Fs } {
+    let status = read_text_optional("/proc/$pid/status") ?? return .None
+    status_uid(status)
+}
+
+fn process_argv(pid: u64) -> Option<Vec<str>> needs { std.sys.Fs } {
+    let .Some(bytes) = read_bytes_optional("/proc/$pid/cmdline") else { return .None }
+    if bytes.is_empty() { return .None }
+    let text = match try std.bytes.to_str(bytes.clone()) { .Ok(value) => value, .Err(_) => return .None }
+    let out = Vec.new<str>()
+    let start = 0u64
+    let i = 0u64
+    while i < text.len() {
+        if text.byte(i) == 0u8 {
+            if i > start { out.push(text[start..i].clone()) }
+            start = i + 1
+        }
+        i += 1
+    }
+    if i > start { out.push(text[start..i].clone()) }
+    if out.is_empty() { .None } else { .Some(out) }
+}
+
+fn process_alive(pid: u64) -> bool needs { std.sys.Fs } {
+    path_exists("/proc/$pid")
+}
+
+fn read_boot_id() -> Result<str, Failure> needs { std.sys.Fs } {
+    let .Some(raw) = read_text_optional("/proc/sys/kernel/random/boot_id") else {
+        return .Err(unavailable(
+            "Could not read the Linux boot id from /proc/sys/kernel/random/boot_id.",
+            "Boot Linux with procfs mounted and retry the command.",
+        ))
+    }
+    let value = raw.trim().clone()
+    if value.is_empty() {
+        return .Err(unavailable(
+            "The Linux boot id is empty.",
+            "Boot Linux normally and retry the command.",
+        ))
+    }
+    .Ok(value)
+}
+
+fn read_pid_namespace() -> Result<str, Failure> needs { std.sys.Fs } {
+    let value = match try std.sys.Fs.read_link("/proc/self/ns/pid") {
+        .Ok(target) => target.trim().clone(),
+        .Err(_) => "",
+    }
+    if value.is_empty() {
+        return .Err(unavailable(
+            "Could not read the current PID namespace from /proc/self/ns/pid.",
+            "Boot Linux with procfs mounted and retry the command.",
+        ))
+    }
+    .Ok(value)
+}
+
+fn runtime_generation() -> Result<str, Failure> needs { std.sys.Fs } {
+    let boot = read_boot_id()?
+    let ns = read_pid_namespace()?
+    .Ok("${boot}\n${ns}".clone())
+}
+
+fn path_components(path: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    for part in path.clone().split("/") {
+        if part.is_empty() || part == "." { continue }
+        out.push(part.clone())
+    }
+    out
+}
+
+fn base_rejection(path: str, reason: str) -> str {
+    "$reason at $path".clone()
+}
+
+fn allow_ancestor_write(st: HostStat, uid: u64) -> Option<str> {
+    let mode = st.mode & 0o7777
+    if (mode & 0o1000) != 0 { return .None }
+    if (mode & 0o002) != 0 { return .Some("world-writable") }
+    if (mode & 0o020) != 0 && st.gid != uid { return .Some("group-writable") }
+    .None
+}
+
+fn allow_base_write(st: HostStat, uid: u64) -> Option<str> {
+    let mode = st.mode & 0o7777
+    if (mode & 0o002) != 0 { return .Some("world-writable") }
+    if (mode & 0o020) != 0 && st.gid != uid { return .Some("group-writable") }
+    .None
+}
+
+// Walks the live path top-down, following only links owned by root or this user,
+// and proves every component is a directory owned by root or this user and
+// write-private unless sticky. Returns the physical base path.
+fn prove_runtime_base(candidate: str, uid: u64) -> Result<str, str> needs { std.sys.Fs, std.os.Libc } {
+    if !std.path.is_abs(candidate.clone()) {
+        return .Err(base_rejection(candidate.clone(), "not absolute"))
+    }
+    let parts = path_components(candidate.clone())
+    parts.reverse()
+    let physical = "/"
+    let symlinks = 0u64
+    while !parts.is_empty() {
+        let part = match try parts.pop() {
+            .Ok(value) => value,
+            .Err(_) => break,
+        }
+        if part == "." { continue }
+        if part == ".." {
+            physical = match try std.path.parent(physical.clone()) { .Ok(parent) => parent, .Err(_) => "/" }
+            continue
+        }
+        let path = if physical == "/" { "/$part".clone() } else { "$physical/$part".clone() }
+        if path == "/proc" || path.starts_with("/proc/") {
+            return .Err(base_rejection(path, "symlink"))
+        }
+        match probe_path(path.clone()) {
+            .Missing => return .Err(base_rejection(path.clone(), "missing")),
+            .Failed => return .Err(base_rejection(path.clone(), "unreadable")),
+            .Present(st) => {
+                if st.kind is .Symlink {
+                    if st.uid != 0 && st.uid != uid {
+                        return .Err(base_rejection(path, "foreign-owner"))
+                    }
+                    if symlinks >= 40 { return .Err(base_rejection(path, "symlink")) }
+                    symlinks += 1
+                    let target = match try std.sys.Fs.read_link(path.clone()) {
+                        .Ok(value) => value,
+                        .Err(_) => return .Err(base_rejection(path, "symlink")),
+                    }
+                    if target.starts_with("/") { physical = "/" }
+                    let target_parts = path_components(target)
+                    target_parts.reverse()
+                    for item in target_parts { parts.push(item.clone()) }
+                    continue
+                }
+                if !(st.kind is .Dir) {
+                    return .Err(base_rejection(path, "not-directory"))
+                }
+                if st.uid != 0 && st.uid != uid {
+                    return .Err(base_rejection(path, "foreign-owner"))
+                }
+                match allow_ancestor_write(st, uid) {
+                    .Some(reason) => return .Err(base_rejection(path, reason)),
+                    .None => {},
+                }
+                physical = path
+            },
+        }
+    }
+    match probe_path(physical.clone()) {
+        .Present(st) => {
+            if !(st.kind is .Dir) { return .Err(base_rejection(physical, "not-directory")) }
+            if st.uid != uid { return .Err(base_rejection(physical, "foreign-owner")) }
+            match allow_base_write(st, uid) {
+                .Some(reason) => return .Err(base_rejection(physical, reason)),
+                .None => .Ok(physical),
+            }
+        },
+        .Missing => .Err(base_rejection(physical, "missing")),
+        .Failed => .Err(base_rejection(physical, "unreadable")),
+    }
+}
+
+fn canonicalize_missing_path(path: str) -> str needs { std.sys.Fs } {
+    match try std.sys.Fs.resolve(path.clone()) {
+        .Ok(real) => return real,
+        .Err(error) => if !(error.kind is .NotFound) { return path.clone() },
+    }
+    if !std.path.is_abs(path.clone()) { return path.clone() }
+    let missing = Vec.new<str>()
+    let current = path.clone()
+    while true {
+        let .Ok(name) = try std.path.file_name(current.clone()) else { return path.clone() }
+        let .Ok(parent) = try std.path.parent(current.clone()) else { return path.clone() }
+        if parent == current { return path.clone() }
+        missing.push(name)
+        match try std.sys.Fs.resolve(parent.clone()) {
+            .Ok(real) => {
+                let out = real.clone()
+                let i = missing.len()
+                while i > 0 {
+                    i -= 1
+                    out = state.join_for(.Linux, [out, missing[i].clone()])
+                }
+                return out
+            },
+            .Err(error) => if !(error.kind is .NotFound) { return path.clone() } else { current = parent },
+        }
+    }
+    path.clone()
+}
+
+fn private_dir_for(canonical_runtime_dir: str, base: str) -> str {
+    let hash = sha256_hex(std.bytes.of_str(canonical_runtime_dir.clone()))
+    state.join_for(.Linux, [base.clone(), "lando-${hash[..16]}"])
+}
+
+fn resolve_runtime_base(paths: state.Paths) -> Result<(str, str), Failure> needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    let uid = current_uid()?
+    let candidates = Vec.new<str>()
+    candidates.push("/run/user/$uid".clone())
+    let xdg_opt = state.Env.from_process().get_non_empty("XDG_RUNTIME_DIR")
+    if xdg_opt is .Some(xdg) {
+        if xdg != "/run/user/$uid" { candidates.push(xdg) }
+    }
+    let rejections = Vec.new<str>()
+    for candidate in candidates {
+        match prove_runtime_base(candidate.clone(), uid) {
+            .Ok(canonical) => {
+                let runtime_dir = canonicalize_missing_path(paths.runtime_dir.clone())
+                let private_dir = private_dir_for(runtime_dir, canonical.clone())
+                return .Ok((canonical, private_dir))
+            },
+            .Err(reason) => rejections.push("$candidate ($reason)".clone()),
+        }
+    }
+    let detail = if rejections.is_empty() { "No user runtime directory candidate exists." }
+        else { "Rejected runtime directory bases: ${std.text.join(rejections, "; ")}." }
+    .Err(launch_failure(
+        "No usable user runtime directory exists. $detail",
+        "Ensure /run/user/$(id -u) exists, is owned by your user, and is write-private, or export XDG_RUNTIME_DIR to a directory with the same properties, then retry.",
+    ))
+}
+
+fn set_owned_mode(path: str, mode: u32) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path.clone()), .ReadNonBlockNoFollow, 0) {
+        .Ok(fd) => {
+            let changed = try std.sys.set_file_mode(fd, mode)
+            std.sys.Fs.close_quiet(move fd)
+            changed is .Ok
+        },
+        .Err(_) => false,
+    }
+}
+
+fn prepare_private_dir(base: str, private_dir: str, uid: u64) -> Result<(), Failure> needs { std.sys.Fs, std.os.Libc } {
+    let proven = match prove_runtime_base(base.clone(), uid) {
+        .Ok(value) => value,
+        .Err(reason) => return .Err(launch_failure(
+            "The selected runtime base $base is no longer usable ($reason).",
+            "Fix the runtime directory base permissions and retry `lando setup`.",
+        )),
+    }
+    if proven != base {
+        return .Err(launch_failure(
+            "The selected runtime base $base resolved to $proven.",
+            "Use a stable runtime directory base and retry `lando setup`.",
+        ))
+    }
+    match probe_path(private_dir.clone()) {
+        .Missing => {
+            match try std.sys.Fs.create_dir_mode(private_dir.clone(), 448) {
+                .Ok(_) => {},
+                .Err(_) => return .Err(launch_failure(
+                    "Could not create private runtime directory $private_dir.",
+                    "Check permissions on the user runtime directory and retry `lando setup`.",
+                )),
+            }
+        },
+        .Failed => return .Err(launch_failure(
+            "Could not inspect private runtime directory $private_dir.",
+            "Check permissions on the user runtime directory and retry `lando setup`.",
+        )),
+        .Present(st) => {
+            if st.kind is .Symlink {
+                return .Err(launch_failure(
+                    "Private runtime directory $private_dir is a symbolic link.",
+                    "Remove the unsafe directory and retry `lando setup`.",
+                ))
+            }
+            if !(st.kind is .Dir) {
+                return .Err(launch_failure(
+                    "Private runtime directory $private_dir is not a directory.",
+                    "Remove the unsafe directory and retry `lando setup`.",
+                ))
+            }
+            if st.uid != uid {
+                return .Err(launch_failure(
+                    "Private runtime directory $private_dir is owned by another user.",
+                    "Remove or rename the foreign directory so Lando can create its private runtime directory.",
+                ))
+            }
+            let mode = st.mode & 0o7777
+            if (mode & 0o022) != 0 {
+                return .Err(launch_failure(
+                    "Private runtime directory $private_dir is writable by another user.",
+                    "Remove the unsafe directory and retry `lando setup`.",
+                ))
+            }
+            if mode != 0o700 {
+                if !set_owned_mode(private_dir.clone(), 448) {
+                    return .Err(launch_failure(
+                        "Could not tighten private runtime directory $private_dir to mode 0700.",
+                        "Fix permissions on the private runtime directory and retry `lando setup`.",
+                    ))
+                }
+            }
+        },
+    }
+    match probe_path(private_dir.clone()) {
+        .Present(st) if st.kind is .Dir && st.uid == uid && (st.mode & 0o777) == 0o700 => .Ok(()),
+        _ => .Err(launch_failure(
+            "Private runtime directory $private_dir is not an exact owner-only 0700 directory.",
+            "Remove the unsafe directory and retry `lando setup`.",
+        )),
+    }
+}
+
+fn file_owner_failure(error: state.StoreError) -> Failure {
+    unavailable(error.message.clone(), error.remediation.clone())
+}
+
+fn publish_owned(dir_path: str, dir_mode: u32, name: str, bytes: Vec<u8>, mode: u32)
+    -> Result<(), Failure> needs { std.sys.Fs, state.StateHost } {
+    let dir = match state.ensure_owned_dir(dir_path.clone(), dir_mode) {
+        .Ok(value) => value,
+        .Err(error) => return .Err(file_owner_failure(error)),
+    }
+    match state.publish_file(dir, name, bytes, .Some(mode)) {
+        .Ok(_) => .Ok(()),
+        .Err(error) => .Err(file_owner_failure(error)),
+    }
+}
+
+fn ensure_owned_directory(dir_path: str, mode: u32) -> Result<state.OwnedDir, Failure>
+    needs { std.sys.Fs, state.StateHost } {
+    match state.ensure_owned_dir(dir_path, mode) {
+        .Ok(dir) => .Ok(dir),
+        .Err(error) => .Err(file_owner_failure(error)),
+    }
+}
+
+fn remove_owned(dir_path: str, name: str) -> Result<bool, Failure>
+    needs { std.sys.Fs, state.StateHost } {
+    match try std.sys.Fs.lstat(dir_path.clone()) {
+        .Ok(info) => if info.kind is .Dir {
+            let dir = match state.own_dir(dir_path) {
+                .Ok(value) => value,
+                .Err(error) => return .Err(file_owner_failure(error)),
+            }
+            match state.remove_file(dir, name) {
+                .Ok(removed) => .Ok(removed),
+                .Err(error) => .Err(file_owner_failure(error)),
+            }
+        } else {
+            .Ok(false)
+        },
+        .Err(error) => if error.kind is .NotFound { .Ok(false) } else {
+            .Err(unavailable("Could not inspect a Lando-owned runtime directory.", "Check permissions on the Lando runtime directory and retry."))
+        },
+    }
+}
+
+fn read_owned_text(dir_path: str, name: str, limit: u64) -> Option<str> needs { std.sys.Fs } {
+    let path = state.join_for(.Linux, [dir_path.clone(), name.clone()])
+    match try std.sys.Fs.read_regular_bounded_nofollow(path, limit) {
+        .Ok(bytes) => match try std.bytes.to_str(bytes.clone()) { .Ok(text) => .Some(text), .Err(_) => .None },
+        .Err(_) => .None,
+    }
+}
+
+fn ensure_run_directory(path: str) -> Result<(), Failure> needs { std.sys.Fs, std.os.Libc, state.StateHost } {
+    if !path_exists(path.clone()) {
+        let _ = ensure_owned_directory(path.clone(), 448)?
+    } else {
+        let _ = ensure_owned_directory(path.clone(), 448)?
+    }
+    let uid = current_uid()?
+    match probe_path(path.clone()) {
+        .Present(st) => {
+            if !(st.kind is .Dir) || st.kind is .Symlink {
+                return .Err(launch_failure("The runtime run directory $path is not a real directory.", "Remove the unsafe path and retry."))
+            }
+            if st.uid != uid {
+                return .Err(launch_failure("The runtime run directory $path is owned by another user.", "Remove or rename the foreign directory and retry."))
+            }
+            let mode = st.mode & 0o7777
+            if (mode & 0o022) != 0 {
+                return .Err(launch_failure("The runtime run directory $path is writable by another user.", "Fix permissions on the runtime run directory and retry."))
+            }
+            if (st.mode & 0o777) != 0o700 {
+                if !set_owned_mode(path.clone(), 448) {
+                    return .Err(launch_failure("Could not tighten the runtime run directory $path to mode 0700.", "Fix permissions on the runtime run directory and retry."))
+                }
+            }
+            .Ok(())
+        },
+        _ => .Err(launch_failure("The runtime run directory $path is not usable.", "Fix permissions on the runtime directory and retry.")),
+    }
+}
+
+fn ensure_runtime_layout(paths: state.Paths) -> Result<(), Failure>
+    needs { std.sys.Fs, std.sys.Env, std.os.Libc, state.StateHost } {
+    let _ = ensure_owned_directory(paths.runtime_dir.clone(), 493)?
+    let _ = ensure_owned_directory(paths.runtime_storage_dir.clone(), 493)?
+    let _ = ensure_owned_directory(paths.runtime_config_dir.clone(), 493)?
+    ensure_run_directory(paths.runtime_run_dir.clone())?
+    .Ok(())
+}
+
+fn socket_path_percent(socket: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let digits = "0123456789ABCDEF"
+    for b in std.bytes.of_str(socket.clone()) {
+        let safe = b >= 65u8 && b <= 90u8 || b >= 97u8 && b <= 122u8 || b >= 48u8 && b <= 57u8 ||
+            b == 45u8 || b == 47u8 || b == 46u8 || b == 95u8 || b == 126u8 || b == 33u8 ||
+            b == 36u8 || b == 38u8 || b == 39u8 || b == 40u8 || b == 41u8 || b == 42u8 ||
+            b == 43u8 || b == 44u8 || b == 59u8 || b == 61u8 || b == 58u8 || b == 64u8
+        if safe {
+            out.push_byte(b)
+        } else {
+            out.push_byte(37)
+            out.push_byte(digits.byte((b / 16u8).to_u64()))
+            out.push_byte(digits.byte((b % 16u8).to_u64()))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+fn socket_arg_matches(arg: str, socket: str) -> bool {
+    arg == "unix://${socket.clone()}" || arg == "unix://${socket_path_percent(socket.clone())}"
+}
+
+fn podman_argv(paths: state.Paths) -> Vec<str> {
+    let out = Vec.new<str>()
+    out.push("${paths.runtime_bin_dir}/podman".clone())
+    out.push("--root")
+    out.push(paths.runtime_storage_dir.clone())
+    out.push("--runroot")
+    out.push(paths.runtime_run_dir.clone())
+    out.push("--config")
+    out.push(paths.runtime_config_dir.clone())
+    out.push("--storage-opt")
+    out.push("overlay.mount_program=${paths.runtime_bin_dir}/fuse-overlayfs".clone())
+    out.push("system")
+    out.push("service")
+    out.push("--time=0")
+    out.push("unix://${paths.provider_socket_path}".clone())
+    out
+}
+
+fn same_podman_argv(actual: Vec<str>, expected: Vec<str>, socket: str) -> bool {
+    if actual.len() != expected.len() { return false }
+    for i in 0..actual.len() {
+        if i + 1 == expected.len() {
+            if !socket_arg_matches(actual[i], socket) && actual[i] != expected[i] { return false }
+        } else if actual[i] != expected[i] {
+            return false
+        }
+    }
+    true
+}
+
+const SCOPE_SH_SCRIPT: str = "export XDG_RUNTIME_DIR=\"$1\"; shift; exec \"$@\""
+
+fn matches_scope_sh(argv: Vec<str>, sh_index: u64, private_dir: str, expected: Vec<str>, socket: str) -> bool {
+    if argv.len() != sh_index + 5 + expected.len() { return false }
+    if argv[sh_index] != "/bin/sh" { return false }
+    if argv[sh_index + 1] != "-c" { return false }
+    if argv[sh_index + 2] != SCOPE_SH_SCRIPT { return false }
+    if argv[sh_index + 3] != "lando-podman-scope" { return false }
+    if argv[sh_index + 4] != private_dir { return false }
+    let suffix = Vec.new<str>()
+    for i in sh_index + 5..argv.len() { suffix.push(argv[i].clone()) }
+    same_podman_argv(suffix, expected, socket)
+}
+
+fn is_managed_launch_argv(argv: Vec<str>, paths: state.Paths, private_dir: str) -> bool {
+    if argv.is_empty() { return false }
+    let expected = podman_argv(paths.clone())
+    if same_podman_argv(argv.clone(), expected.clone(), paths.provider_socket_path.clone()) { return true }
+    if argv[0] == "/bin/sh" {
+        return matches_scope_sh(argv, 0, private_dir, expected, paths.provider_socket_path.clone())
+    }
+    let dash = 0u64
+    let found_dash = false
+    for i in 0..argv.len() {
+        if argv[i] == "--" && !found_dash {
+            dash = i
+            found_dash = true
+        }
+    }
+    if !found_dash || dash == 0 || dash + 1 >= argv.len() { return false }
+    if argv[dash + 1] != "/bin/sh" { return false }
+    let launcher = argv[0].clone()
+    if !launcher.starts_with("/") || !launcher.ends_with("/systemd-run") { return false }
+    let has_scope = false
+    for i in 1..dash {
+        if argv[i] == "--scope" { has_scope = true }
+    }
+    if !has_scope { return false }
+    matches_scope_sh(argv, dash + 1, private_dir, expected, paths.provider_socket_path.clone())
+}
+
+fn argv_flag_value(argv: Vec<str>, flag: str) -> Option<str> {
+    for i in 0..argv.len() {
+        if argv[i] == flag && i + 1 < argv.len() { return .Some(argv[i + 1].clone()) }
+    }
+    .None
+}
+
+fn is_managed_service_argv(argv: Vec<str>, paths: state.Paths) -> bool {
+    if argv.is_empty() { return false }
+    if argv[0] != "${paths.runtime_bin_dir}/podman" { return false }
+    let has_system_service = false
+    for i in 0..argv.len() - 1 {
+        if argv[i] == "system" && argv[i + 1] == "service" { has_system_service = true }
+    }
+    if !has_system_service { return false }
+    let root = argv_flag_value(argv.clone(), "--root") ?? return false
+    let runroot = argv_flag_value(argv.clone(), "--runroot") ?? return false
+    let config = argv_flag_value(argv.clone(), "--config") ?? return false
+    if root != paths.runtime_storage_dir || runroot != paths.runtime_run_dir || config != paths.runtime_config_dir {
+        return false
+    }
+    if argv.is_empty() { return false }
+    let last = argv[argv.len() - 1]
+    socket_arg_matches(last, paths.provider_socket_path.clone())
+}
+
+fn scan_service_pids(paths: state.Paths, private_dir: str, uid: u64) -> Vec<u32> needs { std.sys.Fs } {
+    let out = Vec.new<u32>()
+    let .Ok(entries) = try std.sys.Fs.list("/proc") else { return out }
+    for entry in entries {
+        let pid = std.num.parse_u64(entry.name.clone()) ?? continue
+        if pid == 0 { continue }
+        if process_real_uid(pid) != .Some(uid) { continue }
+        let .Some(argv) = process_argv(pid) else { continue }
+        if is_managed_launch_argv(argv, paths, private_dir) ||
+            is_managed_service_argv(argv, paths) {
+            out.push(pid.to_u32())
+        }
+    }
+    out
+}
+
+fn process_cgroup_path(pid: u64) -> Option<str> needs { std.sys.Fs } {
+    let .Some(text) = read_text_optional("/proc/$pid/cgroup") else { return .None }
+    for line in text.lines() {
+        if line.starts_with("0::") {
+            let value = line[3..line.len()].trim().clone()
+            if value.is_empty() { return .None }
+            return .Some(value)
+        }
+    }
+    .None
+}
+
+fn has_controller(value: str, wanted: str) -> bool {
+    for part in value.trim().clone().split(" ") {
+        if part.trim() == wanted { return true }
+    }
+    false
+}
+
+fn has_required_controllers(value: str) -> bool {
+    has_controller(value.clone(), "memory") && has_controller(value.clone(), "pids") && has_controller(value.clone(), "cpu")
+}
+
+fn observe_cgroup_placement(pid: u64, uid: u64) -> str needs { std.sys.Fs, std.os.Libc } {
+    let .Some(path) = process_cgroup_path(pid) else { return "shared" }
+    if path == "/" || path.is_empty() { return "shared" }
+    let dir = "/sys/fs/cgroup$path".clone()
+    match probe_path(dir.clone()) {
+        .Present(st) => {
+            if !(st.kind is .Dir) || st.uid != uid { return "shared" }
+        },
+        _ => return "shared",
+    }
+    let .Some(controllers) = read_text_optional("$dir/cgroup.controllers") else { return "shared" }
+    if has_required_controllers(controllers) { "delegated" } else { "shared" }
+}
+
+fn file_executable(path: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    match probe_path(path) {
+        .Present(st) => st.kind is .File && (st.mode & 0o111) != 0,
+        _ => false,
+    }
+}
+
+fn delegated_scope_base(uid: u64) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let systemd_run = if file_executable("/usr/bin/systemd-run") { "/usr/bin/systemd-run" }
+        else if file_executable("/bin/systemd-run") { "/bin/systemd-run" }
+        else { return .None }
+    let _ = systemd_run
+    if !file_executable("/bin/sh") { return .None }
+    let user_runtime = "/run/user/$uid".clone()
+    if !path_exists("$user_runtime/systemd/private".clone()) { return .None }
+    if !path_exists("/sys/fs/cgroup/cgroup.controllers") { return .None }
+    let user_service = "/sys/fs/cgroup/user.slice/user-$uid.slice/user@$uid.service".clone()
+    let .Some(controllers) = read_text_optional("$user_service/cgroup.controllers") else { return .None }
+    if !has_required_controllers(controllers) { return .None }
+    .Some(user_runtime)
+}
+
+fn host_systemd_run() -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    if file_executable("/usr/bin/systemd-run") { return .Some("/usr/bin/systemd-run") }
+    if file_executable("/bin/systemd-run") { return .Some("/bin/systemd-run") }
+    .None
+}
+
+fn host_environment() -> Vec<str> needs { std.sys.Env } {
+    let out = Vec.new<str>()
+    for pair in state.Env.from_process().vars() { out.push("${pair.0}=${pair.1}") }
+    out
+}
+
+fn host_value(name: str) -> str needs { std.sys.Env } {
+    state.Env.from_process().get(name) ?? ""
+}
+
+fn run_capture(program: str, args: Vec<str>, timeout_ns: u64) -> Option<std.sys.Output>
+    needs { std.sys.Process, std.sys.Env } {
+    let output: Option<std.sys.Output> = try { .Some(platform.capture(program, args, "/", host_environment(), timeout_ns)?) } catch {
+        std.sys.IoError { .. } => .None,
+        platform.CaptureOverflow.Stdout => .None,
+        platform.CaptureOverflow.Stderr => .None,
+        platform.CaptureOverflow.Unknown => .None,
+    }
+    output
+}

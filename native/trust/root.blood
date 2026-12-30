@@ -1,0 +1,36 @@
+namespace trust
+
+@derive(Eq, Show)
+pub struct ProjectRoot {
+    priv selected: str
+    priv canonical: str
+    priv device: u64
+    priv inode: u64
+    priv inode_high: u64
+}
+
+pub fn ProjectRoot.path(root: ProjectRoot) -> str { root.canonical.clone() }
+
+pub fn observe_project_root(path: str) -> Result<ProjectRoot, Refusal> needs { std.sys.Fs } {
+    let .Ok(canonical) = try std.sys.Fs.resolve(path.clone()) else { return .Err(root_changed(path)) }
+    let .Ok(info) = try std.sys.Fs.lstat(canonical) else { return .Err(root_changed(path)) }
+    if !(info.kind is .Dir) || (try std.sys.Fs.resolve(path)) != .Ok(canonical.clone()) {
+        return .Err(root_changed(path))
+    }
+    .Ok(ProjectRoot {
+        selected: path.clone(), canonical, device: info.dev, inode: info.inode, inode_high: info.inode_hi,
+    })
+}
+
+fn root_changed(path: str) -> Refusal {
+    project_refusal(path, [ApprovalItem { kind: "project-root", file: path.clone() }],
+        "The project directory was moved, replaced, or became unreadable while Lando was checking it.",
+        "Check that nothing else is changing the project directory, then run the command again.")
+}
+
+fn root_is_current(root: ProjectRoot) -> bool needs { std.sys.Fs } {
+    match observe_project_root(root.selected) {
+        .Ok(current) => current == root,
+        .Err(_) => false,
+    }
+}

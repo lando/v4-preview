@@ -224,6 +224,7 @@ pub fn service_reference(config: ServiceConfig) -> str {
             if inferred_reference(image.clone(), "mysql") { return "mysql" }
             if inferred_reference(image.clone(), "mariadb") { return "mariadb" }
             if inferred_reference(image.clone(), "redis") { return "redis" }
+            if inferred_reference(image.clone(), "nginx") { return "nginx" }
             "lando"
         },
     }

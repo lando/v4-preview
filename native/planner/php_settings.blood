@@ -45,7 +45,7 @@ fn php_authored_mount_targets(raw_mounts: Vec<std.json.Value>) -> Vec<str> {
 
 fn php_mount_conflict(targets: Vec<str>, file: str) -> Option<str> {
     for target in targets {
-        if php_mount_target_covers(target, file) { return .Some(target.clone()) }
+        if php_mount_target_covers(target.clone(), file) { return .Some(target.clone()) }
     }
     .None
 }

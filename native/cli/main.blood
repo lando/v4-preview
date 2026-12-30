@@ -44,9 +44,6 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs { WorktreeG
         return raw_installation(inv, .Select(request))
     }
     let inv = parse(args, host)
-    if inv.command == "app:worktree:create" || inv.command == "app:worktree:list" {
-        return worktree(inv.command, inv)
-    }
     if !inv.error.is_empty() {
         if !inv.value.is_empty() && (inv.flag == "--json" || inv.has_jq ||
             inv.json_list || !inv.fields.is_empty()) { return unsupported(inv) }
@@ -78,6 +75,9 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs { WorktreeG
         let flag = inv.rest[0]
         if unknown_log_flag(flag) { return flag_error(id, flag, inv) }
     }
+    if !id.is_empty() && !inv.rest.contains("--preview") {
+        if command_flags(id, inv) is .Some(error) { return error }
+    }
     if run_registered(id, inv, host) is .Some(response) { return finish(inv, response) }
     if inv.command == "help" || inv.command.is_empty() && (inv.help || inv.rest.is_empty()) {
         if inv.rest.is_empty() && (inv.format == "ndjson" || inv.format == "table") {
@@ -95,15 +95,16 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs { WorktreeG
         if id.is_empty() { return unknown(token, inv) }
         return unsupported(inv)
     }
+    if id == "app:worktree:create" || id == "app:worktree:list" {
+        if inv.format == "json" { return worktree(id, inv) }
+        return not_implemented(id, inv)
+    }
     if id == "meta:config" {
         if raw_missing_request(args, inv) { return raw_installation(inv, .MissingView) }
         return finish(inv, describe_installation(args, inv))
     }
     if route(key, args) is .Some(status) { return status }
-    if !id.is_empty() {
-        if command_flags(id, inv) is .Some(error) { return error }
-        return not_implemented(id, inv)
-    }
+    if !id.is_empty() { return not_implemented(id, inv) }
     unknown(token, inv)
 }
 

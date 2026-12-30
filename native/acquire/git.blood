@@ -1,0 +1,160 @@
+namespace acquire
+
+@derive(std.Json)
+priv struct GitRef { commit: str }
+
+@derive(std.Json)
+priv struct RefFrame { version: u64, data: GitRef }
+
+priv struct Advertisement {
+    commit: str
+    shallow: bool
+    options: str
+}
+
+priv fn literal(reference: str) -> bool {
+    if reference.is_empty() || reference == "@" || reference.starts_with("+") || reference.starts_with("-") ||
+        reference.ends_with(".") || reference.contains("..") || reference.contains("@{") { return false }
+    for part in std.text.split(reference, "/") {
+        if part.is_empty() || part.starts_with(".") || part.ends_with(".lock") { return false }
+    }
+    for i in 0..reference.len() {
+        let b = reference.byte(i)
+        if b <= 32 || b == 127 || (b is '~' | '^' | ':' | '?' | '*' | '[' | '\\') { return false }
+    }
+    true
+}
+
+priv fn full_sha(s: str) -> bool {
+    if s.len() != 40 { return false }
+    for i in 0..40 { if !std.text.is_ascii_hexdigit(s.byte(i)) { return false } }
+    true
+}
+
+priv fn packet(data: [u8], mut at: u64) -> str fails { Failure } {
+    if data.len() - at < 4 { fail .GitProtocol }
+    let count = 0u64
+    for b in data[at..at + 4] {
+        let nibble = std.enc.hex_nibble(b) ?? fail .GitProtocol
+        count = count * 16 + nibble.to_u64()
+    }
+    at += 4
+    if count == 0 { return "" }
+    if count <= 4 || count - 4 > data.len() - at { fail .GitProtocol }
+    let start = at
+    at += count - 4
+    std.text.from_utf8_slice(data[start..at]) ?? fail .GitProtocol
+}
+
+priv fn advertisement(data: [u8], reference: str) -> Advertisement fails { Failure } {
+    let at = 0u64
+    if packet(data, mut at)?.trim() != "# service=git-upload-pack" || packet(data, mut at)? != "" {
+        fail .GitProtocol
+    }
+    let exact = reference == "HEAD" || reference.starts_with("refs/")
+    let tag = if exact { reference.clone() } else { "refs/tags/$reference" }
+    let branch = if exact { reference.clone() } else { "refs/heads/$reference" }
+    let candidates = Map.new<str, str>()
+    let caps = Vec.new<str>()
+    let first = true
+    loop {
+        let line = packet(data, mut at)?
+        if line.is_empty() { break }
+        if first {
+            let pair = std.text.split_once(line, "\0") ?? fail .GitProtocol
+            caps = std.text.split_whitespace(pair.after)
+            line = pair.before
+            first = false
+        }
+        let ref = std.text.split_once(line.trim(), " ") ?? fail .GitProtocol
+        if !full_sha(ref.before) { fail .GitProtocol }
+        if ref.after == tag || ref.after == branch || ref.after == "$tag^{}" {
+            candidates.insert(ref.after, std.text.ascii_lower_str(ref.before))
+        }
+    }
+    if at != data.len() { fail .GitProtocol }
+    let commit = if full_sha(reference) { std.text.ascii_lower_str(reference) }
+        else { candidates.get("$tag^{}") ?? candidates.get(tag) ?? candidates.get(branch) ?? fail .VersionNotFound }
+    let options = ""
+    for opt in ["ofs-delta", "no-progress"] {
+        if caps.contains(opt) { options.push(" $opt") }
+    }
+    Advertisement { commit, shallow: caps.contains("shallow"), options }
+}
+
+priv fn git_http(input: Git, endpoint: str, method: fetch.Method) -> std.bytes.Bytes
+    needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots }
+    fails { Failure } {
+    let base = std.text.strip_suffix(input.url, "/") ?? input.url.clone()
+    let headers = Vec.new<fetch.Header>()
+    let post = method is .Post(_)
+    if post { headers.push(fetch.Header { name: "Content-Type", value: "application/x-git-upload-pack-request" }) }
+    let accept = if post { "application/x-git-upload-pack-result" } else { "application/x-git-upload-pack-advertisement" }
+    headers.push(fetch.Header { name: "Accept", value: accept })
+    let request = fetch.Request { url: "$base/$endpoint", method: method.clone(), headers,
+        control: input.control, trust: input.trust.clone() }
+    source_bytes(request, if post { .GitPack } else { .GitAdvertisement })?
+}
+
+priv fn fetch_git(input: Git, ad: Advertisement, tree: str)
+    needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots }
+    fails { Failure } {
+    // Smart HTTP v0, no sideband: NAK is followed by the raw pack.
+    let want = "want ${ad.commit}${ad.options}\n"
+    let body = std.bytes.Bytes.new()
+    body.push_str(std.text.fmt_hex_u64(want.len() + 4, 4))
+    body.push_str(want)
+    if ad.shallow { body.push_str("000ddeepen 1\n") }
+    body.push_str("00000009done\n")
+    let bytes = git_http(input, "git-upload-pack", .Post(body.into_vec()))?
+    let data = bytes.view_of()
+    let at = 0u64
+    loop {
+        let line = packet(data, mut at)?
+        if line == "NAK\n" { break }
+        if !ad.shallow || !(line.is_empty() || line.starts_with("shallow ")) { fail .GitProtocol }
+    }
+    checkout(data[at..], ad.commit, tree)?
+}
+
+priv fn git_snapshot(input: Git) -> Snapshot
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, std.sys.Net,
+        std.sys.Poll, std.sys.Env, std.sys.Dns, std.sys.TlsRoots } fails { Failure } {
+    if !literal(input.reference) { fail .InvalidLocator }
+    let url = std.url.parse(input.url) ?? fail .InvalidLocator
+    if url.scheme == "ssh" { fail .GitHostAccessRequired }
+    if url.scheme != "https" || url.host.is_empty() || !url.userinfo.is_empty() ||
+        url.query is .Some(_) || url.fragment is .Some(_) { fail .InvalidLocator }
+    let pinned = full_sha(input.reference)
+    let resolved: Option<Advertisement> = if pinned { .None } else {
+        if input.offline { fail .OfflineMiss }
+        let refs = git_http(input, "info/refs?service=git-upload-pack", .Get)?
+        .Some(advertisement(refs.view_of(), input.reference)?)
+    }
+    let commit = match resolved {
+        .Some(ad) => ad.commit.clone(), .None => std.text.ascii_lower_str(input.reference),
+    }
+    let e = prepare(input.store, .Git, commit)?
+    std.sys.Fs.create_dir_mode(e.stage, 0o700) ?? fail .Cache
+    defer cleanup(e.stage)
+    let key = sha("${input.url}\0${input.reference}")?
+    let index = Index { path: std.path.join(sources_root(input.store)?, "ref-$key"),
+        frame: std.json.encode(RefFrame { version: 1, data: GitRef { commit } }) }
+    {
+        let lock = lock_store(e.lock)?
+        defer std.sys.Fs.close_quiet(move lock)
+        if cached(e) is .Some(digest) {
+            if pinned { return register(e, digest)? }
+            return published(e, digest, .Some(index))?
+        }
+    }
+    if input.offline { fail .OfflineMiss }
+    let ad = resolved ?? {
+        let refs = git_http(input, "info/refs?service=git-upload-pack", .Get)?
+        advertisement(refs.view_of(), input.reference)?
+    }
+    let tree = std.path.join(std.path.join(e.stage, "entry"), "tree")
+    std.sys.Fs.make_dir_all(tree) ?? fail .Cache
+    fetch_git(input, ad, tree)?
+    publish(e, input.url, .Some(index))?
+}

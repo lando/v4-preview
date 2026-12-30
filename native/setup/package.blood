@@ -1,10 +1,13 @@
 Package {
     name: "setup"
-    caps: [.Fs, .Env, .Process, .Clock, .Net]
+    caps: [.Fs, .Env, .Process, .Clock, .Net, .Random, .Stdio]
+    ffi: Ffi {}
     deps: [
         Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
         Dep { name: "engineapi", caps: [.Net] }
         Dep { name: "platform", caps: [.Env, .Process] }
+        Dep { name: "fetch", caps: [], allow_ffi: true }
+        Dep { name: "acquire", caps: [], allow_ffi: true }
         Dep { name: "support", caps: [] }
     ]
 }

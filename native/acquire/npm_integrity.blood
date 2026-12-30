@@ -1,0 +1,91 @@
+namespace acquire
+
+@derive(std.Json)
+priv struct TarballDigests {
+    sha224: str
+    sha384: str
+    sha512: str
+}
+
+@derive(std.Json)
+priv struct NpmRecord {
+    name: str
+    version: str
+    registry: str
+    sha256: str
+    @std.Json(omit_empty) tarballDigests: Option<TarballDigests> = .None
+    @std.Json(omit_empty) integrity: Option<str> = .None
+    @std.Json(omit_empty) shasum: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct NpmFrame { version: u64, data: NpmRecord }
+
+@derive(std.Json)
+priv struct Dist {
+    tarball: str
+    integrity: Option<str> = .None
+    shasum: Option<str> = .None
+}
+
+priv fn algorithm(value: Algorithm) -> fetch.Digest {
+    match value {
+        .Sha224 => .Sha224, .Sha256 => .Sha256, .Sha384 => .Sha384, .Sha512 => .Sha512,
+    }
+}
+
+priv fn checksum_hex(kind: fetch.Digest, data: std.bytes.Bytes) -> str needs { fetch.Native } fails { Failure } {
+    let bytes = fetch.checksum(kind, data.view_of()) ?? fail .Cache
+    std.enc.hex_str(bytes.view_of())
+}
+
+// Only the first SRI token counts. A recognized digest mismatch must never
+// fall through to an otherwise valid legacy shasum.
+priv fn verify_dist(dist: Dist, data: std.bytes.Bytes) needs { fetch.Native } fails { Failure } {
+    if dist.integrity is .Some(sri) {
+        let tokens = std.text.split_whitespace(sri)
+        if !tokens.is_empty() && (try std.text.split_once(tokens[0], "-")) is .Ok(pair) && !pair.after.is_empty() {
+            let kind: Option<fetch.Digest> = match std.text.ascii_lower_str(pair.before) {
+                "sha1" => .Some(.LegacySha1), "sha224" => .Some(.Sha224), "sha256" => .Some(.Sha256),
+                "sha384" => .Some(.Sha384), "sha512" => .Some(.Sha512), _ => .None,
+            }
+            if kind is .Some(k) {
+                let bytes = fetch.checksum(k, data.view_of()) ?? fail .Cache
+                if std.enc.base64_str(bytes.view_of(), .Standard) != pair.after { fail .IntegrityMismatch }
+                return
+            }
+        }
+    }
+    let .Some(sum) = dist.shasum else { fail .IntegrityMissing }
+    if sum.trim().is_empty() { fail .IntegrityMissing }
+    if checksum_hex(.LegacySha1, data)? != std.text.ascii_lower_str(sum.trim()) { fail .IntegrityMismatch }
+}
+
+priv fn verify_tarball(record: NpmRecord, integrity: Option<Integrity>) fails { Failure } {
+    let .Some(pin) = integrity else { return }
+    if pin.file is .Some(_) { return }
+    let actual = match pin.algorithm {
+        .Sha256 => record.sha256.clone(),
+        .Sha224 => (record.tarballDigests ?? fail .OfflineMiss).sha224.clone(),
+        .Sha384 => (record.tarballDigests ?? fail .OfflineMiss).sha384.clone(),
+        .Sha512 => (record.tarballDigests ?? fail .OfflineMiss).sha512.clone(),
+    }
+    if actual != std.text.ascii_lower_str(pin.hex) { fail .IntegrityMismatch }
+}
+
+priv fn verify_package_file(tree: str, integrity: Option<Integrity>)
+    needs { std.sys.Fs, fetch.Native } fails { Failure } {
+    let .Some(pin) = integrity else { return }
+    let .Some(relative) = pin.file else { return }
+    let parts = segments(relative) ?? fail .IntegrityMismatch
+    if parts.is_empty() || parts.contains("..") { fail .IntegrityMismatch }
+    let dir = std.path.join(tree, "package")
+    for i in 0..parts.len() - 1 {
+        if !regular(dir, .Dir) { fail .IntegrityMismatch }
+        dir = std.path.join(dir, parts[i])
+    }
+    if !regular(dir, .Dir) { fail .IntegrityMismatch }
+    let path = std.path.join(dir, parts[parts.len() - 1])
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path, 33_554_432) ?? fail .IntegrityMismatch
+    if checksum_hex(algorithm(pin.algorithm), data)? != std.text.ascii_lower_str(pin.hex) { fail .IntegrityMismatch }
+}

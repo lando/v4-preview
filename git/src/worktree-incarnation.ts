@@ -19,22 +19,9 @@ const checkoutChanged = (path: string) =>
 
 /** Git reuses both the branch and the admin path after remove/add. The directory's
  * mtime and ctime, unlike its birth time, also change on an ordinary index refresh. */
-export const worktreeIncarnation = Effect.fnUntraced(function* (
-  tree: GitWorktree,
-  commonDir: string,
-  fromRef?: string,
-) {
-  const { path, main, branch, head } = tree;
-  const changed = checkoutChanged(path);
-  const git = worktreeGit(yield* ProcessRunner, path);
-  const admin = main ? commonDir : yield* linkedWorktreeGitDir(path, commonDir, git);
-  if (admin === undefined || (yield* resolveWorktreeRef(git, path, "HEAD")) !== head) return yield* changed;
-  const ref = yield* git.run(["symbolic-ref", "--quiet", "HEAD"]);
-  if (
-    branch === undefined ? ref.exitCode !== 1 : ref.exitCode !== 0 || ref.stdout !== `refs/heads/${branch}\n`
-  )
-    return yield* changed;
-  const files = yield* Effect.tryPromise({
+const incarnationFiles = (tree: GitWorktree, admin: string) => {
+  const { path, main } = tree;
+  return Effect.tryPromise({
     try: async () => {
       const identity = [admin];
       for (const dir of [path, admin]) {
@@ -50,8 +37,27 @@ export const worktreeIncarnation = Effect.fnUntraced(function* (
       }
       return identity;
     },
-    catch: () => changed,
+    catch: () => checkoutChanged(path),
   });
+};
+
+export const worktreeIncarnation = Effect.fnUntraced(function* (
+  tree: GitWorktree,
+  commonDir: string,
+  fromRef?: string,
+  knownAdmin?: string,
+) {
+  const { path, main, branch, head } = tree;
+  const changed = checkoutChanged(path);
+  const git = worktreeGit(yield* ProcessRunner, path);
+  const admin = knownAdmin ?? (main ? commonDir : yield* linkedWorktreeGitDir(path, commonDir, git));
+  if (admin === undefined || (yield* resolveWorktreeRef(git, path, "HEAD")) !== head) return yield* changed;
+  const ref = yield* git.run(["symbolic-ref", "--quiet", "HEAD"]);
+  if (
+    branch === undefined ? ref.exitCode !== 1 : ref.exitCode !== 0 || ref.stdout !== `refs/heads/${branch}\n`
+  )
+    return yield* changed;
+  const files = yield* incarnationFiles(tree, admin);
   if (files === undefined) return yield* changed;
   return {
     path,
@@ -76,6 +82,23 @@ export const verifyWorktreeIncarnation = Effect.fnUntraced(function* (
     current.head !== reviewed.head ||
     current.files.length !== reviewed.files.length ||
     current.files.some((value, index) => value !== reviewed.files[index])
+  )
+    return yield* checkoutChanged(tree.path);
+});
+
+/** Verify a reviewed incarnation when the linked administration directory is already proven. */
+export const verifyWorktreeIncarnationAt = Effect.fnUntraced(function* (
+  tree: GitWorktree,
+  reviewed: WorktreeIncarnation,
+  admin: string,
+) {
+  if (tree.path !== reviewed.path || tree.branch !== reviewed.branch || tree.head !== reviewed.head)
+    return yield* checkoutChanged(tree.path);
+  const files = yield* incarnationFiles(tree, admin);
+  if (
+    files === undefined ||
+    files.length !== reviewed.files.length ||
+    files.some((value, index) => value !== reviewed.files[index])
   )
     return yield* checkoutChanged(tree.path);
 });

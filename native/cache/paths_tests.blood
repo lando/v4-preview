@@ -1,0 +1,24 @@
+namespace cache
+
+test "sanitize_app_name matches the paths primitive" {
+    assert sanitize_app_name("demo") == "demo"
+    assert sanitize_app_name("My App") == "My-App"
+    assert sanitize_app_name("...") == "unnamed"
+    assert sanitize_app_name("") == "unnamed"
+    assert sanitize_app_name("-hidden-") == "hidden"
+}
+
+test "app_root_fingerprint is the first 12 hex of sha256" {
+    let root = "/tmp/opencode/acceptance/cache-probe/app"
+    assert app_root_fingerprint(root).len() == 12
+    assert app_command_cache_path("/cache/", "demo", root) ==
+        "/cache/apps/demo-${app_root_fingerprint(root)}/commands.bin"
+    assert tooling_cache_path("/cache", root) ==
+        "/cache/apps/tooling-${app_root_fingerprint(root)}/commands.bin"
+}
+
+test "task_description strips the app prefix" {
+    let d = task_description(Entry { id: "app:lint", summary: "", service: "web",
+        revision: "a", program: "echo" })
+    assert d.name == "lint" && d.service == "web" && !d.wrapper
+}
