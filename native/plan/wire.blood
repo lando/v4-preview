@@ -4697,23 +4697,6 @@ impl Wire for CompiledToolingTask {
     }
 }
 
-impl Wire for EffectiveToolingLauncherServicesValue {
-    fn read(n: std.json.DocNode) -> EffectiveToolingLauncherServicesValue fails { DecodeError } {
-        check_object(n, ["serviceTypeId", "launchers"])?
-        let service_type_id = read_key<str>(n, "serviceTypeId")?
-        let launchers = optional_key<Map<str, Vec<str>>>(n, "launchers")?
-        check_field_limits(n, "launchers", Limits { forbidden_key: .Some(":host") })?
-        check_launchers(n, "launchers")?
-        EffectiveToolingLauncherServicesValue { service_type_id, launchers }
-    }
-    fn write(x: EffectiveToolingLauncherServicesValue, mut w: std.json.Writer) {
-        w.begin_object()
-        write_key(mut w, "serviceTypeId", x.service_type_id)
-        write_optional(mut w, "launchers", x.launchers)
-        w.end_object()
-    }
-}
-
 impl Wire for SourceLocationLandofileLayer {
     fn read(n: std.json.DocNode) -> SourceLocationLandofileLayer fails { DecodeError } {
         match Wire.read<str>(n)? {
@@ -5118,30 +5101,79 @@ impl Wire for EffectiveToolingProvenanceValue {
     }
 }
 
-impl Wire for EffectiveTooling {
-    fn read(n: std.json.DocNode) -> EffectiveTooling fails { DecodeError } {
-        check_object(n, ["version", "tasks", "internalNames", "connectionClients", "launcherServices", "provenance", "collisions", "disabledSources"])?
-        let version = optional_key<EffectiveToolingVersion>(n, "version")?
+impl Wire for EffectiveToolingLauncherServicesValue {
+    fn read(n: std.json.DocNode) -> EffectiveToolingLauncherServicesValue fails { DecodeError } {
+        check_object(n, ["serviceTypeId", "launchers"])?
+        let service_type_id = read_key<str>(n, "serviceTypeId")?
+        let launchers = optional_key<Map<str, Vec<str>>>(n, "launchers")?
+        check_field_limits(n, "launchers", Limits { forbidden_key: .Some(":host") })?
+        check_launchers(n, "launchers")?
+        EffectiveToolingLauncherServicesValue { service_type_id, launchers }
+    }
+    fn write(x: EffectiveToolingLauncherServicesValue, mut w: std.json.Writer) {
+        w.begin_object()
+        write_key(mut w, "serviceTypeId", x.service_type_id)
+        write_optional(mut w, "launchers", x.launchers)
+        w.end_object()
+    }
+}
+
+impl Wire for EffectiveToolingCurrent {
+    fn read(n: std.json.DocNode) -> EffectiveToolingCurrent fails { DecodeError } {
+        check_object(n, ["version", "tasks", "internalNames", "connectionClients", "provenance", "collisions", "launcherServices"])?
+        let version = read_key<EffectiveToolingVersion>(n, "version")?
+        let tasks = read_key<Map<str, CompiledToolingTask>>(n, "tasks")?
+        let internal_names = read_key<Vec<str>>(n, "internalNames")?
+        let connection_clients = read_key<Map<str, str>>(n, "connectionClients")?
+        let provenance = read_key<Map<str, EffectiveToolingProvenanceValue>>(n, "provenance")?
+        check_tooling_provenance(tasks.keys_view(), provenance)?
+        let collisions = optional_key<Map<str, Vec<str>>>(n, "collisions")?
+        let launcher_services = optional_key<Map<str, EffectiveToolingLauncherServicesValue>>(n, "launcherServices")?
+        EffectiveToolingCurrent { version, tasks, internal_names, connection_clients, provenance, collisions, launcher_services }
+    }
+    fn write(x: EffectiveToolingCurrent, mut w: std.json.Writer) {
+        w.begin_object()
+        write_key(mut w, "version", x.version)
+        write_key(mut w, "tasks", x.tasks)
+        write_key(mut w, "internalNames", x.internal_names)
+        write_key(mut w, "connectionClients", x.connection_clients)
+        write_key(mut w, "provenance", x.provenance)
+        write_optional(mut w, "collisions", x.collisions)
+        write_optional(mut w, "launcherServices", x.launcher_services)
+        w.end_object()
+    }
+}
+
+impl Wire for EffectiveToolingRecorded {
+    fn read(n: std.json.DocNode) -> EffectiveToolingRecorded fails { DecodeError } {
+        check_object(n, ["tasks", "internalNames", "connectionClients", "disabledSources"])?
         let tasks = read_key<Map<str, CompiledToolingTask>>(n, "tasks")?
         let internal_names = read_key<Vec<str>>(n, "internalNames")?
         let connection_clients = optional_key<Map<str, str>>(n, "connectionClients")?
-        let launcher_services = optional_key<Map<str, EffectiveToolingLauncherServicesValue>>(n, "launcherServices")?
-        let provenance = optional_key<Map<str, EffectiveToolingProvenanceValue>>(n, "provenance")?
-        let collisions = optional_key<Map<str, Vec<str>>>(n, "collisions")?
         let disabled_sources = optional_key<Map<str, str>>(n, "disabledSources")?
-        EffectiveTooling { version, tasks, internal_names, connection_clients, launcher_services, provenance, collisions, disabled_sources }
+        EffectiveToolingRecorded { tasks, internal_names, connection_clients, disabled_sources }
     }
-    fn write(x: EffectiveTooling, mut w: std.json.Writer) {
+    fn write(x: EffectiveToolingRecorded, mut w: std.json.Writer) {
         w.begin_object()
-        write_optional(mut w, "version", x.version)
         write_key(mut w, "tasks", x.tasks)
         write_key(mut w, "internalNames", x.internal_names)
         write_optional(mut w, "connectionClients", x.connection_clients)
-        write_optional(mut w, "launcherServices", x.launcher_services)
-        write_optional(mut w, "provenance", x.provenance)
-        write_optional(mut w, "collisions", x.collisions)
         write_optional(mut w, "disabledSources", x.disabled_sources)
         w.end_object()
+    }
+}
+
+impl Wire for EffectiveToolingWire {
+    fn read(n: std.json.DocNode) -> EffectiveToolingWire fails { DecodeError } {
+        if !n.is_object() { fail error(.WrongType, "object") }
+        if n.get("version").is_some() { return .Current(Wire.read<EffectiveToolingCurrent>(n)?) }
+        .Recorded(Wire.read<EffectiveToolingRecorded>(n)?)
+    }
+    fn write(x: EffectiveToolingWire, mut w: std.json.Writer) {
+        match x {
+            .Current(value) => Wire.write(value, mut w),
+            .Recorded(value) => Wire.write(value, mut w),
+        }
     }
 }
 
