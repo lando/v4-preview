@@ -1,0 +1,238 @@
+namespace router
+
+// ---------------------------------------------------------------------------
+// HTTP wire parsing and responses
+// ---------------------------------------------------------------------------
+
+pub fn parse_http_request(text: str) -> Option<HttpRequest> {
+    let header_end = text.find("\r\n\r\n") ?? return Option.None
+    let head = text[0..header_end].clone()
+    let body = text[header_end + 4..].clone()
+    let lines = head.split("\r\n")
+    if lines.is_empty() { return Option.None }
+    let first = lines[0].split(" ")
+    if first.len() < 3 { return Option.None }
+    let headers = Vec.new<(str, str)>()
+    for i in 1..lines.len() {
+        let line = lines[i]
+        let colon = line.find(":") ?? continue
+        let name = lower_ascii(line[0..colon].trim())
+        let value = line[colon + 1..].trim()
+        headers.push((name, value.clone()))
+    }
+    Option.Some(HttpRequest { method: first[0].clone(), path: first[1].clone(), headers: headers, body: body })
+}
+
+pub fn render_http_response(response: HttpResponse) -> str {
+    let reason = if response.status == 200 { "OK" }
+        else if response.status == 202 { "Accepted" }
+        else if response.status == 400 { "Bad Request" }
+        else if response.status == 401 { "Unauthorized" }
+        else if response.status == 403 { "Forbidden" }
+        else if response.status == 404 { "Not Found" }
+        else if response.status == 405 { "Method Not Allowed" }
+        else if response.status == 429 { "Too Many Requests" }
+        else if response.status == 503 { "Service Unavailable" }
+        else { "Internal Server Error" }
+    let head = "HTTP/1.1 ${response.status} $reason\r\n"
+    let type_line = "content-type: ${response.content_type}\r\n"
+    let len_line = "content-length: ${response.body.len()}\r\n"
+    let conn = if response.close { "connection: close\r\n" } else { "" }
+    "${head}${type_line}${len_line}${conn}\r\n${response.body}"
+}
+
+priv fn readable(client: std.os.Fd, deadline: u64) -> bool needs { std.sys.Poll } {
+    let now = std.perf.now_ns()
+    if now >= deadline { return false }
+    let poll = std.sys.Poll.open() ?? return false
+    defer std.sys.Poll.close(mut poll) ?? ()
+    std.sys.Poll.register_fd(mut poll, client.borrow(), .{ raw: 1 }, std.sys.Interest.of(.Readable)) ?? return false
+    let events: Vec<std.sys.PollEvent> = []
+    (std.sys.Poll.wait(mut poll, mut events, .Some(deadline - now)) ?? 0) > 0
+}
+
+fn read_http_headers(client: std.os.Fd) -> Option<(HttpRequest, std.bytes.Bytes, u64, u64)> needs { std.sys.Net, std.sys.Poll } {
+    let deadline = std.perf.now_ns() + 2_000_000_000
+    let buf = std.bytes.Bytes.with_capacity(4096)
+    let i = 0u64
+    while i < 64 {
+        if !readable(client, deadline) { return .None }
+        let n = try { std.sys.Net.recv_upto(client, mut buf, 4096)? } catch {
+            std.sys.IoError { .. } => return Option.None,
+        }
+        if n == 0 { break }
+        let view = buf.view_of()
+        let header_at = std.bytes.find(view, 0, view.len(), b"\r\n\r\n")
+        if header_at < view.len() {
+            let head_text = try { std.bytes.to_str(view[0..header_at + 4])? } catch {
+                std.Malformed { .. } => return Option.None,
+            }
+            let content_length = 0u64
+            for line in head_text.split("\r\n") {
+                let colon = line.find(":") ?? continue
+                if lower_ascii(line[0..colon].trim()) == "content-length" {
+                    content_length = parse_u64_option(line[colon + 1..].trim()) ?? 0
+                }
+            }
+            let request = parse_http_headers(head_text) ?? return Option.None
+            return Option.Some((request, buf, header_at + 4, content_length))
+        }
+        i += 1
+    }
+    Option.None
+}
+
+fn parse_http_headers(text: str) -> Option<HttpRequest> {
+    let header_end = text.find("\r\n\r\n") ?? return Option.None
+    let head = text[0..header_end].clone()
+    let lines = head.split("\r\n")
+    if lines.is_empty() { return Option.None }
+    let first = lines[0].split(" ")
+    if first.len() < 3 { return Option.None }
+    let headers = Vec.new<(str, str)>()
+    for i in 1..lines.len() {
+        let line = lines[i]
+        let colon = line.find(":") ?? continue
+        let name = lower_ascii(line[0..colon].trim())
+        let value = line[colon + 1..].trim()
+        headers.push((name, value.clone()))
+    }
+    Option.Some(HttpRequest { method: first[0].clone(), path: first[1].clone(), headers: headers, body: "" })
+}
+
+fn finish_http_body(client: std.os.Fd, mut buf: std.bytes.Bytes, header_end: u64, content_length: u64) -> Option<str> needs { std.sys.Net, std.sys.Poll } {
+    let deadline = std.perf.now_ns() + 2_000_000_000
+    let needed = header_end + content_length
+    while buf.len() < needed {
+        if !readable(client, deadline) { return .None }
+        let remaining = needed - buf.len()
+        let n = try { std.sys.Net.recv_upto(client, mut buf, std.num.min(remaining, 65536))? } catch {
+            std.sys.IoError { .. } => return Option.None,
+        }
+        if n == 0 { break }
+    }
+    if buf.len() < needed { return Option.None }
+    let view = buf.view_of()
+    match try std.bytes.to_str(view[header_end..needed]) {
+        .Ok(body) => Option.Some(body),
+        .Err(_) => Option.None,
+    }
+}
+
+fn write_response_to_fd(client: std.os.Fd, response: HttpResponse) -> bool needs { std.sys.Net } {
+    let text = render_http_response(response)
+    match try std.sys.Net.send(client, text) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+priv fn configure_proxy(mut options: HostProxyOptions, body: str) -> bool {
+    let app = plan.decode_applied(body) ?? return false
+    if app.id != options.session.app_id || app.root != options.session.app_root || app.provider != options.session.provider_id {
+        return false
+    }
+    let mount = proxy_mount(app.topology())
+    options.mount_container_root = mount.container
+    options.mount_host_root = mount.host
+    true
+}
+
+/// Serve the bound socket until an authenticated shutdown.
+priv fn serve_host_proxy(lfd: std.os.Fd, mut options: HostProxyOptions)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Unix, HostProxyExecutor } fails { std.sys.IoError } {
+    loop {
+        let client = std.sys.Unix.accept(lfd)?
+        if (try std.sys.Net.set_nonblocking(client, true)).is_err() {
+            std.sys.Net.close_quiet(move client)
+            continue
+        }
+        let headed = read_http_headers(client)
+        if headed is .None {
+            let _ = write_response_to_fd(client, HttpResponse { status: 400, content_type: "application/json", body: "{\"_tag\":\"error\",\"tag\":\"HostProxyTransportUnavailableError\",\"message\":\"Invalid host-proxy request.\"}", close: true })
+            std.sys.Net.close_quiet(move client)
+            continue
+        }
+        let head = headed ?? (HttpRequest { method: "", path: "", headers: [], body: "" }, std.bytes.Bytes.new(), 0u64, 0u64)
+        let req = head.0
+        let path = request_pathname(req.path)
+        let admitted = admit_host_proxy(req.method, req.path, req.headers, options)
+        let action = match admitted {
+            .Error { failure } => HostProxyAction.Error { failure: failure },
+            .Identify => HostProxyAction.Identify,
+            .Shutdown => HostProxyAction.Shutdown,
+            .NeedBody { path: admitted_path, depth, caller } => {
+                let limit = if admitted_path == "/_lando/host-proxy/configure" { 16777216u64 } else { HOST_PROXY_MAX_FRAME_BYTES }
+                if head.3 <= limit && finish_http_body(client, mut head.1, head.2, head.3) is .Some(body) {
+                    dispatch_admitted_body(body, admitted_path, depth, caller, options)
+                } else { HostProxyAction.Error { failure: invalid_request_failure() } }
+            },
+        }
+        let stop_serving = false
+        let response: HttpResponse = match action {
+            .Error { failure } => {
+                let status = failure.status
+                if path == "/runLando" {
+                    HttpResponse { status: status, content_type: "application/x-ndjson", body: ndjson_error_frame(failure), close: status != 401 }
+                } else if path == "/openUrl" || path == "/openPath" {
+                    HttpResponse { status: status, content_type: "application/json", body: json_error_body(failure), close: status != 401 }
+                } else {
+                    HttpResponse { status: status, content_type: "application/json", body: json_error_body(failure), close: true }
+                }
+            },
+            .Identify => {
+                let s = options.session
+                let body = "{\"appId\":${json_quote(s.app_id)},\"appRoot\":${json_quote(s.app_root)},\"providerId\":${json_quote(s.provider_id)},\"sessionId\":${json_quote(s.session_id)},\"transport\":${json_quote(s.transport)},\"protocolVersion\":${s.protocol_version},\"configDigest\":${json_quote(s.config_digest)},\"pid\":${s.pid},\"bridge\":${json_quote(s.bridge)}}"
+                HttpResponse { status: 200, content_type: "application/json", body: body, close: false }
+            },
+            .Shutdown => {
+                stop_serving = true
+                HttpResponse { status: 202, content_type: "application/json", body: "", close: false }
+            },
+            .Configure { body } => {
+                let ok = configure_proxy(mut options, body)
+                if ok {
+                    HttpResponse { status: 200, content_type: "application/json", body: "{\"configured\":true}", close: false }
+                } else {
+                    HttpResponse { status: 503, content_type: "application/json", body: "{\"_tag\":\"error\",\"tag\":\"HostProxyTransportUnavailableError\",\"message\":\"Host-proxy configuration refresh failed; the previous configuration remains active.\"}", close: false }
+                }
+            },
+            .RunLando { request, depth: _, caller: _ } => {
+                let result = execute(authorized_run_lando(move request))
+                HttpResponse { status: 200, content_type: "application/x-ndjson", body: ndjson_result_frames(result), close: false }
+            },
+            .OpenUrl { url, depth: _, caller: _ } => {
+                let result = validate_open_url(url, [])
+                if !result.ok {
+                    HttpResponse { status: 403, content_type: "application/json", body: "{\"_tag\":\"error\",\"code\":\"scheme-not-allowed\",\"message\":${json_quote(result.message)}}", close: false }
+                } else {
+                    let executed = HostProxyExecutor.open_url(url, [])
+                    write_open_result(executed)
+                }
+            },
+            .OpenPath { path: path_value, depth: _, caller: _ } => {
+                let result = validate_open_path(options.mount_container_root, options.mount_host_root, path_value)
+                if !result.ok {
+                    HttpResponse { status: 403, content_type: "application/json", body: "{\"_tag\":\"error\",\"code\":\"command-not-allowed\",\"message\":${json_quote(result.message)}}", close: false }
+                } else {
+                    let executed = HostProxyExecutor.open_path(options.mount_container_root, options.mount_host_root, path_value)
+                    write_open_result(executed)
+                }
+            },
+        }
+        let _ = write_response_to_fd(client, response)
+        std.sys.Net.close_quiet(move client)
+        if stop_serving { break }
+    }
+}
+
+
+fn write_open_result(result: OpenResult) -> HttpResponse {
+    if result.ok {
+        HttpResponse { status: 200, content_type: "application/json", body: "{\"_tag\":\"ok\"}", close: false }
+    } else {
+        let status = if result.code == "scheme-not-allowed" || result.code == "command-not-allowed" { 403 } else { 500 }
+        let code = if result.code.is_empty() { "internal" } else { result.code }
+        HttpResponse { status: status, content_type: "application/json", body: "{\"_tag\":\"error\",\"code\":${json_quote(code)},\"message\":${json_quote(result.message)}}", close: false }
+    }
+}

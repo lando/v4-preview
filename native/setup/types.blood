@@ -18,6 +18,10 @@ pub enum Failure {
     ShutdownInventory
     ShutdownBusy { containers: Vec<str> }
     UnportedSetup { features: Vec<str> }
+    CertificateAuthority { message: str, remediation: str }
+    ShellProfile { message: str, remediation: str }
+    RouterChange(socket_proxy.Failure)
+    TrustChange { stale: bool, message: str }
 }
 
 pub fn Failure.tag(failure: Failure) -> str {
@@ -33,6 +37,12 @@ pub fn Failure.tag(failure: Failure) -> str {
         .ShutdownInventory => "RuntimeShutdownInventoryError"
         .ShutdownBusy { .. } => "RuntimeShutdownBusyError"
         .UnportedSetup { .. } => "NativeSetupUnsupportedError"
+        .CertificateAuthority { .. } => "CaError"
+        .ShellProfile { .. } => "ShellProfileIntegrationError"
+        .RouterChange(.Changed) => "HostChangeStaleError"
+        .RouterChange(.InstallFailed) => "HostChangeFailedError"
+        .RouterChange(_) => "RouterSetupError"
+        .TrustChange { stale, .. } => if stale { "HostChangeStaleError" } else { "HostChangeFailedError" }
     }
 }
 
@@ -41,10 +51,13 @@ pub fn Failure.message(failure: Failure) -> str {
         .Unavailable { message, .. } | .BundleChecksum { message, .. } |
         .RuntimeExtract { message, .. } | .RuntimeLaunch { message, .. } |
         .SocketUnreachable { message, .. } | .PodmanVersion { message, .. } |
-        .Configuration { message, .. } | .ShutdownLock { message, .. } => message.clone(),
+        .Configuration { message, .. } | .ShutdownLock { message, .. } | .CertificateAuthority { message, .. } |
+        .ShellProfile { message, .. } => message.clone(),
         .ShutdownInventory => "The managed runtime was left running because its container inventory could not be read.",
         .ShutdownBusy { containers } => "The managed runtime was left running: ${std.text.join(containers, ", ")}.",
         .UnportedSetup { features } => "Native setup does not implement ${std.text.join(features, ", ")}. Nothing was changed.",
+        .RouterChange(error) => error.message(),
+        .TrustChange { message, .. } => message.clone(),
     }
 }
 
@@ -53,10 +66,15 @@ pub fn Failure.remediation(failure: Failure) -> str {
         .Unavailable { remediation, .. } | .BundleChecksum { remediation, .. } |
         .RuntimeExtract { remediation, .. } | .RuntimeLaunch { remediation, .. } |
         .SocketUnreachable { remediation, .. } | .PodmanVersion { remediation, .. } |
-        .Configuration { remediation, .. } | .ShutdownLock { remediation, .. } => remediation.clone(),
+        .Configuration { remediation, .. } | .ShutdownLock { remediation, .. } |
+        .CertificateAuthority { remediation, .. } | .ShellProfile { remediation, .. } => remediation.clone(),
         .ShutdownInventory => "Restore access to the managed runtime API, then retry `lando poweroff`.",
         .ShutdownBusy { .. } => "Stop the named containers through their owning app or provider, then retry `lando poweroff`.",
         .UnportedSetup { .. } => "Use the reference CLI for these setup steps.",
+        .RouterChange(.InstallFailed) => "Review the helper with `lando doctor`, then rerun `lando setup`. Lando keeps its fallback ports.",
+        .RouterChange(_) => "Rerun `lando setup` so Lando can plan it again.",
+        .TrustChange { stale, .. } => if stale { "Rerun `lando setup` so Lando can plan it again." }
+            else { "Check the CA and trust store, then rerun `lando setup`, or use `--skip-install-ca`." },
     }
 }
 
@@ -152,6 +170,9 @@ pub struct SetupPlan {
     pub skipped: Vec<str>
     pub changes: Vec<str>
     priv paths: state.Paths
+    priv skip_shell: bool
+    priv skip_proxy: bool
+    priv skip_ca: bool
 }
 
 pub fn SetupPlan.paths(plan: SetupPlan) -> state.Paths { plan.paths.clone() }
@@ -207,6 +228,8 @@ pub fn ManagedTarget.for_host(paths: state.Paths, host: state.Host, external: bo
 }
 
 pub struct ReadyRuntime {
+    priv setup_launch: Option<provider_runtime.LaunchedManagedEngine> = .None
+    priv setup_ca: Option<EnsuredCa> = .None
     pub provider: str
     pub runtime_bundle_version: str
     pub runtime_bin_dir: str
@@ -215,6 +238,10 @@ pub struct ReadyRuntime {
     pub container_cgroups: str
     pub podman_version: str
     pub adopted: bool
+}
+
+pub fn ReadyRuntime.launched_engine(runtime: ReadyRuntime) -> Option<provider_runtime.LaunchedManagedEngine> {
+    runtime.setup_launch.clone()
 }
 
 pub struct ShutdownResult {

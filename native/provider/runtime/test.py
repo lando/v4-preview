@@ -11,6 +11,8 @@ import threading
 import time
 from pathlib import Path
 
+from test_managed import run_managed_checks
+
 HERE = Path(__file__).resolve().parent
 NATIVE = HERE.parents[1]
 FIXTURE = HERE / "fixtures/plan.json"
@@ -645,6 +647,8 @@ def main():
     finally:
         engine.close()
 
+    if sys.platform == "linux":
+        run_managed_checks(probe, load_plan, check)
     build.cleanup()
     print(f"provider runtime process tests: {passed} passed, {failed} failed")
     return 1 if failed else 0

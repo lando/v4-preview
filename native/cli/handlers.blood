@@ -2,7 +2,7 @@ namespace lando
 
 fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs {
     EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
-    std.sys.Unix, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc, acquire.Sources, state.StateHost } {
+    std.sys.Unix, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc, std.sys.Stdio, acquire.Sources, state.StateHost, fetch.CertificateCrypto } {
     if id == "meta:version" { return .Some(print_version(inv, host)) }
     if id == "meta:completion" { return .Some(completion_script(inv)) }
     if id == "meta:shellenv" { return .Some(shellenv(inv)) }
@@ -19,6 +19,7 @@ fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Res
     if id == "app:config:explain" { return .Some(app_config_explain(id, inv)) }
     if id == "app:config:validate" { return .Some(app_config_validate(id, inv)) }
     if id == "app:config:lint" { return .Some(lint(inv)) }
+    if id == "app:trust" { return .Some(app_trust(inv)) }
     if id == "experimental:config:fold" { return .Some(fold(inv)) }
     if id == "meta:doctor" { return .Some(doctor(id, inv)) }
     .None
@@ -30,7 +31,6 @@ fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentN
         return .Some(finish(inv, static_cache_refresh()))
     }
     if destroy_preview_args(inv) { return .Some(destroy_preview()) }
-    if app_info_args(inv) is .Some(services) { return .Some(app_info(services)) }
     if start_preview_invocation(inv) is .Some(request) { return .Some(start_preview(request)) }
     if canonical(inv.command) == "meta:plugin:inspect" { return plugin_inspect(inv) }
     if canonical(inv.command) == "meta:plugin:run" { return plugin_run(inv) }

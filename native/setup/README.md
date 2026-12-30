@@ -70,11 +70,76 @@ in the launch record. Setup writes the reference `setup-state.json` and
 inventory before termination, waits for exit, removes socket/pid metadata, and
 terminates only its own rootless pause process after proving quiescence.
 
+## Local certificate authority
+
+Setup creates the shared local CA even with `--skip-install-ca`, which
+skips trust installation only. On Linux the directory follows `mkcert -CAROOT`:
+`CAROOT`, otherwise `XDG_DATA_HOME/mkcert`, otherwise `HOME/.local/share/mkcert`.
+Native setup installs the same checksum-pinned mkcert binary and markers as
+the reference, for use by either CLI. Native CA creation uses
+`fetch.CertificateCrypto` rather than executing mkcert. It writes the same
+PEM files, encodes the private key as PKCS#8, and uses the reference's
+`lando-root.lck` advisory lock.
+
+The private stage holds the complete pair before `rootCA.pem` is linked into
+place. That certificate is the reference's write-once marker. If interrupted
+between publishing it and its key, native setup resumes only with the staged
+key that cryptographically matches that same certificate. Neither final file
+is replaced. A pre-existing certificate with no matching staged key is kept
+unchanged, even if its private key is missing.
+
+After building `lando`, `setupcaller.main`, and `fetch_probe.main` (the last
+as `dist/ca-fetch-probe`), run `bash setup/test-ca.sh /path/to/reference/lando`
+for the opt-in Linux cross-implementation and SIGKILL test. It uses disposable
+homes and a fake `sudo`, and never installs trust.
+
+Approved system trust installation passes only the public CA certificate to
+the host's fixed trust-anchor path, then refreshes the distro store. Run
+`bash setup/test-system-trust.sh /path/to/reference/lando` to compare the text
+and JSON plan, exact privileged argv, and certificate input with fake `sudo`.
+
+## Router
+
+On Linux, setup can propose the optional socket helper for ports 80 and 443.
+The cold preview cannot run a command. After approval and launch, the router
+checks the exact managed engine instance, ports, and unit ownership again.
+Changed proposals need fresh terminal consent or are refused. The legacy
+helper is never approved by `--yes`.
+
+Like the reference, setup does not change host DNS. The default `lndo.site`
+uses public DNS; a private domain needs an existing resolver rule. Run
+`bash setup/test-router-proof.sh /path/to/reference/lando` for the read-only
+plan comparison and the launch proof with a fake runner.
+
+## Shell profile
+
+Without `--skip-shell-integration` or `--no-interactive`, setup adds a
+`LANDO4 shellenv` block to the shell's startup file (or to
+`LANDO_SHELL_PROFILE`). It does not evaluate the profile, append a second
+matching block, or change its mode. It replaces stale blocks belonging to
+this installation and leaves foreign or malformed blocks alone. The profile
+write never elevates. The SSH-agent sidecar is a separate, unavailable step.
+
+`bash setup/test-shell-profile.sh /path/to/reference/worktree` compares file
+bytes and modes with the reference profile writer without starting its SSH
+sidecar. Run it after building `lando` and `dist/setupcaller`.
+
+Setup records the path and digest of an installed or current shellenv block
+when there is an existing install record. It does not create a record for an
+executable it did not install.
+
+## Existing Docker engines
+
+`lando setup --provider=docker` can verify an existing Linux Docker engine
+through a local Unix socket and record Docker as the default provider. It
+does not install or launch a Docker daemon or a managed Podman runtime.
+Use the reference CLI to switch a data root that already has global services.
+`bash setup/test-docker.sh` exercises setup without a real Docker daemon.
+
 ## Not ported yet
 
 - Managed nftables (`nft`) provisioning for netavark network creation. Setup
   requires an existing executable on `PATH` before it applies the runtime plan.
-- CA creation and system trust installation, proxy ports and private DNS,
-  and SSH agent and shell profile integration. `--skip-install-ca` skips
-  system trust installation, not root creation; apply requires an existing CA.
+- Browser-specific trust stores, router port-acquisition records, and the SSH
+  agent sidecar.
 - macOS and Windows managed runtimes; WSL targets are refused before mutation.

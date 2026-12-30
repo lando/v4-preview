@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
+if [[ ! -f ../core/container-helper/dist/linux-x64/lando-container-helper ]]; then
+    echo 'NOTE: the container helper is not built; testing a lando that cannot start apps.' >&2
+    export LANDO_NATIVE_WITHOUT_HELPER=1
+fi
 ./build.sh
 .local/blood/blood --frozen lint
 BLOOD_NO_VERDICT_CACHE=1 .local/blood/blood --frozen test --release
+python3 -B trust/test-review.py dist/lando
 .local/blood/blood --frozen build setupcaller.main --release -o dist/setupcaller
 bash setup/test-runtime.sh
 python3 -B engineapi/test.py

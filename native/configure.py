@@ -3,6 +3,8 @@ import json
 import os
 import re
 import runpy
+import subprocess
+import sys
 from pathlib import Path
 
 
@@ -25,16 +27,6 @@ def stage_member(name, source=None):
         raise SystemExit("Refusing symlinked member staging directory")
     dest.mkdir(parents=True, exist_ok=True)
     files = {p.name: p.read_text() for p in source.glob("*.blood")}
-    if name == "planner":
-        # Remove the standalone inspector and its host grant together.
-        entry = '    caps: [.Stdio]\n    entry: "planner.main"\n'
-        manifest = files["package.blood"]
-        header = 'Package {\n    name: "planner"\n    version: "0.1.0"\n'
-        if manifest != header + entry + "}\n":
-            raise SystemExit("Review planner inspector manifest")
-        del files["main.blood"]
-        files["input.blood"] = (source / "input.blood.in").read_text()
-        files["package.blood"] = header + '    caps: []\n    deps: [Dep { name: "config", caps: [] }, Dep { name: "plan", caps: [] }]\n}\n'
     if name == "config":
         pin = '    toolchain: "0.0.26"\n'
         manifest = files["package.blood"]
@@ -76,8 +68,6 @@ for name, source in [("selection", "provider/selection"), ("identity", "provider
 runpy.run_path("doctor_source.py")["stage_doctor"](Path.cwd())
 if Path("fetch/stage.py").is_file():
     runpy.run_path("fetch/stage.py")["stage"](Path.cwd())
-if Path("cli/recipes.blood").is_file():
-    stage_member("planner")
 
 catalog = json.loads(Path("catalog.json").read_text())
 # This native-only SDK diagnostic is distinct from the frozen TS catalog.
@@ -177,7 +167,8 @@ with open("cli/catalog.blood", "w") as out:
 # Only reviewed command owners may contribute routes. Libraries cannot opt in.
 RESERVED = {
     "meta:version", "help", "meta:completion", "__internal:complete", "experimental:config:fold",
-    "app:config", "app:config:validate", "app:config:lint", "meta:recipes:list", "meta:recipes:describe", "meta:templates:describe", "apps:create", "apps:init",
+    "app:config", "app:config:validate", "app:config:lint", "app:trust", "meta:recipes:list", "meta:recipes:describe", "meta:templates:describe", "apps:create", "apps:init",
+    "app:start", "app:stop", "app:restart", "app:destroy", "app:info", "app:exec", "apps:list",
 }
 
 
@@ -208,6 +199,7 @@ def write_handlers():
         ("app:config:explain", "app_config_explain(id, inv)"),
         ("app:config:validate", "app_config_validate(id, inv)"),
         ("app:config:lint", "lint(inv)"),
+        ("app:trust", "app_trust(inv)"),
         ("experimental:config:fold", "fold(inv)"),
         ("meta:doctor", "doctor(id, inv)"),
     ]
@@ -215,7 +207,7 @@ def write_handlers():
         print("namespace lando\n", file=out)
         print("""fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs {
     EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
-    std.sys.Unix, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc, acquire.Sources, state.StateHost } {""", file=out)
+    std.sys.Unix, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc, std.sys.Stdio, acquire.Sources, state.StateHost, fetch.CertificateCrypto } {""", file=out)
         for command_id, call in rows:
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
         print("    .None\n}\n", file=out)
@@ -225,7 +217,6 @@ def write_handlers():
         return .Some(finish(inv, static_cache_refresh()))
     }
     if destroy_preview_args(inv) { return .Some(destroy_preview()) }
-    if app_info_args(inv) is .Some(services) { return .Some(app_info(services)) }
     if start_preview_invocation(inv) is .Some(request) { return .Some(start_preview(request)) }
     if canonical(inv.command) == "meta:plugin:inspect" { return plugin_inspect(inv) }
     if canonical(inv.command) == "meta:plugin:run" { return plugin_run(inv) }
@@ -256,6 +247,22 @@ def write_routes(owners):
         print('    .None\n}', file=out)
 
 
+def embed_helper_payload():
+    helper = Path("../core/container-helper/dist")
+    if (helper / "linux-x64/lando-container-helper").is_file():
+        subprocess.run([sys.executable, "-B", "helper-payload/embed.py", "--dist", str(helper)], check=True)
+        return
+    stub_c = Path("helper-payload/payload.c")
+    if not stub_c.is_file():
+        stub_c.write_text(
+            "#include <stddef.h>\n"
+            "unsigned long long lando_router_helper_payload_len(unsigned int arch) { (void)arch; return 0; }\n"
+            "unsigned long long lando_router_helper_payload_copy(unsigned int arch, unsigned char *out, size_t out_len) {"
+            " (void)arch; (void)out; (void)out_len; return 0; }\n"
+        )
+
+
 if __name__ == "__main__":
+    embed_helper_payload()
     write_handlers()
     write_routes(())

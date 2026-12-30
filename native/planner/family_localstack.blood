@@ -1,0 +1,66 @@
+namespace planner
+
+const LOCALSTACK_IMAGE: str = "localstack/localstack:4.14.0"
+
+fn gateway_issue(draft: ServiceDraft, message: str, suggestion: str) -> Issue { env_key_issue(draft.name, "GATEWAY_LISTEN", message, suggestion) }
+
+fn localstack_dns_port(draft: ServiceDraft) -> std.Result<u64, Issue> {
+    let .Some(raw) = draft.config.environment.lookup("DNS_PORT") else { return .Ok(53) }
+    let .Some(port) = parse_port_text(.Some(raw)) else {
+        return .Err(env_key_issue(draft.name, "DNS_PORT", "DNS_PORT requires a literal TCP port number from 1 to 65535.",
+            "Set DNS_PORT to a single integer from 1 to 65535, or omit it to use 53."))
+    }
+    .Ok(port)
+}
+
+// The ports the gateway listens on. One of them is the planned port and none is the DNS server's.
+fn localstack_gateway_ports(draft: ServiceDraft, planned: u64) -> std.Result<Vec<u64>, Issue> {
+    let dns_port = localstack_dns_port(draft)?
+    let reserved: Vec<(u64, str)> = if draft.config.environment.lookup("DNS_ADDRESS") == .Some(json_str("0")) { [] } else { [(dns_port, "DNS server")] }
+    refuse(assert_port_reservation(draft.name, planned, "LocalStack", reserved))?
+    let .Some(raw) = draft.config.environment.lookup("GATEWAY_LISTEN") else { return .Ok([planned]) }
+    let ports: Vec<u64> = []
+    for entry in (raw_string(raw) ?? "").split(",") {
+        let .Some((_, port)) = parse_wildcard_bind(json_str(entry.trim())) else {
+            return .Err(gateway_issue(draft, "GATEWAY_LISTEN requires literal text with a wildcard bind address and a TCP port from 1 to 65535.",
+                "Use :port, 0.0.0.0:port, or [::]:port for app-network reachability, or manage the listener explicitly with a Compose service."))
+        }
+        if ports.contains(port) {
+            return .Err(gateway_issue(draft, "GATEWAY_LISTEN contains duplicate or conflicting listener ports.", "Use one wildcard bind per TCP port in GATEWAY_LISTEN."))
+        }
+        if !reserved.is_empty() && port == dns_port {
+            return .Err(gateway_issue(draft, "LocalStack listens on port ${port}, which LocalStack reserves for its DNS server.",
+                "Choose another gateway port, move DNS_PORT, or set DNS_ADDRESS to 0 to disable the DNS server."))
+        }
+        ports.push(port)
+    }
+    if !ports.contains(planned) {
+        return .Err(gateway_issue(draft, "GATEWAY_LISTEN must contain exactly one listener on the planned port ${planned}.",
+            "Add 0.0.0.0:${planned} to GATEWAY_LISTEN or set port: to one of its listener ports."))
+    }
+    .Ok(ports)
+}
+
+fn apply_localstack_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let port = draft_port_number(draft, 4566)
+    env_default(mut draft, "GATEWAY_LISTEN", "0.0.0.0:${port}")
+    env_default(mut draft, "PERSISTENCE", "1")
+    add_service_volume(mut draft, ctx.data_slug, "localstack-data", "/var/lib/localstack")
+    draft.healthcheck = .Some(command_healthcheck(["sh", "-c", "curl -sf http://localhost:${port}/_localstack/health"], 30.0, 10.0, 5.0, 5))
+    apply_tool_process(mut draft, LOCALSTACK_IMAGE)
+}
+
+fn resolve_localstack(_ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let port = resolve_tool(mut draft, 4566)?
+    add_http_endpoint(mut draft, port)
+    for other in localstack_gateway_ports(draft, port_number(port))? {
+        if other != port_number(port) { add_endpoint(mut draft, EndpointSpec { protocol: "http", port: port_value(other), name: "gateway-${other}", primary: false }) }
+    }
+    add_tooling_task(mut draft, ToolingTaskSpec { name: "awslocal", cmd_string: .Some("awslocal"), description: "", wrapper: true })
+    draft.features.push(feature_spec("service-lando.localstack", 600, apply_localstack_feature))
+    .Ok(())
+}
+
+fn localstack_claims() -> Vec<str> { [] }
+
+pub fn localstack_family() -> Family { Family { id: "localstack", base: "lando", claims: localstack_claims, resolve: resolve_localstack } }

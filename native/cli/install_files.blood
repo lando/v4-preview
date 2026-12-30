@@ -10,7 +10,7 @@ priv struct InstalledFile { path: str, builds: Vec<InstalledBuild> }
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
-priv struct InstalledProfile { path: str, blockSha256: str }
+struct InstalledProfile { path: str, blockSha256: str }
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
@@ -21,15 +21,18 @@ priv struct InstallData { executable: InstalledFile, shellProfiles: Vec<Installe
 priv struct InstallRecord { version: u64, data: InstallData }
 
 @derive(Copy)
-priv enum InstallProblem { Invalid, Changed, Cleanup, Restore }
+enum InstallProblem {
+    Invalid, InvalidJson, Schema, Version, RecordType, UnsafeRecord,
+    Name, NotRegular, Size, Digest, Denied, Changed, Cleanup, Restore
+}
 
-priv struct InstallProof {
+struct InstallProof {
     record: std.sys.Stat
     data: InstallData
     binary: Option<std.sys.Stat>
 }
 
-priv fn install_stat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { InstallProblem } {
+fn install_stat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { InstallProblem } {
     match try std.sys.Fs.lstat(path) {
         .Ok(st) => .Some(st),
         .Err(e) => if e.kind is .NotFound { .None } else { fail .Invalid },
@@ -41,7 +44,7 @@ priv fn same_install_file(a: std.sys.Stat, b: std.sys.Stat) -> bool {
         a.inode_hi == b.inode_hi && a.len == b.len && a.modified.ns == b.modified.ns
 }
 
-priv fn install_digest(text: str) -> bool {
+fn install_digest(text: str) -> bool {
     text.len() == 64 && std.enc.is_lower_hex(text)
 }
 
@@ -55,13 +58,16 @@ priv fn check_install_path(path: str) needs { std.sys.Fs, state.StateHost } fail
 
 priv fn verify_install_file(path: str, expected: std.sys.Stat, builds: Vec<InstalledBuild>) -> str
     needs { std.sys.Fs, fetch.Native } fails { InstallProblem } {
-    if expected.kind != .File { fail .Changed }
+    if expected.kind != .File { fail .NotRegular }
     let candidates = Vec.new<str>()
     for build in builds {
         if build.size == expected.len { candidates.push(build.sha256.clone()) }
     }
-    if candidates.is_empty() { fail .Changed }
-    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail .Changed
+    if candidates.is_empty() { fail .Size }
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch {
+        std.sys.IoError { kind: .Denied, .. } => fail .Denied,
+        _ => fail .Changed,
+    }
     defer std.sys.Fs.close_quiet(move fd)
     let before = std.sys.Fs.stat_fd(fd) ?? fail .Changed
     if !same_install_file(before, expected) { fail .Changed }
@@ -79,38 +85,83 @@ priv fn verify_install_file(path: str, expected: std.sys.Stat, builds: Vec<Insta
     let after = std.sys.Fs.stat_fd(fd) ?? fail .Changed
     let digest = fetch.sha256_finish(mut hash) ?? fail .Changed
     if !same_install_file(before, after) || before.changed.ns != after.changed.ns ||
-        !candidates.contains(digest) { fail .Changed }
+        !same_install_file(after, std.sys.Fs.lstat(path) ?? fail .Changed) { fail .Changed }
+    if !candidates.contains(digest) { fail .Digest }
     digest
 }
 
-priv fn inspect_install(file: str) -> Option<InstallProof> needs { std.sys.Fs, fetch.Native, state.StateHost } fails { InstallProblem } {
+struct RecordedInstall { record: std.sys.Stat, data: InstallData }
+
+fn read_install(file: str) -> Option<RecordedInstall> needs { std.sys.Fs, state.StateHost } fails { InstallProblem } {
     let .Some(record) = install_stat(file)? else { return .None }
     check_install_path(file)?
-    if record.kind != .File || record.nlink != 1 || (record.mode & 0o022) != 0 { fail .Invalid }
+    if record.kind != .File { fail .RecordType }
+    if record.nlink != 1 || (record.mode & 0o022) != 0 { fail .UnsafeRecord }
     let fd = std.sys.Fs.open(file, .ReadNonBlockNoFollow) ?? fail .Invalid
     defer std.sys.Fs.close_quiet(move fd)
     if state.StateHost.fd_owner(std.os.Fd.borrow(fd).raw_fd()) != 0 { fail .Invalid }
     let raw = std.sys.Fs.read_regular_bounded_fd(fd, 1_048_576) ?? fail .Invalid
     let observed = std.sys.Fs.stat_fd(fd) ?? fail .Invalid
     if !same_install_file(record, observed) || record.changed.ns != observed.changed.ns { fail .Invalid }
-    let frame = std.json.decode_bytes<InstallRecord>(raw.view_of()) ?? fail .Invalid
+    let doc = std.json.Value.parse_bytes(raw.view_of()) ?? fail .InvalidJson
+    if (try doc.get("version")) is .Ok(version) && version.as_u64() != .Some(1) { fail .Version }
+    let frame = std.json.decode_bytes<InstallRecord>(raw.view_of()) ?? fail .Schema
     let exe = frame.data.executable
-    if frame.version != 1 || exe.builds.is_empty() || exe.builds.len() > 3 { fail .Invalid }
+    if frame.version != 1 || exe.builds.is_empty() || exe.builds.len() > 3 ||
+        !std.path.is_abs_in(std.path.host_flavor(), exe.path) || exe.path.contains("\0") { fail .Schema }
     let seen = Set.new<str>()
     for build in exe.builds {
-        if build.version.is_empty() || !install_digest(build.sha256) || !seen.insert(build.sha256.clone()) { fail .Invalid }
+        if build.version.is_empty() || !install_digest(build.sha256) || !seen.insert(build.sha256.clone()) { fail .Schema }
     }
     for profile in frame.data.shellProfiles {
-        if !install_digest(profile.blockSha256) { fail .Invalid }
+        if !install_digest(profile.blockSha256) { fail .Schema }
     }
-    let name = std.path.file_name_in(std.path.host_flavor(), exe.path) ?? fail .Invalid
+    .Some(RecordedInstall { record, data: frame.data })
+}
+
+fn inspect_install(source: RecordedInstall) -> InstallProof needs { std.sys.Fs, fetch.Native, state.StateHost } fails { InstallProblem } {
+    let exe = source.data.executable
+    let name = std.path.file_name_in(std.path.host_flavor(), exe.path) ?? fail .Name
     if std.os.target() is .Windows {
-        if name.lower() != "lando.exe" { fail .Invalid }
-    } else if name != "lando" { fail .Invalid }
+        if name.lower() != "lando.exe" { fail .Name }
+    } else if name != "lando" { fail .Name }
     check_install_path(exe.path)?
     let binary = install_stat(exe.path)?
     if binary is .Some(st) { let _ = verify_install_file(exe.path, st, exe.builds)? }
-    .Some(InstallProof { record, data: frame.data, binary })
+    InstallProof { record: source.record, data: source.data.clone(), binary }
+}
+
+fn record_install_profile(file: str, profile: setup.ProfileReceipt) -> Result<(), setup.Failure>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let failure = setup.Failure.ShellProfile {
+        message: "Lando could not record ${profile.path} in its install record.",
+        remediation: "Fix the install record, then rerun `lando setup` or `lando shellenv` to finish PATH integration.",
+    }
+    let .Ok(existing) = try install_stat(file) else { return .Err(failure) }
+    if existing.is_none() { return .Ok(()) }
+    let .Ok(lock) = state.lock_acquire_simple(.Target { path: file.clone() },
+        state.LockOwner { token: "record-shell-profile-${std.sys.Process.pid()}", resource: "Lando install record" },
+        state.LockOptions { wait: .Operation }) else { return .Err(failure) }
+    defer lock.release()
+    let .Ok(current) = try read_install(file) else { return .Err(failure) }
+    let .Some(source) = current else { return .Ok(()) }
+    if (source.data.shellProfiles.any { item => item.path == profile.path && item.blockSha256 == profile.digest }) {
+        return .Ok(())
+    }
+    let profiles = Vec.new<InstalledProfile>()
+    for item in source.data.shellProfiles {
+        if item.path != profile.path { profiles.push(item.clone()) }
+    }
+    profiles.push(InstalledProfile { path: profile.path.clone(), blockSha256: profile.digest.clone() })
+    let updated = InstallRecord { version: 1, data: InstallData { executable: source.data.executable.clone(), shellProfiles: profiles } }
+    let parent = std.path.parent(file) ?? return .Err(failure)
+    let .Ok(dir) = state.own_dir(parent) else { return .Err(failure) }
+    let .Ok(after) = try std.sys.Fs.lstat(file) else { return .Err(failure) }
+    if !same_install_file(source.record, after) || source.record.changed.ns != after.changed.ns { return .Err(failure) }
+    match state.publish_file(dir, "record.json", std.bytes.of_str("${std.json.encode(updated)}\n"), .Some(0o600)) {
+        .Ok(_) => .Ok(()),
+        .Err(_) => .Err(failure),
+    }
 }
 
 priv fn workspace_digest(name: str) -> Option<str> {
@@ -181,7 +232,7 @@ priv fn retire_posix(file: str, proof: InstallProof, info: std.sys.Stat)
     fail .Cleanup
 }
 
-priv fn retire_install(file: str, proof: InstallProof)
+fn retire_install(file: str, proof: InstallProof)
     needs { std.sys.Fs, std.sys.Random, fetch.Native, state.StateHost } fails { InstallProblem } {
     let exe = proof.data.executable
     let path = exe.path

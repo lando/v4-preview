@@ -1,0 +1,133 @@
+namespace trust
+
+pub struct OperationCheck {
+    pub root: ProjectRoot
+    pub input: ProjectInput
+    pub operation: Operation
+    pub temporary: Vec<ProjectRecord> = []
+}
+
+pub enum OperationDecision {
+    Allowed,
+    Script(ScriptSnapshot),
+    Refused(Refusal),
+}
+
+fn unreviewable_refusal(root: ProjectRoot, all: Vec<DiscoveredApproval>) -> Option<Refusal> {
+    let failed: Vec<ApprovalItem> = []
+    for row in all {
+        if row is .Unreviewable { item, reason } {
+            let entry = item.clone()
+            entry.detail.push(reason.clone())
+            failed.push(entry)
+        }
+    }
+    if failed.is_empty() { return .None }
+    .Some(project_refusal(root.path(), failed,
+        "Native Lando can't approve the listed host access.",
+        "Use the reference Lando CLI to review these settings."))
+}
+
+fn checked_snapshot(facts: ObservedFacts, relative: str) -> OperationDecision {
+    for entry in facts.scripts {
+        if entry is .Ready(snapshot) && snapshot.relative == relative { return .Script(snapshot.clone()) }
+    }
+    .Refused(project_refusal(facts.root.path(), [ApprovalItem {
+            kind: "script", file: std.path.join(facts.root.path(), ".lando/scripts/$relative"),
+        }], "Lando could not verify the reviewed project script.", "Review the script and run `lando app:trust` again."))
+}
+
+pub fn discovered_request(facts: ObservedFacts, entries: Vec<DiscoveredApproval>, mode: ProjectMode)
+    -> Result<ProjectRequest, Refusal> {
+    if unreviewable_refusal(facts.root, entries) is .Some(refused) { return .Err(refused) }
+    let grants: Vec<ProjectGrant> = []
+    for entry in entries {
+        if entry is .Grant(grant) { grants.push(grant.clone()) }
+    }
+    .Ok(ProjectRequest { root: facts.root.clone(), grants, mode })
+}
+
+fn load_path(path: Vec<landofile.PathPart>) -> Vec<state.Json> {
+    path.map { part =>
+        match part {
+            .Key(key) => state.Json.Str(key.clone()),
+            .Index(index) => state.Json.Num(std.text.show(index)),
+        }
+    }
+}
+
+pub fn load_refusal(root: ProjectRoot, file: str, outcome: landofile.Outcome) -> Refusal {
+    let items: Vec<ApprovalItem> = []
+    let what = "the current Landofile"
+    let remediation = "Check the reported Landofile setting, then run the command again."
+    match outcome {
+        .Invalid { issues } => for issue in issues {
+            let kind = if issue.tag == "LandofileTypeScriptUnsupportedError" { "typescript" } else { "plan-exposure" }
+            let path = load_path(issue.path)
+            if kind == "typescript" {
+                what = "the executable TypeScript Landofile"
+                remediation = "Use the reference Lando CLI to review executable TypeScript."
+            } else if !path.is_empty() { what = "`${landofile.format_path(issue.path)}`" }
+            items.push(ApprovalItem { kind: kind.clone(), file: issue.file.clone(), path,
+                detail: if kind == "typescript" { [issue.message.clone()] } else { [] } })
+        },
+        .Blocked { gaps } => for gap in gaps {
+            match gap {
+                .RemoteInclude { site, .. } => {
+                    what = "the remote include at `${landofile.format_path(site)}`"
+                    remediation = "Use the reference Lando CLI to review remote includes."
+                    items.push(ApprovalItem { kind: "git-credentials", file: file.clone(), path: load_path(site),
+                        detail: ["Native Lando cannot verify this remote include."] })
+                },
+                .ScriptLandofile { file: script, .. } => {
+                    what = "the executable TypeScript Landofile"
+                    remediation = "Use the reference Lando CLI to review executable TypeScript."
+                    items.push(ApprovalItem { kind: "typescript", file: script.clone(),
+                        detail: ["Native Lando cannot verify this executable Landofile."] })
+                },
+                .HostEnvironment { name, path, origin } =>
+                    items.push(ApprovalItem { kind: "environment", file: origin.file.clone(),
+                        path: load_path(path), detail: ["Read $name from your environment"] }),
+                .ProjectApproval { .. } | .Unreadable { .. } | .WholeFileTemplate { .. } |
+                .Unsupported { .. } | .PendingSite { .. } => items.push(ApprovalItem { kind: "plan-exposure", file: file.clone() }),
+            }
+        },
+        .Ready(_) => {},
+    }
+    if items.is_empty() { items.push(ApprovalItem { kind: "plan-exposure", file: file.clone() }) }
+    project_refusal(root.path(), items, "Native Lando could not verify $what, so it approved nothing.", remediation)
+}
+
+// A caller consumes a script snapshot rather than reopening its original path.
+pub fn check_operation(paths: state.Paths, check: OperationCheck) -> OperationDecision
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let root = check.root.path()
+    if !root_is_current(check.root) { return .Refused(root_changed(root)) }
+    let load = landofile.load(.OnDisk { root: root.clone() })
+    let .Ready(current) = load.outcome else {
+        return .Refused(load_refusal(check.root, check.input.document.entry_file, load.outcome))
+    }
+    let current_input = ProjectInput { document: current.clone(), plan: check.input.plan.clone() }
+    if tree(check.input) != tree(current_input) {
+        return .Refused(changed(root, [ApprovalItem { kind: "plan-exposure", file: current_input.document.entry_file.clone() }]))
+    }
+    let facts = match observe_project(check.root, current_input) {
+        .Ok(facts) => facts,
+        .Err(refusal) => return .Refused(refusal),
+    }
+    let entries = discover_project(current_input, facts, check.operation)
+    let request = match discovered_request(facts, entries, .Check) {
+        .Ok(value) => value,
+        .Err(refused) => return .Refused(refused),
+    }
+    request.temporary = check.temporary.clone()
+    match check_project(paths, request) {
+        .Allowed => match check.operation {
+            .Script { relative } => checked_snapshot(facts, relative),
+            .Review | .Activation { .. } | .Event { .. } | .Tool { .. } => .Allowed,
+        },
+        .Refused(refusal) => .Refused(refusal),
+        .Needs(.Project(intent)) => .Refused(changed(root, intent.items)),
+        .Needs(.Plugin(_)) => .Refused(.WrongRecordKind),
+    }
+}

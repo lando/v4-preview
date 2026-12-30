@@ -1,0 +1,129 @@
+namespace trust
+
+pub enum Operation {
+    Review,
+    Activation { events: Vec<str> },
+    Event { name: str },
+    Tool { name: str },
+    Script { relative: str },
+}
+
+pub enum DiscoveredApproval {
+    Grant(ProjectGrant),
+    Unreviewable { item: ApprovalItem, reason: str },
+}
+
+fn tree(input: ProjectInput) -> Option<state.Json> {
+    state.parse_json(input.document.document.encode())
+}
+
+fn key_path(parts: Vec<str>) -> Vec<state.Json> {
+    parts.map { part => state.Json.Str(part.clone()) }
+}
+
+fn item_at(input: ProjectInput, kind: str, path: Vec<state.Json>) -> ApprovalItem {
+    for entry in input.document.origins.entries {
+        let origin_path = entry.path.map { part =>
+            match part {
+                .Key(name) => state.Json.Str(name.clone()),
+                .Index(i) => state.Json.Num(std.text.show(i)),
+            }
+        }
+        if origin_path == path {
+            let authored = entry.value.authored_path.map { part =>
+                match part {
+                    .Key(name) => state.Json.Str(name.clone()),
+                    .Index(i) => state.Json.Num(std.text.show(i)),
+                }
+            }
+            return ApprovalItem {
+                kind: kind.clone(), file: entry.value.file.clone(), path: authored,
+            }
+        }
+    }
+    ApprovalItem { kind: kind.clone(), file: input.document.entry_file.clone(), path: path.clone() }
+}
+
+fn unreviewable(item: ApprovalItem, reason: str) -> DiscoveredApproval {
+    .Unreviewable { item: item.clone(), reason: reason.clone() }
+}
+
+fn under(path: Vec<state.Json>, prefix: Vec<state.Json>) -> bool {
+    path.len() >= prefix.len() && path.slice(0, prefix.len()) == prefix
+}
+
+fn unsettled(input: ProjectInput, root: Vec<state.Json>) -> bool {
+    for site in input.document.pending {
+        let path = site.destination.map { part =>
+            match part {
+                .Key(name) => state.Json.Str(name.clone()),
+                .Index(i) => state.Json.Num(std.text.show(i)),
+            }
+        }
+        if under(path, root) { return true }
+    }
+    false
+}
+
+fn templated(value: str) -> bool { value.contains(r#"{{"#) || value.contains(r#"${"#) }
+
+fn select_script(operation: Operation, relative: str) -> bool {
+    match operation {
+        .Review => true,
+        .Script { relative: path } => path == relative,
+        .Activation { .. } | .Event { .. } | .Tool { .. } => false,
+    }
+}
+
+fn script_approvals(facts: ObservedFacts, operation: Operation) -> Vec<DiscoveredApproval> {
+    let out: Vec<DiscoveredApproval> = []
+    if facts.script_inventory_failure is .Some(path) {
+        out.push(unreviewable(ApprovalItem { kind: "script", file: path.clone() }, "Could not safely inspect the project scripts directory."))
+    }
+    for item in facts.scripts {
+        match item {
+            .Ready(script) => if select_script(operation, script.relative) {
+                let file = std.path.join(facts.root.path(), ".lando/scripts/${script.relative}")
+                let name = script_name(script.relative)
+                let action = if name.is_empty() { "Run this script" } else { "Run this script when you use `lando $name`" }
+                out.push(.Grant(script_grant(script.relative, script.physical, script.bytes,
+                    ApprovalItem { kind: "script", file, detail: [action, "  A change to it asks again."] })))
+            },
+            .Unreviewable { relative, file, reason } => if select_script(operation, relative) {
+                out.push(unreviewable(ApprovalItem { kind: "script", file: file.clone() }, reason))
+            },
+        }
+    }
+    if operation is .Script { relative } && out.is_empty() {
+        out.push(unreviewable(ApprovalItem { kind: "script", file: std.path.join(facts.root.path(), ".lando/scripts/$relative") },
+            "The requested project script was not observed."))
+    }
+    out
+}
+
+pub fn discover_project(input: ProjectInput, facts: ObservedFacts, operation: Operation) -> Vec<DiscoveredApproval> {
+    if input.document.root != facts.root.path() || input.plan.root != facts.root.path() {
+        return [unreviewable(item_at(input, "project-root", []), "The document, plan, and observations belong to different roots.")]
+    }
+    let source = tree(input) ?? return [unreviewable(item_at(input, "plan-exposure", []), "Could not inspect the project document.")]
+    let out: Vec<DiscoveredApproval> = []
+    if !(operation is .Script { .. }) {
+        collect_exposures(input, source, facts, mut out)
+    }
+    if operation is .Review || operation is .Script { .. } {
+        for item in script_approvals(facts, operation) { out.push(item.clone()) }
+    }
+    collect_code(input, source, facts, operation, mut out)
+    out.map { found => only_if_shown(found) }
+}
+
+// Consent covers only what the user was shown. An item without a description
+// would let one approval cover a command nobody saw.
+fn only_if_shown(found: DiscoveredApproval) -> DiscoveredApproval {
+    match found {
+        .Grant(grant) => if grant.item.detail.is_empty() {
+            unreviewable(grant.item, "Native Lando cannot show what this would do yet, so it cannot ask you to approve it.")
+        } else { found.clone() },
+        .Unreviewable { .. } => found.clone(),
+    }
+}

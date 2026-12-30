@@ -72,6 +72,7 @@ struct ContainerState {
     Status: str = ""
     Running: bool = false
     ExitCode: i64 = 0
+    OOMKilled: bool = false
     Health: Option<ContainerHealth> = .None
     StartedAt: Option<str> = .None
     FinishedAt: Option<str> = .None
@@ -80,6 +81,28 @@ struct ContainerState {
 @derive(std.Json)
 struct ContainerHealth {
     Status: str = ""
+    Log: Option<Vec<ContainerHealthCheck>> = .None
+}
+
+@derive(std.Json)
+struct ContainerHealthCheck {
+    Start: str = ""
+    End: str = ""
+}
+
+@derive(std.Json)
+struct ContainerMount {
+    Type: str = ""
+    Name: Option<str> = .None
+    Source: Option<str> = .None
+    Destination: str = ""
+    RW: Option<bool> = .None
+}
+
+@derive(std.Json)
+struct ContainerPort {
+    HostIp: str = ""
+    HostPort: str = ""
 }
 
 @derive(std.Json)
@@ -91,6 +114,7 @@ struct ContainerEndpoint {
 @derive(std.Json)
 struct ContainerNetworkSettings {
     Networks: Option<Map<str, ContainerEndpoint>> = .None
+    Ports: Option<Map<str, Option<Vec<ContainerPort>>>> = .None
 }
 
 @derive(std.Json)
@@ -100,11 +124,16 @@ struct ContainerInspect {
     State: Option<ContainerState> = .None
     Config: Option<ContainerConfig> = .None
     NetworkSettings: Option<ContainerNetworkSettings> = .None
+    Mounts: Option<Vec<ContainerMount>> = .None
+    RestartCount: Option<i64> = .None
 }
 
 @derive(std.Json)
 struct ContainerConfig {
     Labels: Option<Map<str, str>> = .None
+    Image: str = ""
+    StopSignal: Option<std.json.Value> = .None
+    StopTimeout: Option<i64> = .None
 }
 
 @derive(std.Json)
@@ -288,8 +317,17 @@ pub struct ApplyReport {
     pub started: Vec<str>,
 }
 
+// How each existing container was brought down. A container that was not running
+// has no elapsed time, because no stop request was sent.
+pub struct StopReceipt {
+    pub service: str,
+    pub container_id: str,
+    pub elapsed_ms: Option<u64> = .None,
+}
+
 pub struct StopReport {
     pub stopped: Vec<str>,
+    pub receipts: Vec<StopReceipt> = [],
 }
 
 fn is_cancel_failure(error: Failure) -> bool {
@@ -299,7 +337,7 @@ fn is_cancel_failure(error: Failure) -> bool {
     }
 }
 
-fn rollback_created(client: Client, ids: Vec<str>) needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+fn rollback_created(client: Client, ids: Vec<str>) needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } {
     let control = engineapi.Control { cancel_fd: -1, deadline_ms: 8000 }
     for id in ids {
         match try remove_container_by_id(client, id.clone(), control) {
@@ -378,7 +416,7 @@ fn create_container(client: Client, plan: plan.AppPlanBase, service: plan.Servic
         content_type: "application/x-tar",
         control,
     }
-    match try engineapi.request_upload(endpoint(client.runtime), req,
+    match try engineapi.request_upload(mutation_endpoint(client)?, req,
         { i => if i == 0 { .Some(archive.clone()) } else { .None } }, .Some(archive_len)) {
         .Ok(archived) => if archived.status != 200 {
             fail Failure.Http { operation: "container.environment", status: archived.status }
@@ -389,14 +427,14 @@ fn create_container(client: Client, plan: plan.AppPlanBase, service: plan.Servic
 }
 
 fn start_container(client: Client, reference: str, control: engineapi.Control)
-    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let response = post_empty(client, engineapi.path_with_query(engineapi.build_path(["containers", reference.clone(), "start"]), []), control, "container.start")?
     if response.status == 204 || response.status == 304 || response.status == 200 { return }
     fail Failure.Http { operation: "container.start", status: response.status }
 }
 
 fn remove_container_by_id(client: Client, id: str, control: engineapi.Control)
-    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let response = delete(client, engineapi.path_with_query(engineapi.build_path(["containers", id.clone()]), [("force", "true"), ("v", "true")]), control, "container.remove")?
     if response.status == 200 || response.status == 204 || response.status == 404 { return }
     fail Failure.Http { operation: "container.remove", status: response.status }
@@ -634,7 +672,7 @@ fn append_frames(mut mux: engineapi.Multiplexer, chunk: [u8],
 fn exec_argv(client: Client, container: str, argv: Vec<str>, user: Option<str>,
     workdir: Option<str>, env: Vec<(str, str)>, control: engineapi.Control, stdin_bytes: Vec<u8>,
     tty: bool)
-    -> (str, i64, str) needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    -> (str, i64, str) needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
     let has_stdin = !stdin_bytes.is_empty()
     let parts = Vec.new<(str, str)>()
     parts.push(("AttachStdout", "true"))
@@ -676,7 +714,7 @@ fn exec_argv(client: Client, container: str, argv: Vec<str>, user: Option<str>,
             upgrade: true,
             control,
         }
-        let duplex = match try engineapi.open_duplex(endpoint(client.runtime), req) {
+        let duplex = match try engineapi.open_duplex(mutation_endpoint(client)?, req) {
             .Ok(value) => value,
             .Err(reason) => fail transport("exec.start", reason),
         }
@@ -736,7 +774,7 @@ fn exec_argv(client: Client, container: str, argv: Vec<str>, user: Option<str>,
             content_type: "application/json",
             control,
         }
-        let stream = match try engineapi.open_stream(endpoint(client.runtime), req) {
+        let stream = match try engineapi.open_stream(mutation_endpoint(client)?, req) {
             .Ok(value) => value,
             .Err(reason) => fail transport("exec.start", reason),
         }
@@ -1126,15 +1164,16 @@ fn service_health_completes(plan: plan.AppPlanBase, service_name: str) -> bool {
 }
 
 fn stop_container(client: Client, reference: str, control: engineapi.Control)
-    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let response = post_empty(client, engineapi.path_with_query(engineapi.build_path(["containers", reference.clone(), "stop"]), []), control, "container.stop")?
     if response.status == 204 || response.status == 304 || response.status == 200 || response.status == 404 { return }
     fail Failure.Http { operation: "container.stop", status: response.status }
 }
 
 fn stop_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
-    -> StopReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> StopReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let stopped = Vec.new<str>()
+    let receipts = Vec.new<StopReceipt>()
     let order = service_order(plan)
     // Reverse dependency order for stop.
     let i = order.len()
@@ -1154,19 +1193,25 @@ fn stop_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
                     .Some(state) => state.Running,
                     .None => false,
                 }
+                let elapsed_ms: Option<u64> = .None
                 if running {
+                    let asked = std.perf.now_ns()
                     stop_container(client, owned_container_id(owned), control)?
+                    elapsed_ms = .Some((std.perf.now_ns() - asked) / 1000000)
                     stopped.push(service.name.clone())
                 }
+                receipts.push(StopReceipt {
+                    service: service.name.clone(), container_id: owned_container_id(owned), elapsed_ms,
+                })
             },
             .None => {},
         }
     }
-    StopReport { stopped }
+    StopReport { stopped, receipts }
 }
 
 pub fn verify_applied(engine: CheckedEngine, locked: state.AppMutation, record: plan.AppliedAppPlan, token: CancelToken)
-    -> VerifiedAppliedTarget needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> VerifiedAppliedTarget needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let _client = engine_client(engine, token)?
     let plan = record.topology()
     require_locked_app(locked, plan)?
@@ -1182,7 +1227,7 @@ fn verify_record_placement(engine: CheckedEngine, record: plan.AppliedAppPlan) f
 }
 
 pub fn stop(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAppliedTarget, token: CancelToken)
-    -> StopReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> StopReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let client = engine_client(engine, token)?
     let plan = verified_plan(target)
     require_locked_app(locked, plan)?

@@ -1,0 +1,249 @@
+namespace setup
+
+const PROFILE_BEGIN: str = "# >>> LANDO4 shellenv >>>"
+const PROFILE_END: str = "# <<< LANDO4 shellenv <<<"
+
+@derive(Copy, Eq)
+pub enum ProfileSyntax { Posix, Fish, Csh }
+
+pub struct ShellProfile {
+    pub path: str,
+    pub syntax: ProfileSyntax,
+}
+
+pub fn ProfileSyntax.name(syntax: ProfileSyntax) -> str {
+    match syntax { .Posix => "posix", .Fish => "fish", .Csh => "csh" }
+}
+
+pub fn shell_profile(env: state.Env) -> Option<ShellProfile> needs { std.sys.Fs } {
+    let shell = std.path.file_name(env.get("SHELL") ?? "") ?? ""
+    let syntax: ProfileSyntax = match shell { "fish" => .Fish, "csh" | "tcsh" => .Csh, _ => .Posix }
+    if env.get("LANDO_SHELL_PROFILE") is .Some(path) && !path.is_empty() {
+        let name = std.path.file_name(path) ?? ""
+        let syntax: ProfileSyntax = if name.ends_with(".fish") { .Fish }
+            else if name == ".cshrc" || name == ".tcshrc" || name == ".login" ||
+                name.starts_with(".cshrc.") || name.starts_with(".tcshrc.") || name.starts_with(".login.") { .Csh }
+            else { .Posix }
+        return .Some(ShellProfile { path, syntax })
+    }
+    let .Some(home) = env.get("HOME") else { return .None }
+    let ksh = env.get("ENV") ?? ""
+    let unsafe_in_ksh_path: Vec<str> = ["$", "`", "\\", "~", "\0", "\r", "\n"]
+    let literal_ksh = ksh.starts_with("/") && !(unsafe_in_ksh_path.any { c => ksh.contains(c) })
+    let path = match shell {
+        "bash" => "$home/.bashrc",
+        "zsh" => "$home/.zshrc",
+        "fish" => {
+            let xdg = env.get("XDG_CONFIG_HOME") ?? ""
+            let conf = if xdg.is_empty() { "$home/.config" } else { xdg }
+            "$conf/fish/config.fish"
+        },
+        "ksh" | "ksh93" | "mksh" if literal_ksh => ksh,
+        "ksh" | "ksh93" => "$home/.kshrc",
+        "mksh" => "$home/.mkshrc",
+        "tcsh" => if path_exists("$home/.tcshrc") { "$home/.tcshrc" } else { "$home/.cshrc" },
+        "csh" => "$home/.cshrc",
+        _ => "$home/.profile",
+    }
+    .Some(ShellProfile { path, syntax })
+}
+
+pub fn quote_profile_value(syntax: ProfileSyntax, value: str) -> str {
+    match syntax {
+        .Posix => value.replace("'", "'\"'\"'"),
+        .Fish => value.replace("\\", "\\\\").replace("'", "\\'"),
+        .Csh => value.replace("'", "'\\''").replace("!", "\\!").replace("\n", "\\\n"),
+    }
+}
+
+fn block_assignment(body: str) -> Option<(str, ProfileSyntax)> {
+    let found: Option<(str, ProfileSyntax)> = .None
+    for line in body.split("\n") {
+        let part = std.text.strip_suffix(line, "\r") ?? line.clone()
+        let posix: Option<str> = try std.text.strip_prefix(part, "export LANDO_USER_DATA_ROOT=")
+        let fish: Option<str> = try std.text.strip_prefix(part, "set -gx LANDO_USER_DATA_ROOT ")
+        let csh: Option<str> = try std.text.strip_prefix(part, "setenv LANDO_USER_DATA_ROOT ")
+        let assignment: Option<(str, ProfileSyntax)> = if posix is .Some(literal) { .Some((literal, .Posix)) }
+            else if fish is .Some(literal) { .Some((literal, .Fish)) }
+            else if csh is .Some(literal) { .Some((std.text.strip_suffix(literal, ";") ?? return .None, .Csh)) }
+            else { .None }
+        if assignment is .Some((literal, syntax)) {
+            if found.is_some() || literal.len() < 2 || !literal.starts_with("'") || !literal.ends_with("'") { return .None }
+            let text = literal[1..literal.len() - 1].clone()
+            let root = match syntax {
+                .Posix => text.replace("'\"'\"'", "'"),
+                .Fish => text.replace("\\'", "'").replace("\\\\", "\\"),
+                .Csh => text.replace("'\\''", "'").replace("\\!", "!"),
+            }
+            if root.is_empty() || root.contains("\0") || quote_profile_value(syntax, root) != text { return .None }
+            found = .Some((root, syntax))
+        }
+    }
+    found
+}
+
+@derive(Copy, Eq)
+pub enum ProfileOutcome { Appended, Refreshed, Present, Malformed, Unrecognized, Foreign, OtherSyntax }
+
+pub struct ProfileReceipt { pub path: str, pub digest: str }
+
+pub struct ProfileInstall {
+    pub outcome: ProfileOutcome,
+    pub receipt: Option<ProfileReceipt>,
+}
+
+enum ProfileEdit {
+    Append,
+    Replace(str),
+    Unchanged(ProfileOutcome),
+}
+
+fn same_profile_root(left: str, right: str) -> bool needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat(left)) is .Ok(a) && (try std.sys.Fs.stat(right)) is .Ok(b) {
+        return a.dev == b.dev && a.inode == b.inode && a.inode_hi == b.inode_hi
+    }
+    std.path.normalize(left) == std.path.normalize(right)
+}
+
+fn rewrite_profile(text: str, block: str, syntax: ProfileSyntax, root: str) -> ProfileEdit needs { std.sys.Fs } {
+    let result = ""
+    let offset = 0u64
+    let copied = 0u64
+    let opened: Option<u64> = .None
+    let found = false
+    let manual = false
+    let owned = false
+    let mismatch = false
+    for line in text.split("\n") {
+        let head = offset
+        let end = head + line.len()
+        offset = if end < text.len() { end + 1 } else { end }
+        let marker = std.text.strip_suffix(line, "\r") ?? line.clone()
+        if marker == PROFILE_BEGIN {
+            if opened.is_some() { return .Unchanged(.Malformed) }
+            opened = .Some(offset)
+            continue
+        }
+        if marker != PROFILE_END { continue }
+        let .Some(body_start) = opened else { return .Unchanged(.Malformed) }
+        opened = .None
+        found = true
+        match block_assignment(text[body_start..head]) {
+            .Some((owner, existing)) => {
+                if !same_profile_root(owner, root) { continue }
+                if existing != syntax { mismatch = true }
+                let begin = body_start - PROFILE_BEGIN.len() - (if text[body_start-2..body_start] == "\r\n" { 2 } else { 1 })
+                result.push(text[copied..begin])
+                if !owned {
+                    result.push(block)
+                    if offset > end { result.push(if line.ends_with("\r") { "\r\n" } else { "\n" }) }
+                }
+                owned = true
+                copied = offset
+            },
+            .None => { manual = true },
+        }
+    }
+    if opened.is_some() { return .Unchanged(.Malformed) }
+    if mismatch { return .Unchanged(.OtherSyntax) }
+    if !found { return .Append }
+    if !owned { return .Unchanged(if manual { .Unrecognized } else { .Foreign }) }
+    result.push(text[copied..])
+    if result == text { .Unchanged(.Present) } else { .Replace(result) }
+}
+
+fn profile_failure(path: str) -> Failure {
+    .ShellProfile {
+        message: "Could not safely write the Lando PATH block to $path.",
+        remediation: "Make the profile writable by your user, or set LANDO_SHELL_PROFILE to a file you own. Lando never edits your profile as root.",
+    }
+}
+
+fn same_profile_file(a: std.sys.Stat, b: std.sys.Stat) -> bool {
+    a.kind is .File && b.kind is .File && a.dev == b.dev && a.inode == b.inode && a.inode_hi == b.inode_hi
+}
+
+fn absolute_profile_path(path: str) -> Result<str, Failure> needs { std.sys.Fs } {
+    if path.starts_with("/") { return .Ok(std.path.normalize(path)) }
+    let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return .Err(profile_failure(path)) }
+    .Ok(std.path.join(cwd, path))
+}
+
+fn append_profile(path: str, text: str, how: std.sys.OpenHow) -> Result<ProfileOutcome, Failure>
+    needs { std.sys.Fs, state.StateHost } {
+    let .Ok(parent) = try std.path.parent(path) else { return .Err(profile_failure(path)) }
+    if (try std.sys.Fs.make_dir_all(parent)).is_err() { return .Err(profile_failure(path)) }
+    let .Ok(fd) = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), how, 438) else {
+        return .Err(profile_failure(path))
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    if state.StateHost.fd_owner(std.os.Fd.borrow(fd).raw_fd()) != 0 { return .Err(profile_failure(path)) }
+    let .Ok(info) = try std.sys.Fs.stat_fd(fd) else { return .Err(profile_failure(path)) }
+    let .Ok(named) = try std.sys.Fs.lstat(path) else { return .Err(profile_failure(path)) }
+    if !same_profile_file(info, named) || (try std.sys.Fs.write_all(fd, std.bytes.of_str(text))).is_err() {
+        return .Err(profile_failure(path))
+    }
+    .Ok(.Appended)
+}
+
+fn replace_profile(path: str, expected: str, next: str) -> Result<ProfileOutcome, Failure>
+    needs { std.sys.Fs, std.os.Libc, state.StateHost } {
+    let .Ok(fd) = try std.sys.Fs.open(path, .WriteOnlyNoFollow) else { return .Err(profile_failure(path)) }
+    defer std.sys.Fs.close_quiet(move fd)
+    let .Ok(info) = try std.sys.Fs.stat_fd(fd) else { return .Err(profile_failure(path)) }
+    if state.StateHost.fd_owner(std.os.Fd.borrow(fd).raw_fd()) != 0 || !(info.kind is .File) {
+        return .Err(profile_failure(path))
+    }
+    let .Ok(stage) = try std.sys.AtomicFile.create(path, info.mode.to_u32() & 511) else {
+        return .Err(profile_failure(path))
+    }
+    if (try std.os.fchmod(stage.borrow_fd().raw_fd(), info.mode.to_u32() & 511)).is_err() ||
+        (try stage.write_all(std.bytes.of_str(next))).is_err() ||
+        !((try std.sys.Fs.read_regular_bounded_nofollow(path, 8_388_608)) is .Ok(bytes) &&
+            bytes.view_of() == std.bytes.of_str(expected).view_of()) ||
+        !((try std.sys.Fs.lstat(path)) is .Ok(named) && same_profile_file(info, named)) {
+        stage.abort()
+        return .Err(profile_failure(path))
+    }
+    if (try stage.commit_durable(.Ordered)).is_err() { return .Err(profile_failure(path)) }
+    .Ok(.Refreshed)
+}
+
+pub fn install_shell_profile(profile: ShellProfile, body: str, data_root: str) -> Result<ProfileInstall, Failure>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, state.StateHost } {
+    let path = absolute_profile_path(profile.path)?
+    let lock = match state.lock_acquire_simple(.Target { path: path.clone() },
+        state.LockOwner { token: "lando-shell-profile-${std.sys.Process.pid()}", resource: "the shell profile" },
+        state.LockOptions { wait: .Operation }) {
+        .Ok(handle) => handle,
+        .Err(_) => return .Err(profile_failure(path)),
+    }
+    defer lock.release()
+    let block = "${PROFILE_BEGIN}\n$body\n${PROFILE_END}"
+    let outcome = install_profile_locked(path, block, profile.syntax, data_root)?
+    let receipt: Option<ProfileReceipt> = match outcome {
+        .Appended | .Refreshed | .Present => .Some(ProfileReceipt { path: path.clone(), digest: sha256_hex(std.bytes.of_str(block)) }),
+        .Malformed | .Unrecognized | .Foreign | .OtherSyntax => .None,
+    }
+    .Ok(ProfileInstall { outcome, receipt })
+}
+
+fn install_profile_locked(path: str, block: str, syntax: ProfileSyntax, data_root: str)
+    -> Result<ProfileOutcome, Failure> needs { std.sys.Fs, std.os.Libc, state.StateHost } {
+    let target = match try std.sys.Fs.resolve(path) {
+        .Ok(real) => real,
+        .Err(error) if error.kind is .NotFound => return append_profile(path, "\n$block\n", .CreateNew),
+        .Err(_) => return .Err(profile_failure(path)),
+    }
+    let bytes = match try std.sys.Fs.read_regular_bounded_nofollow(target, 8_388_608) {
+        .Ok(value) => value,
+        .Err(error) if error.kind is .NotFound => return append_profile(target, "\n$block\n", .CreateNew),
+        .Err(_) => return .Err(profile_failure(path)),
+    }
+    let .Ok(text) = try std.bytes.to_str(bytes) else { return .Err(profile_failure(path)) }
+    match rewrite_profile(text, block, syntax, data_root) {
+        .Append => append_profile(target, "\n$block\n", .Append),
+        .Replace(next) => replace_profile(target, text, next),
+        .Unchanged(outcome) => .Ok(outcome),
+    }
+}

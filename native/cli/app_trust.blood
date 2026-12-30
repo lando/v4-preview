@@ -1,0 +1,131 @@
+namespace lando
+
+@derive(Copy, Eq)
+enum TrustAction { Review, List, Revoke }
+
+priv fn trust_action(args: Vec<str>) -> Option<TrustAction> {
+    if args.is_empty() || args == ["--revoke=false"] { return .Some(.Review) }
+    if args == ["list"] { return .Some(.List) }
+    if args == ["revoke"] || args == ["--revoke"] || args == ["--revoke=true"] { return .Some(.Revoke) }
+    .None
+}
+
+priv fn planner_trust_refusal(document: landofile.LoadScoped, issue: planner.Issue) -> trust.Refusal {
+    let path = issue.path.map { segment => state.Json.Str(segment.clone()) }
+    let setting = if issue.path.is_empty() { "this Landofile" } else { "`${std.text.join(issue.path, ".")}`" }
+    let unsupported = issue.tag == "Unsupported"
+    .Project(trust.HostApprovalRequired {
+        app_root: document.root.clone(),
+        items: [trust.ApprovalItem { kind: "plan-exposure", file: document.entry_file.clone(), path }],
+        message: if unsupported { "Native Lando does not support $setting yet, so it approved nothing." } else { issue.message.clone() },
+        remediation: if unsupported { "Use the reference Lando CLI to review this setting." } else { issue.remediation.clone() },
+    })
+}
+
+priv fn review_input(paths: state.Paths, root: trust.ProjectRoot) -> Result<trust.ProjectInput, trust.Refusal>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
+    let path = root.path()
+    let file = std.path.join(path, ".lando.yml")
+    let outcome = landofile.load(.OnDisk { root: path.clone() }).outcome
+    let document = match outcome {
+        .Ready(document) => document.clone(),
+        .Blocked { .. } | .Invalid { .. } => return .Err(trust.load_refusal(root, file, outcome)),
+    }
+    let decoded = match planner.typed_document(document) {
+        .Ok(value) => value,
+        .Err(issue) => return .Err(planner_trust_refusal(document, issue)),
+    }
+    let .Ok(facts) = try ops.host_facts() else {
+        return .Err(.Project(trust.HostApprovalRequired {
+            app_root: path.clone(),
+            items: [trust.ApprovalItem { kind: "plan-exposure", file: document.entry_file.clone() }],
+            message: "Native Lando could not determine the host settings, so it approved nothing.",
+            remediation: "Check that Lando can read the current user and home directory.",
+        }))
+    }
+    let config = planner.PlanConfig {
+        data_root: paths.roots.user_data_root.clone(), data_name: decoded.name.clone(),
+        resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()), files: ops.project_files(path, decoded),
+    }
+    match planner.resolve_plan(document, facts, config) {
+        .Ok(admitted) => .Ok(trust.ProjectInput { document, plan: admitted.desired().to_owned() }),
+        .Err(issue) => .Err(planner_trust_refusal(document, issue)),
+    }
+}
+
+priv fn review_request(paths: state.Paths, root: trust.ProjectRoot, operation: trust.Operation, mode: trust.ProjectMode) -> Result<trust.ProjectRequest, trust.Refusal>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
+    let input = match review_input(paths, root) {
+        .Ok(input) => input,
+        .Err(error) => return .Err(error),
+    }
+    let facts = trust.observe_project(root, input)?
+    trust.discovered_request(facts, trust.discover_project(input, facts, operation), mode)
+}
+
+priv fn review_host(paths: state.Paths, root: trust.ProjectRoot, inv: Invocation) -> support.Response
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let request = match review_request(paths, root, .Review, .Replace) {
+        .Ok(request) => request,
+        .Err(refusal) => return render_trust_refusal(refusal, inv),
+    }
+    match trust.check_project(paths, request) {
+        .Needs(.Project(intent)) => {
+            match trust.approve_project(paths, intent, { =>
+                match review_request(paths, root, .Review, .Replace) { .Ok(current) => .Some(current), .Err(_) => .None }
+            }) {
+                .Ok(_) => render_trust_result(.Project { root: root.path(), revoked: false, items: intent.items.clone() }, inv),
+                .Err(refusal) => render_trust_refusal(refusal, inv),
+            }
+        },
+        .Refused(refusal) => render_trust_refusal(refusal, inv),
+        .Allowed | .Needs(.Plugin(_)) => render_trust_refusal(.WrongRecordKind, inv),
+    }
+}
+
+fn app_trust(inv: Invocation) -> support.Response
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let .Some(action) = trust_action(inv.rest) else {
+        return trust_error("CommandInputValidationError", "Expected list or revoke without --revoke.",
+            "Run `lando app:trust list` to audit approvals or `lando app:trust revoke` in the project to remove them.",
+            [trust_text("target", "app:trust"), trust_text("kind", "arg"), trust_text("field", "action"),
+                trust_text("reason", if inv.rest.contains("--revoke") { "conflict" } else { "invalid" })], inv)
+    }
+    let host = state.current_host()
+    let roots = match state.roots_from_env(host, state.Env.from_process()) {
+        .Ok(roots) => roots,
+        .Err(error) => return trust_error("ConfigError", error.message, "Correct the Lando installation roots and retry.", [], inv),
+    }
+    let paths = state.paths_for(roots, host)
+    if action == .List {
+        return match trust.read_projects(paths) {
+            .Ok(records) => {
+                let roots: Vec<str> = []
+                for row in records {
+                    if !roots.contains(row.canonical_root) { roots.push(row.canonical_root.clone()) }
+                }
+                roots.sort()
+                render_trust_result(.List(roots), inv)
+            },
+            .Err(error) => trust_error("StateStoreError", error.message, error.remediation,
+                [trust_text("reason", error.reason), trust_text("path", error.path)], inv),
+        }
+    }
+    let cwd = std.sys.Fs.resolve(".") ?? "."
+    let directory = discovery.find_app(cwd, paths.roots.user_data_root) ?? .None
+    let .Some(directory) = directory else {
+        return trust_error("LandofileNotFoundError", "No project Landofile was found.",
+            "Run this command from a directory inside the project.", [trust_text("cwd", cwd)], inv)
+    }
+    let root = match trust.observe_project_root(directory) {
+        .Ok(root) => root,
+        .Err(refusal) => return render_trust_refusal(refusal, inv),
+    }
+    if action == .Revoke {
+        return match trust.revoke_project(paths, root) {
+            .Ok(_) => render_trust_result(.Project { root: root.path(), revoked: true, items: [] }, inv),
+            .Err(refusal) => render_trust_refusal(refusal, inv),
+        }
+    }
+    review_host(paths, root, inv)
+}

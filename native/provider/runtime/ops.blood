@@ -18,7 +18,7 @@ pub struct ExecOptions {
 
 fn exec_base(client: Client, plan: plan.AppPlanBase, service_name: str, argv: Vec<str>,
     options: ExecOptions, control: engineapi.Control)
-    -> ExecResult needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    -> ExecResult needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
     let service = match plan.services.lookup(service_name.clone()) {
         .Some(value) => value,
         .None => fail Failure.MissingService { service: service_name.clone() },
@@ -86,7 +86,7 @@ fn open_logs_base(client: Client, plan: plan.AppPlanBase, service_name: str, fol
         path: "${prefix(client.runtime)}$path",
         control,
     }
-    let stream = match try engineapi.open_stream(endpoint(client.runtime), req) {
+    let stream = match try engineapi.open_stream(endpoint(client), req) {
         .Ok(value) => value,
         .Err(reason) => fail transport("logs.open", reason),
     }
@@ -150,7 +150,7 @@ pub struct RemoveReport {
 }
 
 fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control, remove_volumes: bool)
-    -> RemoveReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> RemoveReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let report = RemoveReport { containers: 0, networks: 0, volumes: 0 }
     let filters = "{\"label\":[\"${APP_LABEL}=${plan.id}\"]}"
     let list_path = engineapi.path_with_query(engineapi.build_path(["containers", "json"]),
@@ -279,6 +279,20 @@ pub struct ObserveTarget {
     pub container_id: Option<str> = .None
 }
 
+pub struct ObservedMount {
+    pub kind: str,
+    pub target: str,
+    pub source: Option<str> = .None,
+    pub read_only: Option<bool> = .None,
+}
+
+pub struct ObservedPublication {
+    pub bind_address: str,
+    pub host_port: u64,
+    pub port: u64,
+    pub transport: str,
+}
+
 pub struct ServiceObservation {
     pub service: str,
     pub container_id: str,
@@ -289,6 +303,75 @@ pub struct ServiceObservation {
     pub exit_code: Option<i64> = .None,
     pub started_at: Option<str> = .None,
     pub finished_at: Option<str> = .None,
+    pub oom_killed: bool = false,
+    pub restart_count: Option<i64> = .None,
+    pub health_checked_at: Option<str> = .None,
+    pub image: str = "",
+    pub stop_signal: Option<str> = .None,
+    pub stop_timeout: Option<i64> = .None,
+    pub mounts: Vec<ObservedMount> = [],
+    pub publications: Vec<ObservedPublication> = [],
+}
+
+fn instant_ns(text: str) -> Option<i64> {
+    match try std.time.parse_rfc3339(text) {
+        .Ok(value) => .Some(value.ns),
+        .Err(_) => .None,
+    }
+}
+
+// The newest check of this run. An engine can keep the log of the previous run.
+fn last_health_check(state: ContainerState) -> Option<str> {
+    let .Some(health) = state.Health else { return .None }
+    let .Some(checks) = health.Log else { return .None }
+    let .Some(started) = instant_ns(state.StartedAt ?? "") else { return .None }
+    let last: Option<str> = .None
+    for check in checks {
+        let begun = instant_ns(check.Start) ?? continue
+        if begun >= started && instant_ns(check.End).is_some() { last = .Some(check.End.clone()) }
+    }
+    last
+}
+
+fn mounts_of(inspect: ContainerInspect) -> Vec<ObservedMount> {
+    let out = Vec.new<ObservedMount>()
+    for mount in inspect.Mounts ?? [] {
+        out.push(ObservedMount {
+            kind: if mount.Type == "bind" || mount.Type == "volume" || mount.Type == "tmpfs" { mount.Type.clone() }
+                else { "unknown" },
+            target: mount.Destination.clone(),
+            source: if mount.Type == "volume" { mount.Name.clone() } else { mount.Source.clone() },
+            read_only: match mount.RW { .Some(writable) => .Some(!writable), .None => .None },
+        })
+    }
+    out
+}
+
+fn publications_of(inspect: ContainerInspect) -> Vec<ObservedPublication> {
+    let out = Vec.new<ObservedPublication>()
+    let .Some(network) = inspect.NetworkSettings else { return out }
+    let .Some(ports) = network.Ports else { return out }
+    for key in ports.keys_view() {
+        let .Some(.Some(bindings)) = ports.lookup(key) else { continue }
+        let slash = key.find("/") ?? continue
+        let port = std.num.parse_u64(key[..slash]) ?? continue
+        for binding in bindings {
+            let host_port = std.num.parse_u64(binding.HostPort) ?? continue
+            out.push(ObservedPublication {
+                bind_address: if binding.HostIp.is_empty() { "0.0.0.0" } else { binding.HostIp.clone() },
+                host_port, port, transport: key[slash + 1..].clone(),
+            })
+        }
+    }
+    out
+}
+
+fn stop_signal_of(config: ContainerConfig) -> Option<str> {
+    match config.StopSignal {
+        .Some(.Str(text)) => if text.is_empty() { Option.None } else { Option.Some(text.clone()) },
+        .Some(.Number(number)) => .Some(std.json.Value.Number(number.clone()).encode()),
+        _ => .None,
+    }
 }
 
 fn observation_from_inspect(inspect: ContainerInspect, fallback_service: str) -> ServiceObservation {
@@ -323,6 +406,14 @@ fn observation_from_inspect(inspect: ContainerInspect, fallback_service: str) ->
         exit_code: .Some(state.ExitCode),
         started_at: started,
         finished_at: finished,
+        oom_killed: state.OOMKilled,
+        restart_count: inspect.RestartCount,
+        health_checked_at: last_health_check(state),
+        image: match inspect.Config { .Some(config) => config.Image.clone(), .None => "" },
+        stop_signal: match inspect.Config { .Some(config) => stop_signal_of(config), .None => .None },
+        stop_timeout: match inspect.Config { .Some(config) => config.StopTimeout, .None => .None },
+        mounts: mounts_of(inspect),
+        publications: publications_of(inspect),
     }
 }
 
@@ -515,7 +606,7 @@ fn dummy_follower(client: Client, control: engineapi.Control)
         path: "${prefix(client.runtime)}$path",
         control,
     }
-    let stream = match try engineapi.open_stream(endpoint(client.runtime), req) {
+    let stream = match try engineapi.open_stream(endpoint(client), req) {
         .Ok(value) => value,
         .Err(reason) => fail transport("logs.open", reason),
     }
@@ -529,14 +620,14 @@ fn dummy_follower(client: Client, control: engineapi.Control)
 
 pub fn exec_command(engine: CheckedEngine, record: plan.AppliedAppPlan, service: str,
     argv: Vec<str>, options: ExecOptions, token: CancelToken)
-    -> ExecResult needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    -> ExecResult needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
     let client = engine_client(engine, token)?
     exec_base(client, record.topology(), service, argv, options, control_of(token))?
 }
 
 pub fn open_log_stream(engine: CheckedEngine, record: plan.AppliedAppPlan,
     options: LogOptions, token: CancelToken)
-    -> LogStream needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> LogStream needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let client = engine_client(engine, token)?
     let control = control_of(token)
     let selected = selected_log_services(record, options)
@@ -634,7 +725,7 @@ pub fn remove(engine: CheckedEngine, locked: state.AppMutation, target: Verified
 }
 
 pub fn observe(engine: CheckedEngine, target: ObserveTarget, token: CancelToken)
-    -> Vec<ServiceObservation> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> Vec<ServiceObservation> needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let client = engine_client(engine, token)?
     observe_base(client, target, control_of(token))?
 }
@@ -663,7 +754,7 @@ pub fn restart_running(engine: CheckedEngine, locked: state.AppMutation, provide
 }
 
 pub fn inspect_service(engine: CheckedEngine, record: plan.AppliedAppPlan, service_name: str, token: CancelToken)
-    -> Option<ServiceObservation> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> Option<ServiceObservation> needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let client = engine_client(engine, token)?
     inspect_base(client, record.topology(), service_name, control_of(token))?
 }

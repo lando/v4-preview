@@ -1,0 +1,227 @@
+namespace router
+
+pub const TRAEFIK_IMAGE: str = "traefik:v3.8"
+pub const TRAEFIK_DYNAMIC_CONFIG_DIR: str = "/etc/traefik/dynamic"
+pub const TRAEFIK_DIAGNOSTICS_ID: str = "traefik-diagnostics"
+pub const TRAEFIK_DIAGNOSTICS_HOSTNAME: str = "traefik-diagnostics.global.internal"
+pub const TRAEFIK_DIAGNOSTICS_PORT: u64 = 8080
+pub const TRAEFIK_DIAGNOSTICS_CONTAINER_DIR: str = "/tmp/lando-traefik-diagnostics"
+pub const TRAEFIK_DIAGNOSTICS_IMAGE: str = "nginx:1.30-alpine"
+pub const MAILPIT_IMAGE: str = "docker.io/axllent/mailpit:v1.30.1"
+pub const MAILPIT_SMTP_PORT: u64 = 1025
+pub const MAILPIT_WEB_PORT: u64 = 8025
+pub const MAILPIT_DASHBOARD_HOSTNAME_EXPRESSION: str = "mailpit.{{ router.defaultDomain }}"
+pub const MAILPIT_SHARED_NETWORK_HOST: str = "mailpit.global.internal"
+pub const SSH_AGENT_IMAGE: str = "alpine:3.20"
+pub const SSH_AGENT_DIRECTORY: str = "/run/lando/ssh-agent"
+pub const SSH_AGENT_SOCKET_NAME: str = "agent.sock"
+pub const SSH_AGENT_SOCKET: str = "/run/lando/ssh-agent/agent.sock"
+pub const SSH_AGENT_HOST_DIRECTORY: str = "/ssh-auth"
+pub const SSH_AGENT_HOST_SOCKET: str = "/ssh-auth/ssh-agent.sock"
+
+pub const DEFAULT_ROUTER_HTTP_PORTS: [u64; 8] = [80, 8080, 8000, 8888, 8008, 18080, 28080, 38080]
+pub const DEFAULT_ROUTER_HTTPS_PORTS: [u64; 9] = [443, 8443, 4443, 4433, 4444, 444, 18443, 28443, 38443]
+pub const ROUTER_LAST_RESORT_HTTP_PORT: u64 = 38080
+pub const ROUTER_LAST_RESORT_HTTPS_PORT: u64 = 38443
+
+@derive(Copy, Eq, Show)
+pub enum PublishedListener { Served { port: u64 }, Parked { port: u64 } }
+
+pub struct RouterEntrypointLayout {
+    pub http: PublishedListener
+    pub https: PublishedListener
+    pub management: u64
+}
+
+fn claim_next_free(mut claimed: Vec<u64>) -> u64 {
+    let port = 8080u64
+    while claimed.contains(port) { port += 1 }
+    claimed.push(port)
+    port
+}
+
+/// Every Traefik listener port derived from advertised URL ports, all distinct.
+pub fn router_entrypoint_layout(advertised_http: u64, advertised_https: u64) -> RouterEntrypointLayout {
+    let claimed: Vec<u64> = [80, 443]
+    let http_served = !claimed.contains(advertised_http)
+    if http_served { claimed.push(advertised_http) }
+    let https_served = !claimed.contains(advertised_https)
+    if https_served { claimed.push(advertised_https) }
+    let management = claim_next_free(mut claimed.clone())
+    claimed.push(management)
+    let http = if http_served {
+        PublishedListener.Served { port: advertised_http }
+    } else {
+        let p = claim_next_free(mut claimed.clone())
+        claimed.push(p)
+        PublishedListener.Parked { port: p }
+    }
+    let https = if https_served {
+        PublishedListener.Served { port: advertised_https }
+    } else {
+        let p = claim_next_free(mut claimed.clone())
+        claimed.push(p)
+        PublishedListener.Parked { port: p }
+    }
+    RouterEntrypointLayout { http: http, https: https, management: management }
+}
+
+pub fn listener_address(listener: PublishedListener) -> str {
+    match listener {
+        .Served { port } => ":${port}",
+        .Parked { port } => "127.0.0.1:${port}",
+    }
+}
+
+pub fn traefik_static_flags(layout: RouterEntrypointLayout) -> Vec<str> {
+    let flags = Vec.new<str>()
+    flags.push("--log.level=INFO")
+    flags.push("--global.checkNewVersion=false")
+    flags.push("--api.dashboard=true")
+    flags.push("--api.insecure=true")
+    flags.push("--entrypoints.web.address=:80")
+    flags.push("--entrypoints.websecure.address=:443")
+    flags.push("--entrypoints.traefik.address=:${layout.management}")
+    flags.push("--entrypoints.web-published.address=${listener_address(layout.http)}")
+    flags.push("--entrypoints.websecure-published.address=${listener_address(layout.https)}")
+    flags.push("--entrypoints.web.http.aliasHeadersStrategy=keep")
+    flags.push("--entrypoints.websecure.http.aliasHeadersStrategy=keep")
+    flags.push("--entrypoints.traefik.http.aliasHeadersStrategy=keep")
+    flags.push("--entrypoints.web-published.http.aliasHeadersStrategy=keep")
+    flags.push("--entrypoints.websecure-published.http.aliasHeadersStrategy=keep")
+    flags.push("--ping=true")
+    flags.push("--ping.entrypoint=traefik")
+    flags.push("--providers.file.directory=${TRAEFIK_DYNAMIC_CONFIG_DIR}")
+    flags.push("--providers.file.watch=true")
+    flags
+}
+
+pub fn traefik_start_script(layout: RouterEntrypointLayout) -> str {
+    let flags = std.text.join(traefik_static_flags(layout), " ")
+    "mkdir -p ${TRAEFIK_DYNAMIC_CONFIG_DIR}\nexec traefik $flags"
+}
+
+pub struct TraefikPublishState {
+    pub mode: Option<str> = Option.None
+    pub http_port: Option<u64> = Option.None
+    pub https_port: Option<u64> = Option.None
+    pub bind_http_port: Option<u64> = Option.None
+    pub bind_https_port: Option<u64> = Option.None
+}
+
+pub struct TraefikPublishPorts {
+    pub http: u64
+    pub https: u64
+    pub advertised_http: u64
+    pub advertised_https: u64
+    pub bind_address: str
+}
+
+pub fn resolve_traefik_publish_ports(state: Option<TraefikPublishState>) -> TraefikPublishPorts {
+    let fallback = TraefikPublishPorts {
+        http: ROUTER_LAST_RESORT_HTTP_PORT, https: ROUTER_LAST_RESORT_HTTPS_PORT,
+        advertised_http: ROUTER_LAST_RESORT_HTTP_PORT, advertised_https: ROUTER_LAST_RESORT_HTTPS_PORT,
+        bind_address: "0.0.0.0",
+    }
+    let s = match state { .Some(v) => v, .None => return fallback }
+    let http = if s.mode is .Some("socket-helper") {
+        ROUTER_LAST_RESORT_HTTP_PORT
+    } else if s.bind_http_port is .Some(p) && s.bind_https_port is .Some(_) {
+        p
+    } else { match s.http_port { .Some(p) => p, .None => ROUTER_LAST_RESORT_HTTP_PORT } }
+    let https = if s.mode is .Some("socket-helper") {
+        ROUTER_LAST_RESORT_HTTPS_PORT
+    } else if s.bind_http_port is .Some(_) && s.bind_https_port is .Some(p) {
+        p
+    } else { match s.https_port { .Some(p) => p, .None => ROUTER_LAST_RESORT_HTTPS_PORT } }
+    TraefikPublishPorts {
+        http: http, https: https,
+        advertised_http: s.http_port ?? http,
+        advertised_https: s.https_port ?? https,
+        bind_address: "0.0.0.0",
+    }
+}
+
+pub fn render_traefik_diagnostic_nginx_config() -> str {
+    let dir = TRAEFIK_DIAGNOSTICS_CONTAINER_DIR
+    let out = "worker_processes auto;\n"
+    out.push("pid ${dir}/nginx.pid;\n")
+    out.push("error_log /dev/stderr notice;\n")
+    out.push("events { worker_connections 1024; }\n")
+    out.push("http {\n")
+    for kind in ["client_body", "proxy", "fastcgi", "uwsgi", "scgi"] {
+        out.push("  ${kind}_temp_path ${dir}/${kind}_temp;\n")
+    }
+    out.push("  access_log /dev/stdout;\n")
+    out.push("  include /etc/nginx/mime.types;\n")
+    out.push("  map \"$$request_method:$$http_accept\" $$lando_error_uri {\n")
+    out.push("    default /_lando/404.txt;\n")
+    out.push("    \"~*^(?:GET|HEAD):(?:[^,\\\"]|\\\"(?:[^\\\"\\\\]|\\\\.)*\\\")*,\\s*text/html(?=[\\s;,]|$)(?![^,\\\"]*;\\s*q\\s*=\\s*0(?:\\.0*)?\\s*(?:;|,|$))(?:[^,\\\"]|\\\"(?:[^\\\"\\\\]|\\\\.)*\\\")*(?:,|$)\" /_lando/404.html;\n")
+    out.push("  }\n")
+    out.push("  server {\n")
+    out.push("    listen ${TRAEFIK_DIAGNOSTICS_PORT} default_server;\n")
+    out.push("    server_name _;\n")
+    out.push("    charset utf-8;\n")
+    out.push("    add_header X-Lando-Router no-route always;\n")
+    out.push("    error_page 404 =404 $$lando_error_uri;\n")
+    out.push("    location / { return 404; }\n")
+    out.push("    location = /_lando/404.html {\n")
+    out.push("      internal;\n")
+    out.push("      alias ${dir}/404.html;\n")
+    out.push("    }\n")
+    out.push("    location = /_lando/404.txt {\n")
+    out.push("      internal;\n")
+    out.push("      default_type \"text/plain; charset=utf-8\";\n")
+    out.push("      return 404 \"404 page not found\\n\";\n")
+    out.push("    }\n")
+    out.push("  }\n")
+    out.push("}\n")
+    out
+}
+
+pub fn diagnostics_command() -> Vec<str> {
+    let script = "umask 022\n"
+    script.push("mkdir -p '${TRAEFIK_DIAGNOSTICS_CONTAINER_DIR}'\n")
+    script.push("cat > '${TRAEFIK_DIAGNOSTICS_CONTAINER_DIR}/nginx.conf' <<'LANDO_DIAGNOSTICS_NGINX'\n")
+    script.push(render_traefik_diagnostic_nginx_config().trim_end())
+    script.push("\nLANDO_DIAGNOSTICS_NGINX\n")
+    script.push("cat > '${TRAEFIK_DIAGNOSTICS_CONTAINER_DIR}/404.html' <<'LANDO_DIAGNOSTICS_HTML'\n")
+    script.push("LANDO_DIAGNOSTICS_HTML\n")
+    script.push("exec nginx -c '${TRAEFIK_DIAGNOSTICS_CONTAINER_DIR}/nginx.conf' -g 'daemon off;'")
+    ["sh", "-ec", script]
+}
+
+/// Read the router acquisition state that fixes its advertised and bound ports.
+pub fn parse_acquisition_state(text: str) -> Option<TraefikPublishState> {
+    let parsed = try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => return Option.None }
+    if !(parsed is .Object { .. }) { return Option.None }
+    Option.Some(TraefikPublishState {
+        mode: json_opt_str(parsed, "mode"),
+        http_port: json_opt_u64(parsed, "httpPort"),
+        https_port: json_opt_u64(parsed, "httpsPort"),
+        bind_http_port: json_opt_u64(parsed, "bindHttpPort"),
+        bind_https_port: json_opt_u64(parsed, "bindHttpsPort"),
+    })
+}
+
+fn json_opt_str(value: std.json.Value, key: str) -> Option<str> {
+    let found = try { value.get(key)? } catch { std.NotFound { .. } => return Option.None }
+    match found {
+        .Str { value } => Option.Some(value),
+        _ => Option.None,
+    }
+}
+
+fn json_opt_u64(value: std.json.Value, key: str) -> Option<u64> {
+    let found = try { value.get(key)? } catch { std.NotFound { .. } => return Option.None }
+    match found {
+        .Number { value } => parse_u64_option(value.text),
+        _ => Option.None,
+    }
+}
+
+/// Which global services the router requires before a routed app can activate.
+pub fn router_required_global_services(router_id: str) -> Vec<str> {
+    if router_id == "traefik" { return ["traefik"] }
+    []
+}

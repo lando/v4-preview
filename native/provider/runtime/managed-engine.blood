@@ -1,0 +1,231 @@
+namespace provider_runtime
+
+@derive(std.Json)
+struct ManagedLaunch {
+    pid: u64,
+}
+
+@derive(Eq)
+struct LaunchEvidence {
+    pid: u64,
+    digest: str,
+}
+
+@derive(Copy, Eq)
+struct FileIdentity {
+    dev: u64,
+    inode: u64,
+    inode_hi: u64,
+}
+
+@derive(Copy, Eq)
+struct ProcessIdentity {
+    pid: u64,
+    parent: u64,
+    start: u64,
+}
+
+struct ManagedEngine {
+    paths: state.Paths,
+    peer: engineapi.Peer,
+    socket: FileIdentity,
+    record: LaunchEvidence,
+    launch: ProcessIdentity,
+    serving: ProcessIdentity,
+}
+
+fn managed_paths(runtime: Runtime) -> Option<state.Paths> {
+    if !std.os.linux() || runtime.dialect != .Podman || runtime.data_root.is_empty() { return .None }
+    let data = runtime.data_root.clone()
+    let paths = state.paths_for(state.Roots {
+        user_data_root: data.clone(), user_cache_root: runtime.cache_root.clone(),
+        user_conf_root: data.clone(), system_plugin_root: data.clone(),
+    }, .Linux)
+    if paths.provider_socket_path != runtime.socket { return .None }
+    .Some(paths)
+}
+
+fn managed_refused() -> Failure {
+    Failure.Refused { message: "The managed engine could not be verified or changed during this command. No mutation is authorized." }
+}
+
+fn file_identity(info: std.sys.Stat) -> FileIdentity {
+    FileIdentity { dev: info.dev, inode: info.inode, inode_hi: info.inode_hi }
+}
+
+fn socket_identity(path: str) -> FileIdentity needs { std.sys.Fs } fails { Failure } {
+    let info = std.sys.Fs.lstat(path) ?? fail managed_refused()
+    if !(info.kind is .Other) { fail managed_refused() }
+    file_identity(info)
+}
+
+fn process_identity(pid: u64) -> ProcessIdentity needs { std.sys.Fs } fails { Failure } {
+    let stat = std.sys.Fs.read_text("/proc/$pid/stat") ?? fail managed_refused()
+    // comm may contain spaces and right parentheses. Fields after it are whitespace-delimited.
+    let delimiter = std.text.rfind(stat, ") ") ?? fail managed_refused()
+    let fields = stat[delimiter + 2..].clone().split(" ")
+    if fields.len() <= 19 || fields[0] == "Z" || fields[0] == "X" { fail managed_refused() }
+    let parent = std.num.parse_u64(fields[1]) ?? fail managed_refused()
+    let start = std.num.parse_u64(fields[19]) ?? fail managed_refused()
+    if start == 0 { fail managed_refused() }
+    ProcessIdentity { pid, parent, start }
+}
+
+fn launch_record(paths: state.Paths) -> LaunchEvidence needs { std.sys.Fs } fails { Failure } {
+    let pid_file = std.sys.Fs.read_regular_bounded_nofollow(paths.provider_pid_path, 128) ?? fail managed_refused()
+    let pid_text = std.bytes.to_str(pid_file.view_of()) ?? fail managed_refused()
+    let pid = std.num.parse_u64(pid_text.trim()) ?? fail managed_refused()
+    let record_path = "${paths.provider_pid_path}.launch.json"
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(record_path, 1_048_576) ?? fail managed_refused()
+    let text = std.bytes.to_str(bytes.view_of()) ?? fail managed_refused()
+    let record = std.json.decode<ManagedLaunch>(text) ?? fail managed_refused()
+    if pid == 0 || pid != record.pid { fail managed_refused() }
+    LaunchEvidence { pid, digest: sha256_hex(text) }
+}
+
+fn rootless_uid() -> u32 needs { std.sys.Fs } fails { Failure } {
+    let status = std.sys.Fs.read_text("/proc/self/status") ?? fail managed_refused()
+    for line in status.lines() {
+        if !line.starts_with("Uid:") { continue }
+        let fields = line[4..].trim().clone().split("\t")
+        if fields.len() != 4 { break }
+        let uid = std.num.parse_u64(fields[1]) ?? fail managed_refused()
+        if uid > 4294967295u64 { break }
+        return uid.to_u32()
+    }
+    fail managed_refused()
+}
+
+fn verified_process(pid: u64, paths: state.Paths, binary: FileIdentity)
+    needs { std.sys.Fs } fails { Failure } {
+    let exe = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("/proc/$pid/exe")) ?? fail managed_refused()
+    if file_identity(exe) != binary { fail managed_refused() }
+    let args = std.sys.Fs.read_text("/proc/$pid/cmdline") ?? fail managed_refused()
+    let argv = args.split("\0")
+    if argv.len() < 6 || argv[0] != "${paths.runtime_bin_dir}/podman" { fail managed_refused() }
+    let graph = false
+    let run = false
+    let config = false
+    for i in 1..argv.len() - 1 {
+        if argv[i] == "--root" { graph = argv[i + 1] == paths.runtime_storage_dir }
+        if argv[i] == "--runroot" { run = argv[i + 1] == paths.runtime_run_dir }
+        if argv[i] == "--config" { config = argv[i + 1] == paths.runtime_config_dir }
+    }
+    let service = argv.len() - 5
+    let socket = argv[service + 3]
+    if !graph || !run || !config || argv[service] != "system" || argv[service + 1] != "service" ||
+        argv[service + 2] != "--time=0" || !managed_socket_arg(socket, paths.provider_socket_path) ||
+        !argv[service + 4].is_empty() {
+        fail managed_refused()
+    }
+}
+
+fn managed_socket_arg(arg: str, socket: str) -> bool {
+    if arg == "unix://$socket" { return true }
+    // The launchers may URL-encode a socket path. Only decode byte escapes.
+    if !arg.starts_with("unix://") { return false }
+    let decoded = std.bytes.Bytes.new()
+    let i = 7u64
+    while i < arg.len() {
+        if arg.byte(i) == 37u8 {
+            if i + 2 >= arg.len() { return false }
+            let bytes = std.enc.hex_decode_vec(arg[i + 1..i + 3].clone()) ?? return false
+            decoded.push_byte(bytes[0])
+            i += 3
+        } else {
+            decoded.push_byte(arg.byte(i))
+            i += 1
+        }
+    }
+    (decoded.to_str() ?? "") == socket
+}
+
+fn verify_managed(paths: state.Paths) -> ManagedEngine
+    needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { Failure } {
+    let socket = socket_identity(paths.provider_socket_path)?
+    let record = launch_record(paths)?
+    let launch = process_identity(record.pid)?
+    let peer = match try engineapi.unix_peer(paths.provider_socket_path) {
+        .Ok(value) => value,
+        .Err(reason) => fail transport("engine.connect", reason),
+    }
+    if peer.uid != rootless_uid()? { fail managed_refused() }
+    let serving = process_identity(peer.pid.to_u64())?
+    // In rootless Podman the launcher waits for its re-exec child. The PID file
+    // names the launcher; SO_PEERCRED names the child which bound the socket.
+    if serving.pid != launch.pid && serving.parent != launch.pid { fail managed_refused() }
+    let binary = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("${paths.runtime_bin_dir}/podman")) ??
+        fail managed_refused()
+    verified_process(launch.pid, paths, file_identity(binary))?
+    verified_process(serving.pid, paths, file_identity(binary))?
+    let proof = ManagedEngine { paths: paths.clone(), peer, launch, serving, socket, record }
+    reverify_managed(proof)?
+    proof
+}
+
+fn reverify_managed(proof: ManagedEngine) needs { std.sys.Fs } fails { Failure } {
+    if socket_identity(proof.paths.provider_socket_path)? != proof.socket ||
+        launch_record(proof.paths)? != proof.record ||
+        process_identity(proof.launch.pid)? != proof.launch ||
+        process_identity(proof.serving.pid)? != proof.serving {
+        fail managed_refused()
+    }
+}
+
+fn managed_identity(proof: ManagedEngine) -> EngineIdentity needs { std.sys.Fs } fails { Failure } {
+    let host_ns = std.sys.Fs.read_link("/proc/self/ns/uts") ?? fail managed_refused()
+    if (std.sys.Fs.read_link("/proc/${proof.serving.pid}/ns/uts") ?? "") != host_ns {
+        fail managed_refused()
+    }
+    let hostname = std.sys.Fs.read_text("/proc/sys/kernel/hostname") ?? fail managed_refused()
+    let storage = proof.paths.runtime_storage_dir.clone()
+    let name = hostname.trim().clone()
+    if name.is_empty() { fail managed_refused() }
+    let fingerprint = identity_fingerprint(["podman", name, storage])
+    EngineIdentity { fingerprint, endpoint: proof.paths.provider_socket_path.clone() }
+}
+
+pub struct ManagedEngineObservation {
+    pub fingerprint: str,
+    pub instance: str,
+    pub rootless: bool,
+}
+
+pub struct ManagedLaunchProcess {
+    priv pid: u64,
+    priv start: u64,
+}
+
+pub fn capture_managed_launch(pid: u32) -> ManagedLaunchProcess needs { std.sys.Fs } fails { Failure } {
+    let process = process_identity(pid.to_u64())?
+    ManagedLaunchProcess { pid: process.pid, start: process.start }
+}
+
+pub fn observe_managed_engine(paths: state.Paths) -> ManagedEngineObservation
+    needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { Failure } {
+    observe_managed_proof(verify_managed(paths)?)?
+}
+
+pub struct LaunchedManagedEngine {
+    priv observed: ManagedEngineObservation,
+}
+
+pub fn LaunchedManagedEngine.observation(launch: LaunchedManagedEngine) -> ManagedEngineObservation {
+    launch.observed.clone()
+}
+
+pub fn observe_launched_engine(paths: state.Paths, expected: ManagedLaunchProcess) -> LaunchedManagedEngine
+    needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { Failure } {
+    let proof = verify_managed(paths)?
+    if proof.launch.pid != expected.pid || proof.launch.start != expected.start { fail managed_refused() }
+    LaunchedManagedEngine { observed: observe_managed_proof(proof)? }
+}
+
+fn observe_managed_proof(proof: ManagedEngine) -> ManagedEngineObservation needs { std.sys.Fs } fails { Failure } {
+    let identity = managed_identity(proof)?
+    ManagedEngineObservation {
+        fingerprint: identity.fingerprint,
+        instance: "${proof.launch.pid}:${proof.launch.start}:${proof.serving.pid}:${proof.serving.start}:${proof.socket.dev}:${proof.socket.inode}:${proof.socket.inode_hi}:${proof.record.digest}",
+        rootless: proof.peer.uid != 0,
+    }
+}

@@ -6,15 +6,6 @@ fn php_json_field(raw: std.json.Value, key: str) -> Option<std.json.Value> {
     json_field(raw, key)
 }
 
-fn php_json_text(raw: std.json.Value) -> Option<str> {
-    match raw {
-        .Str { value } => .Some(value.clone()),
-        .Bool { value } => .Some(if value { "true" } else { "false" }),
-        .Number { value } => .Some(value.text.clone()),
-        _ => .None,
-    }
-}
-
 fn php_json_text_or(raw: std.json.Value, fallback: str) -> str {
     match raw {
         .Str { value } => value.clone(),
@@ -427,7 +418,7 @@ fn php_extensions_validate(name: str, version: str, artifact_source: str, raw_ex
         let ext_raw = raw_extensions[index].clone()
         let ext_name = match ext_raw.clone() { .Str { value } => value.clone(), _ => php_json_text_or(ext_raw.clone(), "") }
         let versions = php_extension_versions_with(ext_name.clone())
-        let supported = versions.contains(ext_name.clone())
+        let supported = versions.contains(version)
         if !supported {
             if versions.len() > 0 {
                 let choices = Vec.new<str>()
@@ -560,7 +551,6 @@ struct PhpExtensionsStep {
     command: str,
     installed: Vec<std.json.Value>,
     acquisitions: Vec<plan.ServiceBuildAcquisition>,
-    has_acquisitions: bool,
 }
 
 fn php_extensions_step(version: str, names: Vec<str>) -> Option<PhpExtensionsStep> {
@@ -641,6 +631,5 @@ fn php_extensions_step(version: str, names: Vec<str>) -> Option<PhpExtensionsSte
         command: std.text.join(parts, " && "),
         installed,
         acquisitions,
-        has_acquisitions: true,
     })
 }

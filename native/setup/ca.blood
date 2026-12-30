@@ -1,0 +1,149 @@
+namespace setup
+
+const ROOT_CERT: str = "rootCA.pem"
+const ROOT_KEY: str = "rootCA-key.pem"
+const ROOT_STAGE: str = ".lando-root-pending"
+
+fn ca_failure(message: str) -> Failure {
+    .CertificateAuthority {
+        message: message.clone(),
+        remediation: "Check the mkcert CA directory and retry `lando setup`. Lando will not replace an existing CA or key.",
+    }
+}
+
+fn ca_root(env: state.Env) -> Result<str, Failure> needs { std.sys.Fs } {
+    let path = if env.get("CAROOT") is .Some(value) && !value.is_empty() { value }
+        else if env.get("XDG_DATA_HOME") is .Some(value) && !value.is_empty() { std.path.join(value, "mkcert") }
+        else if env.get("HOME") is .Some(value) && !value.is_empty() { std.path.join(value, ".local/share/mkcert") }
+        else { return .Err(ca_failure("Could not locate the mkcert CA directory.")) }
+    if path.starts_with("/") { return .Ok(std.path.normalize(path)) }
+    let .Ok(cwd) = try std.sys.Fs.resolve(".") else {
+        return .Err(ca_failure("Could not resolve the relative mkcert CA directory."))
+    }
+    .Ok(std.path.join(cwd, path))
+}
+
+fn read_ca_file(path: str) -> Result<Option<str>, Failure> needs { std.sys.Fs } {
+    match try std.sys.Fs.read_regular_bounded_nofollow(path, 65_536) {
+        .Ok(bytes) => match try std.bytes.to_str(bytes) {
+            .Ok(text) => .Ok(.Some(text)),
+            .Err(_) => .Err(ca_failure("A mkcert CA file is not UTF-8 text.")),
+        },
+        .Err(error) if error.kind is .NotFound => .Ok(.None),
+        .Err(_) => .Err(ca_failure("A mkcert CA file could not be read safely.")),
+    }
+}
+
+fn link_ca_file(from: str, to: str) -> Result<(), Failure> needs { std.sys.Fs } {
+    match try std.sys.Fs.link_os(std.path.OsPath.from_str(from), std.path.OsPath.from_str(to)) {
+        .Ok(_) => .Ok(()),
+        .Err(_) => .Err(ca_failure("Could not publish the local CA without replacing an existing file.")),
+    }
+}
+
+fn ca_key_absent(path: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.lstat(path)) is .Err(error) && error.kind is .NotFound
+}
+
+fn private_ca_stage(path: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.lstat(path)) is .Ok(info) && info.kind is .Dir && (info.mode & 63u16) == 0
+}
+
+fn new_local_ca() -> Result<fetch.CertificateMaterial, Failure>
+    needs { std.sys.Clock, std.sys.Env, fetch.CertificateCrypto } {
+    let user = std.sys.Env.var("USER") ?? std.sys.Env.var("LOGNAME") ?? "unknown"
+    let host = std.sys.Env.hostname() ?? "localhost"
+    let name = "$user@$host"
+    let now = std.sys.Clock.wall()
+    let civil = std.time.utc(now)
+    let start = now.ns / 1_000_000_000 * 1000
+    let date = std.time.Date { year: civil.date.year + 10, month: civil.date.month, day: civil.date.day }
+    let days = std.time.days_from_civil(date) - std.time.days_from_civil(civil.date)
+    let subject = fetch.RootSubject { common_name: "mkcert $name", organizational_unit: name }
+    match try fetch.CertificateCrypto.create_root(subject, start, start + days * 86_400_000) {
+        .Ok(material) => .Ok(material),
+        .Err(_) => .Err(ca_failure("Could not generate the local CA.")),
+    }
+}
+
+fn ensure_ca_locked(root: str) -> Result<(), Failure>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.os.Libc, state.StateHost, fetch.CertificateCrypto } {
+    let cert_path = std.path.join(root, ROOT_CERT.clone())
+    let key_path = std.path.join(root, ROOT_KEY.clone())
+    let stage = std.path.join(root, ROOT_STAGE.clone())
+    let staged_cert = std.path.join(stage, ROOT_CERT.clone())
+    let staged_key = std.path.join(stage, ROOT_KEY.clone())
+    if read_ca_file(cert_path)? is .Some(cert) {
+        // Only a matching pending key proves this is our interrupted publication,
+        // rather than a certificate-only install made outside Lando.
+        if private_ca_stage(stage) && state.own_dir(stage) is .Ok(dir) {
+            if read_ca_file(staged_key)? is .Some(key) && fetch.CertificateCrypto.key_matches(cert, key) {
+                if ca_key_absent(key_path) { link_ca_file(staged_key, key_path)? }
+                clear_ca_stage(dir, stage)?
+            } else if (try std.sys.Fs.list(stage)) is .Ok(entries) && entries.is_empty() {
+                // Earlier builds and a crash during cleanup can leave just the directory.
+                remove_empty_ca_stage(stage)?
+            }
+        }
+        return .Ok(())
+    }
+    if !ca_key_absent(key_path) {
+        return .Err(ca_failure("The mkcert CA certificate is missing, but its private key already exists."))
+    }
+    let .Ok(dir) = state.ensure_owned_dir(stage, 448) else {
+        return .Err(ca_failure("Could not prepare the private local CA staging directory."))
+    }
+    if !private_ca_stage(stage) {
+        return .Err(ca_failure("The local CA staging directory is not private."))
+    }
+    let pair = new_local_ca()?
+    if state.publish_file(dir, ROOT_KEY.clone(), std.bytes.of_str(pair.private_key), .Some(384)).is_err() ||
+        state.publish_file(dir, ROOT_CERT.clone(), std.bytes.of_str(pair.certificate), .Some(420)).is_err() {
+        return .Err(ca_failure("Could not stage the local CA."))
+    }
+    // The reference treats presence of rootCA.pem as the write-once marker.
+    // Publish it first so even an interrupted native setup cannot trigger reissuance there.
+    link_ca_file(staged_cert, cert_path)?
+    link_ca_file(staged_key, key_path)?
+    clear_ca_stage(dir, stage)
+}
+
+fn clear_ca_stage(dir: state.OwnedDir, stage: str) -> Result<(), Failure> needs { std.sys.Fs, std.os.Libc } {
+    if state.remove_file(dir, ROOT_CERT.clone()).is_err() || state.remove_file(dir, ROOT_KEY.clone()).is_err() {
+        return .Err(ca_failure("Could not remove the staged local CA files."))
+    }
+    remove_empty_ca_stage(stage)
+}
+
+fn remove_empty_ca_stage(stage: str) -> Result<(), Failure> needs { std.os.Libc } {
+    match try std.os.rmdir(stage) {
+        .Ok(_) => .Ok(()),
+        .Err(_) => .Err(ca_failure("Could not remove the empty local CA staging directory.")),
+    }
+}
+
+struct EnsuredCa {
+    path: str,
+    pem: str,
+}
+
+fn ensure_local_ca() -> Result<EnsuredCa, Failure>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.os.Libc, state.StateHost, fetch.CertificateCrypto } {
+    let root = ca_root(state.Env.from_process())?
+    if state.ensure_owned_dir(root, 448).is_err() {
+        return .Err(ca_failure("Could not prepare the mkcert CA directory."))
+    }
+    let lock = match state.lock_acquire_simple(.Target { path: std.path.join(root, "lando-root") },
+        state.LockOwner { token: "mkcert-root-${std.sys.Process.pid()}", resource: "the local certificate authority" },
+        state.LockOptions { wait: .Operation }) {
+        .Ok(handle) => handle,
+        .Err(_) => return .Err(ca_failure("Could not lock the mkcert CA directory.")),
+    }
+    defer lock.release()
+    ensure_ca_locked(root)?
+    let path = std.path.join(root, ROOT_CERT.clone())
+    let .Some(pem) = read_ca_file(path)? else {
+        return .Err(ca_failure("The local CA certificate was not published."))
+    }
+    .Ok(EnsuredCa { path, pem })
+}

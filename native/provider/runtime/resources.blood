@@ -6,7 +6,7 @@ fn network_path(client: Client, reference: str) -> str {
 
 fn ensure_network(client: Client, plan: plan.AppPlanBase, name: str, driver: str,
     labels: Map<str, str>, shared: bool, control: engineapi.Control)
-    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let operation = "network.ensure"
     let inspect = get(client, network_path(client, name), control, operation)?
     if inspect.status == 404 {
@@ -92,7 +92,7 @@ pub fn labels_from_map(labels: Map<str, str>) -> Labels {
 }
 
 fn ensure_networks(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
-    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     if shared_network(plan) is .Some(raw) {
         let shared_name = raw.clone()
         ensure_network(client, plan, shared_name, "bridge", shared_network_labels(plan), true, control)?
@@ -130,7 +130,7 @@ fn volume_path(client: Client, name: str) -> str {
 }
 
 fn ensure_volume(client: Client, plan: plan.AppPlanBase, store: plan.DataStorePlan, control: engineapi.Control)
-    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random } fails { Failure } {
+    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Fs } fails { Failure } {
     let inspect = get(client, volume_path(client, store.name), control, "volume.inspect")?
     if inspect.status == 200 {
         let found = parse_or_fail(inspect, "volume.inspect")?
@@ -163,7 +163,7 @@ fn ensure_volume(client: Client, plan: plan.AppPlanBase, store: plan.DataStorePl
 }
 
 fn ensure_volumes(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
-    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random } fails { Failure } {
+    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Fs } fails { Failure } {
     for store in plan.stores {
         ensure_volume(client, plan, store, control)?
     }
@@ -227,14 +227,14 @@ fn stream_to_text(move stream: engineapi.Stream) -> str
 }
 
 fn pull_image(client: Client, reference: str, control: engineapi.Control)
-    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let path = image_pull_path(client, reference)
     let req = engineapi.Request {
         method: .Post,
         path: "${prefix(client.runtime)}$path",
         control,
     }
-    let stream = match try engineapi.open_stream(endpoint(client.runtime), req) {
+    let stream = match try engineapi.open_stream(mutation_endpoint(client)?, req) {
         .Ok(value) => value,
         .Err(reason) => fail transport("image.pull", reason),
     }
@@ -341,7 +341,7 @@ fn ensure_image(client: Client, records: BuildRecords, service: plan.ServicePlan
         control,
     }
     let total = payload.len()
-    let stream = match try engineapi.open_stream_upload(endpoint(client.runtime), req,
+    let stream = match try engineapi.open_stream_upload(mutation_endpoint(client)?, req,
         { i => if i == 0 { .Some(payload.clone()) } else { .None } }, .Some(total)) {
         .Ok(value) => value,
         .Err(reason) => fail transport("image.build", reason),

@@ -1,0 +1,226 @@
+namespace lando
+
+// The app lifecycle commands. This file reads their flags and presents their
+// results; package ops does the work.
+
+/// Flags the reference has and the native command does not do yet.
+fn unported_flags(id: str) -> Vec<str> {
+    match id {
+        "app:start" => ["dry-run", "service", "park", "web", "no-snapshot", "restore-point"],
+        "app:restart" => ["dry-run", "service", "no-snapshot", "restore-point"],
+        "app:stop" => ["service"],
+        "app:destroy" => ["dry-run", "provider", "root", "purge", "purge-caches"],
+        "app:info" => ["deep", "create-config", "web"],
+        "app:exec" => ["interactive"],
+        "apps:list" => ["path", "status", "prune", "include-scratch", "all"],
+        _ => [],
+    }
+}
+
+fn is_set(input: CommandInput, name: str) -> bool {
+    let values = input.values(name)
+    !values.is_empty() && values[values.len() - 1] != "false"
+}
+
+fn first_value(input: CommandInput, name: str) -> Option<str> {
+    let values = input.values(name)
+    if values.is_empty() { .None } else { .Some(values[0].clone()) }
+}
+
+fn not_ported(id: str, feature: str, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    ops_failure(id, .NotPorted { command: id.clone(), feature: feature.clone() }, "", inv)
+}
+
+fn ops_command(id: str, inv: Invocation) -> support.Response
+    needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio,
+        std.sys.Unix, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
+    let streams = id == "app:start" || id == "app:exec"
+    let served = inv.format == "text" || inv.format == "json" || inv.format == "ndjson" && streams || inv.format == "table" && id == "apps:list"
+    if !served { return not_ported(id, "--format=${inv.format}", inv) }
+    if inv.has_jq { return not_ported(id, "--jq", inv) }
+    if inv.json_list || !inv.fields.is_empty() { return not_ported(id, "Choosing fields with --json", inv) }
+    let spec = load_spec(id) ?? return unsupported(inv)
+    let input = parse_command(spec, inv.rest)
+    for name in unported_flags(id) {
+        if is_set(input, name) { return not_ported(id, "--$name", inv) }
+    }
+    if id != "app:exec" && !input.positionals.is_empty() { return not_ported(id, "An argument", inv) }
+    let request = ops.Request {
+        version: version(), consent: approval_consent(inv),
+        cwd: std.sys.Fs.resolve(".") ?? return ops_failure(id, .State {
+            message: "Lando could not read the current directory.", path: ".", remediation: "Change to a directory that exists, then retry.",
+        }, "", inv),
+        cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() },
+    }
+    match id {
+        "app:start" => started(id, "ready", "Start", "start", try ops.start(request, { root, items => ask_approval(root, items) }), inv),
+        "app:restart" => started(id, "restarted", "Restart", "restart", try ops.restart(request, { root, items => ask_approval(root, items) }), inv),
+        "app:stop" => match try ops.stop(request) {
+            .Ok(done) => completed(id, std.json.encode(done.value), stop_line(done.value), done.warnings, inv),
+            .Err(error) => ops_failure(id, error, "", inv),
+        },
+        "app:destroy" => destroyed(id, request, input, inv),
+        "app:info" => match try ops.info(request, input.values("service")) {
+            .Ok(result) => completed(id, std.json.encode(result), info_text(result), [], inv),
+            .Err(error) => ops_failure(id, error, "", inv),
+        },
+        "app:exec" => executed(id, request, input, inv),
+        _ => match try ops.list(request) {
+            .Ok(result) => completed(id, std.json.encode(result), list_table(result), [], inv),
+            .Err(error) => ops_failure(id, error, "", inv),
+        },
+    }
+}
+
+fn started(id: str, verb: str, label: str, rerun: str, outcome: Result<ops.Completed<ops.StartResult>, ops.StartFailure>, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    match outcome {
+        .Ok(done) => completed(id, std.json.encode(done.value), start_line(verb, done.value), done.warnings, inv),
+        .Err(failure) => ops_failure(id, failure.error, incomplete_notice(label, "lando $rerun", failure), inv),
+    }
+}
+
+fn destroyed(id: str, request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, std.os.Libc, state.StateHost } {
+    let keep_data = is_set(input, "keep-data")
+    if keep_data && is_set(input, "volumes") { return not_ported(id, "Combining --keep-data with --volumes", inv) }
+    match try ops.destroy(request, ops.DestroyOptions { confirmed: is_set(input, "yes"), keep_data }) {
+        .Ok(done) => completed(id, std.json.encode(done.value), destroy_line(done.value), done.warnings, inv),
+        .Err(error) => ops_failure(id, error, "", inv),
+    }
+}
+
+/// Run a command in a service and leave with its exit code.
+fn executed(id: str, request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, state.StateHost } {
+    let machine = inv.format != "text"
+    let words = input.positionals.clone()
+    let separator_at: Option<u64> = .None
+    for at in 0..inv.rest.len() {
+        if inv.rest[at] != "--" { continue }
+        // Lando's own `--` comes first or right after one word. A later one belongs to the command.
+        let before = parse_command(load_spec(id) ?? return unsupported(inv), inv.rest.slice(0, at)).positionals.len()
+        if before <= 1 { separator_at = .Some(before) }
+        if before == 1 { words = joined(words.slice(0, 1), words.slice(2, words.len())) }
+        break
+    }
+    let keyboard = std.sys.Stdio.is_tty(0)
+    if keyboard && std.sys.Stdio.is_tty(1) && !is_set(input, "no-interactive") {
+        std.sys.Stdio.eprintln("The native preview does not attach your keyboard to the command. Pipe its input, or use the complete Lando CLI.")
+    }
+    let unreadable = false
+    let unread = false
+    let asked = ops.ExecRequest {
+        service: first_value(input, "service"), words, separator_at, user: first_value(input, "user"), cwd: first_value(input, "cwd"),
+        forward_stdin: !keyboard,
+    }
+    let outcome = try ops.exec(request, asked, { channel, bytes =>
+        if machine {
+            // A frame carries text, so bytes that are not text cannot be reported faithfully.
+            let text = std.text.from_utf8_slice(bytes) ?? {
+                unreadable = true
+                return false
+            }
+            unread = (try std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str("{\"_tag\":\"$channel\",\"chunk\":${std.json.encode(text)}}\n"))).is_err()
+        } else if channel == "stderr" { unread = (try std.sys.Stdio.write_err_bytes_no_sigpipe(bytes)).is_err() }
+        else { unread = (try std.sys.Stdio.write_out_no_sigpipe(bytes)).is_err() }
+        !unread
+    })
+    if unreadable {
+        return ops_failure(id, .Tooling {
+            message: "The command wrote bytes that are not text, which JSON output cannot carry.",
+            remediation: "Run it without --format=json.",
+        }, "", inv)
+    }
+    // As when a pipe signal ends a command: say nothing, since nobody reads it.
+    if unread { return support.Response { text: "", silent: true, status: 141 } }
+    match outcome {
+        .Ok(result) => {
+            let status = result.exit_code.to_u8()
+            if machine { support.Response { text: ops_document(id, .Success(json_value(std.json.encode(result))), []), status } }
+            else { support.Response { text: "", silent: true, status } }
+        },
+        .Err(error) => ops_failure(id, error, "", inv),
+    }
+}
+
+fn joined(left: Vec<str>, right: Vec<str>) -> Vec<str> {
+    let out = left.clone()
+    for item in right { out.push(item.clone()) }
+    out
+}
+
+fn json_value(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
+
+/// start and exec stream, so their JSON is one frame per line.
+fn ops_document(id: str, move outcome: ui.Outcome, move warnings: Vec<ui.CommandWarning>) -> str {
+    let document = ui.Envelope { command: id.clone(), outcome, warnings }
+    if id == "app:start" || id == "app:exec" { ui.result_frame(document) } else { ui.json_envelope(document) }
+}
+
+fn completed(id: str, payload: str, text: str, warnings: Vec<ops.Warning>, inv: Invocation) -> support.Response {
+    if inv.format == "json" || inv.format == "ndjson" {
+        let items = Vec.new<ui.CommandWarning>()
+        for warning in warnings {
+            let context = Map.new<str, str>()
+            for pair in warning.context { context.insert(pair.0.clone(), pair.1.clone()) }
+            items.push(ui.CommandWarning {
+                code: warning.code.clone(), message: warning.message.clone(), remediation: .Some(warning.remediation.clone()), context: .Some(context),
+            })
+        }
+        return support.line(ops_document(id, .Success(json_value(payload)), items))
+    }
+    let notices = Vec.new<str>()
+    for warning in warnings { notices.push("⚠ ${ui.escape_diagnostic(warning.message)} ${ui.escape_diagnostic(warning.remediation)}") }
+    support.Response { text: text.clone(), notice: std.text.join(notices, "\n") }
+}
+
+fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    let status: u8 = match error { .Cancelled => 130, .NotPorted { .. } => 2, _ => 1 }
+    let fields = error.fields()
+    let wanted: Vec<trust.ApprovalItem> = match error { .HostApproval { refusal, .. } => refusal.items.clone(), _ => [] }
+    if inv.format == "json" || inv.format == "ndjson" {
+        if !wanted.is_empty() { fields.push(("items", approval_items(wanted))) }
+        let tagged = ui.TaggedError { tag: error.tag(), message: error.message(), remediation: error.remediation(), extra: fields }
+        return support.Response { text: ops_document(id, .Failure(ui.CommandFailure { error: tagged }), []), status }
+    }
+    let extra = Vec.new<ui.Detail>()
+    let steps = Vec.new<str>()
+    for field in fields {
+        match field.1 {
+            .Str(value) => if field.0 != "commandId" { extra.push(ui.Detail { key: field.0.clone(), value: value.clone() }) },
+            .List(items) => for i in 0..items.len() { if field.0 == "steps" && items[i] is .Str(step) { steps.push(step.clone()) } },
+            _ => {},
+        }
+    }
+    if error is .HostApproval { refusal, declined } && !declined {
+        let blocks = wanted.map { item => human_item(item, refusal.app_root) }
+        extra.push(ui.Detail { key: "items", value: "\n${std.text.join(blocks, "\n\n")}\n" })
+    }
+    let cache = match try ops.installation() { .Ok(paths) => paths.roots.user_cache_root, .Err(_) => "" }
+    let report = ui.plain_report(ui.Report {
+        primary: ui.Failure { code: error.tag(), body: error.message(), remediation: error.remediation(), extra },
+        command_id: id.clone(), steps,
+        logs_dir: if cache.is_empty() { "Unavailable" } else { "$cache/logs" }, cache_dir: if cache.is_empty() { "Unavailable" } else { cache },
+    })
+    support.Response { text: if notice.is_empty() { report } else { "$report\n⚠ $notice" }, stderr: true, status }
+}
+
+/// What a failed start left behind and what to do next.
+fn incomplete_notice(label: str, rerun: str, failure: ops.StartFailure) -> str {
+    let retry = "fix the reported error, then run `$rerun`."
+    let names_other = false
+    let parts = failure.error.remediation().split("`")
+    for i in 0..parts.len() { if i % 2 == 1 && parts[i].starts_with("lando ") && parts[i] != rerun { names_other = true } }
+    let left = failure.left ?? {
+        let next = if names_other { "" } else { " F${retry[1..]}" }
+        return "$label did not complete. No app resources changed.$next"
+    }
+    let next = if names_other { "." } else { "; $retry" }
+    "$label did not complete. Resources were left in place. Running: ${listed(left.running)}; created/stopped: ${listed(left.stopped)}; unverified: ${listed(left.unverified)}. Inspect `lando info` and `lando logs`$next Run `lando stop` to shut down or `lando destroy --keep-data` to tear down the app without deleting named data volumes."
+}
+
+fn approval_items(items: Vec<trust.ApprovalItem>) -> std.json.Value {
+    ui.redactor([]).value(json_value(state.encode_json(item_list(items)))) ?? std.json.Value.Str("[redacted]")
+}
+
+fn listed(names: Vec<str>) -> str { if names.is_empty() { "none" } else { std.text.join(names, ", ") } }
