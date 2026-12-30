@@ -332,6 +332,10 @@ compiled CLI as an ordinary Linux user to verify the synthetic root cases.
 
 #### Inspect the entry before approval
 
+The native SDK diagnostic appears in `lando help plugin` and documents its
+usage in `lando plugin:inspect --help`. It is separate from the frozen
+TypeScript catalog.
+
 `lando plugin:inspect COMMAND --format=json` returns the selected installed
 winner and SHA-256 digests of its manifest and current `index.js` bytes. It uses
 the same bounded, no-app registry policy as the installed help catalog. Only

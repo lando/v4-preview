@@ -167,11 +167,25 @@ def check(binary, baseline, base, original=None):
     inspect(refused=True)
     entry.write_bytes(entry_bytes)
     manifest_bytes = desc.read_bytes()
+    desc.write_bytes(manifest_bytes.replace(b"synthetic:user", b"plugin:inspect"))
+    inspect("plugin:inspect", refused=True)
+    assert "lando plugin:inspect COMMAND --format=json" in run(args=("plugin:inspect", "--help"))
     desc.write_bytes(manifest_bytes.replace(b"index.js", b"index.ts"))
     inspect(refused=True)
     desc.write_bytes(manifest_bytes)
     run(fallback=True, args=("synthetic:user", "--trust-project"))
-    run(fallback=True, args=("plugin:inspect", "synthetic:user", "--format=json", "--trust-project"))
+    run(status=2, args=("plugin:inspect", "synthetic:user", "--format=json", "--trust-project"))
+    for args in [("plugin:inspect", "--help"), ("help", "plugin:inspect"), ("help", "meta:plugin:inspect")]:
+        guide = run(args=args)
+        assert "lando plugin:inspect COMMAND --format=json" in guide
+        assert "Execution and approval are unavailable." in guide
+        assert "synthetic:" not in guide
+    assert "plugin:inspect" in run(args=("help", "plugin"))
+    run(status=2, args=("plugin:inspect",))
+    run(status=2, args=("plugin:inspect", "synthetic:user"))
+    run(status=2, args=("plugin:inspect", "synthetic:user", "--format=text"))
+    run(status=2, args=("plugin:inspect", "synthetic:user", "--format=json", "--unsafe"))
+    assert not marker.exists()
     out = run(updates={"LANDO_CONFIG__DISABLE_PLUGINS": json.dumps([name])})
     assert "synthetic:" not in out
     run(fallback=True, updates={"LANDO_CONFIG__DISABLE_PLUGINS": "false"})

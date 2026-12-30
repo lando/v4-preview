@@ -59,8 +59,17 @@ if Path("cli/recipes.blood").is_file():
     stage_member("app")
 
 catalog = json.loads(Path("catalog.json").read_text())
+# This native-only SDK diagnostic is distinct from the frozen TS catalog.
+native_diagnostic = Path("cli/installed_registry.blood").is_file()
+native_id, native_alias = "meta:plugin:inspect", "plugin:inspect"
+native_spellings = {native_id, native_alias} if native_diagnostic else set()
 aliases = {alias for row in catalog["commands"] for alias in row[1:]}
+if native_spellings & ({row[0] for row in catalog["commands"]} | aliases | catalog["builtins"].keys()):
+    raise SystemExit("Native SDK diagnostic collides with the reference catalog")
+aliases.update(native_spellings)
 commands = "\n".join(" ".join(row) for row in catalog["commands"])
+if native_diagnostic:
+    commands += f"\n{native_id} {native_alias}"
 
 
 def literal(text):
@@ -79,6 +88,21 @@ with open("cli/catalog.blood", "w") as out:
     print("fn aliases() -> str { " + literal(commands) + " }\n", file=out)
     print("fn page_data(topic: str) -> str {", file=out)
     pages = {**catalog["pages"], **catalog["builtins"]}
+    if native_diagnostic:
+        summary = "Inspect pinned installed command metadata (native SDK diagnostic)."
+        pages[native_id] = dict(
+            usage="lando plugin:inspect COMMAND --format=json",
+            sections=[],
+            summary=summary,
+            destructive="",
+            footer=["Requires an eligible Linux registry observation and a visible canonical command.",
+                    "Reports manifest and entry digests. Execution and approval are unavailable."],
+        )
+        plugin = pages["plugin"]
+        pages["plugin"] = {**plugin, "sections": [*plugin["sections"], dict(
+            title="NATIVE SDK DIAGNOSTICS", intro="",
+            rows=[dict(term=native_alias, summary=summary, aside="")],
+        )]}
     for topic, page in pages.items():
         # Help is built solely from reviewed static text. Reject control bytes
         # before encoding can conceal them in the generated raw string.
