@@ -48,7 +48,7 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
     WorktreeGit, EnvironmentNames, CompletionSymbols, ConfigEditFiles, templates.Publication, HostSignals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     std.sys.Clock, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc,
     helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof,
-    fetch.Native, fetch.CertificateCrypto, acquire.Sources } {
+    fetch.Native, fetch.CertificateCrypto, std.sys.TlsRoots, acquire.Sources } {
     if args.len() == 2 && args[0] == "__internal:repair-root-ownership" {
         if state.apply_privileged_ownership(args[1]) { return support.Response { text: "", status: 0 } }
         return support.failure("The approved ownership repair could not be completed.", 1)
@@ -97,6 +97,7 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
     if id is "meta:sources:gc" | "meta:uninstall" | "apps:gc" | "meta:snapshots:gc" {
         return maintenance(id, inv)
     }
+    if id == "meta:mcp" { return mcp(inv) }
     if run_registered(id, inv, host) is .Some(response) { return finish(inv, response) }
     if inv.command == "help" || inv.command.is_empty() && (inv.help || inv.rest.is_empty()) {
         if inv.rest.is_empty() && (inv.format == "ndjson" || inv.format == "table") {
@@ -118,6 +119,9 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
         if inv.format == "json" { return worktree(id, inv) }
         return not_implemented(id, inv)
     }
+    if key is "app:open" | "app:check" | "app:share" | "app:share:list" | "app:share:stop" {
+        return web_command(key, inv)
+    }
     if key == "app:start" || key == "app:stop" || key == "app:restart" || key == "app:rebuild" ||
         key == "app:destroy" || key == "app:info" || key == "apps:list" || key is "db:export" | "db:import" {
         return ops_command(key, inv)
@@ -133,6 +137,7 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc } {
     let args = std.os.args()
+    provide { HostSignals } { HostSignals.seal() }
     if router.worker_command(args) { return router.run_worker(args) }
     provide { HostSignals } { HostSignals.install() }
     if args == ["__internal:sdk-worker-v1"] {
@@ -197,7 +202,7 @@ fn execute_invocation(args: Vec<str>, host: ui.Host, inv: Invocation) -> u8 need
     EnvironmentNames, HostSignals, WorktreeGit, CompletionSymbols, DoctorHost, StartStateSymbols,
     ConfigEditFiles, InstalledRegistry, ProjectReader, sdk.PluginStore, SdkEvaluator, provider.Transport, templates.Publication,
     engineapi.UnixConnector,
-    state.StateHost, helper_payload.HelperPayload, fetch.Native, fetch.CertificateCrypto, acquire.Sources,
+    state.StateHost, helper_payload.HelperPayload, fetch.Native, fetch.CertificateCrypto, std.sys.TlsRoots, acquire.Sources,
     router.CertificateCrypto, router.RouteProof,
 } {
     let id = canonical(inv.command)

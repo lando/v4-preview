@@ -1,0 +1,165 @@
+namespace ops
+
+pub struct OpenSelection {
+    pub service: Option<str> = .None
+    pub hostname: Option<str> = .None
+    pub all: bool = false
+}
+
+@derive(std.Json)
+pub struct OpenTarget {
+    pub service: str
+    pub hostname: str
+    pub scheme: str
+    pub url: str
+}
+
+@derive(std.Json)
+pub struct OpenResult {
+    pub app: str
+    pub targets: Vec<OpenTarget>
+    pub launch: str
+    @std.Json(omit_empty)
+    pub note: Option<str> = .None
+}
+
+fn valid_host(host: str) -> bool {
+    if host.is_empty() || host.len() > 253 { return false }
+    for label in host.split(".") {
+        if label.is_empty() || label.len() > 63 || label.starts_with("-") || label.ends_with("-") { return false }
+        for i in 0..label.len() {
+            let c = label.byte(i)
+            if !std.text.is_ascii_alnum(c) && c != '-' && c != '*' { return false }
+        }
+    }
+    true
+}
+
+fn validate_open(selection: OpenSelection) fails { Failure } {
+    let host = selection.hostname ?? return
+    if selection.service.is_some() || selection.all {
+        let field = if selection.service.is_some() { "service" } else { "all" }
+        fail .Web(WebError {
+            problem: .Selection { field: field.clone(), reason: "conflict" },
+            message: "lando open: a hostname cannot be combined with --$field.",
+            remediation: "Pass the hostname alone, or drop it and use --$field.",
+        })
+    }
+    if is_wildcard(host) {
+        let pattern = if valid_host(host) { host.clone() } else { "The argument" }
+        fail .Web(WebError {
+            problem: .Selection { field: "hostname", reason: "pattern" },
+            message: "$pattern is a hostname pattern, and a pattern names no single URL.",
+            remediation: "Pass a hostname the pattern matches.",
+        })
+    }
+    if !valid_host(host) {
+        fail .Web(WebError {
+            problem: .Selection { field: "hostname", reason: "invalid" },
+            message: "lando open takes a hostname such as docs.app.lndo.site, without a scheme, port, or path.",
+            remediation: "Pass only the hostname; Lando adds the scheme, router port, and path prefix.",
+        })
+    }
+}
+
+fn WebView.unresolved(web: WebView, message: str, remediation: str) -> Failure {
+    let services = Vec.new<str>()
+    for name in web.record.services.keys_view() { services.push(name.clone()) }
+    let known = if services.is_empty() { "none" } else { std.text.join(services, ", ") }
+    .Web(WebError {
+        problem: .Unresolved { app: web.record.name.clone(), services },
+        message: "$message Known services: $known.", remediation: remediation.clone(),
+    })
+}
+
+const ENABLE_ROUTER: str = "Set `router:` `enabled: true` in your Landofile to publish the declared routes"
+const CHOOSE_LISTENER: str = "For multiple HTTP listeners, pass the route hostname to `lando open` or mark the intended HTTP endpoint primary: true, then rerun `lando open`."
+
+fn no_address(web: WebView, selection: OpenSelection) -> Failure {
+    let name = web.record.name
+    if web.record.router is .Some(policy) && !policy.enabled && !web.record.routes.is_empty() {
+        return web.unresolved("No openable URL for $name: its routes are declared but the router is disabled, and no service publishes an http host port.",
+            "$ENABLE_ROUTER, or publish an http endpoint on a host port, then rerun `lando open`.")
+    }
+    let hosts = Vec.new<str>()
+    for route in web.record.routes {
+        if selection.service is .Some(wanted) && route.service != wanted { continue }
+        if !hosts.contains(route.hostname) { hosts.push(route.hostname.clone()) }
+    }
+    if !hosts.is_empty() && !hosts.any({ host => !is_wildcard(host) }) {
+        let subject = match selection.service { .Some(service) => "service $service", .None => "the app" }
+        return web.unresolved("No openable URL for $name: $subject declares only hostname-pattern routes (${std.text.join(hosts, ", ")}), and a pattern names no single URL.",
+            "Run `lando open <hostname>` with a hostname the pattern matches, add a route with a concrete hostname, or publish an HTTP port.")
+    }
+    web.unresolved("No active host HTTP(S) connection for $name.",
+        "Start the app and ensure its proxy routes or HTTP host publications are active. $CHOOSE_LISTENER")
+}
+
+fn open_addresses(web: WebView, selection: OpenSelection) -> Vec<WebAddress> fails { Failure } {
+    if selection.hostname is .Some(host) { return [hostname_address(web, std.text.ascii_lower_str(host))?] }
+    let candidates = Vec.new<WebAddress>()
+    for row in web.addresses {
+        if !row.active || is_wildcard(row.host) { continue }
+        if selection.service is .Some(wanted) && row.service != wanted { continue }
+        let service = web.record.services.lookup(row.service) ?? continue
+        if selection.all || default_listener(service, row.endpoint.port) { candidates.push(row.clone()) }
+    }
+    if candidates.is_empty() { fail no_address(web, selection) }
+    let routes = candidates.filter { row => row.prefix.is_some() }
+    if !routes.is_empty() {
+        let secure = routes.filter { row => row.protocol == "https" }
+        candidates = routes.filter { row =>
+            row.protocol == "https" || !secure.any { other =>
+                other.protocol == "https" && other.service == row.service && other.host == row.host &&
+                    (other.prefix == row.prefix || (other.prefix ?? "").is_empty() && row.prefix == .Some("/") ||
+                        (row.prefix ?? "").is_empty() && other.prefix == .Some("/"))
+            }
+        }
+    }
+    if selection.all { return candidates }
+    let first = candidates[0].clone()
+    for row in candidates {
+        if row.service == first.service && row.protocol == "https" { return [row.clone()] }
+    }
+    [first]
+}
+
+@derive(Copy, Eq)
+pub enum OpenMode { Print, Machine, Browser }
+
+pub fn open_urls(request: Request, selection: OpenSelection, mode: OpenMode) -> OpenResult
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll,
+        engineapi.UnixConnector, state.StateHost, router.RouteProof } fails { Failure } {
+    validate_open(selection)?
+    let web = web_view(request, "app:open")?
+    let targets = Vec.new<OpenTarget>()
+    for address in open_addresses(web, selection)? {
+        let url = address.url()
+        if !router.validate_open_url(url, []).ok {
+            fail web.unresolved("Browsers cannot open ${address.host} as written: they reject it or read it as a different address.",
+                "Choose a canonical hostname, for example one whose last label is not a number.")
+        }
+        targets.push(OpenTarget {
+            service: address.service.clone(), hostname: address.host.clone(), scheme: address.protocol.clone(), url,
+        })
+    }
+    let result = OpenResult { app: web.record.name.clone(), targets, launch: "printed" }
+    if mode == .Print { return result }
+    if std.sys.Env.var("DISPLAY").is_none() && std.sys.Env.var("WAYLAND_DISPLAY").is_none() {
+        result.launch = "headless-degraded"
+        result.note = .Some("No display server detected; printing the URL instead of opening a browser.")
+        return result
+    }
+    if mode == .Machine { return result }
+    for target in result.targets {
+        match router.launch_url(target.url) {
+            .Ok(_) => {},
+            .Err(code) => fail .Web(WebError {
+                problem: .Opener { exit_code: code }, message: "The host opener failed.",
+                remediation: "Check that your host has a working default browser or file manager and desktop session.",
+            }),
+        }
+    }
+    result.launch = "opened"
+    result
+}

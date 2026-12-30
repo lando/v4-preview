@@ -4,17 +4,15 @@ namespace router
 // Only the owner of the approved, resolved Landofile may supply ApprovedHost.
 pub enum SshIntent { FromPlan, Managed, ApprovedHost(Option<str>) }
 pub enum GpgIntent { FromPlan, Disabled, ApprovedHost(Option<str>) }
-pub enum AgentDelivery {
-    Unsupported
-    BindDirectory
-    Provider { ssh: Option<overlays.Delivery>, gpg: Option<overlays.Delivery> }
-}
+@derive(Copy)
+pub enum AgentDelivery { Unsupported, BindDirectory }
 pub enum ProxyDelivery {
     Unsupported
     Published { helper_digest: str, transport: overlays.Transport }
 }
 
 pub struct OverlayConfig {
+    pub allowed_schemes: Vec<str> = []
     pub data_root: str
     pub home: str
     pub debugger_host: Option<str> = .None
@@ -60,40 +58,22 @@ priv struct Discovery {
 }
 
 priv fn ssh_delivery(app: plan.AppPlan, config: OverlayConfig, mut found: Discovery) -> Option<overlays.Delivery>
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Poll }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Net, std.sys.Poll }
     fails { overlays.Error } {
-    if config.agents is .Unsupported { return .None }
-    if config.ssh is .ApprovedHost(explicit) {
-        found.ssh = .Some(host_ssh(explicit, config.home)?)
-    } else {
-        if config.ready_global is .Some(global) && managed_ssh_volume(app, config.data_root, global) is .Some(store) {
-            return .Some(.Volume(store))
-        }
-        let socket = std.path.join(config.data_root, "ssh/ssh-agent.sock")
-        if !ssh_answers(socket) { return .None }
-        found.ssh = .Some(socket)
-    }
-    match config.agents {
-        .Unsupported => .None,
-        .BindDirectory => .Some(.Directory("${host_proxy_run_dir(config.data_root, app.id, app.root)}-ssh-agent/socket")),
-        .Provider { ssh, .. } => {
-            if ssh.is_none() && config.ssh is .ApprovedHost(_) { fail .Unavailable { feature: .Ssh, reason: "bridge" } }
-            ssh.clone()
+    let path = match config.ssh {
+        .ApprovedHost(explicit) => host_ssh(explicit, config.home)?,
+        .Managed | .FromPlan => {
+            if config.ready_global is .Some(global) && managed_ssh_volume(app, config.data_root, global) is .Some(store) {
+                return .Some(.Volume(store))
+            }
+            if config.ssh is .Managed { return .None }
+            let socket = std.path.join(config.data_root, "ssh/ssh-agent.sock")
+            if !ssh_answers(socket) { return .None }
+            socket
         },
     }
-}
-
-priv fn gpg_delivery(config: OverlayConfig, run: str, mut found: Discovery) -> Option<overlays.Gpg>
-    needs { std.sys.Process, std.os.Libc, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Poll }
-    fails { overlays.Error } {
-    let .ApprovedHost(explicit) = config.gpg else { return .None }
-    let mount: overlays.Delivery = match config.agents {
-        .Unsupported => fail .Unavailable { feature: .Gpg, reason: "capability-missing" },
-        .BindDirectory => .Directory("$run-gpg-agent/socket"),
-        .Provider { gpg, .. } => gpg.clone() ?? fail .Unavailable { feature: .Gpg, reason: "bridge" },
-    }
-    found.gpg = .Some(host_gpg(explicit)?)
-    .Some(overlays.Gpg { mount, keyring: "$run-gpg-agent/keyring" })
+    found.ssh = .Some(path)
+    .Some(.Directory(config.site(app, .Ssh).bound()))
 }
 
 priv fn owned_mode(path: str) -> Option<u16> needs { std.os.Libc } {
@@ -118,8 +98,8 @@ priv fn published_proxy(run: str, delivery: ProxyDelivery) -> Option<overlays.Pr
     })
 }
 
-priv fn discover_overlays(app: plan.AppPlan, config: OverlayConfig) -> Discovery
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Poll }
+priv fn discover_overlays(app: plan.AppPlan, config: OverlayConfig, launch: bool) -> Discovery
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Net, std.sys.Poll }
     fails { overlays.Error } {
     let found = Discovery { facts: overlays.Facts { debugger_host: debugger_host(app, config.debugger_host)? } }
     if app.id == "global" { return found }
@@ -141,20 +121,23 @@ priv fn discover_overlays(app: plan.AppPlan, config: OverlayConfig) -> Discovery
         overlays.validate(app, .Gpg)?
     }
     if config.proxy is .Published { .. } { overlays.validate(app, .Proxy)? }
-    let run = host_proxy_run_dir(config.data_root, app.id, app.root)
-    if gpg { found.facts.gpg = gpg_delivery(config, run, mut found)? }
-    if ssh && ssh_delivery(app, config, mut found)? is .Some(mount) {
+    if gpg && config.gpg is .ApprovedHost(explicit) {
+        let site = config.site(app, .Gpg)
+        found.gpg = .Some(host_gpg(explicit, launch)?)
+        found.facts.gpg = .Some(overlays.Gpg { mount: .Directory(site.bound()), keyring: site.keyring() })
+    }
+    if ssh && config.agents is .BindDirectory && ssh_delivery(app, config, mut found)? is .Some(mount) {
         found.facts.ssh = .Some(overlays.Ssh { mount, known_hosts: known_hosts(config.home) })
     }
     found
 }
 
 pub layer StartOverlays(config: view OverlayConfig): overlays.Host
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Net, std.sys.Poll } {
     fn observe(app: plan.AppPlan) -> overlays.Facts fails { overlays.Error } {
-        let found = discover_overlays(app, config)?
+        let found = discover_overlays(app, config, false)?
         if app.id != "global" && (app.services.values_view().any { s => overlays.eligible(s, .Proxy) }) {
-            found.facts.proxy = published_proxy(host_proxy_run_dir(config.data_root, app.id, app.root), config.proxy)?
+            found.facts.proxy = published_proxy(config.site(app, .Proxy).directory(), config.proxy)?
         }
         found.facts
     }

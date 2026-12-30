@@ -7,6 +7,7 @@ import {
 import {
   StateStoreError,
   WorkspaceExportError,
+  WorkspaceNotStartedError,
   WorkspaceRemoveRefusedError,
   WorkspaceUncertainError,
   WorkspaceUseEndedError,
@@ -115,6 +116,12 @@ export const presentWorkspaceFailure = (
       });
     case "WorkspaceUnavailableError":
       return unavailable(value, error.message);
+    case "WorkspaceNotStartedError":
+      return new WorkspaceNotStartedError({
+        ...props,
+        reason: error.reason,
+        remediation: remediationForReceipt(value, error.remediation),
+      });
     case "WorkspaceExportError":
     case "WorkspaceUseEndedError": {
       const remediation = remediationForReceipt(value, error.remediation);

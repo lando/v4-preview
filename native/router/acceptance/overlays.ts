@@ -4,7 +4,7 @@ import type { AppPlan, ServicePlan } from "@lando/sdk/schema";
 
 const [, , root, recipes] = process.argv;
 const home = process.env.HOME;
-if (!home || process.env.SSH_AUTH_SOCK !== `${home}/agent` || process.env.GNUPGHOME !== `${home}/gnupg`)
+if (!home || process.env.SSH_AUTH_SOCK !== `${home}/agent.sock` || process.env.GNUPGHOME !== `${home}/gnupg`)
   throw new Error("Run through overlays.sh");
 const data = `${home}/data`;
 const paths = { userDataRoot: data };
@@ -179,7 +179,7 @@ const proxy = { plan, helper_digest: helper };
 await compare("managed-absent", proxy);
 await compare("managed-known-hosts", { ...proxy, global });
 await compare("ssh-env", { ...proxy, ssh_host: true });
-await compare("ssh-explicit", { plan, ssh_host: true, ssh_socket: `${home}/agent` });
+await compare("ssh-explicit", { plan, ssh_host: true, ssh_socket: `${home}/agent.sock` });
 await compare("ssh-missing", { plan, ssh_host: true, ssh_socket: `${home}/absent` }, "socket-missing");
 await compare(
   "ssh-not-socket",
