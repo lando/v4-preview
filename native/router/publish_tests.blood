@@ -15,13 +15,13 @@ fn test_owner(id: str, root: str) -> RouteOwner {
 fn owned(owner: RouteOwner) -> Owner { RouteOwner.owner(owner) }
 
 fn write_state(root_file: str, cert: str, key: str) -> Result<(), RouteError> needs { std.sys.Fs } {
-    match state.write_atomic(root_file, cert, .Some(384)) {
+    match try std.sys.write_text(root_file, cert) {
         .Ok(_) => {},
-        .Err(e) => return .Err(RouteError.Io { message: e.message }),
+        .Err(_) => return .Err(RouteError.Io { message: "Unable to plant a certificate." }),
     }
-    match state.write_atomic(key, cert, .Some(384)) {
+    match try std.sys.write_text(key, cert) {
         .Ok(_) => .Ok(()),
-        .Err(e) => .Err(RouteError.Io { message: e.message }),
+        .Err(_) => .Err(RouteError.Io { message: "Unable to plant a key." }),
     }
 }
 
@@ -92,7 +92,7 @@ test "wrong-name certificate pair is reissued on apply" {
         let now = std.sys.Clock.wall().ns / 1000000
         let other = issue_leaf(ca.clone(), CertificateSpec { cn: "wrong.example.test", sans: ["wrong.example.test"] }, now)?
         let _ = write_state(certs.0.clone(), other.0.certificate.clone(), certs.1.clone())?
-        assert state.write_atomic(certs.1.clone(), other.0.private_key.clone(), .Some(384)) is .Ok
+        std.sys.write_text(certs.1.clone(), other.0.private_key.clone())?
         let _ = apply_routes(paths.clone(), Option.Some(ca), [simple_route("app.alpha.lndo.site")?], owner.clone())?
         let replaced = std.sys.Fs.read_text(certs.0.clone())?
         let replaced_key = std.sys.Fs.read_text(certs.1.clone())?
