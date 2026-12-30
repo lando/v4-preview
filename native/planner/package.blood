@@ -1,6 +1,10 @@
 Package {
     name: "planner"
     version: "0.1.0"
-    caps: [.Stdio]
-    entry: "planner.main"
+    caps: [.Fs, .Env]
+    deps: [
+        Dep { name: "landofile", caps: [.Fs, .Env] }
+        Dep { name: "config", caps: [] }
+        Dep { name: "plan", caps: [] }
+    ]
 }

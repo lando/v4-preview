@@ -1,0 +1,72 @@
+namespace planner
+
+// XHGui shows the profiles that PHP services with `xhprof:` send it.
+
+const XHGUI_IMAGE: str = "ghcr.io/perftools/xhgui:0.26"
+const XHGUI_DATA: str = "/var/lib/xhgui"
+const XHGUI_SITE: str = "/etc/nginx/http.d/default.conf"
+const XHGUI_INI_DIR: str = "/usr/local/share/lando/php"
+
+// The image's own site listens on port 80 only and works under one service name.
+fn xhgui_site(port: u64) -> str {
+    "server {\n    listen ${port};\n    root /var/www/xhgui/webroot;\n    index index.php;\n\n    # A profile of a large request is many megabytes.\n    client_max_body_size 100M;\n    client_body_buffer_size 1M;\n\n    # Uploads come straight from the app's PHP services. The router marks what it forwards with this\n    # header, so a web page open in the developer's browser cannot add profiles.\n    location ~ /run/import {\n        if ($$http_x_forwarded_host) {\n            return 403;\n        }\n        try_files $$uri /index.php?$$args;\n    }\n\n    location / {\n        try_files $$uri $$uri/ /index.php?$$args;\n    }\n\n    location ~ \\.php$$ {\n        try_files $$uri =404;\n        include fastcgi_params;\n        fastcgi_param SCRIPT_FILENAME $$document_root$$fastcgi_script_name;\n        fastcgi_index index.php;\n        fastcgi_pass 127.0.0.1:9000;\n    }\n}\n"
+}
+
+fn apply_xhgui_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let .Some(port) = draft.planned_port else { return }
+    let number = port_number(port)
+    env_text(mut draft, "XHGUI_SAVE_HANDLER", "pdo")
+    env_text(mut draft, "XHGUI_PDO_DSN", "sqlite:${XHGUI_DATA}/xhgui.sqlite")
+    env_text(mut draft, "PHP_INI_SCAN_DIR", ":${XHGUI_INI_DIR}")
+    add_service_volume(mut draft, ctx.data_slug, "xhgui-data", XHGUI_DATA)
+    add_data_tree(mut draft, DataTreeSpec { target: XHGUI_DATA, owner: "each-writer" })
+    let owns_site = add_inline_file(mut draft, XHGUI_SITE, xhgui_site(number))
+    let _ = add_inline_file(mut draft, "${XHGUI_INI_DIR}/zz-lando-xhgui.ini", "memory_limit = -1\n")
+    if !owns_site || lang_image_outside_toolchain(draft.config, XHGUI_IMAGE) {
+        draft.listener_authority = .Some(.Image { value: plan.ListenerAuthorityImage {
+            daemon: "XHGui", port, setting: "listen ${number};", file: .Some(XHGUI_SITE),
+        } })
+    }
+    draft.healthcheck = .Some(command_healthcheck(["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:${number}/"], 30.0, 10.0, 5.0, 5))
+    apply_tool_process(mut draft, XHGUI_IMAGE)
+}
+
+fn resolve_xhgui(_ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let port = resolve_tool(mut draft, 80)?
+    refuse(assert_port_reservation(draft.name, port_number(port), "XHGui", [(9000, "PHP-FPM")]))?
+    draft.config.app_mount = .Some(json_bool(false))
+    add_http_endpoint(mut draft, port)
+    draft.features.push(feature_spec("service-lando.xhgui", 600, apply_xhgui_feature))
+    .Ok(())
+}
+
+fn xhgui_claims() -> Vec<str> { [] }
+
+pub fn xhgui_family() -> Family { Family { id: "xhgui", base: "lando", claims: xhgui_claims, resolve: resolve_xhgui } }
+
+fn apply_xhgui_wire(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
+    let servers = drafts.filter { draft => uses_feature(draft, "service-lando.xhgui") }
+    for i in 0..drafts.len() {
+        if !uses_feature(drafts[i], "service-lando.php") || php_xhprof_start(drafts[i].config) is .None { continue }
+        let draft = drafts[i].clone()
+        if servers.len() != 1 {
+            let path: Vec<str> = ["services", draft.name.clone(), "xhprof"]
+            return .Err(if servers.is_empty() {
+                validation_issue(path, "xhprof: needs an XHGui service to send profiles to, and this app has none.",
+                    "Add one under services: in your Landofile, with any name:\n  xhgui:\n    type: xhgui")
+            } else {
+                validation_issue(path, "xhprof: cannot choose between this app's XHGui services: ${std.text.join(servers.map { server => server.name.clone() }, ", ")}.",
+                    "Keep one of them. One XHGui service shows the profiles of every PHP service in the app.")
+            })
+        }
+        env_text(mut draft, "LANDO_XHGUI_URL", "http://${servers[0].name}:${draft_port_number(servers[0], 80)}")
+        // A site must start and serve when XHGui does not.
+        add_dependency(mut draft, servers[0].name, .ServiceStarted, false)
+        drafts[i] = draft
+    }
+    .Ok(())
+}
+
+pub fn xhgui_wire_feature() -> AppFeature {
+    AppFeature { id: "service-lando.xhgui.wire", declare_endpoints: declare_no_endpoints, apply: apply_xhgui_wire }
+}

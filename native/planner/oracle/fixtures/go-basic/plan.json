@@ -1,0 +1,298 @@
+{
+ "ok": true,
+ "document": {
+  "name": "go-basic",
+  "services": {
+   "web": {
+    "type": "go:1.27",
+    "command": [
+     "go",
+     "run",
+     "."
+    ],
+    "port": 9090
+   }
+  }
+ },
+ "plan": {
+  "valueModel": 1,
+  "id": "go-basic",
+  "name": "go-basic",
+  "slug": "go-basic",
+  "root": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/go-basic",
+  "identity": {
+   "appRoot": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/go-basic",
+   "dataRoot": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/home/.local/share/lando",
+   "ownerKey": "456878e5b5e75e18ca257d15adc65635f5a7975814295a52633145427699b44c",
+   "repoGroupKey": "2b23aefba04ffcc73e984a19240eefad5242f71590116cbc68b27969e80c5a28",
+   "dataName": "go-basic"
+  },
+  "provider": "lando",
+  "services": {
+   "web": {
+    "name": "web",
+    "type": "go:1.27",
+    "serviceTypeId": "go:1.27",
+    "provider": "lando",
+    "artifact": {
+     "kind": "ref",
+     "ref": "golang:1.27"
+    },
+    "command": [
+     "go",
+     "run",
+     "."
+    ],
+    "init": true,
+    "environment": {
+     "CGO_ENABLED": "0",
+     "GIT_CONFIG_COUNT": "1",
+     "GIT_CONFIG_KEY_0": "safe.directory",
+     "GIT_CONFIG_VALUE_0": "/app",
+     "GOCACHE": "/root/.cache/go-build",
+     "GOPATH": "/go",
+     "LANDO": "ON",
+     "LANDO_APP_KIND": "user",
+     "LANDO_APP_NAME": "go-basic",
+     "LANDO_APP_ROOT": "/app",
+     "LANDO_HOST_GID": "1000",
+     "LANDO_HOST_HOME": "/home/aaron",
+     "LANDO_HOST_IP": "host.lando.internal",
+     "LANDO_HOST_OS": "linux",
+     "LANDO_HOST_UID": "1000",
+     "LANDO_HOST_USER": "aaron",
+     "LANDO_LOCAL_CA_CERT": "/etc/lando/certs/lando-local-ca.pem",
+     "LANDO_MAIL_HOST": "mailpit.global.internal",
+     "LANDO_MAIL_PORT": "1025",
+     "LANDO_PROJECT": "go-basic",
+     "LANDO_PROJECT_MOUNT": "/app",
+     "LANDO_SERVICE_API": "4",
+     "LANDO_SERVICE_NAME": "web",
+     "LANDO_SERVICE_TYPE": "go:1.27",
+     "NODE_EXTRA_CA_CERTS": "/etc/lando/certs/lando-local-ca.pem",
+     "PORT": "9090"
+    },
+    "processUser": {
+     "source": "image"
+    },
+    "projectUserExplanation": {
+     "state": "unresolved",
+     "explicit": false,
+     "detail": "No non-root project user could be resolved for this service type."
+    },
+    "home": {
+     "state": "persisted",
+     "target": "/root",
+     "store": "lando-go-basic--web--home--root-3177abf4",
+     "user": "root"
+    },
+    "workingDirectory": "/app",
+    "mounts": [
+     {
+      "type": "bind",
+      "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/go-basic",
+      "target": "/app",
+      "readOnly": false,
+      "realization": "passthrough",
+      "role": "app",
+      "excludes": [],
+      "includes": [],
+      "origin": "service",
+      "relativeTo": "app"
+     },
+     {
+      "type": "volume",
+      "store": "lando-go-basic--web--home--root-3177abf4",
+      "target": "/root",
+      "readOnly": false,
+      "origin": "derived"
+     },
+     {
+      "type": "bind",
+      "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/home/.local/share/lando/certs/services/456878e5b5e75e18ca257d15adc65635f5a7975814295a52633145427699b44c/lando-local-ca.pem",
+      "target": "/etc/lando/certs/lando-local-ca.pem",
+      "readOnly": true,
+      "createHostPath": false,
+      "realization": "passthrough",
+      "origin": "derived"
+     }
+    ],
+    "endpoints": [
+     {
+      "kind": "internal",
+      "protocol": "http",
+      "port": 9090,
+      "name": "web",
+      "primary": true,
+      "scan": {
+       "path": "/",
+       "okCodes": []
+      }
+     }
+    ],
+    "plannedPort": 9090,
+    "routes": [
+     {
+      "index": 0
+     }
+    ],
+    "dependsOn": [],
+    "listenerAuthority": {
+     "owner": "application",
+     "daemon": "Go",
+     "port": 9090,
+     "variables": [
+      "PORT"
+     ]
+    },
+    "scanner": {
+     "enabled": true,
+     "path": "/",
+     "okCodes": [],
+     "retries": 2,
+     "timeoutMs": 20000
+    },
+    "hostAliases": [
+     {
+      "hostname": "host.lando.internal",
+      "ip": "host-gateway"
+     }
+    ],
+    "metadata": {
+     "resolvedAt": "2026-12-30T10:28:15.922Z",
+     "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/go-basic/.lando.yml",
+     "runtime": 4
+    },
+    "extensions": {
+     "@lando/core/service-features": {
+      "featureIds": [
+       "lando.user-id",
+       "lando.storage",
+       "service-lando.go",
+       "lando.env",
+       "lando.app-mount",
+       "lando.healthcheck",
+       "lando.certs",
+       "lando.security",
+       "lando.ssh-agent",
+       "lando.host-proxy",
+       "lando.user"
+      ],
+      "buildSteps": [
+       {
+        "id": "lando.security:local-ca-trust",
+        "phase": "app",
+        "command": [
+         "sh",
+         "-c",
+         "set -e; [ -f /etc/lando/certs/ca-bundle.pem ] || command -v update-ca-certificates >/dev/null 2>&1 || command -v update-ca-trust >/dev/null 2>&1 || exit 0; mkdir -p /usr/local/share/ca-certificates; cp /etc/lando/certs/lando-local-ca.pem /usr/local/share/ca-certificates/lando-local-ca.crt; if command -v update-ca-certificates >/dev/null 2>&1; then update-ca-certificates; elif command -v update-ca-trust >/dev/null 2>&1; then mkdir -p /etc/pki/ca-trust/source/anchors && cp /usr/local/share/ca-certificates/lando-local-ca.crt /etc/pki/ca-trust/source/anchors/ && update-ca-trust extract; else echo 'This image has no trust-store tool; its clients trust the CA through SSL_CERT_FILE only.' >&2; fi; if [ -f /etc/lando/certs/ca-bundle.pem ]; then awk '{sub(/\\r$/,\"\")} /-----BEGIN CERTIFICATE-----/{n=0;k=\"\";c=1} c{l[n++]=$0;k=k $0} /-----END CERTIFICATE-----/{if(c&&!s[k]++)for(i=0;i<n;i++)print l[i];c=0}' /etc/lando/certs/ca-bundle.pem /etc/lando/certs/lando-local-ca.pem > /etc/lando/certs/ca-bundle.pem.lando-new && mv /etc/lando/certs/ca-bundle.pem.lando-new /etc/lando/certs/ca-bundle.pem; fi"
+        ],
+        "advisory": {
+         "code": "LANDO_SERVICE_CA_TRUST_NOT_INSTALLED",
+         "message": "Service web could not add the local Lando CA to its system trust store.",
+         "remediation": "Clients in web that read the system trust store reject the app's HTTPS URLs. Read the trust-store error with `lando logs --build`, give the image a writable root filesystem, or point each client at $LANDO_LOCAL_CA_CERT (curl --cacert \"$LANDO_LOCAL_CA_CERT\"). Lando tries again on the next start."
+        },
+        "user": "root"
+       }
+      ],
+      "dataTrees": []
+     },
+     "lando-service-go": {
+      "version": "1.27",
+      "port": 9090
+     },
+     "@lando/core/certs": "none",
+     "@lando/core/ssh-agent": {
+      "mode": "sidecar"
+     },
+     "@lando/core/command-supervision": "service-run"
+    }
+   }
+  },
+  "primaryService": "web",
+  "routes": [
+   {
+    "priority": 65540,
+    "hostname": "web.go-basic.lndo.site",
+    "scheme": "https",
+    "service": "web",
+    "endpoint": "web",
+    "backend": {
+     "service": "web",
+     "protocol": "http",
+     "port": 9090
+    }
+   }
+  ],
+  "networking": {
+   "perAppBridge": {
+    "name": "lando-go-basic",
+    "driver": "bridge"
+   },
+   "sharedNetworkMembership": {
+    "name": "lando_bridge_e9c781ee95b39848",
+    "aliases": {
+     "web": [
+      "web.go-basic.internal"
+     ]
+    }
+   }
+  },
+  "stores": [
+   {
+    "name": "lando-go-basic--web--home--root-3177abf4",
+    "scope": "service",
+    "kind": "data"
+   }
+  ],
+  "fileSync": [],
+  "fileSyncPolicy": {
+   "reason": "native-provider",
+   "services": {
+    "web": {
+     "mode": "ordinary",
+     "reason": "native-provider"
+    }
+   }
+  },
+  "metadata": {
+   "resolvedAt": "2026-12-30T10:28:15.922Z",
+   "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/go-basic/.lando.yml",
+   "runtime": 4
+  },
+  "extensions": {
+   "@lando/core/ssh-agent": {
+    "mode": "sidecar"
+   },
+   "@lando/core/gpg-agent": {
+    "forward": false
+   },
+   "@lando/core/effective-tooling": {
+    "version": 2,
+    "tasks": {},
+    "internalNames": [],
+    "connectionClients": {},
+    "launcherServices": {
+     "web": {
+      "serviceTypeId": "go:1.27"
+     }
+    },
+    "provenance": {}
+   },
+   "@lando/core/invocation-authority": {
+    "sites": [],
+    "environmentSites": []
+   }
+  },
+  "router": {
+   "enabled": true,
+   "id": "traefik"
+  },
+  "requires": {
+   "globalServices": [
+    "traefik"
+   ]
+  },
+  "events": {}
+ }
+}

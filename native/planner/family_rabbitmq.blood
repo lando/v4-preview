@@ -62,13 +62,6 @@ fn rabbitmq_distribution_port(name: str, environment: Map<str, std.json.Value>, 
     .Ok(distribution.to_u64())
 }
 
-fn rabbitmq_default_value(environment: Map<str, std.json.Value>, key: str, fallback: str) -> plan.EnvironmentValue {
-    match environment.lookup(key) {
-        .Some(raw) => json_env_value(raw) ?? .String { value: fallback.clone() },
-        .None => .String { value: fallback.clone() },
-    }
-}
-
 fn apply_rabbitmq_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     let port = match draft.planned_port { .Some(value) => port_number(value), .None => RABBITMQ_DEFAULT_PORT }
     let environment = draft.config.environment.clone()
@@ -98,8 +91,8 @@ fn apply_rabbitmq_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
         },
     }
     add_service_volume(mut draft, ctx.data_slug.clone(), "rabbitmq-data", RABBITMQ_DATA.clone())
-    draft.healthcheck = .Some(tcp_healthcheck(take_port(draft), 30.0, 10.0, 5.0, 5, .None))
-    draft.readiness = .Some(tcp_healthcheck(take_port(draft), 30.0, 10.0, 5.0, 5,
+    draft.healthcheck = .Some(tcp_healthcheck(port_number(take_port(draft)), 30.0, 10.0, 5.0, 5, .None))
+    draft.readiness = .Some(tcp_healthcheck(port_number(take_port(draft)), 30.0, 10.0, 5.0, 5,
         .Some(["rabbitmq-diagnostics", "-q", "ping"])))
     draft.readiness_source = .Some(.Contributed)
     let config = draft.config.clone()
@@ -161,7 +154,6 @@ fn rabbitmq_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
         .Err(issue) => return .Err(issue),
     }
     draft.app_mount_target = .None
-    draft.image_identity = data_root_identity([])
     let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
         return .Err(validation_issue(["services", name.clone(), "type"],
             "RabbitMQ has no artifact for this reference.", "Choose a supported RabbitMQ version."))
@@ -173,19 +165,15 @@ fn rabbitmq_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
     add_endpoint(mut draft, EndpointSpec {
         protocol: "http", port: match require_port(draft.name.clone(), RABBITMQ_MANAGEMENT_PORT.to_i64()) { .Ok(checked) => checked, .Err(issue) => return .Err(issue) }, name: "management", primary: false,
     })
-    prepare_authored_process(port, mut draft)
+    prepare_authored_process(port, mut draft)?
     register_data_features(mut draft, RABBITMQ_FEATURE_ID.clone(), apply_rabbitmq_feature)
     let _ = ctx
     .Ok(())
 }
 
 pub fn rabbitmq_family() -> Family {
-    Family { id: "rabbitmq", types: rabbitmq_types, claims: rabbitmq_claims, resolve: rabbitmq_family_resolve }
+    Family { id: "rabbitmq", base: "lando", claims: rabbitmq_claims, resolve: rabbitmq_family_resolve }
 }
 
-
-fn rabbitmq_types() -> Vec<TypeDef> {
-    [TypeDef { id: "rabbitmq", family: "rabbitmq", base: "lando" }]
-}
 
 fn rabbitmq_claims() -> Vec<str> { [] }

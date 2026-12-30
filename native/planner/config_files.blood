@@ -1,0 +1,54 @@
+namespace planner
+
+// Files of the app that `configFiles` puts at a daemon's own config path. The
+// caller reads them: a file it reports nothing about cannot be planned.
+
+pub struct ConfigSource { pub key: str, pub authored: str, pub source: str, pub digest: str }
+
+// The one entry a service type mounts.
+fn config_file_slot(reference: str) -> str {
+    let .Some(family) = family_for(reference) else { return "" }
+    match family.id { "php" => "php", "solr" => "dir", "mysql" | "mariadb" | "postgres" | "mongodb" => "server", _ => "" }
+}
+
+fn resolve_config_sources(ctx: PlannerContext, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let .Some(files) = draft.config.config_files.clone() else { return .Ok(()) }
+    let root: Vec<str> = ["services", draft.name.clone(), "configFiles"]
+    let used = config_file_slot(service_reference(draft.config))
+    for entry in [("dir", files.dir, "Solr services read"), ("php", files.php, "PHP services read"),
+                  ("server", files.server, "MySQL, MariaDB, PostgreSQL, and MongoDB services read")] {
+        let .Some(authored) = entry.1 else { continue }
+        let path = append_str_path(root, entry.0)
+        if entry.0 != used {
+            return .Err(validation_issue(path, "Service ${draft.name} sets configFiles.${entry.0}, but its type does not use it.",
+                "Remove configFiles.${entry.0}, or mount your own file with mounts:. Only ${entry.2} it."))
+        }
+        // A directory's identity covers every file in it, which no caller reports yet.
+        if entry.0 == "dir" { return .Err(unsupported_setting(path)) }
+        if authored.is_empty() || authored.starts_with("/") || authored.starts_with("~") {
+            return .Err(validation_issue(path, "path ${authored} must be relative to the app root and name a file inside the app.",
+                "Use a readable source inside the app and a path relative to the app root."))
+        }
+        if authored.split("/").any({ part => part.is_empty() || part == "." || part == ".." }) { return .Err(unsupported_setting(path)) }
+        let fact = ctx.files.lookup(authored) ?? FileFact {}
+        if fact.sha256.is_empty() { return .Err(unsupported_setting(path)) }
+        draft.config_sources.push(ConfigSource {
+            key: entry.0.clone(), authored: authored.clone(), source: "${ctx.app_root}/${authored}", digest: fact.sha256.clone(),
+        })
+    }
+    .Ok(())
+}
+
+fn add_config_file_mount(mut draft: ServiceDraft, key: str, target: str) -> bool {
+    let .Some(file) = draft.config_sources.find({ source => source.key == key }) else { return false }
+    let mount = plan.BindMountPlan {
+        source: file.source.clone(), target: target.clone(), read_only: true, realization: .Passthrough,
+        origin: .Some(.Service), relative_to: .Some(.App), source_identity: if key == "php" { .Some(file.digest.clone()) } else { .None },
+    }
+    add_mount(mut draft, .Bind { value: mount })
+    true
+}
+
+fn config_source_value(file: ConfigSource) -> std.json.Value {
+    json_object([("key", json_str(file.key)), ("authored", json_str(file.authored)), ("source", json_str(file.source)), ("digest", json_str(file.digest))])
+}
