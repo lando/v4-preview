@@ -230,6 +230,11 @@ fn built_for(row: state.Json, provider: str, owner: str) -> bool {
     json_string(row, "owner") == .Some(owner.clone()) && json_string(row, "providerId") == .Some(provider.clone())
 }
 
+/// A row can also stand for a pulled image, which is not ours to give up or delete.
+fn is_built(row: state.Json) -> bool {
+    json_string(row, "artifactOrigin") == .Some("build")
+}
+
 /// Give up the images built for a destroyed app. Each service's last one stays
 /// for a week, so the next start can use it again. Reports how many stayed.
 pub fn release_image_builds(locked: state.AppMutation, provider: str, owner: str) -> RetiredBuilds
@@ -244,7 +249,7 @@ pub fn release_image_builds(locked: state.AppMutation, provider: str, owner: str
         let kept = [row.clone() for row in rows if !built_for(row, provider, owner)]
         let last = Vec.new<state.Json>()
         for row in rows {
-            if !built_for(row, provider, owner) || json_string(row, "outcome") != .Some("complete") { continue }
+            if !built_for(row, provider, owner) || !is_built(row) || json_string(row, "outcome") != .Some("complete") { continue }
             last = [other.clone() for other in last if json_string(other, "service") != json_string(row, "service")]
             last.push(row.put_path(["releasedAt"], .Str(now.clone())))
         }
@@ -268,7 +273,7 @@ pub fn remove_image_builds(engine: CheckedEngine, locked: state.AppMutation, pro
     let done = Vec.new<str>()
     for row in rows {
         let reference = json_string(row, "artifactRef") ?? continue
-        if !built_for(row, provider, owner) || shared.contains(reference) || done.contains(reference) { continue }
+        if !built_for(row, provider, owner) || !is_built(row) || shared.contains(reference) || done.contains(reference) { continue }
         done.push(reference.clone())
         let response = delete(client, engineapi.build_path(["images", reference.clone()]), control_of(token), "image.remove")?
         match response.status {
@@ -354,6 +359,7 @@ test "a destroy keeps each service's last image for a while, and the next start 
         let last = ArtifactBuildReceipt { buildKey: "new", artifactRef: "image-new", ..receipt.clone() }
         write_artifact_build(store, last)?
         write_artifact_build(store, ArtifactBuildReceipt { owner: "other", ..receipt.clone() })?
+        write_artifact_build(store, ArtifactBuildReceipt { service: "web", artifactRef: "nginx:1.30", artifactOrigin: "pull", ..receipt.clone() })?
         assert has_image_builds(paths, "lando", "mine")? && !has_image_builds(paths, "docker", "mine")?
 
         let app = state.AppRef { id: "app", kind: "user", name: "app", root: root.clone() }
