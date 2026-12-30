@@ -346,10 +346,10 @@ fn readiness_projection_json(service: plan.ServicePlan) -> Option<str> fails { F
     if probe.kind is .None { return .None }
     let builder = std.json.object()
     let kind = match probe.kind {
-        .Command { .. } => "command".clone(),
-        .Http { .. } => "http".clone(),
-        .Tcp { .. } => "tcp".clone(),
-        .None { .. } => "none".clone(),
+        .Command { .. } => "command",
+        .Http { .. } => "http",
+        .Tcp { .. } => "tcp",
+        .None { .. } => "none",
     }
     std.json.ObjectBuilder.push(mut builder, "kind", .Str { value: kind })
     let command = readiness_command(service.clone(), probe.clone())
@@ -382,7 +382,7 @@ fn readiness_projection_json(service: plan.ServicePlan) -> Option<str> fails { F
         .Some(item) => {
             let spec = std.json.object()
             std.json.ObjectBuilder.push(mut spec, "port", .from_u64(item.port.number().to_u64()))
-            let transport = match item.transport { .Tcp => "tcp".clone(), .Udp => "udp".clone() }
+            let transport = match item.transport { .Tcp => "tcp", .Udp => "udp" }
             std.json.ObjectBuilder.push(mut spec, "transport", .Str { value: transport })
             std.json.ObjectBuilder.push(mut builder, "target", std.json.ObjectBuilder.finish(spec))
         },

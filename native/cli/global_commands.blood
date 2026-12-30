@@ -76,13 +76,13 @@ fn global_list(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys
         .Ok(value) => value,
         .Err(error) => return installation_root_failure(id, inv, error),
     }
-    let data = match globalapp.global_list_data(paths, "declared".clone()) {
+    let data = match globalapp.global_list_data(paths, "declared") {
         .Ok(value) => value,
         .Err(error) => return global_error_response(id, inv, error),
     }
     let payload = globalapp.global_list_json(data.clone())
     let text = globalapp.global_list_text(data)
-    global_result(id, inv, payload, text, ["revision".clone(), "diagnostics".clone(), "services".clone(), "retainedPolicies".clone()])
+    global_result(id, inv, payload, text, ["revision", "diagnostics", "services", "retainedPolicies"])
 }
 
 fn global_status(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
@@ -99,7 +99,7 @@ fn global_status(inv: Invocation) -> support.Response needs { std.sys.Env, std.s
         .Ok(value) => value,
         .Err(error) => return global_error_response(id, inv, error),
     }
-    global_result(id, inv, data.json.clone(), data.text.clone(), ["app".clone(), "materialized".clone(), "revision".clone(), "policyState".clone(), "runtimeState".clone(), "services".clone(), "pending".clone(), "diagnostics".clone()])
+    global_result(id, inv, data.json.clone(), data.text.clone(), ["app", "materialized", "revision", "policyState", "runtimeState", "services", "pending", "diagnostics"])
 }
 
 fn global_info(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
@@ -116,7 +116,7 @@ fn global_info(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys
         .Ok(value) => value,
         .Err(error) => return global_error_response(id, inv, error),
     }
-    global_result(id, inv, data.json.clone(), data.text.clone(), ["app".clone(), "services".clone(), "fileSync".clone()])
+    global_result(id, inv, data.json.clone(), data.text.clone(), ["app", "services", "fileSync"])
 }
 
 fn start_payload(data: globalapp.LifecycleStartData) -> (str, str, Vec<str>) {
@@ -145,7 +145,7 @@ fn global_start(inv: Invocation) -> support.Response needs { std.sys.Stdio, std.
         .Err(error) => return global_error_response(id, inv, error),
     }
     let (payload, text, _ordered) = start_payload(data)
-    global_result(id, inv, payload, text, ["app".clone(), "servicesStarted".clone(), "credentialChanges".clone()])
+    global_result(id, inv, payload, text, ["app", "servicesStarted", "credentialChanges"])
 }
 
 fn global_stop(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
@@ -164,7 +164,7 @@ fn global_stop(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys
     }
     let payload = globalapp.stop_json(data.clone())
     let text = globalapp.stop_text(data)
-    global_result(id, inv, payload, text, ["app".clone(), "outcome".clone(), "materialized".clone(), "servicesStopped".clone(), "containers".clone(), "shutdownObservations".clone()])
+    global_result(id, inv, payload, text, ["app", "outcome", "materialized", "servicesStopped", "containers", "shutdownObservations"])
 }
 
 fn global_restart(inv: Invocation) -> support.Response needs { std.sys.Stdio, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
@@ -180,7 +180,7 @@ fn global_restart(inv: Invocation) -> support.Response needs { std.sys.Stdio, st
         .Err(error) => return global_error_response(id, inv, error),
     }
     let (payload, text, _ordered) = start_payload(data)
-    global_result(id, inv, payload, text, ["app".clone(), "servicesStarted".clone(), "credentialChanges".clone()])
+    global_result(id, inv, payload, text, ["app", "servicesStarted", "credentialChanges"])
 }
 
 fn global_confirmation_error(id: str, inv: Invocation, steps: Vec<str>, reason: str, extra_fields: Vec<(str, str)>) -> support.Response {
@@ -223,7 +223,7 @@ fn global_rebuild(inv: Invocation) -> support.Response needs { std.sys.Stdio, st
         .Err(error) => return installation_root_failure(id, inv, error),
     }
     if confirmation_required(inv, input.clone()) {
-        return global_confirmation_error(id, inv, rebuild_steps(ctx), "non-interactive".clone(), [])
+        return global_confirmation_error(id, inv, rebuild_steps(ctx), "non-interactive", [])
     }
     let data = match provide { AppImageProgress } { globalapp.rebuild_global_app(ctx) } {
         .Ok(value) => value,
@@ -235,7 +235,7 @@ fn global_rebuild(inv: Invocation) -> support.Response needs { std.sys.Stdio, st
     }
     let payload = "{\"app\":\"global\",\"materialized\":${globalapp.flow_bool(data.materialized)},\"servicesRebuilt\":${globalapp.started_services_json(data.clone(), ordered.clone(), [])}}"
     let text = globalapp.start_text(data, ordered)
-    global_result(id, inv, payload, text, ["app".clone(), "materialized".clone(), "servicesRebuilt".clone(), "credentialChanges".clone()])
+    global_result(id, inv, payload, text, ["app", "materialized", "servicesRebuilt", "credentialChanges"])
 }
 
 fn global_destroy(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
@@ -244,7 +244,7 @@ fn global_destroy(inv: Invocation) -> support.Response needs { std.sys.Env, std.
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
     let input = parse_command(spec, inv.rest)
     if confirmation_required(inv, input.clone()) {
-        return global_confirmation_error(id, inv, ["Delete the global Lando app's containers.".clone(), "Delete the global Lando app's networks.".clone()], "non-interactive".clone(), [])
+        return global_confirmation_error(id, inv, ["Delete the global Lando app's containers.", "Delete the global Lando app's networks."], "non-interactive", [])
     }
     let ctx = match global_runtime_context() {
         .Ok(value) => value,
@@ -260,5 +260,5 @@ fn global_destroy(inv: Invocation) -> support.Response needs { std.sys.Env, std.
     }
     let payload = globalapp.destroy_json(data.clone())
     let text = globalapp.destroy_text(data)
-    global_result(id, inv, payload, text, ["app".clone(), "outcome".clone(), "materialized".clone(), "servicesDestroyed".clone(), "dataVolumesRemoved".clone(), "cacheVolumesRemoved".clone(), "shutdownObservations".clone(), "builtImages".clone()])
+    global_result(id, inv, payload, text, ["app", "outcome", "materialized", "servicesDestroyed", "dataVolumesRemoved", "cacheVolumesRemoved", "shutdownObservations", "builtImages"])
 }

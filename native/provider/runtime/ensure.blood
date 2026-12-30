@@ -250,7 +250,7 @@ fn roll_back(client: Client, trace: EnsureTrace) -> Vec<str>
     while i > 0 {
         i -= 1
         let (service, step) = trace.undo[i].clone()
-        let undone = try { undo_step(client, step, control)?; true } catch { _ => false }
+        let undone = (try undo_step(client, step, control)) is .Ok(_)
         if !undone && !lost.contains(service) { lost.push(service) }
     }
     lost

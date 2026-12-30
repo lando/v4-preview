@@ -81,8 +81,8 @@ pub fn global_list_json(data: GlobalListData) -> str {
 pub fn global_list_text(data: GlobalListData) -> str {
     let out = "Policy revision: ${data.revision}\nservice\tstate\tplugin\tpolicy\treason\tcommands"
     for entry in data.entries {
-        let reason = if entry.reasons.is_empty() { "-".clone() } else { std.text.join(entry.reasons.clone(), ",") }
-        let commands = if entry.commands.is_empty() { "-".clone() } else { std.text.join(entry.commands.clone(), ",") }
+        let reason = if entry.reasons.is_empty() { "-" } else { std.text.join(entry.reasons.clone(), ",") }
+        let commands = if entry.commands.is_empty() { "-" } else { std.text.join(entry.commands.clone(), ",") }
         out.push("\n${entry.id}\t${entry.state}\t${entry.plugin}\t${entry.source}\t${reason}\t${commands}")
     }
     out
@@ -103,9 +103,9 @@ pub fn global_status_data(paths: state.Paths, env: state.Env, version: str, sele
     let diagnostics = Vec.new<str>()
     let default_policy = empty_policy()
     let current_policy = match policy.clone() { .Some(value) => value, .None => default_policy.clone() }
-    if policy.is_none() { diagnostics.push("Saved global policy or contribution metadata could not be resolved.".clone()) }
+    if policy.is_none() { diagnostics.push("Saved global policy or contribution metadata could not be resolved.") }
     let capabilities = planner.Capabilities {}
-    let resolved = resolve_global_services_with_source(current_policy.clone(), capabilities, paths.roots.user_data_root.clone(), state.resolve_host_home(env.clone()), "runtime".clone())
+    let resolved = resolve_global_services_with_source(current_policy.clone(), capabilities, paths.roots.user_data_root.clone(), state.resolve_host_home(env.clone()), "runtime")
     for issue in resolved.errors {
         diagnostics.push("${issue.id}: ${issue.message} ${issue.remediation}".clone())
     }
@@ -120,16 +120,16 @@ pub fn global_status_data(paths: state.Paths, env: state.Env, version: str, sele
             .Err(_) => Option.None,
         }
     } else { Option.None }
-    let policy_state = if policy.is_some() { "available".clone() } else { "unavailable".clone() }
+    let policy_state = if policy.is_some() { "available" } else { "unavailable" }
     let observations = Map.new<str, provider_runtime.ServiceObservation>()
-    let mut_runtime_state = "unavailable".clone()
+    let mut_runtime_state = "unavailable"
     let token = ctx.cancel
     let engine_result = try open_global_engine(ctx, .None, (try applied_global(ctx)).ok() ?? .None, "status")
     match engine_result {
         .Ok(engine) => {
-            mut_runtime_state = "available".clone()
+            mut_runtime_state = "available"
             let target = provider_runtime.ObserveTarget {
-                app: "global".clone(),
+                app: "global",
                 app_root: .Some(paths.global_app_root.clone()),
                 data_root: .Some(paths.roots.user_data_root.clone()),
                 service: Option.None,
@@ -138,13 +138,13 @@ pub fn global_status_data(paths: state.Paths, env: state.Env, version: str, sele
             match try provider_runtime.observe(engine, target, token) {
                 .Ok(rows) => for row in rows { observations.insert(row.service.clone(), row.clone()) },
                 .Err(_) => {
-                    mut_runtime_state = "unavailable".clone()
-                    diagnostics.push("The global app's recorded engine could not be verified, so its resource state is unknown.".clone())
+                    mut_runtime_state = "unavailable"
+                    diagnostics.push("The global app's recorded engine could not be verified, so its resource state is unknown.")
                 },
             }
         },
         .Err(_) => {
-            diagnostics.push("The global app's recorded engine could not be verified, so its resource state is unknown.".clone())
+            diagnostics.push("The global app's recorded engine could not be verified, so its resource state is unknown.")
         },
     }
     let available = Vec.new<str>()
@@ -153,17 +153,17 @@ pub fn global_status_data(paths: state.Paths, env: state.Env, version: str, sele
         if !available.contains(name.clone()) {
             let avail = std.text.join(available.clone(), ", ")
             return .Err(GlobalError {
-                tag: "ToolingExecError".clone(),
+                tag: "ToolingExecError",
                 message: "Unknown global service: ${name}; available: ${avail}.".clone(),
                 remediation: "Select a catalog or observed service: ${avail}.".clone(),
-                operation: "status".clone(),
+                operation: "status",
                 path: [],
             })
         }
     }
     let service_json = Vec.new<str>()
     let text = Vec.new<str>()
-    text.push("service\tdesired\tstate\tpending\tHost\tApp Network".clone())
+    text.push("service\tdesired\tstate\tpending\tHost\tApp Network")
     for entry in resolved.entries.clone() {
         if selected.len() > 0 && !selected.contains(entry.id.clone()) { continue }
         let obs: Option<provider_runtime.ServiceObservation> = observations.lookup(entry.id.clone())
@@ -171,42 +171,42 @@ pub fn global_status_data(paths: state.Paths, env: state.Env, version: str, sele
             .Some(row) => {
                 if row.running {
                     match row.status {
-                        "paused" => "paused".clone(),
-                        "restarting" => "restarting".clone(),
-                        _ => "running".clone(),
+                        "paused" => "paused",
+                        "restarting" => "restarting",
+                        _ => "running",
                     }
                 } else {
                     match row.status {
-                        "created" | "exited" | "dead" | "removing" | "stopped" | "absent" => "stopped".clone(),
-                        _ => if mut_runtime_state == "available" { "stopped".clone() } else { "unknown".clone() },
+                        "created" | "exited" | "dead" | "removing" | "stopped" | "absent" => "stopped",
+                        _ => if mut_runtime_state == "available" { "stopped" } else { "unknown" },
                     }
                 }
             },
-            .None => if mut_runtime_state == "available" { "stopped".clone() } else { "unknown".clone() },
+            .None => if mut_runtime_state == "available" { "stopped" } else { "unknown" },
         }
         let desired = entry.state.clone()
-        let policy_row = entry_json(GlobalEntry { capability_source: "runtime".clone(), ..entry.clone() })
-        let active = if state == "running" { "active".clone() } else { "inactive".clone() }
-        let connections = match plan_value.clone() {
+        let policy_row = entry_json(GlobalEntry { capability_source: "runtime", ..entry.clone() })
+        let active = if state == "running" { "active" } else { "inactive" }
+        let connections = match plan_value {
             .Some(plan_base) => if obs.is_some() { service_connections_json(plan_base, entry.id.clone(), active.clone()) } else { "[]" },
             .None => "[]",
         }
-        let routes = match plan_value.clone() {
+        let routes = match plan_value {
             .Some(plan_base) => if obs.is_some() { service_routes_json(plan_base, entry.id.clone(), active) } else { "[]" },
             .None => "[]",
         }
         let row = "{\"app\":\"global\",\"service\":${std.json.encode(entry.id.clone())},\"api\":4,\"type\":\"compose\",\"provider\":\"lando\",\"primary\":false,\"status\":${std.json.encode(state.clone())},\"connections\":${connections},\"routes\":${routes},\"desired\":${std.json.encode(desired.clone())},\"policy\":${policy_row},\"pending\":[]}"
         service_json.push(row)
-        let host_urls = match plan_value.clone() {
+        let host_urls = match plan_value {
             .Some(plan_base) => if obs.is_some() { service_host_urls(plan_base, entry.id.clone()) } else { Vec.new<str>() },
             .None => Vec.new<str>(),
         }
-        let internal_urls = match plan_value.clone() {
+        let internal_urls = match plan_value {
             .Some(plan_base) => if obs.is_some() { service_internal_urls(plan_base, entry.id.clone()) } else { Vec.new<str>() },
             .None => Vec.new<str>(),
         }
-        let host_text = if host_urls.len() == 0 { "not published".clone() } else { std.text.join(host_urls, ", ") }
-        let app_text = if internal_urls.len() == 0 { "-".clone() } else { std.text.join(internal_urls, ", ") }
+        let host_text = if host_urls.len() == 0 { "not published" } else { std.text.join(host_urls, ", ") }
+        let app_text = if internal_urls.len() == 0 { "-" } else { std.text.join(internal_urls, ", ") }
         text.push("${entry.id}\t${desired}\t${state}\t-\t${host_text}\t${app_text}")
     }
     let json = "{\"app\":\"global\",\"materialized\":${flow_bool(materialized)},${match policy { .Some(_) => "\"revision\":${current_policy.revision},", .None => "" }}\"policyState\":${std.json.encode(policy_state.clone())},\"runtimeState\":${std.json.encode(mut_runtime_state.clone())},\"services\":[${std.text.join(service_json, ",")}],\"pending\":[],\"diagnostics\":${json_str_list(diagnostics.clone())}}"

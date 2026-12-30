@@ -185,14 +185,14 @@ fn policy_choice_source(policy: GlobalPolicy, entry: Contribution) -> str {
         .None => Option.None,
     }
     match contribution {
-        .Some(value) => if value.enabled is .Some(_) { return "contribution".clone() },
+        .Some(value) => if value.enabled is .Some(_) { return "contribution" },
         .None => {},
     }
     match plugin {
-        .Some(current) => if current.enabled is .Some(_) { return "plugin".clone() },
+        .Some(current) => if current.enabled is .Some(_) { return "plugin" },
         .None => {},
     }
-    "default".clone()
+    "default"
 }
 
 fn parse_json_text(text: str) -> std.json.Value {
@@ -439,7 +439,7 @@ pub struct ResolvedGlobal {
 }
 
 pub fn resolve_global_services(policy: GlobalPolicy, capabilities: planner.Capabilities, data_root: str, home: str) -> ResolvedGlobal needs { std.sys.Fs } {
-    resolve_global_services_with_source(policy, capabilities, data_root, home, "declared".clone())
+    resolve_global_services_with_source(policy, capabilities, data_root, home, "declared")
 }
 
 pub fn resolve_global_services_with_source(policy: GlobalPolicy, capabilities: planner.Capabilities, data_root: str, home: str, capability_source: str) -> ResolvedGlobal needs { std.sys.Fs } {
@@ -447,24 +447,23 @@ pub fn resolve_global_services_with_source(policy: GlobalPolicy, capabilities: p
     let direct_excluded = Vec.new<str>()
     let disabled = Map.new<str, bool>()
     let states = Map.new<str, bool>()
-    let reasons = Map.new<str, Vec<str>>()
     let required_map = Map.new<str, Vec<str>>()
     let row_state = Map.new<str, str>()
     let row_reasons = Map.new<str, Vec<str>>()
     let row_source = Map.new<str, str>()
     let row_enabled = Map.new<str, bool>()
     for entry in contributions() {
-        let enabled = policy_choice(policy.clone(), entry.clone())
-        let source = policy_choice_source(policy.clone(), entry.clone())
+        let enabled = policy_choice(policy, entry.clone())
+        let source = policy_choice_source(policy, entry.clone())
         row_source.insert(entry.id.clone(), source)
         row_enabled.insert(entry.id.clone(), enabled)
         if !enabled {
             direct_excluded.push(entry.id.clone())
             disabled.insert(entry.id.clone(), true)
             states.insert(entry.id.clone(), true)
-            row_state.insert(entry.id.clone(), "disabled".clone())
+            row_state.insert(entry.id.clone(), "disabled")
             let marker = Vec.new<str>()
-            marker.push("policy-disabled".clone())
+            marker.push("policy-disabled")
             row_reasons.insert(entry.id.clone(), marker)
             continue
         }
@@ -472,16 +471,16 @@ pub fn resolve_global_services_with_source(policy: GlobalPolicy, capabilities: p
             direct_excluded.push(entry.id.clone())
             disabled.insert(entry.id.clone(), false)
             states.insert(entry.id.clone(), false)
-            row_state.insert(entry.id.clone(), "blocked".clone())
+            row_state.insert(entry.id.clone(), "blocked")
             let marker = Vec.new<str>()
-            marker.push("capability-missing:sharedCrossAppNetwork".clone())
+            marker.push("capability-missing:sharedCrossAppNetwork")
             row_reasons.insert(entry.id.clone(), marker)
             continue
         }
-        let config = contribution_config(entry.clone(), data_root.clone(), home.clone())
+        let config = contribution_config(entry.clone(), data_root, home)
         configs.insert(entry.id.clone(), config)
         states.insert(entry.id.clone(), false)
-        row_state.insert(entry.id.clone(), "enabled".clone())
+        row_state.insert(entry.id.clone(), "enabled")
         row_reasons.insert(entry.id.clone(), Vec.new<str>())
         let required = Vec.new<str>()
         let .Some(value) = configs.lookup(entry.id.clone()) else { continue }
@@ -511,7 +510,7 @@ pub fn resolve_global_services_with_source(policy: GlobalPolicy, capabilities: p
         if graph.services.contains(id.clone()) { continue }
         match graph.reasons.lookup(id.clone()) {
             .Some(items) => {
-                row_state.insert(id.clone(), "blocked".clone())
+                row_state.insert(id.clone(), "blocked")
                 let copied = Vec.new<str>()
                 for item in items { copied.push(item.clone()) }
                 row_reasons.insert(id.clone(), copied)
@@ -529,12 +528,12 @@ pub fn resolve_global_services_with_source(policy: GlobalPolicy, capabilities: p
     excluded.sort()
     let entries = Vec.new<GlobalEntry>()
     for entry in contributions() {
-        let state = match row_state.lookup(entry.id.clone()) { .Some(value) => value, .None => "blocked".clone() }
+        let state = match row_state.lookup(entry.id.clone()) { .Some(value) => value, .None => "blocked" }
         let reasons_entry = match row_reasons.lookup(entry.id.clone()) { .Some(value) => value, .None => Vec.new<str>() }
-        let source = match row_source.lookup(entry.id.clone()) { .Some(value) => value, .None => "default".clone() }
+        let source = match row_source.lookup(entry.id.clone()) { .Some(value) => value, .None => "default" }
         let enabled = match row_enabled.lookup(entry.id.clone()) { .Some(value) => value, .None => false }
         let required_services = match required_map.lookup(entry.id.clone()) { .Some(value) => value, .None => Vec.new<str>() }
-        let evidence = if configs.contains(entry.id.clone()) { "resolved".clone() } else { "unavailable".clone() }
+        let evidence = if configs.contains(entry.id.clone()) { "resolved" } else { "unavailable" }
         entries.push(GlobalEntry {
             id: entry.id.clone(), plugin: entry.plugin.clone(), source,
             capability_source: capability_source.clone(), reasons: reasons_entry.clone(),

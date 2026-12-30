@@ -103,7 +103,7 @@ fn global_landofile_view(value: std.json.Value, provider: str, add_provider: boo
         }
     }
     if add_provider && !mut_added_provider {
-        std.json.ObjectBuilder.push(mut builder, "name", .Str { value: "global".clone() })
+        std.json.ObjectBuilder.push(mut builder, "name", .Str { value: "global" })
         std.json.ObjectBuilder.push(mut builder, "provider", .Str { value: provider.clone() })
     }
     std.json.ObjectBuilder.finish(builder)

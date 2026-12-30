@@ -314,7 +314,7 @@ pub fn build_global_plan(input: PlanRequestInput) -> std.Result<GlobalPlanData, 
     scoped.document = effective_doc.clone()
     let config = planner.PlanConfig {
         data_root: input.data_root.clone(),
-        data_name: "global".clone(),
+        data_name: "global",
         repo_group_key: Option.None,
         resolved_at: resolved_at(input.clone()),
         files: Map.new<str, planner.FileFact>(),

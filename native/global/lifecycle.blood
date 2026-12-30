@@ -17,9 +17,9 @@ pub struct LifecycleStartData {
 }
 
 pub fn container_action(outcome: ApplyAggregate, service: str) -> str {
-    if outcome.created.contains(service.clone()) { return "created".clone() }
-    if outcome.started.contains(service.clone()) { return "started".clone() }
-    "kept".clone()
+    if outcome.created.contains(service.clone()) { return "created" }
+    if outcome.started.contains(service.clone()) { return "started" }
+    "kept"
 }
 
 pub fn service_artifact_built(record: plan.AppliedAppPlan, service: str, prior: Vec<str>, force: bool) -> bool {
@@ -40,7 +40,7 @@ pub fn started_service_json(data: LifecycleStartData, service: str, observation:
         .None => match data.plan.services.lookup(service.clone()) {
             .Some(value) => value.clone(),
             .None => plan.ServicePlan {
-                name: service.clone(), r#type: "compose".clone(), provider: "lando".clone(),
+                name: service.clone(), r#type: "compose", provider: "lando",
                 environment: Map.new<str, plan.EnvironmentValue>(),
                 process_user: plan.ServiceProcessUser.Image { value: plan.ServiceProcessUserImage {} },
                 mounts: [], endpoints: [], routes: [], depends_on: [], host_aliases: [],
@@ -52,10 +52,10 @@ pub fn started_service_json(data: LifecycleStartData, service: str, observation:
         .Some(value) => value.running,
         .None => true,
     }
-    let state = if running { "ready".clone() } else { "unhealthy".clone() }
+    let state = if running { "ready" } else { "unhealthy" }
     let artifact = artifact_json(service_plan, built)
-    let connections = service_connections_json(data.plan.clone(), service.clone(), "active".clone())
-    let routes = service_routes_json(data.plan.clone(), service.clone(), "active".clone())
+    let connections = service_connections_json(data.plan.clone(), service.clone(), "active")
+    let routes = service_routes_json(data.plan.clone(), service.clone(), "active")
     "{\"name\":${json_string(service)},\"state\":${json_string(state)},\"container\":{\"action\":${json_string(action)}},\"artifact\":${artifact},\"connections\":${connections},\"routes\":${routes}}"
 }
 
@@ -63,10 +63,10 @@ pub fn started_services_json(data: LifecycleStartData, services: Vec<str>, obser
     let rows = Vec.new<str>()
     for service in services.clone() {
         let found: Option<provider_runtime.ServiceObservation> = .None
-        for observation in observations.clone() {
+        for observation in observations {
             if observation.service == service { found = .Some(observation.clone()) }
         }
-        rows.push(started_service_json(data.clone(), service.clone(), found))
+        rows.push(started_service_json(data, service.clone(), found))
     }
     join_json(rows)
 }
@@ -75,8 +75,8 @@ pub fn start_text(data: LifecycleStartData, services: Vec<str>) -> str {
     let parts = Vec.new<str>()
     let any_unhealthy = false
     for service in services {
-        let host_urls = service_host_urls(data.plan.clone(), service.clone())
-        let internal_urls = service_internal_urls(data.plan.clone(), service.clone())
+        let host_urls = service_host_urls(data.plan, service.clone())
+        let internal_urls = service_internal_urls(data.plan, service.clone())
         let text = "${service} (ready)"
         let line = text
         if host_urls.len() > 0 { line.push(" Host: ${std.text.join(host_urls, ", ")}") }
@@ -130,7 +130,7 @@ fn adopt_prior_artifacts(plan_value: plan.AppPlan, record: plan.AppliedAppPlan) 
                 copy.artifact = prior.artifact.clone()
                 match prior.extensions.lookup("@lando/container-runtime/create-artifact") {
                     .Some(extension) => {
-                        copy.extensions.insert("@lando/container-runtime/create-artifact".clone(), extension.clone())
+                        copy.extensions.insert("@lando/container-runtime/create-artifact", extension.clone())
                     },
                     .None => {},
                 }
@@ -145,7 +145,7 @@ fn adopt_prior_artifacts(plan_value: plan.AppPlan, record: plan.AppliedAppPlan) 
 pub fn start_global_app(ctx: EnsureRuntimeContext, requested: Vec<str>, preloaded: Option<LoadedGlobal>) -> std.Result<LifecycleStartData, GlobalError>
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Poll, std.os.Libc,
         engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
-    let prior_record: Option<plan.AppliedAppPlan> = match try provider_runtime.read_applied_plan(ctx.paths.clone(), "lando".clone(), "global".clone()) {
+    let prior_record: Option<plan.AppliedAppPlan> = match try provider_runtime.read_applied_plan(ctx.paths.clone(), "lando", "global") {
         .Ok(value) => value,
         .Err(_) => Option.None,
     }
@@ -212,10 +212,10 @@ fn ordered_stop_services(plan_base: plan.AppPlanBase, requested: Vec<str>) -> st
         if !all.contains(name.clone()) {
             let avail = std.text.join(all.clone(), ", ")
             return .Err(GlobalError {
-                tag: "ToolingExecError".clone(),
+                tag: "ToolingExecError",
                 message: "Unknown global service: ${name}; available: ${avail}.".clone(),
                 remediation: "Select a catalog or observed service: ${avail}.".clone(),
-                operation: "stop".clone(),
+                operation: "stop",
                 path: [],
             })
         }
@@ -273,11 +273,11 @@ pub fn stop_json(data: LifecycleStopData) -> str {
 }
 
 pub fn stop_text(data: LifecycleStopData) -> str {
-    if data.services_stopped.len() == 0 { return "Nothing to stop: global".clone() }
+    if data.services_stopped.len() == 0 { return "Nothing to stop: global" }
     let rows = Vec.new<str>()
     for name in data.services_stopped.clone() {
         let exit = 0i64
-        for obs in data.observations.clone() { if obs.service == name { exit = obs.exit_code } }
+        for obs in data.observations { if obs.service == name { exit = obs.exit_code } }
         rows.push("${name} (exit ${exit}, 0.0 s of 10 s grace)")
     }
     "stopped: global - ${std.text.join(rows, ", ")}".clone()
@@ -288,7 +288,7 @@ fn observation_from(item: provider_runtime.ServiceObservation) -> LifecycleObser
         service: item.service.clone(),
         container_id: item.container_id.clone(),
         exit_code: item.exit_code ?? 0,
-        status: if item.status.is_empty() { "exited".clone() } else { item.status.clone() },
+        status: if item.status.is_empty() { "exited" } else { item.status.clone() },
     }
 }
 
@@ -297,7 +297,7 @@ fn wait_stopped(engine: provider_runtime.CheckedEngine, record: plan.AppliedAppP
     needs { std.sys.Clock, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process } {
     let attempt = 0u64
     while attempt < 80 {
-        match try provider_runtime.inspect_service(engine, record.clone(), service.clone(), token) {
+        match try provider_runtime.inspect_service(engine, record, service, token) {
             .Ok(value) => match value {
                 .Some(obs) => if !obs.running { return .Some(obs.clone()) },
                 .None => return Option.None,
@@ -318,7 +318,7 @@ fn stop_record(ctx: EnsureRuntimeContext, record: plan.AppliedAppPlan, requested
         .Ok(value) => value,
         .Err(error) => return .Err(error),
     }
-    let app = state.AppRef { id: "global".clone(), root: ctx.paths.global_app_root.clone(), kind: "global".clone(), name: "global".clone() }
+    let app = state.AppRef { id: "global", root: ctx.paths.global_app_root.clone(), kind: "global", name: "global" }
     let result = state.with_app_mutation(ctx.paths.clone(), app, { lock =>
         let token = provider_runtime.CancelToken.none()
         let engine = match try open_global_engine(ctx, .None, .Some(record.clone()), "stop") {
@@ -327,30 +327,29 @@ fn stop_record(ctx: EnsureRuntimeContext, record: plan.AppliedAppPlan, requested
         }
         let target = match try provider_runtime.verify_applied(engine, lock, record.clone(), token) {
             .Ok(value) => value,
-            .Err(error) => return std.Result.Err(provider_error(error, "stop".clone())),
+            .Err(error) => return std.Result.Err(provider_error(error, "stop")),
         }
         let before = Map.new<str, Option<provider_runtime.ServiceObservation>>()
         let containers = Vec.new<LifecycleContainer>()
         for service in services.clone() {
             let found = match try provider_runtime.inspect_service(engine, record.clone(), service.clone(), token) {
                 .Ok(value) => value,
-                .Err(error) => return std.Result.Err(provider_error(error, "stop".clone())),
+                .Err(error) => return std.Result.Err(provider_error(error, "stop")),
             }
             before.insert(service.clone(), found.clone())
             match found {
                 .Some(obs) => {
-                    let action = if obs.running { "stopped".clone() } else { "already-stopped".clone() }
+                    let action = if obs.running { "stopped" } else { "already-stopped" }
                     containers.push(LifecycleContainer { service: service.clone(), container_id: obs.container_id, action })
                 },
-                .None => containers.push(LifecycleContainer { service: service.clone(), container_id: "".clone(), action: "absent".clone() }),
+                .None => containers.push(LifecycleContainer { service: service.clone(), container_id: "", action: "absent" }),
             }
         }
         let stop_services = if requested.is_empty() { Vec.new<str>() } else { requested.clone() }
-        let report = match try provider_runtime.stop_selected(engine, lock, target, stop_services, token) {
+        let _ = match try provider_runtime.stop_selected(engine, lock, target, stop_services, token) {
             .Ok(value) => value,
-            .Err(error) => return std.Result.Err(provider_error(error, "stop".clone())),
+            .Err(error) => return std.Result.Err(provider_error(error, "stop")),
         }
-        let stopped = report.stopped.clone()
         let observations = Vec.new<LifecycleObservation>()
         let final_containers = Vec.new<LifecycleContainer>()
         for entry in containers.clone() {
@@ -360,7 +359,7 @@ fn stop_record(ctx: EnsureRuntimeContext, record: plan.AppliedAppPlan, requested
                     .Some(obs) => {
                         observations.push(observation_from(obs.clone()))
                         mut_entry.container_id = obs.container_id
-                        mut_entry.action = "stopped".clone()
+                        mut_entry.action = "stopped"
                     },
                     .None => {},
                 }
@@ -379,8 +378,8 @@ fn stop_record(ctx: EnsureRuntimeContext, record: plan.AppliedAppPlan, requested
             }
         }
         let mut_data = LifecycleStopData {
-            app: "global".clone(),
-            outcome: if stopped_order.len() > 0 { "stopped".clone() } else { "unchanged".clone() },
+            app: "global",
+            outcome: if stopped_order.len() > 0 { "stopped" } else { "unchanged" },
             materialized,
             services_stopped: stopped_order,
             containers: final_containers,
@@ -395,7 +394,7 @@ fn stop_record(ctx: EnsureRuntimeContext, record: plan.AppliedAppPlan, requested
 }
 
 fn no_record_stop(materialized: bool) -> LifecycleStopData {
-    LifecycleStopData { app: "global".clone(), outcome: "unchanged".clone(), materialized,
+    LifecycleStopData { app: "global", outcome: "unchanged", materialized,
         services_stopped: [], containers: [], observations: [] }
 }
 
@@ -457,7 +456,7 @@ pub fn rebuild_global_app(ctx: EnsureRuntimeContext) -> std.Result<LifecycleStar
     match prior.clone() {
         .Some(value) => {
             for name in value.services.keys_view() { prior_services.push(name.clone()) }
-            let app = state.AppRef { id: "global".clone(), root: ctx.paths.global_app_root.clone(), kind: "global".clone(), name: "global".clone() }
+            let app = state.AppRef { id: "global", root: ctx.paths.global_app_root.clone(), kind: "global", name: "global" }
             let remove = state.with_app_mutation(ctx.paths.clone(), app, { lock =>
                                 let token = provider_runtime.CancelToken.none()
                 let engine = match try open_global_engine(ctx, .None, .Some(value.clone()), "rebuild") {
@@ -466,11 +465,11 @@ pub fn rebuild_global_app(ctx: EnsureRuntimeContext) -> std.Result<LifecycleStar
                 }
                 let target = match try provider_runtime.verify_applied(engine, lock, value.clone(), token) {
                     .Ok(target) => target,
-                    .Err(error) => return std.Result.Err(provider_error(error, "rebuild".clone())),
+                    .Err(error) => return std.Result.Err(provider_error(error, "rebuild")),
                 }
                 match try provider_runtime.remove(engine, lock, target, token, false) {
                     .Ok(_) => std.Result.Ok(()),
-                    .Err(error) => std.Result.Err(provider_error(error, "rebuild".clone())),
+                    .Err(error) => std.Result.Err(provider_error(error, "rebuild")),
                 }
             })
             match remove {
@@ -522,7 +521,7 @@ pub fn destroy_json(data: LifecycleDestroyData) -> str {
 }
 
 pub fn destroy_text(data: LifecycleDestroyData) -> str {
-    if data.services_destroyed.len() == 0 { return "Nothing to destroy: global".clone() }
+    if data.services_destroyed.len() == 0 { return "Nothing to destroy: global" }
     "destroyed: global - ${std.text.join(data.services_destroyed.clone(), "; ")}".clone()
 }
 
@@ -562,7 +561,7 @@ pub fn destroy_global_app(ctx: EnsureRuntimeContext, provider_filter: Option<str
             let i = names.len()
             while i > 0 { i -= 1; ordered.push(names[i].clone()) }
             let built = count_built_services(record_value.clone())
-            let app = state.AppRef { id: "global".clone(), root: ctx.paths.global_app_root.clone(), kind: "global".clone(), name: "global".clone() }
+            let app = state.AppRef { id: "global", root: ctx.paths.global_app_root.clone(), kind: "global", name: "global" }
             let result = state.with_app_mutation(ctx.paths.clone(), app, { lock =>
                                 let token = provider_runtime.CancelToken.none()
                 let engine = match try open_global_engine(ctx, .None, .Some(record_value.clone()), "destroy") {
@@ -571,7 +570,7 @@ pub fn destroy_global_app(ctx: EnsureRuntimeContext, provider_filter: Option<str
                 }
                 let target = match try provider_runtime.verify_applied(engine, lock, record_value.clone(), token) {
                     .Ok(value) => value,
-                    .Err(error) => return std.Result.Err(provider_error(error, "destroy".clone())),
+                    .Err(error) => return std.Result.Err(provider_error(error, "destroy")),
                 }
                 let before = Vec.new<LifecycleObservation>()
                 let any_running = false
@@ -582,13 +581,13 @@ pub fn destroy_global_app(ctx: EnsureRuntimeContext, provider_filter: Option<str
                             before.push(observation_from(obs))
                         },
                         .Ok(.None) => {},
-                        .Err(error) => return std.Result.Err(provider_error(error, "destroy".clone())),
+                        .Err(error) => return std.Result.Err(provider_error(error, "destroy")),
                     }
                 }
                 if any_running {
                     match try provider_runtime.stop_selected(engine, lock, target, Vec.new<str>(), token) {
                         .Ok(_) => {},
-                        .Err(error) => return std.Result.Err(provider_error(error, "destroy".clone())),
+                        .Err(error) => return std.Result.Err(provider_error(error, "destroy")),
                     }
                 }
                 let observations = Vec.new<LifecycleObservation>()
@@ -600,19 +599,19 @@ pub fn destroy_global_app(ctx: EnsureRuntimeContext, provider_filter: Option<str
                 }
                 let target_again = match try provider_runtime.verify_applied(engine, lock, record_value.clone(), token) {
                     .Ok(value) => value,
-                    .Err(error) => return std.Result.Err(provider_error(error, "destroy".clone())),
+                    .Err(error) => return std.Result.Err(provider_error(error, "destroy")),
                 }
                 let report = match try provider_runtime.remove(engine, lock, target_again, token, volumes || purge) {
                     .Ok(value) => value,
-                    .Err(error) => return std.Result.Err(provider_error(error, "destroy".clone())),
+                    .Err(error) => return std.Result.Err(provider_error(error, "destroy")),
                 }
                 let destroyed = Vec.new<str>()
                 for name in ordered.clone() {
                     if observations.any({ item => item.service == name }) { destroyed.push(name.clone()) }
                 }
                 std.Result.Ok(LifecycleDestroyData {
-                    app: "global".clone(),
-                    outcome: if destroyed.len() > 0 || report.volumes > 0 { "destroyed".clone() } else { "unchanged".clone() },
+                    app: "global",
+                    outcome: if destroyed.len() > 0 || report.volumes > 0 { "destroyed" } else { "unchanged" },
                     materialized,
                     services_destroyed: destroyed,
                     data_volumes_removed: report.volumes > 0,
