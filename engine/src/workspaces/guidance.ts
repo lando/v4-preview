@@ -92,15 +92,15 @@ const removalGuidance = {
     "Run workspace:stop before removing the workspace.",
   ],
   "main-checkout": [
-    "The target is the primary checkout, not a removable workspace worktree.",
+    "The target is the project's own checkout, not a workspace.",
     "Check workspace status on the host. Do not remove this checkout.",
   ],
   dirty: [
-    "The worktree contains tracked changes.",
+    "The workspace has uncommitted changes or an unfinished Git operation.",
     "Commit or export the changes before trying to remove the workspace.",
   ],
   untracked: [
-    "The worktree contains untracked or changed managed files.",
+    "The workspace contains untracked or changed managed files.",
     "Preserve or remove these files before trying to remove the workspace.",
   ],
   ignored: [
@@ -109,7 +109,7 @@ const removalGuidance = {
   ],
   unmerged: [
     "Not all workspace commits are preserved elsewhere.",
-    "Run workspace:fetch and preserve the workspace branch before trying again.",
+    "Run workspace:fetch, or save the workspace's own branches and commits to a branch in the project, before trying again.",
   ],
   submodule: [
     "Submodule content or metadata cannot be safely removed.",
@@ -119,11 +119,32 @@ const removalGuidance = {
     "The workspace changed after inspection.",
     "Stop concurrent writers, run workspace:status, and start a fresh guarded removal.",
   ],
+  replaced: [
+    "The folder at the workspace's path is not the one Lando created, or its record was changed.",
+    "Move that folder away on the host before trying to remove the workspace.",
+  ],
+  recreated: [
+    "The app has containers or volumes again after the removal deleted them.",
+    "Run `lando destroy` in the workspace folder on the host before trying to remove the workspace.",
+  ],
 } as const;
+
+/** An unfinished removal can only be resumed, so advice to stop, remove again, or add a flag can't be followed. */
+const unfinishedRemovalAction = (reason: keyof typeof removalGuidance, remediation: string) => {
+  switch (reason) {
+    case "not-stopped":
+    case "changed":
+      return undefined;
+    case "ignored":
+      return "Preserve them outside the workspace folder, or confirm them again if the original request used --include-ignored.";
+    default:
+      return remediation;
+  }
+};
 
 const removalProof =
   "The target must verify again that the app is stopped, file sync has drained, and the removal guards pass. " +
-  "It can retry an interrupted deletion step only if it proves the step was not applied and the fresh guard matches the inspection recorded for that step. " +
+  "It continues an interrupted deletion step only if it proves that nothing of it still runs. " +
   "It does not repeat steps proven complete.";
 
 export const remediationForReceipt = (
@@ -180,6 +201,12 @@ const failureGuidance = (failure: TargetFailure, receipt?: WorkspaceReceipt): re
           "Remove the workspace with workspace:remove, then use workspace:create to make a new checkout.",
         ];
       }
+      if (failure.reason === "name-in-use" && receipt?.delivery === "unfinished") {
+        return [
+          "Another folder is at the workspace's path.",
+          "Move that folder away on the host, then resume the create with its original request ID.",
+        ];
+      }
       return requestGuidance[failure.reason];
     case "admission":
       return admissionGuidance[failure.reason];
@@ -209,7 +236,9 @@ const failureGuidance = (failure: TargetFailure, receipt?: WorkspaceReceipt): re
         "The target could not verify the workspace source.",
         failure.reason === "commit-missing"
           ? "Allow object transfer or choose a commit present on the target."
-          : "Check the pinned commit and repository on the target before trying again.",
+          : failure.reason === "incomplete-history"
+            ? "The project is a shallow or partial clone. On the target, run `git fetch --unshallow` if it is shallow, or `git fetch --refetch --no-filter` (Git 2.36 or later) if it is partial. Then create the workspace again."
+            : "Check the pinned commit and repository on the target before trying again.",
       ];
     case "not-found":
       return [
@@ -234,6 +263,8 @@ export const guidance = (
         ? `${busyAction}.`
         : failure.tag === "admission" && failure.reason === "in-progress"
           ? `${inProgressAction}.`
-          : undefined;
+          : failure.tag === "remove"
+            ? unfinishedRemovalAction(failure.reason, remediation)
+            : undefined;
   return [message, remediationForReceipt(receipt, fallback ?? remediation, detail)];
 };

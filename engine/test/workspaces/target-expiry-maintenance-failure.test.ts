@@ -56,7 +56,7 @@ test.each(["own stop dispatch", "sibling stop recovery"] as const)(
         method: intent.method,
         machine,
         delivery: "settled",
-        completed: recovery ? ["worktree", "activate"] : ["activate"],
+        completed: recovery ? ["checkout", "activate"] : ["activate"],
         next: [],
       };
       const diagnostic = new WorkspaceUncertainError({

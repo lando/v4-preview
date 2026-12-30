@@ -18,7 +18,7 @@ const local = (settings?: Parameters<typeof fixture>[0]) =>
       ...settings,
       after: (command) =>
         Effect.sync(() => {
-          if (command.entry.step !== "clear-staging") effects.push(command.entry.step);
+          effects.push(command.entry.step);
         }).pipe(Effect.andThen(settings?.after?.(command) ?? Effect.void)),
     });
     yield* Effect.promise(() => mkdir(repository.root));
@@ -71,7 +71,7 @@ test("lost create and remove replies recover across client restarts without repe
       "create",
       yield* Effect.flip(client.mutate(create, dropReply)),
     );
-    expect(effects).toEqual(["worktree", "activate"]);
+    expect(effects).toEqual(["checkout", "activate"]);
     const reopened = yield* open;
     const retry = { method: "create", requestId } as const;
     expect(yield* reopened.list).toMatchObject([{ workspaceId, state: "pending", pendingRequests: [retry] }]);
@@ -89,7 +89,7 @@ test("lost create and remove replies recover across client restarts without repe
       "remove",
       yield* Effect.flip(reopened.mutate({ method: "remove", workspace: workspaceId }, dropReply)),
     );
-    const completed: CompletedStep["step"][] = ["worktree", "activate", "stop", "destroy", "prune"];
+    const completed: CompletedStep["step"][] = ["checkout", "activate", "stop", "destroy", "prune"];
     expect(effects).toEqual(completed);
     const { client: recovered, status } = yield* recover(remove.workspaceId);
     const resume = { method: "remove", requestId: remove.requestId } as const;
@@ -122,7 +122,7 @@ test("status on a lost budget refusal frees the pending name for a smaller creat
     expect(status.pending).toMatchObject({ delivery: "settled", outcome: "over-budget" });
     const next = yield* reopened.mutate(create, dispatch);
     expect(next.workspace).toMatchObject({ name: create.name, state: "running" });
-    expect(effects).toEqual(["worktree", "activate"]);
+    expect(effects).toEqual(["checkout", "activate"]);
   }).pipe(Effect.scoped, Effect.runPromise));
 
 test("a create refused before admission cannot orphan a workspace by replaying its ID after upgrade", () =>
@@ -147,7 +147,7 @@ test("a create refused before admission cannot orphan a workspace by replaying i
     expect(yield* reopened.list).toMatchObject([
       { workspaceId: finished.workspaceId, name: create.name, state: "running" },
     ]);
-    expect(effects).toEqual(["worktree", "activate"]);
+    expect(effects).toEqual(["checkout", "activate"]);
   }).pipe(Effect.scoped, Effect.runPromise));
 
 test("unavailable responses cannot release a create after a concurrent retry has been dispatched", () =>
@@ -219,7 +219,7 @@ test("a target without an owner still answers for a previously journaled create"
     const reopened = yield* open;
     expect(yield* Effect.flip(reopened.mutate(retry, unavailable))).toMatchObject({
       _tag: "WorkspaceUnavailableError",
-      context: { receipt: { delivery: "unfinished", completed: ["worktree", "clear-staging"] } },
+      context: { receipt: { delivery: "unfinished", completed: ["checkout"] } },
     });
     expect(yield* reopened.list).toMatchObject([{ workspaceId, pendingRequests: [retry] }]);
   }).pipe(Effect.scoped, Effect.runPromise));

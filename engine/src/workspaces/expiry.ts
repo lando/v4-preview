@@ -26,8 +26,8 @@ const unknown = { runtime: "unknown" } as const;
 const pending = (observation: WorkspaceObservation = unknown) =>
   ({ outcome: "expiry-pending", warning: true, observation }) as const;
 
-/** Called only after the repository lock is held; pre-lock observations do not settle expiry. */
-export const reconcileExpiryLocked = Effect.fnUntraced(function* (
+/** Observe again here: the caller's earlier observation does not settle expiry. */
+export const reconcileExpiry = Effect.fnUntraced(function* (
   context: ExpiryContext,
   { workspace, installationId }: ExpiryTarget,
 ) {
@@ -51,13 +51,3 @@ export const reconcileExpiryLocked = Effect.fnUntraced(function* (
     ? ({ outcome: "expiry-settled", warning: probe._tag === "Failure", observation: stop.success } as const)
     : pending(observation);
 }, markPreflightEvidence);
-
-export const reconcileExpiry = Effect.fnUntraced(function* (context: Reconciliation, target: ExpiryTarget) {
-  const commonDir = target.workspace.repository.commonDir;
-  const work = reconcileExpiryLocked(context, target);
-  if (context.mode === "sibling") {
-    const locked = yield* context.locks.tryRepositoryRead(commonDir, work);
-    return Option.isSome(locked) ? yield* locked.value : pending();
-  }
-  return yield* context.locks.repository(commonDir, "shared", work);
-});

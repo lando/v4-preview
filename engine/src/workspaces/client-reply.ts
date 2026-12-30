@@ -165,7 +165,11 @@ export const replaceReceipt = (error: WorkspaceMutationError, receipt: Workspace
     case "WorkspaceNotStartedError":
       return new WorkspaceNotStartedError({ ...error, ...props });
     case "WorkspaceRemoveRefusedError":
-      return new WorkspaceRemoveRefusedError({ ...error, ...props });
+      return new WorkspaceRemoveRefusedError({
+        ...error,
+        ...props,
+        remediation: guidance({ tag: "remove", reason: error.reason }, receipt, fallback)[1],
+      });
     case "WorkspaceRequestError":
       return new WorkspaceRequestError({ ...error, ...props });
     case "WorkspaceSourceError":

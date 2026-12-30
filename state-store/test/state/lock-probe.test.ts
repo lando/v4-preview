@@ -2,12 +2,9 @@ import { expect, test } from "bun:test";
 import { unlinkSync, writeFileSync } from "node:fs";
 import { readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Deferred, Effect, Fiber, Option } from "effect";
-import { acquireAdvisoryLockAt } from "../../src/lock.ts";
-import { advisoryLockContended, tryWithExistingSharedLock } from "../../src/lock-probe.ts";
+import { Effect } from "effect";
+import { advisoryLockContended } from "../../src/lock-probe.ts";
 import { NativeLockLoader, nativeLock } from "../../src/native-lock.ts";
-import { PrivateFileAccessService } from "../../src/private-file-access.ts";
-import { lockTestAccess } from "./lock-test-access.ts";
 import {
   acquireExclusive,
   acquireShared,
@@ -57,108 +54,13 @@ test("an absent sentinel, including one released just before open, is never recr
   }
 });
 
-test("the shared body holds a read-only lock across suspension, without excluding other readers", async () => {
-  const dir = await tempLockDir();
-  const path = sentinelPath(dir);
-  try {
-    await writeFile(path, "diagnostic record", { mode: 0o600 });
-    const before = await stat(path);
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const entered = yield* Deferred.make<void>();
-        const finish = yield* Deferred.make<string>();
-        const reader = yield* Effect.forkChild(
-          tryWithExistingSharedLock(
-            path,
-            Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(finish))),
-          ),
-        );
-        yield* Deferred.await(entered);
-        expect(yield* advisoryLockContended(path, "exclusive")).toBe(true);
-        expect(yield* tryWithExistingSharedLock(path, Effect.succeed("second reader"))).toEqual(
-          Option.some("second reader"),
-        );
-        yield* Deferred.succeed(finish, "first reader");
-        return yield* Fiber.join(reader);
-      }).pipe(Effect.provideService(PrivateFileAccessService, lockTestAccess)),
-    );
-    expect(result).toEqual(Option.some("first reader"));
-    expect(await Effect.runPromise(advisoryLockContended(path, "exclusive"))).toBe(false);
-    expect(await readFile(path, "utf8")).toBe("diagnostic record");
-    expect((await stat(path)).mtimeMs).toBe(before.mtimeMs);
-  } finally {
-    await removeDir(dir);
-  }
-});
-
-test("the shared probe rejects an unsafe sentinel without running the body", async () => {
+test("a probe refuses an unsafe sentinel", async () => {
   const dir = await tempLockDir();
   try {
-    const read = tryWithExistingSharedLock(dir, Effect.die("body must be skipped"));
-    expect(await Effect.runPromise(Effect.flip(read))).toMatchObject({
+    expect(await Effect.runPromise(Effect.flip(advisoryLockContended(dir, "shared")))).toMatchObject({
       _tag: "StateStoreError",
       reason: "path",
     });
-  } finally {
-    await removeDir(dir);
-  }
-});
-
-test("the shared probe propagates body failure and releases the lock", async () => {
-  const dir = await tempLockDir();
-  const path = sentinelPath(dir);
-  try {
-    await writeFile(path, "", { mode: 0o600 });
-    const read = tryWithExistingSharedLock(path, Effect.fail("read failed")).pipe(
-      Effect.provideService(PrivateFileAccessService, lockTestAccess),
-    );
-    expect(await Effect.runPromise(Effect.flip(read))).toBe("read failed");
-    expect(await Effect.runPromise(advisoryLockContended(path, "exclusive"))).toBe(false);
-  } finally {
-    await removeDir(dir);
-  }
-});
-
-test("a failed retained advisory lock clears its diagnostics and releases the lock", async () => {
-  const dir = await tempLockDir();
-  const path = sentinelPath(dir);
-  try {
-    const acquire = Effect.scoped(
-      acquireAdvisoryLockAt(path, "withLock", {
-        privateFileAccess: lockTestAccess,
-        retainSentinel: true,
-      }).pipe(Effect.andThen(Effect.fail("operation failed"))),
-    );
-    expect(await Effect.runPromise(Effect.flip(acquire))).toBe("operation failed");
-    expect(await readFile(path, "utf8")).toBe("");
-    const read = tryWithExistingSharedLock(path, Effect.succeed("idle")).pipe(
-      Effect.provideService(PrivateFileAccessService, lockTestAccess),
-    );
-    expect(await Effect.runPromise(read)).toEqual(Option.some("idle"));
-  } finally {
-    await removeDir(dir);
-  }
-});
-
-test("the shared probe releases the lock on interruption", async () => {
-  const dir = await tempLockDir();
-  const path = sentinelPath(dir);
-  try {
-    await writeFile(path, "", { mode: 0o600 });
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const entered = yield* Deferred.make<void>();
-        const reader = yield* Effect.forkChild(
-          tryWithExistingSharedLock(
-            path,
-            Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
-          ),
-        );
-        yield* Deferred.await(entered);
-        yield* Fiber.interrupt(reader);
-        expect(yield* advisoryLockContended(path, "exclusive")).toBe(false);
-      }).pipe(Effect.provideService(PrivateFileAccessService, lockTestAccess)),
-    );
   } finally {
     await removeDir(dir);
   }

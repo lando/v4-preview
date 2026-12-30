@@ -112,7 +112,7 @@ test(
                 reason: "start-failed",
                 message: "Activation failed.",
                 remediation: "Inspect the checkpoint.",
-                context: { receipt: { ...receipt, completed: ["import"] } },
+                context: { receipt: { ...receipt, completed: ["checkout"] } },
               }),
             ),
             receipt,
@@ -200,7 +200,7 @@ test.each(["valid", "wrong request", "wrong workspace name", "wrong primary rece
               }),
               ...(input === "wrong request" && { requestId: "foreign" }),
               delivery: "unfinished" as const,
-              completed: ["worktree"],
+              completed: ["checkout"],
               next: recoveryActions(intent),
             };
             const original = new WorkspaceNotStartedError({
@@ -232,7 +232,7 @@ test.each(["valid", "wrong request", "wrong workspace name", "wrong primary rece
           expect(outcome.error).toMatchObject({ _tag: "WorkspaceNotStartedError", reason: "start-failed" });
           expect(outcome.workspaceReceipt).toMatchObject({
             delivery: "unfinished",
-            completed: ["worktree"],
+            completed: ["checkout"],
             next: [{ kind: "inspect" }],
           });
           expect(outcome.error).toMatchObject({ context: { receipt: outcome.workspaceReceipt } });

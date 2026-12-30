@@ -8,7 +8,7 @@ import { fixture } from "./target-fixture.ts";
 test.each([
   { method: "start", calls: ["stop", "activate"], state: "running" },
   { method: "stop", calls: ["stop"], state: "stopped" },
-  { method: "remove", calls: ["stop", "guard", "destroy", "prune", "clear-staging"], state: "removing" },
+  { method: "remove", calls: ["stop", "guard", "destroy", "prune"], state: "removing" },
 ] as const)("a current $method still executes after TTL reconciliation", ({ method, calls, state }) =>
   Effect.runPromise(
     Effect.gen(function* () {

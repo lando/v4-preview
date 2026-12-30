@@ -11,47 +11,29 @@ import { defineTransitions } from "@lando/sdk/transitions";
 import { Schema } from "effect";
 import { WorkspaceGeneration, WorkspaceIdentifier, WorkspaceIntent, intentDigest } from "./intent.ts";
 import { RecordedOwnerFailure } from "./owner-failure.ts";
-import {
-  Digest,
-  Workflow,
-  WorkspaceStep,
-  isGuardedStep,
-  workflowMatches,
-  workflowSteps,
-} from "./target-workflow.ts";
+import { Digest, WorkspaceStep, workflowSteps } from "./target-workflow.ts";
 
 const JournalEntry = Schema.Struct({
   step: WorkspaceStep,
   token: WorkspaceIdentifier,
-  guardDigest: Schema.optionalKey(Digest),
-}).check(
-  Schema.makeFilter(({ step, guardDigest }) => isGuardedStep(step) === (guardDigest !== undefined), {
-    expected: "removal guard evidence for destroy and prune only",
-  }),
-);
+});
 export type JournalEntry = typeof JournalEntry.Type;
 
 const Journal = Schema.Struct({
   state: Schema.Literals(["in-flight", "checkpoint"]),
   generation: WorkspaceGeneration,
-  workflow: Workflow,
   completed: Schema.Array(WorkspaceStep),
   pending: Schema.optionalKey(JournalEntry),
 });
 export type TargetJournal = typeof Journal.Type;
 
 const journalMatches = (intent: WorkspaceIntent, journal: TargetJournal) => {
-  const { completed, pending, workflow } = journal;
-  const steps = workflowSteps(workflow);
+  const { completed, pending } = journal;
+  const steps: readonly WorkspaceStep[] = workflowSteps[intent.method];
   return (
     journal.generation === intent.generation + 1 &&
-    workflowMatches(intent, workflow) &&
-    (workflow.kind !== "removeAbsentAfterDestroy" || completed[0] === "destroy") &&
     completed.every((step, index) => step === steps[index]) &&
-    (pending === undefined ||
-      (pending.step === steps[completed.length] &&
-        (!isGuardedStep(pending.step) ||
-          (workflow.kind === "remove" && pending.guardDigest === workflow.inspectionDigest))))
+    (pending === undefined || pending.step === steps[completed.length])
   );
 };
 
@@ -94,11 +76,10 @@ const settledFields = { state: Schema.Literal("settled"), receipt: RecordedRecei
 const Settled = Schema.Union([
   Schema.Struct({ ...settledFields, verdict: Schema.Literal("refreshed") }),
   Schema.Struct({ ...settledFields, verdict: Schema.Literal("refused"), failure: Failure }),
-  Schema.Struct({ ...settledFields, verdict: Schema.Literal("succeeded"), workflow: Workflow }),
+  Schema.Struct({ ...settledFields, verdict: Schema.Literal("succeeded") }),
   Schema.Struct({
     ...settledFields,
     verdict: Schema.Literal("failed"),
-    workflow: Workflow,
     failure: Failure,
   }),
 ]);
@@ -157,13 +138,13 @@ const receiptMatches = (intent: WorkspaceIntent, result: TargetVerdict) => {
   if (verdict === "refreshed") {
     return intent.method === "start" && workspace.state === "running" && completed === undefined;
   }
-  if (completed === undefined || !workflowMatches(intent, result.workflow)) return false;
+  if (completed === undefined) return false;
   if (intent.method === "create" && workspace.branch === undefined) return false;
   const { method } = intent;
-  const steps = workflowSteps(result.workflow);
+  const steps: readonly WorkspaceStep[] = workflowSteps[method];
   if (verdict === "failed") {
     if (workspace.state !== "stopped" || workspace.reason !== result.failure.reason) return false;
-    if (result.workflow.kind === "remove")
+    if (method === "remove")
       return result.failure.tag === "remove" && result.failure.reason === "changed" && completed.length === 0;
     if (method !== "create" && method !== "start") return false;
     if (completed.length !== steps.length - 1 && completed.length !== steps.length) return false;

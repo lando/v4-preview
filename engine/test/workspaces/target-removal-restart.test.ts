@@ -172,19 +172,19 @@ test.each([
           success: {
             requestId: "remove-one",
             delivery: "settled",
-            completed: ["destroy", "prune", "clear-staging"],
+            completed: ["destroy", "prune"],
           },
         });
-        expect(effects).toEqual(["stop", "prune", "clear-staging"]);
+        expect(effects).toEqual(["stop", "prune"]);
         expect(stopTokens).toHaveLength(mode === "unapplied stop" || mode === "owner failure" ? 2 : 1);
         expect(new Set(stopTokens).size).toBe(1);
         expect(resolvedTokens).toEqual(mode === "fenced stop" ? stopTokens : []);
-        expect(h.worktrees.has(workspaceId)).toBe(false);
+        expect(h.checkouts.has(workspaceId)).toBe(false);
         return;
       }
       expect(effects).toEqual(["stop"]);
       expect(h.running.has(workspaceId)).toBe(false);
-      expect(h.worktrees.has(workspaceId)).toBe(true);
+      expect(h.checkouts.has(workspaceId)).toBe(true);
       if (mode === "unknown stop") {
         expect(resumed).toMatchObject({
           _tag: "Failure",

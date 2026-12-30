@@ -1,12 +1,14 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { GitWorktreePin } from "@lando/git/worktree-pin";
 import { resolveLandoRoots } from "@lando/paths";
 import { layerAt } from "@lando/state-store";
 import { Effect, Layer, type Scope } from "effect";
 import type {
   CompletedStep,
   StepCommand,
+  StopEvidence,
   WorkspaceCapabilityError,
   WorkspaceGitCapability,
   WorkspaceLifecycleCapability,
@@ -23,6 +25,18 @@ import { makeWorkspaceTarget } from "../../src/workspaces/target.ts";
 
 const GiB = 1024 ** 3;
 export const commit = "a".repeat(40);
+export const worktreePin = (root: string, inode = "1"): GitWorktreePin => {
+  const gitDir = join(root, ".git");
+  const identity = { inode, birthtime: "1" };
+  return {
+    root,
+    gitDir,
+    commonDir: gitDir,
+    rootIdentity: identity,
+    gitDirIdentity: identity,
+    commonDirIdentity: identity,
+  };
+};
 export const fixture = (
   settings: {
     readonly before?: (
@@ -43,6 +57,9 @@ export const fixture = (
     readonly head?: WorkspaceGitCapability["head"];
     readonly resolveAgent?: WorkspaceTargetCapabilities["resolveAgent"];
     readonly resolveMaintenanceStop?: WorkspaceLifecycleCapability["resolveMaintenanceStop"];
+    readonly evidence?: (
+      command: StepCommand<WorkspaceStep>,
+    ) => ReturnType<WorkspaceLifecycleCapability["evidence"]> | undefined;
     readonly uncertainEvidenceFor?: WorkspaceStep | ((step: WorkspaceStep) => boolean);
     readonly stoppedDrained?: boolean;
   } = {},
@@ -54,16 +71,11 @@ export const fixture = (
     );
     const roots = resolveLandoRoots({ userDataRoot: root });
     const storeContext = yield* Layer.build(layerAt(roots));
-    const repository = {
-      root: join(root, "repo"),
-      commonDir: join(root, "repo", ".git"),
-      directoryIdentity: "main",
-    };
+    const repository = worktreePin(join(root, "repo"));
     const running = new Set<string>();
     const effects = new Map<string, CompletedStep>();
-    const worktrees = new Set<string>();
+    const checkouts = new Set<string>();
     const deleted = new Set<string>();
-    const imported = new Set<string>();
     const perform = (command: StepCommand<WorkspaceStep>) =>
       Effect.gen(function* () {
         if (settings.before) yield* settings.before(command);
@@ -73,19 +85,10 @@ export const fixture = (
         const step = command.entry.step;
         let completed: CompletedStep;
         switch (step) {
-          case "worktree":
-            if (worktrees.has(id)) return yield* Effect.die(new Error("Worktree already exists."));
-            worktrees.add(id);
-            completed = {
-              step,
-              worktree: {
-                root: join(root, `tree-${id}`),
-                gitDir: join(repository.commonDir, "worktrees", id),
-                registrationIdentity: id,
-                directoryIdentity: id,
-                branch: `lando/workspace/${command.workspace.name}-${id.replace(/^ws_/u, "").slice(0, 8).toLowerCase()}`,
-              },
-            };
+          case "checkout":
+            if (checkouts.has(id)) return yield* Effect.die(new Error("The checkout already exists."));
+            checkouts.add(id);
+            completed = { step, checkout: worktreePin(join(root, `tree-${id}`)) };
             break;
           case "activate":
             running.add(id);
@@ -108,14 +111,7 @@ export const fixture = (
             completed = { step };
             break;
           case "prune":
-            worktrees.delete(id);
-            completed = { step };
-            break;
-          case "import":
-            imported.add(command.workspace.commit);
-            completed = { step };
-            break;
-          case "clear-staging":
+            checkouts.delete(id);
             completed = { step };
             break;
         }
@@ -123,7 +119,7 @@ export const fixture = (
         if (settings.after) yield* settings.after(command);
         return completed;
       });
-    const evidence = (command: StepCommand<WorkspaceStep>) =>
+    const recorded = (command: StepCommand<WorkspaceStep>): Effect.Effect<StopEvidence> =>
       Effect.sync(() => {
         const { step, token } = command.entry;
         const uncertain = settings.uncertainEvidenceFor;
@@ -135,16 +131,18 @@ export const fixture = (
           ? ({ outcome: "not-applied" } as const)
           : ({ outcome: "complete", completed } as const);
       });
+    const evidence: WorkspaceLifecycleCapability["evidence"] = (command) =>
+      settings.evidence?.(command) ?? recorded(command);
     const lifecycle: WorkspaceLifecycleCapability = {
       perform,
       evidence,
-      resolveMaintenanceStop: settings.resolveMaintenanceStop ?? evidence,
+      resolveMaintenanceStop: settings.resolveMaintenanceStop ?? recorded,
       observe: (item) =>
         settings.observe?.(item) ??
         Effect.sync(() =>
           running.has(item.id)
             ? { runtime: "running" }
-            : worktrees.has(item.id)
+            : checkouts.has(item.id)
               ? { runtime: "stopped", drained: settings.stoppedDrained ?? true }
               : { runtime: "absent", drained: true },
         ),
@@ -154,16 +152,12 @@ export const fixture = (
       authorizeUse: () => Effect.succeed({ check: Effect.succeed(true) }),
     };
     const git: WorkspaceGitCapability = {
-      perform,
-      evidence,
       repository: () => Effect.succeed(repository),
       probeSource:
         settings.probeSource ??
         ((_, oid) =>
           Effect.sync(() =>
-            oid === settings.missingCommit && !imported.has(oid)
-              ? { objects: "missing", have: [commit] }
-              : { objects: "present" },
+            oid === settings.missingCommit ? { objects: "missing", have: [commit] } : { objects: "present" },
           )),
       quarantine: settings.quarantine ?? ((input) => Effect.succeed({ path: input.transfer.stage })),
       head: settings.head ?? (() => Effect.succeed(commit)),
@@ -206,7 +200,7 @@ export const fixture = (
       run,
       repository,
       running,
-      worktrees,
+      checkouts,
       deleted,
       storeContext,
     };

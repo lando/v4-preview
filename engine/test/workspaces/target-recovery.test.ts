@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { sha256Hex } from "@lando/sdk/digest";
-import { StateStoreError } from "@lando/sdk/errors";
+import { StateStoreError, WorkspaceSourceError } from "@lando/sdk/errors";
 import { Effect, type Scope } from "effect";
 import type { BundleReceiver } from "../../src/workspaces/capabilities.ts";
 import { intentDigest } from "../../src/workspaces/intent.ts";
@@ -21,12 +21,12 @@ test("a crashed SSH create restages before reacquiring capacity and does not spe
   run(
     Effect.gen(function* () {
       const oid = "b".repeat(40);
-      let crashBeforeImport = true;
+      let crashBeforeCheckout = true;
       const completed: WorkspaceStep[] = [];
       const h = yield* fixture({
         missingCommit: oid,
         before: ({ entry }) =>
-          entry.step === "import" && crashBeforeImport ? Effect.fail(crash()) : Effect.void,
+          entry.step === "checkout" && crashBeforeCheckout ? Effect.fail(crash()) : Effect.void,
         after: ({ entry }) =>
           Effect.sync(() => {
             completed.push(entry.step);
@@ -72,7 +72,7 @@ test("a crashed SSH create restages before reacquiring capacity and does not spe
         generation: 1,
       });
       expect(completed).toEqual([]);
-      crashBeforeImport = false;
+      crashBeforeCheckout = false;
       yield* h.target.setBudget({ cpus: 1, memoryBytes: GiB });
       expect(yield* Effect.result(dispatch)).toMatchObject({
         _tag: "Failure",
@@ -93,19 +93,19 @@ test("a crashed SSH create restages before reacquiring capacity and does not spe
         workspace: { generation: 1, state: "running" },
       });
       expect(new Set(stages).size).toBe(3);
-      expect(completed).toEqual(["import", "worktree", "clear-staging", "activate"]);
+      expect(completed).toEqual(["checkout", "activate"]);
     }),
   ));
 
 test.each(["complete", "unknown"] as const)(
-  "a pending import with %s token evidence does not request a second upload even when objects appear missing",
+  "a pending checkout with %s token evidence does not request a second upload even when objects appear missing",
   (evidence) =>
     run(
       Effect.gen(function* () {
         const h = yield* fixture({
           probeSource: () => Effect.succeed({ objects: "missing", have: [] }),
-          ...(evidence === "unknown" ? { uncertainEvidenceFor: "import" } : {}),
-          after: ({ entry }) => (entry.step === "import" ? Effect.fail(crash()) : Effect.void),
+          ...(evidence === "unknown" ? { uncertainEvidenceFor: "checkout" } : {}),
+          after: ({ entry }) => (entry.step === "checkout" ? Effect.fail(crash()) : Effect.void),
         });
         const intent = { ...h.create("one"), noTransfer: false };
         let transfers = 0;
@@ -129,13 +129,97 @@ test.each(["complete", "unknown"] as const)(
         expect(transfers).toBe(1);
         expect(resumed).toMatchObject(
           evidence === "complete"
-            ? { _tag: "Success", success: { completed: ["import", "worktree", "clear-staging", "activate"] } }
+            ? { _tag: "Success", success: { completed: ["checkout", "activate"] } }
             : {
                 _tag: "Failure",
                 failure: { reason: "outcome-unknown", context: { receipt: { delivery: "unfinished" } } },
               },
         );
-        expect([...h.worktrees]).toEqual(evidence === "complete" ? ["one"] : []);
+        expect([...h.checkouts]).toEqual(["one"]);
+      }),
+    ),
+);
+
+test("a create checks out the uploaded commits and never asks for them again", () =>
+  run(
+    Effect.gen(function* () {
+      const uploads: string[] = [];
+      const received: (string | undefined)[] = [];
+      let crashed = false;
+      const h = yield* fixture({
+        probeSource: () => Effect.succeed({ objects: "missing", have: [] }),
+        after: ({ entry, quarantine }) => {
+          if (entry.step === "checkout") received.push(quarantine?.path);
+          if (entry.step === "checkout") expect(entry.token).toBe("one");
+          if (entry.step !== "activate" || crashed) return Effect.void;
+          crashed = true;
+          return Effect.fail(crash());
+        },
+      });
+      const intent = { ...h.create("one"), noTransfer: false };
+      const dispatch = h.target.mutate({
+        origin: h.origin,
+        intent,
+        digest: intentDigest(intent),
+        receive: ({ stage }) =>
+          Effect.sync(() => {
+            uploads.push(stage);
+            return { bytes: 1, sha256: sha256Hex("a") };
+          }),
+      });
+      expect(yield* Effect.result(dispatch)).toMatchObject({ _tag: "Failure" });
+
+      expect(yield* dispatch).toMatchObject({ completed: ["checkout", "activate"] });
+
+      expect(uploads).toHaveLength(1);
+      expect(received).toEqual(uploads);
+    }),
+  ));
+
+test.each([
+  { reason: "base-missing", have: ["c".repeat(40)], retried: true },
+  { reason: "base-missing", have: [], retried: false },
+  { reason: "invalid-bundle", have: ["c".repeat(40)], retried: false },
+] as const)(
+  "a create asks once more for everything when the bundle lacks its base ($reason, have: $have)",
+  ({ reason, have, retried }) =>
+    run(
+      Effect.gen(function* () {
+        const asked: { readonly have: readonly string[]; readonly stage: string }[] = [];
+        const h = yield* fixture({
+          probeSource: () => Effect.succeed({ objects: "missing", have }),
+          quarantine: ({ transfer }) =>
+            transfer.have.length > 0 || !retried
+              ? Effect.fail(
+                  new WorkspaceSourceError({
+                    reason,
+                    message: "The bundle needs a commit this repository does not hold.",
+                    remediation: "Send the whole history.",
+                  }),
+                )
+              : Effect.succeed({ path: transfer.stage }),
+        });
+        const intent = { ...h.create("one"), noTransfer: false };
+        const result = yield* Effect.result(
+          h.target.mutate({
+            origin: h.origin,
+            intent,
+            digest: intentDigest(intent),
+            receive: (request) =>
+              Effect.sync(() => {
+                asked.push(request);
+                return { bytes: 1, sha256: sha256Hex("a") };
+              }),
+          }),
+        );
+
+        expect(result).toMatchObject(
+          retried
+            ? { _tag: "Success", success: { completed: ["checkout", "activate"] } }
+            : { _tag: "Failure", failure: { _tag: "WorkspaceSourceError", reason } },
+        );
+        expect(asked.map((request) => request.have)).toEqual(retried ? [have, []] : [have]);
+        expect(new Set(asked.map(({ stage }) => stage)).size).toBe(asked.length);
       }),
     ),
 );
@@ -165,7 +249,7 @@ test("unknown activation evidence preserves partial state and blocks rerun, fres
         failure: {
           _tag: "WorkspaceUncertainError",
           reason: "outcome-unknown",
-          context: { receipt: { delivery: "unfinished", completed: ["worktree", "clear-staging"] } },
+          context: { receipt: { delivery: "unfinished", completed: ["checkout"] } },
         },
       });
       const status = yield* h.target.status({ ...selection, requestId: intent.requestId });

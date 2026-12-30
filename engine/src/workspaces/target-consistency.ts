@@ -42,7 +42,7 @@ const consistentWorkspace = (
   // A create starts with no prior pins or activation. A later start can retain its previous activation.
   const activated = journal.completed.includes("activate");
   if (method === "create") {
-    if (journal.completed.includes("worktree") !== (item.worktree !== undefined)) return false;
+    if (journal.completed.includes("checkout") !== (item.checkout !== undefined)) return false;
     if (activated !== (item.activation !== undefined)) return false;
   }
   return !activated || item.activation?.enforcement === item.claim.enforcement;

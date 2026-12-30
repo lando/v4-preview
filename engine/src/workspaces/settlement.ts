@@ -127,7 +127,7 @@ export const finish = Effect.fnUntraced(function* (
           },
           {
             ...request,
-            result: { state: "settled", verdict: "succeeded", receipt: value, workflow: journal.workflow },
+            result: { state: "settled", verdict: "succeeded", receipt: value },
           },
         );
         return { _tag: "Set", value: retireOffer(next, workspace.scope.offer), result: value };
@@ -149,7 +149,7 @@ export const finish = Effect.fnUntraced(function* (
         completed: alreadyQuiesced && method === "stop" ? ["stop"] : journal.completed,
         warnings: input.warnings,
       });
-      const settled = { state: "settled", receipt: value, workflow: journal.workflow } as const;
+      const settled = { state: "settled", receipt: value } as const;
       const result =
         failure === undefined
           ? ({ ...settled, verdict: "succeeded" } as const)

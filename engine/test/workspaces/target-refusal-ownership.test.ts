@@ -106,10 +106,12 @@ test.each([
       throw new Error("Expected a typed guard failure.");
     const reply = outcome.error.context?.receipt;
     if (mode === "writable") {
-      const replay = yield* Effect.result(host.run(intent));
-      if (replay._tag !== "Failure") throw new Error("Expected the stored dirty refusal, not removal.");
-      expect(replay.failure).toMatchObject({ _tag: refusal._tag, reason: "dirty" });
-      expect(replay.failure).toEqual(outcome.error);
+      const replay = yield* Effect.exit(host.run(intent));
+      if (Exit.isSuccess(replay)) throw new Error("Expected the stored dirty refusal, not removal.");
+      const verdict = failureOutcomeFromCause(replay.cause);
+      expect(verdict.error).toMatchObject({ _tag: refusal._tag, reason: "dirty" });
+      expect(verdict.error).toEqual(outcome.error);
+      expect(verdict.additionalErrors).toEqual([]);
       expect(host.deleted.has(workspaceId)).toBe(false);
       expect(outcome.error.message).not.toContain("/private/checkout/draft");
     } else {

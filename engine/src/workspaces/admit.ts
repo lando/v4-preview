@@ -37,32 +37,6 @@ import {
   targetWorkspaceTransitions,
 } from "./state.ts";
 import { getState, refuse } from "./target-response.ts";
-import type { Workflow } from "./target-workflow.ts";
-
-const chooseWorkflow = (
-  intent: AdmissionInput["intent"],
-  options: {
-    readonly preparation?: CreatePreparation;
-    readonly removal?: RemovalGuard;
-  },
-): Workflow | undefined => {
-  switch (intent.method) {
-    case "create":
-      return { kind: options.preparation?.source === "quarantined" ? "createWithImport" : "create" };
-    case "start":
-    case "stop":
-      return { kind: intent.method };
-    case "remove":
-      switch (options.removal?._tag) {
-        case "Inspected":
-          return { kind: "remove", inspectionDigest: options.removal.inspectionDigest };
-        case "Absent":
-          return { kind: "removeAbsent", proofDigest: options.removal.proofDigest };
-        case undefined:
-          return undefined;
-      }
-  }
-};
 
 type AdmissionOptions = {
   readonly sampleHeadroom: WorkspaceTargetCapabilities["sampleHeadroom"];
@@ -134,10 +108,9 @@ const admitOnce = Effect.fnUntraced(function* (
       const generation = found._tag === "Resume" ? found.journal.generation : (previous?.generation ?? 0) + 1;
       if (!Number.isSafeInteger(generation))
         return refuse(state, input, invalidState, { found, now, warnings });
-      const workflow = found._tag === "Resume" ? found.journal.workflow : chooseWorkflow(intent, options);
-      if (workflow === undefined) return yield* journalInvariant();
+      if (method === "remove" && options.removal === undefined) return yield* journalInvariant();
       const journal: TargetJournal = {
-        ...(found._tag === "Resume" ? found.journal : { generation, workflow, completed: [] }),
+        ...(found._tag === "Resume" ? found.journal : { generation, completed: [] }),
         state: "in-flight",
       };
       const request: TargetRequest = { intent, digest: input.digest, result: journal };
@@ -206,7 +179,7 @@ const admitOnce = Effect.fnUntraced(function* (
   );
 });
 
-/** The repository lock is already held. Don't approve an expired run as a running refresh. */
+/** Don't approve an expired run as a running refresh. */
 export const beforeStartApproval = Effect.fnUntraced(function* (
   context: { readonly bucket: TargetBucket; readonly lifecycle: WorkspaceLifecycleCapability },
   input: AdmissionInput,
@@ -243,7 +216,7 @@ export const admit = Effect.fnUntraced(function* (
   const first = yield* admitOnce(bucket, input, { ...options, startProof });
   if (first._tag !== "StartRecheck") return first;
   if (start === undefined) return yield* startBusy(input, first.warnings);
-  // Reconcile outside the bucket lock; the workspace and repository locks still cover admission.
+  // Reconcile outside the bucket lock; the workspace lock still covers admission.
   switch (first.reason) {
     case "expiry":
       yield* settleExpiredStart({ bucket, lifecycle: start.lifecycle }, input, first);

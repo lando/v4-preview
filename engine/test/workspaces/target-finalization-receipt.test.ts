@@ -22,7 +22,7 @@ test.each([
   Effect.gen(function* () {
     const stepError = new WorkspaceSourceError({
       reason: "invalid-bundle",
-      message: "The imported objects could not be materialized.",
+      message: "The app's source could not be read.",
       remediation: "Inspect the transfer.",
     });
     const cleanup = {
@@ -34,7 +34,9 @@ test.each([
     const host = yield* fixture({
       missingCommit: oid,
       before: ({ entry }) =>
-        body === "failed" && entry.step === "worktree" ? Effect.fail(stepError) : Effect.void,
+        body === "failed" && entry.step === "activate" ? Effect.fail(stepError) : Effect.void,
+      // An app that isn't proven stopped keeps the failed create unfinished.
+      observe: () => (body === "failed" ? Effect.succeed({ runtime: "unknown" }) : undefined),
       quarantine: ({ intent, transfer }) => {
         const claimed = receipt(intent);
         const error = new WorkspaceSourceError({
@@ -69,10 +71,10 @@ test.each([
       body === "successful"
         ? {
             delivery: "settled",
-            completed: ["import", "worktree", "clear-staging", "activate"],
+            completed: ["checkout", "activate"],
             workspace: { state: "running" },
           }
-        : { delivery: "unfinished", completed: ["import"], workspace: { state: "partial" } };
+        : { delivery: "unfinished", completed: ["checkout"], workspace: { state: "partial" } };
     const status = yield* host.target.status({ ...intent, origin: host.origin });
     expect(status.workspace).toMatchObject(expected.workspace);
     expect(status.pending).toMatchObject({ delivery: expected.delivery, completed: expected.completed });
@@ -108,11 +110,6 @@ test.each([
     const resuming = phase === "before re-admission";
     const oid = "b".repeat(40);
     const cleanup = new Error("Quarantine cleanup failed after interruption.");
-    const setupFailure = new WorkspaceSourceError({
-      reason: "invalid-bundle",
-      message: "Worktree creation did not complete.",
-      remediation: "Inspect the source.",
-    });
     let resumeCleanup: Effect.Effect<void, never, Scope.Scope> | undefined;
     const cleanupFor = (intent: Parameters<typeof receipt>[0]) =>
       Effect.addFinalizer(() =>
@@ -122,8 +119,7 @@ test.each([
       );
     const host = yield* fixture({
       missingCommit: oid,
-      before: ({ entry }) =>
-        entry.step !== "worktree" ? Effect.void : resuming ? Effect.fail(setupFailure) : Effect.interrupt,
+      before: ({ entry }) => (entry.step === "activate" ? Effect.interrupt : Effect.void),
       quarantine: ({ intent, transfer }) =>
         (resuming ? Effect.void : cleanupFor(intent)).pipe(Effect.as({ path: transfer.stage })),
       resolveAgent: () => resumeCleanup?.pipe(Effect.andThen(Effect.interrupt)) ?? Effect.void,
@@ -136,12 +132,12 @@ test.each([
       receive: () => Effect.succeed({ bytes: 1, sha256: "a".repeat(64) }),
     };
     if (resuming) {
-      yield* Effect.flip(host.target.mutate(dispatch));
+      yield* Effect.exit(host.target.mutate(dispatch));
       resumeCleanup = cleanupFor(intent);
     }
     const result = yield* Effect.exit(host.target.mutate({ ...dispatch, resume: resuming }));
     if (Exit.isSuccess(result)) throw new Error("Expected the create attempt to be interrupted.");
-    const progress = { delivery: "unfinished", completed: ["import"] };
+    const progress = { delivery: "unfinished", completed: ["checkout"] };
     const status = yield* host.target.status({ ...intent, origin: host.origin });
     expect(status.pending).toMatchObject(progress);
     expect(Cause.hasInterrupts(result.cause)).toBe(true);

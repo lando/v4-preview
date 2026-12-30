@@ -1,13 +1,10 @@
 import { expect, test } from "bun:test";
-import { StateStore } from "@lando/sdk/services";
 import { Deferred, Effect, Fiber } from "effect";
 import type {
   WorkspaceLifecycleCapability,
   WorkspaceObservation,
 } from "../../src/workspaces/capabilities.ts";
-import { openWorkspaceTarget } from "../../src/workspaces/state.ts";
 import { makeWorkspaceTarget } from "../../src/workspaces/target.ts";
-import { makeTargetLocks } from "../../src/workspaces/target-locks.ts";
 import { fixture } from "./target-fixture.ts";
 
 const unexpected = () => Effect.die(new Error("Unexpected owner call during use admission."));
@@ -25,7 +22,7 @@ const lifecycle = (
 });
 
 test.each(["runtime stop", "offer revocation"] as const)(
-  "does not dispatch exec after %s during repository authorization",
+  "does not dispatch exec after %s during authorization",
   (change) =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>();
@@ -77,59 +74,22 @@ test.each(["runtime stop", "offer revocation"] as const)(
     }).pipe(Effect.scoped, Effect.runPromise),
 );
 
-test("export rechecks quiescence after an exclusive repository writer", () =>
+test("export refuses a workspace whose app was started outside Lando", () =>
   Effect.gen(function* () {
     const h = yield* fixture();
     const { machine, name, scope, workspaceId } = h.create("one");
     yield* h.run(h.create("one"));
     yield* h.run({ machine, name, scope, workspaceId, method: "stop", generation: 1, requestId: "stop-one" });
-    const store = yield* StateStore.pipe(Effect.provide(h.storeContext));
-    const bucket = yield* openWorkspaceTarget.pipe(Effect.provide(h.storeContext));
-    const held = yield* Deferred.make<void>();
-    const waiting = yield* Deferred.make<void>();
-    const release = yield* Deferred.make<void>();
-    let observation: WorkspaceObservation = { runtime: "stopped", drained: true };
-    const target = yield* makeWorkspaceTarget({
-      lifecycle: lifecycle(() => Effect.sync(() => observation)),
-      git: {
-        perform: unexpected,
-        evidence: unexpected,
-        repository: unexpected,
-        probeSource: unexpected,
-        quarantine: unexpected,
-        head: unexpected,
-      },
-    }).pipe(
-      Effect.provideService(StateStore, {
-        ...store,
-        withLock: (key, body, options) =>
-          (options?.mode === "shared" && options.wait === "operation"
-            ? Deferred.succeed(waiting, undefined)
-            : Effect.void
-          ).pipe(Effect.andThen(store.withLock(key, body, options))),
-      }),
+    h.running.add(workspaceId);
+
+    const exporting = h.target.withUse({ origin: h.origin, scope, workspaceId, kind: "export" }, () =>
+      Effect.succeed("exported"),
     );
-    const writer = yield* Effect.forkScoped(
-      makeTargetLocks(store, bucket.path).repository(
-        h.repository.commonDir,
-        "exclusive",
-        Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release))),
-      ),
-    );
-    yield* Deferred.await(held);
-    const exporting = yield* Effect.forkScoped(
-      Effect.result(
-        target.withUse({ origin: h.origin, scope, workspaceId, kind: "export" }, () =>
-          Effect.succeed("exported"),
-        ),
-      ),
-    );
-    yield* Deferred.await(waiting);
-    observation = { runtime: "running" };
-    yield* Deferred.succeed(release, undefined);
-    yield* Fiber.join(writer);
-    expect(yield* Fiber.join(exporting)).toMatchObject({
+
+    expect(yield* Effect.result(exporting)).toMatchObject({
       _tag: "Failure",
       failure: { _tag: "WorkspaceExportError", reason: "not-stopped" },
     });
+    h.running.delete(workspaceId);
+    expect(yield* exporting).toBe("exported");
   }).pipe(Effect.scoped, Effect.runPromise));

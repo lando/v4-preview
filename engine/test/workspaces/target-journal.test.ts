@@ -4,7 +4,7 @@ import { StateStoreError } from "@lando/sdk/errors";
 import { Effect, type Scope } from "effect";
 import type { WorkspaceLifecycleCapability } from "../../src/workspaces/capabilities.ts";
 import { intentDigest } from "../../src/workspaces/intent.ts";
-import { openWorkspaceTarget } from "../../src/workspaces/state.ts";
+import { type TargetWorkspace, openWorkspaceTarget } from "../../src/workspaces/state.ts";
 import { makeWorkspaceTarget } from "../../src/workspaces/target.ts";
 import { fixture } from "./target-fixture.ts";
 
@@ -25,9 +25,8 @@ const stoppedWorkspace = (h: Effect.Success<ReturnType<typeof fixture>>) =>
   });
 
 test.each([
-  ["a completed but still pending destroy", { completed: ["destroy", "prune", "clear-staging"] }],
-  ["the unchosen absence prefix", { completed: ["clear-staging"], pending: undefined }],
-  ["a pending destroy with no guard evidence", { pending: { step: "destroy", token: "pending" } }],
+  ["a completed but still pending destroy", { completed: ["destroy", "prune"] }],
+  ["a prune before its destroy", { completed: ["prune"], pending: undefined }],
 ] as const)("a remove with %s cannot alter live resources or settle", (_, changes) =>
   check(
     Effect.gen(function* () {
@@ -53,7 +52,7 @@ test.each([
 
       const resumed = yield* Effect.result(h.run(remove));
 
-      expect([...h.worktrees]).toEqual(["one"]);
+      expect([...h.checkouts]).toEqual(["one"]);
       expect([...h.deleted]).toEqual([]);
       expect(resumed).toMatchObject(decodeFailure);
       expect(yield* Effect.promise(() => readFile(bucket.path, "utf8"))).toBe(bytes);
@@ -61,20 +60,31 @@ test.each([
   ),
 );
 
+const unchanged = (item: TargetWorkspace) => item;
+const withoutCheckout = ({ checkout: _checkout, ...item }: TargetWorkspace): TargetWorkspace => item;
+const activated = (item: TargetWorkspace): TargetWorkspace => ({
+  ...item,
+  claim: { cpus: item.claim.cpus, memoryBytes: item.claim.memoryBytes, enforcement: "per-container" },
+  activation: { enforcement: "per-container", trust: "none-required", services: ["app"] },
+});
+
 test.each([
-  ["steps from a different method", { completed: ["stop"] }],
-  ["reordered steps", { completed: ["clear-staging", "worktree"] }],
-  ["duplicate steps", { completed: ["worktree", "worktree"] }],
-  ["a skipped required step", { completed: ["worktree", "activate"], pending: undefined }],
-  ["an import for a no-transfer create", { completed: ["import", "worktree", "clear-staging"] }],
-  ["an out-of-order pending step", { pending: { step: "clear-staging", token: "pending" } }],
-  ["a pending step from a different method", { pending: { step: "stop", token: "pending" } }],
+  ["steps from a different method", { completed: ["stop"] }, withoutCheckout],
+  ["reordered steps", { completed: ["activate", "checkout"], pending: undefined }, activated],
+  ["duplicate steps", { completed: ["checkout", "checkout"], pending: undefined }, unchanged],
   [
-    "guard evidence on activation",
-    { pending: { step: "activate", token: "pending", guardDigest: "b".repeat(64) } },
+    "a skipped required step",
+    { completed: ["activate"], pending: undefined },
+    (item: TargetWorkspace) => activated(withoutCheckout(item)),
   ],
-  ["unfenced generation", { generation: 2 }],
-] as const)("the disk-backed journal rejects %s", (_, changes) =>
+  ["an out-of-order pending step", { pending: { step: "checkout", token: "pending" } }, unchanged],
+  ["a pending step from a different method", { pending: { step: "stop", token: "pending" } }, unchanged],
+  [
+    "unfenced generation",
+    { state: "checkpoint" },
+    (item: TargetWorkspace) => ({ ...item, generation: 2, state: "stopped", held: false }),
+  ],
+] as const)("the disk-backed journal rejects %s", (_, changes, workspace) =>
   check(
     Effect.gen(function* () {
       const h = yield* fixture({
@@ -86,13 +96,10 @@ test.each([
       const state = yield* bucket.get;
       if (state?.requests[0]?.result.state !== "in-flight")
         throw new Error("Expected an interrupted create journal.");
-      expect(state.requests[0].result.completed).toEqual(["worktree", "clear-staging"]);
+      expect(state.requests[0].result.completed).toEqual(["checkout"]);
       yield* writeJournal(bucket.path, {
         ...state,
-        workspaces: state.workspaces.map((item) => ({
-          ...item,
-          ...("generation" in changes ? { generation: changes.generation } : {}),
-        })),
+        workspaces: state.workspaces.map(workspace),
         requests: state.requests.map((row) => ({ ...row, result: { ...row.result, ...changes } })),
       });
 
@@ -101,7 +108,7 @@ test.each([
   ),
 );
 
-test.each(["worktree", "activate"] as const)(
+test.each(["checkout", "activate"] as const)(
   "the live create journal rejects confirmed %s without its durable evidence",
   (step) =>
     check(
@@ -116,14 +123,14 @@ test.each(["worktree", "activate"] as const)(
           throw new Error("Expected an interrupted create journal.");
         yield* writeJournal(bucket.path, {
           ...state,
-          ...(step === "worktree"
-            ? { workspaces: state.workspaces.map(({ worktree: _pin, ...item }) => item) }
+          ...(step === "checkout"
+            ? { workspaces: state.workspaces.map(({ checkout: _pin, ...item }) => item) }
             : {
                 requests: state.requests.map((row) => ({
                   ...row,
                   result: {
                     ...row.result,
-                    completed: ["worktree", "clear-staging", "activate"],
+                    completed: ["checkout", "activate"],
                     pending: undefined,
                   },
                 })),
@@ -171,57 +178,6 @@ test("a completed activation persists a dotted service and reports it after rere
       });
     }),
   ));
-
-test.each(["already absent", "absent after destroy"] as const)(
-  "a remove %s resumes its staging cleanup without requiring a prune",
-  (mode) =>
-    check(
-      Effect.gen(function* () {
-        let absent = mode === "already absent";
-        let crashCleanup = true;
-        const h = yield* fixture({
-          guards: () =>
-            Effect.succeed(
-              absent
-                ? { _tag: "Absent", proofDigest: "c".repeat(64) }
-                : { _tag: "Inspected", inspectionDigest: "b".repeat(64) },
-            ),
-          before: ({ entry, intent }) => {
-            if (intent.method !== "remove" || entry.step !== "clear-staging" || !crashCleanup)
-              return Effect.void;
-            crashCleanup = false;
-            return Effect.fail(ackLost());
-          },
-          after: ({ entry }) => {
-            if (entry.step !== "destroy") return Effect.void;
-            absent = true;
-            h.worktrees.delete("one");
-            return Effect.fail(ackLost());
-          },
-        });
-        const base = yield* stoppedWorkspace(h);
-        if (absent) h.worktrees.delete(base.workspaceId);
-        const remove = { ...base, method: "remove", requestId: "remove-one", generation: 2 } as const;
-
-        if (mode === "absent after destroy") {
-          expect(yield* Effect.result(h.run(remove))).toMatchObject({
-            _tag: "Failure",
-            failure: { _tag: "StateStoreError", reason: "io" },
-          });
-        }
-        expect(yield* Effect.result(h.run(remove))).toMatchObject({
-          _tag: "Failure",
-          failure: { _tag: "StateStoreError", reason: "io" },
-        });
-
-        expect(yield* h.run(remove)).toMatchObject({
-          delivery: "settled",
-          completed: mode === "already absent" ? ["clear-staging"] : ["destroy", "clear-staging"],
-        });
-        expect([...h.worktrees]).toEqual([]);
-      }),
-    ),
-);
 
 test("a superseded create checkpoint does not constrain later workspace evidence", () =>
   check(
