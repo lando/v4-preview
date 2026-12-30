@@ -7,6 +7,8 @@ const TRANSLATION_LIMIT: u64 = 1048576
 pub struct TranslationSource {
     pub name: str,
     pub text: str,
+    pub digest: str,
+    pub valid_utf8: bool,
 }
 
 priv fn outside_translation_root(file: str) -> TranslationSourceError {
@@ -183,7 +185,11 @@ priv fn capture_translation_sources(root: str, explicit: Vec<str>) -> Vec<Transl
             continue
         }
         let bytes = std.sys.Fs.read_regular_bounded_nofollow(physical, TRANSLATION_LIMIT) ?? fail translation_read_error(name)
-        sources.push(TranslationSource { name: name.clone(), text: utf8_lossy(bytes.view_of()) })
+        let view = bytes.view_of()
+        sources.push(TranslationSource {
+            name: name.clone(), text: utf8_lossy(view), digest: std.enc.hex_str(std.crypto.sha256(view)),
+            valid_utf8: (try std.bytes.to_str(view)).is_ok(),
+        })
     }
     require_translation_roots(root, sources)?
     sources

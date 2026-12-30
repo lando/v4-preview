@@ -94,7 +94,6 @@ fn plan_request(move request: AppRequest) -> str needs { std.sys.Fs, std.sys.Env
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     try {
         let input = std.sys.Stdio.read_all_bytes(1048576)?.to_str()?
-        planner.checkDocument(input)?
         let app = try std.json.decode<AppEnvelope>(input)
         if app is .Ok(envelope) {
             let planned = try { provide { state.StateHost } { plan_request(envelope.plan.clone())? } } catch {
@@ -107,6 +106,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
             std.sys.Stdio.write_out(planned)?
             return 0u8
         }
+        planner.checkDocument(input)?
         let catalog = try std.json.decode<CatalogRequest>(input)
         if catalog is .Ok(request) {
             if !request.catalog { fail planner.unsupported("catalog", "Request the recipe catalog.") }

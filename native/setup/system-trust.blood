@@ -196,7 +196,8 @@ fn trust_stale() -> Failure {
     .TrustChange { stale: true, message: "The local CA or its system trust target changed after setup planned to trust it, so Lando did not trust it." }
 }
 
-pub fn install_trust(approval: ApprovedTrustOffer, runtime: ReadyRuntime, session: SudoSession) -> Result<TrustResult, Failure>
+pub fn install_trust(approval: ApprovedTrustOffer, runtime: ReadyRuntime, session: SudoSession,
+    owns_ticket: view std.cell.Cell<bool>) -> Result<TrustResult, Failure>
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, fetch.CertificateCrypto } {
     let offer = approval.offer
     let .Some(ca) = runtime.setup_ca else { return .Err(trust_stale()) }
@@ -223,7 +224,7 @@ pub fn install_trust(approval: ApprovedTrustOffer, runtime: ReadyRuntime, sessio
         .Err(_) | .Ok(_) => return .Err(trust_failure("Lando could not prove that $anchor is a safe trust anchor.")),
     }
     for step in trust_steps(offer) {
-        let args = checked_sudo_args(session, step.argv) ?? return .Err(trust_failure("Lando lost its sudo credentials while trusting the local CA."))
+        let args = checked_sudo_args(session, step.argv, owns_ticket) ?? return .Err(trust_failure("Lando lost its sudo credentials while trusting the local CA."))
         let ok = if step.stdin.is_some() { sudo_with_certificate(session.program, args, ca.pem) }
             else { sudo_ok(session.program, args, 30_000_000_000) }
         if !ok { return .Err(trust_failure("${step.summary} failed.")) }

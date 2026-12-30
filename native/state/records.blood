@@ -79,9 +79,19 @@ pub fn artifact_build_results_bucket(paths: Paths) -> Bucket {
     make_bucket(path, key, 2, .Binary, .None, true, .Quarantine, .Discard, false)
 }
 
+pub fn artifact_pull_checks_bucket(paths: Paths) -> Bucket {
+    let path = join_for(.Linux, [paths.roots.user_data_root.clone(), "artifact-pull-checks", "checks.json"])
+    make_bucket(path, "artifact-pull-checks/checks.json", 1, .Json, .Some(0o600), true, .Discard, .Discard, true)
+}
+
 pub fn app_data_identity_bucket(paths: Paths, owner_key: str) -> Bucket {
     let path = join_for(.Linux, [paths.roots.user_data_root.clone(), "app-data-identity", "${owner_key}.json"])
     make_bucket(path, "app-data-identity/${owner_key}.json".clone(), 2, .Json, .None, true, .Fail, .Fail, false)
+}
+
+pub fn accelerated_start_bucket(paths: Paths, key: str) -> Bucket {
+    let path = join_for(.Linux, [paths.roots.user_data_root.clone(), "accelerated-starts", "$key.json"])
+    make_bucket(path, "accelerated-starts/$key.json", 3, .Json, .Some(0o600), true, .Fail, .Fail, false)
 }
 
 pub fn volume_initialization_bucket(paths: Paths, coordination_key: str) -> Bucket {

@@ -67,7 +67,12 @@ priv fn report_assignments(doc: Document, id: u64, site: str, path: str, mut rep
         let item = doc.nodes[bad.item]
         let at = "$path[${bad.index}]"
         if bad.expression {
-            report.record(unsupported(item, at, "Expressions in assignment names are unsupported."))
+            let refusal = issue(item, at, "Key expressions are not supported at $path.${bad.index}.",
+                "Write the key before = as plain text; only the value after = can hold an expression.")
+            // The reference reports no position for it.
+            refusal.line = 0
+            refusal.column = 0
+            report.record(move refusal)
             continue
         }
         let field = match site {

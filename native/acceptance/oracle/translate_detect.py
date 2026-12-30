@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -91,7 +92,15 @@ def verify_refusals(binaries: tuple[Path, ...], app: App) -> None:
     assert json.loads(internal_link.stdout)["result"]["matches"][0]["sourceIds"] == [".lando.yml"]
 
 
-def generated(binaries: tuple[Path, ...], app: App) -> int:
+@dataclass(frozen=True, slots=True)
+class Generated:
+    name: str
+    body: str
+    signals: tuple[str, ...]
+    overlays: tuple[tuple[str, str], ...]
+
+
+def generated_landofiles() -> Iterator[Generated]:
     recipes = sorted({row["recipe"] for row in cases()})
     assert len(recipes) * 4 >= 100
     bodies = (
@@ -105,26 +114,31 @@ def generated(binaries: tuple[Path, ...], app: App) -> int:
          ("tooling-options", "tooling-service-commands", "compose", "proxy"),
          ((".lando.base.yml", "name: demo-base\n"), (".lando.local.yml", "excludes: [vendor]\n"))),
     )
+    for recipe in recipes:
+        for index, (body, signals, overlays) in enumerate(bodies):
+            yield Generated(f"{recipe}-{index}", f"name: demo\nrecipe: {recipe}\n{body}", signals, overlays)
+
+
+def generated(binaries: tuple[Path, ...], app: App) -> int:
     count = 0
     _ = (app.root / "compose.yaml").write_text("services:\n  appserver:\n    image: nginx\n")
-    for recipe in recipes:
-        for body, signals, overlays in bodies:
-            _ = (app.root / ".lando.yml").write_text(f"name: demo\nrecipe: {recipe}\n{body}")
-            for name, content in overlays:
-                _ = (app.root / name).write_text(content)
-            result = check(binaries, app, ("--detect",))
-            assert result.returncode == 0, result
-            authored = [".lando.base.yml", ".lando.yml", ".lando.local.yml"] if overlays else [".lando.yml"]
-            expected_signals = (*signals, "recipe-name", *(("excludes",) if overlays else ()))
-            assert json.loads(result.stdout)["result"]["matches"] == [{
-                "translator": "lando3",
-                "sourceIds": authored,
-                "confidence": "exact",
-                "summary": f"Lando 3 signals: {', '.join(expected_signals)}.",
-            }], result.stdout
-            for name, _ in overlays:
-                (app.root / name).unlink()
-            count += 1
+    for fixture in generated_landofiles():
+        _ = (app.root / ".lando.yml").write_text(fixture.body)
+        for name, content in fixture.overlays:
+            _ = (app.root / name).write_text(content)
+        result = check(binaries, app, ("--detect",))
+        assert result.returncode == 0, result
+        authored = [".lando.base.yml", ".lando.yml", ".lando.local.yml"] if fixture.overlays else [".lando.yml"]
+        expected_signals = (*fixture.signals, "recipe-name", *(("excludes",) if fixture.overlays else ()))
+        assert json.loads(result.stdout)["result"]["matches"] == [{
+            "translator": "lando3",
+            "sourceIds": authored,
+            "confidence": "exact",
+            "summary": f"Lando 3 signals: {', '.join(expected_signals)}.",
+        }], result.stdout
+        for name, _ in fixture.overlays:
+            (app.root / name).unlink()
+        count += 1
     return count
 
 

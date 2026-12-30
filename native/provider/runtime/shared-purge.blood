@@ -1,0 +1,259 @@
+namespace provider_runtime
+
+@derive(std.Json, Copy)
+pub struct ScopedCounts {
+    pub container: u64 = 0
+    pub network: u64 = 0
+    pub volume: u64 = 0
+    pub image: u64 = 0
+}
+
+@derive(Eq, Copy)
+enum ResourceKind { Container, Network, Volume, Image }
+
+@derive(Eq)
+struct ScopedResource {
+    kind: ResourceKind
+    id: str
+    proof: str
+    app: Option<str>
+}
+
+// Attachments change as the lifecycle removes containers. They are a
+// deletion precondition, not part of the network's stable identity.
+struct ScopedInspection { item: ScopedResource, attached: bool, labels: Labels }
+
+pub struct SweepReceipt {
+    pub removed: Vec<str> = []
+    pub retained: Vec<str> = []
+    pub failed: Vec<str> = []
+}
+
+pub struct ScopedSweep {
+    pub counts: ScopedCounts
+    pub outside: u64
+    pub apps: Vec<str>
+    pub engine: CheckedEngine
+    priv resources: Vec<ScopedResource>
+}
+
+fn ResourceKind.name(kind: ResourceKind) -> str {
+    match kind { .Container => "container", .Network => "network", .Volume => "volume", .Image => "image" }
+}
+
+fn ResourceKind.path(kind: ResourceKind, id: str) -> str {
+    engineapi.build_path(["${kind.name()}s", id.clone()])
+}
+
+fn scoped_rows(engine: CheckedEngine, kind: ResourceKind, token: CancelToken) -> Vec<std.json.Value>
+    needs { std.sys.Fs, std.sys.Net, engineapi.UnixConnector, std.sys.Poll } fails { Failure } {
+    match kind {
+        .Container => inventory_rows(engine, token, "/containers/json?all=true")?,
+        .Network => inventory_rows(engine, token, "/networks")?,
+        .Image => inventory_rows(engine, token, "/images/json?all=true")?,
+        .Volume => {
+            let response = get(engine_client(engine, token)?, "/volumes", control_of(token), "uninstall.volumes")?
+            if response.status != 200 { fail invalid_record("uninstall.volumes") }
+            let doc = parse_or_fail(response, "uninstall.volumes")?
+            let value = doc.get_view("Volumes") ?? fail invalid_record("uninstall.volumes")
+            if value is .Null { return [] }
+            std.json.decode<Vec<std.json.Value>>(value.encode()) ?? fail invalid_record("uninstall.volumes")
+        },
+    }
+}
+
+// A data-root label selects a candidate, not permission to delete it.
+// Inspect by immutable ID (or volume name plus instance), never an ID prefix.
+fn inspect_scoped(client: Client, kind: ResourceKind, id: str, control: engineapi.Control) -> Option<ScopedInspection>
+    needs { std.sys.Net, engineapi.UnixConnector, std.sys.Poll } fails { Failure } {
+    let invalid = invalid_record("uninstall.ownership")
+    let suffix = if kind is .Container | .Image { "/json" } else { "" }
+    let response = get(client, "${kind.path(id)}$suffix", control, "uninstall.inspect")?
+    if response.status == 404 { return .None }
+    if response.status != 200 { fail invalid }
+    let found = parse_or_fail(response, "uninstall.inspect")?
+    let name = jstr(found, "Name") ?? ""
+    let actual = if kind is .Volume { name.clone() } else { jstr(found, "Id") ?? fail invalid }
+    if id != actual || id.is_empty() || id == "." || id == ".." || id.contains("/") || id.contains("\0") { fail invalid }
+    let source = if kind is .Container | .Image { found.get("Config") ?? fail invalid } else { found.clone() }
+    let raw = source.get_view("Labels") ?? fail invalid
+    let labels = std.json.decode<Map<str, str>>(raw.encode()) ?? fail invalid
+    let data = client.runtime.data_root
+    let proof = canonical_json_value(raw)
+    if kind is .Image {
+        let store = sha256_hex(client.runtime.cache_root)[0..8]
+        if labels.lookup(BUILD_STORE_LABEL) != .Some(store.clone()) { fail invalid }
+        let tags = found.get_view("RepoTags") ?? fail invalid
+        let names = std.json.decode<Vec<str>>(tags.encode()) ?? fail invalid
+        if names.is_empty() { fail invalid }
+        for tag in names {
+            let local = std.text.strip_prefix(tag, "localhost/") ?? tag.clone()
+            if !local.starts_with("lando-build-$store-") { fail invalid }
+        }
+        proof.push(tags.encode())
+    } else {
+        if labels.lookup(DATA_ROOT_LABEL) != .Some(data.clone()) { fail invalid }
+        let bridge = "lando_bridge_${sha256_hex("data-root\0$data")[0..16]}"
+        if kind is .Network && name == bridge {
+            if labels.lookup(NETWORK_ROLE_LABEL) != .Some(SHARED_NETWORK_ROLE.clone()) || labels.len() != 2 { fail invalid }
+        } else if !coherent_resource(kind, name, labels) { fail invalid }
+        proof.push(name)
+    }
+    let item = ScopedResource { kind, id: id.clone(), proof, app: labels.lookup(APP_LABEL) }
+    let attached = false
+    if kind is .Network && found.get_view("Containers") is .Some(users) && !(users is .Null) {
+        if !users.is_object() { fail invalid }
+        attached = users.len() > 0
+    }
+    .Some(ScopedInspection { item, attached, labels: labels_from_map(labels) })
+}
+
+// Applied-plan destroy uses the same approval as the residual sweep. In
+// particular a volume recreated at the approved name is not the same volume.
+fn check_purge_scope(client: Client, kind: ResourceKind, id: str, control: engineapi.Control)
+    needs { std.sys.Net, engineapi.UnixConnector, std.sys.Poll } fails { Failure } {
+    let .Some(scope) = client.purge_scope else { return }
+    let fresh = inspect_scoped(client, kind, id, control)? ?? fail invalid_record("uninstall.changed")
+    if fresh.attached || !scope.contains(fresh.item) { fail invalid_record("uninstall.changed") }
+}
+
+fn coherent_resource(kind: ResourceKind, name: str, labels: Map<str, str>) -> bool {
+    let fields = labels_from_map(labels)
+    let provider = fields.provider.clone() ?? ""
+    let app = fields.app.clone() ?? return false
+    let root = if kind is .Volume { fields.volume_owner.clone() ?? return false } else { fields.app_root.clone() ?? return false }
+    if app.is_empty() || !std.path.is_abs(root) || std.path.normalize(root) != root || root == "/" ||
+        !(provider is "" | "lando" | "docker" | "podman") || fields.role.is_some() || fields.network_role.is_some() ||
+        fields.scratch.is_some() || fields.scratch_id.is_some() || (labels.lookup("com.lando.app") ?? app.clone()) != app { return false }
+    let owner = sha256_hex("owner\0$root")
+    if fields.owner is .Some(value) && value != owner { return false }
+    match kind {
+        .Container => !(fields.service.clone() ?? "").is_empty(),
+        .Network => !provider.is_empty() && fields.owner.is_some() && labels.len() == 5 && name != "lando_bridge",
+        .Volume => {
+            let class = match fields.kind { .None => "data", .Some("cache") => "cache", .Some(_) => return false }
+            !provider.is_empty() && fields.store == .Some(name.clone()) && !(fields.instance.clone() ?? "").is_empty() &&
+                (fields.app_root.clone() ?? root.clone()) == root && (fields.scope is .Some("app") | .Some("service")) &&
+                fields.selector == .Some("$provider:$app:$owner:$class")
+        },
+        .Image => false,
+    }
+}
+
+pub fn open_shared(move runtime: Runtime, token: CancelToken) -> ScopedSweep
+    needs { std.sys.Fs, std.sys.Net, engineapi.UnixConnector, std.sys.Poll } fails { Failure } {
+    let engine = shared_engine(move runtime, token)?
+    let sweep = inspect_shared(engine, token)?
+    sweep.engine.client.purge_scope = .Some(sweep.resources.clone())
+    sweep
+}
+
+pub fn shared_engine(move runtime: Runtime, token: CancelToken) -> CheckedEngine
+    needs { std.sys.Fs, std.sys.Net, engineapi.UnixConnector, std.sys.Poll } fails { Failure } {
+    let peer = engineapi.unix_peer(runtime.socket, control_of(token)) ?? fail invalid_record("uninstall.socket")
+    let engine = open_engine(move runtime, .None, token)?
+    if engine.client.managed.is_some() { fail invalid_record("uninstall.shared") }
+    engine.client.shared_peer = .Some(peer)
+    engine
+}
+
+fn inspect_shared(engine: CheckedEngine, token: CancelToken) -> ScopedSweep
+    needs { std.sys.Fs, std.sys.Net, engineapi.UnixConnector, std.sys.Poll } fails { Failure } {
+    let runtime = engine.client.runtime
+    if engine.client.managed.is_some() || runtime.data_root.is_empty() { fail invalid_record("uninstall.shared") }
+    let resources = Vec.new<ScopedResource>()
+    let apps = Vec.new<str>()
+    let outside = 0u64
+    let counts = ScopedCounts {}
+    for kind in [ResourceKind.Container, .Network, .Volume, .Image] {
+        for row in scoped_rows(engine, kind, token)? {
+            let labels = read_labels(row)
+            if kind is .Image {
+                if nested_str(row, "Labels", BUILD_STORE_LABEL) != .Some(sha256_hex(runtime.cache_root)[0..8].clone()) { continue }
+            } else if labels.data_root != .Some(runtime.data_root.clone()) {
+                if labels.data_root.is_some() || labels.app.is_some() || labels.volume_owner.is_some() { outside += 1 }
+                continue
+            }
+            let id = jstr(row, if kind is .Volume { "Name" } else { "Id" }) ?? fail invalid_record("uninstall.list")
+            let .Some(found) = inspect_scoped(engine_client(engine, token)?, kind, id, control_of(token))? else { continue }
+            let item = found.item
+            if kind is .Container && item.app is .Some(app) && !apps.contains(app) { apps.push(app.clone()) }
+            match kind {
+                .Container => counts.container += 1,
+                .Network => counts.network += 1,
+                .Volume => counts.volume += 1,
+                .Image => counts.image += 1,
+            }
+            resources.push(item)
+        }
+    }
+    ScopedSweep { counts, outside, apps, engine: engine.clone(), resources }
+}
+
+pub fn sweep_shared(sweep: ScopedSweep, token: CancelToken, destroyed: bool) -> SweepReceipt
+    needs { std.sys.Fs, std.sys.Net, engineapi.UnixConnector, std.sys.Poll } {
+    let receipt = SweepReceipt {}
+    let .Ok(remaining) = try inspect_shared(sweep.engine, token) else {
+        receipt.failed.push("Cannot verify the engine inventory after app cleanup")
+        return receipt
+    }
+    // Record the lifecycle's removals before any residual mutation can fail.
+    for item in sweep.resources {
+        if !remaining.resources.any({ row => row.kind == item.kind && row.id == item.id }) {
+            receipt.removed.push("${item.kind.name()} ${item.id}")
+        }
+    }
+    if !destroyed {
+        receipt.failed.push("Applied app cleanup did not finish")
+        return receipt
+    }
+    for item in remaining.resources {
+        if !sweep.resources.contains(item) {
+            receipt.retained.push("${item.kind.name()} ${item.id}: resource changed after inspection")
+        }
+    }
+    if !receipt.retained.is_empty() { return receipt }
+    for item in remaining.resources {
+        let resource = "${item.kind.name()} ${item.id}"
+        match try remove_scoped(sweep.engine, item, token) {
+            .Ok(.Removed) => receipt.removed.push(resource),
+            .Ok(.Absent) => (),
+            .Ok(.Attached) => receipt.retained.push("$resource: still attached to a container"),
+            .Err(_) => {
+                receipt.failed.push("$resource: could not verify or remove the resource")
+                return receipt
+            },
+        }
+    }
+    if receipt.retained.is_empty() {
+        if !((try inspect_shared(sweep.engine, token)) is .Ok(after) && after.resources.is_empty()) {
+            receipt.failed.push("Cannot prove the engine cleanup is complete")
+        }
+    }
+    receipt
+}
+
+@derive(Copy)
+enum Removal { Removed, Absent, Attached }
+
+fn remove_scoped(engine: CheckedEngine, item: ScopedResource, token: CancelToken) -> Removal
+    needs { std.sys.Fs, std.sys.Net, engineapi.UnixConnector, std.sys.Poll } fails { Failure } {
+    let kind = item.kind
+    let id = item.id
+    let control = control_of(token)
+    let .Some(fresh) = inspect_scoped(engine_client(engine, token)?, kind, id, control)? else { return .Absent }
+    if fresh.item != item { fail invalid_record("uninstall.changed") }
+    if fresh.attached { return .Attached }
+    if kind is .Container { stop_container(engine_client(engine, token)?, id, control)? }
+    if kind is .Network | .Image {
+        let filter = if kind is .Network { "network" } else { "ancestor" }
+        let filters = json_object([(filter, json_string_array([id.clone()]))])
+        let users = engineapi.path_with_query("/containers/json", [("all", "true"), ("filters", filters)])
+        if !inventory_rows(engine, token, users)?.is_empty() { return .Attached }
+    }
+    let suffix = if kind is .Image { "?noprune=true" } else { "" }
+    let response = delete(engine_client(engine, token)?, "${kind.path(id)}$suffix", control, "uninstall.remove")?
+    if response.status == 404 { return .Absent }
+    if response.status != 200 && response.status != 204 { fail Failure.Http { operation: "uninstall.remove", status: response.status, body: std.Redacted.new(body_text(response)) } }
+    .Removed
+}

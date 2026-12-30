@@ -9,6 +9,36 @@ pub struct AppTooling {
     collisions: Map<str, Vec<str>>,
     // Every task, in name order.
     names: Vec<str>,
+    // Each task as its author or service type wrote it, and with the app's defaults under it.
+    written: Map<str, std.json.Value>,
+    tasks: Map<str, std.json.Value>,
+}
+
+fn merged_fields(under: Option<std.json.Value>, over: Option<std.json.Value>) -> std.json.Value {
+    let out = if under is .Some(fields) { fields.clone() } else { json_object([]) }
+    if over is .Some(.Object { keys, values }) {
+        let names = keys.view_of()
+        for i in 0..names.len() { out = json_replace_field(out, names[i], values.view_of()[i]) }
+    }
+    out
+}
+
+// `env` and `vars` merge by name; a task's own `service` and `dir` win whole.
+fn with_defaults(task: std.json.Value, defaults: std.json.Value) -> std.json.Value {
+    let under: Vec<(str, std.json.Value)> = []
+    for field in ["service", "dir"] { if object_field(defaults, field) is .Some(value) { under.push((field.clone(), value)) } }
+    let out = merged_fields(.Some(json_object(under)), .Some(task.clone()))
+    for field in ["env", "vars"] {
+        if object_field(defaults, field) is .Some(value) { out = json_replace_field(out, field, merged_fields(.Some(value), object_field(task, field))) }
+    }
+    out
+}
+
+// Whether the part of a task at this path, below its name, comes from the app's defaults.
+fn is_inherited(written: std.json.Value, defaults: std.json.Value, path: [landofile.PathPart]) -> bool {
+    let .Key(field) = path[0] else { return false }
+    if (field == "env" || field == "vars") && path.len() > 1 { return value_at(written, path[0..2]) is .None && value_at(defaults, path[0..2]) is .Some(_) }
+    match field { "service" | "dir" | "env" | "vars" => object_field(written, field) is .None && object_field(defaults, field) is .Some(_), _ => false }
 }
 
 fn is_node_draft(draft: ServiceDraft) -> bool {
@@ -50,7 +80,14 @@ pub fn compose_tooling(document: Document, drafts: Vec<ServiceDraft>) -> AppTool
         claims.sort()
         collisions.insert(name.clone(), claims)
     }
-    AppTooling { contributors, collisions, names }
+    let defaults = json_map(document.tooling_defaults)
+    let written = document.tooling.clone()
+    for (name, i) in contributors.entries() {
+        if find_task(drafts[i], name) is .Some(task) { written.insert(name.clone(), contributed_task_value(task, drafts[i].name)) }
+    }
+    let tasks = Map.new<str, std.json.Value>()
+    for (name, task) in written.entries() { tasks.insert(name.clone(), with_defaults(task, defaults)) }
+    AppTooling { contributors, collisions, names, written, tasks }
 }
 
 fn contributed_task_value(task: ToolingTaskSpec, service: str) -> std.json.Value {
@@ -84,8 +121,28 @@ fn tooling_origin(origins: AuthoredOrigins, path: Vec<landofile.PathPart>) -> st
     json_object([("_tag", json_str("Known")), ("source", origin_json(origin))])
 }
 
+// Where the parts of one task were written.
+struct TaskOrigins {
+    origins: AuthoredOrigins,
+    written: std.json.Value,
+    defaults: std.json.Value,
+    // The task's own place in the Landofile. A task a service brings has none, only its service's.
+    path: Option<Vec<landofile.PathPart>>,
+    origin: std.json.Value,
+}
+
+fn part_origin(from: TaskOrigins, path: Vec<landofile.PathPart>) -> std.json.Value {
+    let own: Vec<landofile.PathPart> = [.Key("toolingDefaults")]
+    if !is_inherited(from.written, from.defaults, path) {
+        let .Some(task) = from.path else { return from.origin.clone() }
+        own = task.clone()
+    }
+    for part in path { own.push(part.clone()) }
+    tooling_origin(from.origins, own)
+}
+
 // Lists each part of a task that was written somewhere its parent was not.
-fn record_overrides(origins: AuthoredOrigins, value: std.json.Value, path: Vec<landofile.PathPart>, parent: str, mut out: Vec<std.json.Value>) {
+fn record_overrides(from: TaskOrigins, value: std.json.Value, path: Vec<landofile.PathPart>, parent: str, mut out: Vec<std.json.Value>) {
     let children = Vec.new<(landofile.PathPart, std.json.Value)>()
     match value {
         .Object { keys, values } => {
@@ -101,13 +158,10 @@ fn record_overrides(origins: AuthoredOrigins, value: std.json.Value, path: Vec<l
     }
     for (part, child) in children {
         let next = child_path(path, part)
-        let origin = tooling_origin(origins, next)
+        let origin = part_origin(from, next)
         let text = origin.encode()
-        if text != parent {
-            // The task owns this path, so it leaves out `tooling.<name>`.
-            out.push(json_object([("path", path_json(next[2..].to_vec())), ("origin", origin)]))
-        }
-        record_overrides(origins, child, next, text, mut out)
+        if text != parent { out.push(json_object([("path", path_json(next)), ("origin", origin)])) }
+        record_overrides(from, child, next, text, mut out)
     }
 }
 
@@ -115,25 +169,24 @@ pub fn effective_tooling_value(tooling: AppTooling, origins: AuthoredOrigins, do
     let tasks = Vec.new<(str, std.json.Value)>()
     let provenance = Vec.new<(str, std.json.Value)>()
     let clients = Vec.new<(str, std.json.Value)>()
+    let defaults = json_map(document.tooling_defaults)
     for name in tooling.names {
-        if document.tooling.lookup(name) is .Some(task) {
-            let path: Vec<landofile.PathPart> = [.Key("tooling"), .Key(name.clone())]
-            let origin = tooling_origin(origins, path)
-            let overrides = Vec.new<std.json.Value>()
-            record_overrides(origins, task, path, origin.encode(), mut overrides)
-            provenance.push((name.clone(), json_object([("origin", origin), ("overrides", json_array(overrides))])))
-            tasks.push((name.clone(), task))
-            continue
+        let .Some(task) = tooling.tasks.lookup(name) else { continue }
+        let brought = tooling.contributors.lookup(name)
+        let owner: Vec<landofile.PathPart> = if brought is .Some(index) { [.Key("services"), .Key(drafts[index].name.clone()), .Key("type")] } else { [.Key("tooling"), .Key(name.clone())] }
+        let origin = tooling_origin(origins, owner)
+        let from = TaskOrigins {
+            origins: origins.clone(), written: tooling.written.lookup(name) ?? json_null(), defaults: defaults.clone(),
+            path: if brought is .None { .Some(owner) } else { .None }, origin: origin.clone(),
         }
-        let .Some(index) = tooling.contributors.lookup(name) else { continue }
+        let overrides: Vec<std.json.Value> = []
+        record_overrides(from, task, [], origin.encode(), mut overrides)
+        let fields: Vec<(str, std.json.Value)> = [("origin", origin), ("overrides", json_array(overrides))]
+        if brought is .Some(index) { fields.push(("serviceTypeId", json_str(drafts[index].service_type_id))) }
+        provenance.push((name.clone(), json_object(fields)))
+        tasks.push((name.clone(), task))
+        let .Some(index) = brought else { continue }
         let draft = drafts[index]
-        let .Some(task) = find_task(draft, name) else { continue }
-        tasks.push((name.clone(), contributed_task_value(task, draft.name)))
-        provenance.push((name.clone(), json_object([
-            ("origin", tooling_origin(origins, [.Key("services"), .Key(draft.name.clone()), .Key("type")])),
-            ("overrides", json_array([])),
-            ("serviceTypeId", json_str(draft.service_type_id)),
-        ])))
         for client in draft.connection_clients { if client.0 == name { clients.push((name.clone(), json_str(draft.name))) } }
     }
     let services = Vec.new<(str, std.json.Value)>()
