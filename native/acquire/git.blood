@@ -83,7 +83,7 @@ priv fn advertisement(data: [u8], reference: str) -> Advertisement fails { Failu
 }
 
 priv fn git_http(input: Git, endpoint: str, method: fetch.Method) -> std.bytes.Bytes
-    needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots }
+    needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.TlsRoots }
     fails { Failure } {
     let base = std.text.strip_suffix(input.url, "/") ?? input.url.clone()
     let headers = Vec.new<fetch.Header>()
@@ -97,7 +97,7 @@ priv fn git_http(input: Git, endpoint: str, method: fetch.Method) -> std.bytes.B
 }
 
 priv fn fetch_git(input: Git, ad: Advertisement, tree: str)
-    needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots }
+    needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.TlsRoots }
     fails { Failure } {
     // Smart HTTP v0, no sideband: NAK is followed by the raw pack.
     let want = "want ${ad.commit}${ad.options}\n"
@@ -119,7 +119,7 @@ priv fn fetch_git(input: Git, ad: Advertisement, tree: str)
 
 priv fn git_snapshot(input: Git) -> Snapshot
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, std.sys.Net,
-        std.sys.Poll, std.sys.Env, std.sys.Dns, std.sys.TlsRoots } fails { Failure } {
+        std.sys.Poll, std.sys.Env, std.sys.TlsRoots } fails { Failure } {
     if !literal(input.reference) { fail .InvalidLocator }
     let url = std.url.parse(input.url) ?? fail .InvalidLocator
     if url.scheme == "ssh" { fail .GitHostAccessRequired }

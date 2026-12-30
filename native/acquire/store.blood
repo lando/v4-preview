@@ -239,7 +239,7 @@ priv fn acquire_input(input: Input, kind: Kind) -> Snapshot
 
 pub layer Sources.Live: Sources needs {
     std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, fetch.Downloader,
-    std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Dns, std.sys.TlsRoots
+    std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.TlsRoots
 } {
     fn file(input: Input) -> Snapshot fails { Failure } { acquire_input(input, .File)? }
     fn archive(input: Input) -> Snapshot fails { Failure } { acquire_input(input, .Archive)? }

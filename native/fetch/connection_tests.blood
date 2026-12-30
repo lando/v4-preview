@@ -1,5 +1,19 @@
 namespace fetch
 
+test "both header and total deadlines bound a stalled resolver" {
+    provide { std.sys.Host } {
+        for control in [Control { headers_ms: 10 }, Control { deadline_ms: 10 }] {
+            let deadline = until(control.headers_ms, until(control.deadline_ms, std.u64.MAX))
+            let polls = 0u64
+            let result = try wait_lookup(control, deadline) { =>
+                polls += 1
+                if polls > 100 { -1i32 } else { 0i32 }
+            }
+            assert result is .Err(.Timeout)
+        }
+    }
+}
+
 test "connection_target dials the override while SNI keeps the URL host" {
     provide { std.sys.Host, Native } {
         let control = Control { deadline_ms: 2000, headers_ms: 2000, idle_ms: 2000 }

@@ -24,9 +24,12 @@ Verification checks every presented chain against configured revocations.
 then with decoded body chunks. Only a successful return proves completion.
 POST takes an in-memory byte vector. Decoding supports identity, gzip and
 zstd; other or stacked codings fail with `Encoding`. Proxy URLs must use
-HTTP, including the CONNECT proxy for HTTPS. Socket waits and download
-backoff observe cancellation and deadlines; synchronous DNS cannot be
-interrupted while the resolver is running.
+HTTP, including the CONNECT proxy for HTTPS. `Request.connection_target`
+dials a specific address directly, preserving Host, SNI and verification
+against the URL host. It survives same-origin redirects only. DNS, socket
+waits and download backoff observe cancellation and deadlines. A cancelled
+system lookup releases its own storage when it returns; at most 32 lookups
+can run concurrently, including abandoned calls.
 
 ## Router contract
 

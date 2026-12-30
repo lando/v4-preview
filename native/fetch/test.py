@@ -137,6 +137,17 @@ class Fetch(PeerCase):
                     self.assertEqual(peer.sni, ["localhost"])
                     self.assertEqual(peer.alpn, ["http/1.1" if alpn else None])
 
+    def test_connection_target_preserves_origin(self) -> None:
+        with self.peer() as peer, self.peer(proxy=True) as proxy:
+            host = f"mirror.test:{peer.server_address[1]}"
+            _ = self.probe(f"https://{host}/same", "stream", "200 3", TARGET="127.0.0.1",
+                           HTTPS_PROXY=proxy.url.replace("https:", "http:"))
+            self.assertEqual(peer.sni, ["mirror.test", "mirror.test"])
+            self.assertEqual([headers["Host"] for _, headers, _ in peer.requests], [host, host])
+            self.assertFalse(proxy.requests)
+            _ = self.probe(f"https://{host}/other", "stream", "DownloadFetchError Failure.Loopback",
+                           TARGET="127.0.0.1")
+
     def test_invalid_and_untrusted(self) -> None:
         for name, failure in [("wrong", "CertificateInvalid"), ("expired", "CertificateInvalid"),
                               ("self", "MissingCustomCa"), ("server", "MissingCustomCa")]:

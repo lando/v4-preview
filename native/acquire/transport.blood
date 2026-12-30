@@ -4,7 +4,7 @@ namespace acquire
 priv enum Payload { GitAdvertisement, GitPack, Packument, Tarball }
 
 priv fn source_bytes(req: fetch.Request, kind: Payload) -> std.bytes.Bytes
-    needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots }
+    needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.TlsRoots }
     fails { Failure } {
     let max = match kind {
         .GitAdvertisement | .Packument => 33_554_432u64,
