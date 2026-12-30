@@ -101,9 +101,10 @@ fn security(input: ProjectInput, settings: state.Json, name: str, mut out: Vec<D
 
 fn secret_use(input: ProjectInput, name: str, path: Vec<state.Json>, mut out: Vec<DiscoveredApproval>, mut seen: Set<str>) {
     if seen.insert(name.clone()) {
+        let item = item_at(input, "secret-reference", path)
+        item.detail = [if name.contains("://") { "Read ${shown(name)} from your secret store" } else { "Read the secret ${shown(name)}" }]
         out.push(.Grant(ProjectGrant {
-            scope: "secret-reference:$name", first: exposure_digest(.Str(name.clone())),
-            item: item_at(input, "secret-reference", path),
+            scope: "secret-reference:$name", first: exposure_digest(.Str(name.clone())), item,
         }))
     }
 }

@@ -4,7 +4,7 @@ namespace state
 /// never adds access for others, which Lando's own checks would refuse later.
 pub fn make_dirs(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     if std.sys.Fs.exists(path)? { return }
-    make_dirs(std.path.parent(path) catch { _ => return })?
+    if (try std.path.parent(path)) is .Ok(parent) { make_dirs(parent)? }
     match try std.sys.Fs.create_dir_mode(path, 0o755) {
         .Ok(_) => {},
         // Another command can create it first.
