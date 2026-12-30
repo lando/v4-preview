@@ -85,7 +85,15 @@ class Plugins(PeerCase):
             for _, headers, _ in peer.requests:
                 self.assertEqual(headers.get("Authorization"), "Bearer " + TOKEN)
         digest = f'{json.loads(installed)["result"]["digest"]}'
+        held = self.command("update", "--only=plugins", "--dry-run")
+        self.assertEqual(json.loads(held)["result"]["pluginResults"][0]["reason"], "trust-required")
         _ = self.command("plugin:trust", NAME, "--digest=" + digest)
+        self.assertTrue(json.loads(self.command("plugin:list"))["result"][0]["trusted"])
+        current = self.command("update", "--only=plugins", "--json=pluginResults")
+        self.assertEqual(json.loads(current)["result"], {"pluginResults": [{
+            "kind": "plugin", "name": NAME, "currentVersion": "1.0.0", "selector": "1.0.0",
+            "status": "unchanged", "reason": "up-to-date", "targetVersion": "1.0.0",
+        }]})
         self.assertTrue(json.loads(self.command("plugin:list"))["result"][0]["trusted"])
         failed = self.command("plugin:update", NAME, spec, "--offline", "--sha256=" + "0" * 64, refuse=True)
         self.assertEqual(json.loads(failed)["error"]["reason"], "IntegrityMismatch")
