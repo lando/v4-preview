@@ -65,6 +65,21 @@ test "container names follow the canonical and hashed forms" {
     assert named.starts_with("lando-bad-slug--web--")
 }
 
+test "private file mounts use the same host paths as the reference" {
+    let p = sample()
+    let root = "/data/lando/private-mounts/ownerdemo/lando"
+    let leaf = "f16d05ec6b29248d2c61adb1e9263f78-600"
+    for case in [
+        ("web", "web-4b5e57f6eb2f42b9"),
+        ("lando-project-with-a-long-name--web", "lando-project-wi-fdfbeed5aac44f7c"),
+        ("LANDO-APP--WEB", "lando-app--web-a0026156cd3a1ca4"),
+        ("WÉB-😀-K-İ", "w-b----k-i--47a90b4ce28586ff"),
+    ] {
+        assert private_copy_path(p, "lando", case.0, std.bytes.of_str("fixture").view_of(), 384)? ==
+            "$root/${case.1}/$leaf"
+    }
+}
+
 test "volume labels prove ownership and refuse foreign roots" {
     let p = sample()
     let store = sample_store(.Service, .Some(.Data), "lando-demo--web--data")
