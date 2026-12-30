@@ -99,6 +99,56 @@ def refuse_removal_link(binaries: tuple[Path, ...], root: Path) -> None:
         assert snapshot(app.root) == before and not list(app.home.rglob("transaction.json"))
 
 
+def verify_catalog_versions(binaries: tuple[Path, ...], root: Path) -> None:
+    app = App(root / "app-versions", root / "home-versions")
+    app.root.mkdir()
+    app.home.mkdir()
+    landofile = app.root / ".lando.yml"
+    source = (
+        "name: legacy-cache\n"
+        "services:\n"
+        "  password: {type: redis:6, password: sandbox-password}\n"
+        "  worker: {type: node:23}\n"
+        "  patch: {type: redis:7.4}\n"
+        "plugins : {example: 1}\n"
+    )
+    expected = (
+        f"{HEADER}name: legacy-cache\nservices:\n"
+        "  password:\n    type: redis:7\n    creds:\n      password: sandbox-password\n"
+        "  worker:\n    type: node:24\n"
+        "  patch:\n    type: redis:7\n"
+    )
+    _ = landofile.write_text(source)
+    landofile.chmod(0o640)
+    text = check(binaries, app, ("--from", "lando3", "--format=text"))
+    assert text.returncode == 0 and b"sandbox-password" not in text.stdout
+    preview = check(binaries, app, ("--from", "lando3"))
+    assert preview.returncode == 0 and b"sandbox-password" not in preview.stdout
+    assert json.loads(preview.stdout)["result"]["content"] == expected.replace("sandbox-password", "[redacted]")
+    diagnostics = (
+        ("needs-review", ["services", "password", "type"], {
+            "start": {"line": 3, "column": 14}, "end": {"line": 3, "column": 27},
+        }),
+        ("needs-review", ["services", "patch", "type"], {
+            "start": {"line": 5, "column": 11}, "end": {"line": 5, "column": 26},
+        }),
+        ("dropped", ["plugins"], {
+            "start": {"line": 6, "column": 1}, "end": {"line": 6, "column": 23},
+        }),
+    )
+    assert json.loads(preview.stdout)["result"]["diagnostics"][len(diagnostics):] == []
+    for index, (kind, key_path, span) in enumerate(diagnostics):
+        assert json.loads(preview.stdout)["result"]["diagnostics"][index]["kind"] == kind
+        assert json.loads(preview.stdout)["result"]["diagnostics"][index]["keyPath"] == key_path
+        assert json.loads(preview.stdout)["result"]["diagnostics"][index]["span"] == span
+    receipt = run(binaries[0], app, ("--from", "lando3", "--write"))
+    assert receipt.returncode == 0 and b"sandbox-password" not in receipt.stdout
+    assert landofile.read_bytes() == expected.encode()
+    assert landofile.stat().st_mode & 0o777 == 0o640
+    backup = app.root / backup_name(landofile.name, source)
+    assert backup.read_bytes() == source.encode() and backup.stat().st_mode & 0o777 == 0o600
+
+
 def verify(binaries: tuple[Path, ...]) -> None:
     with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="translate-layers-") as tmp:
         root = Path(tmp)
@@ -121,7 +171,8 @@ def verify(binaries: tuple[Path, ...]) -> None:
         assert text.stdout.decode() == f"{expected}\n# deletions: {DELETED}\n"
         verify_write(binaries, root)
         refuse_removal_link(binaries, root)
-    print("Converted and wrote four ordered layers, preserved bytes and modes, and refused symlink removal")
+        verify_catalog_versions(binaries, root)
+    print("Converted ordered layers and catalog versions; preserved backup bytes, permissions, and symlink safety")
 
 
 if __name__ == "__main__":
