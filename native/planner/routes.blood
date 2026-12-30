@@ -182,13 +182,17 @@ fn check_route_urls(ctx: PlannerContext, services: Map<str, plan.ServicePlan>, r
             let .RouteText { value: text } = value else { continue }
             for part in text.parts {
                 let .RouteUrlPart { value: read } = part else { continue }
-                let (problem, remediation) = if !ctx.router_enabled { ("the router is disabled", "Enable the router for this app.") }
+                let (problem, remediation) = if ctx.global { ("global apps do not bind public service URLs", "Remove the public URL expression from the global Landofile.") }
+                    else if !ctx.router_enabled { ("the router is disabled", "Enable the router for this app.") }
                     else if public_hostname(routes, read.service) is .Some(_) { continue }
                     else { (if routes.any({ route => route.service == read.service }) { "the service has only wildcard routes" } else { "the service has no route" },
                         "Add a route with a concrete hostname for the referenced service.") }
+                let member = read.fact().member()
+                let expression = "services.${read.service}.$member"
+                let alias = if name == read.service { " (also available as service.$member)" } else { "" }
                 return .Err(Issue {
                     tag: "ConfigExpressionError", path: ["services", name.clone(), "environment", key.clone()],
-                    message: "Cannot bind services.${read.service}.url: ${problem}.", remediation: remediation.clone(),
+                    message: "Cannot bind $expression$alias: $problem.", remediation: remediation.clone(), expression: .Some(expression),
                 })
             }
         }
