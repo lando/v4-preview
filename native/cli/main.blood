@@ -119,6 +119,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
     let args = std.os.args()
     // Discovery owns the protocol stream. Never parse the words being completed.
     if !args.is_empty() && args[0] == "__internal:complete" { return provide { CompletionSymbols, CompletionHost } { discovery.invocation_completion(args, version()) } }
+    if args == ["app:cache:refresh", "--format=json"] {
+        return provide { CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost } {
+            static_cache_refresh()
+        }
+    }
     // The selected raw route checks environment names before using any
     // admitted values. Keep renderer selection from reading ambient settings.
     let host = if !raw_selection_request(args).is_none() { ui.Host {} } else { ui.host() }

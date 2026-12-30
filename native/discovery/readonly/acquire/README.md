@@ -82,3 +82,31 @@ and an independently seeded static-3 record. Filesystem snapshots bracket
 every call. Linux inotify checks that rejected names and a rejected
 Landofile symlink never open source or cache payloads. It also checks that
 an actual 0644 cache record is refused without a payload open.
+
+## Static tooling refresh
+
+The native CLI supports the exact `app:cache:refresh --format=json`
+invocation for the same static subset admitted by completion. It verifies
+the startup policy and pinned source, derives the tooling record, and
+creates only the tooling slot. An exact current index is a no-op.
+An occupied mismatched slot is refused. No removal or replacement is
+attempted. The JSON response reports the app and number of indexed tasks.
+
+On Linux the producer requires an owned cache parent and private 0700
+cache subdirectories. Missing cache, apps and tooling directories can be
+created beneath pinned parents. Record bytes are written and synced in an
+unnamed inode, then published via a no-replace hard link after checking
+the directory identities and reobserving the exact source. The operation
+requires O_TMPFILE and procfs. Publication is atomic for the one record.
+A race or failure after directory creation can leave empty private
+directories. Source and destination rechecks are observations without
+a shared transaction. Full crash durability is outside this contract.
+
+Run `python3 -B refresh_check.py /path/to/lando` with the build stamp above.
+The test drives all seven historical scenarios through the real entry point
+without seeding indexes. It verifies first publication in each scenario,
+subsequent completion, refusal to replace the stale recompile slot, and
+unchanged trees on admission failures. The official historical gate also
+requires the named index and reference refresh response. This slice earns
+no full workflow credit. Legacy LCAC, installed metadata, runtime plans and
+non-Linux publication are outside the supported subset.

@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include "../discovery/installed/handles/pinned.h"
 #include "ordinary.h"
 
@@ -238,6 +239,129 @@ done:
     return length;
 #else
     (void)root; (void)len; (void)out; (void)capacity;
+    return 0;
+#endif
+}
+
+#ifdef LANDO_HANDLES
+static int same_dir(int a, int b) {
+    struct stat x, y;
+    return a >= 0 && b >= 0 && !fstat(a, &x) && !fstat(b, &y) &&
+        x.st_dev == y.st_dev && x.st_ino == y.st_ino;
+}
+
+// Return a pinned private directory, a confirmed missing child, or refusal.
+static int private_child(int parent, const char *leaf) {
+    int fd = lando_pin(parent, leaf);
+    if (fd < 0) return errno == ENOENT ? -2 : -1;
+    struct stat s;
+    if (!fstat(fd, &s) && S_ISDIR(s.st_mode) && s.st_uid == geteuid() &&
+        (s.st_mode & 07777) == 0700) return fd;
+    close(fd);
+    return -1;
+}
+
+static int source_matches(const uint8_t *root, size_t root_len,
+                          const uint8_t *source, size_t size, const uint8_t *identity,
+                          uint64_t modified, uint8_t *check) {
+    if (lando_source(root, root_len, check, size + 40) != size + 40 ||
+        memcmp(check + 40, source, size)) return 0;
+    uint8_t stamp[8];
+    wire_u64(stamp, modified);
+    if (memcmp(check, stamp, 8)) return 0;
+    const char hex[] = "0123456789abcdef";
+    for (size_t i = 0; i < 32; i++) {
+        unsigned b = check[8+i];
+        if (identity[2*i] != hex[b >> 4] || identity[2*i+1] != hex[b & 15]) return 0;
+    }
+    return 1;
+}
+#endif
+
+uint64_t lando_static_cache_create(const uint8_t *cache, size_t len,
+                                  const uint8_t *key, size_t n,
+                                  const uint8_t *root, size_t root_len,
+                                  const uint8_t *source, size_t size,
+                                  const uint8_t *identity, size_t identity_len,
+                                  uint64_t modified, const uint8_t *body, size_t body_len) {
+#ifdef LANDO_HANDLES
+    if (!lando_admit() || !cache || len < 3 || len > 4095 || cache[0] != '/' ||
+        memchr(cache, 0, len) || !key || n != 12 || !source || !size || size > 1048576 ||
+        !identity || identity_len != 64 || !body || !body_len || body_len > 1048576) return 0;
+    char bucket[] = "tooling-000000000000";
+    for (size_t i = 0; i < n; i++) {
+        if (!(key[i] >= '0' && key[i] <= '9') && !(key[i] >= 'a' && key[i] <= 'f')) return 0;
+        bucket[8+i] = (char)key[i];
+    }
+    char path[4096];
+    memcpy(path, cache, len);
+    path[len] = 0;
+    char *leaf = strrchr(path, '/');
+    if (leaf == path || !leaf[1] || !strcmp(leaf + 1, ".") || !strcmp(leaf + 1, "..")) return 0;
+    *leaf++ = 0;
+    const char *parts[] = {leaf, "apps", bucket};
+    int dirs[] = {-1, -1, -1};
+    int parent = walk((const uint8_t *)path, strlen(path), 0);
+    if (parent < 0) return 0;
+    int file = -1, proc = -1, ok = 0;
+    uint8_t *check = malloc(size + 40);
+    if (!check) goto done;
+    int deepest = parent;
+    size_t existing = 0;
+    for (; existing < 3; existing++) {
+        int next = private_child(deepest, parts[existing]);
+        if (next == -2) break;
+        if (next < 0) goto done;
+        dirs[existing] = deepest = next;
+    }
+    struct stat st;
+    if (existing == 3 &&
+        (!fstatat(deepest, "commands.v1.json", &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)) goto done;
+    if (!source_matches(root, root_len, source, size, identity, modified, check)) goto done;
+
+    // Keep bytes unnamed until the final no-replace publication. The procfs
+    // fd link permits publishing the unnamed inode without elevated caps.
+    proc = open("/proc/self/fd", O_PATH | O_DIRECTORY | O_CLOEXEC);
+    struct statfs fs;
+    if (proc < 0 || fstatfs(proc, &fs) || fs.f_type != PROC_SUPER_MAGIC) goto done;
+    file = openat(deepest, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600);
+    if (file < 0 || fstat(file, &st) || (st.st_mode & 07777) != 0600) goto done;
+    for (size_t pos = 0; pos < body_len;) {
+        ssize_t wrote = write(file, body + pos, body_len - pos);
+        if (wrote <= 0) goto done;
+        pos += (size_t)wrote;
+    }
+    if (fsync(file) || !source_matches(root, root_len, source, size, identity, modified, check)) goto done;
+    for (size_t i = existing; i < 3; i++) {
+        if (mkdirat(deepest, parts[i], 0700)) goto done;
+        dirs[i] = private_child(deepest, parts[i]);
+        if (dirs[i] < 0) goto done;
+        deepest = dirs[i];
+    }
+
+    int observed = walk((const uint8_t *)path, strlen(path), 0);
+    int same = same_dir(observed, parent);
+    for (size_t i = 0; same && i < 3; i++) {
+        int next = private_child(observed, parts[i]);
+        close(observed);
+        observed = next;
+        same = same_dir(observed, dirs[i]);
+    }
+    if (observed >= 0) close(observed);
+    if (!same || !source_matches(root, root_len, source, size, identity, modified, check)) goto done;
+    char fd[24];
+    snprintf(fd, sizeof(fd), "%d", file);
+    ok = !linkat(proc, fd, deepest, "commands.v1.json", AT_SYMLINK_FOLLOW);
+done:
+    free(check);
+    if (proc >= 0) close(proc);
+    if (file >= 0) close(file);
+    for (size_t i = 0; i < 3; i++) if (dirs[i] >= 0) close(dirs[i]);
+    close(parent);
+    return ok;
+#else
+    (void)cache; (void)len; (void)key; (void)n; (void)root; (void)root_len;
+    (void)source; (void)size; (void)identity; (void)identity_len; (void)modified; (void)body; (void)body_len;
     return 0;
 #endif
 }
