@@ -123,9 +123,15 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
     if args == ["__internal:sdk-worker-v1"] {
         return provide { SdkEvaluator } { SdkEvaluator.worker().to_u8() }
     }
-    if templates.owned_hugo_args(args) {
+    let hugo_create = templates.owned_hugo_create(args)
+    let hugo_init = hugo_init_request(args)
+    if !hugo_create.is_none() || !hugo_init.is_none() {
         if provide { EnvironmentNames } { bundled_create_environment() } {
-            return provide { templates.Publication } { templates.run_owned_hugo(args) }
+            return provide { templates.Publication } {
+                if hugo_create is .Some(dry) { templates.run_owned_hugo(args, dry) }
+                else if hugo_init is .Some(request) { init_bundled_hugo(request) }
+                else { 2 }
+            }
         }
         let reply = unsupported(Invocation { format: "json" })
         let terminal = ui.committer()

@@ -3,6 +3,7 @@ namespace templates
 pub extern service Publication {
     fn terminal() -> u64 = "lando_template_terminal_v1"
     fn cwd(mut out: [u8]) -> u64 = "lando_template_cwd_v1"
+    fn init_hugo(cwd: [u8], starter: [u8], body: [u8], mut uuid: [u8]) -> u64 = "lando_template_init_hugo_v1"
     fn publish_owned(destination: [u8], plan: [u8], dry_run: u64, cwd: [u8]) -> u64 = "lando_template_publish_owned_v1"
     fn publish(destination: [u8], plan: [u8], dry_run: u64, allow_lando: u64) -> u64 = "lando_template_publish_v2"
 }
@@ -203,21 +204,38 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     provide { Publication } { return run(std.os.args()) }
 }
 
-// The integrated CLI admits only the pinned files-only Hugo declaration.
-pub fn owned_hugo_args(args: Vec<str>) -> bool {
-    if args.len() != 5 && args.len() != 6 { return false }
-    (args[0] == "create" || args[0] == "apps:create") && args[1] == "hugo" &&
-        valid_instance(args[2]) && args[2].len() <= 63 &&
-        args[3] == "--yes" && args[4] == "--format=json" &&
-        (args.len() == 5 || args[5] == "--dry-run")
+// Closed bundled route. Format and confirmation may appear in any order
+// after the destination. The starter and destination positions stay explicit.
+pub fn owned_hugo_create(args: Vec<str>) -> Option<bool> {
+    if args.len() < 5 || args.len() > 7 { return .None }
+    if (args[0] != "create" && args[0] != "apps:create") || args[1] != "hugo" ||
+        !valid_instance(args[2]) || args[2].len() > 63 { return .None }
+    let yes = false
+    let json = false
+    let dry = false
+    let i = 3u64
+    while i < args.len() {
+        let arg = args[i]
+        i += 1
+        if !yes && (arg == "--yes" || arg == "-y") { yes = true }
+        else if !dry && arg == "--dry-run" { dry = true }
+        else if !json && (arg == "--format=json" || arg == "-j") { json = true }
+        else if !json && arg == "--format" && i < args.len() && args[i] == "json" { json = true; i += 1 }
+        else { return .None }
+    }
+    if yes && json { .Some(dry) } else { .None }
 }
 
-pub fn run_owned_hugo(args: Vec<str>) -> u8 needs { Publication, std.sys.Stdio } {
+pub fn run_owned_hugo(args: Vec<str>, dry: bool) -> u8 needs { Publication, std.sys.Stdio } {
     let fmt = Format { json: true, command: "apps:create" }
-    if !owned_hugo_args(args) { return usage(fmt) }
-    let request = Request {
-        id: "hugo", instance: args[2].clone(), destination: args[2].clone(),
-        project: "", node: "", redis: "", database: "", dry: args.len() == 6
-    }
+    if owned_hugo_create(args) != .Some(dry) { return usage(fmt) }
+    let request = hugo_request(args[2], dry)
     create(request, fmt, false, true)
+}
+
+fn hugo_request(name: str, dry: bool) -> Request {
+    Request {
+        id: "hugo", instance: name.clone(), destination: name.clone(),
+        project: "", node: "", redis: "", database: "", dry
+    }
 }

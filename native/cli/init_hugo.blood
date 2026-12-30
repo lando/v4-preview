@@ -1,0 +1,40 @@
+namespace lando
+
+struct HugoInit { destination: str, name: str }
+
+fn hugo_init_request(args: Vec<str>) -> Option<HugoInit> {
+    if args.len() < 5 || args.len() > 10 { return .None }
+    if (args[0] != "init" && args[0] != "apps:init") || args[1].starts_with("-") { return .None }
+    let yes = false
+    let json = false
+    let recipe = false
+    let name = ""
+    let i = 2u64
+    while i < args.len() {
+        let arg = args[i]
+        i += 1
+        if !yes && (arg == "--yes" || arg == "-y") { yes = true }
+        else if !json && (arg == "--format=json" || arg == "-j") { json = true }
+        else if !json && arg == "--format" && i < args.len() && args[i] == "json" { json = true; i += 1 }
+        else if !recipe && arg == "--recipe=hugo" { recipe = true }
+        else if !recipe && arg == "--recipe" && i < args.len() && args[i] == "hugo" { recipe = true; i += 1 }
+        else if name.is_empty() && arg.starts_with("--name=") && arg.len() > 7 {
+            name = arg[7..arg.len()].clone()
+        } else if name.is_empty() && arg == "--name" && i < args.len() && !args[i].is_empty() {
+            name = args[i].clone()
+            i += 1
+        } else { return .None }
+    }
+    if yes && json && recipe { .Some(HugoInit { destination: args[1].clone(), name }) } else { .None }
+}
+
+fn init_bundled_hugo(request: HugoInit) -> u8 needs { templates.Publication, std.sys.Stdio } {
+    let .Ok(rows) = try std.json.decode<Vec<StockRecipe>>(recipe_defaults()) else { return 2 }
+    for row in rows {
+        if row.id != "hugo" { continue }
+        let scaffold = Vec.new<str>()
+        for item in row.outputs { scaffold.push(item.destination.clone()) }
+        return templates.init_hugo(row.landofile, scaffold, row.messages, request.destination, request.name)
+    }
+    2
+}

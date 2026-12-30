@@ -1,0 +1,61 @@
+namespace templates
+
+@derive(std.Json)
+struct InitOutput { destination: str, mode: u64, digest: str, bytes: u64 }
+
+pub fn init_hugo(landofile: str, scaffold: Vec<str>, messages: Vec<str>, destination: str, requested: str) -> u8 needs { Publication, std.sys.Stdio } {
+    let fmt = Format { json: true, command: "apps:init" }
+    let buffer = [0u8; 4096]
+    let n = Publication.cwd(mut buffer)
+    if n == 0 || n >= buffer.len() { return target_error(fmt) }
+    let current = std.text.from_utf8_lossy(buffer[..n])
+    if destination != "." && !valid_instance(destination) { return target_error(fmt) }
+    let cwd = if destination == "." { current.clone() } else { std.path.join(current, destination) }
+    let parts = cwd.split("/")
+    let name = parts[parts.len() - 1]
+    if !valid_instance(name) || name.len() > 63 || yaml_name(name) != name ||
+        name.ends_with("-") || name.contains("--") || !reserved_slug(name).is_empty() || (!requested.is_empty() && requested != name) {
+        return target_error(fmt)
+    }
+    if !std.text.is_ascii_lower(name.byte(0)) { return target_error(fmt) }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !std.text.is_ascii_lower(c) && !std.text.is_ascii_digit(c) && c != '-' { return target_error(fmt) }
+    }
+    let plan = render(hugo_request(name, false))
+    if scaffold.len() != plan.files.len() { return target_error(fmt) }
+    for file in plan.files { if !scaffold.contains(file.path) { return target_error(fmt) } }
+    let body = landofile.replace("__NATIVE_NAME__", name)
+    let hash = std.enc.hex_str(std.crypto.sha256(body))
+    let uuid = [0u8; 36]
+    let result = Publication.init_hugo(cwd, plan.payload, body, mut uuid)
+    if result == 5 || result == 6 {
+        let leaf = if result == 5 { ".lando.yml" } else { ".lando.ts" }
+        let path = std.path.join(cwd, leaf)
+        return failure(fmt, Diagnostic {
+            tag: "InitTargetExistsError", message: "Init target already has a Landofile: $path",
+            remedy: "Remove the existing Landofile or choose a different directory.",
+            fields: ",\"path\":${std.json.encode(path)}"
+        })
+    }
+    if result == 4 {
+        return reject(fmt, "TemplatePublishError", "Landofile linked but publication could not be verified.",
+            "Inspect the project and its Landofile before retrying.")
+    }
+    if result == 1 {
+        return reject(fmt, "TemplateTargetError", "Hugo init requires an unchanged generated Hugo site in an owned directory.",
+            "Use this command from a newly generated Hugo site with its original folder name.")
+    }
+    if result != 0 {
+        return reject(fmt, "TemplatePublishError", "Could not publish the Landofile.",
+            "Check that the directory supports anonymous files and atomic no-replacement links.")
+    }
+    let files: Vec<InitOutput> = [InitOutput { destination: ".lando.yml", mode: 420, digest: "sha256:$hash", bytes: body.len() }]
+    let outputs = std.json.encode(files)
+    let skipped = std.json.encode(scaffold)
+    let notes = std.json.encode(messages)
+    let id = std.text.from_utf8_lossy(uuid[..])
+    let preview = "{\"landofile\":${std.json.encode(body)},\"outputs\":$outputs,\"messages\":$notes,\"conflicts\":[],\"skippedScaffold\":$skipped}"
+    let receipt = "{\"id\":\"$id\",\"written\":[\".lando.yml\"],\"removed\":[],\"backups\":[],\"created\":[{\"path\":\".lando.yml\",\"digest\":\"$hash\",\"mode\":420}]}"
+    output(fmt, "{\"appName\":\"$name\",\"directory\":${std.json.encode(cwd)},\"answers\":{\"name\":\"$name\"},\"messages\":$notes,\"skippedScaffold\":$skipped,\"preview\":$preview,\"receipt\":$receipt}")
+}

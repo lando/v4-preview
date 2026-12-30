@@ -2,6 +2,7 @@
 // Blood owns template selection and rendering. All borrowed slices expire on return.
 #if defined(__linux__)
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -10,11 +11,12 @@
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/file.h>
 #include <sys/random.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-enum { OK, TARGET, PLAN, IO, PUBLISHED_UNSYNCED };
+enum { OK, TARGET, PLAN, IO, PUBLISHED_UNSYNCED, EXISTS_YAML, EXISTS_TS };
 enum { MAX_FILES = 16, DIR_FLAGS = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC };
 
 static bool safe_ascii(const char *s, size_t n, bool allow_del) {
@@ -100,18 +102,22 @@ static size_t parse(const uint8_t *p, size_t len, struct file *files, bool allow
     return count;
 }
 
+static bool write_data(int fd, const uint8_t *data, size_t length) {
+    size_t offset = 0;
+    while (offset < length) {
+        ssize_t n = write(fd, data + offset, length - offset);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return false;
+        offset += (size_t)n;
+    }
+    return !fchmod(fd, 0644) && !fsync(fd);
+}
+
 static bool write_file(struct file *f) {
     int fd = openat(f->fd, f->name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) return false;
     f->created = true;
-    size_t offset = 0;
-    while (offset < f->len) {
-        ssize_t n = write(fd, f->data + offset, f->len - offset);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        offset += (size_t)n;
-    }
-    bool ok = offset == f->len && !fchmod(fd, 0644) && !fsync(fd);
+    bool ok = write_data(fd, f->data, f->len);
     return !close(fd) && ok;
 }
 
@@ -119,6 +125,40 @@ static bool same_directory(int parent, const char *name, int fd) {
     struct stat path, opened;
     return !fstatat(parent, name, &path, AT_SYMLINK_NOFOLLOW) && !fstat(fd, &opened) &&
            path.st_dev == opened.st_dev && path.st_ino == opened.st_ino;
+}
+
+// Resolve the physical path with descriptors. Root-owned sticky ancestors
+// such as /tmp are allowed, but the destination parent must belong to us.
+static bool owned_path(const char *cwd, int target) {
+    struct stat st, expected;
+    if (cwd[0] != '/' || !cwd[1] || fstat(target, &expected) ||
+        expected.st_uid != geteuid() || (expected.st_mode & 0700) != 0700 ||
+        (expected.st_mode & 07022)) return false;
+    int fd = open("/", DIR_FLAGS);
+    if (fd < 0) return false;
+    if (fstat(fd, &st) || (st.st_mode & 0022)) { close(fd); return false; }
+    uid_t root_owner = st.st_uid;
+    for (const char *p = cwd + 1; *p;) {
+        size_t n = strcspn(p, "/");
+        char name[NAME_MAX + 1];
+        if (!n || n > NAME_MAX) { close(fd); return false; }
+        memcpy(name, p, n);
+        name[n] = 0;
+        int next = openat(fd, name, DIR_FLAGS);
+        close(fd);
+        if (next < 0) return false;
+        fd = next;
+        if (fstat(fd, &st) || (st.st_uid != root_owner && st.st_uid != geteuid()) ||
+            ((st.st_mode & 0022) && !(st.st_uid == root_owner && (st.st_mode & S_ISVTX)))) {
+            close(fd);
+            return false;
+        }
+        p += n;
+        if (*p) p++;
+    }
+    bool same = st.st_dev == expected.st_dev && st.st_ino == expected.st_ino;
+    close(fd);
+    return same;
 }
 
 static uint64_t publish(const uint8_t *destination, size_t size,
@@ -140,7 +180,7 @@ static uint64_t publish(const uint8_t *destination, size_t size,
     if (parent < 0) return IO;
     struct stat st;
     uint64_t result = TARGET;
-    if (cwd_expected && (fstat(parent, &st) || st.st_uid != geteuid() || (st.st_mode & 07777) != 0700))
+    if (cwd_expected && !owned_path((char *)cwd, parent))
         goto done;
     if (!fstatat(parent, target, &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT) goto done;
     if (dry_run) {
@@ -180,7 +220,7 @@ static uint64_t publish(const uint8_t *destination, size_t size,
     }
     if (fsync(root)) goto cleanup_files;
     if (!lando_template_cwd_v1(current, sizeof current) || strcmp((char *)cwd, (char *)current) ||
-        (cwd_expected && (fstat(parent, &st) || st.st_uid != geteuid() || (st.st_mode & 07777) != 0700)) ||
+        (cwd_expected && !owned_path((char *)cwd, parent)) ||
         !same_directory(AT_FDCWD, ".", parent) || !same_directory(parent, stage, wrapper) ||
         !same_directory(wrapper, "project", root)) {
         result = TARGET;
@@ -213,6 +253,92 @@ close_wrapper:
 done:
     close(parent);
     return result;
+}
+
+// Count only ordinary entries, using an independent directory enumeration.
+static bool entry_count(int parent, size_t expected) {
+    int fd = openat(parent, ".", DIR_FLAGS);
+    if (fd < 0) return false;
+    DIR *dir = fdopendir(fd);
+    if (!dir) { close(fd); return false; }
+    size_t n = 0;
+    struct dirent *item;
+    errno = 0;
+    while ((item = readdir(dir))) {
+        if (strcmp(item->d_name, ".") && strcmp(item->d_name, "..") && ++n > expected) break;
+    }
+    bool ok = !item && !errno && n == expected;
+    return !closedir(dir) && ok;
+}
+
+static bool matches_leaf(int dir, const struct file *file) {
+    struct stat before, opened, current;
+    if (fstatat(dir, file->name, &before, AT_SYMLINK_NOFOLLOW) || !S_ISREG(before.st_mode)) return false;
+    int fd = openat(dir, file->name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return false;
+    bool ok = !fstat(fd, &opened) && S_ISREG(opened.st_mode) &&
+        before.st_dev == opened.st_dev && before.st_ino == opened.st_ino &&
+        opened.st_uid == geteuid() && opened.st_nlink == 1 &&
+        (opened.st_mode & 07777) == 0644 && (uint64_t)opened.st_size == file->len;
+    size_t offset = 0;
+    uint8_t chunk[1024];
+    while (ok && offset < file->len) {
+        size_t left = file->len - offset;
+        ssize_t got = read(fd, chunk, left < sizeof chunk ? left : sizeof chunk);
+        if (got < 0 && errno == EINTR) continue;
+        ok = got > 0 && !memcmp(chunk, file->data + offset, (size_t)got);
+        if (ok) offset += (size_t)got;
+    }
+    ok = ok && !fstatat(dir, file->name, &current, AT_SYMLINK_NOFOLLOW) &&
+        current.st_dev == opened.st_dev && current.st_ino == opened.st_ino &&
+        current.st_ctim.tv_sec == opened.st_ctim.tv_sec &&
+        current.st_ctim.tv_nsec == opened.st_ctim.tv_nsec;
+    close(fd);
+    return ok;
+}
+
+static bool starter_tree(int parent, const struct file *files, size_t count) {
+    if (count != 7 || !entry_count(parent, 4)) return false;
+    for (size_t i = 0; i < count; i++) {
+        if (!*files[i].dir) {
+            if (!matches_leaf(parent, &files[i])) return false;
+            continue;
+        }
+        int child = openat(parent, files[i].dir, DIR_FLAGS);
+        if (child < 0) return false;
+        struct stat st;
+        size_t entries = 0;
+        for (size_t j = 0; j < count; j++) if (!strcmp(files[i].dir, files[j].dir)) entries++;
+        bool ok = !fstat(child, &st) && st.st_uid == geteuid() && !(st.st_mode & 07022) &&
+            entry_count(child, entries) && matches_leaf(child, &files[i]) &&
+            same_directory(parent, files[i].dir, child);
+        close(child);
+        if (!ok) return false;
+    }
+    return true;
+}
+
+static uint64_t marker(int parent) {
+    struct stat st;
+    if (!fstatat(parent, ".lando.ts", &st, AT_SYMLINK_NOFOLLOW)) return EXISTS_TS;
+    if (errno != ENOENT) return IO;
+    if (!fstatat(parent, ".lando.yml", &st, AT_SYMLINK_NOFOLLOW)) return EXISTS_YAML;
+    return errno == ENOENT ? OK : IO;
+}
+
+static bool random_uuid(uint8_t *out) {
+    uint8_t bytes[16];
+    if (getrandom(bytes, sizeof bytes, 0) != sizeof bytes) return false;
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    const char hex[] = "0123456789abcdef";
+    size_t j = 0;
+    for (size_t i = 0; i < sizeof bytes; i++) {
+        if (i == 4 || i == 6 || i == 8 || i == 10) out[j++] = '-';
+        out[j++] = hex[bytes[i] >> 4];
+        out[j++] = hex[bytes[i] & 15];
+    }
+    return true;
 }
 
 uint64_t lando_template_publish_v2(const uint8_t *destination, size_t size,
@@ -252,11 +378,81 @@ uint64_t lando_template_publish_owned_v1(const uint8_t *destination, size_t size
                                         const uint8_t *plan, size_t length, uint64_t dry_run,
                                         const uint8_t *cwd, size_t cwd_len) {
 #if defined(__linux__)
-    if (dry_run > 1 || !cwd || cwd_len <= 5 || memcmp(cwd, "/tmp/", 5)) return TARGET;
+    if (dry_run > 1 || !cwd || !cwd_len) return TARGET;
     return publish(destination, size, plan, length, dry_run, 0, cwd, cwd_len);
 #else
     (void)destination; (void)size; (void)plan; (void)length;
     (void)dry_run; (void)cwd; (void)cwd_len;
+    return 1;
+#endif
+}
+
+// The anonymous inode leaves no staged pathname if interrupted before link.
+uint64_t lando_template_init_hugo_v1(const uint8_t *cwd, size_t cwd_len,
+                                    const uint8_t *starter, size_t starter_len,
+                                    const uint8_t *body, size_t length,
+                                    uint8_t *uuid, size_t uuid_len) {
+#if defined(__linux__)
+    uint8_t actual[PATH_MAX], path[PATH_MAX];
+    size_t current = lando_template_cwd_v1(actual, sizeof actual);
+    if (uuid_len != 36 || !length || length > 8192 || starter_len > 65536 ||
+        !current || cwd_len < current || cwd_len >= sizeof path ||
+        memcmp(cwd, actual, current)) return TARGET;
+    memcpy(path, cwd, cwd_len);
+    path[cwd_len] = 0;
+    int parent;
+    if (cwd_len == current) {
+        parent = open(".", DIR_FLAGS);
+    } else {
+        if (path[current] != '/' || !leaf((char *)path + current + 1, cwd_len - current - 1, true))
+            return TARGET;
+        if (!strcasecmp(strrchr((char *)actual, '/') + 1, ".lando") &&
+            !strcasecmp((char *)path + current + 1, "scripts")) return TARGET;
+        int here = open(".", DIR_FLAGS);
+        if (here < 0) return IO;
+        parent = owned_path((char *)actual, here) ? openat(here, (char *)path + current + 1, DIR_FLAGS) : -1;
+        close(here);
+    }
+    if (parent < 0) return TARGET;
+    struct file files[MAX_FILES] = {0};
+    size_t count = parse(starter, starter_len, files, false);
+    uint64_t result = TARGET;
+    if (!owned_path((char *)path, parent) || flock(parent, LOCK_EX | LOCK_NB)) goto done;
+    result = marker(parent);
+    if (result != OK) goto done;
+    result = TARGET;
+    if (!starter_tree(parent, files, count)) goto done;
+    result = IO;
+    if (!random_uuid(uuid)) goto done;
+    int file = openat(parent, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600);
+    if (file < 0) goto done;
+    if (!write_data(file, body, length)) goto close_file;
+    result = TARGET;
+    if (!owned_path((char *)path, parent) || !starter_tree(parent, files, count)) goto close_file;
+    result = marker(parent);
+    if (result != OK) goto close_file;
+    if (linkat(file, "", parent, ".lando.yml", AT_EMPTY_PATH)) {
+        result = errno == EEXIST ? EXISTS_YAML : IO;
+        goto close_file;
+    }
+    // Never remove an observed publication. Report uncertain settlement.
+    struct stat published, staged, alternate;
+    bool synced = fsync(parent) == 0;
+    struct file expected = {.name = ".lando.yml", .data = body, .len = length};
+    bool settled = synced && !fstat(file, &staged) &&
+        !fstatat(parent, ".lando.yml", &published, AT_SYMLINK_NOFOLLOW) &&
+        published.st_dev == staged.st_dev && published.st_ino == staged.st_ino &&
+        owned_path((char *)path, parent) && matches_leaf(parent, &expected);
+    bool conflict = !fstatat(parent, ".lando.ts", &alternate, AT_SYMLINK_NOFOLLOW) || errno != ENOENT;
+    result = settled && !conflict ? OK : PUBLISHED_UNSYNCED;
+close_file:
+    if (close(file) && result == OK) result = PUBLISHED_UNSYNCED;
+done:
+    close(parent);
+    return result;
+#else
+    (void)cwd; (void)cwd_len; (void)starter; (void)starter_len;
+    (void)body; (void)length; (void)uuid; (void)uuid_len;
     return 1;
 #endif
 }

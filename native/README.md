@@ -429,23 +429,36 @@ cannot reuse the earlier decision. No plugin code or registry I/O is involved.
 
 ## Bundled Hugo files on Linux
 
-From a disposable directory under `/tmp` that you own with mode `0700`, use
+From an owned project parent, use
 `lando create hugo my-site --yes --format=json --dry-run` to preview or omit
-the final flag to publish. The destination must be one missing child folder.
-`apps:create` is an alias for the same invocation. The scoped route accepts
-an ASCII name beginning with a letter or digit, with hyphens and underscores
-allowed after the first character. Existing directories and links refuse.
-The seven files come from the pinned bundled declaration. The command
-publishes with a no-replacement directory rename and distinguishes a
-published project whose parent sync failed. Hugo and Lando init remain
-separate steps.
+`--dry-run` to publish. The destination must be one missing child folder.
+The parent must grant its owner full access and deny writes by group and
+other users. The physical path is checked through directory descriptors.
+Existing directories and links refuse. The seven files come from the pinned
+bundled declaration and publish with a no-replacement directory rename.
+
+Run `lando init my-site --recipe hugo --yes --format=json` from the same
+parent, or use `init .` inside the site. An explicit `--name` must match
+the directory basename, a lowercase ASCII slug. Init requires all seven
+original starter files and no additional entries. This check establishes the
+current file state. The command publishes only `.lando.yml` from the pinned
+declarative Hugo recipe and reports the seven scaffold skips. Hugo
+installation instructions remain inert in the Landofile.
+Both commands support their `apps:` aliases, `-y`, and JSON selection via
+`--format=json`, `--format json` or `-j`.
+
+Init requires a Linux filesystem supporting anonymous files and atomic
+no-replacement links. Its directory lock coordinates native initializers.
+Existing Landofiles, including `.lando.ts`, refuse. If a conflict or sync
+failure is observed after the link, the command reports uncertain settlement
+and leaves the visible file alone. This route does not use the TypeScript
+managed-file journal. Avoid concurrent edits, including other init tools.
+Custom sites, other recipes and provider startup are outside this slice.
 
 Run `python3 -B native/test-create-hugo.py` from the repository after building.
 When updating the bundled catalog, compare the output of
 `python3 -B native/templates/embed.py` with
 `native/templates/root-catalog.blood.in`. The snapshot lets the native
 build use the reviewed asset data without the TypeScript checkout or PyYAML.
-
-The root test gate runs Hugo publication on Linux, with its fixture rooted
-explicitly in `/tmp` even when `TMPDIR` points elsewhere. Other platforms
+The root gate places fixtures explicitly in `/tmp` on Linux. Other platforms
 report the fixture as skipped and use the publisher's refusal stub.
