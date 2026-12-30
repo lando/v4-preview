@@ -15,6 +15,8 @@ fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Res
     if id == "app:checkpoint:list" { return .Some(checkpoint_command(id, inv)) }
     if id == "app:checkpoint:create" { return .Some(checkpoint_command(id, inv)) }
     if id == "app:storage:list" { return .Some(storage_list(id, inv)) }
+    if id == "app:includes:update" { return .Some(includes_without_pins(id, inv)) }
+    if id == "app:includes:verify" { return .Some(includes_without_pins(id, inv)) }
     if id == "github-actions:list" { return .Some(workflow_list(id, inv)) }
     if id == "schedule:list" { return .Some(schedule_list(id, inv)) }
     if id == "meta:setup" { return .Some(run_setup(inv)) }

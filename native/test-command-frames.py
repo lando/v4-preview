@@ -136,6 +136,31 @@ def main(native: Path) -> None:
             assert (ran.returncode, ran.stderr) == (1, b""), ran
             result = json.loads(ran.stdout.splitlines()[-1])
             assert result.get("envelope", result)["error"]["_tag"] == tag, result
+
+        (app / ".lando.yml").write_text("name: demo\nservices:\n  web:\n    image: nginx\n", encoding="utf-8")
+        lockfile = app / ".lando.lock.yml"
+        for command, flags, fields in (
+            ("app:includes:update", ("--check", "--no-network"), {"checkMode": True, "noNetwork": True, "wrote": False}),
+            ("app:includes:verify", (), {"ok": True, "failures": []}),
+        ):
+            ran = subprocess.run(
+                [native, command, "--format=json", *flags], cwd=app, env=env, stdin=subprocess.DEVNULL,
+                capture_output=True, check=False, timeout=15,
+            )
+            assert (ran.returncode, ran.stderr) == (0, b""), ran
+            report = json.loads(ran.stdout)["result"]
+            assert report["entries"] == [] and report["lockfilePath"] == str(lockfile)
+            assert all(report[key] == value for key, value in fields.items()), report
+            assert not lockfile.exists()
+
+            lockfile.write_text("pins belonging to another operation\n", encoding="utf-8")
+            refused = subprocess.run(
+                [native, command, "--format=json", *flags], cwd=app, env=env, stdin=subprocess.DEVNULL,
+                capture_output=True, check=False, timeout=15,
+            )
+            assert refused.returncode != 0, refused
+            assert lockfile.read_text(encoding="utf-8") == "pins belonging to another operation\n"
+            lockfile.unlink()
     print("Command lifecycle frames, early boundaries, and input redaction passed")
 
 
