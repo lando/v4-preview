@@ -64,7 +64,7 @@ fn drop_certificate(mut draft: ServiceDraft) {
         if plan_env_get(draft.environment, key) is .Some(target) { targets.push(target) }
         let _ = draft.environment.remove(key)
     }
-    draft.mounts = draft.mounts.filter { mount => !targets.contains(mount_target(mount)) }
+    draft.mounts = draft.mounts.filter { mount => !targets.contains(plan.mount_target(mount)) }
 }
 
 fn clone_draft(ctx: PlannerContext, parent: ServiceDraft, request: CloneRequest) -> std.Result<ServiceDraft, Issue> {

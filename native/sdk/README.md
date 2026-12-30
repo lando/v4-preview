@@ -8,6 +8,15 @@ one self-contained `index.js` expression. Lando doesn't install dependencies,
 import modules or run package scripts. Use the Linux x64 build with the
 worker enabled for these examples.
 
+## Port a TypeScript plugin
+
+Native Lando doesn't load `package.json` entry points. Start with
+[a native command](FIRST-COMMAND.md) and move declarations into `plugin.json`.
+Keep static service settings there. Bundle any pure JavaScript as one `index.js`
+expression, without imports, and declare host requests instead of calling host
+APIs. Compare [the outside ports](ports/README.md) with your plugin and check
+[the worker contract](CONTRACT.md) before packaging. Test without grants first.
+
 ## Try a command without installing it
 
 Run these commands from `native/` in Bash with a disposable home.

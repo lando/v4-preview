@@ -11,11 +11,11 @@ struct AuthoredMounts {
 }
 
 fn claim_mount(mut claimed: AuthoredMounts, path: Vec<str>, mount: plan.MountPlan) -> std.Result<(), Issue> {
-    if !has_mount_target(claimed.mounts, mount_target(mount)) {
+    if !has_mount_target(claimed.mounts, plan.mount_target(mount)) {
         claimed.mounts.push(mount.clone())
         return .Ok(())
     }
-    .Err(validation_issue(path, "Multiple mounts claim ${mount_target(mount)}.", "Keep only one entry at this destination."))
+    .Err(validation_issue(path, "Multiple mounts claim ${plan.mount_target(mount)}.", "Keep only one entry at this destination."))
 }
 
 fn is_path_source(source: str) -> bool {
@@ -118,7 +118,7 @@ fn authored_mounts(ctx: PlannerContext, draft: ServiceDraft) -> std.Result<Vec<p
         claim_mount(mut compose, path, authored_mount(ctx, draft, path, draft.config.volumes[i])?)?
     }
     let out: Vec<plan.MountPlan> = []
-    for mount in compose.mounts { if !has_mount_target(lando.mounts, mount_target(mount)) { out.push(mount.clone()) } }
+    for mount in compose.mounts { if !has_mount_target(lando.mounts, plan.mount_target(mount)) { out.push(mount.clone()) } }
     for mount in lando.mounts { out.push(mount.clone()) }
     .Ok(out)
 }
@@ -148,7 +148,7 @@ fn declared_mounts(ctx: PlannerContext, draft: ServiceDraft) -> std.Result<Vec<p
     let authored = authored_mounts(ctx, draft)?
     let declared = AuthoredMounts {}
     for mount in feature_mounts(draft) {
-        if has_mount_target(authored, mount_target(mount)) { continue }
+        if has_mount_target(authored, plan.mount_target(mount)) { continue }
         claim_mount(mut declared, ["services", draft.name.clone(), "mounts"], mount)?
     }
     for mount in authored { declared.mounts.push(mount.clone()) }

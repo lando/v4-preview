@@ -18,7 +18,7 @@ pub struct ExecOptions {
 
 fn exec_base(client: Client, plan: plan.AppPlanBase, service_name: str, argv: Vec<str>,
     options: ExecOptions, control: engineapi.Control)
-    -> ExecResult needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
+    -> ExecResult needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
     let service = match plan.services.lookup(service_name.clone()) {
         .Some(value) => value,
         .None => fail Failure.MissingService { service: service_name.clone() },
@@ -55,7 +55,7 @@ pub linear struct LogFollower {
 
 fn open_logs_base(client: Client, plan: plan.AppPlanBase, service_name: str, follow: bool,
     tail: Option<i64>, timestamps: bool, since: Option<str>, control: engineapi.Control)
-    -> Option<LogFollower> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> Option<LogFollower> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let service = match plan.services.lookup(service_name.clone()) {
         .Some(value) => value,
         .None => fail Failure.MissingService { service: service_name.clone() },
@@ -150,7 +150,7 @@ pub struct RemoveReport {
 }
 
 fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control, remove_volumes: bool)
-    -> RemoveReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> RemoveReport needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let report = RemoveReport { containers: 0, networks: 0, volumes: 0 }
     let filters = "{\"label\":[\"${APP_LABEL}=${plan.id}\"]}"
     let list_path = engineapi.path_with_query(engineapi.build_path(["containers", "json"]),
@@ -310,6 +310,7 @@ pub struct ServiceObservation {
     pub stop_signal: Option<str> = .None,
     pub stop_timeout: Option<i64> = .None,
     pub mounts: Vec<ObservedMount> = [],
+    pub integrations: Integrations = Integrations {},
     pub publications: Vec<ObservedPublication> = [],
 }
 
@@ -413,6 +414,7 @@ fn observation_from_inspect(inspect: ContainerInspect, fallback_service: str) ->
         stop_signal: match inspect.Config { .Some(config) => stop_signal_of(config), .None => .None },
         stop_timeout: match inspect.Config { .Some(config) => config.StopTimeout, .None => .None },
         mounts: mounts_of(inspect),
+        integrations: observed_integrations(inspect),
         publications: publications_of(inspect),
     }
 }
@@ -435,7 +437,7 @@ fn labels_match_target(labels: Labels, target: ObserveTarget) -> bool {
 }
 
 fn inspect_base(client: Client, plan: plan.AppPlanBase, service_name: str, control: engineapi.Control)
-    -> Option<ServiceObservation> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> Option<ServiceObservation> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let service = match plan.services.lookup(service_name.clone()) {
         .Some(value) => value,
         .None => fail Failure.MissingService { service: service_name.clone() },
@@ -452,7 +454,7 @@ fn inspect_base(client: Client, plan: plan.AppPlanBase, service_name: str, contr
 }
 
 fn observe_base(client: Client, target: ObserveTarget, control: engineapi.Control)
-    -> Vec<ServiceObservation> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> Vec<ServiceObservation> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let out = Vec.new<ServiceObservation>()
     match target.container_id {
         .Some(id) => {
@@ -599,7 +601,7 @@ fn drain_follower_lines(move follower: LogFollower, service: str, timestamps: bo
 }
 
 fn dummy_follower(client: Client, control: engineapi.Control)
-    -> LogFollower needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> LogFollower needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let path = engineapi.path_with_query(engineapi.build_path(["containers", "json"]), [("all", "true")])
     let req = engineapi.Request {
         method: .Get,
@@ -620,14 +622,14 @@ fn dummy_follower(client: Client, control: engineapi.Control)
 
 pub fn exec_command(engine: CheckedEngine, record: plan.AppliedAppPlan, service: str,
     argv: Vec<str>, options: ExecOptions, token: CancelToken)
-    -> ExecResult needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
+    -> ExecResult needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
     let client = engine_client(engine, token)?
     exec_base(client, record.topology(), service, argv, options, control_of(token))?
 }
 
 pub fn open_log_stream(engine: CheckedEngine, record: plan.AppliedAppPlan,
     options: LogOptions, token: CancelToken)
-    -> LogStream needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> LogStream needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let client = engine_client(engine, token)?
     let control = control_of(token)
     let selected = selected_log_services(record, options)
@@ -707,7 +709,7 @@ pub fn LogStream.close(move stream: LogStream) needs { std.sys.Net, std.sys.Poll
 }
 
 pub fn remove(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAppliedTarget, token: CancelToken, volumes: bool)
-    -> RemoveReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    -> RemoveReport needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
     let client = engine_client(engine, token)?
     let plan = verified_plan(target)
     require_locked_app(locked, plan)?
@@ -725,13 +727,13 @@ pub fn remove(engine: CheckedEngine, locked: state.AppMutation, target: Verified
 }
 
 pub fn observe(engine: CheckedEngine, target: ObserveTarget, token: CancelToken)
-    -> Vec<ServiceObservation> needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> Vec<ServiceObservation> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let client = engine_client(engine, token)?
     observe_base(client, target, control_of(token))?
 }
 
 pub fn restart_running(engine: CheckedEngine, locked: state.AppMutation, provider_id: str, service: str, token: CancelToken)
-    -> bool needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost }
+    -> bool needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost }
     fails { Failure } {
     let .Some(record) = read_applied_plan(locked.installation(), provider_id, locked.app.id)? else { return false }
     let plan = record.topology()
@@ -754,7 +756,8 @@ pub fn restart_running(engine: CheckedEngine, locked: state.AppMutation, provide
 }
 
 pub fn inspect_service(engine: CheckedEngine, record: plan.AppliedAppPlan, service_name: str, token: CancelToken)
-    -> Option<ServiceObservation> needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> Option<ServiceObservation> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    verify_record_placement(engine, record)?
     let client = engine_client(engine, token)?
     inspect_base(client, record.topology(), service_name, control_of(token))?
 }

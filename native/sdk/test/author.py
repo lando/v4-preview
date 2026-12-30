@@ -26,6 +26,19 @@ def author(cli: Shell) -> None:
     assert not cli.registry.exists()
 
 
+def typescript_only(cli: Shell) -> None:
+    owner = "@outside/ts-plugin"
+    metadata = cli.cwd / "package.json"
+    metadata.write_text(json.dumps({"name": owner, "main": "index.ts", "scripts": {"install": "private-canary"}}))
+    archive = cli.cwd / "release.tgz"
+    with tarfile.open(archive, "w:gz", format=tarfile.USTAR_FORMAT) as tar:
+        tar.add(metadata, "package/package.json")
+    for source in (cli.cwd, archive):
+        error = json.loads(cli.run("plugin:add", source, "--format=json", status=2))["error"]
+        assert error["_tag"] == "PluginMissingNativeManifestError" and error["pluginName"] == owner
+        assert not cli.registry.exists()
+
+
 def scaffold(cli: Shell) -> None:
     cli.refuse("PluginArgumentsError", "plugin:new", "../escape")
     cli.run("plugin:new", "herbs")
@@ -157,7 +170,7 @@ def release(cli: Shell) -> None:
 
 
 if __name__ == "__main__":
-    for check in (author, scaffold, release):
+    for check in (author, typescript_only, scaffold, release):
         with tempfile.TemporaryDirectory() as tmp:
             check(Shell(Path(tmp), Path(sys.argv[1]).resolve(strict=True)))
             print(f"Native plugin {check.__name__} passed")

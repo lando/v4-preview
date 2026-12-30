@@ -7,6 +7,11 @@ reference behavior, and the column names which reach a user today. The later mai
 Workspace rows at the end; the planned `apps:workspace:*` CLI is not wired.
 The TypeScript merge gives them no native parity credit.
 
+Native uninstall intentionally refuses two records the reference accepts: a
+recorded executable path containing a `..` component, even if it resolves back
+to the expected directory, and a world-writable install record. Neither is
+trusted as proof of ownership. Both the executable and record stay in place.
+
 | Upstream | User-visible today | Behavior or maintenance | Native owner and acceptance |
 |---|---|---|---|
 | #4390 | no - CI and nightly install reporting | Nightly install coverage and failure reporting | Platform and acceptance. Port coverage/reporting when native distribution qualifies. |
@@ -45,6 +50,33 @@ The TypeScript merge gives them no native parity credit.
 
 ## Reference qualification
 
+### Intentional difference: a build secret is not a context file
+
+TypeScript packs an included file as ordinary context data
+(`container-runtime/src/build-context.ts:147–161`), then appends the secret
+separately (`container-runtime/src/image-build.ts:360–369`). Podman removes
+only the randomly named upload before the build runs
+(`container-runtime/src/image-build-secrets.ts:27–41`). `COPY .` can therefore
+copy the original file into an image layer. Native refuses before hashing or
+uploading a context that includes the source or a physical alias. Exclude
+the file and its aliases in `.dockerignore`, or move the source outside the
+context; native does not silently change what `COPY` sees.
+
+Five-line reproduction on a disposable reference engine, in an empty app directory:
+
+```sh
+printf '%s\n' 'name: context-secret-check' 'services: {web: {type: lando, command: "sleep 100000", build: {context: ./context, dockerfile: Dockerfile, secrets: [fixture]}}}' 'secrets: {fixture: {file: ./context/fixture-secret.txt}}' > .lando.yml
+mkdir context; printf '%s\n' synthetic-context-check > context/fixture-secret.txt
+printf '%s\n' 'FROM alpine:3.20' 'COPY . /copied/' 'RUN --mount=type=secret,id=fixture test -r /run/secrets/fixture' > context/Dockerfile
+lando start --format=json
+lando exec web -- test -f /copied/fixture-secret.txt
+```
+
+The final command exits zero on the reference. With `fixture-secret.txt` in
+`context/.dockerignore`, the required mount still works and the copy is absent.
+
+### Reference baseline
+
 Keep `48d4e918701ed311fcef13826167c09619fdc4f2` and its existing native
 acceptance inputs immutable as the historical lane. Stage the exact new main
 commit in a separate checkout using the committed Bun version and frozen
@@ -59,8 +91,37 @@ Workspace reads and lifecycle mutations. Qualify read-only inspection and
 destroy previews before wiring any state change. Gate checkpoint, recovery and
 cleanup changes on engine identity, live-use tracking and journal failure tests.
 
+## Preserve legacy agent skill files
+
+For `init --agent-skills`, Native treats a changed skill with an ownership
+marker but no digest like a digest mismatch: it preserves the file, reports
+the `conflict` action, and exits 0. TypeScript's
+[`decideFileMode`](../managed-file/src/decisions.ts#L120) treats a missing
+digest as proof of ownership and replaces the file without a backup.
+
+```sh
+cd "$(mktemp -d)" && mkdir -p .agents/skills/lando
+printf '%s\n' '# lando-generated:lando:agent-skills:skill owner=lando%3Aagent-skills' 'My local notes' > .agents/skills/lando/SKILL.md
+lando init --agent-skills --yes --format=json && cat .agents/skills/lando/SKILL.md
+```
+
 ### Intentional CLI differences
 
 Native masks `x-data.pin` and `x-data.pwd` in `app:config` **resolved**, **raw**
 and **merged** views. The current TypeScript CLI prints their values. Names
 such as `pinned` and `pwdless` are not masked.
+
+Native checks the bytes and private mode of a pending removal's backup again
+before unlinking the source. TypeScript recovery calls
+[`publishBatchEntry`](../managed-file/src/batch-recovery.ts#L194), whose
+[remove branch](../managed-file/src/batch-entry.ts#L269) checks the source
+but not the backup. The v3 journal and lock are shared; the check differs.
+
+To reproduce on a disposable Lando 3 app with a `.lando.recipe.yml` layer:
+
+1. Run `lando app:config:translate --from lando3 --write` under a debugger and
+   kill it just before `unlink(".lando.recipe.yml")`.
+2. Overwrite `.lando.recipe.yml.bak.<digest>` and change its mode to `0644`.
+3. Run `lando app:config`. TypeScript succeeds and removes the source despite
+   the damaged backup. Native must leave the source and journal in place and
+   name both paths in the error.

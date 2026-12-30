@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: ./reference.sh [--offline] [absolute-path-to-release-probe | --unix-info pinned-llhttp-archive]
+# Usage: ./reference.sh [--offline] [absolute-path-to-release-probe | --native-info]
 # Requires Bun as pinned by .bun-version. Only this differential test needs Bun.
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
@@ -8,13 +8,17 @@ stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 install_args=(--cache-dir "$stage/cache")
 if [[ ${1:-} == --offline ]]; then install_args=(--offline); shift; fi
-unix_info=false
-if [[ ${1:-} == --unix-info ]]; then
-    [[ $# == 2 ]]
-    unix_info=true
-    python3 -B unix/stage.py "$2" "$stage/lib"
+native_info=false
+if [[ ${1:-} == --native-info ]]; then
+    [[ $# == 1 ]]
+    native_info=true
+    python3 -B -c 'from pathlib import Path; import runpy, sys
+root = Path.cwd().parent
+runpy.run_path(str(root / "doctor_source.py"))["stage_observation"](root, Path(sys.argv[1]))' "$stage/lib"
     cp -R probe "$stage/"
-    cp unix/test_appread.py unix/labels.mjs "$stage/"
+    mkdir "$stage/engineapi"
+    cp ../engineapi/*.blood "$stage/engineapi/"
+    cp test_appread.py labels.mjs "$stage/"
 else
     probe=${1:-"$stage/provider"}
     if [[ $# == 0 ]]; then
@@ -41,8 +45,8 @@ cp doctorread/*.blood "$stage/doctorread/"
 cat >"$stage/workspace.blood" <<'EOF'
 Workspace { toolchain: "0.0.26", members: ["lib", "identity", "selection", "doctorread", "doctorreadoracle"] }
 EOF
-if $unix_info; then
-    sed -i 's/"doctorreadoracle"]/"doctorreadoracle", "probe"]/' "$stage/workspace.blood"
+if $native_info; then
+    sed -i 's/"doctorreadoracle"]/"doctorreadoracle", "probe", "engineapi"]/' "$stage/workspace.blood"
 fi
 cat >"$stage/doctorreadoracle/package.blood" <<'EOF'
 Package {
@@ -52,6 +56,13 @@ Package {
     deps: [Dep { name: "doctorread" }, Dep { name: "selection" }, Dep { name: "provider", allow_ffi: true }]
 }
 EOF
+if $native_info; then
+    for caller in probe doctorreadoracle; do
+        sed "s/^namespace lando$/namespace $caller/" ../cli/provider_transport.blood > "$stage/$caller/transport.blood"
+        sed -i 's/provide { provider.Transport }/provide { std.sys.Host, std.os.Libc, engineapi.UnixConnector.Live, NativeObservation }/' "$stage/$caller/main.blood"
+        sed -i 's/caps: \[.Env, .Stdio\]/caps: [.Env, .Stdio, .Net, .Fs]\n    ffi: Ffi {}/;s/deps: \[/deps: [Dep { name: "engineapi", caps: [.Net] }, /' "$stage/$caller/package.blood"
+    done
+fi
 cp reference.ts lifecycle-reference.ts "$stage/native/provider/"
 cp ../../bun.lock "$stage/source.lock"
 for package in sdk paths state-store redaction container-runtime engine git; do
@@ -74,7 +85,7 @@ mkdir -p node_modules/@lando
 for package in sdk paths state-store redaction container-runtime engine git; do
     ln -s "../../$package" "node_modules/@lando/$package"
 done
-if ! $unix_info; then
+if ! $native_info; then
     bun --no-install native/provider/reference.ts "$probe"
     bun --no-install native/provider/lifecycle-reference.ts "$fixture" "$schedule"
     bun build --compile --external @typescript/typescript6 native/provider/diagnosis.mjs --outfile "$stage/diagnose"
@@ -87,7 +98,7 @@ readelf -dW "$stage/doctorread-bin" > "$stage/needed"
 grep '(NEEDED)' "$stage/needed"
 wc -c "$stage/doctorread-bin"
 sha256sum "$stage/doctorread-bin"
-if $unix_info; then
+if $native_info; then
     needed=$(awk '/\(NEEDED\)/ { gsub(/[\[\]]/, "", $NF); print $NF }' "$stage/needed")
     if [[ $needed != libc.so.6 ]]; then
         echo "Unexpected runtime libraries: $needed" >&2
@@ -96,7 +107,7 @@ if $unix_info; then
     export LANDO_TEST_UNIX_INFO=1
 fi
 python3 -B native/provider/doctorread/test_read.py "$stage/doctorread-bin" "$stage/doctorread-reference" -v
-if $unix_info; then
+if $native_info; then
     blood --frozen build probe.main --release --offline -o "$stage/appread-probe"
     readelf -dW "$stage/appread-probe" > "$stage/appread-needed"
     grep '(NEEDED)' "$stage/appread-needed"

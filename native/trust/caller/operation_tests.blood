@@ -1,6 +1,6 @@
 namespace trustcaller
 
-fn loaded_project(root: str) -> Option<trust.ProjectInput> needs { std.sys.Fs, std.sys.Env } {
+fn loaded_project(root: str) -> Option<trust.ProjectInput> needs { std.sys.Fs, std.sys.Env, state.StateHost } {
     let report = landofile.load(.OnDisk { root: root.clone() })
     let .Ready(document) = report.outcome else { return .None }
     let fixture = std.sys.Fs.read_text("plan/fixtures/compose.json") ?? return .None
@@ -49,7 +49,7 @@ test "operation check returns reviewed script bytes and refuses a one-byte edit 
 }
 
 test "a symlinked project script is unreviewable even if its target is a regular file" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, state.StateHost } {
         let dir = std.test.TempDir.new_in("/tmp/opencode", "trust-linked-script")?
         defer { dir.close_quiet() }
         let app = dir.join("app")?
@@ -71,7 +71,7 @@ test "a symlinked project script is unreviewable even if its target is a regular
 }
 
 test "an environment file outside the root grants the physical destination, not the file's bytes" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, state.StateHost } {
         let dir = std.test.TempDir.new_in("/tmp/opencode", "trust-env-file")?
         defer { dir.close_quiet() }
         let app = dir.join("app")?

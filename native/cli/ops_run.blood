@@ -31,10 +31,20 @@ fn not_ported(id: str, feature: str, inv: Invocation) -> support.Response needs 
     ops_failure(id, .NotPorted { command: id.clone(), feature: feature.clone() }, "", inv)
 }
 
+layer AppImageProgress: provider_runtime.ImageProgress needs { std.sys.Stdio } {
+    fn image(service: str, stage: provider_runtime.ImageStage) -> () {
+        match stage {
+            .Pulling => std.sys.Stdio.eprintln("Pulling image for $service"),
+            .Building => std.sys.Stdio.eprintln("Building image for $service"),
+            .Ready => {},
+        }
+    }
+}
+
 fn ops_command(id: str, inv: Invocation) -> support.Response
     needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, ops.ActivationHooks,
         HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio,
-        std.sys.Unix, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
+        std.sys.Unix, engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
     let began = std.sys.Clock.now()
     let streams = id == "app:start" || id == "app:exec"
     let served = inv.format == "text" || inv.format == "json" || inv.format == "ndjson" && streams || inv.format == "table" && id == "apps:list"
@@ -46,6 +56,9 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
     for name in unported_flags(id) {
         if is_set(input, name) { return not_ported(id, "--$name", inv) }
     }
+    if (id == "app:info" || id == "apps:list") && !input.positionals.is_empty() {
+        return argument_error(id, if id == "app:info" { "info" } else { "list" }, input.positionals[0], inv)
+    }
     if id != "app:exec" && !input.positionals.is_empty() { return not_ported(id, "An argument", inv) }
     let request = ops.Request {
         version: version(), consent: approval_consent(inv),
@@ -55,10 +68,14 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
         cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() },
     }
     let observer: Option<str> = .None
+    let activating = id == "app:start" || id == "app:restart"
+    if activating {
+        ops.recover_activation(request, id) catch { error => return ops_failure(id, error, "", inv) }
+    }
     if id != "apps:list" && selected_source() is .Some((pin, roots, document)) {
         match try desired_project(roots, document, []) {
             .Ok(project) => {
-                if id == "app:start" || id == "app:restart" {
+                if activating {
                     for task in project.tasks { if !task.approved { return plugin_failure(id, inv, .Capability) } }
                     if project.observes_terminal && streams && inv.format != "text" {
                         observer = .Some(project.activation.clone())
@@ -72,7 +89,7 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
         }
     }
     match id {
-        "app:start" => {
+        "app:start" => provide { AppImageProgress } {
             let outcome = try ops.start(request, { root, items => ask_approval(root, items) })
             let result = started(id, "ready", "Start", "start", outcome, inv)
             if observer is .Some(activation) {
@@ -85,7 +102,7 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
             }
             result
         },
-        "app:restart" => started(id, "restarted", "Restart", "restart", try ops.restart(request, { root, items => ask_approval(root, items) }), inv),
+        "app:restart" => provide { AppImageProgress } { started(id, "restarted", "Restart", "restart", try ops.restart(request, { root, items => ask_approval(root, items) }), inv) },
         "app:stop" => match try ops.stop(request) {
             .Ok(done) => completed(id, std.json.encode(done.value), stop_line(done.value), done.warnings, inv),
             .Err(error) => ops_failure(id, error, "", inv),
@@ -111,7 +128,7 @@ fn started(id: str, verb: str, label: str, rerun: str, outcome: Result<ops.Compl
 }
 
 fn destroyed(id: str, request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, std.os.Libc, state.StateHost } {
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost } {
     let keep_data = is_set(input, "keep-data")
     if keep_data && is_set(input, "volumes") { return not_ported(id, "Combining --keep-data with --volumes", inv) }
     match try ops.destroy(request, ops.DestroyOptions { confirmed: is_set(input, "yes"), keep_data }) {
@@ -122,7 +139,7 @@ fn destroyed(id: str, request: ops.Request, input: CommandInput, inv: Invocation
 
 /// Run a command in a service and leave with its exit code.
 fn executed(id: str, request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, state.StateHost } {
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, engineapi.UnixConnector, state.StateHost } {
     let machine = inv.format != "text"
     let words = input.positionals.clone()
     let separator_at: Option<u64> = .None

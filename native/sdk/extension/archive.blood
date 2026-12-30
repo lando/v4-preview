@@ -1,5 +1,19 @@
 namespace sdk
 
+// Diagnostic only. Never treat package.json as a native manifest or echo
+// untrusted package metadata (including paths and arbitrary script text).
+pub fn missing_manifest(metadata: str) -> PluginError {
+    let doc = std.json.Value.parse(metadata) ?? return .Manifest
+    let .Str(name) = doc.get("name") ?? return .Manifest else { return .Manifest }
+    if name.is_empty() || name.len() > 214 { return .Manifest }
+    for c in name.chars() {
+        if c > 127 || !(std.text.is_ascii_alnum(c.to_u8()) || "@/-_.".contains(std.text.from_scalar(c))) {
+            return .Manifest
+        }
+    }
+    .MissingNativeManifest(name)
+}
+
 // Never extract a tree. Even ignored members must pass the path and link policy.
 pub fn archive_files(input: [u8]) -> PluginFiles fails { PluginError } {
     if input.len() < 2 || input.len() > 4194304 { fail .Archive }
@@ -17,6 +31,7 @@ priv fn tar_files(bytes: [u8]) -> PluginFiles fails { PluginError } {
     let reader = tar.Reader.with_options(options)
     reader.push(bytes)
     let files = PluginFiles { manifest: "" }
+    let metadata = ""
     let wrapper: Option<bool> = .None
     let key = ""
     let content = std.bytes.Bytes.new()
@@ -30,6 +45,7 @@ priv fn tar_files(bytes: [u8]) -> PluginFiles fails { PluginError } {
                 if !(h.kind is .Regular) || !h.link.is_empty() { fail .Archive }
                 let wrapped = h.path.starts_with("package/")
                 let name = if wrapped { h.path[8..].clone() } else { h.path.clone() }
+                if name == "package.json" && h.size <= 16384 { key = name; continue }
                 if name != "plugin.json" && name != "index.js" { continue }
                 if h.size == 0 || h.size > 16384 || wrapper.is_some() && wrapper != .Some(wrapped) {
                     fail .Archive
@@ -41,6 +57,7 @@ priv fn tar_files(bytes: [u8]) -> PluginFiles fails { PluginError } {
                 if !key.is_empty() { content.push_bytes(reader.buffer()[at..at + len]) }
             },
             .EntryEnd => {
+                if key == "package.json" { metadata = content.to_str() ?? "" }
                 if key == "plugin.json" { files.manifest = content.to_str() ?? fail .Archive }
                 if key == "index.js" { files.source = content.to_str() ?? fail .Archive }
             },
@@ -48,6 +65,9 @@ priv fn tar_files(bytes: [u8]) -> PluginFiles fails { PluginError } {
         }
     }
     reader.expect_end() ?? fail .Archive
-    if files.manifest.is_empty() { fail .Archive }
+    if files.manifest.is_empty() {
+        if !metadata.is_empty() { fail missing_manifest(metadata) }
+        fail .Archive
+    }
     files
 }

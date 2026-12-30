@@ -1,0 +1,80 @@
+namespace lando
+
+fn init_is_interactive(inv: Invocation, input: CommandInput) -> bool {
+    if inv.format != "text" || inv.policy.renderer == "json" || inv.policy.yes ||
+        input.values("yes").get_cloned(0) is .Some("true") { return false }
+    match input.values("interactive").get_cloned(0) {
+        .Some("true") => true,
+        .Some("false") => false,
+        _ => inv.policy.interactive,
+    }
+}
+
+fn init_pick_recipe() -> str needs { std.sys.Stdio, HostSignals } fails { InitAnswerError } {
+    let .Ok(rows) = try std.json.decode<Vec<RecipeMetadata>>(recipe_catalog()) else { fail .Manifest }
+    rows.sort_by({ left, right => std.text.ascii_lower_str(left.title).cmp(std.text.ascii_lower_str(right.title)) })
+    let choices: Vec<ui.Choice> = []
+    for row in rows { choices.push(ui.Choice { value: row.id.clone(), label: row.title.clone() }) }
+    let question = ui.Question { message: "Pick a recipe", kind: .Select(choices) }
+    loop {
+        match question.read({ => HostSignals.prompt_input() }) ?? fail .InputEnded("recipe") {
+            .Value(recipe) => return recipe,
+            .Invalid(issue) => std.sys.Stdio.eprintln("Invalid value: $issue. Please try again."),
+            .End | .Unreadable => fail .InputEnded("recipe"),
+            .Interrupted => fail .Interrupted,
+        }
+    }
+}
+
+fn init_name_question(fallback: str) -> str needs { std.sys.Stdio, templates.Publication, HostSignals } fails { InitAnswerError } {
+    let question = ui.Question { message: "App name", kind: .Text, default_value: .Some(fallback.clone()) }
+    loop {
+        match question.read({ => HostSignals.prompt_input() }) ?? fail .InputEnded("name") {
+            .Value(name) => {
+                if init_name_valid(name) { return name }
+                std.sys.Stdio.eprintln("Invalid value: App name must be lowercase kebab-case.. Please try again.")
+            },
+            .Invalid(issue) => std.sys.Stdio.eprintln("Invalid value: $issue. Please try again."),
+            .End => return fallback.clone(),
+            .Unreadable => fail .InputEnded("name"),
+            .Interrupted => fail .Interrupted,
+        }
+    }
+}
+
+fn init_name_valid(name: str) -> bool needs { templates.Publication } {
+    templates.Publication.matches("^[a-z][a-z0-9-]*$", name) == 1
+}
+
+fn init_prompt_option(prompt: InitPrompt, type: std.json.Value, fallback: std.json.Value,
+                      choices: Vec<std.json.Value>) -> std.json.Value
+    needs { std.sys.Stdio, templates.Publication, HostSignals } fails { InitAnswerError } {
+    let kind: ui.QuestionKind = match prompt.type {
+        "text" => .Text,
+        "confirm" => .Confirm,
+        "select" => {
+            let options: Vec<ui.Choice> = []
+            for choice in choices {
+                let value = landofile.as_text(choice)
+                options.push(ui.Choice { value: value.clone(), label: value })
+            }
+            .Select(options)
+        },
+        _ => fail .Manifest,
+    }
+    let q = ui.Question { message: prompt.message.clone(), kind, default_value: .Some(landofile.as_text(fallback)) }
+    let explanation = field_text(prompt.validate, "message")
+    loop {
+        let issue = match q.read({ => HostSignals.prompt_input() }) ?? fail .InputEnded(prompt.name.clone()) {
+            .Value(raw) => {
+                if coerce_init_option(type, raw) is .Some(value) { return value }
+                "the answer does not match the declared option type"
+            },
+            .Invalid(reason) => reason,
+            .End => return fallback.clone(),
+            .Unreadable => fail .InputEnded(prompt.name.clone()),
+            .Interrupted => fail .Interrupted,
+        }
+        std.sys.Stdio.eprintln("Invalid value: ${if explanation.is_empty() { issue } else { explanation }}. Please try again.")
+    }
+}

@@ -1,7 +1,8 @@
 namespace sdk
 
-@derive(Copy, Show)
+@derive(Show)
 pub enum PluginError {
+    MissingNativeManifest(str),
     Malformed { line: u64, column: u64 },
     InvalidField(ManifestField),
     Manifest, Archive, UnsupportedApi, Capability, Remote, Storage, ConcurrentChange,

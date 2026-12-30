@@ -107,6 +107,7 @@ pub struct TraefikPublishState {
     pub https_port: Option<u64> = Option.None
     pub bind_http_port: Option<u64> = Option.None
     pub bind_https_port: Option<u64> = Option.None
+    pub bind_address: Option<str> = Option.None
 }
 
 pub struct TraefikPublishPorts {
@@ -124,21 +125,16 @@ pub fn resolve_traefik_publish_ports(state: Option<TraefikPublishState>) -> Trae
         bind_address: "0.0.0.0",
     }
     let s = match state { .Some(v) => v, .None => return fallback }
-    let http = if s.mode is .Some("socket-helper") {
-        ROUTER_LAST_RESORT_HTTP_PORT
-    } else if s.bind_http_port is .Some(p) && s.bind_https_port is .Some(_) {
-        p
-    } else { match s.http_port { .Some(p) => p, .None => ROUTER_LAST_RESORT_HTTP_PORT } }
-    let https = if s.mode is .Some("socket-helper") {
-        ROUTER_LAST_RESORT_HTTPS_PORT
-    } else if s.bind_http_port is .Some(_) && s.bind_https_port is .Some(p) {
-        p
-    } else { match s.https_port { .Some(p) => p, .None => ROUTER_LAST_RESORT_HTTPS_PORT } }
+    let (http, https) = if s.bind_http_port is .Some(http) && s.bind_https_port is .Some(https) {
+        (http, https)
+    } else if s.mode != .Some("socket-helper") && s.http_port is .Some(http) && s.https_port is .Some(https) {
+        (http, https)
+    } else { (fallback.http, fallback.https) }
     TraefikPublishPorts {
         http: http, https: https,
         advertised_http: s.http_port ?? http,
         advertised_https: s.https_port ?? https,
-        bind_address: "0.0.0.0",
+        bind_address: if s.mode is .Some("socket-helper") { "127.0.0.1" } else { (s.bind_address ?? fallback.bind_address).clone() },
     }
 }
 
@@ -201,6 +197,9 @@ pub fn parse_acquisition_state(text: str) -> Option<TraefikPublishState> {
         https_port: json_opt_u64(parsed, "httpsPort"),
         bind_http_port: json_opt_u64(parsed, "bindHttpPort"),
         bind_https_port: json_opt_u64(parsed, "bindHttpsPort"),
+        bind_address: if (try parsed.get("fingerprint")) is .Ok(fingerprint) {
+            json_opt_str(fingerprint, "bindAddress")
+        } else { .None },
     })
 }
 
@@ -215,7 +214,9 @@ fn json_opt_str(value: std.json.Value, key: str) -> Option<str> {
 fn json_opt_u64(value: std.json.Value, key: str) -> Option<u64> {
     let found = try { value.get(key)? } catch { std.NotFound { .. } => return Option.None }
     match found {
-        .Number { value } => parse_u64_option(value.text),
+        .Number { value } => if parse_u64_option(value.text) is .Some(port) && port > 0 && port <= 65535 {
+            .Some(port)
+        } else { .None },
         _ => Option.None,
     }
 }

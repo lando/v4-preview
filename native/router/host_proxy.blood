@@ -1,12 +1,5 @@
 namespace router
 
-pub const HOST_PROXY_CONTRACT_LABEL: str = "dev.lando.host-proxy-contract"
-pub const HOST_PROXY_TRANSPORT_EXTENSION_KEY: str = "@lando/core/host-proxy-transport"
-pub const HOST_PROXY_CONTAINER_DIR: str = "/run/lando/host-proxy"
-pub const HOST_PROXY_CONTAINER_BRIDGE_SOCKET: str = "/run/lando/host-proxy.sock"
-pub const HOST_PROXY_CONTAINER_SOCKET: str = "/run/lando/host-proxy/sock"
-pub const HOST_PROXY_CONTAINER_LANDO: str = "/usr/local/bin/lando"
-pub const HOST_PROXY_COMMAND_TARGETS: [str; 3] = ["/usr/local/bin/lando", "/usr/local/bin/xdg-open", "/usr/local/bin/open"]
 pub const HOST_PROXY_CONTAINER_DIRECTORY_NAME: str = "container"
 pub const HOST_PROXY_SOCKET_NAME: str = "sock"
 pub const HOST_PROXY_CREDENTIALS_NAME: str = "credentials"
@@ -42,6 +35,7 @@ pub fn sanitize_app_name(app_name: str) -> str {
             pending_dash = true
         }
     }
+    out = out.trim_matches("-")
     if out.is_empty() { return "unnamed" }
     let all_dots = true
     for c in out.chars() { if c != 46 { all_dots = false } }
@@ -81,19 +75,15 @@ fn random_hex(bytes: u64) -> Result<str, HostProxyError> needs { std.sys.Random 
 
 fn read_generation(directory: str) -> Result<Option<str>, HostProxyError> needs { std.sys.Fs } {
     let path = "${directory}/${HOST_PROXY_GENERATION_NAME}"
-    let value = match read_text_optional(path.clone()) {
-        .Ok(v) => v,
-        .Err(e) => return .Err(hp_error(e.message)),
+    let invalid = hp_error("The host-proxy generation at ${path} is invalid.")
+    let bytes = match try std.sys.Fs.read_regular_bounded_nofollow(path, 32) {
+        .Ok(bytes) => bytes,
+        .Err(std.sys.IoError { kind: .NotFound, .. }) => return .Ok(.None),
+        .Err(_) => return .Err(invalid),
     }
-    match value {
-        .None => .Ok(Option.None),
-        .Some(text) => {
-            if !is_lower_hex_32(text) {
-                return .Err(hp_error("The host-proxy generation at ${path} is invalid."))
-            }
-            .Ok(Option.Some(text))
-        },
-    }
+    let text = bytes.to_str() ?? return .Err(invalid)
+    if !is_lower_hex_32(text) { return .Err(invalid) }
+    .Ok(.Some(text))
 }
 
 /// Creates the private run directory and its container-facing directory, keeping an existing generation.
@@ -131,7 +121,7 @@ pub fn ensure_host_proxy_container_directory(run_dir: str) -> Result<ContainerDi
                 .Ok(fd) => {
                     let raw = std.os.into_raw(fd)
                     let ok = match try std.os.write_raw_all(raw, generated.clone()) {
-                        .Ok(_) => true,
+                        .Ok(_) => std.os.target() is .Windows || (try std.os.fchmod(raw, 0o444)).is_ok(),
                         .Err(_) => false,
                     }
                     std.os.close_quiet(std.os.from_raw(raw))
@@ -169,7 +159,7 @@ pub fn write_host_proxy_credentials(run_dir: str, credentials: SessionCredential
     }
     let body = "{\"version\":1,\"app\":${json_quote(credentials.app)},\"session\":${json_quote(credentials.session)},\"token\":${json_quote(credentials.token)}}"
     let path = "${dir.directory}/${HOST_PROXY_CREDENTIALS_NAME}"
-    match atomic_replace(path, body, CREDENTIALS_MODE) {
+    match write_atomic_bytes(path, std.bytes.of_str(body).view_of(), CREDENTIALS_MODE) {
         .Ok(_) => .Ok(()),
         .Err(e) => match e { RouteError.Io { message } => .Err(hp_error(message)), _ => .Err(hp_error("Unable to write host-proxy credentials.")) },
     }
@@ -296,7 +286,6 @@ pub service HostProxyExecutor {
     fn run_lando(request: RunLandoRequest) -> RunLandoResult;
     fn open_url(url: str, allowed: Vec<str>) -> OpenResult;
     fn open_path(container_root: str, host_root: str, path: str) -> OpenResult;
-    fn configure(body: str) -> bool;
 }
 
 pub struct HostProxyFailure {

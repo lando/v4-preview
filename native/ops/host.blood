@@ -39,10 +39,23 @@ fn require_supported_host(command: str, mutates: bool) needs { std.sys.Env, std.
     if !mutates { return }
     let state.Json.Obj(fields) = sources.tree else { return }
     for field in fields {
+        if field.key == "router" && published_ports_only(field.value) { continue }
         if !one_of(INERT_SETTINGS, field.key) {
             fail .NotPorted { command: command.clone(), feature: "The global setting ${field.key}" }
         }
     }
+}
+
+// Global activation owns port acquisition. User apps use the router's actual
+// advertised ports (which can differ from the configured preferences).
+fn published_ports_only(value: state.Json) -> bool {
+    let .Obj(fields) = value else { return false }
+    for field in fields {
+        if field.key != "httpPort" && field.key != "httpsPort" { return false }
+        let port = field.value.as_u64() ?? return false
+        if port == 0 || port > 65535 { return false }
+    }
+    true
 }
 
 fn one_of(items: [str], wanted: str) -> bool {

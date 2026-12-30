@@ -3,7 +3,7 @@ namespace lando
 const CAPTURE_LIMIT: u64 = 32768
 
 priv fn current_selection() -> (sdk.PluginRoots, sdk.Plugins)
-    needs { ProjectReader, InstalledRegistry, std.sys.Fs, std.sys.Env, sdk.PluginStore } fails { sdk.PluginError } {
+    needs { ProjectReader, InstalledRegistry, std.sys.Fs, std.sys.Env, state.StateHost, sdk.PluginStore } fails { sdk.PluginError } {
     let roots = project_roots(plugin_roots()?)?
     let plugins = selected_plugins(roots, .Project)?
     if plugins.list().len() != roots.selected.len() { fail .Untrusted }
@@ -43,7 +43,7 @@ priv fn service_redactor(record: plan.AppliedAppPlan) -> ui.Redactor fails { sdk
 }
 
 priv fn authorize_service(record: plan.AppliedAppPlan, action: sdk.ServiceAction) -> ui.Redactor
-    needs { ProjectReader, InstalledRegistry, std.sys.Fs, std.sys.Env, sdk.PluginStore, PluginBudget } fails { sdk.PluginError } {
+    needs { ProjectReader, InstalledRegistry, std.sys.Fs, std.sys.Env, state.StateHost, sdk.PluginStore, PluginBudget } fails { sdk.PluginError } {
     let (roots, plugins) = current_selection()?
     if roots.project != record.root || record.extensions.lookup("@lando/sdk/activation") != .Some(.Str(plugins.activation_key()?)) {
         fail .ConcurrentChange
@@ -61,7 +61,7 @@ priv fn authorize_service(record: plan.AppliedAppPlan, action: sdk.ServiceAction
 
 priv fn run_locked(session: ops.AppliedSession, action: sdk.ServiceAction) -> sdk.ServiceOutput
     needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, state.StateHost, std.sys.Fs,
-        std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Unix, std.sys.Stdio }
+        std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random, engineapi.UnixConnector, std.sys.Stdio }
     fails { sdk.PluginError } {
     PluginBudget.spend(.Effect(CAPTURE_LIMIT))?
     let command = ops.AppliedCommand { service: action.exec.service.clone(), argv: action.exec.argv.clone(),
@@ -92,7 +92,7 @@ priv fn run_locked(session: ops.AppliedSession, action: sdk.ServiceAction) -> sd
 
 priv layer LockedServices(session: view ops.AppliedSession): sdk.ServiceExec
     needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, state.StateHost, std.sys.Fs,
-        std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Unix, std.sys.Stdio } {
+        std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random, engineapi.UnixConnector, std.sys.Stdio } {
     fn run(action: sdk.ServiceAction) -> sdk.ServiceOutput fails { sdk.PluginError } {
         run_locked(session, action)?
     }
@@ -100,7 +100,7 @@ priv layer LockedServices(session: view ops.AppliedSession): sdk.ServiceExec
 
 priv layer ProjectServices: sdk.ServiceExec
     needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, HostSignals, state.StateHost,
-        std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Unix, std.sys.Stdio } {
+        std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random, engineapi.UnixConnector, std.sys.Stdio } {
     fn run(action: sdk.ServiceAction) -> sdk.ServiceOutput fails { sdk.PluginError } {
         let (roots, plugins) = current_selection()?
         action.check(plugins)?
@@ -121,7 +121,7 @@ priv fn activation_failure(error: sdk.PluginError) -> ops.Failure {
 
 priv layer ProjectActivation: ops.ActivationHooks
     needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, state.StateHost, std.sys.Fs,
-        std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Unix, std.sys.Stdio } {
+        std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random, engineapi.UnixConnector, std.sys.Stdio } {
     fn before_apply(desired: plan.AppPlan) fails { ops.Failure } {
         let .Some(stamp) = desired.extensions.lookup("@lando/sdk/activation") else { return }
         PluginBudget.resume()

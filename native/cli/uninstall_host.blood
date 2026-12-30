@@ -1,0 +1,163 @@
+namespace lando
+
+struct MachineTarget { target: str = "Lando-managed provider machines", present: bool = false }
+
+fn managed_machine(paths: state.Paths) -> MachineTarget needs { std.sys.Fs } {
+    if paths.host is .Linux | .Wsl { return MachineTarget {} }
+    let path = state.setup_state_path(paths)
+    if (try install_stat(path)) is .Ok(.None) { return MachineTarget {} }
+    let unknown = MachineTarget { present: true }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1_048_576) ?? return unknown
+    let doc = std.json.Value.parse_bytes(bytes.view_of()) ?? return unknown
+    let machine = doc.get("machine") ?? return unknown
+    if (machine.get("name") ?? return unknown).as_str() != .Some("lando") { return unknown }
+    let created = (machine.get("createdByLando") ?? return unknown).as_bool() ?? return unknown
+    if created && ((machine.get("createdAt") ?? return unknown).as_str() ?? "").is_empty() { return unknown }
+    MachineTarget { target: "lando", present: true }
+}
+
+fn default_profile(env: state.Env) -> str needs { std.sys.Fs } {
+    if env.get_non_empty("LANDO_SHELL_PROFILE") is .Some(path) { return path.clone() }
+    let home = state.resolve_host_home(env)
+    let shell = std.path.file_name(env.get("SHELL") ?? "") ?? ""
+    let leaf = match shell {
+        "bash" => ".bashrc",
+        "zsh" => ".zshrc",
+        "fish" => return std.path.join(env.get_non_empty("XDG_CONFIG_HOME") ?? "$home/.config", "fish/config.fish"),
+        "ksh" | "ksh93" | "mksh" => {
+            let path = env.get("ENV") ?? ""
+            if std.path.is_abs(path) && !path.contains("$") && !path.contains("`") &&
+                !path.contains("\\") && !path.contains("~") && !path.contains("\r") && !path.contains("\n") { return path }
+            if shell == "mksh" { ".mkshrc" } else { ".kshrc" }
+        },
+        "csh" => ".cshrc",
+        "tcsh" => if std.sys.Fs.exists("$home/.tcshrc") ?? false { ".tcshrc" } else { ".cshrc" },
+        _ => ".profile",
+    }
+    std.path.join(home, leaf)
+}
+
+fn uninstall_shell(host: state.Host, env: state.Env, profiles: Vec<InstalledProfile>) -> UninstallStep needs { std.sys.Fs } {
+    if host is .Win32 {
+        return UninstallStep { id: "shell-entries", label: "shell entries", target: "PowerShell profiles",
+            destructive: false, status: "manual",
+            detail: "Windows setup does not edit PowerShell profiles. Review any Lando shellenv lines you added manually." }
+    }
+    let targets: Vec<str> = [default_profile(env)]
+    for profile in profiles {
+        if !targets.contains(profile.path) { targets.push(profile.path.clone()) }
+    }
+    let details = Vec.new<str>()
+    let status = "skipped"
+    for path in targets {
+        if (try install_stat(path)) is .Ok(.None) {
+            details.push("No shell profile with a Lando shellenv block is present.")
+            continue
+        }
+        let text: Option<str> = try {
+            let raw = std.sys.Fs.read_regular_bounded(path, 1_048_576)?
+            raw.to_str()?
+        }
+        let .Some(content) = text else {
+            status = "manual"
+            details.push("Could not read the shell profile. Review it and remove this installation's shellenv block by hand.")
+            continue
+        }
+        let lines = std.text.lines(content)
+        if lines.contains("# >>> LANDO4 shellenv >>>") || lines.contains("# <<< LANDO4 shellenv <<<") {
+            status = "manual"
+            details.push("Strip the delimited Lando shellenv block from the shell profile.")
+        } else { details.push("No delimited Lando shellenv block is present in the shell profile.") }
+    }
+    UninstallStep { id: "shell-entries", label: "shell entries", target: std.text.join(targets, ", "),
+        destructive: false, status, detail: std.text.join(details, " ") }
+}
+
+fn ca_directory(host: state.Host, env: state.Env) -> Option<str> {
+    if env.get_non_empty("CAROOT") is .Some(path) { return .Some(path.clone()) }
+    if host is .Win32 {
+        let base = env.get_non_empty("LOCALAPPDATA") ?? env.get_non_empty("LocalAppData") ?? return .None
+        return .Some(std.path.join(base, "mkcert"))
+    }
+    if env.get_non_empty("XDG_DATA_HOME") is .Some(base) { return .Some(std.path.join(base, "mkcert")) }
+    let home = env.get_non_empty("HOME") ?? return .None
+    .Some(std.path.join(home, if host is .Darwin { "Library/Application Support/mkcert" } else { ".local/share/mkcert" }))
+}
+
+struct TrustIdentity { sha256: str, thumbprint: str }
+
+fn ca_fingerprint(pem: str) -> Option<TrustIdentity> needs { fetch.Native } {
+    let inspected = provide { fetch.CertificateCrypto.Live } { try fetch.CertificateCrypto.inspect(pem) }
+    if inspected.is_err() { return .None }
+    let begin = "-----BEGIN CERTIFICATE-----"
+    let start = (std.text.find(pem, begin) ?? return .None) + begin.len()
+    let end = std.text.find_from(pem, "-----END CERTIFICATE-----", start) ?? return .None
+    let body = std.text.join(std.text.split_whitespace(pem[start..end]), "")
+    let der = std.enc.base64_decode_vec(body, .Standard) ?? return .None
+    let hex = std.enc.hex_str(std.crypto.sha256(der.view_of())).upper()
+    let pairs = Vec.new<str>()
+    for i in 0..32u64 { pairs.push(hex[i*2..i*2+2].clone()) }
+    // Windows uses a SHA-1 thumbprint as the store lookup key, not a trust decision.
+    let legacy = fetch.checksum(.LegacySha1, der.view_of()) ?? return .None
+    .Some(TrustIdentity { sha256: std.text.join(pairs, ":"), thumbprint: std.enc.hex_str(legacy.view_of()).upper() })
+}
+
+fn trust_guidance(host: state.Host, identity: TrustIdentity) -> str needs { std.sys.Fs, fetch.Native } {
+    let thumb = identity.thumbprint
+    if host is .Win32 {
+        return "Run `certutil -user -delstore Root $thumb`. If the CA was added for all users, also run `certutil -delstore Root $thumb` from an elevated prompt."
+    }
+    if host is .Darwin { return "Review the system keychain for certificate $thumb." }
+    let commands = Vec.new<str>()
+    for store in [
+        ("/etc/pki/ca-trust/source/anchors", ".pem", "/usr/bin/update-ca-trust extract"),
+        ("/usr/local/share/ca-certificates", ".crt", "/usr/sbin/update-ca-certificates"),
+        ("/etc/ca-certificates/trust-source/anchors", ".crt", "/usr/bin/trust extract-compat"),
+        ("/usr/share/pki/trust/anchors", ".pem", "/usr/sbin/update-ca-certificates"),
+    ] {
+        let entries = std.sys.Fs.list(store.0) ?? continue
+        for entry in entries {
+            let stem = std.text.strip_suffix(entry.name, store.1) ?? continue
+            if stem != "lando-local-ca" {
+                let serial = std.text.strip_prefix(stem, "mkcert_development_CA_") ?? continue
+                if serial.is_empty() || !std.text.is_ascii(serial) { continue }
+                let digits = for b in std.bytes.of_str(serial) {
+                    if b < 48 || b > 57 { break false }
+                } else { true }
+                if !digits { continue }
+            }
+            let path = std.path.join(store.0, entry.name)
+            let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 1_048_576) ?? continue
+            let other = ca_fingerprint(raw.to_str() ?? continue) ?? continue
+            if other.sha256 == identity.sha256 { commands.push("Run `sudo rm -f $path && sudo ${store.2}`.") }
+        }
+    }
+    if commands.is_empty() { commands.push("No anchor file for this CA is in the system trust store.") }
+    if host is .Wsl || (std.sys.Fs.exists("/proc/sys/fs/binfmt_misc/WSLInterop") ?? false) {
+        commands.push("On the Windows side, run `certutil.exe -user -delstore Root $thumb`; if the CA was added for all users, also run `certutil.exe -delstore Root $thumb` from an elevated prompt.")
+    }
+    std.text.join(commands, " ")
+}
+
+fn uninstall_ca(host: state.Host, env: state.Env) -> UninstallStep needs { std.sys.Fs, fetch.Native } {
+    let step = UninstallStep { id: "local-ca:trust", label: "local CA trust", target: "mkcert CAROOT",
+        destructive: false, detail: "mkcert has no CA directory here." }
+    let ca = ca_directory(host, env) ?? return step
+    step.target = ca.clone()
+    let path = std.path.join(ca, "rootCA.pem")
+    if (try install_stat(path)) is .Ok(.None) {
+        step.detail = "No local CA in $ca."
+        return step
+    }
+    step.status = "manual"
+    let finish = "Then delete $ca, which holds the CA's private key, unless another tool uses it."
+    step.detail = "Lando could not read $path. Remove the local CA from your trust stores with your OS tools, then delete $ca unless another tool uses it."
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 1_048_576) ?? return step
+    let pem = raw.to_str() ?? return step
+    let .Some(identity) = ca_fingerprint(pem) else {
+        step.detail = "$path is not a readable certificate, so Lando cannot name its trust entries. Remove it from your trust stores with your OS tools. $finish"
+        return step
+    }
+    step.detail = "Lando leaves this local CA (SHA-256 ${identity.sha256}) trusted because every Lando installation on this machine and mkcert itself share it. After uninstalling every Lando installation, remove it from the trust stores Lando knows about with your OS tools: ${trust_guidance(host, identity)} $finish"
+    step
+}

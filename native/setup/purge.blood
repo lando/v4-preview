@@ -1,0 +1,50 @@
+namespace setup
+
+pub fn purge_setup_matches(paths: state.Paths) -> bool needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(state.setup_state_path(paths), 1_048_576) ?? return false
+    let doc = std.json.Value.parse_bytes(raw.view_of()) ?? return false
+    doc.get_view("machine").is_none() &&
+        (doc.get("socketPath") ?? return false).as_str() == .Some(paths.provider_socket_path.clone()) &&
+        (doc.get("runtimeBinDir") ?? return false).as_str() == .Some(paths.runtime_bin_dir.clone())
+}
+
+// A purge cannot adopt a service or trust the launch record's runtime base.
+// Require the recorded process, managed argv and independently derived path.
+pub fn purge_private_dir(paths: state.Paths, live: bool) -> Option<str>
+    needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    let .Ok(uid) = current_uid() else { return .None }
+    let private = match resolve_runtime_base(paths) {
+        .Ok(pair) => pair.1.clone(),
+        .Err(_) => if live { return .None } else { "" },
+    }
+    if live {
+        let pid = recorded_pid(paths) ?? return .None
+        let version = installed_runtime_version(paths) ?? return .None
+        if !podman_entrypoint_ready(paths) ||
+            !runtime_is_owned(paths, pid, private, uid, host_value("PATH"), version) ||
+            private_dir_from_launch_record(paths) != .Some(private.clone()) { return .None }
+    } else if !find_owned_pids(paths, private, uid).is_empty() { return .None }
+    .Some(private)
+}
+
+// Recheck the approved inventory under the launch lock, then hold it across
+// the same shutdown as poweroff and the removal of the quiescent runtime.
+pub fn purge_runtime(paths: state.Paths, live: bool, check: () -> bool, retire: () -> bool)
+    -> Result<(), Failure>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, engineapi.UnixConnector, std.sys.Net,
+        std.sys.Poll, std.os.Libc, state.StateHost } {
+    if !(paths.host is .Linux) { return .Err(.ShutdownInventory) }
+    match state.with_provider_launch_lock(paths, { =>
+        let approved = if live && check() {
+            match shutdown_locked(paths) {
+                .Ok(result) => result.state == "stopped" && result.quiescent && result.warning.is_none(),
+                .Err(_) => false,
+            }
+        } else { !live }
+        approved && retire()
+    }) {
+        .Ok(true) => .Ok(()),
+        .Ok(false) => .Err(.ShutdownInventory),
+        .Err(error) => .Err(lock_failure(error)),
+    }
+}

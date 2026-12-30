@@ -126,6 +126,7 @@ uint64_t lando_plugin_read(const uint8_t *root, size_t len, uint64_t kind,
 
 // No archive member is ever opened on disk. A directory returns the two
 // fixed-name files in one observation, with the manifest length in the high word.
+// UINT32_MAX there marks diagnostic-only package.json, never executable input.
 uint64_t lando_plugin_capture(const uint8_t *source, size_t len, uint64_t directory_only,
                               uint8_t *out, size_t cap) {
 #ifdef LANDO_HANDLES
@@ -143,6 +144,11 @@ uint64_t lando_plugin_capture(const uint8_t *source, size_t len, uint64_t direct
     } else {
         if (root.st_uid != geteuid() || (root.st_mode & 022)) goto done;
         size_t m = plugin_read(fd, "plugin.json", out, cap, PLUGIN_FILE, PACKAGE_FILE, &manifest);
+        if (m == 1) {
+            struct stat metadata;
+            size_t n = plugin_read(fd, "package.json", out, cap, PLUGIN_FILE, PACKAGE_FILE, &metadata);
+            if (n > 1) result = ((uint64_t)UINT32_MAX << 32) | (n - 1);
+        }
         if (m < 2) goto done;
         size_t n = plugin_read(fd, "index.js", out + m - 1, cap - m + 1, PLUGIN_FILE, PACKAGE_FILE, &entry);
         if (!n || !plugin_matches(fd, "plugin.json", &manifest) ||

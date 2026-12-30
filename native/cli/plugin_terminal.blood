@@ -1,7 +1,7 @@
 namespace lando
 
 priv fn terminal_frames(activation: str, event: sdk.CommandTerminal) -> Vec<str>
-    needs { ProjectReader, InstalledRegistry, sdk.PluginStore, sdk.PluginWorker, std.sys.Fs, std.sys.Env }
+    needs { ProjectReader, InstalledRegistry, sdk.PluginStore, sdk.PluginWorker, std.sys.Fs, std.sys.Env, state.StateHost }
     fails { sdk.PluginError } {
     let (_, plugins) = current_selection()?
     if activation != plugins.activation_key()? { fail .ConcurrentChange }

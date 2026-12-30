@@ -12,7 +12,7 @@ pub struct AppliedSession {
 }
 
 pub fn with_applied(request: Request, use: (AppliedSession) -> ())
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, state.StateHost }
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost }
     fails { Failure } {
     require_supported_host("app:exec", false)?
     let paths = installation()?
@@ -41,7 +41,7 @@ pub struct AppliedCommand {
 pub fn AppliedSession.execute(session: AppliedSession, command: AppliedCommand,
     authorized: (plan.AppliedAppPlan) -> bool, emit: (str, [u8]) -> bool) -> i64
     needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Net, std.sys.Poll,
-        std.sys.Unix, std.sys.Stdio, state.StateHost } fails { Failure } {
+        engineapi.UnixConnector, std.sys.Stdio, state.StateHost } fails { Failure } {
     let refused = Failure.Tooling { message: "This action does not match an approved running service.",
         remediation: "Check the applied app and the action approval." }
     let record = match try provider_runtime.read_applied_plan(session.lock.installation(), PROVIDER_ID, session.lock.app.id) {

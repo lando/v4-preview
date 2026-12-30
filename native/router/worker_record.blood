@@ -1,0 +1,157 @@
+namespace router
+
+@derive(Copy)
+pub enum WorkerCleanup { Stop, Retire }
+
+@derive(Eq, Show)
+pub enum WorkerError { Overlay(overlays.Error), UnsafeState, Lock, Launch, Identity, Shutdown, Delivery }
+
+struct WorkerSite {
+    priv app: state.AppRef
+    priv data: str
+    priv feature: overlays.Feature
+}
+
+fn WorkerSite.kind(site: WorkerSite) -> str {
+    match site.feature { .Ssh => "ssh", .Gpg => "gpg", .Proxy => "proxy" }
+}
+
+fn WorkerSite.directory(site: WorkerSite) -> str {
+    let run = host_proxy_run_dir(site.data, site.app.id, site.app.root)
+    if site.feature == .Proxy { run } else { "$run-${site.kind()}-agent" }
+}
+
+fn WorkerSite.socket_name(site: WorkerSite) -> str {
+    match site.feature { .Ssh => "agent.sock", .Gpg => "S.gpg-agent", .Proxy => HOST_PROXY_SOCKET_NAME }
+}
+
+fn WorkerSite.bound(site: WorkerSite) -> str {
+    if site.feature == .Proxy { host_proxy_container_directory(site.directory()) } else { "${site.directory()}/socket" }
+}
+
+fn WorkerSite.endpoint(site: WorkerSite) -> str { "${site.bound()}/${site.socket_name()}" }
+
+fn WorkerSite.claim(site: WorkerSite) -> state.LockHandle
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { WorkerError } {
+    let label = if site.feature == .Proxy { "host-proxy-worker" } else { "agent-relay-worker" }
+    let key = "$label-${sha256_hex(std.path.normalize(site.directory()))}"
+    let owner = state.LockOwner {
+        token: "$label-${std.sys.Process.pid()}-${std.sys.Clock.wall().ns}", resource: label.clone(), command: label, app: site.app.id.clone(),
+    }
+    let .Ok(lock) = state.lock_acquire_simple(.Sentinel { path: "${site.data}/operation-locks/$key.lck" }, owner,
+        state.LockOptions { wait: .Operation }) else { fail .Lock }
+    lock
+}
+
+@derive(std.Json)
+struct WorkerMount {
+    container: str
+    host: str
+}
+
+fn proxy_mount(app: plan.AppPlanBase) -> WorkerMount {
+    for service in app.services.values_view() {
+        if !overlays.eligible(service, .Proxy) { continue }
+        for mount in service.mounts {
+            if mount is .Bind(bind) && bind.role is .Some(.App) {
+                return WorkerMount { container: bind.target.clone(), host: bind.source.clone() }
+            }
+        }
+    }
+    WorkerMount { container: "/app", host: app.root.clone() }
+}
+
+// Private control data never crosses the plan boundary, including in a failure.
+@derive(std.Json)
+priv struct WorkerInput {
+    priv app: str
+    priv root: str
+    priv provider: str
+    priv data: str
+    priv kind: str
+    priv upstream: str
+    priv digest: str
+    priv session: str
+    priv control: str
+    priv token: str
+    priv mount: Option<WorkerMount> = .None
+}
+
+struct WorkerRecord {
+    priv input: WorkerInput
+    priv pid: u64
+    priv port: u16
+}
+
+fn WorkerRecord.identity(record: WorkerRecord) -> str {
+    let w = record.input
+    let common = "\"appId\":${json_quote(w.app)},\"appRoot\":${json_quote(w.root)},\"sessionId\":${json_quote(w.session)},\"configDigest\":${json_quote(w.digest)},\"pid\":${record.pid}"
+    if w.kind == "proxy" {
+        return "{$common,\"protocolVersion\":4,\"providerId\":${json_quote(w.provider)},\"transport\":\"unix-socket\",\"bridge\":\"none\"}"
+    }
+    "{$common,\"protocolVersion\":2,\"kind\":${json_quote(w.kind)}}"
+}
+
+fn WorkerRecord.encode(record: WorkerRecord, site: WorkerSite) -> str needs { std.sys.Clock } {
+    let w = record.input
+    let identity = record.identity()
+    let body = "${identity[..identity.len() - 1]},\"controlToken\":${json_quote(w.control)}"
+    if site.feature == .Proxy {
+        let shim = "${site.directory()}/lando"
+        let started = std.time.format_rfc3339(std.sys.Clock.wall())
+        return "$body,\"socketPath\":${json_quote(site.endpoint())},\"token\":${json_quote(w.token)},\"shimPath\":${json_quote(shim)},\"startedAt\":${json_quote(started)}}"
+    }
+    "$body,\"providerId\":${json_quote(w.provider)},\"controlPort\":${record.port},\"socketName\":${json_quote(site.socket_name())},\"mount\":{\"_tag\":\"bind-directory\",\"directory\":${json_quote(site.bound())}}}"
+}
+
+fn read_worker_json(directory: str) -> Option<std.json.Value>
+    needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
+    let path = "$directory/worker.json"
+    let stat = match try std.sys.Fs.lstat(path) {
+        .Err(std.sys.IoError { kind: .NotFound, .. }) => return .None,
+        .Err(_) => fail .UnsafeState,
+        .Ok(value) => value,
+    }
+    if stat.nlink != 1 || owned_mode(path) != .Some(0x8000 | 0o600) { fail .UnsafeState }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 65536) ?? fail .UnsafeState
+    .Some(std.json.Value.parse(bytes.to_str() ?? fail .UnsafeState) ?? fail .UnsafeState)
+}
+
+fn WorkerSite.read_record(site: WorkerSite) -> Option<WorkerRecord>
+    needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
+    let obj = read_worker_json(site.directory())? ?? return .None
+    let pid = (obj.get_view("pid") ?? fail .UnsafeState).as_u64() ?? fail .UnsafeState
+    let version = (obj.get_view("protocolVersion") ?? fail .UnsafeState).as_u64() ?? fail .UnsafeState
+    if pid < 2 || pid > 2147483647 || json_string(obj, "appId") != .Some(site.app.id.clone()) ||
+        json_string(obj, "appRoot") != .Some(site.app.root.clone()) { fail .Identity }
+    let port = 0u16
+    let token = ""
+    if site.feature == .Proxy {
+        if version != 4 || json_string(obj, "transport") != .Some("unix-socket") ||
+            json_string(obj, "socketPath") != .Some(site.endpoint()) ||
+            json_string(obj, "shimPath") != .Some("${site.directory()}/lando") { fail .Identity }
+        token = json_string(obj, "token") ?? fail .UnsafeState
+        if token.is_empty() { fail .UnsafeState }
+    } else {
+        let mount = obj.get_view("mount") ?? fail .UnsafeState
+        if version != 2 || json_string(obj, "kind") != .Some(site.kind()) ||
+            json_string(obj, "socketName") != .Some(site.socket_name()) ||
+            json_string(mount, "_tag") != .Some("bind-directory") ||
+            json_string(mount, "directory") != .Some(site.bound()) { fail .Identity }
+        let number = (obj.get_view("controlPort") ?? fail .UnsafeState).as_u64() ?? fail .UnsafeState
+        if number == 0 || number > 65535 { fail .UnsafeState }
+        port = number.to_u16()
+    }
+    let input = WorkerInput {
+        app: site.app.id.clone(), root: site.app.root.clone(), kind: site.kind(), data: site.data.clone(), upstream: "",
+        provider: json_string(obj, "providerId") ?? fail .UnsafeState,
+        digest: json_string(obj, "configDigest") ?? fail .UnsafeState,
+        session: json_string(obj, "sessionId") ?? fail .UnsafeState,
+        control: json_string(obj, "controlToken") ?? fail .UnsafeState, token,
+    }
+    for value in [input.control.clone(), input.session.clone(), input.app.clone(), input.token.clone()] {
+        if value.contains("\r") || value.contains("\n") { fail .UnsafeState }
+    }
+    if input.control.is_empty() || input.session.is_empty() || input.digest.is_empty() { fail .UnsafeState }
+    .Some(WorkerRecord { input, pid, port })
+}

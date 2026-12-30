@@ -4,7 +4,7 @@ namespace provider_runtime
 /// name. The managed installation and its read-only helper must still match.
 pub fn open_verified_exec(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAppliedTarget,
     name: str, spec: ExecSpec, token: CancelToken) -> ExecStream
-    needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    needs { std.sys.Fs, std.sys.Net, engineapi.UnixConnector, std.sys.Poll, std.sys.Clock } fails { Failure } {
     let client = engine_client(engine, token)?
     let paths = locked.installation()
     if client.managed.is_none() || engine.identity.endpoint != paths.provider_socket_path { fail managed_refused() }

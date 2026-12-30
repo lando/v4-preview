@@ -57,7 +57,7 @@ priv fn selection_graph(desired: plan.AppPlan) -> planner.Plan fails { sdk.Plugi
 
 priv fn project_operation(inv: Invocation) -> Option<support.Response>
     needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport,
-        ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+        ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } {
     if inv.help || inv.version || inv.format != "json" || !inv.error.is_empty() { return .None }
     let id = canonical(inv.command)
     let info = id == "app:info"

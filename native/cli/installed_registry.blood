@@ -7,7 +7,7 @@ extern service InstalledRegistry {
     fn capture(path: [u8], directory_only: u64, mut bytes: [u8]) -> u64 = "lando_plugin_capture"
 }
 
-priv layer ProjectFiles(roots: view sdk.PluginRoots, grants: view Vec<str>): sdk.ResolverFiles needs { ProjectReader, InstalledRegistry, PluginBudget, std.sys.Fs, std.sys.Env, sdk.PluginStore } {
+priv layer ProjectFiles(roots: view sdk.PluginRoots, grants: view Vec<str>): sdk.ResolverFiles needs { ProjectReader, InstalledRegistry, PluginBudget, std.sys.Fs, std.sys.Env, state.StateHost, sdk.PluginStore } {
     fn read(owner: sdk.RequestOwner, file: sdk.ProjectRead) -> Option<sdk.ResolverFile> fails { sdk.PluginError } {
         if !grants.contains("${owner.command}:${file.path}") { fail .Capability }
         recheck_owner(owner)?
@@ -31,7 +31,7 @@ priv fn resolver_host() -> sdk.ResolverHost needs { InstalledRegistry } fails { 
         uid: "$uid", gid: "$gid" }
 }
 
-priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.ServiceExec, std.sys.Fs, std.sys.Env, sdk.PluginStore } {
+priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.ServiceExec, std.sys.Fs, std.sys.Env, state.StateHost, sdk.PluginStore } {
     fn perform(owner: sdk.RequestOwner, request: sdk.DeclaredRequest) -> std.json.Value fails { sdk.PluginError } {
         recheck_owner(owner)?
         owner.require_effect("command", request)?
@@ -57,7 +57,7 @@ priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { 
 }
 
 fn desired_project(roots: sdk.PluginRoots, loaded: landofile.LoadScoped, grants: Vec<str>) -> sdk_planning.Project
-    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginWorker, sdk.PluginStore, std.sys.Clock, std.sys.Fs, std.sys.Env } fails { sdk.PluginError } {
+    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginWorker, sdk.PluginStore, std.sys.Clock, std.sys.Fs, std.sys.Env, state.StateHost } fails { sdk.PluginError } {
     let source = loaded.clone()
     source.document = plugin_document(roots)?
     let plugins = selected_plugins(roots, .Project)?
@@ -70,7 +70,7 @@ fn desired_project(roots: sdk.PluginRoots, loaded: landofile.LoadScoped, grants:
     let host = resolver_host()?
     let config = planner.PlanConfig {
         data_root: std.path.parent(roots.user) ?? fail .Scope, resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()),
-        files: provide { ProjectSources(roots.project.clone()) } { ops.project_files(roots.project, document) },
+        files: provide { ProjectSources(roots.project.clone(), "") } { ops.project_files(roots.project, document) },
     }
     let result = provide { ProjectFiles(roots, grants) } {
         sdk_planning.plan_project(plugins, source, host, move config) catch {
@@ -148,8 +148,16 @@ layer PluginStorage: sdk.PluginStore needs { ProjectReader, InstalledRegistry, s
         buf.to_str_range(0, n - 1) ?? fail .Storage
     }
 
-    fn replace(root: str, before: str, after: str) fails { sdk.PluginError } {
-        match InstalledRegistry.replace(root, before, after) {
+    fn replace_revoked(plugin: sdk.PluginRegistration, before: str, after: str) fails { sdk.PluginError } {
+        let status = 0u64
+        match trust.publish_revoked(consent_paths()?, consent_identity(plugin)?, { =>
+            status = InstalledRegistry.replace(plugin.root, before, after)
+        }) {
+            .Ok(_) => {},
+            .Err(.ChangedPlugin) => fail .ConcurrentChange,
+            .Err(_) => fail .Storage,
+        }
+        match status {
             1 => (),
             2 => fail .ConcurrentChange,
             _ => fail .Storage,
@@ -166,7 +174,9 @@ layer PluginStorage: sdk.PluginStore needs { ProjectReader, InstalledRegistry, s
         }
         let manifest = frame >> 32
         let size = frame & 4294967295
-        if frame == 0 || size > buf.len() || manifest > size { fail .Storage }
+        if frame == 0 || size > buf.len() { fail .Storage }
+        if manifest == 4294967295 { fail sdk.missing_manifest(buf.to_str_range(0, size) ?? fail .Manifest) }
+        if manifest > size { fail .Storage }
         if manifest == 0 { return sdk.archive_files(buf.view_of()[..size])? }
         sdk.PluginFiles {
             manifest: buf.to_str_range(0, manifest) ?? fail .Manifest,
@@ -181,11 +191,11 @@ extern service SdkEvaluator {
     fn execute(source: [u8], input: [u8], mut out: [u8]) -> u64 = "lando_sdk_evaluate_v1"
 }
 
-priv fn recheck_owner(owner: sdk.RequestOwner) needs { ProjectReader, InstalledRegistry, std.sys.Env, std.sys.Fs, sdk.PluginStore } fails { sdk.PluginError } {
+priv fn recheck_owner(owner: sdk.RequestOwner) needs { ProjectReader, InstalledRegistry, std.sys.Env, std.sys.Fs, state.StateHost, sdk.PluginStore } fails { sdk.PluginError } {
     selected_plugins(project_roots(plugin_roots()?)?, .Project)?.recheck(owner)?
 }
 
-layer SupervisedWorker: sdk.PluginWorker needs { SdkEvaluator, ProjectReader, InstalledRegistry, PluginBudget, std.sys.Fs, std.sys.Env, sdk.PluginStore } {
+layer SupervisedWorker: sdk.PluginWorker needs { SdkEvaluator, ProjectReader, InstalledRegistry, PluginBudget, std.sys.Fs, std.sys.Env, state.StateHost, sdk.PluginStore } {
     fn execute(owner: sdk.RequestOwner, source: str, input: str) -> str fails { sdk.PluginError } {
         if owner.installed() { recheck_owner(owner)? }
         if SdkEvaluator.available() != 1 { fail .Engine }
@@ -234,7 +244,7 @@ priv fn selected_plugins(roots: sdk.PluginRoots, mode: sdk.PluginDiscovery) -> s
 }
 
 fn installed_first_word(args: Vec<str>) -> Option<str>
-    needs { sdk.PluginStore, std.sys.Env, std.sys.Fs, ProjectReader, InstalledRegistry } {
+    needs { sdk.PluginStore, std.sys.Env, std.sys.Fs, ProjectReader, InstalledRegistry, state.StateHost } {
     let shells: Vec<str> = ["bash", "zsh", "fish", "powershell"]
     if args.len() < 5 || args[1] != "1" || args[3] != "1" || !shells.contains(args[2]) { return .None }
     let .Ok(base) = try plugin_roots() else { return .None }

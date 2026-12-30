@@ -1,0 +1,145 @@
+namespace lando
+
+priv fn remove_purge_items(files: PurgeFiles, step: str, data: str) needs { std.os.Libc } fails { PurgeRefusal } {
+    for item in files.items {
+        if item.step != step || item.path == data { continue }
+        if !purge_unlink(item) {
+            fail purge_block(step, "An inspected entry changed or could not be removed at ${item.path}. Check the installation and retry.")
+        }
+    }
+}
+
+// The first Podman inventory can create overlay bookkeeping. Check additions
+// under the launch lock before shutdown and again before unlinking anything.
+priv fn checked_runtime(paths: state.Paths, files: PurgeFiles, stopped: bool) -> PurgeFiles
+    needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { PurgeRefusal } {
+    let error = purge_block("runtime-service", "The managed runtime changed during inspection. Check its state and retry.")
+    let private = setup.purge_private_dir(paths, !stopped) ?? fail error
+    if files.live && private != files.private_dir { fail error }
+    if !files.live && !private.is_empty() && purge_path_status(private) != "skipped" { fail error }
+    let current = PurgeFiles { private_dir: files.private_dir.clone() }
+    let targets: Vec<str> = [paths.runtime_dir.clone()]
+    if files.live { targets.push(private.clone()) }
+    purge_mounts(targets)?
+    for target in targets { collect_purge(paths, target, mut current)? }
+    if current.live != !stopped || current.storage != files.storage { fail error }
+    let originals = Map.new<str, std.sys.Stat>()
+    for item in files.items { originals.insert(item.path.clone(), item.info) }
+    let bookkeeping: Vec<str> = [
+        "${files.private_dir}/crun",
+        "${paths.runtime_storage_dir}/overlay-layers", "${paths.runtime_storage_dir}/overlay-layers/layers.lock",
+        "${paths.runtime_run_dir}/overlay-layers", "${paths.runtime_run_dir}/overlay-layers/mountpoints.lock",
+    ]
+    for item in current.items {
+        if originals.lookup(item.path) is .Some(old) {
+            if old.dev != item.info.dev || old.inode != item.info.inode || old.kind != item.info.kind { fail error }
+            if old.kind != .Dir && old.changed.ns != item.info.changed.ns &&
+                !(files.live && (item.path == "${paths.runtime_run_dir}/service.log" ||
+                    item.path == "${paths.runtime_storage_dir}/storage.lock" ||
+                    item.path == "${paths.runtime_storage_dir}/db.sql" || item.step == "private")) { fail error }
+        } else if !files.live || !bookkeeping.contains(item.path) { fail error }
+    }
+    current
+}
+
+priv fn purge_runtime(paths: state.Paths, mut files: PurgeFiles)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, engineapi.UnixConnector, std.sys.Net,
+        std.sys.Poll, std.os.Libc, state.StateHost, HostSignals } fails { PurgeRefusal } {
+    let blocked = purge_block("runtime-service", "Could not safely stop and retire the managed runtime. Check its state and retry.")
+    let .Ok(_) = setup.purge_runtime(paths, files.live,
+        { => setup.purge_private_dir(paths, true) == .Some(files.private_dir.clone()) &&
+            purge_inventory(paths) == files.inventory && (try checked_runtime(paths, files, false)).is_ok() },
+        { =>
+            let .Ok(current) = try checked_runtime(paths, files, true) else { return false }
+            (try remove_purge_items(current, "runtime-service", paths.roots.user_data_root)).is_ok() &&
+                (try remove_purge_items(current, "private", paths.roots.user_data_root)).is_ok()
+        }) else { fail blocked }
+    let base = state.setup_plugin_state_dir(paths)
+    if files.live {
+        // Shutdown commits a stopped receipt by atomic replacement.
+        for i in 0..files.items.len() {
+            if files.items[i].path == "$base/runtime-shutdown.json" {
+                let info = std.sys.Fs.lstat(files.items[i].path) ?? fail blocked
+                if info.kind != .File || info.nlink != 1 || (info.mode & 0o077) != 0 { fail blocked }
+                files.items[i].info = info
+            }
+        }
+    }
+    // A partial setup may not yet have the launch sentinel's parent directories.
+    for dir in ["$base/locks", base.clone(), "${paths.roots.user_data_root}/plugin-state/@lando", "${paths.roots.user_data_root}/plugin-state"] {
+        let existed = for item in files.items { if item.path == dir { break true } } else { false }
+        if existed { break }
+        let info = std.sys.Fs.lstat(dir) ?? fail blocked
+        if info.kind != .Dir || !purge_unlink(PurgeItem { path: dir.clone(), info, step: "runtime-service" }) { fail blocked }
+    }
+}
+
+fn execute_purge(paths: state.Paths, mut files: PurgeFiles, mut report: UninstallReport)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, engineapi.UnixConnector, std.sys.Net,
+        std.sys.Poll, std.os.Libc, state.StateHost, HostSignals } fails { PurgeRefusal } {
+    if files.source_lock is .Some(item) {
+        let busy = purge_block("caches", "Source acquisition is busy or the publisher lock changed. Retry after all leases end.")
+        let fd = std.sys.Fs.open(item.path, .ReadNonBlockNoFollow) ?? fail busy
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.lock(fd, .ExclusiveNonBlocking) ?? fail busy
+        let held = std.sys.Fs.stat_fd(fd) ?? fail busy
+        let named = std.sys.Fs.lstat(item.path) ?? fail busy
+        if held.inode != item.info.inode || held.dev != item.info.dev || held.changed.ns != item.info.changed.ns ||
+            named.inode != held.inode || named.dev != held.dev { fail busy }
+        let leases = "${paths.roots.user_cache_root}/sources/.leases"
+        if purge_path_status(leases) != "skipped" && !(std.sys.Fs.list(leases) ?? fail busy).is_empty() { fail busy }
+        return execute_approved(paths, mut files, mut report)?
+    }
+    execute_approved(paths, mut files, mut report)?
+}
+
+priv fn execute_approved(paths: state.Paths, mut files: PurgeFiles, mut report: UninstallReport)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, engineapi.UnixConnector, std.sys.Net,
+        std.sys.Poll, std.os.Libc, state.StateHost, HostSignals } fails { PurgeRefusal } {
+    // A publisher may have completed between inspection and lock acquisition.
+    // Directory ctime also catches new entries that were not in our snapshot.
+    for item in files.items {
+        let changed = purge_block("user-data-root", "The installation changed during inspection. Retry the purge.")
+        let current = std.sys.Fs.lstat(item.path) ?? fail changed
+        let overlay = files.live && (item.path == paths.runtime_run_dir || item.path == paths.runtime_storage_dir ||
+            item.path == files.private_dir)
+        if current.dev != item.info.dev || current.inode != item.info.inode ||
+            !overlay && current.changed.ns != item.info.changed.ns { fail changed }
+    }
+    for i in 0..report.steps.len() {
+        let step = report.steps[i]
+        if step.status != "owned" { continue }
+        if step.id == "runtime-service" {
+            purge_runtime(paths, mut files)?
+            if report.engines is .Some(observed) {
+                let engines = observed.clone()
+                for j in 0..engines.len() {
+                    if engines[j].scope == "private-storage" { engines[j].result = .Some(PurgeReset {}) }
+                }
+                report.engines = .Some(engines)
+            }
+        } else {
+            remove_purge_items(files, step.id, paths.roots.user_data_root)?
+        }
+        report.steps[i].outcome = .Some("completed")
+    }
+}
+
+fn finish_purge(paths: state.Paths, files: PurgeFiles, mut report: UninstallReport)
+    needs { std.sys.Fs, std.os.Libc } {
+    let conf = paths.roots.user_conf_root
+    let step = UninstallStep { id: "user-conf-root", label: "user config root", target: conf.clone(),
+        detail: "Remove Lando user config directory.", status: purge_path_status(conf) }
+    if !report.dryRun && !report.refused && !report.failed {
+        for id in ["retirement", "user-conf-root"] {
+            if (try remove_purge_items(files, id, paths.roots.user_data_root)) is .Err(reason) {
+                report.failed = true
+                step.detail = reason.detail.clone()
+                step.outcome = .Some("failed")
+                break
+            }
+        }
+        if !report.failed && step.status == "owned" { step.outcome = .Some("completed") }
+    }
+    report.steps.push(step)
+}

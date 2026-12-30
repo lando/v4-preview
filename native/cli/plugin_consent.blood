@@ -31,7 +31,7 @@ priv fn consent_record(key: sdk.PluginRegistration, grant: sdk.Approval) -> trus
 }
 
 priv fn observe_consent(key: sdk.PluginRegistration, grant: sdk.Approval) -> Option<trust.PluginRecord>
-    needs { ProjectReader, InstalledRegistry, std.sys.Fs, std.sys.Env, sdk.PluginStore } {
+    needs { ProjectReader, InstalledRegistry, std.sys.Fs, std.sys.Env, state.StateHost, sdk.PluginStore } {
     let .Ok(roots) = try plugin_roots() else { return .None }
     if !(grant is .Review) {
         let .Ok(project) = try project_roots(roots.clone()) else { return .None }

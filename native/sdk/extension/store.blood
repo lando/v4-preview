@@ -1,8 +1,21 @@
 namespace sdk
 
+// Acquisition contract (npm, git, archive): the caller verifies the source,
+// keeps its acquire.Snapshot leased until install_plugin returns, then releases
+// it on either outcome. Pass the absolute package directory (including any
+// wrapper) as Install.path, link=false, and acquired with integrity=snapshot.id
+// (tarball SHA-256 or git commit, lowercase hex). For npm pass the exact name
+// and version too. Never pass credentials, a locator or a cache path as metadata.
+// The SDK captures plugin.json and optional index.js without following links.
+// The registry owns the bytes including the manifest version, not a cache lease.
+// The returned digest covers those bytes, not the archive. To replace a copy,
+// pass the previously observed PluginIdentity as replace. No implicit update,
+// link replacement or grant carryover, even for identical bytes. Publication
+// failure can leave the old copy untrusted. Remove with edit_plugin(..., .Remove).
+
 pub service PluginStore {
     fn read(root: str, system: bool) -> str fails { PluginError };
-    fn replace(root: str, before: str, after: str) fails { PluginError };
+    fn replace_revoked(plugin: PluginRegistration, before: str, after: str) fails { PluginError };
     fn capture(path: str, directory_only: bool) -> PluginFiles fails { PluginError };
     fn approved(plugin: PluginRegistration, grant: Approval) -> bool fails { PluginError };
     fn approve(plugin: PluginRegistration, grant: Approval) fails { PluginError };
@@ -17,6 +30,31 @@ pub enum Approval {
 
 @derive(Copy, Eq, Show)
 pub enum PluginScope { System, User, App }
+
+@derive(Copy, Eq, std.Json)
+pub enum PluginSource { Npm, Git, Archive }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct AcquiredPlugin {
+    pub source: PluginSource
+    pub integrity: str
+    pub name: Option<str> = .None
+    pub version: Option<str> = .None
+}
+
+priv fn AcquiredPlugin.matches(origin: AcquiredPlugin, manifest: Manifest) -> bool {
+    let size = if origin.source == .Git { 40u64 } else { 64u64 }
+    if origin.integrity.len() != size { return false }
+    for i in 0..size {
+        let byte = origin.integrity.byte(i)
+        if !std.text.is_ascii_digit(byte) && (byte < 97 || byte > 102) { return false }
+    }
+    if origin.source == .Npm && (origin.name.is_none() || origin.version.is_none()) { return false }
+    if origin.name is .Some(name) && name != manifest.name { return false }
+    if origin.version is .Some(version) && version != manifest.version { return false }
+    true
+}
 
 pub struct PluginRoots {
     pub system: str
@@ -47,6 +85,7 @@ priv struct Record {
     name: str
     link: str = ""
     files: Option<PluginFiles> = .None
+    @std.Json(omit_empty) acquired: Option<AcquiredPlugin> = .None
 }
 
 @derive(Eq)
@@ -78,23 +117,24 @@ priv fn load_store(roots: PluginRoots, scope: PluginScope) -> Revision needs { P
     let names = Set.new<str>()
     for row in store.packages {
         if !names.insert(row.name.clone()) || row.link.is_empty() != row.files.is_some() ||
-            !row.link.is_empty() && (scope != .User || !row.link.starts_with("/")) { fail .Storage }
+            !row.link.is_empty() && (scope != .User || !row.link.starts_with("/") || row.acquired.is_some()) { fail .Storage }
     }
     Revision { root, before, store }
 }
 
-priv fn commit_store(current: Revision) needs { PluginStore } fails { PluginError } {
+priv fn commit_store(current: Revision, key: PluginRegistration) needs { PluginStore } fails { PluginError } {
     let store = current.store
     if store.packages.len() > 128 { fail .Storage }
     let after = if store.packages.is_empty() { "" } else { std.json.encode(store) }
     if after.len() > 4194304 { fail .Storage }
-    PluginStore.replace(current.root, current.before, after)?
+    PluginStore.replace_revoked(key, current.before, after)?
 }
 
 priv fn capture_record(row: Record) -> PackageSnapshot needs { PluginStore } fails { PluginError } {
     let package = if row.files is .Some(files) { snapshot(files)? }
         else { snapshot(PluginStore.capture(row.link, true)?)? }
     if package.manifest.name != row.name { fail .Manifest }
+    if row.acquired is .Some(origin) && !origin.matches(package.manifest) { fail .Storage }
     package
 }
 
@@ -117,26 +157,37 @@ pub struct Install {
     pub path: str
     pub scope: PluginScope = .User
     pub link: bool = false
+    pub acquired: Option<AcquiredPlugin> = .None
+    pub replace: Option<PluginIdentity> = .None
 }
 
 @derive(std.Json)
 pub struct PluginIdentity { pub name: str, pub scope: str, pub digest: str }
 
 pub fn install_plugin(roots: PluginRoots, request: Install) -> PluginIdentity needs { PluginStore } fails { PluginError } {
-    if request.scope != .User && request.link { fail .Scope }
-    let files = PluginStore.capture(request.path, request.link)?
+    if request.link && (request.scope != .User || request.acquired.is_some() || request.replace.is_some()) { fail .Scope }
+    let files = PluginStore.capture(request.path, request.link || request.acquired.is_some())?
     let package = snapshot(files)?
+    if request.acquired is .Some(origin) && !origin.matches(package.manifest) { fail .InvalidField(.Identity) }
     let name = package.manifest.name
     for builtin in builtins() { if builtin.name == name { fail .Collision } }
     let revision = load_store(roots, request.scope)?
-    for row in revision.store.packages { if row.name == name { fail .AlreadyInstalled } }
+    let index = revision.store.packages.find_index { row => row.name == name }
     let row = if request.link { Record { name: name.clone(), link: request.path.clone() } }
-        else { Record { name: name.clone(), files: .Some(files) } }
-    // A checkout can lose its registry outside Lando. Reinstalling even
-    // identical bytes must not revive the old checkout's grants.
-    PluginStore.revoke(registration(revision.root, request.scope, row, package.digest))?
-    revision.store.packages.push(row)
-    commit_store(revision)?
+        else { Record { name: name.clone(), files: .Some(files), acquired: request.acquired.clone() } }
+    let key = registration(revision.root, request.scope, row, package.digest)
+    if request.replace is .Some(expected) {
+        let at = index ?? fail .ConcurrentChange
+        let old = revision.store.packages[at]
+        if !old.link.is_empty() { fail .WrongKind }
+        if expected.name != name || expected.scope != scope_name(request.scope) ||
+            capture_record(old)?.digest != expected.digest { fail .ConcurrentChange }
+        revision.store.packages[at] = row
+    } else {
+        if index.is_some() { fail .AlreadyInstalled }
+        revision.store.packages.push(row)
+    }
+    commit_store(revision, key)?
     PluginIdentity { name, scope: scope_name(request.scope), digest: package.digest }
 }
 
@@ -172,9 +223,8 @@ pub fn edit_plugin(roots: PluginRoots, edit: Edit) needs { PluginStore } fails {
         .Revoke => PluginStore.revoke(registration(revision.root, edit.scope, row, ""))?,
         .Remove | .Unlink => {
             if (edit.action is .Unlink) != !row.link.is_empty() { fail .WrongKind }
-            PluginStore.revoke(registration(revision.root, edit.scope, row, ""))?
             let _ = revision.store.packages.remove(index) ?? fail .Missing
-            commit_store(revision)?
+            commit_store(revision, registration(revision.root, edit.scope, row, ""))?
         },
     }
 }

@@ -3,6 +3,10 @@ namespace lando
 priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError) -> support.Response {
     let extra = Vec.new<(str, std.json.Value)>()
     let remedy = match error {
+        .MissingNativeManifest(name) => {
+            extra.push(("pluginName", .Str(name.clone())))
+            "$name has no plugin.json. Port the TypeScript package using native/sdk/README.md#port-a-typescript-plugin."
+        },
         .Malformed { line, column } => {
             extra.push(("line", std.json.Value.from_u64(line)))
             extra.push(("column", std.json.Value.from_u64(column)))
@@ -42,6 +46,7 @@ priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError) -> supp
         .Document => "Check .lando.yml, the selected service types and their trust status.",
     }
     let tag = if error is .Malformed { .. } | .InvalidField(_) { "PluginManifestError" }
+        else if error is .MissingNativeManifest(_) { "PluginMissingNativeManifestError" }
         else { "${error}Error".replace("PluginError.", "Plugin") }
     if inv.format == "text" { return support.failure("$tag: $remedy", 2) }
     let doc = ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure {

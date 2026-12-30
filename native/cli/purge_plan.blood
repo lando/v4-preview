@@ -1,0 +1,176 @@
+namespace lando
+
+@derive(std.Json)
+struct PurgeInspection {
+    status: str
+    @std.Json(omit_empty) reason: Option<str> = .None
+    @std.Json(omit_empty) counts: Option<provider_runtime.StorageInventory> = .None
+}
+
+@derive(std.Json)
+struct PurgeReset {
+    action: str = "reset"
+    removed: Vec<str> = []
+    retained: Vec<str> = []
+    failed: Vec<str> = []
+}
+
+@derive(std.Json)
+struct PurgeEngine {
+    provider: str
+    @std.Json(omit_empty) placement: Option<str> = .None
+    endpoint: str
+    scope: str
+    inspection: PurgeInspection
+    @std.Json(omit_empty) result: Option<PurgeReset> = .None
+}
+
+fn purge_refused(mut report: UninstallReport, reason: PurgeRefusal) {
+    report.failed = !report.dryRun && !report.refused
+    for i in 0..report.steps.len() {
+        if report.steps[i].id != reason.step { continue }
+        report.steps[i].detail = reason.detail.clone()
+        report.steps[i].status = "manual"
+        if report.failed { report.steps[i].outcome = .Some("failed") }
+    }
+}
+
+fn purge_path_status(path: str) -> str needs { std.sys.Fs } {
+    match try install_stat(path) {
+        .Ok(.None) => "skipped",
+        .Ok(.Some(_)) => "owned",
+        .Err(_) => "manual",
+    }
+}
+
+fn purge_plan(paths: state.Paths, mut report: UninstallReport) needs { std.sys.Fs } {
+    for i in 0..report.steps.len() {
+        let step = report.steps[i]
+        let detail = match step.id {
+            "running-apps" => {
+                report.steps[i].status = "owned"
+                report.steps[i].detail = "Resources from other Lando installations stay in place."
+                continue
+            },
+            "managed-provider-machines" => {
+                report.steps[i].detail = "No managed provider machine is recorded in setup state."
+                continue
+            },
+            "runtime-service" => "Terminate the Lando-managed runtime service and remove its socket, PID, and runtime directory.",
+            "managed-provider-runtime" => "Remove Lando-managed runtime bundles when present.",
+            "mutagen-binary" => "Remove the Lando-downloaded Mutagen host CLI when present.",
+            "mutagen-agents" => "Remove Lando-downloaded per-platform Mutagen agents when present.",
+            "socket-proxy-helper:socket-proxy-helper" => {
+                report.steps[i] = purge_proxy(step, paths.roots.user_data_root)
+                continue
+            },
+            "global-app-state" => "Remove generated global app state when present.",
+            "caches" => "Remove Lando cache data.",
+            "host-proxy-sessions" => "Terminate owned host-proxy workers and remove only app-scoped host-proxy sockets and shims.",
+            "user-data-root" => "Remove Lando user data only after reviewing app and global state ownership.",
+            "user-cache-root" => "Remove Lando cache root.",
+            _ => continue,
+        }
+        report.steps[i].status = purge_path_status(step.target)
+        report.steps[i].detail = detail
+    }
+}
+
+priv fn shared_engines(env: state.Env) -> Vec<PurgeEngine> needs { std.sys.Fs } fails { PurgeRefusal } {
+    let blocked = purge_block("running-apps", "Native purge cannot verify a shared Docker or Podman engine. Use the complete Lando CLI for shared-engine cleanup.")
+    for name in ["DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "LANDO_TEST_PODMAN_SOCKET", "CONTAINER_HOST"] {
+        if env.get_non_empty(name).is_some() { fail blocked }
+    }
+    let uid = std.os.current_euid() ?? fail blocked
+    let home = state.resolve_host_home(env)
+    let runtime = env.get_non_empty("XDG_RUNTIME_DIR") ?? "/run/user/$uid"
+    for path in ["$home/.docker/config.json", "$home/.docker/desktop/docker.sock", "$runtime/docker.sock"] {
+        if (install_stat(path) ?? fail blocked).is_some() { fail blocked }
+    }
+    let engines = Vec.new<PurgeEngine>()
+    for entry in [("docker", "/var/run/docker.sock"), ("podman", "$runtime/podman/podman.sock")] {
+        if (install_stat(entry.1) ?? fail blocked).is_some() { fail blocked }
+        engines.push(PurgeEngine { provider: entry.0.clone(), scope: "data-root",
+            endpoint: if entry.0 == "docker" { "unix://${entry.1}" } else { entry.1.clone() },
+            inspection: PurgeInspection { status: "skipped", reason: .Some("Failed to connect to the container runtime socket.") } })
+    }
+    engines
+}
+
+fn purge_inventory(paths: state.Paths) -> Option<provider_runtime.StorageInventory>
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, HostSignals } {
+    let cancel_fd = HostSignals.cancel_fd()
+    .Some(provider_runtime.managed_inventory(paths, provider_runtime.CancelToken { cancel_fd, deadline_ms: 5000 }) ?? return .None)
+}
+
+fn prepare_purge(paths: state.Paths, mut report: UninstallReport, binary: UninstallStep, profiles: Vec<InstalledProfile>) -> PurgeFiles
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, state.StateHost, HostSignals, fetch.Native } fails { PurgeRefusal } {
+    let roots = paths.roots
+    let env = state.Env.from_process()
+    if purge_location(paths) is .Some(reason) { fail reason.clone() }
+    let executable = std.path.join(paths.bin_dir, "lando")
+    if binary.target != paths.install_record_file && binary.target != executable ||
+        binary.status != "owned" && purge_path_status(executable) != "skipped" {
+        fail purge_block("installed-binary", "Cannot prove this installation owns the executable in its own bin directory.")
+    }
+    let protected: Vec<str> = [default_profile(env)]
+    for profile in profiles { protected.push(profile.path.clone()) }
+    for step in report.steps {
+        if step.id is "local-ca:trust" | "git-global-ignore" { protected.push(step.target.clone()) }
+        if step.id == "shell-entries" && step.status == "manual" {
+            fail purge_block(step.id, "Cannot safely remove shell profile entries. Review the profiles before purging.")
+        }
+        if step.id == "git-global-ignore" && (step.status == "owned" || !std.path.is_abs(step.target)) {
+            fail purge_block(step.id, "Native purge cannot safely edit or locate the global Git ignore file.")
+        }
+        if step.id == "socket-proxy-helper:socket-proxy-helper" && step.status == "owned" {
+            fail purge_block(step.id, "Removing this installation's socket proxy helper requires privileged host cleanup.")
+        }
+    }
+    purge_protected([roots.user_data_root.clone(), roots.user_cache_root.clone(), roots.user_conf_root.clone()], protected)?
+    let files = PurgeFiles {}
+    for root in [roots.user_data_root.clone(), roots.user_cache_root.clone(), roots.user_conf_root.clone()] {
+        if purge_path_status(root) != "skipped" { collect_purge(paths, root, mut files)? }
+    }
+    for item in files.items {
+        let rel = std.text.strip_prefix(item.path, "${roots.user_cache_root}/sources/") ?? continue
+        let parts = std.text.splitn(rel, "/", 3)
+        if parts.len() == 2 && acquire.verified_source_entry(item.path, parts[0], parts[1]).is_none() {
+            fail purge_block("caches", "A source cache entry does not match its published identity and tree digest.")
+        }
+    }
+    let engines = shared_engines(env)?
+    if files.storage || files.live {
+        report.steps[0].detail = "Resources from other Lando installations on shared engines stay in place."
+        let reason = "Cannot verify private managed storage and its full inventory. Keep this installation until the managed service can be inspected."
+        let private: Option<str> = if files.live && files.storage { setup.purge_private_dir(paths, true) } else { .None }
+        if private is .Some(target) {
+            purge_protected([target.clone()], protected)?
+            for root in [roots.user_data_root.clone(), roots.user_cache_root.clone(), roots.user_conf_root.clone()] {
+                if purge_overlap(root, target) { fail purge_block("runtime-service", reason) }
+            }
+            purge_mounts([target.clone()])?
+            files.private_dir = target.clone()
+            collect_purge(paths, target, mut files)?
+        }
+        let counts: Option<provider_runtime.StorageInventory> = if private.is_some() { purge_inventory(paths) } else { .None }
+        engines.push(PurgeEngine { provider: "lando", placement: .Some("linux-runtime"), scope: "private-storage",
+            endpoint: paths.provider_socket_path.clone(), inspection: if counts.is_some() {
+                PurgeInspection { status: "inspected", counts }
+            } else { PurgeInspection { status: "uninspected", reason: .Some(reason.clone()) } } })
+        report.engines = .Some(engines)
+        let inventory = counts ?? fail purge_block("running-apps", reason)
+        if inventory.container != 0 || inventory.pod != 0 {
+            fail purge_block("running-apps", "Managed storage still contains containers or pods. Native purge cannot safely sweep them.")
+        }
+        files.inventory = .Some(inventory)
+    } else {
+        report.engines = .Some(engines)
+        if purge_path_status(paths.runtime_dir) == "owned" {
+            let blocked = purge_block("runtime-service", "Cannot prove the managed service and private runtime directory are inactive.")
+            let private = setup.purge_private_dir(paths, false) ?? fail blocked
+            if !private.is_empty() && purge_path_status(private) != "skipped" { fail blocked }
+        }
+    }
+    files
+}

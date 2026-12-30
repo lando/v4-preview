@@ -1,0 +1,42 @@
+namespace router
+
+priv fn windows_gateway(table: str) -> Option<str> {
+    let best = std.u64.MAX
+    let address: Option<str> = .None
+    for line in table.lines() {
+        let fields = line.split_whitespace()
+        if fields.len() < 8 || fields[0] != "eth0" || fields[1] != "00000000" || fields[7] != "00000000" { continue }
+        if fields[2].len() != 8 { continue }
+        let gateway = std.num.parse_u64_radix(fields[2], 16) ?? continue
+        let flags = std.num.parse_u64_radix(fields[3], 16) ?? continue
+        let metric = std.num.parse_u64(fields[6]) ?? continue
+        if gateway == 0 || (flags & 3) != 3 || metric >= best { continue }
+        best = metric
+        address = .Some("${gateway & 255}.${(gateway >> 8) & 255}.${(gateway >> 16) & 255}.${gateway >> 24}")
+    }
+    address
+}
+
+priv fn debugger_host(app: plan.AppPlan, configured: Option<str>) -> Option<str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { overlays.Error } {
+    let .Some(host) = configured else { return .None }
+    let consumer = app.services.values_view().any { s =>
+        s.host_aliases.any { alias => alias.hostname == overlays.DEBUGGER_ALIAS }
+    }
+    if !consumer { return .None }
+    if host != "windows" { return .Some(host.clone()) }
+    if !(platform.host() is .Linux | .Wsl) { fail .DebuggerUnavailable("not-wsl") }
+    let release = std.sys.Fs.read_text("/proc/sys/kernel/osrelease") ?? fail .DebuggerUnavailable("not-wsl")
+    let kernel = release.ascii_lower_str()
+    if !kernel.contains("microsoft-standard") && !kernel.contains("wsl2") { fail .DebuggerUnavailable("not-wsl") }
+    let cmd = std.sys.command("wslinfo")
+    cmd.args = ["--networking-mode"]
+    cmd.timeout_ns = 2_000_000_000
+    let mode = try { std.sys.Process.run(cmd)?.stdout.trim() } catch {
+        std.sys.IoError { kind: .NotFound, .. } => "nat",
+        _ => fail .DebuggerUnavailable("wslinfo-failed"),
+    }
+    if mode != "nat" { fail .DebuggerUnavailable("networking-mode") }
+    let table = std.sys.Fs.read_text("/proc/net/route") ?? fail .DebuggerUnavailable("no-default-route")
+    .Some(windows_gateway(table) ?? fail .DebuggerUnavailable("no-default-route"))
+}

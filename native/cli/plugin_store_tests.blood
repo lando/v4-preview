@@ -1,0 +1,48 @@
+namespace lando
+
+test "verified package replacement checks identity and revokes even same-byte grants" {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemProcess, state.StateHost } {
+        let dir = std.test.TempDir.with_prefix("sdk-install")?
+        defer { dir.close_quiet() }
+        let root = std.sys.Fs.resolve(dir.path())?
+        let files = sdk.scaffold("herbs")?
+        std.sys.write_text("$root/plugin.json", files.manifest)?
+        std.sys.write_text("$root/index.js", files.source)?
+        provide { std.sys.Env.Test, ProjectReader, InstalledRegistry, PluginStorage } {
+            std.sys.Env.Test.set("HOME", root)
+            std.sys.Env.Test.set("LANDO_USER_DATA_ROOT", "$root/data")
+            std.sys.Env.Test.set("LANDO_USER_CONF_ROOT", "$root/conf")
+            std.sys.Env.Test.set("LANDO_SYSTEM_PLUGIN_ROOT", "$root/system")
+            let roots = plugin_roots()?
+            let origin = sdk.AcquiredPlugin { source: .Npm, name: .Some("herbs"), version: .Some("1.0.0"),
+                integrity: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+            let request = sdk.Install { path: root.clone(), acquired: .Some(origin.clone()) }
+            let first = sdk.install_plugin(roots, request)?
+            let grant = sdk.Edit { name: "herbs", scope: .User, action: .Grant { digest: first.digest.clone(), approval: .Review } }
+            sdk.edit_plugin(roots, grant)?
+            let stale = first.clone()
+            stale.digest = "stale"
+            request.replace = .Some(stale)
+            assert (try sdk.install_plugin(roots, request)) is .Err(.ConcurrentChange)
+            request.replace = .Some(first.clone())
+            origin.version = .Some("2.0.0")
+            request.acquired = .Some(origin.clone())
+            assert (try sdk.install_plugin(roots, request)) is .Err(.InvalidField(.Identity))
+            assert sdk.discover_plugins(roots, [], .Inventory)?.list()[0].trusted
+            request.acquired = .None
+            assert sdk.install_plugin(roots, request)?.digest == first.digest
+            assert !sdk.discover_plugins(roots, [], .Inventory)?.list()[0].trusted
+            sdk.edit_plugin(roots, grant)?
+            std.sys.write_text("$root/plugin.json", files.manifest.replace("1.0.0", "2.0.0"))?
+            request.acquired = .Some(origin.clone())
+            let next = sdk.install_plugin(roots, request)?
+            assert first.digest != next.digest
+            std.sys.Fs.remove("$root/plugin.json")?
+            let entry = sdk.discover_plugins(roots, [], .Inventory)?.list()[0]
+            assert !entry.trusted && entry.version == "2.0.0"
+            assert entry.acquired is .Some(saved) && saved.source == .Npm && saved.integrity == origin.integrity
+            assert trust.read_plugins(consent_paths()?)?.is_empty()
+        }
+    }
+}

@@ -1,0 +1,129 @@
+namespace router
+
+priv fn entry_mode(path: str) -> Option<u16> needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
+    match try std.sys.Fs.lstat(path) {
+        .Err(std.sys.IoError { kind: .NotFound, .. }) => .None,
+        .Err(_) => fail .UnsafeState,
+        .Ok(_) => .Some(owned_mode(path) ?? fail .UnsafeState),
+    }
+}
+
+priv fn worker_dir(path: str, mode: u16, create: bool) -> bool
+    needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
+    if entry_mode(path)? is .Some(current) {
+        if (current & 0xf000) != 0x4000 || (current & 0o022) != 0 { fail .UnsafeState }
+        if (current & 0o777) == mode { return true }
+        if !create { fail .UnsafeState }
+    } else {
+        if !create { return false }
+        if (try std.sys.Fs.create_dir_mode(path, mode.to_u32())) is .Err(error) && !(error.kind is .Exists) {
+            fail .Delivery
+        }
+        if ((entry_mode(path)? ?? fail .UnsafeState) & 0xf000) != 0x4000 { fail .UnsafeState }
+    }
+    if !chmod_path(path, mode.to_u32()) { fail .Delivery }
+    true
+}
+
+fn WorkerSite.prepare(site: WorkerSite, create: bool) -> bool
+    needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
+    if !site.data.starts_with("/") || !site.app.root.starts_with("/") || site.app.id.is_empty() { fail .UnsafeState }
+    if !worker_dir("${site.data}/run", 0o700, create)? { return false }
+    let mode = if site.feature == .Proxy { 0o700 } else { 0o711 }
+    if !worker_dir(site.directory(), mode, create)? { return false }
+    let _ = worker_dir(site.bound(), 0o711, create)?
+    true
+}
+
+// Never recursively delete an unrecognized entry. The bound directories and
+// generation survive both replacement and ordinary stop.
+priv fn unlink_owned(path: str, kind: u16) needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
+    let .Some(mode) = entry_mode(path)? else { return }
+    if (mode & 0xf000) != kind { fail .UnsafeState }
+    std.sys.Fs.remove(path) ?? fail .Delivery
+}
+
+priv fn retire_empty(path: str) needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
+    if entry_mode(path)?.is_some() { std.os.rmdir(path) ?? fail .UnsafeState }
+}
+
+fn WorkerSite.clear(site: WorkerSite, cleanup: WorkerCleanup) needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
+    unlink_owned(site.endpoint(), 0xc000)?
+    if site.feature == .Proxy { unlink_owned("${site.bound()}/credentials", 0x8000)? }
+    unlink_owned("${site.directory()}/worker.json", 0x8000)?
+    if cleanup is .Retire {
+        if site.feature == .Proxy {
+            unlink_owned("${site.bound()}/.generation", 0x8000)?
+            unlink_owned("${site.directory()}/lando", 0x8000)?
+        }
+        if site.feature == .Gpg && worker_dir("${site.directory()}/keyring", 0o711, false)? {
+            unlink_owned("${site.directory()}/keyring/pubring.gpg", 0x8000)?
+            unlink_owned("${site.directory()}/keyring/otrust.txt", 0x8000)?
+            retire_empty("${site.directory()}/keyring")?
+        }
+        retire_empty(site.bound())?
+        retire_empty(site.directory())?
+    }
+}
+
+priv fn stop_one(site: WorkerSite, cleanup: WorkerCleanup, session: Option<str>)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
+        std.sys.Poll, state.StateHost } fails { WorkerError } {
+    let lock = site.claim()?
+    defer lock.release()
+    if !site.prepare(false)? { return }
+    let current = site.read_record()?
+    if session is .Some(id) && !(current is .Some(r) && r.input.session == id) { return }
+    if current is .Some(record) { record.shutdown(site)? }
+    site.clear(cleanup)?
+}
+
+pub fn stop_workers(app: state.AppRef, data_root: str, cleanup: WorkerCleanup)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
+        std.sys.Poll, state.StateHost } fails { WorkerError } {
+    if app.id == "global" { return }
+    let site = WorkerSite { app: app.clone(), data: data_root.clone(), feature: .Proxy }
+    let failure: Option<WorkerError> = .None
+    for feature in [overlays.Feature.Proxy, .Ssh, .Gpg] {
+        site.feature = feature
+        if (try stop_one(site, cleanup, .None)) is .Err(error) { failure = .Some(error) }
+    }
+    if failure is .Some(error) { fail error }
+}
+
+priv fn stop_recorded_worker(data: str, name: str)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
+        std.sys.Poll, state.StateHost } fails { WorkerError } {
+    let directory = "$data/run/$name"
+    let mode = entry_mode(directory)? ?? return
+    if (mode & 0xf000) != 0x4000 { return }
+    if (mode & 0o022) != 0 { fail .UnsafeState }
+    let obj = read_worker_json(directory)? ?? return
+    let app = state.AppRef {
+        id: json_string(obj, "appId") ?? fail .Identity,
+        root: json_string(obj, "appRoot") ?? fail .Identity,
+    }
+    let feature = if name.ends_with("-ssh-agent") { overlays.Feature.Ssh }
+        else if name.ends_with("-gpg-agent") { overlays.Feature.Gpg } else { overlays.Feature.Proxy }
+    let site = WorkerSite { app, data: data.clone(), feature }
+    if site.directory() != directory { fail .Identity }
+    // The read above only locates the owner. Re-read and verify under its lock.
+    stop_one(site, .Stop, .None)?
+}
+
+/// Poweroff holds the installation lock. Even a start that never published
+/// an applied plan can have left a worker. Preserve mounts for stopped apps.
+pub fn stop_all_workers(data_root: str)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
+        std.sys.Poll, state.StateHost } fails { WorkerError } {
+    if !data_root.starts_with("/") { fail .UnsafeState }
+    let directory = "$data_root/run"
+    if !worker_dir(directory, 0o700, false)? { return }
+    let .Ok(names) = list_directory(directory) else { fail .UnsafeState }
+    let failure: Option<WorkerError> = .None
+    for name in names {
+        if name == "tunnels" { continue }
+        if (try stop_recorded_worker(data_root, name)) is .Err(error) { failure = .Some(error) }
+    }
+    if failure is .Some(error) { fail error }
+}

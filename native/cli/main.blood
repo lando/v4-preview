@@ -36,7 +36,7 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
 fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
     ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, ops.ActivationHooks,
     WorktreeGit, EnvironmentNames, HostSignals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
-    std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
+    std.sys.Clock, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
     helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof,
     fetch.Native, fetch.CertificateCrypto, acquire.Sources } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
@@ -113,6 +113,7 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc } {
     let args = std.os.args()
+    if router.worker_command(args) { return router.run_worker(args) }
     provide { HostSignals } { HostSignals.install() }
     if args == ["__internal:sdk-worker-v1"] {
         return provide { SdkEvaluator } { SdkEvaluator.worker().to_u8() }
@@ -126,7 +127,18 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     }
     let host = ui.host()
     let inv = parse(args, host)
-    if provide { templates.Publication, state.StateHost } { run_bundled_init(inv) } is .Some(status) { return status }
+    if provide { templates.Publication, state.StateHost, HostSignals } { run_bundled_init(inv) } is .Some(status) {
+        let caught = provide { HostSignals } { HostSignals.take() }
+        if caught == 0 { return status }
+        let response = interrupted(signal_name(caught), inv)
+        if response.silent {
+            let _ = init_failure(inv, InitDiagnostic { tag: "CommandInterruptedError",
+                message: "Command interrupted.", remediation: "Run the command again when ready.",
+                fields: [("signal", signal_name(caught))] })
+            return response.status
+        }
+        return ui.committer().commit([ui.line(.Stdout, response.text)], response.status)
+    }
     let bundled_create = templates.owned_bundled_create(args)
     if bundled_create is .Some(request) {
         if provide { EnvironmentNames } { bundled_create_environment() } {
@@ -143,12 +155,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
         return terminal.commit([ui.line(channel, response.text)], response.status)
     }
     let budget = allowance()
-    let special = provide { EnvironmentNames, CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost, DoctorHost, StartStateSymbols, provider.Transport,
+    let special = provide { EnvironmentNames, CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost,
+        DoctorHost, StartStateSymbols, engineapi.UnixConnector.Live, NativeObservation,
         state.StateHost, ProjectReader, InstalledRegistry, PluginStorage, SdkEvaluator, InvocationBudget(budget), SupervisedWorker } { run_special(inv) }
     let response = special ?? provide { EnvironmentNames, HostSignals, WorktreeGit, state.StateHost, ProjectReader, InstalledRegistry, PluginStorage,
         std.sys.TlsRoots.Live, std.sys.Dns.Live, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live,
         helper_payload.EmbeddedPayload, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, router.TraefikProof,
-        SdkEvaluator, InvocationBudget(budget), SupervisedWorker, ProjectServices, ProjectActivation } {
+        engineapi.UnixConnector.Live, SdkEvaluator, InvocationBudget(budget), SupervisedWorker, ProjectServices, ProjectActivation } {
         dispatch(args, host)
     }
     let caught = provide { HostSignals } { HostSignals.take() }

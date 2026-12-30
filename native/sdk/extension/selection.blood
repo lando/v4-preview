@@ -4,6 +4,7 @@ namespace sdk
 pub struct PluginInfo {
     pub name: str
     pub version: str
+    @std.Json(omit_empty) pub acquired: Option<AcquiredPlugin> = .None
     pub scope: str
     pub digest: str
     pub linked: bool
@@ -99,6 +100,7 @@ pub fn discover_plugins(roots: PluginRoots, occupied: Vec<str>, mode: PluginDisc
         package.project = roots.project.clone()
         package.target = target.clone()
         let info = PluginInfo { name: name.clone(), version: package.manifest.version.clone(),
+            acquired: candidate.row.acquired.clone(),
             scope: scope_name(key.scope), digest: key.digest, linked: !key.link.is_empty(), trusted, active, requested,
             effects: package_effects(package), commandTerminal: package.manifest.commandTerminal,
             commands: [], services: [], conflicts: [] }
