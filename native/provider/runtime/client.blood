@@ -10,6 +10,7 @@ pub enum Failure {
     Http { operation: str, status: u64, body: std.Redacted<str> },
     ImagePull { operation: str, image: str, status: u64, cause: str },
     ImageTransfer { operation: str },
+    MongoVersion { app: str, service: str, image: str, version: Option<str> },
     Refused { message: str },
     MissingService { service: str },
     Io { operation: str, path: str },
