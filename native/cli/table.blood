@@ -65,6 +65,7 @@ pub struct CommandSpec {
     pub in_use_lock: Option<str> = .None,
     pub lifecycle_preview: bool = false,
     pub input_policy: str = "",
+    pub project_lookup: str = "",
     pub result_keys: Vec<str> = [],
     pub destructive: bool = false,
     pub deprecation: Option<DeprecationNotice> = .None,

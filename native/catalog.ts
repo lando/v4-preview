@@ -133,6 +133,45 @@ const inputPolicies: Readonly<Record<string, string>> = {
   "meta:x": "owned",
 };
 
+const currentProjectCommands = new Set([
+  "app:check",
+  "app:exec",
+  "app:includes:update",
+  "app:includes:verify",
+  "app:open",
+  "app:pull",
+  "app:push",
+  "app:remote:env:list",
+  "app:remote:remove",
+  "app:remote:setup",
+  "app:remote:test",
+  "app:shell",
+  "app:ssh",
+  "app:storage:list",
+  "app:storage:prune",
+  "app:storage:reset",
+  "db:creds:apply",
+  "db:import",
+  "db:reset",
+  "db:restore",
+  "db:seed",
+  "db:snapshot",
+  "profile:list",
+  "profile:show",
+  "schedule:list",
+  "schedule:run",
+]);
+const projectLookup = (id: string) =>
+  id === "app:config:lint"
+    ? "lint-current"
+    : currentProjectCommands.has(id)
+    ? "current"
+    : id === "db:snapshots" || id === "db:snapshots:prune"
+      ? "unless-source"
+      : id === "app:logs"
+        ? "applied-or-current"
+        : undefined;
+
 const metaById = new Map(
   entries.map((entry) => {
     const pluginRow = BUNDLED_COMMAND_DESCRIPTORS.find((row) => row.id === entry.id) as any;
@@ -164,6 +203,7 @@ const metaById = new Map(
       in_use_lock: builtin?.inUseLock,
       lifecycle_preview: hasLifecyclePreview(entry.id) || undefined,
       input_policy: inputPolicies[entry.id],
+      project_lookup: projectLookup(entry.id),
       result_keys: resultKeys(entry.id),
       destructive: source.destructive !== undefined && source.destructive !== false,
       deprecation: deprecation === undefined ? null : {

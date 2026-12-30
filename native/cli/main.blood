@@ -24,14 +24,21 @@ fn finish(inv: Invocation, move response: support.Response) -> support.Response 
     response
 }
 
-fn command_flags(id: str, inv: Invocation) -> Option<support.Response> needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+fn command_flags(id: str, input: CommandInput, inv: Invocation) -> Option<support.Response> {
+    if input.issue == "unknown" { return .Some(flag_error(id, input.flag, inv)) }
+    if !input.error.is_empty() { return .Some(malformed_flag(id, input.flag, input.issue, inv)) }
+    .None
+}
+
+fn prepare_command(id: str, mut inv: Invocation) -> Option<support.Response>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, state.StateHost } {
     if id == "meta:doctor" { return .None }
     let .Some(spec) = load_spec(id) else { return .None }
     let input = parse_command(spec, inv.rest)
-    if input.issue == "unknown" { return .Some(flag_error(id, input.flag, inv)) }
-    if !input.error.is_empty() { return .Some(malformed_flag(id, input.flag, input.issue, inv)) }
+    if command_flags(id, input, inv) is .Some(error) { return .Some(error) }
     if inv.help || inv.version || inv.json_list || !format_allowed(spec, inv.format) { return .None }
-    validate_catalog_input(spec, input, inv)
+    if validate_catalog_input(spec, input, inv) is .Some(error) { return .Some(error) }
+    prepare_project(spec, input, mut inv)
 }
 
 fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs {
@@ -74,7 +81,7 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
         if unknown_log_flag(flag) { return flag_error(id, flag, inv) }
     }
     if !id.is_empty() && !inv.rest.contains("--preview") {
-        if command_flags(id, inv) is .Some(error) { return error }
+        if prepare_command(id, mut inv) is .Some(error) { return error }
     }
     if id is "meta:sources:gc" | "meta:uninstall" | "apps:gc" | "meta:snapshots:gc" {
         return maintenance(id, inv)
