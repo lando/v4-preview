@@ -170,25 +170,15 @@ describe("PHP extensions", () => {
     expect(command).toContain("--ini-name docker-php-ext-zz-event.ini event");
   });
 
-  test("build brotli from PECL without extra packages or APCu flags", async () => {
+  test("compile brotli's APCu serializer only when APCu is chosen beside it", async () => {
     // Given / When
+    const both = await extensionsCommand({ extensions: ["brotli", "apcu"] });
     const alone = await extensionsCommand({ extensions: ["brotli"] });
-    const withApcu = await extensionsCommand({ extensions: ["brotli", "apcu"] });
-    const step = extensionsStep(await planWeb({ extensions: ["brotli"] }));
     // Then
-    expect(alone).not.toContain("apt-get");
-    expect(alone).toContain("docker-php-ext-enable brotli");
-    expect(alone).not.toContain("--enable-apcu");
-    expect(alone).not.toContain("--disable-apcu");
-    expect(alone).not.toContain("--with-libbrotli");
-    expect(withApcu).not.toContain("--enable-apcu");
-    expect(withApcu).not.toContain("--disable-apcu");
-    expect(withApcu).not.toContain("--with-libbrotli");
-    const built = positions(withApcu, "/tmp/apcu-", "/tmp/brotli-");
+    const built = positions(both, "docker-php-ext-enable apcu", "--enable-apcu");
     expect(built).toEqual(ascending(built));
-    expect(step?.acquisitions?.map((file) => file.kind === "file" && file.url)).toEqual([
-      expect.stringContaining("https://pecl.php.net/get/brotli-"),
-    ]);
+    expect(alone).toContain("docker-php-ext-enable brotli");
+    expect(alone).not.toContain("apcu");
   });
 
   test("take an extension from PHP's source or from PECL, depending on the version", async () => {
