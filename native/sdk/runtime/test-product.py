@@ -1,9 +1,13 @@
 """Exercise the opt-in native CLI using only synthetic installed SDK v1 bytes."""
+import ctypes
 import json
+import os
+import socket
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from fixtures import environment
@@ -31,15 +35,20 @@ def check(binary, base, *, disabled=False):
         p = subprocess.run([binary, *args], cwd=cwd, env=env, input=b"",
                            capture_output=True, timeout=5)
         assert p.returncode == status, (args, p.returncode, p.stdout, p.stderr)
+        if args[0] in ("plugin:run", "plugin:inspect") and args[-1] == "--format=json":
+            assert len(p.stdout) <= 1024, "unbounded synthetic SDK response"
         assert all(x not in p.stdout + p.stderr for x in (
             str(base).encode(), b"SUMMARY_CANARY", b"PRIVATE_CANARY"))
         return p.stdout
 
-    def inspect():
-        return json.loads(invoke("plugin:inspect", command, "--format=json"))["result"]
+    def inspect(input_text=None):
+        flags = [] if input_text is None else [f"--input={input_text}"]
+        return json.loads(invoke("plugin:inspect", command, *flags, "--format=json"))["result"]
 
-    def run(challenge, *, status=0, tag=None):
-        reply = json.loads(invoke("plugin:run", command, f"--confirm={challenge}", "--format=json", status=status))
+    def run(challenge, *, status=0, tag=None, input_text=None):
+        flags = [] if input_text is None else [f"--input={input_text}"]
+        reply = json.loads(invoke("plugin:run", command, f"--confirm={challenge}", *flags,
+                                  "--format=json", status=status))
         assert reply["ok"] == (status == 0)
         if tag:
             assert reply["error"]["_tag"] == tag, reply
@@ -59,6 +68,10 @@ def check(binary, base, *, disabled=False):
         run(wrong, status=2)
     manifest["landoNativeSdk"] = dict(api=1, capabilities=[])
     path.write_text(json.dumps(manifest))
+    direct = subprocess.run([binary, "__internal:sdk-worker-v1"], env={}, cwd=cwd,
+                            capture_output=True, timeout=5)
+    assert (direct.returncode, direct.stdout, direct.stderr) == (2, b"", b"")
+    assert b"__internal:sdk-worker-v1" not in invoke("help", "--all")
     if disabled:
         assert "approvalChallenge" not in inspect()
         run(wrong, status=2)
@@ -107,10 +120,39 @@ def check(binary, base, *, disabled=False):
         invoke("plugin:run", "--help")
         run(token, status=2)
     entry.write_text('(() => { while (true) {} })')
-    run(inspect()["approvalChallenge"], status=2, tag="SdkExecutionLimitError")
+    token = inspect()["approvalChallenge"]
+    start = time.monotonic()
+    run(token, status=2, tag="SdkExecutionLimitError")
+    assert time.monotonic() - start < 2, "compiled re-exec budget refusal exceeded test slack"
     entry.write_text(basic)
     assert run(inspect()["approvalChallenge"])["value"] == "hello from SDK v1"
-    print("Opt-in SDK v1 CLI passed execution, denial, digest/inode changes, no host API, limits and recovery")
+    # A user-facing text workflow with a bundled fixture, and exact value binding.
+    manifest["landoNativeSdk"]["input"] = "public-text-v1"
+    path.write_text(json.dumps(manifest))
+    entry.write_bytes(Path(__file__).with_name("label-fixture.js").read_bytes())
+    text = "  Sample App  "
+    challenge = inspect(text)["approvalChallenge"]
+    assert "approvalChallenge" not in inspect()
+    assert run(challenge, input_text=text) == dict(sdkApi=1, command=command, value="fixture-sample-app")
+    run(challenge, input_text="Other App", status=2)
+    run(challenge, status=2)
+    run(challenge, input_text="x" * 65, status=2)
+    run(challenge, input_text="-", status=2)
+    run(challenge, input_text="bad\nvalue", status=2)
+
+    # A direct entry request and a foreign executable socket peer both refuse.
+    parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    with parent, child:
+        child.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+        libc = ctypes.CDLL(None, use_errno=True)
+        pid = os.fork()
+        if pid == 0:
+            if libc.prctl(38, 1, 0, 0, 0):
+                os._exit(99)
+            os.dup2(child.fileno(), 3, inheritable=True)
+            os.execve(binary, [str(binary), "__internal:sdk-worker-v1"], {})
+        assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 2
+    print("Clean opt-in worker passed public text, exact challenge, direct-entry refusal, SDK limits and recovery")
 
 
 if __name__ == "__main__":

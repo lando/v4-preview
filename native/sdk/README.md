@@ -386,12 +386,29 @@ permits anonymous non-executable memory operations, clock queries, exit,
 and a bounded write to the result socket. Unsupported setup produces a
 refusal before evaluation. The parent accepts one validated result frame.
 
-The child inherits a copy of the parent's address space through fork. No
-guest interface gives access to that state, but the worker does not protect
-it against an engine compromise. The deadline depends on normal kernel
-scheduling and signal delivery. Use this opt-in host for independently
-reviewed local code pending portable isolation and independent security
-qualification.
+The child re-executes the same CLI image through Linux procfs before guest
+entry. It starts with an empty environment, a fresh address space and
+`/` as its cwd. A dedicated early entry verifies the Unix socket's peer
+credentials, the sender credentials on the packet and the parent's executable
+identity. Source is sent as bounded bytes over the private socket. No program
+or guest path comes from the packet. This trusts the local OS, loader and
+same-user process environment. It is not a consent proof against a malicious
+same-user launcher or a hostile-code isolation guarantee. Other platforms
+retain default refusal pending equivalent process supervision and independent
+security qualification.
+
+An opt-in package can declare
+`"landoNativeSdk": {"api": 1, "capabilities": [], "input": "public-text-v1"}`.
+Give `--input=TEXT` to both inspection and execution, immediately before
+`--format=json`. This restricts input to 1–64 ASCII letters, digits, spaces,
+underscores and hyphens, with no leading hyphen. The exact value is bound to
+the confirmation digest and passed to the guest as `{args: {value: TEXT}}`.
+Only public data belongs in this argument. Output remains a bounded string
+in the host's SDK v1 result envelope. Packages without an input profile
+retain zero-argument execution. The upstream TypeScript command contract
+additionally offers argv, flags, capability-granted stdio and structured
+result schemas. This profile implements only one explicit public argument
+and the string result, with no claim of API 4 execution parity.
 
 Normal builds link a refusal stub. To build an opt-in Linux x86-64 product,
 supply the prototype's exact pinned QuickJS archive to

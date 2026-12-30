@@ -169,7 +169,7 @@ def check(binary, baseline, base, original=None):
     manifest_bytes = desc.read_bytes()
     desc.write_bytes(manifest_bytes.replace(b"synthetic:user", b"plugin:inspect"))
     inspect("plugin:inspect", refused=True)
-    assert "lando plugin:inspect COMMAND --format=json" in run(args=("plugin:inspect", "--help"))
+    assert "lando plugin:inspect COMMAND" in run(args=("plugin:inspect", "--help"))
     desc.write_bytes(manifest_bytes.replace(b"index.js", b"index.ts"))
     inspect(refused=True)
     desc.write_bytes(manifest_bytes)
@@ -177,7 +177,8 @@ def check(binary, baseline, base, original=None):
     run(status=2, args=("plugin:inspect", "synthetic:user", "--format=json", "--trust-project"))
     for args in [("plugin:inspect", "--help"), ("help", "plugin:inspect"), ("help", "meta:plugin:inspect")]:
         guide = run(args=args)
-        assert "lando plugin:inspect COMMAND --format=json" in guide
+        assert ("lando plugin:inspect COMMAND --format=json" in guide or
+                "lando plugin:inspect COMMAND [--input=TEXT] --format=json" in guide)
         assert "Reports manifest and entry digests." in guide
         assert "synthetic:" not in guide
     assert "plugin:inspect" in run(args=("help", "plugin"))

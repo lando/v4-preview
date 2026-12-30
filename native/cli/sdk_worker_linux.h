@@ -19,6 +19,8 @@
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
+#include <sys/time.h>
+#include <fcntl.h>
 #include <time.h>
 #include <unistd.h>
 #include "ordinary.h"
@@ -83,50 +85,6 @@ static int sdk_limit(int resource, rlim_t max) {
     return setrlimit(resource, &limit) == 0;
 }
 
-static int sdk_arm_child_wall(struct timespec start) {
-    struct sigaction terminate = { .sa_handler = SIG_DFL };
-    struct sigevent event = { .sigev_notify = SIGEV_SIGNAL, .sigev_signo = SIGALRM };
-    struct itimerspec deadline = { .it_value = start };
-    deadline.it_value.tv_nsec += SDK_WALL_MS * 1000000L;
-    if (deadline.it_value.tv_nsec >= 1000000000L) {
-        deadline.it_value.tv_nsec -= 1000000000L;
-        deadline.it_value.tv_sec++;
-    }
-    timer_t timer;
-    return !sigemptyset(&terminate.sa_mask) && !sigaction(SIGALRM, &terminate, NULL) &&
-           !timer_create(CLOCK_MONOTONIC, &event, &timer) &&
-           !timer_settime(timer, TIMER_ABSTIME, &deadline, NULL);
-}
-
-static void sdk_child(int fd, pid_t parent, sdk_guest guest, const uint8_t *src, size_t len,
-                      struct timespec start) {
-    sigset_t blocked;
-    if (sigfillset(&blocked) || sigprocmask(SIG_SETMASK, &blocked, NULL) ||
-        prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) || getppid() != parent ||
-        prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) || !sdk_arm_child_wall(start) ||
-        sigdelset(&blocked, SIGALRM) || sigprocmask(SIG_SETMASK, &blocked, NULL)) _exit(1);
-    if (fd != SDK_FD && dup2(fd, SDK_FD) != SDK_FD) _exit(1);
-    if (syscall(SYS_close_range, 0u, 2u, 0u) ||
-        syscall(SYS_close_range, 4u, UINT_MAX, 0u)) _exit(1);
-    if (!sdk_limit(RLIMIT_AS, 128u * 1024 * 1024) || !sdk_limit(RLIMIT_CPU, 1) ||
-        !sdk_limit(RLIMIT_CORE, 0) || !sdk_limit(RLIMIT_FSIZE, 0) ||
-        !sdk_limit(RLIMIT_NOFILE, 4) || !sdk_limit(RLIMIT_NPROC, 0)) _exit(1);
-
-    // Do not start the guest until the parent has obtained a live pidfd.
-    struct pollfd gate = { .fd = SDK_FD, .events = POLLIN };
-    unsigned char go;
-    if (poll(&gate, 1, SDK_WALL_MS) != 1 ||
-        read(SDK_FD, &go, 1) != 1 || go != 1 || !sdk_install_filter()) _exit(1);
-
-    uint8_t packet[SDK_PACKET];
-    uint64_t result = guest(src, len, packet + 2, SDK_RESULT);
-    if (result > SDK_RESULT && result != 257) _exit(1);
-    packet[0] = (uint8_t)result;
-    packet[1] = (uint8_t)(result >> 8);
-    size_t bytes = result <= SDK_RESULT ? result + 2 : 2;
-    _exit(write(SDK_FD, packet, bytes) == (ssize_t)bytes ? 0 : 1);
-}
-
 static int sdk_remaining(struct timespec start) {
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now)) return -1;
@@ -137,7 +95,67 @@ static int sdk_remaining(struct timespec start) {
     return (int)((SDK_WALL_MS * 1000000L - ns + 999999L) / 1000000L);
 }
 
-static uint64_t sdk_supervise(sdk_guest guest, const uint8_t *src, size_t len, uint8_t *out) {
+// ITIMER_REAL survives exec. It is armed before the trusted loader runs.
+static int sdk_arm_child_wall(struct timespec start) {
+    int ms = sdk_remaining(start);
+    if (ms <= 0) return 0;
+    struct sigaction terminate = { .sa_handler = SIG_DFL };
+    struct itimerval deadline = { .it_value = { .tv_usec = ms * 1000 } };
+    return !sigemptyset(&terminate.sa_mask) && !sigaction(SIGALRM, &terminate, NULL) &&
+           !setitimer(ITIMER_REAL, &deadline, NULL);
+}
+
+static void sdk_child_setup(int fd, pid_t parent, struct timespec start) {
+    sigset_t blocked;
+    if (sigfillset(&blocked) || sigprocmask(SIG_SETMASK, &blocked, NULL) ||
+        prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) || getppid() != parent ||
+        prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) || !sdk_arm_child_wall(start) ||
+        sigdelset(&blocked, SIGALRM) || sigprocmask(SIG_SETMASK, &blocked, NULL)) _exit(1);
+    if (fd != SDK_FD && dup2(fd, SDK_FD) != SDK_FD) _exit(1);
+    if (syscall(SYS_close_range, 0u, 2u, 0u) ||
+        syscall(SYS_close_range, 4u, UINT_MAX, 0u)) _exit(1);
+    if (!sdk_limit(RLIMIT_AS, 128u * 1024 * 1024) || !sdk_limit(RLIMIT_CPU, 1) ||
+        !sdk_limit(RLIMIT_CORE, 0) || !sdk_limit(RLIMIT_FSIZE, 0) ||
+        !sdk_limit(RLIMIT_NPROC, 0)) _exit(1);
+}
+
+static void sdk_send_result(uint64_t result, uint8_t *packet) {
+    if (result > SDK_RESULT && result != 257) _exit(1);
+    packet[0] = (uint8_t)result;
+    packet[1] = (uint8_t)(result >> 8);
+    size_t bytes = result <= SDK_RESULT ? result + 2 : 2;
+    _exit(write(SDK_FD, packet, bytes) == (ssize_t)bytes ? 0 : 1);
+}
+
+static void sdk_child(int fd, pid_t parent, sdk_guest guest, const uint8_t *src, size_t len,
+                      struct timespec start) {
+    sdk_child_setup(fd, parent, start);
+    struct pollfd gate = { .fd = SDK_FD, .events = POLLIN };
+    unsigned char go;
+    if (poll(&gate, 1, SDK_WALL_MS) != 1 ||
+        read(SDK_FD, &go, 1) != 1 || go != 1 ||
+        !sdk_limit(RLIMIT_NOFILE, 4) || !sdk_install_filter()) _exit(1);
+    uint8_t packet[SDK_PACKET];
+    sdk_send_result(guest(src, len, packet + 2, SDK_RESULT), packet);
+}
+
+typedef void (*sdk_launch)(int, pid_t, struct timespec);
+struct sdk_request {
+    struct timespec start;
+    uint32_t version, source_len, input_len, reserved;
+};
+
+static int sdk_send_request(int fd, struct timespec start, const uint8_t *src, size_t len,
+                            const uint8_t *input, size_t input_len) {
+    struct sdk_request request = { start, 1, (uint32_t)len, (uint32_t)input_len, 0 };
+    struct iovec parts[] = { { &request, sizeof(request) }, { (void *)src, len },
+                             { (void *)input, input_len } };
+    struct msghdr msg = { .msg_iov = parts, .msg_iovlen = 3 };
+    return sendmsg(fd, &msg, MSG_NOSIGNAL) == (ssize_t)(sizeof(request) + len + input_len);
+}
+
+static uint64_t sdk_supervise(sdk_guest guest, sdk_launch launch, const uint8_t *src, size_t len,
+                              const uint8_t *input, size_t input_len, uint8_t *out) {
     struct sigaction child_action;
     struct timespec start;
     if (!lando_ordinary_process() || sigaction(SIGCHLD, NULL, &child_action) ||
@@ -145,8 +163,16 @@ static uint64_t sdk_supervise(sdk_guest guest, const uint8_t *src, size_t len, u
         clock_gettime(CLOCK_MONOTONIC, &start)) return 0;
     int channel[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, channel)) return 0;
+    int pass_credentials = 1;
+    if (launch && setsockopt(channel[1], SOL_SOCKET, SO_PASSCRED, &pass_credentials, sizeof(int))) {
+        close(channel[0]); close(channel[1]); return 0;
+    }
     pid_t parent = getpid(), child = fork();
-    if (child == 0) sdk_child(channel[1], parent, guest, src, len, start);
+    if (child == 0) {
+        if (launch) launch(channel[1], parent, start);
+        else sdk_child(channel[1], parent, guest, src, len, start);
+        _exit(1);
+    }
     close(channel[1]);
     if (child < 0) { close(channel[0]); return 0; }
 
@@ -154,7 +180,9 @@ static uint64_t sdk_supervise(sdk_guest guest, const uint8_t *src, size_t len, u
     int ready = 0, timed_out = 0, status;
     const unsigned char go = 1;
     if (pidfd >= 0 && !syscall(SYS_pidfd_send_signal, pidfd, 0, NULL, 0) &&
-        sdk_remaining(start) > 0 && send(channel[0], &go, 1, MSG_NOSIGNAL) == 1) {
+        sdk_remaining(start) > 0 &&
+        (launch ? sdk_send_request(channel[0], start, src, len, input, input_len) :
+                  send(channel[0], &go, 1, MSG_NOSIGNAL) == 1)) {
         struct pollfd waiter = { .fd = pidfd, .events = POLLIN };
         for (;;) {
             int ms = sdk_remaining(start);

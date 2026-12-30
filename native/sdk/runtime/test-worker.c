@@ -65,7 +65,7 @@ static void denied_parent_signal(void) {
         assert(!prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0));
         assert(!syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &filter));
         uint8_t out[SDK_RESULT];
-        assert(sdk_supervise(fixture, (const uint8_t *)"s", 1, out) == 257);
+        assert(sdk_supervise(fixture, NULL, (const uint8_t *)"s", 1, NULL, 0, out) == 257);
         assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
         _exit(0);
     }
@@ -82,7 +82,7 @@ int main(void) {
     assert(fcntl(canary[0], F_SETFL, O_NONBLOCK) == 0);
     for (const char *t = "wfnpxd"; *t; t++) {
         out[0] = '-';
-        assert(sdk_supervise(fixture, (const uint8_t *)t, 1, out) == 0 && out[0] == '-');
+        assert(sdk_supervise(fixture, NULL, (const uint8_t *)t, 1, NULL, 0, out) == 0 && out[0] == '-');
     }
     char observed;
     assert(read(canary[0], &observed, 1) < 0 && errno == EAGAIN);
@@ -91,10 +91,10 @@ int main(void) {
     close(canary[1]);
     struct timespec start;
     assert(clock_gettime(CLOCK_MONOTONIC, &start) == 0);
-    assert(sdk_supervise(fixture, (const uint8_t *)"s", 1, out) == 257);
+    assert(sdk_supervise(fixture, NULL, (const uint8_t *)"s", 1, NULL, 0, out) == 257);
     assert(sdk_remaining(start) == 0);
     assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
-    assert(sdk_supervise(fixture, (const uint8_t *)"m", 1, out) == 1 && out[0] == 'Y');
+    assert(sdk_supervise(fixture, NULL, (const uint8_t *)"m", 1, NULL, 0, out) == 1 && out[0] == 'Y');
     assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
     denied_parent_signal();
     puts("Independent child deadline worked when parent kill was denied; duplicate result rejected");

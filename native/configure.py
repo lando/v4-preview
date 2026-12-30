@@ -115,7 +115,8 @@ with open("cli/catalog.blood", "w") as out:
     if native_diagnostic:
         summary = "Inspect pinned installed command metadata (native SDK diagnostic)."
         pages[native_id] = dict(
-            usage="lando plugin:inspect COMMAND --format=json",
+            usage=("lando plugin:inspect COMMAND [--input=TEXT] --format=json"
+                   if native_evaluator else "lando plugin:inspect COMMAND --format=json"),
             sections=[],
             summary=summary,
             destructive="",
@@ -128,7 +129,7 @@ with open("cli/catalog.blood", "w") as out:
         if native_evaluator:
             run_summary = "Run one zero-capability native SDK v1 command after explicit confirmation."
             pages[run_id] = dict(
-                usage="lando plugin:run COMMAND --confirm=CHALLENGE --format=json",
+                usage="lando plugin:run COMMAND --confirm=CHALLENGE [--input=TEXT] --format=json",
                 sections=[], summary=run_summary, destructive="",
                 footer=["Use the exact challenge printed by plugin:inspect.",
                         "Confirmation applies only to this invocation and is never saved."],
