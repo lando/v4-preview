@@ -436,13 +436,8 @@ pub fn ensure_root(caroot: str, user: str, host: str) -> Result<str, CaError> ne
     ensure_directory(caroot, 448)?
     if read_root(caroot)? is .Some(existing) { return .Ok(existing) }
     let lock_path = "${caroot}/.lando-root.lock"
-    let locked = match try std.sys.Fs.open(lock_path.clone(), .CreateNew) {
-        .Ok(v) => v,
-        .Err(_) => return .Err(ca_error("Failed to lock the mkcert CA directory ${caroot}.", "${SETUP_REMEDIATION} Then run `lando setup` again.")),
-    }
-    let lock_raw = std.os.into_raw(locked)
-    defer std.os.close_quiet(std.os.from_raw(lock_raw))
-    defer remove_quiet(lock_path)
+    let lock = try { std.sys.Fs.lock_path(lock_path, .Exclusive)? } catch { _ => return .Err(ca_error("Failed to lock the mkcert CA directory ${caroot}.", "${SETUP_REMEDIATION} Then run `lando setup` again.")) }
+    defer std.sys.Fs.Lock.release(lock)
     if read_root(caroot)? is .Some(existing) { return .Ok(existing) }
     let now = std.sys.Clock.wall().ns / 1000000
     let start = floor_second(now)

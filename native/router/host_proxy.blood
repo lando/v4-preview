@@ -162,14 +162,14 @@ pub fn make_host_proxy_token() -> Result<str, HostProxyError> needs { std.sys.Ra
     .Ok(std.enc.base64_str(bytes.view_of(), .UrlNoPad))
 }
 
-pub fn write_host_proxy_credentials(run_dir: str, credentials: SessionCredentials) -> Result<(), HostProxyError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.os.Libc } {
+pub fn write_host_proxy_credentials(run_dir: str, credentials: SessionCredentials) -> Result<(), HostProxyError> needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.os.Libc } {
     let dir = match ensure_host_proxy_container_directory(run_dir) {
         .Ok(d) => d,
         .Err(e) => return .Err(e),
     }
     let body = "{\"version\":1,\"app\":${json_quote(credentials.app)},\"session\":${json_quote(credentials.session)},\"token\":${json_quote(credentials.token)}}"
     let path = "${dir.directory}/${HOST_PROXY_CREDENTIALS_NAME}"
-    match write_atomic(path, body, CREDENTIALS_MODE) {
+    match atomic_replace(path, body, CREDENTIALS_MODE) {
         .Ok(_) => .Ok(()),
         .Err(e) => match e { RouteError.Io { message } => .Err(hp_error(message)), _ => .Err(hp_error("Unable to write host-proxy credentials.")) },
     }
@@ -269,6 +269,28 @@ pub struct RunLandoRequest {
 
 pub struct RunLandoResult { pub stdout: str, pub stderr: str, pub exit_code: i64 }
 pub struct OpenResult { pub ok: bool, pub code: str, pub message: str }
+
+/// Only the restricted dispatcher constructs this after allowlist, cwd remap and
+/// header authentication. Caller and depth are untrusted and never stored here.
+pub struct AuthorizedCall {
+    priv argv: Vec<str>
+    priv cwd: str
+    priv env: Vec<(str, str)>
+    priv tty: bool
+}
+
+fn authorized_run_lando(move request: RunLandoRequest) -> AuthorizedCall {
+    AuthorizedCall { argv: request.argv, cwd: request.cwd, env: request.env, tty: request.tty }
+}
+
+pub fn execute(call: AuthorizedCall) -> RunLandoResult needs { HostProxyExecutor } {
+    HostProxyExecutor.run_lando(RunLandoRequest {
+        argv: call.argv.clone(),
+        cwd: call.cwd.clone(),
+        tty: call.tty,
+        env: call.env.clone(),
+    })
+}
 
 pub service HostProxyExecutor {
     fn run_lando(request: RunLandoRequest) -> RunLandoResult;

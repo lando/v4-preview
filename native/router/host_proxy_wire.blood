@@ -152,7 +152,7 @@ pub fn serve_host_proxy(run_dir: str, options: HostProxyOptions, max_requests: u
                 }
             },
             .RunLando { request, depth: _, caller: _ } => {
-                let result = HostProxyExecutor.run_lando(request)
+                let result = execute(authorized_run_lando(move request))
                 HttpResponse { status: 200, content_type: "application/x-ndjson", body: ndjson_result_frames(result), close: false }
             },
             .OpenUrl { url, depth: _, caller: _ } => {

@@ -1,26 +1,15 @@
 namespace router
 
-@derive(Eq, Show)
-pub enum RouteError {
-    UncoverableHttps { hostnames: str }
-    UnattributableRouteFile { app: str }
-    RootUnavailable { message: str, remediation: str }
-    Certificate { message: str, remediation: str }
-    InvalidBackendRoot { app: str }
-    Io { message: str }
-}
-
-fn route_io(message: str) -> RouteError { RouteError.Io { message: message.clone() } }
-
 pub struct RoutePaths {
     pub global_app_root: str
     pub lock_path: str
 }
 
 pub fn route_paths(global_app_root: str) -> RoutePaths {
+    let user_data = std.path.parent(global_app_root) ?? global_app_root.clone()
     RoutePaths {
         global_app_root: global_app_root.clone(),
-        lock_path: "${global_app_root}/proxy-traefik/routes.lock",
+        lock_path: "${user_data}/plugin-state/@lando/proxy-traefik/locks/routes.lock.lck",
     }
 }
 
@@ -43,54 +32,6 @@ pub fn read_optional(path: str) -> Result<Option<str>, RouteError> needs { std.s
         .Ok(value) => .Ok(value),
         .Err(e) => .Err(route_io(e.message)),
     }
-}
-
-fn write_file_candidate(path: str, content: str, mode: u32) -> bool needs { std.sys.Fs, std.os.Libc } {
-    let os_path = std.path.OsPath.from_str(path)
-    let fd = match try std.sys.Fs.open_mode_os(os_path, .ReadWriteCreateTrunc, mode) {
-        .Ok(v) => v,
-        .Err(_) => return false,
-    }
-    let raw = std.os.into_raw(fd)
-    let ok = match try std.os.write_raw_all(raw, content) {
-        .Ok(_) => true,
-        .Err(_) => false,
-    }
-    if ok {
-        let _ = match try std.os.fchmod(raw, mode) {
-            .Ok(_) => true,
-            .Err(_) => false,
-        }
-    }
-    std.os.close_quiet(std.os.from_raw(raw))
-    ok
-}
-
-pub fn write_atomic(path: str, content: str, mode: u32) -> Result<(), RouteError> needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc } {
-    let parent = std.path.parent(path) ?? "/"
-    match try std.sys.Fs.make_dir_all(parent) {
-        .Ok(_) => {},
-        .Err(_) => return .Err(route_io("Unable to create directory ${parent}.")),
-    }
-    let pid = std.sys.Process.pid()
-    let stamp = std.sys.Clock.wall().ns
-    let i = 0u64
-    while i < 100 {
-        let temp = "${path}.lando-stage.${pid}-${stamp}-${i}"
-        if write_file_candidate(temp.clone(), content, mode) {
-            let renamed = match try std.sys.Fs.rename(temp.clone(), path) {
-                .Ok(_) => true,
-                .Err(_) => false,
-            }
-            if renamed { return .Ok(()) }
-            match remove_if_present(temp) {
-                .Ok(_) => {},
-                .Err(e) => return .Err(route_io(e.message)),
-            }
-        }
-        i += 1
-    }
-    .Err(route_io("Unable to write ${path}."))
 }
 
 fn ensure_parent(path: str) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
@@ -117,7 +58,7 @@ pub fn read_route_snapshot(paths: RoutePaths, owner: Owner, domain: str) -> Resu
     })
 }
 
-pub fn ensure_dashboard_file(paths: RoutePaths, domain: str) -> Result<(), RouteError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
+fn ensure_dashboard_file(held: state.RouterMutation, paths: RoutePaths, domain: str) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
     let content = render_traefik_dashboard_config(domain)
     let file = dashboard_config_file(proxy_paths(paths))
     match read_optional(file.clone())? {
@@ -125,7 +66,7 @@ pub fn ensure_dashboard_file(paths: RoutePaths, domain: str) -> Result<(), Route
         .None => {},
     }
     ensure_parent(file.clone())?
-    write_atomic(file, content, 420)
+    replace_locked(held, file, content, 420)
 }
 
 pub fn render_traefik_fallback_config() -> str {
@@ -150,7 +91,7 @@ pub fn render_traefik_fallback_config() -> str {
     ]))]))
 }
 
-pub fn ensure_fallback_file(paths: RoutePaths) -> Result<(), RouteError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
+fn ensure_fallback_file(held: state.RouterMutation, paths: RoutePaths) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
     let content = render_traefik_fallback_config()
     let file = fallback_config_file(proxy_paths(paths))
     match read_optional(file.clone())? {
@@ -158,20 +99,14 @@ pub fn ensure_fallback_file(paths: RoutePaths) -> Result<(), RouteError> needs {
         .None => {},
     }
     ensure_parent(file.clone())?
-    write_atomic(file, content, 420)
+    replace_locked(held, file, content, 420)
 }
 
-fn remove_optional(path: str) -> Result<(), RouteError> needs { std.sys.Fs } {
-    match remove_if_present(path) {
-        .Ok(_) => .Ok(()),
-        .Err(e) => .Err(route_io(e.message)),
-    }
-}
-
-pub fn remove_app_certificates(paths: RoutePaths, owner: Owner) -> Result<(), RouteError> needs { std.sys.Fs } {
+fn remove_app_certificates(held: state.RouterMutation, paths: RoutePaths, owner: Owner) -> Result<(), RouteError> needs { std.sys.Fs } {
     let files = app_certificate_files(proxy_paths(paths), owner)
-    remove_optional(files.0)?
-    remove_optional(files.1)
+    let _ = remove_locked(held, files.0)?
+    let _ = remove_locked(held, files.1)?
+    .Ok(())
 }
 
 
@@ -237,43 +172,43 @@ pub fn prepare_tls_files(
     }))
 }
 
-pub fn publish_routes(
+fn publish_routes(
+    held: state.RouterMutation,
     paths: RoutePaths,
     owner: Owner,
     domain: str,
     snapshot: RouteReloadSnapshot,
     config: str,
     tls: Option<PreparedTls>,
-) -> Result<(), RouteError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
+) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
     let p = proxy_paths(paths)
     let dashboard = render_traefik_dashboard_config(domain)
     match tls {
-        .None => { let _ = remove_app_certificates(paths, owner)? },
+        .None => { let _ = remove_app_certificates(held, paths, owner)? },
         .Some(prepared) => {
-            // Defaults are written before the owner's pair, key before certificate each time.
             if prepared.default_source is .Issued {
                 ensure_parent(prepared.default_cert_file.clone())?
-                write_atomic(prepared.default_key_file.clone(), prepared.default_private_key.clone(), 384)?
-                write_atomic(prepared.default_cert_file.clone(), prepared.default_certificate.clone(), 420)?
+                replace_locked(held, prepared.default_key_file.clone(), prepared.default_private_key.clone(), 384)?
+                replace_locked(held, prepared.default_cert_file.clone(), prepared.default_certificate.clone(), 420)?
             }
             if prepared.app_source is .Issued {
                 ensure_parent(prepared.app_cert_file.clone())?
-                write_atomic(prepared.app_key_file.clone(), prepared.app_private_key.clone(), 384)?
-                write_atomic(prepared.app_cert_file.clone(), prepared.app_certificate.clone(), 420)?
+                replace_locked(held, prepared.app_key_file.clone(), prepared.app_private_key.clone(), 384)?
+                replace_locked(held, prepared.app_cert_file.clone(), prepared.app_certificate.clone(), 420)?
             }
             if snapshot.issuer != Option.Some(prepared.issuer_content.clone()) {
                 ensure_parent(prepared.issuer_file.clone())?
-                write_atomic(prepared.issuer_file.clone(), prepared.issuer_content.clone(), 420)?
+                replace_locked(held, prepared.issuer_file.clone(), prepared.issuer_content.clone(), 420)?
             }
             if snapshot.default_tls_config != Option.Some(prepared.config_content.clone()) {
                 ensure_parent(prepared.config_file.clone())?
-                write_atomic(prepared.config_file.clone(), prepared.config_content.clone(), 420)?
+                replace_locked(held, prepared.config_file.clone(), prepared.config_content.clone(), 420)?
             }
         },
     }
     if snapshot.dashboard_config != Option.Some(dashboard.clone()) {
-        ensure_parent(dashboard_config_file(p))? 
-        write_atomic(dashboard_config_file(p), dashboard, 420)?
+        ensure_parent(dashboard_config_file(p))?
+        replace_locked(held, dashboard_config_file(p), dashboard, 420)?
     }
     let tls_issued = match tls {
         .Some(prepared) => prepared.app_source is .Issued || prepared.default_source is .Issued,
@@ -282,148 +217,198 @@ pub fn publish_routes(
     if snapshot.route_config != Option.Some(config.clone()) || tls_issued {
         let file = route_file(p, owner)
         ensure_parent(file.clone())?
-        write_atomic(file, config, 420)?
+        replace_locked(held, file, config, 420)?
     }
     .Ok(())
 }
 
-pub struct AppliedRoutes {
-    pub app: str
-    pub applied_routes: Vec<plan.RoutePlan>,
-    pub authorities: Vec<(str, str, u64)>,
-}
-
-pub fn authorities_for(routes: Vec<plan.RoutePlan>, ports: AuthorityPorts) -> Vec<(str, str, u64)> {
-    let out = Vec.new<(str, str, u64)>()
+fn replace_routes_held(
+    lock: state.RouterMutation,
+    intent: RouteIntent,
+    ingress: PreparedIngress,
+    paths: RoutePaths,
+    caroot: Option<str>,
+) -> Result<ServedRoutes, RouteError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, CertificateCrypto, RouteProof } {
+    let owner = RouteOwner.owner(intent.owner.clone())
+    let routes = intent.routes.clone()
+    let advertised = AdvertisedPorts { http: PreparedIngress.http(ingress), https: PreparedIngress.https(ingress) }
+    let p = proxy_paths(paths.clone())
+    let file = route_file(p, owner.clone())
+    match read_optional(file.clone())? {
+        .Some(existing) => if parse_route_file_metadata(existing) is .None {
+            return .Err(RouteError.UnattributableRouteFile { app: owner.id.clone() })
+        },
+        .None => {},
+    }
+    let persisted_domain = match read_optional(default_domain_file(p))? { .Some(v) => v, .None => "" }
+    let domain = normalize_default_domain(persisted_domain)
+    let domain = if domain.is_empty() { "lndo.site" } else { domain }
+    if routes.is_empty() {
+        persist_withdrawal_obligation(lock, paths.clone(), owner.clone())?
+        ensure_dashboard_file(lock, paths.clone(), domain)?
+        match remove_locked(lock, file.clone()) {
+            .Ok(_) => {},
+            .Err(e) => return .Err(e),
+        }
+        remove_app_certificates(lock, paths.clone(), owner.clone())?
+        clear_withdrawal_obligation(lock, paths.clone(), owner.clone())?
+        return .Ok(ServedRoutes { app: owner.id.clone(), applied_routes: [], authorities: [], generation: "" })
+    }
+    let uncoverable = Vec.new<str>()
     for route in routes {
-        let schemes = route_schemes(route)
-        for i in 0..schemes.len() {
-            let scheme = schemes[i].clone()
-            let port = if scheme == "http" { ports.http } else { ports.https }
-            out.push((scheme.clone(), route.hostname.clone(), port))
+        if !(route.scheme is .Http) && certificate_name_for_hostname(route.hostname) is .None {
+            let is_new = true
+            for existing in uncoverable {
+                if existing == route.hostname { is_new = false }
+            }
+            if is_new { uncoverable.push(route.hostname.clone()) }
         }
     }
-    out
+    if !uncoverable.is_empty() {
+        return .Err(RouteError.UncoverableHttps { hostnames: std.text.join(uncoverable, ", ") })
+    }
+    let hostnames = https_hostnames(routes.clone())
+    let has_managed_backend_tls = false
+    for route in routes {
+        if route.backend.tls is .Some(_) { has_managed_backend_tls = true }
+    }
+    let root: Option<str> = if hostnames.is_empty() && !has_managed_backend_tls {
+        Option.None
+    } else {
+        match caroot {
+            .Some(dir) => match read_root(dir) {
+                .Ok(Option.Some(cert)) => Option.Some(cert),
+                .Ok(Option.None) => return .Err(RouteError.RootUnavailable { message: "mkcert has no local CA in ${dir}.", remediation: SETUP_REMEDIATION }),
+                .Err(e) => return .Err(RouteError.RootUnavailable { message: e.message, remediation: e.remediation }),
+            },
+            .None => Option.None,
+        }
+    }
+    if !hostnames.is_empty() && root is .None {
+        return .Err(RouteError.RootUnavailable { message: "No certificate authority root is available for HTTPS routes.", remediation: SETUP_REMEDIATION })
+    }
+    let backend_plan = plan_backend_transports(routes.clone(), owner.clone(), root.clone())
+    if backend_plan.invalidRoot {
+        return .Err(RouteError.InvalidBackendRoot { app: owner.id.clone() })
+    }
+    let snapshot = read_route_snapshot(paths.clone(), owner.clone(), domain.clone())?
+    let prepared: Result<Option<PreparedTls>, RouteError> = if root is .Some(root_pem) && !hostnames.is_empty() {
+        match caroot {
+            .Some(root_dir) => prepare_tls_files(paths.clone(), owner.clone(), domain.clone(), hostnames.clone(), snapshot.clone(), root_dir, root_pem)
+            .None => .Err(RouteError.RootUnavailable { message: "No mkcert CA directory is configured.", remediation: SETUP_REMEDIATION }),
+        }
+    } else { .Ok(Option.None) }
+    let tls = match prepared {
+        .Ok(t) => t,
+        .Err(e) => return .Err(e),
+    }
+    let config = route_config_with_tls(routes.clone(), owner.clone(), Option.Some(backend_plan.clone()), tls.clone())
+    let dashboard = render_traefik_dashboard_config(domain.clone())
+    let tls_current = match tls {
+        .Some(prepared_tls) => snapshot.default_tls_config == Option.Some(prepared_tls.config_content.clone()),
+        .None => true,
+    }
+    let tls_pairs_current = match tls {
+        .Some(prepared_tls) => prepared_tls.app_source is .Reused && prepared_tls.default_source is .Reused,
+        .None => snapshot.certificate is .None && snapshot.private_key is .None,
+    }
+    let unchanged = snapshot.route_config == Option.Some(config.clone()) && tls_pairs_current && tls_current &&
+        snapshot.dashboard_config == Option.Some(dashboard)
+    let issuer_same = match tls {
+        .Some(prepared_tls) => snapshot.issuer == Option.Some(prepared_tls.issuer_content.clone()),
+        .None => true,
+    }
+    if !unchanged || !issuer_same {
+        publish_routes(lock, paths.clone(), owner.clone(), domain.clone(), snapshot, config, tls.clone())?
+    }
+    let generation = match tls {
+        .Some(prepared_tls) => prepared_tls.generation.clone(),
+        .None => "",
+    }
+    let issuer_file = match tls {
+        .Some(prepared_tls) => prepared_tls.issuer_file.clone(),
+        .None => "",
+    }
+    let expected = ExpectedGraph {
+        owner: intent.owner.clone(),
+        routes: routes.clone(),
+        transports: backend_plan.references.clone(),
+        https_identities: hostnames.clone(),
+        default_names: default_proof_hostnames(domain.clone()),
+        generation: generation.clone(),
+        domain: domain.clone(),
+        issuer_file: issuer_file,
+    }
+    let observed = match RouteProof.accept(expected, advertised) {
+        .Ok(ports) => ports,
+        .Err(e) => return .Err(e),
+    }
+    if observed.http != advertised.http || observed.https != advertised.https {
+        return .Err(RouteError.Acceptance { classification: "authority-mismatch" })
+    }
+    acknowledge_route(lock, paths.clone(), owner.clone(), generation.clone())?
+    let authorities = authorities_for(routes.clone(), observed)
+    .Ok(ServedRoutes { app: owner.id.clone(), applied_routes: routes.clone(), authorities: authorities, generation: generation })
 }
 
-fn acquire_route_lock(paths: RoutePaths) -> Result<std.sys.Fs.Lock, RouteError> needs { std.sys.Fs, std.os.Libc } {
-    let lock_dir = std.path.parent(paths.lock_path) ?? "/"
-    match ensure_directory(lock_dir, 493) {
-        .Ok(_) => {},
-        .Err(e) => return .Err(route_io(e.message)),
+pub fn replace_routes(
+    intent: RouteIntent,
+    ingress: PreparedIngress,
+    paths: RoutePaths,
+    caroot: Option<str>,
+) -> Result<ServedRoutes, RouteError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, CertificateCrypto, RouteProof, state.StateHost } {
+    let install = installation_paths(paths.clone())
+    match state.with_router_mutation(install, { mutation =>
+        replace_routes_held(mutation, intent.clone(), ingress, paths.clone(), caroot.clone())
+    }) {
+        .Ok(result) => result,
+        .Err(error) => .Err(lock_io(error)),
     }
-    let lock = try { std.sys.Fs.lock_path(paths.lock_path, .Exclusive)? } catch { _ => return .Err(route_io("Unable to acquire the router mutation lock.")) }
-    .Ok(lock)
 }
 
 pub fn apply_routes(
     paths: RoutePaths,
     caroot: Option<str>,
     routes: Vec<plan.RoutePlan>,
-    owner: Owner,
-) -> Result<AppliedRoutes, RouteError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, CertificateCrypto } {
-    let lock = acquire_route_lock(paths.clone())?
-    defer std.sys.Fs.Lock.release(lock)
+    owner: RouteOwner,
+) -> Result<ServedRoutes, RouteError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, CertificateCrypto, RouteProof, state.StateHost } {
+    let advertised = RouteProof.advertised(paths.clone())?
+    replace_routes(RouteIntent { owner: owner.clone(), routes: routes.clone() }, prepared_ingress(advertised.http, advertised.https), paths, caroot)
+}
+
+fn withdraw_routes_held(lock: state.RouterMutation, paths: RoutePaths, owner: RouteOwner) -> Result<Withdrawal, RouteError> needs { std.sys.Fs, std.os.Libc } {
+    let recorded = RouteOwner.owner(owner)
     let p = proxy_paths(paths.clone())
-        let file = route_file(p, owner)
-        match read_optional(file.clone())? {
-            .Some(existing) => if parse_route_file_metadata(existing) is .None {
-                return .Err(RouteError.UnattributableRouteFile { app: owner.id.clone() })
-            },
-            .None => {},
-        }
-        let persisted_domain = match read_optional(default_domain_file(p))? { .Some(v) => v, .None => "" }
-        let domain = normalize_default_domain(persisted_domain)
-        let domain = if domain.is_empty() { "lndo.site" } else { domain }
-        if routes.is_empty() {
-            ensure_dashboard_file(paths.clone(), domain)?
-            remove_optional(file)?
-            remove_app_certificates(paths.clone(), owner.clone())?
-            return .Ok(AppliedRoutes { app: owner.id.clone(), applied_routes: [], authorities: [] })
-        }
-        let uncoverable = Vec.new<str>()
-        for route in routes {
-            if !(route.scheme is .Http) && certificate_name_for_hostname(route.hostname) is .None {
-                let is_new = true
-                for existing in uncoverable {
-                    if existing == route.hostname { is_new = false }
-                }
-                if is_new { uncoverable.push(route.hostname.clone()) }
-            }
-        }
-        if !uncoverable.is_empty() {
-            return .Err(RouteError.UncoverableHttps { hostnames: std.text.join(uncoverable, ", ") })
-        }
-        let hostnames = https_hostnames(routes.clone())
-        let has_managed_backend_tls = false
-        for route in routes {
-            if route.backend.tls is .Some(_) { has_managed_backend_tls = true }
-        }
-        let root: Option<str> = if hostnames.is_empty() && !has_managed_backend_tls {
-            Option.None
-        } else {
-            match caroot {
-                .Some(dir) => match read_root(dir) {
-                    .Ok(Option.Some(cert)) => Option.Some(cert),
-                    .Ok(Option.None) => return .Err(RouteError.RootUnavailable { message: "mkcert has no local CA in ${dir}.", remediation: SETUP_REMEDIATION }),
-                    .Err(e) => return .Err(RouteError.RootUnavailable { message: e.message, remediation: e.remediation }),
-                },
-                .None => Option.None,
-            }
-        }
-        if !hostnames.is_empty() && root is .None {
-            return .Err(RouteError.RootUnavailable { message: "No certificate authority root is available for HTTPS routes.", remediation: SETUP_REMEDIATION })
-        }
-        let backend_plan = plan_backend_transports(routes.clone(), owner.clone(), root.clone())
-        if backend_plan.invalidRoot {
-            return .Err(RouteError.InvalidBackendRoot { app: owner.id.clone() })
-        }
-        let snapshot = read_route_snapshot(paths.clone(), owner.clone(), domain.clone())?
-        let prepared: Result<Option<PreparedTls>, RouteError> = if root is .Some(root_pem) && !hostnames.is_empty() {
-            match caroot {
-                .Some(root_dir) => prepare_tls_files(paths.clone(), owner.clone(), domain.clone(), hostnames.clone(), snapshot.clone(), root_dir, root_pem)
-                .None => .Err(RouteError.RootUnavailable { message: "No mkcert CA directory is configured.", remediation: SETUP_REMEDIATION }),
-            }
-        } else { .Ok(Option.None) }
-        let tls = match prepared {
-            .Ok(t) => t,
-            .Err(e) => return .Err(e),
-        }
-        let config = route_config_with_tls(routes.clone(), owner.clone(), Option.Some(backend_plan), tls.clone())
-        let dashboard = render_traefik_dashboard_config(domain.clone())
-        let tls_current = match tls {
-            .Some(prepared_tls) => snapshot.default_tls_config == Option.Some(prepared_tls.config_content.clone()),
-            .None => true,
-        }
-        let tls_pairs_current = match tls {
-            .Some(prepared_tls) => prepared_tls.app_source is .Reused && prepared_tls.default_source is .Reused,
-            .None => snapshot.certificate is .None && snapshot.private_key is .None,
-        }
-        let unchanged = snapshot.route_config == Option.Some(config.clone()) && tls_pairs_current && tls_current &&
-            snapshot.dashboard_config == Option.Some(dashboard)
-        let issuer_same = match tls {
-            .Some(prepared_tls) => snapshot.issuer == Option.Some(prepared_tls.issuer_content.clone()),
-            .None => true,
-        }
-        if !unchanged || !issuer_same {
-            publish_routes(paths.clone(), owner.clone(), domain.clone(), snapshot, config, tls)?
-        }
-        let authorities = authorities_for(routes.clone(), DEFAULT_AUTHORITY_PORTS)
-        .Ok(AppliedRoutes { app: owner.id.clone(), applied_routes: routes.clone(), authorities: authorities })
+    let persisted_domain = match read_optional(default_domain_file(p))? { .Some(v) => v, .None => "" }
+    let domain = normalize_default_domain(persisted_domain)
+    let domain = if domain.is_empty() { "lndo.site" } else { domain }
+    persist_withdrawal_obligation(lock, paths.clone(), recorded.clone())?
+    ensure_dashboard_file(lock, paths.clone(), domain)?
+    match remove_locked(lock, route_file(p, recorded.clone())) {
+        .Ok(_) => {},
+        .Err(e) => return .Err(e),
+    }
+    remove_app_certificates(lock, paths.clone(), recorded.clone())?
+    clear_withdrawal_obligation(lock, paths.clone(), recorded)?
+    .Ok(Withdrawal.Withdrawn)
+}
+
+pub fn withdraw_routes(paths: RoutePaths, owner: RouteOwner) -> Result<Withdrawal, RouteError> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.os.Libc, state.StateHost } {
+    let install = installation_paths(paths.clone())
+    match state.with_router_mutation(install, { mutation =>
+        withdraw_routes_held(mutation, paths.clone(), owner.clone())
+    }) {
+        .Ok(result) => result,
+        .Err(error) => .Err(lock_io(error)),
+    }
 }
 
 /// Withdraw an owner's route definition and leaf pair. Another owner's files are untouched.
-pub fn withdraw_owner_routes(paths: RoutePaths, owner: Owner) -> Result<(), RouteError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
-    let lock = acquire_route_lock(paths.clone())?
-    defer std.sys.Fs.Lock.release(lock)
-    let p = proxy_paths(paths.clone())
-        let persisted_domain = match read_optional(default_domain_file(p))? { .Some(v) => v, .None => "" }
-        let domain = normalize_default_domain(persisted_domain)
-        let domain = if domain.is_empty() { "lndo.site" } else { domain }
-        ensure_dashboard_file(paths.clone(), domain)?
-        remove_optional(route_file(p, owner.clone()))?
-        remove_app_certificates(paths.clone(), owner)?
-        .Ok(())
+pub fn withdraw_owner_routes(paths: RoutePaths, owner: RouteOwner) -> Result<(), RouteError> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.os.Libc, state.StateHost } {
+    match withdraw_routes(paths, owner) {
+        .Ok(_) => .Ok(()),
+        .Err(e) => .Err(e),
+    }
 }
 
 pub fn route_reload_ack_file(paths: RoutePaths, owner: Owner) -> str {
@@ -443,8 +428,9 @@ pub fn is_route_acknowledged(paths: RoutePaths, owner: Owner, digest: str) -> Re
     }
 }
 
-pub fn acknowledge_route(paths: RoutePaths, owner: Owner, digest: str) -> Result<(), RouteError> needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc } {
+fn acknowledge_route(held: state.RouterMutation, paths: RoutePaths, owner: Owner, digest: str) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
+    if digest.is_empty() { return .Ok(()) }
     let file = route_reload_ack_file(paths.clone(), owner)
     ensure_parent(file.clone())?
-    write_atomic(file, "{\"digest\":${json_quote(digest)}}", 384)
+    replace_locked(held, file, "{\"digest\":${json_quote(digest)}}", 384)
 }
