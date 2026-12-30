@@ -13,6 +13,7 @@ struct TranslateDeletion { sourceId: str, reason: str }
 struct TranslatePublication {
     target: TranslateTarget,
     document: std.json.Value,
+    layout: ui.YamlLayout,
 }
 
 struct TranslatePlan {
@@ -127,6 +128,7 @@ fn plan_legacy_preview(root: str, sources: Vec<landofile.TranslationSource>) -> 
     let targets: Vec<TranslatePublication> = []
     let diagnostics: Vec<TranslateDiagnostic> = []
     let deletions: Vec<TranslateDeletion> = []
+    let files: Vec<LegacyLayoutFile> = []
     for (file, doc, parsed) in docs {
         let layer = legacy_source_layer(file)
         let id = parsed.root
@@ -139,33 +141,37 @@ fn plan_legacy_preview(root: str, sources: Vec<landofile.TranslationSource>) -> 
             if docs.len() != 1 || !(manifest is .Err(error) && error.kind is .NotFound) { return .Unported(file.clone()) }
         }
         let node = doc.nodes[id]
-        let dispositions: Vec<config.SourceRange> = []
         let plugin_notes: Vec<TranslateDiagnostic> = []
         for index in 0..node.keys.len() {
             let key = node.keys[index]
             if !(key is "plugins" | "pluginDirs") { continue }
             let .Some(range) = parsed.entry(node.children[index]) else { return .Unported(file.clone()) }
             plugin_notes.push(dropped_plugin_setting(file, key, range))
-            dispositions.push(range)
         }
-        if !all_comments_dropped(parsed.comments, dispositions) { return .Unported(file.clone()) }
         if fragment.version_note is .Some(note) { plugin_notes.push(note) }
         for note in fragment.notes { plugin_notes.push(note.clone()) }
         plugin_notes.sort_by({ a, b => order_legacy_diagnostics(a, b) })
         for note in plugin_notes { diagnostics.push(note.clone()) }
         let fragment = fragment.value
+        let source = sources.find { source => source.name == file } ?? return .Unported(file.clone())
+        if layer != "recipe" { files = [] }
+        files.push(LegacyLayoutFile {
+            doc: doc.clone(), source: legacy_source_layout(doc, parsed, source.text) ?? return .Unported(file.clone()),
+            dropped: [note.keyPath.clone() for note in plugin_notes if note.kind == "dropped" && !note.keyPath.is_empty()],
+        })
+        let layout = legacy_output_layout(LegacyLayoutInput { files: files.clone(), output: fragment.clone() })
         if layer == "recipe" {
             if landofile.object_has(fragment, "services") { return .Unported(file.clone()) }
             let named = fragment.len() != 0
             let dist = targets.find_index { output => output.target.layer == "dist" }
             if named {
-                let .Ok(yaml) = try ui.yaml_compact_document(fragment) else { return .Unported(file.clone()) }
+                let .Ok(yaml) = try ui.yaml_compact_document(fragment, layout) else { return .Unported(file.clone()) }
                 let output = TranslatePublication {
                     target: TranslateTarget {
                         layer: "dist", path: std.path.join(root, ".lando.dist.yml"),
                         content: "$TRANSLATE_HEADER\n$yaml\n",
                     },
-                    document: fragment.clone(),
+                    document: fragment.clone(), layout: layout.clone(),
                 }
                 if dist is .Some(index) { targets[index] = output } else { targets.push(output) }
             }
@@ -179,18 +185,18 @@ fn plan_legacy_preview(root: str, sources: Vec<landofile.TranslationSource>) -> 
             return .Unported(file.clone())
         }
         if fragment.len() > 0 {
-            let .Ok(yaml) = try ui.yaml_compact_document(fragment) else { return .Unported(file.clone()) }
+            let .Ok(yaml) = try ui.yaml_compact_document(fragment, layout) else { return .Unported(file.clone()) }
             let check = config.document()
             let .Ok(index) = try config.parse(mut check, file, layer, yaml) else { return .Unported(file.clone()) }
             if (try config.decode(mut check, index)).is_err() { return .Unported(file.clone()) }
             targets.push(TranslatePublication {
                 target: TranslateTarget { layer: layer.clone(), path: std.path.join(root, file), content: "$TRANSLATE_HEADER\n$yaml\n" },
-                document: fragment.clone(),
+                document: fragment.clone(), layout: layout.clone(),
             })
         } else {
             targets.push(TranslatePublication {
                 target: TranslateTarget { layer: layer.clone(), path: std.path.join(root, file), content: "$TRANSLATE_HEADER\n" },
-                document: fragment.clone(),
+                document: fragment.clone(), layout: layout.clone(),
             })
         }
     }

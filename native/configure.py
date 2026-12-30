@@ -212,6 +212,9 @@ def write_handlers():
         ("app:checkpoint:list", "checkpoint_command(id, inv)"),
         ("app:checkpoint:create", "checkpoint_command(id, inv)"),
         ("app:storage:list", "storage_list(id, inv)"),
+        ("app:storage:prune", "storage_prune(id, inv)"),
+        ("app:includes:update", "includes_without_pins(id, inv)"),
+        ("app:includes:verify", "includes_without_pins(id, inv)"),
         ("github-actions:list", "workflow_list(id, inv)"),
         ("schedule:list", "schedule_list(id, inv)"),
         ("meta:setup", "run_setup(inv)"),
@@ -232,7 +235,6 @@ def write_handlers():
         ("meta:recipes:describe", "recipes(id, inv)"),
         ("meta:templates:describe", "describe_template(inv, host)"),
         ("meta:templates:trust", "template_trust_list(id, inv)"),
-        ("apps:scratch:list", "scratch_list(id, inv)"),
         ("app:config", "app_config_read(id, inv)"),
         ("app:config:set", "app_config_mutation(id, inv)"),
         ("app:config:unset", "app_config_mutation(id, inv)"),
@@ -244,6 +246,12 @@ def write_handlers():
         ("app:config:lint", "lint(inv)"),
         ("app:remote:list", "app_remote(id, inv)"),
         ("app:remote:add", "app_remote(id, inv)"),
+        ("app:remote:remove", "app_remote(id, inv)"),
+        ("app:remote:test", "app_remote(id, inv)"),
+        ("app:remote:setup", "app_remote(id, inv)"),
+        ("app:remote:env:list", "app_remote(id, inv)"),
+        ("app:pull", "app_remote(id, inv)"),
+        ("app:push", "app_remote(id, inv)"),
         ("app:agent:skills:install", "app_skills(id, inv)"),
         ("app:agent:skills:update", "app_skills(id, inv)"),
         ("app:agent:skills:remove", "app_skills(id, inv)"),
@@ -261,11 +269,10 @@ def write_handlers():
         for command_id, call in rows:
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
         print("    .None\n}\n", file=out)
-        print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, std.sys.Env, std.sys.Fs, std.sys.Tty,
+        print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, EnvironmentNames, CompletionSymbols, DoctorHost, provider.Transport, std.sys.Env, std.sys.Fs, std.sys.Tty,
     ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, std.sys.Clock, state.StateHost } {
     if describe_bundled_create(inv) is .Some(response) { return .Some(response) }
     if destroy_preview_args(inv) { return .Some(destroy_preview()) }
-    if canonical(inv.command) == "app:start" && project_operation(inv) is .Some(response) { return .Some(response) }
     .None
 }""", file=out)
 

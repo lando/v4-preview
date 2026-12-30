@@ -58,9 +58,11 @@ pub fn own_container(engine: CheckedEngine, record: plan.AppliedAppPlan, service
 
 pub fn open_exec(engine: CheckedEngine, target: OwnedContainer, spec: ExecSpec, token: CancelToken)
     -> ExecStream needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
-    let client = engine_client(engine, token)?
-    let control = control_of(token)
-    let container = owned_container_id(target)
+    open_container_exec(engine_client(engine, token)?, owned_container_id(target), spec, control_of(token))?
+}
+
+fn open_container_exec(client: Client, container: str, spec: ExecSpec, control: engineapi.Control)
+    -> ExecStream needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
     let parts = Vec.new<(str, str)>()
     parts.push(("AttachStdout", "true"))
     parts.push(("AttachStderr", "true"))
@@ -110,7 +112,7 @@ pub fn open_exec(engine: CheckedEngine, target: OwnedContainer, spec: ExecSpec, 
         duplex,
         mux: engineapi.Multiplexer.progressive(),
         exec_id,
-        client,
+        client: client.clone(),
         control,
         stdin_open: spec.attach_stdin,
         eof: false,

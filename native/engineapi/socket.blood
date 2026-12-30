@@ -27,6 +27,8 @@ pub struct Peer {
 pub enum Endpoint {
     Unix { path: str },
     VerifiedUnix { path: str, peer: Peer },
+    /// A worker on this computer that could not serve a socket file.
+    Loopback { port: u16 },
 }
 
 // Per-request limits. A non-negative cancel_fd is a pipe or socketpair read end
@@ -64,11 +66,11 @@ pub fn unix_peer(path: str, control: Control) -> Peer
 
 fn open(endpoint: Endpoint, control: Control)
     -> Connection needs { UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
-    let path = match endpoint {
-        .Unix { path } | .VerifiedUnix { path, .. } => path,
-    }
     let deadline_ns = deadline_after(control.deadline_ms)
-    let fd = open_unix(path, control.cancel_fd, deadline_ns)?
+    let fd = match endpoint {
+        .Unix { path } | .VerifiedUnix { path, .. } => open_unix(path, control.cancel_fd, deadline_ns)?,
+        .Loopback { port } => open_loopback(port, control.deadline_ms)?,
+    }
     if endpoint is .VerifiedUnix { peer, .. } {
         if (try UnixConnector.peer(fd)) != .Ok(peer) {
             std.sys.Net.close_quiet(move fd)

@@ -10,7 +10,7 @@ static const char plugin_stage[] = ".registry-v2.pending";
 static int plugin_regular(int fd, struct stat *st, size_t limit, int system) {
     return !fstat(fd, st) && S_ISREG(st->st_mode) && st->st_nlink == 1 &&
         (st->st_uid == geteuid() || (system && !st->st_uid)) &&
-        (system ? !(st->st_mode & 022) : plugin_write_private(st)) &&
+        (system ? !(st->st_mode & 022) : owner_writes(st)) &&
         st->st_size >= 0 && (uint64_t)st->st_size <= limit;
 }
 
@@ -18,7 +18,8 @@ static int plugin_matches(int dir, const char *path, const struct stat *before) 
     int fd = lando_pin(dir, path);
     if (fd < 0) return errno == ENOENT && !before->st_ino;
     struct stat now;
-    int ok = !fstat(fd, &now) && lando_equal(before, &now);
+    int ok = !fstat(fd, &now) && lando_equal(before, &now) &&
+        before->st_mode == now.st_mode && before->st_uid == now.st_uid && before->st_gid == now.st_gid;
     close(fd);
     return ok;
 }
@@ -62,6 +63,12 @@ static int plugin_stage_owned(int dir) {
     if (fstatat(dir, plugin_stage, &st, AT_SYMLINK_NOFOLLOW)) return errno == ENOENT;
     return S_ISREG(st.st_mode) && st.st_uid == geteuid() && st.st_nlink == 1 &&
            !(st.st_mode & 077) && !unlinkat(dir, plugin_stage, 0);
+}
+
+static int same_plugin_dir(int dir, const struct stat *before) {
+    struct stat now;
+    return !fstat(dir, &now) && now.st_dev == before->st_dev && now.st_ino == before->st_ino &&
+        now.st_mode == before->st_mode && now.st_uid == before->st_uid && now.st_gid == before->st_gid;
 }
 #endif
 
@@ -144,7 +151,7 @@ uint64_t lando_plugin_capture(const uint8_t *source, size_t len, uint64_t direct
         if ((size_t)root.st_size > cap || lando_read_pin(fd, out, root.st_size, &root))
             result = root.st_size;
     } else {
-        if (root.st_uid != geteuid() || !plugin_write_private(&root)) goto done;
+        if (root.st_uid != geteuid() || !owner_writes(&root)) goto done;
         size_t m = plugin_read(fd, "plugin.json", out, cap, PLUGIN_FILE, PACKAGE_FILE, &manifest);
         if (m == 1) {
             struct stat metadata = {0};
@@ -182,8 +189,9 @@ uint64_t lando_plugin_replace(const uint8_t *root, size_t len, const uint8_t *be
     if (dir < 0) return 0;
     int result = 0, pending = -1;
     uint8_t *bytes = malloc(old + 1);
-    struct stat original = {0}, staged;
-    if (!bytes || flock(dir, LOCK_EX) || !plugin_stage_owned(dir)) goto done;
+    struct stat directory, original = {0}, staged;
+    if (!bytes || flock(dir, LOCK_EX) || fstat(dir, &directory) || directory.st_uid != geteuid() ||
+        !owner_writes(&directory) || !same_plugin_dir(dir, &directory) || !plugin_stage_owned(dir)) goto done;
     size_t n = plugin_read(dir, plugin_registry, bytes, old, PLUGIN_STORE, PACKAGE_FILE, &original);
     if (!n) goto done;
     if (n != old + 1 || (old && memcmp(bytes, before, old))) { result = 2; goto done; }
@@ -192,7 +200,7 @@ uint64_t lando_plugin_replace(const uint8_t *root, size_t len, const uint8_t *be
         if (pending < 0 || write(pending, after, size) != (ssize_t)size ||
             fsync(pending) || fstat(pending, &staged) || !plugin_matches(dir, plugin_stage, &staged)) goto done;
     }
-    if (!plugin_matches(dir, plugin_registry, &original)) goto done;
+    if (!plugin_matches(dir, plugin_registry, &original) || !same_plugin_dir(dir, &directory)) goto done;
     if (size ? renameat(dir, plugin_stage, dir, plugin_registry) :
         (old && unlinkat(dir, plugin_registry, 0))) goto done;
     result = !fsync(dir);

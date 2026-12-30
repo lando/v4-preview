@@ -833,15 +833,7 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         findings.push(at("provider", runtime_service_check(facts, recorded)))
     }
     if facts.available && facts.state != "idle" {
-        let ends = ends_in(budget.probe_ms)
-        let umask: Observation<ExecUmaskFacts> = if facts.state == "running" && docker is .Some((_, endpoint)) {
-            match try provider_runtime.docker_has_running_containers(endpoint.socket_path, provider_runtime.CancelToken.before(ends)) {
-                .Ok(true) => observe_umask(paths, facts, version, ends),
-                .Ok(false) => .Absent,
-                .Err(_) => .NotPorted("The Docker container inventory could not be read."),
-            }
-        } else { observe_umask(paths, facts, version, ends) }
-        match umask {
+        match observe_umask(paths, facts, version, ends_in(budget.probe_ms)) {
             .Observed(umask) => findings.push(at("provider", exec_umask_check(umask))),
             .Absent => findings.push(at("provider", exec_umask_check(ExecUmaskFacts {
                 engine_version: facts.runtime_version.clone(), exec_umask: "unprobed", effective_exec_umask: "unprobed",
@@ -859,16 +851,16 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
             }
         }
     }
+    if facts.state == "running" || facts.state == "idle" {
+        let host_proxy = observe_host_proxy(paths, id, facts.state == "idle")
+        for finding in host_proxy.findings { findings.push(finding.clone()) }
+        for skip in host_proxy.skipped { skipped.push(skip.clone()) }
+    }
     if facts.available && facts.state == "idle" {
         for check in ["exec-umask", "container-died-events", "runtime-oom"] {
             skipped.push(Skip { section: "provider", check: .Some(check.clone()),
                 reason: "Provider $id is idle; no live runtime was inspected." })
         }
-    }
-    if facts.state == "running" || facts.state == "idle" {
-        let host_proxy = observe_host_proxy(paths, id, facts.state == "idle")
-        for finding in host_proxy.findings { findings.push(finding.clone()) }
-        for skip in host_proxy.skipped { skipped.push(skip.clone()) }
     }
     ProviderSectionResult { provider: .Some(result.provider), findings, skipped, executable: shadow_facts }
 }

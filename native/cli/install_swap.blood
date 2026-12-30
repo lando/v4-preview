@@ -1,0 +1,181 @@
+namespace lando
+
+enum BuildCandidate {
+    Running
+    Previous(BuildFile)
+    Release(VerifiedRelease)
+}
+
+fn probe_build(path: str, build: InstalledBuild)
+    needs { std.sys.Fs, std.sys.Process, fetch.Native } fails { ReplacementFailure } {
+    let info = std.sys.Fs.lstat(path) ?? fail .Probe
+    let _ = verify_install_file(path, info, [build.clone()]) ?? fail .Probe
+    let command = std.sys.Command { program: path.clone(), args: ["--version"], cwd: "/",
+        stdout: .Capture, stderr: .Capture, timeout_ns: 60_000_000_000,
+        env: .Some(["PATH=/usr/bin:/bin", "LANDO_TELEMETRY=0"]) }
+    let result = std.sys.run_bytes(command, 65536) ?? fail .Probe
+    if result.timed_out || result.truncated || result.spawn.is_some() ||
+        !(result.status is .Code { code: 0 }) ||
+        (std.bytes.to_str(result.stdout.view_of()) ?? fail .Probe).trim() != build.version { fail .Probe }
+    let after = std.sys.Fs.lstat(path) ?? fail .Probe
+    if !same_install_file(info, after) || info.changed.ns != after.changed.ns { fail .Probe }
+}
+
+priv fn copy_build(stage: str, previous: Option<BuildFile>, mode: u32) -> InstalledBuild
+    needs { std.sys.Fs, std.os.Libc, fetch.Native } fails { ReplacementFailure } {
+    // Open the running inode itself, not a path which may have been replaced.
+    let input = if previous is .Some(file) {
+        std.sys.Fs.open(file.path, .ReadNonBlockNoFollow) ?? fail .Permission
+    } else { std.sys.Fs.open("/proc/self/exe", .Read) ?? fail .Permission }
+    defer std.sys.Fs.close_quiet(move input)
+    let info = std.sys.Fs.stat_fd(input) ?? fail .Permission
+    if info.kind != .File || previous is .Some(old) && !same_install_file(info, old.stat) { fail .Permission }
+    let output = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(stage), .CreateNew, 0o600) ?? fail .Permission
+    errdefer { let _ = try std.sys.Fs.remove(stage) }
+    defer std.sys.Fs.close_quiet(move output)
+    let hash = fetch.sha256_start() ?? fail .Permission
+    defer fetch.sha256_close(move hash)
+    let buf = std.bytes.Bytes.new()
+    let left = info.len
+    while left > 0 {
+        buf.clear()
+        let count = std.sys.Fs.read_some_max(input, mut buf, 65536) ?? fail .Permission
+        if count == 0 || count > left { fail .Permission }
+        fetch.sha256_update(mut hash, buf.view_of()) ?? fail .Permission
+        std.sys.Fs.write_all(output, buf.view_of()) ?? fail .Permission
+        left -= count
+    }
+    let digest = fetch.sha256_finish(mut hash) ?? fail .Permission
+    std.os.fchmod(std.os.Fd.borrow(output).raw_fd(), mode) ?? fail .Permission
+    std.sys.Fs.sync(output, .Stable) ?? fail .Permission
+    if previous is .Some(old) {
+        if old.build.sha256 != digest || old.build.size != info.len { fail .Permission }
+        return old.build.clone()
+    }
+    InstalledBuild { version: version(), size: info.len, sha256: digest }
+}
+
+priv fn record_unchanged(target: InstallTarget) -> bool needs { std.sys.Fs } {
+    let current = install_stat(target.record_file) ?? return false
+    match (target.record, current) {
+        (.None, .None) => true,
+        (.Some(old), .Some(info)) => same_install_file(old.record, info) && old.record.changed.ns == info.changed.ns,
+        _ => false,
+    }
+}
+
+priv fn publish_record(target: InstallTarget, build: InstalledBuild) -> std.sys.Stat
+    needs { std.sys.Fs, state.StateHost } fails { ReplacementFailure } {
+    let builds: Vec<InstalledBuild> = [build.clone()]
+    for item in [target.live.clone(), target.previous.clone()] {
+        if item is .Some(owned) && owned.build.sha256 != build.sha256 { builds.push(owned.build.clone()) }
+    }
+    let profiles = if target.record is .Some(old) { old.data.shellProfiles.clone() } else { Vec.new<InstalledProfile>() }
+    let record = InstallRecord { version: 1, data: InstallData {
+        executable: InstalledFile { path: target.path.clone(), builds }, shellProfiles: profiles,
+    } }
+    let .Ok(dir) = state.own_dir(std.path.parent(target.record_file) ?? fail .Permission) else { fail .Permission }
+    if !record_unchanged(target) { fail .Permission }
+    if state.publish_file(dir, "record.json", std.bytes.of_str("${std.json.encode(record)}\n"), .Some(0o600)) is .Err(_) {
+        fail .Permission
+    }
+    std.sys.Fs.lstat(target.record_file) ?? fail .Permission
+}
+
+priv fn restore_record(target: InstallTarget, written: std.sys.Stat)
+    needs { std.sys.Fs, state.StateHost } fails { ReplacementFailure } {
+    let current = std.sys.Fs.lstat(target.record_file) ?? fail .Restore
+    if !same_install_file(written, current) || written.changed.ns != current.changed.ns { fail .Restore }
+    let parent = std.path.parent(target.record_file) ?? fail .Restore
+    if target.record is .Some(old) {
+        let .Ok(dir) = state.own_dir(parent) else { fail .Restore }
+        let record = InstallRecord { version: 1, data: old.data.clone() }
+        if state.publish_file(dir, "record.json", std.bytes.of_str("${std.json.encode(record)}\n"), .Some(0o600)) is .Err(_) {
+            fail .Restore
+        }
+    } else {
+        std.sys.Fs.remove(target.record_file) ?? fail .Restore
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(parent)) ?? fail .Restore
+    }
+}
+
+priv fn swap_build(target: InstallTarget, stage: str, backup: str)
+    needs { std.sys.Fs, fetch.Native } fails { ReplacementFailure } {
+    let path = target.path
+    if target.live is .Some(old) {
+        let now = std.sys.Fs.lstat(path) ?? fail .Permission
+        if !same_install_file(now, old.stat) || now.changed.ns != old.stat.changed.ns { fail .Permission }
+        std.sys.Fs.link_os(std.path.OsPath.from_str(path), std.path.OsPath.from_str(backup)) ?? fail .Permission
+        errdefer {
+            if (try std.sys.Fs.lstat(backup)) is .Ok(info) && same_install_file(now, info) {
+                let _ = try std.sys.Fs.remove(backup)
+            }
+        }
+        let _ = verify_install_file(backup, now, [old.build.clone()]) ?? fail .Permission
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(target.workspace)) ?? fail .Permission
+        if !same_install_file(now, std.sys.Fs.lstat(path) ?? fail .Permission) { fail .Permission }
+        std.sys.Fs.rename(stage, path) ?? fail .Permission
+    } else {
+        std.sys.Fs.link_os(std.path.OsPath.from_str(stage), std.path.OsPath.from_str(path)) ?? fail .Permission
+    }
+}
+
+priv fn undo_swap(target: InstallTarget, candidate: BuildFile, backup: str)
+    needs { std.sys.Fs, fetch.Native } fails { ReplacementFailure } {
+    let _ = verify_install_file(target.path, candidate.stat, [candidate.build.clone()]) ?? fail .Restore
+    if target.live is .Some(old) {
+        let _ = verify_install_file(backup, old.stat, [old.build.clone()]) ?? fail .Restore
+        std.sys.Fs.rename(backup, target.path) ?? fail .Restore
+    } else { std.sys.Fs.remove(target.path) ?? fail .Restore }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(target.directory)) ?? fail .Restore
+}
+
+fn replace_build(target: InstallTarget, source: BuildCandidate) -> InstalledBuild
+    needs { std.sys.Fs, std.sys.Process, std.sys.Random, std.os.Libc, fetch.Native, fetch.Downloader, state.StateHost }
+    fails { ReplacementFailure } {
+    install_directory(target.directory, true, 0o755)?
+    install_workspace(target.workspace, true)?
+    let mode = if target.live is .Some(old) { old.stat.mode.to_u32() & 0o777 } else { 0o755u32 }
+    let nonce = (std.Uuid.v4() ?? fail .Permission).text()
+    let temporary = std.path.join(target.workspace, ".candidate-$nonce")
+    let build = match source {
+        .Running => copy_build(temporary, .None, mode)?,
+        .Previous(file) => copy_build(temporary, .Some(file.clone()), mode)?,
+        .Release(release) => download_build(temporary, release, mode)?,
+    }
+    let stage = std.path.join(target.workspace, "${build.sha256}.stage-$nonce")
+    {
+        defer { let _ = try std.sys.Fs.remove(temporary) }
+        if target.live is .Some(old) && old.build.sha256 == build.sha256 { return old.build.clone() }
+        // A recorded stage is recognizable by either uninstaller and can
+        // never be selected as a rollback candidate.
+        std.sys.Fs.link_os(std.path.OsPath.from_str(temporary), std.path.OsPath.from_str(stage)) ?? fail .Permission
+    }
+    defer { let _ = try std.sys.Fs.remove(stage) }
+    let staged = std.sys.Fs.lstat(stage) ?? fail .Permission
+    probe_build(stage, build)?
+    let backup = if target.live is .Some(old) { std.path.join(target.workspace, "${old.build.sha256}-$nonce") } else { "" }
+    // Both digests are durable before rename, so a killed writer leaves
+    // ownership evidence whichever inode is live on the next invocation.
+    let written = publish_record(target, build)?
+    if (try swap_build(target, stage, backup)) is .Err(error) {
+        restore_record(target, written)?
+        fail error
+    }
+    let synced = (try std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(target.directory))).is_ok() &&
+        (try std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(target.workspace))).is_ok()
+    if !synced || (try probe_build(target.path, build)).is_err() {
+        undo_swap(target, BuildFile { path: target.path.clone(), stat: staged, build: build.clone() }, backup)?
+        restore_record(target, written)?
+        if !synced { fail .Permission }
+        fail .Probe
+    }
+    if target.record is .Some(old) {
+        let stale = Vec.new<InstalledBuild>()
+        for item in old.data.executable.builds {
+            if target.live is .Some(live) && live.build.sha256 != item.sha256 { stale.push(item.clone()) }
+        }
+        if !stale.is_empty() { let _ = try prune_workspace(target.workspace, stale) }
+    }
+    build
+}

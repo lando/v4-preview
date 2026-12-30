@@ -108,11 +108,32 @@ fn stop_line(result: ops.StopResult) -> str {
 
 fn destroy_line(result: ops.DestroyResult) -> str {
     if result.outcome == "unchanged" { return "unchanged: ${result.app} - no services" }
-    let rows = shutdown_rows(result.services_destroyed, result.shutdown_observations ?? [], [])
+    let rows = shutdown_rows(result.services_destroyed, result.shutdown_observations ?? [], result.containers ?? [])
     let names = if rows.is_empty() { "no services" } else { std.text.join(rows, ", ") }
     let volumes = if result.data_volumes_removed { "data volumes removed" } else { "volumes preserved" }
     "destroyed: ${result.app} - $names ($volumes)"
 }
+
+fn destroy_text(result: ops.DestroyResult) -> str {
+    let lines: Vec<str> = [destroy_line(result)]
+    if result.built_images is .Some(images) { for line in built_image_lines(images, "--purge-caches") { lines.push(line.clone()) } }
+    std.text.join(lines, "\n")
+}
+
+fn built_image_lines(images: ops.BuiltImageRemoval, purge_flag: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    if images.released != 0 {
+        out.push("Kept ${image_count(images.released)} for reuse for up to 7 days; $purge_flag removes ${if images.released == 1 { "it" } else { "them" }}.")
+    }
+    if images.removed != 0 { out.push("Removed ${image_count(images.removed)}.") }
+    for image in images.in_use {
+        let users = if image.containers.is_empty() { "in use" } else { "used by container ${std.text.join(image.containers, ", ")}" }
+        out.push("Kept image ${image.r#ref}: $users.")
+    }
+    out
+}
+
+fn image_count(count: u64) -> str { "$count built image${if count == 1 { "" } else { "s" }}" }
 
 fn global_destroy_text(result: ops.GlobalDestroyResult) -> str {
     let rows = shutdown_rows(result.services_destroyed, result.shutdown_observations ?? [], [])
@@ -122,19 +143,9 @@ fn global_destroy_text(result: ops.GlobalDestroyResult) -> str {
     if result.cache_volumes_removed { gone.push("cache") }
     let volumes = if gone.is_empty() { "volumes preserved" } else { "${std.text.join(gone, " and ")} volumes removed" }
     let lines = ["${result.outcome}: ${result.app} - $names ($volumes)"].to_vec()
-    let images = result.built_images
-    if images.released > 0 {
-        lines.push("Kept ${built_images(images.released)} for reuse for up to 7 days; --purge removes ${if images.released == 1 { "it" } else { "them" }}.")
-    }
-    if images.removed > 0 { lines.push("Removed ${built_images(images.removed)}.") }
-    for kept in images.in_use {
-        let user = if kept.containers.is_empty() { "in use" } else { "used by container ${std.text.join(kept.containers, ", ")}" }
-        lines.push("Kept image ${kept.r#ref}: $user.")
-    }
+    for line in built_image_lines(result.built_images, "--purge") { lines.push(line.clone()) }
     std.text.join(lines, "\n")
 }
-
-fn built_images(count: u64) -> str { "$count built image${if count == 1 { "" } else { "s" }}" }
 
 fn and_words(words: Vec<str>) -> str {
     match words.len() {

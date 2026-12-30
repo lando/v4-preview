@@ -16,7 +16,7 @@ import { DateTime } from "effect";
 
 const LIST_COLUMNS = ["NAME", "STATE", "BRANCH", "COMMIT", "CHECKED"] as const;
 
-const stateText = (row: Pick<WorkspaceInfo, "state" | "reason">): string =>
+export const stateText = (row: Pick<WorkspaceInfo, "state" | "reason">): string =>
   row.reason === undefined ? row.state : `${row.state} (${row.reason})`;
 
 const stateTone = (state: WorkspaceInfo["state"]): UiTone => {
@@ -129,14 +129,14 @@ const pendingText = (pending: NonNullable<WorkspaceStatus["pending"]>): string =
   return `${pending.method} ${pending.requestId} (${pending.delivery}${outcome})`;
 };
 
-const visibleActions = (actions: readonly WorkspaceAction[]): readonly WorkspaceAction[] => {
+export const visibleActions = (actions: readonly WorkspaceAction[]): readonly WorkspaceAction[] => {
   const offersStart = actions.some(
     (action) => action.kind === "supersede" && action.id === "apps:workspace:start",
   );
   return actions.filter((action) => !(offersStart && action.kind === "resume"));
 };
 
-const workspaceActionCommand = (action: WorkspaceAction, workspaceName?: string): string => {
+export const workspaceActionCommand = (action: WorkspaceAction, workspaceName?: string): string => {
   const command = action.id.startsWith("apps:") ? action.id.slice("apps:".length) : action.id;
   switch (action.kind) {
     case "inspect":

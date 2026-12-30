@@ -33,6 +33,9 @@ if [[ $(uname -s) == Linux ]]; then
     else
         printf '%s\n' 'Offline setup-to-purge comparison needs LANDO_SETUP_MIRROR.'
     fi
+    bash setup/test-install.sh "$PWD/dist/lando"
+    bash test-remote.sh "$PWD/dist/lando"
+    python3 -B -m unittest fetch.test_release
     python3 -B provider/runtime/test-gc.py dist/lando
     python3 -B -m acquire.test_plugins dist/lando
 fi

@@ -1,6 +1,6 @@
 namespace config
 
-priv fn edit_key_path(path: str, key: str) -> str {
+pub fn key_path(path: str, key: str) -> str {
     if identifier_chars(key, "_-") {
         if path.is_empty() { key.clone() } else { "$path.$key" }
     } else { "$path[${std.json.encode(key)}]" }
@@ -33,13 +33,13 @@ priv fn compare_edit_nodes(pair: Impact, selected: Impact, path: str, mut change
         for i in 0..old.len() {
             let key = old[i]
             let child = Impact { before: (try before.get(key)).ok(), after: (try after.get(key)).ok() }
-            compare_edit_nodes(child, selected, edit_key_path(path, key), mut changed)
+            compare_edit_nodes(child, selected, key_path(path, key), mut changed)
         }
         for i in 0..next.len() {
             let key = next[i]
             if (try before.get(key)).is_ok() { continue }
             let child = Impact { before: .None, after: (try after.get(key)).ok() }
-            compare_edit_nodes(child, selected, edit_key_path(path, key), mut changed)
+            compare_edit_nodes(child, selected, key_path(path, key), mut changed)
         }
         return
     }
