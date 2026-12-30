@@ -40,10 +40,6 @@ app:config:lint/app/json
 app:config:lint/app/text
 app:config:lint/empty/json
 app:config:lint/empty/text
-app:config:migrate/app/json
-app:config:migrate/app/text
-app:config:migrate/empty/json
-app:config:migrate/empty/text
 app:config:translate/app/json
 app:config:translate/app/text
 app:config:translate/empty/json
@@ -168,8 +164,6 @@ apps:gc/app/json
 apps:gc/app/text
 apps:gc/empty/json
 apps:gc/empty/text
-apps:init/empty/json
-apps:init/empty/text
 apps:poweroff/app/json
 apps:poweroff/app/text
 apps:poweroff/empty/json
@@ -250,10 +244,6 @@ github-actions:plan/app/json
 github-actions:plan/app/text
 github-actions:plan/empty/json
 github-actions:plan/empty/text
-meta:bun/app/json
-meta:bun/app/text
-meta:bun/empty/json
-meta:bun/empty/text
 meta:doctor/app/json
 meta:doctor/app/text
 meta:doctor/empty/json
@@ -402,10 +392,6 @@ meta:update/app/json
 meta:update/app/text
 meta:update/empty/json
 meta:update/empty/text
-meta:x/app/json
-meta:x/app/text
-meta:x/empty/json
-meta:x/empty/text
 profile:list/app/json
 profile:list/app/text
 profile:list/empty/json

@@ -245,6 +245,13 @@ fn malformed_flag(command: str, flag: str, issue: str, inv: Invocation) -> suppo
 }
 
 fn not_implemented(id: str, inv: Invocation) -> support.Response {
+    if id == "meta:bun" || id == "meta:x" {
+        return Diagnostic {
+            command: id.clone(), tag: "NativeBunUnavailableError", key: "commandId", detail: id.clone(),
+            message: "Native Lando deliberately does not include Bun.",
+            remedy: if id == "meta:bun" { "Run `bun` directly." } else { "Run `bun x` directly." },
+        }.emit(inv)
+    }
     if id == "meta:update" {
         return Diagnostic {
             command: id.clone(), tag: "NotImplementedError", key: "commandId", detail: id.clone(),
