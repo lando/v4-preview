@@ -84,9 +84,12 @@ fn authored_provenance(task_name: str, task: std.json.Value, file: str) -> std.j
 fn contributed_task_value(task: ToolingTaskSpec, service: str) -> std.json.Value {
     let fields = Vec.new<(str, std.json.Value)>()
     fields.push(("service", json_str(service)))
-    if task.cmd.len() > 0 { fields.push(("cmd", json_str_array(task.cmd))) }
+    match task.cmd_string {
+        .Some(command) => fields.push(("cmd", json_str(command))),
+        .None => if task.cmd.len() > 0 { fields.push(("cmd", json_str_array(task.cmd))) },
+    }
     if task.cmds.len() > 0 { fields.push(("cmds", json_str_array(task.cmds))) }
-    fields.push(("description", json_str(task.description)))
+    if !task.description.is_empty() { fields.push(("description", json_str(task.description))) }
     if task.wrapper { fields.push(("wrapper", json_bool(true))) }
     match task.when_stopped {
         .Some(value) => fields.push(("whenStopped", json_str(value))),

@@ -54,6 +54,7 @@ pub struct StoreSpec {
 pub struct DataTreeSpec {
     pub target: str,
     pub owner: str,
+    pub seeded_owners: Option<Vec<str>> = .None,
 }
 
 pub struct AdvisorySpec {
@@ -69,6 +70,7 @@ pub struct BuildStepSpec {
     pub user: Option<str> = .None,
     pub advisory: Option<AdvisorySpec> = .None,
     pub nested_command: bool = false,
+    pub build_key_inputs: Option<Map<str, std.json.Value>> = .None,
 }
 
 pub struct EndpointSpec {
@@ -76,11 +78,13 @@ pub struct EndpointSpec {
     pub port: plan.Port,
     pub name: str,
     pub primary: bool,
+    pub scan_path: Option<str> = .None,
 }
 
 pub struct ToolingTaskSpec {
     pub name: str,
     pub cmd: Vec<str> = [],
+    pub cmd_string: Option<str> = .None,
     pub cmds: Vec<str> = [],
     pub description: str,
     pub wrapper: bool = false,
@@ -114,13 +118,17 @@ pub struct ServiceDraft {
     pub build_steps: Vec<BuildStepSpec> = [],
     pub endpoints: Vec<EndpointSpec> = [],
     pub healthcheck: Option<plan.HealthcheckPlan> = .None,
+    pub readiness: Option<plan.HealthcheckPlan> = .None,
+    pub readiness_source: Option<plan.ServicePlanReadinessSource> = .None,
     pub listener_authority: Option<plan.ListenerAuthority> = .None,
+    pub depends_on: Vec<plan.DependencyPlan> = [],
     pub host_aliases: Vec<plan.HostAliasPlan> = [],
     pub working_directory: Option<str> = .None,
     pub document_root: Option<str> = .None,
     pub resolved_webroot: Option<str> = .None,
     pub resolved_document_root: Option<str> = .None,
     pub planned_port: Option<plan.Port> = .None,
+    pub certs: Option<plan.CertificatePlan> = .None,
     pub app_mount_target: Option<str> = .None,
     pub app_mount_read_only: Option<bool> = .None,
     pub app_mount_excludes: Vec<str> = [],
@@ -185,6 +193,10 @@ pub fn add_tooling_task(mut draft: ServiceDraft, task: ToolingTaskSpec) {
 
 pub fn add_launcher(mut draft: ServiceDraft, launcher: LauncherSpec) {
     draft.launchers.push(launcher.clone())
+}
+
+pub fn add_dependency(mut draft: ServiceDraft, dependency: plan.DependencyPlan) {
+    draft.depends_on.push(dependency.clone())
 }
 
 pub fn argv_command(argv: Vec<str>) -> plan.CommandSpec {

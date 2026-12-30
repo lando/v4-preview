@@ -8,7 +8,7 @@ namespace planner
 pub struct AppFeature {
     pub id: str,
     pub declare_endpoints: fn(PlannerContext, mut Vec<ServiceDraft>) -> (),
-    pub apply: fn(PlannerContext, mut Vec<ServiceDraft>) -> (),
+    pub apply: fn(PlannerContext, mut Vec<ServiceDraft>) -> std.Result<(), Issue>,
 }
 
 pub fn builtin_app_features() -> Vec<AppFeature> {
@@ -22,9 +22,20 @@ pub fn declare_app_endpoints(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>)
     }
 }
 
-pub fn apply_app_features(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
+pub fn apply_app_features(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
     for feature in builtin_app_features() {
         let apply = feature.apply
-        apply(ctx, mut drafts)
+        match apply(ctx.clone(), mut drafts) {
+            .Ok(_) => {},
+            .Err(issue) => return .Err(issue.clone()),
+        }
     }
+    .Ok(())
+}
+
+pub fn draft_has_feature(draft: ServiceDraft, feature_id: str) -> bool {
+    for feature in draft.features {
+        if feature.id == feature_id { return true }
+    }
+    false
 }

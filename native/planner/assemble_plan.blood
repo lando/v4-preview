@@ -52,6 +52,7 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
     for draft in drafts {
         let endpoint = select_http_endpoint(draft.clone())
         let selected: Option<RouteInfo> = .None
+        let hostnames = Vec.new<str>()
         if draft.config.routes.len() > 0 {
             let target_protocol: Option<plan.RouteBackendProtocol> = match endpoint.clone() {
                 .Some(target) => .Some(backend_protocol(target.protocol)),
@@ -76,19 +77,23 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
                         service: draft.name.clone(), protocol, port,
                     },
                 })
+                hostnames.push(hostname.clone())
                 match selected {
                     .Some(existing) => {
                         let indexes = existing.indexes.clone()
                         indexes.push(index)
-                        selected = .Some(RouteInfo { hostname: existing.hostname.clone(), indexes })
+                        selected = .Some(RouteInfo { hostname: existing.hostname.clone(), indexes, hostnames: hostnames.clone() })
                     },
                     .None => {
                         let indexes = Vec.new<u64>()
                         indexes.push(index)
-                        selected = .Some(RouteInfo { hostname: hostname.clone(), indexes })
+                        selected = .Some(RouteInfo { hostname: hostname.clone(), indexes, hostnames: hostnames.clone() })
                         hosts.insert(draft.name.clone(), hostname)
                     },
                 }
+            }
+            if selected is .Some(info) {
+                selected = .Some(RouteInfo { hostname: info.hostname.clone(), indexes: info.indexes.clone(), hostnames: hostnames.clone() })
             }
         } else {
             match endpoint {
@@ -112,7 +117,8 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
                     })
                     let indexes = Vec.new<u64>()
                     indexes.push(index)
-                    selected = .Some(RouteInfo { hostname: hostname.clone(), indexes })
+                    hostnames.push(hostname.clone())
+                    selected = .Some(RouteInfo { hostname: hostname.clone(), indexes, hostnames: hostnames.clone() })
                     hosts.insert(draft.name.clone(), hostname)
                 },
                 .None => {},
@@ -263,9 +269,13 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
         apply_features(ctx, mut draft)
         drafts[i] = draft
     }
+    declare_app_endpoints(ctx.clone(), mut drafts)
     let route_pass = compute_routes(ctx.clone(), drafts.clone())
     let local_ca = route_pass.routes.len() > 0
-    apply_app_features(ctx, mut drafts)
+    match apply_app_features(ctx.clone(), mut drafts) {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
     let services = Map.new<str, plan.ServicePlan>()
     for i in 0..drafts.len() {
         let draft = drafts[i].clone()

@@ -92,6 +92,15 @@ pub struct ServiceConfig {
     @std.Json(rename: "extraArgs")
     pub extra_args: Vec<std.json.Value> = [],
     pub tls: Option<std.json.Value> = .None,
+    @std.Json(rename: "mailFrom")
+    pub mail_from: Option<std.json.Value> = .None,
+    pub bucket: Option<str> = .None,
+    @std.Json(rename: "consolePort")
+    pub console_port: Option<u64> = .None,
+    pub hosts: Option<std.json.Value> = .None,
+    pub sqlite: Option<std.json.Value> = .None,
+    pub readiness: Option<std.json.Value> = .None,
+    pub xhprof: Option<std.json.Value> = .None,
     pub hostnames: Vec<str> = [],
     @std.Json(rename: "projectUser")
     pub project_user: Option<std.json.Value> = .None,
