@@ -59,7 +59,7 @@ pub struct ServiceConfig {
     pub port: Option<u64> = .None,
     pub webroot: Option<str> = .None,
     @std.Json(rename: "allowOverride")
-    pub allow_override: bool = false,
+    pub allow_override: Option<bool> = .None,
     pub composer: Option<std.json.Value> = .None,
     pub via: Option<str> = .None,
     pub backend: Option<str> = .None,
@@ -92,6 +92,14 @@ pub struct ServiceConfig {
     @std.Json(rename: "extraArgs")
     pub extra_args: Vec<std.json.Value> = [],
     pub tls: Option<std.json.Value> = .None,
+    pub ini: Option<std.json.Value> = .None,
+    @std.Json(rename: "configFiles")
+    pub config_files: Option<std.json.Value> = .None,
+    pub extensions: Vec<std.json.Value> = [],
+    pub xdebug: Option<std.json.Value> = .None,
+    pub xhprof: Option<std.json.Value> = .None,
+    @std.Json(rename: "dbClient")
+    pub db_client: Option<std.json.Value> = .None,
     pub hostnames: Vec<str> = [],
     @std.Json(rename: "projectUser")
     pub project_user: Option<std.json.Value> = .None,

@@ -1,6 +1,7 @@
 namespace planner
 
 pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Option<RouteInfo>, local_ca: bool, resolved_at: plan.ResolvedAt) -> std.Result<plan.ServicePlan, Issue> {
+    apply_generated_certificate(ctx.clone(), mut draft, route.clone())
     if ctx.capabilities.host_reachability != "none" {
         env_text(mut draft, "LANDO_HOST_IP", "host.lando.internal")
         add_host_alias(mut draft, "host.lando.internal", "host-gateway")
@@ -266,5 +267,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         provenance: draft.provenance.clone(),
         extensions: draft.extensions.clone(),
         database: draft.database.clone(),
+        certs: draft.certs.clone(),
+        log_sources: if draft.log_sources.len() > 0 { .Some(draft.log_sources.clone()) } else { .None },
     })
 }
