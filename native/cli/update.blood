@@ -41,10 +41,10 @@ fn download_build(stage: str, release: VerifiedRelease, mode: u32) -> InstalledB
 
 @derive(std.Json)
 struct CoreUpdate {
-    updatedCore: bool
-    updatedPlugins: Vec<str> = []
     fromVersion: str
     toVersion: str
+    updatedCore: bool
+    updatedPlugins: Vec<str> = []
     coreUpdateAvailable: bool
 }
 
@@ -70,8 +70,8 @@ fn update_core(paths: state.Paths, input: CommandInput) -> CoreUpdate
         .Some(metadata)
     }
     let target = install_target(paths, .None, false)?
-    let live = target.live ?? fail .Ownership("no-record")
-    let installed = release_version(live.build.version) ?? fail .Ownership("record-invalid")
+    let live = target.live ?? fail .NoPrevious(target.path.clone())
+    let installed = release_version(live.build.version) ?? fail .Record(.Schema)
     let result = CoreUpdate { updatedCore: false, fromVersion: live.build.version.clone(),
         toVersion: live.build.version.clone(), coreUpdateAvailable: false }
     let candidate: BuildCandidate = if release is .Some(verified) {
@@ -79,7 +79,7 @@ fn update_core(paths: state.Paths, input: CommandInput) -> CoreUpdate
         if !(installed.order(latest) is .Less) { return result }
         .Release(verified.clone())
     } else {
-        let old = target.previous ?? fail .NoPrevious
+        let old = target.previous ?? fail .NoPrevious(target.path.clone())
         result.toVersion = old.build.version.clone()
         if preview { probe_build(old.path, old.build)? }
         .Previous(old.clone())

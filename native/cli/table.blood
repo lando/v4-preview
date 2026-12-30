@@ -80,7 +80,10 @@ pub fn load_spec(id: str) -> Option<CommandSpec> {
         .Ok(spec) => {
             if id == "meta:update" {
                 spec.flags.push(FlagSpec { name: "check", kind: "boolean", description: "Check for an update without installing it." })
+                spec.result_keys = ["fromVersion", "toVersion", "coreFailure", "updatedCore", "updatedPlugins",
+                    "pluginResults", "hasFailures", "coreBlocked", "coreUpdateAvailable"]
             }
+            if id == "meta:install" { spec.result_keys = ["path", "version", "nextCommands", "status", "fromVersion"] }
             .Some(spec)
         },
         .Err(_) => .None,

@@ -1,7 +1,8 @@
 namespace lando
 
 enum ReplacementFailure {
-    Ownership(str), Permission, NoPrevious, Probe, Restore, Downgrade, Minimum,
+    Ownership(OwnershipFailure), Record(InstallProblem), Permission, Protected(str), UnsafePath(str),
+    NoPrevious(str), Probe, Restore, Downgrade, Minimum,
     Unverified(str), Download(fetch.Failure), InvalidRelease, LegacyPlugins,
 }
 
@@ -74,16 +75,17 @@ priv fn previous_build(dir: str, builds: Vec<InstalledBuild>, live: Option<Build
 fn install_target(paths: state.Paths, requested: Option<str>, install: bool) -> InstallTarget
     needs { std.sys.Fs, std.sys.Process, std.os.Libc, state.StateHost, fetch.Native } fails { ReplacementFailure } {
     let file = paths.install_record_file
-    let record = read_install(file) ?? fail .Ownership("record-invalid")
+    let record = read_install(file) catch { problem => fail .Record(problem) }
     let directory = if requested is .Some(raw) {
         if std.path.is_abs(raw) { std.path.normalize(raw) }
         else { std.path.normalize(std.path.join(std.sys.Fs.resolve(".") ?? fail .Permission, raw)) }
     } else if record is .Some(found) {
-        std.path.parent(found.data.executable.path) ?? fail .Ownership("record-invalid")
-    } else if install { paths.bin_dir.clone() } else { fail .Ownership("no-record") }
+        std.path.parent(found.data.executable.path) ?? fail .Record(.Schema)
+    } else if install { paths.bin_dir.clone() } else { fail .Ownership(.Missing) }
+    if directory.contains(":") || directory.contains("\n") || directory.contains("\r") { fail .UnsafePath(directory) }
     for root in [paths.roots.user_data_root.clone(), paths.roots.user_cache_root.clone(), paths.roots.user_conf_root.clone()] {
         let .Ok(base) = state.canonical_missing_app_root(root) else { fail .Permission }
-        if directory != paths.bin_dir && (directory == base || directory.starts_with("$base/")) { fail .Permission }
+        if directory != paths.bin_dir && (directory == base || directory.starts_with("$base/")) { fail .Protected(directory) }
     }
     install_directory(directory, false, 0o755)?
     let path = std.path.join(directory, "lando")
@@ -93,16 +95,18 @@ fn install_target(paths: state.Paths, requested: Option<str>, install: bool) -> 
     if record is .Some(found) {
         let exe = found.data.executable
         if exe.path == path { builds = exe.builds.clone() }
-        else if !install || (install_stat(exe.path) ?? fail .Permission).is_some() { fail .Ownership("path-mismatch") }
+        else if !install || (install_stat(exe.path) ?? fail .Permission).is_some() {
+            fail .Ownership(.Relocated { recorded: exe.path.clone(), destination: path })
+        }
     }
     let live: Option<BuildFile> = .None
     if (install_stat(path) ?? fail .Permission) is .Some(info) {
-        if builds.is_empty() { fail .Ownership("no-record") }
-        if info.kind != .File || info.mode & 0o7022 != 0 || info.mode & 0o100 == 0 { fail .Ownership("not-regular-file") }
+        if builds.is_empty() { fail .Ownership(.Foreign(path)) }
+        if info.kind != .File { fail .Ownership(.Invalid { path, problem: .NotRegular }) }
         let digest = verify_install_file(path, info, builds) catch {
-            InstallProblem.Size => fail .Ownership("size-mismatch"),
-            _ => fail .Ownership("digest-mismatch"),
+            problem => fail .Ownership(.Invalid { path, problem }),
         }
+        if info.mode & 0o7022 != 0 || info.mode & 0o100 == 0 { fail .Ownership(.Invalid { path, problem: .Invalid }) }
         for build in builds {
             if build.sha256 == digest { live = .Some(BuildFile { path: path.clone(), build: build.clone(), stat: info }) }
         }

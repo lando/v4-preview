@@ -74,6 +74,12 @@ fn command_projection_error(id: str, inv: Invocation, keys: Vec<str>, reason: st
     let command = id.clone()
     if reason == "non_object_result" {
         message = "Command result is not an object."
+        for field in inv.fields {
+            if field.contains(".") {
+                message = "Cannot project \"${diagnostic_token(field)}\": intermediate value is not an object."
+                break
+            }
+        }
         remedy = "Omit result keys or use a command whose result is an object."
     } else if reason == "duplicate_key" {
         message = "Duplicate projection key."
