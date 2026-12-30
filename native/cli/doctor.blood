@@ -31,7 +31,21 @@ fn doctor_malformed(id: str, input: CommandInput, inv: Invocation) -> support.Re
     malformed_flag(id, input.flag, input.issue, inv)
 }
 
-fn doctor_ndjson(report: doctor.Report, completion: doctor.Completion) -> str {
+fn doctor_warning(warning: ui.CommandWarning) -> str needs { std.sys.Stdio, std.sys.Env, std.sys.Tty } {
+    let shown = ui.Warning { body: warning.message.clone(), remediation: warning.remediation.clone() }
+    if !std.sys.Stdio.is_tty(2) { return ui.plain_message(.Warn(shown)) }
+    let policy = (try ui.resolve(ui.Flags {}, ui.host(), ui.Settings {})).ok()
+    let color = if policy is .Some(found) { found.stderr.color } else { false }
+    ui.warning_panel(shown, color, terminal_columns(2))
+}
+
+fn doctor_envelope(ok: bool, payload: str, warnings: Vec<ui.CommandWarning>) -> str {
+    if warnings.is_empty() || !ok { return support.envelope("meta:doctor", ok, payload) }
+    let .Ok(value) = try std.json.Value.parse(payload) else { return support.envelope("meta:doctor", ok, payload) }
+    ui.json_envelope(ui.Envelope { command: "meta:doctor", outcome: .Success(value), warnings: warnings.clone() })
+}
+
+fn doctor_ndjson(report: doctor.Report, completion: doctor.Completion, warnings: Vec<ui.CommandWarning>) -> str {
     let text = ""
     let first = true
     for check in report.checks {
@@ -45,12 +59,12 @@ fn doctor_ndjson(report: doctor.Report, completion: doctor.Completion) -> str {
         text.push("{\"_tag\":\"event\",\"event\":\"doctor.skip\",\"payload\":${doctor.json_skip(skip.clone())}}")
     }
     if !first { text.push("\n") }
-    text.push("{\"_tag\":\"result\",\"envelope\":${support.envelope("meta:doctor", completion.ok, doctor.ndjson_result(report.clone()))}}")
+    text.push("{\"_tag\":\"result\",\"envelope\":${doctor_envelope(completion.ok, doctor.ndjson_result(report.clone()), warnings)}}")
     text
 }
 
 fn doctor(id: str, inv: Invocation) -> support.Response needs {
-    fetch.Native,
+    fetch.Native, std.sys.Tty, std.sys.Random, helper_payload.HelperPayload, router.CertificateCrypto,
     std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio,
     std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost } {
     let .Some(spec) = load_spec("meta:doctor") else { return not_implemented(id, inv) }
@@ -92,10 +106,23 @@ fn doctor(id: str, inv: Invocation) -> support.Response needs {
         deprecations: doctor_flag_true(input, "deprecations"),
         all: doctor_flag_true(input, "all"),
     }
-    let full = doctor.collect(version(), options.clone())
-    let progress = if inv.format == "text" && !inv.has_jq && !inv.json_list && inv.fields.is_empty() {
-        (try doctor.render_progress(full)).ok() ?? ""
-    } else { "" }
+    let narrated = inv.format is ("text" | "ndjson") && !inv.has_jq && !inv.json_list && inv.fields.is_empty()
+    let inspection = provide { AppImageProgress } { doctor.inspect(version(), options.clone()) }
+    let full = inspection.report.clone()
+    let progress = if narrated { (try doctor.render_progress(full)).ok() ?? "" } else { "" }
+    if !inspection.repairs.is_empty() && !progress.is_empty() {
+        std.sys.Stdio.eprintln(progress)
+        progress = ""
+    }
+    let warnings = Vec.new<ui.CommandWarning>()
+    for repair in inspection.repairs {
+        let done = provide { AppImageProgress } { doctor.run_repair(inspection, repair, full, options) }
+        full = done.report.clone()
+        for warning in done.warnings {
+            if narrated { std.sys.Stdio.eprintln(doctor_warning(warning)) }
+            warnings.push(warning.clone())
+        }
+    }
     let report = doctor.select_view(full, doctor.ViewOptions { statuses: statuses.clone(), limit, after: after.clone() })
     let completion = doctor.completion(report.clone())
     let exit = completion.exit_code
@@ -105,12 +132,13 @@ fn doctor(id: str, inv: Invocation) -> support.Response needs {
         return response
     }
     if inv.format == "ndjson" {
-        let response = support.line(doctor_ndjson(report, completion))
+        let response = support.line(doctor_ndjson(report, completion, warnings))
         response.status = exit
+        response.notice = progress
         return response
     }
     if inv.has_jq {
-        let response = apply_jq(support.envelope("meta:doctor", completion.ok, doctor.json_result(report.clone())), inv)
+        let response = apply_jq(doctor_envelope(completion.ok, doctor.json_result(report.clone()), warnings), inv)
         response.status = exit
         return response
     }
@@ -120,13 +148,16 @@ fn doctor(id: str, inv: Invocation) -> support.Response needs {
         return response
     }
     if inv.format == "json" {
-        let response = support.line(support.envelope("meta:doctor", completion.ok, doctor.json_result(report.clone())))
+        let response = support.line(doctor_envelope(completion.ok, doctor.json_result(report.clone()), warnings))
         response.status = exit
         return response
     }
     if inv.format == "yaml" {
         let .Ok(value) = try std.json.Value.parse(doctor.json_result(report.clone())) else { return unsupported(inv) }
-        let response = present(.Object { command: "meta:doctor", value }, inv)
+        let response = if warnings.is_empty() { present(.Object { command: "meta:doctor", value }, inv) } else {
+            let doc = ui.Envelope { command: "meta:doctor", outcome: .Success(value), warnings: warnings.clone() }
+            support.line(ui.yaml_envelope(doc) ?? ui.json_envelope(doc))
+        }
         response.status = exit
         return response
     }

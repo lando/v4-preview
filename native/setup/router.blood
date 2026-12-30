@@ -193,11 +193,16 @@ fn offer_summary(offer: RouterOffer) -> str {
 
 fn approve_host_prompt(summary: str) -> bool needs { std.sys.Stdio } {
     if (try std.sys.Stdio.write_err_bytes(std.bytes.of_str(summary))).is_err() { return false }
-    if (try std.sys.Stdio.write_err_bytes(b"[y/N] ")).is_err() { return false }
+    if (try std.sys.Stdio.write_err_bytes(b"(y/N): ")).is_err() { return false }
     let input = std.bytes.Bytes.new()
     if (try std.sys.Stdio.read_in_max(mut input, 64)).is_err() { return false }
     let answer = (std.bytes.to_str(input) ?? "").trim().lower()
     answer == "y" || answer == "yes"
+}
+
+/// Ask, in the words `lando doctor --fix` uses, to make these changes.
+pub fn approve_doctor_changes(changes: Vec<str>) -> bool needs { std.sys.Stdio } {
+    approve_host_prompt("Doctor needs to change your system:\n  - ${std.text.join(changes, "\n  - ")}\nApprove these changes? ")
 }
 
 pub fn approve_setup_host_changes(trust: Option<TrustOffer>, router: Option<RouterOffer>, interaction: RouterInteraction,

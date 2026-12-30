@@ -29,23 +29,18 @@ pub fn lstat_host(path: str) -> Option<HostStat> needs { std.os.Libc } {
     })
 }
 
-fn ancestry_refusal(path: str, uid: u64, gid: u64) -> Option<PermissionRefusal> needs { std.os.Libc } {
-    let current = path.clone()
-    loop {
-        let parent = std.path.parent(current) ?? break
-        if parent == "/" || parent == current { break }
-        current = parent.clone()
-        let .Some(stat) = lstat_host(current) else { continue }
-        let reason: Option<str> = if stat.uid != 0 && stat.uid != uid { .Some("foreign-owner") }
-            else if stat.kind == "symlink" { .Some("symlink") }
-            else if stat.kind != "dir" { .Some("not-directory") }
-            else if stat.mode & 0o1000 != 0 { .None }
-            else { write_access_reason(stat.mode, stat.gid, gid) }
-        if reason is .Some(value) {
-            return .Some(PermissionRefusal { reason: value, path: current.clone(), mode: .Some(format_mode(stat.mode)) })
-        }
-    }
-    .None
+fn write_access_reason(stat: HostStat, uid: u64) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    setup.write_refusal(stat.mode, stat.uid.to_u32(), uid.to_u32(), stat.gid.to_u32())
+}
+
+fn walk_refusal(path: str, uid: u64) -> Option<PermissionRefusal> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+    let .Refused(found) = setup.walk_private_folders(path, uid.to_u32()) else { return .None }
+    let mode: Option<str> = if found.mode is .Some(bits) { .Some(format_mode(bits)) } else { .None }
+    .Some(PermissionRefusal { reason: found.reason.clone(), path: found.path.clone(), mode })
+}
+
+fn ancestry_refusal(path: str, uid: u64) -> Option<PermissionRefusal> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+    walk_refusal(std.path.parent(path) ?? "/", uid)
 }
 
 pub fn read_text_optional(path: str) -> Option<str> needs { std.sys.Fs } {

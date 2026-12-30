@@ -720,7 +720,7 @@ fn gitignore_covers(content: str, name: str) -> bool {
     ignored
 }
 
-pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts needs { std.sys.Fs, std.os.Libc } {
+pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
     let home = env.get("HOME") ?? env.get("USERPROFILE") ?? ""
     let path_env = env.get("PATH") ?? env.get("Path") ?? ""
     if home.is_empty() || path_env.is_empty() {
@@ -797,8 +797,8 @@ pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts 
     let mut_refusal: Option<str> = .None
     let mut_mode: Option<str> = .None
     let mut_target_path: Option<str> = .None
-    let (uid, own_gid) = read_uid_gid()
-    if ancestry_refusal(mut_path, uid, own_gid) is .Some(refusal) {
+    let (uid, _) = read_uid_gid()
+    if ancestry_refusal(mut_path, uid) is .Some(refusal) {
         return GitIgnoreFacts { status: "unsafe", reason: refusal.reason, path: refusal.path, mode: refusal.mode,
             kind: .Some("directory") }
     }
@@ -826,7 +826,7 @@ pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts 
             else if stat.uid != uid { mut_refusal = .Some("foreign-owner") }
             else if stat.mode & 0o200 == 0 { mut_refusal = .Some("read-only") }
             else if stat.mode & 0o7000 != 0 { mut_refusal = .Some("special-mode-bits") }
-            else if write_access_reason(stat.mode, stat.gid, own_gid) is .Some(reason) {
+            else if write_access_reason(stat, uid) is .Some(reason) {
                 mut_refusal = .Some(reason.clone())
             }
             if mut_refusal is .Some(_) { mut_target_path = .Some(mut_path.clone()) }
@@ -881,35 +881,44 @@ pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts 
 
 // ---------- lando-roots: seed root and web report ----------
 
-fn privacy_refusal(path: str, uid: u64, own_gid: u64, kind: str) -> Option<PermissionRefusal> needs { std.os.Libc } {
-    if ancestry_refusal(path, uid, own_gid) is .Some(refusal) { return .Some(refusal) }
+/// Why Lando would not keep private files in this directory, reached without links.
+fn own_directory_refusal(path: str, uid: u64) -> Option<PermissionRefusal> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
     let .Some(stat) = lstat_host(path.clone()) else { return .None }
     if stat.kind == "symlink" { return .Some(PermissionRefusal { reason: "symlink", path: path.clone(), mode: .None }) }
-    if stat.kind != "dir" && kind == "directory" {
-        return .Some(PermissionRefusal { reason: "not-directory", path: path.clone(), mode: .Some(format_mode(stat.mode)) })
-    }
-    if stat.uid != uid {
-        return .Some(PermissionRefusal { reason: "foreign-owner", path: path.clone(), mode: .Some(format_mode(stat.mode)) })
-    }
-    if write_access_reason(stat.mode, stat.gid, own_gid) is .Some(reason) {
-        return .Some(PermissionRefusal { reason, path: path.clone(), mode: .Some(format_mode(stat.mode)) })
-    }
-    .None
+    let reason = if stat.kind != "dir" { "not-directory" }
+        else if stat.uid != uid { "foreign-owner" }
+        else { write_access_reason(stat, uid) ?? return .None }
+    .Some(PermissionRefusal { reason, path: path.clone(), mode: .Some(format_mode(stat.mode)) })
 }
 
-pub fn observe_seed_root(paths: state.Paths, options: DoctorOptions) -> SeedRootFacts needs { std.sys.Fs, std.os.Libc } {
+/// The data root's own fault comes before one above it.
+fn seed_root_refusal(root: str, uid: u64) -> Option<PermissionRefusal> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+    let real = (try std.sys.Fs.resolve(root)).ok() ?? root
+    if own_directory_refusal(real, uid) is .Some(refusal) { return .Some(refusal) }
+    walk_refusal(root, uid)
+}
+
+fn report_cache_refusal(cache: str, uid: u64) -> Option<PermissionRefusal> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+    match setup.walk_private_folders(cache, uid.to_u32()) {
+        .Private(real) => own_directory_refusal(real, uid),
+        .Missing => .None,
+        .Refused(_) => walk_refusal(cache, uid),
+    }
+}
+
+pub fn observe_seed_root(paths: state.Paths, options: DoctorOptions) -> SeedRootFacts needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
     let root = paths.roots.user_data_root.clone()
-    let (uid, own_gid) = read_uid_gid()
+    let (uid, _) = read_uid_gid()
     let seed = join_path(join_path(root.clone(), "db-admin"), "key.v1")
     let seed_exists = exists_path(seed.clone())
-    let refusal = privacy_refusal(root.clone(), uid, own_gid, "directory")
+    let refusal = seed_root_refusal(root, uid)
     SeedRootFacts { path: root, refusal, seed_exists, fix_enabled: options.fix }
 }
 
-pub fn observe_web_report(paths: state.Paths, options: DoctorOptions) -> WebReportFacts needs { std.sys.Fs, std.os.Libc } {
+pub fn observe_web_report(paths: state.Paths, options: DoctorOptions) -> WebReportFacts needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
     let cache = paths.roots.user_cache_root.clone()
     let report = join_path(cache.clone(), "web-reports")
-    let (uid, own_gid) = read_uid_gid()
+    let (uid, _) = read_uid_gid()
     if !cache.starts_with("/") {
         return WebReportFacts {
             path: report,
@@ -917,7 +926,7 @@ pub fn observe_web_report(paths: state.Paths, options: DoctorOptions) -> WebRepo
             fix_enabled: options.fix,
         }
     }
-    if privacy_refusal(cache.clone(), uid, own_gid, "directory") is .Some(refusal) {
+    if report_cache_refusal(cache, uid) is .Some(refusal) {
         return WebReportFacts { path: report, refusal: .Some(refusal), fix_enabled: options.fix }
     }
     let .Some(child) = lstat_host(report.clone()) else {
