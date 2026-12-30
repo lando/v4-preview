@@ -1035,15 +1035,7 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
         let reusable: Option<OwnedContainer> = .None
         if inspect_container(client, name, control)? is .Some(found) {
             let owned = verify_container_owned(plan, service.name, found)?
-            let same = match found.Config {
-                .Some(config) => match config.Labels {
-                    .Some(labels) => labels.lookup(CREATE_CONFIG_LABEL) == .Some(identity.fingerprint.clone()) &&
-                        labels.lookup(HOST_PROXY_CONTRACT_LABEL) == identity.labels.lookup(HOST_PROXY_CONTRACT_LABEL),
-                    .None => false,
-                },
-                .None => false,
-            }
-            if same && !client.runtime.refresh {
+            if created_from(found, identity) && !client.runtime.refresh {
                 reusable = .Some(owned)
             } else {
                 if found.State is .Some(state) && state.Running {
