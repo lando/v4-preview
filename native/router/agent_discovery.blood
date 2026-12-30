@@ -4,7 +4,8 @@ priv fn gpg_socket(name: str) -> Option<str> needs { std.sys.Process } {
     let cmd = std.sys.command("gpgconf")
     cmd.args = ["--list-dirs", name.clone()]
     cmd.timeout_ns = 5_000_000_000
-    let result = std.sys.Process.run(cmd) ?? return .None
+    let result = std.sys.Process.run_status(cmd) ?? return .None
+    if !(result.status is .Code { code: 0 }) { return .None }
     .Some(result.stdout.trim())
 }
 
@@ -15,31 +16,33 @@ priv fn known_hosts(home: str) -> Option<overlays.KnownHosts> needs { std.sys.Fs
     .Some(overlays.KnownHosts { path, identity: "${stat.dev}:${stat.inode}" })
 }
 
-priv fn explicit_ssh(path: str) needs { std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll }
+priv fn explicit_ssh(path: str) needs { std.os.Libc, std.sys.Net, std.sys.Poll }
     fails { overlays.Error } {
-    let missing = overlays.Error.Unavailable { feature: .Ssh, reason: "socket-missing" }
+    let missing = overlays.Error.Unavailable { feature: .Ssh, reason: "socket-missing", socket: .Some(path.clone()) }
     let link = std.os.lstat_bytes(path) ?? fail missing
     let stat = std.os.stat_bytes(path) ?? fail missing
-    if !is_socket(stat) { fail .Unavailable { feature: .Ssh, reason: "socket-not-socket" } }
-    if std.os.current_euid() is .Some(uid) && (std.sys.stat_uid(link) != uid || std.sys.stat_uid(stat) != uid) {
-        fail .Unavailable { feature: .Ssh, reason: "socket-owner-mismatch" }
+    if !is_socket(stat) { fail .Unavailable { feature: .Ssh, reason: "socket-not-socket", socket: .Some(path.clone()) } }
+    for owner in [std.sys.stat_uid(link), std.sys.stat_uid(stat)] {
+        if std.os.current_euid() != .Some(owner) {
+            fail .Unavailable { feature: .Ssh, reason: "socket-owner-mismatch", socket: .Some(path.clone()), owner: .Some("uid $owner") }
+        }
     }
     if !ssh_answers(path) { fail missing }
 }
 
 priv fn host_ssh(explicit: Option<str>, home: str) -> str
-    needs { std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll }
+    needs { std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Net, std.sys.Poll }
     fails { overlays.Error } {
     if explicit is .Some(path) {
         explicit_ssh(path)?
         return path.clone()
     }
-    let dangling = false
+    let dangling: Option<str> = .None
     if std.sys.Env.var("SSH_AUTH_SOCK") is .Some(env) && !env.trim().is_empty() {
         let path = env.trim()
         if ssh_answers(path) { return path }
         if (try std.os.lstat_bytes(path)) is .Ok(stat) {
-            dangling = (std.sys.stat_mode(stat) & 0xf000) == 0xa000 && (try std.os.stat_bytes(path)).is_err()
+            if (std.sys.stat_mode(stat) & 0xf000) == 0xa000 && (try std.os.stat_bytes(path)).is_err() { dangling = .Some(path) }
         }
     }
     let password = match platform.host() {
@@ -53,17 +56,23 @@ priv fn host_ssh(explicit: Option<str>, home: str) -> str
         let yubikey = std.path.join(root.trim(), "yubikey-agent/yubikey-agent.sock")
         if ssh_answers(yubikey) { return yubikey }
     }
-    fail .Unavailable { feature: .Ssh, reason: if dangling { "env-socket-dangling" } else { "host-agent-not-found" } }
+    fail .Unavailable { feature: .Ssh, reason: if dangling.is_some() { "env-socket-dangling" } else { "host-agent-not-found" }, socket: dangling }
 }
 
-priv fn host_gpg(explicit: Option<str>) -> str
-    needs { std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll }
+priv fn host_gpg(explicit: Option<str>, launch: bool) -> str
+    needs { std.sys.Process, std.os.Libc, std.sys.Net, std.sys.Poll }
     fails { overlays.Error } {
     let path = match explicit {
         .Some(value) => value.clone(),
         .None => gpg_socket("agent-extra-socket") ?? fail .Unavailable { feature: .Gpg, reason: "gpg-missing" },
     }
     if path.is_empty() { fail .Unavailable { feature: .Gpg, reason: "host-agent-not-found" } }
+    if launch && (try std.os.lstat_bytes(path)) is .Err(error) && error.code == std.os.ENOENT {
+        let cmd = std.sys.command("gpgconf")
+        cmd.args = ["--launch", "gpg-agent"]
+        cmd.timeout_ns = 5_000_000_000
+        let _ = std.sys.Process.run_status(cmd) ?? fail .Unavailable { feature: .Gpg, reason: "gpg-missing" }
+    }
     restricted_gpg(path)?
     path
 }

@@ -7,7 +7,7 @@ namespace ops
 /// Why a project has no plan. It keeps what was read, so that each command can
 /// say it in its own words.
 pub enum ProjectRefusal {
-    Unread(landofile.Outcome),
+    Unread(landofile.LoadReport),
     /// Only the app's plugins can plan it.
     NeedsPlugins { document: landofile.LoadScoped },
     Unplanned { document: landofile.LoadScoped, issue: planner.Issue },
@@ -25,8 +25,8 @@ pub fn find_project(cwd: str, paths: state.Paths) -> landofile.SearchResult need
 /// this runs then no longer matches what the user approved.
 pub fn read_project(root: trust.ProjectRoot, paths: state.Paths) -> trust.ProjectInput
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { ProjectRefusal } {
-    let outcome = landofile.load(.OnDisk { root: root.path() }).outcome
-    let document = match outcome { .Ready(value) => value.clone(), other => fail .Unread(other.clone()) }
+    let report = landofile.load(.OnDisk { root: root.path() })
+    let document = match report.outcome { .Ready(value) => value.clone(), _ => fail .Unread(report.clone()) }
     for setting in ["x-lando-plugins", "x-lando-post-start"] {
         if landofile.object_get(document.document, setting).is_some() { fail .NeedsPlugins { document } }
     }
@@ -35,14 +35,19 @@ pub fn read_project(root: trust.ProjectRoot, paths: state.Paths) -> trust.Projec
         .Err(issue) => fail .Unplanned { document, issue },
     }
     let facts = host_facts() catch { failure => fail ProjectRefusal.Host { document, failure } }
+    let agents = match project_agents(document) {
+        .Ok(value) => value,
+        .Err(issue) => fail .Unplanned { document, issue },
+    }
     let config = plan_config(paths, root.path(), facts, settings)
+    config.agents = agents.clone()
     let planned = match planner.resolve_plan(document, facts, config) {
         .Ok(admitted) => admitted.desired().to_owned(),
         .Err(issue) => fail .Unplanned { document, issue },
     }
     // The planner reads event steps, but no command runs them yet.
     if first_event_step(settings) is .Some(path) { fail .Unplanned { document, issue: planner.unsupported_setting(path) } }
-    trust.ProjectInput { document, plan: planned }
+    trust.ProjectInput { document, plan: planned, agents }
 }
 
 pub fn first_event_step(settings: planner.Document) -> Option<Vec<str>> {

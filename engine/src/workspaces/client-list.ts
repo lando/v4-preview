@@ -1,12 +1,25 @@
-import type { WorkspaceInfo } from "@lando/sdk/schema";
+import { WorkspaceInfo } from "@lando/sdk/schema";
+import { Schema } from "effect";
 import type { ClientProject, ClientRequest } from "./client-state.ts";
 
 export const pending = ({ delivery }: ClientRequest) => delivery === "unknown" || delivery === "unfinished";
 
-type RequestMarker = NonNullable<WorkspaceInfo["pending"]>;
-type RecordedWorkspace = Omit<WorkspaceInfo, "pending"> & {
-  readonly pendingRequests: readonly RequestMarker[];
-};
+const RequestMarker = Schema.Struct({
+  requestId: Schema.String,
+  method: Schema.Literals(["create", "start", "stop", "remove"]),
+});
+type RequestMarker = typeof RequestMarker.Type;
+export const RecordedWorkspaceSchema = Schema.Struct({
+  ...WorkspaceInfo.fields,
+  pending: Schema.optionalKey(Schema.Never),
+  pendingRequests: Schema.Array(RequestMarker),
+});
+export type RecordedWorkspace = typeof RecordedWorkspaceSchema.Type;
+
+export const WorkspaceListResultSchema = Schema.Struct({
+  workspaces: Schema.Array(RecordedWorkspaceSchema),
+});
+export type WorkspaceListResult = typeof WorkspaceListResultSchema.Type;
 
 export const recordedList = (project: ClientProject | undefined): readonly RecordedWorkspace[] => {
   if (!project) return [];

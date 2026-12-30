@@ -1,0 +1,100 @@
+namespace ops
+
+pub struct CheckTarget {
+    pub id: str
+    pub service: str
+    pub url: str
+    pub policy: router.ScanDefaults
+}
+
+pub struct CheckPlan {
+    pub app: str
+    pub targets: Vec<CheckTarget> = []
+    pub origins: Vec<str> = []
+    pub down: Vec<str> = []
+}
+
+fn scan_policy(service: plan.ServicePlan, listener: Endpoint) -> router.ScanDefaults {
+    let policy = router.default_scan_plan()
+    if service.scanner is .Some(scan) {
+        policy.enabled = scan.enabled
+        policy.path = scan.path.clone()
+        policy.ok_codes = scan.ok_codes.map { code => code.to_u64() }
+        policy.timeout_ms = scan.timeout_ms.to_u64()
+        policy.retries = scan.retries.to_u64()
+    }
+    for endpoint in service.endpoints {
+        let facts = endpoint_facts(endpoint) ?? continue
+        if facts.port != listener.port || facts.transport != listener.transport { continue }
+        let overrides = match endpoint {
+            .Unix(_) => continue,
+            .Internal(value) => value.scan.clone(),
+            .Published(value) => value.scan.clone(),
+        }
+        let scan = overrides ?? continue
+        if scan.path is .Some(path) { policy.path = path.clone() }
+        if scan.ok_codes is .Some(codes) { policy.ok_codes = codes.map { code => code.to_u64() } }
+    }
+    policy
+}
+
+fn unknown_checks(web: WebView, ids: Vec<str>, available: Vec<str>) -> Failure {
+    let named = web.down.filter { name => ids.any { id => id.starts_with("http:$name:") } }
+    let parked = web.parked.filter { name => ids.any { id => id.starts_with("http:$name:") } }
+    let message = "No check matches ${std.text.join(ids, ", ")}."
+    let advice = Vec.new<str>()
+    if !named.is_empty() {
+        let verb = if named.len() == 1 { "is" } else { "are" }
+        message.push(" ${std.text.join(named, ", ")} $verb not running.")
+        advice.push("start the stopped services")
+    }
+    if !parked.is_empty() {
+        let (verb, possessive, object) = if parked.len() == 1 { ("is", "its", "it") } else { ("are", "their", "them") }
+        message.push(" ${std.text.join(parked, ", ")} $verb parked, so $possessive own process is not running and Lando does not check $object.")
+        advice.push("run the parked services' own processes")
+    }
+    message.push(if available.is_empty() { " This app has no checks to run." } else { " Available checks: ${std.text.join(available, ", ")}." })
+    let start = if advice.is_empty() { "Pass" } else { "Run `lando start` to ${std.text.join(advice, " and ")}, pass" }
+    .Web(WebError {
+        problem: .UnknownCheck { ids: ids.clone(), available: available.clone() },
+        message, remediation: "$start an id from `available`, or omit `--only`.",
+    })
+}
+
+// Validate the entire selection before the first HTTP request.
+fn select_checks(web: WebView, only: Vec<str>, redact: (str) -> str) -> CheckPlan fails { Failure } {
+    let checks = CheckPlan { app: web.record.name.clone(), down: web.down.clone() }
+    let available = Vec.new<str>()
+    let seen = Vec.new<str>()
+    for row in web.addresses {
+        if !row.active || is_wildcard(row.host) || web.parked.contains(row.service) { continue }
+        let service = web.record.services.lookup(row.service) ?? continue
+        let policy = scan_policy(service, row.endpoint)
+        if !policy.enabled { continue }
+        let base = row.url()
+        let path = policy.path.clone()
+        while path.starts_with("/") { path = path[1..].clone() }
+        let url = if base.ends_with("/") { "$base$path" } else { "$base/$path" }
+        let key = "http:${row.service}:$url"
+        if seen.contains(key) { continue }
+        let id = redact(key)
+        seen.push(key)
+        if !available.contains(id) { available.push(id.clone()) }
+        checks.origins.push(router.connection_url(row.host, row.port, row.protocol, ""))
+        if only.is_empty() || only.contains(id) {
+            checks.targets.push(CheckTarget { id, service: row.service.clone(), url, policy })
+        }
+    }
+    let unknown = Vec.new<str>()
+    for name in only {
+        if !available.contains(name) && !unknown.contains(name) { unknown.push(name.clone()) }
+    }
+    if !unknown.is_empty() { fail unknown_checks(web, unknown, available) }
+    checks
+}
+
+pub fn plan_checks(request: Request, only: Vec<str>, redact: (str) -> str) -> CheckPlan
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll,
+        engineapi.UnixConnector, state.StateHost, router.RouteProof } fails { Failure } {
+    select_checks(web_view(request, "app:check")?, only, redact)?
+}

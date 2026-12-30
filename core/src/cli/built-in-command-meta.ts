@@ -1219,6 +1219,35 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
   },
   {
+    id: "apps:workspace:list",
+    namespace: "apps",
+    summary: "List workspaces in this project with their live runtime state.",
+    bootstrap: "minimal",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    rendersTable: true,
+    flags: {},
+  },
+  {
+    id: "apps:workspace:status",
+    namespace: "apps",
+    summary: "Show one workspace's state and pending request.",
+    bootstrap: "provider",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      workspace: Args.string({
+        description: "Workspace name in this project or workspace ID.",
+        required: true,
+      }),
+    },
+    flags: {
+      request: Flags.string({ description: "Ask about one stored request by its request ID." }),
+    },
+  },
+  {
     id: "apps:poweroff",
     destructive: "when-needed",
     namespace: "apps",

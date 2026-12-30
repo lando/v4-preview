@@ -284,6 +284,8 @@ describe("machine-output conformance", () => {
     expect(canonicalIds.length).toBeGreaterThan(0);
     expect(canonicalIds).toContain("app:start");
     expect(canonicalIds).toContain("meta:doctor");
+    expect(canonicalIds).toContain("apps:workspace:list");
+    expect(canonicalIds).toContain("apps:workspace:status");
     for (const id of deferredCommandIds) expect(canonicalIds).toContain(id);
   });
 

@@ -9,7 +9,8 @@ static const char plugin_stage[] = ".registry-v2.pending";
 
 static int plugin_regular(int fd, struct stat *st, size_t limit, int system) {
     return !fstat(fd, st) && S_ISREG(st->st_mode) && st->st_nlink == 1 &&
-        (st->st_uid == geteuid() || (system && !st->st_uid)) && !(st->st_mode & 022) &&
+        (st->st_uid == geteuid() || (system && !st->st_uid)) &&
+        (system ? !(st->st_mode & 022) : plugin_write_private(st)) &&
         st->st_size >= 0 && (uint64_t)st->st_size <= limit;
 }
 
@@ -143,7 +144,7 @@ uint64_t lando_plugin_capture(const uint8_t *source, size_t len, uint64_t direct
         if ((size_t)root.st_size > cap || lando_read_pin(fd, out, root.st_size, &root))
             result = root.st_size;
     } else {
-        if (root.st_uid != geteuid() || (root.st_mode & 022)) goto done;
+        if (root.st_uid != geteuid() || !plugin_write_private(&root)) goto done;
         size_t m = plugin_read(fd, "plugin.json", out, cap, PLUGIN_FILE, PACKAGE_FILE, &manifest);
         if (m == 1) {
             struct stat metadata = {0};

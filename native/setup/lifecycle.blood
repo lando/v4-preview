@@ -719,11 +719,14 @@ fn launch_runtime(paths: state.Paths, private_dir: str, uid: u64, bundle_version
 }
 
 fn inspect_healthy(paths: state.Paths, private_dir: str, host_path: str, uid: u64, expected_version: str) -> Option<u32>
-    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
-    if !ping_socket(paths.clone()) { return .None }
+    needs { std.sys.Fs, std.sys.Clock, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let .Some(pid) = recorded_pid(paths.clone()) else { return .None }
     if !runtime_is_owned(paths, pid, private_dir, uid, host_path, expected_version) { return .None }
-    .Some(pid)
+    if ping_socket(paths) { return .Some(pid) }
+    if recorded_cgroups(paths, pid).is_some() { return .None }
+    // The PID can be published before the socket answers and the placement is recorded.
+    let log = std.path.join(paths.runtime_run_dir, "service.log")
+    if wait_for_readiness(paths, pid, private_dir, uid, log).is_ok() { .Some(pid) } else { .None }
 }
 
 fn adopt_healthy_generation(paths: state.Paths) -> Result<bool, Failure>
@@ -739,11 +742,17 @@ fn adopt_healthy_generation(paths: state.Paths) -> Result<bool, Failure>
     }
 }
 
-fn needs_delegated_relaunch(paths: state.Paths, pid: u32, uid: u64) -> bool
-    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc } {
-    let .Some(_) = delegated_scope_base(uid) else { return false }
-    if recorded_cgroups(paths.clone(), pid) == .Some("delegated") { return false }
-    count_running_containers(paths) == .Some(0)
+fn can_keep_service_placement(paths: state.Paths, pid: u32, uid: u64) -> Result<bool, Failure>
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc, state.StateHost } {
+    let placement = match recorded_cgroups(paths, pid) {
+        .Some(value) => value,
+        .None => {
+            let observed = observe_cgroup_placement(pid.to_u64(), uid)
+            record_service_placement(paths, pid, observed)?
+            observed
+        },
+    }
+    .Ok(placement == "delegated" || delegated_scope_base(uid).is_none() || count_running_containers(paths) != .Some(0))
 }
 
 // --- shutdown -----------------------------------------------------------------

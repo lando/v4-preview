@@ -150,6 +150,9 @@ test "host-proxy open target validation follows scheme, containment and path rul
     let bad_scheme = validate_open_url("weird://host/x", [])
     assert !bad_scheme.ok && bad_scheme.message == "The requested URL scheme is not allowed."
     let custom = validate_open_url("myapp://host/x", ["myapp"])
+    assert !validate_open_url("FILE:///tmp/file", ["file"]).ok
+    assert !validate_open_url("https://example.test/\nother", []).ok
+    assert !validate_open_url("https://", []).ok
     assert custom.ok
     let escaped = validate_open_path("/app", "/srv/demo", "/app/../etc/passwd")
     assert !escaped.ok && escaped.code == "command-not-allowed"
@@ -254,6 +257,10 @@ test "scan classification and info URL facts follow reference behavior" {
     assert routed.verdict == .Ready
     let bad_redirect = classify_scan(ScanObservation { kind: "response", status: 302, location: Option.Some("https://other.test/x") }, [], "http://app.lndo.site", Option.None, [])
     assert bad_redirect.verdict == .AppError
+    let relative = classify_scan(ScanObservation { status: 302, location: .Some("../login") }, [], "http://app.test/admin/home", .None, [])
+    assert relative.verdict == .Ready && relative.detail == "302 → /login"
+    let external = classify_scan(ScanObservation { status: 302, location: .Some("//other.test/login") }, [], "http://app.test/", .None, [])
+    assert external.verdict == .AppError
     let route = plan.RoutePlan { priority: Option.Some(65540), hostname: "web.app.lndo.site", scheme: .Both, service: "web", endpoint: Option.None, path_prefix: Option.None, filters: Option.None, backend: plan.RouteBackend { service: "web", protocol: .Http, port: plan.Port.checked(80)?, host: Option.None, tls: Option.None } }
     let facts = route_facts(route.clone(), 443)
     assert facts.url == "https://web.app.lndo.site" && facts.hostname == "web.app.lndo.site" && facts.public_port == "443"

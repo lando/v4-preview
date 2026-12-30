@@ -1,0 +1,27 @@
+namespace planner
+
+pub fn agent_settings(source: std.json.Value, move defaults: plan.AgentIntent) -> Result<plan.AgentIntent, Issue> {
+    for field in ["sshAgent", "gpgAgent"] {
+        let .Some(value) = source.get_view(field) else { continue }
+        let .Object { keys, values } = value else { return .Err(unsupported_setting([field.clone()])) }
+        for i in 0..keys.view_of().len() {
+            let key = keys.view_of()[i]
+            let setting = values.view_of()[i]
+            let invalid = unsupported_setting([field.clone(), key.clone()])
+            if key == "socket" {
+                let .Str { value: path } = setting else { return .Err(invalid) }
+                if field == "sshAgent" { defaults.ssh_socket = .Some(path.clone()) }
+                else { defaults.gpg_socket = .Some(path.clone()) }
+            } else if field == "sshAgent" && key == "mode" {
+                defaults.ssh = match setting.as_str() {
+                    .Some("host") => .Host,
+                    .Some("managed") => .Sidecar,
+                    _ => return .Err(invalid),
+                }
+            } else if field == "gpgAgent" && key == "forward" {
+                defaults.gpg = setting.as_bool() ?? return .Err(invalid)
+            } else { return .Err(invalid) }
+        }
+    }
+    .Ok(defaults)
+}
