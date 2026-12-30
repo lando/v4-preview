@@ -804,6 +804,62 @@ fn resolve_draft_dotenv(draft: ServiceDraft, facts: Map<str, ServiceFacts>, reci
     }
 }
 
+fn json_replace_field(raw: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    let fields = Vec.new<(str, std.json.Value)>()
+    match raw {
+        .Object { keys, values } => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            let found = false
+            for i in 0..ks.len() {
+                if ks[i] == key {
+                    fields.push((key.clone(), value.clone()))
+                    found = true
+                } else {
+                    fields.push((ks[i].clone(), vs[i].clone()))
+                }
+            }
+            if !found { fields.push((key.clone(), value.clone())) }
+        },
+        _ => return raw.clone(),
+    }
+    json_object(fields)
+}
+
+fn evaluate_tooling_environments(document: Document, drafts: Vec<ServiceDraft>, facts: Map<str, ServiceFacts>, recipe: Map<str, str>) -> std.Result<Document, Issue> {
+    if drafts.len() == 0 { return .Ok(document.clone()) }
+    let updated = document.clone()
+    let names = Vec.new<str>()
+    for name in updated.tooling.keys_view() { names.push(name.clone()) }
+    let fallback = drafts[0].clone()
+    for name in names {
+        let .Some(task) = updated.tooling.lookup(name.clone()) else { continue }
+        let .Some(env_raw) = object_field(task.clone(), "env") else { continue }
+        let .Object { keys, values } = env_raw else { continue }
+        let ks = keys.view_of()
+        let vs = values.view_of()
+        let env_fields = Vec.new<(str, std.json.Value)>()
+        for i in 0..ks.len() {
+            let .Some(text) = dotenv_json_text(vs[i].clone()) else {
+                env_fields.push((ks[i].clone(), vs[i].clone()))
+                continue
+            }
+            if !text.contains("{{") {
+                env_fields.push((ks[i].clone(), vs[i].clone()))
+                continue
+            }
+            let path = Vec.new<str>()
+            path.push("tooling"); path.push(name.clone()); path.push("env"); path.push(ks[i].clone())
+            match eval_env_template(text, fallback.clone(), facts.clone(), recipe.clone(), path) {
+                .Ok(value) => env_fields.push((ks[i].clone(), env_value_to_json(value))),
+                .Err(issue) => return .Err(issue),
+            }
+        }
+        updated.tooling.insert(name.clone(), json_replace_field(task, "env", json_object(env_fields)))
+    }
+    .Ok(updated)
+}
+
 fn apply_dotenv_plans(mut drafts: Vec<ServiceDraft>, facts: Map<str, ServiceFacts>, recipe: Map<str, str>, app_root: str, source: str) -> std.Result<(), Issue> {
     let declared = Vec.new<(str, plan.ServiceDotenvPlan)>()
     let resolved = Vec.new<Option<plan.ServiceDotenvPlan>>()
@@ -928,8 +984,12 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
         .Ok(values) => for i in 0..drafts.len() { drafts[i] = values[i].clone() },
         .Err(issue) => return .Err(issue),
     }
-    match apply_dotenv_plans(mut drafts, facts, recipe, request.app_root.clone(), request.source.clone()) {
+    match apply_dotenv_plans(mut drafts, facts.clone(), recipe.clone(), request.app_root.clone(), request.source.clone()) {
         .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
+    match evaluate_tooling_environments(document.clone(), drafts.clone(), facts, recipe) {
+        .Ok(updated) => document = updated,
         .Err(issue) => return .Err(issue),
     }
     for i in 0..drafts.len() {
