@@ -256,7 +256,7 @@ def main():
     with tempfile.TemporaryDirectory(dir="/tmp/opencode") as tmp:
         tool = Path(tmp) / "global-tool"
         subprocess.run(
-            [str(ROOT / ".local/blood/blood"), "--frozen", "build", "globalapp.main", "--release", "-o", str(tool)],
+            [str(ROOT / ".local/blood/blood"), "--frozen", "build", "globaltool.main", "--release", "-o", str(tool)],
             cwd=ROOT,
             check=True,
         )

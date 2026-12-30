@@ -1,9 +1,22 @@
-namespace globalapp
+namespace globaltool
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, state.StateHost } {
+fn host_from_os(os: str) -> state.Host {
+    match os {
+        "darwin" => .Darwin,
+        "win32" => .Win32,
+        "wsl" => .Wsl,
+        _ => .Linux,
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    provide { state.StateHost } { return run() }
+}
+
+fn run() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
     try {
         let raw = std.sys.Stdio.read_all_bytes(1_048_576)?.to_str()?
-        let input = match try std.json.decode<PlanRequestInput>(raw) {
+        let input = match try std.json.decode<globalapp.PlanRequestInput>(raw) {
             .Ok(value) => value,
             .Err(_) => {
                 std.sys.Stdio.eprintln("{\"_tag\":\"GlobalAppError\",\"message\":\"Invalid global app request.\",\"remediation\":\"Fix the request payload.\"}")
@@ -12,10 +25,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Cloc
         }
         if input.action == "render" {
             let policy_path = "${input.conf_root}/global.config.yml"
-            let policy = match read_policy(policy_path.clone()) {
+            let policy = match globalapp.read_policy(policy_path.clone()) {
                 .Ok(value) => value,
                 .Err(err) => {
-                    std.sys.Stdio.eprintln(error_json(err))
+                    std.sys.Stdio.eprintln(globalapp.error_json(err))
                     return 1u8
                 },
             }
@@ -23,50 +36,50 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Cloc
                 .Some(value) => value,
                 .None => planner.Capabilities {},
             }
-            let resolved = resolve_global_services(policy, capabilities, input.data_root.clone(), input.home.clone())
-            std.sys.Stdio.write_out(render_global_dist(resolved.composable))?
+            let resolved = globalapp.resolve_global_services(policy, capabilities, input.data_root.clone(), input.home.clone())
+            std.sys.Stdio.write_out(globalapp.render_global_dist(resolved.composable))?
             return 0u8
         }
         if input.action == "install" {
-            match install_global(input) {
+            match globalapp.install_global(input) {
                 .Ok(result) => {
-                    std.sys.Stdio.write_out("${install_result_json(result)}\n")?
+                    std.sys.Stdio.write_out("${globalapp.install_result_json(result)}\n")?
                     return 0u8
                 },
                 .Err(err) => {
-                    std.sys.Stdio.eprintln(error_json(err))
+                    std.sys.Stdio.eprintln(globalapp.error_json(err))
                     return 1u8
                 },
             }
         }
         if input.action == "placement" {
-            let ctx = PlacementContext {
+            let ctx = globalapp.PlacementContext {
                 root: input.root.clone(),
                 data_root: input.data_root.clone(),
                 conf_root: input.conf_root.clone(),
                 host: host_from_os(input.host.os.clone()),
                 env: state.Env.from_process(),
             }
-            let outcome = if input.query == "create" { global_create_provider_id(ctx) } else { global_observe_provider_id(ctx) }
+            let outcome = if input.query == "create" { globalapp.global_create_provider_id(ctx) } else { globalapp.global_observe_provider_id(ctx) }
             match outcome {
                 .Ok(provider) => {
                     std.sys.Stdio.write_out("{\"providerId\":${std.json.encode(provider)}}\n")?
                     return 0u8
                 },
                 .Err(err) => {
-                    std.sys.Stdio.eprintln(error_json(err))
+                    std.sys.Stdio.eprintln(globalapp.error_json(err))
                     return 1u8
                 },
             }
         }
         if input.action == "plan" {
-            match build_global_plan(input) {
+            match globalapp.build_global_plan(input) {
                 .Ok(result) => {
                     std.sys.Stdio.write_out(result.plan_json)?
                     return 0u8
                 },
                 .Err(err) => {
-                    std.sys.Stdio.eprintln(error_json(err))
+                    std.sys.Stdio.eprintln(globalapp.error_json(err))
                     return 1u8
                 },
             }

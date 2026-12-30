@@ -1,0 +1,11 @@
+Package {
+    name: "globaltool"
+    entry: "globaltool.main"
+    caps: [.Fs, .Env, .Stdio, .Clock, .Process, .Net, .Random]
+    deps: [
+        Dep { name: "globalapp", caps: [.Fs, .Env, .Stdio, .Clock, .Process, .Net, .Random], allow_ffi: true },
+        Dep { name: "plan", caps: [] },
+        Dep { name: "planner", caps: [.Fs, .Env] },
+        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true },
+    ]
+}
