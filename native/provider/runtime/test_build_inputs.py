@@ -111,10 +111,11 @@ secrets:
     def test_checksum_failure_never_uploads_or_publishes(self) -> None:
         with self.peer() as origin:
             origin.payload = b"wrong"
-            error = self.prepare(self.file(origin.url + "/file"))
+            error = self.prepare(self.file(origin.url + "/file?token=private-value"))
             self.assertEqual(len(origin.requests), 1)
         self.assertIn("ArtifactBuild", error)
-        self.assertIn("ChecksumMismatch", error)
+        self.assertIn(f"{origin.url}/file: expected {ABC}, got {hashlib.sha256(b'wrong').hexdigest()}", error)
+        self.assertNotIn("private-value", error)
         self.assertFalse(self.builds())
         self.assertFalse((self.sources / "file" / ABC).exists())
 
@@ -132,8 +133,85 @@ secrets:
             self.assertEqual(content(tar, tool.name), b"abc")
             self.assertIn(b'COPY [".lando-files/tool","/bin/tool"]\nRUN ["true"]', content(tar, "Dockerfile"))
         _ = (self.sources / "file" / ABC / "tree/file").write_bytes(b"bad")
-        self.assertIn("FetchFailed", self.prepare(source))
+        self.assertIn(f"Unable to acquire tool for the build: Couldn't download file from {origin.url}: "
+                      "the connection was refused (ECONNREFUSED).", self.prepare(source))
         self.assertEqual(len(self.builds()), 2)
+
+    def test_file_and_git_origin_failures_read_like_the_reference(self) -> None:
+        network = "Lando fetches this repository on your host with your own git and SSH setup, without prompting."
+        refs = "/tool.git/info/refs?service=git-upload-pack"
+        git = {"kind": "git", "contextName": "repo", "destination": "/opt/tool", "ref": "v1"}
+        with self.peer() as origin:
+            origin.statuses["/composer.phar"] = 404
+            error = self.prepare(self.file(origin.url + "/composer.phar"))
+            self.assertIn(f"Unable to acquire tool for the build: Couldn't download composer.phar from {origin.url}: "
+                          "the origin returned HTTP 404.", error)
+            self.assertIn("Check network, proxy, and CA settings; this pinned file needs host network access once "
+                          "if it is not cached.", error)
+            git["url"] = origin.url + "/tool.git"
+            origin.statuses[refs] = 404
+            error = self.prepare(git)
+            self.assertIn("Unable to fetch the git source for /opt/tool: Git server returned HTTP 404.", error)
+            self.assertIn("Check the Git repository URL and its visibility.", error)
+            origin.statuses[refs] = 500
+            error = self.prepare(git)
+            self.assertIn("Unable to fetch the git source for /opt/tool: Git server returned HTTP 500.", error)
+            self.assertIn(network, error)
+            del origin.statuses[refs]
+            head = "a" * 40 + " HEAD\0ofs-delta shallow\n"
+            origin.routes[refs] = (b"001e# service=git-upload-pack\n0000" + f"{len(head) + 4:04x}{head}".encode()
+                                   + b"0000")
+            error = self.prepare(git)
+            self.assertIn("Unable to fetch the git source for /opt/tool: Git HTTP source acquisition failed.", error)
+            self.assertIn(network, error)
+            requests = len(origin.requests)
+            error = self.prepare({**git, "ref": "bad..ref"})
+            self.assertIn("Unable to fetch the git source for /opt/tool: Invalid git ref: bad..ref", error)
+            self.assertIn("Choose a literal tag, branch, or full commit SHA.", error)
+            self.assertEqual(len(origin.requests), requests)
+        error = self.prepare(git)
+        self.assertIn("Unable to fetch the git source for /opt/tool: Could not transfer the Git HTTP response.", error)
+        self.assertFalse(self.builds())
+
+    def test_npm_registry_failures_read_like_the_reference(self) -> None:
+        network = ("Check registry access, proxy, and CA settings. This exact package needs host network access "
+                   "once if it is not cached.")
+        label = "Unable to acquire @scope/tool@1.0.0 for the build: "
+        npm = {"kind": "npm", "name": "@scope/tool", "version": "1.0.0", "contextName": "pkg", "destination": "/app"}
+        tarball = "/@scope/tool/-/tool-1.0.0.tgz"
+        dist = {"tarball": "https://registry.npmjs.org" + tarball, "integrity": "sha512-" + "A" * 86 + "=="}
+        self.env["HTTPS_PROXY"] = "http://127.0.0.1:1"
+        error = self.prepare(npm)
+        self.assertIn(label + 'Could not fetch npm metadata for "@scope/tool" from https://registry.npmjs.org/: '
+                      "Transport error (GET https://registry.npmjs.org/@scope%2ftool)", error)
+        self.assertIn(network, error)
+        with self.peer(proxy=True) as registry:
+            self.env["HTTPS_PROXY"] = registry.url.replace("https:", "http:")
+            registry.statuses["/%40scope%2Ftool"] = 404
+            error = self.prepare(npm)
+            self.assertIn(label + 'npm package "@scope/tool" was not found in the registry '
+                          "https://registry.npmjs.org/.", error)
+            self.assertIn(network, error)
+            registry.statuses["/%40scope%2Ftool"] = 500
+            self.assertIn(label + 'npm registry https://registry.npmjs.org/ returned HTTP 500 for "@scope/tool".',
+                          self.prepare(npm))
+            del registry.statuses["/%40scope%2Ftool"]
+            registry.routes["/%40scope%2Ftool"] = json.dumps({"versions": {"1.0.0": {"dist": dist}}}).encode()
+            error = self.prepare({**npm, "version": "2.0.0"})
+            self.assertIn('Unable to acquire @scope/tool@2.0.0 for the build: npm package "@scope/tool@2.0.0" has no '
+                          'version or dist-tag matching "2.0.0".', error)
+            self.assertIn("Pass an exact published version or a valid dist-tag (e.g. latest, next).", error)
+            registry.statuses[tarball] = 404
+            error = self.prepare(npm)
+            self.assertIn(label + 'Could not download npm tarball for "@scope/tool": Couldn\'t download tool-1.0.0.tgz '
+                          "from https://registry.npmjs.org: the origin returned HTTP 404.", error)
+            self.assertIn(network, error)
+            del registry.statuses[tarball]
+            error = self.prepare(npm)
+            self.assertIn(label + "npm tarball @scope/tool@1.0.0 failed sha512 integrity verification.", error)
+            self.assertIn("The downloaded tarball does not match the registry integrity; retry or report the package.",
+                          error)
+        self.assertFalse(self.builds())
 
     def test_image_reuse_does_not_need_the_source_cache(self) -> None:
         self.plan["services"]["web"]["artifact"]["digest"] = "sha256:" + "f" * 64
@@ -210,7 +288,9 @@ secrets:
         npm = {"kind": "npm", "name": "@scope/tool", "version": "1.0.0", "contextName": "pkg",
                "destination": "/app", "integrity": {"algorithm": "sha256", "file": "tool", "hex": "0" * 64}}
         self.env["HTTPS_PROXY"] = "http://127.0.0.1:1"
-        self.assertIn("IntegrityMismatch", self.prepare(npm))
+        error = self.prepare(npm)
+        self.assertIn("Authored sha256 digest mismatch for @scope/tool@1.0.0 (tool).", error)
+        self.assertIn("Check the published bytes and correct the project package-manager pin before retrying.", error)
         self.assertFalse(self.builds())
         npm["integrity"] = {"algorithm": "sha256", "file": "tool", "hex": ABC}
         self.assertIn("image.build", self.prepare(npm))
@@ -225,13 +305,13 @@ secrets:
             self.assertIn("InvalidPlan", self.prepare(source, git))
             self.assertIn("ArtifactBuild", self.prepare(source, {**git, "url": "https://user@example.test/repo"}))
             self.assertFalse(origin.requests)
-        self.assertIn("GitHostAccessRequired", self.prepare(git))
+        self.assertIn("This repository needs host Git", self.prepare(git))
         self.assertFalse(self.builds())
 
     def test_private_git_does_not_prompt_or_reuse_credentials(self) -> None:
         with self.peer() as origin:
             git = {"kind": "git", "contextName": "repo", "destination": "/app", "url": origin.url + "/private.git"}
-            self.assertIn("GitHostAccessRequired", self.prepare(git))
+            self.assertIn("This repository needs host Git", self.prepare(git))
             request, = origin.requests
             self.assertNotIn("Authorization", request[1])
         self.assertFalse(self.builds())

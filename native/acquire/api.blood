@@ -49,14 +49,19 @@ pub linear struct Snapshot {
     priv lease: str
 }
 
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub enum Failure {
     InvalidLocator, ChecksumMismatch, OfflineMiss, Cache, FetchFailed(fetch.Failure), ExtractFailed,
     VersionNotFound, IntegrityMissing, IntegrityMismatch, GitProtocol, GitHostAccessRequired,
+    /// The packument was read, then its tarball could not be downloaded.
+    TarballFailed { url: str, reason: fetch.Failure },
+    /// The tarball does not match the registry's own SRI digest of this algorithm, or its legacy shasum.
+    RegistryIntegrity(str), RegistryShasum,
 }
 
 pub service Sources {
     fn file(input: Input) -> Snapshot fails { Failure }
+    fn file_observed(input: Input, history: view std.cell.Cell<fetch.RetryHistory>) -> Snapshot fails { Failure }
     fn archive(input: Input) -> Snapshot fails { Failure }
     fn archive_retrying(input: Input, history: view std.cell.Cell<fetch.RetryHistory>) -> Snapshot fails { Failure }
     fn exact_npm(input: ExactNpm) -> Snapshot fails { Failure }

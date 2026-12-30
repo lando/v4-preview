@@ -12,7 +12,7 @@ priv struct Advertisement {
     options: str
 }
 
-priv fn literal(reference: str) -> bool {
+pub fn literal_ref(reference: str) -> bool {
     if reference.is_empty() || reference == "@" || reference.starts_with("+") || reference.starts_with("-") ||
         reference.ends_with(".") || reference.contains("..") || reference.contains("@{") { return false }
     for part in std.text.split(reference, "/") {
@@ -120,7 +120,7 @@ priv fn fetch_git(input: Git, ad: Advertisement, entry: Entry)
 priv fn git_snapshot(input: Git) -> Snapshot
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, std.sys.Net,
         std.sys.Poll, std.sys.Env, std.sys.TlsRoots } fails { Failure } {
-    if !literal(input.reference) { fail .InvalidLocator }
+    if !literal_ref(input.reference) { fail .InvalidLocator }
     let url = std.url.parse(input.url) ?? fail .InvalidLocator
     if url.scheme == "ssh" { fail .GitHostAccessRequired }
     if url.scheme != "https" || url.host.is_empty() || !url.userinfo.is_empty() ||

@@ -90,7 +90,7 @@ priv fn cache_hit(request: Download, path: str, deadline: u64) -> Option<u64>
     .Some(before.len)
 }
 
-priv fn save(request: Download, deadline: u64, fd: std.os.Fd) -> u64
+priv fn save(request: Download, deadline: u64, fd: std.os.Fd, history: view std.cell.Cell<RetryHistory>) -> u64
     needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.TlsRoots }
     fails { Failure } {
     let h = Bridge.hash_new() ?? fail .Persist
@@ -107,19 +107,26 @@ priv fn save(request: Download, deadline: u64, fd: std.os.Fd) -> u64
         .None
     }?
     if request.size is .Some(expected) && expected != size { fail .SizeMismatch }
-    if digest(h)? != request.sha256 { fail .Checksum }
+    let actual = [0u8; 32]
+    if Bridge.hash_finish(h, mut actual) != 0 { fail .Persist }
+    if std.enc.hex_32(actual) != request.sha256 {
+        let row = history.get()
+        row.mismatched_sha256 = .Some(actual)
+        history.set(row)
+        fail .Checksum
+    }
     std.sys.Fs.sync(fd, .Stable) ?? fail .Persist
     size
 }
 
-priv fn attempt(request: Download, path: str, deadline: u64) -> u64
+priv fn attempt(request: Download, path: str, deadline: u64, history: view std.cell.Cell<RetryHistory>) -> u64
     needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.TlsRoots, std.sys.Random }
     fails { Failure } {
     let nonce = std.enc.hex_str(std.sys.Random.bytes(16) ?? fail .Persist)
     let tmp = std.path.join(request.directory, ".lando-fetch-$nonce")
     let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .CreateNew, 0o644) ?? fail .Persist
     errdefer { std.sys.Fs.remove(tmp) ?? () }
-    let result = try save(request, deadline, fd)
+    let result = try save(request, deadline, fd, history)
     std.sys.Fs.close(move fd) ?? fail .Persist
     let size = match result { .Ok(n) => n, .Err(e) => fail e }
     checkpoint(request.control, deadline, 0)?
@@ -162,7 +169,7 @@ priv fn download_file(request: Download, history: view std.cell.Cell<RetryHistor
         std.sys.Fs.make_dir_all(request.directory) ?? fail .Persist
         let tries = 1u64
         loop {
-            match try attempt(request, path, deadline) {
+            match try attempt(request, path, deadline, history) {
                 .Ok(size) => return Receipt { path, size, sha256: request.sha256.clone(), from_cache: false },
                 .Err(e) => {
                     if !request.retry || tries >= 3 || !transient(e) { fail e }

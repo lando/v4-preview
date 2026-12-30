@@ -1,6 +1,5 @@
 namespace lando
 
-@derive(Copy)
 priv struct PluginSourceError { reason: acquire.Failure }
 
 priv enum PluginSource {
