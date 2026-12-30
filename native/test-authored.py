@@ -41,12 +41,47 @@ def views():
         yield [*command, "get", "name", "--json=key,value"]
 
 
+NUMERIC_PATH = 'services.web.environment["01"]'
+NUMERIC = """name: demo
+services:
+  web:
+    type: node:22
+    environment:
+      "1": one
+      "01": padded
+"""
+
+
+def numeric_refusals():
+    files = {".lando.yml": NUMERIC}
+    command = ["app:config", "--source", "raw", "--format=json"]
+    for suffix in ("", "[01]", ".01", '["APP_ENV"]', '["01"].nested', '["01234567890123456"]'):
+        yield files, [*command, "--path", "services.web.environment" + suffix]
+    yield files, ["app:config", "--path", NUMERIC_PATH, "-j"]
+    yield files, [*command, "get", NUMERIC_PATH]
+    yield files, [*command, "--path", NUMERIC_PATH, "--trust-project"]
+    yield files, [*command, "--path", NUMERIC_PATH, "--json=value"]
+    yield files, [*command, "--path", "a." * 64 + MARKER]
+    yield {**files, ".lando.local.yml": "name: local\n"}, [*command, "--path", NUMERIC_PATH]
+    sequence = NUMERIC.split("    environment:")[0] + f"    environment: [{MARKER}]\n"
+    for content in (NUMERIC + f"      password: {MARKER}\n",
+                    NUMERIC + f'      "01": {MARKER}\n',
+                    NUMERIC.replace("padded", "${" + MARKER + "}"),
+                    sequence):
+        yield {".lando.yml": content}, [*command, "--path", NUMERIC_PATH]
+
+
 def schedule(every):
     job = f"    schedule:\n      - name: report\n        every: '{every}'\n        run: test"
     return {".lando.yml": CANONICAL.replace("    type: node:22", f"    type: node:22\n{job}")}
 
 
 def cases():
+    for source in ("raw", "merged"):
+        for fmt in ("json", "yaml", "text"):
+            yield "quoted numeric key", {".lando.yml": NUMERIC}, [
+                "app:config", "--source", source, "--path", NUMERIC_PATH, "--format", fmt
+            ], 0
     reordered = {".lando.yml": "tooling:\n  greet: {cmd: echo hello, service: api}\nservices:\n  api: {type: node:22}\nname: sample\n"}
     for fmt in ("text", "json", "yaml"):
         for cfg in (VALID, reordered, {".lando.yml": "name: example\n"}):
@@ -148,6 +183,11 @@ def main():
     error = check(schedule("99 6 1 1 5"), ["app:config:validate", "--format=json"])
     if error:
         failures.append(f"invalid schedule: {error}")
+    for files, args in numeric_refusals():
+        refusals += 1
+        error = check(files, args)
+        if error:
+            failures.append(f"quoted numeric key refusal: {error}")
     print(f"Authored refusals {refusals - len(failures)}/{refusals}")
     probes = list(cases())
     if options.baseline:

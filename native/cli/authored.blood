@@ -42,12 +42,22 @@ priv fn view_request(id: str, args: Vec<str>) -> Option<ViewRequest> {
     .Some(req)
 }
 
+priv fn numeric_map_key(key: str) -> bool {
+    if key.is_empty() || key.len() > 16 { return false }
+    for byte in 0..key.len() {
+        if !std.text.is_ascii_digit(key.byte(byte)) { return false }
+    }
+    true
+}
+
 // Bracketed strings are JSON strings, so dots inside them remain literal.
-priv fn selector_parts(text: str) -> Option<Vec<str>> {
+priv fn selector_parts(text: str, allow_numeric_environment: bool) -> Option<Vec<str>> {
     if text.len() > 512 { return .None }
     let parts: Vec<str> = []
+    let numeric_environment = false
     let i = 0u64
     while i < text.len() {
+        if numeric_environment && !text.matches_at(i, "[\"") { return .None }
         if text.byte(i) == 91 {
             i += 1
             let start = i
@@ -60,7 +70,9 @@ priv fn selector_parts(text: str) -> Option<Vec<str>> {
                 if i >= text.len() { return .None }
                 i += 1
                 let .Ok(key) = try std.json.decode<str>(text[start..i].clone()) else { return .None }
-                if !selector_key(key) { return .None }
+                if !selector_key(key) || numeric_environment && (!numeric_map_key(key) || i + 1 != text.len()) {
+                    return .None
+                }
                 parts.push(key)
             } else {
                 while i < text.len() && text.byte(i) != 93 { i += 1 }
@@ -79,7 +91,12 @@ priv fn selector_parts(text: str) -> Option<Vec<str>> {
             let start = i
             while i < text.len() && text.byte(i) != 46 && text.byte(i) != 91 { i += 1 }
             let name = text[start..i].clone()
-            if !view_atom(name) { return .None }
+            if !view_atom(name) {
+                // Allow only a terminal quoted decimal key under an authored service environment.
+                if !allow_numeric_environment || parts.len() != 2 || parts[0] != "services" ||
+                    name != "environment" || i == text.len() { return .None }
+                numeric_environment = true
+            }
             parts.push(name)
         }
         if parts.len() > 64 { return .None }
@@ -183,9 +200,9 @@ priv fn authored_root(root: str, req: ViewRequest, trust_project: bool) -> Optio
     .Some(AuthoredRoot { location: root.clone(), public_path: .None })
 }
 
-// Only non-service projections of a single canonical document can
-// tolerate unrelated service environments. Never expose their values.
-priv fn safe_layer(doc: config.Document, first: u64, root: u64, narrow: bool, model: bool) -> bool {
+// Narrow projections of a single canonical document can tolerate bounded
+// environment maps. Only an admitted quoted numeric key may select a value.
+priv fn safe_layer(doc: config.Document, first: u64, root: u64, narrow: bool, model: bool, numeric_environment: bool) -> bool {
     let hidden = Set.new<u64>()
     if narrow {
         if doc.get(root, "name") is .Some(app) && lint_app_name(doc.nodes[app].text) { hidden.insert(app) }
@@ -197,7 +214,9 @@ priv fn safe_layer(doc: config.Document, first: u64, root: u64, narrow: bool, mo
                     hidden.insert(env)
                     for i in 0..map.keys.len() {
                         let key = map.keys[i]
-                        if key != "APP_ENV" && (key.len() != 1 || !std.text.is_ascii_digit(key.byte(0))) { return false }
+                        if key != "APP_ENV" && (!numeric_map_key(key) || !numeric_environment && key.len() != 1) {
+                            return false
+                        }
                         let value = doc.nodes[map.children[i]]
                         if value.kind != .String || !static_slug(value.text) { return false }
                         hidden.insert(map.children[i])
@@ -350,6 +369,8 @@ priv fn view_output(id: str, inv: Invocation, req: ViewRequest, doc: config.Docu
 priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: AuthoredRoot, parts: Vec<str>) -> support.Response
     needs { std.sys.Fs } fails { std.sys.IoError, config.Diagnostic } {
     let redactor = ui.redactor([])
+    // The selector parser admits this component only before a terminal quoted numeric key.
+    let numeric_environment = parts.len() == 4 && parts[0] == "services" && parts[2] == "environment"
     let entries = std.sys.Fs.list(root.location)?
     let doc = config.document()
     let file = if root.public_path is .Some(public) { public.clone() } else { "" }
@@ -391,7 +412,7 @@ priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: AuthoredRoot
         let item = match try config.parse(mut doc, path ?? "", layer, content) {
             .Ok(node) => node,
             .Err(problem) => {
-                if req.summary || path.is_none() { return unsupported(inv) }
+                if req.summary || numeric_environment || path.is_none() { return unsupported(inv) }
                 return parse_failure(id, inv, content, problem)
             },
         }
@@ -401,7 +422,8 @@ priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: AuthoredRoot
             let .Some(public) = path else { return unsupported(inv) }
             if strict_view(id, inv, content, public, doc, item) is .Some(answer) { return answer }
         }
-        let narrow = single && !parts.is_empty() && parts[0] != "services" && parts[0] != "name" &&
+        if numeric_environment && !single { return unsupported(inv) }
+        let narrow = single && !parts.is_empty() && (numeric_environment || parts[0] != "services") && parts[0] != "name" &&
             (req.source == "raw" || req.source == "merged")
         // Extend the root key allowlist only for a closed single-scalar view.
         // Keep the existing whole-layer atom and redaction checks in both paths.
@@ -412,10 +434,10 @@ priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: AuthoredRoot
             if !summary_layer(doc, item, req.source) { return unsupported(inv) }
             model = true
         }
-        let ordinary = safe_layer(doc, first, item, narrow, model)
+        let ordinary = safe_layer(doc, first, item, narrow, model, numeric_environment)
         let lower: Option<u64> = .None
         if !ordinary {
-            if req.summary || !scalar || layer != "canonical" || entries.len() != layers.len()+1 ||
+            if numeric_environment || req.summary || !scalar || layer != "canonical" || entries.len() != layers.len()+1 ||
                 layers.len() > 1 || doc.nodes.len() > 128 || !literal_layer(content) { return unsupported(inv) }
             if layers.len() == 1 {
                 if layers[0].layer != "base" || !literal_layer(layers[0].content) { return unsupported(inv) }
@@ -470,7 +492,10 @@ fn authored(id: str, inv: Invocation) -> support.Response needs { std.sys.Fs, st
         inv.policy.stdout.styled || inv.trust_project || inv.json_list || !inv.fields.is_empty()) {
         return unsupported(inv)
     }
-    let .Some(parts) = selector_parts(req.selector) else { return unsupported(inv) }
+    let allow_numeric_environment = (req.source == "raw" || req.source == "merged") &&
+        !req.get && !req.validate && !req.summary && !inv.trust_project && !inv.trace &&
+        !inv.json_list && inv.fields.is_empty() && (inv.format == "json" || inv.format == "yaml" || inv.format == "text")
+    let .Some(parts) = selector_parts(req.selector, allow_numeric_environment) else { return unsupported(inv) }
     // Implicit variant selection addresses raw authored data in the reference.
     if req.source == "resolved" && (inv.trust_project || !parts.is_empty() && parts[0] == "variants") {
         return unsupported(inv)
@@ -555,7 +580,7 @@ priv fn validate_view(id: str, inv: Invocation, mut doc: config.Document, root: 
         if problem.tag != "LandofileValidationError" || problem.message != "Expected string" {
             return unsupported(inv)
         }
-        let .Some(parts) = selector_parts(problem.path) else { return unsupported(inv) }
+        let .Some(parts) = selector_parts(problem.path, false) else { return unsupported(inv) }
         // Other string-shaped fields can require different guidance or issue kinds.
         if parts.len() != 3 || parts[0] != "services" || parts[2] != "type" || problem.line == 0 {
             return unsupported(inv)
@@ -584,10 +609,22 @@ priv fn validate_view(id: str, inv: Invocation, mut doc: config.Document, root: 
 }
 
 test "authored selectors isolate keys, quoted segments and array indices" {
-    assert selector_parts(r#"services["my.site"].items[1]"#) == .Some(["services", "my.site", "items", "1"])
-    assert selector_parts("x[01]") == .Some(["x", "01"])
+    assert selector_parts(r#"services["my.site"].items[1]"#, false) == .Some(["services", "my.site", "items", "1"])
+    assert selector_parts("x[01]", false) == .Some(["x", "01"])
     for bad in ["x..y", "x.", "x[1", "x[]", "x[-1]", "x.password"] {
-        assert selector_parts(bad).is_none()
+        assert selector_parts(bad, false).is_none()
+    }
+}
+
+test "numeric environment keys require a terminal quoted selector" {
+    let path = r#"services.web.environment["01"]"#
+    assert selector_parts(path, true) == .Some(["services", "web", "environment", "01"])
+    assert selector_parts(r#"services["web"].environment["\u0030\u0031"]"#, true) ==
+        .Some(["services", "web", "environment", "01"])
+    assert selector_parts(path, false).is_none()
+    for bad in ["services.web.environment[01]", "services.web.environment.01",
+        r#"services.web.environment["APP_ENV"]"#, r#"services.web.environment["01"].nested"#] {
+        assert selector_parts(bad, true).is_none()
     }
 }
 
