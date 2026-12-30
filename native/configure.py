@@ -41,6 +41,19 @@ def stage_member(name, source=None):
         if manifest.count(pin) != 1 or (source / "package.lock").read_bytes() != Path("package.lock").read_bytes():
             raise SystemExit("Review config toolchain and dependency lock")
         files["package.blood"] = manifest.replace(pin, "")
+    if name == "templates":
+        manifest = files["package.blood"]
+        entry = '    entry: "templates.main"\n    caps: [.Env, .Stdio]\n'
+        main = 'pub fn main()'
+        if manifest.count(entry) != 1 or files["main.blood"].count(main) != 1:
+            raise SystemExit("Review template standalone entry and capabilities")
+        files["package.blood"] = manifest.replace(entry, '    caps: [.Stdio]\n')
+        code = files["main.blood"]
+        start = code.index(main)
+        end = code.index("\n}\n", start) + 3
+        files["main.blood"] = code[:start] + code[end:]
+        files["catalog.blood"] = Path("templates/root-catalog.blood.in").read_text()
+        files["publish.c"] = (source / "publish.c").read_text()
     for p in dest.iterdir():
         if p.is_symlink() or not p.is_file() or p.name not in files:
             raise SystemExit(f"Unexpected {name} staging entry {p}")
@@ -55,6 +68,7 @@ def stage_member(name, source=None):
 stage_member("config")
 stage_member("configcli", "config/configcli")
 stage_member("discovery")
+stage_member("templates", "templates/app")
 for name, source in [("selection", "provider/selection"), ("identity", "provider/identity"),
                      ("doctorread", "provider/doctorread")]:
     stage_member(name, source)
@@ -141,7 +155,7 @@ with open("cli/catalog.blood", "w") as out:
 # Only reviewed command owners may contribute routes. Libraries cannot opt in.
 RESERVED = {
     "meta:version", "help", "meta:completion", "__internal:complete", "experimental:config:fold",
-    "app:config", "app:config:validate", "app:config:lint", "meta:recipes:list", "meta:recipes:describe", "meta:templates:describe",
+    "app:config", "app:config:validate", "app:config:lint", "meta:recipes:list", "meta:recipes:describe", "meta:templates:describe", "apps:create",
 }
 
 

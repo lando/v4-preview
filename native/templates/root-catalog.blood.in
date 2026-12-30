@@ -1,0 +1,664 @@
+namespace templates
+fn recipes_json() -> str { r####"{"recipes":[{"id":"node-postgres","title":"Node + Postgres","description":"Minimal Node.js + Postgres scaffold."},{"id":"wordpress","title":"WordPress","description":"WordPress with PHP, MariaDB, and an optional Redis cache."},{"id":"bedrock","title":"Bedrock","description":"Roots Bedrock WordPress with Composer, PHP, MariaDB, and an optional Redis cache."},{"id":"laravel","title":"Laravel","description":"Laravel with PHP, MariaDB, PostgreSQL, SQLite or MySQL, optional Redis, an optional queue worker, and an optional scheduler job."},{"id":"symfony","title":"Symfony","description":"Symfony with PHP, PostgreSQL, MariaDB or MySQL, and optional Redis."},{"id":"lamp","title":"LAMP Starter","description":"Generic LAMP starter with Apache, PHP, and MariaDB or MySQL."},{"id":"backdrop","title":"Backdrop","description":"Backdrop CMS with Apache PHP and MariaDB."},{"id":"craft","title":"Craft CMS","description":"Craft CMS 5 with Apache PHP and MariaDB or MySQL."},{"id":"joomla","title":"Joomla","description":"Joomla with Apache PHP and MariaDB."},{"id":"lemp","title":"LEMP Starter","description":"Generic LEMP starter with nginx, PHP, and MariaDB."},{"id":"node-api","title":"Node API","description":"Node API with an Express, Fastify, or Hono framework picker and an optional Postgres database."},{"id":"mean","title":"MEAN","description":"MEAN-style Node API with MongoDB and optional Redis."},{"id":"astro","title":"Astro","description":"Astro frontend with an optional content-source database picker."},{"id":"sveltekit","title":"SvelteKit","description":"SvelteKit frontend with an adapter picker and optional database."},{"id":"nextjs","title":"Next.js","description":"Next.js frontend with optional database and Auth helper picker."},{"id":"django","title":"Django","description":"Django with PostgreSQL or SQLite, Redis, and an optional Celery worker."},{"id":"drupal","title":"Drupal","description":"Drupal with PHP, a database, and project-local Drush."},{"id":"drupal-cms","title":"Drupal CMS","description":"Drupal CMS with PHP, a database, and project-local Drush."},{"id":"drupal-contrib","title":"Drupal contrib","description":"Drupal contrib extension with a container Drupal site, nested app mount, and project-local test tooling."},{"id":"wordpress-plugin","title":"WordPress plugin","description":"WordPress plugin or theme with a container WordPress site, nested app mount, and project-local PHPUnit."},{"id":"fastapi","title":"FastAPI","description":"FastAPI with PostgreSQL and Redis."},{"id":"rails","title":"Ruby on Rails","description":"Ruby on Rails with PostgreSQL or SQLite and Redis."},{"id":"jekyll","title":"Jekyll","description":"Jekyll static site with a Ruby build service and an nginx static frontend."},{"id":"hugo","title":"Hugo","description":"Hugo static site with a Node-based build helper and an nginx static frontend."},{"id":"eleventy","title":"Eleventy","description":"Eleventy static site with a Node-based build helper and an nginx static frontend."},{"id":"empty","title":"Empty Landofile","description":"Blank Landofile starter with no service opinion — pick services manually."},{"id":"node-ts","title":"Node + environment expressions","description":"Node service whose canonical Landofile reads its version and environment defaults from the host environment."},{"id":"toolbox","title":"Toolbox","description":"Disposable tool-runner default — one general-purpose CLI service on a pinned image."}]}"#### }
+fn recipes_text() -> str { r####"Bundled recipes (28):
+node-postgres     Node + Postgres
+wordpress         WordPress
+bedrock           Bedrock
+laravel           Laravel
+symfony           Symfony
+lamp              LAMP Starter
+backdrop          Backdrop
+craft             Craft CMS
+joomla            Joomla
+lemp              LEMP Starter
+node-api          Node API
+mean              MEAN
+astro             Astro
+sveltekit         SvelteKit
+nextjs            Next.js
+django            Django
+drupal            Drupal
+drupal-cms        Drupal CMS
+drupal-contrib    Drupal contrib
+wordpress-plugin  WordPress plugin
+fastapi           FastAPI
+rails             Ruby on Rails
+jekyll            Jekyll
+hugo              Hugo
+eleventy          Eleventy
+empty             Empty Landofile
+node-ts           Node + environment expressions
+toolbox           Toolbox"#### }
+fn templates_json() -> str { r####"{"templates":[{"id":"drupal-module","title":"Drupal module","target":"either"},{"id":"hugo","title":"Hugo site","target":"new"},{"id":"mailpit","title":"Mailpit","target":"existing"},{"id":"mean","title":"MEAN starter","target":"new"},{"id":"node-postgres","title":"Node + Postgres starter","target":"new"},{"id":"plugin","title":"Lando plugin","target":"new"},{"id":"rails","title":"Rails starter","target":"new"},{"id":"redis","title":"Redis","target":"existing"}]}"#### }
+fn templates_text() -> str { r####"drupal-module  Drupal module  new project or add to one
+hugo  Hugo site  new project
+mailpit  Mailpit  add to a project
+mean  MEAN starter  new project
+node-postgres  Node + Postgres starter  new project
+plugin  Lando plugin  new project
+rails  Rails starter  new project
+redis  Redis  add to a project"#### }
+fn drupal_module_meta() -> str { r####"{"id":"drupal-module","version":"0.1.0","title":"Drupal module","description":"Create a Drupal module with a single .info.yml file."}"#### }
+fn drupal_module_description() -> str { r####"{"status":"described","template":{"id":"drupal-module","version":"0.1.0","title":"Drupal module","description":"Create a Drupal module with a single .info.yml file."},"target":"either","questions":[{"name":"project","type":"text","message":"Module machine name","default":"{{ replace(lower(destination.name), \"-\", \"_\") }}","validate":{"pattern":"^[a-z][a-z0-9_]*$","message":"Start with a lowercase letter and use only lowercase letters, digits and underscores."},"address":"project","flag":"project"}],"values":{},"steps":[{"files":{"directory":"files"}}],"approval":{"requirement":"exempt","trustReasons":[],"items":[]},"source":{"kind":"bundled"},"addTo":"{{ fs.isFile(\"core/lib/Drupal.php\") ? \".\" : fs.isDir(\"docroot\") ? \"docroot\" : landofileReadable() ? default(project.landofile.recipe.options.webroot, \"web\") : \"web\" }}/modules/custom"}"#### }
+fn drupal_module_help() -> str { r####"Drupal module (drupal-module 0.1.0)
+Create a Drupal module with a single .info.yml file.
+Source: bundled template
+Use: new project (lando create drupal-module <folder>) or add to a project (lando create drupal-module --add)
+Adds to: a folder chosen when you run it (preview it with --dry-run)
+Approval: exempt
+--project (text)  Module machine name (default: chosen when you run it)
+Step 1: files"#### }
+fn drupal_module_steps() -> str { r####"[{"id":"1","kind":"files","status":"STATUS"}]"#### }
+fn drupal_module_messages() -> str { r####"[]"#### }
+fn drupal_module_notes() -> str { r####""#### }
+fn drupal_module_assets() -> Vec<Asset> { [
+    Asset { path: r####"{{ answers.project }}.info.yml.tmpl"####, content: r####"name: '{{ answers.project }}'
+type: module
+core_version_requirement: ^11 || ^12
+"#### },
+] }
+fn hugo_meta() -> str { r####"{"id":"hugo","version":"0.1.0","title":"Hugo site","description":"Create a theme-free Hugo starter site."}"#### }
+fn hugo_description() -> str { r####"{"status":"described","template":{"id":"hugo","version":"0.1.0","title":"Hugo site","description":"Create a theme-free Hugo starter site."},"target":"new","questions":[],"values":{},"steps":[{"id":"site-files","files":{"directory":"files"}},{"message":"With Hugo Extended 0.167.0 installed on your host, run hugo server from the site directory."},{"message":"Otherwise, run lando init . --recipe hugo --yes in the site directory, then run lando start with a configured provider."}],"approval":{"requirement":"exempt","trustReasons":[],"items":[]},"source":{"kind":"bundled"}}"#### }
+fn hugo_help() -> str { r####"Hugo site (hugo 0.1.0)
+Create a theme-free Hugo starter site.
+Source: bundled template
+Use: new project (lando create hugo <folder>)
+Approval: exempt
+Step site-files: files
+Step 2: message
+Step 3: message"#### }
+fn hugo_steps() -> str { r####"[{"id":"site-files","kind":"files","status":"STATUS"},{"id":"2","kind":"message","status":"STATUS"},{"id":"3","kind":"message","status":"STATUS"}]"#### }
+fn hugo_messages() -> str { r####"["With Hugo Extended 0.167.0 installed on your host, run hugo server from the site directory.","Otherwise, run lando init . --recipe hugo --yes in the site directory, then run lando start with a configured provider."]"#### }
+fn hugo_notes() -> str { r####"
+With Hugo Extended 0.167.0 installed on your host, run hugo server from the site directory.
+Otherwise, run lando init . --recipe hugo --yes in the site directory, then run lando start with a configured provider."#### }
+fn hugo_assets() -> Vec<Asset> { [
+    Asset { path: r####"archetypes/default.md"####, content: r####"+++
+title = '{{ replace .File.ContentBaseName "-" " " | title }}'
+date = '{{ .Date }}'
+draft = false
++++
+"#### },
+    Asset { path: r####"content/_index.md"####, content: r####"+++
+title = 'Welcome'
++++
+
+Add a Markdown file under `content/posts/` to publish your first article.
+"#### },
+    Asset { path: r####"hugo.toml.tmpl"####, content: r####"baseURL = '/'
+locale = 'en-us'
+title = {{ replace(json(destination.name), "\u007f", "\\u007f") }}
+"#### },
+    Asset { path: r####"layouts/baseof.html"####, content: r####"<!doctype html>
+<html lang="{{ site.Language.Locale }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ .Title }} | {{ site.Title }}</title>
+</head>
+<body>
+  <header><a href="{{ site.Home.RelPermalink }}">{{ site.Title }}</a></header>
+  <main>{{ block "main" . }}{{ end }}</main>
+</body>
+</html>
+"#### },
+    Asset { path: r####"layouts/home.html"####, content: r####"{{ define "main" }}
+<h1>{{ .Title }}</h1>
+{{ .Content }}
+<ul>
+{{ range site.RegularPages }}
+  <li><a href="{{ .RelPermalink }}">{{ .Title }}</a></li>
+{{ end }}
+</ul>
+{{ end }}
+"#### },
+    Asset { path: r####"layouts/list.html"####, content: r####"{{ define "main" }}
+<h1>{{ .Title }}</h1>
+{{ .Content }}
+<ul>
+{{ range .Pages }}
+  <li><a href="{{ .RelPermalink }}">{{ .Title }}</a></li>
+{{ end }}
+</ul>
+{{ end }}
+"#### },
+    Asset { path: r####"layouts/single.html"####, content: r####"{{ define "main" }}
+<article>
+  <h1>{{ .Title }}</h1>
+  {{ .Content }}
+</article>
+{{ end }}
+"#### },
+] }
+fn mailpit_description() -> str { r####"{"status":"described","template":{"id":"mailpit","version":"0.1.0","title":"Mailpit","description":"Add a Mailpit inbox that catches the mail your app sends."},"target":"existing","questions":[],"values":{"services":"{{ landofileReadable() ? keys(default(project.landofile.services, {})) : [] }}","declared":"{{ landofileReadable() ? json(default(project.landofile.services, {})) : \"{}\" }}","first":"{{ length(split(values.declared, \"\\\"type\\\":\\\"mailpit\")) <= length(split(values.declared, \"\\\"mailFrom\\\":false\")) }}"},"steps":[{"lando":true},{"message":"PHP services send their mail to this inbox without any setup.","when":"{{ values.first }}"},{"message":"PHP services keep sending their mail to the inbox this project already has.","when":"{{ !values.first }}"},{"message":"For any other service, use SMTP host {{ instance }} and port 1025, with no username, password or encryption."},{"message":"After lando start, open the inbox at the URL lando info shows."},{"message":"Lando could not read all of this project's services. If one is already named {{ instance }}, remove .lando/{{ instance }}.yml and run this again with another --name.","when":"{{ !landofileReadable() }}"}],"approval":{"requirement":"exempt","trustReasons":[],"items":[]},"source":{"kind":"bundled"},"checks":[{"assert":"{{ !contains(values.services, instance) }}","message":"This project already has a service with the name the new inbox would get.","remediation":"Pass --name to name the new service, for example --name inbox."}]}"#### }
+fn mailpit_help() -> str { r####"Mailpit (mailpit 0.1.0)
+Add a Mailpit inbox that catches the mail your app sends.
+Source: bundled template
+Use: add to a project (lando create mailpit --add)
+Approval: exempt
+Value services: {{ landofileReadable() ? keys(default(project.landofile.services, {})) : [] }}
+Value declared: {{ landofileReadable() ? json(default(project.landofile.services, {})) : "{}" }}
+Value first: {{ length(split(values.declared, "\"type\":\"mailpit")) <= length(split(values.declared, "\"mailFrom\":false")) }}
+Step 1: lando
+Step 2: message
+Step 3: message
+Step 4: message
+Step 5: message
+Step 6: message
+Check: This project already has a service with the name the new inbox would get."#### }
+fn mean_meta() -> str { r####"{"id":"mean","version":"0.1.0","title":"MEAN starter","description":"Create an Express API for the MEAN stack."}"#### }
+fn mean_config() -> str { r####"# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json
+lando: "^4"
+name: @NAME@
+primary: api
+recipe:
+  id: mean
+  options:
+    node: @NODE@ # lts, "22", "24" or "26"
+    redis: @REDIS@ # true or false
+  producer:
+    contentDigest: sha256:507872cb6b1ae7eeda2941088bc76d1913295ef7a6317e818906c6515da65c41
+    manifestVersion: 0.1.0
+    packageName: "@lando/recipe-mean"
+    recipeId: mean
+    sourceKind: bundled
+  version: 0.1.0
+services:
+  api:
+    command: [":node-install-run", start]
+    depends_on: [database]
+    environment:
+      MONGO_URL: "{{ services.database.connectionUrl }}"
+    port: 3000
+    routes:
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
+    type: "node:{{ recipe.node }}"
+  database:
+    type: mongodb
+tooling:
+  node:
+    cmds: [node]
+    description: "Run Node inside the api service."
+    service: api
+    wrapper: true
+
+# Edit the recipe options above to switch these entries on or off at the next start.
+# Matching entries override the settings above them.
+variants:
+  - when: "{{ recipe.redis }}"
+    config:
+      services:
+        api:
+          depends_on: [cache]
+          environment:
+            REDIS_URL: "{{ services.cache.connectionUrl }}"
+        cache:
+          type: redis
+"#### }
+fn mean_description() -> str { r####"{"status":"described","template":{"id":"mean","version":"0.1.0","title":"MEAN starter","description":"Create an Express API for the MEAN stack."},"target":"new","questions":[{"name":"node","type":"select","message":"Node version","default":"lts","validate":{"valueType":"choice"},"choices":["lts","22","24","26"],"flag":"node","address":"node"},{"name":"redis","type":"confirm","message":"Add a Redis cache service?","default":false,"validate":{"valueType":"boolean"},"flag":"redis","address":"redis"}],"values":{},"steps":[{"lando":true},{"files":{"directory":"files"}}],"approval":{"requirement":"exempt","trustReasons":[],"items":[]},"source":{"kind":"bundled"}}"#### }
+fn mean_help() -> str { r####"MEAN starter (mean 0.1.0)
+Create an Express API for the MEAN stack.
+Source: bundled template
+Use: new project (lando create mean <folder>)
+Approval: exempt
+--node (select)  Node version (default: lts)
+--redis (confirm)  Add a Redis cache service? (default: false)
+Step 1: lando
+Step 2: files"#### }
+fn mean_steps() -> str { r####"[{"id":"1","kind":"lando","status":"STATUS"},{"id":"2","kind":"files","status":"STATUS"}]"#### }
+fn mean_messages() -> str { r####"["Run 'lando start' inside the new app directory to bring the MEAN stack up."]"#### }
+fn mean_notes() -> str { r####"
+Run 'lando start' inside the new app directory to bring the MEAN stack up."#### }
+fn mean_assets() -> Vec<Asset> { [
+    Asset { path: r####"package.json.tmpl"####, content: r####"{
+  "name": {{ json(destination.name) }},
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
+"#### },
+    Asset { path: r####"server.js"####, content: r####"const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const express = require("express");
+
+const welcomePage = readFileSync(join(__dirname, "welcome.html"), "utf8");
+
+const app = express();
+const port = Number(process.env.PORT || 3000);
+
+app.get("/", (req, res) => {
+  res.vary("Accept");
+  if (acceptsHtml(req.headers.accept)) return res.type("text/html").send(welcomePage);
+  res.type("text/plain").send("Hello from Lando\n");
+});
+
+const server = app.listen(port, () => {
+  console.log(`Listening on port ${port}`);
+});
+
+let closing = false;
+const shutdown = () => {
+  if (closing) return;
+  closing = true;
+  server.close(() => {
+    process.exit(0);
+  });
+  setTimeout(() => {
+    process.exit(0);
+  }, 5000).unref();
+};
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);
+
+function acceptsHtml(accept = "") {
+  // Commas and semicolons inside quoted parameters aren't separators.
+  const ranges = accept.replace(/"(?:[^"\\]|\\.)*"/g, "_");
+  if (ranges.includes('"')) return false;
+  return ranges.split(",").some((range) => {
+    const [type, ...params] = range.toLowerCase().split(";");
+    if (type.trim() !== "text/html") return false;
+    return params.every((param) => {
+      const [name, value] = param.split("=");
+      if (name.trim() !== "q") return true;
+      const weight = Number(value);
+      return weight > 0 && weight <= 1;
+    });
+  });
+}
+"#### },
+    Asset { path: r####"welcome.html"####, content: r####"<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hello from Lando</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --paper: hsl(224 19% 97%);
+      --ink: hsl(224 14% 16%);
+      --text: hsl(224 7% 36%);
+      --pink: #df4090;
+      --accent: color-mix(in srgb, var(--pink) 70%, var(--ink));
+      --rule: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
+      scrollbar-color: var(--text) var(--paper);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --paper: #0f172a; --ink: hsl(224 20% 94%); --text: hsl(224 6% 77%); }
+    }
+    ::selection { color: var(--ink); background: color-mix(in srgb, var(--pink) 25%, var(--paper)); }
+    body {
+      box-sizing: border-box; min-height: 100dvh; margin: 0; padding: 2rem 1.5rem;
+      display: grid; place-items: center; background: var(--paper); color: var(--text);
+      font: 1.125rem/1.6 ui-sans-serif, system-ui, sans-serif; overflow-wrap: anywhere;
+    }
+    main { width: min(100%, 38rem); min-width: 0; }
+    header { max-width: 38rem; margin-inline: auto; text-align: center; text-wrap: balance; }
+    .scene { display: block; width: 100%; fill: var(--ink); margin-inline: auto; }
+    @media (prefers-reduced-motion: no-preference) {
+      .arrive { animation: arrive .6s ease-out; }
+      @keyframes arrive { from { transform: translate(-18px, 8px); } }
+    }
+    p { margin: 0; text-wrap: pretty; }
+    .status { margin-top: .5rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+    h1, h2, strong { color: var(--ink); }
+    h1, h2 { line-height: 1.2; text-wrap: balance; }
+    h1 { margin: .5rem 0 1rem; font-size: clamp(2rem, 8vw, 3rem); letter-spacing: -.04em; }
+    h2 { margin: 0 0 1rem; font-size: 1.5rem; letter-spacing: -.02em; }
+    section { margin-top: 1.5rem; padding-top: 1.5rem; border-top: var(--rule); }
+    code { display: inline-block; max-width: 100%; font: 700 1.125rem/1.6 ui-monospace, monospace; color: var(--accent); }
+    a { color: var(--accent); text-underline-offset: .2em; }
+    a:hover { color: var(--ink); }
+    a:active { text-decoration-thickness: .16em; }
+    a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+    section a { display: block; width: fit-content; min-width: 44px; min-height: 44px; box-sizing: border-box; padding-block: .5rem; }
+    section a + a, section li + li { margin-top: .5rem; }
+    @media (max-width: 38rem) { body { padding-inline: 1rem; font-size: 1.0625rem; } }
+
+    @media (max-height: 32rem) {
+      body { padding-block: 1rem; }
+      .scene { max-width: 16rem; }
+      .status { margin-top: 0; }
+      h1 { font-size: 2rem; margin-block: .5rem; }
+      h2 { margin-bottom: .5rem; }
+      section { margin-top: 1rem; padding-top: 1rem; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <svg class="scene" viewBox="0 0 640 256" aria-hidden="true">
+      <g transform="rotate(-12 320 128)">
+        <g stroke="currentColor" fill="none" stroke-opacity=".55" stroke-width="2">
+          <path d="M24 128a296 88 0 0 1 592 0" stroke-dasharray="6 8"/>
+          <path d="M24 128a296 88 0 0 0 592 0"/>
+        </g>
+        <circle cx="50" cy="164" r="13" stroke="var(--pink)" stroke-width="2" fill="var(--paper)"/>
+        <circle cx="50" cy="164" r="7" fill="var(--pink)"/>
+        <circle cx="370" cy="215" r="5" fill="var(--pink)"/>
+      </g>
+      <path transform="translate(83 79)" d="M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15"/>
+      <path fill="var(--pink)" transform="translate(112 57) scale(.6)" d="M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15"/>
+      <path transform="translate(541 194) scale(.8)" d="M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15"/>
+      <g transform="rotate(-12 320 128)">
+        <path stroke="currentColor" stroke-width="2" d="M44 128H596"/>
+        <circle cx="113" cy="128" r="15"/>
+        <circle cx="187" cy="128" r="32"/>
+        <path fill="var(--paper)" d="M174 105a26 26 0 0 0 26 46q-31 0-26-46"/>
+        <circle cx="465" cy="128" r="42" fill="var(--paper)" stroke="var(--ink)" stroke-width="5"/>
+        <path d="M465 86a42 42 0 0 1 0 84q28-42 0-84"/>
+        <path d="M425 140Q472 123 508 123" fill="none" stroke="var(--pink)" stroke-width="6"/>
+        <circle cx="554" cy="128" r="12" fill="var(--pink)"/>
+      </g>
+      <g transform="translate(249.75 57.75)">
+        <g class="planet arrive">
+          <circle cx="70.25" cy="70.25" r="70.25" fill="var(--paper)"/>
+          <path fill="var(--pink)" d="M70.25,0A70.25,70.25,0,1,0,140.5,70.25,70.34,70.34,0,0,0,70.25,0Zm0,8.92a61.36,61.36,0,0,1,57.46,39.85c-4.53-2.69-13.49-3.54-25-2.58-1.26.1-2.72,1,.06,1.21,3.3.24,8.22,1.31,9.6,4.12,2.68,5.47-7.53,9-11,10.78v0c-.11-.44-.23-.88-.36-1.33A32.11,32.11,0,1,0,39.44,79.12c.13.44.27.87.42,1.31l0,0c-3.83.36-14.33,2.9-15-3.15-.36-3.11,3.19-6.67,5.84-8.66,2.23-1.67.52-1.64-.6-1C19.75,73,12.62,78.62,10.34,83.36A61.32,61.32,0,0,1,70.25,8.92Zm0,122.66A61.34,61.34,0,0,1,12.61,91.25c5.64,3.52,18.62,4,34.94,1.54A32.12,32.12,0,0,0,101.63,76.9c14.91-6.69,25.5-14,28.48-20a61.34,61.34,0,0,1-59.86,74.69Z"/>
+        </g>
+      </g>
+    </svg>
+      <p class="status">MEAN starter</p>
+      <h1>Hello from Lando</h1>
+      <p>Your Express server is serving this page.</p>
+    </header>
+    <section>
+      <h2>Make it yours</h2>
+      <p>Edit <code>server.js</code> to change this page. Run <code>lando restart</code> in your project directory, then reload the page.</p>
+    </section>
+  </main>
+</body>
+</html>
+"#### },
+] }
+fn node_postgres_meta() -> str { r####"{"id":"node-postgres","version":"0.1.0","title":"Node + Postgres starter","description":"Create a minimal Node.js HTTP server with a PostgreSQL service."}"#### }
+fn node_postgres_config() -> str { r####"# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json
+lando: "^4"
+name: @NAME@
+recipe:
+  id: node-postgres
+  options: {}
+  producer:
+    contentDigest: sha256:8fe0a4244a42a30a39c870d96e110f29a96c60b49455efe5e5093c70df013f11
+    manifestVersion: 0.1.0
+    packageName: "@lando/recipe-node-postgres"
+    recipeId: node-postgres
+    sourceKind: bundled
+  version: 0.1.0
+services:
+  database:
+    type: postgres
+  web:
+    command: [node, /app/server.js]
+    depends_on: [database]
+    ports: [3000:3000]
+    routes:
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
+    type: node:lts
+    volumes: [./:/app]
+"#### }
+fn node_postgres_description() -> str { r####"{"status":"described","template":{"id":"node-postgres","version":"0.1.0","title":"Node + Postgres starter","description":"Create a minimal Node.js HTTP server with a PostgreSQL service."},"target":"new","questions":[],"values":{},"steps":[{"lando":true}],"approval":{"requirement":"exempt","trustReasons":[],"items":[]},"source":{"kind":"bundled"}}"#### }
+fn node_postgres_help() -> str { r####"Node + Postgres starter (node-postgres 0.1.0)
+Create a minimal Node.js HTTP server with a PostgreSQL service.
+Source: bundled template
+Use: new project (lando create node-postgres <folder>)
+Approval: exempt
+Step 1: lando"#### }
+fn node_postgres_steps() -> str { r####"[{"id":"1","kind":"lando","status":"STATUS"}]"#### }
+fn node_postgres_messages() -> str { r####"["Run 'lando start' inside the new app directory to bring it up."]"#### }
+fn node_postgres_notes() -> str { r####"
+Run 'lando start' inside the new app directory to bring it up."#### }
+fn node_postgres_assets() -> Vec<Asset> { [
+    Asset { path: r####"package.json.tmpl"####, content: r####"{
+  "name": @NAME@,
+  "scripts": {
+    "start": "node server.js"
+  }
+}
+"#### },
+    Asset { path: r####"server.js.tmpl"####, content: r####""use strict";
+const http = require("http");
+
+const server = http.createServer(function (req, res) {
+  const home = req.url === "/" || req.url.startsWith("/?");
+  if (home && (req.method === "GET" || req.method === "HEAD")) {
+    res.setHeader("Vary", "Accept");
+    if (acceptsHtml(req.headers.accept)) {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      return res.end(welcomePage());
+    }
+  }
+  res.writeHead(200, { "Content-Type": "text/plain" });
+  res.end("Hello from Lando\n");
+});
+
+const port = Number(process.env.PORT || 3000);
+server.listen(port, function () {
+  console.log("Listening on port " + port);
+});
+
+let closing = false;
+const shutdown = function () {
+  if (closing) return;
+  closing = true;
+  server.close(function () { process.exit(0); });
+  setTimeout(function () { process.exit(0); }, 5000).unref();
+};
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);
+
+function acceptsHtml(accept = "") {
+  // Commas and semicolons inside quoted parameters aren't separators.
+  const ranges = accept.replace(/"(?:[^"\\]|\\.)*"/g, "_");
+  if (ranges.includes('"')) return false;
+  return ranges.split(",").some(function (range) {
+    const [type, ...params] = range.toLowerCase().split(";");
+    if (type.trim() !== "text/html") return false;
+    return params.every(function (param) {
+      const [name, value] = param.split("=");
+      if (name.trim() !== "q") return true;
+      const weight = Number(value);
+      return weight > 0 && weight <= 1;
+    });
+  });
+}
+
+function welcomePage() {
+  return "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>Hello from Lando</title>\n  <style>\n    :root {\n      color-scheme: light dark;\n      --paper: hsl(224 19% 97%);\n      --ink: hsl(224 14% 16%);\n      --text: hsl(224 7% 36%);\n      --pink: #df4090;\n      --accent: color-mix(in srgb, var(--pink) 70%, var(--ink));\n      --rule: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);\n      scrollbar-color: var(--text) var(--paper);\n    }\n    @media (prefers-color-scheme: dark) {\n      :root { --paper: #0f172a; --ink: hsl(224 20% 94%); --text: hsl(224 6% 77%); }\n    }\n    ::selection { color: var(--ink); background: color-mix(in srgb, var(--pink) 25%, var(--paper)); }\n    body {\n      box-sizing: border-box; min-height: 100dvh; margin: 0; padding: 2rem 1.5rem;\n      display: grid; place-items: center; background: var(--paper); color: var(--text);\n      font: 1.125rem/1.6 ui-sans-serif, system-ui, sans-serif; overflow-wrap: anywhere;\n    }\n    main { width: min(100%, 38rem); min-width: 0; }\n    header { max-width: 38rem; margin-inline: auto; text-align: center; text-wrap: balance; }\n    .scene { display: block; width: 100%; fill: var(--ink); margin-inline: auto; }\n    @media (prefers-reduced-motion: no-preference) {\n      .arrive { animation: arrive .6s ease-out; }\n      @keyframes arrive { from { transform: translate(-18px, 8px); } }\n    }\n    p { margin: 0; text-wrap: pretty; }\n    .status { margin-top: .5rem; font-weight: 600; font-variant-numeric: tabular-nums; }\n    h1, h2, strong { color: var(--ink); }\n    h1, h2 { line-height: 1.2; text-wrap: balance; }\n    h1 { margin: .5rem 0 1rem; font-size: clamp(2rem, 8vw, 3rem); letter-spacing: -.04em; }\n    h2 { margin: 0 0 1rem; font-size: 1.5rem; letter-spacing: -.02em; }\n    section { margin-top: 1.5rem; padding-top: 1.5rem; border-top: var(--rule); }\n    code { display: inline-block; max-width: 100%; font: 700 1.125rem/1.6 ui-monospace, monospace; color: var(--accent); }\n    a { color: var(--accent); text-underline-offset: .2em; }\n    a:hover { color: var(--ink); }\n    a:active { text-decoration-thickness: .16em; }\n    a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }\n    section a { display: block; width: fit-content; min-width: 44px; min-height: 44px; box-sizing: border-box; padding-block: .5rem; }\n    section a + a, section li + li { margin-top: .5rem; }\n    @media (max-width: 38rem) { body { padding-inline: 1rem; font-size: 1.0625rem; } }\n    \n    @media (max-height: 32rem) {\n      body { padding-block: 1rem; }\n      .scene { max-width: 16rem; }\n      .status { margin-top: 0; }\n      h1 { font-size: 2rem; margin-block: .5rem; }\n      h2 { margin-bottom: .5rem; }\n      section { margin-top: 1rem; padding-top: 1rem; }\n    }\n  </style>\n</head>\n<body>\n  <main>\n    <header>\n      <svg class=\"scene\" viewBox=\"0 0 640 256\" aria-hidden=\"true\">\n      <g transform=\"rotate(-12 320 128)\">\n        <g stroke=\"currentColor\" fill=\"none\" stroke-opacity=\".55\" stroke-width=\"2\">\n          <path d=\"M24 128a296 88 0 0 1 592 0\" stroke-dasharray=\"6 8\"/>\n          <path d=\"M24 128a296 88 0 0 0 592 0\"/>\n        </g>\n        <circle cx=\"50\" cy=\"164\" r=\"13\" stroke=\"var(--pink)\" stroke-width=\"2\" fill=\"var(--paper)\"/>\n        <circle cx=\"50\" cy=\"164\" r=\"7\" fill=\"var(--pink)\"/>\n        <circle cx=\"370\" cy=\"215\" r=\"5\" fill=\"var(--pink)\"/>\n      </g>\n      <path transform=\"translate(83 79)\" d=\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\"/>\n      <path fill=\"var(--pink)\" transform=\"translate(112 57) scale(.6)\" d=\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\"/>\n      <path transform=\"translate(541 194) scale(.8)\" d=\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\"/>\n      <g transform=\"rotate(-12 320 128)\">\n        <path stroke=\"currentColor\" stroke-width=\"2\" d=\"M44 128H596\"/>\n        <circle cx=\"113\" cy=\"128\" r=\"15\"/>\n        <circle cx=\"187\" cy=\"128\" r=\"32\"/>\n        <path fill=\"var(--paper)\" d=\"M174 105a26 26 0 0 0 26 46q-31 0-26-46\"/>\n        <circle cx=\"465\" cy=\"128\" r=\"42\" fill=\"var(--paper)\" stroke=\"var(--ink)\" stroke-width=\"5\"/>\n        <path d=\"M465 86a42 42 0 0 1 0 84q28-42 0-84\"/>\n        <path d=\"M425 140Q472 123 508 123\" fill=\"none\" stroke=\"var(--pink)\" stroke-width=\"6\"/>\n        <circle cx=\"554\" cy=\"128\" r=\"12\" fill=\"var(--pink)\"/>\n      </g>\n      <g transform=\"translate(249.75 57.75)\">\n        <g class=\"planet arrive\">\n          <circle cx=\"70.25\" cy=\"70.25\" r=\"70.25\" fill=\"var(--paper)\"/>\n          <path fill=\"var(--pink)\" d=\"M70.25,0A70.25,70.25,0,1,0,140.5,70.25,70.34,70.34,0,0,0,70.25,0Zm0,8.92a61.36,61.36,0,0,1,57.46,39.85c-4.53-2.69-13.49-3.54-25-2.58-1.26.1-2.72,1,.06,1.21,3.3.24,8.22,1.31,9.6,4.12,2.68,5.47-7.53,9-11,10.78v0c-.11-.44-.23-.88-.36-1.33A32.11,32.11,0,1,0,39.44,79.12c.13.44.27.87.42,1.31l0,0c-3.83.36-14.33,2.9-15-3.15-.36-3.11,3.19-6.67,5.84-8.66,2.23-1.67.52-1.64-.6-1C19.75,73,12.62,78.62,10.34,83.36A61.32,61.32,0,0,1,70.25,8.92Zm0,122.66A61.34,61.34,0,0,1,12.61,91.25c5.64,3.52,18.62,4,34.94,1.54A32.12,32.12,0,0,0,101.63,76.9c14.91-6.69,25.5-14,28.48-20a61.34,61.34,0,0,1-59.86,74.69Z\"/>\n        </g>\n      </g>\n    </svg>\n      <p class=\"status\">Node.js + Postgres starter</p>\n      <h1>Hello from Lando</h1>\n      <p>Your Node.js server is serving this page.</p>\n    </header>\n    <section>\n      <h2>Make it yours</h2>\n      <p>Edit <code>server.js</code> to change this page. Run <code>lando restart</code> in your project directory, then reload the page.</p>\n    </section>\n  </main>\n</body>\n</html>\n";
+}
+"#### },
+] }
+fn plugin_description() -> str { r####"{"status":"described","template":{"id":"plugin","version":"0.1.0","title":"Lando plugin","description":"Create a standalone Lando v4 plugin with its local authoring kit."},"target":"new","questions":[{"name":"package","type":"text","message":"Plugin package name","default":"{{ destination.name }}","validate":{"pattern":"^(@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*$","message":"Enter a lowercase package name such as @acme/lando-plugin-demo."},"address":"package","flag":"package"},{"name":"variant","type":"select","message":"Plugin variant","default":"bare","choices":[{"value":"bare","label":"Bare"},{"value":"service-type","label":"Service type"},{"value":"provider","label":"Provider"},{"value":"tooling-engine","label":"Tooling engine"},{"value":"template-engine","label":"Template engine"},{"value":"route-filter","label":"Route filter"},{"value":"config-translator","label":"Config translator"},{"value":"recipe","label":"Recipe"}],"address":"variant","flag":"variant"},{"name":"cspace","type":"text","message":"Contribution namespace","default":"lando","validate":{"pattern":"^[a-z][a-z0-9-]*$","message":"Start with a lowercase letter and use only lowercase letters, digits and hyphens."},"address":"cspace","flag":"cspace"},{"name":"description","type":"text","message":"Plugin description","default":"{{ answers.package }} plugin","validate":{"pattern":"\\S","message":"Enter a description."},"address":"description","flag":"description"}],"values":{},"steps":[{"files":{"directory":"files"}}],"approval":{"requirement":"exempt","trustReasons":[],"items":[]},"source":{"kind":"bundled"}}"#### }
+fn plugin_help() -> str { r####"Lando plugin (plugin 0.1.0)
+Create a standalone Lando v4 plugin with its local authoring kit.
+Source: bundled template
+Use: new project (lando create plugin <folder>)
+Approval: exempt
+--package (text)  Plugin package name (default: chosen when you run it)
+--variant (select)  Plugin variant (default: bare)
+--cspace (text)  Contribution namespace (default: lando)
+--description (text)  Plugin description (default: chosen when you run it)
+Step 1: files"#### }
+fn rails_meta() -> str { r####"{"id":"rails","version":"0.1.0","title":"Rails starter","description":"Create the initial Gemfile and Lando configuration for a Rails project."}"#### }
+fn rails_config() -> str { r####"# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json
+lando: "^4"
+name: @NAME@
+recipe:
+  id: rails
+  options:
+    database: @DATABASE@ # postgres or sqlite
+  producer:
+    contentDigest: sha256:d56b7de996d46b0a98ab1d9550b4173c30f169d5b10d934b0fdd4e28edd23a77
+    manifestVersion: 0.1.0
+    packageName: "@lando/recipe-rails"
+    recipeId: rails
+    sourceKind: bundled
+  version: 0.1.0
+services:
+  cache:
+    type: redis
+  web:
+    build:
+      artifact:
+        - "apt-get update && apt-get install -y --no-install-recommends build-essential git libpq-dev libyaml-dev"
+        - "gem install rails --no-document"
+    depends_on: [cache]
+    environment:
+      RAILS_LOG_TO_STDOUT: "true"
+      REDIS_URL: "{{ services.cache.connectionUrl }}"
+    framework: rails
+    port: 3000
+    routes:
+      - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
+    type: ruby:3.3
+    webroot: public
+tooling:
+  bundle:
+    cmds: [bundle]
+    description: "Run Bundler inside the web service."
+    service: web
+    wrapper: true
+  rails:
+    cmds: [rails]
+    description: "Run the Rails CLI inside the web service."
+    service: web
+    wrapper: true
+  rake:
+    cmd: [":ruby-local", rake]
+    description: "Run Rake inside the web service."
+    service: web
+    wrapper: true
+
+# Edit the recipe options above to switch these entries on or off at the next start.
+# Matching entries override the settings above them.
+variants:
+  - when: '{{ eq(recipe.database, "postgres") }}'
+    config:
+      services:
+        database:
+          creds:
+            database: app_development
+          type: postgres
+        web:
+          depends_on: [database, cache]
+          environment:
+            PGHOST: database
+            PGPASSWORD: "{{ services.database.creds.password }}"
+            PGPORT: "{{ services.database.port }}"
+            PGUSER: "{{ services.database.creds.user }}"
+  - when: '{{ eq(recipe.database, "sqlite") }}'
+    config:
+      services:
+        web:
+          appMount:
+            target: /app
+          sqlite:
+            path: storage/development.sqlite3
+"#### }
+fn rails_description() -> str { r####"{"status":"described","template":{"id":"rails","version":"0.1.0","title":"Rails starter","description":"Create the initial Gemfile and Lando configuration for a Rails project."},"target":"new","questions":[{"name":"database","type":"select","message":"Database","default":"postgres","validate":{"valueType":"choice"},"choices":["postgres","sqlite"],"flag":"database","address":"database"}],"values":{},"steps":[{"lando":true},{"files":{"directory":"files"}}],"approval":{"requirement":"exempt","trustReasons":[],"items":[]},"source":{"kind":"bundled"}}"#### }
+fn rails_help() -> str { r####"Rails starter (rails 0.1.0)
+Create the initial Gemfile and Lando configuration for a Rails project.
+Source: bundled template
+Use: new project (lando create rails <folder>)
+Approval: exempt
+--database (select)  Database (default: postgres)
+Step 1: lando
+Step 2: files"#### }
+fn rails_steps() -> str { r####"[{"id":"1","kind":"lando","status":"STATUS"},{"id":"2","kind":"files","status":"STATUS"}]"#### }
+fn rails_messages() -> str { r####"["Run 'lando start' inside the new app directory to start the containers. Once Rails is installed, run 'lando rails server -b 0.0.0.0' to serve the app."]"#### }
+fn rails_notes() -> str { r####"
+Run 'lando start' inside the new app directory to start the containers. Once Rails is installed, run 'lando rails server -b 0.0.0.0' to serve the app."#### }
+fn rails_assets() -> Vec<Asset> { [
+    Asset { path: r####"Gemfile"####, content: r####"source "https://rubygems.org"
+"#### },
+] }
+fn redis_description() -> str { r####"{"status":"described","template":{"id":"redis","version":"0.1.0","title":"Redis","description":"Add a Redis service and connect one of your services to it."},"target":"existing","questions":[{"name":"service","type":"select","message":"Which of your services uses Redis?","when":"{{ length(values.services) > 0 || !landofileReadable() }}","choicesFrom":"{{ length(values.services) > 0 ? values.services : null }}","default":"{{ length(values.services) == 0 ? \"\" : contains(values.services, values.preferred) ? values.preferred : values.services[0] }}","address":"service","flag":"service"}],"values":{"services":"{{ landofileReadable() ? keys(default(project.landofile.services, {})) : [] }}","preferred":"{{ landofileReadable() ? default(project.landofile.primary, \"web\") : \"\" }}","environment":"{{ contains(values.services, answers.service) ? keys(default(project.landofile.services[answers.service].environment, {})) : [] }}","variable":"{{ contains(values.environment, \"REDIS_URL\") ? concat(upper(replace(instance, \"-\", \"_\")), \"_URL\") : \"REDIS_URL\" }}","url":"redis://{{ instance }}:6379"},"steps":[{"lando":true},{"message":"{{ answers.service }} gets the Redis URL {{ values.url }} in {{ values.variable }}. After lando start, check it with lando {{ instance }}-cli ping.","when":"{{ answers.service != \"\" }}"},{"message":"No service uses Redis yet. In the service that needs it, set REDIS_URL to {{ values.url }} and add {{ instance }} to depends_on. After lando start, check Redis with lando {{ instance }}-cli ping.","when":"{{ answers.service == \"\" }}"},{"message":"Lando could not read all of this project's services. If one is already named {{ instance }}, remove .lando/{{ instance }}.yml and run this again with another --name.","when":"{{ !landofileReadable() }}"}],"approval":{"requirement":"exempt","trustReasons":[],"items":[]},"source":{"kind":"bundled"},"checks":[{"assert":"{{ !contains(values.services, instance) && answers.service != instance }}","message":"This project already has a service with the name the new Redis service would get.","remediation":"Pass --name to name the new service, for example --name cache."},{"assert":"{{ !contains(values.environment, values.variable) }}","message":"The service you chose already sets the variable that would hold the Redis URL.","remediation":"Pass --name to use a different variable, for example --name sessions for SESSIONS_URL, or choose another --service."}]}"#### }
+fn redis_help() -> str { r####"Redis (redis 0.1.0)
+Add a Redis service and connect one of your services to it.
+Source: bundled template
+Use: add to a project (lando create redis --add)
+Approval: exempt
+--service (select)  Which of your services uses Redis? (default: chosen when you run it)
+Value services: {{ landofileReadable() ? keys(default(project.landofile.services, {})) : [] }}
+Value preferred: {{ landofileReadable() ? default(project.landofile.primary, "web") : "" }}
+Value environment: {{ contains(values.services, answers.service) ? keys(default(project.landofile.services[answers.service].environment, {})) : [] }}
+Value variable: {{ contains(values.environment, "REDIS_URL") ? concat(upper(replace(instance, "-", "_")), "_URL") : "REDIS_URL" }}
+Value url: redis://{{ instance }}:6379
+Step 1: lando
+Step 2: message
+Step 3: message
+Step 4: message
+Check: This project already has a service with the name the new Redis service would get.
+Check: The service you chose already sets the variable that would hold the Redis URL."#### }
+fn template_meta(id: str) -> str { match id {
+    "drupal-module" => drupal_module_meta(),
+    "hugo" => hugo_meta(),
+    "mean" => mean_meta(),
+    "node-postgres" => node_postgres_meta(),
+    "rails" => rails_meta(),
+    _ => "",
+} }
+fn template_description(id: str) -> str { match id {
+    "drupal-module" => drupal_module_description(),
+    "hugo" => hugo_description(),
+    "mailpit" => mailpit_description(),
+    "mean" => mean_description(),
+    "node-postgres" => node_postgres_description(),
+    "plugin" => plugin_description(),
+    "rails" => rails_description(),
+    "redis" => redis_description(),
+    _ => "",
+} }
+fn template_help(id: str) -> str { match id {
+    "drupal-module" => drupal_module_help(),
+    "hugo" => hugo_help(),
+    "mailpit" => mailpit_help(),
+    "mean" => mean_help(),
+    "node-postgres" => node_postgres_help(),
+    "plugin" => plugin_help(),
+    "rails" => rails_help(),
+    "redis" => redis_help(),
+    _ => "",
+} }
+fn template_steps(id: str) -> str { match id {
+    "drupal-module" => drupal_module_steps(),
+    "hugo" => hugo_steps(),
+    "mean" => mean_steps(),
+    "node-postgres" => node_postgres_steps(),
+    "rails" => rails_steps(),
+    _ => "",
+} }
+fn template_messages(id: str) -> str { match id {
+    "drupal-module" => drupal_module_messages(),
+    "hugo" => hugo_messages(),
+    "mean" => mean_messages(),
+    "node-postgres" => node_postgres_messages(),
+    "rails" => rails_messages(),
+    _ => "",
+} }
+fn template_notes(id: str) -> str { match id {
+    "drupal-module" => drupal_module_notes(),
+    "hugo" => hugo_notes(),
+    "mean" => mean_notes(),
+    "node-postgres" => node_postgres_notes(),
+    "rails" => rails_notes(),
+    _ => "",
+} }
+fn template_assets(id: str) -> Vec<Asset> { match id {
+    "drupal-module" => drupal_module_assets(),
+    "hugo" => hugo_assets(),
+    "mean" => mean_assets(),
+    "node-postgres" => node_postgres_assets(),
+    "rails" => rails_assets(),
+    _ => [],
+} }
+fn template_config(id: str) -> str { match id {
+    "mean" => mean_config(),
+    "node-postgres" => node_postgres_config(),
+    "rails" => rails_config(),
+    _ => "",
+} }

@@ -1,0 +1,17 @@
+namespace lando
+
+// The static bundled route does not resolve installation or renderer overrides.
+fn bundled_create_environment() -> bool needs { EnvironmentNames } {
+    let bytes = [0u8; 65536]
+    let size = EnvironmentNames.collect(mut bytes)
+    if size == 0 || size > bytes.len() || bytes[size - 1] != 10 { return false }
+    let .Ok(names) = try std.bytes.to_str(bytes[..size]) else { return false }
+    let admitted: Vec<str> = [
+        "LANDO_USER_CONF_ROOT", "LANDO_USER_DATA_ROOT", "LANDO_USER_CACHE_ROOT",
+        "LANDO_SYSTEM_PLUGIN_ROOT", "LANDO_CONFIG__TELEMETRY__ENABLED", "LANDO_PROVIDER"
+    ]
+    for name in names.lines() {
+        if name.starts_with("LANDO_") && !admitted.contains(name) { return false }
+    }
+    true
+}

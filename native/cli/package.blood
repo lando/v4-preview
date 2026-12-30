@@ -7,6 +7,7 @@ Package {
         common: Link { c_sources: ["names.c", "raw_observation.c", "completion_lookup.c", "worktree_git.c", "doctor_host.c", "sdk_eval.c"] }
     }
     deps: [
+        Dep { name: "templates", caps: [.Stdio], allow_ffi: true }
         Dep { name: "app", caps: [] }
         Dep { name: "sdk", caps: [] }
         Dep { name: "selection", caps: [] }

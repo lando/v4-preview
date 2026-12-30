@@ -426,3 +426,22 @@ refuses all multirow bindings. With the unrelated package disabled a separate
 decision permits the original listing and help. Changing occupied spellings,
 substituting another owner or moving the same package to a higher scope
 cannot reuse the earlier decision. No plugin code or registry I/O is involved.
+
+## Bundled Hugo files on Linux
+
+From a disposable directory under `/tmp` that you own with mode `0700`, use
+`lando create hugo my-site --yes --format=json --dry-run` to preview or omit
+the final flag to publish. The destination must be one missing child folder.
+`apps:create` is an alias for the same invocation. The scoped route accepts
+an ASCII name beginning with a letter or digit, with hyphens and underscores
+allowed after the first character. Existing directories and links refuse.
+The seven files come from the pinned bundled declaration. The command
+publishes with a no-replacement directory rename and distinguishes a
+published project whose parent sync failed. Hugo and Lando init remain
+separate steps.
+
+Run `python3 -B native/test-create-hugo.py` from the repository after building.
+When updating the bundled catalog, compare the output of
+`python3 -B native/templates/embed.py` with
+`native/templates/root-catalog.blood.in`. The snapshot lets the native
+build use the reviewed asset data without the TypeScript checkout or PyYAML.

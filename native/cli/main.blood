@@ -120,6 +120,14 @@ priv fn cold(args: Vec<str>, host: ui.Host) -> bool {
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty } {
     let args = std.os.args()
+    if templates.owned_hugo_args(args) {
+        if provide { EnvironmentNames } { bundled_create_environment() } {
+            return provide { templates.Publication } { templates.run_owned_hugo(args) }
+        }
+        let reply = unsupported(Invocation { format: "json" })
+        let terminal = ui.committer()
+        return terminal.commit([ui.line(.Stdout, reply.text)], reply.status)
+    }
     // Discovery owns the protocol stream. Never parse the words being completed.
     if !args.is_empty() && args[0] == "__internal:complete" { return provide { CompletionSymbols, CompletionHost } { discovery.invocation_completion(args, version()) } }
     if args == ["app:cache:refresh", "--format=json"] {

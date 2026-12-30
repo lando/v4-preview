@@ -3,6 +3,7 @@ namespace templates
 pub extern service Publication {
     fn terminal() -> u64 = "lando_template_terminal_v1"
     fn cwd(mut out: [u8]) -> u64 = "lando_template_cwd_v1"
+    fn publish_owned(destination: [u8], plan: [u8], dry_run: u64, cwd: [u8]) -> u64 = "lando_template_publish_owned_v1"
     fn publish(destination: [u8], plan: [u8], dry_run: u64, allow_lando: u64) -> u64 = "lando_template_publish_v2"
 }
 
@@ -171,10 +172,10 @@ pub fn run(argv: Vec<str>) -> u8 needs { Publication, std.sys.Stdio } {
         id: id.clone(), destination: dest, instance: instance, project: project, dry: dry,
         node: node, redis: redis, database: database
     }
-    create(request, fmt, assume_missing)
+    create(request, fmt, assume_missing, false)
 }
 
-priv fn create(request: Request, fmt: Format, assume_missing: bool) -> u8 needs { Publication, std.sys.Stdio } {
+priv fn create(request: Request, fmt: Format, assume_missing: bool, owned: bool) -> u8 needs { Publication, std.sys.Stdio } {
     let buf = [0u8; 4096]
     let n = Publication.cwd(mut buf)
     if n == 0 || n >= buf.len() { return target_error(fmt) }
@@ -182,7 +183,8 @@ priv fn create(request: Request, fmt: Format, assume_missing: bool) -> u8 needs 
     let plan = render(request)
     // Validation with an implicit target checks the declaration independent of occupancy.
     let mode = if !request.dry { 0u64 } else if assume_missing { 2u64 } else { 1u64 }
-    let code = Publication.publish(request.destination, plan.payload, mode, if recipe(request.id) { 1 } else { 0 })
+    let code = if owned { Publication.publish_owned(request.destination, plan.payload, mode, cwd) }
+        else { Publication.publish(request.destination, plan.payload, mode, if recipe(request.id) { 1 } else { 0 }) }
     if code == 2 && request.id == "drupal-module" {
         return reject(fmt, "TemplatePolicyError", "Refused unsafe template path ${plan.files[0].path}.",
             "Use ordinary files and relative paths without links or reserved names.")
@@ -199,4 +201,23 @@ priv fn create(request: Request, fmt: Format, assume_missing: bool) -> u8 needs 
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     provide { Publication } { return run(std.os.args()) }
+}
+
+// The integrated CLI admits only the pinned files-only Hugo declaration.
+pub fn owned_hugo_args(args: Vec<str>) -> bool {
+    if args.len() != 5 && args.len() != 6 { return false }
+    (args[0] == "create" || args[0] == "apps:create") && args[1] == "hugo" &&
+        valid_instance(args[2]) && args[2].len() <= 63 &&
+        args[3] == "--yes" && args[4] == "--format=json" &&
+        (args.len() == 5 || args[5] == "--dry-run")
+}
+
+pub fn run_owned_hugo(args: Vec<str>) -> u8 needs { Publication, std.sys.Stdio } {
+    let fmt = Format { json: true, command: "apps:create" }
+    if !owned_hugo_args(args) { return usage(fmt) }
+    let request = Request {
+        id: "hugo", instance: args[2].clone(), destination: args[2].clone(),
+        project: "", node: "", redis: "", database: "", dry: args.len() == 6
+    }
+    create(request, fmt, false, true)
 }

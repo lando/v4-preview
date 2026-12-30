@@ -1,5 +1,6 @@
 // Linux publication primitive for small, non-secret, text-only starter plans.
 // Blood owns template selection and rendering. All borrowed slices expire on return.
+#if defined(__linux__)
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -120,11 +121,12 @@ static bool same_directory(int parent, const char *name, int fd) {
            path.st_dev == opened.st_dev && path.st_ino == opened.st_ino;
 }
 
-uint64_t lando_template_publish_v2(const uint8_t *destination, size_t size,
+static uint64_t publish(const uint8_t *destination, size_t size,
                                   const uint8_t *plan, size_t length,
-                                  uint64_t dry_run, uint64_t allow_lando) {
+                                  uint64_t dry_run, uint64_t allow_lando, const uint8_t *cwd_expected, size_t cwd_len) {
     uint8_t cwd[PATH_MAX], current[PATH_MAX];
     if (!leaf((const char *)destination, size, true) || !lando_template_cwd_v1(cwd, sizeof cwd)) return TARGET;
+    if (cwd_expected && (strlen((char *)cwd) != cwd_len || memcmp(cwd, cwd_expected, cwd_len))) return TARGET;
     const char *base = strrchr((char *)cwd, '/') + 1;
     if (!strcasecmp(base, ".lando") && component((const char *)destination, size, "scripts")) return TARGET;
     char target[NAME_MAX + 1] = {0};
@@ -138,6 +140,8 @@ uint64_t lando_template_publish_v2(const uint8_t *destination, size_t size,
     if (parent < 0) return IO;
     struct stat st;
     uint64_t result = TARGET;
+    if (cwd_expected && (fstat(parent, &st) || st.st_uid != geteuid() || (st.st_mode & 07777) != 0700))
+        goto done;
     if (!fstatat(parent, target, &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT) goto done;
     if (dry_run) {
         result = OK;
@@ -176,6 +180,7 @@ uint64_t lando_template_publish_v2(const uint8_t *destination, size_t size,
     }
     if (fsync(root)) goto cleanup_files;
     if (!lando_template_cwd_v1(current, sizeof current) || strcmp((char *)cwd, (char *)current) ||
+        (cwd_expected && (fstat(parent, &st) || st.st_uid != geteuid() || (st.st_mode & 07777) != 0700)) ||
         !same_directory(AT_FDCWD, ".", parent) || !same_directory(parent, stage, wrapper) ||
         !same_directory(wrapper, "project", root)) {
         result = TARGET;
@@ -210,6 +215,48 @@ done:
     return result;
 }
 
+uint64_t lando_template_publish_v2(const uint8_t *destination, size_t size,
+                                   const uint8_t *plan, size_t length,
+                                   uint64_t dry_run, uint64_t allow_lando) {
+    return publish(destination, size, plan, length, dry_run, allow_lando, NULL, 0);
+}
+
 uint64_t lando_template_terminal_v1(void) {
     return isatty(STDIN_FILENO);
+}
+
+#else
+#include <stddef.h>
+#include <stdint.h>
+
+uint64_t lando_template_terminal_v1(void) { return 0; }
+uint64_t lando_template_cwd_v1(uint8_t *out, size_t capacity) {
+    (void)out;
+    (void)capacity;
+    return 0;
+}
+uint64_t lando_template_publish_v2(const uint8_t *destination, size_t size,
+                                  const uint8_t *plan, size_t length,
+                                  uint64_t mode, uint64_t allow_lando) {
+    (void)destination;
+    (void)size;
+    (void)plan;
+    (void)length;
+    (void)mode;
+    (void)allow_lando;
+    return 1;
+}
+#endif
+
+uint64_t lando_template_publish_owned_v1(const uint8_t *destination, size_t size,
+                                        const uint8_t *plan, size_t length, uint64_t dry_run,
+                                        const uint8_t *cwd, size_t cwd_len) {
+#if defined(__linux__)
+    if (dry_run > 1 || !cwd || cwd_len <= 5 || memcmp(cwd, "/tmp/", 5)) return TARGET;
+    return publish(destination, size, plan, length, dry_run, 0, cwd, cwd_len);
+#else
+    (void)destination; (void)size; (void)plan; (void)length;
+    (void)dry_run; (void)cwd; (void)cwd_len;
+    return 1;
+#endif
 }
