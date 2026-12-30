@@ -1,3 +1,4 @@
+import type { GitRepositoryError } from "@lando/git/repository-error";
 import {
   annotateWorkspaceReceipt,
   failureOutcomeFromCause,
@@ -19,7 +20,10 @@ export type WorkspaceOwnerError =
   | ProviderError
   | ProviderSelectionError
   | ServiceNotReadyError
-  | HostApprovalRequiredError;
+  | HostApprovalRequiredError
+  | GitRepositoryError;
+
+type NonGitOwnerFailure = Exclude<WorkspaceOwnerError, GitRepositoryError>;
 
 const genericTags = [
   "AppliedStateVersionError",
@@ -70,7 +74,7 @@ export const RecordedOwnerFailure = Schema.Union([
 ]);
 type RecordedOwnerFailure = typeof RecordedOwnerFailure.Type;
 
-export const recordOwnerFailure = (error: WorkspaceOwnerError): RecordedOwnerFailure => {
+export const recordOwnerFailure = (error: NonGitOwnerFailure): RecordedOwnerFailure => {
   switch (error._tag) {
     case "EnvironmentValueResolutionError":
       return { tag: "owner", owner: error._tag, reason: error.reason };
