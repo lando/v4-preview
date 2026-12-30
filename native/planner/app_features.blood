@@ -11,8 +11,7 @@ pub struct AppFeature {
     pub apply: fn(PlannerContext, mut Vec<ServiceDraft>) -> std.Result<(), Issue>,
 }
 
-pub fn noop_app_declare_endpoints(_ctx: PlannerContext, mut _drafts: Vec<ServiceDraft>) {
-}
+pub fn declare_no_endpoints(_ctx: PlannerContext, mut _drafts: Vec<ServiceDraft>) {}
 
 pub fn builtin_app_features() -> Vec<AppFeature> {
     [mailpit_wire_feature(), php_db_client_feature(), adminer_wire_feature(), phpmyadmin_wire_feature(),
@@ -27,20 +26,9 @@ pub fn declare_app_endpoints(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>)
 }
 
 pub fn apply_app_features(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
-    let context = ctx.clone()
     for feature in builtin_app_features() {
         let apply = feature.apply
-        match apply(context, mut drafts) {
-            .Ok(_) => {},
-            .Err(issue) => return .Err(issue.clone()),
-        }
+        if apply(ctx, mut drafts) is .Err(issue) { return .Err(issue.clone()) }
     }
     .Ok(())
-}
-
-pub fn draft_has_feature(draft: ServiceDraft, feature_id: str) -> bool {
-    for feature in draft.features {
-        if feature.id == feature_id { return true }
-    }
-    false
 }

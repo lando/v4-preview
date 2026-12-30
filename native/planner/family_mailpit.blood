@@ -1,273 +1,137 @@
 namespace planner
 
+// Mailpit and MailHog catch the mail an app sends and show it in a web page.
+
 const MAILPIT_IMAGE: str = "docker.io/axllent/mailpit:v1.30.1"
 const MAILHOG_IMAGE: str = "mailhog/mailhog:v1.0.1"
-const MAILPIT_SMTP_PORT: u64 = 1025
-const MAILPIT_WEB_PORT: u64 = 8025
-const MAILPIT_FEATURE_ID: str = "service-lando.mailpit"
-const MAILHOG_FEATURE_ID: str = "service-lando.mailhog"
+const MAIL_SMTP_PORT: u64 = 1025
+const MAIL_WEB_PORT: u64 = 8025
 
-struct MailListeners {
-    smtp_address: str,
-    smtp_port: plan.Port,
-    ui_address: str,
-    ui_port: plan.Port,
-    api_address: str,
-    api_port: plan.Port,
+fn mail_bind(draft: ServiceDraft, variable: str, fallback: u64) -> std.Result<(str, u64), Issue> {
+    let .Some(raw) = draft.config.environment.lookup(variable) else { return .Ok(("0.0.0.0:${fallback}", fallback)) }
+    let .Some(bind) = parse_wildcard_bind(raw) else {
+        return .Err(env_key_issue(draft.name, variable,
+            "${variable} requires literal text with a wildcard bind address and a TCP port from 1 to 65535.",
+            "Use :port, 0.0.0.0:port, or [::]:port for app-network reachability, or manage the listener explicitly with a Compose service."))
+    }
+    .Ok(bind)
 }
 
-fn mail_valid_name(name: str) -> bool {
-    if name.is_empty() { return false }
-    let first = name.byte(0)
-    let first_ok = (first >= 65 && first <= 90) || (first >= 97 && first <= 122) || first == 95
-    if !first_ok { return false }
-    for i in 1..name.len() {
-        let b = name.byte(i)
-        let ok = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) ||
-            b == 95 || b == 46 || b == 45
-        if !ok { return false }
-    }
-    true
-}
-
-fn mail_bind(config: ServiceConfig, name: str, key: str, fallback: str) -> std.Result<(str, plan.Port), Issue> {
-    let suggestion = "Use :port, 0.0.0.0:port, or [::]:port for app-network reachability, or manage the listener explicitly with a Compose service."
-    match config.environment.lookup(key.clone()) {
-        .None => {
-            let port = match require_named_port(["services", name.clone(), "environment"], (tool_parse_bind_port(fallback.clone()) ?? 1u64).to_i64()) {
-                .Ok(value) => value,
-                .Err(issue) => return .Err(issue),
-            }
-            .Ok((fallback.clone(), port))
-        },
-        .Some(.Str { value }) => {
-            match tool_parse_bind_port(value.clone()) {
-                .Some(port) => match require_named_port(["services", name.clone(), "environment"], port.to_i64()) {
-                    .Ok(parsed) => .Ok((value, parsed)),
-                    .Err(issue) => .Err(issue),
-                },
-                .None => .Err(tool_env_issue(name, key.clone(),
-                    "${key} requires literal text with a wildcard bind address and a TCP port from 1 to 65535.",
-                    suggestion)),
-            }
-        },
-        .Some(_) => .Err(tool_env_issue(name, key.clone(),
-            "${key} requires literal text with a wildcard bind address and a TCP port from 1 to 65535.",
-            suggestion)),
-    }
-}
-
-fn mail_listeners(config: ServiceConfig, name: str, kind: str, planned: plan.Port) -> std.Result<MailListeners, Issue> {
-    let prefix = if kind == "mailpit" { "MP" } else { "MH" }
-    let smtp_key = "${prefix}_SMTP_BIND_ADDR"
-    let ui_key = "${prefix}_UI_BIND_ADDR"
-    let smtp = match mail_bind(config.clone(), name.clone(), smtp_key.clone(), "0.0.0.0:${port_number(planned)}".clone()) {
-        .Ok(value) => value,
-        .Err(issue) => return .Err(issue),
-    }
-    if smtp.1 != planned {
-        let suggestion = "Set port: ${port_number(smtp.1)} instead; Lando sets ${smtp_key} from port:."
-        return .Err(tool_env_issue(name, smtp_key.clone(),
-            "${smtp_key} binds port ${port_number(smtp.1)}, but the service listens on ${port_number(planned)}.",
-            suggestion))
-    }
-    let ui = match mail_bind(config.clone(), name.clone(), ui_key.clone(), "0.0.0.0:${MAILPIT_WEB_PORT}".clone()) {
-        .Ok(value) => value,
-        .Err(issue) => return .Err(issue),
-    }
-    let api = if kind == "mailpit" {
-        ui.clone()
-    } else {
-        match mail_bind(config.clone(), name.clone(), "MH_API_BIND_ADDR", "0.0.0.0:${MAILPIT_WEB_PORT}".clone()) {
-            .Ok(value) => value,
-            .Err(issue) => return .Err(issue),
-        }
-    }
-    if kind == "mailhog" && ui.0 != api.0 && ui.1 == api.1 {
-        return .Err(tool_env_issue(name, "MH_API_BIND_ADDR",
+fn resolve_mail(mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let port = resolve_tool(mut draft, MAIL_SMTP_PORT)?
+    let planned = port_number(port)
+    let daemon = draft.plan_type.clone()
+    let prefix = if daemon == "mailpit" { "MP" } else { "MH" }
+    let (smtp_address, _) = mail_bind(draft, "${prefix}_SMTP_BIND_ADDR", planned)?
+    let (ui_address, ui_port) = mail_bind(draft, "${prefix}_UI_BIND_ADDR", MAIL_WEB_PORT)?
+    let (api_address, api_port) = if daemon == "mailhog" { mail_bind(draft, "MH_API_BIND_ADDR", MAIL_WEB_PORT)? } else { (ui_address.clone(), ui_port) }
+    if ui_address != api_address && ui_port == api_port {
+        return .Err(env_key_issue(draft.name, "MH_API_BIND_ADDR",
             "MailHog opens separate HTTP sockets when UI and API bind addresses differ, but their ports collide.",
             "Use identical MH_UI_BIND_ADDR and MH_API_BIND_ADDR strings to share one listener, or use distinct ports."))
     }
-    if planned == ui.1 {
-        let daemon = if kind == "mailpit" { "mailpit" } else { "mailhog" }
-        return .Err(tool_field_issue(name, "port",
-            "${daemon} listens on port ${port_number(planned)}, which ${daemon} reserves for its HTTP UI listener.",
-            "Set port: to another TCP port number."))
+    refuse(assert_bind_variable(draft.name, draft.config.environment, "${prefix}_SMTP_BIND_ADDR", planned))?
+    refuse(assert_port_reservation(draft.name, planned, daemon, [(ui_port, "HTTP UI listener"), (api_port, "HTTP API listener")]))?
+    draft.normalized_environment.insert("${prefix}_SMTP_BIND_ADDR", .String { value: smtp_address })
+    add_endpoint(mut draft, EndpointSpec { protocol: "tcp", port, name: "smtp", primary: true })
+    add_endpoint(mut draft, EndpointSpec { protocol: "http", port: port_value(ui_port), name: "ui", primary: false })
+    if ui_address != api_address {
+        add_endpoint(mut draft, EndpointSpec { protocol: "http", port: port_value(api_port), name: "api", primary: false, scan_path: .Some("/api/v2/messages") })
     }
-    if kind == "mailhog" && planned == api.1 {
-        return .Err(tool_field_issue(name, "port",
-            "mailhog listens on port ${port_number(planned)}, which mailhog reserves for its HTTP API listener.",
-            "Set port: to another TCP port number."))
-    }
-    .Ok(MailListeners {
-        smtp_address: smtp.0, smtp_port: smtp.1,
-        ui_address: ui.0, ui_port: ui.1,
-        api_address: api.0, api_port: api.1,
-    })
-}
-
-fn mail_add_endpoints(mut draft: ServiceDraft, kind: str, listeners: MailListeners) {
-    add_endpoint(mut draft, EndpointSpec {
-        protocol: "tcp", port: listeners.smtp_port, name: "smtp", primary: true,
-    })
-    add_endpoint(mut draft, EndpointSpec {
-        protocol: "http", port: listeners.ui_port, name: "ui", primary: false,
-    })
-    if kind == "mailhog" && listeners.ui_address != listeners.api_address {
-        add_endpoint(mut draft, EndpointSpec {
-            protocol: "http", port: listeners.api_port, name: "api", primary: false,
-            scan_path: .Some("/api/v2/messages"),
-        })
-    }
+    .Ok(())
 }
 
 fn apply_mailpit_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
-    let planned = match draft.planned_port { .Some(port) => port, .None => return }
-    let listeners = match mail_listeners(draft.config.clone(), draft.name.clone(), "mailpit", planned) {
-        .Ok(value) => value,
-        .Err(_) => return,
-    }
-    let image = draft.config.image.clone() ?? MAILPIT_IMAGE
-    draft.artifact = .Some(ref_artifact(image))
-    env_text(mut draft, "MP_SMTP_BIND_ADDR", listeners.smtp_address)
-    draft.healthcheck = .Some(tool_command_healthcheck(["/mailpit", "readyz"], 15.0))
-    if draft.authored_command is .Some(command) { draft.command = .Some(command.clone()) }
-    if draft.authored_entrypoint is .Some(entrypoint) { draft.entrypoint = .Some(entrypoint.clone()) }
-    if draft.config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
-    if draft.config.user is .Some(user) { draft.user = .Some(user.clone()) }
+    draft.healthcheck = .Some(command_healthcheck(["/mailpit", "readyz"], 15.0, 10.0, 5.0, 5))
+    apply_tool_process(mut draft, MAILPIT_IMAGE)
 }
 
-fn apply_mailhog_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
-    let planned = match draft.planned_port { .Some(port) => port, .None => return }
-    let listeners = match mail_listeners(draft.config.clone(), draft.name.clone(), "mailhog", planned) {
-        .Ok(value) => value,
-        .Err(_) => return,
-    }
-    let image = draft.config.image.clone() ?? MAILHOG_IMAGE
-    draft.artifact = .Some(ref_artifact(image))
-    env_text(mut draft, "MH_SMTP_BIND_ADDR", listeners.smtp_address)
-    if draft.authored_command is .Some(command) { draft.command = .Some(command.clone()) }
-    if draft.authored_entrypoint is .Some(entrypoint) { draft.entrypoint = .Some(entrypoint.clone()) }
-    if draft.config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
-    if draft.config.user is .Some(user) { draft.user = .Some(user.clone()) }
-}
+fn apply_mailhog_feature(_ctx: PlannerContext, mut draft: ServiceDraft) { apply_tool_process(mut draft, MAILHOG_IMAGE) }
 
-fn mailpit_claims() -> Vec<str> {
-    let claims = tools_common_claims()
-    claims.push("mailFrom")
-    claims
-}
-
-fn mailhog_identity() -> ImageIdentity {
-    let homes = Map.new<str, str>()
-    homes.insert("root", "/root")
-    homes.insert("mailhog", "/home/mailhog")
-    ImageIdentity { default_user: "mailhog", homes }
-}
-
-fn mail_root_identity() -> ImageIdentity {
-    let homes = Map.new<str, str>()
-    homes.insert("root", "/root")
-    ImageIdentity { default_user: "root", homes }
-}
-
-fn mail_types(kind: str) -> Vec<TypeDef> {
-    let defs = Vec.new<TypeDef>()
-    defs.push(TypeDef {
-        id: kind.clone(), family: kind.clone(), base: "lando",
-        default_port: .Some(MAILPIT_SMTP_PORT),
-        image_identity: if kind == "mailpit" { mail_root_identity() } else { mailhog_identity() },
-    })
-    defs
-}
-
-fn mailpit_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
-    let reference = service_reference(draft.config.clone())
-    if reference != "mailpit" {
-        return .Err(Issue {
-            tag: "Unsupported", path: ["services", draft.name.clone(), "type"],
-            message: "Unsupported Mailpit service type ${reference}.".clone(),
-            remediation: "Use type: mailpit.",
-        })
-    }
-    if !mail_valid_name(draft.name.clone()) {
-        return .Err(tool_field_issue(draft.name.clone(), "type",
+fn resolve_mailpit(_ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    if draft.name.starts_with("-") || draft.name.starts_with(".") {
+        return .Err(validation_issue(["services", draft.name.clone()],
             "Mailpit service names must start with a letter, digit, or underscore and contain only letters, digits, underscores, dots, or hyphens.",
             "Rename the mailpit service so it starts with a letter, digit, or underscore and uses only letters, digits, underscores, dots, or hyphens."))
     }
-    match tool_reject_extra_args(draft.name.clone(), "mailpit", draft.config.clone(),
-        "This service starts from the image default and is configured through Mailpit environment. Put flags in command:, or remove extraArgs.") {
-        .Ok(_) => {},
-        .Err(issue) => return .Err(issue),
-    }
-    let raw = draft.config.port ?? MAILPIT_SMTP_PORT
-    let planned = match require_port(draft.name.clone(), raw.to_i64()) {
-        .Ok(value) => value,
-        .Err(issue) => return .Err(issue),
-    }
-    let listeners = match mail_listeners(draft.config.clone(), draft.name.clone(), "mailpit", planned) {
-        .Ok(value) => value,
-        .Err(issue) => return .Err(issue),
-    }
-    draft.plan_type = "mailpit"
-    draft.service_type_id = "mailpit"
-    draft.base = "lando"
-    draft.planned_port = .Some(planned)
-    draft.image_identity = mail_root_identity()
-    draft.custom_image = tool_custom_image(draft.config.clone(), MAILPIT_IMAGE.clone())
-    tool_disable_app_mount(mut draft)
-    mail_add_endpoints(mut draft, "mailpit", listeners)
-    prepare_authored_process(port_number(planned), mut draft)
-    draft.features.push(feature_spec(MAILPIT_FEATURE_ID.clone(), 600, apply_mailpit_feature))
-    let _ = ctx
+    resolve_mail(mut draft)?
+    draft.features.push(feature_spec("service-lando.mailpit", 600, apply_mailpit_feature))
     .Ok(())
 }
 
-fn mailhog_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
-    let reference = service_reference(draft.config.clone())
-    if reference != "mailhog" {
-        return .Err(Issue {
-            tag: "Unsupported", path: ["services", draft.name.clone(), "type"],
-            message: "Unsupported MailHog service type ${reference}.".clone(),
-            remediation: "Use type: mailhog or type: mailpit.",
-        })
-    }
-    match tool_reject_extra_args(draft.name.clone(), "mailhog", draft.config.clone(),
-        "This service starts from the image default and is configured through MailHog environment. Put flags in command:, or remove extraArgs.") {
-        .Ok(_) => {},
-        .Err(issue) => return .Err(issue),
-    }
-    let raw = draft.config.port ?? MAILPIT_SMTP_PORT
-    let planned = match require_port(draft.name.clone(), raw.to_i64()) {
-        .Ok(value) => value,
-        .Err(issue) => return .Err(issue),
-    }
-    let listeners = match mail_listeners(draft.config.clone(), draft.name.clone(), "mailhog", planned) {
-        .Ok(value) => value,
-        .Err(issue) => return .Err(issue),
-    }
-    draft.plan_type = "mailhog"
-    draft.service_type_id = "mailhog"
-    draft.base = "lando"
-    draft.planned_port = .Some(planned)
-    draft.image_identity = mailhog_identity()
-    draft.custom_image = tool_custom_image(draft.config.clone(), MAILHOG_IMAGE.clone())
-    tool_disable_app_mount(mut draft)
-    mail_add_endpoints(mut draft, "mailhog", listeners)
-    prepare_authored_process(port_number(planned), mut draft)
-    draft.features.push(feature_spec(MAILHOG_FEATURE_ID.clone(), 600, apply_mailhog_feature))
-    let _ = ctx
+fn resolve_mailhog(_ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    resolve_mail(mut draft)?
+    draft.features.push(feature_spec("service-lando.mailhog", 600, apply_mailhog_feature))
     .Ok(())
 }
 
-pub fn mailpit_family() -> Family {
-    Family { id: "mailpit", types: mailpit_types, claims: mailpit_claims, resolve: mailpit_family_resolve }
+fn mailpit_claims() -> Vec<str> { ["mailFrom"] }
+
+fn mailhog_claims() -> Vec<str> { [] }
+
+pub fn mailpit_family() -> Family { Family { id: "mailpit", base: "lando", claims: mailpit_claims, resolve: resolve_mailpit } }
+
+pub fn mailhog_family() -> Family { Family { id: "mailhog", base: "lando", claims: mailhog_claims, resolve: resolve_mailhog } }
+
+// The PHP services one Mailpit serves: the listed ones, or all of them.
+fn mail_senders(mail: ServiceDraft, php: Vec<str>) -> std.Result<Vec<str>, Issue> {
+    let items = match mail.config.mail_from {
+        .None => return .Ok(php.clone()),
+        .Some(.List { items }) => items.view_of().to_vec(),
+        .Some(_) => return .Ok([]),
+    }
+    let out: Vec<str> = []
+    for item in items {
+        let .Str { value } = item else { continue }
+        if !php.contains(value) {
+            return .Err(validation_issue(["services", mail.name.clone(), "mailFrom"],
+                "Mailpit service ${mail.name} mailFrom target ${value} is not a resolved PHP service.",
+                "Choose existing PHP service names in mailFrom, omit it for all PHP services, or set it to false."))
+        }
+        if !out.contains(value) { out.push(value.clone()) }
+    }
+    .Ok(out)
 }
 
-pub fn mailhog_family() -> Family {
-    Family { id: "mailhog", types: mailhog_types, claims: mailhog_claims, resolve: mailhog_family_resolve }
+// msmtp comes from the Debian release the PHP image is built on.
+fn msmtp_step_for(draft: ServiceDraft) -> std.Result<(str, str), Issue> {
+    if draft.provenance is .Some(facts) && facts.lookup(PHP_RUNTIME_POLICY_PROVENANCE) is .Some(policy) {
+        if json_field(policy, "baseFamily") is .Some(base) && object_str(base, "kind") == .Some("known") {
+            if msmtp_step(object_str(base, "family") ?? "") is .Some(step) { return .Ok(step) }
+        }
+    }
+    .Err(validation_issue(["services", draft.name.clone(), "image"],
+        "Mailpit cannot pin msmtp for PHP service ${draft.name}: its image proves no supported base image family.",
+        "Use a canonical php:<version>-<via>-bookworm or php:<version>-<via>-bullseye reference without a replacement build. Leave ${draft.name} out of mailFrom by listing other services, or set mailFrom: false."))
 }
 
-fn mailpit_types() -> Vec<TypeDef> { mail_types("mailpit") }
-fn mailhog_types() -> Vec<TypeDef> { mail_types("mailhog") }
-fn mailhog_claims() -> Vec<str> { tools_common_claims() }
+fn apply_mailpit_wire(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
+    let php: Vec<str> = []
+    for draft in drafts { if uses_feature(draft, "service-lando.php") { php.push(draft.name.clone()) } }
+    for mail in drafts.clone() {
+        if mail.plan_type != "mailpit" { continue }
+        let senders = mail_senders(mail, php)?
+        let port = draft_port_number(mail, MAIL_SMTP_PORT)
+        for i in 0..drafts.len() {
+            if !senders.contains(drafts[i].name) { continue }
+            let draft = drafts[i].clone()
+            let (command, pin) = msmtp_step_for(draft)?
+            env_text(mut draft, "LANDO_MAIL_HOST", mail.name)
+            env_text(mut draft, "LANDO_MAIL_PORT", "${port}")
+            add_dependency(mut draft, mail.name, .ServiceStarted, true)
+            let inputs = Map.new<str, std.json.Value>()
+            inputs.insert("mailpit", json_object([("host", json_str(mail.name)), ("port", json_u64(port))]))
+            inputs.insert("msmtp", std.json.Value.parse(pin) catch { std.json.Bad { .. } => .Null })
+            add_build_step(mut draft, BuildStepSpec {
+                id: "service-lando.php:mailpit", phase: "build", user: .Some("root"), build_key_inputs: .Some(inputs),
+                command: shell_command(command.replace("{{HOST}}", mail.name).replace("{{PORT}}", "${port}")),
+            })
+            drafts[i] = draft
+        }
+    }
+    .Ok(())
+}
+
+pub fn mailpit_wire_feature() -> AppFeature {
+    AppFeature { id: "service-lando.mailpit.wire", declare_endpoints: declare_no_endpoints, apply: apply_mailpit_wire }
+}

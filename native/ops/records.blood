@@ -1,0 +1,47 @@
+namespace ops
+
+/// Every app applied on the native provider, in id order.
+fn all_records(paths: state.Paths) -> Vec<plan.AppliedAppPlan>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let records = match try provider_runtime.list_applied(paths, PROVIDER_ID) {
+        .Ok(found) => found,
+        .Err(.State { message, remediation, .. }) => fail .State { message, remediation, path: "" },
+        .Err(error) => fail provider_failure(error, "list"),
+    }
+    records.sort_by { a, b => std.text.cmp(a.id, b.id) }
+    records
+}
+
+fn record_root(record: plan.AppliedAppPlan) -> str {
+    match record.identity { .Some(identity) => identity.app_root.clone(), .None => record.root.clone() }
+}
+
+fn record_owner(record: plan.AppliedAppPlan) -> router.RouteOwner {
+    match record.identity {
+        .Some(identity) => router.route_owner_from_identity(record.id, identity),
+        .None => router.route_owner_from_root(record.id, record.root),
+    }
+}
+
+/// What Lando last applied for the planned app. One app under two ids is
+/// refused: acting on either could change the wrong one.
+fn applied_at(command: str, paths: state.Paths, desired: plan.AppPlan) -> Option<plan.AppliedAppPlan>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let root = desired_root(desired)
+    let found: Option<plan.AppliedAppPlan> = .None
+    for record in all_records(paths)? {
+        let same_root = record_root(record) == root
+        if same_root && record.id != desired.id {
+            fail .NotPorted { command: command.clone(), feature: "Renaming the applied app ${record.name} to ${desired.name}" }
+        }
+        if same_root { found = .Some(record.clone()) }
+    }
+    if found.is_none() {
+        match try provider_runtime.resolve_applied_plan(paths, root, .None, .Exact) {
+            .Ok(.Some(record)) => fail .NotPorted { command: command.clone(), feature: "An app applied on provider ${record.provider}" },
+            .Ok(.None) => {},
+            .Err(error) => fail provider_failure(error, "list"),
+        }
+    }
+    found
+}

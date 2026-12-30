@@ -1,0 +1,187 @@
+namespace planner
+
+// The listeners a service has: the ones its Landofile, type and features
+// declare, the ones a route implies, and the host ports it publishes.
+
+fn is_http(protocol: str) -> bool { protocol == "http" || protocol == "https" }
+
+fn transport_of(protocol: str) -> str { if protocol == "udp" { "udp" } else { "tcp" } }
+
+// Two endpoints on one port and transport are one listener.
+fn same_listener(a: EndpointSpec, b: EndpointSpec) -> bool {
+    port_number(a.port) == port_number(b.port) && (a.protocol == "udp") == (b.protocol == "udp")
+}
+
+fn listener_name(spec: EndpointSpec) -> str { "${port_number(spec.port)}/${transport_of(spec.protocol)}" }
+
+fn port_field(entry: std.json.Value, path: Vec<str>, field: str) -> std.Result<Option<plan.Port>, Issue> {
+    let .Some(raw) = object_field(entry, field) else { return .Ok(.None) }
+    let number = if raw is .Number { value } { std.num.parse_i64(value.text) ?? 0i64 } else { 0i64 }
+    .Ok(.Some(require_named_port(path, number)?))
+}
+
+fn publication(address: Option<str>, host_port: Option<plan.Port>, path: Vec<str>) -> std.Result<Option<plan.EndpointPlanPublishedPublication>, Issue> {
+    // The reference rewrites IPv6 addresses to one spelling.
+    if address is .Some(ip) && ip.contains(":") { return .Err(unsupported_setting(path)) }
+    .Ok(.Some(plan.EndpointPlanPublishedPublication { bind_address: address.clone(), host_port }))
+}
+
+fn authored_endpoint(raw: std.json.Value, path: Vec<str>) -> std.Result<EndpointSpec, Issue> {
+    check_object_keys(raw, path, ["kind", "protocol", "port", "name", "primary", "appProtocol", "publication"])?
+    let protocol = object_str(raw, "protocol") ?? ""
+    let .Some(port) = port_field(raw, path, "port")? else { return .Err(unsupported_setting(path)) }
+    let spec = EndpointSpec {
+        protocol, port, name: object_str(raw, "name") ?? "", primary: object_field(raw, "primary") is .Some(.Bool { value: true }),
+        app_protocol: object_str(raw, "appProtocol"),
+    }
+    if object_field(raw, "publication") is .Some(published) {
+        spec.publication = publication(object_str(published, "bindAddress"), port_field(published, path, "hostPort")?, path)?
+    }
+    .Ok(spec)
+}
+
+// A published port takes the name and protocol of the one listener declared there.
+fn published_port(declared: Vec<EndpointSpec>, entry: std.json.Value, path: Vec<str>) -> std.Result<EndpointSpec, Issue> {
+    let .Some(port) = port_field(entry, path, "target")? else { return .Err(unsupported_setting(path)) }
+    let spec = EndpointSpec { protocol: object_str(entry, "protocol") ?? "tcp", port, name: object_str(entry, "name") ?? "", primary: false }
+    spec.app_protocol = object_str(entry, "appProtocol")
+    spec.publication = publication(object_str(entry, "hostIp"), port_field(entry, path, "published")?, path)?
+    let names: Vec<str> = []
+    let protocols: Vec<str> = []
+    for other in declared {
+        if !same_listener(other, spec) { continue }
+        if !other.name.is_empty() && !names.contains(other.name) { names.push(other.name.clone()) }
+        if !protocols.contains(other.protocol) { protocols.push(other.protocol.clone()) }
+        spec.primary = spec.primary || other.primary
+    }
+    if protocols.len() == 1 && is_http(protocols[0]) { spec.protocol = protocols[0].clone() }
+    if spec.name.is_empty() && names.len() == 1 { spec.name = names[0].clone() }
+    .Ok(spec)
+}
+
+// A route to a port no listener declares means HTTP there. A port known to
+// speak something else, also one whose declaration was replaced, takes no route.
+fn implied_listeners(draft: ServiceDraft, mut listeners: Vec<EndpointSpec>, replaced: Vec<EndpointSpec>) -> std.Result<(), Issue> {
+    let routes = draft.routes ?? []
+    for i in 0..routes.len() {
+        let .Some(.Number { value }) = routes[i].endpoint else { continue }
+        let path: Vec<str> = ["services", draft.name.clone(), "routes", "${i}"]
+        let port = require_named_port(path, std.num.parse_i64(value.text) ?? 0i64)?
+        let protocols: Vec<str> = []
+        for spec in listeners { if port_number(spec.port) == port_number(port) { protocols.push(spec.protocol.clone()) } }
+        for spec in replaced { if port_number(spec.port) == port_number(port) && !is_http(spec.protocol) { protocols.push(spec.protocol.clone()) } }
+        if protocols.is_empty() {
+            listeners.push(EndpointSpec { protocol: "http", port, name: "", primary: false })
+        } else if !protocols.any({ protocol => is_http(protocol) }) {
+            return .Err(validation_issue(path, "Route for service ${draft.name} selects port ${value.text}, which declares ${std.text.join(protocols, " and ")}, not HTTP.",
+                "Select the actual HTTP or HTTPS port, or declare http:${value.text} or https:${value.text} if that is what the service runs."))
+        }
+    }
+    .Ok(())
+}
+
+// One listener speaks one protocol, a name belongs to one listener, and at most one is primary.
+fn check_listeners(service: str, listeners: Vec<EndpointSpec>) -> std.Result<(), Issue> {
+    let primary: Option<EndpointSpec> = .None
+    for i in 0..listeners.len() {
+        let spec = listeners[i]
+        let problem = ""
+        for other in listeners[0..i] {
+            let same = same_listener(spec, other)
+            if same && spec.protocol != other.protocol { problem = "Endpoint listener ${listener_name(spec)} declares conflicting protocols." }
+            if !same && !spec.name.is_empty() && spec.name == other.name {
+                problem = "Endpoint alias ${spec.name} belongs to different listeners: ${listener_name(other)}, ${listener_name(spec)}."
+            }
+        }
+        if spec.primary {
+            if primary is .Some(first) && !same_listener(first, spec) {
+                problem = "Multiple primary endpoint listeners are declared: ${listener_name(first)}, ${listener_name(spec)}."
+            }
+            primary = .Some(spec.clone())
+        }
+        if !problem.is_empty() {
+            return .Err(validation_issue(["services", service.clone(), "endpoints"], "Invalid endpoints for service ${service}: ${problem}",
+                "Use aliases for only one logical listener, agree on its protocol, and mark at most one listener primary: true."))
+        }
+    }
+    .Ok(())
+}
+
+// Authored `endpoints` replace what the type and features declare, and `ports` with it.
+fn settle_listeners(mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let listeners: Vec<EndpointSpec> = []
+    if draft.config.endpoints is .Some(authored) {
+        for i in 0..authored.len() { listeners.push(authored_endpoint(authored[i], ["services", draft.name.clone(), "endpoints", "${i}"])?) }
+        implied_listeners(draft, mut listeners, draft.endpoints)?
+    } else {
+        listeners = draft.endpoints.clone()
+        implied_listeners(draft, mut listeners, [])?
+        let declared = listeners.clone()
+        for i in 0..draft.config.ports.len() {
+            listeners.push(published_port(declared, draft.config.ports[i], ["services", draft.name.clone(), "ports", "${i}"])?)
+        }
+        for i in 0..draft.config.expose.len() {
+            let path: Vec<str> = ["services", draft.name.clone(), "expose", "${i}"]
+            // A range names several ports.
+            let number = std.num.parse_i64(raw_string(draft.config.expose[i]) ?? "") catch { _ => return .Err(unsupported_setting(path)) }
+            let spec = EndpointSpec { protocol: "tcp", port: require_named_port(path, number)?, name: "", primary: false }
+            if !listeners.any({ other => same_listener(other, spec) }) { listeners.push(spec) }
+        }
+    }
+    let seen: Vec<str> = []
+    draft.listeners = []
+    for spec in listeners {
+        let key = endpoint_key(spec)
+        if seen.contains(key) { continue }
+        seen.push(key)
+        draft.listeners.push(spec.clone())
+    }
+    check_listeners(draft.name, draft.listeners)
+}
+
+fn endpoint_key(spec: EndpointSpec) -> str {
+    let published = if spec.publication is .Some(publication) {
+        "${publication.bind_address ?? ""}|${if publication.host_port is .Some(port) { port_number(port) } else { 0u64 }}"
+    } else { "-" }
+    "${spec.protocol}|${port_number(spec.port)}|${spec.name}|${spec.primary}|${spec.app_protocol ?? ""}|${published}"
+}
+
+fn scan_plan(authored: Option<std.json.Value>) -> plan.ScanPlan {
+    let scan = plan.ScanPlan { enabled: !(authored is .Some(.Bool { value: false })), path: "/", ok_codes: [], retries: 2, timeout_ms: 20000 }
+    let .Some(raw) = authored else { return scan }
+    scan.path = object_str(raw, "path") ?? "/"
+    scan.ok_codes = authored_ok_codes(raw) ?? []
+    if object_field(raw, "retries") is .Some(.Number { value }) { scan.retries = std.num.parse_i64(value.text) ?? 2i64 }
+    if object_field(raw, "timeoutMs") is .Some(.Number { value }) { scan.timeout_ms = std.num.parse_i64(value.text) ?? 20000i64 }
+    scan
+}
+
+fn authored_ok_codes(raw: std.json.Value) -> Option<Vec<i64>> {
+    let .Some(.List { items }) = object_field(raw, "okCodes") else { return .None }
+    let codes: Vec<i64> = []
+    for code in items.view_of() { if code is .Number { value } { codes.push(std.num.parse_i64(value.text) ?? 0i64) } }
+    .Some(codes)
+}
+
+fn planned_endpoints(draft: ServiceDraft) -> Vec<plan.EndpointPlan> {
+    let policy = draft.config.scanner ?? json_null()
+    draft.listeners.map { spec =>
+        let default_path = "/"
+        for other in draft.listeners { if same_listener(spec, other) && other.scan_path is .Some(path) { default_path = path.clone() } }
+        let scan: Option<plan.EndpointScan> = if is_http(spec.protocol) {
+            .Some(plan.EndpointScan { path: .Some(object_str(policy, "path") ?? default_path), ok_codes: .Some(authored_ok_codes(policy) ?? []) })
+        } else { .None }
+        let name: Option<str> = if spec.name.is_empty() { .None } else { .Some(spec.name.clone()) }
+        if spec.publication is .Some(publication) {
+            plan.EndpointPlan.Published { value: plan.EndpointPlanPublished {
+                protocol: match spec.protocol { "https" => .Https, "http" => .Http, "udp" => .Udp, _ => .Tcp },
+                port: spec.port, publication: publication.clone(), name, primary: if spec.primary { .Some(.Yes) } else { .None }, app_protocol: spec.app_protocol.clone(), scan,
+            } }
+        } else {
+            plan.EndpointPlan.Internal { value: plan.EndpointPlanInternal {
+                protocol: match spec.protocol { "https" => .Https, "http" => .Http, "udp" => .Udp, _ => .Tcp },
+                port: spec.port, name, primary: if spec.primary { .Some(.Yes) } else { .None }, app_protocol: spec.app_protocol.clone(), scan,
+            } }
+        }
+    }
+}

@@ -6,15 +6,6 @@ fn php_json_field(raw: std.json.Value, key: str) -> Option<std.json.Value> {
     json_field(raw, key)
 }
 
-fn php_json_text(raw: std.json.Value) -> Option<str> {
-    match raw {
-        .Str { value } => .Some(value.clone()),
-        .Bool { value } => .Some(if value { "true" } else { "false" }),
-        .Number { value } => .Some(value.text.clone()),
-        _ => .None,
-    }
-}
-
 fn php_json_text_or(raw: std.json.Value, fallback: str) -> str {
     match raw {
         .Str { value } => value.clone(),
@@ -342,7 +333,7 @@ fn php_extension_source(name: str, version: str) -> Option<PhpExtensionSource> {
 fn php_extension_versions_with(name: str) -> Vec<str> {
     let out = Vec.new<str>()
     for row in php_versions() {
-        if php_extension_loaded(row.version, name) || php_extension_source(name, row.version).is_some() {
+        if php_extension_loaded(row.version.clone(), name) || php_extension_source(name, row.version.clone()).is_some() {
             out.push(row.version.clone())
         }
     }
@@ -400,7 +391,7 @@ fn php_unknown_extension_suggestion(canonical: str, allowed: Vec<str>) -> Option
     for i in 0..allowed.len() {
         let key = allowed[i].clone()
         if key == canonical { continue }
-        let distance = php_damerau_distance(canonical, key)
+        let distance = php_damerau_distance(canonical, key.clone())
         if distance <= max && (distance < best_distance || (distance == best_distance && (best_name.is_empty() || key < best_name))) {
             best_distance = distance
             best_name = key.clone()
@@ -427,7 +418,7 @@ fn php_extensions_validate(name: str, version: str, artifact_source: str, raw_ex
         let ext_raw = raw_extensions[index].clone()
         let ext_name = match ext_raw.clone() { .Str { value } => value.clone(), _ => php_json_text_or(ext_raw.clone(), "") }
         let versions = php_extension_versions_with(ext_name.clone())
-        let supported = versions.contains(ext_name.clone())
+        let supported = versions.contains(version)
         if !supported {
             if versions.len() > 0 {
                 let choices = Vec.new<str>()
@@ -461,7 +452,7 @@ fn php_extensions_validate(name: str, version: str, artifact_source: str, raw_ex
             let path = ["extensions", "${index}".clone()]
             return .Err(php_issue(name, path, "\"${ext_name}\" is not a PHP extension Lando knows.".clone(), mut_suggestion))
         }
-        if php_recipe_lookup(ext_name).is_some() && !php_extension_loaded(version, ext_name) {
+        if php_recipe_lookup(ext_name.clone()).is_some() && !php_extension_loaded(version, ext_name.clone()) {
             installs.push(ext_name.clone())
         }
     }
@@ -483,7 +474,7 @@ fn php_choose_extension(version: str, name: str, mut chosen: Vec<str>) {
     let .Some(recipe) = php_recipe_lookup(name.clone()) else { return }
     chosen.push(name.clone())
     for required in recipe.needs {
-        php_choose_extension(version, required, mut chosen)
+        php_choose_extension(version, required.clone(), mut chosen)
     }
 }
 
@@ -534,10 +525,10 @@ fn php_planned_contains(planned: Vec<PlannedPhpExtension>, name: str) -> bool {
 
 fn php_extension_build_order(version: str, names: Vec<str>) -> Vec<PlannedPhpExtension> {
     let chosen = Vec.new<str>()
-    for name in names.view_of() { php_choose_extension(version, name, mut chosen) }
+    for name in names.clone() { php_choose_extension(version, name.clone(), mut chosen) }
     chosen.sort()
     let planned = Vec.new<PlannedPhpExtension>()
-    for name in chosen.view_of() { php_plan_extension(version, name, chosen, mut planned) }
+    for name in chosen.clone() { php_plan_extension(version, name.clone(), chosen.clone(), mut planned) }
     planned
 }
 
@@ -560,7 +551,6 @@ struct PhpExtensionsStep {
     command: str,
     installed: Vec<std.json.Value>,
     acquisitions: Vec<plan.ServiceBuildAcquisition>,
-    has_acquisitions: bool,
 }
 
 fn php_extensions_step(version: str, names: Vec<str>) -> Option<PhpExtensionsStep> {
@@ -641,6 +631,5 @@ fn php_extensions_step(version: str, names: Vec<str>) -> Option<PhpExtensionsSte
         command: std.text.join(parts, " && "),
         installed,
         acquisitions,
-        has_acquisitions: true,
     })
 }

@@ -1,0 +1,62 @@
+namespace lando
+
+// The question before a project may use something on this computer. The
+// project's own text is shown unmasked, because any of it can matter.
+
+fn approval_consent(inv: Invocation) -> ops.Consent needs { std.sys.Stdio } {
+    if inv.trust_project { return .Given }
+    if inv.format == "text" && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2) { .Ask } else { .Unavailable }
+}
+
+fn approval_question(root: str, items: Vec<trust.ApprovalItem>) -> str {
+    let blocks: Vec<str> = ["${quote_project(root)} wants to use your computer:"]
+    for item in items { blocks.push(item_text(item, root, { text => text.clone() })) }
+    if approval_limits(items) is .Some(limits) { blocks.push(limits) }
+    blocks.push(if items.len() == 1 { "Allow this? (y/N): " } else { "Allow all ${items.len()}? (y/N): " })
+    std.text.join(blocks, "\n\n")
+}
+
+fn ask_approval(root: str, items: Vec<trust.ApprovalItem>) -> ops.Answer
+    needs { HostSignals, std.sys.Poll, std.sys.Stdio } { ask_yes_no(approval_question(root, items)) }
+
+/// Ask until the answer is clear. No answer at all counts as a no.
+fn ask_yes_no(question: str) -> ops.Answer needs { HostSignals, std.sys.Poll, std.sys.Stdio } {
+    if !say(question) { return .No }
+    loop {
+        if !answer_ready() {
+            let _ = say("\n")
+            return .Interrupted
+        }
+        let line = std.bytes.Bytes.new()
+        if (std.sys.Stdio.read_in_max(mut line, 4096) ?? 0) == 0 {
+            let _ = say("\n")
+            return .No
+        }
+        let text = std.bytes.to_str(line.view_of()) ?? ""
+        match std.text.ascii_lower_str(text.trim()) {
+            "y" | "yes" => return .Yes,
+            "" | "n" | "no" => return .No,
+            _ => if !say("Answer y or n: ") { return .No },
+        }
+    }
+}
+
+fn say(text: str) -> bool needs { std.sys.Stdio } {
+    (try std.sys.Stdio.write_err_bytes_no_sigpipe(std.bytes.of_str(text))).is_ok()
+}
+
+/// Wait for the keyboard. False when a signal came first.
+fn answer_ready() -> bool needs { HostSignals, std.sys.Poll } {
+    let poller = std.sys.Poll.open() ?? return true
+    let ready = true
+    let keyboard = try std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))
+    let signal = try std.sys.Poll.register(mut poller, HostSignals.cancel_fd(), std.sys.Token { raw: 2 }, std.sys.Interest.of(.Readable))
+    if keyboard.is_ok() && signal.is_ok() {
+        let events = Vec.new<std.sys.PollEvent>()
+        // The signal itself can end a wait early, before its pipe is seen.
+        while events.is_empty() { let _ = std.sys.Poll.wait(mut poller, mut events, .None) ?? 0 }
+        for event in events { if event.token.raw == 2 { ready = false } }
+    }
+    std.sys.Poll.close(mut poller) ?? ()
+    ready
+}

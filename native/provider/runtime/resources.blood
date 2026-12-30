@@ -31,15 +31,15 @@ fn ensure_network(client: Client, plan: plan.AppPlanBase, name: str, driver: str
         }
         let created = post_json(client, create_path, body, control, "network.create")?
         if created.status != 200 && created.status != 201 && created.status != 409 {
-            fail Failure.Http { operation: "network.create", status: created.status }
+            fail Failure.Http { operation: "network.create", status: created.status, body: body_text(created) }
         }
         let again = get(client, network_path(client, name), control, operation)?
-        if again.status != 200 { fail Failure.Http { operation: "network.inspect", status: again.status } }
+        if again.status != 200 { fail Failure.Http { operation: "network.inspect", status: again.status, body: body_text(again) } }
         accept_owned_network(plan, name, driver, again)?
         return
     }
     if inspect.status != 200 {
-        fail Failure.Http { operation: "network.inspect", status: inspect.status }
+        fail Failure.Http { operation: "network.inspect", status: inspect.status, body: body_text(inspect) }
     }
     accept_owned_network(plan, name, driver, inspect)?
     if shared { return }
@@ -110,7 +110,7 @@ fn ensure_networks(client: Client, plan: plan.AppPlanBase, control: engineapi.Co
                         fail Failure.Refused { message: "External network ${network.name} does not exist.".clone() }
                     }
                     if inspected.status != 200 {
-                        fail Failure.Http { operation: "network.external", status: inspected.status }
+                        fail Failure.Http { operation: "network.external", status: inspected.status, body: body_text(inspected) }
                     }
                 } else {
                     let driver = network.driver ?? "bridge"
@@ -142,7 +142,7 @@ fn ensure_volume(client: Client, plan: plan.AppPlanBase, store: plan.DataStorePl
         return
     }
     if inspect.status != 404 {
-        fail Failure.Http { operation: "volume.inspect", status: inspect.status }
+        fail Failure.Http { operation: "volume.inspect", status: inspect.status, body: body_text(inspect) }
     }
     let instance = make_uuid()?
     let labels = volume_creation_labels(plan, store, instance)
@@ -152,7 +152,7 @@ fn ensure_volume(client: Client, plan: plan.AppPlanBase, store: plan.DataStorePl
     ])
     let created = post_json(client, "/volumes/create", body, control, "volume.create")?
     if created.status != 201 && created.status != 200 {
-        fail Failure.Http { operation: "volume.create", status: created.status }
+        fail Failure.Http { operation: "volume.create", status: created.status, body: body_text(created) }
     }
     let confirmed = parse_or_fail(created, "volume.create")?
     let actual = decode_string_map(confirmed.get_view("Labels") ?? .Null)
@@ -183,7 +183,7 @@ fn inspect_image(client: Client, reference: str, control: engineapi.Control)
     let response = get(client, image_path(client, reference), control, "image.inspect")?
     if response.status == 404 { return .None }
     if response.status != 200 {
-        fail Failure.Http { operation: "image.inspect", status: response.status }
+        fail Failure.Http { operation: "image.inspect", status: response.status, body: body_text(response) }
     }
     let text = body_text(response)
     match try std.json.decode<ImageInspect>(text) {
@@ -240,8 +240,7 @@ fn pull_image(client: Client, reference: str, control: engineapi.Control)
     }
     if stream.status != 200 {
         let status = stream.status
-        stream.close()
-        fail Failure.Http { operation: "image.pull", status }
+        fail Failure.Http { operation: "image.pull", status, body: stream_to_text(move stream)? }
     }
     let text = match try stream_to_text(move stream) {
         .Ok(value) => value,
@@ -263,6 +262,14 @@ fn pull_image(client: Client, reference: str, control: engineapi.Control)
 struct RealizedImage {
     reference: str,
     artifact: plan.ArtifactRef,
+    stale: Option<StaleImage> = .None,
+}
+
+/// A refresh that kept the local copy because the registry did not answer.
+pub struct StaleImage {
+    pub service: str,
+    pub image: str,
+    pub error: Failure,
 }
 
 fn ensure_image(client: Client, records: BuildRecords, service: plan.ServicePlan, control: engineapi.Control)
@@ -286,9 +293,15 @@ fn ensure_image(client: Client, records: BuildRecords, service: plan.ServicePlan
         if step.phase != "app" { build_steps.push(step) }
     }
     let image = inspect_image(client, base, control)?
+    let always = service.pull_policy is .Some(.Always)
+    let stale: Option<StaleImage> = .None
     if artifact.origin.is_none() && !(service.pull_policy is .Some(.Never)) &&
-        (image.is_none() || service.pull_policy is .Some(.Always)) {
-        pull_image(client, base, control)?
+        (image.is_none() || always || client.runtime.refresh) {
+        let pulled = try pull_image(client, base, control)
+        if pulled is .Err(error) {
+            if image.is_none() || always || is_cancel_failure(error) { fail error }
+            stale = .Some(StaleImage { service: service.name.clone(), image: artifact.r#ref.clone(), error: error.clone() })
+        }
         image = inspect_image(client, base, control)?
     }
     let observed = image ?? fail Failure.Refused { message: "Image ${base} is not present locally.".clone() }
@@ -297,7 +310,7 @@ fn ensure_image(client: Client, records: BuildRecords, service: plan.ServicePlan
         source.digest = repo_digest(observed, artifact.r#ref)
     }
     if build_steps.is_empty() || artifact.origin is .Some(.Build) {
-        return RealizedImage { reference: base, artifact: source }
+        return RealizedImage { reference: base, artifact: source, stale }
     }
     let lock = acquire_build_lock(records)?
     defer lock.release()
@@ -313,7 +326,7 @@ fn ensure_image(client: Client, records: BuildRecords, service: plan.ServicePlan
     let tag = "lando-build-${store}-${component(service.provider, 64)}-${component(service.name, 128)}-${key_text[0..24]}"
     let built = RealizedImage {
         reference: tag.clone(),
-        artifact: plan.ArtifactRef { r#ref: tag.clone(), origin: .Some(.Build) },
+        artifact: plan.ArtifactRef { r#ref: tag.clone(), origin: .Some(.Build) }, stale,
     }
     let receipt = ArtifactBuildReceipt {
         owner: records.owner.clone(), providerId: service.provider.clone(), service: service.name.clone(),
@@ -324,7 +337,7 @@ fn ensure_image(client: Client, records: BuildRecords, service: plan.ServicePlan
     if inspect_image(client, tag, control)? is .Some(local) {
         let owned = local.Config.and_then { move cfg => cfg.Labels }.and_then { move labels => labels.lookup(BUILD_STORE_LABEL) }
         if owned != .Some(store.clone()) { fail Failure.Refused { message: "The derived image name is already owned by another build store." } }
-        if source.digest.is_some() && !(service.pull_policy is .Some(.Build)) && artifact_record_exists(records, receipt)? {
+        if source.digest.is_some() && !client.runtime.refresh && !(service.pull_policy is .Some(.Build)) && artifact_record_exists(records, receipt)? {
             return built
         }
     }
@@ -348,8 +361,7 @@ fn ensure_image(client: Client, records: BuildRecords, service: plan.ServicePlan
     }
     if stream.status != 200 {
         let status = stream.status
-        stream.close()
-        fail Failure.Http { operation: "image.build", status }
+        fail Failure.Http { operation: "image.build", status, body: stream_to_text(move stream)? }
     }
     let text = match try stream_to_text(move stream) {
         .Ok(value) => value,

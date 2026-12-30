@@ -1,0 +1,384 @@
+namespace lando
+
+// Plain text for the app lifecycle commands, line for line as the reference
+// prints it when stdout is not a terminal.
+
+fn inactive_note(state: str) -> str { if state == "active" { "" } else { " [$state]" } }
+
+fn connection_text(row: ops.Connection) -> str {
+    let port = row.port ?? return "${row.host} → ${row.endpoint.port}/${row.endpoint.transport} [pending · not published; ${row.state}]"
+    if row.url is .Some(url) {
+        let all = [url.clone()]
+        let shown = Vec.new<str>()
+        for item in all { shown.push(item.clone()) }
+        for other in row.alternate_urls ?? [] { shown.push(other.clone()) }
+        return "${std.text.join(shown, ", ")}${inactive_note(row.state)}"
+    }
+    let state = if row.state == "active" { "" } else { "; ${row.state}" }
+    "${ops.authority(row.protocol, row.host, port, "")} database=${std.json.encode(row.database ?? "")} user=${std.json.encode(row.user ?? "")} [no URI names this database; pass host, port, database, and user separately$state]"
+}
+
+fn route_text(row: ops.Route) -> str {
+    let pattern = row.host_match == "pattern"
+    let port = row.port ?? {
+        let kind = if pattern { " pattern" } else { "" }
+        return "${row.host}${row.path_prefix} → ${row.endpoint.port}/${row.endpoint.transport} [${row.protocol}$kind; pending · not published; ${row.state}]"
+    }
+    if row.url is .Some(url) { return "$url${inactive_note(row.state)}" }
+    let state = if row.state == "active" { "" } else { "; ${row.state}" }
+    "${ops.authority(row.protocol, row.host, port, row.path_prefix)} [${row.protocol} pattern$state]"
+}
+
+fn host_addresses(connections: Vec<ops.Connection>, routes: Vec<ops.Route>) -> str {
+    let shown = Vec.new<str>()
+    for row in connections { if row.scope == "host" { shown.push(connection_text(row)) } }
+    for row in routes { if row.host_match == "exact" { shown.push(route_text(row)) } }
+    std.text.join(shown, ", ")
+}
+
+fn route_patterns(routes: Vec<ops.Route>) -> str {
+    let shown = Vec.new<str>()
+    for row in routes { if row.host_match == "pattern" { shown.push(route_text(row)) } }
+    std.text.join(shown, ", ")
+}
+
+fn app_addresses(connections: Vec<ops.Connection>) -> str {
+    let shown = Vec.new<str>()
+    for row in connections { if row.scope == "app" { shown.push(connection_text(row)) } }
+    std.text.join(shown, ", ")
+}
+
+fn start_line(verb: str, result: ops.StartResult) -> str {
+    let rows = Vec.new<str>()
+    for service in result.services_started {
+        let host = host_addresses(service.connections, service.routes)
+        let patterns = route_patterns(service.routes)
+        let network = app_addresses(service.connections)
+        let parts = Vec.new<str>()
+        if !host.is_empty() || !patterns.is_empty() { parts.push("Host: ${if host.is_empty() { "-" } else { host }}") }
+        if !patterns.is_empty() { parts.push("Route patterns: $patterns") }
+        if !network.is_empty() { parts.push("App Network: $network") }
+        rows.push("${service.name} (${service.state}) ${if parts.is_empty() { "no endpoints" } else { std.text.join(parts, " ") }}")
+    }
+    let line = if rows.is_empty() { "$verb: ${result.app}" } else { "$verb: ${result.app} - ${std.text.join(rows, "; ")}" }
+    let down = result.services_stayed_down ?? []
+    if down.is_empty() { line } else { "$line; stayed down: ${std.text.join(down, ", ")}" }
+}
+
+fn seconds(ms: u64) -> str {
+    let tenths = (ms + 50) / 100
+    "${tenths / 10}.${tenths % 10}"
+}
+
+/// "web (exit 0, 0.4 s of 10 s grace)" for each service, in stop order.
+fn shutdown_rows(names: Vec<str>, endings: Vec<ops.ShutdownObservation>, stops: Vec<ops.ContainerStop>) -> Vec<str> {
+    let rows = Vec.new<str>()
+    for name in names {
+        let row = name.clone()
+        for ending in endings {
+            if ending.service != name { continue }
+            let detail = ending.text()
+            if ending.oom_killed == .Some(true) { detail.push(", OOMKilled") }
+            for stop in stops {
+                if stop.container_id != ending.container_id { continue }
+                let asked = stop.stop_request ?? continue
+                detail.push(", ${seconds(asked.elapsed_ms)} s")
+                if asked.grace_period_seconds is .Some(grace) { detail.push(" of $grace s grace") }
+            }
+            row = "$name ($detail)"
+        }
+        rows.push(row)
+    }
+    rows
+}
+
+fn stop_line(result: ops.StopResult) -> str {
+    let kept = result.services_kept_running ?? []
+    let rest = if kept.is_empty() { "" } else { "; still running: ${std.text.join(kept, ", ")}" }
+    if result.outcome == "unchanged" {
+        let already = Vec.new<str>()
+        for stop in result.containers ?? [] { already.push(stop.service.clone()) }
+        return if already.is_empty() { "unchanged: ${result.app} - no services" }
+            else { "unchanged: ${result.app} - already stopped: ${std.text.join(already, ", ")}$rest" }
+    }
+    let rows = shutdown_rows(result.services_stopped, result.shutdown_observations ?? [], result.containers ?? [])
+    "stopped: ${result.app} - ${std.text.join(rows, ", ")}$rest"
+}
+
+fn destroy_line(result: ops.DestroyResult) -> str {
+    if result.outcome == "unchanged" { return "unchanged: ${result.app} - no services" }
+    let rows = shutdown_rows(result.services_destroyed, result.shutdown_observations ?? [], [])
+    let names = if rows.is_empty() { "no services" } else { std.text.join(rows, ", ") }
+    let volumes = if result.data_volumes_removed { "data volumes removed" } else { "volumes preserved" }
+    "destroyed: ${result.app} - $names ($volumes)"
+}
+
+fn list_table(result: ops.ListResult, filtered: bool) -> str {
+    if result.apps.is_empty() { return if filtered { "No Lando apps match the filters." } else { "No Lando apps applied on this host." } }
+    let rows = [["APP", "STATUS", "PROVIDER", "SERVICES", "ROOT"]]
+    let table = Vec.new<Vec<str>>()
+    for row in rows {
+        let cells = Vec.new<str>()
+        for cell in row { cells.push(cell.clone()) }
+        table.push(cells)
+    }
+    for app in result.apps {
+        table.push([app.app_name.clone(), app.status.clone(), app.provider_id.clone(), std.text.join(app.services, ","), app.app_root.clone()])
+    }
+    let lines = Vec.new<str>()
+    for row in table {
+        let line = ""
+        for column in 0..row.len() {
+            line.push(row[column])
+            if column + 1 == row.len() { continue }
+            let width = 0u64
+            for other in table { if other[column].len() > width { width = other[column].len() } }
+            line.push(std.text.repeat(" ", width - row[column].len() + 2))
+        }
+        lines.push(line)
+    }
+    std.text.join(lines, "\n")
+}
+
+fn json_text(value: Option<std.json.Value>, key: str) -> str {
+    let object = value ?? return ""
+    match object.get_view(key) {
+        .Some(found) => found.as_str() ?? found.encode(),
+        .None => "",
+    }
+}
+
+fn info_text(result: ops.InfoResult) -> str {
+    let extra = Vec.new<str>()
+    if result.data_name is .Some(name) { extra.push("data-name\t${ui.escape_diagnostic(name)}") }
+    for line in files_lines(result.file_sync) { extra.push(line.clone()) }
+    let lines = Vec.new<str>()
+    if result.services.is_empty() {
+        lines.push(result.app.clone())
+        lines.push("(no services)")
+    } else {
+        lines.push("app\t${result.app}")
+        lines.push("service\tstate\tHost\tApp Network")
+        for service in result.services { for line in service_lines(service) { lines.push(line.clone()) } }
+    }
+    for line in extra { lines.push(line.clone()) }
+    std.text.join(lines, "\n")
+}
+
+fn service_lines(service: ops.ServiceInfo) -> Vec<str> {
+    let lines = Vec.new<str>()
+    let host = host_addresses(service.connections, service.routes)
+    if host.is_empty() { host = if service.routes.is_empty() { "not published" } else { "-" } }
+    let network = app_addresses(service.connections)
+    let exit = if ops.exited_by_failure(service) { " (exit code ${service.exit_code ?? 0})" } else { "" }
+    lines.push("${service.service}\t${service.status}$exit\t$host\t${if network.is_empty() { "-" } else { network }}")
+    let rows = Vec.new<(str, str)>()
+    for route in service.routes { if route.host_match == "pattern" { rows.push(("route-pattern", route_text(route))) } }
+    if service.url is .Some(url) { rows.push(("url", url.clone())) }
+    if service.removed_from_landofile.is_some() { rows.push(("Landofile", "Removed; next whole-app lando start removes any remaining container")) }
+    if service.artifact is .Some(artifact) {
+        let text = (artifact.r#ref ?? "build").clone()
+        let digest = artifact.digest ?? artifact.content_hash ?? ""
+        if !digest.is_empty() { text.push(" ($digest)") }
+        rows.push(("artifact", text))
+    }
+    if service.user is .Some(user) { rows.push(("user", user.clone())) }
+    match json_text(service.process_user, "source") {
+        "project-user" => rows.push(("process user", "${json_text(service.process_user, "user")} (project user)")),
+        "user" => rows.push(("process user", "${json_text(service.process_user, "user")} (user)")),
+        "image" => rows.push(("process user", "image default")),
+        _ => {},
+    }
+    if service.project_user.is_some() {
+        rows.push(("project user", "${json_text(service.project_user, "name")} (${json_text(service.project_user, "uid")}:${json_text(service.project_user, "gid")})"))
+    } else if json_text(service.project_user_explanation, "explicit") == "true" || json_text(service.project_user_explanation, "state") == "provider-unsupported" {
+        rows.push(("project user", json_text(service.project_user_explanation, "detail")))
+    }
+    for file in service.secret_files ?? [] {
+        let source = match file.source { "file" => "a host file", "environment" => "a host variable", _ => "content" }
+        rows.push(("secret file", "${file.target} (${file.name}, from $source)"))
+    }
+    if listener_text(service.listener_authority) is .Some(text) { rows.push(("listener", text)) }
+    if service.health is .Some(health) {
+        rows.push(("health", match health.state { "not-monitored" => "not monitored", "unknown" => "not observed", other => other.clone() }))
+    }
+    if service.readiness is .Some(readiness) { rows.push(("readiness", readiness_text(readiness))) }
+    if service.stop is .Some(stop) {
+        let parts = Vec.new<str>()
+        if stop.signal is .Some(signal) { parts.push(signal.clone()) }
+        if stop.grace_period_seconds is .Some(grace) { parts.push("${grace}s grace") }
+        rows.push(("stop", std.text.join(parts, ", ")))
+    }
+    if service.restart_count is .Some(count) && count != 0 { rows.push(("restarts", "$count")) }
+    for row in rows { lines.push("${service.service}\t${row.0}\t${ui.escape_diagnostic(row.1)}") }
+
+    for mount in service.mounts ?? [] {
+        let cells: Vec<str> = [
+            service.service.clone(), "mount", ui.escape_diagnostic(mount.target), mount_kind(service, mount),
+            match mount.source { .Some(source) => ui.escape_diagnostic(source), .None => "-" },
+            match mount.lifetime { "retained" => "retained", "container" => "temporary", _ => "unverified" },
+            match mount.observation { "present" => "mounted", "missing" => "not mounted", _ => "unconfirmed" },
+            match mount.read_only { .Some(true) => "read-only", .Some(false) => "read-write", .None => "-" },
+            (mount.provenance ?? "-").clone(),
+        ]
+        lines.push(std.text.join(cells, "\t"))
+    }
+    if storage_advice(service.mounts ?? []) is .Some(advice) { lines.push("${service.service}\tmount-note\t$advice") }
+    if json_text(service.home, "state") == "unknown" {
+        let reason = match json_text(service.home, "reason") {
+            "custom-image" => "the service uses a custom image",
+            "no-identity" => "${service.r#type} doesn't declare image users",
+            _ => {
+                let user = json_text(service.home, "user")
+                "${service.r#type} doesn't know where ${if user.is_empty() { "the planned user" } else { user }}'s home is"
+            },
+        }
+        lines.push("${service.service}\thome\tnot kept automatically · ${ui.escape_diagnostic(reason)} · set services.${service.service}.home.path to keep one")
+    }
+    for source in service.log_sources ?? [] {
+        let place = source.path ?? "console/${source.stream ?? ""}"
+        lines.push("${service.service}\tlog-source\t${source.id}\t$place\t${source.strategy}\t${source.availability}")
+    }
+    if service.creds is .Some(creds) { lines.push("${service.service}\tcreds\t${creds_text(creds)}") }
+    lines
+}
+
+fn creds_text(creds: std.json.Value) -> str {
+    let value: Option<std.json.Value> = .Some(creds.clone())
+    if !json_text(value, "engine").is_empty() { return "engine=${json_text(value, "engine")} path=${json_text(value, "path")}" }
+    let text = "user=${json_text(value, "user")} database=${json_text(value, "database")} password=${json_text(value, "password")}"
+    if creds.get_view("rootPassword").is_some() { text.push(" root-password=${json_text(value, "rootPassword")}") }
+    text
+}
+
+fn listener_text(authority: Option<std.json.Value>) -> Option<str> {
+    match json_text(authority, "owner") {
+        "application" => {
+            let names = Vec.new<str>()
+            if authority is .Some(value) && value.get_view("variables") is .Some(variables) {
+                for i in 0..variables.len() { if variables.at_view(i) is .Some(item) { names.push("`${item.as_str() ?? ""}`") } }
+            }
+            .Some("app-owned · sets ${std.text.join(names, ", ")}")
+        },
+        "launcher" => .Some("your command must pass `${json_text(authority, "setting")}`"),
+        "image" => {
+            let file = json_text(authority, "file")
+            .Some("your configuration must set `${json_text(authority, "setting")}`${if file.is_empty() { "" } else { " in $file" }}")
+        },
+        _ => .None,
+    }
+}
+
+fn readiness_text(readiness: ops.Readiness) -> str {
+    match readiness.state {
+        "disabled" => return "disabled",
+        "not-configured" => return "not configured",
+        _ => {},
+    }
+    let user = json_text(readiness.check, "user")
+    let runs_as = if json_text(readiness.check, "target") == "host" { "host, current CLI user" }
+        else if user.is_empty() { "service, image user" } else { "service, user $user" }
+    let source = match readiness.source {
+        "contributed" => "; service default",
+        "healthcheck" => "; from healthcheck",
+        "unknown" => "; source not recorded",
+        _ => "",
+    }
+    "configured, not observed ($runs_as$source)"
+}
+
+fn mount_kind(service: ops.ServiceInfo, mount: ops.ServiceMount) -> str {
+    if mount.lifetime == "retained" && json_text(service.home, "state") == "persisted" && json_text(service.home, "target") == mount.target { return "home" }
+    match mount.r#type {
+        "bind" => if mount.origin == "planned" && json_text(service.app_mount, "target") == mount.target { "app source" } else { "host files" },
+        "volume" => if mount.origin == "planned" { "store" } else { "runtime volume" },
+        "tmpfs" => "memory",
+        _ => "unknown mount",
+    }
+}
+
+fn conjunction(items: Vec<str>) -> str {
+    match items.len() {
+        0 => "",
+        1 => items[0].clone(),
+        2 => "${items[0]} and ${items[1]}",
+        n => "${std.text.join(items.slice(0, n - 1), ", ")}, and ${items[n - 1]}",
+    }
+}
+
+/// Volumes the image made for itself are lost with the container. Say how to
+/// keep them, once per service.
+fn storage_advice(mounts: Vec<ops.ServiceMount>) -> Option<str> {
+    let unmatched = Vec.new<str>()
+    let stale = Vec.new<str>()
+    let typed = false
+    let kept = Vec.new<str>()
+    for mount in mounts {
+        if mount.origin == "planned" && mount.r#type == "volume" && mount.provenance == .Some("service") {
+            typed = true
+            if mount.observation == "present" { kept.push(ui.escape_diagnostic(mount.target)) }
+        }
+        if mount.origin != "runtime" || mount.r#type != "volume" { continue }
+        let planned: Option<str> = .None
+        for other in mounts { if other.origin == "planned" && other.target == mount.target { planned = .Some(other.observation.clone()) } }
+        if planned is .None { unmatched.push(ui.escape_diagnostic(mount.target)) }
+        if planned == .Some("missing") { stale.push(ui.escape_diagnostic(mount.target)) }
+    }
+    let sentences = Vec.new<str>()
+    if !typed && !unmatched.is_empty() {
+        sentences.push("To keep ${conjunction(unmatched)} across container replacement, declare persistent storage for ${if unmatched.len() == 1 { "it" } else { "them" }} under this service's `storage:` in your Landofile (for a service with `from:`, under the service it names). Declaring does not move existing data.")
+    }
+    if !unmatched.is_empty() && !kept.is_empty() {
+        sentences.push("Lando keeps the data in ${conjunction(kept)} when it replaces the container. Anything else in ${conjunction(unmatched)} may be lost.")
+    }
+    if !stale.is_empty() {
+        let one = stale.len() == 1
+        sentences.push("`lando start` recreates this container with the declared ${if one { "mount" } else { "mounts" }} at ${conjunction(stale)} after a plan change; if ${if one { "it remains" } else { "they remain" }} not mounted, run `lando rebuild`. Data in the current ${if one { "volume" } else { "volumes" }} there is not moved.")
+    }
+    if sentences.is_empty() { .None } else { .Some(std.text.join(sentences, " ")) }
+}
+
+fn files_reason_text(reason: str) -> str {
+    match reason {
+        "explicit-engine" => "Selected in global config",
+        "default-engine" => "Selected automatically for this host",
+        "sole-engine" => "Only compatible installed engine",
+        "native-provider" => "Provider has native bind mounts",
+        "global-passthrough" => "Direct mounts selected in global config",
+        "no-compatible-engine" => "No compatible accelerator for this host and provider",
+        "scratch-app" => "Lando mounts project files directly in scratch apps",
+        "absent-app-mount" => "No service mounts the project",
+        "service-opt-out" => "Acceleration disabled for the service",
+        "generated-job" => "Lando binds this generated job's project directly",
+        _ => "Reason not recorded",
+    }
+}
+
+fn policy_lines(policy: ops.FilesPolicy, label: str) -> Vec<str> {
+    let lines = Vec.new<str>()
+    let mode = if policy.reason == "absent-app-mount" { "No project mounts" } else { "Direct mounts" }
+    lines.push("project-files\t$label\t$mode\t${files_reason_text(policy.reason)}")
+    for service in policy.services {
+        if service.mode == "absent" { continue }
+        if service.mode != policy.mode || service.reason != policy.reason {
+            lines.push("project-files\t$label\t${service.service} files\tDirect mounts; ${files_reason_text(service.reason)}")
+        }
+        lines.push("project-files\t$label\t${service.service} exclusions\tDirectory overlays; files are not filtered")
+        if service.host_backed_includes.is_empty() { continue }
+        let shown = Vec.new<str>()
+        for include in service.host_backed_includes { if shown.len() < 3 { shown.push(ui.escape_diagnostic(include.target)) } }
+        let more = service.host_backed_includes.len() - shown.len()
+        lines.push("project-files\t$label\t${service.service} includes\t${std.text.join(shown, ", ")}${if more == 0 { "" } else { " (+$more more)" }}")
+    }
+    lines
+}
+
+fn files_lines(files: ops.ProjectFiles) -> Vec<str> {
+    let lines = Vec.new<str>()
+    if files.applied is .Some(applied) { for line in policy_lines(applied, "applied") { lines.push(line.clone()) } }
+    if files.planned is .Some(planned) && (files.applied.is_none() || files.pending_change) {
+        for line in policy_lines(planned, if files.pending_change { "next start" } else { "planned" }) { lines.push(line.clone()) }
+    }
+    if files.pending_change { lines.push("project-files\tnote\tRun `lando start` to apply the planned change safely.") }
+    lines
+}

@@ -1,169 +1,81 @@
 namespace planner
 
-pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Option<RouteInfo>, local_ca: bool, resolved_at: plan.ResolvedAt) -> std.Result<plan.ServicePlan, Issue> {
-    apply_authored_probes(mut draft)
-    apply_custom_image_intent(mut draft)
-    match validate_data_tree_ownership(draft.clone()) {
+// A daemon that logs to a file reaches `lando logs` through a link to the console,
+// made while the image builds.
+fn redirect_log_files(mut draft: ServiceDraft) {
+    let files: Vec<plan.LogSourceFile> = []
+    for source in draft.log_sources {
+        if source is .File { value } && value.strategy is .Redirect { files.push(value.clone()) }
+    }
+    files.sort_by { a, b => if a.id < b.id { .Less } else if a.id > b.id { .Greater } else { .Equal } }
+    let created: Vec<str> = []
+    for file in files {
+        let parent = file.path[0..file.path.rfind("/") ?? 0].clone()
+        if !created.contains(parent) {
+            created.push(parent.clone())
+            add_build_step(mut draft, BuildStepSpec {
+                id: "lando-log-redirect-mkdir:${file.id}", phase: "build", user: .Some("root"),
+                command: argv_command(["mkdir", "-p", parent.clone()]),
+            })
+        }
+        let console = if file.stream is .Stdout { "/dev/stdout" } else { "/dev/stderr" }
+        add_build_step(mut draft, BuildStepSpec {
+            id: "lando-log-redirect:${file.id}", phase: "build", user: .Some("root"),
+            command: argv_command(["ln", "-sf", console, file.path.clone()]),
+        })
+    }
+}
+
+pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, routes: Vec<plan.RoutePlan>, local_ca: bool, resolved_at: plan.ResolvedAt) -> std.Result<plan.ServicePlan, Issue> {
+    match apply_authored_probes(mut draft) {
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),
     }
-    apply_generated_certificate(ctx.clone(), mut draft, route.clone())
-    apply_service_certificate(ctx.clone(), mut draft, route.clone())
     if ctx.capabilities.host_reachability != "none" {
         env_text(mut draft, "LANDO_HOST_IP", "host.lando.internal")
         add_host_alias(mut draft, "host.lando.internal", "host-gateway")
     }
-    let project = resolve_project_user(draft, ctx.global)
-    let home = resolve_home(ctx.clone(), draft, project.project_user)
-    let mounts = Vec.new<plan.MountPlan>()
-    for mount_raw in draft.config.mounts.clone() {
-        match mount_raw {
-            .Object { keys, values } => {
-                let ks = keys.view_of()
-                let vs = values.view_of()
-                let kind = ""
-                let source = ""
-                let target = ""
-                let read_only = false
-                let create_host_path: Option<bool> = .None
-                for idx in 0..ks.len() {
-                    if ks[idx] == "type" {
-                        if vs[idx] is .Str { value: text } { kind = text.clone() }
-                    } else if ks[idx] == "source" {
-                        if vs[idx] is .Str { value: text } { source = text.clone() }
-                    } else if ks[idx] == "target" {
-                        if vs[idx] is .Str { value: text } { target = text.clone() }
-                    } else if ks[idx] == "readOnly" {
-                        if vs[idx] is .Bool { value: flag } { read_only = flag }
-                    } else if ks[idx] == "createHostPath" {
-                        if vs[idx] is .Bool { value: flag } { create_host_path = .Some(flag) }
-                    }
-                }
-                if kind == "tmpfs" {
-                    mounts.push(.Tmpfs { value: plan.TmpfsMountPlan {
-                        target, read_only, origin: .Some(.Authored),
-                    } })
-                } else if kind == "bind" {
-                    let expanded = if source == "~" { ctx.host.home.clone() }
-                        else if source.starts_with("~/") { "${ctx.host.home}${source[1..]}".clone() }
-                        else { source.clone() }
-                    let relative = !expanded.starts_with("/")
-                    let resolved = if relative {
-                        let rest = if expanded.starts_with("./") { expanded[2..].clone() } else if expanded == "." { "" } else { expanded.clone() }
-                        if rest.is_empty() { ctx.app_root.clone() } else { "${ctx.app_root}/${rest}" }
-                    } else { expanded }
-                    let relative_to: Option<plan.BindMountPlanRelativeTo> = if relative { .Some(.App) } else { .None }
-                    mounts.push(.Bind { value: plan.BindMountPlan {
-                        source: resolved, target, read_only, create_host_path,
-                        realization: .Passthrough, origin: .Some(.Authored),
-                        relative_to,
-                    } })
-                }
-            },
-            _ => {},
+    if draft.config.sqlite is .Some(sqlite) {
+        let path: Vec<str> = ["services", draft.name.clone(), "sqlite"]
+        if draft.database is .Some(_) {
+            return .Err(validation_issue(path, "SQLite cannot coexist with database connections or non-SQL credentials.",
+                "Move sqlite to a separate app service without published credentials."))
         }
-    }
-    let app_mount_target = ""
-    if draft.app_mount is .Some(app) { app_mount_target = app.target.clone() }
-    for volume_raw in draft.config.volumes.clone() {
-        let source = ""
-        let target = ""
-        let read_only = false
-        match volume_raw {
-            .Str { value: spec } => {
-                let parts = spec.split(":")
-                if parts.len() < 2 { continue }
-                source = parts[0].clone()
-                target = parts[1].clone()
-                let mode = if parts.len() > 2 { parts[2].clone() } else { "" }
-                read_only = mode.contains("ro")
-            },
-            .Object { keys, values } => {
-                let ks = keys.view_of()
-                let vs = values.view_of()
-                for idx in 0..ks.len() {
-                    if ks[idx] == "source" {
-                        if vs[idx] is .Str { value: text } { source = text.clone() }
-                    } else if ks[idx] == "target" {
-                        if vs[idx] is .Str { value: text } { target = text.clone() }
-                    } else if ks[idx] == "readOnly" {
-                        if vs[idx] is .Bool { value: flag } { read_only = flag }
-                    }
-                }
-            },
-            _ => continue,
+        if draft.app_mount is .None {
+            return .Err(validation_issue(path, "SQLite requires an app mount on the service.",
+                "Enable an app mount on this service, or move sqlite to a service that mounts the app."))
         }
-        let expanded = if source == "~" { ctx.host.home.clone() }
-            else if source.starts_with("~/") { "${ctx.host.home}${source[1..]}".clone() }
-            else { source.clone() }
-        let relative = !expanded.starts_with("/")
-        let resolved = if relative {
-            let rest = if expanded.starts_with("./") { expanded[2..].clone() } else if expanded == "." { "" } else { expanded.clone() }
-            if rest.is_empty() { ctx.app_root.clone() } else { "${ctx.app_root}/${rest}" }
-        } else { expanded }
-        let relative_to: Option<plan.BindMountPlanRelativeTo> = if relative { .Some(.App) } else { .None }
-        mounts.push(.Bind { value: plan.BindMountPlan {
-            source: resolved, target: target.clone(), read_only,
-            realization: .Passthrough, origin: .Some(.Authored),
-            relative_to,
-        } })
+        draft.database = .Some(.Sqlite { value: plan.SqliteTargetConfig { path: canonical_sqlite_path(sqlite.path) } })
     }
-    if draft.app_mount is .Some(app) {
-        if app.target != app_mount_target { app_mount_target = app.target.clone() }
-        if app.target != "" {
-            mounts.push(.Bind { value: plan.BindMountPlan {
-                source: app.source.clone(), target: app.target.clone(), read_only: app.read_only,
-                realization: .Passthrough, role: .Some(.App),
-                excludes: .Some(app.excludes.clone()), includes: .Some(app.includes.clone()),
-                origin: .Some(.Service), relative_to: .Some(.App),
-            } })
-        }
-    }
-    for mount in draft.mounts.clone() { mounts.push(mount.clone()) }
-    for store in draft.stores.clone() {
-        mounts.push(.Volume { value: plan.VolumeMountPlan {
-            store: store.name.clone(), target: store.target.clone(), read_only: false,
-            initialization: store.initialization.clone(), origin: .Some(store.origin),
-        } })
-    }
-    if draft.app_mount is .Some(app) {
-        for exclude in app.excludes {
-            let target = "/${trim_slashes(app.target)}/${trim_slashes(exclude)}".replace("//", "/")
-            if !has_mount_target(mounts.clone(), target.clone()) {
-                let owner_name = if draft.store_owner.is_empty() { draft.name.clone() } else { draft.store_owner.clone() }
-                let store = shadow_store_name(ctx.data_slug, owner_name, target)
-                let shadow_init: Option<plan.VolumeRootInitialization> = if draft.drop_storage_ownership { .None } else { .Some(shadow_initialization()) }
-                mounts.push(.Volume { value: plan.VolumeMountPlan {
-                    store, target, read_only: false,
-                    initialization: shadow_init, origin: .Some(.Derived),
-                } })
-            }
-        }
-    }
-    if home.mount is .Some(mount) { mounts.push(mount) }
+    let mounts = declared_mounts(ctx, draft)?
+    // An authored mount at the app's path takes the place of the app mount.
+    if !has_app_mount(mounts) { draft.app_mount = .None }
+    let volumes: Vec<str> = []
+    for mount in mounts { if mount is .Volume { .. } { volumes.push(plan.mount_target(mount)) } }
+    draft.data_trees = draft.data_trees.filter { tree => volumes.contains(tree.target) }
+    shadow_excludes(ctx, draft, mut mounts)?
+    let project = resolve_project_user(ctx, draft)?
+    let home = resolve_home(ctx, draft, project.user, mut mounts)?
+    mounts = initialize_volume_roots(draft, project.user, home, own_tmpfs(mounts, project.user))?
     let owner = app_identity_key("owner", ctx.app_root.clone())
     if local_ca {
         mounts.push(bind_mount(
             "${ctx.data_root}/certs/services/${owner}/lando-local-ca.pem",
-            "/etc/lando/certs/lando-local-ca.pem", true, .Some(false), .Derived))
+            LOCAL_CA_TARGET.clone(), true, .Some(false), .Derived))
         if plan_env_get(draft.environment.clone(), "LANDO_LOCAL_CA_CERT") is .None {
-            env_text(mut draft, "LANDO_LOCAL_CA_CERT", "/etc/lando/certs/lando-local-ca.pem")
+            env_text(mut draft, "LANDO_LOCAL_CA_CERT", LOCAL_CA_TARGET.clone())
         }
         if draft.base == "lando" && plan_env_get(draft.environment.clone(), "NODE_EXTRA_CA_CERTS") is .None {
-            env_text(mut draft, "NODE_EXTRA_CA_CERTS", "/etc/lando/certs/lando-local-ca.pem")
+            env_text(mut draft, "NODE_EXTRA_CA_CERTS", LOCAL_CA_TARGET.clone())
         }
     }
     let filled_route_keys = Vec.new<str>()
-    if route is .Some(info) && draft.route_hostname_env_keys.len() > 0 {
+    if ctx.router_enabled && public_hostname(routes, store_owner(draft)) is .Some(hostname) {
         for key in draft.route_hostname_env_keys.clone() {
             if plan_env_get(draft.environment.clone(), key.clone()) is .None {
-                env_text(mut draft, key, info.hostname)
+                env_text(mut draft, key, hostname)
                 filled_route_keys.push(key.clone())
             }
-        }
-    } else if draft.derived_from is .Some(_) && draft.route_hostname_env_keys.len() > 0 {
-        for key in draft.route_hostname_env_keys.clone() {
-            if plan_env_get(draft.environment.clone(), key.clone()) is .Some(_) { filled_route_keys.push(key.clone()) }
         }
     }
     if draft.app_mount is .Some(app) {
@@ -173,18 +85,15 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         env_text(mut draft, "GIT_CONFIG_KEY_${index}", "safe.directory")
         env_text(mut draft, "GIT_CONFIG_VALUE_${index}", app.target.clone())
     }
-    let mounts = apply_mount_initializations(ctx.clone(), draft.clone(), project.project_user.clone(), home.home.clone(), mounts)
     let environment = draft.environment.clone()
-    let steps = Vec.new<BuildStepSpec>()
-    for step in draft.build_steps.clone() { steps.push(step.clone()) }
-    if local_ca && draft.base == "lando" && draft.derived_from is .None {
-        steps.push(feature_build_step_advisory("app", local_ca_trust_command(), draft.name.clone()))
+    if draft.base == "lando" { redirect_log_files(mut draft) }
+    let steps: Vec<BuildStepSpec> = []
+    for i in 0..draft.build_steps.len() + 1 {
+        if local_ca && draft.base == "lando" && draft.clone_of is .None && i == draft.trust_step_index {
+            steps.push(feature_build_step_advisory("app", local_ca_trust_command(), draft.name.clone()))
+        }
+        if i < draft.build_steps.len() { steps.push(draft.build_steps[i].clone()) }
     }
-    for step in authored_build_steps(draft.config.clone(), draft.user.clone()) {
-        if draft.derived_from is .Some(_) && step.phase == "app" { continue }
-        steps.push(step.clone())
-    }
-    for step in draft.late_build_steps.clone() { steps.push(step.clone()) }
     let build_values = Vec.new<std.json.Value>()
     for step in steps.clone() { build_values.push(build_step_value(step)) }
     let data_tree_values = Vec.new<std.json.Value>()
@@ -200,12 +109,15 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
     }
     let feature_ids = Vec.new<str>()
     for feature in draft.features.clone() { feature_ids.push(feature.id.clone()) }
-    let features_value = json_object([
+    let features_value: Vec<(str, std.json.Value)> = [
         ("featureIds", json_str_array(feature_ids)),
         ("dataTrees", json_array(data_tree_values)),
         ("buildSteps", json_array(build_values)),
-    ])
-    extension_set(mut draft, "@lando/core/service-features", features_value)
+    ]
+    // An image never contains php.ini, so that file identifies its mount instead.
+    let build_sources = draft.config_sources.filter { source => source.key != "php" }
+    if !build_sources.is_empty() { features_value.push(("configSources", json_array(build_sources.map { source => config_source_value(source) }))) }
+    extension_set(mut draft, "@lando/core/service-features", json_object(features_value))
     if draft.authored_env_keys.len() > 0 {
         extension_set(mut draft, "@lando/core/environment-settings",
             json_object([("keys", json_str_array(draft.authored_env_keys.clone()))]))
@@ -215,109 +127,19 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
             json_object([("keys", json_str_array(filled_route_keys))]))
     }
     if has_command_supervision(draft) {
+        check_supervised_stop(draft)?
         extension_set(mut draft, "@lando/core/command-supervision", json_str("service-run"))
     }
     let route_refs = Vec.new<plan.RouteRef>()
-    if route is .Some(info) {
-        for index in info.indexes.clone() { route_refs.push(plan.RouteRef { index }) }
-    }
-    let endpoints = Vec.new<plan.EndpointPlan>()
-    for spec in draft.endpoints.clone() { endpoints.push(endpoint_plan(spec)) }
-    let synth_ports = draft.config.endpoints is .None
-    if synth_ports {
-    for port_raw in draft.config.ports.clone() {
-        let host_port = 0u64
-        let container_port = 0u64
-        let entry_protocol = "tcp"
-        match port_raw {
-            .Str { value: spec } => {
-                let parts = spec.split(":")
-                if parts.len() < 2 { continue }
-                host_port = std.num.parse_u64(parts[0].clone()) ?? 0u64
-                container_port = std.num.parse_u64(parts[1].clone()) ?? 0u64
-            },
-            .Object { keys, values } => {
-                let ks = keys.view_of()
-                let vs = values.view_of()
-                for idx in 0..ks.len() {
-                    if ks[idx] == "target" {
-                        match vs[idx] { .Number { value } => container_port = std.num.parse_u64(value.text.clone()) ?? 0u64, _ => {} }
-                    } else if ks[idx] == "published" {
-                        match vs[idx] { .Number { value } => host_port = std.num.parse_u64(value.text.clone()) ?? 0u64, _ => {} }
-                    } else if ks[idx] == "protocol" {
-                        match vs[idx] { .Str { value } => entry_protocol = value.clone(), _ => {} }
-                    }
-                }
-            },
-            _ => continue,
-        }
-        let container = match require_named_port(
-            ["services", draft.name.clone(), "ports"], container_port.to_i64()) {
-            .Ok(value) => value,
-            .Err(issue) => return .Err(issue),
-        }
-        let published = match require_named_port(
-            ["services", draft.name.clone(), "ports"], host_port.to_i64()) {
-            .Ok(value) => value,
-            .Err(issue) => return .Err(issue),
-        }
-        let matched = false
-        for published_for in draft.endpoints.clone() {
-            if published_for.port != container { continue }
-            matched = true
-            let protocol: plan.EndpointPlanPublishedProtocol = if published_for.protocol == "https" { .Https } else if published_for.protocol == "http" { .Http } else if published_for.protocol == "udp" || entry_protocol == "udp" { .Udp } else { .Tcp }
-            let scan: Option<plan.EndpointScan> = if published_for.protocol == "http" || published_for.protocol == "https" {
-                .Some(plan.EndpointScan { path: .Some("/"), ok_codes: .Some([]) })
-            } else { .None }
-            endpoints.push(.Published { value: plan.EndpointPlanPublished {
-                protocol, port: container,
-                publication: plan.EndpointPlanPublishedPublication { host_port: .Some(published) },
-                name: .Some(published_for.name.clone()),
-                primary: if published_for.primary { .Some(.Yes) } else { .None },
-                scan,
-            } })
-        }
-        if !matched {
-            let protocol: plan.EndpointPlanPublishedProtocol = if entry_protocol == "udp" { .Udp } else { .Tcp }
-            endpoints.push(.Published { value: plan.EndpointPlanPublished {
-                protocol, port: container,
-                publication: plan.EndpointPlanPublishedPublication { host_port: .Some(published) },
-                name: .None, primary: .None, scan: .None,
-            } })
-        }
-    }
-    }
+    for i in 0..routes.len() { if routes[i].service == draft.name { route_refs.push(plan.RouteRef { index: i }) } }
+    let endpoints = planned_endpoints(draft)
     let depends_on = Vec.new<plan.DependencyPlan>()
     for edge in draft.config.depends_on.clone() { depends_on.push(dependency_plan(edge)) }
-    for edge in draft.depends_on.clone() { depends_on.push(edge.clone()) }
-    match draft.config.sqlite.clone() {
-        .Some(.Object { keys, values }) => {
-            let ks = keys.view_of()
-            let vs = values.view_of()
-            for idx in 0..ks.len() {
-                if ks[idx] == "path" {
-                    if vs[idx] is .Str { value: raw_path } {
-                        let mut_path = Vec.new<str>()
-                        for part in raw_path.split("/") {
-                            if part.is_empty() || part == "." { continue }
-                            mut_path.push(part.clone())
-                        }
-                        let path = std.text.join(mut_path, "/")
-                        if !path.is_empty() {
-                            draft.database = .Some(.Sqlite { value: plan.SqliteTargetConfig { path } })
-                        }
-                    }
-                }
-            }
-        },
-        _ => {},
-    }
+    for edge in draft.depends_on { depends_on.push(edge.clone()) }
     let planned_port = draft.planned_port
     let source = if ctx.source.is_empty() { "${ctx.app_root}/.lando.yml".clone() } else { ctx.source.clone() }
     let metadata = plan.PlanMetadata { resolved_at, source, runtime: .V4 }
-    let scanner_enabled = match draft.config.scanner { .Some(.Bool { value: false }) => false, _ => true }
-    let scanner = plan.ScanPlan { enabled: scanner_enabled, path: "/", ok_codes: [], retries: 2, timeout_ms: 20000 }
-    let init: Option<bool> = if draft.init { .Some(true) } else { .None }
+    plan.order_mounts(mut mounts)
     .Ok(plan.ServicePlan {
         name: draft.name.clone(),
         r#type: draft.plan_type.clone(),
@@ -326,19 +148,17 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         artifact: draft.artifact.clone(),
         command: draft.command.clone(),
         entrypoint: draft.entrypoint.clone(),
-        init,
+        init: draft.init,
+        pull_policy: pull_policy(draft)?,
         environment,
         user: draft.user.clone(),
-        process_user: match draft.user.clone() {
-            .Some(user) => .User { value: plan.ServiceProcessUserUser { user } },
-            .None => .Image { value: plan.ServiceProcessUserImage {} },
-        },
-        project_user: project.project_user.clone(),
+        process_user: process_user(draft, project.user),
+        project_user: project.user.clone(),
         project_user_explanation: project.explanation.clone(),
-        home: .Some(home.home.clone()),
+        home: .Some(home),
         working_directory: draft.working_directory.clone(),
         document_root: draft.document_root.clone(),
-        mounts: order_mounts(mounts),
+        mounts,
         endpoints,
         planned_port,
         routes: route_refs,
@@ -349,7 +169,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         listener_authority: draft.listener_authority.clone(),
         data_version: draft.data_version.clone(),
         key_value_endpoint: draft.key_value_endpoint.clone(),
-        scanner: .Some(scanner),
+        scanner: .Some(scan_plan(draft.config.scanner)),
         host_aliases: draft.host_aliases.clone(),
         metadata,
         provenance: draft.provenance.clone(),
@@ -357,5 +177,6 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         database: draft.database.clone(),
         certs: draft.certs.clone(),
         log_sources: if draft.log_sources.len() > 0 { .Some(draft.log_sources.clone()) } else { .None },
+        dotenv: draft.dotenv.clone(),
     })
 }

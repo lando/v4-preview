@@ -1,0 +1,69 @@
+namespace router
+
+priv fn gpg_socket(name: str) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("gpgconf")
+    cmd.args = ["--list-dirs", name.clone()]
+    cmd.timeout_ns = 5_000_000_000
+    let result = std.sys.Process.run(cmd) ?? return .None
+    .Some(result.stdout.trim())
+}
+
+priv fn known_hosts(home: str) -> Option<overlays.KnownHosts> needs { std.sys.Fs } {
+    let path = std.path.join(home, ".ssh/known_hosts")
+    let stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) ?? return .None
+    if !(stat.kind is .File) { return .None }
+    .Some(overlays.KnownHosts { path, identity: "${stat.dev}:${stat.inode}" })
+}
+
+priv fn explicit_ssh(path: str) needs { std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll }
+    fails { overlays.Error } {
+    let missing = overlays.Error.Unavailable { feature: .Ssh, reason: "socket-missing" }
+    let link = std.os.lstat_bytes(path) ?? fail missing
+    let stat = std.os.stat_bytes(path) ?? fail missing
+    if !is_socket(stat) { fail .Unavailable { feature: .Ssh, reason: "socket-not-socket" } }
+    if std.os.current_euid() is .Some(uid) && (std.sys.stat_uid(link) != uid || std.sys.stat_uid(stat) != uid) {
+        fail .Unavailable { feature: .Ssh, reason: "socket-owner-mismatch" }
+    }
+    if !ssh_answers(path) { fail missing }
+}
+
+priv fn host_ssh(explicit: Option<str>, home: str) -> str
+    needs { std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll }
+    fails { overlays.Error } {
+    if explicit is .Some(path) {
+        explicit_ssh(path)?
+        return path.clone()
+    }
+    let dangling = false
+    if std.sys.Env.var("SSH_AUTH_SOCK") is .Some(env) && !env.trim().is_empty() {
+        let path = env.trim()
+        if ssh_answers(path) { return path }
+        if (try std.os.lstat_bytes(path)) is .Ok(stat) {
+            dangling = (std.sys.stat_mode(stat) & 0xf000) == 0xa000 && (try std.os.stat_bytes(path)).is_err()
+        }
+    }
+    let password = match platform.host() {
+        .Darwin => std.path.join(home, "Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"),
+        .Linux | .Wsl => std.path.join(home, ".1password/agent.sock"),
+        .Win32 => fail .Unavailable { feature: .Ssh, reason: "named-pipe-unavailable" },
+    }
+    if ssh_answers(password) { return password }
+    if gpg_socket("agent-ssh-socket") is .Some(gpg) && !gpg.is_empty() && ssh_answers(gpg) { return gpg }
+    if std.sys.Env.var("XDG_RUNTIME_DIR") is .Some(root) && !root.trim().is_empty() {
+        let yubikey = std.path.join(root.trim(), "yubikey-agent/yubikey-agent.sock")
+        if ssh_answers(yubikey) { return yubikey }
+    }
+    fail .Unavailable { feature: .Ssh, reason: if dangling { "env-socket-dangling" } else { "host-agent-not-found" } }
+}
+
+priv fn host_gpg(explicit: Option<str>) -> str
+    needs { std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll }
+    fails { overlays.Error } {
+    let path = match explicit {
+        .Some(value) => value.clone(),
+        .None => gpg_socket("agent-extra-socket") ?? fail .Unavailable { feature: .Gpg, reason: "gpg-missing" },
+    }
+    if path.is_empty() { fail .Unavailable { feature: .Gpg, reason: "host-agent-not-found" } }
+    restricted_gpg(path)?
+    path
+}

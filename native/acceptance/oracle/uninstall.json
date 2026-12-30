@@ -1,0 +1,268 @@
+{
+  "shared": {
+    "plan": {
+      "steps": "- running Lando apps and provider resources: skipped (destructive) — Lando apps. Preserved by --keep-data; rerun with --purge to check for running apps.\n- managed provider machines: skipped (destructive) — Lando-managed provider machines. Preserved by --keep-data because the managed machine contains app volumes; --purge removes it.\n- managed runtime service: skipped (destructive) — <H>/.local/share/lando/runtime. Preserved by --keep-data so running Lando apps retain runtime connectivity.\n- managed provider runtime: skipped (destructive) — <H>/.local/share/lando/providers/provider-lando. Preserved by --keep-data to retain machine ownership state and the runtime bundle.\n- Mutagen binary: skipped (destructive) — <H>/.local/share/lando/bin/mutagen. Preserved by --keep-data so accelerated file-sync sessions can reconnect.\n- Mutagen agents: skipped (destructive) — <H>/.local/share/lando/bin/mutagen-agents. Preserved by --keep-data so accelerated file-sync sessions can reconnect.\n<delegate>- local CA trust: skipped (non-destructive) — <H>/.local/share/mkcert. No local CA in <H>/.local/share/mkcert.\n- socket proxy helper: skipped (destructive) — /etc/systemd/system/lando-proxy-http.socket, /etc/systemd/system/lando-proxy-http.service, /etc/systemd/system/lando-proxy-https.socket, /etc/systemd/system/lando-proxy-https.service, /etc/polkit-1/rules.d/10-lando-proxy.rules. Preserved by --keep-data; rerun with --purge to remove this host-maintained resource.\n- global app state: skipped (destructive) — <H>/.local/share/lando/global. Preserved by --keep-data; rerun with --purge to remove this state.\n- caches: skipped (destructive) — <H>/.cache/lando. Preserved by --keep-data; rerun with --purge to remove this state.\n- host-proxy sessions: skipped (non-destructive) — <H>/.local/share/lando/run. Preserved by --keep-data so running Lando apps retain runtime connectivity.\n- shell entries: skipped (non-destructive) — <H>/.profile. No shell profile with a Lando shellenv block is present.\n- global Git ignore rules: skipped (non-destructive) — <H>/.config/git/ignore. No Lando Git ignore block is present.\n- user config root: skipped (destructive) — <H>/.config/lando. Preserved by --keep-data; rerun with --purge to remove this state.\n- user data root: skipped (destructive) — <H>/.local/share/lando. Preserved by --keep-data; rerun with --purge to remove this state.\n- user cache root: skipped (destructive) — <H>/.cache/lando. Preserved by --keep-data; rerun with --purge to remove this state.\n",
+      "delegate": "- cgroups delegation drop-in: manual remediation (non-destructive) — /etc/systemd/system/user@.service.d/delegate.conf. This system-wide drop-in is not recorded as owned by this installation. If no other installation or program needs it, run `sudo rm -- /etc/systemd/system/user@.service.d/delegate.conf` and then `sudo systemctl daemon-reload`.\n"
+    },
+    "execution": {
+      "steps": "- running Lando apps and provider resources: skipped [skipped] (destructive) — Lando apps. Preserved by --keep-data; rerun with --purge to check for running apps.\n- managed provider machines: skipped [skipped] (destructive) — Lando-managed provider machines. Preserved by --keep-data because the managed machine contains app volumes; --purge removes it.\n- managed runtime service: skipped [skipped] (destructive) — <H>/.local/share/lando/runtime. Preserved by --keep-data so running Lando apps retain runtime connectivity.\n- managed provider runtime: skipped [skipped] (destructive) — <H>/.local/share/lando/providers/provider-lando. Preserved by --keep-data to retain machine ownership state and the runtime bundle.\n- Mutagen binary: skipped [skipped] (destructive) — <H>/.local/share/lando/bin/mutagen. Preserved by --keep-data so accelerated file-sync sessions can reconnect.\n- Mutagen agents: skipped [skipped] (destructive) — <H>/.local/share/lando/bin/mutagen-agents. Preserved by --keep-data so accelerated file-sync sessions can reconnect.\n<delegate>- local CA trust: skipped [skipped] (non-destructive) — <H>/.local/share/mkcert. No local CA in <H>/.local/share/mkcert.\n- socket proxy helper: skipped [skipped] (destructive) — /etc/systemd/system/lando-proxy-http.socket, /etc/systemd/system/lando-proxy-http.service, /etc/systemd/system/lando-proxy-https.socket, /etc/systemd/system/lando-proxy-https.service, /etc/polkit-1/rules.d/10-lando-proxy.rules. Preserved by --keep-data; rerun with --purge to remove this host-maintained resource.\n- global app state: skipped [skipped] (destructive) — <H>/.local/share/lando/global. Preserved by --keep-data; rerun with --purge to remove this state.\n- caches: skipped [skipped] (destructive) — <H>/.cache/lando. Preserved by --keep-data; rerun with --purge to remove this state.\n- host-proxy sessions: skipped [skipped] (non-destructive) — <H>/.local/share/lando/run. Preserved by --keep-data so running Lando apps retain runtime connectivity.\n- shell entries: skipped [skipped] (non-destructive) — <H>/.profile. No shell profile with a Lando shellenv block is present.\n- global Git ignore rules: skipped [skipped] (non-destructive) — <H>/.config/git/ignore. No Lando Git ignore block is present.\n- user config root: skipped [skipped] (destructive) — <H>/.config/lando. Preserved by --keep-data; rerun with --purge to remove this state.\n- user data root: skipped [skipped] (destructive) — <H>/.local/share/lando. Preserved by --keep-data; rerun with --purge to remove this state.\n- user cache root: skipped [skipped] (destructive) — <H>/.cache/lando. Preserved by --keep-data; rerun with --purge to remove this state.\n",
+      "delegate": "- cgroups delegation drop-in: manual remediation [manual] (non-destructive) — /etc/systemd/system/user@.service.d/delegate.conf. This system-wide drop-in is not recorded as owned by this installation. If no other installation or program needs it, run `sudo rm -- /etc/systemd/system/user@.service.d/delegate.conf` and then `sudo systemctl daemon-reload`.\n"
+    },
+    "json": {
+      "steps": "{\"outcome\":\"skipped\",\"detail\":\"Preserved by --keep-data; rerun with --purge to check for running apps.\",\"id\":\"running-apps\",\"label\":\"running Lando apps and provider resources\",\"target\":\"Lando apps\",\"destructive\":true,\"status\":\"skipped\"},{\"outcome\":\"skipped\",\"detail\":\"Preserved by --keep-data because the managed machine contains app volumes; --purge removes it.\",\"id\":\"managed-provider-machines\",\"label\":\"managed provider machines\",\"target\":\"Lando-managed provider machines\",\"destructive\":true,\"status\":\"skipped\"},{\"outcome\":\"skipped\",\"detail\":\"Preserved by --keep-data so running Lando apps retain runtime connectivity.\",\"id\":\"runtime-service\",\"label\":\"managed runtime service\",\"target\":\"<H>/.local/share/lando/runtime\",\"destructive\":true,\"status\":\"skipped\"},{\"outcome\":\"skipped\",\"detail\":\"Preserved by --keep-data to retain machine ownership state and the runtime bundle.\",\"id\":\"managed-provider-runtime\",\"label\":\"managed provider runtime\",\"target\":\"<H>/.local/share/lando/providers/provider-lando\",\"destructive\":true,\"status\":\"skipped\"},{\"outcome\":\"skipped\",\"detail\":\"Preserved by --keep-data so accelerated file-sync sessions can reconnect.\",\"id\":\"mutagen-binary\",\"label\":\"Mutagen binary\",\"target\":\"<H>/.local/share/lando/bin/mutagen\",\"destructive\":true,\"status\":\"skipped\"},{\"outcome\":\"skipped\",\"detail\":\"Preserved by --keep-data so accelerated file-sync sessions can reconnect.\",\"id\":\"mutagen-agents\",\"label\":\"Mutagen agents\",\"target\":\"<H>/.local/share/lando/bin/mutagen-agents\",\"destructive\":true,\"status\":\"skipped\"},<delegate>{\"outcome\":\"skipped\",\"detail\":\"No local CA in <H>/.local/share/mkcert.\",\"id\":\"local-ca:trust\",\"label\":\"local CA trust\",\"target\":\"<H>/.local/share/mkcert\",\"destructive\":false,\"status\":\"skipped\"},{\"outcome\":\"skipped\",\"detail\":\"Preserved by --keep-data; rerun with --purge to remove this host-maintained resource.\",\"id\":\"socket-proxy-helper:socket-proxy-helper\",\"label\":\"socket proxy helper\",\"target\":\"/etc/systemd/system/lando-proxy-http.socket, /etc/systemd/system/lando-proxy-http.service, /etc/systemd/system/lando-proxy-https.socket, /etc/systemd/system/lando-proxy-https.service, /etc/polkit-1/rules.d/10-lando-proxy.rules\",\"destructive\":true,\"status\":\"skipped\"},{\"outcome\":\"skipped\",\"detail\":\"Preserved by --keep-data; rerun with --purge to remove this state.\",\"id\":\"global-app-state\",\"label\":\"global app state\",\"target\":\"<H>/.local/share/lando/global\",\"destructive\":true,\"status\":\"skipped\"},{\"outcome\":\"skipped\",\"detail\":\"Preserved by --keep-data; rerun with --purge to remove this state.\",\"id\":\"caches\",\"label\":\"caches\",\"target\":\"<H>/.cache/lando\",\"destructive\":true,\"status\":\"skipped\"},{\"outcome\":\"skipped\",\"detail\":\"Preserved by --keep-data so running Lando apps retain runtime connectivity.\",\"id\":\"host-proxy-sessions\",\"label\":\"host-proxy sessions\",\"target\":\"<H>/.local/share/lando/run\",\"destructive\":false,\"status\":\"skipped\"},{\"outcome\":\"skipped\",\"detail\":\"No shell profile with a Lando shellenv block is present.\",\"id\":\"shell-entries\",\"label\":\"shell entries\",\"target\":\"<H>/.profile\",\"destructive\":false,\"status\":\"skipped\"},{\"outcome\":\"skipped\",\"detail\":\"No Lando Git ignore block is present.\",\"id\":\"git-global-ignore\",\"label\":\"global Git ignore rules\",\"target\":\"<H>/.config/git/ignore\",\"destructive\":false,\"status\":\"skipped\"},{\"outcome\":\"skipped\",\"detail\":\"Preserved by --keep-data; rerun with --purge to remove this state.\",\"id\":\"user-conf-root\",\"label\":\"user config root\",\"target\":\"<H>/.config/lando\",\"destructive\":true,\"status\":\"skipped\"},{\"outcome\":\"skipped\",\"detail\":\"Preserved by --keep-data; rerun with --purge to remove this state.\",\"id\":\"user-data-root\",\"label\":\"user data root\",\"target\":\"<H>/.local/share/lando\",\"destructive\":true,\"status\":\"skipped\"},{\"outcome\":\"skipped\",\"detail\":\"Preserved by --keep-data; rerun with --purge to remove this state.\",\"id\":\"user-cache-root\",\"label\":\"user cache root\",\"target\":\"<H>/.cache/lando\",\"destructive\":true,\"status\":\"skipped\"},",
+      "delegate": "{\"outcome\":\"manual\",\"detail\":\"This system-wide drop-in is not recorded as owned by this installation. If no other installation or program needs it, run `sudo rm -- /etc/systemd/system/user@.service.d/delegate.conf` and then `sudo systemctl daemon-reload`.\",\"id\":\"provider-lando:delegate-cgroups\",\"label\":\"cgroups delegation drop-in\",\"target\":\"/etc/systemd/system/user@.service.d/delegate.conf\",\"destructive\":false,\"status\":\"manual\"},"
+    }
+  },
+  "cases": {
+    "norecord": [
+      [
+        0,
+        "uninstall plan (dry-run)\nmode: keep-data\n<steps>- installed binary: skipped (destructive) — <H>/.local/share/lando/install/record.json. no-record: Lando 4 has no install record. Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory. No executable is owned without <H>/.local/share/lando/install/record.json.\n- install record: skipped (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nNo changes were made.\n",
+        [],
+        []
+      ],
+      [
+        1,
+        "uninstall refused: destructive execution requires --yes\nuninstall plan\n<steps>- installed binary: skipped (destructive) — <H>/.local/share/lando/install/record.json. no-record: Lando 4 has no install record. Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory. No executable is owned without <H>/.local/share/lando/install/record.json.\n- install record: skipped (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nRerun `lando uninstall --keep-data --yes` after reviewing this plan.\n",
+        [],
+        []
+      ],
+      [
+        0,
+        "uninstall complete\nmode: keep-data\n<steps>- installed binary: skipped [skipped] (destructive) — <H>/.local/share/lando/install/record.json. no-record: Lando 4 has no install record. Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory. No executable is owned without <H>/.local/share/lando/install/record.json.\n- install record: skipped [skipped] (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nremoved allowed Lando-owned uninstall targets.\n",
+        [],
+        []
+      ],
+      [
+        0,
+        "{\"apiVersion\":\"v4\",\"command\":\"meta:uninstall\",\"ok\":true,\"result\":{\"dryRun\":false,\"refused\":false,\"mode\":\"keep-data\",\"failed\":false,\"steps\":[<steps>{\"outcome\":\"skipped\",\"detail\":\"no-record: Lando 4 has no install record. Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory. No executable is owned without <H>/.local/share/lando/install/record.json.\",\"id\":\"installed-binary\",\"label\":\"installed binary\",\"target\":\"<H>/.local/share/lando/install/record.json\",\"destructive\":true,\"status\":\"skipped\"},{\"outcome\":\"skipped\",\"detail\":\"Remove the install record after executable cleanup.\",\"id\":\"install-record\",\"label\":\"install record\",\"target\":\"<H>/.local/share/lando/install/record.json\",\"destructive\":true,\"status\":\"skipped\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+        [],
+        []
+      ]
+    ],
+    "ok": [
+      [
+        0,
+        "uninstall plan (dry-run)\nmode: keep-data\n<steps>- installed binary: owned by Lando (destructive) — <H>/.local/share/lando/bin/lando. The install record <H>/.local/share/lando/install/record.json proves ownership of this Lando 4 executable.\n- install record: owned by Lando (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nNo changes were made.\n",
+        [],
+        []
+      ],
+      [
+        1,
+        "uninstall refused: destructive execution requires --yes\nuninstall plan\n<steps>- installed binary: owned by Lando (destructive) — <H>/.local/share/lando/bin/lando. The install record <H>/.local/share/lando/install/record.json proves ownership of this Lando 4 executable.\n- install record: owned by Lando (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nRerun `lando uninstall --keep-data --yes` after reviewing this plan.\n",
+        [],
+        []
+      ],
+      [
+        0,
+        "uninstall complete\nmode: keep-data\n<steps>- installed binary: owned by Lando [completed] (destructive) — <H>/.local/share/lando/bin/lando. The install record <H>/.local/share/lando/install/record.json proves ownership of this Lando 4 executable.\n- install record: owned by Lando [completed] (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nremoved allowed Lando-owned uninstall targets.\n",
+        [
+          ".local/share/lando/bin/lando",
+          ".local/share/lando/install/record.json"
+        ],
+        []
+      ],
+      [
+        0,
+        "{\"apiVersion\":\"v4\",\"command\":\"meta:uninstall\",\"ok\":true,\"result\":{\"dryRun\":false,\"refused\":false,\"mode\":\"keep-data\",\"failed\":false,\"steps\":[<steps>{\"outcome\":\"completed\",\"detail\":\"The install record <H>/.local/share/lando/install/record.json proves ownership of this Lando 4 executable.\",\"id\":\"installed-binary\",\"label\":\"installed binary\",\"target\":\"<H>/.local/share/lando/bin/lando\",\"destructive\":true,\"status\":\"owned\"},{\"outcome\":\"completed\",\"detail\":\"Remove the install record after executable cleanup.\",\"id\":\"install-record\",\"label\":\"install record\",\"target\":\"<H>/.local/share/lando/install/record.json\",\"destructive\":true,\"status\":\"owned\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+        [
+          ".local/share/lando/bin/lando",
+          ".local/share/lando/install/record.json"
+        ],
+        []
+      ]
+    ],
+    "edited": [
+      [
+        0,
+        "uninstall plan (dry-run)\nmode: keep-data\n<steps>- installed binary: user-owned (destructive) — <H>/.local/share/lando/bin/lando. size-mismatch: <H>/.local/share/lando/bin/lando does not match the recorded size. Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory.\n- install record: owned by Lando (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nNo changes were made.\n",
+        [],
+        []
+      ],
+      [
+        1,
+        "uninstall refused: destructive execution requires --yes\nuninstall plan\n<steps>- installed binary: user-owned (destructive) — <H>/.local/share/lando/bin/lando. size-mismatch: <H>/.local/share/lando/bin/lando does not match the recorded size. Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory.\n- install record: owned by Lando (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nRerun `lando uninstall --keep-data --yes` after reviewing this plan.\n",
+        [],
+        []
+      ],
+      [
+        1,
+        "uninstall incomplete\nmode: keep-data\n<steps>- installed binary: user-owned [manual] (destructive) — <H>/.local/share/lando/bin/lando. size-mismatch: <H>/.local/share/lando/bin/lando does not match the recorded size. Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory.\n- install record: owned by Lando [manual] (destructive) — <H>/.local/share/lando/install/record.json. Preserve the install record so you can retry uninstall.\nPartial failure report: <H>/.local/share/lando/uninstall/report.json. Rerun the same uninstall command after remediation.\n",
+        [],
+        [
+          ".local/share/lando/uninstall",
+          ".local/share/lando/uninstall/report.json"
+        ]
+      ],
+      [
+        1,
+        "{\"apiVersion\":\"v4\",\"command\":\"meta:uninstall\",\"ok\":false,\"result\":{\"dryRun\":false,\"refused\":false,\"mode\":\"keep-data\",\"failed\":true,\"reportPath\":\"<H>/.local/share/lando/uninstall/report.json\",\"steps\":[<steps>{\"outcome\":\"manual\",\"detail\":\"size-mismatch: <H>/.local/share/lando/bin/lando does not match the recorded size. Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory.\",\"id\":\"installed-binary\",\"label\":\"installed binary\",\"target\":\"<H>/.local/share/lando/bin/lando\",\"destructive\":true,\"status\":\"user-owned\"},{\"outcome\":\"manual\",\"detail\":\"Preserve the install record so you can retry uninstall.\",\"id\":\"install-record\",\"label\":\"install record\",\"target\":\"<H>/.local/share/lando/install/record.json\",\"destructive\":true,\"status\":\"owned\"}]},\"error\":{\"_tag\":\"LandoCommandError\",\"message\":\"Command meta:uninstall completed unsuccessfully (exit 1).\",\"remediation\":\"Inspect the command output, correct the reported problem, then retry.\",\"commandId\":\"meta:uninstall\",\"exitCode\":1},\"warnings\":[],\"deprecations\":[]}\n",
+        [],
+        [
+          ".local/share/lando/uninstall",
+          ".local/share/lando/uninstall/report.json"
+        ]
+      ]
+    ],
+    "symlink": [
+      [
+        0,
+        "uninstall plan (dry-run)\nmode: keep-data\n<steps>- installed binary: user-owned (destructive) — <H>/.local/share/lando/bin/lando. not-regular-file: <H>/.local/share/lando/bin/lando is not a regular file. Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory.\n- install record: owned by Lando (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nNo changes were made.\n",
+        [],
+        []
+      ],
+      [
+        1,
+        "uninstall refused: destructive execution requires --yes\nuninstall plan\n<steps>- installed binary: user-owned (destructive) — <H>/.local/share/lando/bin/lando. not-regular-file: <H>/.local/share/lando/bin/lando is not a regular file. Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory.\n- install record: owned by Lando (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nRerun `lando uninstall --keep-data --yes` after reviewing this plan.\n",
+        [],
+        []
+      ],
+      [
+        1,
+        "uninstall incomplete\nmode: keep-data\n<steps>- installed binary: user-owned [manual] (destructive) — <H>/.local/share/lando/bin/lando. not-regular-file: <H>/.local/share/lando/bin/lando is not a regular file. Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory.\n- install record: owned by Lando [manual] (destructive) — <H>/.local/share/lando/install/record.json. Preserve the install record so you can retry uninstall.\nPartial failure report: <H>/.local/share/lando/uninstall/report.json. Rerun the same uninstall command after remediation.\n",
+        [],
+        [
+          ".local/share/lando/uninstall",
+          ".local/share/lando/uninstall/report.json"
+        ]
+      ],
+      [
+        1,
+        "{\"apiVersion\":\"v4\",\"command\":\"meta:uninstall\",\"ok\":false,\"result\":{\"dryRun\":false,\"refused\":false,\"mode\":\"keep-data\",\"failed\":true,\"reportPath\":\"<H>/.local/share/lando/uninstall/report.json\",\"steps\":[<steps>{\"outcome\":\"manual\",\"detail\":\"not-regular-file: <H>/.local/share/lando/bin/lando is not a regular file. Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory.\",\"id\":\"installed-binary\",\"label\":\"installed binary\",\"target\":\"<H>/.local/share/lando/bin/lando\",\"destructive\":true,\"status\":\"user-owned\"},{\"outcome\":\"manual\",\"detail\":\"Preserve the install record so you can retry uninstall.\",\"id\":\"install-record\",\"label\":\"install record\",\"target\":\"<H>/.local/share/lando/install/record.json\",\"destructive\":true,\"status\":\"owned\"}]},\"error\":{\"_tag\":\"LandoCommandError\",\"message\":\"Command meta:uninstall completed unsuccessfully (exit 1).\",\"remediation\":\"Inspect the command output, correct the reported problem, then retry.\",\"commandId\":\"meta:uninstall\",\"exitCode\":1},\"warnings\":[],\"deprecations\":[]}\n",
+        [],
+        [
+          ".local/share/lando/uninstall",
+          ".local/share/lando/uninstall/report.json"
+        ]
+      ]
+    ],
+    "gone": [
+      [
+        0,
+        "uninstall plan (dry-run)\nmode: keep-data\n<steps>- installed binary: skipped (destructive) — <H>/.local/share/lando/bin/lando. The recorded executable <H>/.local/share/lando/bin/lando is already absent.\n- install record: owned by Lando (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nNo changes were made.\n",
+        [],
+        []
+      ],
+      [
+        1,
+        "uninstall refused: destructive execution requires --yes\nuninstall plan\n<steps>- installed binary: skipped (destructive) — <H>/.local/share/lando/bin/lando. The recorded executable <H>/.local/share/lando/bin/lando is already absent.\n- install record: owned by Lando (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nRerun `lando uninstall --keep-data --yes` after reviewing this plan.\n",
+        [],
+        []
+      ],
+      [
+        0,
+        "uninstall complete\nmode: keep-data\n<steps>- installed binary: skipped [skipped] (destructive) — <H>/.local/share/lando/bin/lando. The recorded executable <H>/.local/share/lando/bin/lando is already absent.\n- install record: owned by Lando [completed] (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nremoved allowed Lando-owned uninstall targets.\n",
+        [
+          ".local/share/lando/install/record.json"
+        ],
+        []
+      ],
+      [
+        0,
+        "{\"apiVersion\":\"v4\",\"command\":\"meta:uninstall\",\"ok\":true,\"result\":{\"dryRun\":false,\"refused\":false,\"mode\":\"keep-data\",\"failed\":false,\"steps\":[<steps>{\"outcome\":\"skipped\",\"detail\":\"The recorded executable <H>/.local/share/lando/bin/lando is already absent.\",\"id\":\"installed-binary\",\"label\":\"installed binary\",\"target\":\"<H>/.local/share/lando/bin/lando\",\"destructive\":true,\"status\":\"skipped\"},{\"outcome\":\"completed\",\"detail\":\"Remove the install record after executable cleanup.\",\"id\":\"install-record\",\"label\":\"install record\",\"target\":\"<H>/.local/share/lando/install/record.json\",\"destructive\":true,\"status\":\"owned\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+        [
+          ".local/share/lando/install/record.json"
+        ],
+        []
+      ]
+    ],
+    "outside": [
+      [
+        0,
+        "uninstall plan (dry-run)\nmode: keep-data\n<steps>- installed binary: owned by Lando (destructive) — <H>/usr/bin/lando. The install record <H>/.local/share/lando/install/record.json proves ownership of this Lando 4 executable.\n- install record: owned by Lando (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nNo changes were made.\n",
+        [],
+        []
+      ],
+      [
+        1,
+        "uninstall refused: destructive execution requires --yes\nuninstall plan\n<steps>- installed binary: owned by Lando (destructive) — <H>/usr/bin/lando. The install record <H>/.local/share/lando/install/record.json proves ownership of this Lando 4 executable.\n- install record: owned by Lando (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nRerun `lando uninstall --keep-data --yes` after reviewing this plan.\n",
+        [],
+        []
+      ],
+      [
+        0,
+        "uninstall complete\nmode: keep-data\n<steps>- installed binary: owned by Lando [completed] (destructive) — <H>/usr/bin/lando. The install record <H>/.local/share/lando/install/record.json proves ownership of this Lando 4 executable.\n- install record: owned by Lando [completed] (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nremoved allowed Lando-owned uninstall targets.\n",
+        [
+          ".local/share/lando/install/record.json",
+          "usr/bin/lando"
+        ],
+        []
+      ],
+      [
+        0,
+        "{\"apiVersion\":\"v4\",\"command\":\"meta:uninstall\",\"ok\":true,\"result\":{\"dryRun\":false,\"refused\":false,\"mode\":\"keep-data\",\"failed\":false,\"steps\":[<steps>{\"outcome\":\"completed\",\"detail\":\"The install record <H>/.local/share/lando/install/record.json proves ownership of this Lando 4 executable.\",\"id\":\"installed-binary\",\"label\":\"installed binary\",\"target\":\"<H>/usr/bin/lando\",\"destructive\":true,\"status\":\"owned\"},{\"outcome\":\"completed\",\"detail\":\"Remove the install record after executable cleanup.\",\"id\":\"install-record\",\"label\":\"install record\",\"target\":\"<H>/.local/share/lando/install/record.json\",\"destructive\":true,\"status\":\"owned\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+        [
+          ".local/share/lando/install/record.json",
+          "usr/bin/lando"
+        ],
+        []
+      ]
+    ],
+    "traverse": [
+      [
+        0,
+        "uninstall plan (dry-run)\nmode: keep-data\n<steps>- installed binary: owned by Lando (destructive) — <H>/.local/share/lando/bin/../bin/lando. The install record <H>/.local/share/lando/install/record.json proves ownership of this Lando 4 executable.\n- install record: owned by Lando (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nNo changes were made.\n",
+        [],
+        []
+      ],
+      [
+        1,
+        "uninstall refused: destructive execution requires --yes\nuninstall plan\n<steps>- installed binary: owned by Lando (destructive) — <H>/.local/share/lando/bin/../bin/lando. The install record <H>/.local/share/lando/install/record.json proves ownership of this Lando 4 executable.\n- install record: owned by Lando (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nRerun `lando uninstall --keep-data --yes` after reviewing this plan.\n",
+        [],
+        []
+      ],
+      [
+        0,
+        "uninstall complete\nmode: keep-data\n<steps>- installed binary: owned by Lando [completed] (destructive) — <H>/.local/share/lando/bin/../bin/lando. The install record <H>/.local/share/lando/install/record.json proves ownership of this Lando 4 executable.\n- install record: owned by Lando [completed] (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nremoved allowed Lando-owned uninstall targets.\n",
+        [
+          ".local/share/lando/bin/lando",
+          ".local/share/lando/install/record.json"
+        ],
+        []
+      ],
+      [
+        0,
+        "{\"apiVersion\":\"v4\",\"command\":\"meta:uninstall\",\"ok\":true,\"result\":{\"dryRun\":false,\"refused\":false,\"mode\":\"keep-data\",\"failed\":false,\"steps\":[<steps>{\"outcome\":\"completed\",\"detail\":\"The install record <H>/.local/share/lando/install/record.json proves ownership of this Lando 4 executable.\",\"id\":\"installed-binary\",\"label\":\"installed binary\",\"target\":\"<H>/.local/share/lando/bin/../bin/lando\",\"destructive\":true,\"status\":\"owned\"},{\"outcome\":\"completed\",\"detail\":\"Remove the install record after executable cleanup.\",\"id\":\"install-record\",\"label\":\"install record\",\"target\":\"<H>/.local/share/lando/install/record.json\",\"destructive\":true,\"status\":\"owned\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+        [
+          ".local/share/lando/bin/lando",
+          ".local/share/lando/install/record.json"
+        ],
+        []
+      ]
+    ],
+    "hardlink": "ok",
+    "badjson": [
+      [
+        0,
+        "uninstall plan (dry-run)\nmode: keep-data\n<steps>- installed binary: manual remediation (destructive) — <H>/.local/share/lando/install/record.json. record-invalid: Install record is not valid JSON. Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory. The install record must be repaired.\n- install record: owned by Lando (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nNo changes were made.\n",
+        [],
+        []
+      ],
+      [
+        1,
+        "uninstall refused: destructive execution requires --yes\nuninstall plan\n<steps>- installed binary: manual remediation (destructive) — <H>/.local/share/lando/install/record.json. record-invalid: Install record is not valid JSON. Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory. The install record must be repaired.\n- install record: owned by Lando (destructive) — <H>/.local/share/lando/install/record.json. Remove the install record after executable cleanup.\nRerun `lando uninstall --keep-data --yes` after reviewing this plan.\n",
+        [],
+        []
+      ],
+      [
+        1,
+        "uninstall incomplete\nmode: keep-data\n<steps>- installed binary: manual remediation [manual] (destructive) — <H>/.local/share/lando/install/record.json. record-invalid: Install record is not valid JSON. Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory. The install record must be repaired.\n- install record: owned by Lando [manual] (destructive) — <H>/.local/share/lando/install/record.json. Preserve the install record so you can retry uninstall.\nPartial failure report: <H>/.local/share/lando/uninstall/report.json. Rerun the same uninstall command after remediation.\n",
+        [],
+        [
+          ".local/share/lando/uninstall",
+          ".local/share/lando/uninstall/report.json"
+        ]
+      ],
+      [
+        1,
+        "{\"apiVersion\":\"v4\",\"command\":\"meta:uninstall\",\"ok\":false,\"result\":{\"dryRun\":false,\"refused\":false,\"mode\":\"keep-data\",\"failed\":true,\"reportPath\":\"<H>/.local/share/lando/uninstall/report.json\",\"steps\":[<steps>{\"outcome\":\"manual\",\"detail\":\"record-invalid: Install record is not valid JSON. Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory. The install record must be repaired.\",\"id\":\"installed-binary\",\"label\":\"installed binary\",\"target\":\"<H>/.local/share/lando/install/record.json\",\"destructive\":true,\"status\":\"manual\"},{\"outcome\":\"manual\",\"detail\":\"Preserve the install record so you can retry uninstall.\",\"id\":\"install-record\",\"label\":\"install record\",\"target\":\"<H>/.local/share/lando/install/record.json\",\"destructive\":true,\"status\":\"owned\"}]},\"error\":{\"_tag\":\"LandoCommandError\",\"message\":\"Command meta:uninstall completed unsuccessfully (exit 1).\",\"remediation\":\"Inspect the command output, correct the reported problem, then retry.\",\"commandId\":\"meta:uninstall\",\"exitCode\":1},\"warnings\":[],\"deprecations\":[]}\n",
+        [],
+        [
+          ".local/share/lando/uninstall",
+          ".local/share/lando/uninstall/report.json"
+        ]
+      ]
+    ],
+    "worldwrite": "ok"
+  }
+}

@@ -1,183 +1,66 @@
 namespace planner
 
 const LOCALSTACK_IMAGE: str = "localstack/localstack:4.14.0"
-const LOCALSTACK_PORT: u64 = 4566
-const LOCALSTACK_DNS_PORT: u64 = 53
-const LOCALSTACK_DATA_TARGET: str = "/var/lib/localstack"
-const LOCALSTACK_FEATURE_ID: str = "service-lando.localstack"
 
-struct LocalstackListener {
-    gateway_listen: str,
-    binds: Vec<u64>,
+fn gateway_issue(draft: ServiceDraft, message: str, suggestion: str) -> Issue { env_key_issue(draft.name, "GATEWAY_LISTEN", message, suggestion) }
+
+fn localstack_dns_port(draft: ServiceDraft) -> std.Result<u64, Issue> {
+    let .Some(raw) = draft.config.environment.lookup("DNS_PORT") else { return .Ok(53) }
+    let .Some(port) = parse_port_text(.Some(raw)) else {
+        return .Err(env_key_issue(draft.name, "DNS_PORT", "DNS_PORT requires a literal TCP port number from 1 to 65535.",
+            "Set DNS_PORT to a single integer from 1 to 65535, or omit it to use 53."))
+    }
+    .Ok(port)
 }
 
-fn localstack_dns_port(config: ServiceConfig, name: str) -> std.Result<u64, Issue> {
-    match config.environment.lookup("DNS_PORT") {
-        .None => .Ok(LOCALSTACK_DNS_PORT),
-        .Some(.Str { value }) => match tool_parse_port_text(value.clone()) {
-            .Some(port) => .Ok(port),
-            .None => .Err(tool_env_issue(name, "DNS_PORT",
-                "DNS_PORT requires a literal TCP port number from 1 to 65535.",
-                "Set DNS_PORT to a single integer from 1 to 65535, or omit it to use 53.")),
-        },
-        .Some(_) => .Err(tool_env_issue(name, "DNS_PORT",
-            "DNS_PORT requires a literal TCP port number from 1 to 65535.",
-            "Set DNS_PORT to a single integer from 1 to 65535, or omit it to use 53.")),
-    }
-}
-
-fn localstack_listeners(config: ServiceConfig, name: str, planned: plan.Port) -> std.Result<LocalstackListener, Issue> {
-    let dns_port = match localstack_dns_port(config.clone(), name.clone()) {
-        .Ok(value) => value,
-        .Err(issue) => return .Err(issue),
-    }
-    let dns_disabled = match config.environment.lookup("DNS_ADDRESS") {
-        .Some(.Str { value }) => value == "0",
-        _ => false,
-    }
-    if !dns_disabled && port_number(planned) == dns_port {
-        return .Err(tool_field_issue(name, "port",
-            "LocalStack listens on port ${port_number(planned)}, which LocalStack reserves for its DNS server.",
-            "Set port: to another TCP port number."))
-    }
-    let gateway_listen = match config.environment.lookup("GATEWAY_LISTEN") {
-        .Some(.Str { value }) => value.clone(),
-        .None => "0.0.0.0:${port_number(planned)}".clone(),
-        .Some(_) => return .Err(tool_env_issue(name, "GATEWAY_LISTEN",
-            "GATEWAY_LISTEN requires literal text with a wildcard bind address and a TCP port from 1 to 65535.",
-            "Use :port, 0.0.0.0:port, or [::]:port for app-network reachability, or manage the listener explicitly with a Compose service.")),
-    }
-    let binds = Vec.new<u64>()
-    for entry in gateway_listen.clone().split(",") {
-        let trimmed = entry.trim()
-        match tool_parse_bind_port(trimmed) {
-            .Some(port) => binds.push(port),
-            .None => return .Err(tool_env_issue(name, "GATEWAY_LISTEN",
-                "GATEWAY_LISTEN requires literal text with a wildcard bind address and a TCP port from 1 to 65535.",
-                "Use :port, 0.0.0.0:port, or [::]:port for app-network reachability, or manage the listener explicitly with a Compose service.")),
+// The ports the gateway listens on. One of them is the planned port and none is the DNS server's.
+fn localstack_gateway_ports(draft: ServiceDraft, planned: u64) -> std.Result<Vec<u64>, Issue> {
+    let dns_port = localstack_dns_port(draft)?
+    let reserved: Vec<(u64, str)> = if draft.config.environment.lookup("DNS_ADDRESS") == .Some(json_str("0")) { [] } else { [(dns_port, "DNS server")] }
+    refuse(assert_port_reservation(draft.name, planned, "LocalStack", reserved))?
+    let .Some(raw) = draft.config.environment.lookup("GATEWAY_LISTEN") else { return .Ok([planned]) }
+    let ports: Vec<u64> = []
+    for entry in (raw_string(raw) ?? "").split(",") {
+        let .Some((_, port)) = parse_wildcard_bind(json_str(entry.trim())) else {
+            return .Err(gateway_issue(draft, "GATEWAY_LISTEN requires literal text with a wildcard bind address and a TCP port from 1 to 65535.",
+                "Use :port, 0.0.0.0:port, or [::]:port for app-network reachability, or manage the listener explicitly with a Compose service."))
         }
-    }
-    for i in 0..binds.len() {
-        for j in 0..binds.len() {
-            if i != j && binds[i] == binds[j] {
-                return .Err(tool_env_issue(name, "GATEWAY_LISTEN",
-                    "GATEWAY_LISTEN contains duplicate or conflicting listener ports.",
-                    "Use one wildcard bind per TCP port in GATEWAY_LISTEN."))
-            }
+        if ports.contains(port) {
+            return .Err(gateway_issue(draft, "GATEWAY_LISTEN contains duplicate or conflicting listener ports.", "Use one wildcard bind per TCP port in GATEWAY_LISTEN."))
         }
-    }
-    let planned_count = 0u64
-    for port in binds.clone() {
-        if port == port_number(planned) { planned_count += 1 }
-    }
-    if planned_count != 1 {
-        return .Err(tool_env_issue(name, "GATEWAY_LISTEN",
-            "GATEWAY_LISTEN must contain exactly one listener on the planned port ${port_number(planned)}.",
-            "Add 0.0.0.0:${port_number(planned)} to GATEWAY_LISTEN or set port: to one of its listener ports."))
-    }
-    if !dns_disabled {
-        for port in binds.clone() {
-            if port == dns_port {
-                return .Err(tool_env_issue(name, "GATEWAY_LISTEN",
-                    "LocalStack listens on port ${port}, which LocalStack reserves for its DNS server.",
-                    "Choose another gateway port, move DNS_PORT, or set DNS_ADDRESS to 0 to disable the DNS server."))
-            }
+        if !reserved.is_empty() && port == dns_port {
+            return .Err(gateway_issue(draft, "LocalStack listens on port ${port}, which LocalStack reserves for its DNS server.",
+                "Choose another gateway port, move DNS_PORT, or set DNS_ADDRESS to 0 to disable the DNS server."))
         }
+        ports.push(port)
     }
-    .Ok(LocalstackListener { gateway_listen, binds })
+    if !ports.contains(planned) {
+        return .Err(gateway_issue(draft, "GATEWAY_LISTEN must contain exactly one listener on the planned port ${planned}.",
+            "Add 0.0.0.0:${planned} to GATEWAY_LISTEN or set port: to one of its listener ports."))
+    }
+    .Ok(ports)
 }
 
 fn apply_localstack_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
-    let planned = match draft.planned_port { .Some(port) => port, .None => return }
-    let listener = match localstack_listeners(draft.config.clone(), draft.name.clone(), planned) {
-        .Ok(value) => value,
-        .Err(_) => return,
-    }
-    let image = draft.config.image.clone() ?? LOCALSTACK_IMAGE
-    draft.artifact = .Some(ref_artifact(image))
-    env_text(mut draft, "GATEWAY_LISTEN", listener.gateway_listen)
-    env_set(mut draft, "PERSISTENCE", tool_env_value(draft.config.clone(), "PERSISTENCE", "1"))
-    add_store(mut draft, StoreSpec {
-        name: service_store_name(ctx.data_slug.clone(), draft.name.clone(), "localstack-data"),
-        target: LOCALSTACK_DATA_TARGET.clone(), scope: .Service, kind: .Data, origin: .Service,
-    })
-    draft.healthcheck = .Some(tool_command_healthcheck([
-        "sh", "-c", "curl -sf http://localhost:${port_number(planned)}/_localstack/health".clone(),
-    ], 30.0))
-    if draft.authored_command is .Some(command) { draft.command = .Some(command.clone()) }
-    if draft.authored_entrypoint is .Some(entrypoint) { draft.entrypoint = .Some(entrypoint.clone()) }
-    if draft.config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
-    if draft.config.user is .Some(user) { draft.user = .Some(user.clone()) }
+    let port = draft_port_number(draft, 4566)
+    env_default(mut draft, "GATEWAY_LISTEN", "0.0.0.0:${port}")
+    env_default(mut draft, "PERSISTENCE", "1")
+    add_service_volume(mut draft, ctx.data_slug, "localstack-data", "/var/lib/localstack")
+    draft.healthcheck = .Some(command_healthcheck(["sh", "-c", "curl -sf http://localhost:${port}/_localstack/health"], 30.0, 10.0, 5.0, 5))
+    apply_tool_process(mut draft, LOCALSTACK_IMAGE)
 }
 
-fn localstack_claims() -> Vec<str> { tools_common_claims() }
-
-fn localstack_types() -> Vec<TypeDef> {
-    let homes = Map.new<str, str>()
-    homes.insert("root", "/root")
-    let defs = Vec.new<TypeDef>()
-    defs.push(TypeDef {
-        id: "localstack", family: "localstack", base: "lando",
-        default_port: .Some(LOCALSTACK_PORT),
-        image_identity: ImageIdentity { default_user: "root", homes },
-    })
-    defs
-}
-
-fn localstack_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
-    let reference = service_reference(draft.config.clone())
-    if reference != "localstack" {
-        return .Err(Issue {
-            tag: "Unsupported", path: ["services", draft.name.clone(), "type"],
-            message: "Unsupported LocalStack service type ${reference}.".clone(),
-            remediation: "Use type: localstack.",
-        })
+fn resolve_localstack(_ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let port = resolve_tool(mut draft, 4566)?
+    add_http_endpoint(mut draft, port)
+    for other in localstack_gateway_ports(draft, port_number(port))? {
+        if other != port_number(port) { add_endpoint(mut draft, EndpointSpec { protocol: "http", port: port_value(other), name: "gateway-${other}", primary: false }) }
     }
-    match tool_reject_extra_args(draft.name.clone(), "localstack", draft.config.clone(),
-        "This service starts from the image default and is configured through LocalStack environment. Put flags in command:, or remove extraArgs.") {
-        .Ok(_) => {},
-        .Err(issue) => return .Err(issue),
-    }
-    let raw = draft.config.port ?? LOCALSTACK_PORT
-    let planned = match require_port(draft.name.clone(), raw.to_i64()) {
-        .Ok(value) => value,
-        .Err(issue) => return .Err(issue),
-    }
-    let listener = match localstack_listeners(draft.config.clone(), draft.name.clone(), planned) {
-        .Ok(value) => value,
-        .Err(issue) => return .Err(issue),
-    }
-    draft.plan_type = "localstack"
-    draft.service_type_id = "localstack"
-    draft.base = "lando"
-    draft.planned_port = .Some(planned)
-    let homes = Map.new<str, str>()
-    homes.insert("root", "/root")
-    draft.image_identity = ImageIdentity { default_user: "root", homes }
-    draft.custom_image = tool_custom_image(draft.config.clone(), LOCALSTACK_IMAGE.clone())
-    tool_disable_app_mount(mut draft)
-    add_endpoint(mut draft, EndpointSpec {
-        protocol: "http", port: planned, name: draft.name.clone(), primary: true,
-    })
-    for port in listener.binds.clone() {
-        if port == port_number(planned) { continue }
-        let parsed = match require_named_port(["services", draft.name.clone(), "environment", "GATEWAY_LISTEN"], port.to_i64()) {
-            .Ok(value) => value,
-            .Err(_) => continue,
-        }
-        add_endpoint(mut draft, EndpointSpec {
-            protocol: "http", port: parsed, name: "gateway-${port}".clone(), primary: false,
-        })
-    }
-    add_tooling_task(mut draft, ToolingTaskSpec {
-        name: "awslocal", cmd_string: .Some("awslocal"), description: "", wrapper: true,
-    })
-    prepare_authored_process(port_number(planned), mut draft)
-    draft.features.push(feature_spec(LOCALSTACK_FEATURE_ID.clone(), 600, apply_localstack_feature))
-    let _ = ctx
+    add_tooling_task(mut draft, ToolingTaskSpec { name: "awslocal", cmd_string: .Some("awslocal"), description: "", wrapper: true })
+    draft.features.push(feature_spec("service-lando.localstack", 600, apply_localstack_feature))
     .Ok(())
 }
 
-pub fn localstack_family() -> Family {
-    Family { id: "localstack", types: localstack_types, claims: localstack_claims, resolve: localstack_family_resolve }
-}
+fn localstack_claims() -> Vec<str> { [] }
+
+pub fn localstack_family() -> Family { Family { id: "localstack", base: "lando", claims: localstack_claims, resolve: resolve_localstack } }

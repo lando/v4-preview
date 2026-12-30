@@ -1,0 +1,161 @@
+namespace router_driver
+
+fn json_get(value: std.json.Value, key: str) -> Option<std.json.Value> {
+    let found = try { value.get(key)? } catch { std.NotFound { .. } => return Option.None }
+    Option.Some(found)
+}
+
+fn json_str(value: std.json.Value, key: str) -> Option<str> {
+    match json_get(value, key) {
+        .Some(found) => match found {
+            .Str { value } => Option.Some(value),
+            _ => Option.None,
+        },
+        .None => Option.None,
+    }
+}
+
+fn write_out(text: str) -> bool needs { std.sys.Stdio } {
+    match try std.sys.Stdio.write_out(text) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+fn publish_plan(global_root: str, caroot: str, text: str) -> u8
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost } {
+    let envelope = match try std.json.Value.parse(text) {
+        .Ok(v) => v,
+        .Err(_) => return 1,
+    }
+    let plan_text = match json_get(envelope.clone(), "plan") {
+        .Some(inner) => inner.encode(),
+        .None => envelope.encode(),
+    }
+    let app = match try plan.decode(plan_text) {
+        .Ok(v) => v,
+        .Err(_) => return 1,
+    }
+    let owner = router.route_owner_from_plan(app.clone())
+    let paths = router.route_paths(global_root)
+    match router.apply_routes(paths, Option.Some(caroot.clone()), app.routes, owner) {
+        .Ok(served) => {
+            let _ = write_out("{\"ok\":true,\"app\":${std.json.encode(served.app)},\"routes\":${served.applied_routes.len()},\"generation\":${std.json.encode(served.generation)}}\n")
+            0
+        },
+        .Err(e) => {
+            let tag = match e {
+                router.RouteError.Acceptance { classification } => classification.clone(),
+                router.RouteError.Io { message } => message.clone(),
+                router.RouteError.Certificate { message, remediation: _ } => message.clone(),
+                router.RouteError.RootUnavailable { message, remediation: _ } => message.clone(),
+                router.RouteError.UncoverableHttps { hostnames } => hostnames.clone(),
+                router.RouteError.UnattributableRouteFile { app } => app.clone(),
+                router.RouteError.InvalidBackendRoot { app } => app.clone(),
+            }
+            let _ = write_out("{\"ok\":false,\"error\":${std.json.encode(tag)}}\n")
+            1
+        },
+    }
+}
+
+fn withdraw_plan(global_root: str, text: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio, std.os.Libc, state.StateHost } {
+    let envelope = match try std.json.Value.parse(text) {
+        .Ok(v) => v,
+        .Err(_) => return 1,
+    }
+    let plan_text = match json_get(envelope.clone(), "plan") {
+        .Some(inner) => inner.encode(),
+        .None => envelope.encode(),
+    }
+    let app = match try plan.decode(plan_text) {
+        .Ok(v) => v,
+        .Err(_) => return 1,
+    }
+    match router.withdraw_routes(router.route_paths(global_root), router.route_owner_from_plan(app)) {
+        .Ok(_) => { let _ = write_out("{\"ok\":true,\"withdrawn\":true}\n"); 0 },
+        .Err(_) => 1,
+    }
+}
+
+/// Renders a route plan envelope with the native router:
+/// `{"plan": <AppPlan>, "tlsFiles": {...}, "backendRoot": "...", "generation": "..."}`
+/// or an oracle plan file whose `plan` member is an AppPlan.
+/// `publish GLOBAL_ROOT CAROOT PLAN.json` applies routes through TraefikProof.
+/// `withdraw GLOBAL_ROOT PLAN.json` removes that owner's routes.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.is_empty() { return 2 }
+    if router.worker_command(args) {
+        provide { std.sys.Host, std.os.Libc } { return router.run_worker(args) }
+    }
+    if args[0] == "overlay" || args[0] == "start-workers" || args[0] == "stop-workers" || args[0] == "retire-workers" {
+        provide { std.sys.Host, std.os.Libc, state.StateHost } { return overlay_case(args[0]) }
+    }
+    if args[0] == "publish" {
+        if args.len() < 4 { return 2 }
+        let text = match router.read_text_optional(args[3].clone()) {
+            .Ok(Option.Some(v)) => v,
+            .Ok(Option.None) => return 1,
+            .Err(_) => return 1,
+        }
+        provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, router.TraefikProof, state.StateHost } {
+            return publish_plan(args[1].clone(), args[2].clone(), text)
+        }
+    }
+    if args[0] == "withdraw" {
+        if args.len() < 3 { return 2 }
+        let text = match router.read_text_optional(args[2].clone()) {
+            .Ok(Option.Some(v)) => v,
+            .Ok(Option.None) => return 1,
+            .Err(_) => return 1,
+        }
+        provide { std.sys.Host, std.os.Libc, state.StateHost } {
+            return withdraw_plan(args[1].clone(), text)
+        }
+    }
+    let text = match router.read_text_optional(args[0].clone()) {
+        .Ok(Option.Some(v)) => v,
+        .Ok(Option.None) => return 1,
+        .Err(_) => return 1,
+    }
+    let envelope = match try std.json.Value.parse(text) {
+        .Ok(v) => v,
+        .Err(_) => return 1,
+    }
+    let plan_text = match json_get(envelope.clone(), "plan") {
+        .Some(inner) => inner.encode(),
+        .None => envelope.encode(),
+    }
+    let app = match try plan.decode(plan_text) {
+        .Ok(v) => v,
+        .Err(e) => {
+            let _ = write_out("{\"ok\":false,\"error\":${std.json.encode(e.path)}}\n")
+            return 1
+        },
+    }
+    let outer = match json_get(envelope.clone(), "plan") { .Some(_) => envelope, .None => std.json.Value.Null }
+    let tls: Option<router.TlsFiles> = match json_get(outer.clone(), "tlsFiles") {
+        .Some(files) => match json_str(files.clone(), "certFile") {
+            .Some(cert) => match json_str(files, "keyFile") {
+                .Some(key) => Option.Some(router.TlsFiles { cert_file: cert, key_file: key }),
+                .None => return 2,
+            },
+            .None => return 2,
+        },
+        .None => Option.None,
+    }
+    let backend_root = json_str(outer.clone(), "backendRoot")
+    let generation = json_str(outer, "generation")
+    let owner = match app.identity {
+        .Some(identity) => router.Owner { id: app.id.clone(), owner_key: identity.owner_key.clone() },
+        .None => router.Owner { id: app.id.clone(), owner_key: router.sha256_hex("owner\u{0}${app.root}") },
+    }
+    let backend = router.plan_backend_transports(app.routes.clone(), owner.clone(), backend_root)
+    let config = router.render_traefik_dynamic_config(app.routes, owner, tls, Option.Some(backend))
+    let out = match generation {
+        .Some(g) => "${config}# lando-certificate-generation: ${g}\n",
+        .None => config,
+    }
+    if write_out(out) { 0 } else { 1 }
+}

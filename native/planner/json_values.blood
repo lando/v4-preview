@@ -36,12 +36,6 @@ pub fn json_object(fields: Vec<(str, std.json.Value)>) -> std.json.Value {
     std.json.ObjectBuilder.finish(builder)
 }
 
-pub fn json_u64_array(values: Vec<u64>) -> std.json.Value {
-    let items = Vec.new<std.json.Value>()
-    for value in values { items.push(json_u64(value)) }
-    json_array(items)
-}
-
 pub fn env_value_to_json(value: plan.EnvironmentValue) -> std.json.Value {
     match value {
         .String { value } => json_str(value),

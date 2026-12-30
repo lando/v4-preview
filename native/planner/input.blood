@@ -1,7 +1,41 @@
 namespace planner
 
-// Standalone build has no strict decoder. Only the linked package replaces
-// this refusal with the pure sibling config adapter in input.blood.in.
+// Single canonical YAML layer supplied in memory. No path lookup, file,
+// environment, or secret capabilities are needed. Suppress input-derived
+// diagnostics at this boundary.
 priv fn strictProjection(content: str) -> str fails { Issue } {
-    fail unsupported("document", "Link the strict config decoder before validating YAML.")
+    let doc = config.document()
+    let projection = try {
+        let authored = config.parse(mut doc, ".lando.yml", "canonical", content)?
+        let decoded = config.decode(mut doc, authored)?
+        config.json(doc, decoded, false)
+    } catch {
+        config.Diagnostic { tag, .. } => fail Issue {
+            tag, path: ["document"], message: "Cannot validate the supplied document.",
+            remediation: "Check the canonical YAML and supported fields.",
+        },
+    }
+    projection
+}
+
+test "linked canonical decode preserves declaration and rebuild order" {
+    let state = fromStrict("name: demo\nservices:\n  ui:\n    type: phpmyadmin\n  db:\n    type: mysql\n")?
+    assert std.text.join(state.targets(.Info, [])?, ",") == "ui,db"
+    assert std.text.join(state.targets(.Rebuild, ["ui"])?, ",") == "db,ui"
+}
+
+test "linked bare Node facts are scoped to the current graph" {
+    let yaml = "name: demo\nservices:\n  web:\n    type: node\n    depends_on: [db]\n  db:\n    type: postgres\n"
+    let project = NodeProject {
+        packageManagerAbsent: true, yarnRcAbsent: true,
+        facts: NodeFacts {
+            nvmrc: Observation { present: true, value: "v24.1.2" },
+            engine: Observation { present: true, value: ">=22 <26" },
+        },
+    }
+    let state = fromStrictWithNode(yaml, project)?
+    assert std.text.join(state.targets(.Rebuild, ["web"])?, ",") == "db,web"
+    let result = try fromStrict(yaml)
+    let .Err(issue) = result else { assert false; return }
+    assert issue.tag == "Unsupported"
 }

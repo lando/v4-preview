@@ -6,13 +6,14 @@ import { dirname, join } from "node:path";
 import { NODE_PACKAGE_CACHE_PRELOAD_SOURCE } from "../../plugins/service-lando/src/services/node-package-cache.ts";
 import { landoErrorPageBytes } from "../../plugins/service-lando/src/services/http-errors.ts";
 import { adminerPlugin } from "../../plugins/service-lando/src/services/_adminer-plugin.ts";
-import { MSMTP_PINS } from "../../plugins/service-lando/src/services/php-msmtp.ts";
 import {
-  PHP_DB_CLIENT_DEFAULTS,
-  PHP_DB_CLIENT_VERSIONS,
-} from "../../plugins/service-lando/src/services/php-db-client.ts";
-import { phpDbClientBuildStepsForSources } from "../../plugins/service-lando/src/services/php-db-client-sources.ts";
+  MSMTP_SUPPORTED_FAMILIES,
+  msmtpBuildKeyInput,
+  msmtpBuildStepCommand,
+  msmtpPinFor,
+} from "../../plugins/service-lando/src/services/php-msmtp.ts";
 import { phpXhprofCollector, phpXhprofIni } from "../../plugins/service-lando/src/services/_xhprof-collector.ts";
+import { isScheduleZoneName } from "../../plugins/schedule/src/jobs.ts";
 import { phpXhprofTooling } from "../../plugins/service-lando/src/services/php-xhprof.ts";
 import { serviceTypes } from "../../plugins/service-lando/src/index.ts";
 import { CORE_SERVICE_ENV_KEYS } from "../../sdk/src/schema/generated/core-service-env.ts";
@@ -97,6 +98,33 @@ function dataTables() {
       value = UNVERSIONED_DEFAULTS[id] ?? UNVERSIONED_DEFAULTS[type.id];
     }
     if (value !== undefined) outLines.push(`        ${raw(id)} => .Some(${raw(value)}),`);
+  }
+  outLines.push("        _ => .None,", "    }", "}");
+  return outLines;
+}
+
+// Image facts of every bundled service type: published artifacts, and the accounts inside them.
+function catalogTables() {
+  const outLines = ["", "pub fn catalog_type(id: str) -> Option<CatalogType> {", "    match id {"];
+  for (const [id, type] of serviceTypes) {
+    const { artifacts = {}, identity, versions } = type;
+    const fields = [];
+    if (versions !== undefined) fields.push("versioned: true");
+    const images = Object.entries(artifacts).map(([version, image]) => `(${raw(version)}, ${raw(image)})`);
+    if (images.length > 0) fields.push(`artifacts: [${images.join(", ")}]`);
+    if (identity !== undefined) {
+      const homes = Object.entries(identity.homes).map(([user, home]) => `(${raw(user)}, ${raw(home)})`);
+      const parts = [`default_user: ${raw(identity.defaultUser)}`, `homes: [${homes.join(", ")}]`];
+      if (identity.preparedHomes !== undefined) parts.push(`prepared_homes: ${vecStr(identity.preparedHomes)}`);
+      if (identity.projectUser !== undefined) {
+        const { name, uid, gid } = identity.projectUser;
+        parts.push(`project_user: .Some(plan.ServiceProjectUser { name: ${raw(name)}, uid: ${uid}, gid: ${gid} })`);
+      }
+      const launcher = identity.projectUserDefault?.launcherImage;
+      if (launcher !== undefined) parts.push(`launcher_image: .Some(${raw(launcher)})`);
+      fields.push(`identity: .Some(ImageIdentity { ${parts.join(", ")} })`);
+    }
+    outLines.push(`        ${raw(id)} => .Some(CatalogType { ${fields.join(", ")} }),`);
   }
   outLines.push("        _ => .None,", "    }", "}");
   return outLines;
@@ -189,54 +217,31 @@ function dataVersionFunctions() {
   return outLines;
 }
 
-
-const msmtpFamilies = Object.keys(MSMTP_PINS.families);
-const msmtpRows = msmtpFamilies.map((family) => {
-  const pin = { family, ...MSMTP_PINS.families[family] };
-  return `        ${JSON.stringify(family)} => ${raw(JSON.stringify(pin))},`;
+const msmtpRows = MSMTP_SUPPORTED_FAMILIES.map((family) => {
+  const pin = msmtpPinFor(family);
+  const command = msmtpBuildStepCommand(pin, { host: "{{HOST}}", port: "{{PORT}}" });
+  return `        ${JSON.stringify(family)} => .Some((${raw(command)}, ${raw(JSON.stringify(msmtpBuildKeyInput(pin)))})),`;
 });
-const msmtpFn = `pub fn msmtp_pin(family: str) -> std.json.Value {
-    let text = match family {
+const msmtpFn = `// The build command that installs msmtp, and what identifies the package it installs.
+fn msmtp_step(family: str) -> Option<(str, str)> {
+    match family {
 ${msmtpRows.join("\n")}
-        _ => "null",
+        _ => .None,
     }
-    std.json.Value.parse(text) catch { std.json.Bad { .. } => .Null }
 }`;
 
-
-const dbClientFamilies = ["mariadb", "mongodb", "mysql", "postgres"];
-const dbClientRows = [];
-for (const family of dbClientFamilies) {
-  const versions = PHP_DB_CLIENT_VERSIONS[family];
-  dbClientRows.push(`        ${JSON.stringify(family)} => match version {`);
-  for (const version of versions) {
-    const step = phpDbClientBuildStepsForSources([{ family, version }])[0];
-    dbClientRows.push(`            ${JSON.stringify(version)} => ${raw(JSON.stringify(step))},`);
-  }
-  dbClientRows.push("            _ => \"null\",");
-  dbClientRows.push("        },");
+const xhprofTask = phpXhprofTooling("", "on", { via: "apache", port: 80, webroot: "" }).xhprof;
+const xhprofFns = `fn php_xhprof_collector(start: str) -> str {
+    if start == "on" { ${raw(phpXhprofCollector("on"))} } else { ${raw(phpXhprofCollector("off"))} }
 }
-const phpDbClientFn = `pub fn php_db_client_step_json(family: str, version: str) -> std.json.Value {
-    let text = match family {
-${dbClientRows.join("\n")}
-        _ => "null",
-    }
-    std.json.Value.parse(text) catch { std.json.Bad { .. } => .Null }
-}`;
 
+fn php_xhprof_ini() -> str { ${raw(phpXhprofIni)} }
 
-const xhprofOn = phpXhprofTooling("PLACEHOLDER_SERVICE", "on", { via: "apache", port: 80, webroot: "PLACEHOLDER_WEBROOT" }).xhprof;
-const xhprofToolingScript = xhprofOn.cmd[2];
-const xhprofStatusScript = xhprofOn.cmd[4];
-const xhprofFns = `pub fn php_xhprof_collector_on() -> str { ${raw(phpXhprofCollector("on"))} }
+fn php_xhprof_script() -> str { ${raw(xhprofTask.cmd[2])} }
 
-pub fn php_xhprof_collector_off() -> str { ${raw(phpXhprofCollector("off"))} }
+fn php_xhprof_status_script() -> str { ${raw(xhprofTask.cmd[4])} }`;
 
-pub fn php_xhprof_ini() -> str { ${raw(phpXhprofIni)} }
-
-pub fn php_xhprof_tooling_script() -> str { ${raw(xhprofToolingScript)} }
-
-pub fn php_xhprof_status_script() -> str { ${raw(xhprofStatusScript)} }`;
+const zones = [...new Set(["UTC", ...Intl.supportedValuesOf("timeZone")])].filter(isScheduleZoneName).sort();
 
 const lines = [
   "namespace planner",
@@ -249,9 +254,10 @@ const lines = [
   "",
   msmtpFn,
   "",
-  phpDbClientFn,
-  "",
   xhprofFns,
+  "",
+  "// Every name has a space on both sides.",
+  `fn time_zones() -> str { ${raw(` ${zones.join(" ")} `)} }`,
   "",
   "pub fn error_page(status: str) -> str {",
   "    match status {",
@@ -267,6 +273,7 @@ const lines = [
   "}",
   "",
   ...dataTables(),
+  ...catalogTables(),
   ...dataVersionFunctions(),
   "",
 ];
@@ -275,6 +282,7 @@ if (process.argv.includes("--write")) {
   writeFileSync(out, content);
   console.log(`wrote ${out}`);
   await Bun.spawnSync(["bun", join(here, "generate_php_data.mjs"), "--write"], { stdout: "inherit" });
+  await Bun.spawnSync(["bun", join(here, "generate_lang_data.mjs"), "--write"], { stdout: "inherit" });
 } else {
   const current = readFileSync(out, "utf8");
   if (current !== content) {
@@ -283,4 +291,6 @@ if (process.argv.includes("--write")) {
   }
   const php = Bun.spawnSync(["bun", join(here, "generate_php_data.mjs")], { stdout: "inherit", stderr: "inherit" });
   if (php.exitCode !== 0) process.exit(php.exitCode ?? 1);
+  const lang = Bun.spawnSync(["bun", join(here, "generate_lang_data.mjs")], { stdout: "inherit", stderr: "inherit" });
+  if (lang.exitCode !== 0) process.exit(lang.exitCode ?? 1);
 }

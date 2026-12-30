@@ -111,21 +111,22 @@ pub fn storage_store_name(slug: str, service: str, target: str) -> str {
     "${service_container_name(slug, service)}--storage--${label}-${sha256_hex(target)[0..8]}"
 }
 
+// Named volumes share one namespace per app.
+pub fn app_store_name(slug: str, source: str) -> str { "lando-${slug}_${canonical_or_hashed(source)}" }
+
 pub fn cache_store_name(key: str) -> str {
-    let clean = canonical(key) && key.len() <= 64
-    if clean { return "lando-cache-${key}" }
-    let part = segment(key, 48)
-    let label = if part.is_empty() { "x" } else { part }
-    "lando-cache-${label}--${sha256_hex(key)[0..8]}"
+    "lando-cache-${canonical_or_hashed(key)}"
 }
 
-pub fn data_root_token(dataRoot: str) -> str {
-    sha256_hex("data-root\u{0}${dataRoot}")[0..16].clone()
+fn canonical_or_hashed(name: str) -> str {
+    if canonical(name) && name.len() <= 64 { return name.clone() }
+    let part = segment(name, 48)
+    "${if part.is_empty() { "x" } else { part }}--${sha256_hex(name)[0..8]}"
 }
 
-pub fn shared_network_name(dataRoot: str) -> str {
-    "lando_bridge_${data_root_token(dataRoot)}"
-}
+fn data_root_token(dataRoot: str) -> str { sha256_hex("data-root\u{0}${dataRoot}")[0..16].clone() }
+
+pub fn shared_network_name(dataRoot: str) -> str { "lando_bridge_${data_root_token(dataRoot)}" }
 
 pub fn default_route_hostname(service: str, appSlug: str, domain: str) -> str {
     let lower = std.text.ascii_lower_str(service)

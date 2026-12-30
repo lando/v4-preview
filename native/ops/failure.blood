@@ -1,0 +1,242 @@
+namespace ops
+
+/// Why a lifecycle command stopped. Each variant is one reference error tag;
+/// `fields` carries its machine context in the reference's display order.
+pub enum Failure {
+    NotPorted { command: str, feature: str },
+    LandofileNotFound { cwd: str, stopped_at: str, marker: bool },
+    Landofile { tag: str, message: str, remediation: str, file: str },
+    Plan { message: str, remediation: str },
+    /// The project asks for something on this computer that the user has not allowed.
+    /// `declined` when the user just read the list and said no.
+    HostApproval { refusal: trust.HostApprovalRequired, declined: bool = false },
+    State { message: str, remediation: str, path: str },
+    Locked { message: str, remediation: str },
+    ProviderUnavailable { message: str, remediation: str, operation: str },
+    Provider { message: str, remediation: str, operation: str },
+    HelperUnavailable { message: str },
+    Certificate { message: str, remediation: str },
+    Routes { app: str, message: str, remediation: str },
+    ServiceNotFound { app: str, service: str, available: Vec<str>, requested: Vec<str> = [] },
+    ServiceNotRunning { service: str, state: Option<str>, exit_code: Option<i64> },
+    /// The container has no helper to run the command under, so it could not be stopped.
+    HelperNotMounted { service: str },
+    Tooling { message: str, remediation: str },
+    /// `declined` when the user was asked and said no.
+    Confirmation { command: str, steps: Vec<str>, declined: bool = false },
+    /// Another app already uses this app's name.
+    NameTaken { taken: NameTaken },
+    Cancelled,
+}
+
+pub const HELPER_REMEDIATION: str = "Reinstall Lando. Its embedded container helper is missing or damaged."
+const PROVIDER_ID: str = "lando"
+const APPLY_REMEDIATION: str = "Fix the reported error, then run `lando start`; it reuses what this attempt created. Run `lando doctor` if the failure persists."
+
+pub fn Failure.tag(failure: Failure) -> str {
+    match failure {
+        .NotPorted { .. } => "NativeUnsupportedError",
+        .LandofileNotFound { .. } => "LandofileNotFoundError",
+        .Landofile { tag, .. } => tag.clone(),
+        .Plan { .. } => "LandofileValidationError",
+        .HostApproval { .. } => "HostApprovalRequiredError",
+        .State { .. } => "StateStoreError",
+        .Locked { .. } => "AppLockTimeoutError",
+        .ProviderUnavailable { .. } => "ProviderUnavailableError",
+        .Provider { .. } => "ProviderInternalError",
+        .HelperUnavailable { .. } => "ContainerHelperUnavailableError",
+        .Certificate { .. } => "CaError",
+        .Routes { .. } => "ProxyApplyError",
+        .ServiceNotFound { .. } => "ServiceNotFoundError",
+        .ServiceNotRunning { .. } | .HelperNotMounted { .. } => "ServiceExecError",
+        .Tooling { .. } => "ToolingExecError",
+        .Confirmation { .. } => "CommandConfirmationError",
+        .NameTaken { .. } => "AppIdCollisionError",
+        .Cancelled => "CommandCancelledError",
+    }
+}
+
+pub fn Failure.message(failure: Failure) -> str {
+    match failure {
+        .NotPorted { command, feature } => "$feature is not available in the native preview of $command.",
+        .LandofileNotFound { cwd, stopped_at, marker } => {
+            let end = if marker { ".lando.stop at $stopped_at" } else { "the filesystem root" }
+            "No .lando.yml or .lando.ts found. Searched from $cwd through $stopped_at; stopped at $end."
+        },
+        .Landofile { message, .. } | .Plan { message, .. } |
+        .State { message, .. } | .Locked { message, .. } | .ProviderUnavailable { message, .. } |
+        .Provider { message, .. } | .HelperUnavailable { message } | .Certificate { message, .. } |
+        .Routes { message, .. } | .Tooling { message, .. } => message.clone(),
+        .HostApproval { refusal, .. } => refusal.message.clone(),
+        .ServiceNotFound { app, service, .. } => if service.is_empty() { "Service name cannot be empty." }
+            else { "Service $service is not defined in $app." },
+        .ServiceNotRunning { service, .. } => "Service $service is not running.",
+        .HelperNotMounted { .. } => "Container command supervision failed (helper-mount-missing).",
+        .NameTaken { taken } => taken.message(),
+        .Confirmation { declined, .. } => if declined { "Command cancelled; nothing was changed." }
+            else { "This command requires confirmation, but Lando could not present the prompt." },
+        .Cancelled => "The command was cancelled.",
+    }
+}
+
+pub fn Failure.remediation(failure: Failure) -> str {
+    match failure {
+        .NotPorted { .. } => "Use the complete Lando CLI.",
+        .LandofileNotFound { cwd, stopped_at, marker } => if marker {
+            "Run `lando init` in $cwd, or move/remove the .lando.stop at $stopped_at to search above it."
+        } else { "Run `lando init` in $cwd to create an app." },
+        .Landofile { remediation, .. } | .Plan { remediation, .. } | .State { remediation, .. } |
+        .Locked { remediation, .. } | .ProviderUnavailable { remediation, .. } |
+        .Provider { remediation, .. } | .Certificate { remediation, .. } | .Routes { remediation, .. } |
+        .Tooling { remediation, .. } => remediation.clone(),
+        .HostApproval { refusal, .. } => refusal.remediation.clone(),
+        .HelperUnavailable { .. } => HELPER_REMEDIATION.clone(),
+        .ServiceNotFound { available, .. } => if available.is_empty() {
+            "Add a service to the Landofile, then retry with a defined service name."
+        } else { "Choose one of: ${std.text.join(available, ", ")}." },
+        .ServiceNotRunning { .. } => "Run `lando start`, then retry.",
+        .HelperNotMounted { .. } => "Run lando start to recreate the service with its container helper mount, then retry.",
+        .NameTaken { taken } => taken.remediation(),
+        .Confirmation { declined, .. } => if declined { "Re-run and confirm, or pass --yes." }
+            else { "Re-run where the prompt can be displayed, or pass --yes to skip it." },
+        .Cancelled => "Rerun the command when ready.",
+    }
+}
+
+fn text_value(text: str) -> std.json.Value { std.json.Value.Str(text.clone()) }
+
+fn list_value(items: Vec<str>) -> std.json.Value {
+    let values = Vec.new<std.json.Value>()
+    for item in items { values.push(text_value(item)) }
+    std.json.Value.List(values.items)
+}
+
+pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
+    let out = Vec.new<(str, std.json.Value)>()
+    match failure {
+        .LandofileNotFound { cwd, .. } => out.push(("cwd", text_value(cwd))),
+        .Landofile { file, .. } => if !file.is_empty() { out.push(("file", text_value(file))) },
+        .HostApproval { refusal, .. } => out.push(("appRoot", text_value(refusal.app_root))),
+        .State { path, .. } => if !path.is_empty() { out.push(("path", text_value(path))) },
+        .ProviderUnavailable { operation, .. } | .Provider { operation, .. } => {
+            out.push(("providerId", text_value(PROVIDER_ID)))
+            out.push(("operation", text_value(operation)))
+        },
+        .Certificate { .. } => out.push(("caId", text_value("mkcert"))),
+        .Routes { app, .. } => {
+            out.push(("app", text_value(app)))
+            out.push(("proxyId", text_value("traefik")))
+        },
+        .ServiceNotFound { service, available, requested, .. } => {
+            out.push(("service", text_value(service)))
+            out.push(("providerId", text_value(PROVIDER_ID)))
+            out.push(("operation", text_value("selectServices")))
+            let details = std.json.object()
+            details.push("requested", list_value(requested))
+            details.push("available", list_value(available))
+            out.push(("details", details.finish()))
+        },
+        .ServiceNotRunning { service, state, exit_code } => {
+            out.push(("providerId", text_value(PROVIDER_ID)))
+            out.push(("operation", text_value("exec")))
+            out.push(("service", text_value(service)))
+            let details = std.json.object()
+            details.push("containerState", text_value(state ?? "absent"))
+            if exit_code is .Some(code) { details.push("exitCode", std.json.Value.from_i64(code)) }
+            out.push(("details", details.finish()))
+        },
+        .HelperNotMounted { service } => {
+            out.push(("providerId", text_value(PROVIDER_ID)))
+            out.push(("operation", text_value("exec")))
+            out.push(("service", text_value(service)))
+        },
+        .Tooling { .. } => out.push(("tool", text_value("app:exec"))),
+        .NameTaken { taken } => taken.fields(mut out),
+        .Confirmation { command, steps, declined } => {
+            if !declined { out.push(("steps", list_value(steps))) }
+            out.push(("flag", text_value("yes")))
+            out.push(("reason", text_value(if declined { "declined" } else { "non-interactive" })))
+            out.push(("commandId", text_value(command)))
+        },
+        _ => {},
+    }
+    out
+}
+
+fn provider_failure(error: provider_runtime.Failure, operation: str) -> Failure {
+    match error {
+        .Transport { reason, .. } => if reason is .Cancelled { return .Cancelled } else {
+            return .ProviderUnavailable {
+                message: "Lando could not reach its container engine: ${reason}.",
+                remediation: "Run `lando doctor` to check the selected runtime.", operation: operation.clone(),
+            }
+        },
+        .Http { operation: call, status, body } => return .ProviderUnavailable {
+            message: engine_refusal(call, status, body), operation: operation.clone(),
+            remediation: if operation == "apply" { APPLY_REMEDIATION.clone() }
+                else { "Run `lando doctor` to inspect the runtime, then run the same command again." },
+        },
+        .ImageTransfer { operation: call } => return .ProviderUnavailable {
+            message: if call == "image.build" { "Container image build failed." } else { "Container image pull failed." },
+            operation: operation.clone(), remediation: APPLY_REMEDIATION.clone(),
+        },
+        .Unsupported { feature } => return .NotPorted { command: operation.clone(), feature: feature.clone() },
+        .State { message, remediation, .. } => return .Provider {
+            message: message.clone(), remediation: remediation.clone(), operation: operation.clone(),
+        },
+        _ => {},
+    }
+    let message = match error {
+        .Refused { message } | .InvalidPlan { message } => message.clone(),
+        .MissingService { service } => "Service $service is not in the applied plan.",
+        .Io { operation: call, path } => "Lando could not complete $call at $path.",
+        .InvalidJson { operation: call } => "The container engine sent an unreadable answer to $call.",
+        _ => "${error}",
+    }
+    .Provider { message, remediation: "Run `lando doctor` to check the selected runtime, then retry.", operation: operation.clone() }
+}
+
+/// What was refused and the engine's own reason, which can hold secrets.
+fn engine_refusal(call: str, status: u64, body: str) -> str {
+    let summary = match call {
+        "container.stop" => "Container stop failed with HTTP $status.",
+        "image.build" => "Container image build failed with HTTP $status.",
+        "image.pull" => "Container image pull failed: HTTP $status.",
+        "image.inspect" => "Image inspect failed with HTTP $status.",
+        "container.inspect" => "provider-$PROVIDER_ID inspect failed with HTTP $status.",
+        _ => "provider-$PROVIDER_ID ${call.replace(".", " ")} failed with HTTP $status.",
+    }
+    let answer = provider_runtime.parse_json(body) ?? return summary
+    for key in ["message", "cause"] {
+        let reason = (provider_runtime.jstr(answer, key) ?? "").trim()
+        if !reason.is_empty() { return "$summary ${ui.redactor([]).text(reason)}" }
+    }
+    summary
+}
+
+fn lock_failure(error: state.LockError) -> Failure {
+    match error {
+        .Timeout { .. } | .Busy { .. } => .Locked {
+            message: state.LockError.message(error), remediation: state.LockError.remediation(error),
+        },
+        .Cancelled { .. } => .Cancelled,
+        .Unsafe { path, .. } | .Io { path, .. } => .State {
+            message: state.LockError.message(error), remediation: state.LockError.remediation(error), path: path.clone(),
+        },
+    }
+}
+
+fn route_failure(app: str, error: router.RouteError) -> Failure {
+    let (message, remediation) = match error {
+        .RootUnavailable { message, remediation } | .Certificate { message, remediation } => (message.clone(), remediation.clone()),
+        .UncoverableHttps { hostnames } => ("The local CA cannot sign these HTTPS hostnames: $hostnames.",
+            "Use hostnames with at least two labels below a wildcard, then retry."),
+        .UnattributableRouteFile { app: owner } => ("A router file for $owner does not name the app that owns it.",
+            "Run `lando global:stop`, remove the file, then retry."),
+        .InvalidBackendRoot { app: owner } => ("The backend CA of $owner cannot be read.", "Run `lando setup`, then retry."),
+        .Acceptance { classification } => ("Traefik did not confirm the routes ($classification).",
+            "Run `lando global:status` to check Traefik, then retry."),
+        .Io { message } => (message.clone(), "Check that the Lando data root is writable, then retry."),
+    }
+    .Routes { app: app.clone(), message: "Traefik route application failed for $app.\n$message", remediation }
+}

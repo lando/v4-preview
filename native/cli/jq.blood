@@ -95,7 +95,7 @@ priv fn eval_term(expr: str, start: u64, input: Vec<std.json.Value>) -> (u64, Ve
     (i, current)
 }
 
-priv fn eval_pipe(expr: str, input: std.json.Value) -> Vec<std.json.Value> fails { JqError } {
+fn eval_pipe(expr: str, input: std.json.Value) -> Vec<std.json.Value> fails { JqError } {
     if expr.len() > JQ_MAX_EXPR { fail .TooLarge }
     let values: Vec<std.json.Value> = [input.clone()]
     let i = 0u64

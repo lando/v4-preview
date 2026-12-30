@@ -1,0 +1,110 @@
+namespace planner
+
+// The event steps an app declares, and the names events and commands may use.
+
+// Lando runs these itself, with or without a remote connector installed.
+const LANDO_EVENTS: [str; 16] = [
+    "pre-init", "post-init", "pre-start", "post-start", "pre-stop", "post-stop", "pre-restart", "post-restart",
+    "pre-rebuild", "post-rebuild", "pre-destroy", "post-destroy", "post-pull", "post-push", "post-switch", "post-code-sync",
+]
+
+fn is_lando_event(name: str) -> bool {
+    for event in LANDO_EVENTS { if event == name { return true } }
+    false
+}
+
+// The built-in command that owns a task name.
+fn reserved_task_owner(name: str) -> Option<str> {
+    match name {
+        "run" => .Some("apps:scratch:run"),
+        "scratch" => .Some("apps:scratch:start"),
+        "init" => .Some("apps:init"),
+        "create" => .Some("apps:create"),
+        _ => if name.starts_with("scratch:") { .Some("apps:${name}") }
+            else if name.starts_with("global:") { .Some("meta:${name}") }
+            else { .None },
+    }
+}
+
+fn is_disabled_task(document: Document, name: str) -> bool {
+    let .Some(task) = document.tooling.lookup(name) else { return false }
+    task is .Bool { value: false } || object_field(task, "disabled") == .Some(.Bool { value: true })
+}
+
+pub fn check_app_names(document: Document, tooling: AppTooling) -> std.Result<(), Issue> {
+    if document.primary is .Some(primary) && !document.services.contains(primary) {
+        return .Err(validation_issue(["primary"], "Primary service \"${primary}\" is not defined by the app.",
+            "Set primary to a service this app defines, or remove it."))
+    }
+    let known = Set.new<str>()
+    for name in tooling.names {
+        if reserved_task_owner(name) is .None { known.insert("pre-${name}"); known.insert("post-${name}") }
+        if is_disabled_task(document, name) { continue }
+        if reserved_task_owner(name) is .Some(owner) {
+            return .Err(validation_issue(["tooling", name.clone()],
+                "Tooling task ${name} can't use the name ${name}, which belongs to the built-in ${owner} command.",
+                "Rename tooling task ${name}; ${name} belongs to ${owner}."))
+        }
+        for event in ["pre-${name}", "post-${name}"] {
+            if !is_lando_event(event) { continue }
+            return .Err(validation_issue(["tooling", name.clone()],
+                "Tooling task ${name} would bind ${event}, which Lando reserves for its own app and remote sync events.",
+                "Rename tooling task ${name}."))
+        }
+    }
+    let .Some(.Object { keys, .. }) = document.events else { return .Ok(()) }
+    for event in keys.view_of() {
+        if is_lando_event(event) || known.contains(event) { continue }
+        return .Err(validation_issue(["events", event.clone()], "Unknown app event ${event}.",
+            "Use a Lando app event such as post-start, or pre-<task> or post-<task> for a task this app defines."))
+    }
+    .Ok(())
+}
+
+// `env` is a map or a list of `NAME=value`. The plan keeps a map of text.
+fn event_environment(env: std.json.Value, path: Vec<str>) -> std.Result<std.json.Value, Issue> {
+    let out = Map.new<str, std.json.Value>()
+    match env {
+        .Object { keys, values } => {
+            let names = keys.view_of()
+            let entries = values.view_of()
+            for i in 0..names.len() {
+                let .Some(value) = json_env_value(entries[i]) else { return .Err(unsupported_setting(append_str_path(path, names[i]))) }
+                out.insert(names[i].clone(), env_value_to_json(value))
+            }
+        },
+        .List { items } => for item in items.view_of() {
+            let .Str { value: entry } = item else { return .Err(unsupported_setting(path)) }
+            let equals = entry.find("=") ?? return .Err(unsupported_setting(path))
+            out.insert(entry[0..equals].clone(), json_str(entry[equals + 1..].clone()))
+        },
+        _ => return .Err(unsupported_setting(path)),
+    }
+    .Ok(json_map(out))
+}
+
+// A step stays as written. The plan's own decoder says which steps are valid.
+fn event_step(authored: std.json.Value, event: str, index: u64) -> std.Result<plan.EventStepPlan, Issue> {
+    let path: Vec<str> = ["events", event.clone(), "${index}"]
+    let text = if object_field(authored, "env") is .Some(env) {
+        json_replace_field(authored.clone(), "env", event_environment(env, append_str_path(path, "env"))?).encode()
+    } else { authored.encode() }
+    let step = plan.decode_event_step(text) catch { _ => return .Err(unsupported_setting(path)) }
+    .Ok(plan.EventStepPlan { step, source: .Project, source_index: index.to_i64(), status: .Active })
+}
+
+pub fn compile_events(document: Document) -> std.Result<Map<str, Vec<plan.EventStepPlan>>, Issue> {
+    let events = Map.new<str, Vec<plan.EventStepPlan>>()
+    let .Some(authored) = document.events else { return .Ok(events) }
+    let .Object { keys, values } = authored else { return .Err(unsupported_setting(["events"])) }
+    let names = keys.view_of()
+    let entries = values.view_of()
+    for i in 0..names.len() {
+        let .List { items } = entries[i] else { return .Err(unsupported_setting(["events", names[i].clone()])) }
+        let steps = Vec.new<plan.EventStepPlan>()
+        let authored_steps = items.view_of()
+        for j in 0..authored_steps.len() { steps.push(event_step(authored_steps[j], names[i], j)?) }
+        events.insert(names[i].clone(), steps)
+    }
+    .Ok(events)
+}

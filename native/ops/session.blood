@@ -1,0 +1,210 @@
+namespace ops
+
+/// The app a command works on: what the Landofile asks for now, and what Lando
+/// last applied at the same root.
+pub struct AppSession {
+    pub root: str,
+    /// The project folder as it was before anything in it was read.
+    pub pin: trust.ProjectRoot,
+    pub paths: state.Paths,
+    /// The Landofile and the plan made from it, as the user is asked about them.
+    pub project: trust.ProjectInput,
+    pub desired: plan.AppPlan,
+    pub applied: Option<plan.AppliedAppPlan>,
+    pub cancel: provider_runtime.CancelToken,
+    pub version: str,
+    /// The services named by the user. Empty means the whole app.
+    pub wanted: Vec<str> = [],
+    /// Set for a rebuild, which reuses nothing that was built or created before.
+    pub refresh: bool = false,
+}
+
+/// The record later commands act on. Without an applied plan nothing has run
+/// yet, so the desired plan names what could exist.
+fn AppSession.record(session: AppSession) -> plan.AppliedAppPlan {
+    match session.applied {
+        .Some(record) => record.clone(),
+        .None => plan.applied_record(session.desired.clone(), .None),
+    }
+}
+
+fn open_session(request: Request, command: str, mutates: bool) -> AppSession
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    require_supported_host(command, mutates)?
+    let paths = installation()?
+    let root = app_root(request.cwd)?
+    let pin = match trust.observe_project_root(root) {
+        .Ok(value) => value,
+        .Err(refusal) => fail trust_failure(refusal),
+    }
+    let project = load_project(command, root, paths)?
+    let desired = project.plan.clone()
+    let applied = applied_at(command, paths, desired)?
+    AppSession { root, pin, paths, project, desired, applied, cancel: request.cancel, version: request.version.clone(),
+        wanted: request.services.clone() }
+}
+
+fn app_root(cwd: str) -> str needs { std.sys.Fs } fails { Failure } {
+    match try landofile.discover(cwd) {
+        .Ok(.Some(root)) => root,
+        .Ok(.None) => fail no_landofile(cwd),
+        .Err(error) => fail .Landofile {
+            tag: "LandofileParseError", message: "Lando could not search for a Landofile from $cwd: $error.",
+            remediation: "Check that the directory is readable, then retry.", file: "",
+        },
+    }
+}
+
+fn no_landofile(cwd: str) -> Failure needs { std.sys.Fs } {
+    let dir = cwd.clone()
+    loop {
+        if std.sys.Fs.exists(std.path.join(dir, ".lando.stop")) ?? false {
+            return .LandofileNotFound { cwd: cwd.clone(), stopped_at: dir, marker: true }
+        }
+        let parent = std.path.parent(dir) ?? break
+        if parent == dir { break }
+        dir = parent
+    }
+    .LandofileNotFound { cwd: cwd.clone(), stopped_at: dir, marker: false }
+}
+
+fn load_project(command: str, root: str, paths: state.Paths) -> trust.ProjectInput
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
+    let scoped = match landofile.load(.OnDisk { root: root.clone() }).outcome {
+        .Ready(value) => value,
+        .Blocked { gaps } => fail blocked_landofile(command, root, gaps),
+        .Invalid { issues } => fail invalid_landofile(root, issues),
+    }
+    let document = match planner.typed_document(scoped.entry_file, planner.identity_scoped(scoped)) {
+        .Ok(value) => value,
+        .Err(issue) => fail plan_failure(command, issue),
+    }
+    let has_events = document.events is .Some(value) && !(value is .Null)
+    let base = match try planner.plan_app(scoped, host_facts()?, planner.PlanConfig {
+        data_root: paths.roots.user_data_root.clone(), data_name: document.name.clone(),
+        resolved_at: iso_now(), files: project_files(root, document),
+    }) {
+        .Ok(value) => value,
+        .Err(issue) => fail plan_failure(command, issue),
+    }
+    if has_events { fail .NotPorted { command: command.clone(), feature: "The Landofile setting events" } }
+    if base.provider != PROVIDER_ID { fail .NotPorted { command: command.clone(), feature: "A provider other than lando" } }
+    trust.ProjectInput { document: scoped, plan: executable(base) }
+}
+
+fn plan_failure(command: str, issue: planner.Issue) -> Failure {
+    if issue.tag == "Unsupported" {
+        return .NotPorted { command: command.clone(), feature: "The Landofile setting ${std.text.join(issue.path, ".")}" }
+    }
+    .Plan { message: issue.message.clone(), remediation: issue.remediation.clone() }
+}
+
+fn blocked_landofile(command: str, root: str, gaps: Vec<landofile.Gap>) -> Failure {
+    let feature = "This Landofile"
+    for gap in gaps {
+        match gap {
+            .HostEnvironment { name, .. } => feature = "Reading $name from your environment",
+            .ProjectApproval { .. } => feature = "A Landofile that needs approval before it is read",
+            .Unreadable { path, .. } => return .Landofile {
+                tag: "LandofileParseError", message: "Lando could not read $path.",
+                remediation: "Check that the file is readable, then retry.", file: path.clone(),
+            },
+            .RemoteInclude { .. } => feature = "A remote include",
+            .ScriptLandofile { .. } => feature = "A TypeScript Landofile",
+            .WholeFileTemplate { .. } => feature = "A templated Landofile",
+            .Unsupported { construct, .. } => feature = "The Landofile construct $construct",
+            .PendingSite { path, .. } => feature = "The Landofile expression at ${landofile.format_path(path)}",
+        }
+    }
+    .NotPorted { command: command.clone(), feature }
+}
+
+fn invalid_landofile(root: str, issues: Vec<landofile.Issue>) -> Failure {
+    if issues.is_empty() {
+        return .Landofile {
+            tag: "LandofileValidationError", message: "The Landofile at $root is not valid.",
+            remediation: "Fix the Landofile, then retry.", file: "",
+        }
+    }
+    let issue = issues[0]
+    .Landofile {
+        tag: if issue.tag.is_empty() { "LandofileValidationError" } else { issue.tag.clone() },
+        message: issue.message.clone(),
+        remediation: if issue.suggestion.is_empty() { "Fix the Landofile, then retry." } else { issue.suggestion.clone() },
+        file: issue.file.clone(),
+    }
+}
+
+fn executable(move base: plan.AppPlanBase) -> plan.AppPlan {
+    plan.AppPlan {
+        value_model: base.value_model, id: base.id, name: base.name, slug: base.slug, root: base.root,
+        identity: base.identity, provider: base.provider, services: base.services,
+        primary_service: base.primary_service, routes: base.routes, networking: base.networking,
+        stores: base.stores, file_sync: base.file_sync, file_sync_policy: base.file_sync_policy,
+        committed_literal_digests: base.committed_literal_digests, metadata: base.metadata,
+        extensions: base.extensions, router: base.router, r#requires: base.r#requires,
+        events: Map.new<str, Vec<plan.EventStepPlan>>(),
+    }
+}
+
+// Files the planner reads to pick package managers, versions and mounts.
+/// The app's files that this document's plan depends on. A config file reached
+/// through a symlink is left out, and the planner then refuses the app.
+pub fn project_files(root: str, document: planner.Document) -> Map<str, planner.FileFact> needs { std.sys.Fs } {
+    let files = Map.new<str, planner.FileFact>()
+    for name in planner.FAMILY_FILES {
+        if project_file(std.path.join(root, name)) is .Some(fact) { files.insert(name.clone(), fact) }
+    }
+    for name in planner.config_file_paths(document) {
+        let path = std.path.join(root, name)
+        if (std.sys.Fs.resolve(path) ?? "") != path { continue }
+        if project_file(path) is .Some(fact) { files.insert(name.clone(), fact) }
+    }
+    files
+}
+
+fn project_file(path: str) -> Option<planner.FileFact> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) ?? return .None
+    .Some(planner.FileFact {
+        present: true, text: std.bytes.to_str(bytes.view_of()) ?? "",
+        sha256: std.enc.hex_str(std.crypto.sha256(bytes.view_of())),
+    })
+}
+
+/// Connect to the engine that holds this app, and refuse a different one.
+fn AppSession.engine(session: AppSession, helper: Option<str>) -> provider_runtime.CheckedEngine
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
+    let expected: Option<provider_runtime.EngineIdentity> = match session.applied {
+        .Some(record) => match record.engine_identity {
+            .Some(id) => .Some(provider_runtime.EngineIdentity { fingerprint: id.fingerprint.clone(), endpoint: id.endpoint.clone() }),
+            .None => .None,
+        },
+        .None => .None,
+    }
+    open_engine(session.paths, session.version, helper, expected, session.refresh, session.cancel)?
+}
+
+fn open_engine(paths: state.Paths, version: str, helper: Option<str>, expected: Option<provider_runtime.EngineIdentity>,
+    refresh: bool, cancel: provider_runtime.CancelToken) -> provider_runtime.CheckedEngine
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
+    let runtime = provider_runtime.Runtime.new(.Podman, paths.provider_socket_path,
+        paths.roots.user_data_root, paths.roots.user_cache_root, helper, .None)
+    runtime.core_version = version.clone()
+    runtime.refresh = refresh
+    match try provider_runtime.open_engine(runtime, expected, cancel) {
+        .Ok(engine) => engine,
+        .Err(error) => fail provider_failure(error, "connect"),
+    }
+}
+
+/// Hold the app's mutation lock while `act` runs. A lock that could not be
+/// taken fails here; what `act` found is the caller's to keep.
+fn AppSession.mutate(session: AppSession, act: (state.AppMutation) -> ())
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let app = state.AppRef { id: session.desired.id.clone(), root: session.root.clone(), kind: "user", name: session.desired.name.clone() }
+    match state.with_in_use(session.paths, .Shared, { => state.with_app_mutation(session.paths, app, act) }) {
+        .Ok(.Ok(_)) => {},
+        .Ok(.Err(error)) => fail lock_failure(error),
+        .Err(error) => fail lock_failure(error),
+    }
+}

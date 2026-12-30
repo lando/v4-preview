@@ -1,0 +1,87 @@
+namespace ops
+
+// A project can ask for things on this computer: a folder outside it, a host
+// command, a variable of the user. Nothing a command changes may come before
+// the user agreed to all of them, and each is observed again right before use.
+
+/// Whether this run may ask the user what the project is allowed to do.
+@derive(Copy, Eq)
+pub enum Consent { Unavailable, Ask, Given }
+
+@derive(Copy, Eq)
+pub enum Answer { Yes, No, Interrupted }
+
+const ACTIVATION_EVENTS: [str; 12] = ["pre-init", "post-init", "pre-start", "post-start", "pre-stop", "post-stop",
+    "pre-restart", "post-restart", "pre-rebuild", "post-rebuild", "pre-destroy", "post-destroy"]
+
+/// All an activation can reach. The steps of a later stop or destroy count
+/// too, so that those rarely have to ask.
+fn activation_reach() -> trust.Operation {
+    let events = Vec.new<str>()
+    for name in ACTIVATION_EVENTS { events.push(name.clone()) }
+    .Activation { events }
+}
+
+fn trust_failure(refusal: trust.Refusal) -> Failure {
+    match refusal {
+        .Project(error) => .HostApproval { refusal: error.clone() },
+        .PluginStore(error) => .State { message: error.message.clone(), remediation: error.remediation.clone(), path: error.path.clone() },
+        .WrongRecordKind | .ChangedPlugin => .State {
+            message: "Lando could not check what this project may do on this computer.", path: "",
+            remediation: "Run `lando app:trust` to review the project, then retry.",
+        },
+    }
+}
+
+fn approval_request(pin: trust.ProjectRoot, input: trust.ProjectInput, mode: trust.ProjectMode) -> trust.ProjectRequest
+    needs { std.sys.Env, std.sys.Fs } fails { trust.Refusal } {
+    let facts = trust.observe_project(pin, input)?
+    trust.discovered_request(facts, trust.discover_project(input, facts, activation_reach()), mode)?
+}
+
+/// Refuse the command unless the user has allowed, or now allows, everything
+/// the project asks for. `ask` gets the project's folder and what it wants.
+fn AppSession.require_approval(session: AppSession, command: str, consent: Consent, ask: (str, Vec<trust.ApprovalItem>) -> Answer)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let mode: trust.ProjectMode = if consent == .Unavailable { .NonInteractive } else { .Ask }
+    let request = match try approval_request(session.pin, session.project, mode) {
+        .Ok(value) => value,
+        .Err(refusal) => fail trust_failure(refusal),
+    }
+    let intent = match trust.check_project(session.paths, request) {
+        .Allowed => return,
+        .Refused(refusal) => fail trust_failure(refusal),
+        .Needs(.Plugin(_)) => fail trust_failure(.WrongRecordKind),
+        .Needs(.Project(value)) => value,
+    }
+    if consent != .Given {
+        match ask(session.root, intent.items) {
+            .Yes => {},
+            .No => match trust.declined(intent) {
+                .Project(refusal) => fail .HostApproval { refusal: refusal.clone(), declined: true },
+                other => fail trust_failure(other),
+            },
+            .Interrupted => fail .Cancelled,
+        }
+    }
+    // Read again under the store's lock: the question can take any time.
+    let saved = trust.approve_project(session.paths, intent, { =>
+        match try load_project(command, session.root, session.paths) {
+            .Ok(current) => (try approval_request(session.pin, current, mode)).ok(),
+            .Err(_) => .None,
+        }
+    })
+    if saved is .Err(refusal) { fail trust_failure(refusal) }
+}
+
+/// Refuse to go on if the project or its approval changed since the command
+/// began. Call it immediately before each step that uses what was allowed.
+fn AppSession.recheck_approval(session: AppSession)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    match trust.check_operation(session.paths, trust.OperationCheck {
+        root: session.pin.clone(), input: session.project.clone(), operation: activation_reach(),
+    }) {
+        .Allowed | .Script(_) => {},
+        .Refused(refusal) => fail trust_failure(refusal),
+    }
+}

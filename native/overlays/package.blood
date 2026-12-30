@@ -1,0 +1,6 @@
+Package {
+    name: "overlays"
+    caps: []
+    test_caps: [.Fs]
+    deps: [Dep { name: "plan", caps: [] }]
+}

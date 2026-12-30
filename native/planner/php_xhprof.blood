@@ -1,0 +1,66 @@
+namespace planner
+
+// `xhprof:` on a PHP service: the collector and the ini file that loads it
+// before every request, and the tasks that switch it.
+
+const XHPROF_DIR: str = "/usr/local/etc/php/conf.d"
+const XHPROF_COLLECTOR: str = "/usr/local/etc/php/conf.d/zz-lando-xhprof.php"
+const XHPROF_INI: str = "/usr/local/etc/php/conf.d/zz-lando-xhprof.ini"
+
+// The state a new container starts in. A service that is never profiled has none.
+fn php_xhprof_start(config: ServiceConfig) -> Option<str> {
+    match config.xhprof {
+        .Some(.Bool { value: true }) => .Some("on"),
+        .Some(.Str { .. }) => .Some("off"),
+        _ => .None,
+    }
+}
+
+fn check_php_xhprof(name: str, config: ServiceConfig, artifact_source: str) -> std.Result<(), Issue> {
+    if php_xhprof_start(config) is .None { return .Ok(()) }
+    if artifact_source != "stock" {
+        let (runs, fix) = if artifact_source == "image" {
+            ("sets its own image", "Remove image: to use Lando's PHP image, or remove xhprof: and install a profiler in your image.")
+        } else {
+            ("builds its own image", "Remove the build context to use Lando's PHP image, or remove xhprof: and install a profiler in your Dockerfile.")
+        }
+        return .Err(php_issue(name, ["xhprof"], "This PHP service ${runs}, so Lando cannot set up XHProf in it.", fix))
+    }
+    let ini = config.ini ?? json_object([])
+    if json_field(ini, "auto_prepend_file") is .Some(_) {
+        return .Err(php_issue(name, ["ini", "auto_prepend_file"], "ini sets auto_prepend_file, which Lando manages while xhprof: is set.",
+            "Remove auto_prepend_file and load that file at the top of your app's index.php instead, or set xhprof: false."))
+    }
+    let allowed = object_str(ini, "open_basedir") ?? ""
+    if !allowed.is_empty() && !allowed.split(":").any({ directory => lang_mount_covers(directory, XHPROF_COLLECTOR) }) {
+        return .Err(php_issue(name, ["ini", "open_basedir"],
+            "ini sets open_basedir without ${XHPROF_DIR}, which PHP must read while xhprof: is set. Every web request would fail.",
+            "Set open_basedir to \"${allowed}:${XHPROF_DIR}\", or set xhprof: false."))
+    }
+    // PHP fails every request when one of the two files is missing.
+    for file in [XHPROF_COLLECTOR, XHPROF_INI] {
+        mount_target_free(config, ["services", name.clone(), "xhprof"], file, "writes this service's xhprof: settings",
+            "Mount individual files into ${XHPROF_DIR} instead of the directory, or remove xhprof:.")?
+    }
+    .Ok(())
+}
+
+fn add_php_xhprof(mut draft: ServiceDraft) {
+    let .Some(start) = php_xhprof_start(draft.config) else { return }
+    let _ = add_inline_file(mut draft, XHPROF_COLLECTOR, php_xhprof_collector(start))
+    let _ = add_inline_file(mut draft, XHPROF_INI, php_xhprof_ini())
+}
+
+// The status script asks the web server itself, so both tasks carry how it serves.
+fn php_xhprof_tasks(service: str, config: ServiceConfig, via: str, port: str, webroot: str) -> Vec<ToolingTaskSpec> {
+    let tasks: Vec<ToolingTaskSpec> = []
+    let .Some(start) = php_xhprof_start(config) else { return tasks }
+    for (name, requests) in [("xhprof", ""), ("xhprof:${service}", " to ${service}")] {
+        tasks.push(ToolingTaskSpec {
+            name: name.clone(), user: .Some("root"),
+            cmd: ["sh", "-c", php_xhprof_script(), name.clone(), php_xhprof_status_script(), service.clone(), start.clone(), via.clone(), port.clone(), webroot.clone()],
+            description: "Profile every web request${requests} (on) or only triggered ones (off), or show the current status.",
+        })
+    }
+    tasks
+}

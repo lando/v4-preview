@@ -1,0 +1,162 @@
+namespace planner_cli
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct WordPressRequest {
+    recipeId: str,
+    route: planner.WordPressRoute,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct NodeRequest {
+    recipeId: str,
+    environment: planner.NodeEnvironment,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct InferenceRequest {
+    nodeFacts: planner.NodeFacts,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Preview {
+    recipeId: str,
+    emptyEnvironment: bool = false,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct StrictRequest {
+    yaml: str,
+    nodeProject: Option<planner.NodeProject> = .None,
+}
+
+@derive(Copy, std.Json)
+@std.Json(deny_unknown_fields)
+struct CatalogRequest {
+    catalog: bool,
+}
+
+// One app on disk with the observations a real run would make. The oracle
+// supplies its own document, because its environment is not this one.
+@derive(std.Json)
+struct AppRequest {
+    document: Option<std.json.Value> = .None,
+    host: planner.HostFacts,
+    appRoot: str,
+    // Where the app is now, when `appRoot` is the path it was captured at.
+    loadRoot: str = "",
+    dataRoot: str,
+    dataName: str = "",
+    repoGroupKey: Option<str> = .None,
+    resolvedAt: str,
+    source: str = "",
+    files: Map<str, planner.FileFact> = Map.new<str, planner.FileFact>(),
+    capabilities: planner.Capabilities = planner.Capabilities {},
+    global: bool = false,
+}
+
+@derive(std.Json)
+struct AppEnvelope {
+    plan: AppRequest,
+}
+
+fn load_app(root: str) -> landofile.LoadScoped needs { std.sys.Fs, std.sys.Env } fails { planner.Issue } {
+    match landofile.load(.OnDisk { root: root.clone() }).outcome {
+        .Ready(loaded) => loaded,
+        .Invalid { issues } => fail planner.Issue {
+            tag: issues[0].tag.clone(), path: planner.path_words(issues[0].path),
+            message: issues[0].message.clone(), remediation: issues[0].suggestion.clone(),
+        },
+        .Blocked { .. } => fail planner.unsupported("landofile", "Check that the app directory holds a readable Landofile."),
+    }
+}
+
+fn plan_request(move request: AppRequest) -> str needs { std.sys.Fs, std.sys.Env } fails { planner.Issue } {
+    let loaded = load_app(if request.loadRoot.is_empty() { request.appRoot } else { request.loadRoot })?
+    loaded.root = request.appRoot.clone()
+    if request.document is .Some(document) { loaded.document = document.clone() }
+    if !request.source.is_empty() { loaded.entry_file = request.source.clone() }
+    let config = planner.PlanConfig {
+        data_root: request.dataRoot, data_name: request.dataName, repo_group_key: request.repoGroupKey,
+        resolved_at: request.resolvedAt, files: request.files, capabilities: request.capabilities, global: request.global,
+    }
+    match planner.resolve_plan(loaded, move request.host, move config) {
+        .Ok(admitted) => plan.encode(plan.ExecutablePlan.desired(admitted)),
+        .Err(issue) => fail issue,
+    }
+}
+
+// The strict path deliberately emits no private values, names or input text.
+// Only bundled previews and explicit Node selections expose artifact identities.
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    try {
+        let input = std.sys.Stdio.read_all_bytes(1048576)?.to_str()?
+        planner.checkDocument(input)?
+        let app = try std.json.decode<AppEnvelope>(input)
+        if app is .Ok(envelope) {
+            let planned = try { plan_request(envelope.plan.clone())? } catch {
+                planner.Issue { tag, path, message, remediation } => {
+                    let code = if tag == "Unsupported" { 2u8 } else { 1u8 }
+                    std.sys.Stdio.eprintln(std.json.encode(planner.Issue { tag, path, message, remediation }))
+                    return code
+                },
+            }
+            std.sys.Stdio.write_out(planned)?
+            return 0u8
+        }
+        let catalog = try std.json.decode<CatalogRequest>(input)
+        if catalog is .Ok(request) {
+            if !request.catalog { fail planner.unsupported("catalog", "Request the recipe catalog.") }
+            std.sys.Stdio.write_out(std.json.encode(planner.recipeCatalog()?))?
+            return 0u8
+        }
+        let preview = try std.json.decode<Preview>(input)
+        if preview is .Ok(query) {
+            let view = if query.emptyEnvironment {
+                if query.recipeId != "node-ts" { fail planner.unsupported("recipe", "Use the Node TS recipe.") }
+                planner.inspectNodeTsWithoutEnvironment()?
+            } else { planner.inspectRecipe(query.recipeId)? }
+            std.sys.Stdio.write_out(std.json.encode(view))?
+            return if view.conclusive { 0u8 } else { 2u8 }
+        }
+        let wordpress = try std.json.decode<WordPressRequest>(input)
+        if wordpress is .Ok(query) {
+            if query.recipeId != "wordpress" { fail planner.unsupported("route", "Supply the WordPress recipe route.") }
+            std.sys.Stdio.write_out(std.json.encode(planner.inspectWordPress(query.route)?))?
+            return 0u8
+        }
+        let profile = try std.json.decode<NodeRequest>(input)
+        if profile is .Ok(query) {
+            if query.recipeId != "node-ts" { fail planner.unsupported("recipe", "Supply the Node TS profile.") }
+            std.sys.Stdio.write_out(std.json.encode(planner.inspectNodeTs(query.environment)?))?
+            return 0u8
+        }
+        let inference = try std.json.decode<InferenceRequest>(input)
+        if inference is .Ok(query) {
+            std.sys.Stdio.write_out(std.json.encode(planner.inferNode(query.nodeFacts)?))?
+            return 0u8
+        }
+        let strict = try std.json.decode<StrictRequest>(input)
+        if strict is .Ok(request) {
+            let state = planner.strictState(request.yaml, request.nodeProject)?
+            let targets = state.targets(.Info, [])?
+            std.sys.Stdio.write_out("{\"conclusive\":true,\"services\":${targets.len()}}")?
+            return 0u8
+        }
+        // An untrusted JSON projection cannot establish successful config.decode.
+        fail planner.unsupported("document", "Use the strict YAML adapter.")
+    } catch {
+        planner.Issue { tag, .. } => {
+            std.sys.Stdio.eprintln(std.json.encode(tag))
+            if tag == "Unsupported" { 2u8 } else { 1u8 }
+        },
+        _ => {
+            std.sys.Stdio.eprintln("Invalid app request")
+            2u8
+        },
+    }
+}

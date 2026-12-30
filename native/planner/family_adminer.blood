@@ -1,106 +1,101 @@
 namespace planner
 
 const ADMINER_IMAGE: str = "adminer:6"
-const ADMINER_PORT: u64 = 8080
 const ADMINER_DOCROOT: str = "/var/www/html"
-const ADMINER_PLUGIN_PATH: str = "/var/www/html/plugins-enabled/000-lando.php"
-const ADMINER_FEATURE_ID: str = "service-lando.adminer"
-
-fn adminer_identity() -> ImageIdentity {
-    let homes = Map.new<str, str>()
-    homes.insert("adminer", "/home/adminer")
-    ImageIdentity {
-        default_user: "adminer", homes,
-        project_user_name: "adminer", project_user_uid: 100, project_user_gid: 101,
-    }
-}
 
 fn apply_adminer_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
-    let planned = match draft.planned_port { .Some(port) => port, .None => return }
-    let port = port_number(planned)
-    let config = draft.config.clone()
-    let image = config.image.clone() ?? ADMINER_IMAGE
-    draft.artifact = .Some(ref_artifact(image))
-    draft.healthcheck = .Some(tool_tcp_healthcheck(planned, 20.0, .None))
-    draft.working_directory = .Some(config.working_dir.clone() ?? ADMINER_DOCROOT.clone())
-    if config.command is .None {
-        draft.command = .Some(.Argv { value: [
-            "php", "-S", "[::]:${port}".clone(),
-            "-t", ADMINER_DOCROOT.clone(),
-            "-d", "auto_prepend_file=${ADMINER_PLUGIN_PATH}".clone(),
-        ] })
-    }
-    if config.command is .Some(_) || config.entrypoint is .Some(_) {
+    let .Some(port) = draft.planned_port else { return }
+    let plugin = "${ADMINER_DOCROOT}/plugins-enabled/000-lando.php"
+    draft.healthcheck = .Some(lang_tcp_probe(port, 20.0))
+    draft.working_directory = .Some(ADMINER_DOCROOT)
+    draft.command = .Some(argv_command(["php", "-S", "[::]:${port_number(port)}", "-t", ADMINER_DOCROOT, "-d", "auto_prepend_file=${plugin}"]))
+    if draft.config.command is .Some(_) || draft.config.entrypoint is .Some(_) {
         draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-            daemon: "Adminer", port: planned, setting: "php -S [::]:${port}".clone(),
+            daemon: "Adminer", port, setting: "php -S [::]:${port_number(port)}",
         } })
     }
-    if draft.authored_command is .Some(command) { draft.command = .Some(command.clone()) }
-    if draft.authored_entrypoint is .Some(entrypoint) { draft.entrypoint = .Some(entrypoint.clone()) }
-    if config.user is .Some(user) { draft.user = .Some(user.clone()) }
-    let _ = tool_add_inline_mount(mut draft, ADMINER_PLUGIN_PATH.clone(), adminer_plugin())
+    apply_tool_process(mut draft, ADMINER_IMAGE)
+    let _ = add_inline_file(mut draft, plugin, adminer_plugin())
 }
 
-fn adminer_claims() -> Vec<str> { tools_common_claims() }
-
-fn adminer_types() -> Vec<TypeDef> {
-    let defs = Vec.new<TypeDef>()
-    defs.push(TypeDef {
-        id: "adminer", family: "adminer", base: "lando",
-        versions: ["6"], default_artifact: ADMINER_IMAGE.clone(),
-        default_port: .Some(ADMINER_PORT), image_identity: adminer_identity(),
-    })
-    defs.push(TypeDef {
-        id: "adminer:6", family: "adminer", base: "lando",
-        default_artifact: ADMINER_IMAGE.clone(),
-        default_port: .Some(ADMINER_PORT), image_identity: adminer_identity(),
-    })
-    defs
-}
-
-fn adminer_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
-    let reference = service_reference(draft.config.clone())
-    if reference != "adminer" && reference != "adminer:6" {
-        if reference.starts_with("adminer:") {
-            let version = reference["adminer:".len()..].clone()
-            return .Err(validation_issue(
-                ["services", draft.name.clone(), "type"],
-                "Service ${draft.name} requests unsupported version ${version} of service type adminer. Supported versions: 6.".clone(),
-                "Fix each listed value."))
-        }
-        return .Err(Issue {
-            tag: "Unsupported", path: ["services", draft.name.clone(), "type"],
-            message: "Unsupported Adminer service type ${reference}.".clone(),
-            remediation: "Use type: adminer or adminer:6.",
-        })
-    }
-    match tool_reject_extra_args(draft.name.clone(), "adminer", draft.config.clone(),
-        "Adminer does not accept extraArgs. Put flags in command: or remove extraArgs.") {
-        .Ok(_) => {},
-        .Err(issue) => return .Err(issue),
-    }
-    let raw = draft.config.port ?? ADMINER_PORT
-    let planned = match require_port(draft.name.clone(), raw.to_i64()) {
-        .Ok(value) => value,
-        .Err(issue) => return .Err(issue),
-    }
-    draft.plan_type = "adminer"
-    draft.service_type_id = reference.clone()
-    draft.base = "lando"
-    draft.planned_port = .Some(planned)
-    draft.image_identity = adminer_identity()
-    draft.custom_image = tool_custom_image(draft.config.clone(), ADMINER_IMAGE.clone())
-    tool_disable_app_mount(mut draft)
-    add_endpoint(mut draft, EndpointSpec {
-        protocol: "http", port: planned, name: draft.name.clone(), primary: true,
-        scan_path: .Some("/?manifest=1"),
-    })
-    prepare_authored_process(port_number(planned), mut draft)
-    draft.features.push(feature_spec(ADMINER_FEATURE_ID.clone(), 600, apply_adminer_feature))
-    let _ = ctx
+fn resolve_adminer(_ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let port = resolve_tool(mut draft, 8080)?
+    draft.config.app_mount = .Some(json_bool(false))
+    add_endpoint(mut draft, EndpointSpec { protocol: "http", port, name: draft.name.clone(), primary: true, scan_path: .Some("/?manifest=1") })
+    draft.features.push(feature_spec("service-lando.adminer", 600, apply_adminer_feature))
     .Ok(())
 }
 
-pub fn adminer_family() -> Family {
-    Family { id: "adminer", types: adminer_types, claims: adminer_claims, resolve: adminer_family_resolve }
+fn adminer_claims() -> Vec<str> { [] }
+
+pub fn adminer_family() -> Family { Family { id: "adminer", base: "lando", claims: adminer_claims, resolve: resolve_adminer } }
+
+struct AdminerTarget {
+    driver: str,
+    label: str,
+    host: str = "",
+    user: str = "",
+    database: str,
+    password: Option<plan.EnvironmentValue> = .None,
+    mount: Option<str> = .None,
+}
+
+fn adminer_target(draft: ServiceDraft) -> Option<AdminerTarget> {
+    if draft.config.sqlite is .Some(sqlite) && !app_mount_disabled(draft.config) {
+        let mount = lang_app_mount_target(draft.config)
+        let database = "${mount}/${canonical_sqlite_path(sqlite.path)}"
+        return .Some(AdminerTarget { driver: "sqlite", label: "${draft.name} (SQLite: ${database})", database, mount: .Some(mount) })
+    }
+    let .Some(.Connection { value: connection }) = draft.database else { return .None }
+    let (driver, engine) = match connection.family {
+        .Postgres => ("pgsql", "PostgreSQL"),
+        .Mysql => ("server", "MySQL"),
+        .Mariadb => ("server", "MariaDB"),
+        .Mongodb | .Mssql => return .None,
+    }
+    .Some(AdminerTarget {
+        driver, label: "${draft.name} (${engine})", host: "${draft.name}:${port_number(connection.port)}",
+        user: connection.creds.user.clone(), database: connection.creds.database.clone(), password: .Some(connection.creds.password.clone()),
+    })
+}
+
+fn apply_adminer_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
+    if !drafts.any({ draft => draft.plan_type == "adminer" }) { return .Ok(()) }
+    let ordered = drafts.clone()
+    ordered.sort_by { a, b => name_order(a.name, b.name) }
+    let servers: Vec<(str, std.json.Value)> = []
+    let passwords: Vec<(str, plan.EnvironmentValue)> = []
+    let mounts: Vec<str> = []
+    for draft in ordered {
+        let .Some(target) = adminer_target(draft) else { continue }
+        let password_env = "LANDO_ADMINER_${servers.len()}_PASSWORD"
+        servers.push((draft.name.clone(), json_object([
+            ("driver", json_str(target.driver)), ("label", json_str(target.label)), ("host", json_str(target.host)),
+            ("user", json_str(target.user)), ("database", json_str(target.database)), ("passwordEnv", json_str(password_env)),
+        ])))
+        if target.password is .Some(password) { passwords.push((password_env, password)) }
+        if target.mount is .Some(mount) { if !mounts.contains(mount) { mounts.push(mount) } }
+    }
+    if servers.is_empty() {
+        return .Err(validation_issue(["services"], "Adminer found no browsable database in this app.",
+            "Add a postgres, mysql, or mariadb service, or declare sqlite.path on an app service."))
+    }
+    let encoded = json_object(servers).encode()
+    for i in 0..drafts.len() {
+        if drafts[i].plan_type != "adminer" { continue }
+        let draft = drafts[i].clone()
+        env_text(mut draft, "LANDO_ADMINER_SERVERS", encoded)
+        for (key, password) in passwords { env_set(mut draft, key, password) }
+        for j in 0..mounts.len() {
+            if j == 0 {
+                draft.app_mount = .Some(AppMountSpec { source: ctx.app_root.clone(), target: mounts[0].clone(), read_only: false, excludes: [], includes: [] })
+            } else { add_mount(mut draft, passthrough_bind(ctx.app_root, mounts[j], false)) }
+        }
+        drafts[i] = draft
+    }
+    .Ok(())
+}
+
+pub fn adminer_wire_feature() -> AppFeature {
+    AppFeature { id: "service-lando.adminer.wire", declare_endpoints: declare_no_endpoints, apply: apply_adminer_wire }
 }

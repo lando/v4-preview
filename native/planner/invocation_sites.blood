@@ -1,0 +1,367 @@
+namespace planner
+
+// Expressions in commands and event steps. What only a run can know stays an
+// expression, listed as a site. The rest becomes text now.
+
+fn is_invocation_scope(head: str) -> bool {
+    match head { "event" | "vars" | "item" | "key" | "flags" | "args" | "raw" | "task" => true, _ => false }
+}
+
+fn is_route_fact(member: str) -> bool {
+    match member { "url" | "hostname" | "origin" | "publicPort" | "scheme" => true, _ => false }
+}
+
+fn segment_name(segment: landofile.Seg) -> Option<str> {
+    match segment { .Prop(name) => .Some(name.clone()), .Key(name) => .Some(name.clone()), .Index(at) => .Some("${at}"), .Dyn(_) => .None }
+}
+
+// The service whose public address `services.<name>.url` and the like read.
+fn route_read(expr: landofile.Expr) -> Option<(str, str)> {
+    let .Path { head, segs } = expr else { return .None }
+    if head != "services" || segs.len() < 2 { return .None }
+    let .Some(service) = segment_name(segs[0]) else { return .None }
+    let .Some(member) = segment_name(segs[1]) else { return .None }
+    if is_route_fact(member) { .Some((service, member)) } else { .None }
+}
+
+// Each path an expression reads, those inside its brackets too.
+fn path_reads(expr: landofile.Expr, mut out: Vec<landofile.Expr>) {
+    match expr {
+        .Literal(_) => {},
+        .Path { segs, .. } => {
+            out.push(expr.clone())
+            for segment in segs { if segment is .Dyn(inner) { path_reads(inner.get(), mut out) } }
+        },
+        .Call { args, .. } => for arg in args { path_reads(arg, mut out) },
+        .Cond { pred, yes, no } => {
+            path_reads(pred.get(), mut out)
+            path_reads(yes.get(), mut out)
+            path_reads(no.get(), mut out)
+        },
+    }
+}
+
+fn site_reads(site: landofile.Site) -> Vec<landofile.Expr> {
+    let out: Vec<landofile.Expr> = []
+    for piece in site.template.pieces { if piece is .Code(expr) { path_reads(expr, mut out) } }
+    out
+}
+
+fn reads_scope(site: landofile.Site, scope: str) -> bool { site_reads(site).any { read => read is .Path { head, .. } && head == scope } }
+
+pub fn is_invocation_site(site: landofile.Site) -> bool {
+    site_reads(site).any { read => read is .Path { head, .. } && is_invocation_scope(head) || route_read(read) is .Some(_) }
+}
+
+fn is_command_path(path: Vec<landofile.PathPart>) -> bool {
+    !path.is_empty() && path[0] is .Key(root) && (root == "tooling" || root == "events")
+}
+
+fn segment_json(segment: landofile.Seg) -> Option<std.json.Value> {
+    match segment {
+        .Prop(name) => .Some(json_object([("type", json_str("prop")), ("name", json_str(name))])),
+        .Key(name) => .Some(json_object([("type", json_str("key")), ("key", json_str(name))])),
+        .Index(at) => .Some(json_object([("type", json_str("index")), ("index", json_i64(at))])),
+        .Dyn(_) => .None,
+    }
+}
+
+// A run reads its own scopes and the public addresses. An approval also shows
+// that a value came from `env`, without the value. A value from another scope
+// needs a capture this planner does not record.
+fn read_json(head: str, segs: Vec<landofile.Seg>) -> Option<std.json.Value> {
+    let segments = Vec.new<std.json.Value>()
+    let skip = 0u64
+    if route_read(.Path { head: head.clone(), segs: segs.clone() }) is .Some((service, member)) {
+        segments.push(json_object([("type", json_str("key")), ("key", json_str(service))]))
+        segments.push(json_object([("type", json_str("prop")), ("name", json_str(member))]))
+        skip = 2
+    } else if head != "env" && !is_invocation_scope(head) { return .None }
+    for segment in segs[skip..] { segments.push(segment_json(segment)?) }
+    let scope = head
+    if head == "env" {
+        let key = json_array([json_str("env"), json_array(segments)]).encode()
+        segments = [json_object([("type", json_str("prop")), ("name", json_str("__invocationCaptures"))]), json_object([("type", json_str("key")), ("key", json_str(key))])]
+        scope = "services"
+    }
+    .Some(json_object([("kind", json_str("Path")), ("head", json_str(scope)), ("segments", json_array(segments))]))
+}
+
+fn expression_list(exprs: Vec<landofile.Expr>) -> Option<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for expr in exprs { out.push(expression_json(expr)?) }
+    .Some(json_array(out))
+}
+
+fn expression_json(expr: landofile.Expr) -> Option<std.json.Value> {
+    match expr {
+        .Literal(value) => .Some(json_object([("kind", json_str("Literal")), ("value", value.clone())])),
+        .Path { head, segs } => read_json(head, segs),
+        .Call { callee, args } => match callee {
+            "__array" => .Some(json_object([("kind", json_str("ArrayLiteral")), ("elements", expression_list(args)?)])),
+            // A member read of a computed value also parses as `get`.
+            "__object" | "get" => .None,
+            _ => .Some(json_object([("kind", json_str("Call")), ("callee", json_str(callee)), ("args", expression_list(args)?)])),
+        },
+        .Cond { pred, yes, no } => .Some(json_object([
+            ("kind", json_str("Conditional")), ("test", expression_json(pred.get())?),
+            ("consequent", expression_json(yes.get())?), ("alternate", expression_json(no.get())?),
+        ])),
+    }
+}
+
+fn segment_source(segment: landofile.Seg) -> str {
+    match segment {
+        .Prop(name) => ".${name}",
+        .Key(name) => "[${json_str(name).encode()}]",
+        .Index(at) => "[${at}]",
+        .Dyn(inner) => "[${expression_source(inner.get())}]",
+    }
+}
+
+fn expression_source(expr: landofile.Expr) -> str {
+    match expr {
+        .Literal(value) => value.encode(),
+        .Path { head, segs } => "${head}${std.text.join(segs.map { segment => segment_source(segment) }, "")}",
+        .Call { callee, args } => {
+            let list = std.text.join(args.map { arg => expression_source(arg) }, ", ")
+            if callee == "__array" { "[${list}]" } else { "${callee}(${list})" }
+        },
+        .Cond { pred, yes, no } => {
+            let condition = expression_source(pred.get())
+            "${if pred.get() is .Cond { .. } { "(${condition})" } else { condition }} ? ${expression_source(yes.get())} : ${expression_source(no.get())}"
+        },
+    }
+}
+
+fn template_source(template: landofile.Template) -> str {
+    let out = ""
+    for piece in template.pieces {
+        match piece {
+            .Text(text) => out.push(text.replace("{{", "{{{{").replace("$${", "$$$${")),
+            .Code(expr) => out.push("{{ ${expression_source(expr)} }}"),
+            _ => {},
+        }
+    }
+    out
+}
+
+fn literal_segment(text: str) -> std.json.Value {
+    json_object([("kind", json_str("LiteralSegment")), ("text", json_str(text))])
+}
+
+fn template_json(template: landofile.Template) -> Option<std.json.Value> {
+    let segments = Vec.new<std.json.Value>()
+    let text = ""
+    for piece in template.pieces {
+        match piece {
+            .Text(part) => text.push(part),
+            .Code(expr) => {
+                let expression = expression_json(expr)?
+                if !text.is_empty() { segments.push(literal_segment(text)); text = "" }
+                segments.push(json_object([
+                    ("kind", json_str("InterpolationSegment")), ("expression", expression),
+                    ("trimLeft", json_bool(false)), ("trimRight", json_bool(false)),
+                ]))
+            },
+            _ => return .None,
+        }
+    }
+    if !text.is_empty() { segments.push(literal_segment(text)) }
+    .Some(json_object([("whole", json_bool(template.whole)), ("segments", json_array(segments))]))
+}
+
+// The routes the app asks for, so an approval covers what the text will read.
+fn route_captures(site: landofile.Site, document: Document) -> std.Result<std.json.Value, Issue> {
+    let captures = Map.new<str, std.json.Value>()
+    for read in site_reads(site) {
+        let .Some((service, _)) = route_read(read) else { continue }
+        let routes = authored_routes(service, if document.services.lookup(service) is .Some(config) { config.routes } else { .None })? ?? []
+        captures.insert(json_str_array(["route", service.clone()]).encode(), if routes.is_empty() { json_null() } else {
+            json_array(routes.map { route => json_array([
+                json_str(route.hostname),
+                if route.scheme.is_empty() { json_null() } else { json_str(route.scheme) },
+                if route.path_prefix.is_empty() { json_null() } else { json_str(route.path_prefix) },
+            ]) })
+        })
+    }
+    .Ok(json_map(captures))
+}
+
+fn site_json(site: landofile.Site, expression: str, captures: std.json.Value) -> std.Result<std.json.Value, Issue> {
+    let .Some(template) = template_json(site.template) else {
+        return .Err(Issue {
+            tag: "Unsupported", path: path_words(site.destination),
+            message: "Unsupported expression in ${landofile.format_path(site.destination)}.",
+            remediation: "Use plain references such as {{ args.name }}, {{ flags.name }} or {{ services.web.url }}, or wait for this planner feature.",
+        })
+    }
+    let source = origin_json(site.origin)
+    .Ok(json_object([
+        ("id", json_str(source.encode())), ("path", path_json(site.destination)), ("source", source),
+        ("template", template), ("expression", json_str(expression)), ("captures", captures.clone()),
+    ]))
+}
+
+// Where a run puts a service's public address: what a command runs, its
+// variables and its conditions.
+fn is_route_site(path: Vec<landofile.PathPart>) -> bool {
+    let words = path_words(path)
+    let field = if words.len() > 3 { words[3] } else { "" }
+    if words[0] == "events" { return words.len() == 3 || words.len() == 4 && (field == "cmd" || field == "defer" || field == "if") || words.len() == 5 && field == "env" }
+    if words.len() == 2 { return true }
+    let last = words[words.len() - 1]
+    match words[2] {
+        "cmd" => words.len() == 3 || words.len() == 4 && path[3] is .Index(_),
+        "env" => words.len() == 4,
+        "cmds" => words.len() == 4 || words.len() == 5 && last == "cmd" || words.len() == 6 && words[4] == "env",
+        "vars" => words.len() == 4 || words.len() == 5 && last == "sh" || words.len() == 6 && words[4] == "env",
+        _ => false,
+    }
+}
+
+// An event's values can change after the user approves what the host runs, so
+// they stay in containers, in `if` and in variables named for them.
+fn takes_event_data(document: Document, path: Vec<landofile.PathPart>, member: str) -> bool {
+    let words = path_words(path)
+    let in_event = words[0] == "events"
+    let field = if in_event { if words.len() > 3 { words[3] } else { "cmd" } } else if words.len() > 2 { words[2] } else { "cmd" }
+    if field == "if" { return true }
+    if words[words.len() - 2] == "env" && words[words.len() - 1].starts_with("LANDO_EVENT_") { return !member.is_empty() && member != "plan" }
+    if field == "service" || field == "for" { return false }
+    let owner = value_at(command_root(document, path) ?? json_null(), path[1..if in_event { 3 } else { 2 }]) ?? json_null()
+    let service = object_str(owner, "service")
+    if in_event {
+        match field { "cmd" | "defer" | "env" | "dir" | "user" => {}, _ => return false }
+        if service is .None { return is_lando_event(words[1]) && !document.services.is_empty() }
+    }
+    document.services.contains(service ?? "")
+}
+
+fn check_run_reads(document: Document, site: landofile.Site) -> std.Result<(), Issue> {
+    let words = path_words(site.destination)
+    for read in site_reads(site) {
+        let .Path { head, segs } = read else { continue }
+        let member = if segs.is_empty() { "" } else { segment_name(segs[0]) ?? "" }
+        if head == "service" && is_route_fact(member) || route_read(read) is .Some(_) && !is_route_site(site.destination) {
+            return .Err(validation_issue(words, "${expression_source(read)} is not supported at ${landofile.format_path(site.destination)}.",
+                "Read a public address with {{ services.<name>.url }} in a command, an env value, a var, or an event step's cmd, defer, env or if."))
+        }
+        if head == "event" && !takes_event_data(document, site.destination, member) { return .Err(unsupported_setting(words)) }
+    }
+    if words[0] != "events" || words.len() != 4 || !is_invocation_site(site) { return .Ok(()) }
+    match words[3] { "task" | "lando" | "service" => {}, _ => return .Ok(()) }
+    // What a step runs, and where, has to be known before it does. Items the
+    // app lists are, unless one names the host.
+    let step = value_at(document.events ?? json_null(), site.destination[1..3]) ?? json_null()
+    if object_field(step, "for") is .Some(.List { items }) && !items.view_of().any({ item => item == json_str(":host") }) { return .Ok(()) }
+    .Err(unsupported_setting(words))
+}
+
+fn value_at(value: std.json.Value, path: [landofile.PathPart]) -> Option<std.json.Value> {
+    if path.is_empty() { return .Some(value.clone()) }
+    match (value, path[0]) {
+        (.Object { .. }, .Key(name)) => if object_field(value, name) is .Some(child) { value_at(child, path[1..]) } else { .None },
+        (.List { items }, .Index(at)) => if at < items.view_of().len() { value_at(items.view_of()[at], path[1..]) } else { .None },
+        _ => .None,
+    }
+}
+
+fn command_root(document: Document, path: [landofile.PathPart]) -> Option<std.json.Value> {
+    let .Key(root) = path[0] else { return .None }
+    if root == "events" { document.events.clone() } else { .Some(json_map(document.tooling)) }
+}
+
+fn string_at(document: Document, path: Vec<landofile.PathPart>) -> Option<str> {
+    let .Some(root) = command_root(document, path) else { return .None }
+    let .Some(.Str { value }) = value_at(root, path[1..]) else { return .None }
+    .Some(value.clone())
+}
+
+fn replace_at(value: std.json.Value, path: [landofile.PathPart], next: std.json.Value) -> std.json.Value {
+    if path.is_empty() { return next.clone() }
+    match (value, path[0]) {
+        (.Object { .. }, .Key(name)) => {
+            let .Some(child) = object_field(value, name) else { return value.clone() }
+            json_replace_field(value.clone(), name, replace_at(child, path[1..], next))
+        },
+        (.List { items }, .Index(at)) => {
+            let out = items.view_of().to_vec()
+            if at < out.len() { out[at] = replace_at(out[at], path[1..], next) }
+            json_array(out)
+        },
+        _ => value.clone(),
+    }
+}
+
+// Fills in what planning knows, such as a database port or user name.
+pub fn evaluate_command_text(document: Document, pending: Vec<landofile.Site>, drafts: Vec<ServiceDraft>, facts: Map<str, ServiceFacts>, recipe: Map<str, str>) -> std.Result<Document, Issue> {
+    let out = document.clone()
+    for site in pending {
+        if !is_command_path(site.destination) || is_invocation_site(site) || drafts.is_empty() { continue }
+        let words = path_words(site.destination)
+        let .Some(text) = string_at(out, site.destination) else { continue }
+        let value = eval_env_template(text, drafts[0], facts, recipe, words)?
+        if !(value is .String { .. }) && !words.contains("env") { return .Err(unsupported_setting(words)) }
+        let next = env_value_to_json(value)
+        if words[0] == "events" { out.events = .Some(replace_at(out.events ?? json_null(), site.destination[1..], next)) }
+        else if out.tooling.lookup(words[1]) is .Some(task) { out.tooling.insert(words[1].clone(), replace_at(task, site.destination[2..], next)) }
+    }
+    .Ok(out)
+}
+
+// A secret or shell form the loader leaves in a command is no site it reports.
+fn refuse_unread_text(value: std.json.Value, path: Vec<landofile.PathPart>, sites: Set<str>) -> std.Result<(), Issue> {
+    match value {
+        .Str { value: text } => {
+            if (text.contains("{{") || text.contains("$${")) && !sites.contains(landofile.format_path(path)) {
+                return .Err(unsupported_setting(path_words(path)))
+            }
+        },
+        .Object { keys, values } => {
+            let names = keys.view_of()
+            let entries = values.view_of()
+            for i in 0..names.len() { refuse_unread_text(entries[i], child_path(path, .Key(names[i].clone())), sites)? }
+        },
+        .List { items } => {
+            let entries = items.view_of()
+            for i in 0..entries.len() { refuse_unread_text(entries[i], child_path(path, .Index(i)), sites)? }
+        },
+        _ => {},
+    }
+    .Ok(())
+}
+
+// Events first, then each task in the order the app lists them.
+fn ordered_sites(sites: Vec<landofile.Site>, tooling: AppTooling) -> Vec<landofile.Site> {
+    let out = sites.filter { site => site.destination[0] is .Key("events") }
+    for name in tooling.names {
+        for site in sites { if site.destination[0] is .Key("tooling") && site.destination[1] is .Key(task) && task == name { out.push(site.clone()) } }
+    }
+    out
+}
+
+pub fn invocation_authority_value(document: Document, loaded: landofile.LoadScoped, tooling: AppTooling) -> std.Result<std.json.Value, Issue> {
+    let commands = loaded.pending.filter { site => is_command_path(site.destination) }
+    for site in commands { check_run_reads(document, site)? }
+    let sites = commands.filter { site => is_invocation_site(site) }
+    let read = Set.new<str>()
+    for site in sites { read.insert(landofile.format_path(site.destination)) }
+    refuse_unread_text(json_map(document.tooling), [.Key("tooling")], read)?
+    if document.events is .Some(events) { refuse_unread_text(events, [.Key("events")], read)? }
+    let run: Vec<std.json.Value> = []
+    for site in ordered_sites(sites, tooling) {
+        // The run would need the value itself.
+        if reads_scope(site, "env") { return .Err(unsupported_setting(path_words(site.destination))) }
+        run.push(site_json(site, string_at(document, site.destination) ?? "", route_captures(site, document)?)?)
+    }
+    // A service that takes a value from the environment can pass it on, so an
+    // approval then shows what each command reads of a service.
+    let shown = loaded.environment.filter { site => is_command_path(site.destination) }
+    if loaded.environment.any({ site => site.destination[0] is .Key("services") }) {
+        for site in commands { if reads_scope(site, "services") { shown.push(site.clone()) } }
+    }
+    let environment: Vec<std.json.Value> = []
+    for site in ordered_sites(shown, tooling) { environment.push(site_json(site, template_source(site.template), json_object([]))?) }
+    .Ok(json_object([("sites", json_array(run)), ("environmentSites", json_array(environment))]))
+}

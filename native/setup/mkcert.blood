@@ -1,0 +1,64 @@
+namespace setup
+
+const MKCERT_VERSION: str = "v1.4.4"
+
+fn mkcert_failure(message: str) -> Failure {
+    .CertificateAuthority {
+        message: message.clone(),
+        remediation: "Check network access and permissions on the Lando bin directory, then retry `lando setup`.",
+    }
+}
+
+fn ensure_mkcert(paths: state.Paths, arch: str) -> Result<(), Failure>
+    needs { std.sys.Fs, state.StateHost, acquire.Sources } {
+    // Linux assets from the reference CA plugin's mkcert-versions.json.
+    let (asset, hash, size) = match arch {
+        "x64" => ("amd64", "6d31c65b03972c6dc4a14ab429f2928300518b26503f58723e532d1b0a3bbb52", 4788866u64),
+        "arm64" => ("arm64", "b98f2cc69fd9147fe4d405d859c57504571adec0d3611c3eefd04107c7ac00d0", 4633188u64),
+        _ => return .Err(mkcert_failure("No pinned mkcert binary for Linux $arch.")),
+    }
+    let bin = paths.bin_dir.clone()
+    let binary = std.path.join(bin, "mkcert")
+    let version = "${MKCERT_VERSION}\n"
+    let fingerprint = "$hash\n"
+    if read_owned_text(bin, ".mkcert.version", 128) == .Some(version.clone()) &&
+        read_owned_text(bin, "mkcert.sha256", 128) == .Some(fingerprint.clone()) &&
+        (try std.sys.Fs.lstat(binary)) is .Ok(info) && info.kind is .File &&
+        (info.mode & 64u16) != 0 &&
+        (try std.sys.Fs.read_regular_bounded_nofollow(binary, size)) is .Ok(bytes) &&
+        bytes.len() == size && std.enc.hex_32(std.crypto.sha256(bytes.view_of())) == hash {
+        return .Ok(())
+    }
+
+    let input = acquire.Input {
+        store: acquire.Store {
+            user_cache_root: paths.roots.user_cache_root.clone(),
+            user_data_root: paths.roots.user_data_root.clone(),
+        },
+        url: "https://github.com/FiloSottile/mkcert/releases/download/${MKCERT_VERSION}/mkcert-${MKCERT_VERSION}-linux-$asset",
+        sha256: hash.clone(),
+        control: fetch.Control { deadline_ms: 120_000 },
+    }
+    let snapshot = match try acquire.Sources.file(input) {
+        .Ok(value) => value,
+        .Err(_) => return .Err(mkcert_failure("Could not acquire the checksum-verified mkcert binary.")),
+    }
+    defer acquire.Sources.release(move snapshot)
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(snapshot.path, size) else {
+        return .Err(mkcert_failure("Could not read the verified mkcert binary."))
+    }
+    if bytes.len() != size || std.enc.hex_32(std.crypto.sha256(bytes.view_of())) != hash {
+        return .Err(mkcert_failure("The acquired mkcert binary does not match its pin."))
+    }
+    let dir = ensure_owned_directory(bin, 493)?
+    if state.publish_file(dir, "mkcert", bytes.into_vec(), .Some(493)).is_err() {
+        return .Err(mkcert_failure("Could not install mkcert."))
+    }
+    if state.publish_file(dir, "mkcert.sha256", std.bytes.of_str(fingerprint), .Some(420)).is_err() {
+        return .Err(mkcert_failure("Could not record the mkcert fingerprint."))
+    }
+    match state.publish_file(dir, ".mkcert.version", std.bytes.of_str(version), .Some(420)) {
+        .Ok(_) => .Ok(()),
+        .Err(_) => .Err(mkcert_failure("Could not record the mkcert version.")),
+    }
+}

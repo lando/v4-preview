@@ -1,0 +1,8 @@
+name: python-basic
+services:
+  app:
+    type: python:3.12
+    framework: fastapi
+    port: 8200
+    command: [uvicorn, main:app, --port, '{{ service.port }}']
+    readiness: [python, -c, "print(1)"]

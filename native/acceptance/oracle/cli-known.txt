@@ -2,14 +2,11 @@ app:checkpoint:remove
 app:checkpoint:restore
 app:config:set
 app:config:unset
-app:exec
-app:ssh
 app:storage:reset
 app:worktree:create
 app:worktree:destroy
 apps:create
 apps:scratch:destroy
-apps:scratch:run
 apps:scratch:stop
 db:import
 db:restore

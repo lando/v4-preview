@@ -1,0 +1,89 @@
+namespace planner
+
+// Compose runtime settings that reach the container unchanged. The Landofile
+// loader has already put each one in its canonical shape.
+
+const SUPERVISED_GRACE_MAX: u64 = 9223372036    // Go's nanosecond Duration, in seconds
+
+// `gpus` depends on what the engine controls on this host.
+fn compose_knobs() -> Vec<str> {
+    ["restart", "cap_add", "cap_drop", "privileged", "devices", "ulimits", "sysctls", "shm_size", "dns", "dns_search", "dns_opt",
+     "extra_hosts", "stop_signal", "stop_grace_period", "group_add", "read_only", "logging", "deploy", "platform", "security_opt"]
+}
+
+// Settings that describe the service to other tools and never reach a create request.
+fn compose_fields() -> Vec<str> { ["labels"] }
+
+fn is_extension(field: str) -> bool { field.starts_with("x-") }
+
+// Device requests need a GPU this planner knows nothing about.
+fn check_deploy(ctx: PlannerContext, service: str, deploy: std.json.Value) -> std.Result<(), Issue> {
+    let path: Vec<str> = ["services", service.clone(), "deploy", "resources"]
+    let .Some(resources) = object_field(deploy, "resources") else { return .Ok(()) }
+    if object_field(object_field(resources, "reservations") ?? json_null(), "devices") is .Some(_) {
+        return .Err(unsupported_setting(append_str_path(append_str_path(path, "reservations"), "devices")))
+    }
+    if ctx.capabilities.resource_limits { return .Ok(()) }
+    .Err(unsupported_setting(path))
+}
+
+// A seccomp profile is a file this planner does not read, or its rules inline.
+fn check_security(service: str, options: std.json.Value) -> std.Result<(), Issue> {
+    let .List { items } = options else { return .Ok(()) }
+    for item in items.view_of() {
+        let .Str { value: option } = item else { continue }
+        if !option.starts_with("seccomp=") && !option.starts_with("seccomp:") { continue }
+        match option["seccomp=".len()..] { "" | "unconfined" | "builtin" => {}, _ => return .Err(unsupported_setting(["services", service.clone(), "security_opt"])) }
+    }
+    .Ok(())
+}
+
+// A start interval comes only from `healthcheck`, never from `readiness`.
+fn compose_extension(ctx: PlannerContext, service: std.json.Value, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let fields: Vec<(str, std.json.Value)> = []
+    if draft.config.healthcheck is .Some(probe) {
+        let interval = object_field(probe, "start_interval")
+        if interval is .None { interval = object_field(probe, "startIntervalSeconds") }
+        if interval is .Some(value) { fields.push(("healthcheck", json_object([("start_interval", value)]))) }
+    }
+    if service is .Object { keys, values } {
+        let names = keys.view_of()
+        let entries = values.view_of()
+        for i in 0..names.len() {
+            if names[i] == "deploy" { check_deploy(ctx, draft.name, entries[i])? }
+            if names[i] == "security_opt" { check_security(draft.name, entries[i])? }
+            if is_extension(names[i]) { use_field(mut draft, names[i]) }
+            else if !compose_knobs().contains(names[i]) && !compose_fields().contains(names[i]) { continue }
+            fields.push((names[i].clone(), entries[i].clone()))
+        }
+    }
+    if !fields.is_empty() { extension_set(mut draft, "compose", json_object(fields)) }
+    .Ok(())
+}
+
+fn helper_can_deliver(signal: str) -> bool {
+    let name = std.text.ascii_upper_str(signal.trim())
+    match if name.starts_with("SIG") { name[3..].clone() } else { name } {
+        "HUP" | "INT" | "QUIT" | "ILL" | "TRAP" | "ABRT" | "IOT" | "BUS" | "FPE" | "KILL" | "USR1" | "SEGV" | "USR2" | "PIPE" | "ALRM" | "TERM" |
+        "STKFLT" | "CONT" | "STOP" | "TSTP" | "TTIN" | "TTOU" | "XCPU" | "XFSZ" | "VTALRM" | "PROF" | "WINCH" | "IO" | "POLL" | "PWR" | "SYS" => true,
+        _ => false,
+    }
+}
+
+// Lando's helper, not the engine, stops a command it supervises. It takes a
+// signal's number too, which this planner does not translate.
+fn check_supervised_stop(draft: ServiceDraft) -> std.Result<(), Issue> {
+    let .Some(compose) = draft.extensions.lookup("compose") else { return .Ok(()) }
+    let owner = store_owner(draft)
+    if object_str(compose, "stop_signal") is .Some(signal) && !helper_can_deliver(signal) {
+        let path: Vec<str> = ["services", owner.clone(), "stop_signal"]
+        if (std.num.parse_u64(signal.trim()) ?? 0) > 0 || signal.contains("RTM") { return .Err(unsupported_setting(path)) }
+        return .Err(validation_issue(path, "Lando cannot deliver ${signal} to a supervised service as its stop signal.",
+            "Use a signal name such as SIGTERM or SIGUSR1, or remove the key to use SIGTERM."))
+    }
+    if object_field(compose, "stop_grace_period") is .Some(period) {
+        let too_long = SUPERVISED_GRACE_MAX + 1
+        if (if period is .Number { value } { std.num.parse_u64(value.text) ?? too_long } else { too_long }) >= too_long { return .Err(unsupported_setting(["services", owner, "stop_grace_period"])) }
+    }
+    .Ok(())
+}

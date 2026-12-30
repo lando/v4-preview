@@ -73,20 +73,46 @@ import {
   DEBIAN_APACHE_PORTS_CONF_PATH,
   apacheDebianSslBuildStep,
   apacheListenBuildStep,
+  apacheRewriteModuleBuildStep,
+  apacheSslModuleBuildStep,
+  HTTPD_CONF_PATH,
 } from "../../plugins/service-lando/src/services/apache.ts";
 import {
   apacheErrorPageDirectives,
   landoErrorPageFiles,
 } from "../../plugins/service-lando/src/services/http-errors.ts";
 import { apacheHiddenPathDirectives } from "../../plugins/service-lando/src/services/http-hidden-paths.ts";
+import { caddyLauncherCommand, renderCaddyfile } from "../../plugins/service-lando/src/services/caddy-config.ts";
 import { PHP_CONFIG_FILE_PATH, PHP_SETTINGS_INI_PATH } from "../../plugins/service-lando/src/services/php-settings.ts";
 import { DEBUGGER_HOST_ALIAS, HOST_GATEWAY_TARGET, STOCK_TAG_REFRESH_AFTER_MS } from "../../sdk/src/schema/index.ts";
+import { PHP_DB_CLIENT_VERSIONS } from "../../plugins/service-lando/src/services/php-db-client.ts";
+import { phpDbClientBuildStepsForSources } from "../../plugins/service-lando/src/services/php-db-client-sources.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const out = join(here, "php_generated.blood");
 
 function literal(value) {
   return JSON.stringify(value).replaceAll("$", () => "$$");
+}
+function jsonBlood(value) {
+  if (typeof value === "string") return `json_str(${literal(value)})`;
+  if (typeof value === "boolean") return `json_bool(${value})`;
+  if (typeof value === "number") {
+    if (!Number.isInteger(value) || value < 0) throw new Error(`unsupported json number ${value}`);
+    return `json_u64(${value}u64)`;
+  }
+  if (Array.isArray(value)) {
+    if (value.every((item) => typeof item === "string")) {
+      return `json_str_array([${value.map((item) => literal(item)).join(", ")}])`;
+    }
+    return `json_array([${value.map((item) => jsonBlood(item)).join(", ")}])`;
+  }
+  if (value && typeof value === "object") {
+    return `json_object([${Object.entries(value)
+      .map(([key, item]) => `(${literal(key)}, ${jsonBlood(item)})`)
+      .join(", ")}])`;
+  }
+  throw new Error(`unsupported json ${JSON.stringify(value)}`);
 }
 function raw(text) {
   if (text.includes('"####')) throw new Error("Raw string delimiter collision");
@@ -364,30 +390,56 @@ const body = [
   "",
   lineArray("php_windows_bind_worker_lines_default", windowsBindWorkerIdentity(false)),
   "",
-  lineArray("php_apache_plain_listener_directives", plainListenerCanonicalDirectives),
+  lineArray("apache_plain_listener_directives", plainListenerCanonicalDirectives),
   "",
   lineArray("php_apache_error_page_directives", apacheErrorPageDirectives()),
   "",
-  lineArray("php_apache_hidden_path_directives", apacheHiddenPathDirectives()),
+  lineArray("apache_hidden_path_directives", apacheHiddenPathDirectives()),
   "",
   lineArray(
-    "php_apache_tls_directives_template",
+    "apache_tls_directives",
     apacheTlsDirectives("{{SERVER_NAME}}"),
   ),
   "",
   `pub fn php_apache_tls_ports() -> (u64, u64) { (${APACHE_TLS_PORT}u64, ${APACHE_TLS_FALLBACK_PORT}u64) }`,
   "",
-  `pub fn php_generated_tls_endpoint_name(service: str) -> str { "${'${service}'}-https" }`,
+  ...(() => {
+    const rows = Object.entries(PHP_DB_CLIENT_VERSIONS).flatMap(([family, versions]) =>
+      versions.map((version) => {
+        const [step] = phpDbClientBuildStepsForSources([{ family, version }]);
+        return { family, version, command: step.command, source: step.buildKeyInputs.dbClient.source };
+      }),
+    );
+    return [
+      `pub fn php_db_client_command(family: str, version: str) -> Option<str> { match (family, version) { ${rows
+        .map((row) => `        (${literal(row.family)}, ${literal(row.version)}) => .Some(${literal(row.command)}),`)
+        .join("\n")} _ => .None, } }`,
+      "",
+      `pub fn php_db_client_source(family: str, version: str) -> Option<std.json.Value> { match (family, version) { ${rows
+        .map((row) => `        (${literal(row.family)}, ${literal(row.version)}) => .Some(${jsonBlood(row.source)}),`)
+        .join("\n")} _ => .None, } }`,
+    ];
+  })(),
   "",
-  `pub fn php_tls_listener_port(plain: u64) -> u64 { if plain == ${APACHE_TLS_PORT}u64 { ${APACHE_TLS_FALLBACK_PORT}u64 } else { ${APACHE_TLS_PORT}u64 } }`,
+  `pub fn apache_tls_endpoint_name(service: str) -> str { "${'${service}'}-https" }`,
+  "",
+  `pub fn apache_tls_port(plain: u64) -> u64 { if plain == ${APACHE_TLS_PORT}u64 { ${APACHE_TLS_FALLBACK_PORT}u64 } else { ${APACHE_TLS_PORT}u64 } }`,
   "",
   `pub fn php_apache_default_site_step_id() -> str { ${literal(apacheDefaultSite.id)} }`,
   "",
   `pub fn php_apache_default_site_command() -> Vec<str> { ${vector([...apacheDefaultSite.command])} }`,
   "",
-  `pub fn php_apache_listen_step_id() -> str { ${literal(APACHE_LISTEN_BUILD_STEP_ID)} }`,
+  `pub fn apache_listen_step_id() -> str { ${literal(APACHE_LISTEN_BUILD_STEP_ID)} }`,
   "",
   `pub fn php_apache_listen_command() -> Vec<str> { ${vector([...apacheListen.command])} }`,
+  "",
+  ...[["listen", apacheListenBuildStep], ["rewrite", apacheRewriteModuleBuildStep], ["ssl", apacheSslModuleBuildStep]].flatMap(([name, build]) => {
+    const step = build(HTTPD_CONF_PATH);
+    return [`pub fn httpd_${name}_step() -> (str, Vec<str>) { (${literal(step.id)}, ${vector([...step.command])}) }`, ""];
+  }),
+  `pub fn caddy_launcher_command() -> Vec<str> { ${vector([...caddyLauncherCommand()])} }`,
+  "",
+  `pub fn caddyfile_template() -> str { ${raw(renderCaddyfile({ port: 1, docRoot: "/ROOT" }).replace("http://:1 ", "http://:{{PORT}} ").replace('"/ROOT"', "{{ROOT}}"))} }`,
   "",
   `pub fn php_apache_ssl_ports_step_id() -> str { ${literal(APACHE_SSL_PORTS_BUILD_STEP_ID)} }`,
   "",
