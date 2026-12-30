@@ -12,7 +12,7 @@ const SHADOW_ROOT_MODE: i64 = 493  // 0755
 
 // Homes a type's repository keeps at every tag. The account an image runs as
 // and the homes Lando prepares are specific to one build.
-fn homes_at_any_tag(identity: ImageIdentity) -> ImageIdentity {
+pub fn homes_at_any_tag(identity: ImageIdentity) -> ImageIdentity {
     let runs_as = user_principal(identity.default_user)
     let as_root = runs_as == "root"
     let homes: Vec<(str, str)> = []
