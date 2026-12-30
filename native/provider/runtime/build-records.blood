@@ -7,8 +7,7 @@ struct BuildRecords {
 }
 
 fn build_records(locked: state.AppMutation, plan: plan.AppPlanBase) -> BuildRecords {
-    let scratch = locked.app.kind == "scratch" ||
-        (plan.extensions.lookup("@lando/core/scratch") is .Some(value) && jstr(value, "id") == .Some(plan.id.clone()))
+    let scratch = locked.app.kind == "scratch" || scratch_identity(plan).is_some()
     BuildRecords {
         paths: locked.installation(), owner: if scratch { plan.id.clone() } else { owner_key(plan) }, scratch,
     }
