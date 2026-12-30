@@ -1,0 +1,32 @@
+namespace landofile
+
+priv fn fail_json(err: Error) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(std.json.encode(err))
+    if err.tag == "Unsupported" || err.tag == "LandofileTypeScriptUnsupportedError" ||
+        err.tag == "LandofileRemoteIncludeUnsupportedError" { 2 } else { 1 }
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    if args.len() == 0 || args[0] != "load" {
+        std.sys.Stdio.eprintln("Usage: landofile load DIRECTORY")
+        return 2
+    }
+    if args.len() != 2 {
+        std.sys.Stdio.eprintln("Usage: landofile load DIRECTORY")
+        return 2
+    }
+    let doc = load_directory(args[1])?
+    std.sys.Stdio.write_out("${doc.json()}\n")?
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    try { run(std.os.args())? } catch {
+        Error { tag, message, remediation, path, file, layer, line, column, expression } =>
+            fail_json(Error { tag, message, remediation, path, file, layer, line, column, expression }),
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("{\"tag\":\"InputError\",\"message\":\"Check directory and file accessibility.\"}")
+            2
+        },
+    }
+}

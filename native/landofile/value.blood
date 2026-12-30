@@ -1,0 +1,174 @@
+namespace landofile
+
+pub fn json_null() -> std.json.Value { .Null }
+pub fn json_bool(value: bool) -> std.json.Value { .Bool(value) }
+pub fn json_str(value: str) -> std.json.Value { .Str(value.clone()) }
+pub fn json_u64(n: u64) -> std.json.Value { std.json.Value.from_u64(n) }
+
+pub fn json_number_text(text: str) -> std.json.Value {
+    let .Ok(value) = try std.json.Value.parse(text) else { return .Str(text.clone()) }
+    if value.is_number() { return value }
+    .Str(text.clone())
+}
+
+pub fn json_object() -> std.json.Value {
+    .Object { keys: std.buf.new<str>(), values: std.buf.new<std.json.Value>() }
+}
+
+pub fn json_list() -> std.json.Value {
+    .List(std.buf.new<std.json.Value>())
+}
+
+pub fn object_put(obj: std.json.Value, key: str, move child: std.json.Value) -> std.json.Value {
+    let keys = std.buf.new<str>()
+    let values = std.buf.new<std.json.Value>()
+    let replaced = false
+    if obj is .Object { keys: src_keys, values: src_values } {
+        for i in 0..src_keys.len() {
+            keys.push(src_keys[i].clone())
+            if src_keys[i] == key {
+                values.push(child.clone())
+                replaced = true
+            } else { values.push(src_values[i].clone()) }
+        }
+    }
+    if !replaced {
+        keys.push(key.clone())
+        values.push(move child)
+    }
+    .Object { keys: move keys, values: move values }
+}
+
+pub fn object_get(value: std.json.Value, key: str) -> Option<std.json.Value> {
+    if value is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] == key { return .Some(values[i].clone()) }
+        }
+    }
+    .None
+}
+
+pub fn object_has(value: std.json.Value, key: str) -> bool {
+    object_get(value, key).is_some()
+}
+
+pub fn object_remove(obj: std.json.Value, key: str) -> std.json.Value {
+    let keys = std.buf.new<str>()
+    let values = std.buf.new<std.json.Value>()
+    if obj is .Object { keys: src_keys, values: src_values } {
+        for i in 0..src_keys.len() {
+            if src_keys[i] == key { continue }
+            keys.push(src_keys[i].clone())
+            values.push(src_values[i].clone())
+        }
+    }
+    .Object { keys: move keys, values: move values }
+}
+
+pub fn object_take(obj: std.json.Value, key: str) -> Option<std.json.Value> {
+    object_get(obj, key)
+}
+
+pub fn object_keys(value: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if value is .Object { keys, .. } {
+        for i in 0..keys.len() { out.push(keys[i].clone()) }
+    }
+    out
+}
+
+pub fn object_values(value: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if value is .Object { values, .. } {
+        for i in 0..values.len() { out.push(values[i].clone()) }
+    }
+    out
+}
+
+pub fn list_len(value: std.json.Value) -> u64 {
+    if value is .List(items) { return items.len() }
+    0
+}
+
+pub fn list_at(value: std.json.Value, i: u64) -> Option<std.json.Value> {
+    if value is .List(items) {
+        if i < items.len() { return .Some(items[i].clone()) }
+    }
+    .None
+}
+
+pub fn list_push(list: std.json.Value, move item: std.json.Value) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    if list is .List(src) {
+        for i in 0..src.len() { items.push(src[i].clone()) }
+    }
+    items.push(move item)
+    .List(move items)
+}
+
+pub fn list_set(list: std.json.Value, index: u64, move item: std.json.Value) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    if list is .List(src) {
+        for i in 0..src.len() {
+            if i == index { items.push(item.clone()) } else { items.push(src[i].clone()) }
+        }
+    }
+    .List(move items)
+}
+
+pub fn as_text(value: std.json.Value) -> str {
+    if value is .Str(s) { return s.clone() }
+    if value is .Bool(b) { return if b { "true" } else { "false" } }
+    if value.is_number() { return value.encode() }
+    if value.is_null() { return "" }
+    value.encode()
+}
+
+pub fn as_bool(value: std.json.Value) -> Option<bool> {
+    if value is .Bool(b) { return .Some(b) }
+    if value.is_number() {
+        let text = value.encode()
+        if text == "1" { return .Some(true) }
+        if text == "0" { return .Some(false) }
+        return .None
+    }
+    if value is .Str(s) {
+        let t = s.trim().lower()
+        if t == "true" || t == "yes" || t == "on" || t == "1" { return .Some(true) }
+        if t == "false" || t == "no" || t == "off" || t == "0" { return .Some(false) }
+        return .None
+    }
+    .None
+}
+
+pub fn truthy(value: std.json.Value) -> bool {
+    if value.is_null() { return false }
+    if value is .Bool(b) { return b }
+    if value.is_number() { return value.encode() != "0" }
+    if value is .Str(s) { return !s.is_empty() }
+    value.len() > 0
+}
+
+pub fn from_config(doc: config.Document, id: u64) -> std.json.Value {
+    let node = doc.nodes[id]
+    match node.kind {
+        .Null => .Null,
+        .Bool => .Bool(node.text == "true"),
+        .Number => json_number_text(node.text),
+        .String => .Str(node.text.clone()),
+        .Array => {
+            let items = std.buf.new<std.json.Value>()
+            for child in node.children { items.push(from_config(doc, child)) }
+            .List(move items)
+        },
+        .Object => {
+            let keys = std.buf.new<str>()
+            let values = std.buf.new<std.json.Value>()
+            for i in 0..node.keys.len() {
+                keys.push(node.keys[i].clone())
+                values.push(from_config(doc, node.children[i]))
+            }
+            .Object { keys: move keys, values: move values }
+        },
+    }
+}

@@ -1,0 +1,129 @@
+namespace landofile
+
+priv fn order_index(order: Vec<str>, key: str) -> u64 {
+    for i in 0..order.len() { if order[i] == key { return i } }
+    1000
+}
+
+priv fn sort_keys(obj: std.json.Value, order: Vec<str>) -> std.json.Value {
+    if !obj.is_object() { return obj.clone() }
+    let names = object_keys(obj)
+    let vals = object_values(obj)
+    let n = names.len()
+    for i in 0..n {
+        let best = i
+        for j in i+1..n {
+            let a = order_index(order, names[best])
+            let b = order_index(order, names[j])
+            if b < a || b == a && names[j] < names[best] { best = j }
+        }
+        if best != i {
+            let tk = names[i].clone()
+            names[i] = names[best].clone()
+            names[best] = tk
+            let tv = vals[i].clone()
+            vals[i] = vals[best].clone()
+            vals[best] = tv
+        }
+    }
+    let out = json_object()
+    for i in 0..n { out = object_put(out, names[i], vals[i].clone()) }
+    out
+}
+
+priv fn root_order() -> Vec<str> {
+    ["name", "lando", "recipe", "provider", "toolingEngine", "commandAliases", "agentEnv",
+        "includes", "remotes", "sync", "volumes", "networks", "configs", "secrets",
+        "serviceDefaults", "sshAgent", "gpgAgent", "primary", "services", "router",
+        "providers", "toolingDefaults", "tooling", "events"]
+}
+
+priv fn recipe_order() -> Vec<str> { ["id", "version", "producer", "options", "services"] }
+priv fn producer_order() -> Vec<str> {
+    ["sourceKind", "packageName", "recipeId", "manifestVersion", "contentDigest"]
+}
+
+priv fn service_order() -> Vec<str> {
+    ["type", "image", "build", "command", "extraArgs", "entrypoint", "user", "projectUser",
+        "working_dir", "bucket", "sqlite", "persist", "creds", "configFiles", "hosts",
+        "mailFrom", "cores", "port", "consolePort", "framework", "packageRoot", "packageCache",
+        "webroot", "backend", "uploadDirs", "allowOverride", "composer", "globals", "via",
+        "xdebug", "ini", "cnf", "conf", "extensions", "xhprof", "schedule", "dbClient",
+        "environment", "env_file", "dotenv", "labels", "init", "pull_policy", "ports", "expose",
+        "tmpfs", "volumes", "networks", "configs", "secrets", "profiles", "appMount", "mounts",
+        "storage", "home", "scanner", "endpoints", "routes", "healthcheck", "readiness", "logs",
+        "tls", "hostnames", "outboundProxy", "depends_on", "providers", "from"]
+}
+
+priv fn tooling_order() -> Vec<str> {
+    ["user", "disabled", "service", "description", "summary", "cmd", "cmds", "wrapper",
+        "destructive", "arguments", "flags", "args", "dir", "whenStopped", "env", "vars", "deprecated"]
+}
+
+priv fn build_order() -> Vec<str> {
+    ["context", "dockerfile", "dockerfileInline", "args", "target", "artifact", "app", "prepare", "secrets"]
+}
+
+priv fn route_order() -> Vec<str> { ["hostname", "path", "port", "scheme"] }
+priv fn depend_order() -> Vec<str> { ["service", "condition"] }
+priv fn dotenv_order() -> Vec<str> { ["seed", "file", "values"] }
+priv fn app_mount_order() -> Vec<str> { ["target", "excludes", "includes"] }
+priv fn healthcheck_order() -> Vec<str> { ["kind", "command", "intervalSeconds", "retries", "timeoutSeconds"] }
+
+priv fn order_each(list: std.json.Value, order: Vec<str>) -> std.json.Value {
+    let out = json_list()
+    for i in 0..list_len(list) {
+        let item = list_at(list, i) ?? json_null()
+        out = list_push(out, sort_keys(item, order))
+    }
+    out
+}
+
+priv fn order_service(svc: std.json.Value) -> std.json.Value {
+    let out = sort_keys(svc, service_order())
+    if object_get(out, "build") is .Some(build) && build.is_object() {
+        out = object_put(out, "build", sort_keys(build, build_order()))
+    }
+    if object_get(out, "appMount") is .Some(mount) && mount.is_object() {
+        out = object_put(out, "appMount", sort_keys(mount, app_mount_order()))
+    }
+    if object_get(out, "dotenv") is .Some(dotenv) && dotenv.is_object() {
+        out = object_put(out, "dotenv", sort_keys(dotenv, dotenv_order()))
+    }
+    if object_get(out, "routes") is .Some(routes) {
+        out = object_put(out, "routes", order_each(routes, route_order()))
+    }
+    if object_get(out, "depends_on") is .Some(deps) {
+        out = object_put(out, "depends_on", order_each(deps, depend_order()))
+    }
+    if object_get(out, "healthcheck") is .Some(health) && health.is_object() {
+        out = object_put(out, "healthcheck", sort_keys(health, healthcheck_order()))
+    }
+    out
+}
+
+pub fn order_document(value: std.json.Value) -> std.json.Value {
+    let out = sort_keys(value, root_order())
+    if object_get(out, "recipe") is .Some(recipe) {
+        let rec = sort_keys(recipe, recipe_order())
+        if object_get(rec, "producer") is .Some(producer) {
+            rec = object_put(rec, "producer", sort_keys(producer, producer_order()))
+        }
+        out = object_put(out, "recipe", rec)
+    }
+    if object_get(out, "services") is .Some(services) {
+        let next = json_object()
+        let names = object_keys(services)
+        let vals = object_values(services)
+        for i in 0..names.len() { next = object_put(next, names[i], order_service(vals[i].clone())) }
+        out = object_put(out, "services", next)
+    }
+    if object_get(out, "tooling") is .Some(tooling) {
+        let next = json_object()
+        let names = object_keys(tooling)
+        let vals = object_values(tooling)
+        for i in 0..names.len() { next = object_put(next, names[i], sort_keys(vals[i].clone(), tooling_order())) }
+        out = object_put(out, "tooling", next)
+    }
+    out
+}
