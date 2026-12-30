@@ -1,5 +1,6 @@
 namespace fetch
 
+@derive(Copy)
 @repr(transparent) priv struct Session { priv raw: u64 }
 @repr(transparent) priv struct Hash { priv raw: u64 }
 

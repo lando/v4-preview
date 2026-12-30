@@ -152,7 +152,9 @@ int lando_fetch_drain(session *s, unsigned char *dst, size_t n) {
 
 static int result(session *s, int rc) {
     if (rc >= 0) return rc;
-    if (rc == MBEDTLS_ERR_SSL_WANT_READ) return -1;
+    /* TLS 1.3 returns WANT_READ to process NewSessionTicket even when the
+     * same socket read supplied the next ticket or application record. */
+    if (rc == MBEDTLS_ERR_SSL_WANT_READ) return s->available ? -2 : -1;
     if (rc == MBEDTLS_ERR_SSL_WANT_WRITE || rc == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) return -2;
     if (rc == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) {
         uint32_t flags = mbedtls_ssl_get_verify_result(&s->ssl);

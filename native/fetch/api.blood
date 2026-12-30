@@ -37,6 +37,11 @@ pub struct Request {
     pub trust: Trust = Trust {}
 }
 
+pub struct Response {
+    pub status: u16
+    pub headers: Vec<Header>
+}
+
 pub struct Download {
     pub url: str
     pub directory: str
