@@ -30,11 +30,6 @@ app:config:lint/empty/json
 app:config:lint/empty/text
 app:config:translate/app/json
 app:config:translate/app/text
-app:config:translate/empty/json
-app:config:translate/empty/text
-app:destroy/app/json
-app:destroy/empty/json
-app:destroy/empty/text
 app:exec/app/json
 app:exec/app/text
 app:exec/empty/json
@@ -66,9 +61,7 @@ app:push/app/text
 app:push/empty/json
 app:push/empty/text
 app:rebuild/app/json
-app:rebuild/app/text
 app:rebuild/empty/json
-app:rebuild/empty/text
 app:remote:add/app/json
 app:remote:add/app/text
 app:remote:env:list/app/json
@@ -185,7 +178,6 @@ db:creds:apply/empty/text
 db:export/app/json
 db:export/app/text
 db:export/empty/json
-db:export/empty/text
 db:import/app/json
 db:import/app/text
 db:import/empty/json
