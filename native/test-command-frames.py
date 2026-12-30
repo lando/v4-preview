@@ -121,6 +121,21 @@ def main(native: Path) -> None:
                     issue, = error["issues"]
                     assert (issue["rule"], issue["path"]) == ("landofile.service", ["services", "web", "type"])
                     assert issue["source"]["file"] == str(app.resolve() / ".lando.yml")
+
+        for command, flags, tag in (
+            ("recipes:describe", (), "NotImplementedError"),
+            ("recipes:validate", (), "NotImplementedError"),
+            ("scratch:start", (), "ScratchSourceUnresolvedError"),
+            ("scratch:start", ("--fork", "--from=toolbox"), "ScratchSourceUnresolvedError"),
+            ("scratch:run", ("--",), "ScratchAppError"),
+        ):
+            ran = subprocess.run(
+                [native, command, "--format=json", *flags], cwd=app, env=env, stdin=subprocess.DEVNULL,
+                capture_output=True, check=False, timeout=15,
+            )
+            assert (ran.returncode, ran.stderr) == (1, b""), ran
+            result = json.loads(ran.stdout.splitlines()[-1])
+            assert result.get("envelope", result)["error"]["_tag"] == tag, result
     print("Command lifecycle frames, early boundaries, and input redaction passed")
 
 

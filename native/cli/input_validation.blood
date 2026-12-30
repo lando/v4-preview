@@ -129,6 +129,53 @@ fn command_refusal(id: str, inv: Invocation, move failure: ui.Failure) -> suppor
 fn validate_catalog_input(spec: CommandSpec, input: CommandInput, inv: Invocation) -> Option<support.Response>
     needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let id = spec.id
+    if id is "meta:recipes:describe" | "meta:recipes:validate" &&
+        input.positionals.is_empty() && !inv.json_list {
+        let describe = id == "meta:recipes:describe"
+        return .Some(command_refusal(id, inv, ui.Failure {
+            code: "NotImplementedError",
+            body: if describe { "recipes:describe requires a recipe ref." } else { "recipes:validate requires a recipe path." },
+            remediation: if describe { "Example: lando recipes:describe lamp" } else { "Example: lando recipes:validate ./" },
+        }))
+    }
+    if id == "apps:scratch:run" && input.positionals.is_empty() {
+        let tag = "ScratchAppError"
+        let message = "apps:scratch:run requires a command to run."
+        let remediation = "Pass the tool command after `--`, e.g. `lando run -- composer install`."
+        if is_machine(inv) {
+            return .Some(predispatch_error(id, inv, move ui.TaggedError {
+                tag, message, remediation, operation: .Some("run"),
+            }, 1))
+        }
+        return .Some(text_failure(inv, cli_report(id, ui.Failure { code: tag, body: message, remediation,
+            extra: [ui.Detail { key: "operation", value: "run" }] }), 1))
+    }
+    if id == "apps:scratch:start" {
+        let fork = is_set(input, "fork")
+        let from = first_value(input, "from").map { move value => value.trim().clone() }
+        let has_recipe = !(from ?? "").is_empty()
+        let targeted = first_value(input, "source").is_some()
+        let missing_fork = targeted && !fork
+        let conflict = if fork { has_recipe || (targeted && from.is_some()) } else { !has_recipe }
+        if missing_fork || conflict {
+            let tag = "ScratchSourceUnresolvedError"
+            let ref = ui.redactor([]).text(from ?? "")
+            let source = if missing_fork && has_recipe { "recipe:$ref" }
+                else if !missing_fork && fork { "fork+recipe:$ref" }
+                else { "none" }
+            let message = if missing_fork { "apps:scratch:start --source <path> requires --fork." }
+                else { "apps:scratch:start requires exactly one of --fork or --from <recipe-ref>." }
+            let remediation = if missing_fork { "Pass --fork with --source <path>, or drop --source." }
+                else { "Pass exactly one of --fork or --from <recipe-ref>." }
+            if is_machine(inv) {
+                return .Some(predispatch_error(id, inv, move ui.TaggedError {
+                    tag, message, remediation, extra: [("source", .Str(source)), ("attempts", .List(std.buf.new<std.json.Value>()))],
+                }, 1))
+            }
+            return .Some(text_failure(inv, cli_report(id, ui.Failure { code: tag, body: message, remediation,
+                extra: [ui.Detail { key: "source", value: source }] }), 1))
+        }
+    }
     if input_issue(spec, input) is .Some(issue) { return .Some(input_issue_response(id, inv, issue)) }
     let first = input.positionals.get_cloned(0) ?? ""
     let fields: Vec<ui.Detail> = []
