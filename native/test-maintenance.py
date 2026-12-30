@@ -13,6 +13,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from acceptance.oracle.uninstall import compare, fixture, observations
+
 
 def command(home: Path, *args: str, status: int = 0) -> str:
     run = subprocess.run(
@@ -138,6 +140,15 @@ def uninstall(home: Path) -> None:
     binary.write_bytes(b"other")
     changed = json.loads(command(home, "uninstall", "--yes", status=1))
     assert changed["result"]["failed"] and binary.read_bytes() == b"other" and record.exists()
+    report = data / "uninstall/report.json"
+    assert changed["result"]["reportPath"] == str(report)
+    assert changed["result"]["steps"][-2]["detail"].startswith("digest-mismatch:")
+    assert json.loads(report.read_text())["steps"] == changed["result"]["steps"]
+    report.unlink()
+    report.symlink_to(keep)
+    unavailable = json.loads(command(home, "uninstall", "--yes", status=1))
+    assert "reportPath" not in unavailable["result"] and keep.read_bytes() == b"retain"
+    report.unlink()
     target = home / "foreign"
     target.write_bytes(b"owned")
     binary.unlink()
@@ -175,6 +186,70 @@ def uninstall(home: Path) -> None:
     assert keep.read_bytes() == b"retain"
 
 
+def purge(home: Path) -> None:
+    """Refuse the whole installation on unproved ownership, then retire only its targets."""
+    fixture(home, "ok")
+    data = home / ".local/share/lando"
+    cache = home / ".cache/lando"
+    config = home / ".config/lando/config.yml"
+    runtime = data / "runtime"
+    binary = data / "bin/lando"
+    record = data / "install/record.json"
+    other = home / "second/.local/share/lando"
+    for directory in (cache / "logs", cache / "sources", runtime, other / "runtime/storage"):
+        directory.mkdir(parents=True)
+    foreign = other / "runtime/storage/db.sql"
+    foreign.write_bytes(b"second installation")
+    installed = binary.read_bytes()
+    command(home, "sources:gc", "--prune")
+    (publisher,) = (data / "operation-locks").glob("source-cache-*.lck")
+    log = cache / "logs/setup.log"
+    log.write_bytes(b"log")
+    storage = runtime / "storage"
+    storage.symlink_to(other / "runtime/storage")
+    refused = json.loads(command(home, "uninstall", "--purge", "--yes", status=1))["result"]
+    assert refused["steps"][0]["id"] == "running-apps" and refused["steps"][0]["outcome"] == "failed"
+    assert storage.is_symlink() and foreign.read_bytes() == b"second installation"
+    storage.unlink()
+    storage.mkdir()
+    for blocker in (storage / "db.sql", data / "bin/mutagen", data / "plugin-state/@lando/provider-docker/applied-plans/app.json",
+                    cache / "sources/.leases/active.json", cache / "sources/file" / ("1" * 64) / "tree/file",
+                    cache / "logs/second/.local/share/lando/runtime/storage/db.sql", runtime / "bin/private.txt"):
+        blocker.parent.mkdir(parents=True, exist_ok=True)
+        blocker.write_bytes(b"unverified")
+        failed = json.loads(command(home, "uninstall", "--purge", "--yes", status=1))["result"]
+        assert failed["failed"] and Path(failed["reportPath"]).is_file()
+        assert blocker.read_bytes() == b"unverified" and storage.is_dir() and config.exists()
+        assert binary.read_bytes() == installed and record.exists() and log.read_bytes() == b"log"
+        blocker.unlink()
+        parent = blocker.parent
+        while parent not in (storage, data, cache / "sources", binary.parent, log.parent, runtime):
+            parent.rmdir()
+            parent = parent.parent
+    with publisher.open() as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        failed = json.loads(command(home, "uninstall", "--purge", "--yes", status=1))["result"]
+        assert [s["id"] for s in failed["steps"] if s["outcome"] == "failed"] == ["caches"] and storage.exists()
+    sentinel = data / "in-use.lck"
+    sentinel.touch(mode=0o600)
+    with sentinel.open() as held:
+        fcntl.flock(held, fcntl.LOCK_SH)
+        busy = json.loads(command(home, "uninstall", "--purge", "--yes", status=1))
+        assert busy["error"]["_tag"] == "LandoInUseError" and binary.exists()
+    preview = json.loads(command(home, "uninstall", "--purge", "--dry-run"))["result"]
+    assert preview["dryRun"] and storage.exists() and log.exists() and binary.exists() and record.exists()
+    result = json.loads(command(home, "uninstall", "--purge", "--yes"))["result"]
+    assert [s["id"] for s in result["steps"] if s["outcome"] == "completed"] == [
+        "running-apps", "runtime-service", "caches", "user-data-root", "user-cache-root",
+        "installed-binary", "install-record", "user-conf-root",
+    ]
+    assert not data.exists() and not cache.exists() and not config.parent.exists()
+    data.symlink_to(other)
+    command(home, "uninstall", "--purge", "--yes", status=1)
+    assert data.is_symlink() and list(other.iterdir()) == [other / "runtime"]
+    assert foreign.read_bytes() == b"second installation"
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as root:
         sources(Path(root).resolve())
@@ -182,3 +257,13 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as root:
         uninstall(Path(root).resolve())
     print("Uninstall preview, contention, changed files, ownership and resume passed")
+    if sys.platform == "linux":
+        with tempfile.TemporaryDirectory() as root:
+            purge(Path(root).resolve())
+        print("Purge order, refusal, contention, second installation and symlink isolation passed")
+        compare(Path(sys.argv[1]).resolve(), (
+            "norecord", "ok", "edited", "symlink", "gone", "outside",
+            "traverse", "hardlink", "badjson", "worldwrite",
+        ), (("--dry-run",), (), ("--yes",), ("--keep-data", "--yes", "--format=json")))
+        observations(Path(sys.argv[1]).resolve())
+        print("40 uninstall reference cases and Git, shell and CA observations passed")
