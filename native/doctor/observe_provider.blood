@@ -759,10 +759,12 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
     }
     // Proxy contributions in bundled plugin order.
     let platform_name = platform.clone()
+    let live_or_unverified = facts.state == "running" ||
+        (id == "lando" && lstat_host(paths.provider_socket_path) is .Some(stat) && stat.kind == "socket")
     if proxy_tls_check(observe_proxy_tls(paths.clone())) is .Some(finding) {
         findings.push(at("provider", finding))
     }
-    if facts.state == "running" {
+    if live_or_unverified {
         let pair = acquisition_publish_pair(paths)
         let bin = resolve_runtime_bin_dir(paths)
         let bin_opt: Option<str> = if bin.is_empty() { .None } else { .Some(bin) }
@@ -788,7 +790,7 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         claim, bin_opt, current_root) {
         findings.push(at("provider", finding.clone()))
     }
-    if facts.state == "running" {
+    if live_or_unverified {
         let (http, https, bind) = advertised_pair(paths)
         let host = advertised_probe_host(bind)
         let snapshot = observe_advertised_snapshot(host, http, "http")
