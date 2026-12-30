@@ -71,7 +71,9 @@ fn runtime_failure(observed: setup.RuntimeState) -> Failure {
 }
 
 /// The failure of a command that asked the engine about one container.
-fn unreachable_container(observed: setup.RuntimeState, container: str) -> Failure {
+fn unreachable_container(observed: setup.RuntimeState, container: str) -> Failure { engine_down(observed, "/containers/$container/json") }
+
+fn engine_down(observed: setup.RuntimeState, path: str) -> Failure {
     let message = if observed is .Denied { observed.message() } else { "Failed to connect to the container runtime socket." }
-    .EngineUnreachable { message, path: "/containers/$container/json" }
+    .EngineUnreachable { message, path: path.clone() }
 }

@@ -1368,7 +1368,7 @@ pub fn stop(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAp
 }
 
 /// Stop the app's running containers that its plan does not name, such as one a
-/// failed start left. Containers that do not run are left alone.
+/// failed start left. One that does not run is only reported.
 pub fn stop_unplanned(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAppliedTarget, token: CancelToken)
     -> StopReport needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let client = engine_client(engine, token)?
@@ -1381,11 +1381,15 @@ pub fn stop_unplanned(engine: CheckedEngine, locked: state.AppMutation, target: 
         let labels = container_labels_of(inspect)
         let service = labels.service.clone() ?? continue
         let running = match inspect.State { .Some(state) => state.Running, .None => false }
-        if plan.services.contains(service) || !running || !container_labels_owned(plan, service, labels) { continue }
-        let asked = std.perf.now_ns()
-        stop_container(client, inspect.Id, control)?
-        report.stopped.push(service.clone())
-        report.receipts.push(StopReceipt { service, container_id: inspect.Id.clone(), elapsed_ms: .Some((std.perf.now_ns() - asked) / 1000000) })
+        if plan.services.contains(service) || !container_labels_owned(plan, service, labels) { continue }
+        let elapsed_ms: Option<u64> = .None
+        if running {
+            let asked = std.perf.now_ns()
+            stop_container(client, inspect.Id, control)?
+            elapsed_ms = .Some((std.perf.now_ns() - asked) / 1000000)
+            report.stopped.push(service.clone())
+        }
+        report.receipts.push(StopReceipt { service, container_id: inspect.Id.clone(), elapsed_ms })
     }
     report
 }
