@@ -67,6 +67,46 @@ fn public_translation_diagnostics(entries: Vec<TranslateDiagnostic>, redactor: u
     } }
 }
 
+priv struct DiagnosticSiblings {
+    diagnostic: TranslateDiagnostic,
+    parent: Vec<str>,
+    leaves: Vec<str>,
+}
+
+@derive(std.Json)
+priv struct DiagnosticGroupKey {
+    source: str,
+    parent: Option<Vec<str>>,
+    message: str,
+    remediation: str,
+}
+
+priv fn sibling_notes(entries: Vec<TranslateDiagnostic>, kind: str) -> Vec<DiagnosticSiblings> {
+    let groups: Vec<DiagnosticSiblings> = []
+    let indexed = Map.new<str, u64>()
+    for diagnostic in entries {
+        if diagnostic.kind != kind { continue }
+        let length = diagnostic.keyPath.len()
+        let parent: Vec<str> = if length == 0 { [] } else { diagnostic.keyPath.slice(0, length - 1) }
+        let location: Option<Vec<str>> = if length == 0 { .None } else { .Some(parent.clone()) }
+        let group = std.json.encode(DiagnosticGroupKey {
+            source: diagnostic.sourceId.clone(), parent: location,
+            message: diagnostic.message.clone(), remediation: diagnostic.remediation.clone(),
+        })
+        let index = indexed.get(group) ?? groups.len()
+        let leaf = diagnostic.keyPath.get_cloned(if length == 0 { 0 } else { length - 1 })
+        if index == groups.len() {
+            indexed.insert(group, index)
+            let leaves: Vec<str> = []
+            if leaf is .Some(name) { leaves.push(name) }
+            groups.push(DiagnosticSiblings { diagnostic: diagnostic.clone(), parent, leaves })
+        } else if leaf is .Some(name) {
+            groups[index].leaves.push(name)
+        }
+    }
+    groups
+}
+
 fn legacy_diagnostics_text(diagnostics: Vec<TranslateDiagnostic>) -> str {
     if diagnostics.is_empty() { return "" }
     let summary: Vec<str> = []
@@ -75,11 +115,15 @@ fn legacy_diagnostics_text(diagnostics: Vec<TranslateDiagnostic>) -> str {
         ("unsupported", "!"), ("non-portable", "~"), ("needs-review", "?"),
         ("dropped", "-"), ("rewritten", "~"), ("generated", "+"),
     ] {
-        let count = 0u64
-        for item in diagnostics {
-            if item.kind != kind { continue }
-            count += 1
-            let location = "${item.sourceId}:${std.text.join(item.keyPath, ".")}"
+        let count = (diagnostics.filter { item => item.kind == kind }).len()
+        for group in sibling_notes(diagnostics, kind) {
+            let item = group.diagnostic
+            let path = if group.leaves.len() > 1 {
+                let segments = group.parent.clone()
+                segments.push("{${std.text.join(group.leaves, ", ")}}")
+                std.text.join(segments, ".")
+            } else { std.text.join(item.keyPath, ".") }
+            let location = "${item.sourceId}:$path"
             body.push("\n# $glyph [$kind] ${item.message} ($location)")
             if kind != "rewritten" && kind != "generated" && !item.remediation.is_empty() {
                 body.push("\n#   Next: ${item.remediation}")

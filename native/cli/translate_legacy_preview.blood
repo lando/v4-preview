@@ -115,6 +115,12 @@ priv fn lower_literal_layer(doc: config.Document, parsed: config.ParsedSource, f
                 }
                 value = landofile.object_put(value, "services", services)
             },
+            "tooling" => {
+                if file != ".lando.yml" { return .None }
+                let lowered = lower_literal_tooling(doc, parsed, file) ?? return .None
+                value = landofile.object_put(value, "tooling", lowered.value)
+                for note in lowered.notes { notes.push(note.clone()) }
+            },
             "plugins" | "pluginDirs" => {},
             _ => return .None,
         }
@@ -214,47 +220,4 @@ fn plan_legacy_preview(root: str, sources: Vec<landofile.TranslationSource>) -> 
         }
     }
     .Ready(TranslatePlan { targets, diagnostics, deletions })
-}
-
-fn show_legacy_preview(id: str, inv: Invocation, path: str, sources: Vec<landofile.TranslationSource>, plan: TranslatePlan) -> support.Response
-    needs { std.sys.Env } {
-    let redactor = ui.redactor(shell_secrets(std.sys.Env.vars()))
-    let targets: Vec<TranslateTarget> = []
-    for output in plan.targets {
-        let content = "$TRANSLATE_HEADER\n"
-        if output.document.len() > 0 {
-            let .Ok(yaml) = try ui.yaml_redacted_preview(redactor, output.document) else {
-                return not_implemented(id, inv)
-            }
-            content.push(yaml)
-            content.push("\n")
-        }
-        targets.push(TranslateTarget {
-            layer: output.target.layer.clone(), path: redactor.text(output.target.path), content,
-        })
-    }
-    let notes = public_translation_diagnostics(plan.diagnostics, redactor)
-    let content = if targets.len() == 1 { targets[0].content.clone() } else {
-        std.text.join(["# ${target.path}\n${target.content.trim_end()}" for target in targets], "\n\n")
-    }
-    let fallback = if content.is_empty() { "# Already Lando 4, nothing to convert" } else { content.clone() }
-    let diagnostics = legacy_diagnostics_text(notes)
-    if !diagnostics.is_empty() { fallback = "${fallback.trim_end()}\n$diagnostics" }
-    if !plan.deletions.is_empty() {
-        fallback = "${fallback.trim_end()}\n# deletions: ${std.text.join([entry.sourceId.clone() for entry in plan.deletions], ", ")}"
-    }
-    let out = std.json.Writer.new()
-    out.begin_object()
-    out.field_str("mode", "preview")
-    out.field_str("inputPath", path)
-    out.field_str("translator", "lando3")
-    out.field_str("target", "lando4")
-    out.field("files", [source.name.clone() for source in sources])
-    out.field_str("content", content)
-    out.field("targets", targets)
-    out.field("diagnostics", notes)
-    out.field("deletions", plan.deletions)
-    out.end_object()
-    let .Ok(payload) = try std.json.Value.parse(out.finish()) else { return not_implemented(id, inv) }
-    safe_config_result(id, inv, payload, fallback)
 }

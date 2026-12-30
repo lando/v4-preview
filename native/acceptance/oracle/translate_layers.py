@@ -152,6 +152,37 @@ def verify_catalog_versions(binaries: tuple[Path, ...], root: Path) -> None:
     assert backup.read_bytes() == source.encode() and backup.stat().st_mode & 0o777 == 0o600
 
 
+def verify_tooling(binaries: tuple[Path, ...], root: Path) -> None:
+    app = App(root / "app-tooling", root / "home-tooling")
+    app.root.mkdir()
+    app.home.mkdir()
+    landofile = app.root / ".lando.yml"
+    _ = landofile.write_text(
+        """name: demo
+services:
+  db: {type: postgres:15}
+tooling:
+  check:
+    cmd: psql -U postgres
+    service: db
+  psql:
+    service: db
+  old: false
+"""
+    )
+    preview = check(binaries, app, ("--from", "lando3"))
+    assert preview.returncode == 0, preview
+    assert json.loads(preview.stdout)["result"]["content"] == (
+        f"{HEADER}name: demo\nservices:\n  db:\n    type: postgres:15\n"
+        "    creds:\n      database: database\n      user: postgres\n"
+        "    environment:\n      POSTGRES_HOST_AUTH_METHOD: trust\n"
+        'tooling:\n  check:\n    cmd: "psql -U postgres"\n    service: db\n    wrapper: true\n'
+        "  psql:\n    service: db\n    cmd: psql\n    wrapper: true\n  old: false\n"
+    )
+    text = check(binaries, app, ("--from", "lando3", "--format=text"))
+    assert text.returncode == 0 and b"(.lando.yml:tooling.{check, psql})" in text.stdout
+
+
 def verify(binaries: tuple[Path, ...]) -> None:
     with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="translate-layers-") as tmp:
         root = Path(tmp)
@@ -175,7 +206,8 @@ def verify(binaries: tuple[Path, ...]) -> None:
         verify_write(binaries, root)
         refuse_removal_link(binaries, root)
         verify_catalog_versions(binaries, root)
-    print("Converted ordered layers and catalog versions; preserved backup bytes, permissions, and symlink safety")
+        verify_tooling(binaries, root)
+    print("Converted layers, catalog versions and tooling; preserved backup bytes, permissions, and symlink safety")
 
 
 if __name__ == "__main__":
