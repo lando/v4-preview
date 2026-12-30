@@ -3,6 +3,7 @@ namespace sdk_planning
 pub struct Project {
     pub desired: plan.AppPlan
     pub activation: str
+    pub observes_terminal: bool
     pub contributions: Map<str, sdk.ContributionView>
     pub tools: Map<str, sdk.ServiceAction>
     pub tasks: Vec<sdk.PlannedTask>
@@ -80,5 +81,6 @@ pub fn plan_project(plugins: sdk.Plugins, loaded: landofile.LoadScoped, host: sd
         if !tools.is_empty() { desired.extensions.insert("@lando/sdk/tooling", review.finish()) }
     }
     let _ = plan.decode(plan.encode(desired)) ?? fail .Document
-    Project { desired, activation: plugins.activation_key()?, contributions: views, tools, tasks }
+    Project { desired, activation: plugins.activation_key()?, contributions: views, tools, tasks,
+        observes_terminal: plugins.list().any({ row => row.active && row.commandTerminal }) }
 }

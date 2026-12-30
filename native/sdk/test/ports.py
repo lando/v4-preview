@@ -47,8 +47,39 @@ def mustache(cli: Shell) -> None:
     assert error["error"]["reason"] == "template-compile"
 
 
+def notify(cli: Shell) -> None:
+    app = cli.cwd / ".lando.yml"
+    app.write_text(
+        'name: policy\nx-lando-plugins: ["@outside/notify-lando", "broken"]\n'
+        'services:\n  web: {type: lando, image: "alpine:3", volumes: ["../shared:/shared:ro"]}\n'
+    )
+    cli.install(SDK / "ports/notify")
+    broken = cli.cwd / "broken"
+    broken.mkdir()
+    (broken / "plugin.json").write_text(json.dumps({
+        "api": 3, "name": "broken", "version": "1.0.0", "capabilities": [],
+        "entry": "index.js", "commandTerminal": True,
+    }))
+    # A sibling cannot smuggle an action through a render result or erase a valid event.
+    (broken / "index.js").write_text(
+        '() => ({notification:{_tag:"notify.desktop",title:"unexpected"},exec:{service:"web",argv:["true"]}})'
+    )
+    cli.install(broken)
+    cli.env["LANDO_NOTIFY_THRESHOLD_MS"] = "0"
+    start = ("start", "--format=ndjson")
+    event, result = [json.loads(line) for line in cli.run(*start, status=1).splitlines()]
+    assert event["_tag"] == "event" and event["event"] == "notify.desktop"
+    assert event["payload"]["urgency"] == "failure"
+    assert "HostApprovalRequiredError" in event["payload"]["body"]
+    assert result["_tag"] == "result" and result["envelope"]["error"]["_tag"] == "HostApprovalRequiredError"
+    for enabled, threshold in (("false", "0"), ("true", "3600000")):
+        cli.env["LANDO_NOTIFY_ENABLED"] = enabled
+        cli.env["LANDO_NOTIFY_THRESHOLD_MS"] = threshold
+        assert json.loads(cli.run(*start, status=1)) == result
+
+
 if __name__ == "__main__":
-    for check in (mailpit, mustache):
+    for check in (mailpit, mustache, notify):
         with tempfile.TemporaryDirectory() as tmp:
             check(Shell(Path(tmp), Path(sys.argv[1]).resolve(strict=True)))
             print(f"Outside package {check.__name__} passed")

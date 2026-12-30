@@ -1,0 +1,19 @@
+namespace lando
+
+priv fn terminal_frames(activation: str, event: sdk.CommandTerminal) -> Vec<str>
+    needs { ProjectReader, InstalledRegistry, sdk.PluginStore, sdk.PluginWorker, std.sys.Fs, std.sys.Env }
+    fails { sdk.PluginError } {
+    let (_, plugins) = current_selection()?
+    if activation != plugins.activation_key()? { fail .ConcurrentChange }
+    let view = state.config_view(installation_sources())
+    let config = if view.get("notify") is .Some(value) {
+        std.json.decode<sdk.NotifyConfig>(state.encode_json(value)) ?? fail .Scope
+    } else { sdk.NotifyConfig {} }
+    if !config.enabled { return [] }
+    let frames = Vec.new<str>()
+    for item in plugins.terminal(event, config)? {
+        let safe = ui.redactor([]).value(item) ?? fail .Execution
+        frames.push(ui.event_frame("notify.desktop", safe))
+    }
+    frames
+}

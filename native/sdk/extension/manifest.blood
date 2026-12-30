@@ -36,6 +36,7 @@ priv struct Manifest {
     version: str
     capabilities: Vec<str>
     commands: Vec<PluginCommand> = []
+    commandTerminal: bool = false
     postStart: Vec<ContainerTask> = []
     requests: Vec<DeclaredRequest> = []
     entry: str = ""
@@ -127,12 +128,12 @@ priv fn snapshot(files: PluginFiles) -> PackageSnapshot fails { PluginError } {
     if !item.capabilities.is_empty() { fail .Capability }
     let identity = if item.name.starts_with("@") { item.name.clone() } else { "@local/${item.name}" }
     let count = item.commands.len() + item.serviceTypes.len() + item.postStart.len() +
-        item.serviceFeatures.len() + item.appFeatures.len()
+        item.serviceFeatures.len() + item.appFeatures.len() + (if item.commandTerminal { 1 } else { 0 })
     if !valid_identity(identity, item.version) || (!item.name.starts_with("@") && !token(item.name)) {
         fail .InvalidField(.Identity)
     }
     if count == 0 || count > 64 { fail .InvalidField(.Contributions) }
-    let worker = !item.commands.is_empty()
+    let worker = !item.commands.is_empty() || item.commandTerminal
     let tasks = Set.new<str>()
     for task in item.postStart {
         if !token(task.id) || !tasks.insert(task.id.clone()) { fail .Manifest }
