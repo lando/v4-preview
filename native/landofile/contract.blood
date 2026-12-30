@@ -48,6 +48,12 @@ pub fn format_path(path: Vec<PathPart>) -> str {
 }
 
 priv fn parse_path(text: str) -> Vec<PathPart> {
+    if config.segments(text) is .Some(parts) {
+        return parts.map { part => match part {
+            .Bare(key) | .Key(key) => PathPart.Key(key.clone()),
+            .Index(index) => PathPart.Index(index),
+        } }
+    }
     let parts: Vec<PathPart> = []
     if text.is_empty() { return parts }
     let i = 0u64
@@ -184,10 +190,14 @@ pub struct LoadScoped {
     pub dependencies: Vec<Dependency> = [],
 }
 
+@derive(Copy)
+pub enum ValidationKind { Type, Value, Missing, Unexpected }
+
 pub struct Issue {
     pub tag: str = "",
     pub message: str = "",
     pub reason: str = "",
+    pub kind: Option<ValidationKind> = .None,
     pub suggestion: str = "",
     pub path: Vec<PathPart> = [],
     pub authored_path: Vec<PathPart> = [],

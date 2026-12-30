@@ -132,7 +132,7 @@ priv fn when_true_node(doc: config.Document, id: u64, scope: Scope, file: str, p
     if node.kind == .String {
         if !has_opener(node.text) { return false }
         let result = eval_template(parse_template(node.text)?, scope)?
-        if as_bool(result) is .Some(b) { return b }
+        if result is .Bool(b) { return b }
         fail Error.expression(file, path, node.text, "$path is not true or false.",
             "Return true or false; use boolean() to convert environment text.")
     }
@@ -218,6 +218,7 @@ priv fn lando3_layer(doc: config.Document, root: u64) -> bool {
 
 priv struct Composition {
     issues: Vec<Error> = [],
+    validation_issues: Vec<Issue> = [],
     includes: Vec<Dependency> = [],
     files: Vec<FileInput> = [],
 }
@@ -257,7 +258,17 @@ priv fn compose_source(mut doc: config.Document, root: u64, file: str, layer: st
     let out = body
     if includes is .Some(inc) {
         if doc.nodes[inc].kind != .Array {
-            fail Error.unsupported(file, "includes", "includes must be a list of local paths.")
+            let issue = Issue {
+                tag: "LandofileValidationError", message: "Expected array", kind: .Some(.Type),
+                path: [.Key("includes")], authored_path: [.Key("includes")], file: file.clone(),
+                layer: Layer.from_name(layer),
+            }
+            let (message, remediation) = validation_summary([issue.clone()])
+            composition.validation_issues.push(issue)
+            composition.issues.push(Error {
+                tag: "LandofileValidationError", message, remediation, file: file.clone(), layer: layer.clone(),
+            })
+            return body
         }
         let items = doc.nodes[inc].children.clone()
         for i in 0..items.len() {
@@ -314,24 +325,28 @@ priv fn compose_source(mut doc: config.Document, root: u64, file: str, layer: st
     out
 }
 
-priv fn check_derived(doc: config.Document, root: u64, mut issues: Vec<Error>) {
-    let .Some(services) = doc.get(root, "services") else { return }
+priv fn derived_issues(doc: config.Document, root: u64) -> Vec<Issue> {
+    let .Some(services) = doc.get(root, "services") else { return [] }
     let group = doc.nodes[services]
+    let issues: Vec<Issue> = []
     for i in 0..group.keys.len() {
         let .Some(from_id) = doc.get(group.children[i], "from") else { continue }
         let parent = doc.nodes[from_id].text.clone()
         if parent.is_empty() { continue }
         if doc.get(services, parent).is_some() { continue }
         let node = doc.nodes[from_id]
-        issues.push(Error {
+        let path: Vec<PathPart> = [.Key("services"), .Key(group.keys[i].clone()), .Key("from")]
+        let at = doc.authored_key(node.written ?? from_id) ?? config.Mark { line: node.line, column: node.column }
+        issues.push(Issue {
             tag: "LandofileValidationError",
-            message: "Landofile has invalid values (1 issue).",
-            remediation: "Fix each listed value.",
-            path: "services.${group.keys[i]}.from",
-            file: node.file.clone(),
-            layer: node.layer.clone(),
+            kind: .Some(.Value), reason: "derived-service.missing-parent",
+            message: "The parent service does not exist.",
+            suggestion: "Set from to the name of an ordinary service in this app.",
+            path: path.clone(), authored_path: path, file: node.file.clone(),
+            layer: Layer.from_name(node.layer), line: at.line, column: at.column,
         })
     }
+    issues
 }
 
 priv fn layer_digest(content: str) -> str {
@@ -358,18 +373,15 @@ priv fn finish(mut doc: config.Document, composed: u64, env: Scope, folder: str,
     let report = config.Diagnostics {}
     let decoded = config.inspect(mut doc, named, mut report)
     if report.issues.len() > 0 {
-        let n = report.issues.len()
-        let first = report.issues[0]
-        let noun = if n == 1 { "issue" } else { "issues" }
+        let first = report.issues[0].clone()
+        let validation_issues = [validation_issue(doc, named, issue) for issue in report.issues]
+        let (message, remediation) = validation_summary(validation_issues)
         let aggregate = Error {
-            tag: "LandofileValidationError",
-            message: "Landofile has invalid values ($n $noun).",
-            remediation: "Fix each listed value.",
+            tag: "LandofileValidationError", message, remediation,
             path: first.path.clone(),
             file: first.file.clone(),
             layer: first.layer.clone(),
         }
-        let validation_issues = [validation_issue(doc, named, issue) for issue in report.issues]
         return Document { root: folder.clone(), file: file.clone(), pending: authored_sites(sites.pending), sources, dependencies: deps,
             issues: [aggregate], validation_issues }
     }
@@ -377,9 +389,15 @@ priv fn finish(mut doc: config.Document, composed: u64, env: Scope, folder: str,
         return Document { root: folder.clone(), file: file.clone(), pending: authored_sites(sites.pending), sources, dependencies: deps, issues }
     }
     let ordered = config.order_fields(mut doc, decoded ?? named)
-    check_derived(doc, ordered, mut issues)
-    if issues.len() > 0 {
-        return Document { root: folder.clone(), file: file.clone(), pending: authored_sites(sites.pending), sources, dependencies: deps, issues }
+    let derived = derived_issues(doc, ordered)
+    if derived.get_view(0) is .Some(first) {
+        let (message, remediation) = validation_summary(derived)
+        let aggregate = Error {
+            tag: "LandofileValidationError", message, remediation, path: format_path(first.path),
+            file: first.file.clone(), layer: layer_name(first.layer),
+        }
+        return Document { root: folder.clone(), file: file.clone(), pending: authored_sites(sites.pending),
+            sources, dependencies: deps, issues: [aggregate], validation_issues: derived }
     }
     let origins = Origins {}
     collect_origins(doc, ordered, [], written, mut origins)
@@ -485,7 +503,8 @@ priv fn compile_inputs(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, fo
     }
     let file = if files.len() > 0 { files[files.len()-1].clone() } else { folder.clone() }
     if composition.issues.len() > 0 {
-        return Document { root: folder.clone(), file: file.clone(), sources, dependencies: deps, issues: composition.issues }
+        return Document { root: folder.clone(), file: file.clone(), sources, dependencies: deps,
+            issues: composition.issues, validation_issues: composition.validation_issues }
     }
     for include in composition.includes { deps.push(include.clone()) }
     for input in composition.files { snapshot.files.push(input.clone()) }

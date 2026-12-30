@@ -130,6 +130,16 @@ priv fn attempt(request: Download, path: str, deadline: u64) -> u64
 pub layer Downloader.Live: Downloader
     needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.TlsRoots, std.sys.Random } {
     fn download(request: Download) -> Receipt fails { Failure } {
+        download_file(request, std.cell.Cell.new(RetryHistory {}))?
+    }
+    fn download_observed(request: Download, history: view std.cell.Cell<RetryHistory>) -> Receipt fails { Failure } {
+        download_file(request, history)?
+    }
+}
+
+priv fn download_file(request: Download, history: view std.cell.Cell<RetryHistory>) -> Receipt
+    needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.TlsRoots, std.sys.Random }
+    fails { Failure } {
         let deadline = until(request.control.deadline_ms, std.u64.MAX)
         let url = std.url.parse(request.url) ?? fail .SourceForbidden
         validate(url) ?? fail .SourceForbidden
@@ -149,7 +159,7 @@ pub layer Downloader.Live: Downloader
             return Receipt { path, size, sha256: request.sha256.clone(), from_cache: true }
         }
         if request.offline { fail .Offline }
-        std.sys.Fs.make_dir_all(request.directory) ?? fail .Persist
+        state.make_dirs(request.directory) ?? fail .Persist
         let tries = 1u64
         loop {
             match try attempt(request, path, deadline) {
@@ -157,9 +167,11 @@ pub layer Downloader.Live: Downloader
                 .Err(e) => {
                     if !request.retry || tries >= 3 || !transient(e) { fail e }
                     checkpoint(request.control, deadline, tries * 1000)?
+                    let row = history.get()
+                    if tries == 1 { row.first = .Some(e) } else { row.second = .Some(e) }
+                    history.set(row)
                     tries += 1
                 },
             }
         }
-    }
 }

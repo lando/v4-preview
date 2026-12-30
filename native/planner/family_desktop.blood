@@ -1,9 +1,5 @@
 namespace planner
 
-fn desktop_claims() -> Vec<str> {
-    []
-}
-
 fn desktop_files_script(port: u64) -> str {
     let dirs = Vec.new<str>()
     let commands = Vec.new<str>()
@@ -106,5 +102,5 @@ fn desktop_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
 }
 
 pub fn desktop_family() -> Family {
-    Family { id: "desktop", base: "lando", claims: desktop_claims, resolve: desktop_family_resolve }
+    Family { id: "desktop", base: "lando", resolve: desktop_family_resolve }
 }

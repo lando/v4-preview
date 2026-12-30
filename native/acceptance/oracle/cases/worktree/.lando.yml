@@ -1,0 +1,7 @@
+name: shop
+services:
+  web:
+    type: node:22
+    routes: ["web.shop.lndo.site", { hostname: "*.shop.test", scheme: http }, other.lndo.site]
+    ports: ["8080:80", "127.0.0.1:9000:90", "53:53/udp", "7000:70"]
+  api: { type: node:22, port: 81, tls: { cert: true }, routes: ["api-of-the-shop-with-a-name-that-is-close-to-the-limit-of-63.lndo.site"] }

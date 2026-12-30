@@ -109,6 +109,7 @@ pub fn discover_project(input: ProjectInput, facts: ObservedFacts, operation: Op
     let out: Vec<DiscoveredApproval> = []
     if !(operation is .Script { .. }) {
         collect_exposures(input, source, facts, mut out)
+        for grant in agent_exposures(input, source, facts, operation) { out.push(grant.clone()) }
         collect_plugin_services(input, mut out)
     }
     if operation is .Review || operation is .Script { .. } {

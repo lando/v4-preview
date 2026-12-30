@@ -2,6 +2,7 @@ namespace sdk_planning
 
 pub struct Project {
     pub desired: plan.AppPlan
+    pub agents: plan.AgentIntent
     pub activation: str
     pub observes_terminal: bool
     pub owners: Map<str, Vec<sdk.ServiceContributor>>
@@ -77,6 +78,7 @@ pub fn plan_project(plugins: sdk.Plugins, loaded: landofile.LoadScoped, move hos
             host: sdk.ResolverHost { os: host.os.clone(), arch: host.arch.clone() } }
         views.insert(name.clone(), plugins.contributions(input)?)
     }
+    let agents = config.agents.clone()
     let admitted = planner.resolve_with_families(loaded, move host, move config, installed, { ctx, family, seed =>
         let .Some(viewed) = views.get_view(seed.name) else { return .Err(invalid_defaults(seed.name)) }
         resolve_service(ctx, family, seed, viewed, types)
@@ -107,5 +109,5 @@ pub fn plan_project(plugins: sdk.Plugins, loaded: landofile.LoadScoped, move hos
     }
     let _ = plan.decode(plan.encode(desired)) ?? fail .Document
     let observes_terminal = packages.any({ row => row.active && row.commandTerminal })
-    Project { desired, activation: plugins.activation_key()?, contributions: views, tools, tasks, owners, observes_terminal }
+    Project { desired, agents, activation: plugins.activation_key()?, contributions: views, tools, tasks, owners, observes_terminal }
 }

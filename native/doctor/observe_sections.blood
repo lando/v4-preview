@@ -165,7 +165,8 @@ pub fn observe_subsystems(config_tree: state.Json, paths: state.Paths, host: sta
         })
     }
     let idle = setup.prove_managed_idle(paths)
-    let runtime = managed_runtime(paths)
+    let ends = ends_in(doctor_budget(env).section_ms)
+    let runtime = managed_runtime(paths, ends)
     if mut_router_unavailable.is_some() {
         findings.push(at("subsystems", router_subsystem_check(RouterFacts {
             fix: options.fix, unavailable: mut_router_unavailable, port_helper,
@@ -175,7 +176,7 @@ pub fn observe_subsystems(config_tree: state.Json, paths: state.Paths, host: sta
             reason: "Provider lando holding the global app is idle; readiness was not inspected." })
     } else {
         let facts = RouterFacts { fix: options.fix, port_helper }
-        match router_runtime_state(paths, runtime, version) {
+        match router_runtime_state(paths, runtime, version, ends) {
             .Observed(value) => {
                 facts.state = .Some(value.clone())
                 let finding = router_subsystem_check(facts)
@@ -202,7 +203,7 @@ pub fn observe_subsystems(config_tree: state.Json, paths: state.Paths, host: sta
         skipped.push(Skip { section: "subsystems", check: .Some("ssh-sidecar"),
             reason: "Provider lando holding the global app is idle; readiness was not inspected." })
     } else if mode == "managed" {
-        match managed_ssh_facts(paths, runtime, options.fix, version) {
+        match managed_ssh_facts(paths, runtime, options.fix, version, ends) {
             .Observed(facts) => {
                 let finding = ssh_subsystem_check(facts)
                 if options.fix && finding.status != "pass" {

@@ -3,7 +3,6 @@ meta:bun
 meta:global:config:set
 meta:global:config:unset
 meta:plugin:test
-meta:plugin:unlink
 meta:recipes:describe
 meta:recipes:validate
 meta:templates:validate

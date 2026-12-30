@@ -1,0 +1,6 @@
+name: service-logs
+services:
+  web:
+    type: nginx
+    logs: [{ id: jobs, path: /srv/log/jobs.log }, { id: error, path: /srv/log/error.log }]
+  app: { type: lando, image: alpine:3, logs: [{ id: x, path: /var/log/x.log }] }

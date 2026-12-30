@@ -5,11 +5,18 @@ namespace ops
 pub enum Failure {
     NotPorted { command: str, feature: str },
     LandofileNotFound { cwd: str, stopped_at: str, marker: bool },
-    Landofile { tag: str, message: str, remediation: str, file: str },
+    Landofile {
+        tag: str, message: str, remediation: str, file: str,
+        validation: Vec<landofile.Issue> = [],
+        location: Option<landofile.Issue> = .None,
+    },
     Plan { message: str, remediation: str },
     /// The project asks for something on this computer that the user has not allowed.
     /// `declined` when the user just read the list and said no.
     HostApproval { refusal: trust.HostApprovalRequired, declined: bool = false },
+    AgentUnavailable { tag: str, message: str, remediation: str, reason: str, socket: Option<str> },
+    GpgHome { service: str },
+    Web(WebError),
     State { message: str, remediation: str, path: str },
     Locked { message: str, remediation: str },
     ProviderNotInstalled { provider: str },
@@ -20,6 +27,8 @@ pub enum Failure {
     /// The engine's socket did not take the request for `path`.
     EngineUnreachable { message: str, path: str },
     Provider { message: str, remediation: str, operation: str },
+    NoAppliedDatabasePlan { app: str },
+    DatabaseImportExit { exit_code: i64, stderr_tail: str, snapshot: str },
     HelperUnavailable { message: str },
     Certificate { message: str, remediation: str },
     Routes { app: str, message: str, remediation: str },
@@ -54,12 +63,17 @@ pub fn Failure.tag(failure: Failure) -> str {
         .Landofile { tag, .. } => tag.clone(),
         .Plan { .. } => "LandofileValidationError",
         .HostApproval { .. } => "HostApprovalRequiredError",
+        .AgentUnavailable { tag, .. } => tag.clone(),
+        .GpgHome { .. } => "GpgAgentTransportError",
+        .Web(error) => error.tag(),
         .State { .. } => "StateStoreError",
         .Locked { .. } => "AppLockTimeoutError",
         .ProviderNotInstalled { .. } => "NoProviderInstalledError",
         .ConnectUnavailable { .. } | .ManagedNotInstalled { .. } | .ProviderUnavailable { .. } | .EngineUnreachable { .. } => "ProviderUnavailableError",
         .PlacementConflict { .. } => "AppPlacementError",
         .Provider { .. } => "ProviderInternalError",
+        .NoAppliedDatabasePlan { .. } => "PlanReplanRequiredError",
+        .DatabaseImportExit { .. } => "DataTransferError",
         .HelperUnavailable { .. } => "ContainerHelperUnavailableError",
         .Certificate { .. } => "CaError",
         .Routes { .. } => "ProxyApplyError",
@@ -84,13 +98,17 @@ pub fn Failure.message(failure: Failure) -> str {
             let end = if marker { ".lando.stop at $stopped_at" } else { "the filesystem root" }
             "No .lando.yml or .lando.ts found. Searched from $cwd through $stopped_at; stopped at $end."
         },
-        .Landofile { message, .. } | .Plan { message, .. } |
+        .GpgHome { service } => "Unable to prepare the GPG home for service $service.",
+        .Web(error) => error.message.clone(),
+        .AgentUnavailable { message, .. } | .Landofile { message, .. } | .Plan { message, .. } |
         .State { message, .. } | .Locked { message, .. } | .ProviderUnavailable { message, .. } |
         .EngineUnreachable { message, .. } |
         .Provider { message, .. } | .HelperUnavailable { message } | .Certificate { message, .. } |
         .Routes { message, .. } | .Tooling { message, .. } | .AppState { message, .. } => message.clone(),
         .Global { error } => error.message.clone(),
         .HooksSkipped { reason } => "Landofile events cannot run ($reason), and this destroy removes data.",
+        .NoAppliedDatabasePlan { .. } => "No applied database plan is available for this app.",
+        .DatabaseImportExit { .. } => "The service command failed during the data transfer.",
         .HostApproval { refusal, .. } => refusal.message.clone(),
         .DatabaseVersion { refusal } => refusal.message.clone(),
         .MongoVersion { service, image, version, .. } => {
@@ -118,12 +136,16 @@ pub fn Failure.remediation(failure: Failure) -> str {
         .LandofileNotFound { cwd, stopped_at, marker } => if marker {
             "Run `lando init` in $cwd, or move/remove the .lando.stop at $stopped_at to search above it."
         } else { "Run `lando init` in $cwd to create an app." },
-        .Landofile { remediation, .. } | .Plan { remediation, .. } | .State { remediation, .. } |
+        .GpgHome { .. } => "Install gpg in the service image, ensure the service user can write GNUPGHOME, and retry start.",
+        .Web(error) => error.remediation.clone(),
+        .AgentUnavailable { remediation, .. } | .Landofile { remediation, .. } | .Plan { remediation, .. } | .State { remediation, .. } |
         .Locked { remediation, .. } | .ProviderUnavailable { remediation, .. } |
         .Provider { remediation, .. } | .Certificate { remediation, .. } | .Routes { remediation, .. } |
         .Tooling { remediation, .. } | .AppState { remediation, .. } => remediation.clone(),
         .Global { error } => error.remediation.clone(),
         .HooksSkipped { .. } => "Fix the Landofile so its pre-destroy steps can run, or rerun with --yes to remove the data without them.",
+        .NoAppliedDatabasePlan { .. } => "Run `lando start` to apply the database plan, then retry.",
+        .DatabaseImportExit { .. } => "Inspect the SQL error and retry with a corrected dump. The live data was not changed.",
         .HostApproval { refusal, .. } => refusal.remediation.clone(),
         .ProviderNotInstalled { .. } => "Run `lando setup` to install a runtime provider.",
         .ConnectUnavailable { dialect, .. } => match dialect {
@@ -168,6 +190,18 @@ fn list_value(items: Vec<str>) -> std.json.Value {
 pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
     let out = Vec.new<(str, std.json.Value)>()
     match failure {
+        .DatabaseImportExit { exit_code, stderr_tail, snapshot } => {
+            out.push(("operation", text_value("exec")))
+            out.push(("exitCode", std.json.Value.from_i64(exit_code)))
+            if !stderr_tail.is_empty() { out.push(("stderrTail", text_value(stderr_tail))) }
+            out.push(("recoverySnapshotId", text_value(snapshot)))
+            out.push(("reason", text_value("exit")))
+        },
+        .NoAppliedDatabasePlan { app } => {
+            out.push(("providerId", text_value("unobserved")))
+            out.push(("operation", text_value("database connection")))
+            out.push(("app", text_value(app)))
+        },
         .MongoVersion { app, service, image, version } => {
             out.push(("app", text_value(app)))
             out.push(("service", text_value(service)))
@@ -183,8 +217,25 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
             out.push(("dataVersion", finding.finish()))
         },
         .LandofileNotFound { cwd, .. } => out.push(("cwd", text_value(cwd))),
-        .Landofile { file, .. } => if !file.is_empty() { out.push(("file", text_value(file))) },
+        .Landofile { tag, file, location, .. } => {
+            if tag == "Lando3LandofileDetected" {
+                out.push(("appRoot", text_value(std.path.parent(file) ?? "")))
+                out.push(("sourceFile", text_value(file)))
+            } else if location is .Some(issue) {
+                out.push(("filePath", text_value(file)))
+                out.push(("layer", text_value(landofile.layer_name(issue.layer))))
+                out.push(("line", std.json.Value.from_u64(issue.line)))
+                if issue.column != 0 { out.push(("column", std.json.Value.from_u64(issue.column))) }
+            } else if !file.is_empty() { out.push(("file", text_value(file))) }
+        },
         .HostApproval { refusal, .. } => out.push(("appRoot", text_value(refusal.app_root))),
+        .AgentUnavailable { tag, reason, socket, .. } => {
+            out.push(("reason", text_value(reason)))
+            if tag == "SshAgentUnavailableError" { out.push(("mode", text_value("host"))) }
+            if socket is .Some(path) { out.push(("socketPath", text_value(path))) }
+        },
+        .GpgHome { .. } => out.push(("stage", text_value("worker"))),
+        .Web(error) => return error.fields(),
         .State { path, .. } => if !path.is_empty() { out.push(("path", text_value(path))) },
         .AppState { reason, detail, .. } => {
             out.push(("reason", text_value(reason)))

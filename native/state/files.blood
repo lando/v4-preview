@@ -4,7 +4,9 @@ namespace state
 /// never adds access for others, which Lando's own checks would refuse later.
 pub fn make_dirs(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     if std.sys.Fs.exists(path)? { return }
-    make_dirs(std.path.parent(path) catch { _ => return })?
+    // A relative path ends at an empty parent, which is the working directory.
+    let .Ok(parent) = try std.path.parent(path) else { return }
+    make_dirs(parent)?
     match try std.sys.Fs.create_dir_mode(path, 0o755) {
         .Ok(_) => {},
         // Another command can create it first.
@@ -36,17 +38,33 @@ fn prove_dir(path: str) -> Result<OwnedDir, StoreError> needs { std.sys.Fs, Stat
         .Ok(info) => info,
         .Err(_) => return .Err(io_error("path", canonical.clone(), "Owned directory could not be inspected.", "Check permissions and retry.")),
     }
-    if !(info.kind is .Dir) || (info.mode & 18u16) != 0 {
+    if !(info.kind is .Dir) {
         return .Err(io_error("path", canonical.clone(), "Owned directory is not a safe directory.", "Use a user-owned directory without group/other write access."))
     }
     let fd = match try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(canonical.clone()), .ReadNonBlockNoFollow, 0) {
         .Ok(fd) => fd,
         .Err(_) => return .Err(io_error("path", canonical.clone(), "Owned directory could not be opened.", "Check permissions and retry.")),
     }
-    let owner = StateHost.fd_owner(std.os.Fd.borrow(fd).raw_fd())
-    let _ = try std.sys.Fs.close(move fd)
-    if owner != 0 {
-        return .Err(io_error("path", canonical.clone(), "Owned directory is not owned by this user.", "Use a directory owned by your account."))
+    defer std.sys.Fs.close_quiet(move fd)
+    let .Ok(opened) = try std.sys.Fs.stat_fd(fd) else {
+        return .Err(io_error("path", canonical.clone(), "Owned directory could not be inspected.", "Check permissions and retry."))
+    }
+    if opened.dev != info.dev || opened.inode != info.inode || opened.inode_hi != info.inode_hi || opened.kind != .Dir {
+        return .Err(io_error("path", canonical.clone(), "Owned directory identity changed.", "Retry after the directory is stable."))
+    }
+    let access = StateHost.fd_dir_access(std.os.Fd.borrow(fd).raw_fd(), info.mode.to_u32())
+    match access {
+        0 => {},
+        -2 => return .Err(io_error("path", canonical.clone(), "Owned directory is not owned by this user.", "Use a directory owned by your account.")),
+        _ => {
+            let reason = match access {
+                1 => "world-writable",
+                2 => "shared-group-writable",
+                3 => "group-unproven",
+                _ => "path",
+            }
+            return .Err(io_error(reason, canonical.clone(), "Owned directory is not a safe directory.", "Use a user-owned directory without write access for other users."))
+        },
     }
     .Ok(OwnedDir { path: canonical, dev: info.dev, inode: info.inode, inode_hi: info.inode_hi })
 }

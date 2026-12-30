@@ -1,0 +1,64 @@
+namespace ops
+
+pub enum WebProblem {
+    Selection { field: str, reason: str },
+    Unresolved { app: str, services: Vec<str> },
+    Opener { exit_code: Option<i64> },
+    NotRunning { app: str, reason: str },
+    UnknownCheck { ids: Vec<str>, available: Vec<str> },
+    NoTunnel { provider: Option<str> },
+    InvalidTunnel,
+}
+
+pub struct WebError {
+    pub problem: WebProblem
+    pub message: str
+    pub remediation: str
+}
+
+fn WebError.tag(error: WebError) -> str {
+    match error.problem {
+        .Selection { .. } => "CommandInputValidationError",
+        .Unresolved { .. } => "OpenTargetUnresolvedError",
+        .Opener { .. } => "HostProxyOpenerError",
+        .NotRunning { .. } => "AppNotRunningError",
+        .UnknownCheck { .. } => "CheckNotFoundError",
+        .NoTunnel { .. } => "TunnelProviderUnavailableError",
+        .InvalidTunnel => "SchemaError",
+    }
+}
+
+fn WebError.fields(error: WebError) -> Vec<(str, std.json.Value)> {
+    let out = Vec.new<(str, std.json.Value)>()
+    match error.problem {
+        .Selection { field, reason } => {
+            out.push(("reason", text_value(reason)))
+            out.push(("target", text_value("app:open")))
+            out.push(("field", text_value(field)))
+            out.push(("kind", text_value(if field == "hostname" { "arg" } else { "flag" })))
+        },
+        .Unresolved { app, services } => {
+            out.push(("app", text_value(app)))
+            out.push(("services", list_value(services)))
+        },
+        .Opener { exit_code } => {
+            out.push(("opener", text_value("xdg-open")))
+            out.push(("operation", text_value("openUrl")))
+            if exit_code is .Some(code) { out.push(("exitCode", std.json.Value.from_i64(code))) }
+        },
+        .NotRunning { app, reason } => {
+            out.push(("reason", text_value(reason)))
+            out.push(("app", text_value(app)))
+        },
+        .UnknownCheck { ids, available } => {
+            out.push(("ids", list_value(ids)))
+            out.push(("available", list_value(available)))
+        },
+        .NoTunnel { provider } => {
+            if provider is .Some(name) { out.push(("provider", text_value(name))) }
+            out.push(("installOptions", list_value(["lando plugin:add <tunnel-service-plugin>", "lando setup --provider=<provider-with-tunnels>"])))
+        },
+        .InvalidTunnel => out.push(("~effect/Schema/SchemaError", text_value("~effect/Schema/SchemaError"))),
+    }
+    out
+}

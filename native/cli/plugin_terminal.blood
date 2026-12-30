@@ -7,7 +7,7 @@ priv fn render_terminal(activation: str, event: sdk.CommandTerminal, inv: Invoca
     // Observation cannot change a lifecycle outcome, even if activation has changed.
     let lines = terminal_lines(activation, event, framed) ?? return
     if lines.is_empty() { return }
-    if framed { result.text = "${std.text.join(lines, "\n")}\n${result.text}" }
+    if framed { result.events = lines }
     else {
         if !result.notice.is_empty() { lines.push(result.notice.clone()) }
         result.notice = std.text.join(lines, "\n")

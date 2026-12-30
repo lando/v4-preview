@@ -12,19 +12,28 @@ pub fn scaffold(name: str) -> PluginFiles fails { PluginError } {
 "# }
 }
 
-pub struct Release { pub digest: str, pub bytes: Vec<u8> }
+pub struct Release {
+    pub digest: str
+    pub bytes: Vec<u8>
+    pub contents: Vec<str>
+    priv package: PackageSnapshot
+}
+
+pub fn Release.name(release: Release) -> str { release.package.manifest.name.clone() }
 
 pub fn build_plugin(path: str) -> Release needs { PluginStore } fails { PluginError } {
     let files = PluginStore.capture(path, true)?
     let package = snapshot(files)?
     let writer = tar.Writer.new()
     let bytes = Vec.new<u8>()
-    writer.write_entry(tar.Header.file("plugin.json", files.manifest.len()), files.manifest, mut bytes) ?? fail .Archive
+    let contents: Vec<str> = ["plugin.json"]
+    writer.write_entry(tar.Header.file(contents[0], files.manifest.len()), files.manifest, mut bytes) ?? fail .Archive
     if !files.source.is_empty() {
-        writer.write_entry(tar.Header.file("index.js", files.source.len()), files.source, mut bytes) ?? fail .Archive
+        contents.push("index.js")
+        writer.write_entry(tar.Header.file(contents[1], files.source.len()), files.source, mut bytes) ?? fail .Archive
     }
     writer.finish(mut bytes) ?? fail .Archive
-    Release { digest: package.digest, bytes: std.compress.gzip.compress(bytes.view_of()) }
+    Release { digest: package.digest.clone(), bytes: std.compress.gzip.compress(bytes.view_of()), contents, package }
 }
 
 priv layer FixtureInputs(values: view Map<str, std.json.Value>): PluginBroker {
@@ -49,6 +58,20 @@ priv layer FixtureInputs(values: view Map<str, std.json.Value>): PluginBroker {
 pub fn test_plugin(path: str, call: CommandInput, inputs: str) -> StepOutcome
     needs { PluginStore, PluginWorker } fails { PluginError } {
     let package = snapshot(PluginStore.capture(path, false)?)?
+    test_snapshot(package, call, inputs)?
+}
+
+// Test the captured release, never a second read of the author's checkout.
+pub fn Release.retest(release: Release) needs { PluginWorker } fails { PluginError } {
+    if release.package.manifest.commands.is_empty() { fail .Arguments }
+    for command in release.package.manifest.commands {
+        let call = CommandInput { command: command.id.clone(), args: [], format: "json" }
+        if test_snapshot(release.package, call, "{}")? is .Failure(_) { fail .Execution }
+    }
+}
+
+priv fn test_snapshot(package: PackageSnapshot, call: CommandInput, inputs: str) -> StepOutcome
+    needs { PluginWorker } fails { PluginError } {
     let index = if call.command.is_empty() {
         if package.manifest.commands.len() != 1 { fail .Arguments }
         0u64

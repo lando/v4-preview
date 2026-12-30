@@ -70,6 +70,13 @@ pub fn CancelToken.none() -> CancelToken {
     CancelToken { cancel_fd: -1, deadline_ms: 0 }
 }
 
+/// What is left until `end_ns` on the `std.perf` clock, so several calls share one limit.
+pub fn CancelToken.before(end_ns: u64) -> CancelToken {
+    let now = std.perf.now_ns()
+    let left = if end_ns > now { (end_ns - now) / 1_000_000 } else { 0u64 }
+    CancelToken { deadline_ms: if left == 0 { 1 } else { left } }
+}
+
 fn control_of(token: CancelToken) -> engineapi.Control {
     engineapi.Control { cancel_fd: token.cancel_fd, deadline_ms: token.deadline_ms }
 }

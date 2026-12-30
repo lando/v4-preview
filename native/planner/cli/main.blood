@@ -54,8 +54,10 @@ struct AppRequest {
     repoGroupKey: Option<str> = .None,
     resolvedAt: str,
     source: str = "",
-    files: Map<str, planner.FileFact> = Map.new<str, planner.FileFact>(),
-    capabilities: planner.Capabilities = planner.Capabilities {},
+    // What the captured host held. The files on disk answer without it.
+    files: Option<Map<str, planner.FileFact>> = .None,
+    hostProvider: str = "lando",
+    engine: planner.EngineFacts = planner.EngineFacts {},
     global: bool = false,
 }
 
@@ -80,9 +82,13 @@ fn plan_request(move request: AppRequest) -> str needs { std.sys.Fs, std.sys.Env
     loaded.root = request.appRoot.clone()
     if request.document is .Some(document) { loaded.document = document.clone() }
     if !request.source.is_empty() { loaded.entry_file = request.source.clone() }
+    let files = match request.files {
+        .Some(captured) => captured.clone(),
+        .None => planner.observe_files(if request.loadRoot.is_empty() { request.appRoot } else { request.loadRoot }, request.host.env_home ?? request.host.home, planner.project_document(loaded)?),
+    }
     let config = planner.PlanConfig {
         data_root: request.dataRoot, data_name: request.dataName, repo_group_key: request.repoGroupKey,
-        resolved_at: request.resolvedAt, files: request.files, capabilities: request.capabilities, global: request.global,
+        resolved_at: request.resolvedAt, files, host_provider: request.hostProvider, engine: request.engine, global: request.global,
     }
     match planner.resolve_plan(loaded, move request.host, move config) {
         .Ok(admitted) => plan.encode(plan.ExecutablePlan.desired(admitted)),

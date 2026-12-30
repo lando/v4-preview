@@ -190,7 +190,7 @@ test "a route is served only while Traefik's own graph sends it to this app" {
             graph.replace("\"tls\": {}", "\"tls\": null"),
         ] {
             assert changed != graph
-            assert routes_in_graph(changed, app.clone(), [mail.clone()]) is .Some(none) && none.is_empty()
+            assert routes_in_graph(changed, app, [mail.clone()]) is .Some(none) && none.is_empty()
         }
         assert routes_in_graph(graph, Owner { owner_key: sha256_hex("other"), ..app.clone() }, [mail.clone()]) is .Some(none) && none.is_empty()
         assert routes_in_graph("<html></html>", app.clone(), [mail.clone()]).is_none() && routes_in_graph("{}", app.clone(), [mail.clone()]).is_none()

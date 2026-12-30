@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -19,6 +20,8 @@ static BOOL WINAPI on_control(DWORD event) {
     unsigned char byte = SIGINT;
     return _write(cancel_w, &byte, 1) == 1;
 }
+
+void lando_seal_descriptors(void) {}
 
 uint32_t lando_install_signals(void) {
     int fds[2];
@@ -51,6 +54,9 @@ int32_t lando_prompt_input_v1(void) {
 #else
 #include <poll.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
 
 static volatile sig_atomic_t armed;
 
@@ -71,6 +77,20 @@ static int ignored(int sig) {
     if (sigaction(sig, NULL, &prev) != 0) return 0;
     if (prev.sa_flags & SA_SIGINFO) return 0;
     return prev.sa_handler == SIG_IGN;
+}
+
+// Background services outlive this command. Without this they would hold every
+// descriptor the caller left open, such as a flock or a pipe it waits on.
+void lando_seal_descriptors(void) {
+#if defined(__linux__) && defined(SYS_close_range)
+    if (syscall(SYS_close_range, 3u, ~0u, 4u /* CLOSE_RANGE_CLOEXEC */) == 0) return;
+#endif
+    long limit = sysconf(_SC_OPEN_MAX);
+    if (limit < 0 || limit > 65536) limit = 65536;
+    for (int fd = 3; fd < limit; fd++) {
+        int flags = fcntl(fd, F_GETFD);
+        if (flags >= 0) fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+    }
 }
 
 uint32_t lando_install_signals(void) {

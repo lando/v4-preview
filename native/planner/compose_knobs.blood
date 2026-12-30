@@ -5,10 +5,9 @@ namespace planner
 
 const SUPERVISED_GRACE_MAX: u64 = 9223372036    // Go's nanosecond Duration, in seconds
 
-// `gpus` depends on what the engine controls on this host.
 fn compose_knobs() -> Vec<str> {
     ["restart", "cap_add", "cap_drop", "privileged", "devices", "ulimits", "sysctls", "shm_size", "dns", "dns_search", "dns_opt",
-     "extra_hosts", "stop_signal", "stop_grace_period", "group_add", "read_only", "logging", "deploy", "platform", "security_opt"]
+     "extra_hosts", "stop_signal", "stop_grace_period", "group_add", "read_only", "logging", "deploy", "platform", "security_opt", "gpus"]
 }
 
 // Settings that describe the service to other tools and never reach a create request.
@@ -16,15 +15,35 @@ fn compose_fields() -> Vec<str> { ["labels"] }
 
 fn is_extension(field: str) -> bool { field.starts_with("x-") }
 
-// Device requests need a GPU this planner knows nothing about.
+fn unsupported_knob(ctx: PlannerContext, service: str, key: str, supports: fn(Capabilities) -> bool) -> Issue {
+    let path: Vec<str> = ["services", service.clone()]
+    for part in key.split(".") { path.push(part.clone()) }
+    capability_issue(ctx, path, "Service $service uses Compose runtime knob $key, which provider ${ctx.provider} does not support.",
+        "Remove $key from service $service", supports)
+}
+
+fn check_gpus(ctx: PlannerContext, service: str, key: str) -> std.Result<(), Issue> {
+    if ctx.capabilities.gpus { .Ok(()) } else { .Err(unsupported_knob(ctx, service, key, { facts => facts.gpus })) }
+}
+
 fn check_deploy(ctx: PlannerContext, service: str, deploy: std.json.Value) -> std.Result<(), Issue> {
-    let path: Vec<str> = ["services", service.clone(), "deploy", "resources"]
     let .Some(resources) = object_field(deploy, "resources") else { return .Ok(()) }
     if object_field(object_field(resources, "reservations") ?? json_null(), "devices") is .Some(_) {
-        return .Err(unsupported_setting(append_str_path(append_str_path(path, "reservations"), "devices")))
+        check_gpus(ctx, service, "deploy.resources.reservations.devices")?
     }
     if ctx.capabilities.resource_limits { return .Ok(()) }
-    .Err(unsupported_setting(path))
+    .Err(unsupported_knob(ctx, service, "deploy.resources", { facts => facts.resource_limits }))
+}
+
+fn check_start_interval(ctx: PlannerContext, service: str) -> std.Result<(), Issue> {
+    if ctx.capabilities.start_interval { return .Ok(()) }
+    let issue = capability_issue(ctx, ["services", service.clone(), "healthcheck", "start_interval"],
+        "Service $service uses preserved Compose path healthcheck.start_interval, which provider ${ctx.provider} does not support.",
+        "Move the start cadence to `readiness.startIntervalSeconds` on service $service (Lando applies it on every provider), or remove `startIntervalSeconds` (`start_interval`) from `services.$service.healthcheck`",
+        { facts => facts.start_interval })
+    let first = ctx.capabilities.start_interval_remedy
+    if !first.is_empty() { issue.remediation = "$first Otherwise, m${issue.remediation[1..]}" }
+    .Err(issue)
 }
 
 // A seccomp profile is a file this planner does not read, or its rules inline.
@@ -44,6 +63,7 @@ fn compose_extension(ctx: PlannerContext, service: std.json.Value, mut draft: Se
     if draft.config.healthcheck is .Some(probe) {
         let interval = object_field(probe, "start_interval")
         if interval is .None { interval = object_field(probe, "startIntervalSeconds") }
+        if interval is .Some(_) { check_start_interval(ctx, draft.name)? }
         if interval is .Some(value) { fields.push(("healthcheck", json_object([("start_interval", value)]))) }
     }
     if service is .Object { keys, values } {
@@ -51,9 +71,9 @@ fn compose_extension(ctx: PlannerContext, service: std.json.Value, mut draft: Se
         let entries = values.view_of()
         for i in 0..names.len() {
             if names[i] == "deploy" { check_deploy(ctx, draft.name, entries[i])? }
+            if names[i] == "gpus" { check_gpus(ctx, draft.name, "gpus")? }
             if names[i] == "security_opt" { check_security(draft.name, entries[i])? }
-            if is_extension(names[i]) { use_field(mut draft, names[i]) }
-            else if names[i] != "configs" && !compose_knobs().contains(names[i]) && !compose_fields().contains(names[i]) { continue }
+            if !is_extension(names[i]) && names[i] != "configs" && !compose_knobs().contains(names[i]) && !compose_fields().contains(names[i]) { continue }
             fields.push((names[i].clone(), entries[i].clone()))
         }
     }

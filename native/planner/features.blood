@@ -50,7 +50,7 @@ pub fn base_features(ctx: PlannerContext, base: str) -> Vec<FeatureSpec> {
     list.push(FeatureSpec { id: "lando.security", priority: 1100, apply: feature_security })
     list.push(FeatureSpec { id: "lando.ssh-agent", priority: 1200, apply: feature_ssh_agent })
     if ctx.gpg_forward { list.push(FeatureSpec { id: "lando.gpg-agent", priority: 1210, apply: feature_gpg_agent }) }
-    list.push(FeatureSpec { id: "lando.host-proxy", priority: 1250, apply: feature_host_proxy })
+    if runs_lando_on_host(ctx) { list.push(FeatureSpec { id: "lando.host-proxy", priority: 1250, apply: feature_host_proxy }) }
     list.push(FeatureSpec { id: "lando.user", priority: 2000, apply: feature_user })
     list
 }
@@ -77,6 +77,14 @@ pub fn authored_environment(mut draft: ServiceDraft) {
             .None => {},
         }
     }
+}
+
+// Lando sets these itself, so a service cannot.
+fn check_environment(draft: ServiceDraft) -> std.Result<(), Issue> {
+    let reserved = draft.config.environment.keys().filter { key => core_service_env_keys().contains(key) }
+    if draft.base != "lando" || reserved.is_empty() { return .Ok(()) }
+    .Err(validation_issue(["services", draft.name.clone(), "environment", reserved[0].clone()], "User environment cannot override reserved LANDO_* keys: ${std.text.join(reserved, ", ")}.",
+        "Remove these environment keys; plugins use LANDO_PLUGIN_<NAME>_* instead."))
 }
 
 pub fn feature_env(ctx: PlannerContext, mut draft: ServiceDraft) {

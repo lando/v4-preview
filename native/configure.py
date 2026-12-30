@@ -122,6 +122,8 @@ with open("cli/catalog.blood", "w") as out:
             raise SystemExit("Review changed bundled agent skill pack literal")
         print("fn bundled_agent_skill() -> str { " + literal(body[1].replace(r"\`", "`")) + " }\n", file=out)
     print("fn aliases() -> str { " + literal(commands) + " }\n", file=out)
+    if Path("cli/mcp.blood").is_file():
+        print("fn mcp_specs() -> str { " + literal(Path("mcp-catalog.json").read_text().strip()) + " }\n", file=out)
     print("fn page_data(topic: str) -> str {", file=out)
     pages = {**catalog["pages"], **catalog["builtins"]}
     if native_plugins:
@@ -183,6 +185,7 @@ RESERVED = {
     "meta:version", "help", "meta:completion", "__internal:complete", "experimental:config:fold",
     "app:config", "app:config:validate", "app:config:lint", "app:trust", "meta:recipes:list", "meta:recipes:describe", "meta:templates:describe", "apps:create", "apps:init",
     "app:start", "app:stop", "app:restart", "app:rebuild", "app:destroy", "app:info", "app:exec", "apps:list",
+    "app:open", "app:check", "app:share", "app:share:list", "app:share:stop", "meta:mcp",
 }
 
 
@@ -201,6 +204,9 @@ def write_handlers():
     rows = [
         ("meta:version", "print_version(inv, host)"),
         ("meta:completion", "completion_script(inv)"),
+        ("meta:events:follow", "events_follow(id, inv)"),
+        ("meta:plugin:unlink", "unlink_plugin(id, inv)"),
+        ("meta:plugin:publish", "publish_plugin(id, inv)"),
         ("meta:shellenv", "shellenv(inv)"),
         ("app:cache:refresh", "refresh_app_cache(inv)"),
         ("app:checkpoint:list", "checkpoint_command(id, inv)"),
@@ -255,7 +261,7 @@ def write_handlers():
         for command_id, call in rows:
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
         print("    .None\n}\n", file=out)
-        print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, std.sys.Env, std.sys.Fs, std.sys.Tty,
+        print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, std.sys.Env, std.sys.Fs, std.sys.Tty,
     ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, std.sys.Clock, state.StateHost } {
     if describe_bundled_create(inv) is .Some(response) { return .Some(response) }
     if destroy_preview_args(inv) { return .Some(destroy_preview()) }

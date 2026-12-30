@@ -95,8 +95,8 @@ fn app_listener_section(observation: ops.ListenerInspection) -> SectionResult {
     }
 }
 
-fn observe_app_listeners(paths: state.Paths, version: str) -> SectionResult needs {
+fn observe_app_listeners(paths: state.Paths, version: str, ends: u64) -> SectionResult needs {
     std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, engineapi.UnixConnector, state.StateHost } {
     let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return app_listener_section(.Unverified) }
-    app_listener_section(ops.inspect_app_listeners(paths, cwd, version))
+    app_listener_section(ops.inspect_app_listeners(paths, cwd, version, ends))
 }

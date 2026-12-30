@@ -1,0 +1,98 @@
+namespace ops
+
+struct InfoTarget {
+    record: plan.AppliedAppPlan,
+    desired: Option<plan.AppPlan>,
+    selection: provider_runtime.EngineSelection,
+    cancel: provider_runtime.CancelToken,
+}
+
+/// A failed plugin plan can still describe a running app by its recorded
+/// placement. No record means the caller must report the planning failure.
+pub fn applied_info(request: Request, services: Vec<str>) -> Option<InfoResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector,
+        router.RouteProof, state.StateHost }
+    fails { Failure } {
+    let site = open_site(request, "app:info")?
+    let .Some(record) = site.applied()? else { return .None }
+    let selection = site.engine_for(.Recorded { plan: record.clone() })
+    let target = InfoTarget { record, desired: .None, selection, cancel: site.cancel }
+    .Some(target.observe(services)?)
+}
+
+/// The app as it runs now. `services` limits the rows; empty means all.
+pub fn info(request: Request, services: Vec<str>) -> InfoResult
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector,
+        router.RouteProof, state.StateHost }
+    fails { Failure } {
+    let session = open_session(request, "app:info", false)?
+    let target = InfoTarget { record: session.record(), desired: .Some(session.desired.clone()),
+        selection: session.engine_selection(.Engine), cancel: session.cancel }
+    target.observe(services)?
+}
+
+fn InfoTarget.observe(target: InfoTarget, services: Vec<str>) -> InfoResult
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector,
+        router.RouteProof, state.StateHost }
+    fails { Failure } {
+    let record = target.record
+    let selection = target.selection.clone()
+    let primary = match target.desired {
+        .Some(plan) => plan.primary_service.clone(),
+        .None => record.primary_service.clone(),
+    }
+    if primary is .Some(name) { selection.readiness = .Service { app: record.topology(), name: name.clone() } }
+    let engine = match reach_engine(selection, target.cancel)? {
+        .Engine(value) => value,
+        .Down(observed) => fail unreachable_container(observed, first_container(record, services)),
+    }
+    let runs = observe_app(engine, record.id, record_root(record), target.cancel)?
+    let traefik = !record.routes.is_empty() && global_services_up(selection.paths, selection.core_version, target.cancel)?.contains(TRAEFIK)
+    let view = view_router(selection.paths, record, traefik)
+    let taken = target.desired is .Some(plan) && name_owner(selection.paths, plan)?.is_some()
+    let subject = Subject { record: record.clone(), primary, document: plan_json(plan.encode_applied(record)), view, taken }
+    let names = Vec.new<str>()
+    if target.desired is .Some(desired) {
+        for name in desired.services.keys_view() { if !record.services.contains(name) { names.push(name.clone()) } }
+    }
+    for name in record.services.keys_view() { names.push(name.clone()) }
+    let known = names.clone()
+    for name in runs.keys_view() { if !known.contains(name) { names.push(name.clone()) } }
+    for wanted in services {
+        if !names.contains(wanted) {
+            fail .ServiceNotFound { app: record.name.clone(), service: wanted.clone(), available: known, requested: services.clone() }
+        }
+    }
+    let rows = Vec.new<ServiceInfo>()
+    for name in names {
+        if !services.is_empty() && !services.contains(name) { continue }
+        let run = runs.lookup(name)
+        if record.services.lookup(name) is .Some(service) {
+            let removed = target.desired is .Some(desired) && !desired.services.contains(name)
+            if removed && run.is_none() { continue }
+            let row = subject.row(service, run)
+            if removed { row.removed_from_landofile = .Some(true) }
+            rows.push(row)
+        } else if target.desired is .Some(desired) && desired.services.lookup(name) is .Some(service) {
+            rows.push(subject.described(service, service_json(plan_json(plan.encode(desired)), name)))
+        } else if run is .Some(found) { rows.push(leftover_row(record, found, true)) }
+    }
+    let shown = rows.map { row => row.service.clone() }
+    let planned: Option<FilesPolicy> = match target.desired {
+        .Some(desired) => .Some(files_policy("app:info", desired.services, desired.file_sync_policy, shown)?),
+        .None => .None,
+    }
+    let applied: Option<FilesPolicy> = match selection.placement {
+        .Recorded { plan: found } => .Some(files_policy("app:info", found.services, found.file_sync_policy, shown)?),
+        .Desired { .. } => .None,
+    }
+    let pending = planned is .Some(next) && applied is .Some(now) && std.json.encode(now) != std.json.encode(next)
+    let data_name: Option<str> = match record.identity { .Some(identity) => identity.data_name.clone(), .None => .None }
+    let app = match target.desired { .Some(desired) => desired.name.clone(), .None => record.name.clone() }
+    InfoResult {
+        app: app.clone(), services: rows,
+        data_name: if data_name is .Some(name) && name != app { Option.Some(name.clone()) } else { Option.None },
+        file_sync: .Some(ProjectFiles { planned, applied, pending_change: pending }),
+        host_proxy: proxy_info(record, shown),
+    }
+}

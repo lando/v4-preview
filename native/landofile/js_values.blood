@@ -1,0 +1,124 @@
+namespace landofile
+
+// JSON values as JavaScript reads, compares and writes them. The reference
+// evaluates expressions there, so a Landofile sees these results.
+
+/// A number without an exponent, in the fewest digits that read back as `value`.
+pub fn number_text(value: f64) -> str {
+    if value == 0.0 { return "0" }
+    let text = std.json.encode(if value < 0.0 { -value } else { value })
+    let split = text.find("e") ?? text.len()
+    let written = if split < text.len() { text[split + 1..].clone() } else { "0" }
+    let power = std.num.parse_i64(written.replace("+", "")) ?? 0
+    let mantissa = text[..split].clone()
+    let dot = mantissa.find(".") ?? mantissa.len()
+    let digits = mantissa.replace(".", "")
+    let point = dot.to_i64() + power
+    while digits.len() > 1 && digits.len().to_i64() > point && digits.ends_with("0") { digits = digits[..digits.len() - 1].clone() }
+    let out = if value < 0.0 { "-" } else { "" }
+    if point <= 0 { out.push("0."); for _ in point..0 { out.push("0") }; out.push(digits); return out }
+    let whole = point.to_u64()
+    if whole < digits.len() { return "$out${digits[..whole]}.${digits[whole..]}" }
+    out.push(digits)
+    for _ in digits.len()..whole { out.push("0") }
+    out
+}
+
+pub fn json_number(value: f64) -> std.json.Value {
+    let .Ok(number) = try std.json.Value.parse(number_text(value)) else { return .Null }
+    number
+}
+
+fn is_js_space(c: std.text.Char) -> bool { c == 0xFEFF || c != 0x85 && std.text.is_whitespace(c) }
+
+pub fn js_trim_start(text: str) -> str {
+    let start = 0u64
+    while start < text.len() {
+        let next = std.text.decode_char(text, start)
+        if !is_js_space(next.c) { break }
+        start += next.len
+    }
+    text[start..].clone()
+}
+
+pub fn js_trim_end(text: str) -> str {
+    let end = text.len()
+    while end > 0 {
+        let start = std.text.floor_char_boundary(text, end - 1)
+        if !is_js_space(std.text.decode_char(text, start).c) { break }
+        end = start
+    }
+    text[..end].clone()
+}
+
+pub fn js_trim(text: str) -> str { js_trim_end(js_trim_start(text)) }
+
+pub fn js_equal(a: std.json.Value, b: std.json.Value) -> bool {
+    match (a, b) {
+        (.Null, .Null) => true,
+        (.Bool(x), .Bool(y)) => x == y,
+        (.Number(_), .Number(_)) => a.as_f64() == b.as_f64(),
+        (.Str(x), .Str(y)) => x == y,
+        (.List(x), .List(y)) => {
+            if x.len() != y.len() { return false }
+            for i in 0..x.len() { if !js_equal(x[i], y[i]) { return false } }
+            true
+        },
+        (.Object { keys, values }, .Object { keys: others, .. }) => {
+            if keys.len() != others.len() { return false }
+            for i in 0..keys.len() {
+                let .Some(other) = object_get(b, keys[i]) else { return false }
+                if !js_equal(values[i], other) { return false }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+/// How two strings or two numbers sort, and none for any other pair.
+pub fn js_compare(a: std.json.Value, b: std.json.Value) -> Option<Ordering> {
+    match (a, b) {
+        (.Number(_), .Number(_)) => {
+            let (x, y) = (a.as_f64()?, b.as_f64()?)
+            .Some(if x < y { .Less } else if x > y { .Greater } else { .Equal })
+        },
+        (.Str(x), .Str(y)) => .Some(std.utf16.utf8_to_utf16(x).cmp(std.utf16.utf8_to_utf16(y))),
+        _ => .None,
+    }
+}
+
+// The place of a key like `7`, which an object lists before its other keys.
+priv fn list_key(key: str) -> Option<u64> {
+    let found: Option<u64> = try std.num.parse_u64(key)
+    let at = found?
+    if at < 4294967295 && "$at" == key { .Some(at) } else { .None }
+}
+
+/// The keys of an object in the order that JavaScript lists them.
+pub fn js_keys(value: std.json.Value) -> Vec<str> {
+    let numbered: Vec<u64> = []
+    let named: Vec<str> = []
+    for key in object_keys(value) { if list_key(key) is .Some(at) { numbered.push(at) } else { named.push(key.clone()) } }
+    numbered.sort()
+    let out = numbered.map { at => "$at" }
+    for key in named { out.push(key.clone()) }
+    out
+}
+
+/// Text as `JSON.stringify` writes it.
+pub fn js_json(value: std.json.Value) -> str {
+    match value {
+        .List(items) => {
+            let parts: Vec<str> = []
+            for i in 0..items.len() { parts.push(js_json(items[i])) }
+            "[${std.text.join(parts, ",")}]"
+        },
+        .Object { .. } => {
+            let parts: Vec<str> = []
+            for key in js_keys(value) { parts.push("${json_str(key).encode()}:${js_json(object_get(value, key) ?? .Null)}") }
+            "{${std.text.join(parts, ",")}}"
+        },
+        _ => value.encode(),
+    }
+}

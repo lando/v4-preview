@@ -1,0 +1,5 @@
+name: config-directory
+services:
+  search: { type: solr, cores: [a, b], configFiles: { dir: conf } }
+  db: { type: mysql, configFiles: { server: my.cnf } }
+  web: { type: php:8.3, configFiles: { php: php.ini } }

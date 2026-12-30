@@ -93,6 +93,9 @@ def resolver(cli: Shell) -> None:
         cli.refuse("PluginCapabilityError", *inspect)
         cli.allow("@garden/release", "release.txt")
         cli.refuse(tag, *inspect)
+    (root / "index.js").unlink()
+    missing = json.loads(cli.run("info", "--format=json", status=1))["error"]
+    assert (missing["_tag"], missing["pluginName"]) == ("PluginManifestError", "@garden/release")
     cli.run("plugin:unlink", "@garden/release")
 
 
@@ -147,7 +150,9 @@ def mail(cli: Shell) -> None:
     assert overridden["command"] == ["serve"]
     cli.run("plugin:trust", "revoke", "@garden/mail")
     cli.refuse("PluginUntrustedError", "info")
-    cli.refuse("PluginUntrustedError", "start", "--dry-run")
+    denied = json.loads(cli.run("start", "--dry-run", "--format=json", status=1))["envelope"]
+    assert not denied["ok"] and denied["error"]["_tag"] == "PluginUntrustedError"
+    assert denied["error"]["pluginName"] == "@garden/mail"
 
 
 def inherited(cli: Shell) -> None:
@@ -216,7 +221,7 @@ def postgres(cli: Shell) -> None:
     app.write_text(original.replace("${secret:ENDPOINT_DB}", "changed-canary"))
     denied = cli.run("start", "--format=json", status=1)
     assert "changed-canary" not in denied
-    error = json.loads(denied)["envelope"]["error"]
+    error = json.loads(denied.splitlines()[-1])["envelope"]["error"]
     assert error["_tag"] == "HostApprovalRequiredError" and error["items"][0]["changed"], error
     app.write_text(original.replace("ENDPOINT_DB", "bad key"))
     cli.refuse("PluginDocumentError", "plugin:plan", "--full")

@@ -49,7 +49,7 @@ pub fn global_info(ctx: globalapp.EnsureRuntimeContext, services: Vec<str>) -> I
     for wanted in services { if !known.contains(wanted) { fail unknown_global_service("info", wanted, known) } }
 
     let subject = Subject {
-        record: record.clone(), primary: record.topology().primary_service, defined: named, document: plan_json(plan.encode_applied(record)),
+        record: record.clone(), primary: record.topology().primary_service, document: plan_json(plan.encode_applied(record)),
         view: view_router(ctx.paths, record, traefik_runs(runs)), taken: false,
     }
     let rows = Vec.new<ServiceInfo>()
@@ -65,7 +65,7 @@ pub fn global_info(ctx: globalapp.EnsureRuntimeContext, services: Vec<str>) -> I
         let found = run ?? continue
         let planned: Option<plan.ServicePlan> = match desired { .Some(value) => value.services.lookup(name), .None => .None }
         if planned is .Some(service) && desired is .Some(value) {
-            let row = with_run_facts(subject.planned_row(service, value), found)
+            let row = with_run_facts(subject.described(service, service_json(plan_json(plan.encode(value)), name)), found)
             row.status = service_state(.Some(found), completes(value.services, name))
             rows.push(row)
         } else { rows.push(leftover_row(record, found, false)) }
