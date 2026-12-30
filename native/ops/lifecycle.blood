@@ -121,7 +121,8 @@ fn AppSession.activate_locked(session: AppSession, how: Activation, engine: prov
     session.recheck_approval()?
     let started = match try router.start_workers(base, config, .Some(helper.clone())) {
         .Ok(value) => value,
-        .Err(error) => fail worker_failure(error),
+        .Err(error) => return .Broke(StartFailure { error: worker_failure(error),
+            left: .Some(session.remaining(engine, plan.applied_record(base, .None))) }),
     }
     let result = provide { router.RunningOverlays(started) } {
         try session.activate_projected(base, how, engine, lock, move applied, move before, serves_routes, urls)
