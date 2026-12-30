@@ -174,8 +174,8 @@ priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<P
     let node = doc.nodes[id].clone()
     if !has_opener(node.text) { return id }
     let tpl = try { parse_template(node.text)? } catch {
-        Error { tag, message, remediation, path: err_path, file, layer, line, column, expression } => {
-            issues.push(locate(Error { tag, message, remediation, path: err_path, file, layer, line, column, expression }, node, path))
+        Error { tag, message, remediation, path: err_path, file, layer, line, column, expression, transaction } => {
+            issues.push(locate(Error { tag, message, remediation, path: err_path, file, layer, line, column, expression, transaction }, node, path))
             return id
         },
     }

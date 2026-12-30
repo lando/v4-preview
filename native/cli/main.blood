@@ -163,8 +163,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
             let denied = match installation_paths(["userDataRoot"]) {
                 .Ok(paths) => match state.with_in_use(paths, .Shared, { => execute_invocation(args, host, inv) }) {
                     .Ok(status) => return status,
-                    .Err(.Unsafe { .. }) | .Err(.Io { .. }) if unlocked_source_inspection(id, inv) =>
-                        return execute_invocation(args, host, inv),
                     .Err(error) => in_use_failure(command, inv, error),
                 },
                 .Err(_) if id == "app:config:lint" => return execute_invocation(args, host, inv),
@@ -176,12 +174,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
             execute_invocation(args, host, inv)
         }
     }
-}
-
-fn unlocked_source_inspection(id: str, inv: Invocation) -> bool {
-    if id != "meta:sources:gc" { return false }
-    let .Some(spec) = load_spec(id) else { return false }
-    !parse_command(spec, inv.rest).values("prune").contains("true")
 }
 
 fn command_needs_in_use(id: str, inv: Invocation) -> bool {
