@@ -83,9 +83,9 @@ fn root_key_path(caroot: str) -> str { "${caroot}/${ROOT_KEY_FILE}" }
 
 pub fn read_root(caroot: str) -> Option<str> needs { std.sys.Fs } {
     let path = root_path(caroot)
-    let exists = try { std.sys.Fs.exists(path)? } catch { _ => return Option.None }
-    if !exists { return Option.None }
-    let text = try { std.sys.Fs.read_text(path)? } catch { _ => return Option.None }
+    if !(std.sys.Fs.exists(path) ?? false) { return Option.None }
+    let text = std.sys.Fs.read_text(path) ?? ""
+    if text.is_empty() { return Option.None }
     Option.Some(text)
 }
 
@@ -124,7 +124,10 @@ fn run_program(program: str, args: Vec<str>, cwd: str) -> RunResult needs { std.
     for arg in args { std.sys.arg(mut cmd, arg) }
     if !cwd.is_empty() { std.sys.in_dir(mut cmd, cwd) }
     cmd.env = .Some(host_env())
-    let out = try { std.sys.Process.run_status(cmd)? } catch { _ => return RunResult { ok: false, stdout: "", stderr: "spawn failed" } }
+    let out = match try std.sys.Process.run_status(cmd) {
+        .Ok(v) => v,
+        .Err(_) => return RunResult { ok: false, stdout: "", stderr: "spawn failed" },
+    }
     let ok = match out.status {
         .Code { code } => code == 0,
         _ => false,
@@ -150,7 +153,10 @@ pub fn create_temp_dir(prefix: str) -> Result<TempDirectory, CaError> needs { st
     let i = 0u64
     while i < 100 {
         let path = "${base}/${prefix}${pid}-${stamp}-${i}"
-        let made = try { std.sys.Fs.create_dir_mode(path, 448)?; true } catch { _ => false }
+        let made = match try std.sys.Fs.create_dir_mode(path, 448) {
+            .Ok(_) => true,
+            .Err(_) => false,
+        }
         if made {
             return .Ok(TempDirectory { path: path })
         }
@@ -160,16 +166,35 @@ pub fn create_temp_dir(prefix: str) -> Result<TempDirectory, CaError> needs { st
 }
 
 pub fn remove_temp_dir(dir: TempDirectory) -> () needs { std.sys.Fs } {
-    try { std.sys.Fs.remove_tree(dir.path)? } catch { _ => {} }
+    let _ = match try std.sys.Fs.remove_tree(dir.path) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+fn remove_quiet(path: str) -> () needs { std.sys.Fs } {
+    let _ = match try std.sys.Fs.remove(path) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
 }
 
 pub fn write_secret_file(path: str, content: str, mode: u32) -> Result<(), CaError> needs { std.sys.Fs, std.os.Libc } {
     let os_path = std.path.OsPath.from_str(path)
-    let fd = try { std.sys.Fs.open_mode_os(os_path, .ReadWriteCreate, mode)? } catch { _ => return .Err(ca_error("Unable to write ${path}.", "Make sure the directory is writable by the current user, then retry.")) }
+    let fd = match try std.sys.Fs.open_mode_os(os_path, .ReadWriteCreate, mode) {
+        .Ok(v) => v,
+        .Err(_) => return .Err(ca_error("Unable to write ${path}.", "Make sure the directory is writable by the current user, then retry.")),
+    }
     let raw = std.os.into_raw(fd)
-    let written = try { std.os.write_raw_all(raw, content)?; true } catch { _ => false }
+    let written = match try std.os.write_raw_all(raw, content) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
     if written {
-        let _ = try { std.os.fchmod(raw, mode)?; true } catch { _ => false }
+        let _ = match try std.os.fchmod(raw, mode) {
+            .Ok(_) => true,
+            .Err(_) => false,
+        }
     }
     std.os.close_quiet(std.os.from_raw(raw))
     if !written { return .Err(ca_error("Unable to write ${path}.", "Make sure the directory is writable by the current user, then retry.")) }
@@ -178,15 +203,24 @@ pub fn write_secret_file(path: str, content: str, mode: u32) -> Result<(), CaErr
 
 pub fn chmod_path(path: str, mode: u32) -> bool needs { std.sys.Fs, std.os.Libc } {
     if std.os.target() is .Windows { return true }
-    let fd = try { std.sys.Fs.open(path, .Read)? } catch { _ => return false }
+    let fd = match try std.sys.Fs.open(path, .Read) {
+        .Ok(v) => v,
+        .Err(_) => return false,
+    }
     let raw = std.os.into_raw(fd)
-    let ok = try { std.os.fchmod(raw, mode)?; true } catch { _ => false }
+    let ok = match try std.os.fchmod(raw, mode) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
     std.os.close_quiet(std.os.from_raw(raw))
     ok
 }
 
 pub fn ensure_directory(path: str, mode: u32) -> Result<(), CaError> needs { std.sys.Fs, std.os.Libc } {
-    try { std.sys.Fs.make_dir_all(path)? } catch { _ => return .Err(ca_error("Unable to create directory ${path}.", "Make sure its parent is writable by the current user, then retry.")) }
+    match try std.sys.Fs.make_dir_all(path) {
+        .Ok(_) => {},
+        .Err(_) => return .Err(ca_error("Unable to create directory ${path}.", "Make sure its parent is writable by the current user, then retry.")),
+    }
     if std.os.target() is .Windows { return .Ok(()) }
     if !chmod_path(path, mode) { return .Err(ca_error("Unable to set permissions on ${path}.", "Make sure ${path} is owned by the current user, then retry.")) }
     .Ok(())
@@ -238,6 +272,14 @@ fn month_number(name: str) -> Option<i64> {
 }
 
 /// Parse mkcert/OpenSSL `Dec 30 08:52:44 2026 GMT` into epoch milliseconds.
+fn parse_i64_option(text: str) -> Option<i64> {
+    let parsed = try { std.num.parse_i64(text)? } catch {
+        std.Malformed { .. } => return Option.None,
+        std.Overflow { .. } => return Option.None,
+    }
+    Option.Some(parsed)
+}
+
 pub fn parse_openssl_date(text: str) -> Option<i64> {
     let s = text.trim()
     let parts = Vec.new<str>()
@@ -246,13 +288,13 @@ pub fn parse_openssl_date(text: str) -> Option<i64> {
     }
     if parts.len() < 4 { return Option.None }
     let month = month_number(parts[0]) ?? return Option.None
-    let day = try { std.num.parse_i64(parts[1])? } catch { _ => return Option.None }
+    let day = parse_i64_option(parts[1]) ?? return Option.None
     let time_parts = parts[2].split(":")
     if time_parts.len() != 3 { return Option.None }
-    let h = try { std.num.parse_i64(time_parts[0])? } catch { _ => return Option.None }
-    let mi = try { std.num.parse_i64(time_parts[1])? } catch { _ => return Option.None }
-    let sec = try { std.num.parse_i64(time_parts[2])? } catch { _ => return Option.None }
-    let year = try { std.num.parse_i64(parts[3])? } catch { _ => return Option.None }
+    let h = parse_i64_option(time_parts[0]) ?? return Option.None
+    let mi = parse_i64_option(time_parts[1]) ?? return Option.None
+    let sec = parse_i64_option(time_parts[2]) ?? return Option.None
+    let year = parse_i64_option(parts[3]) ?? return Option.None
     Option.Some(civil_to_ms(year, month, day, h, mi, sec))
 }
 
@@ -528,7 +570,7 @@ fn default_ou() -> str needs { std.sys.Env, std.sys.Fs } {
     let user = std.sys.Env.var("USER") ?? std.sys.Env.var("USERNAME") ?? "user"
     let host = std.sys.Env.var("HOSTNAME") ?? ""
     if host.is_empty() {
-        let from_file = try { std.sys.Fs.read_text("/etc/hostname")? } catch { _ => "" }
+        let from_file = std.sys.Fs.read_text("/etc/hostname") ?? ""
         let trimmed = from_file.trim()
         if !trimmed.is_empty() { return "${user}@${trimmed}" }
     }
@@ -544,7 +586,10 @@ pub fn issue_leaf(caroot: str, spec: CertificateSpec, now_ms: i64) -> Result<(Ce
     defer remove_temp_dir(temp)
     let dir = temp.path
     let _ = ensure_directory("${dir}/newcerts", 448)?
-    let index_ok = try { std.sys.write_text("${dir}/index.txt", "")?; true } catch { _ => false }
+    let index_ok = match try std.sys.write_text("${dir}/index.txt", "") {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
     if !index_ok { return .Err(ca_error("Unable to prepare certificate issuance in ${dir}.", "Ensure TMPDIR is writable, then retry.")) }
     let _ = write_secret_file("${dir}/serial", "01\n", 384)?
     let ou = default_ou()
@@ -555,8 +600,14 @@ pub fn issue_leaf(caroot: str, spec: CertificateSpec, now_ms: i64) -> Result<(Ce
     let dates = leaf_validity_dates(now_ms)
     let sign = run_openssl(program, ["ca", "-batch", "-notext", "-config", "ca.cnf", "-startdate", dates.0, "-enddate", dates.1, "-extensions", "leaf_ext", "-in", "csr.pem", "-out", "cert.pem"], dir)
     if !sign.ok { return .Err(ca_error("OpenSSL could not sign the leaf certificate: ${sign.stderr.trim()}", "Ensure the mkcert root key is readable, then retry.")) }
-    let certificate = try { std.sys.Fs.read_text("${dir}/cert.pem")? } catch { _ => return .Err(ca_error("Unable to read the issued certificate.", "Ensure TMPDIR is readable, then retry.")) }
-    let private_key = try { std.sys.Fs.read_text("${dir}/key.pem")? } catch { _ => return .Err(ca_error("Unable to read the issued private key.", "Ensure TMPDIR is readable, then retry.")) }
+    let certificate = try { std.sys.Fs.read_text("${dir}/cert.pem")? } catch {
+        std.sys.IoError { .. } => return .Err(ca_error("Unable to read the issued certificate.", "Ensure TMPDIR is readable, then retry.")),
+        std.Malformed { .. } => return .Err(ca_error("Unable to read the issued certificate.", "Ensure TMPDIR is readable, then retry.")),
+    }
+    let private_key = try { std.sys.Fs.read_text("${dir}/key.pem")? } catch {
+        std.sys.IoError { .. } => return .Err(ca_error("Unable to read the issued private key.", "Ensure TMPDIR is readable, then retry.")),
+        std.Malformed { .. } => return .Err(ca_error("Unable to read the issued private key.", "Ensure TMPDIR is readable, then retry.")),
+    }
     .Ok((CertificateMaterial { certificate: certificate, private_key: private_key }, root.certificate))
 }
 
@@ -610,10 +661,13 @@ pub fn ensure_root(caroot: str, user: str, host: str) -> Result<str, CaError> ne
     if read_root(caroot) is .Some(existing) { return .Ok(existing) }
     let program = openssl_bin()?
     let lock_path = "${caroot}/.lando-root.lock"
-    let locked = try { std.sys.Fs.open(lock_path, .CreateNew)? } catch { _ => return .Err(ca_error("Failed to lock the mkcert CA directory ${caroot}.", "${SETUP_REMEDIATION} Then run `lando setup` again.")) }
+    let locked = match try std.sys.Fs.open(lock_path, .CreateNew) {
+        .Ok(v) => v,
+        .Err(_) => return .Err(ca_error("Failed to lock the mkcert CA directory ${caroot}.", "${SETUP_REMEDIATION} Then run `lando setup` again.")),
+    }
     let lock_raw = std.os.into_raw(locked)
     defer std.os.close_quiet(std.os.from_raw(lock_raw))
-    defer try { std.sys.Fs.remove(lock_path)?; () } catch { _ => () }
+    defer remove_quiet(lock_path)
     if read_root(caroot) is .Some(existing) { return .Ok(existing) }
     let temp = create_temp_dir("lando-ca-root-")?
     defer remove_temp_dir(temp)
@@ -628,8 +682,14 @@ pub fn ensure_root(caroot: str, user: str, host: str) -> Result<str, CaError> ne
         "-addext", "subjectKeyIdentifier=hash",
     ], dir)
     if !gen.ok { return .Err(ca_error("OpenSSL could not create the local CA root: ${gen.stderr.trim()}", "Ensure OpenSSL is working, then retry.")) }
-    let cert = try { std.sys.Fs.read_text("${dir}/rootCA.pem")? } catch { _ => return .Err(ca_error("Unable to read the created CA root.", "Retry `lando setup`.")) }
-    let key = try { std.sys.Fs.read_text("${dir}/rootCA-key.pem")? } catch { _ => return .Err(ca_error("Unable to read the created CA root key.", "Retry `lando setup`.")) }
+    let cert = try { std.sys.Fs.read_text("${dir}/rootCA.pem")? } catch {
+        std.sys.IoError { .. } => return .Err(ca_error("Unable to read the created CA root.", "Retry `lando setup`.")),
+        std.Malformed { .. } => return .Err(ca_error("Unable to read the created CA root.", "Retry `lando setup`.")),
+    }
+    let key = try { std.sys.Fs.read_text("${dir}/rootCA-key.pem")? } catch {
+        std.sys.IoError { .. } => return .Err(ca_error("Unable to read the created CA root key.", "Retry `lando setup`.")),
+        std.Malformed { .. } => return .Err(ca_error("Unable to read the created CA root key.", "Retry `lando setup`.")),
+    }
     let _ = write_secret_file("${caroot}/${ROOT_KEY_FILE}", key, 256)?
     let _ = write_secret_file("${caroot}/${ROOT_FILE}", cert.clone(), 420)?
     .Ok(cert)

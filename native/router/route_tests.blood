@@ -63,7 +63,6 @@ test "escapes Go template delimiters in every free-text route field" {
         backend: Backend { service: "web", protocol: "http", port: 8080, host: .Some(hostile.clone()) },
     }
     let yaml = render_traefik_dynamic_config([route], app, Option.None, Option.None)
-    let ns = route_namespace(app)
     assert yaml.contains("{\\u007b env `SECRET` }}")
     assert parse_route_file_metadata(yaml) == Option.Some((1, app.id.clone()))
 }

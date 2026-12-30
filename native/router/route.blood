@@ -398,7 +398,7 @@ pub fn parse_route_file_metadata(content: str) -> Option<(u64, str)> {
         .Number { value } => value,
         _ => return Option.None,
     }
-    let parsed = try { std.num.parse_u64(number.text)? } catch { _ => return Option.None }
+    let parsed = parse_u64_option(number.text) ?? return Option.None
     if parsed != 1 { return Option.None }
     let app = try { decoded.get("app")? } catch { NotFound { .. } => return Option.None }
     let app_name = match app {

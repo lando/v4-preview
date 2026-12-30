@@ -10,7 +10,7 @@ pub struct PlanInput {
 }
 
 fn obj_get(value: std.json.Value, key: str) -> Option<std.json.Value> {
-    let found = try { value.get(key)? } catch { _ => return Option.None }
+    let found = try { value.get(key)? } catch { std.NotFound { .. } => return Option.None }
     Option.Some(found)
 }
 
@@ -27,10 +27,7 @@ fn str_at(value: std.json.Value, key: str) -> Option<str> {
 fn u64_at(value: std.json.Value, key: str) -> Option<u64> {
     match obj_get(value, key) {
         .Some(found) => match found {
-            .Number { value } => {
-                let n = try { std.num.parse_u64(value.text)? } catch { _ => return Option.None }
-                Option.Some(n)
-            },
+            .Number { value } => parse_u64_option(value.text),
             _ => Option.None,
         },
         .None => Option.None,
@@ -62,7 +59,7 @@ fn list_len(list: std.json.Value) -> u64 {
 }
 
 fn list_item(list: std.json.Value, index: u64) -> Option<std.json.Value> {
-    let found = try { list.at(index)? } catch { _ => return Option.None }
+    let found = try { list.at(index)? } catch { std.NotFound { .. } => return Option.None }
     Option.Some(found)
 }
 
@@ -125,7 +122,7 @@ fn decode_route(value: std.json.Value) -> Option<Route> {
 }
 
 pub fn decode_plan_input(text: str) -> Option<PlanInput> {
-    let parsed = try { std.json.Value.parse(text)? } catch { _ => return Option.None }
+    let parsed = try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => return Option.None }
     let plan = match obj_get(parsed, "plan") { .Some(inner) => inner, .None => parsed.clone() }
     let id = str_at(plan, "id") ?? return Option.None
     let root = str_at(plan, "root") ?? ""

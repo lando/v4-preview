@@ -126,8 +126,8 @@ pub fn traefik_static_flags(layout: RouterEntrypointLayout) -> Vec<str> {
     flags.push("--entrypoints.web.address=:80")
     flags.push("--entrypoints.websecure.address=:443")
     flags.push("--entrypoints.traefik.address=:${layout.management}")
-    flags.push("--entrypoints.web-published.address=${listener_address(layout.http.clone())}")
-    flags.push("--entrypoints.websecure-published.address=${listener_address(layout.https.clone())}")
+    flags.push("--entrypoints.web-published.address=${listener_address(layout.http)}")
+    flags.push("--entrypoints.websecure-published.address=${listener_address(layout.https)}")
     flags.push("--entrypoints.web.http.aliasHeadersStrategy=keep")
     flags.push("--entrypoints.websecure.http.aliasHeadersStrategy=keep")
     flags.push("--entrypoints.traefik.http.aliasHeadersStrategy=keep")
@@ -342,7 +342,7 @@ pub fn build_ssh_agent_service_config(platform: str, user_data_root: str, has_ho
 
 /// Read the router acquisition state that fixes its advertised and bound ports.
 pub fn parse_acquisition_state(text: str) -> Option<TraefikPublishState> {
-    let parsed = try { std.json.Value.parse(text)? } catch { _ => return Option.None }
+    let parsed = try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => return Option.None }
     if !(parsed is .Object { .. }) { return Option.None }
     Option.Some(TraefikPublishState {
         mode: json_opt_str(parsed, "mode"),
@@ -354,7 +354,7 @@ pub fn parse_acquisition_state(text: str) -> Option<TraefikPublishState> {
 }
 
 fn json_opt_str(value: std.json.Value, key: str) -> Option<str> {
-    let found = try { value.get(key)? } catch { _ => return Option.None }
+    let found = try { value.get(key)? } catch { std.NotFound { .. } => return Option.None }
     match found {
         .Str { value } => Option.Some(value),
         _ => Option.None,
@@ -362,12 +362,9 @@ fn json_opt_str(value: std.json.Value, key: str) -> Option<str> {
 }
 
 fn json_opt_u64(value: std.json.Value, key: str) -> Option<u64> {
-    let found = try { value.get(key)? } catch { _ => return Option.None }
+    let found = try { value.get(key)? } catch { std.NotFound { .. } => return Option.None }
     match found {
-        .Number { value } => {
-            let n = try { std.num.parse_u64(value.text)? } catch { _ => return Option.None }
-            Option.Some(n)
-        },
+        .Number { value } => parse_u64_option(value.text),
         _ => Option.None,
     }
 }

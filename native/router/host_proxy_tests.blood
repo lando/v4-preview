@@ -112,7 +112,7 @@ test "host-proxy control plane requires control token and credentials" {
         ("x-lando-host-proxy-control", "ctl"), ("authorization", "Bearer tok"),
         ("x-lando-host-proxy-app", "demo"), ("x-lando-host-proxy-session", "s1"),
     ]
-    assert evaluate_request(hp_request("GET", "/_lando/host-proxy/identify", identify_headers.clone(), ""), opts.clone()) is .Identify
+    assert evaluate_request(hp_request("GET", "/_lando/host-proxy/identify", identify_headers, ""), opts.clone()) is .Identify
     let wrong_control: Vec<(str, str)> = [("x-lando-host-proxy-control", "bad")]
     let denied = evaluate_request(hp_request("GET", "/_lando/host-proxy/identify", wrong_control, ""), opts.clone())
     match denied {

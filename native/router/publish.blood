@@ -39,39 +39,60 @@ pub struct RouteReloadSnapshot {
 }
 
 pub fn read_optional(path: str) -> Option<str> needs { std.sys.Fs } {
-    let exists = try { std.sys.Fs.exists(path)? } catch { _ => return Option.None }
-    if !exists { return Option.None }
-    let text = try { std.sys.Fs.read_text(path)? } catch { _ => return Option.None }
-    Option.Some(text)
+    if !(std.sys.Fs.exists(path) ?? false) { return Option.None }
+    Option.Some(std.sys.Fs.read_text(path) ?? "")
+}
+
+fn write_file_candidate(path: str, content: str, mode: u32) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let os_path = std.path.OsPath.from_str(path)
+    let fd = match try std.sys.Fs.open_mode_os(os_path, .ReadWriteCreateTrunc, mode) {
+        .Ok(v) => v,
+        .Err(_) => return false,
+    }
+    let raw = std.os.into_raw(fd)
+    let ok = match try std.os.write_raw_all(raw, content) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+    if ok {
+        let _ = match try std.os.fchmod(raw, mode) {
+            .Ok(_) => true,
+            .Err(_) => false,
+        }
+    }
+    std.os.close_quiet(std.os.from_raw(raw))
+    ok
+}
+
+fn delete_quiet(path: str) -> () needs { std.sys.Fs } {
+    let _ = match try std.sys.Fs.remove(path) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
 }
 
 pub fn write_atomic(path: str, content: str, mode: u32) -> Result<(), RouteError> needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc } {
     let parent = std.path.parent(path) ?? "/"
-    try { std.sys.Fs.make_dir_all(parent)? } catch { _ => return .Err(route_io("Unable to create directory ${parent}.")) }
+    match try std.sys.Fs.make_dir_all(parent) {
+        .Ok(_) => {},
+        .Err(_) => return .Err(route_io("Unable to create directory ${parent}.")),
+    }
     let pid = std.sys.Process.pid()
     let stamp = std.sys.Clock.wall().ns
     let i = 0u64
-    let written = false
     while i < 100 {
         let temp = "${path}.lando-stage.${pid}-${stamp}-${i}"
-        let made = try {
-            let os_path = std.path.OsPath.from_str(temp)
-            let fd = std.sys.Fs.open_mode_os(os_path, .ReadWriteCreate, mode)?
-            let raw = std.os.into_raw(fd)
-            let ok = try { std.os.write_raw_all(raw, content)?; true } catch { _ => false }
-            if ok { let _ = try { std.os.fchmod(raw, mode)?; true } catch { _ => false } }
-            std.os.close_quiet(std.os.from_raw(raw))
-            ok
-        } catch { _ => false }
-        if made {
-            let renamed = try { std.sys.Fs.rename(temp, path)?; true } catch { _ => false }
-            if renamed { written = true; break }
-            let _ = try { std.sys.Fs.remove(temp)?; true } catch { _ => false }
+        if write_file_candidate(temp.clone(), content, mode) {
+            let renamed = match try std.sys.Fs.rename(temp.clone(), path) {
+                .Ok(_) => true,
+                .Err(_) => false,
+            }
+            if renamed { return .Ok(()) }
+            delete_quiet(temp)
         }
         i += 1
     }
-    if !written { return .Err(route_io("Unable to write ${path}.")) }
-    .Ok(())
+    .Err(route_io("Unable to write ${path}."))
 }
 
 fn ensure_parent(path: str) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
@@ -141,8 +162,7 @@ pub fn ensure_fallback_file(paths: RoutePaths) -> Result<(), RouteError> needs {
 }
 
 fn remove_optional(path: str) -> () needs { std.sys.Fs } {
-    let exists = try { std.sys.Fs.exists(path)? } catch { _ => false }
-    if exists { let _ = try { std.sys.Fs.remove(path)?; true } catch { _ => false } }
+    if std.sys.Fs.exists(path) ?? false { delete_quiet(path) }
 }
 
 pub fn remove_app_certificates(paths: RoutePaths, owner: Owner) -> () needs { std.sys.Fs } {
@@ -406,8 +426,8 @@ pub fn route_reload_ack_file(paths: RoutePaths, owner: Owner) -> str {
 
 pub fn is_route_acknowledged(paths: RoutePaths, owner: Owner, digest: str) -> bool needs { std.sys.Fs } {
     let text = read_optional(route_reload_ack_file(paths, owner)) ?? return false
-    let parsed = try { std.json.Value.parse(text)? } catch { _ => return false }
-    let value = try { parsed.get("digest")? } catch { _ => return false }
+    let parsed = try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => return false }
+    let value = try { parsed.get("digest")? } catch { std.NotFound { .. } => return false }
     match value {
         .Str { value } => value == digest,
         _ => false,

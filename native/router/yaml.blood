@@ -1,5 +1,13 @@
 namespace router
 
+pub fn parse_u64_option(text: str) -> Option<u64> {
+    let parsed = try { std.num.parse_u64(text)? } catch {
+        std.Malformed { .. } => return Option.None,
+        std.Overflow { .. } => return Option.None,
+    }
+    Option.Some(parsed)
+}
+
 // ---------------------------------------------------------------------------
 // JSON / YAML scalar text
 // ---------------------------------------------------------------------------

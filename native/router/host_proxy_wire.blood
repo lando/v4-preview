@@ -20,7 +20,7 @@ pub fn parse_http_request(text: str) -> Option<HttpRequest> {
         let value = line[colon + 1..].trim()
         headers.push((name, value.clone()))
     }
-    Option.Some(HttpRequest { method: first[0].clone(), path: first[1].clone(), headers: headers, body: body.clone() })
+    Option.Some(HttpRequest { method: first[0].clone(), path: first[1].clone(), headers: headers, body: body })
 }
 
 pub fn render_http_response(response: HttpResponse) -> str {
@@ -47,17 +47,21 @@ fn read_http_request(client: std.os.Fd) -> Option<HttpRequest> needs { std.sys.N
     let complete = false
     let i = 0u64
     while i < 64 {
-        let n = try { std.sys.Net.recv_upto(client, mut buf, 1048576)? } catch { _ => return Option.None }
+        let n = try { std.sys.Net.recv_upto(client, mut buf, 1048576)? } catch {
+            std.sys.IoError { .. } => return Option.None,
+        }
         if n == 0 { break }
         let view = buf.view_of()
         let header_at = std.bytes.find(view, 0, view.len(), b"\r\n\r\n")
         if header_at < view.len() {
-            let head_text = try { std.bytes.to_str(view[0..header_at])? } catch { _ => return Option.None }
+            let head_text = try { std.bytes.to_str(view[0..header_at])? } catch {
+                std.Malformed { .. } => return Option.None,
+            }
             let mut_len = 0u64
             for line in head_text.split("\r\n") {
                 let colon = line.find(":") ?? continue
                 if lower_ascii(line[0..colon].trim()) == "content-length" {
-                    mut_len = try { std.num.parse_u64(line[colon + 1..].trim())? } catch { _ => 0 }
+                    mut_len = parse_u64_option(line[colon + 1..].trim()) ?? 0
                 }
             }
             needed = header_at + 4 + mut_len
@@ -72,9 +76,12 @@ fn read_http_request(client: std.os.Fd) -> Option<HttpRequest> needs { std.sys.N
     parse_http_request(text)
 }
 
-fn write_response_to_fd(client: std.os.Fd, response: HttpResponse) -> () needs { std.sys.Net } {
+fn write_response_to_fd(client: std.os.Fd, response: HttpResponse) -> bool needs { std.sys.Net } {
     let text = render_http_response(response)
-    let _ = try { std.sys.Net.send(client, text)?; () } catch { _ => () }
+    match try std.sys.Net.send(client, text) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
 }
 
 /// Serve host-proxy requests over a unix socket until `max_requests` are handled or shutdown arrives.
@@ -84,43 +91,49 @@ pub fn serve_host_proxy(run_dir: str, options: HostProxyOptions, max_requests: u
         .Err(e) => return .Err(e),
     }
     let socket_path = "${dir.directory}/${HOST_PROXY_SOCKET_NAME}"
-    let _ = try { std.sys.Fs.remove(socket_path.clone())?; true } catch { _ => false }
-    let listener = try { std.sys.Unix.listen_with_mode(socket_path.clone(), 16, SOCKET_MODE)? } catch { _ => return .Err(hp_error("Unable to listen on the host-proxy socket.")) }
-    let raw = std.os.into_raw(listener)
-    let _ = try { std.os.fchmod(raw, 438)?; true } catch { _ => false }
-    let lfd = std.os.from_raw(raw)
-    defer {
-        std.sys.Fs.close_quiet(move lfd)
-        let _ = try { std.sys.Fs.remove(socket_path)?; true } catch { _ => false }
+    delete_quiet(socket_path.clone())
+    let listener = match try std.sys.Unix.listen_with_mode(socket_path.clone(), 16, SOCKET_MODE) {
+        .Ok(v) => v,
+        .Err(_) => return .Err(hp_error("Unable to listen on the host-proxy socket.")),
     }
+    let raw = std.os.into_raw(listener)
+    let _ = match try std.os.fchmod(raw, 438) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+    let lfd = std.os.from_raw(raw)
+    defer delete_quiet(socket_path.clone())
+    defer std.sys.Fs.close_quiet(move lfd)
     let handled = 0u64
     while handled < max_requests {
-        let client = try { std.sys.Unix.accept(lfd)? } catch { _ => break }
+        let client = match try std.sys.Unix.accept(lfd) {
+            .Ok(v) => v,
+            .Err(_) => break,
+        }
         let request = read_http_request(client)
         if request is .None {
-            write_response_to_fd(client, HttpResponse { status: 400, content_type: "application/json", body: "{\"_tag\":\"error\",\"tag\":\"HostProxyTransportUnavailableError\",\"message\":\"Invalid host-proxy request.\"}", close: true })
+            let _ = write_response_to_fd(client, HttpResponse { status: 400, content_type: "application/json", body: "{\"_tag\":\"error\",\"tag\":\"HostProxyTransportUnavailableError\",\"message\":\"Invalid host-proxy request.\"}", close: true })
             std.sys.Net.close_quiet(move client)
             handled += 1
             continue
         }
         let req = request ?? HttpRequest { method: "", path: "", headers: [], body: "" }
-        let path = request_pathname(req.path.clone())
-        let action = evaluate_request(req.clone(), options.clone())
+        let path = request_pathname(req.path)
+        let action = evaluate_request(req, options)
         let mut_shutdown = false
         let response: HttpResponse = match action {
             .Error { failure } => {
-                if path == "/runLando" || path == "/openUrl" || path == "/openPath" {
-                    if path == "/runLando" {
-                        HttpResponse { status: failure.status, content_type: "application/x-ndjson", body: ndjson_error_frame(failure.clone()), close: failure.status != 401 }
-                    } else {
-                        HttpResponse { status: failure.status, content_type: "application/json", body: json_error_body(failure.clone()), close: failure.status != 401 }
-                    }
+                let status = failure.status
+                if path == "/runLando" {
+                    HttpResponse { status: status, content_type: "application/x-ndjson", body: ndjson_error_frame(failure), close: status != 401 }
+                } else if path == "/openUrl" || path == "/openPath" {
+                    HttpResponse { status: status, content_type: "application/json", body: json_error_body(failure), close: status != 401 }
                 } else {
-                    HttpResponse { status: failure.status, content_type: "application/json", body: json_error_body(failure.clone()), close: true }
+                    HttpResponse { status: status, content_type: "application/json", body: json_error_body(failure), close: true }
                 }
             },
             .Identify => {
-                let s = options.session.clone()
+                let s = options.session
                 let body = "{\"appId\":${json_quote(s.app_id)},\"appRoot\":${json_quote(s.app_root)},\"providerId\":${json_quote(s.provider_id)},\"sessionId\":${json_quote(s.session_id)},\"transport\":${json_quote(s.transport)},\"protocolVersion\":${s.protocol_version},\"configDigest\":${json_quote(s.config_digest)},\"pid\":${s.pid},\"bridge\":${json_quote(s.bridge)}}"
                 HttpResponse { status: 200, content_type: "application/json", body: body, close: false }
             },
@@ -150,16 +163,16 @@ pub fn serve_host_proxy(run_dir: str, options: HostProxyOptions, max_requests: u
                 }
             },
             .OpenPath { path: path_value, depth: _, caller: _ } => {
-                let result = validate_open_path(options.mount_container_root.clone(), options.mount_host_root.clone(), path_value.clone())
+                let result = validate_open_path(options.mount_container_root, options.mount_host_root, path_value)
                 if !result.ok {
                     HttpResponse { status: 403, content_type: "application/json", body: "{\"_tag\":\"error\",\"code\":\"command-not-allowed\",\"message\":${json_quote(result.message)}}", close: false }
                 } else {
-                    let executed = HostProxyExecutor.open_path(options.mount_container_root.clone(), options.mount_host_root.clone(), path_value)
+                    let executed = HostProxyExecutor.open_path(options.mount_container_root, options.mount_host_root, path_value)
                     write_open_result(executed)
                 }
             },
         }
-        write_response_to_fd(client, response)
+        let _ = write_response_to_fd(client, response)
         std.sys.Net.close_quiet(move client)
         handled += 1
         if mut_shutdown { break }
@@ -167,12 +180,13 @@ pub fn serve_host_proxy(run_dir: str, options: HostProxyOptions, max_requests: u
     .Ok(handled)
 }
 
+
 fn write_open_result(result: OpenResult) -> HttpResponse {
     if result.ok {
         HttpResponse { status: 200, content_type: "application/json", body: "{\"_tag\":\"ok\"}", close: false }
     } else {
         let status = if result.code == "scheme-not-allowed" || result.code == "command-not-allowed" { 403 } else { 500 }
-        let code = if result.code.is_empty() { "internal".clone() } else { result.code }
+        let code = if result.code.is_empty() { "internal" } else { result.code }
         HttpResponse { status: status, content_type: "application/json", body: "{\"_tag\":\"error\",\"code\":${json_quote(code)},\"message\":${json_quote(result.message)}}", close: false }
     }
 }

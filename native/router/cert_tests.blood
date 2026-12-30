@@ -66,7 +66,7 @@ test "prepare reuses a current pair without issuance and reissues expired or wro
             spec: spec.clone(), caroot: dir.path.clone(), root: root.clone(), subject: "router owner demo",
             existing: Option.None, now_ms: now,
         }
-        let first = prepare_certificate_pair(request.clone())?
+        let first = prepare_certificate_pair(request)?
         assert first.source == .Issued
         let reused_request = CertificateRequest {
             spec: spec.clone(), caroot: dir.path.clone(), root: root.clone(), subject: "router owner demo",
