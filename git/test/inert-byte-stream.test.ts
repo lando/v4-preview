@@ -1,10 +1,13 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { readdir } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
 import { ProcessTimeoutError } from "@lando/sdk/errors";
 import type { ProcessSpawnOptions } from "@lando/sdk/services";
 import { Effect, Stream } from "effect";
 import { quarantineGitBundle } from "../src/bundle.ts";
 import { displayGitPath, gitBytes, gitOutput, openInertGit } from "../src/inert-git.ts";
+import { createGitPatch } from "../src/worktree-patch.ts";
 import { pinGitWorktree } from "../src/worktree-pin.ts";
 import { withGitFixture } from "./inert-fixture.ts";
 
@@ -73,6 +76,46 @@ describe.skipIf(Bun.which("git") === null)("bounded inert Git bytes", () => {
             });
         }
       }
+    }));
+
+  test("round-trips a binary file with spaces beyond the runner string cap and discards oversized output", () =>
+    withGitFixture(async (f) => {
+      const source = await f.init("source");
+      const name = "binary file.bin";
+      await f.file(source, name, Buffer.from([0, 255, 10]));
+      const baseCommit = f.commit(source);
+      const target = join(f.root, "target");
+      f.git(f.root, "clone", "-q", "--no-local", source, target);
+      const modified = randomBytes(900 * 1024);
+      modified[0] = 0;
+      await f.file(source, name, modified);
+      const assertInert = await f.hostile(source);
+      const pin = await run(pinGitWorktree(f.host, source));
+
+      await expect(
+        run(Effect.scoped(createGitPatch(f.host, pin, { baseCommit, maxBytes: 128 }))),
+      ).rejects.toMatchObject({
+        reason: "too-large",
+      });
+      expect(await readdir(f.stage)).toEqual([]);
+      const payload = await run(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const patch = yield* createGitPatch(f.host, pin, { baseCommit, maxBytes: 2 * 1024 * 1024 });
+            yield* Effect.sync(() => f.git(target, "apply", "--index", "--binary", patch.path));
+            return {
+              bytes: patch.bytes,
+              expected: yield* Effect.promise(() => Bun.file(patch.path).arrayBuffer()),
+              digest: patch.sha256,
+            };
+          }),
+        ),
+      );
+      expect(payload.bytes).toBe(payload.expected.byteLength);
+      expect(payload.bytes).toBeGreaterThan(1024 * 1024);
+      expect(payload.digest).toBe(new Bun.CryptoHasher("sha256").update(payload.expected).digest("hex"));
+      expect(await readFile(join(target, name))).toEqual(modified);
+      await assertInert();
     }));
 
   test("closes the upload iterator and removes staged bytes when an upload is interrupted", () =>
