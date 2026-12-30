@@ -168,3 +168,76 @@ test "what the project does later does not stop a start" {
         session_of(paths, desired.root)?.require_approval("app:start", .Unavailable, { _, _ => .No })?
     }
 }
+
+const THREE_SERVICES: str = "name: shop
+services:
+  web:
+    type: compose
+    image: nginx:1
+    depends_on: [cache, api]
+  api:
+    type: compose
+    image: node:1
+    depends_on: [cache]
+  cache:
+    type: compose
+    image: redis:7
+"
+
+test "named services start with what they need, and only those" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, state.StateHost } {
+        let (paths, desired) = planned("selection", THREE_SERVICES)?
+        let session = session_of(paths, desired.root)?
+        assert session.selection(.Start)?.is_empty()
+        session.wanted = ["api", "api"]
+        assert session.selection(.Start)? == ["api", "cache"]
+        assert session.selection(.Restart)? == ["api"]
+        session.wanted = ["web", "nope"]
+        assert (try session.selection(.Start)) is .Err(.ServiceNotFound { service, available, .. }) && service == "nope" && available.len() == 3
+    }
+}
+
+test "stopping what a running service needs is worth a warning" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, state.StateHost } {
+        let (_, desired) = planned("stopped-needs", THREE_SERVICES)?
+        let record = plan.applied_record(desired, .None)
+        assert dependency_warnings(record, ["web"], ["api", "cache"]).is_empty()
+        let warned = dependency_warnings(record, ["cache", "api"], ["web"])
+        assert warned.len() == 1
+        assert warned[0].message == "web is still running and depends on cache and api, which were stopped."
+    }
+}
+
+test "a second folder may not take a name in use, and is offered a free one" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, state.StateHost } {
+        let (paths, first) = planned("names", DATABASE_APP)?
+        let record = plan.applied_record(first.clone(), .None)
+        let bucket = state.applied_plan_bucket(paths, "@lando/provider-lando", record.id)
+        let stored = state.parse_json(plan.encode_applied(record)) ?? state.Json.Null
+        assert state.Bucket.mutate(bucket, { _ => state.Change.Set(stored.clone()) }).is_ok()
+        session_of(paths, first.root)?.require_own_name()?
+
+        let twin = "${std.path.parent(first.root) ?? ""}/twin"
+        std.sys.Fs.make_dir_all(twin)?
+        std.sys.write_text("$twin/.lando.yml", DATABASE_APP)?
+        let second = session_of(paths, twin)?
+        assert (try second.require_own_name()) is .Err(.NameTaken { taken }) && taken.suggested == "twin" && taken.settable && !taken.moved()
+
+        std.sys.Fs.rename(first.root, "${first.root}-moved")?
+        assert (try second.require_own_name()) is .Err(.NameTaken { taken: gone }) && gone.moved() && gone.owner_now.is_none()
+    }
+}
+
+test "list takes a folder, a relative folder, or part of a path" {
+    provide { std.sys.SystemFs, std.sys.Env.Test } {
+        let top = "/tmp/opencode/platform/ops-list"
+        std.sys.Fs.make_dir_all("$top/shop/web")?
+        std.sys.Fs.make_dir_all("$top/shopping")?
+        assert path_matches("", "$top/shop", top)
+        assert path_matches("./shop", "$top/shop/web", top) && path_matches("..", "$top/shopping", "$top/shop")
+        // A neighbour with the same beginning is not below the folder.
+        assert !path_matches("$top/shop", "$top/shopping", top)
+        assert path_matches("shop", "$top/shopping", top) && !path_matches("blog", "$top/shopping", top)
+        assert path_matches("/gone/apps", "/gone/apps/shop", top)
+    }
+}

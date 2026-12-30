@@ -24,7 +24,7 @@ pub fn info(request: Request, services: Vec<str>) -> InfoResult
     for name in runs.keys_view() { if !known.contains(name) { names.push(name.clone()) } }
     for wanted in services {
         if !names.contains(wanted) {
-            fail .ServiceNotFound { app: record.name.clone(), service: wanted.clone(), available: known }
+            fail .ServiceNotFound { app: record.name.clone(), service: wanted.clone(), available: known, requested: services.clone() }
         }
     }
     let rows = Vec.new<ServiceInfo>()

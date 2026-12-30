@@ -17,12 +17,15 @@ pub enum Failure {
     HelperUnavailable { message: str },
     Certificate { message: str, remediation: str },
     Routes { app: str, message: str, remediation: str },
-    ServiceNotFound { app: str, service: str, available: Vec<str> },
+    ServiceNotFound { app: str, service: str, available: Vec<str>, requested: Vec<str> = [] },
     ServiceNotRunning { service: str, state: Option<str>, exit_code: Option<i64> },
     /// The container has no helper to run the command under, so it could not be stopped.
     HelperNotMounted { service: str },
     Tooling { message: str, remediation: str },
-    Confirmation { steps: Vec<str> },
+    /// `declined` when the user was asked and said no.
+    Confirmation { command: str, steps: Vec<str>, declined: bool = false },
+    /// Another app already uses this app's name.
+    NameTaken { taken: NameTaken },
     Cancelled,
 }
 
@@ -48,6 +51,7 @@ pub fn Failure.tag(failure: Failure) -> str {
         .ServiceNotRunning { .. } | .HelperNotMounted { .. } => "ServiceExecError",
         .Tooling { .. } => "ToolingExecError",
         .Confirmation { .. } => "CommandConfirmationError",
+        .NameTaken { .. } => "AppIdCollisionError",
         .Cancelled => "CommandCancelledError",
     }
 }
@@ -68,7 +72,9 @@ pub fn Failure.message(failure: Failure) -> str {
             else { "Service $service is not defined in $app." },
         .ServiceNotRunning { service, .. } => "Service $service is not running.",
         .HelperNotMounted { .. } => "Container command supervision failed (helper-mount-missing).",
-        .Confirmation { .. } => "This command requires confirmation, but Lando could not present the prompt.",
+        .NameTaken { taken } => taken.message(),
+        .Confirmation { declined, .. } => if declined { "Command cancelled; nothing was changed." }
+            else { "This command requires confirmation, but Lando could not present the prompt." },
         .Cancelled => "The command was cancelled.",
     }
 }
@@ -90,7 +96,9 @@ pub fn Failure.remediation(failure: Failure) -> str {
         } else { "Choose one of: ${std.text.join(available, ", ")}." },
         .ServiceNotRunning { .. } => "Run `lando start`, then retry.",
         .HelperNotMounted { .. } => "Run lando start to recreate the service with its container helper mount, then retry.",
-        .Confirmation { .. } => "Re-run where the prompt can be displayed, or pass --yes to skip it.",
+        .NameTaken { taken } => taken.remediation(),
+        .Confirmation { declined, .. } => if declined { "Re-run and confirm, or pass --yes." }
+            else { "Re-run where the prompt can be displayed, or pass --yes to skip it." },
         .Cancelled => "Rerun the command when ready.",
     }
 }
@@ -119,11 +127,12 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
             out.push(("app", text_value(app)))
             out.push(("proxyId", text_value("traefik")))
         },
-        .ServiceNotFound { service, available, .. } => {
+        .ServiceNotFound { service, available, requested, .. } => {
+            out.push(("service", text_value(service)))
             out.push(("providerId", text_value(PROVIDER_ID)))
             out.push(("operation", text_value("selectServices")))
-            out.push(("service", text_value(service)))
             let details = std.json.object()
+            details.push("requested", list_value(requested))
             details.push("available", list_value(available))
             out.push(("details", details.finish()))
         },
@@ -142,11 +151,12 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
             out.push(("service", text_value(service)))
         },
         .Tooling { .. } => out.push(("tool", text_value("app:exec"))),
-        .Confirmation { steps } => {
-            out.push(("steps", list_value(steps)))
+        .NameTaken { taken } => taken.fields(mut out),
+        .Confirmation { command, steps, declined } => {
+            if !declined { out.push(("steps", list_value(steps))) }
             out.push(("flag", text_value("yes")))
-            out.push(("reason", text_value("non-interactive")))
-            out.push(("commandId", text_value("app:destroy")))
+            out.push(("reason", text_value(if declined { "declined" } else { "non-interactive" })))
+            out.push(("commandId", text_value(command)))
         },
         _ => {},
     }
@@ -161,8 +171,8 @@ fn provider_failure(error: provider_runtime.Failure, operation: str) -> Failure 
                 remediation: "Run `lando doctor` to check the selected runtime.", operation: operation.clone(),
             }
         },
-        .Http { operation: call, status } => return .ProviderUnavailable {
-            message: engine_refusal(call, status), operation: operation.clone(),
+        .Http { operation: call, status, body } => return .ProviderUnavailable {
+            message: engine_refusal(call, status, body), operation: operation.clone(),
             remediation: if operation == "apply" { APPLY_REMEDIATION.clone() }
                 else { "Run `lando doctor` to inspect the runtime, then run the same command again." },
         },
@@ -186,15 +196,22 @@ fn provider_failure(error: provider_runtime.Failure, operation: str) -> Failure 
     .Provider { message, remediation: "Run `lando doctor` to check the selected runtime, then retry.", operation: operation.clone() }
 }
 
-/// The engine's own reason can hold secrets, so only its status is shown.
-fn engine_refusal(call: str, status: u64) -> str {
-    match call {
+/// What was refused and the engine's own reason, which can hold secrets.
+fn engine_refusal(call: str, status: u64, body: str) -> str {
+    let summary = match call {
         "container.stop" => "Container stop failed with HTTP $status.",
         "image.build" => "Container image build failed with HTTP $status.",
+        "image.pull" => "Container image pull failed: HTTP $status.",
         "image.inspect" => "Image inspect failed with HTTP $status.",
         "container.inspect" => "provider-$PROVIDER_ID inspect failed with HTTP $status.",
         _ => "provider-$PROVIDER_ID ${call.replace(".", " ")} failed with HTTP $status.",
     }
+    let answer = provider_runtime.parse_json(body) ?? return summary
+    for key in ["message", "cause"] {
+        let reason = (provider_runtime.jstr(answer, key) ?? "").trim()
+        if !reason.is_empty() { return "$summary ${ui.redactor([]).text(reason)}" }
+    }
+    summary
 }
 
 fn lock_failure(error: state.LockError) -> Failure {

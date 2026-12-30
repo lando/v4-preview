@@ -51,7 +51,7 @@ fn ensure_network_connection(client: Client, network: str, container: str, alias
             return
         }
     }
-    fail Failure.Http { operation: "network.connect", status: response.status }
+    fail Failure.Http { operation: "network.connect", status: response.status, body: body_text(response) }
 }
 
 // Disconnects only containers labelled as the global app from an app network
@@ -65,7 +65,7 @@ fn disconnect_global_app_containers(client: Client, plan: plan.AppPlanBase, netw
         [("all", "true"), ("filters", filters)])
     let listing = get(client, path, control, "container.list")?
     if listing.status != 200 {
-        fail Failure.Http { operation: "container.list", status: listing.status }
+        fail Failure.Http { operation: "container.list", status: listing.status, body: body_text(listing) }
     }
     let rows = match try std.json.decode<Vec<ListRow>>(body_text(listing)) {
         .Ok(value) => value,
@@ -138,7 +138,7 @@ fn inspect_network(client: Client, reference: str, control: engineapi.Control)
     let response = get(client, engineapi.build_path(["networks", reference.clone()]), control, "network.inspect")?
     if response.status == 404 { return .None }
     if response.status != 200 {
-        fail Failure.Http { operation: "network.inspect", status: response.status }
+        fail Failure.Http { operation: "network.inspect", status: response.status, body: body_text(response) }
     }
     let value = parse_or_fail(response, "network.inspect")?
     let id = jstr(value, "Id") ?? jstr(value, "ID") ?? jstr(value, "id") ?? reference.clone()

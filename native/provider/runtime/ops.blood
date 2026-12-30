@@ -157,7 +157,7 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
         [("all", "true"), ("filters", filters)])
     let listing = get(client, list_path, control, "container.list")?
     if listing.status != 200 {
-        fail Failure.Http { operation: "container.list", status: listing.status }
+        fail Failure.Http { operation: "container.list", status: listing.status, body: body_text(listing) }
     }
     let rows = match try std.json.decode<Vec<ListRow>>(body_text(listing)) {
         .Ok(value) => value,
@@ -195,7 +195,7 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
         let inspected = get(client, network_path(client, name), control, "network.inspect")?
         if inspected.status == 404 { continue }
         if inspected.status != 200 {
-            fail Failure.Http { operation: "network.inspect", status: inspected.status }
+            fail Failure.Http { operation: "network.inspect", status: inspected.status, body: body_text(inspected) }
         }
         let found = match try std.json.decode<NetworkInspect>(body_text(inspected)) {
             .Ok(value) => value,
@@ -220,7 +220,7 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
         }
         let deleted = delete(client, network_path(client, id), control, "network.remove")?
         if deleted.status != 200 && deleted.status != 204 && deleted.status != 404 {
-            fail Failure.Http { operation: "network.remove", status: deleted.status }
+            fail Failure.Http { operation: "network.remove", status: deleted.status, body: body_text(deleted) }
         }
         report.networks += 1
     }
@@ -230,7 +230,7 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
             let inspected = get(client, volume_path(client, store.name), control, "volume.inspect")?
             if inspected.status == 404 { continue }
             if inspected.status != 200 {
-                fail Failure.Http { operation: "volume.inspect", status: inspected.status }
+                fail Failure.Http { operation: "volume.inspect", status: inspected.status, body: body_text(inspected) }
             }
             let found = match try std.json.decode<VolumeInspect>(body_text(inspected)) {
                 .Ok(value) => value,
@@ -247,7 +247,7 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
             let again = get(client, volume_path(client, owned_volume_name(claimed)), control, "volume.inspect")?
             if again.status == 404 { continue }
             if again.status != 200 {
-                fail Failure.Http { operation: "volume.inspect", status: again.status }
+                fail Failure.Http { operation: "volume.inspect", status: again.status, body: body_text(again) }
             }
             let again_found = match try std.json.decode<VolumeInspect>(body_text(again)) {
                 .Ok(value) => value,
@@ -263,7 +263,7 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
             if (again_labels.instance ?? "") != owned_volume_generation(claimed) { continue }
             let deleted = delete(client, volume_path(client, owned_volume_name(claimed)), control, "volume.remove")?
             if deleted.status != 200 && deleted.status != 204 && deleted.status != 404 {
-                fail Failure.Http { operation: "volume.remove", status: deleted.status }
+                fail Failure.Http { operation: "volume.remove", status: deleted.status, body: body_text(deleted) }
             }
             report.volumes += 1
         }
@@ -475,7 +475,7 @@ fn observe_base(client: Client, target: ObserveTarget, control: engineapi.Contro
         [("all", "true"), ("filters", filters)])
     let listing = get(client, list_path, control, "container.list")?
     if listing.status != 200 {
-        fail Failure.Http { operation: "container.list", status: listing.status }
+        fail Failure.Http { operation: "container.list", status: listing.status, body: body_text(listing) }
     }
     let rows = match try std.json.decode<Vec<ListRow>>(body_text(listing)) {
         .Ok(value) => value,
@@ -748,7 +748,7 @@ pub fn restart_running(engine: CheckedEngine, locked: state.AppMutation, provide
     let path = engineapi.build_path(["containers", found.Id.clone(), "restart"])
     let response = post_empty(client, path, control, "container.restart")?
     if response.status != 204 && response.status != 304 {
-        fail Failure.Http { operation: "container.restart", status: response.status }
+        fail Failure.Http { operation: "container.restart", status: response.status, body: body_text(response) }
     }
     true
 }

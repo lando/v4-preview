@@ -47,6 +47,15 @@ fn owned_volume_generation(owned: OwnedVolume) -> str {
 pub struct PreparedApply {
     priv plan: plan.AppPlanBase
     priv record: plan.AppliedAppPlan
+    /// Empty means every service.
+    priv selection: Vec<str> = []
+}
+
+/// Apply only these services. The others keep their containers and what was
+/// recorded about them.
+pub fn PreparedApply.select(move prepared: PreparedApply, services: Vec<str>) -> PreparedApply {
+    prepared.selection = services.clone()
+    prepared
 }
 
 pub struct ApplyOutcome {
@@ -54,6 +63,7 @@ pub struct ApplyOutcome {
     pub created: Vec<str>
     pub reused: Vec<str>
     pub started: Vec<str>
+    pub stale: Vec<StaleImage> = []
 }
 
 pub struct VerifiedAppliedTarget {
