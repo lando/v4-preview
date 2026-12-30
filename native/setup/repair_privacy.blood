@@ -80,9 +80,8 @@ pub fn repair_root_ownership(targets: Vec<state.OwnershipTarget>, summary: str, 
     defer close_setup_privilege(.Some(session.clone()), owns_ticket)
     for target in targets {
         let command: Vec<str> = [program.clone(), "__internal:repair-root-ownership", std.json.encode(target)]
-        let .Some(args) = checked_sudo_args(session, command, owns_ticket) else { return .Failed("The approved sudo session was lost.") }
-        let .Some(output) = run_capture(session.program, args, 7_000_000_000) else { return .Failed("The root ownership repair could not run.") }
-        if !(output.status is .Code { code: 0 }) {
+        let .Some(elevated) = elevated_command(session, command, owns_ticket) else { return .Failed("The approved sudo session was lost.") }
+        if run_elevated(elevated, .None, 7_000_000_000).code != 0 {
             return .Failed("The ownership repair could not finish for ${std.json.encode(target.path)}.")
         }
     }

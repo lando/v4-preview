@@ -34,6 +34,23 @@ def response(status: int, value: object = None) -> Reply:
     return Reply(status, b"" if value is None else json.dumps(value).encode())
 
 
+def inspected_mounts(host: dict) -> list[dict[str, Json]]:
+    """The mounts a daemon reports for a create request's binds and mounts."""
+    requested = [
+        ("bind" if source.startswith("/") else "volume", source, target, "ro" not in options.split(","))
+        for source, target, options in ((*bind.split(":", 2), "")[:3] for bind in host.get("Binds") or [])
+    ]
+    requested += [
+        (mount["Type"], mount.get("Source", ""), mount["Target"], not mount.get("ReadOnly", False))
+        for mount in host.get("Mounts") or []
+    ]
+    return [
+        {"Type": kind, **({"Name": source, "Source": f"/engine/volumes/{source}/_data"} if kind == "volume"
+                          else {"Source": source}), "Destination": target, "RW": writable}
+        for kind, source, target, writable in requested
+    ]
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -244,7 +261,7 @@ class Engine(ThreadingMixIn, UnixStreamServer):
                 "State": {"Running": False, "Status": "created", "StartedAt": "0001-01-01T00:00:00Z"},
                 "NetworkSettings": {"Networks": body.get("NetworkingConfig", {}).get("EndpointsConfig", {}),
                                     "Ports": body.get("HostConfig", {}).get("PortBindings", {})},
-                "Mounts": [],
+                "Mounts": inspected_mounts(body.get("HostConfig", {})),
             }
             return response(201, {"Id": identifier})
         if path.startswith("/containers/"):

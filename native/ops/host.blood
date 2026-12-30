@@ -34,7 +34,7 @@ fn require_supported_host(command: str, mutates: bool) needs { std.sys.Env, std.
     if !mutates { return }
     let state.Json.Obj(fields) = sources.tree else { return }
     for field in fields {
-        if field.key == "sshAgent" || field.key == "gpgAgent" { continue }
+        if field.key == "sshAgent" || field.key == "gpgAgent" || field.key == "defaultSecretStore" { continue }
         if field.key == "hostProxy" && proxy_schemes(field.value).is_some() { continue }
         if field.key == "router" && published_ports_only(field.value) { continue }
         if !one_of(INERT_SETTINGS, field.key) {

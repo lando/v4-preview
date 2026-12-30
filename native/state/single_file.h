@@ -17,6 +17,8 @@ struct lando_single_file {
     const uint8_t *body;
     size_t length;
     unsigned mode;
+    unsigned create_mode;
+    int exact_create_mode;
     int exists;
     void *context;
     enum lando_publication (*check)(void *context);

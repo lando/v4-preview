@@ -217,5 +217,5 @@ test "authored keys keep their order and added keys join them by shape" {
     layout.add(yaml_key_path("", "a"), YamlNotes { above: [""] }, true)
     layout.add(yaml_key_path(yaml_key_path("", "a"), "x"), YamlNotes { below: ["# last"] }, false)
     assert yaml_compact_document(value, layout)? ==
-        "# about c\nc: 2 # end\nb: 1\n\na:\n  x: 1\n  # last\n\nn:\n  y:\n    - as: \"y\"\n      run: x"
+        "# about c\nc: 2 # end\nb: 1\n\na:\n  x: 1\n  # last\n\n\"n\":\n  \"y\":\n    - as: \"y\"\n      run: x"
 }

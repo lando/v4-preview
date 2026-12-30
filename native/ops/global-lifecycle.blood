@@ -149,17 +149,17 @@ fn start_loaded(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMutation, lo
         settle_global(ctx, if served.routes.is_empty() { .RoutesWithdrawn } else { .RoutesReplaced { services: [route.service.clone() for route in served.routes] } })?
     }
     let rows = Vec.new<StartedService>()
-    for name in record.services.keys_view() {
+    for name in loaded.plan.services.keys_view() {
         let service = record.services.lookup(name) ?? continue
         for ensured in done.services { if ensured.name == name { rows.push(global_row(record, service, ensured, runs.lookup(name), view)?) } }
     }
-    Completed { value: StartResult { app: record.name.clone(), services_started: rows }, warnings: global_warnings(done) }
+    let warnings = global_warnings(done)
+    for found in update_router_networks(ctx, lock, .Some(engine.clone()), record) { warnings.push(found.clone()) }
+    Completed { value: StartResult { app: record.name.clone(), services_started: rows }, warnings }
 }
 
 fn global_warnings(done: globalapp.EnsuredServices) -> Vec<Warning> {
-    let warnings = [Warning {
-        code: warning.code.clone(), message: warning.message.clone(), remediation: warning.remediation.clone(), context: warning.context.clone(),
-    } for warning in done.warnings]
+    let warnings = [global_warning(found) for found in done.warnings]
     for stale in done.stale { warnings.push(stale_warning(stale)) }
     warnings
 }
@@ -202,8 +202,9 @@ fn stop_global_locked(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMutati
         .Engine(value) => value,
         .Down(.Idle) => {
             for wanted in services { if !known.contains(wanted) { fail unknown_global_service("stop", wanted, known) } }
-            if services.is_empty() { take_global_routes(ctx, record)? }
-            return Completed { value: result }
+            if !services.is_empty() { return Completed { value: result } }
+            take_global_routes(ctx, record)?
+            return Completed { value: result, warnings: update_router_networks(ctx, lock, .None, record) }
         },
         .Down(observed) => fail runtime_failure(observed),
     }
@@ -225,6 +226,7 @@ fn stop_global_locked(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMutati
     else if record.routes.any({ route => services.contains(route.service) }) { keep_global_routes(ctx, record, services_up(record, after), traefik_runs(after))? }
     let (stops, endings) = shutdown_facts(record, down, after)
     let warnings = shutdown_warnings(endings)
+    for found in update_router_networks(ctx, lock, .Some(engine.clone()), record) { warnings.push(found.clone()) }
     Completed { value: result.stopped(down.stopped, stops, endings), warnings }
 }
 
@@ -239,6 +241,31 @@ fn take_global_routes(ctx: globalapp.EnsureRuntimeContext, record: plan.AppliedA
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, state.StateHost } fails { Failure } {
     let _ = withdraw_routes(record, ctx.paths)?
     settle_global(ctx, .RoutesWithdrawn)?
+}
+
+/// Every route change also puts the router on the app networks that need it and
+/// takes it off the others. That only concerns names inside containers, so a
+/// failure is a warning. Without an engine nothing can be updated.
+fn update_router_networks(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMutation, engine: Option<provider_runtime.CheckedEngine>, record: plan.AppliedAppPlan) -> Vec<Warning>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } {
+    let updated: Result<Option<globalapp.GlobalWarning>, Failure> = try {
+        let ready = engine ?? fail Failure.Cancelled
+        let runs = observe_app(ready, record.id, record_root(record), ctx.cancel)?
+        if !traefik_runs(runs) { return [] }
+        globalapp.update_app_networks(ctx, ready, lock, record.topology()) catch { error => fail global_failure(error) }
+    }
+    match updated {
+        .Ok(.Some(found)) => [global_warning(found)],
+        .Ok(.None) => [],
+        .Err(_) => [global_warning(globalapp.network_warning(globalapp.GlobalError {
+            tag: "ProxyError", message: "Traefik router app network membership failed.",
+            remediation: "Check the global Traefik service and its route-config directory, then retry.",
+        }))],
+    }
+}
+
+fn global_warning(found: globalapp.GlobalWarning) -> Warning {
+    Warning { code: found.code.clone(), message: found.message.clone(), remediation: found.remediation.clone(), context: found.context.clone() }
 }
 
 /// Serve the routes of the services in `up` that the policy still wants.
@@ -291,8 +318,10 @@ fn stop_unrecorded_global(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMu
         let warnings = shutdown_warnings(endings)
         return Completed { value: result.stopped(down.stopped, stops, endings), warnings }
     }
-    if services.is_empty() { take_global_routes(ctx, site.record_of("lando", provider_runtime.AppRemains { app: "global" }))? }
-    Completed { value: result.clone() }
+    if !services.is_empty() { return Completed { value: result.clone() } }
+    let nothing = site.record_of("lando", provider_runtime.AppRemains { app: "global" })
+    take_global_routes(ctx, nothing)?
+    Completed { value: result.clone(), warnings: update_router_networks(ctx, lock, engine, nothing) }
 }
 
 // --- Destroy ------------------------------------------------------------------------
@@ -336,6 +365,7 @@ pub fn global_destroy(ctx: globalapp.EnsureRuntimeContext, options: GlobalDestro
         } else {
             take_global_routes(ctx, found.target)?
             let _ = remove_prepared_files(found.target, ctx.paths)?
+            warnings = update_router_networks(ctx, lock, found.engine.clone(), found.target)
             let engine = found.engine.clone()
             if engine.is_none() && options.purge {
                 let built = provider_runtime.has_builds(lock, found.target) catch { error => fail provider_failure(error, "build-results") }

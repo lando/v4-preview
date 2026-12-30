@@ -6,7 +6,7 @@ fn unsupported(inv: Invocation) -> support.Response {
         let doc = ui.Envelope {
             command: "cli:native",
             outcome: .Failure(ui.CommandFailure { error: ui.TaggedError {
-                tag: "NativeUnsupportedError", message, remediation: "Use the complete Lando CLI.",
+                tag: "NativeUnsupportedError", message, remediation: "This build cannot do this. Change or remove the options you passed, or use another command.",
             } }),
         }
         let text = if inv.format == "json" { ui.json_envelope(doc) } else { ui.result_frame(doc) }
@@ -14,7 +14,7 @@ fn unsupported(inv: Invocation) -> support.Response {
     }
     text_failure(inv, ui.Report { command_id: "cli:native", layout: .Inline,
         primary: ui.Failure { code: "NativeUnsupportedError", body: message,
-            remediation: "Use the complete Lando CLI." } }, 2)
+            remediation: "This build cannot do this. Change or remove the options you passed, or use another command." } }, 2)
 }
 
 fn canonical(token: str) -> str {
@@ -37,8 +37,12 @@ fn prepare_command(id: str, mut inv: Invocation) -> Option<support.Response>
     if id == "meta:doctor" { return .None }
     let .Some(spec) = load_spec(id) else { return .None }
     let input = parse_command(spec, inv.rest)
-    if command_flags(id, input, inv) is .Some(error) { return .Some(error) }
+    let family = config_family(id, inv)
+    if family is .Some(call) {
+        if command_flags(call.spec.id, call.input, inv) is .Some(error) { return .Some(error) }
+    } else if command_flags(id, input, inv) is .Some(error) { return .Some(error) }
     if inv.help || inv.version || inv.json_list || !format_allowed(spec, inv.format) { return .None }
+    if family is .Some(call) && config_family_error(call, inv) is .Some(error) { return .Some(error) }
     if validate_catalog_input(spec, input, inv) is .Some(error) { return .Some(error) }
     prepare_project(spec, input, mut inv)
 }
@@ -88,7 +92,7 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
         let flag = inv.rest[0]
         if unknown_log_flag(flag) { return flag_error(id, flag, inv) }
     }
-    if !id.is_empty() && !inv.rest.contains("--preview") {
+    if !id.is_empty() && !(id.starts_with("meta:recipes:") && inv.rest.contains("--preview")) {
         if prepare_command(id, mut inv) is .Some(error) { return error }
     }
     if id.starts_with("app:worktree:") {
@@ -123,6 +127,7 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
     if key is "app:open" | "app:check" | "app:share" | "app:share:list" | "app:share:stop" {
         return web_command(key, inv)
     }
+    if key.starts_with("apps:scratch:") { return scratch_command(key, inv) }
     if key == "app:start" || key == "app:stop" || key == "app:restart" || key == "app:rebuild" ||
         key == "app:destroy" || key == "app:info" || key == "apps:list" || key is "db:export" | "db:import" {
         return ops_command(key, inv)
@@ -184,7 +189,7 @@ fn command_needs_in_use(id: str, inv: Invocation) -> bool {
     if (spec.in_use_lock ?? (if spec.cold { "skip" } else { "shared" })) == "skip" { return false }
     // Lock admission must use the same option grammar as package dispatch.
     if id.starts_with("plugin:") { return (try plugin_options(id, inv.rest)).is_ok() }
-    let parsed = parse_command(spec, inv.rest)
+    let parsed = command_input(spec, inv)
     if !parsed.error.is_empty() { return false }
     if id == "meta:update" && parsed.values("only") != ["plugins"] { return false }
     if input_rejected_before_lifecycle(spec, parsed) { return false }
