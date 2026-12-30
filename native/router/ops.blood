@@ -1,0 +1,175 @@
+namespace router
+
+@derive(Eq, Show)
+pub enum RouteError {
+    UncoverableHttps { hostnames: str }
+    UnattributableRouteFile { app: str }
+    RootUnavailable { message: str, remediation: str }
+    Certificate { message: str, remediation: str }
+    InvalidBackendRoot { app: str }
+    Acceptance { classification: str }
+    Io { message: str }
+}
+
+fn route_io(message: str) -> RouteError { RouteError.Io { message: message.clone() } }
+
+/// Rename-stable owner of one app's durable router artifacts.
+pub struct RouteOwner {
+    priv id: str
+    priv owner_key: str
+}
+
+pub fn RouteOwner.id(owner: RouteOwner) -> str { owner.id.clone() }
+
+pub fn RouteOwner.owner_key(owner: RouteOwner) -> str { owner.owner_key.clone() }
+
+pub fn RouteOwner.owner(owner: RouteOwner) -> Owner {
+    Owner { id: owner.id.clone(), owner_key: owner.owner_key.clone() }
+}
+
+/// Derive the route owner from recorded plan identity. A missing identity
+/// falls back to the SHA-256 owner key of the canonical app root.
+pub fn route_owner_from_identity(id: str, identity: plan.AppIdentity) -> RouteOwner {
+    RouteOwner { id: id.clone(), owner_key: identity.owner_key.clone() }
+}
+
+pub fn route_owner_from_plan(plan: plan.AppPlan) -> RouteOwner {
+    match plan.identity {
+        .Some(identity) => route_owner_from_identity(plan.id.clone(), identity),
+        .None => RouteOwner { id: plan.id.clone(), owner_key: sha256_hex("owner\u{0}${plan.root}") },
+    }
+}
+
+pub fn route_owner_from_root(id: str, canonical_root: str) -> RouteOwner {
+    RouteOwner { id: id.clone(), owner_key: sha256_hex("owner\u{0}${canonical_root}") }
+}
+
+pub struct RouteIntent {
+    pub owner: RouteOwner
+    pub routes: Vec<plan.RoutePlan>
+}
+
+pub enum CheckRoutes {
+    Unrouted
+    Intent { value: RouteIntent }
+}
+
+/// Router selection before hooks or mutation. Empty routes are unrouted.
+pub fn check_routes(plan: plan.AppPlan) -> CheckRoutes {
+    if plan.routes.is_empty() { return CheckRoutes.Unrouted }
+    CheckRoutes.Intent { value: RouteIntent { owner: route_owner_from_plan(plan.clone()), routes: plan.routes.clone() } }
+}
+
+@derive(Copy, Eq, Show)
+pub struct PreparedIngress {
+    priv http: u64
+    priv https: u64
+}
+
+pub fn PreparedIngress.http(ingress: PreparedIngress) -> u64 { ingress.http }
+
+pub fn PreparedIngress.https(ingress: PreparedIngress) -> u64 { ingress.https }
+
+pub fn prepared_ingress(http: u64, https: u64) -> PreparedIngress {
+    PreparedIngress { http: http, https: https }
+}
+
+@derive(Copy, Eq, Show)
+pub struct AdvertisedPorts {
+    pub http: u64
+    pub https: u64
+}
+
+pub struct ServedRoutes {
+    pub app: str
+    pub applied_routes: Vec<plan.RoutePlan>
+    pub authorities: Vec<(str, str, u64)>
+    pub generation: str
+}
+
+pub enum Withdrawal {
+    Withdrawn
+    Skipped { reason: str }
+}
+
+pub struct PreparedActivation {
+    priv owner: RouteOwner
+    priv digest: str
+    priv request: str
+    priv cert_source: str
+    priv key_source: str
+}
+
+pub fn PreparedActivation.digest(value: PreparedActivation) -> str { value.digest.clone() }
+
+pub fn PreparedActivation.owner(value: PreparedActivation) -> RouteOwner {
+    RouteOwner { id: value.owner.id.clone(), owner_key: value.owner.owner_key.clone() }
+}
+
+pub fn PreparedActivation.request(value: PreparedActivation) -> str { value.request.clone() }
+
+pub fn PreparedActivation.cert_source(value: PreparedActivation) -> str { value.cert_source.clone() }
+
+pub fn PreparedActivation.key_source(value: PreparedActivation) -> str { value.key_source.clone() }
+
+fn bind_prepared_activation(move owner: RouteOwner, digest: str, request: str, cert_source: str, key_source: str) -> PreparedActivation {
+    PreparedActivation {
+        owner: owner,
+        digest: digest.clone(),
+        request: request.clone(),
+        cert_source: cert_source.clone(),
+        key_source: key_source.clone(),
+    }
+}
+
+fn bind_source_for_target(mounts: Vec<plan.MountPlan>, target: str) -> Option<str> {
+    for mount in mounts {
+        match mount {
+            .Bind(bind) => if bind.target == target { return Option.Some(bind.source.clone()) },
+            _ => {},
+        }
+    }
+    Option.None
+}
+
+fn certificate_request_id(certs: plan.CertificatePlan) -> str {
+    let names = certs.sans.clone()
+    names.sort_by { a, b => std.text.cmp(a, b) }
+    "${certs.ca_id}\n${certs.cn}\n${std.text.join(names, "\n")}"
+}
+
+/// Bind owner, certificate request and bind sources from the recorded plan.
+pub fn prepare_service_tls(plan: plan.AppPlan) -> Result<PreparedActivation, RouteError> {
+    let owner = route_owner_from_plan(plan.clone())
+    let request = ""
+    let cert_source = ""
+    let key_source = ""
+    let mismatch = ""
+    plan.services.for_each { _name, service =>
+        match service.certs {
+            .None => {},
+            .Some(certs) => {
+                if !request.is_empty() || !mismatch.is_empty() { return }
+                let leaf = service_leaf_certificate_paths(service.name.clone())
+                let cert = bind_source_for_target(service.mounts.clone(), leaf.0)
+                let key = bind_source_for_target(service.mounts.clone(), leaf.1)
+                match (cert, key) {
+                    (.Some(c), .Some(k)) => {
+                        request = certificate_request_id(certs)
+                        cert_source = c
+                        key_source = k
+                    },
+                    _ => { mismatch = service.name.clone() },
+                }
+            },
+        }
+    }
+    if !mismatch.is_empty() {
+        return .Err(RouteError.Certificate {
+            message: "Prepared certificates do not match service ${mismatch}.",
+            remediation: "Re-run the command so Lando plans and prepares the app again.",
+        })
+    }
+    let digest = sha256_hex("${owner.owner_key}:${request}:${cert_source}:${key_source}")
+    .Ok(bind_prepared_activation(owner, digest, request, cert_source, key_source))
+}
