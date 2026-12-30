@@ -109,7 +109,7 @@ pub fn recent_oom_events(engine: CheckedEngine, cancel: CancelToken) -> Vec<OomE
 }
 
 @derive(std.Json)
-pub struct SnapshotImage {
+pub struct ListedSnapshot {
     @std.Json(rename: "RepoTags")
     pub tags: Option<Vec<str>>
     @std.Json(rename: "Created")
@@ -120,14 +120,14 @@ pub struct SnapshotImage {
     pub labels: Option<Map<str, str>> = .None
 }
 
-pub fn snapshot_images(engine: CheckedEngine, cancel: CancelToken) -> Vec<SnapshotImage>
+pub fn listed_snapshots(engine: CheckedEngine, cancel: CancelToken) -> Vec<ListedSnapshot>
     needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let client = engine_client(engine, cancel)?
     let filters = json_object([("reference", json_string_array(["localhost/lando-volume-snapshot:*"]))])
     let path = engineapi.path_with_query("/images/json", [("filters", filters)])
     let response = get(client, path, control_of(cancel), "snapshot.list")?
     if response.status != 200 { fail Failure.Http { operation: "snapshot.list", status: response.status, body: std.Redacted.new(body_text(response)) } }
-    std.json.decode<Vec<SnapshotImage>>(body_text(response)) ?? fail Failure.InvalidJson { operation: "snapshot.list" }
+    std.json.decode<Vec<ListedSnapshot>>(body_text(response)) ?? fail Failure.InvalidJson { operation: "snapshot.list" }
 }
 
 pub fn managed_scheduler(engine: CheckedEngine) -> (Option<str>, bool)

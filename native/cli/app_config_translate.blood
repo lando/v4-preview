@@ -102,11 +102,6 @@ fn app_config_translate(id: str, inv: Invocation) -> support.Response
         .Ok(root) => root,
         .Err(error) => return error,
     }
-    let handle = match in_use(paths) {
-        .Ok(handle) => handle,
-        .Err(error) => return in_use_failure(id, inv, error),
-    }
-    defer handle.release()
     let write = input.values("write").contains("true")
     let path = match landofile.translation_entry(root) {
         .Path(path) => path,

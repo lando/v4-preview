@@ -685,7 +685,7 @@
  "app:config:set/missing-arg": {
   "code": 1,
   "out": "",
-  "err": "`app config set` requires a <key.path> and a <value>.\n  ↳ Usage: `lando app config set <key.path> <value>`.\ncode: LandofileWriteValidationError\ncommandId: app:config:set\nissues: \nMissing key path or value.\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "`app config set` requires a <key.path> and a <value>.\n  ↳ Usage: `lando app config set <key.path> <value>`.\ncode: LandofileWriteValidationError\ncommandId: app:config:set\nissues: \nMissing key path or value.\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "app:config:set"
   ]
@@ -767,7 +767,7 @@
  "app:config:unset/missing-arg": {
   "code": 1,
   "out": "",
-  "err": "`app config unset` requires a <key.path>.\n  ↳ Usage: `lando app config unset <key.path>`.\ncode: LandofileWriteValidationError\ncommandId: app:config:unset\nissues: \nMissing key path or value.\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "`app config unset` requires a <key.path>.\n  ↳ Usage: `lando app config unset <key.path>`.\ncode: LandofileWriteValidationError\ncommandId: app:config:unset\nissues: \nMissing key path or value.\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "app:config:unset"
   ]

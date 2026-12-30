@@ -53,6 +53,14 @@ priv fn npm_get(input: ExactNpm, url: str, metadata: bool) -> std.bytes.Bytes
     if parsed.scheme != "https" || !parsed.userinfo.is_empty() { fail .InvalidLocator }
     let headers = Vec.new<fetch.Header>()
     if metadata { headers.push(fetch.Header { name: "Accept", value: "application/vnd.npm.install-v1+json" }) }
+    // The packument can point at a different origin. Treat that request
+    // like a cross-origin redirect, not as another registry request.
+    if input.bearer is .Some(token) {
+        let registry = std.url.parse(input.registry) ?? fail .InvalidLocator
+        if parsed.origin() == registry.origin() {
+            headers.push(fetch.Header { name: "Authorization", value: "Bearer $token" })
+        }
+    }
     let req = fetch.Request { url: url.clone(), control: input.control, trust: input.trust.clone(), headers }
     source_bytes(req, if metadata { .Packument } else { .Tarball })?
 }
@@ -119,5 +127,6 @@ priv fn npm(input: ExactNpm) -> Snapshot
     create(path, bytes.view_of(), 0o600)?
     extract(path, e.stage, tree)?
     let package = Index { path: index, frame: std.json.encode(NpmFrame { version: 1, data }), integrity: input.integrity.clone() }
-    publish(e, dist.tarball, .Some(package))?
+    // A private registry may return a signed tarball path, not just a query.
+    publish(e, if input.bearer.is_some() { input.registry } else { dist.tarball }, .Some(package))?
 }

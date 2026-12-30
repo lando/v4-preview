@@ -1,0 +1,138 @@
+namespace lando
+
+@derive(std.Json)
+struct RecoveryAsset {
+    id: str
+    store: str
+    sizeBytes: u64
+    @std.Json(omit_empty) provider: Option<str> = .None
+}
+
+@derive(std.Json)
+struct RecoverySummary {
+    checkpoints: Vec<str> = []
+    pendingRemovals: Vec<str> = []
+    snapshots: Vec<RecoveryAsset> = []
+    approval: str
+    approveCommand: str
+}
+
+@derive(std.Json)
+priv struct CheckpointInfo { id: str, dataName: str, owner: SnapshotOwner, members: Vec<std.json.Value> }
+@derive(std.Json)
+priv struct CheckpointRecord { version: u64, data: CheckpointInfo }
+
+priv struct RecoveryOwner {
+    root: str
+    apps: Vec<str> = []
+    snapshots: Vec<SavedSnapshot> = []
+    checkpoints: Vec<str> = []
+    pending: Vec<str> = []
+    evidence: Vec<str> = []
+    archives: Vec<PurgeItem> = []
+}
+
+fn backups_only(row: MissingApp) -> bool {
+    row.recovery.is_some() && row.providers.is_empty() && !row.dataIdentity && !row.appCaches && !row.workerState
+}
+
+priv fn recovery_approval(owner: RecoveryOwner) -> str {
+    let digest = planner.sha256_hex(std.json.encode(owner.evidence))
+    "v1:${digest[..32]}"
+}
+
+priv fn recovery_owners(paths: state.Paths) -> Map<str, RecoveryOwner>
+    needs { std.sys.Fs, state.StateHost } fails { CatalogError } {
+    let owners = Map.new<str, RecoveryOwner>()
+    for key in gc_entries(paths.checkpoints_dir)? {
+        if !install_digest(key) { continue }
+        let dir = "${paths.checkpoints_dir}/$key"
+        for name in gc_entries(dir)? {
+            if !name.ends_with(".json") { continue }
+            let path = "$dir/$name"
+            let (_, text) = gc_record(path)?
+            let error = CatalogError { path: path.clone() }
+            let doc = std.json.decode<CheckpointRecord>(text) ?? fail error
+            let cp = doc.data
+            let root = cp.owner.appRoot
+            if doc.version < 1 || doc.version > 2 || !std.path.is_abs(root) || cp.owner.ownerKey != key ||
+                planner.sha256_hex("owner\0$root") != key || cp.dataName == "global" ||
+                (cp.owner.dataRoot is .Some(data) && data != paths.roots.user_data_root) ||
+                !(name == "${cp.id}.json" || name == "${cp.id}.removing.json") { fail error }
+            let owner = owners.lookup(root) ?? RecoveryOwner { root: root.clone() }
+            if name.ends_with(".removing.json") { gc_add(mut owner.pending, cp.id) }
+            else { gc_add(mut owner.checkpoints, cp.id) }
+            gc_add(mut owner.apps, cp.dataName)
+            owner.evidence.push("$path:${planner.sha256_hex(text)}")
+            owners.insert(root.clone(), owner)
+        }
+    }
+    let catalog = snapshot_catalog(paths)?
+    for saved in catalog.snapshots {
+        let info = saved.info
+        let root = info.owner.appRoot
+        let error = CatalogError { path: saved.file.path.clone() }
+        if info.store.scope == .Some("global") || info.store.app == "global" { fail error }
+        let owner = owners.lookup(root) ?? RecoveryOwner { root: root.clone() }
+        gc_add(mut owner.apps, info.store.app)
+        owner.evidence.push("${saved.file.path}:${planner.sha256_hex(saved.text)}:${saved.file.info.changed.ns}")
+        if info.native.is_none() {
+            let base = std.text.strip_suffix(saved.file.path, ".json") ?? fail error
+            let format = info.format ?? "tar"
+            if !(format is "tar" | "tar.gz" | "tar.zst") { fail error }
+            let path = "$base.$format"
+            if (install_stat(path) ?? fail error) is .Some(stat) {
+                if stat.kind != .File || stat.nlink != 1 || (stat.mode & 0o022) != 0 { fail error }
+                owner.evidence.push("$path:${stat.dev}:${stat.inode}:${stat.len}:${stat.modified.ns}:${stat.changed.ns}")
+                owner.archives.push(PurgeItem { path, info: stat, step: "recovery" })
+            } else { owner.evidence.push("$path:absent") }
+        }
+        owner.snapshots.push(saved.clone())
+        owners.insert(root.clone(), owner)
+    }
+    owners
+}
+
+fn scan_gc_recovery(paths: state.Paths, mut inventory: MissingInventory)
+    needs { std.sys.Fs, state.StateHost } fails { CatalogError } {
+    let owners = recovery_owners(paths)?
+    for root in owners.keys_view() {
+        let owner = owners.lookup(root) ?? continue
+        let approval = recovery_approval(owner)
+        let summary = RecoverySummary { approval: approval.clone(), approveCommand: "lando apps:gc --prune --approve $approval",
+            checkpoints: owner.checkpoints.clone(), pendingRemovals: owner.pending.clone() }
+        for saved in owner.snapshots {
+            let info = saved.info
+            summary.snapshots.push(RecoveryAsset { id: info.id.clone(), store: info.store.store.clone(), sizeBytes: info.sizeBytes,
+                provider: if info.native is .Some(native) { .Some(native.provider.clone()) } else { .None } })
+        }
+        let row = missing_app(inventory, root, "", "", true)
+        for app in owner.apps { gc_add(mut row.apps, app) }
+        row.recovery = .Some(summary)
+        inventory.roots.insert(root.clone(), row)
+    }
+}
+
+// Never partially retire a checkpoint or a provider-backed backup without
+// the recording engine's removal journal. Standalone archives need both
+// the approved file identity and the digest recorded by their sidecar.
+fn remove_gc_backups(paths: state.Paths, root: str, approval: str) -> bool
+    needs { std.sys.Fs, std.os.Libc, state.StateHost, fetch.Native } {
+    if !std.os.linux() { return false }
+    let owners = recovery_owners(paths) ?? return false
+    let owner = owners.lookup(root) ?? return false
+    if recovery_approval(owner) != approval || !owner.checkpoints.is_empty() || !owner.pending.is_empty() ||
+        owner.archives.len() != owner.snapshots.len() { return false }
+    for i in 0..owner.snapshots.len() {
+        let saved = owner.snapshots[i]
+        let archive = owner.archives[i]
+        if !saved.info.checkpointRefs.is_empty() || saved.info.native.is_some() || archive.info.len != saved.info.sizeBytes ||
+            !install_digest(saved.info.digest) || (stable_file_digest(archive.path, archive.info) ?? return false) != saved.info.digest { return false }
+    }
+    let fresh = recovery_owners(paths) ?? return false
+    if recovery_approval(fresh.lookup(root) ?? return false) != approval || !ops.missing_root(paths, root) { return false }
+    for i in 0..owner.snapshots.len() {
+        if !purge_unlink(owner.archives[i]) || !purge_unlink(owner.snapshots[i].file) { return false }
+    }
+    true
+}

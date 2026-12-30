@@ -192,11 +192,6 @@ fn app_config_migrate(id: str, inv: Invocation) -> support.Response
         .Ok(paths) => paths,
         .Err(error) => return installation_root_failure(id, inv, error),
     }
-    let lock = match in_use(paths) {
-        .Ok(lock) => lock,
-        .Err(error) => return in_use_failure(id, inv, error),
-    }
-    defer lock.release()
     let root = match config_app_root(id, inv, paths) {
         .Ok(root) => root,
         .Err(error) => return error,

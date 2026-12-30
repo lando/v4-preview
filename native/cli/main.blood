@@ -35,7 +35,7 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
 }
 
 fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs {
-    WorktreeGit, EnvironmentNames, HostSignals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
+    WorktreeGit, EnvironmentNames, CompletionSymbols, ConfigEditFiles, templates.Publication, HostSignals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     std.sys.Clock, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc,
     helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof,
     fetch.Native, fetch.CertificateCrypto, acquire.Sources } {
@@ -80,7 +80,7 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
     if !id.is_empty() && !inv.rest.contains("--preview") {
         if command_flags(id, inv) is .Some(error) { return error }
     }
-    if id is "meta:sources:gc" | "meta:uninstall" {
+    if id is "meta:sources:gc" | "meta:uninstall" | "apps:gc" | "meta:snapshots:gc" {
         return maintenance(id, inv)
     }
     if run_registered(id, inv, host) is .Some(response) { return finish(inv, response) }
@@ -126,12 +126,73 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
         if installed is .Some(reply) {
             return if (try std.sys.Stdio.write_out(reply)).is_ok() { 0 } else { 1 }
         }
-        return provide { CompletionSymbols, CompletionHost } { discovery.invocation_completion(args, version()) }
+        return provide { CompletionSymbols, state.StateHost } { complete_invocation(args) }
     }
     let host = ui.host()
+    if host.stderr_tty { host.stderr_columns = terminal_columns(2) }
     let inv = parse(args, host)
-    if provide { templates.Publication, state.StateHost, HostSignals } { run_bundled_init(inv) } is .Some(status) {
-        let caught = provide { HostSignals } { HostSignals.take() }
+    let id = canonical(inv.command)
+    provide { templates.Publication, state.StateHost, EnvironmentNames, ConfigEditFiles, InstalledRegistry,
+        CompletionSymbols, DoctorHost, StartStateSymbols, SdkEvaluator, HostSignals, WorktreeGit,
+        engineapi.UnixConnector.Live, NativeObservation,
+        std.sys.TlsRoots.Live, std.sys.Dns.Live, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live,
+        helper_payload.EmbeddedPayload, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, router.TraefikProof } {
+        if command_needs_in_use(id, inv) {
+            let command = if inv.owner.is_empty() { id.clone() } else { inv.owner.clone() }
+            let denied = match installation_paths(["userDataRoot"]) {
+                .Ok(paths) => match state.with_in_use(paths, .Shared, { => execute_invocation(args, host, inv) }) {
+                    .Ok(status) => return status,
+                    .Err(.Unsafe { .. }) | .Err(.Io { .. }) if unlocked_source_inspection(id, inv) =>
+                        return execute_invocation(args, host, inv),
+                    .Err(error) => in_use_failure(command, inv, error),
+                },
+                .Err(_) if id == "app:config:lint" => return execute_invocation(args, host, inv),
+                .Err(error) => installation_root_failure(command, inv, error),
+            }
+            ui.committer().commit([ui.line(if denied.stderr { .Stderr } else { .Stdout }, denied.text)], denied.status)
+        } else {
+            execute_invocation(args, host, inv)
+        }
+    }
+}
+
+fn unlocked_source_inspection(id: str, inv: Invocation) -> bool {
+    if id != "meta:sources:gc" { return false }
+    let .Some(spec) = load_spec(id) else { return false }
+    !parse_command(spec, inv.rest).values("prune").contains("true")
+}
+
+fn command_needs_in_use(id: str, inv: Invocation) -> bool {
+    if !inv.error.is_empty() || inv.help || inv.version || inv.json_list { return false }
+    let .Some(spec) = load_spec(id) else { return false }
+    if !format_allowed(spec, inv.format) { return false }
+    if (spec.in_use_lock ?? (if spec.cold { "skip" } else { "shared" })) == "skip" { return false }
+    let parsed = parse_command(spec, inv.rest)
+    if !parsed.error.is_empty() { return false }
+    // Storage reset validates its required selection before the command lifecycle.
+    if id == "app:storage:reset" && parsed.values("service").all({ value => value.trim().is_empty() }) { return false }
+    !(spec.lifecycle_preview && parsed.values("dry-run").contains("true"))
+}
+
+fn execute_invocation(args: Vec<str>, host: ui.Host, inv: Invocation) -> u8 needs {
+    std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
+    std.sys.Unix, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc,
+    EnvironmentNames, HostSignals, WorktreeGit, CompletionSymbols, DoctorHost, StartStateSymbols,
+    ConfigEditFiles, InstalledRegistry, SdkEvaluator, provider.Transport, templates.Publication,
+    engineapi.UnixConnector,
+    state.StateHost, helper_payload.HelperPayload, fetch.Native, fetch.CertificateCrypto, acquire.Sources,
+    router.CertificateCrypto, router.RouteProof,
+} {
+    let id = canonical(inv.command)
+    let effectful_metadata = id is "apps:init" | "app:cache:refresh" | "app:trust" |
+        "app:config:validate" | "app:config:set" | "app:config:unset" | "app:config:edit" | "meta:plugin:run"
+    if effectful_metadata && inv.error.is_empty() && inv.json_list && !inv.help && !inv.version {
+        let response = if inv.has_jq { version_conflict(inv) }
+            else { present(.Keys(schema_keys(id)), inv) }
+        return ui.committer().commit([ui.line(if response.stderr { .Stderr } else { .Stdout }, response.text)], response.status)
+    }
+    if run_bundled_init(inv) is .Some(status) {
+        let caught = HostSignals.take()
         if caught == 0 { return status }
         let response = interrupted(signal_name(caught), inv)
         if response.silent {
@@ -142,37 +203,22 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
         }
         return ui.committer().commit([ui.line(.Stdout, response.text)], response.status)
     }
-    let bundled_create = templates.owned_bundled_create(args)
+    let bundled_create: Option<templates.OwnedCreate> = if inv.json_list { .None } else { templates.owned_bundled_create(args) }
     if bundled_create is .Some(request) {
-        if provide { EnvironmentNames } { bundled_create_environment() } {
-            return provide { templates.Publication } { templates.run_owned_bundled_create(request) }
+        if bundled_create_environment() {
+            return templates.run_owned_bundled_create(request)
         }
         let reply = unsupported(Invocation { format: "json" })
         let terminal = ui.committer()
         return terminal.commit([ui.line(.Stdout, reply.text)], reply.status)
     }
-    let scoped: Option<support.Response> = provide { EnvironmentNames, ConfigEditFiles } { scoped_config(inv) }
-    if scoped is .Some(response) {
-        let terminal = ui.committer()
-        let channel: ui.Channel = if response.stderr { .Stderr } else { .Stdout }
-        return terminal.commit([ui.line(channel, response.text)], response.status)
-    }
-    let installed: Option<support.Response> = provide { EnvironmentNames, InstalledRegistry } {
-        if inv.command == "help" && inv.rest == ["--all"] && inv.format == "text" && inv.error.is_empty() {
-            installed_catalog(inv, host)
-        } else { Option.None }
-    }
-    let declared = provide { EnvironmentNames, InstalledRegistry } { installed_declaration_help(args, host) }
-    let special = provide { EnvironmentNames, CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost,
-        DoctorHost, StartStateSymbols, engineapi.UnixConnector.Live, NativeObservation, InstalledRegistry,
-        SdkEvaluator } { run_special(inv) }
-    let response = special ?? installed ?? declared ?? provide { EnvironmentNames, HostSignals, WorktreeGit,
-        std.sys.TlsRoots.Live, std.sys.Dns.Live, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live, state.StateHost,
-        helper_payload.EmbeddedPayload, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, router.TraefikProof,
-        engineapi.UnixConnector.Live } {
-        dispatch(args, host, .None)
-    }
-    let caught = provide { HostSignals } { HostSignals.take() }
+    let installed: Option<support.Response> = if inv.command == "help" && inv.rest == ["--all"] && inv.format == "text" && inv.error.is_empty() {
+        installed_catalog(inv, host)
+    } else { Option.None }
+    let declared = installed_declaration_help(args, host)
+    let special = run_special(inv)
+    let response = special ?? installed ?? declared ?? dispatch(args, host, .None)
+    let caught = HostSignals.take()
     if caught != 0 {
         response = interrupted(signal_name(caught), inv)
     }
