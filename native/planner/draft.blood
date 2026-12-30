@@ -153,6 +153,7 @@ pub struct ServiceDraft {
     pub key_value_endpoint: Option<plan.KeyValueEndpoint> = .None,
     pub log_sources: Vec<plan.LogSource> = [],
     pub init: bool = true,
+    pub dotenv: Option<plan.ServiceDotenvPlan> = .None,
 }
 
 pub fn json_env_value(raw: std.json.Value) -> Option<plan.EnvironmentValue> {

@@ -25,6 +25,7 @@ fn core_service_fields(reference: str) -> Vec<str> {
         fields.push("environment".clone())
         fields.push("storage".clone())
         fields.push("volumes".clone())
+        fields.push("dotenv".clone())
     }
     fields
 }
@@ -130,6 +131,35 @@ fn check_build(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
             }
         }
     }
+    .Ok(())
+}
+
+fn check_dotenv(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
+    let .Object { keys, values } = value else { return .Err(unsupported_setting(path)) }
+    let ks = keys.view_of()
+    let vs = values.view_of()
+    let has_values = false
+    for i in 0..ks.len() {
+        if ks[i] == "file" || ks[i] == "seed" {
+            match vs[i] { .Str { .. } => {}, _ => return .Err(unsupported_setting(append_str_path(path, ks[i]))) }
+        } else if ks[i] == "values" {
+            has_values = true
+            let .Object { keys: vkeys, values: vvals } = vs[i] else { return .Err(unsupported_setting(append_str_path(path, "values"))) }
+            let vks = vkeys.view_of()
+            let vvs = vvals.view_of()
+            for j in 0..vks.len() {
+                match vvs[j] {
+                    .Str { .. } => {},
+                    .Bool { .. } => {},
+                    .Number { .. } => {},
+                    _ => return .Err(unsupported_setting(append_str_path(append_str_path(path, "values"), vks[j]))),
+                }
+            }
+        } else {
+            return .Err(unsupported_setting(append_str_path(path, ks[i])))
+        }
+    }
+    if !has_values { return .Err(unsupported_setting(append_str_path(path, "values"))) }
     .Ok(())
 }
 
@@ -372,6 +402,8 @@ pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
                         },
                         _ => return .Err(unsupported_setting(path)),
                     }
+                } else if field == "dotenv" {
+                    match check_dotenv(fvs[k].clone(), path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
                 } else if field == "environment" {
                     match fvs[k] {
                         .Object { keys: ekeys, values: evals } => {

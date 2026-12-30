@@ -756,6 +756,91 @@ fn eval_env_template(text: str, draft: ServiceDraft, facts: Map<str, ServiceFact
     }
 }
 
+fn dotenv_json_text(raw: std.json.Value) -> Option<str> {
+    match raw {
+        .Str { value } => .Some(value.clone()),
+        .Bool { value } => .Some(if value { "true".clone() } else { "false".clone() }),
+        .Number { value } => .Some(value.text.clone()),
+        _ => .None,
+    }
+}
+
+fn resolve_draft_dotenv(draft: ServiceDraft, facts: Map<str, ServiceFacts>, recipe: Map<str, str>) -> std.Result<Option<plan.ServiceDotenvPlan>, Issue> {
+    let .Some(raw) = draft.config.dotenv.clone() else { return .Ok(.None) }
+    let file = object_str(raw.clone(), "file")
+    let seed = object_str(raw.clone(), "seed")
+    let .Some(values_raw) = object_field(raw, "values") else {
+        return .Err(unsupported_setting(["services".clone(), draft.name.clone(), "dotenv".clone(), "values".clone()]))
+    }
+    let .Object { keys, values } = values_raw else {
+        return .Err(unsupported_setting(["services".clone(), draft.name.clone(), "dotenv".clone(), "values".clone()]))
+    }
+    let ks = keys.view_of()
+    let vs = values.view_of()
+    let evaluated = Map.new<str, str>()
+    for i in 0..ks.len() {
+        let .Some(text) = dotenv_json_text(vs[i].clone()) else {
+            return .Err(unsupported_setting(["services".clone(), draft.name.clone(), "dotenv".clone(), "values".clone(), ks[i].clone()]))
+        }
+        let resolved = text.clone()
+        if text.contains("{{") {
+            let path = Vec.new<str>()
+            path.push("services"); path.push(draft.name.clone()); path.push("dotenv"); path.push("values"); path.push(ks[i].clone())
+            match eval_env_template(text, draft.clone(), facts.clone(), recipe.clone(), path.clone()) {
+                .Ok(.String { value }) => resolved = value,
+                .Ok(_) => return .Err(Issue {
+                    tag: "Unsupported", path: path,
+                    message: "A dotenv value must be literal text after evaluation.".clone(),
+                    remediation: "Return text, a finite number, or a boolean; Lando writes the resolved value into the dotenv file.".clone(),
+                }),
+                .Err(issue) => return .Err(issue),
+            }
+        }
+        evaluated.insert(ks[i].clone(), resolved)
+    }
+    match resolve_dotenv_plan(draft.name.clone(), file, seed, evaluated) {
+        .Ok(plan_value) => .Ok(.Some(plan_value)),
+        .Err(issue) => .Err(issue),
+    }
+}
+
+fn apply_dotenv_plans(mut drafts: Vec<ServiceDraft>, facts: Map<str, ServiceFacts>, recipe: Map<str, str>, app_root: str, source: str) -> std.Result<(), Issue> {
+    let declared = Vec.new<(str, plan.ServiceDotenvPlan)>()
+    let resolved = Vec.new<Option<plan.ServiceDotenvPlan>>()
+    for draft in drafts.clone() {
+        match resolve_draft_dotenv(draft.clone(), facts.clone(), recipe.clone()) {
+            .Ok(value) => {
+                match value.clone() {
+                    .Some(plan_value) => declared.push((draft.name.clone(), plan_value)),
+                    .None => {},
+                }
+                resolved.push(value)
+            },
+            .Err(issue) => return .Err(issue),
+        }
+    }
+    let sources = Vec.new<str>()
+    if !source.is_empty() { sources.push(source.clone()) }
+    let merged = match merge_dotenv_plans(declared, app_root, sources) {
+        .Ok(value) => value,
+        .Err(issue) => return .Err(issue),
+    }
+    for i in 0..drafts.len() {
+        let mut_draft = drafts[i].clone()
+        match resolved[i].clone() {
+            .Some(plan_value) => {
+                match merged.lookup(plan_value.file.clone()) {
+                    .Some(full) => mut_draft.dotenv = .Some(full.clone()),
+                    .None => mut_draft.dotenv = .Some(plan_value),
+                }
+            },
+            .None => {},
+        }
+        drafts[i] = mut_draft
+    }
+    .Ok(())
+}
+
 fn evaluate_service_environments(drafts: Vec<ServiceDraft>, facts: Map<str, ServiceFacts>, recipe: Map<str, str>) -> std.Result<Vec<ServiceDraft>, Issue> {
     let out = Vec.new<ServiceDraft>()
     for draft in drafts {
@@ -835,8 +920,12 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
     }
     let facts = build_service_facts(drafts.clone())
     let recipe = recipe_options(document.clone())
-    match evaluate_service_environments(drafts.clone(), facts, recipe) {
+    match evaluate_service_environments(drafts.clone(), facts.clone(), recipe.clone()) {
         .Ok(values) => for i in 0..drafts.len() { drafts[i] = values[i].clone() },
+        .Err(issue) => return .Err(issue),
+    }
+    match apply_dotenv_plans(mut drafts, facts, recipe, request.app_root.clone(), request.source.clone()) {
+        .Ok(_) => {},
         .Err(issue) => return .Err(issue),
     }
     for i in 0..drafts.len() {
