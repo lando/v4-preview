@@ -96,6 +96,24 @@ def main():
         note = "exchanged with the reference" if exchange else "reference exchange skipped (needs --baseline of the same version)"
         print(f"Command cache write, corrupt and stale checks passed, {note}")
 
+    with tempfile.TemporaryDirectory(prefix="lando-home-", dir="/tmp") as tmp:
+        home = Path(tmp)
+        app = home / "app"
+        app.mkdir()
+        (app / ".lando.yml").write_bytes(APP.encode())
+        env = {"HOME": str(home), "PATH": "/usr/bin:/bin"}
+        code, out, err = run(binary, ["app:cache:refresh", "--format=json"], app, env)
+        if code or err:
+            raise SystemExit(f"HOME-only refresh failed: {code} {err!r} {out!r}")
+        path = json.loads(out)["result"]["appCommandCachePath"]
+        expected = home / ".cache/lando/apps" / f"demo-{fingerprint(app)}" / "commands.bin"
+        if path != str(expected) or not expected.is_file():
+            raise SystemExit(f"HOME-only path {path!r}")
+        code, out, err = complete(binary, app, env, ["1", "lando", "lin"])
+        if code or err or not out.endswith(b"lint\n"):
+            raise SystemExit(f"HOME-only complete: {code} {out!r} {err!r}")
+        print("HOME-only default cache roots")
+
 
 if __name__ == "__main__":
     main()

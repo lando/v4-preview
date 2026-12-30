@@ -21,27 +21,25 @@ priv fn variable(name: str, fallback: str) -> str needs { std.sys.Env } {
     if value.is_empty() { fallback.clone() } else { value }
 }
 
-priv fn default_root(xdg: str, linux: str, mac: str) -> str needs { std.sys.Env } {
-    if std.os.target() is .MacOs { return mac.clone() }
-    std.path.join(variable(xdg, linux), "lando")
-}
-
-priv fn location(key: str, fallback: str) -> str needs { std.sys.Env } {
-    let direct = variable("LANDO_USER_${key}_ROOT", "")
-    let nested = variable("LANDO_CONFIG__USER_${key}_ROOT", direct)
-    if !direct.is_empty() && direct != nested { return "" }
-    if !nested.is_empty() && nested.trim().is_empty() { return "" }
-    std.path.normalize(if nested.is_empty() { fallback.clone() } else { nested })
-}
-
-pub fn roots() -> Option<Roots> needs { std.sys.Env } {
-    let home = variable("HOME", variable("USERPROFILE", "."))
-    let support = "$home/Library/Application Support/Lando"
-    let cache = location("CACHE", default_root("XDG_CACHE_HOME", "$home/.cache", "$home/Library/Caches/Lando"))
-    let data = location("DATA", default_root("XDG_DATA_HOME", "$home/.local/share", support))
-    let conf = location("CONF", default_root("XDG_CONFIG_HOME", "$home/.config", support))
+pub fn roots() -> Option<Roots> needs { std.sys.Env, std.sys.Fs } {
+    let env = state.Env.from_process()
+    let host = state.current_host()
+    let .Ok(resolved) = state.roots_from_env(host, env) else { return .None }
+    let cache = resolved.user_cache_root.clone()
+    let data = resolved.user_data_root.clone()
+    let conf = resolved.user_conf_root.clone()
     if cache.is_empty() || data.is_empty() || conf.is_empty() { return .None }
     .Some(Roots { cache, data, conf })
+}
+
+pub fn system_plugin_root() -> str needs { std.sys.Env, std.sys.Fs } {
+    let env = state.Env.from_process()
+    let host = state.current_host()
+    let .Ok(resolved) = state.roots_from_env(host, env) else {
+        return "/usr/local/share/lando"
+    }
+    if resolved.system_plugin_root.is_empty() { "/usr/local/share/lando".clone() }
+    else { resolved.system_plugin_root.clone() }
 }
 
 priv fn layers() -> Vec<str> {
