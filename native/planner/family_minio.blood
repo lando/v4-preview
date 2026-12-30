@@ -1,0 +1,191 @@
+namespace planner
+
+const MINIO_DEFAULT_API_PORT: u64 = 9000
+const MINIO_DEFAULT_CONSOLE_PORT: u64 = 9001
+const MINIO_DATA: str = "/data"
+const MINIO_FEATURE_ID: str = "service-lando.minio"
+
+fn minio_bucket_valid(bucket: str) -> bool {
+    if bucket.len() < 3 || bucket.len() > 63 { return false }
+    if bucket == "minio" { return false }
+    let first = bucket.byte(0)
+    let last = bucket.byte(bucket.len() - 1)
+    if !((first >= 97 && first <= 122) || (first >= 48 && first <= 57)) { return false }
+    if !((last >= 97 && last <= 122) || (last >= 48 && last <= 57)) { return false }
+    for i in 0..bucket.len() {
+        let b = bucket.byte(i)
+        let ok = (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 46 || b == 45
+        if !ok { return false }
+    }
+    if bucket.contains("..") || bucket.contains(".-") || bucket.contains("-.") { return false }
+    let parts = bucket.split(".")
+    if parts.len() == 4 {
+        let numeric = true
+        for part in parts {
+            if part.is_empty() { numeric = false }
+            for i in 0..part.len() {
+                let b = part.byte(i)
+                if b < 48 || b > 57 { numeric = false }
+            }
+        }
+        if numeric { return false }
+    }
+    true
+}
+
+fn trim_bucket_edges(text: str) -> str {
+    let start = 0u64
+    let end = text.len()
+    while start < end {
+        let b = text.byte(start)
+        if b == 46 || b == 45 { start += 1 } else { break }
+    }
+    while end > start {
+        let b = text.byte(end - 1)
+        if b == 46 || b == 45 { end -= 1 } else { break }
+    }
+    text[start..end].clone()
+}
+
+fn minio_default_bucket(data_name: str) -> str {
+    let name = ""
+    for i in 0..data_name.len() {
+        let b = data_name.byte(i)
+        let safe = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 46 || b == 45
+        if safe { name.push(data_name[i..i + 1].clone()) } else { name.push("-") }
+    }
+    while name.contains("..") { name = name.replace("..", ".") }
+    if name.len() > 63 { name = name[0..63].clone() }
+    name = trim_bucket_edges(name)
+    name = std.text.ascii_lower_str(name)
+    if name.is_empty() { return "app".clone() }
+    if name.len() < 3 || name == "minio" { return "${name}-bucket".clone() }
+    if minio_bucket_valid(name.clone()) { return name.clone() }
+    name.replace(".", "-")
+}
+
+fn minio_default_command(api_port: u64, console_port: u64) -> str {
+    "mkdir -p /data/$$MINIO_BUCKET && exec minio server /data --address :${api_port} --console-address :${console_port} \"$$@\"".clone()
+}
+
+fn apply_minio_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let port = planned_u64(draft, MINIO_DEFAULT_API_PORT)
+    let console = draft.config.console_port ?? MINIO_DEFAULT_CONSOLE_PORT
+    let environment = draft.config.environment.clone()
+    let user_value = match environment.lookup("MINIO_ROOT_USER".clone()) {
+        .Some(raw) => json_env_value(raw) ?? plan.EnvironmentValue.String { value: "lando".clone() },
+        .None => plan.EnvironmentValue.String { value: "lando".clone() },
+    }
+    let pass_value = match environment.lookup("MINIO_ROOT_PASSWORD".clone()) {
+        .Some(raw) => json_env_value(raw) ?? plan.EnvironmentValue.String { value: DATA_MINIO_DEFAULT_PASSWORD.clone() },
+        .None => plan.EnvironmentValue.String { value: DATA_MINIO_DEFAULT_PASSWORD.clone() },
+    }
+    let bucket = draft.config.bucket.clone() ?? minio_default_bucket(ctx.data_name.clone())
+    draft.environment.insert("MINIO_ROOT_USER".clone(), user_value.clone())
+    draft.environment.insert("MINIO_ROOT_PASSWORD".clone(), pass_value.clone())
+    env_text(mut draft, "MINIO_BUCKET", bucket)
+    let parts = Vec.new<plan.EnvironmentValue>()
+    parts.push(.String { value: "http://".clone() })
+    match encode_env_component(user_value) { .Some(v) => parts.push(v), .None => {} }
+    parts.push(.String { value: ":".clone() })
+    match encode_env_component(pass_value) { .Some(v) => parts.push(v), .None => {} }
+    parts.push(.String { value: "@127.0.0.1:${port}".clone() })
+    let host: plan.EnvironmentValue = .String { value: "".clone() }
+    match concat_env_values(parts) { .Some(v) => draft.environment.insert("MC_HOST_local".clone(), v), .None => {} }
+    add_service_volume(mut draft, ctx.data_slug.clone(), "minio-data", MINIO_DATA.clone())
+    add_data_tree(mut draft, DataTreeSpec { target: MINIO_DATA.clone(), owner: "planned-user".clone(), seeded_owners: .Some([]) })
+    draft.healthcheck = .Some(command_healthcheck(["mc".clone(), "ready".clone(), "local".clone()], 30.0, 10.0, 5.0, 5))
+    let config = draft.config.clone()
+    if config.command is .None && config.entrypoint is .None {
+        draft.entrypoint = .Some(.Argv { value: ["/bin/sh".clone(), "-c".clone()] })
+        draft.command = .Some(.Argv { value: [minio_default_command(port, console), "minio".clone()] })
+    } else {
+        if config.command is .Some(_) {
+            draft.command = draft.authored_command.clone()
+            draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
+                daemon: "MinIO".clone(), port: must_port(port) catch { _ => return },
+                setting: "--address :${port} --console-address :${console}".clone(),
+            } })
+        } else {
+            draft.command = .Some(.Argv { value: [
+                "server".clone(), "/data".clone(), "--address".clone(), ":${port}".clone(),
+                "--console-address".clone(), ":${console}".clone(),
+            ] })
+        }
+        if config.entrypoint is .Some(_) { draft.entrypoint = draft.authored_entrypoint.clone() }
+    }
+    if config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
+    if config.user is .Some(user) { draft.user = .Some(user.clone()) }
+    let _ = ctx
+    let _ = host
+}
+
+fn minio_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let reference = service_reference(draft.config.clone())
+    let name = draft.name.clone()
+    match validate_data_environment(name.clone(), draft.config.environment.clone()) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { bucket: true, console_port: true }) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
+    let port = draft.config.port ?? MINIO_DEFAULT_API_PORT
+    let console = draft.config.console_port ?? MINIO_DEFAULT_CONSOLE_PORT
+    match assert_port_reservation(name.clone(), port, "MinIO".clone(),
+        [(console, "console listener (consolePort:)".clone())]) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    match draft.config.bucket.clone() {
+        .Some(bucket) => if !minio_bucket_valid(bucket) {
+            let path = Vec.new<str>()
+            path.push("services"); path.push(name.clone()); path.push("bucket")
+            return .Err(validation_issue(path,
+                "MinIO bucket names must be 3 to 63 lowercase ASCII letters, digits, hyphens, or dots. Each dot-separated part must start and end with a letter or digit. The name cannot be minio or consist of four numeric parts.",
+                "Use a bucket name such as uploads, or remove bucket to derive a name from the app's data name."))
+        },
+        .None => {},
+    }
+    let image = match draft.config.image.clone() {
+        .Some(value) => value.trim(),
+        .None => "".clone(),
+    }
+    if image.is_empty() {
+        let path = Vec.new<str>()
+        path.push("services"); path.push(name.clone()); path.push("image")
+        return .Err(validation_issue(path,
+            "MinIO requires an effective compatible image or Compose build.",
+            "Set image to a compatible MinIO image or provide a Compose build with context; a Lando build-script alone is not a base artifact."))
+    }
+    draft.plan_type = "minio".clone()
+    draft.service_type_id = reference_type.type_id.clone()
+    draft.base = "lando"
+    draft.planned_port = .Some(require_port(draft.name.clone(), port.to_i64())?)
+    draft.app_mount_target = .None
+    draft.artifact = .Some(ref_artifact(image))
+    add_endpoint(mut draft, EndpointSpec {
+        protocol: "http".clone(), port: require_port(name.clone(), port.to_i64())?, name: name.clone(), primary: true,
+        scan_path: .Some("/minio/health/live".clone()),
+    })
+    add_endpoint(mut draft, EndpointSpec {
+        protocol: "http".clone(), port: require_port(name.clone(), console.to_i64())?, name: "console".clone(), primary: false,
+    })
+    add_tooling_task(mut draft, ToolingTaskSpec {
+        name: "mc".clone(),
+        description: "".clone(),
+        cmd_string: .Some("mc".clone()),
+        wrapper: true,
+    })
+    prepare_authored_process(port, mut draft)
+    register_data_features(mut draft, MINIO_FEATURE_ID.clone(), apply_minio_feature)
+    let _ = ctx
+    .Ok(())
+}
+
+fn minio_types() -> Vec<TypeDef> { data_family_types("minio".clone(), 9000u64) }
+
+fn minio_claims() -> Vec<str> { data_family_claims(["creds".clone(), "bucket".clone(), "consolePort".clone()]) }
+
+pub fn minio_family() -> Family {
+    Family { id: "minio".clone(), types: minio_types, claims: minio_claims, resolve: minio_family_resolve }
+}

@@ -1,0 +1,164 @@
+namespace planner
+
+const SOLR_DEFAULT_PORT: u64 = 8983
+const SOLR_DATA: str = "/var/solr"
+const SOLR_CONFIG_TARGET: str = "/etc/lando/solr/conf"
+const SOLR_FEATURE_ID: str = "service-lando.solr"
+const SOLR_CORE_REMEDIATION: str = "Use letters, numbers, dots, underscores, and dashes. \".\" and \"..\" are reserved, and \"/\" and \"\\\" are not allowed. Rename the core to a plain directory name."
+
+fn solr_core_valid(core: str) -> bool {
+    if core == "." || core == ".." || core.is_empty() { return false }
+    for i in 0..core.len() {
+        let b = core.byte(i)
+        let ok = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 46 || b == 95 || b == 45
+        if !ok { return false }
+    }
+    true
+}
+
+fn solr_cores_issue(name: str, cores: Vec<str>) -> Option<Issue> {
+    for i in 0..cores.len() {
+        let core = cores[i].clone()
+        if !solr_core_valid(core.clone()) {
+            let path = Vec.new<str>()
+            path.push("services"); path.push(name.clone()); path.push("cores"); path.push("${i}".clone())
+            return .Some(validation_issue(path,
+                "\"${core}\" is not a usable Solr core directory name.", SOLR_CORE_REMEDIATION.clone()))
+        }
+    }
+    .None
+}
+
+fn solr_core_foreground_script() -> str {
+    r####"mode=(); if solr start --help 2>&1 | grep -q -- "--user-managed"; then mode=(--user-managed); fi; exec solr-foreground -p "$port" "${mode[@]}""####
+}
+
+fn solr_precreate_script(has_config: bool) -> str {
+    let foreground = solr_core_foreground_script()
+    if has_config {
+        return "port=\"$$1\"; shift; for core in \"$$@\"; do precreate-core \"$$core\" && mkdir -p /var/solr/data/\"$$core\"/conf && cp -a /etc/lando/solr/conf/. /var/solr/data/\"$$core\"/conf/ || exit 1; done; ${foreground}".clone()
+    }
+    "port=\"$$1\"; shift; for core in \"$$@\"; do precreate-core \"$$core\"; done; ${foreground}".clone()
+}
+
+fn solr_stop_port(name: str, config: ServiceConfig, port: u64) -> std.Result<u64, Issue> {
+    if config.command is .Some(_) { return .Ok(0u64) }
+    let authored = config.environment.lookup("STOP_PORT".clone())
+    match authored {
+        .None => {
+            let stop = port.to_i64() - 1000i64
+            if stop < 1 || stop > 65535 {
+                let path = Vec.new<str>()
+                path.push("services"); path.push(name.clone()); path.push("port")
+                return .Err(validation_issue(path,
+                    "Solr port ${port} derives STOP_PORT ${stop}, which is not valid for graceful shutdown.",
+                    "Set port: above 1000, or set STOP_PORT to a distinct TCP port number from 1 to 65535."))
+            }
+            .Ok(stop.to_u64())
+        },
+        .Some(raw) => match raw {
+            .Str { value } => match parse_port_text(.Some(.Str { value: value.clone() })) {
+                .Some(stop) => .Ok(stop),
+                .None => .Err(env_key_issue(name, "STOP_PORT".clone(),
+                    "STOP_PORT requires a literal TCP port number from 1 to 65535.".clone(),
+                    "Set STOP_PORT to a distinct TCP port number from 1 to 65535, or remove it and set port: above 1000.".clone())),
+            },
+            _ => .Err(env_key_issue(name, "STOP_PORT".clone(),
+                "STOP_PORT requires a literal TCP port number from 1 to 65535.".clone(),
+                "Set STOP_PORT to a distinct TCP port number from 1 to 65535, or remove it and set port: above 1000.".clone())),
+        },
+    }
+}
+
+fn apply_solr_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let port = planned_u64(draft, SOLR_DEFAULT_PORT)
+    let config = draft.config.clone()
+    let cores = config.cores.clone()
+    let config_dir: Option<str> = match config.config_files.clone() { .Some(files) => files.dir.clone(), .None => .None }
+    let has_config_dir = match config_dir.clone() { .Some(dir) => !dir.is_empty(), .None => false }
+    if config.command is .Some(_) {
+        draft.command = draft.authored_command.clone()
+        draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
+            daemon: "Solr".clone(), port: must_port(port) catch { _ => return }, setting: "-p ${port}".clone(),
+        } })
+    } else if cores.len() == 0 {
+        draft.command = .Some(.Argv { value: ["solr-foreground".clone(), "-p".clone(), "${port}".clone()] })
+    } else {
+        let argv = Vec.new<str>()
+        argv.push("bash"); argv.push("-c"); argv.push(solr_precreate_script(has_config_dir)); argv.push("lando-solr-precreate".clone())
+        argv.push("${port}".clone())
+        for core in cores { argv.push(core.clone()) }
+        draft.command = .Some(.Argv { value: argv })
+    }
+    add_service_volume(mut draft, ctx.data_slug.clone(), "solr-data", SOLR_DATA.clone())
+    add_data_tree(mut draft, DataTreeSpec {
+        target: SOLR_DATA.clone(), owner: "planned-user".clone(),
+        seeded_owners: .Some(["solr".clone(), "8983".clone()]),
+    })
+    if has_config_dir {
+        add_config_file_mount(ctx.clone(), mut draft, "dir", SOLR_CONFIG_TARGET.clone())
+    }
+    draft.healthcheck = .Some(command_healthcheck([
+        "bash".clone(), "-c".clone(), "curl -sf http://localhost:${port}/solr/admin/info/system".clone(),
+    ], 60.0, 15.0, 10.0, 5))
+    if config.entrypoint is .Some(_) { draft.entrypoint = draft.authored_entrypoint.clone() }
+    if config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
+    if config.user is .Some(user) { draft.user = .Some(user.clone()) }
+    let _ = ctx
+}
+
+fn solr_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let reference = service_reference(draft.config.clone())
+    let name = draft.name.clone()
+    match validate_data_environment(name.clone(), draft.config.environment.clone()) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { config_files: true, cores: true }) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    match draft.config.config_files.clone() {
+        .Some(files) => if files.server is .Some(_) || files.php is .Some(_) {
+            return .Err(data_refuse(name.clone(), "configFiles".clone()))
+        },
+        .None => {},
+    }
+    let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
+    match solr_cores_issue(name.clone(), draft.config.cores.clone()) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    let port = draft.config.port ?? SOLR_DEFAULT_PORT
+    let stop = match solr_stop_port(name.clone(), draft.config.clone(), port) {
+        .Ok(value) => value, .Err(issue) => return .Err(issue),
+    }
+    if stop > 0 {
+        match assert_port_reservation(name.clone(), port, "Solr".clone(), [(stop, "loopback stop listener (STOP_PORT)".clone())]) {
+            .Some(issue) => return .Err(issue), .None => {},
+        }
+    }
+    draft.plan_type = "solr".clone()
+    draft.service_type_id = reference_type.type_id.clone()
+    draft.base = "lando"
+    draft.planned_port = .Some(require_port(draft.name.clone(), port.to_i64())?)
+    draft.app_mount_target = .None
+    draft.image_identity = data_identity_prepared("solr".clone(), [("solr".clone(), "/home/solr".clone())], ["solr".clone()])
+    let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
+        return .Err(validation_issue(["services".clone(), name.clone(), "type".clone()],
+            "Solr has no artifact for this reference.", "Choose a supported Solr version."))
+    }
+    draft.artifact = .Some(ref_artifact(ref_value))
+    add_endpoint(mut draft, EndpointSpec {
+        protocol: "http".clone(), port: require_port(name.clone(), port.to_i64())?, name: name.clone(), primary: true,
+    })
+    prepare_authored_process(port, mut draft)
+    register_data_features(mut draft, SOLR_FEATURE_ID.clone(), apply_solr_feature)
+    let _ = ctx
+    .Ok(())
+}
+
+fn solr_types() -> Vec<TypeDef> { data_family_types("solr".clone(), 8983u64) }
+
+fn solr_claims() -> Vec<str> { data_family_claims(["configFiles".clone(), "cores".clone()]) }
+
+pub fn solr_family() -> Family {
+    Family { id: "solr".clone(), types: solr_types, claims: solr_claims, resolve: solr_family_resolve }
+}

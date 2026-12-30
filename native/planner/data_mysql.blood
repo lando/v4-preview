@@ -1,0 +1,417 @@
+namespace planner
+
+const MYSQL_DATA: str = "/var/lib/mysql"
+const MYSQL_CONFIG_TARGET: str = "/etc/mysql/my.cnf"
+const MYSQL_CNF_HOME: str = "/etc/mysql/lando"
+const MYSQL_IMAGE_SOCKET: str = "/var/run/mysqld/mysqld.sock"
+
+fn mysql_first_start_script() -> str {
+    r####"if [ ! -d "/var/lib/mysql/mysql" ] && mysqld --no-defaults --verbose --help 2>/dev/null | grep -q "^validate-config"; then
+  mysqld "$@" --user=mysql --validate-config || exit 1
+fi
+exec docker-entrypoint.sh mysqld "$@""####
+}
+
+fn mariadb_guard_script(family: str) -> str {
+    let daemon = mysql_tool_shell_word(family.clone(), "server".clone())
+    r####"series() { sed -n '1s/^[^0-9]*\([0-9][0-9]*\)\.\([0-9][0-9]*\)\..*/\1.\2/p'; }
+series_gt() { [ "${1%.*}" -gt "${2%.*}" ] || { [ "${1%.*}" -eq "${2%.*}" ] && [ "${1#*.}" -gt "${2#*.}" ]; }; }
+daemon=@@DAEMON@@
+running=$("$daemon" --version 2>/dev/null | series)
+data=
+for info in "/var/lib/mysql/mariadb_upgrade_info" "/var/lib/mysql/mysql_upgrade_info"; do
+  [ -n "$running" ] && [ -f "$info" ] || continue
+  observed=$(series < "$info")
+  [ -n "$observed" ] || continue
+  if [ -z "$data" ] || series_gt "$observed" "$data"; then data=$observed; fi
+done
+if [ -n "$data" ] && series_gt "$data" "$running"; then
+  printf "lando-data-version-refused data=%s image=%s: MariaDB %s can't open data written by MariaDB %s.\n" \
+    "$data" "$running" "$running" "$data" >&2
+  exit 1
+fi
+exec docker-entrypoint.sh "$@""####.replace("@@DAEMON@@", daemon)
+}
+
+fn mysql_cnf_option_name(key: str) -> str {
+    let name = key.replace("-", "_")
+    if name.starts_with("loose_") { return name["loose_".len()..].clone() }
+    name
+}
+
+fn mysql_managed_suggestion(name: str) -> Option<str> {
+    if name == "port" { return .Some("Remove it from cnf and set port: on the service.".clone()) }
+    if name == "socket" { return .Some("Remove it. Lando's own clients connect through the socket path the image sets.".clone()) }
+    if name == "datadir" { return .Some("Remove it. Lando keeps the database volume at /var/lib/mysql.".clone()) }
+    if name == "bind_address" { return .Some("Remove it. Other services and Lando's health check connect over the network, on every address by default.".clone()) }
+    if name == "skip_networking" { return .Some("Remove it. Other services and Lando's health check connect over the network.".clone()) }
+    if name == "skip_grant_tables" { return .Some("Remove it. To change the database user or passwords, set creds:.".clone()) }
+    .None
+}
+
+fn mysql_cnf_issue(name: str, family: str, config: ServiceConfig, cnf: Map<str, std.json.Value>) -> Option<Issue> {
+    let known = has_known_launcher(config.clone(), family.clone(), [])
+    let builds = match config.build.clone() {
+        .Some(build) => object_field(build, "context") is .Some(_),
+        .None => false,
+    }
+    if !known {
+        let label = if family == "mariadb" { "MariaDB" } else { "MySQL" }
+        let path = Vec.new<str>()
+        path.push("services"); path.push(name.clone()); path.push("cnf")
+        let runtime = if builds { "builds its own image" } else { "runs an image Lando cannot prove is the official ${family} image" }
+        let remove = if builds { "the build context" } else { "image:" }
+        return .Some(validation_issue(path,
+            "This ${label} service ${runtime}, so Lando cannot tell which option files its server reads and cannot apply cnf: settings.",
+            "Mount your own option file where your image's server reads it with mounts:, or remove ${remove} to use Lando's ${label} image."))
+    }
+    let keys = Vec.new<str>()
+    for key in cnf.keys_view() { keys.push(key.clone()) }
+    keys.sort()
+    for key in keys.clone() {
+        let option = mysql_cnf_option_name(key.clone())
+        match mysql_managed_suggestion(option.clone()) {
+            .Some(suggestion) => {
+                let path = Vec.new<str>()
+                path.push("services"); path.push(name.clone()); path.push("cnf"); path.push(key.clone())
+                return .Some(validation_issue(path, "cnf sets ${key}, which Lando manages.", suggestion))
+            },
+            .None => {},
+        }
+        let same = Vec.new<str>()
+        for other in keys.clone() {
+            if mysql_cnf_option_name(other.clone()) == option { same.push(other.clone()) }
+        }
+        if same.len() > 1 {
+            let shown = ""
+            for i in 0..same.len() {
+                if i > 0 { shown.push(" and ") }
+                shown.push(same[i].clone())
+            }
+            let path = Vec.new<str>()
+            path.push("services"); path.push(name.clone()); path.push("cnf"); path.push(key.clone())
+            return .Some(validation_issue(path,
+                "cnf sets one option under ${same.len()} names: ${shown}. The server reads - and _ as the same character and ignores a loose_ prefix, so only one of them would apply.",
+                "Keep one spelling, ${option}, in every Landofile that sets it."))
+        }
+        if (option == "skip_log_bin" || option == "disable_log_bin") {
+            let path = Vec.new<str>()
+            path.push("services"); path.push(name.clone()); path.push("cnf"); path.push(key.clone())
+            return .Some(validation_issue(path,
+                "${key} turns binary logging off even when its value is false.",
+                "Remove ${key} and set log_bin: false to turn binary logging off, or log_bin: true to turn it on."))
+        }
+        if option == "log_bin" {
+            let .Some(raw) = cnf.lookup(key.clone()) else { continue }
+            match raw {
+                .Bool { value: _ } => {},
+                .Str { value } => {
+                    let lower = std.text.ascii_lower_str(value.clone())
+                    if lower.is_empty() || lower == "0" || lower == "1" || lower == "on" || lower == "off" || lower == "true" || lower == "false" || lower == "yes" || lower == "no" {
+                        let path = Vec.new<str>()
+                        path.push("services"); path.push(name.clone()); path.push("cnf"); path.push(key.clone())
+                        return .Some(validation_issue(path,
+                            "${key} is \"${value}\", which the server reads as a log file name, not as on or off.",
+                            "Set ${key}: true to turn binary logging on, ${key}: false to turn it off, or a file name such as mysql-bin."))
+                    }
+                },
+                .Number { value } => {
+                    let path = Vec.new<str>()
+                    path.push("services"); path.push(name.clone()); path.push("cnf"); path.push(key.clone())
+                    return .Some(validation_issue(path,
+                        "${key} is ${value.text}, which the server reads as a log file name, not as on or off.",
+                        "Set ${key}: true to turn binary logging on, ${key}: false to turn it off, or a file name such as mysql-bin."))
+                },
+                _ => {},
+            }
+        }
+    }
+    .None
+}
+
+fn mysql_cnf_string_text(value: str) -> str {
+    if value.is_empty() { return "\"\"".clone() }
+    let bare = true
+    let first = value.byte(0)
+    if !((first >= 65 && first <= 90) || (first >= 97 && first <= 122) || (first >= 48 && first <= 57)) { bare = false }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        let ok = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 46 || b == 45
+        if !ok { bare = false }
+    }
+    if bare { return value.clone() }
+    let escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
+    "\"${escaped}\"".clone()
+}
+
+fn mysql_cnf_value_text(raw: std.json.Value) -> Option<str> {
+    match raw {
+        .Bool { value } => .Some(if value { "ON".clone() } else { "OFF".clone() }),
+        .Number { value } => .Some(value.text.clone()),
+        .Str { value } => .Some(mysql_cnf_string_text(value.clone())),
+        _ => .None,
+    }
+}
+
+fn mysql_cnf_entries(cnf: Map<str, std.json.Value>) -> Map<str, std.json.Value> {
+    let entries = Map.new<str, std.json.Value>()
+    let binary_key: Option<str> = .None
+    let binary_bool: bool = false
+    for key in cnf.keys_view() {
+        if mysql_cnf_option_name(key.clone()) == "log_bin" {
+            binary_key = .Some(key.clone())
+        }
+    }
+    match binary_key.clone() {
+        .Some(key) => match cnf.lookup(key.clone()) {
+            .Some(.Bool { value }) => binary_bool = value,
+            _ => {},
+        },
+        .None => {},
+    }
+    let binary_switch = binary_key is .Some(key) && match cnf.lookup(key) {
+        .Some(.Bool { value: _ }) => true,
+        _ => false,
+    }
+    for k in cnf.keys_view() { entries.insert(k.clone(), cnf.lookup(k.clone()) ?? .Null) }
+    if binary_switch {
+        match binary_key { .Some(key) => { let _ = entries.shift_remove(key) }, .None => {} }
+        if binary_bool {
+            entries.insert("log_bin".clone(), .Str { value: "binlog".clone() })
+        } else {
+            entries.insert("skip_log_bin".clone(), .Bool { value: true })
+        }
+    }
+    entries
+}
+
+fn render_mysql_cnf(cnf: Map<str, std.json.Value>) -> std.Result<str, Issue> {
+    let entries = mysql_cnf_entries(cnf)
+    let keys = Vec.new<str>()
+    for key in entries.keys_view() { keys.push(key.clone()) }
+    keys.sort()
+    let out = "# Lando writes this file from the cnf: settings of this service in the Landofile.\n# Change them there, then run lando restart.\n"
+    for key in keys {
+        let .Some(raw) = entries.lookup(key.clone()) else { continue }
+        let text = mysql_cnf_value_text(raw) ?? ""
+        out.push("${key} = ${text}\n")
+    }
+    .Ok(out)
+}
+
+fn mysql_has_binary_log(cnf: Option<Map<str, std.json.Value>>) -> bool {
+    let .Some(entries) = cnf else { return false }
+    for key in entries.keys_view() {
+        if mysql_cnf_option_name(key.clone()) == "log_bin" { return true }
+    }
+    false
+}
+
+fn mysql_healthcheck(family: str, port: u64) -> plan.HealthcheckPlan {
+    let admin = mysql_tool_shell_word(family.clone(), "admin".clone())
+    let args = ""
+    let client_args = mysql_local_client_args(family.clone())
+    for i in 0..client_args.len() {
+        if i > 0 { args.push(" ") }
+        args.push(client_args[i].clone())
+    }
+    let script = if family == "mariadb" {
+        "MYSQL_PWD=\"$$MYSQL_PASSWORD\" exec ${admin} ping -h 127.0.0.1 -P \"$$1\" -u \"$$MYSQL_USER\" ${args} --silent"
+    } else {
+        "MYSQL_PWD=\"$$MYSQL_PASSWORD\" exec ${admin} ping -h 127.0.0.1 -P \"$$1\" -u \"$$MYSQL_USER\" --default-character-set=utf8mb4 --silent"
+    }
+    command_healthcheck([
+        "sh".clone(), "-c".clone(), script,
+        if family == "mariadb" { "mariadb-healthcheck".clone() } else { "mysql-healthcheck".clone() },
+        "${port}".clone(),
+    ], 60.0, 10.0, 5.0, 5)
+}
+
+fn mysql_client_task_name(family: str) -> str {
+    if family == "mariadb" { "mariadb".clone() } else { "mysql".clone() }
+}
+
+fn mysql_client_description(family: str) -> str {
+    if family == "mariadb" { "Open the MariaDB client for this service.".clone() }
+    else { "Open the MySQL client for this service.".clone() }
+}
+
+fn mysql_log_sources(family: str) -> Vec<plan.LogSource> {
+    let prefix = if family == "mariadb" { "MariaDB" } else { "MySQL" }
+    let out = Vec.new<plan.LogSource>()
+    out.push(.File { value: plan.LogSourceFile {
+        id: "slow-query".clone(),
+        label: .Some("${prefix} slow query log".clone()),
+        path: "/var/lib/mysql/slow.log".clone(),
+        stream: .Stderr, strategy: .Follow,
+        required: .Some(false), timestamps: .Some(false),
+    } })
+    out.push(.File { value: plan.LogSourceFile {
+        id: "general-query".clone(),
+        label: .Some("${prefix} general query log".clone()),
+        path: "/var/lib/mysql/general.log".clone(),
+        stream: .Stdout, strategy: .Follow,
+        required: .Some(false), timestamps: .Some(false),
+    } })
+    out
+}
+
+fn mysql_feature_apply(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let family = draft.plan_type.clone()
+    let port = planned_u64(draft, 3306)
+    let .Some(.Connection { value: connection }) = draft.database.clone() else { return }
+    let creds = connection.creds
+    set_lando_db_env(mut draft, creds.clone(), port)
+    env_text(mut draft, "MYSQL_TCP_PORT", "${port}")
+    if family == "mariadb" { env_text(mut draft, "MARIADB_AUTO_UPGRADE", "1") }
+    add_service_volume(mut draft, ctx.data_slug.clone(),
+        if family == "mariadb" { "mariadb-data".clone() } else { "mysql-data".clone() },
+        MYSQL_DATA.clone())
+    draft.healthcheck = .Some(mysql_healthcheck(family.clone(), port))
+    let config = draft.config.clone()
+    let known_launcher = has_known_launcher(config.clone(), family.clone(), [])
+    let process_owned = config.command is .Some(_) || config.entrypoint is .Some(_)
+    let config_target = if family == "mysql" { MYSQL_CONFIG_TARGET.clone() }
+        else { "/etc/mysql/conf.d/99-lando.cnf".clone() }
+    let server_config = add_config_file_mount(ctx.clone(), mut draft, "server", config_target)
+    let has_cnf = match config.cnf.clone() { .Some(cnf) => cnf.len() > 0, .None => false }
+    if has_cnf {
+        let .Some(cnf) = config.cnf.clone() else { return }
+        let rendered = match render_mysql_cnf(cnf) { .Ok(text) => text, .Err(_) => "".clone() }
+        let target = if family == "mysql" { "${MYSQL_CNF_HOME}/my.cnf".clone() }
+            else { "/etc/mysql/conf.d/zz-lando-settings.cnf".clone() }
+        add_mount(mut draft, .Inline { value: plan.InlineMountPlan {
+            target, content: "[mysqld]\n${rendered}".clone(), mode: 292, origin: .Some(.Service),
+        } })
+        if family == "mysql" { env_text(mut draft, "MYSQL_HOME", MYSQL_CNF_HOME.clone()) }
+    }
+    let has_extra = config.extra_args.len() > 0
+    if family == "mysql" {
+        if !process_owned && (server_config || known_launcher) {
+            let pin_port = server_config || has_extra
+            let pin_socket = known_launcher && !server_config
+            let check_options = known_launcher && (has_cnf || server_config || has_extra)
+            let disable_binary_log = known_launcher && !server_config && !mysql_has_binary_log(config.cnf.clone())
+            let argv = Vec.new<str>()
+            if check_options {
+                argv.push("sh"); argv.push("-c"); argv.push(mysql_first_start_script()); argv.push("lando-mysql")
+            } else {
+                argv.push("mysqld")
+            }
+            if pin_port { argv.push("--port=${port}") }
+            if pin_socket { argv.push("--socket=${MYSQL_IMAGE_SOCKET}") }
+            if disable_binary_log { argv.push("--skip-log-bin") }
+            draft.command = .Some(.Argv { value: argv })
+        }
+    } else {
+        if !process_owned {
+            let listen = "--port=${port}".clone()
+            if known_launcher {
+                draft.command = .Some(.Argv { value: [
+                    "sh".clone(), "-c".clone(), mariadb_guard_script(family.clone()),
+                    "lando-mariadb".clone(), listen,
+                ] })
+            } else if server_config {
+                draft.command = .Some(.Argv { value: ["mariadbd".clone(), listen] })
+            }
+        }
+    }
+    if config.command is .Some(_) { draft.command = draft.authored_command.clone() }
+    if config.entrypoint is .Some(_) { draft.entrypoint = draft.authored_entrypoint.clone() }
+    if config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
+    if config.user is .Some(user) { draft.user = .Some(user.clone()) }
+    draft.data_version = .Some(if family == "mariadb" { mariadb_data_version() } else { mysql_data_version() })
+    draft.log_sources = mysql_log_sources(family.clone())
+    let client_args = Vec.new<str>()
+    client_args.push("-h"); client_args.push("127.0.0.1")
+    client_args.push("-P"); client_args.push("${port}".clone())
+    client_args.push("-u"); client_args.push(creds.user.clone())
+    for arg in mysql_local_client_args(family.clone()) { client_args.push(arg.clone()) }
+    client_args.push(creds.database.clone())
+    add_tooling_task(mut draft, ToolingTaskSpec {
+        name: mysql_client_task_name(family.clone()),
+        dir: .Some("/".clone()),
+        description: mysql_client_description(family.clone()),
+        cmd: mysql_tool_argv(family.clone(), "client".clone(), client_args),
+        wrapper: true,
+        env: env_map([("MYSQL_PWD".clone(), creds.password.clone())]),
+    })
+    draft.connection_clients.push((mysql_client_task_name(family.clone()), draft.name.clone()))
+    let _ = ctx
+}
+
+fn mysql_family_resolve_common(ctx: PlannerContext, mut draft: ServiceDraft, family: str, feature_id: str, feature_apply: fn(PlannerContext, mut ServiceDraft) -> ()) -> std.Result<(), Issue> {
+    let reference = service_reference(draft.config.clone())
+    let name = draft.name.clone()
+    match validate_data_environment(name.clone(), draft.config.environment.clone()) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { cnf: true, config_files: true }) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
+    let port = draft.config.port ?? 3306
+    match assert_port_variable(name.clone(), draft.config.environment.clone(), "MYSQL_TCP_PORT".clone(), port,
+        if family == "mariadb" { "MariaDB".clone() } else { "MySQL".clone() },
+        if family == "mysql" { [(33060u64, "X Protocol listener".clone())] } else { [] }) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    if family == "mysql" {
+        match assert_port_reservation(name.clone(), port, "MySQL".clone(), [(33060u64, "X Protocol listener".clone())]) {
+            .Some(issue) => return .Err(issue), .None => {},
+        }
+    }
+    match draft.config.cnf.clone() {
+        .Some(cnf) => if cnf.len() > 0 {
+            match mysql_cnf_issue(name.clone(), family.clone(), draft.config.clone(), cnf) {
+                .Some(issue) => return .Err(issue), .None => {},
+            }
+            if family == "mysql" {
+                match draft.config.environment.lookup("MYSQL_HOME") {
+                    .Some(_) => {
+                        let path = Vec.new<str>()
+                        path.push("services"); path.push(name.clone()); path.push("environment"); path.push("MYSQL_HOME".clone())
+                        return .Err(validation_issue(path,
+                            "MYSQL_HOME conflicts with cnf:. Lando sets it to ${MYSQL_CNF_HOME} so the server reads the cnf: settings.",
+                            "Remove MYSQL_HOME, or remove cnf: and keep these options in your own my.cnf."))
+                    },
+                    .None => {},
+                }
+            }
+        },
+        .None => {},
+    }
+    draft.plan_type = family.clone()
+    draft.service_type_id = reference_type.type_id.clone()
+    draft.base = "lando"
+    draft.planned_port = .Some(require_port(draft.name.clone(), port.to_i64())?)
+    draft.app_mount_target = .None
+    draft.image_identity = data_root_identity([])
+    let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
+        let label = if family == "mariadb" { "MariaDB" } else { "MySQL" }
+        return .Err(validation_issue(["services".clone(), name.clone(), "type".clone()],
+            "${label} has no artifact for this reference.", "Choose a supported version."))
+    }
+    draft.artifact = .Some(ref_artifact(ref_value.clone()))
+    apply_client_version_provenance(mut draft, family.clone())
+    let defaults_root: Option<str> = .Some(DATA_DEFAULT_PASSWORD.clone())
+    let creds = match resolve_database_creds(name.clone(), family.clone(), draft.config.clone(),
+        ctx.data_name.clone(), "lando".clone(), DATA_DEFAULT_PASSWORD.clone(), defaults_root) {
+        .Ok(value) => value.creds, .Err(issue) => return .Err(issue),
+    }
+    normalize_database_environment(mut draft, family.clone(), creds.clone())
+    draft.database = .Some(.Connection { value: plan.DatabaseConnection {
+        family: if family == "mariadb" { .Mariadb } else { .Mysql }, creds, port: require_port(name.clone(), port.to_i64())?,
+    } })
+    add_endpoint(mut draft, EndpointSpec {
+        protocol: "tcp".clone(), port: require_port(name.clone(), port.to_i64())?, name: name.clone(), primary: true,
+    })
+    if catalog_database_source(draft.config.clone(), reference_type.type_id.clone(), family.clone(),
+        reference_type.pinned_image.clone(), reference_type.default_image.clone(), ref_value) is .Some(source) {
+        extension_set(mut draft, "@lando/core/catalog-database", json_str(source))
+    }
+    prepare_authored_process(port, mut draft)
+    register_data_features(mut draft, feature_id, feature_apply)
+    let _ = ctx
+    .Ok(())
+}

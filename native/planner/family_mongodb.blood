@@ -1,0 +1,120 @@
+namespace planner
+
+const MONGODB_DEFAULT_PORT: u64 = 27017
+const MONGODB_DATA: str = "/data/db"
+const MONGODB_CONFIG_TARGET: str = "/etc/lando/mongod.conf"
+const MONGODB_FEATURE_ID: str = "service-lando.mongodb"
+
+fn mongodb_connect_script() -> str {
+    r####"(async () => { try { db=await connect(process.env.MONGO_URI); } catch (error) { if (error.code === 18 || error.codeName === "AuthenticationFailed") { error.message += " MongoDB rejected the configured credentials. Existing volumes retain their original users; restore the matching credentials or update the user with an authorized administrator. Your data has been retained."; } throw error; } })()"####
+}
+
+fn mongodb_tooling_cmd() -> Vec<str> {
+    let connect = mongodb_connect_script()
+    let script = "for arg do case \"$$arg\" in --eval|--eval=*|--json|--json=*|--shell|-f|--file|--file=*|*.js|*.mongodb) exec mongosh --nodb --eval '${connect}' \"$$@\";; esac; done; exec mongosh --nodb --eval '${connect}' --shell \"$$@\""
+    ["sh".clone(), "-c".clone(), script, "mongosh".clone()]
+}
+
+fn mongodb_readiness_script() -> str {
+    r####"umask 077
+probe_home=$(mktemp -d /tmp/lando-mongo-probe.XXXXXXXX)
+trap 'rm -rf -- "$probe_home"' EXIT
+unset MONGO_URI MONGO_INITDB_ROOT_USERNAME MONGO_INITDB_ROOT_PASSWORD
+host=$LANDO_PROBE_HOST
+case "$host" in *:*) host="[$host]" ;; esac
+HOME="$probe_home" mongosh --quiet --norc "mongodb://$host:$LANDO_PROBE_PORT/admin?directConnection=true&serverSelectionTimeoutMS=2000&connectTimeoutMS=2000&socketTimeoutMS=2000" --eval "quit(db.adminCommand({ping: 1}).ok === 1 ? 0 : 1)""####
+}
+
+fn apply_mongodb_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let port = planned_u64(draft, MONGODB_DEFAULT_PORT)
+    let .Some(.Connection { value: connection }) = draft.database.clone() else { return }
+    let creds = connection.creds
+    set_lando_db_env(mut draft, creds.clone(), port)
+    add_service_volume(mut draft, ctx.data_slug.clone(), "mongodb-data", MONGODB_DATA.clone())
+    let config = draft.config.clone()
+    let custom = !has_known_launcher(config.clone(), "mongo", [])
+    let server_config = add_config_file_mount(ctx.clone(), mut draft, "server", MONGODB_CONFIG_TARGET.clone())
+    let has_extra = config.extra_args.len() > 0
+    let process_owned = config.command is .Some(_) || config.entrypoint is .Some(_)
+    let owns_launcher = !process_owned && (server_config || config.port is .Some(_) || (!custom && has_extra))
+    if owns_launcher {
+        let argv = Vec.new<str>()
+        argv.push("mongod")
+        if server_config { argv.push("--config"); argv.push(MONGODB_CONFIG_TARGET.clone()) }
+        argv.push("--port"); argv.push("${port}".clone())
+        draft.command = .Some(.Argv { value: argv })
+    } else if (server_config || config.port is .Some(_)) && process_owned {
+        draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
+            daemon: "MongoDB".clone(), port: must_port(port) catch { _ => return }, setting: "--port ${port}".clone(),
+        } })
+    }
+    if config.command is .Some(_) { draft.command = draft.authored_command.clone() }
+    if config.entrypoint is .Some(_) { draft.entrypoint = draft.authored_entrypoint.clone() }
+    if config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
+    if config.user is .Some(user) { draft.user = .Some(user.clone()) }
+    draft.data_version = .Some(mongodb_data_version())
+    draft.healthcheck = .Some(tcp_healthcheck(must_port(port) catch { _ => return }, 30.0, 10.0, 5.0, 5, .None))
+    draft.readiness = .Some(tcp_healthcheck(must_port(port) catch { _ => return }, 30.0, 10.0, 5.0, 5,
+        .Some(["bash".clone(), "-ec".clone(), mongodb_readiness_script()])))
+    draft.readiness_source = .Some(.Contributed)
+    add_tooling_task(mut draft, ToolingTaskSpec {
+        name: "mongosh".clone(),
+        description: "".clone(),
+        cmd: mongodb_tooling_cmd(),
+        wrapper: true,
+        env: database_client_env("mongodb".clone(), creds.clone(), port, .None),
+    })
+    draft.connection_clients.push(("mongosh".clone(), draft.name.clone()))
+    let _ = ctx
+}
+
+fn mongodb_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let reference = service_reference(draft.config.clone())
+    let name = draft.name.clone()
+    match validate_data_environment(name.clone(), draft.config.environment.clone()) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { config_files: true }) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
+    let port = draft.config.port ?? MONGODB_DEFAULT_PORT
+    draft.plan_type = "mongodb".clone()
+    draft.service_type_id = reference_type.type_id.clone()
+    draft.base = "lando"
+    draft.planned_port = .Some(require_port(draft.name.clone(), port.to_i64())?)
+    draft.app_mount_target = .None
+    draft.image_identity = data_root_identity([])
+    let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
+        return .Err(validation_issue(["services".clone(), name.clone(), "type".clone()],
+            "MongoDB has no artifact for this reference.", "Choose a supported MongoDB version."))
+    }
+    draft.artifact = .Some(ref_artifact(ref_value.clone()))
+    apply_client_version_provenance(mut draft, "mongodb".clone())
+    let creds = match resolve_database_creds(name.clone(), "mongodb".clone(), draft.config.clone(),
+        ctx.data_name.clone(), "lando".clone(), DATA_DEFAULT_PASSWORD.clone(), .None) {
+        .Ok(value) => value.creds, .Err(issue) => return .Err(issue),
+    }
+    normalize_database_environment(mut draft, "mongodb".clone(), creds.clone())
+    draft.database = .Some(.Connection { value: plan.DatabaseConnection {
+        family: .Mongodb, creds, port: require_port(name.clone(), port.to_i64())?,
+    } })
+    add_endpoint(mut draft, EndpointSpec {
+        protocol: "tcp".clone(), port: require_port(name.clone(), port.to_i64())?, name: name.clone(), primary: true,
+    })
+    if catalog_database_source(draft.config.clone(), reference_type.type_id.clone(), "mongodb".clone(),
+        reference_type.pinned_image.clone(), reference_type.default_image.clone(), ref_value) is .Some(source) {
+        extension_set(mut draft, "@lando/core/catalog-database", json_str(source))
+    }
+    prepare_authored_process(port, mut draft)
+    register_data_features(mut draft, MONGODB_FEATURE_ID.clone(), apply_mongodb_feature)
+    .Ok(())
+}
+
+fn mongodb_types() -> Vec<TypeDef> { data_family_types("mongodb".clone(), 27017u64) }
+
+fn mongodb_claims() -> Vec<str> { data_family_claims(["creds".clone(), "configFiles".clone()]) }
+
+pub fn mongodb_family() -> Family {
+    Family { id: "mongodb".clone(), types: mongodb_types, claims: mongodb_claims, resolve: mongodb_family_resolve }
+}
