@@ -90,10 +90,6 @@ pub struct DatabaseConnection {
     pub port: Port,
 }
 
-pub struct SqliteTargetConfig {
-    pub path: str,
-}
-
 @derive(Copy, Eq, Show)
 pub enum ArtifactRefOrigin { Build }
 
@@ -646,6 +642,10 @@ pub struct ServicePlan {
     pub provenance: Option<Map<str, std.json.Value>> = .None,
     pub extensions: Map<str, std.json.Value>,
     pub database: Option<ServiceDatabase> = .None,
+}
+
+pub struct SqliteTargetConfig {
+    pub path: str,
 }
 
 @derive(Copy, Eq, Show)
@@ -1374,6 +1374,12 @@ pub enum CompiledToolingTaskCmds {
 @derive(Copy, Eq, Show)
 pub enum CompiledToolingTaskFlagsValueSensitive { Yes }
 
+pub enum CompiledToolingTaskFlagsValueDefault {
+    String { value: str },
+    Number { value: f64 },
+    Boolean { value: bool },
+}
+
 pub struct CompiledToolingTaskFlagsValuePrompt {
     pub message: str,
 }
@@ -1398,13 +1404,19 @@ pub struct CompiledToolingTaskFlagsValue {
     pub required: Option<bool> = .None,
     pub sensitive: Option<CompiledToolingTaskFlagsValueSensitive> = .None,
     pub description: Option<str> = .None,
-    pub r#default: Option<std.json.Value> = .None,
+    pub r#default: Option<CompiledToolingTaskFlagsValueDefault> = .None,
     pub prompt: Option<CompiledToolingTaskFlagsValuePrompt> = .None,
     pub deprecated: Option<DeprecationNotice> = .None,
 }
 
 @derive(Copy, Eq, Show)
 pub enum CompiledToolingTaskArgsValueSensitive { Yes }
+
+pub enum CompiledToolingTaskArgsValueDefault {
+    String { value: str },
+    Number { value: f64 },
+    Boolean { value: bool },
+}
 
 pub struct CompiledToolingTaskArgsValuePrompt {
     pub message: str,
@@ -1416,7 +1428,7 @@ pub struct CompiledToolingTaskArgsValue {
     pub sensitive: Option<CompiledToolingTaskArgsValueSensitive> = .None,
     pub description: Option<str> = .None,
     pub required: Option<bool> = .None,
-    pub r#default: Option<std.json.Value> = .None,
+    pub r#default: Option<CompiledToolingTaskArgsValueDefault> = .None,
     pub prompt: Option<CompiledToolingTaskArgsValuePrompt> = .None,
     pub deprecated: Option<DeprecationNotice> = .None,
 }

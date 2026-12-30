@@ -227,45 +227,20 @@ fn encoded_healthcheck(plan: plan.AppPlanBase, service: plan.ServicePlan) -> Opt
     let checks = Vec.new<str>()
     match hc.kind {
         .None => checks.push("NONE"),
-        .Command => {
+        .Command { command } => {
             checks.push("CMD")
-            match hc.command {
-                .Some(command) => for part in command_argv(command) { checks.push(part.clone()) },
-                .None => fail Failure.InvalidPlan {
-                    message: "Service ${service.name} declares a command healthcheck without a command.".clone(),
-                },
-            }
+            for part in command_argv(command) { checks.push(part.clone()) }
         },
-        .Tcp => {
-            let port = match hc.target {
-                .Some(target) => target.port,
-                .None => match hc.port {
-                    .Some(value) => value.to_i64(),
-                    .None => fail Failure.InvalidPlan {
-                        message: "Service ${service.name} declares a TCP healthcheck without a port or target.".clone(),
-                    },
-                },
-            }
-            if port <= 0 || port > 65535 {
-                fail Failure.InvalidPlan {
-                    message: "Service ${service.name} declares an invalid TCP healthcheck port.".clone(),
-                }
-            }
+        .Tcp { dial } => {
             let host = service.name.clone()
-            match hc.target {
-                .Some(target) => {
-                    if target.transport is .Tcp {
-                        // ok
-                    } else {
-                        fail Failure.InvalidPlan {
-                            message: "Service ${service.name} declares a UDP healthcheck target.".clone(),
-                        }
+            let port = match dial {
+                .Port { port } => port.number(),
+                .Listener { listener } => {
+                    if app_network_name(plan) is .None && !listener.names.is_empty() {
+                        host = listener.names[0].clone()
                     }
-                    if app_network_name(plan) is .None && !target.names.is_empty() {
-                        host = target.names[0].clone()
-                    }
+                    listener.port.number()
                 },
-                .None => {},
             }
             let timeout = number_text(hc.timeout_seconds)
             checks.push("CMD")
@@ -278,19 +253,13 @@ fn encoded_healthcheck(plan: plan.AppPlanBase, service: plan.ServicePlan) -> Opt
             checks.push("--timeout")
             checks.push(timeout)
         },
-        .Http => {
-            let url = match hc.url {
-                .Some(value) => value.clone(),
-                .None => fail Failure.InvalidPlan {
-                    message: "Service ${service.name} declares an HTTP healthcheck without a url.".clone(),
-                },
-            }
+        .Http { url } => {
             let timeout = number_text(hc.timeout_seconds)
             checks.push("CMD")
             checks.push(CONTAINER_HELPER_PROBE.clone())
             checks.push("probe-http")
             checks.push("--url")
-            checks.push(url)
+            checks.push(url.as_str().to_owned())
             checks.push("--timeout")
             checks.push(timeout)
         },
