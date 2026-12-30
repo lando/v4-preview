@@ -1,10 +1,10 @@
 # Package-authored command help V1
 
+This inert API 4 metadata fixture is not the native plugin protocol.
+For installed commands use the [API 3 guide](../../README.md).
 One inert document describes one canonical command. The SDK consumes bytes
 supplied by a host. It has no file convention, path lookup, implementation,
-plugin imports, environment access or execution interface. The separate
-fixture host reads only this document on stdin. It embeds synthetic sources
-and pins for its tests. The shipping package still has zero capabilities.
+plugin imports, environment access or execution interface.
 
 ## Host contract
 
@@ -32,7 +32,7 @@ and pins for its tests. The shipping package still has zero capabilities.
 ## Wire format
 
 Use compact JSON in this exact field order, without escapes or trailing
-bytes. This example matches the synthetic manifest used by `authored.py`.
+bytes. This example matches the synthetic manifest in the help fixture.
 
 ```json
 {"api":1,"id":"fx:dump","owner":"@example/fx","version":"1.0.0","manifest":"180c799ec05b476423770e439a91b4171e3cc7ddc300e28fcc07e75bbb49a2e8","summary":"Run fx:dump.","aliases":["dump","fx:export"],"flags":[],"args":[],"defaults":[]}
@@ -60,11 +60,5 @@ Lexical filters are additional checks. They cannot classify secrets.
 
 ## Offline test
 
-From native/sdk, run `bash check.sh` and
-`python3 -B installed/help/authored.py /path/to/compiled/oracle`.
-The normal comparison driver also invokes this test with its temporary
-renderer. The oracle receives independent, already resolved rows using
-the reference option and integer conventions. It does not import a plugin.
-The JSON comparison verifies each status before accounting for that
-single difference. The alias checks are SDK checks only. No disk reader,
-installed CLI gate or non-Linux platform is exercised by this test.
+The [SDK tests](../../authored_help_tests.blood) exercise page admission
+and rejection without loading any plugin.

@@ -321,4 +321,3 @@ See [the contract](CONTRACT.md) for limits and host responsibilities,
 adds `mail:flush` tooling and checks the seed grant across two apps.
 The [live test](test/live.py) sends a message over SMTP, empties the inbox
 with `lando mail:flush` and checks that a second start adds one message.
-The [v1 experiments](LEGACY.md) are separate from the installed API.
