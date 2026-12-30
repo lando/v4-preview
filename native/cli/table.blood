@@ -202,21 +202,38 @@ pub fn parse_command(spec: CommandSpec, rest: Vec<str>) -> CommandInput {
     input
 }
 
+fn bound_subcommand(id: str, token: str) -> bool {
+    let .Some(spec) = load_spec(id) else { return false }
+    for arg in spec.args {
+        if arg.name == "subcommand" && arg.options.contains(token) { return true }
+    }
+    false
+}
+
 fn absorb_subcommands(mut inv: Invocation) {
     if inv.command.is_empty() { return }
     let token = inv.command.clone()
     let taken = 0u64
     let best = ""
+    let owner = ""
     for i in 0..inv.rest.len() {
         if inv.rest[i].starts_with("-") || inv.rest[i] == "-" { break }
-        token = "$token:${inv.rest[i]}"
+        let current = if best.is_empty() { canonical(inv.command) } else { canonical(best) }
+        let next = inv.rest[i]
+        let bound = !current.is_empty() && bound_subcommand(current, next)
+        token = "$token:$next"
         if !canonical(token).is_empty() {
+            if bound && owner.is_empty() {
+                owner = if best.is_empty() { inv.command.clone() } else { best.clone() }
+            }
             taken = i + 1
             best = token.clone()
         }
+        if bound { break }
     }
     if taken == 0 { return }
     inv.command = best
+    inv.owner = owner
     let rest: Vec<str> = []
     for i in taken..inv.rest.len() { rest.push(inv.rest[i].clone()) }
     inv.rest = rest
@@ -248,4 +265,8 @@ test "multiword heads join to the longest catalogued command" {
     let exec = parse(["exec", "echo", "hi"], ui.Host {})
     absorb_subcommands(mut exec)
     assert canonical(exec.command) == "app:exec" && exec.rest == ["echo", "hi"]
+    let validate = parse(["app:config", "validate", "--format=json"], ui.Host {})
+    assert canonical(validate.command) == "app:config:validate" && validate.owner == "app:config"
+    let colon = parse(["app:config:validate", "--format=json"], ui.Host {})
+    assert canonical(colon.command) == "app:config:validate" && colon.owner.is_empty()
 }

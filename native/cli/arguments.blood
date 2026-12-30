@@ -4,6 +4,7 @@ namespace lando
 // their own option arity, passthrough boundaries and consent stay intact.
 pub struct Invocation {
     pub command: str = "",
+    pub owner: str = "",
     pub rest: Vec<str> = [],
     pub help: bool = false,
     pub version: bool = false,
