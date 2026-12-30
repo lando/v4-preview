@@ -36,7 +36,17 @@ fn open_session(request: Request, command: str, mutates: bool) -> AppSession
     let project = load_project(command, root, paths)?
     let desired = project.plan.clone()
     let applied = applied_at(command, paths, desired)?
+    if applied.is_none() || command == "app:start" || command == "app:restart" { require_selected_provider(command, project)? }
     AppSession { root, pin, paths, project, desired, applied, cancel: request.cancel, version: request.version.clone() }
+}
+
+/// `provider:` in the Landofile wins over the environment. Without either the
+/// app runs on the managed engine, the only one these commands can open.
+fn require_selected_provider(command: str, project: trust.ProjectInput) needs { std.sys.Env } fails { Failure } {
+    let selected = std.text.trim(std.sys.Env.var("LANDO_PROVIDER") ?? "")
+    if selected.is_empty() || selected == PROVIDER_ID { return }
+    if (try project.document.document.get("provider")) is .Ok(_) { return }
+    fail .NotPorted { command: command.clone(), feature: "A provider other than lando" }
 }
 
 fn app_root(cwd: str) -> str needs { std.sys.Fs } fails { Failure } {
