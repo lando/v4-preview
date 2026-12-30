@@ -1,200 +1,396 @@
 namespace ops
 
-pub struct Target {
-    pub root: str = "",
-    pub id: str = "",
+/// Where the command was run, and how it is cancelled.
+pub struct Request {
+    pub cwd: str,
+    pub cancel: provider_runtime.CancelToken = provider_runtime.CancelToken.none(),
 }
 
-pub struct StartOptions {
-    pub services: Vec<str> = [],
-    pub dry_run: bool = false,
-    pub park: bool = false,
-    pub web: bool = false,
-    pub no_snapshot: bool = false,
-    pub restore_point: str = "",
+/// A finished command and the things the user should still know about it.
+pub struct Completed<T> {
+    pub value: T,
+    pub warnings: Vec<Warning> = [],
 }
 
-pub struct StopOptions {
-    pub services: Vec<str> = [],
+pub struct Warning {
+    pub code: str,
+    pub message: str,
+    pub remediation: str,
+    pub context: Vec<(str, str)> = [],
 }
 
-pub struct RestartOptions {
-    pub services: Vec<str> = [],
-    pub dry_run: bool = false,
+/// Why a start-like command stopped, and what it left behind.
+pub struct StartFailure {
+    pub error: Failure,
+    /// `None` until Lando changed something, so nothing needs cleaning up.
+    pub left: Option<Remaining> = .None,
 }
 
-pub struct RebuildOptions {
-    pub services: Vec<str> = [],
-    pub dry_run: bool = false,
+/// The app's containers after a failed start, by what was last seen.
+pub struct Remaining {
+    pub running: Vec<str> = [],
+    pub stopped: Vec<str> = [],
+    pub unverified: Vec<str> = [],
 }
 
-pub struct DestroyOptions {
-    pub dry_run: bool = false,
-    pub volumes: bool = false,
+@derive(std.Json)
+pub struct Endpoint {
+    pub port: u64,
+    pub transport: str,
+    pub names: Vec<str>,
+    pub primary: bool,
 }
 
-pub struct InfoOptions {
-    pub services: Vec<str> = [],
+/// One address of a service. `port` and `url` are absent while the address is
+/// pending; `user` and `database` stand in for a URL no client could parse.
+@derive(std.Json)
+pub struct Connection {
+    pub host: str,
+    pub endpoint: Endpoint,
+    pub binding: str,
+    @std.Json(omit_empty)
+    pub port: Option<u64> = .None,
+    pub state: str,
+    @std.Json(omit_empty)
+    pub url: Option<str> = .None,
+    @std.Json(rename: "alternateUrls", omit_empty)
+    pub alternate_urls: Option<Vec<str>> = .None,
+    @std.Json(omit_empty)
+    pub user: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub database: Option<str> = .None,
+    pub scope: str,
+    pub source: str,
+    pub protocol: str,
 }
 
-pub struct ExecOptions {
-    pub service: str = "",
-    pub user: str = "",
-    pub cwd: str = "",
-    pub argv: Vec<str> = [],
+@derive(std.Json)
+pub struct Route {
+    pub host: str,
+    pub protocol: str,
+    @std.Json(rename: "pathPrefix")
+    pub path_prefix: str,
+    @std.Json(rename: "hostMatch")
+    pub host_match: str,
+    @std.Json(omit_empty)
+    pub port: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub url: Option<str> = .None,
+    pub endpoint: Endpoint,
+    pub binding: str,
+    pub state: str,
 }
 
-pub struct LogsOptions {
-    pub services: Vec<str> = [],
-    pub follow: bool = false,
-    pub timestamps: bool = false,
-    pub tail: str = "",
-    pub since: str = "",
-    pub source: str = "",
-    pub build: bool = false,
+@derive(std.Json)
+pub struct ArtifactName {
+    pub kind: str,
+    @std.Json(omit_empty)
+    pub r#ref: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub digest: Option<str> = .None,
+    @std.Json(rename: "contentHash", omit_empty)
+    pub content_hash: Option<str> = .None,
 }
 
-pub struct SetupOptions {
-    pub provider: str = "",
-    pub dry_run: bool = false,
-    pub yes: bool = false,
+@derive(std.Json)
+pub struct StartedContainer { pub action: str }
+
+@derive(std.Json)
+pub struct StartedArtifact {
+    pub r#ref: str,
+    @std.Json(omit_empty)
+    pub digest: Option<str> = .None,
 }
 
-pub struct Approval {
-    pub yes: bool = false,
-}
-
-pub struct StartPreview {
-    pub app: str = "",
-    pub dry_run: bool = true,
-}
-
+@derive(std.Json)
 pub struct StartedService {
     pub name: str,
-    pub state: str = "running",
+    pub state: str,
+    pub container: StartedContainer,
+    @std.Json(omit_empty)
+    pub artifact: Option<StartedArtifact> = .None,
+    pub connections: Vec<Connection>,
+    pub routes: Vec<Route>,
 }
 
+@derive(std.Json)
 pub struct StartResult {
-    pub app: str = "",
-    pub services_started: Vec<StartedService> = [],
-    pub services_stayed_down: Vec<str> = [],
+    pub app: str,
+    @std.Json(rename: "servicesStarted")
+    pub services_started: Vec<StartedService>,
+    @std.Json(rename: "servicesRemoved")
     pub services_removed: Vec<str> = [],
 }
 
-pub struct StopResult {
-    pub app: str = "",
-    pub outcome: str = "stopped",
-    pub stopped: Vec<str> = [],
+@derive(std.Json)
+pub struct StopRequest {
+    @std.Json(rename: "elapsedMs")
+    pub elapsed_ms: u64,
+    @std.Json(rename: "gracePeriodSeconds", omit_empty)
+    pub grace_period_seconds: Option<i64> = .None,
 }
 
-pub struct DestroyIntent {
-    pub app: str = "",
-    pub root: str = "",
-    pub volumes: bool = false,
-}
-
-pub struct DestroyPreview {
-    pub app: str = "",
-    pub dry_run: bool = true,
-}
-
-pub struct DestroyResult {
-    pub app: str = "",
-    pub outcome: str = "destroyed",
-    pub services_destroyed: Vec<str> = [],
-}
-
-pub struct InfoRoute {
-    pub host: str = "",
-    pub url: str = "",
-    pub protocol: str = "https",
-    pub state: str = "inactive",
-}
-
-pub struct InfoService {
+@derive(std.Json)
+pub struct ContainerStop {
     pub service: str,
-    pub status: str = "unknown",
-    pub primary: bool = false,
-    pub r#type: str = "",
-    pub url: str = "",
-    pub routes: Vec<InfoRoute> = [],
+    @std.Json(rename: "containerId")
+    pub container_id: str,
+    pub action: str,
+    @std.Json(rename: "stopRequest", omit_empty)
+    pub stop_request: Option<StopRequest> = .None,
 }
 
-pub struct InfoResult {
-    pub app: str = "",
-    pub services: Vec<InfoService> = [],
-}
-
-pub struct ExecResult {
-    pub app: str = "",
-    pub service: str = "",
-    pub exit_code: i64 = 0,
-    pub stdout: str = "",
-    pub stderr: str = "",
-}
-
-pub struct LogsResult {
-    pub app: str = "",
-    pub lines: Vec<str> = [],
-}
-
-pub struct ListApp {
+@derive(std.Json)
+pub struct ShutdownObservation {
+    @std.Json(rename: "appId")
     pub app_id: str,
+    @std.Json(rename: "providerId")
+    pub provider_id: str,
+    pub service: str,
+    @std.Json(rename: "containerId")
+    pub container_id: str,
+    @std.Json(rename: "oomKilled", omit_empty)
+    pub oom_killed: Option<bool> = .None,
+    pub status: str,
+    @std.Json(rename: "exitCode", omit_empty)
+    pub exit_code: Option<i64> = .None,
+    @std.Json(omit_empty)
+    pub reason: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct EventsReceipt { pub status: str }
+
+@derive(std.Json)
+pub struct StopResult {
+    pub app: str,
+    pub outcome: str,
+    @std.Json(rename: "runtimeState", omit_empty)
+    pub runtime_state: Option<str> = .None,
+    @std.Json(rename: "servicesStopped")
+    pub services_stopped: Vec<str>,
+    @std.Json(omit_empty)
+    pub containers: Option<Vec<ContainerStop>> = .None,
+    @std.Json(rename: "shutdownObservations", omit_empty)
+    pub shutdown_observations: Option<Vec<ShutdownObservation>> = .None,
+    @std.Json(rename: "landofileEvents", omit_empty)
+    pub landofile_events: Option<EventsReceipt> = .None,
+}
+
+@derive(std.Json)
+pub struct DestroyResult {
+    pub app: str,
+    pub outcome: str,
+    @std.Json(rename: "servicesDestroyed")
+    pub services_destroyed: Vec<str>,
+    @std.Json(rename: "dataVolumesRemoved")
+    pub data_volumes_removed: bool,
+    @std.Json(rename: "cacheVolumesRemoved")
+    pub cache_volumes_removed: bool,
+    @std.Json(rename: "snapshotsRemoved")
+    pub snapshots_removed: u64,
+    @std.Json(rename: "shutdownObservations", omit_empty)
+    pub shutdown_observations: Option<Vec<ShutdownObservation>> = .None,
+}
+
+@derive(std.Json)
+pub struct ExecResult {
+    pub app: str,
+    pub service: str,
+    pub command: Vec<str>,
+    @std.Json(rename: "exitCode")
+    pub exit_code: i64,
+}
+
+@derive(std.Json)
+pub struct ListedApp {
+    @std.Json(rename: "appId")
+    pub app_id: str,
+    @std.Json(rename: "appName")
     pub app_name: str,
+    @std.Json(rename: "providerId")
+    pub provider_id: str,
+    @std.Json(rename: "appRoot")
     pub app_root: str,
-    pub provider_id: str = "lando",
-    pub status: str = "unknown",
-    pub services: Vec<str> = [],
+    pub services: Vec<str>,
+    pub status: str,
 }
 
-pub struct ListResult {
-    pub apps: Vec<ListApp> = [],
+@derive(std.Json)
+pub struct ListResult { pub apps: Vec<ListedApp> }
+
+@derive(std.Json)
+pub struct CertsState { pub state: str }
+
+@derive(std.Json)
+pub struct SecretFile {
+    pub target: str,
+    pub name: str,
+    pub source: str,
 }
 
-pub struct PoweroffResult {
-    pub stopped: Vec<str> = [],
+/// A service's log source. `path` is absent for a console source and `stream`
+/// for a file.
+@derive(std.Json)
+pub struct LogSource {
+    pub id: str,
+    @std.Json(omit_empty)
+    pub path: Option<str> = .None,
+    pub strategy: str,
+    @std.Json(omit_empty)
+    pub stream: Option<str> = .None,
+    pub availability: str,
 }
 
-pub struct SetupResult {
-    pub provider: str = "",
+@derive(std.Json)
+pub struct Health {
+    @std.Json(omit_empty)
+    pub check: Option<std.json.Value> = .None,
+    pub state: str,
+    @std.Json(rename: "checkedAt", omit_empty)
+    pub checked_at: Option<str> = .None,
 }
 
-/// Shared seam every mutating or observing command uses to reach an app.
-pub struct AppSession {
-    pub target: Target,
-    pub report: landofile.LoadReport = landofile.LoadReport { outcome: .Invalid { issues: [] } },
-    pub scoped: Option<landofile.LoadScoped> = .None,
-    pub desired: Option<plan.AppPlan> = .None,
-    pub applied: Option<plan.AppliedAppPlan> = .None,
-    pub provider: str = "lando",
-    pub data_root: str = "",
-    pub cache_root: str = "",
-    pub socket: str = "",
-    pub helper_root: Option<str> = .None,
+@derive(std.Json)
+pub struct Readiness {
+    @std.Json(omit_empty)
+    pub check: Option<std.json.Value> = .None,
+    pub state: str,
+    pub source: str,
 }
 
-pub fn AppSession.id(session: AppSession) -> str {
-    if !session.target.id.is_empty() { return session.target.id.clone() }
-    match session.desired {
-        .Some(plan) => return plan.id.clone(),
-        .None => {},
-    }
-    match session.applied {
-        .Some(record) => return record.id.clone(),
-        .None => {},
-    }
-    ""
+@derive(std.Json)
+pub struct ServiceMount {
+    pub r#type: str,
+    pub target: str,
+    @std.Json(omit_empty)
+    pub source: Option<str> = .None,
+    @std.Json(rename: "readOnly", omit_empty)
+    pub read_only: Option<bool> = .None,
+    pub origin: str,
+    pub observation: str,
+    pub lifetime: str,
+    @std.Json(omit_empty)
+    pub provenance: Option<str> = .None,
 }
 
-pub fn AppSession.root(session: AppSession) -> str {
-    if !session.target.root.is_empty() { return session.target.root.clone() }
-    match session.desired {
-        .Some(plan) => return plan.root.clone(),
-        .None => {},
-    }
-    match session.applied {
-        .Some(record) => return record.root.clone(),
-        .None => {},
-    }
-    ""
+@derive(std.Json)
+pub struct StopSettings {
+    @std.Json(omit_empty)
+    pub signal: Option<str> = .None,
+    @std.Json(rename: "gracePeriodSeconds", omit_empty)
+    pub grace_period_seconds: Option<i64> = .None,
+}
+
+/// One row of `app:info`. Objects the plan already describes are passed on in
+/// its own JSON form.
+@derive(std.Json)
+pub struct ServiceInfo {
+    @std.Json(rename: "listenerAuthority", omit_empty)
+    pub listener_authority: Option<std.json.Value> = .None,
+    pub app: str,
+    pub service: str,
+    pub api: u64 = 4,
+    pub r#type: str,
+    pub provider: str,
+    pub primary: bool,
+    pub status: str,
+    @std.Json(rename: "removedFromLandofile", omit_empty)
+    pub removed_from_landofile: Option<bool> = .None,
+    @std.Json(omit_empty)
+    pub artifact: Option<ArtifactName> = .None,
+    @std.Json(omit_empty)
+    pub user: Option<str> = .None,
+    @std.Json(rename: "processUser", omit_empty)
+    pub process_user: Option<std.json.Value> = .None,
+    @std.Json(rename: "projectUser", omit_empty)
+    pub project_user: Option<std.json.Value> = .None,
+    @std.Json(rename: "projectUserExplanation", omit_empty)
+    pub project_user_explanation: Option<std.json.Value> = .None,
+    @std.Json(rename: "workingDirectory", omit_empty)
+    pub working_directory: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub hostnames: Option<Vec<str>> = .None,
+    @std.Json(omit_empty)
+    pub certs: Option<CertsState> = .None,
+    @std.Json(rename: "secretFiles", omit_empty)
+    pub secret_files: Option<Vec<SecretFile>> = .None,
+    @std.Json(omit_empty)
+    pub health: Option<Health> = .None,
+    @std.Json(omit_empty)
+    pub readiness: Option<Readiness> = .None,
+    pub connections: Vec<Connection> = [],
+    pub routes: Vec<Route> = [],
+    @std.Json(omit_empty)
+    pub url: Option<str> = .None,
+    @std.Json(omit_empty)
+    pub mounts: Option<Vec<ServiceMount>> = .None,
+    @std.Json(rename: "appMount", omit_empty)
+    pub app_mount: Option<std.json.Value> = .None,
+    @std.Json(omit_empty)
+    pub home: Option<std.json.Value> = .None,
+    @std.Json(rename: "logSources", omit_empty)
+    pub log_sources: Option<Vec<LogSource>> = .None,
+    @std.Json(omit_empty)
+    pub creds: Option<std.json.Value> = .None,
+    @std.Json(omit_empty)
+    pub stop: Option<StopSettings> = .None,
+    @std.Json(rename: "exitCode", omit_empty)
+    pub exit_code: Option<i64> = .None,
+    @std.Json(rename: "oomKilled", omit_empty)
+    pub oom_killed: Option<bool> = .None,
+    @std.Json(rename: "restartCount", omit_empty)
+    pub restart_count: Option<i64> = .None,
+    @std.Json(rename: "startedAt", omit_empty)
+    pub started_at: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct Exclusions {
+    pub kind: str,
+    pub patterns: Vec<str> = [],
+    pub overlays: Vec<str>,
+}
+
+@derive(std.Json)
+pub struct IncludedPath {
+    pub source: str,
+    pub target: str,
+}
+
+@derive(std.Json)
+pub struct ServiceFiles {
+    pub service: str,
+    pub mode: str,
+    pub reason: str,
+    pub exclusions: Exclusions,
+    @std.Json(rename: "hostBackedIncludes")
+    pub host_backed_includes: Vec<IncludedPath>,
+}
+
+@derive(std.Json)
+pub struct FilesPolicy {
+    pub mode: str,
+    pub reason: str,
+    pub services: Vec<ServiceFiles>,
+}
+
+@derive(std.Json)
+pub struct ProjectFiles {
+    @std.Json(omit_empty)
+    pub planned: Option<FilesPolicy> = .None,
+    @std.Json(omit_empty)
+    pub applied: Option<FilesPolicy> = .None,
+    @std.Json(rename: "pendingChange")
+    pub pending_change: bool,
+}
+
+@derive(std.Json)
+pub struct InfoResult {
+    pub app: str,
+    @std.Json(rename: "dataName", omit_empty)
+    pub data_name: Option<str> = .None,
+    pub services: Vec<ServiceInfo>,
+    @std.Json(rename: "fileSync")
+    pub file_sync: ProjectFiles,
 }

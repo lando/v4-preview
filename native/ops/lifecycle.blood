@@ -1,476 +1,420 @@
 namespace ops
 
-pub fn preview_start(target: Target, options: StartOptions) -> StartPreview needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, helper_payload.HelperPayload, state.StateHost } fails { Failure } {
-    let session = resolve_app(target)?
-    StartPreview { app: session.id(), dry_run: options.dry_run }
+const TRAEFIK: str = "traefik"
+
+enum Attempt {
+    Done { value: Completed<StartResult> },
+    Broke { failure: StartFailure },
 }
 
-pub fn start(target: Target, options: StartOptions) -> StartResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } fails { Failure } {
-    if options.dry_run {
-        let preview = preview_start(target, options)?
-        return StartResult { app: preview.app }
-    }
-    let paths = installation()?
-    provide { DiskApplied(paths.clone()) } {
-        let session = resolve_with_store(target, paths.clone())?
-        gate_report(session.root(), session.report.clone())?
-        start_session(session, options, paths)?
+pub fn start(request: Request) -> Completed<StartResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix,
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost }
+    fails { StartFailure } {
+    activate(request, "app:start", false)?
+}
+
+pub fn restart(request: Request) -> Completed<StartResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix,
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost }
+    fails { StartFailure } {
+    activate(request, "app:restart", true)?
+}
+
+fn activate(request: Request, command: str, stop_first: bool) -> Completed<StartResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix,
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost }
+    fails { StartFailure } {
+    match try attempt(request, command, stop_first) {
+        .Ok(.Done(value)) => value,
+        .Ok(.Broke(failure)) => fail failure,
+        .Err(error) => fail StartFailure { error },
     }
 }
 
-fn start_session(session: AppSession, _options: StartOptions, paths: state.Paths) -> StartResult needs { std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.sys.Env, std.os.Libc, AppliedStore, state.StateHost, router.CertificateCrypto, router.RouteProof } fails { Failure } {
-    let admitted = admit_session(session.clone())?
-    let desired = match session.desired {
-        .Some(value) => value.clone(),
-        .None => fail Failure.Missing {
-            message: "No desired plan is available.",
-            remediation: "Start from a directory that contains a Landofile.",
-        },
-    }
-    match router.prepare_service_tls(desired.clone()) {
-        .Ok(_) => {},
-        .Err(error) => fail route_failure(error),
-    }
-    materialize_service_certs(session.clone(), desired.clone())?
-    ensure_cert_sources(session.clone())?
-    match state.with_in_use(paths.clone(), .Exclusive, {
-        => match state.with_app_mutation(paths.clone(), session_app_ref(session.clone()), { locked =>
-            try { start_locked(session.clone(), paths.clone(), admitted.clone(), desired.clone(), locked)? }
-        }) {
-            .Ok(inner) => inner,
-            .Err(error) => Result.Err(lock_failure(error)),
+/// Everything that can refuse runs before the first change: the plan, the
+/// helper, the engine, the global services and the local CA.
+fn attempt(request: Request, command: str, stop_first: bool) -> Attempt
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix,
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost }
+    fails { Failure } {
+    let session = open_session(request, command, true)?
+    if session.applied is .Some(record) { refuse_unported_changes(command, record, session.desired)? }
+    let helper = deliver_helper(session.paths)?
+    let engine = session.engine(.Some(helper))?
+    let globals = running_global_services(engine, session.paths, session.cancel)?
+    if session.desired.r#requires is .Some(needed) {
+        for name in needed.global_services {
+            if name != TRAEFIK && !globals.contains(name) {
+                fail .NotPorted { command: command.clone(), feature: "Starting the global service $name" }
+            }
         }
-    }) {
-        .Ok(.Ok(value)) => value,
-        .Ok(.Err(error)) => fail error,
-        .Err(error) => fail lock_failure(error),
+    }
+    let done: Result<Attempt, Failure> = .Err(.Cancelled)
+    session.mutate({ lock => done = try session.activate_locked(command, stop_first, engine, lock, globals.contains(TRAEFIK)) })?
+    done?
+}
+
+fn AppSession.activate_locked(session: AppSession, command: str, stop_first: bool, engine: provider_runtime.CheckedEngine,
+    lock: state.AppMutation, serves_routes: bool) -> Attempt
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix,
+        std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost }
+    fails { Failure } {
+    // Another command may have changed the app while this one waited for the lock.
+    let applied = applied_at(command, session.paths, session.desired)?
+    if applied is .Some(record) { refuse_unported_changes(command, record, session.desired)? }
+    let desired = prepare_certificates(session.desired.clone(), session.paths)?
+    let record = plan.applied_record(desired.clone(), .Some(recorded_identity(engine)))
+    let executable = plan.admit(desired) catch { plan.AdmissionError { issues } => fail inadmissible(issues) }
+    let prepared = match try provider_runtime.prepare(engine, lock, executable, session.cancel) {
+        .Ok(value) => value,
+        .Err(error) => fail provider_failure(error, "apply"),
+    }
+    let before = observe_app(engine, record.id, record_root(record), session.cancel)?
+    let change = Change { engine: engine.clone(), lock: lock.clone(), record, before, serves_routes, stop_first }
+    match try session.apply(change, prepared) {
+        .Ok(value) => .Done(value),
+        .Err(error) => .Broke(StartFailure { error, left: .Some(session.remaining(engine, change.record)) }),
     }
 }
 
-fn start_locked(
-    session: AppSession,
-    paths: state.Paths,
-    admitted: plan.ExecutablePlan,
-    desired: plan.AppPlan,
-    locked: state.AppMutation,
-) -> StartResult needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Env, std.sys.Process, std.os.Libc, AppliedStore, router.CertificateCrypto, router.RouteProof, state.StateHost } fails { Failure } {
-    let engine = open_session_engine(session.clone())?
-    let prepared = match try provider_runtime.prepare(engine, locked, admitted, session_token()) {
+struct Change {
+    engine: provider_runtime.CheckedEngine,
+    lock: state.AppMutation,
+    record: plan.AppliedAppPlan,
+    before: Map<str, provider_runtime.ServiceObservation>,
+    serves_routes: bool,
+    stop_first: bool,
+}
+
+fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runtime.PreparedApply) -> Completed<StartResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix,
+        std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost }
+    fails { Failure } {
+    let record = change.record
+    // Written first, so an interrupted start can still be found and destroyed.
+    save_record(session.paths, record)?
+    if change.stop_first { let _ = stop_containers(change.engine, change.lock, record, session.cancel)? }
+    let outcome = match try provider_runtime.apply(change.engine, change.lock, prepared, session.cancel) {
         .Ok(value) => value,
-        .Err(error) => fail provider_failure(error),
+        .Err(error) => fail provider_failure(error, "apply"),
     }
-    let report = match try provider_runtime.apply(engine, locked, prepared, session_token()) {
-        .Ok(value) => value,
-        .Err(error) => fail provider_failure(error),
-    }
-    AppliedStore.save(plan.applied_record(desired.clone(), .Some(recorded_engine_identity(engine))))?
-    publish_routes(paths, desired)?
+    if !record.routes.is_empty() {
+        if change.serves_routes { publish_routes(record, session.paths)? }
+    } else { let _ = withdraw_routes(record, session.paths)? }
+    let after = observe_app(change.engine, record.id, record_root(record), session.cancel)?
+    let view = view_router(session.paths, record_owner(record), change.serves_routes)?
     let started = Vec.new<StartedService>()
-    let names = if report.started.is_empty() { report.services.clone() } else { report.started.clone() }
-    for name in names {
-        started.push(StartedService { name: name.clone(), state: "running" })
+    for name in record.services.keys_view() {
+        let service = record.services.lookup(name) ?? continue
+        started.push(started_service(record, service, change.before.lookup(name), after.lookup(name), outcome, view))
     }
-    StartResult { app: session.id(), services_started: started }
+    let result = StartResult { app: record.name.clone(), services_started: started }
+    Completed { value: result, warnings: start_warnings(record, change.serves_routes) }
 }
 
-fn publish_routes(paths: state.Paths, desired: plan.AppPlan) -> () needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost } fails { Failure } {
-    match router.check_routes(desired) {
-        .Unrouted => {},
-        .Intent { value } => match router.apply_routes(
-            session_route_paths(paths), session_caroot(), value.routes, value.owner,
-        ) {
-            .Ok(_) => {},
-            .Err(error) => fail route_failure(error),
-        },
-    }
-}
-
-fn withdraw_record_routes(paths: state.Paths, record: plan.AppliedAppPlan) -> () needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.os.Libc, state.StateHost } fails { Failure } {
-    if record.routes.is_empty() { return }
-    match router.withdraw_routes(session_route_paths(paths), route_owner_of_record(record)) {
-        .Ok(_) => {},
-        .Err(error) => fail route_failure(error),
+fn started_service(record: plan.AppliedAppPlan, service: plan.ServicePlan, before: Option<provider_runtime.ServiceObservation>,
+    after: Option<provider_runtime.ServiceObservation>, outcome: provider_runtime.ApplyOutcome, view: RouterView) -> StartedService {
+    let observed = service_state(after, completes(record.services, service.name))
+    let healthy = after is .Some(run) && run.health == .Some("healthy")
+    let state = if observed == "running" && healthy { "ready" } else { observed }
+    let action = if outcome.created.contains(service.name) {
+        if before.is_some() { "replaced" } else { "created" }
+    } else if outcome.started.contains(service.name) { "started" } else { "kept" }
+    StartedService {
+        name: service.name.clone(), container: StartedContainer { action },
+        artifact: started_artifact(service, after),
+        connections: project_connections(record, service, state, after),
+        routes: project_routes(record, service, state, view), state,
     }
 }
 
-fn materialize_service_certs(session: AppSession, desired: plan.AppPlan) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Clock, router.CertificateCrypto } fails { Failure } {
-    let caroot = match session_caroot() {
-        .Some(dir) => dir,
-        .None => fail Failure.Missing {
-            message: "No certificate authority root is available.",
-            remediation: "Run `lando setup` without `--skip-install-ca`.",
-        },
-    }
-    let root_pem = match router.read_root(caroot.clone()) {
-        .Ok(.Some(pem)) => pem,
-        .Ok(.None) => fail Failure.Missing {
-            message: "mkcert has no local CA in ${caroot}.",
-            remediation: "Run `lando setup` without `--skip-install-ca`.",
-        },
-        .Err(error) => fail Failure.Missing {
-            message: error.message.clone(),
-            remediation: error.remediation.clone(),
-        },
-    }
-    let owner_key = match desired.identity {
-        .Some(identity) => identity.owner_key.clone(),
-        .None => router.sha256_hex("owner\u{0}${desired.root}"),
-    }
-    let certs_dir = "${session.data_root}/certs"
-    let ca_path = router.local_ca_certificate_path(certs_dir.clone(), owner_key.clone())
-    write_text_file(ca_path, root_pem.clone())?
-    for name in desired.services.keys_view() {
-        let .Some(service) = desired.services.lookup(name) else { continue }
-        let .Some(certs) = service.certs else { continue }
-        let pair = router.service_certificate_paths(certs_dir.clone(), owner_key.clone(), name.clone())
-        if (std.sys.Fs.exists(pair.0.clone()) ?? false) && (std.sys.Fs.exists(pair.1.clone()) ?? false) {
-            continue
-        }
-        let prepared = match router.prepare_certificate_pair(router.CertificateRequest {
-            spec: router.CertificateSpec { cn: certs.cn.clone(), sans: certs.sans.clone() },
-            caroot: caroot.clone(),
-            root: root_pem.clone(),
-            subject: "service ${name}",
-        }) {
-            .Ok(value) => value,
-            .Err(error) => fail Failure.Missing {
-                message: error.message.clone(),
-                remediation: error.remediation.clone(),
-            },
-        }
-        write_text_file(pair.0, prepared.certificate.clone())?
-        write_text_file(pair.1, prepared.private_key.clone())?
+fn started_artifact(service: plan.ServicePlan, run: Option<provider_runtime.ServiceObservation>) -> Option<StartedArtifact> {
+    if run is .Some(found) && built_image(found) is .Some(image) { return .Some(StartedArtifact { r#ref: image }) }
+    match service.artifact {
+        .Some(.Ref(value)) => .Some(StartedArtifact { r#ref: value.r#ref.clone(), digest: value.digest.clone() }),
+        _ => .None,
     }
 }
 
-fn write_text_file(path: str, text: str) -> () needs { std.sys.Fs } fails { Failure } {
-    let parent = std.path.parent(path.clone()) ?? path.clone()
-    match try std.sys.Fs.make_dir_all(parent.clone()) {
-        .Ok(_) => {},
-        .Err(_) => fail Failure.State {
-            message: "Could not create ${parent}.",
-            remediation: "Check permissions on the Lando data root and retry.",
-            path: parent.clone(),
-        },
-    }
-    match try std.sys.Fs.write(path.clone(), std.bytes.of_str(text)) {
-        .Ok(_) => {},
-        .Err(_) => fail Failure.State {
-            message: "Could not write ${path}.",
-            remediation: "Check permissions on the Lando data root and retry.",
-            path: path.clone(),
-        },
-    }
-}
-
-fn ensure_cert_sources(session: AppSession) needs { std.sys.Fs } fails { Failure } {
-    let .Some(desired) = session.desired else { return }
-    for name in desired.services.keys_view() {
-        let .Some(service) = desired.services.lookup(name) else { continue }
-        for mount in service.mounts {
-            if mount is .Bind(bind) {
-                if bind.create_host_path is .Some(false) {
-                    if !(std.sys.Fs.exists(bind.source.clone()) ?? false) {
-                        fail Failure.Missing {
-                            message: "Certificate material is missing at ${bind.source}.",
-                            remediation: "Run `lando setup` without `--skip-install-ca`.",
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-pub fn stop(target: Target, _options: StopOptions) -> StopResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, helper_payload.HelperPayload, state.StateHost } fails { Failure } {
-    let paths = installation()?
-    provide { DiskApplied(paths.clone()) } {
-        let session = resolve_with_store(target, paths.clone())?
-        let record = applied_or_desired(session.clone())?
-        match state.with_in_use(paths.clone(), .Exclusive, {
-            => match state.with_app_mutation(paths.clone(), session_app_ref(session.clone()), { locked =>
-                try { stop_locked(session.clone(), paths.clone(), record.clone(), locked)? }
-            }) {
-                .Ok(inner) => inner,
-                .Err(error) => Result.Err(lock_failure(error)),
-            }
-        }) {
-            .Ok(.Ok(value)) => value,
-            .Ok(.Err(error)) => fail error,
-            .Err(error) => fail lock_failure(error),
-        }
-    }
-}
-
-fn stop_locked(
-    session: AppSession,
-    paths: state.Paths,
-    record: plan.AppliedAppPlan,
-    locked: state.AppMutation,
-) -> StopResult needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.os.Libc, state.StateHost } fails { Failure } {
-    let engine = open_session_engine(session.clone())?
-    let target = match try provider_runtime.verify_applied(engine, locked, record.clone(), session_token()) {
-        .Ok(value) => value,
-        .Err(error) => fail provider_failure(error),
-    }
-    let report = match try provider_runtime.stop(engine, locked, target, session_token()) {
-        .Ok(value) => value,
-        .Err(error) => fail provider_failure(error),
-    }
-    withdraw_record_routes(paths, record)?
-    StopResult { app: session.id(), outcome: "stopped", stopped: report.stopped }
-}
-
-fn applied_or_desired(move session: AppSession) -> plan.AppliedAppPlan fails { Failure } {
-    let root = session.root()
-    let applied = session.applied
-    let desired = session.desired
-    match applied {
-        .Some(record) => record,
-        .None => match desired {
-            .Some(desired) => plan.applied_record(desired, .None),
-            .None => fail Failure.Missing {
-                message: "No applied app exists at ${root}.",
-                remediation: "Start the app first, or run this command from the app directory.",
-            },
-        },
-    }
-}
-
-pub fn restart(target: Target, options: RestartOptions) -> StartResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } fails { Failure } {
-    let _ = try stop(target.clone(), StopOptions { services: options.services.clone() })
-    start(target, StartOptions { services: options.services.clone(), dry_run: options.dry_run })?
-}
-
-pub fn plan_destroy(target: Target, options: DestroyOptions) -> DestroyIntent {
-    DestroyIntent { app: target.id.clone(), root: target.root.clone(), volumes: options.volumes }
-}
-
-pub fn preview_destroy(intent: DestroyIntent) -> DestroyPreview fails { Failure } {
-    DestroyPreview { app: intent.app.clone(), dry_run: true }
-}
-
-pub fn destroy(intent: DestroyIntent, approval: Approval) -> DestroyResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, helper_payload.HelperPayload, state.StateHost } fails { Failure } {
-    if !approval.yes {
-        fail Failure.Approval {
-            message: "Destroying ${intent.app} needs confirmation.",
-            remediation: "Pass --yes to skip the confirmation prompt.",
-            app_root: intent.root.clone(),
-        }
-    }
-    let paths = installation()?
-    provide { DiskApplied(paths.clone()) } {
-        let session = resolve_with_store(Target { root: intent.root.clone(), id: intent.app.clone() }, paths.clone())?
-        let record = applied_or_desired(session.clone())?
-        match state.with_in_use(paths.clone(), .Exclusive, {
-            => match state.with_app_mutation(paths.clone(), session_app_ref(session.clone()), { locked =>
-                try { destroy_locked(session.clone(), paths.clone(), record.clone(), intent.volumes, locked)? }
-            }) {
-                .Ok(inner) => inner,
-                .Err(error) => Result.Err(lock_failure(error)),
-            }
-        }) {
-            .Ok(.Ok(value)) => value,
-            .Ok(.Err(error)) => fail error,
-            .Err(error) => fail lock_failure(error),
-        }
-    }
-}
-
-fn destroy_locked(
-    session: AppSession,
-    paths: state.Paths,
-    record: plan.AppliedAppPlan,
-    volumes: bool,
-    locked: state.AppMutation,
-) -> DestroyResult needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.os.Libc, AppliedStore, state.StateHost } fails { Failure } {
-    let names = Vec.new<str>()
-    for name in record.services.keys_view() { names.push(name.clone()) }
-    let engine = open_session_engine(session.clone())?
-    match try provider_runtime.verify_applied(engine, locked, record.clone(), session_token()) {
-        .Ok(stopped) => { let _ = try provider_runtime.stop(engine, locked, stopped, session_token()) },
-        .Err(_) => {},
-    }
-    let removed = match try provider_runtime.verify_applied(engine, locked, record.clone(), session_token()) {
-        .Ok(value) => value,
-        .Err(error) => fail provider_failure(error),
-    }
-    match try provider_runtime.remove(engine, locked, removed, session_token(), volumes) {
-        .Ok(_) => {},
-        .Err(error) => fail provider_failure(error),
-    }
-    withdraw_record_routes(paths, record.clone())?
-    AppliedStore.remove(record.id.clone())?
-    DestroyResult { app: session.id(), outcome: "destroyed", services_destroyed: names }
-}
-
-pub fn info(target: Target, options: InfoOptions) -> InfoResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, helper_payload.HelperPayload, state.StateHost } fails { Failure } {
-    let paths = installation()?
-    provide { DiskApplied(paths.clone()) } {
-        let session = resolve_with_store(target, paths.clone())?
-        let record = applied_or_desired(session.clone())?
-        match state.with_in_use(paths, .Shared, {
-            => try { info_record(session, record, options)? }
-        }) {
-            .Ok(.Ok(value)) => value,
-            .Ok(.Err(error)) => fail error,
-            .Err(error) => fail lock_failure(error),
-        }
-    }
-}
-
-fn info_record(session: AppSession, record: plan.AppliedAppPlan, options: InfoOptions) -> InfoResult needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
-    let services = Vec.new<InfoService>()
-    let names = Vec.new<str>()
-    if options.services.is_empty() {
-        for name in record.services.keys_view() { names.push(name.clone()) }
-    } else {
-        for name in options.services { names.push(name.clone()) }
-    }
-    let engine = open_session_engine(session.clone())?
-    for name in names {
-        let status = match try provider_runtime.inspect_service(engine, record.clone(), name.clone(), session_token()) {
-            .Ok(.Some(observation)) => if observation.running { "running" } else { observation.status.clone() },
-            .Ok(.None) => "stopped",
-            .Err(error) => fail provider_failure(error),
-        }
-        let primary = record.primary_service is .Some(primary) && primary == name
-        let r#type = match record.services.lookup(name.clone()) {
-            .Some(service) => service.r#type.clone(),
-            .None => "",
-        }
-        let routes = Vec.new<InfoRoute>()
-        for route in record.routes {
-            if route.service != name { continue }
-            let protocol = match route.scheme {
-                .Https | .Both => "https",
-                .Http => "http",
-            }
-            let state = if status == "running" { "active" } else { "inactive" }
-            routes.push(InfoRoute {
-                host: route.hostname.clone(),
-                protocol,
-                url: "${protocol}://${route.hostname}",
-                state,
-            })
-        }
-        services.push(InfoService { service: name.clone(), status, primary, r#type, url: "", routes })
-    }
-    InfoResult { app: session.id(), services }
-}
-
-pub fn exec(target: Target, options: ExecOptions) -> ExecResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, helper_payload.HelperPayload, state.StateHost } fails { Failure } {
-    let paths = installation()?
-    provide { DiskApplied(paths.clone()) } {
-        let session = resolve_with_store(target, paths.clone())?
-        let record = applied_or_desired(session.clone())?
-        match state.with_in_use(paths, .Shared, {
-            => try { exec_record(session, record, options)? }
-        }) {
-            .Ok(.Ok(value)) => value,
-            .Ok(.Err(error)) => fail error,
-            .Err(error) => fail lock_failure(error),
-        }
-    }
-}
-
-fn exec_record(session: AppSession, record: plan.AppliedAppPlan, options: ExecOptions) -> ExecResult needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
-    let service = if !options.service.is_empty() {
-        options.service.clone()
-    } else if record.primary_service is .Some(name) {
-        name.clone()
-    } else if record.services.is_empty() {
-        ""
-    } else {
-        record.services.keys_view()[0].clone()
-    }
-    if service.is_empty() || options.argv.is_empty() {
-        fail Failure.Missing {
-            message: "exec needs a service and a command.",
-            remediation: "Pass -s SERVICE -- command.",
-        }
-    }
-    let engine = open_session_engine(session.clone())?
-    let exec_opts = provider_runtime.ExecOptions {
-        user: if options.user.is_empty() { .None } else { .Some(options.user.clone()) },
-        cwd: if options.cwd.is_empty() { .None } else { .Some(options.cwd.clone()) },
-    }
-    match try provider_runtime.exec_command(engine, record, service.clone(), options.argv.clone(), exec_opts, session_token()) {
-        .Ok(result) => ExecResult {
-            app: session.id(), service: service.clone(),
-            exit_code: result.exit_code, stdout: result.stdout.clone(), stderr: result.stderr.clone(),
-        },
-        .Err(error) => fail provider_failure(error),
-    }
-}
-
-pub fn list() -> ListResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, state.StateHost } fails { Failure } {
-    let paths = installation()?
-    provide { DiskApplied(paths.clone()) } {
-        match state.with_in_use(paths.clone(), .Shared, {
-            => try { list_records(paths.clone())? }
-        }) {
-            .Ok(.Ok(value)) => value,
-            .Ok(.Err(error)) => fail error,
-            .Err(error) => fail lock_failure(error),
-        }
-    }
-}
-
-fn list_records(paths: state.Paths) -> ListResult needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, AppliedStore } fails { Failure } {
-    let apps = Vec.new<ListApp>()
-    let records = AppliedStore.list()?
-    let runtime = provider_runtime.Runtime.new(
-        .Podman,
-        paths.provider_socket_path.clone(),
-        paths.roots.user_data_root.clone(),
-        paths.roots.user_cache_root.clone(),
-        .None,
-        .None,
-    )
-    let engine = match try provider_runtime.open_engine(runtime, .None, session_token()) {
-        .Ok(value) => value,
-        .Err(_) => {
-            for record in records {
-                let services = Vec.new<str>()
-                for name in record.services.keys_view() { services.push(name.clone()) }
-                apps.push(ListApp {
-                    app_id: record.id.clone(),
-                    app_name: record.name.clone(),
-                    app_root: record.root.clone(),
-                    provider_id: record.provider.clone(),
-                    status: "unknown",
-                    services,
-                })
-            }
-            return ListResult { apps }
-        },
-    }
-    for record in records {
-        let services = Vec.new<str>()
-        for name in record.services.keys_view() { services.push(name.clone()) }
-        let running = 0u64
-        let seen = 0u64
-        for name in services.clone() {
-            match try provider_runtime.inspect_service(engine, record.clone(), name.clone(), session_token()) {
-                .Ok(.Some(observation)) => {
-                    seen += 1
-                    if observation.running { running += 1 }
-                },
-                .Ok(.None) => { seen += 1 },
-                .Err(_) => {},
-            }
-        }
-        let status = if seen == 0 { "unknown" } else if running > 0 { "active" } else { "stopped" }
-        apps.push(ListApp {
-            app_id: record.id.clone(),
-            app_name: record.name.clone(),
-            app_root: record.root.clone(),
-            provider_id: record.provider.clone(),
-            status,
-            services,
+fn start_warnings(record: plan.AppliedAppPlan, serves_routes: bool) -> Vec<Warning> {
+    let out = Vec.new<Warning>()
+    if !record.routes.is_empty() && !serves_routes {
+        out.push(Warning {
+            code: "LANDO_ROUTES_NOT_PUBLISHED",
+            message: "Traefik is not running, so this app's URLs do not work yet.",
+            remediation: "Start the app once with the complete Lando CLI, which starts Traefik, then run this command again.",
+            context: [("app", record.id.clone())],
         })
     }
-    ListResult { apps }
+    out.push(Warning {
+        code: "LANDO_NATIVE_START_LIMITS",
+        message: "This native preview does not start the SSH agent or the host proxy, and does not check that the app's URLs answer.",
+        remediation: "Use the complete Lando CLI if the app needs them.",
+        context: [("app", record.id.clone())],
+    })
+    for name in record.services.keys_view() {
+        if record.services.lookup(name) is .Some(service) && service.readiness is .Some(probe) && !(probe.kind is .None) {
+            out.push(Warning {
+                code: "LANDO_NATIVE_READINESS_SKIPPED",
+                message: "The readiness check of service $name was not run.",
+                remediation: "Check the service yourself, or use the complete Lando CLI.",
+                context: [("app", record.id.clone()), ("service", name.clone())],
+            })
+        }
+    }
+    out
 }
 
+/// What a failed start left, read with a fresh connection so a cancelled
+/// command can still report it.
+fn AppSession.remaining(session: AppSession, engine: provider_runtime.CheckedEngine, record: plan.AppliedAppPlan) -> Remaining
+    needs { std.sys.Net, std.sys.Poll, std.sys.Unix } {
+    let left = Remaining {}
+    let runs = try observe_app(engine, record.id, record_root(record), provider_runtime.CancelToken.none())
+    for name in record.services.keys_view() {
+        match runs {
+            .Err(_) => left.unverified.push(name.clone()),
+            .Ok(found) => match found.lookup(name) {
+                .None => {},
+                .Some(run) => match service_state(.Some(run), false) {
+                    "running" => left.running.push(name.clone()),
+                    "restarting" => left.running.push("$name (restarting)"),
+                    "stopped" => left.stopped.push(name.clone()),
+                    _ => left.unverified.push(name.clone()),
+                },
+            },
+        }
+    }
+    left
+}
+
+fn recorded_identity(engine: provider_runtime.CheckedEngine) -> plan.EngineIdentity {
+    let identity = engine.identity()
+    plan.EngineIdentity { fingerprint: identity.fingerprint.clone(), endpoint: identity.endpoint.clone() }
+}
+
+fn inadmissible(issues: Vec<plan.AdmissionIssue>) -> Failure {
+    let detail = if issues.is_empty() { "the plan is incomplete" } else { "${issues[0]}" }
+    .Plan { message: "Lando cannot run this app: $detail.", remediation: "Fix the Landofile, then retry." }
+}
+
+/// Changes the native commands would carry out wrongly: a service that left the
+/// Landofile keeps its container, and a database needs its data migrated.
+fn refuse_unported_changes(command: str, applied: plan.AppliedAppPlan, desired: plan.AppPlan) fails { Failure } {
+    for name in applied.services.keys_view() {
+        let old = applied.services.lookup(name) ?? continue
+        let next = desired.services.lookup(name) ?? fail .NotPorted {
+            command: command.clone(), feature: "Removing the service $name from an app that was started before",
+        }
+        let same_version = match (old.data_version, next.data_version) {
+            (.None, .None) => true,
+            (.Some(left), .Some(right)) => left.label == right.label && left.target == right.target,
+            _ => false,
+        }
+        let holds_data = old.data_version.is_some() || next.data_version.is_some()
+        if !same_version || holds_data && (old.r#type != next.r#type || image_of(old) != image_of(next)) {
+            fail .NotPorted { command: command.clone(), feature: "Changing the database version of service $name" }
+        }
+    }
+}
+
+fn image_of(service: plan.ServicePlan) -> str {
+    match service.artifact { .Some(.Ref(value)) => value.r#ref.clone(), _ => "" }
+}
+
+/// One container brought down by stop, restart or destroy, in stop order.
+struct BroughtDown {
+    receipts: Vec<provider_runtime.StopReceipt>,
+    stopped: Vec<str>,
+}
+
+fn stop_containers(engine: provider_runtime.CheckedEngine, lock: state.AppMutation, record: plan.AppliedAppPlan,
+    cancel: provider_runtime.CancelToken) -> BroughtDown
+    needs { std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
+    let target = verified(engine, lock, record, cancel)?
+    match try provider_runtime.stop(engine, lock, target, cancel) {
+        .Ok(report) => BroughtDown { receipts: report.receipts, stopped: report.stopped },
+        .Err(error) => fail provider_failure(error, "stop"),
+    }
+}
+
+fn verified(engine: provider_runtime.CheckedEngine, lock: state.AppMutation, record: plan.AppliedAppPlan,
+    cancel: provider_runtime.CancelToken) -> provider_runtime.VerifiedAppliedTarget
+    needs { std.sys.Net, std.sys.Poll, std.sys.Unix } fails { Failure } {
+    match try provider_runtime.verify_applied(engine, lock, record, cancel) {
+        .Ok(value) => value,
+        .Err(error) => fail provider_failure(error, "inspect"),
+    }
+}
+
+/// How each container ended, joined to its stop request by container id.
+fn shutdown_facts(record: plan.AppliedAppPlan, down: BroughtDown, runs: Map<str, provider_runtime.ServiceObservation>) -> (Vec<ContainerStop>, Vec<ShutdownObservation>) {
+    let stops = Vec.new<ContainerStop>()
+    let endings = Vec.new<ShutdownObservation>()
+    for receipt in down.receipts {
+        let run: Option<provider_runtime.ServiceObservation> = match runs.lookup(receipt.service) {
+            .Some(found) => if found.container_id == receipt.container_id { Option.Some(found.clone()) } else { Option.None },
+            .None => Option.None,
+        }
+        let grace: Option<i64> = match run {
+            .Some(found) => match found.stop_timeout { .Some(seconds) => if seconds < 0 { Option.None } else { Option.Some(seconds) }, .None => Option.None },
+            .None => Option.None,
+        }
+        stops.push(ContainerStop {
+            service: receipt.service.clone(), container_id: receipt.container_id.clone(),
+            action: if receipt.elapsed_ms.is_some() { "stopped" } else { "already-stopped" },
+            stop_request: match receipt.elapsed_ms {
+                .Some(elapsed_ms) => .Some(StopRequest { elapsed_ms, grace_period_seconds: grace }),
+                .None => .None,
+            },
+        })
+        let ending = ShutdownObservation {
+            app_id: record.id.clone(), provider_id: PROVIDER_ID.clone(), service: receipt.service.clone(),
+            container_id: receipt.container_id.clone(), status: "unknown",
+        }
+        match run {
+            .None => ending.reason = .Some("container-absent"),
+            .Some(found) => {
+                ending.oom_killed = .Some(found.oom_killed)
+                if found.running { ending.reason = .Some("not-exited") } else {
+                    ending.status = "exited"
+                    ending.exit_code = found.exit_code
+                }
+            },
+        }
+        endings.push(ending)
+    }
+    (stops, endings)
+}
+
+fn shutdown_warnings(endings: Vec<ShutdownObservation>) -> Vec<Warning> {
+    let out = Vec.new<Warning>()
+    for ending in endings {
+        if ending.oom_killed == .Some(true) {
+            out.push(Warning {
+                code: "LANDO_SERVICE_OOM_KILLED",
+                message: "${ending.service}: runtime reported OOMKilled (${ending.text()}).",
+                remediation: "Check the service's memory usage and container memory limit.",
+                context: [("app", ending.app_id.clone()), ("provider", ending.provider_id.clone()),
+                    ("service", ending.service.clone()), ("containerId", ending.container_id.clone())],
+            })
+        }
+    }
+    out
+}
+
+/// "exit 0", or why the exit is not known.
+pub fn ShutdownObservation.text(ending: ShutdownObservation) -> str {
+    if ending.status == "exited" {
+        return match ending.exit_code { .Some(code) => "exit $code", .None => "exit code unknown" }
+    }
+    match ending.reason {
+        .Some("container-absent") => "container absent",
+        .Some("not-exited") => "not exited",
+        _ => "state unavailable",
+    }
+}
+
+pub fn stop(request: Request) -> Completed<StopResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, std.os.Libc,
+        state.StateHost }
+    fails { Failure } {
+    let session = open_session(request, "app:stop", false)?
+    let engine = session.engine(.None)?
+    let done: Result<Completed<StopResult>, Failure> = .Err(.Cancelled)
+    session.mutate({ lock => done = try session.stop_locked(engine, lock) })?
+    done?
+}
+
+fn AppSession.stop_locked(session: AppSession, engine: provider_runtime.CheckedEngine, lock: state.AppMutation) -> Completed<StopResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, std.os.Libc, state.StateHost } fails { Failure } {
+    let applied = applied_at("app:stop", session.paths, session.desired)?
+    let record = match applied { .Some(found) => found, .None => plan.applied_record(session.desired.clone(), .None) }
+    let down = stop_containers(engine, lock, record, session.cancel)?
+    let _ = withdraw_routes(record, session.paths)?
+    if down.receipts.is_empty() {
+        return Completed { value: StopResult { app: record.name.clone(), outcome: "unchanged", services_stopped: [] } }
+    }
+    let runs = observe_app(engine, record.id, record_root(record), session.cancel)?
+    let (stops, endings) = shutdown_facts(record, down, runs)
+    let warnings = shutdown_warnings(endings)
+    Completed {
+        value: StopResult {
+            app: record.name.clone(), outcome: if down.stopped.is_empty() { "unchanged" } else { "stopped" },
+            runtime_state: .Some("running"), services_stopped: down.stopped.clone(), containers: .Some(stops),
+            shutdown_observations: .Some(endings),
+            landofile_events: .Some(EventsReceipt { status: "ran" }),
+        },
+        warnings,
+    }
+}
+
+pub struct DestroyOptions {
+    /// The user agreed, with `--yes` or at the prompt.
+    pub confirmed: bool = false,
+    pub keep_data: bool = false,
+}
+
+/// What a destroy removes, for the confirmation text.
+pub fn destroy_steps(options: DestroyOptions) -> Vec<str> {
+    let steps = ["Delete containers, networks and routes, including container writable layers and unused anonymous volumes."]
+    let out = Vec.new<str>()
+    for step in steps { out.push(step.clone()) }
+    if !options.keep_data { out.push("Delete app and service data volumes (including databases).") }
+    out
+}
+
+pub fn destroy(request: Request, options: DestroyOptions) -> Completed<DestroyResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, std.os.Libc,
+        state.StateHost }
+    fails { Failure } {
+    let session = open_session(request, "app:destroy", false)?
+    if !options.confirmed { fail .Confirmation { steps: destroy_steps(options) } }
+    let engine = session.engine(.None)?
+    let done: Result<Completed<DestroyResult>, Failure> = .Err(.Cancelled)
+    session.mutate({ lock => done = try session.destroy_locked(engine, lock, options) })?
+    done?
+}
+
+fn AppSession.destroy_locked(session: AppSession, engine: provider_runtime.CheckedEngine, lock: state.AppMutation, options: DestroyOptions) -> Completed<DestroyResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, std.os.Libc, state.StateHost } fails { Failure } {
+    let applied = applied_at("app:destroy", session.paths, session.desired)?
+    let had_record = applied.is_some()
+    let record = match applied { .Some(found) => found, .None => plan.applied_record(session.desired.clone(), .None) }
+    let down = stop_containers(engine, lock, record, session.cancel)?
+    let runs = observe_app(engine, record.id, record_root(record), session.cancel)?
+    let (_, endings) = shutdown_facts(record, down, runs)
+    let target = record.clone()
+    target.stores = removable_stores(record)
+    let removed = match try provider_runtime.remove(engine, lock, verified(engine, lock, target, session.cancel)?,
+        session.cancel, !options.keep_data) {
+        .Ok(report) => report,
+        .Err(error) => fail provider_failure(error, "destroy"),
+    }
+    let withdrawn = withdraw_routes(record, session.paths)?
+    remove_prepared_files(record, session.paths)?
+    if had_record { remove_record(session.paths, record.id)? }
+    let changed = had_record || withdrawn || removed.containers + removed.networks + removed.volumes > 0
+    let warnings = shutdown_warnings(endings)
+    let destroyed = Vec.new<str>()
+    for receipt in down.receipts { destroyed.push(receipt.service.clone()) }
+    Completed {
+        value: DestroyResult {
+            app: record.name.clone(), outcome: if changed { "destroyed" } else { "unchanged" },
+            services_destroyed: destroyed, data_volumes_removed: removed.volumes > 0, cache_volumes_removed: false,
+            snapshots_removed: 0,
+            shutdown_observations: if changed { Option.Some(endings) } else { Option.None },
+        },
+        warnings,
+    }
+}
+
+/// A cache holds nothing the user made, so destroy leaves it for the next start.
+fn removable_stores(record: plan.AppliedAppPlan) -> Vec<plan.DataStorePlan> {
+    let out = Vec.new<plan.DataStorePlan>()
+    for store in record.stores {
+        if !(store.kind is .Some(.Cache)) && !(store.scope is .Global) { out.push(store.clone()) }
+    }
+    out
+}

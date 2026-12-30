@@ -154,14 +154,14 @@ pub fn serve_host_proxy(run_dir: str, options: HostProxyOptions, max_requests: u
         let head = headed ?? (HttpRequest { method: "", path: "", headers: [], body: "" }, std.bytes.Bytes.new(), 0u64, 0u64)
         let req = head.0
         let path = request_pathname(req.path.clone())
-        let admitted = admit_host_proxy(req.method.clone(), req.path.clone(), req.headers.clone(), options.clone())
+        let admitted = admit_host_proxy(req.method.clone(), req.path.clone(), req.headers.clone(), options)
         let action = match admitted {
             .Error { failure } => HostProxyAction.Error { failure: failure },
             .Identify => HostProxyAction.Identify,
             .Shutdown => HostProxyAction.Shutdown,
             .NeedBody { path: admitted_path, depth, caller } => {
                 match finish_http_body(client, mut head.1, head.2, head.3) {
-                    .Some(body) => dispatch_admitted_body(body, admitted_path, depth, caller, options.clone()),
+                    .Some(body) => dispatch_admitted_body(body, admitted_path, depth, caller, options),
                     .None => HostProxyAction.Error { failure: invalid_request_failure() },
                 }
             },

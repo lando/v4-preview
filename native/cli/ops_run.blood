@@ -1,241 +1,212 @@
 namespace lando
 
-fn ops_command(id: str, args: Vec<str>, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } {
-    let cwd = match state.Env.from_process().get("PWD") {
-        .Some(value) => if value.starts_with("/") { value } else {
-            match try std.sys.Fs.resolve(".") { .Ok(path) => path, .Err(_) => "." }
-        },
-        .None => match try std.sys.Fs.resolve(".") { .Ok(path) => path, .Err(_) => "." },
+// The app lifecycle commands. This file reads their flags and presents their
+// results; package ops does the work.
+
+/// Flags the reference has and the native command does not do yet.
+fn unported_flags(id: str) -> Vec<str> {
+    match id {
+        "app:start" => ["dry-run", "service", "park", "web", "no-snapshot", "restore-point"],
+        "app:restart" => ["dry-run", "service", "no-snapshot", "restore-point"],
+        "app:stop" => ["service"],
+        "app:destroy" => ["dry-run", "provider", "root", "purge", "purge-caches"],
+        "app:info" => ["deep", "create-config", "web"],
+        "app:exec" => ["interactive"],
+        "apps:list" => ["path", "status", "prune", "include-scratch", "all"],
+        _ => [],
     }
-    let target = ops.Target { root: cwd.clone(), id: "" }
-    let yes = false
-    let volumes = false
-    let dry_run = false
-    let services = Vec.new<str>()
-    let argv = Vec.new<str>()
-    let service = ""
-    let in_command = false
-    let i = 1u64
-    while i < args.len() {
-        let arg = args[i]
-        if in_command {
-            argv.push(arg.clone())
-        } else if arg == "--" {
-            in_command = true
-        } else if arg == "--yes" || arg == "-y" {
-            yes = true
-        } else if arg == "--volumes" {
-            volumes = true
-        } else if arg == "--dry-run" {
-            dry_run = true
-        } else if arg == "--format=json" || arg == "-j" || arg == "--format=ndjson" || arg == "--format" || arg == "json" {
-            {}
-        } else if arg.starts_with("--service=") {
-            services.push(arg[10..].clone())
-            if service.is_empty() { service = arg[10..].clone() }
-        } else if arg == "--service" || arg == "-s" {
-            i += 1
-            if i < args.len() {
-                services.push(args[i].clone())
-                if service.is_empty() { service = args[i].clone() }
-            }
-        }
-        i += 1
+}
+
+fn is_set(input: CommandInput, name: str) -> bool {
+    let values = input.values(name)
+    !values.is_empty() && values[values.len() - 1] != "false"
+}
+
+fn first_value(input: CommandInput, name: str) -> Option<str> {
+    let values = input.values(name)
+    if values.is_empty() { .None } else { .Some(values[0].clone()) }
+}
+
+fn not_ported(id: str, feature: str, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    ops_failure(id, .NotPorted { command: id.clone(), feature: feature.clone() }, "", inv)
+}
+
+fn ops_command(id: str, inv: Invocation) -> support.Response
+    needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio,
+        std.sys.Unix, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
+    let streams = id == "app:start" || id == "app:exec"
+    let served = inv.format == "text" || inv.format == "json" || inv.format == "ndjson" && streams || inv.format == "table" && id == "apps:list"
+    if !served { return not_ported(id, "--format=${inv.format}", inv) }
+    if inv.has_jq { return not_ported(id, "--jq", inv) }
+    if inv.json_list || !inv.fields.is_empty() { return not_ported(id, "Choosing fields with --json", inv) }
+    let spec = load_spec(id) ?? return unsupported(inv)
+    let input = parse_command(spec, inv.rest)
+    for name in unported_flags(id) {
+        if is_set(input, name) { return not_ported(id, "--$name", inv) }
+    }
+    if id != "app:exec" && !input.positionals.is_empty() { return not_ported(id, "An argument", inv) }
+    let request = ops.Request {
+        cwd: std.sys.Fs.resolve(".") ?? return ops_failure(id, .State {
+            message: "Lando could not read the current directory.", path: ".", remediation: "Change to a directory that exists, then retry.",
+        }, "", inv),
+        cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() },
     }
     match id {
-        "app:start" => ops_start(target, ops.StartOptions { services, dry_run }, inv),
-        "app:stop" => ops_stop(target, ops.StopOptions { services }, inv),
-        "app:restart" => ops_restart(target, ops.RestartOptions { services, dry_run }, inv),
-        "app:destroy" => ops_destroy(target, volumes, yes, dry_run, inv),
-        "app:info" => ops_info(target, ops.InfoOptions { services }, inv),
-        "app:exec" => ops_exec(target, ops.ExecOptions { service, argv }, inv),
-        "apps:list" => ops_list(inv),
-        _ => support.failure("This operation is unavailable in the native preview.", 2),
-    }
-}
-
-fn ops_machine(inv: Invocation) -> bool {
-    inv.format == "json" || inv.format == "ndjson" || inv.format == "yaml"
-}
-
-fn ops_ok(command: str, payload: str, text: str, inv: Invocation) -> support.Response {
-    if inv.format == "ndjson" {
-        return support.line("{\"_tag\":\"result\",\"envelope\":${support.envelope(command, true, payload)}}")
-    }
-    if inv.format == "json" || inv.format == "yaml" {
-        return support.line(support.envelope(command, true, payload))
-    }
-    support.line(text)
-}
-
-fn ops_error(command: str, error: ops.Failure, inv: Invocation) -> support.Response {
-    let payload = "{\"_tag\":${std.json.encode(ops.Failure.tag(error))},\"message\":${std.json.encode(ops.Failure.message(error))},\"remediation\":${std.json.encode(ops.Failure.remediation(error))}}"
-    let status: u8 = match error {
-        .Cancelled => 130,
-        .Approval { .. } => 1,
-        .NotPorted { .. } => 2,
-        _ => 1,
-    }
-    if ops_machine(inv) {
-        let text = if inv.format == "ndjson" {
-            "{\"_tag\":\"result\",\"envelope\":${support.envelope(command, false, payload)}}"
-        } else {
-            support.envelope(command, false, payload)
-        }
-        return support.Response { text, status }
-    }
-    support.failure("${ops.Failure.message(error)}\n  ↳ ${ops.Failure.remediation(error)}", status)
-}
-
-fn json_strings(items: Vec<str>) -> str {
-    let out = "["
-    let i = 0u64
-    while i < items.len() {
-        if i > 0 { out.push(",") }
-        out.push(std.json.encode(items[i]))
-        i += 1
-    }
-    out.push("]")
-    out
-}
-
-fn json_join(items: Vec<str>) -> str {
-    let out = "["
-    let i = 0u64
-    while i < items.len() {
-        if i > 0 { out.push(",") }
-        out.push(items[i])
-        i += 1
-    }
-    out.push("]")
-    out
-}
-
-fn start_json(result: ops.StartResult) -> str {
-    let services = Vec.new<str>()
-    for service in result.services_started {
-        services.push("{\"name\":${std.json.encode(service.name)},\"state\":${std.json.encode(service.state)}}")
-    }
-    let started = "["
-    let i = 0u64
-    while i < services.len() {
-        if i > 0 { started.push(",") }
-        started.push(services[i])
-        i += 1
-    }
-    started.push("]")
-    "{\"app\":${std.json.encode(result.app)},\"servicesStarted\":$started,\"servicesRemoved\":[]}"
-}
-
-fn start_text(result: ops.StartResult) -> str {
-    let out = result.app.clone()
-    for service in result.services_started {
-        out.push("\n  ${service.name} ${service.state}")
-    }
-    out
-}
-
-fn ops_start(target: ops.Target, options: ops.StartOptions, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } {
-    match try ops.start(target, options) {
-        .Ok(result) => ops_ok("app:start", start_json(result), start_text(result), inv),
-        .Err(error) => ops_error("app:start", error, inv),
-    }
-}
-
-fn ops_stop(target: ops.Target, options: ops.StopOptions, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } {
-    match try ops.stop(target, options) {
-        .Ok(result) => {
-            let payload = "{\"app\":${std.json.encode(result.app)},\"outcome\":${std.json.encode(result.outcome)},\"servicesStopped\":${json_strings(result.stopped)}}"
-            ops_ok("app:stop", payload, "${result.app} ${result.outcome}", inv)
+        "app:start" => started(id, "ready", "Start", "start", try ops.start(request), inv),
+        "app:restart" => started(id, "restarted", "Restart", "restart", try ops.restart(request), inv),
+        "app:stop" => match try ops.stop(request) {
+            .Ok(done) => completed(id, std.json.encode(done.value), stop_line(done.value), done.warnings, inv),
+            .Err(error) => ops_failure(id, error, "", inv),
         },
-        .Err(error) => ops_error("app:stop", error, inv),
+        "app:destroy" => destroyed(id, request, input, inv),
+        "app:info" => match try ops.info(request, input.values("service")) {
+            .Ok(result) => completed(id, std.json.encode(result), info_text(result), [], inv),
+            .Err(error) => ops_failure(id, error, "", inv),
+        },
+        "app:exec" => executed(id, request, input, inv),
+        _ => match try ops.list(request) {
+            .Ok(result) => completed(id, std.json.encode(result), list_table(result), [], inv),
+            .Err(error) => ops_failure(id, error, "", inv),
+        },
     }
 }
 
-fn ops_restart(target: ops.Target, options: ops.RestartOptions, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } {
-    match try ops.restart(target, options) {
-        .Ok(result) => ops_ok("app:restart", start_json(result), start_text(result), inv),
-        .Err(error) => ops_error("app:restart", error, inv),
+fn started(id: str, verb: str, label: str, rerun: str, outcome: Result<ops.Completed<ops.StartResult>, ops.StartFailure>, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    match outcome {
+        .Ok(done) => completed(id, std.json.encode(done.value), start_line(verb, done.value), done.warnings, inv),
+        .Err(failure) => ops_failure(id, failure.error, incomplete_notice(label, "lando $rerun", failure), inv),
     }
 }
 
-fn ops_destroy(target: ops.Target, volumes: bool, yes: bool, dry_run: bool, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } {
-    let intent = ops.plan_destroy(target, ops.DestroyOptions { dry_run, volumes })
-    if dry_run {
-        match try ops.preview_destroy(intent) {
-            .Ok(preview) => ops_ok("app:destroy", "{\"app\":${std.json.encode(preview.app)},\"dryRun\":true}", "Would destroy ${preview.app}", inv),
-            .Err(error) => ops_error("app:destroy", error, inv),
-        }
-    } else {
-        match try ops.destroy(intent, ops.Approval { yes }) {
-            .Ok(result) => ops_ok("app:destroy", "{\"app\":${std.json.encode(result.app)},\"outcome\":${std.json.encode(result.outcome)},\"servicesDestroyed\":${json_strings(result.services_destroyed)}}", "${result.app} ${result.outcome}", inv),
-            .Err(error) => ops_error("app:destroy", error, inv),
-        }
+fn destroyed(id: str, request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, std.os.Libc, state.StateHost } {
+    let keep_data = is_set(input, "keep-data")
+    if keep_data && is_set(input, "volumes") { return not_ported(id, "Combining --keep-data with --volumes", inv) }
+    match try ops.destroy(request, ops.DestroyOptions { confirmed: is_set(input, "yes"), keep_data }) {
+        .Ok(done) => completed(id, std.json.encode(done.value), destroy_line(done.value), done.warnings, inv),
+        .Err(error) => ops_failure(id, error, "", inv),
     }
 }
 
-fn info_routes_json(service: ops.InfoService) -> str {
-    let rows = Vec.new<str>()
-    for route in service.routes {
-        rows.push("{\"host\":${std.json.encode(route.host)},\"url\":${std.json.encode(route.url)},\"protocol\":${std.json.encode(route.protocol)},\"state\":${std.json.encode(route.state)}}")
+/// Run a command in a service and leave with its exit code.
+fn executed(id: str, request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Unix, state.StateHost } {
+    let machine = inv.format != "text"
+    let words = input.positionals.clone()
+    let separator_at: Option<u64> = .None
+    for i in 0..inv.rest.len() {
+        if inv.rest[i] != "--" { continue }
+        let before = parse_command(load_spec(id) ?? return unsupported(inv), inv.rest.slice(0, i)).positionals.len()
+        separator_at = .Some(before)
+        // parse_command keeps the separator once a word came before it.
+        if before > 0 && before < words.len() && words[before] == "--" { words = joined(words.slice(0, before), words.slice(before + 1, words.len())) }
+        break
     }
-    json_join(rows)
-}
-
-fn info_text(result: ops.InfoResult) -> str {
-    let out = result.app.clone()
-    for service in result.services {
-        let mark = if service.primary { " (primary)" } else { "" }
-        out.push("\n  ${service.service}${mark} ${service.status} ${service.r#type}")
+    let keyboard = std.sys.Stdio.is_tty(0)
+    if keyboard && std.sys.Stdio.is_tty(1) && !is_set(input, "no-interactive") {
+        std.sys.Stdio.eprintln("The native preview does not attach your keyboard to the command. Pipe its input, or use the complete Lando CLI.")
     }
-    out
-}
-
-fn ops_info(target: ops.Target, options: ops.InfoOptions, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } {
-    match try ops.info(target, options) {
-        .Ok(result) => {
-            let rows = Vec.new<str>()
-            for service in result.services {
-                rows.push("{\"service\":${std.json.encode(service.service)},\"status\":${std.json.encode(service.status)},\"primary\":${service.primary},\"type\":${std.json.encode(service.r#type)},\"api\":4,\"provider\":\"lando\",\"app\":${std.json.encode(result.app)},\"connections\":[],\"routes\":${info_routes_json(service)}}")
+    let unreadable = false
+    let asked = ops.ExecRequest {
+        service: first_value(input, "service"), words, separator_at, user: first_value(input, "user"), cwd: first_value(input, "cwd"),
+        forward_stdin: !keyboard,
+    }
+    let outcome = try ops.exec(request, asked, { channel, bytes =>
+        if machine {
+            // A frame carries text, so bytes that are not text cannot be reported faithfully.
+            let text = std.text.from_utf8_slice(bytes) ?? {
+                unreadable = true
+                return false
             }
-            let body = json_join(rows)
-            ops_ok("app:info", "{\"app\":${std.json.encode(result.app)},\"services\":$body}", info_text(result), inv)
-        },
-        .Err(error) => ops_error("app:info", error, inv),
+            return (try std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str("{\"_tag\":\"$channel\",\"chunk\":${std.json.encode(text)}}\n"))).is_ok()
+        }
+        if channel == "stderr" { (try std.sys.Stdio.write_err_bytes_no_sigpipe(bytes)).is_ok() }
+        else { (try std.sys.Stdio.write_out_no_sigpipe(bytes)).is_ok() }
+    })
+    if unreadable {
+        return ops_failure(id, .Tooling {
+            message: "The command wrote bytes that are not text, which JSON output cannot carry.",
+            remediation: "Run it without --format=json.",
+        }, "", inv)
     }
-}
-
-fn ops_exec(target: ops.Target, options: ops.ExecOptions, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } {
-    match try ops.exec(target, options) {
+    match outcome {
         .Ok(result) => {
-            let payload = "{\"app\":${std.json.encode(result.app)},\"service\":${std.json.encode(result.service)},\"exitCode\":${result.exit_code},\"stdout\":${std.json.encode(result.stdout)},\"stderr\":${std.json.encode(result.stderr)}}"
-            let rendered = ops_ok("app:exec", payload, result.stdout.clone(), inv)
-            let status: u8 = if result.exit_code == 0 { 0 } else { 1 }
-            support.Response { text: rendered.text, status }
+            let status = result.exit_code.to_u8()
+            if machine { support.Response { text: ops_document(id, .Success(json_value(std.json.encode(result))), []), status } }
+            else { support.Response { text: "", silent: true, status } }
         },
-        .Err(error) => ops_error("app:exec", error, inv),
+        .Err(error) => ops_failure(id, error, "", inv),
     }
 }
 
-fn list_text(result: ops.ListResult) -> str {
-    let out = ""
-    for app in result.apps {
-        if !out.is_empty() { out.push("\n") }
-        out.push("${app.app_id} ${app.status} ${app.app_root}")
-    }
+fn joined(left: Vec<str>, right: Vec<str>) -> Vec<str> {
+    let out = left.clone()
+    for item in right { out.push(item.clone()) }
     out
 }
 
-fn ops_list(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, state.StateHost } {
-    match try ops.list() {
-        .Ok(result) => {
-            let rows = Vec.new<str>()
-            for app in result.apps {
-                rows.push("{\"appId\":${std.json.encode(app.app_id)},\"appName\":${std.json.encode(app.app_name)},\"providerId\":${std.json.encode(app.provider_id)},\"appRoot\":${std.json.encode(app.app_root)},\"status\":${std.json.encode(app.status)},\"services\":${json_strings(app.services)}}")
-            }
-            ops_ok("apps:list", "{\"apps\":${json_join(rows)}}", list_text(result), inv)
-        },
-        .Err(error) => ops_error("apps:list", error, inv),
-    }
+fn json_value(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
+
+/// start and exec stream, so their JSON is one frame per line.
+fn ops_document(id: str, move outcome: ui.Outcome, move warnings: Vec<ui.CommandWarning>) -> str {
+    let document = ui.Envelope { command: id.clone(), outcome, warnings }
+    if id == "app:start" || id == "app:exec" { ui.result_frame(document) } else { ui.json_envelope(document) }
 }
 
+fn completed(id: str, payload: str, text: str, warnings: Vec<ops.Warning>, inv: Invocation) -> support.Response {
+    if inv.format == "json" || inv.format == "ndjson" {
+        let items = Vec.new<ui.CommandWarning>()
+        for warning in warnings {
+            let context = Map.new<str, str>()
+            for pair in warning.context { context.insert(pair.0.clone(), pair.1.clone()) }
+            items.push(ui.CommandWarning {
+                code: warning.code.clone(), message: warning.message.clone(), remediation: .Some(warning.remediation.clone()), context: .Some(context),
+            })
+        }
+        return support.line(ops_document(id, .Success(json_value(payload)), items))
+    }
+    let notices = Vec.new<str>()
+    for warning in warnings { notices.push("⚠ ${ui.escape_diagnostic(warning.message)} ${ui.escape_diagnostic(warning.remediation)}") }
+    support.Response { text: text.clone(), notice: std.text.join(notices, "\n") }
+}
+
+fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    let status: u8 = match error { .Cancelled => 130, .NotPorted { .. } => 2, _ => 1 }
+    let fields = error.fields()
+    if inv.format == "json" || inv.format == "ndjson" {
+        let tagged = ui.TaggedError { tag: error.tag(), message: error.message(), remediation: error.remediation(), extra: fields }
+        return support.Response { text: ops_document(id, .Failure(ui.CommandFailure { error: tagged }), []), status }
+    }
+    let extra = Vec.new<ui.Detail>()
+    let steps = Vec.new<str>()
+    for field in fields {
+        match field.1 {
+            .Str(value) => if field.0 != "commandId" { extra.push(ui.Detail { key: field.0.clone(), value: value.clone() }) },
+            .List(items) => for i in 0..items.len() { if field.0 == "steps" && items[i] is .Str(step) { steps.push(step.clone()) } },
+            _ => {},
+        }
+    }
+    let cache = match try ops.installation() { .Ok(paths) => paths.roots.user_cache_root, .Err(_) => "" }
+    let report = ui.plain_report(ui.Report {
+        primary: ui.Failure { code: error.tag(), body: error.message(), remediation: error.remediation(), extra },
+        command_id: id.clone(), steps,
+        logs_dir: if cache.is_empty() { "Unavailable" } else { "$cache/logs" }, cache_dir: if cache.is_empty() { "Unavailable" } else { cache },
+    })
+    support.Response { text: if notice.is_empty() { report } else { "$report\n⚠ $notice" }, stderr: true, status }
+}
+
+/// What a failed start left behind and what to do next.
+fn incomplete_notice(label: str, rerun: str, failure: ops.StartFailure) -> str {
+    let retry = "fix the reported error, then run `$rerun`."
+    let names_other = false
+    let parts = failure.error.remediation().split("`")
+    for i in 0..parts.len() { if i % 2 == 1 && parts[i].starts_with("lando ") && parts[i] != rerun { names_other = true } }
+    let left = failure.left ?? {
+        let next = if names_other { "" } else { " F${retry[1..]}" }
+        return "$label did not complete. No app resources changed.$next"
+    }
+    let next = if names_other { "." } else { "; $retry" }
+    "$label did not complete. Resources were left in place. Running: ${listed(left.running)}; created/stopped: ${listed(left.stopped)}; unverified: ${listed(left.unverified)}. Inspect `lando info` and `lando logs`$next Run `lando stop` to shut down or `lando destroy --keep-data` to tear down the app without deleting named data volumes."
+}
+
+fn listed(names: Vec<str>) -> str { if names.is_empty() { "none" } else { std.text.join(names, ", ") } }

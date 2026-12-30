@@ -68,7 +68,10 @@ test "apply writes route file, certificates and TLS config, reuses current mater
         let file_b = route_file(p.clone(), owned(owner_b.clone()))
         let certs_b = app_certificate_files(p.clone(), owned(owner_b.clone()))
         assert std.sys.Fs.exists(file_b.clone())? && std.sys.Fs.exists(certs_b.0.clone())?
+        let acknowledged = route_reload_ack_file(paths.clone(), owned(owner_a.clone()))
+        assert std.sys.Fs.exists(acknowledged.clone())?
         withdraw_owner_routes(paths.clone(), owner_a.clone())?
+        assert !std.sys.Fs.exists(acknowledged)?
         assert !std.sys.Fs.exists(file_a)?
         assert !std.sys.Fs.exists(certs.0)? && !std.sys.Fs.exists(certs.1)?
         assert std.sys.Fs.exists(file_b)?

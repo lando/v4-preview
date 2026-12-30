@@ -146,7 +146,8 @@ pub fn resolve_lock_path(location: LockLocation) -> Result<str, LockError> needs
         .Sentinel { path } => realpath_parent(path.clone()),
         .Target { path } => {
             match try std.sys.Fs.resolve(path.clone()) {
-                .Ok(resolved) => .Ok("${resolved}.lck".clone()),
+                // A path that does not exist yet resolves too, so its directory may still be missing.
+                .Ok(resolved) => realpath_parent("${resolved}.lck"),
                 .Err(error) => if error.kind is .NotFound {
                     match realpath_parent("${path.clone()}.lck".clone()) {
                         .Ok(sentinel) => .Ok(sentinel),

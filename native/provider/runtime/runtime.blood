@@ -72,6 +72,7 @@ struct ContainerState {
     Status: str = ""
     Running: bool = false
     ExitCode: i64 = 0
+    OOMKilled: bool = false
     Health: Option<ContainerHealth> = .None
     StartedAt: Option<str> = .None
     FinishedAt: Option<str> = .None
@@ -80,6 +81,28 @@ struct ContainerState {
 @derive(std.Json)
 struct ContainerHealth {
     Status: str = ""
+    Log: Option<Vec<ContainerHealthCheck>> = .None
+}
+
+@derive(std.Json)
+struct ContainerHealthCheck {
+    Start: str = ""
+    End: str = ""
+}
+
+@derive(std.Json)
+struct ContainerMount {
+    Type: str = ""
+    Name: Option<str> = .None
+    Source: Option<str> = .None
+    Destination: str = ""
+    RW: Option<bool> = .None
+}
+
+@derive(std.Json)
+struct ContainerPort {
+    HostIp: str = ""
+    HostPort: str = ""
 }
 
 @derive(std.Json)
@@ -91,6 +114,7 @@ struct ContainerEndpoint {
 @derive(std.Json)
 struct ContainerNetworkSettings {
     Networks: Option<Map<str, ContainerEndpoint>> = .None
+    Ports: Option<Map<str, Option<Vec<ContainerPort>>>> = .None
 }
 
 @derive(std.Json)
@@ -100,11 +124,16 @@ struct ContainerInspect {
     State: Option<ContainerState> = .None
     Config: Option<ContainerConfig> = .None
     NetworkSettings: Option<ContainerNetworkSettings> = .None
+    Mounts: Option<Vec<ContainerMount>> = .None
+    RestartCount: Option<i64> = .None
 }
 
 @derive(std.Json)
 struct ContainerConfig {
     Labels: Option<Map<str, str>> = .None
+    Image: str = ""
+    StopSignal: Option<std.json.Value> = .None
+    StopTimeout: Option<i64> = .None
 }
 
 @derive(std.Json)
@@ -288,8 +317,17 @@ pub struct ApplyReport {
     pub started: Vec<str>,
 }
 
+// How each existing container was brought down. A container that was not running
+// has no elapsed time, because no stop request was sent.
+pub struct StopReceipt {
+    pub service: str,
+    pub container_id: str,
+    pub elapsed_ms: Option<u64> = .None,
+}
+
 pub struct StopReport {
     pub stopped: Vec<str>,
+    pub receipts: Vec<StopReceipt> = [],
 }
 
 fn is_cancel_failure(error: Failure) -> bool {
@@ -1121,6 +1159,7 @@ fn stop_container(client: Client, reference: str, control: engineapi.Control)
 fn stop_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
     -> StopReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     let stopped = Vec.new<str>()
+    let receipts = Vec.new<StopReceipt>()
     let order = service_order(plan)
     // Reverse dependency order for stop.
     let i = order.len()
@@ -1140,15 +1179,21 @@ fn stop_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
                     .Some(state) => state.Running,
                     .None => false,
                 }
+                let elapsed_ms: Option<u64> = .None
                 if running {
+                    let asked = std.perf.now_ns()
                     stop_container(client, owned_container_id(owned), control)?
+                    elapsed_ms = .Some((std.perf.now_ns() - asked) / 1000000)
                     stopped.push(service.name.clone())
                 }
+                receipts.push(StopReceipt {
+                    service: service.name.clone(), container_id: owned_container_id(owned), elapsed_ms,
+                })
             },
             .None => {},
         }
     }
-    StopReport { stopped }
+    StopReport { stopped, receipts }
 }
 
 pub fn verify_applied(engine: CheckedEngine, locked: state.AppMutation, record: plan.AppliedAppPlan, token: CancelToken)

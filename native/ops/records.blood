@@ -2,106 +2,100 @@ namespace ops
 
 const PROVIDER_PLUGIN: str = "@lando/provider-lando"
 
-pub service AppliedStore {
-    fn load(app_id: str) -> Option<plan.AppliedAppPlan> fails { Failure };
-    fn save(record: plan.AppliedAppPlan) -> () fails { Failure };
-    fn remove(app_id: str) -> () fails { Failure };
-    fn list() -> Vec<plan.AppliedAppPlan> fails { Failure };
-    fn find_root(root: str) -> Option<plan.AppliedAppPlan> fails { Failure };
+fn applied_plans_dir(paths: state.Paths) -> str {
+    "${paths.roots.user_data_root}/plugin-state/$PROVIDER_PLUGIN/applied-plans"
 }
 
-layer DiskApplied(paths: state.Paths): AppliedStore needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
-    fn load(app_id: str) -> Option<plan.AppliedAppPlan> fails { Failure } {
-        read_applied(paths, app_id)?
-    }
-    fn save(record: plan.AppliedAppPlan) -> () fails { Failure } {
-        write_applied(paths, record)?
-    }
-    fn remove(app_id: str) -> () fails { Failure } {
-        delete_applied(paths, app_id)?
-    }
-    fn list() -> Vec<plan.AppliedAppPlan> fails { Failure } {
-        list_applied(paths)?
-    }
-    fn find_root(root: str) -> Option<plan.AppliedAppPlan> fails { Failure } {
-        find_applied_root(paths, root)?
+fn record_failure(path: str, message: str) -> Failure {
+    .State {
+        message: message.clone(), path: path.clone(),
+        remediation: "Check that the Lando data root is readable and writable, then retry.",
     }
 }
 
-fn store_error(path: str, message: str) -> Failure {
-    Failure.State { message: message.clone(), remediation: "Check permissions on the Lando data root and retry.", path: path.clone() }
-}
-
-fn from_store(error: state.StoreError) -> Failure {
-    store_error(error.path, error.message)
-}
-
-fn read_applied(paths: state.Paths, app_id: str) -> Option<plan.AppliedAppPlan> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
-    let bucket = state.applied_plan_bucket(paths, PROVIDER_PLUGIN.clone(), app_id)
-    match state.Bucket.read(bucket) {
-        .Ok(.Some(value)) => {
-            let text = state.encode_json(value)
-            match try plan.decode_applied(text) {
-                .Ok(record) => .Some(record),
-                .Err(error) => fail store_error(applied_plan_path(paths, app_id), "Could not decode the applied plan: ${error}."),
-            }
-        },
-        .Ok(.None) => .None,
-        .Err(error) => fail from_store(error),
+fn load_record(paths: state.Paths, id: str) -> Option<plan.AppliedAppPlan>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let value = match state.Bucket.read(state.applied_plan_bucket(paths, PROVIDER_PLUGIN, id)) {
+        .Ok(.Some(value)) => value,
+        .Ok(.None) => return .None,
+        .Err(error) => fail record_failure(error.path, error.message),
+    }
+    match try plan.decode_applied(state.encode_json(value)) {
+        .Ok(record) => .Some(record),
+        .Err(error) => fail record_failure("${applied_plans_dir(paths)}/$id.json",
+            "The applied state of app $id cannot be read: $error."),
     }
 }
 
-fn write_applied(paths: state.Paths, record: plan.AppliedAppPlan) -> () needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
-    let bucket = state.applied_plan_bucket(paths, PROVIDER_PLUGIN.clone(), record.id.clone())
-    let encoded = plan.encode_applied(record)
-    let .Some(value) = state.parse_json(encoded) else {
-        fail store_error(applied_plan_path(paths, record.id), "Could not encode the applied plan.")
-    }
-    match state.Bucket.mutate(bucket, { _ => state.Change.Set(value.clone()) }) {
-        .Ok(_) => (),
-        .Err(error) => fail from_store(error),
+fn save_record(paths: state.Paths, record: plan.AppliedAppPlan)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let value = state.parse_json(plan.encode_applied(record)) ??
+        fail record_failure("${applied_plans_dir(paths)}/${record.id}.json", "The applied state of app ${record.id} cannot be encoded.")
+    change_record(paths, record.id, .Set(value))?
+}
+
+fn remove_record(paths: state.Paths, id: str)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    change_record(paths, id, .Remove)?
+}
+
+fn change_record(paths: state.Paths, id: str, change: state.Change)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let bucket = state.applied_plan_bucket(paths, PROVIDER_PLUGIN, id)
+    if state.Bucket.mutate(bucket, { _ => change.clone() }) is .Err(error) {
+        fail record_failure(error.path, error.message)
     }
 }
 
-fn delete_applied(paths: state.Paths, app_id: str) -> () needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
-    let bucket = state.applied_plan_bucket(paths, PROVIDER_PLUGIN.clone(), app_id)
-    match state.Bucket.mutate(bucket, { _ => state.Change.Remove }) {
-        .Ok(_) => (),
-        .Err(error) => fail from_store(error),
-    }
-}
-
-fn list_applied(paths: state.Paths) -> Vec<plan.AppliedAppPlan> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
-    let dir = applied_plan_dir(paths)
-    let records = Vec.new<plan.AppliedAppPlan>()
+/// Every applied app of this installation, in id order.
+fn all_records(paths: state.Paths) -> Vec<plan.AppliedAppPlan>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let dir = applied_plans_dir(paths)
     let entries = match try std.sys.Fs.list(dir) {
         .Ok(value) => value,
-        .Err(error) => if error.kind is std.sys.IoKind.NotFound { return records }
-            else { fail store_error(dir, "Could not list applied plans.") },
+        .Err(error) => if error.kind is .NotFound { return [] } else {
+            fail record_failure(dir, "The applied apps in $dir cannot be listed: $error.")
+        },
     }
+    let ids = Vec.new<str>()
     for entry in entries {
-        if !entry.name.ends_with(".json") { continue }
-        let stem = entry.name[0..entry.name.len() - 5].clone()
-        match read_applied(paths, stem)? {
-            .Some(record) => records.push(record),
-            .None => {},
-        }
+        if entry.name.ends_with(".json") { ids.push(entry.name[..entry.name.len() - 5].clone()) }
     }
+    ids.sort_by { a, b => std.text.cmp(a, b) }
+    let records = Vec.new<plan.AppliedAppPlan>()
+    for id in ids { if load_record(paths, id)? is .Some(record) { records.push(record) } }
     records
 }
 
-fn find_applied_root(paths: state.Paths, root: str) -> Option<plan.AppliedAppPlan> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
-    let records = list_applied(paths)?
-    for record in records {
-        let recorded = match record.identity {
-            .Some(identity) => identity.app_root.clone(),
-            .None => record.root.clone(),
-        }
-        if recorded == root { return .Some(record.clone()) }
-    }
-    .None
+fn record_root(record: plan.AppliedAppPlan) -> str {
+    match record.identity { .Some(identity) => identity.app_root.clone(), .None => record.root.clone() }
 }
 
-pub fn persist_desired(move desired: plan.AppPlan, engine: Option<plan.EngineIdentity>) -> () needs { AppliedStore } fails { Failure } {
-    AppliedStore.save(plan.applied_record(move desired, engine))?
+fn record_owner(record: plan.AppliedAppPlan) -> router.RouteOwner {
+    match record.identity {
+        .Some(identity) => router.route_owner_from_identity(record.id, identity),
+        .None => router.route_owner_from_root(record.id, record.root),
+    }
+}
+
+/// What Lando last applied for the planned app. Two apps under one id, or one
+/// app under two, are refused: acting on either could change the wrong one.
+fn applied_at(command: str, paths: state.Paths, desired: plan.AppPlan) -> Option<plan.AppliedAppPlan>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let root = match desired.identity { .Some(identity) => identity.app_root.clone(), .None => desired.root.clone() }
+    let found: Option<plan.AppliedAppPlan> = .None
+    for record in all_records(paths)? {
+        let same_root = record_root(record) == root
+        if record.id == desired.id && !same_root {
+            fail .NotPorted { command: command.clone(), feature: "A second app named ${desired.name} (the first is at ${record_root(record)})" }
+        }
+        if same_root && record.id != desired.id {
+            fail .NotPorted { command: command.clone(), feature: "Renaming the applied app ${record.name} to ${desired.name}" }
+        }
+        if same_root { found = .Some(record.clone()) }
+    }
+    if found is .Some(record) && record.provider != PROVIDER_ID {
+        fail .NotPorted { command: command.clone(), feature: "An app applied on provider ${record.provider}" }
+    }
+    found
 }

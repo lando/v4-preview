@@ -33,7 +33,7 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
     .None
 }
 
-fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs { WorktreeGit, RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } {
+fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs { WorktreeGit, RawObservation, EnvironmentNames, HostSignals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
     }
@@ -103,7 +103,7 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
     }
     if key == "app:start" || key == "app:stop" || key == "app:restart" ||
         key == "app:destroy" || key == "app:info" || key == "app:exec" || key == "apps:list" {
-        return ops_command(key, args, inv)
+        return ops_command(key, inv)
     }
     if route(key, args) is .Some(status) { return status }
     if !id.is_empty() { return not_implemented(id, inv) }
@@ -153,7 +153,7 @@ pub fn main() -> u8 needs { std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sy
     }
     let declared = provide { EnvironmentNames, InstalledRegistry } { installed_declaration_help(args, host) }
     let special = provide { EnvironmentNames, CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost, DoctorHost, StartStateSymbols, provider.Transport, InstalledRegistry, SdkEvaluator } { run_special(inv) }
-    let response = special ?? installed ?? declared ?? provide { EnvironmentNames, RawObservation, WorktreeGit, helper_payload.EmbeddedPayload, state.StateHost, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, router.TraefikProof } {
+    let response = special ?? installed ?? declared ?? provide { EnvironmentNames, HostSignals, RawObservation, WorktreeGit, helper_payload.EmbeddedPayload, state.StateHost, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, router.TraefikProof } {
         dispatch(args, host, .None)
     }
     let caught = provide { HostSignals } { HostSignals.take() }
@@ -161,7 +161,8 @@ pub fn main() -> u8 needs { std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sy
         response = interrupted(signal_name(caught), inv)
     }
     let terminal = ui.committer()
-    if response.silent { return terminal.commit([], response.status) }
-    let channel: ui.Channel = if response.stderr { .Stderr } else { .Stdout }
-    terminal.commit([ui.line(channel, response.text)], response.status)
+    let writes = Vec.new<ui.Write>()
+    if !response.notice.is_empty() { writes.push(ui.line(.Stderr, response.notice)) }
+    if !response.silent { writes.push(ui.line(if response.stderr { .Stderr } else { .Stdout }, response.text)) }
+    terminal.commit(writes, response.status)
 }

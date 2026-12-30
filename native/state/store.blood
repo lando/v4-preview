@@ -456,8 +456,8 @@ test "buckets mutate under one lock and remove without tombstones" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, StateHost } {
         let root = "/tmp/opencode/platform/state-bucket-mutate"
         let _ = try std.sys.Fs.remove_tree(root.clone())
-        std.sys.Fs.make_dir_all(root.clone())?
-        let path = "$root/bucket.json"
+        // The first write creates the directory.
+        let path = "$root/plans/bucket.json"
         let bucket = make_bucket(path.clone(), "bucket", 1, .Json, .Some(384), true, .Fail, .Fail, false)
         let first = bucket.mutate({ current => match current { .None => Change.Set(Json.Num("7")), .Some(_) => Change.Keep } })?
         assert first == .Some(Json.Num("7"))

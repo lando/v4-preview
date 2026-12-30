@@ -8,20 +8,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
     workspace = Path(tmp) / "native"
-    workspace.mkdir()
+    shutil.copytree(ROOT, workspace, ignore=shutil.ignore_patterns(".local", "dist", "__pycache__"))
     shutil.copy(ROOT.parent / ".bun-version", tmp)
-    for file in ["catalog.json", "configure.py", "doctor_source.py", "package.lock", "recipe_catalog.py", "recipe_catalog.json",
-                 "recipe_defaults.py", "recipe_defaults.json",
-                 "template_catalog.py", "template_metadata.json"]:
-        shutil.copy(ROOT / file, workspace)
-    for package in ["cli", "engineapi", "support", "ui", "sdk", "discovery", "state", "setup", "config", "templates", "ops", "plan", "planner", "http1", "cache", "landofile", "router", "fetch", "helper-payload", "provider"]:
-        shutil.copytree(ROOT / package, workspace / package,
-                        ignore=shutil.ignore_patterns(".local", "dist", "__pycache__"))
-
-    for member in ("lib", "selection", "identity", "doctorread", "unix", "windows"):
-        shutil.copytree(ROOT / "provider" / member, workspace / "provider" / member)
-
-    shutil.copytree(ROOT / "vendor", workspace / "vendor")
 
     fixture = workspace / "fixture"
     fixture.mkdir()
@@ -33,8 +21,8 @@ pub fn run(args: Vec<str>) -> support.Response {
 }
 ''')
     # Grant only this temporary consumer access to the test handler.
-    (workspace / "workspace.blood").write_text(
-        'Workspace { toolchain: "0.0.26", members: ["cli", "engineapi", "support", "ui", "sdk", "platform", "state", "setup", ".local/discovery", ".local/config", ".local/configcli", ".local/provider", ".local/selection", ".local/identity", ".local/doctorread", ".local/templates", "fixture", "ops", "plan", ".local/planner"] }')
+    members = workspace / "workspace.blood"
+    members.write_text(members.read_text().replace("members: [", 'members: ["fixture", '))
     package = workspace / "cli/package.blood"
     package.write_text(package.read_text().replace(
         "deps: [", 'deps: [Dep { name: "fixture", caps: [] }'))

@@ -12,15 +12,7 @@ test "connection_target dials the override while SNI keeps the URL host" {
             connection_target: .Some("127.0.0.1"),
         }
         let hit = try stream(targeted) { _, _ => .None }
-        match hit {
-            .Err(.ConnectionRefused) => {},
-            .Err(.Timeout) => {},
-            .Err(.ConnectionReset) => {},
-            .Err(.NetworkUnreachable) => {},
-            .Err(.HostNotFound) => { assert false },
-            .Err(_) => {},
-            .Ok(_) => {},
-        }
+        assert !(hit is .Err(.HostNotFound))
         let missing = Request {
             url: "https://this-host-must-not-resolve.invalid:9/",
             redirect: .Manual,

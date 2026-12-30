@@ -389,6 +389,7 @@ fn withdraw_routes_held(lock: state.RouterMutation, paths: RoutePaths, owner: Ro
         .Err(e) => return .Err(e),
     }
     remove_app_certificates(lock, paths.clone(), recorded.clone())?
+    remove_locked(lock, route_reload_ack_file(paths.clone(), recorded.clone()))?
     clear_withdrawal_obligation(lock, paths.clone(), recorded)?
     .Ok(Withdrawal.Withdrawn)
 }
