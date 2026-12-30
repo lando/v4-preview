@@ -371,15 +371,20 @@ priv fn in_use_sentinel(paths: Paths) -> str {
     join_for(.Linux, [paths.roots.user_data_root.clone(), "in-use.lck"])
 }
 
-pub fn with_in_use<R>(paths: Paths, mode: InUseMode, use: () -> R) -> Result<R, LockError>
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, StateHost } {
+pub fn acquire_in_use(paths: Paths, mode: InUseMode) -> Result<LockHandle, LockError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } {
     let sentinel = in_use_sentinel(paths)
     let owner = LockOwner { token: "in-use-${std.sys.Process.pid()}-${now_ms()}" }
     let options = match mode {
         .Shared => LockOptions { mode: .Shared, wait: .Brief, timeout_ms: .Some(250) }
         .Exclusive => LockOptions { mode: .Exclusive, wait: .Operation, timeout_ms: .Some(0) }
     }
-    let handle = match lock_acquire_simple(LockLocation.Sentinel { path: sentinel }, owner, options) {
+    lock_acquire_simple(LockLocation.Sentinel { path: sentinel }, owner, options)
+}
+
+pub fn with_in_use<R>(paths: Paths, mode: InUseMode, use: () -> R) -> Result<R, LockError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } {
+    let handle = match acquire_in_use(paths, mode) {
         .Ok(handle) => handle,
         .Err(error) => return .Err(error),
     }

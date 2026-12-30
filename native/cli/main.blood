@@ -34,16 +34,11 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
 }
 
 fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs {
-    WorktreeGit, RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty,
+    WorktreeGit, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty,
     std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
     fetch.Native, acquire.Sources, state.StateHost } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
-    }
-    if raw_selection_request(args) is .Some(request) {
-        let inv = Invocation { command: "meta:config", format: request.format.clone() }
-        if request.malformed { return unsupported(inv) }
-        return raw_installation(inv, .Select(request))
     }
     let inv = parse(args, host)
     if !inv.error.is_empty() {
@@ -103,10 +98,6 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
         if inv.format == "json" { return worktree(id, inv) }
         return not_implemented(id, inv)
     }
-    if id == "meta:config" {
-        if raw_missing_request(args, inv) { return raw_installation(inv, .MissingView) }
-        return finish(inv, describe_installation(args, inv))
-    }
     if route(key, args) is .Some(status) { return status }
     if !id.is_empty() { return not_implemented(id, inv) }
     unknown(token, inv)
@@ -157,7 +148,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     }
     let declared = provide { EnvironmentNames, InstalledRegistry } { installed_declaration_help(args, host) }
     let special = provide { EnvironmentNames, CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost, DoctorHost, StartStateSymbols, provider.Transport, InstalledRegistry, SdkEvaluator } { run_special(inv) }
-    let response = special ?? installed ?? declared ?? provide { EnvironmentNames, RawObservation, WorktreeGit,
+    let response = special ?? installed ?? declared ?? provide { EnvironmentNames, WorktreeGit,
         std.sys.TlsRoots.Live, std.sys.Dns.Live, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live, state.StateHost } {
         dispatch(args, host, .None)
     }

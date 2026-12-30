@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import argparse
 import re
 import subprocess
 import tempfile
@@ -11,7 +12,7 @@ from fixtures import environment
 
 ROOT = Path(__file__).resolve().parent
 NATIVE = ROOT / "dist" / "lando"
-REFERENCE = Path.home() / "projects/core4-worktrees/ts-oracle-main/core/dist/lando"
+ANSWERS = ROOT / "acceptance/oracle/cli-diff.json"
 
 # Exact argv only. fields are the only streams allowed to differ.
 ALLOWED = {
@@ -100,20 +101,18 @@ def run(binary: Path, argv: list[str], env: dict[str, str], cwd: str):
     return p.returncode, p.stdout, p.stderr
 
 
-def versions(env, cwd):
-    n = json.loads(run(NATIVE, ["version", "--format=json"], env, cwd)[1])
-    r = json.loads(run(REFERENCE, ["version", "--format=json"], env, cwd)[1])
-    return n["result"]["core"], r["result"]["core"]
+def version(binary, env, cwd):
+    result = json.loads(run(binary, ["version", "--format=json"], env, cwd)[1])
+    return result["result"]["core"]
 
 
-def stamp(blob: bytes, native_ver: str, ref_ver: str) -> bytes:
+def stamp(blob: bytes, core_version: str, cwd: str) -> str:
     text = blob.decode("utf-8", "replace")
-    text = text.replace(native_ver, "VERSION").replace(ref_ver, "VERSION")
-    text = re.sub(r"4\.0\.0-dev\+[A-Za-z0-9.+-]+", "VERSION", text)
-    return text.encode()
+    text = text.replace(core_version, "VERSION").replace(cwd, "<ROOT>")
+    return re.sub(r"4\.0\.0-dev\+[A-Za-z0-9.+-]+", "VERSION", text)
 
 
-def classify(argv: list[str], n_code: int, n_out: bytes, r_code: int, r_out: bytes, n_err: bytes, r_err: bytes) -> str:
+def classify(argv: list[str], n_code: int, n_out: str, r_code: int, r_out: str, n_err: str, r_err: str) -> str:
     entry = ALLOWED.get(tuple(argv))
     if entry is None:
         return "unaccepted"
@@ -128,20 +127,38 @@ def classify(argv: list[str], n_code: int, n_out: bytes, r_code: int, r_out: byt
 
 
 def main() -> int:
-    if not NATIVE.is_file() or not REFERENCE.is_file():
-        raise SystemExit(f"missing binaries: {NATIVE} {REFERENCE}")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--baseline", type=Path, help="compare with a live reference instead of stored answers")
+    parser.add_argument("--record", type=Path, help="refresh stored answers from this compiled reference")
+    options = parser.parse_args()
     probes = cases()
+    if options.record:
+        binary = options.record.resolve(strict=True)
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as tmp:
+            env = environment(tmp)
+            core_version = version(binary, env, tmp)
+            records = {}
+            for binding in dict.fromkeys(tuple(argv) for argv in probes):
+                code, out, err = run(binary, list(binding), env, tmp)
+                records[json.dumps(binding)] = [code, stamp(out, core_version, tmp), stamp(err, core_version, tmp)]
+        ANSWERS.write_text(json.dumps(records, indent=2, ensure_ascii=False) + "\n")
+        return 0
+    stored = json.loads(ANSWERS.read_text())
     matches = 0
     accepted: dict[str, int] = {}
     unaccepted: list[str] = []
     with tempfile.TemporaryDirectory(dir="/tmp/opencode") as tmp:
         env = environment(tmp)
-        native_ver, ref_ver = versions(env, tmp)
+        native_ver = version(NATIVE, env, tmp)
+        ref_ver = version(options.baseline, env, tmp) if options.baseline else ""
         for argv in probes:
             n_code, n_out, n_err = run(NATIVE, argv, env, tmp)
-            r_code, r_out, r_err = run(REFERENCE, argv, env, tmp)
-            n_out, r_out = stamp(n_out, native_ver, ref_ver), stamp(r_out, native_ver, ref_ver)
-            n_err, r_err = stamp(n_err, native_ver, ref_ver), stamp(r_err, native_ver, ref_ver)
+            if options.baseline:
+                r_code, r_out, r_err = run(options.baseline, argv, env, tmp)
+                r_out, r_err = stamp(r_out, ref_ver, tmp), stamp(r_err, ref_ver, tmp)
+            else:
+                r_code, r_out, r_err = stored[json.dumps(argv)]
+            n_out, n_err = stamp(n_out, native_ver, tmp), stamp(n_err, native_ver, tmp)
             if n_code == r_code and n_out == r_out and n_err == r_err:
                 matches += 1
                 continue

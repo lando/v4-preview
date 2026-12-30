@@ -1,0 +1,145 @@
+namespace lando
+
+fn app_load_failure(id: str, inv: Invocation, root: str, error: landofile.Error) -> support.Response
+    needs { std.sys.Fs, std.sys.Env } {
+    if error.tag == "LandofileTypeScriptUnsupportedError" && !inv.trust_project {
+        let issue = std.json.object()
+        issue.push("kind", .Str("typescript"))
+        issue.push("file", .Str(error.file.clone()))
+        issue.push("path", landofile.json_list())
+        issue.push("detail", std.json.Value.parse(r#"["Run this TypeScript Landofile whenever Lando reads the app","  A change to it, or to a file it imports, asks again."]"#) ?? .Null)
+        let message = "This project needs your approval to use your computer."
+        let remedy = "Review the listed items, then run `lando app:trust`, or pass `--trust-project` to a command that asks for approval, such as `lando start`."
+        let data = "{\"_tag\":\"HostApprovalRequiredError\",\"message\":${std.json.encode(message)},\"remediation\":${std.json.encode(remedy)},\"appRoot\":${std.json.encode(root)},\"items\":[${issue.finish().encode()}]}"
+        if inv.format == "json" { return support.Response { text: support.envelope(id, false, data), status: 1 } }
+        return cli_failure(id, inv, cli_report(id, ui.Failure {
+            code: "HostApprovalRequiredError", body: message, remediation: remedy,
+            extra: [ui.Detail { key: "appRoot", value: root.clone() }],
+        }), 1)
+    }
+    if error.tag == "LandofileParseError" && error.file.starts_with("$root/") {
+        let bytes: Option<std.bytes.Bytes> = try std.sys.Fs.read_regular_bounded_nofollow(error.file, 1048576)
+        if bytes is .Some(input) {
+            let exact = parse_failure(id, inv, landofile.utf8_lossy(input.view_of()), config.Diagnostic {
+                tag: error.tag.clone(), file: error.file.clone(), layer: error.layer.clone(), line: error.line,
+                column: error.column, path: error.path.clone(), message: error.message.clone(),
+                remediation: error.remediation.clone(),
+            })
+            if exact.status == 1 { return exact }
+        }
+    }
+    if error.tag == "LandofileValidationError" && !error.path.is_empty() {
+        return app_validation_issue(id, inv, error)
+    }
+    landofile_failure(id, inv, error)
+}
+
+priv fn app_validation_issue(id: str, inv: Invocation, err: landofile.Error) -> support.Response
+    needs { std.sys.Fs, std.sys.Env } {
+    let validate = canonical(inv.command) == "app:config:validate"
+    if validate && err.path.ends_with(".every") {
+        let projected = schedule_issue(err)
+        if projected is .Some(issue) {
+            return cli_failure(id, inv, cli_report(id, ui.Failure {
+                code: "LandofileWriteValidationError", body: "The resulting config failed validation for ${err.file}.",
+                remediation: "Fix the reported issue(s), then retry the write. The file was left unchanged.",
+                structured: ui.StructuredDetails { issues: .Some([issue]) },
+                extra: [ui.Detail { key: "file", value: err.file.clone() }],
+            }), 1)
+        }
+    }
+    let shell = err.remediation.starts_with("Write {{ env.")
+    let issue = std.json.object()
+    let path = std.buf.new<std.json.Value>()
+    for part in landofile.Issue.from_error(err).path {
+        path.push(match part {
+            .Key(name) => .Str(name.clone()),
+            .Index(index) => std.json.Value.from_u64(index),
+        })
+    }
+    let path_value = std.json.Value.List(path)
+    if shell { issue.push("rule", .Str("unsupported-expression")) }
+    issue.push("path", path_value.clone())
+    if !shell { issue.push("kind", .Str(if err.message.starts_with("Expected ") { "type" } else { "value" })) }
+    issue.push("message", .Str(err.message.clone()))
+    if shell { issue.push("suggestion", .Str(err.remediation.clone())) }
+    let source = std.json.object()
+    source.push("file", .Str(err.file.clone()))
+    source.push("layer", .Str(err.layer.clone()))
+    source.push("path", path_value)
+    issue.push("source", source.finish())
+    if !shell && err.line != 0 {
+        let read: Option<std.bytes.Bytes> = try std.sys.Fs.read_regular_bounded_nofollow(err.file, 1048576)
+        let column = err.column
+        if read is .Some(bytes) {
+            let lines = landofile.utf8_lossy(bytes.view_of()).lines()
+            if lines.get_view(err.line - 1) is .Some(line) {
+                column = line.len() - line.trim_start().len() + 1
+            }
+        }
+        issue.push("line", std.json.Value.from_u64(err.line))
+        issue.push("column", std.json.Value.from_u64(column))
+    }
+    let message = if validate { "The resulting config failed validation for ${err.file}." }
+        else if shell { "${err.path}: ${err.message}" } else { "Landofile has invalid values (1 issue)." }
+    let remediation = if validate { "Fix the reported issue(s), then retry the write. The file was left unchanged." } else { err.remediation.clone() }
+    let code = if validate { "LandofileWriteValidationError" } else { "LandofileValidationError" }
+    cli_failure(id, inv, cli_report(id, ui.Failure {
+        code, body: message, remediation,
+        structured: ui.StructuredDetails { issues: .Some([issue.finish()]) },
+        extra: [ui.Detail { key: "file", value: err.file.clone() }],
+    }), 1)
+}
+
+priv fn schedule_issue(err: landofile.Error) -> Option<std.json.Value> needs { std.sys.Fs } {
+    let parts = landofile.Issue.from_error(err).path
+    if parts.len() != 5 { return .None }
+    let .Key(service) = parts[1] else { return .None }
+    let .Index(index) = parts[3] else { return .None }
+    if !view_atom(service) { return .None }
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(err.file, 1048576) else { return .None }
+    let content = landofile.utf8_lossy(bytes.view_of())
+    let doc = config.document()
+    let .Ok(root) = try config.parse(mut doc, err.file, err.layer, content) else { return .None }
+    let .Found(name) = config.select_authored(doc, root, "services.$service.schedule[$index].name") else { return .None }
+    let title = doc.nodes[name].text
+    if !view_atom(title) { return .None }
+    let .Rejected(issue) = config.project_canonical(content, [service.clone(), title.clone()]) else { return .None }
+    (try std.json.Value.parse(issue.json(err.file))).ok()
+}
+
+fn as_load_error(issue: landofile.Issue) -> landofile.Error {
+    landofile.Error { tag: issue.tag.clone(), message: issue.message.clone(),
+        remediation: issue.suggestion.clone(), file: issue.file.clone(), path: landofile.format_path(issue.path),
+        layer: landofile.layer_name(issue.layer), line: issue.line, column: issue.column }
+}
+
+fn reserved_app_failure(id: str, inv: Invocation, slug: str) -> Option<support.Response>
+    needs { std.sys.Fs, std.sys.Env } {
+    let global = slug == "global" || slug.starts_with("global-") && slug.len() == 23 && hex_suffix(slug, 16)
+    let scratch = slug.starts_with("scratch-") && slug.len() > 15 &&
+        slug.byte(slug.len() - 7) == '-' && hex_suffix(slug, 6)
+    if !global && !scratch { return .None }
+    let base = if scratch { slug[..slug.len()-7].clone() } else { slug.clone() }
+    while scratch && base.starts_with("scratch-") { base = base[8..].clone() }
+    let suggested = if scratch && !base.is_empty() && std.text.is_ascii_alpha(base.byte(0)) { base }
+        else { "app-${if base.is_empty() { slug.clone() } else { base }}" }
+    let message = if scratch {
+        "The app name ${std.json.encode(slug)} is reserved. Names like scratch-<name>-<6 hex digits> are used by scratch apps."
+    } else {
+        "The app id ${std.json.encode(slug)} is reserved for the global Lando app and cannot be used as a project name."
+    }
+    .Some(cli_failure(id, inv, cli_report(id, ui.Failure {
+        code: "AppIdReservedError", body: message,
+        remediation: "Rename the project in your Landofile, e.g. name: $suggested.",
+        extra: [ui.Detail { key: "reserved", value: slug.clone() }, ui.Detail { key: "suggested", value: suggested }],
+    }), 1))
+}
+
+priv fn hex_suffix(text: str, size: u64) -> bool {
+    for i in text.len() - size..text.len() {
+        let c = text.byte(i)
+        if !std.text.is_ascii_digit(c) && !(c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}

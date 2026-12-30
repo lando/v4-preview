@@ -1,0 +1,3142 @@
+[
+  {
+    "label": "pin",
+    "args": [
+      "app:config",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo\",\"source\":\"resolved\",\"landofile\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}},\"x-data\":{\"pin\":\"synthetic-never-print-375\",\"pinned\":\"keep-pinned\"}},\"sources\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "pin",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}},\"x-data\":{\"pin\":\"synthetic-never-print-375\",\"pinned\":\"keep-pinned\"}}}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "pin",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo\",\"source\":\"merged\",\"landofile\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}},\"x-data\":{\"pin\":\"synthetic-never-print-375\",\"pinned\":\"keep-pinned\"}}},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "pin",
+    "args": [
+      "app:config:validate",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":true,\"result\":{\"filePath\":\"<ROOT>/app/.lando.yml\",\"subcommand\":\"validate\",\"valid\":true,\"issues\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "pwd",
+    "args": [
+      "app:config",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo\",\"source\":\"resolved\",\"landofile\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}},\"x-data\":{\"pwd\":\"synthetic-never-print-375\",\"pwdless\":\"keep-pwdless\"}},\"sources\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "pwd",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}},\"x-data\":{\"pwd\":\"synthetic-never-print-375\",\"pwdless\":\"keep-pwdless\"}}}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "pwd",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo\",\"source\":\"merged\",\"landofile\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}},\"x-data\":{\"pwd\":\"synthetic-never-print-375\",\"pwdless\":\"keep-pwdless\"}}},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "pwd",
+    "args": [
+      "app:config:validate",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":true,\"result\":{\"filePath\":\"<ROOT>/app/.lando.yml\",\"subcommand\":\"validate\",\"valid\":true,\"issues\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "password",
+    "args": [
+      "app:config",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo\",\"source\":\"resolved\",\"landofile\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}},\"x-data\":{\"password\":\"[redacted]\"}},\"sources\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "password",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}},\"x-data\":{\"password\":\"[redacted]\"}}}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "password",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo\",\"source\":\"merged\",\"landofile\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}},\"x-data\":{\"password\":\"[redacted]\"}}},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "password",
+    "args": [
+      "app:config:validate",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":true,\"result\":{\"filePath\":\"<ROOT>/app/.lando.yml\",\"subcommand\":\"validate\",\"valid\":true,\"issues\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "token",
+    "args": [
+      "app:config",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo\",\"source\":\"resolved\",\"landofile\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}},\"x-data\":{\"token\":\"[redacted]\"}},\"sources\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "token",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}}}},{\"layer\":\"local\",\"file\":\"<ROOT>/app/.lando.local.yml\",\"form\":\"yaml\",\"document\":{\"x-data\":{\"token\":\"[redacted]\"}}}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "token",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo\",\"source\":\"merged\",\"landofile\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}},\"x-data\":{\"token\":\"[redacted]\"}}},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "token",
+    "args": [
+      "app:config:validate",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":true,\"result\":{\"filePath\":\"<ROOT>/app/.lando.yml\",\"subcommand\":\"validate\",\"valid\":true,\"issues\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "environment",
+    "args": [
+      "app:config",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo\",\"source\":\"resolved\",\"landofile\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\",\"environment\":{\"SAMPLE_PASSWORD\":\"[redacted]\"}},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}}},\"sources\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "environment",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":{\"name\":\"demo\",\"services\":{\"web\":{\"environment\":{\"SAMPLE_PASSWORD\":\"[redacted]\"},\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}}}}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "environment",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo\",\"source\":\"merged\",\"landofile\":{\"name\":\"demo\",\"services\":{\"web\":{\"environment\":{\"SAMPLE_PASSWORD\":\"[redacted]\"},\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}}}},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "environment",
+    "args": [
+      "app:config:validate",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":true,\"result\":{\"filePath\":\"<ROOT>/app/.lando.yml\",\"subcommand\":\"validate\",\"valid\":true,\"issues\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "expression",
+    "args": [
+      "app:config",
+      "-j"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":false,\"error\":{\"_tag\":\"LandofileValidationError\",\"message\":\"name: `${DYNAMIC_NAME}` is shell syntax Lando does not expand.\",\"remediation\":\"Write {{ env.DYNAMIC_NAME }} for your host's value, or $${DYNAMIC_NAME} to keep the text as written.\",\"issues\":[{\"rule\":\"unsupported-expression\",\"path\":[\"name\"],\"message\":\"`${DYNAMIC_NAME}` is shell syntax Lando does not expand.\",\"suggestion\":\"Write {{ env.DYNAMIC_NAME }} for your host's value, or $${DYNAMIC_NAME} to keep the text as written.\",\"source\":{\"file\":\"<ROOT>/app/.lando.yml\",\"layer\":\"canonical\",\"path\":[\"name\"]}}],\"file\":\"<ROOT>/app/.lando.yml\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "expression",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":{\"name\":\"${DYNAMIC_NAME}\"}}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "expression",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "-j"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":false,\"error\":{\"_tag\":\"LandofileValidationError\",\"message\":\"name: `${DYNAMIC_NAME}` is shell syntax Lando does not expand.\",\"remediation\":\"Write {{ env.DYNAMIC_NAME }} for your host's value, or $${DYNAMIC_NAME} to keep the text as written.\",\"issues\":[{\"rule\":\"unsupported-expression\",\"path\":[\"name\"],\"message\":\"`${DYNAMIC_NAME}` is shell syntax Lando does not expand.\",\"suggestion\":\"Write {{ env.DYNAMIC_NAME }} for your host's value, or $${DYNAMIC_NAME} to keep the text as written.\",\"source\":{\"file\":\"<ROOT>/app/.lando.yml\",\"layer\":\"canonical\",\"path\":[\"name\"]}}],\"file\":\"<ROOT>/app/.lando.yml\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "expression",
+    "args": [
+      "app:config:validate",
+      "-j"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":false,\"error\":{\"_tag\":\"LandofileWriteValidationError\",\"message\":\"The resulting config failed validation for <ROOT>/app/.lando.yml.\",\"remediation\":\"Fix the reported issue(s), then retry the write. The file was left unchanged.\",\"issues\":[{\"rule\":\"unsupported-expression\",\"path\":[\"name\"],\"message\":\"`${DYNAMIC_NAME}` is shell syntax Lando does not expand.\",\"suggestion\":\"Write {{ env.DYNAMIC_NAME }} for your host's value, or $${DYNAMIC_NAME} to keep the text as written.\",\"source\":{\"file\":\"<ROOT>/app/.lando.yml\",\"layer\":\"canonical\",\"path\":[\"name\"]}}],\"file\":\"<ROOT>/app/.lando.yml\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "layer override",
+    "args": [
+      "app:config",
+      "-j"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":false,\"error\":{\"_tag\":\"HostApprovalRequiredError\",\"message\":\"This project needs your approval to use your computer.\",\"remediation\":\"Review the listed items, then run `lando app:trust`, or pass `--trust-project` to a command that asks for approval, such as `lando start`.\",\"appRoot\":\"<ROOT>/app\",\"items\":[{\"kind\":\"typescript\",\"file\":\"<ROOT>/app/.lando.local.ts\",\"path\":[],\"detail\":[\"Run this TypeScript Landofile whenever Lando reads the app\",\"  A change to it, or to a file it imports, asks again.\"]}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "layer override",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "-j"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":false,\"error\":{\"_tag\":\"HostApprovalRequiredError\",\"message\":\"This project needs your approval to use your computer.\",\"remediation\":\"Review the listed items, then run `lando app:trust`, or pass `--trust-project` to a command that asks for approval, such as `lando start`.\",\"appRoot\":\"<ROOT>/app\",\"items\":[{\"kind\":\"typescript\",\"file\":\"<ROOT>/app/.lando.local.ts\",\"path\":[],\"detail\":[\"Run this TypeScript Landofile whenever Lando reads the app\",\"  A change to it, or to a file it imports, asks again.\"]}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "layer override",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "-j"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":false,\"error\":{\"_tag\":\"HostApprovalRequiredError\",\"message\":\"This project needs your approval to use your computer.\",\"remediation\":\"Review the listed items, then run `lando app:trust`, or pass `--trust-project` to a command that asks for approval, such as `lando start`.\",\"appRoot\":\"<ROOT>/app\",\"items\":[{\"kind\":\"typescript\",\"file\":\"<ROOT>/app/.lando.local.ts\",\"path\":[],\"detail\":[\"Run this TypeScript Landofile whenever Lando reads the app\",\"  A change to it, or to a file it imports, asks again.\"]}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "layer override",
+    "args": [
+      "app:config:validate",
+      "-j"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":false,\"error\":{\"_tag\":\"HostApprovalRequiredError\",\"message\":\"This project needs your approval to use your computer.\",\"remediation\":\"Review the listed items, then run `lando app:trust`, or pass `--trust-project` to a command that asks for approval, such as `lando start`.\",\"appRoot\":\"<ROOT>/app\",\"items\":[{\"kind\":\"typescript\",\"file\":\"<ROOT>/app/.lando.local.ts\",\"path\":[],\"detail\":[\"Run this TypeScript Landofile whenever Lando reads the app\",\"  A change to it, or to a file it imports, asks again.\"]}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "typescript",
+    "args": [
+      "app:config",
+      "-j"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":false,\"error\":{\"_tag\":\"HostApprovalRequiredError\",\"message\":\"This project needs your approval to use your computer.\",\"remediation\":\"Review the listed items, then run `lando app:trust`, or pass `--trust-project` to a command that asks for approval, such as `lando start`.\",\"appRoot\":\"<ROOT>/app\",\"items\":[{\"kind\":\"typescript\",\"file\":\"<ROOT>/app/.lando.ts\",\"path\":[],\"detail\":[\"Run this TypeScript Landofile whenever Lando reads the app\",\"  A change to it, or to a file it imports, asks again.\"]}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "typescript",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "-j"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":false,\"error\":{\"_tag\":\"HostApprovalRequiredError\",\"message\":\"This project needs your approval to use your computer.\",\"remediation\":\"Review the listed items, then run `lando app:trust`, or pass `--trust-project` to a command that asks for approval, such as `lando start`.\",\"appRoot\":\"<ROOT>/app\",\"items\":[{\"kind\":\"typescript\",\"file\":\"<ROOT>/app/.lando.ts\",\"path\":[],\"detail\":[\"Run this TypeScript Landofile whenever Lando reads the app\",\"  A change to it, or to a file it imports, asks again.\"]}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "typescript",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "-j"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":false,\"error\":{\"_tag\":\"HostApprovalRequiredError\",\"message\":\"This project needs your approval to use your computer.\",\"remediation\":\"Review the listed items, then run `lando app:trust`, or pass `--trust-project` to a command that asks for approval, such as `lando start`.\",\"appRoot\":\"<ROOT>/app\",\"items\":[{\"kind\":\"typescript\",\"file\":\"<ROOT>/app/.lando.ts\",\"path\":[],\"detail\":[\"Run this TypeScript Landofile whenever Lando reads the app\",\"  A change to it, or to a file it imports, asks again.\"]}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "typescript",
+    "args": [
+      "app:config:validate",
+      "-j"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":false,\"error\":{\"_tag\":\"HostApprovalRequiredError\",\"message\":\"This project needs your approval to use your computer.\",\"remediation\":\"Review the listed items, then run `lando app:trust`, or pass `--trust-project` to a command that asks for approval, such as `lando start`.\",\"appRoot\":\"<ROOT>/app\",\"items\":[{\"kind\":\"typescript\",\"file\":\"<ROOT>/app/.lando.ts\",\"path\":[],\"detail\":[\"Run this TypeScript Landofile whenever Lando reads the app\",\"  A change to it, or to a file it imports, asks again.\"]}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "includes",
+    "args": [
+      "app:config",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo\",\"source\":\"resolved\",\"landofile\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}},\"x-data\":{\"password\":\"[redacted]\"}},\"sources\":[{\"id\":\"local:extra.yml\",\"sha256\":\"4ceb7ca393cfe33c6fac118076d3fb3aafa1f74d8ea4358a34bb297fab419caa\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "cache",
+        493,
+        null
+      ],
+      [
+        "cache/sources",
+        493,
+        null
+      ],
+      [
+        "cache/sources/.leases",
+        448,
+        null
+      ],
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "includes",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}},\"includes\":[\"./extra.yml\"]}}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "includes",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo\",\"source\":\"merged\",\"landofile\":{\"x-data\":{\"password\":\"[redacted]\"},\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}}}},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "cache",
+        493,
+        null
+      ],
+      [
+        "cache/sources",
+        493,
+        null
+      ],
+      [
+        "cache/sources/.leases",
+        448,
+        null
+      ],
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "includes",
+    "args": [
+      "app:config:validate",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":true,\"result\":{\"filePath\":\"<ROOT>/app/.lando.yml\",\"subcommand\":\"validate\",\"valid\":true,\"issues\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "cache",
+        493,
+        null
+      ],
+      [
+        "cache/sources",
+        493,
+        null
+      ],
+      [
+        "cache/sources/.leases",
+        448,
+        null
+      ],
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "document 0",
+    "args": [
+      "app:config",
+      "-j"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":false,\"error\":{\"_tag\":\"AppIdReservedError\",\"message\":\"The app id \\\"global\\\" is reserved for the global Lando app and cannot be used as a project name.\",\"remediation\":\"Rename the project in your Landofile, e.g. name: app-global.\",\"reserved\":\"global\",\"suggested\":\"app-global\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "document 1",
+    "args": [
+      "app:config",
+      "-j"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":false,\"error\":{\"_tag\":\"AppIdReservedError\",\"message\":\"The app id \\\"global\\\" is reserved for the global Lando app and cannot be used as a project name.\",\"remediation\":\"Rename the project in your Landofile, e.g. name: app-global.\",\"reserved\":\"global\",\"suggested\":\"app-global\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "document 2",
+    "args": [
+      "app:config",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"scratch-app\",\"source\":\"resolved\",\"landofile\":{\"name\":\"scratch-app\"},\"sources\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "document 3",
+    "args": [
+      "app:config",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo\",\"source\":\"resolved\",\"landofile\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"undefined\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}}},\"sources\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "document 4",
+    "args": [
+      "app:config",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo\",\"source\":\"resolved\",\"landofile\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"missing\",\"cmd\":\"echo lint\"}}},\"sources\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "document 5",
+    "args": [
+      "app:config",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo\",\"source\":\"resolved\",\"landofile\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}},\"x-extra\":\"other\"},\"sources\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "document 6",
+    "args": [
+      "app:config",
+      "-j"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":false,\"error\":{\"_tag\":\"LandofileValidationError\",\"message\":\"Landofile has invalid values (1 issue).\",\"remediation\":\"Fix each listed value.\",\"issues\":[{\"path\":[\"services\",\"db\",\"type\"],\"kind\":\"type\",\"message\":\"Expected string\",\"source\":{\"file\":\"<ROOT>/app/.lando.yml\",\"layer\":\"canonical\",\"path\":[\"services\",\"db\",\"type\"]},\"line\":6,\"column\":5}],\"file\":\"<ROOT>/app/.lando.yml\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "invocation 0",
+    "args": [
+      "app:config",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo\",\"source\":\"resolved\",\"landofile\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}}},\"sources\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "invocation 1",
+    "args": [
+      "app:config",
+      "-j",
+      "get",
+      "variants"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"subcommand\":\"get\",\"key\":\"variants\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "invocation 2",
+    "args": [
+      "app:config",
+      "-j",
+      "--trust-project"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo-local\",\"source\":\"resolved\",\"landofile\":{\"name\":\"demo-local\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}}},\"sources\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "invalid schedule",
+    "args": [
+      "app:config:validate",
+      "--format=json"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":false,\"error\":{\"_tag\":\"LandofileWriteValidationError\",\"message\":\"The resulting config failed validation for <ROOT>/app/.lando.yml.\",\"remediation\":\"Fix the reported issue(s), then retry the write. The file was left unchanged.\",\"issues\":[{\"path\":[\"services\",\"web\",\"schedule\",0,\"every\"],\"displayPath\":\"services.web.schedule[name=report].every\",\"kind\":\"value\",\"message\":\"Expected a 5-field cron expression, a named schedule (@hourly, @daily, @weekly, @monthly, @yearly, @annually, @midnight), or @every with seconds or minutes that divide 60, or hours that divide 24, such as \\\"1s\\\", \\\"5m\\\", or \\\"1h\\\".\",\"source\":{\"file\":\"<ROOT>/app/.lando.yml\",\"layer\":\"canonical\",\"path\":[\"services\",\"web\",\"schedule\",0,\"every\"]},\"line\":7,\"column\":9}],\"file\":\"<ROOT>/app/.lando.yml\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "numeric selector 0",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--format=json",
+      "--path",
+      "services.web.environment"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"path\":\"services.web.environment\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":{\"1\":\"one\",\"01\":\"padded\"}}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "numeric selector 1",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--format=json",
+      "--path",
+      "services.web.environment[01]"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"path\":\"services.web.environment[01]\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "numeric selector 2",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--format=json",
+      "--path",
+      "services.web.environment.01"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"path\":\"services.web.environment.01\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":\"padded\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "numeric selector 3",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--format=json",
+      "--path",
+      "services.web.environment[\"APP_ENV\"]"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"path\":\"services.web.environment[\\\"APP_ENV\\\"]\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "numeric selector 4",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--format=json",
+      "--path",
+      "services.web.environment[\"01\"].nested"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"path\":\"services.web.environment[\\\"01\\\"].nested\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "numeric selector 5",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--format=json",
+      "--path",
+      "services.web.environment[\"01234567890123456\"]"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"path\":\"services.web.environment[\\\"01234567890123456\\\"]\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "numeric selector 6",
+    "args": [
+      "app:config",
+      "--path",
+      "services.web.environment[\"01\"]",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo\",\"sources\":[],\"source\":\"resolved\",\"path\":\"services.web.environment[\\\"01\\\"]\",\"value\":\"padded\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "numeric selector 7",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--format=json",
+      "get",
+      "services.web.environment[\"01\"]"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"subcommand\":\"get\",\"key\":\"services.web.environment[\\\"01\\\"]\",\"value\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":\"padded\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "numeric selector 8",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--format=json",
+      "--path",
+      "services.web.environment[\"01\"]",
+      "--trust-project"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"path\":\"services.web.environment[\\\"01\\\"]\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":\"padded\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "numeric selector 9",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--format=json",
+      "--path",
+      "services.web.environment[\"01\"]",
+      "--json=value"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "numeric selector 10",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--format=json",
+      "--path",
+      "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.missing-leaf"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"path\":\"a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.missing-leaf\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "numeric selector 11",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--format=json",
+      "--path",
+      "services.web.environment[\"01\"]"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"path\":\"services.web.environment[\\\"01\\\"]\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":\"padded\"},{\"layer\":\"local\",\"file\":\"<ROOT>/app/.lando.local.yml\",\"form\":\"yaml\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "numeric selector 12",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--format=json",
+      "--path",
+      "services.web.environment[\"01\"]"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"path\":\"services.web.environment[\\\"01\\\"]\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":\"padded\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "numeric selector 13",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--format=json",
+      "--path",
+      "services.web.environment[\"01\"]"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":false,\"error\":{\"_tag\":\"LandofileParseError\",\"message\":\"Duplicate mapping key \\\"01\\\" at line 8, column 7 (first at line 7, column 7).\",\"remediation\":\"Combine the entries under one key or remove the unwanted entry.\",\"duplicateKey\":{\"coordinateSpace\":\"authored\",\"first\":{\"line\":7,\"column\":7},\"repeated\":{\"line\":8,\"column\":7}},\"filePath\":\"<ROOT>/app/.lando.yml\",\"layer\":\"canonical\",\"line\":8,\"column\":7},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "numeric selector 14",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--format=json",
+      "--path",
+      "services.web.environment[\"01\"]"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"path\":\"services.web.environment[\\\"01\\\"]\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":\"${DYNAMIC_NAME}\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "numeric selector 15",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--format=json",
+      "--path",
+      "services.web.environment[\"01\"]"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"path\":\"services.web.environment[\\\"01\\\"]\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "quoted numeric key",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--path",
+      "services.web.environment[\"01\"]",
+      "--format",
+      "json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"path\":\"services.web.environment[\\\"01\\\"]\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":\"padded\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "quoted numeric key",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--path",
+      "services.web.environment[\"01\"]",
+      "--format",
+      "yaml"
+    ],
+    "code": 0,
+    "out": "apiVersion: v4\ncommand: app:config\nok: true\nresult:\n  source: raw\n  path: 'services.web.environment[\"01\"]'\n  layers:\n    - layer: canonical\n      file: <ROOT>/app/.lando.yml\n      form: yaml\n      document: padded\nwarnings: []\ndeprecations: []\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "quoted numeric key",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--path",
+      "services.web.environment[\"01\"]",
+      "--format",
+      "text"
+    ],
+    "code": 0,
+    "out": "canonical\t<ROOT>/app/.lando.yml\t\"padded\"\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "quoted numeric key",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "--path",
+      "services.web.environment[\"01\"]",
+      "--format",
+      "json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"merged\",\"path\":\"services.web.environment[\\\"01\\\"]\",\"value\":\"padded\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "quoted numeric key",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "--path",
+      "services.web.environment[\"01\"]",
+      "--format",
+      "yaml"
+    ],
+    "code": 0,
+    "out": "apiVersion: v4\ncommand: app:config\nok: true\nresult:\n  source: merged\n  path: 'services.web.environment[\"01\"]'\n  value: padded\nwarnings: []\ndeprecations: []\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "quoted numeric key",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "--path",
+      "services.web.environment[\"01\"]",
+      "--format",
+      "text"
+    ],
+    "code": 0,
+    "out": "padded\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "resolved",
+    "args": [
+      "app:config",
+      "--format",
+      "text"
+    ],
+    "code": 0,
+    "out": "app\tdemo-local\nservices\tweb, db\nlayers\t.lando.yml, .lando.local.yml\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "resolved",
+    "args": [
+      "app:config",
+      "--format",
+      "text"
+    ],
+    "code": 0,
+    "out": "app\tsample\nservices\tapi\nlayers\t.lando.yml\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "resolved",
+    "args": [
+      "app:config",
+      "--format",
+      "text"
+    ],
+    "code": 0,
+    "out": "app\texample\nservices\t(none)\nlayers\t.lando.yml\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "resolved",
+    "args": [
+      "app:config",
+      "--format",
+      "json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo-local\",\"source\":\"resolved\",\"landofile\":{\"name\":\"demo-local\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}}},\"sources\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "resolved",
+    "args": [
+      "app:config",
+      "--format",
+      "json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"sample\",\"source\":\"resolved\",\"landofile\":{\"name\":\"sample\",\"services\":{\"api\":{\"type\":\"node:22\"}},\"tooling\":{\"greet\":{\"service\":\"api\",\"cmd\":\"echo hello\"}}},\"sources\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "resolved",
+    "args": [
+      "app:config",
+      "--format",
+      "json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"example\",\"source\":\"resolved\",\"landofile\":{\"name\":\"example\"},\"sources\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "resolved",
+    "args": [
+      "app:config",
+      "--format",
+      "yaml"
+    ],
+    "code": 0,
+    "out": "name: demo-local\nservices:\n  web:\n    type: node:22\n  db:\n    type: postgres\ntooling:\n  lint:\n    service: web\n    cmd: \"echo lint\"\n\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "resolved",
+    "args": [
+      "app:config",
+      "--format",
+      "yaml"
+    ],
+    "code": 0,
+    "out": "name: sample\nservices:\n  api:\n    type: node:22\ntooling:\n  greet:\n    service: api\n    cmd: \"echo hello\"\n\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "resolved",
+    "args": [
+      "app:config",
+      "--format",
+      "yaml"
+    ],
+    "code": 0,
+    "out": "name: example\n\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "selector",
+    "args": [
+      "app:config",
+      "--source=resolved",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo-local\",\"source\":\"resolved\",\"landofile\":{\"name\":\"demo-local\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}}},\"sources\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "selector",
+    "args": [
+      "app:config",
+      "get",
+      "name",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo-local\",\"sources\":[],\"source\":\"resolved\",\"subcommand\":\"get\",\"key\":\"name\",\"value\":\"demo-local\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "selector",
+    "args": [
+      "app:config",
+      "--path",
+      "services.web.type",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo-local\",\"sources\":[],\"source\":\"resolved\",\"path\":\"services.web.type\",\"value\":\"node:22\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "selector",
+    "args": [
+      "app:config",
+      "get",
+      "missing",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo-local\",\"sources\":[],\"source\":\"resolved\",\"subcommand\":\"get\",\"key\":\"missing\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "missing",
+    "args": [
+      "app:config",
+      "--format=json"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":false,\"error\":{\"_tag\":\"LandofileNotFoundError\",\"message\":\"No .lando.yml or .lando.ts found. Searched from <ROOT>/app through <ROOT>; stopped at .lando.stop at <ROOT>.\",\"remediation\":\"Run `lando init` in <ROOT>/app, or move/remove the .lando.stop at <ROOT> to search above it.\",\"cwd\":\"<ROOT>/app\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "malformed",
+    "args": [
+      "app:config",
+      "--format=json"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":false,\"error\":{\"_tag\":\"LandofileParseError\",\"message\":\"Unclosed inline list.\",\"remediation\":\"Close the list on the line it starts on and quote any value that contains #, or write it as an indented block.\",\"filePath\":\"<ROOT>/app/.lando.yml\",\"layer\":\"canonical\",\"line\":1,\"column\":7},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--format",
+      "text"
+    ],
+    "code": 0,
+    "out": "canonical\t<ROOT>/app/.lando.yml\t{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}},\"x-list\":[\"one\",\"two\"]}\nlocal\t<ROOT>/app/.lando.local.yml\t{\"name\":\"demo-local\",\"services\":{\"web\":{\"working_dir\":\"/site\"}}}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--format",
+      "json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}},\"x-list\":[\"one\",\"two\"]}},{\"layer\":\"local\",\"file\":\"<ROOT>/app/.lando.local.yml\",\"form\":\"yaml\",\"document\":{\"name\":\"demo-local\",\"services\":{\"web\":{\"working_dir\":\"/site\"}}}}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--format",
+      "yaml"
+    ],
+    "code": 0,
+    "out": "apiVersion: v4\ncommand: app:config\nok: true\nresult:\n  source: raw\n  layers:\n    - layer: canonical\n      file: <ROOT>/app/.lando.yml\n      form: yaml\n      document:\n        name: demo\n        services:\n          web:\n            type: node:22\n          db:\n            type: postgres\n        tooling:\n          lint:\n            service: web\n            cmd: \"echo lint\"\n        x-list:\n          - one\n          - two\n    - layer: local\n      file: <ROOT>/app/.lando.local.yml\n      form: yaml\n      document:\n        name: demo-local\n        services:\n          web:\n            working_dir: /site\nwarnings: []\ndeprecations: []\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--path",
+      "name",
+      "--format",
+      "text"
+    ],
+    "code": 0,
+    "out": "canonical\t<ROOT>/app/.lando.yml\t\"demo\"\nlocal\t<ROOT>/app/.lando.local.yml\t\"demo-local\"\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--path",
+      "name",
+      "--format",
+      "json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"path\":\"name\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":\"demo\"},{\"layer\":\"local\",\"file\":\"<ROOT>/app/.lando.local.yml\",\"form\":\"yaml\",\"document\":\"demo-local\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--path",
+      "name",
+      "--format",
+      "yaml"
+    ],
+    "code": 0,
+    "out": "apiVersion: v4\ncommand: app:config\nok: true\nresult:\n  source: raw\n  path: name\n  layers:\n    - layer: canonical\n      file: <ROOT>/app/.lando.yml\n      form: yaml\n      document: demo\n    - layer: local\n      file: <ROOT>/app/.lando.local.yml\n      form: yaml\n      document: demo-local\nwarnings: []\ndeprecations: []\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "get",
+      "x-list[1]",
+      "--format",
+      "text"
+    ],
+    "code": 0,
+    "out": "[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":\"two\"},{\"layer\":\"local\",\"file\":\"<ROOT>/app/.lando.local.yml\",\"form\":\"yaml\"}]\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "get",
+      "x-list[1]",
+      "--format",
+      "json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"subcommand\":\"get\",\"key\":\"x-list[1]\",\"value\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":\"two\"},{\"layer\":\"local\",\"file\":\"<ROOT>/app/.lando.local.yml\",\"form\":\"yaml\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "get",
+      "x-list[1]",
+      "--format",
+      "yaml"
+    ],
+    "code": 0,
+    "out": "apiVersion: v4\ncommand: app:config\nok: true\nresult:\n  source: raw\n  subcommand: get\n  key: \"x-list[1]\"\n  value:\n    - layer: canonical\n      file: <ROOT>/app/.lando.yml\n      form: yaml\n      document: two\n    - layer: local\n      file: <ROOT>/app/.lando.local.yml\n      form: yaml\nwarnings: []\ndeprecations: []\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "get",
+      "missing",
+      "--format",
+      "text"
+    ],
+    "code": 0,
+    "out": "",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "get",
+      "missing",
+      "--format",
+      "json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"subcommand\":\"get\",\"key\":\"missing\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "get",
+      "missing",
+      "--format",
+      "yaml"
+    ],
+    "code": 0,
+    "out": "apiVersion: v4\ncommand: app:config\nok: true\nresult:\n  source: raw\n  subcommand: get\n  key: missing\nwarnings: []\ndeprecations: []\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--path",
+      "missing",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"path\":\"missing\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\"},{\"layer\":\"local\",\"file\":\"<ROOT>/app/.lando.local.yml\",\"form\":\"yaml\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--path",
+      "x-list[0]",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"path\":\"x-list[0]\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":\"one\"},{\"layer\":\"local\",\"file\":\"<ROOT>/app/.lando.local.yml\",\"form\":\"yaml\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "get",
+      "services.web.working_dir",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"subcommand\":\"get\",\"key\":\"services.web.working_dir\",\"value\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\"},{\"layer\":\"local\",\"file\":\"<ROOT>/app/.lando.local.yml\",\"form\":\"yaml\",\"document\":\"/site\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--json"
+    ],
+    "code": 0,
+    "out": "[\"subcommand\",\"key\",\"summary\",\"description\",\"default\",\"keys\",\"schema\",\"app\",\"source\",\"landofile\",\"sources\",\"hostEvents\",\"path\",\"layers\",\"value\",\"filePath\",\"dryRun\",\"affectedPaths\",\"changed\",\"effective\",\"merged\",\"valid\",\"issues\"]\n",
+    "err": "",
+    "files": []
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "--json=source,layers"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"raw\",\"layers\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":{\"name\":\"demo\",\"services\":{\"web\":{\"type\":\"node:22\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}},\"x-list\":[\"one\",\"two\"]}},{\"layer\":\"local\",\"file\":\"<ROOT>/app/.lando.local.yml\",\"form\":\"yaml\",\"document\":{\"name\":\"demo-local\",\"services\":{\"web\":{\"working_dir\":\"/site\"}}}}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "raw",
+      "get",
+      "name",
+      "--json=key,value"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"key\":\"name\",\"value\":[{\"layer\":\"canonical\",\"file\":\"<ROOT>/app/.lando.yml\",\"form\":\"yaml\",\"document\":\"demo\"},{\"layer\":\"local\",\"file\":\"<ROOT>/app/.lando.local.yml\",\"form\":\"yaml\",\"document\":\"demo-local\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "--format",
+      "text"
+    ],
+    "code": 0,
+    "out": "app\tdemo-local\nservices\tweb, db\nlayers\t.lando.yml, .lando.local.yml\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "--format",
+      "json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"app\":\"demo-local\",\"source\":\"merged\",\"landofile\":{\"name\":\"demo-local\",\"services\":{\"web\":{\"type\":\"node:22\",\"working_dir\":\"/site\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}},\"x-list\":[\"one\",\"two\"]}},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "--format",
+      "yaml"
+    ],
+    "code": 0,
+    "out": "apiVersion: v4\ncommand: app:config\nok: true\nresult:\n  app: demo-local\n  source: merged\n  landofile:\n    name: demo-local\n    services:\n      web:\n        type: node:22\n        working_dir: /site\n      db:\n        type: postgres\n    tooling:\n      lint:\n        service: web\n        cmd: \"echo lint\"\n    x-list:\n      - one\n      - two\nwarnings: []\ndeprecations: []\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "--path",
+      "name",
+      "--format",
+      "text"
+    ],
+    "code": 0,
+    "out": "demo-local\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "--path",
+      "name",
+      "--format",
+      "json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"merged\",\"path\":\"name\",\"value\":\"demo-local\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "--path",
+      "name",
+      "--format",
+      "yaml"
+    ],
+    "code": 0,
+    "out": "apiVersion: v4\ncommand: app:config\nok: true\nresult:\n  source: merged\n  path: name\n  value: demo-local\nwarnings: []\ndeprecations: []\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "get",
+      "x-list[1]",
+      "--format",
+      "text"
+    ],
+    "code": 0,
+    "out": "two\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "get",
+      "x-list[1]",
+      "--format",
+      "json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"merged\",\"subcommand\":\"get\",\"key\":\"x-list[1]\",\"value\":\"two\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "get",
+      "x-list[1]",
+      "--format",
+      "yaml"
+    ],
+    "code": 0,
+    "out": "apiVersion: v4\ncommand: app:config\nok: true\nresult:\n  source: merged\n  subcommand: get\n  key: \"x-list[1]\"\n  value: two\nwarnings: []\ndeprecations: []\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "get",
+      "missing",
+      "--format",
+      "text"
+    ],
+    "code": 0,
+    "out": "",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "get",
+      "missing",
+      "--format",
+      "json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"merged\",\"subcommand\":\"get\",\"key\":\"missing\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "get",
+      "missing",
+      "--format",
+      "yaml"
+    ],
+    "code": 0,
+    "out": "apiVersion: v4\ncommand: app:config\nok: true\nresult:\n  source: merged\n  subcommand: get\n  key: missing\nwarnings: []\ndeprecations: []\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "--path",
+      "missing",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"merged\",\"path\":\"missing\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "--path",
+      "x-list[0]",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"merged\",\"path\":\"x-list[0]\",\"value\":\"one\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "get",
+      "services.web.working_dir",
+      "-j"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"merged\",\"subcommand\":\"get\",\"key\":\"services.web.working_dir\",\"value\":\"/site\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "--json"
+    ],
+    "code": 0,
+    "out": "[\"subcommand\",\"key\",\"summary\",\"description\",\"default\",\"keys\",\"schema\",\"app\",\"source\",\"landofile\",\"sources\",\"hostEvents\",\"path\",\"layers\",\"value\",\"filePath\",\"dryRun\",\"affectedPaths\",\"changed\",\"effective\",\"merged\",\"valid\",\"issues\"]\n",
+    "err": "",
+    "files": []
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "--json=source,landofile"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"source\":\"merged\",\"landofile\":{\"name\":\"demo-local\",\"services\":{\"web\":{\"type\":\"node:22\",\"working_dir\":\"/site\"},\"db\":{\"type\":\"postgres\"}},\"tooling\":{\"lint\":{\"service\":\"web\",\"cmd\":\"echo lint\"}},\"x-list\":[\"one\",\"two\"]}},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "view",
+    "args": [
+      "app:config",
+      "--source",
+      "merged",
+      "get",
+      "name",
+      "--json=key,value"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"key\":\"name\",\"value\":\"demo-local\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "valid",
+    "args": [
+      "app:config:validate",
+      "--format",
+      "text"
+    ],
+    "code": 0,
+    "out": "<ROOT>/app/.lando.yml: valid.\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "valid",
+    "args": [
+      "app:config:validate",
+      "--format",
+      "json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":true,\"result\":{\"filePath\":\"<ROOT>/app/.lando.yml\",\"subcommand\":\"validate\",\"valid\":true,\"issues\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "valid",
+    "args": [
+      "app:config:validate",
+      "--format",
+      "yaml"
+    ],
+    "code": 0,
+    "out": "apiVersion: v4\ncommand: app:config:validate\nok: true\nresult:\n  filePath: <ROOT>/app/.lando.yml\n  subcommand: validate\n  valid: true\n  issues: []\nwarnings: []\ndeprecations: []\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "schedule",
+    "args": [
+      "app:config:validate",
+      "--format=json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":true,\"result\":{\"filePath\":\"<ROOT>/app/.lando.yml\",\"subcommand\":\"validate\",\"valid\":true,\"issues\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "subcommand",
+    "args": [
+      "app:config",
+      "validate",
+      "--format=json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":true,\"result\":{\"filePath\":\"<ROOT>/app/.lando.yml\",\"subcommand\":\"validate\",\"valid\":true,\"issues\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "syntax",
+    "args": [
+      "app:config:validate",
+      "--format=json"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":false,\"error\":{\"_tag\":\"LandofileParseError\",\"message\":\"Unclosed inline list.\",\"remediation\":\"Close the list on the line it starts on and quote any value that contains #, or write it as an indented block.\",\"filePath\":\"<ROOT>/app/.lando.yml\",\"layer\":\"canonical\",\"line\":1,\"column\":7},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "duplicate",
+    "args": [
+      "app:config:validate",
+      "--format=json"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":false,\"error\":{\"_tag\":\"LandofileParseError\",\"message\":\"Duplicate mapping key \\\"name\\\" at line 2, column 1 (first at line 1, column 1).\",\"remediation\":\"Combine the entries under one key or remove the unwanted entry.\",\"duplicateKey\":{\"coordinateSpace\":\"authored\",\"first\":{\"line\":1,\"column\":1},\"repeated\":{\"line\":2,\"column\":1}},\"filePath\":\"<ROOT>/app/.lando.yml\",\"layer\":\"canonical\",\"line\":2,\"column\":1},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "schema",
+    "args": [
+      "app:config:validate",
+      "--format=json"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":false,\"error\":{\"_tag\":\"LandofileWriteValidationError\",\"message\":\"The resulting config failed validation for <ROOT>/app/.lando.yml.\",\"remediation\":\"Fix the reported issue(s), then retry the write. The file was left unchanged.\",\"issues\":[{\"path\":[\"services\",\"web\",\"type\"],\"kind\":\"type\",\"message\":\"Expected string\",\"source\":{\"file\":\"<ROOT>/app/.lando.yml\",\"layer\":\"canonical\",\"path\":[\"services\",\"web\",\"type\"]},\"line\":4,\"column\":5}],\"file\":\"<ROOT>/app/.lando.yml\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  }
+]
