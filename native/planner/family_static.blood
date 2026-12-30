@@ -51,9 +51,9 @@ fn static_doc_root(config: ServiceConfig) -> str {
     }
 }
 
-fn render_nginx_config(doc_root: str, port: u64) -> str {
+fn render_nginx_config(doc_root: str, port: u64, as_nginx_user: bool) -> str {
     let lines = Vec.new<str>()
-    lines.push("user nginx;")
+    if !as_nginx_user { lines.push("user nginx;") }
     lines.push("worker_processes auto;")
     lines.push("error_log /dev/stderr notice;")
     lines.push("pid /tmp/lando-nginx.pid;")
@@ -96,11 +96,11 @@ fn render_nginx_config(doc_root: str, port: u64) -> str {
     std.text.join(lines, "\n")
 }
 
-fn nginx_launcher_argv(doc_root: str, port: u64) -> Vec<str> {
+fn nginx_launcher_argv(doc_root: str, port: u64, as_nginx_user: bool) -> Vec<str> {
     let script = Vec.new<str>()
     script.push("set -eu")
     script.push("cat > ${NGINX_CONFIG_PATH} <<'LANDO_NGINX_CONF'".clone())
-    script.push(render_nginx_config(doc_root, port))
+    script.push(render_nginx_config(doc_root, port, as_nginx_user))
     script.push("LANDO_NGINX_CONF")
     script.push("if [ -w /run ]; then ln -sf ${NGINX_PID_PATH} ${NGINX_IMAGE_PID_PATH}; fi".clone())
     script.push("exec nginx -c ${NGINX_CONFIG_PATH} -g 'daemon off;'".clone())
@@ -121,9 +121,11 @@ fn apply_static_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     let doc_root = draft.resolved_webroot ?? "/app"
     let image = match draft.config.image.clone() { .Some(value) => value, .None => STATIC_DEFAULT_IMAGE.clone() }
     draft.artifact = .Some(ref_artifact(image))
+    if draft.config.user is .Some(user) { draft.user = .Some(user.clone()) }
+    let as_nginx_user = match draft.user.clone() { .Some(user) => user == "nginx", .None => false }
     let command: plan.CommandSpec = match draft.authored_command.clone() {
         .Some(value) => value,
-        .None => .Argv { value: nginx_launcher_argv(doc_root.clone(), port_number(port)) },
+        .None => .Argv { value: nginx_launcher_argv(doc_root.clone(), port_number(port), as_nginx_user) },
     }
     draft.command = .Some(command)
     add_mount(mut draft, .Inline { value: plan.InlineMountPlan {

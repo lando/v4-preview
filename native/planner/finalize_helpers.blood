@@ -58,7 +58,7 @@ fn resolve_project_user(draft: ServiceDraft) -> ProjectResult {
             }
         }
     }
-    if identity.project_user_name.is_empty() {
+    if draft.custom_image || identity.project_user_name.is_empty() {
         let authored = if authored_user is .Some(user) { " and authored user \"${user}\"" } else { "" }
         return ProjectResult {
             project_user: .None,
@@ -83,6 +83,82 @@ struct HomeResult {
     mount: Option<plan.MountPlan>,
 }
 
+fn pinned_artifact_tag(draft: ServiceDraft) -> Option<str> {
+    let .Some(pair) = lookup_type(builtin_types(), draft.service_type_id.clone()) else {
+        return data_type_default_artifact(draft.service_type_id.clone())
+    }
+    if !pair.0.default_artifact.is_empty() { return .Some(pair.0.default_artifact.clone()) }
+    match pair.1 {
+        .Some(version) => match pair.0.artifacts.lookup(version) {
+            .Some(tag) => .Some(tag.clone()),
+            .None => data_type_default_artifact(draft.service_type_id.clone()),
+        },
+        .None => data_type_default_artifact(draft.service_type_id.clone()),
+    }
+}
+
+fn has_custom_image(config: ServiceConfig, _pinned: Option<str>) -> bool {
+    match config.image.clone() {
+        .Some(image) => !image.is_empty(),
+        .None => false,
+    }
+}
+
+fn type_own_images(draft: ServiceDraft, pinned: Option<str>) -> Vec<str> {
+    match pinned {
+        .Some(tag) => [tag.clone()],
+        .None => {
+            let .Some(pair) = lookup_type(builtin_types(), draft.service_type_id.clone()) else { return [] }
+            let out = Vec.new<str>()
+            for key in pair.0.artifacts.keys_view() {
+                let .Some(value) = pair.0.artifacts.lookup(key.clone()) else { continue }
+                out.push(value.clone())
+            }
+            out
+        },
+    }
+}
+
+fn is_own_repository(image: str, own: Vec<str>) -> bool {
+    let repo = canonical_image_repository(image)
+    for item in own {
+        if canonical_image_repository(item) == repo { return true }
+    }
+    false
+}
+
+fn homes_at_any_tag(identity: ImageIdentity) -> ImageIdentity {
+    let principal = user_principal(identity.default_user.clone())
+    let runs_as_root = principal == "root"
+    let homes = Map.new<str, str>()
+    for key in identity.homes.keys_view() {
+        if identity.prepared_homes.contains(key.clone()) { continue }
+        if !runs_as_root && key == principal { continue }
+        let .Some(path) = identity.homes.lookup(key.clone()) else { continue }
+        homes.insert(key.clone(), path.clone())
+    }
+    ImageIdentity {
+        default_user: if runs_as_root { identity.default_user.clone() } else { "" },
+        homes,
+    }
+}
+
+pub fn apply_custom_image_intent(mut draft: ServiceDraft) {
+    let pinned = pinned_artifact_tag(draft)
+    let custom = has_custom_image(draft.config.clone(), pinned.clone())
+    draft.custom_image = custom
+    if !custom { return }
+    let .Some(image) = draft.config.image.clone() else {
+        draft.image_identity = ImageIdentity {}
+        return
+    }
+    if is_own_repository(image, type_own_images(draft, pinned)) {
+        draft.image_identity = homes_at_any_tag(draft.image_identity.clone())
+    } else {
+        draft.image_identity = ImageIdentity {}
+    }
+}
+
 fn resolve_home(ctx: PlannerContext, draft: ServiceDraft, project_user: Option<plan.ServiceProjectUser>) -> HomeResult {
     if draft.config.home is .Some(.Bool { value: false }) {
         return HomeResult { home: .Disabled { value: plan.ServiceHomePlanDisabled {} }, mount: .None }
@@ -101,14 +177,18 @@ fn resolve_home(ctx: PlannerContext, draft: ServiceDraft, project_user: Option<p
         .None => if identity.default_user.is_empty() { .None } else { .Some(identity.default_user.clone()) },
     }
     if identity.default_user.is_empty() && identity.homes.len() == 0 {
-        if draft.config.image is .Some(_) {
+        let user: Option<str> = match project_user.clone() {
+            .Some(value) => .Some(value.name.clone()),
+            .None => draft.user.clone(),
+        }
+        if draft.custom_image || draft.config.image is .Some(_) {
             return HomeResult {
-                home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .CustomImage, user: .None } },
+                home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .CustomImage, user } },
                 mount: .None,
             }
         }
         return HomeResult {
-            home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .NoIdentity, user: .None } },
+            home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .NoIdentity, user } },
             mount: .None,
         }
     }
@@ -124,6 +204,12 @@ fn resolve_home(ctx: PlannerContext, draft: ServiceDraft, project_user: Option<p
         .None => .None,
     }
     let .Some(pair) = resolved.clone() else {
+        if draft.custom_image {
+            return HomeResult {
+                home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .CustomImage, user: known_user } },
+                mount: .None,
+            }
+        }
         return HomeResult {
             home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .UndeclaredUser, user: known_user } },
             mount: .None,
@@ -281,7 +367,7 @@ fn build_step_value(step: BuildStepSpec) -> std.json.Value {
     json_object(fields)
 }
 
-pub fn authored_build_steps(config: ServiceConfig) -> Vec<BuildStepSpec> {
+pub fn authored_build_steps(config: ServiceConfig, planned_user: Option<str>) -> Vec<BuildStepSpec> {
     let steps = Vec.new<BuildStepSpec>()
     let .Some(.Object { keys, values }) = config.build else { return steps }
     let ks = keys.view_of()
@@ -298,7 +384,7 @@ pub fn authored_build_steps(config: ServiceConfig) -> Vec<BuildStepSpec> {
                             steps.push(BuildStepSpec {
                                 id: "authored-${kind}:${j + 1}".clone(), phase: phase.clone(),
                                 command: .Argv { value: ["sh", "-c", script.clone()] },
-                                user: config.user.clone(),
+                                user: if kind == "artifact" { planned_user.clone() } else { .None },
                                 nested_command: kind == "app",
                             })
                         },

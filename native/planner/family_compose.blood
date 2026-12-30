@@ -2,9 +2,19 @@ namespace planner
 
 fn split_compose_command(text: str) -> Vec<str> {
     let words = Vec.new<str>()
-    for part in text.split(" ") {
-        if !part.is_empty() { words.push(part.clone()) }
+    let cur = ""
+    let quote = 0u8
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if quote == 0 && (c == 32 || c == 9) {
+            if !cur.is_empty() { words.push(cur.clone()); cur = "" }
+            continue
+        }
+        if quote == 0 && (c == 34 || c == 39) { quote = c; continue }
+        if quote != 0 && c == quote { quote = 0u8; continue }
+        cur.push(text[i..i + 1].clone())
     }
+    if !cur.is_empty() { words.push(cur) }
     words
 }
 
