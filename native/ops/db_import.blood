@@ -54,16 +54,16 @@ priv fn import_target(record: plan.AppliedAppPlan, name: Option<str>) -> Databas
                 environment: [("PGDATA", contract.target.clone())], expect: "PG_VERSION",
             }
         },
-        .Mariadb => {
+        .Mariadb | .Mysql => {
             if contract.target != "/var/lib/mysql" {
-                fail import_error("Lando could not verify MariaDB's staged data path.")
+                fail import_error("Lando could not verify the MySQL-compatible database's staged data path.")
             }
-            provider_runtime.DatabaseStageLaunch {
-                command: ["mariadbd", "--datadir=${contract.target}", "--port=$port", "--bind-address=127.0.0.1"],
-                expect: "ibdata1",
-            }
+            let mysql = connection.family == .Mysql
+            let daemon = if mysql { "mysqld" } else { "mariadbd" }
+            let command: Vec<str> = [daemon, "--datadir=${contract.target}", "--port=$port", "--bind-address=127.0.0.1"]
+            if mysql { command.push("--skip-log-bin") }
+            provider_runtime.DatabaseStageLaunch { command, expect: "ibdata1", mysql_socket: mysql }
         },
-        .Mysql => fail .NotPorted { command: DB_IMPORT, feature: "Native MySQL import" },
         .Mongodb => fail .NotPorted { command: DB_IMPORT, feature: "Native MongoDB import" },
         .Mssql => fail .NotPorted { command: DB_IMPORT, feature: "Native SQL Server import" },
     }

@@ -6,10 +6,10 @@ reference=$(realpath "$2")
 name=${3:-sql-import-$(date +%s)-$$}
 [[ $name =~ ^[a-z0-9-]+$ ]]
 family_filter=${LANDO_IMPORT_FAMILY:-pg}
-[[ $family_filter =~ ^(pg|maria)$ ]]
-engine=/tmp/opencode/bl-eng-$name
+[[ $family_filter =~ ^(pg|maria|mysql)$ ]]
+engine=$HOME/.local/opt/bl/e/$name
 socket=$engine/.local/share/lando/runtime/run/podman.sock
-run() { sh /tmp/opencode/bl-env.sh "$engine" "$@"; }
+run() { sh "$HOME/.local/opt/bl/tools/bl-env.sh" "$engine" "$@"; }
 cleanup() {
     if [[ -S $socket ]]; then
         (cd "$engine"; run "$reference" poweroff --format=json >poweroff-native-import-test.json)
@@ -50,6 +50,11 @@ pg() {
 maria() {
     run "$reference" exec --service=db -- sh -ec \
         'MYSQL_PWD=$LANDO_DB_PASSWORD exec mariadb -h 127.0.0.1 -P "$LANDO_DB_PORT" -u "$LANDO_DB_USER" -D "$LANDO_DB_NAME" -N -B -e "$1"' mariadb "$1"
+}
+
+mysql() {
+    run "$reference" exec --service=db -- sh -ec \
+        'MYSQL_PWD=$LANDO_DB_PASSWORD exec mysql -h 127.0.0.1 -P "$LANDO_DB_PORT" -u "$LANDO_DB_USER" -D "$LANDO_DB_NAME" -N -B -e "$1"' mysql "$1"
 }
 
 prove_postgres() (
@@ -125,8 +130,10 @@ prove_server() (
 
 case "$family_filter" in
     pg) prove_postgres ;;
-    maria)
-        prove_server maria mariadb:11.4 \
+    maria|mysql)
+        type=mariadb:11.4
+        if [[ $family_filter == mysql ]]; then type=mysql:8.0; fi
+        prove_server "$family_filter" "$type" \
             'CREATE TABLE proof (id int PRIMARY KEY, word varbinary(16)); INSERT INTO proof VALUES (1,0xE99BAAF09FA7AA),(2,NULL)' \
             "CREATE TABLE proof (id int PRIMARY KEY, word varbinary(16)); INSERT INTO proof VALUES (3,0xFF00)" \
             'SELECT id, HEX(word) FROM proof ORDER BY id' sql
