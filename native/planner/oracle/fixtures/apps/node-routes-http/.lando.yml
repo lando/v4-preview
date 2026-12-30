@@ -1,0 +1,7 @@
+name: node-routes-http
+services:
+  web:
+    type: "node:22"
+    routes:
+      - hostname: api.example.test
+        scheme: http

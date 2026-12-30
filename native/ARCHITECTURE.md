@@ -33,6 +33,8 @@ Name every other difference as a defect or a deliberate decision.
 | `landofile` (from `config`) | Discovery, layers, YAML, expressions, includes, validation, provenance | `Fs` through one loader service |
 | `planner` (from `app`) | Document, host facts, capabilities and config to `AppPlan`. Service types and features | file reads through one service |
 | `engineapi` | HTTP/1.1 over Unix sockets and named pipes: buffered, streamed, upload and upgraded exec | sockets |
+| `fetch` | HTTP(S) egress and verified downloads. Static Mbed TLS 4.1 LTS and llhttp, no host executable | sockets, system trust roots, files |
+| `acquire` | Verified source snapshots, cache entries and leases for build inputs and includes | `fetch`, files, locks |
 | `provider` | Plan lowering, apply, stop, remove, exec, logs, build, pull, ownership. Docker and Podman dialects | `engineapi` |
 | `state` | Lando roots, installation config, atomic versioned stores, locks, app registry, applied plans | `Fs` |
 | `router` | Global app, Traefik configuration, certificate authority and leaves, host proxy | `state`, `provider` |

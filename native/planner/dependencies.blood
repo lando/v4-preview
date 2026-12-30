@@ -1,0 +1,160 @@
+namespace planner
+
+// Authored edges override contributions in place. Last authored value wins.
+fn dependencies(base: Vec<Dependency>, authored: Vec<Dependency>) -> Vec<Dependency> {
+    let result = base.clone()
+    for edge in authored {
+        let found = false
+        for i in 0..result.len() {
+            if result[i].service == edge.service {
+                result[i] = edge.clone()
+                found = true
+            }
+        }
+        if !found { result.push(edge.clone()) }
+    }
+    result
+}
+
+fn dependencyIssue(name: str, message: str, remedy: str) -> Issue {
+    invalid(["services", name.clone(), "depends_on"], message, remedy)
+}
+
+fn validate(services: Vec<PlannedService>, names: Map<str, u64>) fails { Issue } {
+    let hosts = databaseHosts(services)
+    for service in services {
+        let name = service.config.name.clone()
+        let family = service.typeId.split(":")[0].clone()
+        if family == "phpmyadmin" || family == "adminer" {
+            requireDatabase(family, hosts)?
+            if family == "phpmyadmin" {
+                let n = service.dependsOn.len()
+                if n < hosts.mysql.len() { fail unsupported("database dependencies", "Replan phpMyAdmin.") }
+                for i in 0..hosts.mysql.len() {
+                    let edge = service.dependsOn[n - hosts.mysql.len() + i].clone()
+                    if edge.service != hosts.mysql[i] || edge.condition != "service_started" || !edge.required {
+                        fail unsupported("database dependencies", "Replan phpMyAdmin.")
+                    }
+                }
+            }
+        }
+        let settings = service.config.settings.clone() ?? Settings {}
+        if family == "python" && !settings.disableAppMount {
+            fail unsupported("service type", "Resolve generated environment jobs before selecting Python services.")
+        }
+        if family == "varnish" || !settings.backend.is_empty() {
+            let backend = settings.backend.trim()
+            if family != "varnish" && family != "nginx" { fail unsupported("backend", "Use nginx or Varnish.") }
+            let .Some(index) = names.get_view(backend) else {
+                fail unsupported("backend", "Define the backend service before planning.")
+            }
+            let linked = false
+            for edge in service.dependsOn {
+                if edge.service == backend { linked = true }
+            }
+            if !linked {
+                fail dependencyIssue(name, "Missing $family backend dependency.", "Replan the service with its backend.")
+            }
+            if family == "nginx" {
+                let target = services[index].config.settings.clone() ?? Settings {}
+                if !services[index].typeId.starts_with("php:") || target.via != "fpm" {
+                    fail unsupported("backend", "Use nginx with a PHP-FPM backend.")
+                }
+            }
+        }
+        for edge in service.dependsOn {
+            if edge.condition != "service_started" && edge.condition != "service_healthy" && edge.condition != "service_completed_successfully" {
+                fail unsupported("condition", "Supply a normalized service dependency condition.")
+            }
+            let target = edge.service.clone()
+            if !staticName(target) { fail unsupported("depends_on", "Supply a resolved dependency service name.") }
+            if names.get_view(target) is .Some(index) {
+                if edge.condition == "service_healthy" && !services[index].readyProbe {
+                    let remedy = "Configure an enabled readiness probe for service $target, remove readiness: false to inherit its healthcheck, or use condition service_started."
+                    fail dependencyIssue(name, "Service $name depends on service $target with condition service_healthy, but service $target has no enabled readiness probe. $remedy Setting required: false only allows the dependency to be missing or fail; it does not make an unsatisfiable condition valid.", remedy)
+                }
+            } else if edge.required {
+                let remedy = "Add service $target to services or set required: false on this dependency."
+                fail dependencyIssue(name, "Service $name depends on missing service $target with condition ${edge.condition}. $remedy", remedy)
+            }
+        }
+    }
+    // Explicit DFS stack keeps deep user-defined graphs off the call stack.
+    let done = Vec.filled<bool>(services.len(), false)
+    let next = Vec.filled<u64>(services.len(), 0)
+    let active = Vec.filled<bool>(services.len(), false)
+    for root in 0..services.len() {
+        if done[root] { continue }
+        let stack: Vec<u64> = [root]
+        active[root] = true
+        while !stack.is_empty() {
+            let i = stack[stack.len() - 1]
+            if next[i] == services[i].dependsOn.len() {
+                active[i] = false
+                done[i] = true
+                let _ = stack.pop() ?? 0
+                continue
+            }
+            let edge = services[i].dependsOn[next[i]].clone()
+            next[i] += 1
+            if names.get_view(edge.service) is .Some(j) {
+                if done[j] { continue }
+                if active[j] {
+                    let description = ""
+                    for k in stack {
+                        if k == j { description = edge.service.clone() }
+                        if !description.is_empty() {
+                            let step = services[k].dependsOn[next[k] - 1].clone()
+                            description.push(" --[${step.condition}]--> ${step.service}")
+                        }
+                    }
+                    let remedy = "Remove or redirect one dependency edge; required: false does not break a dependency cycle."
+                    fail dependencyIssue(services[i].config.name, "Dependency cycle detected: $description. $remedy", remedy)
+                }
+                active[j] = true
+                stack.push(j)
+            }
+        }
+    }
+}
+
+// The bundled app feature runs after authored dependencies and appends its
+// own edges even when a host was also named in depends_on.
+struct Hosts {
+    mysql: Vec<str>,
+    postgres: bool,
+}
+
+fn databaseHosts(services: Vec<PlannedService>) -> Hosts {
+    let mysql = Vec.new<str>()
+    let postgres = false
+    for s in services {
+        if s.typeId == "mysql" || s.typeId == "mariadb" { mysql.push(s.config.name.clone()) }
+        if s.typeId == "postgres" { postgres = true }
+    }
+    mysql.sort_by { a, b =>
+        let left = a.replace("_", "!")
+        let right = b.replace("_", "!")
+        if left < right { .Less } else if left > right { .Greater } else { .Equal }
+    }
+    Hosts { mysql, postgres }
+}
+
+fn requireDatabase(family: str, hosts: Hosts) fails { Issue } {
+    if family == "adminer" && hosts.mysql.is_empty() && !hosts.postgres {
+        fail invalid(["appFeatures"], "Adminer found no browsable database in this app.",
+            "Add a postgres, mysql, or mariadb service, or declare sqlite.path on an app service.")
+    }
+    if family == "phpmyadmin" && hosts.mysql.is_empty() {
+        fail invalid(["appFeatures"], "App feature service-lando.phpmyadmin.wire found no mysql/mariadb siblings and no hosts: override",
+            "Add a mysql or mariadb service, or author hosts: on the phpmyadmin service.")
+    }
+}
+
+fn wireDatabases(mut services: Vec<PlannedService>) {
+    let hosts = databaseHosts(services)
+    for i in 0..services.len() {
+        if services[i].typeId.split(":")[0] != "phpmyadmin" { continue }
+        for host in hosts.mysql { services[i].dependsOn.push(Dependency { service: host.clone() }) }
+    }
+}

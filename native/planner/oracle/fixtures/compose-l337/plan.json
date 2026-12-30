@@ -1,0 +1,167 @@
+{
+ "ok": true,
+ "document": {
+  "name": "compose-l337",
+  "services": {
+   "sidecar": {
+    "type": "compose",
+    "image": "busybox:1.37",
+    "command": "sleep infinity"
+   }
+  }
+ },
+ "plan": {
+  "valueModel": 1,
+  "id": "compose-l337",
+  "name": "compose-l337",
+  "slug": "compose-l337",
+  "root": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/compose-l337",
+  "identity": {
+   "appRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/compose-l337",
+   "dataRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/home/.local/share/lando",
+   "ownerKey": "0bf220e605837375f41408e2c4cf6a7638675313f8367138a99ec09f6c41dc9f",
+   "repoGroupKey": "2b23aefba04ffcc73e984a19240eefad5242f71590116cbc68b27969e80c5a28",
+   "dataName": "compose-l337"
+  },
+  "provider": "lando",
+  "services": {
+   "sidecar": {
+    "name": "sidecar",
+    "type": "compose",
+    "serviceTypeId": "compose",
+    "provider": "lando",
+    "artifact": {
+     "kind": "ref",
+     "ref": "busybox:1.37"
+    },
+    "command": [
+     "sleep",
+     "infinity"
+    ],
+    "environment": {
+     "GIT_CONFIG_COUNT": "1",
+     "GIT_CONFIG_KEY_0": "safe.directory",
+     "GIT_CONFIG_VALUE_0": "/app",
+     "LANDO_HOST_IP": "host.lando.internal"
+    },
+    "processUser": {
+     "source": "image"
+    },
+    "projectUserExplanation": {
+     "state": "unresolved",
+     "explicit": false,
+     "detail": "No non-root project user could be resolved for this service type."
+    },
+    "home": {
+     "state": "unknown",
+     "reason": "custom-image"
+    },
+    "mounts": [
+     {
+      "type": "bind",
+      "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/compose-l337",
+      "target": "/app",
+      "readOnly": false,
+      "realization": "passthrough",
+      "role": "app",
+      "excludes": [],
+      "includes": [],
+      "origin": "service",
+      "relativeTo": "app"
+     }
+    ],
+    "endpoints": [],
+    "routes": [],
+    "dependsOn": [],
+    "scanner": {
+     "enabled": true,
+     "path": "/",
+     "okCodes": [],
+     "retries": 2,
+     "timeoutMs": 20000
+    },
+    "hostAliases": [
+     {
+      "hostname": "host.lando.internal",
+      "ip": "host-gateway"
+     }
+    ],
+    "metadata": {
+     "resolvedAt": "2026-12-30T09:13:33.342Z",
+     "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/compose-l337/.lando.yml",
+     "runtime": 4
+    },
+    "extensions": {
+     "@lando/core/service-features": {
+      "featureIds": [
+       "service-lando.compose",
+       "lando.app-mount"
+      ],
+      "dataTrees": [],
+      "buildSteps": []
+     }
+    }
+   }
+  },
+  "primaryService": "sidecar",
+  "routes": [],
+  "networking": {
+   "perAppBridge": {
+    "name": "lando-compose-l337",
+    "driver": "bridge"
+   },
+   "sharedNetworkMembership": {
+    "name": "lando_bridge_e0a18689b238174d",
+    "aliases": {
+     "sidecar": [
+      "sidecar.compose-l337.internal"
+     ]
+    }
+   }
+  },
+  "stores": [],
+  "fileSync": [],
+  "fileSyncPolicy": {
+   "reason": "native-provider",
+   "services": {
+    "sidecar": {
+     "mode": "ordinary",
+     "reason": "native-provider"
+    }
+   }
+  },
+  "metadata": {
+   "resolvedAt": "2026-12-30T09:13:33.342Z",
+   "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/compose-l337/.lando.yml",
+   "runtime": 4
+  },
+  "extensions": {
+   "@lando/core/ssh-agent": {
+    "mode": "sidecar"
+   },
+   "@lando/core/gpg-agent": {
+    "forward": false
+   },
+   "@lando/core/effective-tooling": {
+    "version": 2,
+    "tasks": {},
+    "internalNames": [],
+    "connectionClients": {},
+    "launcherServices": {
+     "sidecar": {
+      "serviceTypeId": "compose"
+     }
+    },
+    "provenance": {}
+   },
+   "@lando/core/invocation-authority": {
+    "sites": [],
+    "environmentSites": []
+   }
+  },
+  "router": {
+   "enabled": true
+  },
+  "events": {}
+ }
+}

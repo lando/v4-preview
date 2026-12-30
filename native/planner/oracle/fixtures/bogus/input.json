@@ -1,0 +1,33 @@
+{
+ "document": {
+  "name": "bogus",
+  "services": {
+   "web": {
+    "type": "node:22",
+    "projectUser": false,
+    "port": 3000,
+    "mounts": [
+     {
+      "type": "tmpfs",
+      "target": "/scratch"
+     }
+    ],
+    "scanner": false
+   }
+  }
+ },
+ "host": {
+  "os": "linux",
+  "user": "aaron",
+  "uid": "1000",
+  "gid": "1000",
+  "home": "/home/aaron"
+ },
+ "appRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/bogus",
+ "repoGroupKey": "2b23aefba04ffcc73e984a19240eefad5242f71590116cbc68b27969e80c5a28",
+ "dataRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/home/.local/share/lando",
+ "dataName": "bogus",
+ "resolvedAt": "2026-12-30T09:25:18.300Z",
+ "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/bogus/.lando.yml",
+ "files": {}
+}

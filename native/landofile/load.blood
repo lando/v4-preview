@@ -32,41 +32,35 @@ priv fn utf8_seq(lead: u8) -> u64 {
     else { 0 }
 }
 
-priv fn utf8_cont(b: u8) -> bool { b >= 128 && b < 192 }
+/// Continuation byte `at` of a sequence. The second byte also rules out
+/// overlong forms, surrogates and values past U+10FFFF.
+priv fn utf8_cont(lead: u8, at: u64, b: u8) -> bool {
+    if at == 1 {
+        if lead == 224 { return b >= 160 && b < 192 }
+        if lead == 237 { return b >= 128 && b < 160 }
+        if lead == 240 { return b >= 144 && b < 192 }
+        if lead == 244 { return b >= 128 && b < 144 }
+    }
+    b >= 128 && b < 192
+}
 
+/// WHATWG decoding: one U+FFFD for each longest valid prefix of a broken sequence.
 pub fn utf8_lossy(bytes: Vec<u8>) -> str {
     let out = std.text.Builder.new()
     let i = 0u64
     while i < bytes.len() {
-        let b = bytes[i]
-        let n = utf8_seq(b)
-        if n == 1 {
-            out.push_byte(b)
-            i += 1
-            continue
-        }
-        if n == 0 || i + n > bytes.len() {
+        let n = utf8_seq(bytes[i])
+        let k = 1u64
+        while k < n && i + k < bytes.len() && utf8_cont(bytes[i], k, bytes[i + k]) { k += 1 }
+        if k == n && n > 0 {
+            match try std.bytes.to_str(bytes[i..i + n]) {
+                .Ok(text) => out.push_str(text),
+                .Err(_) => out.push_str("\u{fffd}"),
+            }
+        } else {
             out.push_str("\u{fffd}")
-            i += 1
-            continue
         }
-        let ok = true
-        for j in 1..n {
-            if !utf8_cont(bytes[i+j]) { ok = false }
-        }
-        if !ok {
-            out.push_str("\u{fffd}")
-            i += 1
-            continue
-        }
-        let slice = bytes[i..i+n]
-        let .Ok(text) = try std.bytes.to_str(slice) else {
-            out.push_str("\u{fffd}")
-            i += 1
-            continue
-        }
-        out.push_str(text)
-        i += n
+        i += k
     }
     out.finish()
 }

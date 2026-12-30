@@ -1,0 +1,5 @@
+name: node22-basic
+services:
+  web:
+    type: "node:22"
+    port: 4100

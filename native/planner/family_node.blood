@@ -1,0 +1,196 @@
+namespace planner
+
+const NODE_DEFAULT_PORT: u64 = 3000
+const NODE_STOCK_PATH: str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+const NODE_CACHE_TARGET: str = "/var/lib/lando/node-cache"
+const NODE_CACHE_KEY: str = "node-packages"
+const NODE_PRELOAD_TARGET: str = "/usr/local/lib/lando/node-package-cache.cjs"
+const NODE_PRELOAD_OPTION: str = "--require=/usr/local/lib/lando/node-package-cache.cjs"
+const NODE_VITE_ENV: str = "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS"
+const NODE_DEFAULT_COMMAND: str = "process.on(\"SIGTERM\",()=>process.exit(0));process.on(\"SIGINT\",()=>process.exit(0));setInterval(()=>{},2147483647);"
+
+fn node_selected_version(reference: str) -> Option<str> {
+    if reference == "node" { return .None }
+    if !reference.starts_with("node:") { return .None }
+    let version = reference["node:".len()..].clone()
+    if version == "lts" { return .Some("26") }
+    if version == "22" || version == "24" || version == "26" { return .Some(version) }
+    .None
+}
+
+fn node_artifact(version: str) -> str {
+    "node:${version}"
+}
+
+fn apply_node_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
+    let .Some(version) = node_selected_version(draft.plan_type.clone()) else { return }
+    let stock_artifact = node_artifact(version)
+    let image = draft.config.image.clone()
+    let effective = match image.clone() { .Some(value) => value, .None => stock_artifact }
+    draft.artifact = .Some(ref_artifact(effective))
+    let stock = image.is_none() || image == .Some(stock_artifact)
+    let target = draft.app_mount_target ?? "/app"
+    let has_authored_path = draft.config.environment.contains("PATH")
+    if stock && !app_mount_disabled_for_node(draft.config.clone()) && !has_authored_path && !target.contains(":") {
+        env_text(mut draft, "PATH", "${NODE_STOCK_PATH}:${target}/node_modules/.bin")
+    }
+    let keep_alive = if draft.authored_command is .Some(command) {
+        draft.command = .Some(command.clone())
+        false
+    } else {
+        draft.command = .Some(.Argv { value: ["node", "-e", NODE_DEFAULT_COMMAND.clone()] })
+        if draft.authored_entrypoint is .None {
+            draft.entrypoint = .Some(.Argv { value: [] })
+        }
+        true
+    }
+    if draft.authored_entrypoint is .Some(entrypoint) { draft.entrypoint = .Some(entrypoint.clone()) }
+    let .Some(port) = draft.planned_port else { return }
+    env_text(mut draft, "PORT", "${port_number(port)}")
+    draft.route_hostname_env_keys.push(NODE_VITE_ENV.clone())
+    draft.listener_authority = .Some(.Application { value: plan.ListenerAuthorityApplication {
+        daemon: "Node.js", port,
+        keep_alive: if keep_alive { .Some(.Yes) } else { .None },
+        variables: ["PORT"],
+    } })
+    let authored_user: Option<str> = match draft.config.user { .Some(value) => .Some(value.clone()), .None => .None }
+    if authored_user is .Some(user) { draft.user = .Some(user.clone()) }
+    add_endpoint(mut draft, EndpointSpec { protocol: "http", port, name: draft.name.clone(), primary: true })
+}
+
+fn app_mount_disabled_for_node(config: ServiceConfig) -> bool {
+    if config.app_mount is .Some(.Bool { value: false }) { return true }
+    false
+}
+
+fn apply_node_package_cache_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
+    add_store(mut draft, StoreSpec {
+        name: cache_store_name(NODE_CACHE_KEY), target: NODE_CACHE_TARGET.clone(),
+        scope: .Global, kind: .Cache, key: .Some(NODE_CACHE_KEY.clone()),
+        origin: .Service,
+        initialization: .Some(.EachWriter { value: plan.VolumeRootInitializationEachWriter {} }),
+    })
+    add_data_tree(mut draft, DataTreeSpec { target: NODE_CACHE_TARGET.clone(), owner: "each-writer" })
+    add_mount(mut draft, .Inline { value: plan.InlineMountPlan {
+        target: NODE_PRELOAD_TARGET.clone(), content: node_cache_preload(),
+        mode: 292, origin: .Some(.Service),
+    } })
+    let existing: Option<str> = match draft.config.environment.lookup("NODE_OPTIONS") {
+        .Some(.Str { value }) => .Some(value.clone()),
+        _ => .None,
+    }
+    if existing is .Some(value) {
+        if !value.is_empty() {
+            env_text(mut draft, "NODE_OPTIONS", "${NODE_PRELOAD_OPTION} ${value}")
+        } else {
+            env_text(mut draft, "NODE_OPTIONS", NODE_PRELOAD_OPTION.clone())
+        }
+    } else {
+        env_text(mut draft, "NODE_OPTIONS", NODE_PRELOAD_OPTION.clone())
+    }
+}
+
+fn node_files_provenance(ctx: PlannerContext, stock: bool) -> std.json.Value {
+    if !stock { return json_array([]) }
+    let pkg = ctx.files.lookup("package.json")
+    let yarn = ctx.files.lookup(".yarnrc.yml")
+    let pkg_entry = match pkg {
+        .Some(fact) => if fact.present {
+            json_object([("path", json_str("package.json")), ("present", json_bool(true)), ("sha256", json_str(fact.sha256.clone()))])
+        } else {
+            json_object([("path", json_str("package.json")), ("present", json_bool(false))])
+        },
+        .None => json_object([("path", json_str("package.json")), ("present", json_bool(false))]),
+    }
+    let yarn_entry = match yarn {
+        .Some(fact) => if fact.present {
+            json_object([("path", json_str(".yarnrc.yml")), ("present", json_bool(true)), ("sha256", json_str(fact.sha256.clone()))])
+        } else {
+            json_object([("path", json_str(".yarnrc.yml")), ("present", json_bool(false))])
+        },
+        .None => json_object([("path", json_str(".yarnrc.yml")), ("present", json_bool(false))]),
+    }
+    json_array([pkg_entry, yarn_entry])
+}
+
+fn node_local_launcher() -> LauncherSpec {
+    LauncherSpec { name: ":node-local", argv: ["npm", "exec", "--no", "--"] }
+}
+
+fn node_install_run_launcher() -> LauncherSpec {
+    LauncherSpec { name: ":node-install-run", argv: [
+        "sh", "-c",
+        "npm install --no-audit --no-fund || exit $$?\nscript=$$1\nshift\nexec npm run \"$$script\" -- \"$$@\"",
+        "node-install-run",
+    ] }
+}
+
+fn node_tooling_tasks(service: str) -> Vec<ToolingTaskSpec> {
+    let tasks = Vec.new<ToolingTaskSpec>()
+    for command in ["npm", "npx"] {
+        tasks.push(ToolingTaskSpec {
+            name: command.clone(), cmd: [command.clone()],
+            description: "Run ${command} inside the ${service} service.",
+            wrapper: true, when_stopped: .Some("park"),
+        })
+    }
+    tasks
+}
+
+fn node_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let reference = service_reference(draft.config.clone())
+    let .Some(version) = node_selected_version(reference.clone()) else {
+        return .Err(Issue {
+            tag: "Unsupported", path: ["services", draft.name.clone(), "type"],
+            message: "Unsupported Node service type ${reference}.".clone(),
+            remediation: "Use a supported Node service type: node:22, node:24, node:26 or node:lts.",
+        })
+    }
+    draft.plan_type = reference.clone()
+    draft.service_type_id = reference.clone()
+    draft.base = "lando"
+    let raw = draft.config.port ?? NODE_DEFAULT_PORT
+    let port = match require_port(draft.name.clone(), raw.to_i64()) {
+        .Ok(value) => value,
+        .Err(issue) => return .Err(issue),
+    }
+    draft.planned_port = .Some(port)
+    draft.app_mount_target = .Some("/app")
+    draft.app_mount_read_only = .Some(false)
+    draft.app_mount_excludes = ["node_modules"]
+    let homes = Map.new<str, str>()
+    homes.insert("root", "/root")
+    homes.insert("node", "/home/node")
+    draft.image_identity = ImageIdentity { default_user: "root", homes }
+    let stock = match draft.config.image.clone() {
+        .None => true,
+        .Some(value) => value == node_artifact(version),
+    }
+    add_launcher(mut draft, node_local_launcher())
+    if stock {
+        add_launcher(mut draft, node_install_run_launcher())
+    }
+    prepare_authored_process(port_number(port), mut draft)
+    draft.features.push(feature_spec("service-lando.node", 600, apply_node_feature))
+    if stock && draft.config.package_cache != .Some(false) {
+        draft.features.push(feature_spec("service-lando.node-package-cache", 750, apply_node_package_cache_feature))
+    }
+    if stock {
+        for task in node_tooling_tasks(draft.name.clone()) { add_tooling_task(mut draft, task) }
+    }
+    let provenance_fields = Vec.new<(str, std.json.Value)>()
+    provenance_fields.push(("artifact", json_str(node_artifact(version))))
+    provenance_fields.push(("files", node_files_provenance(ctx, stock)))
+    if stock { provenance_fields.push(("packageManager", json_null())) }
+    let provenance = Map.new<str, std.json.Value>()
+    provenance.insert("node", json_object(provenance_fields))
+    draft.provenance = .Some(provenance)
+    let _ = ctx
+    .Ok(())
+}
+
+fn node_claims() -> Vec<str> { ["packageCache"] }
+
+pub fn node_family() -> Family {
+    Family { id: "node", types: node_types, claims: node_claims, resolve: node_family_resolve }
+}

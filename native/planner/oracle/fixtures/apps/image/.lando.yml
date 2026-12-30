@@ -1,0 +1,8 @@
+name: image
+services:
+  web:
+    type: lando
+    image: nginx:1.27
+    port: 80
+    volumes:
+      - ./html:/usr/share/nginx/html:ro

@@ -1,0 +1,243 @@
+namespace fetch
+
+priv fn clean(text: str, spaces: bool) -> bool {
+    let i = 0u64
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == 127 || (b <= 32 && !(spaces && (b == ' ' || b == '\t'))) { return false }
+        i += 1
+    }
+    true
+}
+
+priv fn validate(url: std.url.Url) fails { Failure } {
+    if (url.scheme != "https" && url.scheme != "http") || url.host.is_empty() ||
+        !url.userinfo.is_empty() || !clean(url.text, false) || url.text.contains("\\") ||
+        url.port is .Some(0) { fail .InvalidRequest }
+}
+
+priv fn validate_headers(headers: Vec<Header>) fails { Failure } {
+    for h in headers {
+        if h.name.is_empty() || !clean(h.value, true) { fail .InvalidRequest }
+        let i = 0u64
+        while i < h.name.len() {
+            let c = h.name.byte(i)
+            if !std.text.is_ascii_alpha(c) && !std.text.is_ascii_digit(c) &&
+                !(c is '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '-' | '.' | '^' | '_' | '`' | '|' | '~') {
+                fail .InvalidRequest
+            }
+            i += 1
+        }
+        let name = std.text.ascii_lower_str(h.name)
+        if name is "host" | "transfer-encoding" | "content-length" | "connection" | "upgrade" | "trailer" {
+            fail .InvalidRequest
+        }
+    }
+}
+
+priv fn port_of(url: std.url.Url) -> u16 {
+    url.port ?? if url.scheme == "https" { 443u16 } else { 80u16 }
+}
+
+priv fn authority(url: std.url.Url, explicit: bool) -> str {
+    let host = unbracket(url.host)
+    let name = if host.contains(":") { "[$host]" } else { host }
+    let port = port_of(url)
+    if explicit || port != (if url.scheme == "https" { 443u16 } else { 80u16 }) { "$name:$port" } else { name }
+}
+
+priv fn proxy_auth(proxy: std.url.Url) -> str fails { Failure } {
+    if proxy.userinfo.is_empty() { return "" }
+    let auth = ""
+    std.url.decode_component(proxy.userinfo, mut auth) ?? fail .InvalidProxy
+    if !clean(auth, true) { fail .InvalidProxy }
+    "Proxy-Authorization: Basic ${std.enc.base64_str(auth, .Standard)}\r\n"
+}
+
+priv struct Hop {
+    url: std.url.Url
+    previous: Option<Locality> = .None
+    credentials: bool = true
+    post: bool
+}
+
+priv fn request_head(request: Request, hop: Hop, proxy: Option<std.url.Url>) -> str fails { Failure } {
+    let url = hop.url
+    let host = authority(url, false)
+    let method = if hop.post { "POST" } else { "GET" }
+    let path = if url.path.is_empty() { "/" } else { url.path.clone() }
+    let query = match url.query { .Some(q) => "?$q", .None => "" }
+    let target = if proxy is .Some(_) && url.scheme == "http" { "http://$host$path$query" } else { "$path$query" }
+    if !clean(target, false) || !clean(host, false) || !path.starts_with("/") { fail .InvalidRequest }
+    let head = "$method $target HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n"
+    if proxy is .Some(p) && url.scheme == "http" { head.push(proxy_auth(p)?) }
+    let encoding = false
+    for h in request.headers {
+        let name = std.text.ascii_lower_str(h.name)
+        if name == "proxy-authorization" { continue }
+        if !hop.credentials && (name is "authorization" | "cookie" | "cookie2") { continue }
+        if !hop.post && request.method is .Post(_) &&
+            (name is "content-type" | "content-encoding" | "content-language" | "content-location") { continue }
+        if name == "accept-encoding" { encoding = true }
+        head.push("${h.name}: ${h.value}\r\n")
+    }
+    if !encoding { head.push("Accept-Encoding: gzip, zstd\r\n") }
+    if hop.post && request.method is .Post(bytes) { head.push("Content-Length: ${bytes.len()}\r\n") }
+    head.push("\r\n")
+    head
+}
+
+priv fn connect_tunnel(mut w: Wire, url: std.url.Url, proxy: std.url.Url)
+    needs { std.sys.Net, std.sys.Poll, Bridge, http1.Native } fails { Failure } {
+    let host = authority(url, true)
+    let auth = proxy_auth(proxy)?
+    send_bytes(mut w, "CONNECT $host HTTP/1.1\r\nHost: $host\r\n$auth\r\n")?
+    let p = http1.Native.open(1) ?? fail .Protocol
+    defer http1.Native.free(p)
+    let buf = std.bytes.Bytes.new()
+    let body = std.bytes.Bytes.zeroed(BLOCK)
+    while http1.Native.done(p) == 0 {
+        read_bytes(mut w, mut buf)?
+        if http1.Native.feed(p, buf.view_of(), mut body.slice_mut(0, BLOCK)) < 0 { fail .ProxyTunnelRefused }
+    }
+    let status = http1.Native.status(p)
+    if status == 407 { fail .ProxyAuthentication }
+    if status < 200 || status >= 300 { fail .ProxyTunnelRefused }
+}
+
+priv fn dial_any(addresses: Vec<std.sys.SocketAddr>, control: Control, total: u64, headers: u64)
+    -> Wire needs { std.sys.Net, std.sys.Poll, Bridge } fails { Failure } {
+    let last = Failure.HostNotFound
+    for addr in addresses {
+        if std.perf.now_ns() >= headers { fail .Timeout }
+        match try dial(addr, control, total, headers) {
+            .Ok(wire) => return wire,
+            .Err(e) => {
+                if e is .Timeout | .Cancelled | .InvalidRequest { fail e }
+                last = e
+            },
+        }
+    }
+    fail last
+}
+
+priv fn next_hop(hop: Hop, locality: Locality, status: u16, location: str) -> Hop fails { Failure } {
+    if !clean(location, false) { fail .RedirectForbidden }
+    let url = std.url.resolve(hop.url.text, location) ?? fail .RedirectForbidden
+    validate(url) ?? fail .RedirectForbidden
+    if hop.url.scheme == "https" && url.scheme != "https" { fail .Downgrade }
+    let same = hop.url.scheme == url.scheme && port_of(hop.url) == port_of(url) &&
+        std.text.ascii_lower_str(hop.url.host) == std.text.ascii_lower_str(url.host)
+    Hop { url, previous: .Some(locality), credentials: hop.credentials && same,
+        post: hop.post && !(status is 301 | 302 | 303) }
+}
+
+priv fn read_response(mut w: Wire, hop: Hop, locality: Locality, redirect: Redirect,
+    sink: (Response, [u8]) -> Option<Failure>) -> Option<Hop>
+    needs { std.sys.Net, std.sys.Poll, Bridge, http1.Native } fails { Failure } {
+    let parser = http1.Native.open(0) ?? fail .Protocol
+    defer http1.Native.free(parser)
+    let input = std.bytes.Bytes.new()
+    let body = std.bytes.Bytes.zeroed(BLOCK)
+    let response = Response { status: 0, headers: [] }
+    let decoder = Decoder.Identity
+    while http1.Native.done(parser) == 0 {
+        read_bytes(mut w, mut input)?
+        let n = http1.Native.feed(parser, input.view_of(), mut body.slice_mut(0, BLOCK))
+        if n < 0 { fail .Protocol }
+        let status = http1.Native.status(parser)
+        if status == 0 { continue }
+        if response.status == 0 {
+            response.status = status
+            let fields = http1.headers(parser) ?? fail .Protocol
+            let location: Option<str> = .None
+            let encoding = ""
+            for field in fields {
+                if field.name == "location" {
+                    if location is .Some(_) { fail .Protocol }
+                    location = .Some(field.value.clone())
+                }
+                if field.name == "content-encoding" {
+                    if !encoding.is_empty() { fail .Encoding }
+                    encoding = std.text.ascii_lower_str(field.value)
+                }
+                response.headers.push(Header { name: field.name.clone(), value: field.value.clone() })
+            }
+            if (status is 301 | 302 | 303 | 307 | 308) && location is .Some(target) {
+                if redirect == .Error { fail .RedirectForbidden }
+                if redirect == .Follow { return .Some(next_hop(hop, locality, status, target)?) }
+            }
+            if sink(response, "") is .Some(e) { fail e }
+            if !(status is 204 | 304) { decoder = decoding(encoding)? }
+        }
+        if n > 0 { decode(mut decoder, body.view_range(0, n.to_u64()), response, sink)? }
+        w.deadline = until(w.idle_ms, w.total)
+    }
+    decode(mut decoder, "", response, sink)?
+    .None
+}
+
+priv fn exchange(request: Request, hop: Hop, total: u64,
+    sink: (Response, [u8]) -> Option<Failure>) -> Option<Hop>
+    needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots }
+    fails { Failure } {
+    let headers = until(request.control.headers_ms, total)
+    let host = std.text.ascii_lower_str(unbracket(hop.url.host))
+    let port = port_of(hop.url)
+    let secure = hop.url.scheme == "https"
+    let proxy = proxy_for(request.trust, host, port, secure)?
+    let head = request_head(request, hop, proxy)?
+    let locality = lexical(host)
+    let mirror = false
+    for entry in request.trust.allow_private_hosts {
+        if normalized(host) == normalized(entry) { mirror = true }
+    }
+    if hop.previous is .Some(previous) { locality = allowed(previous, locality, mirror)? }
+    let addresses = match proxy {
+        .Some(p) => resolve(unbracket(p.host), port_of(p))?,
+        .None => {
+            let direct = resolve(host, port)?
+            if hop.previous is .Some(previous) {
+                let target = Locality.Public
+                for addr in direct {
+                    target = stricter(target, allowed(previous, classify(addr.ip()), mirror)?)
+                }
+                locality = target
+            }
+            direct
+        },
+    }
+    let w = dial_any(addresses, request.control, total, headers)?
+    defer close_wire(move w)
+    if secure {
+        if proxy is .Some(p) { connect_tunnel(mut w, hop.url, p)? }
+        start_tls(mut w, host, request.trust)?
+    }
+    send_bytes(mut w, head)?
+    if hop.post && request.method is .Post(bytes) { send_bytes(mut w, bytes)? }
+    read_response(mut w, hop, locality, request.redirect, sink)?
+}
+
+priv fn transfer(request: Request, total: u64, sink: (Response, [u8]) -> Option<Failure>)
+    needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots }
+    fails { Failure } {
+    let url = std.url.parse(request.url) ?? fail .InvalidRequest
+    validate(url)?
+    validate_headers(request.headers)?
+    let hop = Hop { url, post: request.method is .Post(_) }
+    let redirects = 0u64
+    loop {
+        let .Some(next) = exchange(request, hop, total, sink)? else { return }
+        if redirects == 20 { fail .RedirectLoop }
+        hop = next
+        redirects += 1
+    }
+}
+
+// The first callback carries the final headers and no bytes. A successful
+// return, not an empty chunk, proves the response was complete.
+pub fn stream(request: Request, sink: (Response, [u8]) -> Option<Failure>)
+    needs { Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots }
+    fails { Failure } {
+    transfer(request, until(request.control.deadline_ms, std.u64.MAX), sink)?
+}
