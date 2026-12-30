@@ -320,7 +320,7 @@ pub fn install_global(input: PlanRequestInput) -> std.Result<InstallResult, Glob
             return .Err(err)
         },
     }
-    let doc = document_with_identity(loaded, "lando", resolved.direct_excluded.clone())
+    let doc = document_with_identity(loaded, resolved.direct_excluded.clone())
     let services = services_from_document(doc.clone())
     let unavailable = Map.new<str, bool>()
     for id in resolved.direct_excluded.view_of() {

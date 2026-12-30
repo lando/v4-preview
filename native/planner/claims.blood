@@ -15,9 +15,7 @@ fn core_service_fields(reference: str) -> Vec<str> {
     for knob in compose_knobs() { fields.push(knob.clone()) }
     for field in compose_fields() { fields.push(field.clone()) }
     let base = match family_for(reference) { .Some(family) => family.base, .None => "lando" }
-    if base == "lando" {
-        fields.push("tls")
-    }
+    if base == "lando" || reference == "compose" { fields.push("tls") }
     fields
 }
 
@@ -218,6 +216,7 @@ pub fn validate_claims(raw: std.json.Value, document: Document) -> std.Result<()
                 } else if field == "schedule" {
                     match check_jobs(fvs[k], path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
                 } else if field == "tls" {
+                    if raw_ref == "compose" { check_object_keys(fvs[k], path, ["ca"])? }
                     if lang_tls_has_unsupported(fvs[k], [name.clone(), field]) is .Some(_) { return .Err(unsupported_setting(path)) }
                 } else if field == "projectUser" {
                     match fvs[k] { .Bool { .. } => {}, _ => return .Err(unsupported_setting(path)) }

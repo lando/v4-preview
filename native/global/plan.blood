@@ -220,9 +220,9 @@ fn services_from_document(document: std.json.Value) -> Map<str, std.json.Value> 
     services
 }
 
-fn document_with_identity(document: std.json.Value, provider: str, excluded: Vec<str>) -> std.json.Value {
-    let doc = landofile.object_put(document, "name", .Str { value: "global" })
-    let doc = landofile.object_put(doc, "provider", .Str { value: provider.clone() })
+// Placement picks the global app's provider, so an authored one never counts.
+fn document_with_identity(document: std.json.Value, excluded: Vec<str>) -> std.json.Value {
+    let doc = landofile.object_put(landofile.object_remove(document, "provider"), "name", .Str { value: "global" })
     let services = services_from_document(doc.clone())
     let filtered = Map.new<str, std.json.Value>()
     for id in services.keys_view() {
@@ -264,7 +264,7 @@ pub fn build_global_plan(input: PlanRequestInput) -> std.Result<GlobalPlanData, 
         .Ok(value) => value,
         .Err(err) => return .Err(err),
     }
-    let doc = document_with_identity(loaded.document.clone(), "lando", resolved.direct_excluded.clone())
+    let doc = document_with_identity(loaded.document.clone(), resolved.direct_excluded.clone())
     let services = services_from_document(doc.clone())
     let unavailable = Map.new<str, bool>()
     for id in resolved.direct_excluded.view_of() {
