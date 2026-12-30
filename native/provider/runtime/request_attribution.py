@@ -22,6 +22,7 @@ class Attribution(NamedTuple):
     remaining_reference: int
     remaining_native: int
     remaining_routes: dict[str, int]
+    order_only: bool = False
 
 
 def resource(request: Request) -> list[str]:
@@ -132,6 +133,11 @@ class PhaseAttribution:
                     volumes.pop(path[1], None)
                 if method in WRITE_METHODS:
                     kept[side].append(request)
+        def unordered(row: Request) -> tuple[str, Json, tuple[str, ...]]:
+            # Symbols restart per request, so the raw path and container keep which resource it names.
+            body = decoded_body(row, {})
+            return row["path"], body.get("Container") if isinstance(body, dict) else None, normalize([row], dynamic, Symbols()).lines
+
         addressed: list[tuple[str, ...]] = []
         known = self._created[0] & self._created[1]
         for side, rows in enumerate(kept):
@@ -164,7 +170,11 @@ class PhaseAttribution:
                             if path[1] not in ("create", "pull", "prune"):
                                 path[1] = "{target}"
                         routes[f"{side}: {request['method']} /{'/'.join(path)}"] += 1
-        return Attribution(same_by_id, removed, ref_remaining, native_remaining, dict(routes))
+        order_only = bool(ref_remaining or native_remaining) and not routes["network address differs"] and (
+            Counter(unordered(self._canonical_address(row, known)) for row in kept[0])
+            == Counter(unordered(self._canonical_address(row, known)) for row in kept[1])
+        )
+        return Attribution(same_by_id, removed, ref_remaining, native_remaining, dict(+routes), order_only)
 
 
 def report(run: Path) -> None:

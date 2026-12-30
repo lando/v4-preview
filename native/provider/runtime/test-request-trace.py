@@ -124,6 +124,20 @@ def attributes_safeguards_without_hiding_other_changes() -> None:
         0, 0, 1, 0, {"reference: POST /volumes/create": 1},
     )
 
+    other = {**post("/v1.43/containers/create", {}), "query": "name=db"}
+    stops = [post(f"/v1.43/containers/{sha256(name).hexdigest()}/stop", None) for name in (b"/web", b"/db")]
+    phases = PhaseAttribution()
+    assert not phases.compare([create, other], [create, other], {}).order_only
+    assert phases.compare(stops, stops[::-1], {}).order_only
+    assert not phases.compare(stops, [stops[1], stops[1]], {}).order_only
+    assert not phases.compare(stops, stops[:1], {}).order_only
+    symbols, swapped = Symbols(), Symbols()
+    normalize([create, other], {}, symbols)
+    normalize([other, create], {}, swapped)
+    assert normalize(stops, {}, symbols) == normalize(stops, {}, swapped) != normalize(stops[::-1], {}, swapped)
+    changed = {**post("/v1.43/containers/create", {"Image": "other"}), "query": "name=db"}
+    assert not phases.compare([create, other], [changed, create], {}).order_only
+
 
 def main() -> None:
     one = "e4000000-0000-4000-8000-000000000001"
