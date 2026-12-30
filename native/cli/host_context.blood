@@ -1,0 +1,159 @@
+namespace lando
+
+// Host-owned observations carry loan-local identities. Numeric handles are
+// meaningful only inside the adapter that owns the root and endpoint.
+@derive(Copy, Eq)
+enum ProviderSource { Flag, Landofile, Env, Config, Default }
+
+@derive(Eq)
+struct HostSelection {
+    provider: str
+    source: ProviderSource
+}
+
+@derive(Copy, Eq)
+struct HostRoot {
+    loan: u64
+    device: u64
+    inode: u64
+}
+
+@derive(Eq)
+enum ObservedProvider {
+    Unknown,
+    Absent,
+    LoadFailed,
+    ReadEndpoint(u64),
+}
+
+@derive(Eq)
+struct HostObservation {
+    root: HostRoot
+    selection: HostSelection
+    registry_provider: str
+    registry: ObservedProvider
+}
+
+enum HostRefusal { Changed, Unavailable, Expired }
+
+struct HostReadContext {
+    priv observation: HostObservation
+    priv start_ms: u64
+    priv deadline_ms: u64
+}
+
+// Both samples must come from the same adapter and live root loan. The adapter
+// resolves all selection inputs before probing the registry for that winner.
+fn bind_host_read(before: HostObservation, current: HostObservation,
+    start_ms: u64, now_ms: u64, budget_ms: u64) -> HostReadContext fails { HostRefusal } {
+    if before != current { fail .Changed }
+    if current.selection.provider != current.registry_provider { fail .Unavailable }
+    if current.root.loan == 0 || current.root.inode == 0 { fail .Unavailable }
+    if !(current.registry is .Absent) {
+        // Initial transport scope is Docker read-only. A handle denotes an
+        // already admitted endpoint, never a URI or environment fallback.
+        let .ReadEndpoint(handle) = current.registry else { fail .Unavailable }
+        if current.selection.provider != "docker" || handle == 0 { fail .Unavailable }
+    }
+    if current.selection.provider.is_empty() || current.selection.provider.len() > 128 {
+        fail .Unavailable
+    }
+    if budget_ms == 0 || budget_ms > 5000 || start_ms > 18446744073709551615u64 - budget_ms {
+        fail .Expired
+    }
+    let deadline_ms = start_ms + budget_ms
+    if now_ms < start_ms || now_ms >= deadline_ms { fail .Expired }
+    HostReadContext { observation: current.clone(), start_ms, deadline_ms }
+}
+
+// Revalidate before the read and before committing its result. The transport
+// must enforce this same deadline during I/O, independently of these checks.
+fn host_read_remaining(context: HostReadContext, current: HostObservation,
+    now_ms: u64) -> u64 fails { HostRefusal } {
+    if context.observation != current { fail .Changed }
+    if now_ms < context.start_ms || now_ms >= context.deadline_ms { fail .Expired }
+    context.deadline_ms - now_ms
+}
+
+// Installed only by the root host at a reviewed operation boundary.
+service HostInvocation {
+    fn observe() -> HostObservation fails { HostRefusal };
+    fn monotonic_ms() -> u64 fails { HostRefusal };
+}
+
+fn begin_host_read() -> HostReadContext needs { HostInvocation } fails { HostRefusal } {
+    let start_ms = HostInvocation.monotonic_ms()?
+    let before = HostInvocation.observe()?
+    let current = HostInvocation.observe()?
+    bind_host_read(before, current, start_ms, HostInvocation.monotonic_ms()?, 5000)?
+}
+
+fn recheck_host_read(context: HostReadContext) -> u64 needs { HostInvocation } fails { HostRefusal } {
+    let current = HostInvocation.observe()?
+    host_read_remaining(context, current, HostInvocation.monotonic_ms()?)?
+}
+
+priv fn host_fixture() -> HostObservation {
+    HostObservation {
+        root: HostRoot { loan: 1, device: 2, inode: 3 },
+        selection: HostSelection { provider: "docker", source: .Flag },
+        registry_provider: "docker",
+        registry: .ReadEndpoint(4),
+    }
+}
+
+test "host read binds one root, provider source, endpoint and deadline" {
+    let first = host_fixture()
+    let context = bind_host_read(first, first, 100, 101, 5000)?
+    assert host_read_remaining(context, first, 5099)? == 1
+    assert (try host_read_remaining(context, first, 5100)) is .Err(.Expired)
+    let changed = host_fixture()
+    changed.root.inode = 5
+    assert (try host_read_remaining(context, changed, 101)) is .Err(.Changed)
+    changed.root = first.root
+    changed.selection.source = .Env
+    assert (try host_read_remaining(context, changed, 101)) is .Err(.Changed)
+    changed.selection = first.selection.clone()
+    changed.registry = .ReadEndpoint(5)
+    assert (try host_read_remaining(context, changed, 101)) is .Err(.Changed)
+}
+
+test "host read refuses unknown registries and invalid clocks without inferring absence" {
+    let sample = host_fixture()
+    for state in [ObservedProvider.Unknown, ObservedProvider.LoadFailed, ObservedProvider.ReadEndpoint(0)] {
+        sample.registry = state
+        assert (try bind_host_read(sample, sample, 100, 100, 20)) is .Err(.Unavailable)
+    }
+    sample.registry = .Absent
+    let absent = bind_host_read(sample, sample, 100, 100, 20)?
+    assert host_read_remaining(absent, sample, 101)? == 19
+    assert (try bind_host_read(sample, sample, 100, 99, 20)) is .Err(.Expired)
+    assert (try bind_host_read(sample, sample, 100, 100, 5001)) is .Err(.Expired)
+    assert (try bind_host_read(sample, sample, 18446744073709551615u64, 100, 20)) is .Err(.Expired)
+    sample.root.loan = 0
+    assert (try bind_host_read(sample, sample, 100, 100, 20)) is .Err(.Unavailable)
+}
+
+layer SyntheticHost(changed: bool, count: std.sync.Atomic<u64>): HostInvocation {
+    fn observe() -> HostObservation fails { HostRefusal } {
+        let observation = host_fixture()
+        let index = count.fetch_add(1, .Relaxed)
+        if changed && index >= 2 { observation.registry_provider = "lando" }
+        observation
+    }
+    fn monotonic_ms() -> u64 fails { HostRefusal } { 100 }
+}
+
+priv fn exercise_host_read(count: std.sync.Atomic<u64>) fails { HostRefusal } {
+    provide { SyntheticHost(true, count) } {
+        let context = begin_host_read()?
+        assert (try recheck_host_read(context)) is .Err(.Changed)
+    }
+}
+
+test "host read uses adapter-owned evidence and refuses registry replacement" {
+    exercise_host_read(std.sync.Atomic.new(0u64))?
+    let mismatched = host_fixture()
+    mismatched.registry_provider = "lando"
+    assert (try bind_host_read(mismatched, mismatched, 100, 100, 20)) is .Err(.Unavailable)
+}
