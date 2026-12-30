@@ -1,3 +1,4 @@
+import type { GitWorktreePin } from "@lando/git/worktree-pin";
 import type { StartAppError } from "@lando/sdk/app";
 import type {
   StateStoreError,
@@ -16,15 +17,7 @@ import type {
 import type { Effect, Scope } from "effect";
 import type { WorkspaceIntent, WorkspaceScope } from "./intent.ts";
 import type { ReplayedOwnerFailure, WorkspaceOwnerError } from "./owner-failure.ts";
-import type {
-  Activation,
-  CheckoutPin,
-  JournalEntry,
-  RepositoryPin,
-  TargetJournal,
-  TargetWorkspace,
-  WorkspaceStep,
-} from "./state.ts";
+import type { Activation, JournalEntry, TargetJournal, TargetWorkspace, WorkspaceStep } from "./state.ts";
 
 export type WorkspaceOrigin =
   | { readonly origin: "native"; readonly surface: "cli" | "mcp"; readonly repositoryRoot?: string }
@@ -79,7 +72,7 @@ export type RemovalGuard =
   | { readonly _tag: "Absent" };
 export type CompletedStep =
   | { readonly step: "stop" | "destroy" | "prune" }
-  | { readonly step: "checkout"; readonly checkout: CheckoutPin }
+  | { readonly step: "checkout"; readonly checkout: GitWorktreePin }
   | { readonly step: "activate"; readonly activation: Activation & { readonly routes?: readonly string[] } };
 export type StopEvidence =
   | { readonly outcome: "unknown" | "not-applied" }
@@ -116,15 +109,15 @@ export type WorkspaceUseAuthorization = {
 };
 
 export interface WorkspaceGitCapability {
-  readonly repository: (canonicalRoot: string) => Result<RepositoryPin>;
+  readonly repository: (canonicalRoot: string) => Result<GitWorktreePin>;
   /**
    * Verifies the pinned repository. Refuses a shallow clone as `incomplete-history`, because `checkout`
    * would refuse it after the upload. On present objects also checks the commit tree for app plugins.
    */
-  readonly probeSource: (repository: RepositoryPin, commit: string) => Result<SourceProbe>;
+  readonly probeSource: (repository: GitWorktreePin, commit: string) => Result<SourceProbe>;
   /** Verifies object, ref, size, digest and app-plugin policy in quarantine; never writes the offered repo. */
   readonly quarantine: (input: {
-    readonly repository: RepositoryPin;
+    readonly repository: GitWorktreePin;
     readonly intent: Extract<WorkspaceIntent, { method: "create" }>;
     readonly transfer: TransferRequest;
     readonly manifest: BundleManifest;
@@ -219,7 +212,7 @@ export type WorkspaceTargetCapabilities = {
   readonly lifecycle?: WorkspaceLifecycleCapability;
   readonly sampleHeadroom?: Effect.Effect<Headroom, WorkspaceControllerError>;
   /** Only required for create with a named sandbox. */
-  readonly resolveAgent?: (repository: RepositoryPin, sandbox: string) => Result<void>;
+  readonly resolveAgent?: (repository: GitWorktreePin, sandbox: string) => Result<void>;
 };
 
 export type ScopeAccess = {

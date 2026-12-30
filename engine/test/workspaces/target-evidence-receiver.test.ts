@@ -12,7 +12,7 @@ import type {
 import { type WorkspaceIntent, intentDigest } from "../../src/workspaces/intent.ts";
 import type { TargetWorkspace, WorkspaceStep } from "../../src/workspaces/state.ts";
 import { makeWorkspaceTarget } from "../../src/workspaces/target.ts";
-import { fixture } from "./target-fixture.ts";
+import { fixture, worktreePin } from "./target-fixture.ts";
 
 type CreateStep = "checkout" | "activate";
 
@@ -26,17 +26,10 @@ class CreateOwner {
     private readonly interrupted?: CreateStep,
   ) {}
 
-  private completion({ entry, workspace }: StepCommand<WorkspaceStep>): CompletedStep | undefined {
+  private completion({ entry }: StepCommand<WorkspaceStep>): CompletedStep | undefined {
     switch (entry.step) {
       case "checkout":
-        return {
-          step: entry.step,
-          checkout: {
-            root: join(this.root, "tree"),
-            directoryIdentity: workspace.id,
-            gitIdentity: workspace.id,
-          },
-        };
+        return { step: entry.step, checkout: worktreePin(join(this.root, "tree")) };
       case "activate":
         return {
           step: entry.step,

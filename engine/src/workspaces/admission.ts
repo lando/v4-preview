@@ -1,3 +1,4 @@
+import type { GitWorktreePin } from "@lando/git/worktree-pin";
 import type { WorkspaceReceipt } from "@lando/sdk/schema";
 import type { Headroom, ScopeAccess, WorkspaceOrigin } from "./capabilities.ts";
 import { capacity, requestedClaim } from "./capacity.ts";
@@ -13,7 +14,6 @@ import {
   workspaceIn,
 } from "./selectors.ts";
 import type {
-  RepositoryPin,
   TargetFailure,
   TargetJournal,
   TargetOffer,
@@ -22,7 +22,7 @@ import type {
   TargetWorkspace,
 } from "./state.ts";
 
-export type CreatePreparation = { readonly repository: RepositoryPin } & (
+export type CreatePreparation = { readonly repository: GitWorktreePin } & (
   | { readonly source: "recorded" | "present" }
   | { readonly source: "quarantined"; readonly quarantine: { readonly path: string } }
 );

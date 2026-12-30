@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { GitWorktreePin } from "@lando/git/worktree-pin";
 import { resolveLandoRoots } from "@lando/paths";
 import { layerAt } from "@lando/state-store";
 import { Effect, Layer, type Scope } from "effect";
@@ -24,6 +25,18 @@ import { makeWorkspaceTarget } from "../../src/workspaces/target.ts";
 
 const GiB = 1024 ** 3;
 export const commit = "a".repeat(40);
+export const worktreePin = (root: string, inode = "1"): GitWorktreePin => {
+  const gitDir = join(root, ".git");
+  const identity = { inode, birthtime: "1" };
+  return {
+    root,
+    gitDir,
+    commonDir: gitDir,
+    rootIdentity: identity,
+    gitDirIdentity: identity,
+    commonDirIdentity: identity,
+  };
+};
 export const fixture = (
   settings: {
     readonly before?: (
@@ -58,10 +71,7 @@ export const fixture = (
     );
     const roots = resolveLandoRoots({ userDataRoot: root });
     const storeContext = yield* Layer.build(layerAt(roots));
-    const repository = {
-      root: join(root, "repo"),
-      directoryIdentity: "main",
-    };
+    const repository = worktreePin(join(root, "repo"));
     const running = new Set<string>();
     const effects = new Map<string, CompletedStep>();
     const checkouts = new Set<string>();
@@ -78,14 +88,7 @@ export const fixture = (
           case "checkout":
             if (checkouts.has(id)) return yield* Effect.die(new Error("The checkout already exists."));
             checkouts.add(id);
-            completed = {
-              step,
-              checkout: {
-                root: join(root, `tree-${id}`),
-                directoryIdentity: id,
-                gitIdentity: id,
-              },
-            };
+            completed = { step, checkout: worktreePin(join(root, `tree-${id}`)) };
             break;
           case "activate":
             running.add(id);

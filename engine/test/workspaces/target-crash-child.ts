@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { WorkspaceTargetCapabilities } from "@lando/engine/workspaces/capabilities";
 import { WorkspaceIntent, intentDigest } from "@lando/engine/workspaces/intent";
@@ -6,6 +6,7 @@ import { makeWorkspaceTarget } from "@lando/engine/workspaces/target";
 import { resolveLandoRoots } from "@lando/paths";
 import { layerAt } from "@lando/state-store";
 import { Effect, Schema } from "effect";
+import { worktreePin } from "./target-fixture.ts";
 
 export const git = (cwd: string, ...args: string[]) => {
   const result = Bun.spawnSync(["git", "-c", "core.hooksPath=/dev/null", ...args], {
@@ -32,7 +33,7 @@ if (import.meta.main) {
   const capabilities: WorkspaceTargetCapabilities = {
     sampleHeadroom: Effect.succeed({ detectedCpus: 8, detectedMemoryBytes: 32 * 1024 ** 3 }),
     git: {
-      repository: () => Effect.succeed({ root: repo, directoryIdentity: "main" }),
+      repository: () => Effect.succeed(worktreePin(repo)),
       probeSource: () => Effect.succeed({ objects: "present" }),
       head: () => Effect.sync(() => git(directory, "rev-parse", "HEAD")),
       quarantine: unexpected,
@@ -44,14 +45,7 @@ if (import.meta.main) {
             case "checkout":
               git(root, "clone", "-q", "--no-local", repo, directory);
               git(directory, "switch", "-qc", workspace.name, workspace.commit);
-              return {
-                step: entry.step,
-                checkout: {
-                  root: directory,
-                  directoryIdentity: String(statSync(directory).ino),
-                  gitIdentity: String(statSync(join(directory, ".git")).ino),
-                },
-              };
+              return { step: entry.step, checkout: worktreePin(directory) };
             case "activate":
               appendFileSync(activations, `${workspace.id}:${workspace.generation}\n`);
               writeFileSync(ready, entry.token, { flag: "wx" });
