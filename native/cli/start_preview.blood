@@ -9,6 +9,7 @@ priv struct StartExposure {
     outside: str = "",
     mount: str = "",
     read_only: bool = false,
+    sibling_identity: Option<std.sys.Stat> = .None,
 }
 
 fn start_preview_invocation(args: Vec<str>) -> bool {
@@ -45,27 +46,68 @@ priv fn start_preview_absent(path: str, parent: str) -> bool needs { CompletionS
     CompletionSymbols.directory(path, 1) == 1
 }
 
-priv fn start_preview_roots(parent: str) -> bool needs { CompletionSymbols, std.sys.Env } {
-    if CompletionSymbols.directory(parent, 0) != 1 { return false }
-    let seen = Set.new<str>()
+@derive(Eq)
+priv struct StartBoundary {
+    parent: std.sys.Stat,
+    root: std.sys.Stat,
+    marker: std.sys.Stat,
+    isolated: Vec<str>,
+}
+
+priv fn start_preview_boundary(location: StartLocation) -> Option<StartBoundary> needs { CompletionSymbols, std.sys.Env, std.sys.Fs } {
+    let parent = location.parent
+    let root = location.root
+    let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return .None }
+    if root != cwd || CompletionSymbols.directory(parent, 0) != 1 ||
+        CompletionSymbols.directory(root, 0) != 1 { return .None }
+    let .Ok(above) = try std.sys.Fs.lstat(parent) else { return .None }
+    let .Ok(app) = try std.sys.Fs.lstat(root) else { return .None }
+    let .Ok(marker) = try std.sys.Fs.lstat("$parent/.lando.stop") else { return .None }
+    if !(above.kind is .Dir) || !(app.kind is .Dir) || !(marker.kind is .File) ||
+        marker.nlink != 1 || above.inode == 0 || app.inode == 0 || marker.inode == 0 { return .None }
+    let isolated: Vec<str> = []
     for name in ["LANDO_USER_CACHE_ROOT", "LANDO_USER_DATA_ROOT", "LANDO_USER_CONF_ROOT", "LANDO_SYSTEM_PLUGIN_ROOT"] {
-        let .Ok(.Some(path)) = try std.sys.Env.var_strict(name) else { return false }
-        if !start_preview_absent(path, parent) || !seen.insert(path) { return false }
+        let .Ok(.Some(path)) = try std.sys.Env.var_strict(name) else { return .None }
+        if !start_preview_absent(path, parent) || isolated.contains(path) { return .None }
+        isolated.push(path)
     }
-    true
+    .Some(StartBoundary { parent: above, root: app, marker, isolated })
 }
 
-// Use unavailable-runtime semantics solely for an explicitly selected
-// Podman profile whose configured endpoint is confirmed absent. No provider
-// probing, environment-value resolution, or applied-state inference.
-priv fn start_preview_offline(parent: str) -> bool needs { CompletionSymbols, std.sys.Env } {
-    let .Ok(.Some(provider)) = try std.sys.Env.var_strict("LANDO_PROVIDER") else { return false }
-    if provider != "podman" { return false }
-    let .Ok(.Some(socket)) = try std.sys.Env.var_strict("LANDO_TEST_PODMAN_SOCKET") else { return false }
-    start_preview_absent(socket, parent)
+@derive(Eq)
+priv struct StartOffline {
+    runtime: str,
+    runtime_identity: std.sys.Stat,
+    podman_identity: std.sys.Stat,
 }
 
-priv fn start_preview_capture(root: str) -> Option<str> needs { CompletionSymbols, std.sys.Fs } {
+// Resolve the actual default Linux Podman endpoint only when higher-priority
+// process overrides are absent. Refusals never require this observation.
+priv fn start_preview_offline(names: Vec<str>) -> Option<StartOffline> needs { CompletionSymbols, std.sys.Env, std.sys.Fs } {
+    for key in ["LANDO_TEST_PODMAN_SOCKET", "LANDO_TEST_DOCKER_SOCKET", "DOCKER_HOST",
+        "DOCKER_CONTEXT", "CONTAINER_HOST", "CONTAINER_CONNECTION"] {
+        if names.contains(key) { return .None }
+    }
+    let .Ok(.Some(provider)) = try std.sys.Env.var_strict("LANDO_PROVIDER") else { return .None }
+    if provider != "podman" || !names.contains("XDG_RUNTIME_DIR") { return .None }
+    let .Ok(.Some(runtime)) = try std.sys.Env.var_strict("XDG_RUNTIME_DIR") else { return .None }
+    if runtime == "/" || runtime.len() > 1024 || !runtime.starts_with("/") ||
+        !view_path(runtime) || runtime != std.path.normalize(runtime) ||
+        CompletionSymbols.directory(runtime, 0) != 1 { return .None }
+    let podman = "$runtime/podman"
+    if CompletionSymbols.directory(podman, 0) != 1 { return .None }
+    let .Ok(runtime_identity) = try std.sys.Fs.lstat(runtime) else { return .None }
+    let .Ok(podman_identity) = try std.sys.Fs.lstat(podman) else { return .None }
+    if !(runtime_identity.kind is .Dir) || !(podman_identity.kind is .Dir) ||
+        runtime_identity.mode % 4096 != 448 || runtime_identity.inode == 0 ||
+        podman_identity.inode == 0 || !start_preview_absent("$podman/podman.sock", podman) { return .None }
+    .Some(StartOffline { runtime, runtime_identity, podman_identity })
+}
+
+@derive(Eq)
+priv struct StartSource { identity: str, text: str }
+
+priv fn start_preview_capture(root: str) -> Option<StartSource> needs { CompletionSymbols, std.sys.Fs } {
     let .Ok(entries) = try std.sys.Fs.list(root) else { return .None }
     for entry in entries {
         if entry.name.starts_with(".env") { return .None }
@@ -75,7 +117,7 @@ priv fn start_preview_capture(root: str) -> Option<str> needs { CompletionSymbol
     let size = CompletionSymbols.source(root, mut bytes)
     if size <= 40 || size > bytes.len() { return .None }
     let .Ok(content) = try std.bytes.to_str(bytes[40..size]) else { return .None }
-    .Some(content)
+    .Some(StartSource { identity: std.enc.hex_str(bytes[..40]), text: content })
 }
 
 priv fn start_preview_identifier(name: str) -> bool {
@@ -109,7 +151,7 @@ priv fn start_preview_reference(text: str, service: str, key: str) -> Option<Sta
 // metadata proof checks ownership without reading the mounted directory.
 priv struct StartLocation { root: str, parent: str }
 
-priv fn start_preview_bind(text: str, service: str, location: StartLocation) -> Option<StartExposure> needs { CompletionSymbols } {
+priv fn start_preview_bind(text: str, service: str, location: StartLocation) -> Option<StartExposure> needs { CompletionSymbols, std.sys.Fs } {
     let parts = text.split(":")
     if parts.len() != 3 || !parts[0].starts_with("../") ||
         parts[2] != "ro" && parts[2] != "rw" { return .None }
@@ -121,12 +163,15 @@ priv fn start_preview_bind(text: str, service: str, location: StartLocation) -> 
         location.parent.contains("                     ") { return .None }
     let path = "${location.parent}/$sibling"
     if path == location.root || CompletionSymbols.directory(path, 0) != 1 { return .None }
-    .Some(StartExposure { kind: "bind-mount", service: service.clone(), outside: path, mount: target, read_only: parts[2] == "ro" })
+    let .Ok(identity) = try std.sys.Fs.lstat(path) else { return .None }
+    if !(identity.kind is .Dir) || identity.inode == 0 { return .None }
+    .Some(StartExposure { kind: "bind-mount", service: service.clone(), outside: path, mount: target,
+        read_only: parts[2] == "ro", sibling_identity: .Some(identity) })
 }
 
 priv struct StartPreview { name: str, exposure: Option<StartExposure> }
 
-priv fn start_preview_shape(doc: config.Document, item: u64, location: StartLocation) -> Option<StartPreview> needs { CompletionSymbols } {
+priv fn start_preview_shape(doc: config.Document, item: u64, location: StartLocation) -> Option<StartPreview> needs { CompletionSymbols, std.sys.Fs } {
     if doc.nodes.len() > 256 || doc.nodes[item].kind != .Object || doc.nodes[item].keys.len() != 2 { return .None }
     for node in doc.nodes { if !node.directive.is_empty() { return .None } }
     let name = lint_field(doc, item, "name")
@@ -228,26 +273,37 @@ fn start_preview() -> support.Response needs { EnvironmentNames, CompletionSymbo
     let .Some(frame) = start_preview_environment() else { return unsupported(inv) }
     let .Ok(root) = try std.sys.Fs.resolve(".") else { return unsupported(inv) }
     let .Ok(parent) = try std.path.parent(root) else { return unsupported(inv) }
-    if !view_path(root) || root == parent || ui.redactor([]).text(root) != root ||
-        !start_preview_roots(parent) { return unsupported(inv) }
-    let .Ok(marker) = try std.sys.Fs.lstat("$parent/.lando.stop") else { return unsupported(inv) }
-    if !(marker.kind is .File) { return unsupported(inv) }
-    let .Some(content) = start_preview_capture(root) else { return unsupported(inv) }
-    if !literal_layer(content) { return unsupported(inv) }
-    let doc = config.document()
-    let .Ok(item) = try config.parse(mut doc, "", "canonical", content) else { return unsupported(inv) }
+    if !view_path(root) || root == parent || ui.redactor([]).text(root) != root { return unsupported(inv) }
     let location = StartLocation { root, parent }
+    let .Some(boundary) = start_preview_boundary(location) else { return unsupported(inv) }
+    let .Some(source) = start_preview_capture(location.root) else { return unsupported(inv) }
+    if !literal_layer(source.text) { return unsupported(inv) }
+    let doc = config.document()
+    let .Ok(item) = try config.parse(mut doc, "", "canonical", source.text) else { return unsupported(inv) }
     let .Some(shape) = start_preview_shape(doc, item, location) else { return unsupported(inv) }
+    let names = support.ordered_environment_names(frame)
     if shape.exposure is .Some(exposure) {
-        return start_preview_refusal(location.root, exposure, support.ordered_environment_names(frame))
+        let response = start_preview_refusal(location.root, exposure, names)
+        if start_preview_boundary(location) != .Some(boundary) ||
+            start_preview_capture(location.root) != .Some(source) { return unsupported(inv) }
+        if exposure.sibling_identity is .Some(original) {
+            if CompletionSymbols.directory(exposure.outside, 0) != 1 ||
+                (try std.sys.Fs.lstat(exposure.outside)) != .Ok(original) { return unsupported(inv) }
+        }
+        return response
     }
-    if !start_preview_offline(location.parent) { return unsupported(inv) }
-    let .Ok(state) = try app.fromStrict(content) else { return unsupported(inv) }
+    let .Some(offline) = start_preview_offline(names) else { return unsupported(inv) }
+    let .Ok(state) = try app.fromStrict(source.text) else { return unsupported(inv) }
     let targets: Option<Vec<str>> = try state.targets(.Start, [])
     let .Some(services) = targets else { return unsupported(inv) }
     let rows = Vec.new<str>()
     for name in services { rows.push("{\"service\":${std.json.encode(name)},\"action\":\"unknown\"}") }
     let app = std.json.encode(shape.name)
     let note = "The container runtime is not running, and the preview does not start it. Lando did not read any container or image."
+    // Compare complete bounded observations again before reporting. This
+    // detects changes between samples, without claiming an atomic snapshot.
+    if start_preview_boundary(location) != .Some(boundary) ||
+        start_preview_capture(location.root) != .Some(source) ||
+        start_preview_offline(names) != .Some(offline) { return unsupported(inv) }
     start_preview_frame("{\"dryRun\":true,\"app\":$app,\"operation\":\"start\",\"runtime\":\"unavailable\",\"services\":[${std.text.join(rows, ",")}],\"imageBuilds\":[],\"removed\":[],\"volumesLeftUnused\":[],\"secrets\":[],\"notes\":[{\"code\":\"runtime-not-observed\",\"message\":${std.json.encode(note)}}]}", true)
 }

@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).parent / "acceptance" / "upstream-ts"))
-from check import HERE, digest, run, verify
+from check import CANARY, HERE, digest, run, snapshot, verify
 
 ARGV = ["app:start", "--dry-run", "--format=json"]
 
@@ -24,6 +24,50 @@ def assert_isolated(trace):
     assert "connect(" not in text and "socket(" not in text, text[-3000:]
     assert text.count("execve(") == 1 and "execveat(" not in text, text[-3000:]
     assert "O_WRONLY" not in text and "O_RDWR" not in text and "O_CREAT" not in text, text[-3000:]
+
+
+def native_fixture(root, source, env_updates=None):
+    for directory in ("app", "home", "shared", "tmp"):
+        (root / directory).mkdir()
+    runtime = root / "runtime"
+    runtime.mkdir(mode=0o700)
+    (runtime / "podman").mkdir(mode=0o700)
+    (root / ".lando.stop").touch()
+    app = root / "app"
+    (app / ".lando.yml").write_text(source)
+    env = {
+        "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "NO_COLOR": "1",
+        "HOME": str(root / "home"), "TMPDIR": str(root / "tmp"),
+        "XDG_RUNTIME_DIR": str(runtime),
+        "LANDO_CONFIG__TELEMETRY__ENABLED": "false", "LANDO_PROVIDER": "podman",
+        **{f"LANDO_{key}_ROOT": str(root / location) for key, location in
+           (("USER_CACHE", "cache"), ("USER_CONF", "conf"),
+            ("USER_DATA", "data"), ("SYSTEM_PLUGIN", "plugins"))},
+        **(env_updates or {}),
+    }
+    return app, runtime, env
+
+
+def observe_native(wrapper, entry, trace):
+    with tempfile.TemporaryDirectory(prefix="lando-start-native-", dir="/tmp") as folder:
+        root = Path(folder)
+        app, _, env = native_fixture(root, entry["landofile"], entry["environment"])
+        before = snapshot(root)
+        result = subprocess.run([wrapper, *entry["argv"]], cwd=app, env=env,
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+        assert before == snapshot(root), entry["id"]
+        assert_isolated(trace)
+        calls = trace.read_text()
+        if result.returncode == 0:
+            assert '"podman.sock"' in calls, calls
+        else:
+            assert '"podman"' not in calls and '"podman.sock"' not in calls, calls
+        assert CANARY not in result.stdout + result.stderr
+        return {
+            "status": result.returncode,
+            "stdout": result.stdout.replace(os.fsencode(root), b"<FIXTURE_ROOT>").decode(),
+            "stderr": result.stderr.replace(os.fsencode(root), b"<FIXTURE_ROOT>").decode(),
+        }
 
 
 def compare(native, reference):
@@ -58,10 +102,10 @@ def compare(native, reference):
                 assert want["status"] == 1
             else:
                 assert want["status"] == (0 if entry["id"] in {"one", "two", "literal", "three"} else 1)
-            got = run(wrapper, entry)
+            got = observe_native(wrapper, entry, trace)
             assert got == want, (entry["id"], got, want)
-            assert_isolated(trace)
-    print("6 exact captured refusals, 4 exact static plans, 5 exact admission variants. No native connections, child commands or writes.")
+    print("6 exact captured refusals, 4 exact static plans, 5 exact admission variants.")
+    print("Native plans used the real default endpoint, refusals made no endpoint observation, and no native connection, child command or write occurred.")
 
 
 def refuse(native):
@@ -71,7 +115,14 @@ def refuse(native):
         ("unknown settings", simple, {"LANDO_ROUTER": "OracleCanaryValue"}, ARGV, None),
         ("raw renderer input", simple, {"LANDO_RENDERER": "OracleCanaryValue"}, ARGV, None),
         ("provider unobserved", simple, {"LANDO_PROVIDER": "docker"}, ARGV, None),
-        ("unknown endpoint", simple, {"LANDO_TEST_PODMAN_SOCKET": "/etc/hostname"}, ARGV, None),
+        ("test override with present default", simple, {}, ARGV, "test-override"),
+        ("test override with absent default", simple, {}, ARGV, "only-test-override"),
+        ("Docker host override", simple, {}, ARGV, "docker-override"),
+        ("runtime directory symlink", simple, {}, ARGV, "runtime-link"),
+        ("runtime directory insecure", simple, {}, ARGV, "runtime-mode"),
+        ("Podman parent missing", simple, {}, ARGV, "podman-missing"),
+        ("Podman parent symlink", simple, {}, ARGV, "podman-link"),
+        ("endpoint dangling symlink", simple, {}, ARGV, "endpoint-link"),
         ("endpoint exists", simple, {}, ARGV, "endpoint"),
         ("state exists", simple, {}, ARGV, "state"),
         ("dotenv marker", simple, {}, ARGV, "dotenv"),
@@ -88,22 +139,30 @@ def refuse(native):
     for label, source, settings, argv, setup in hazards:
         with tempfile.TemporaryDirectory(prefix="lando-start-refuse-", dir="/tmp") as folder:
             root = Path(folder)
-            app = root / "app"
-            app.mkdir()
-            (root / ".lando.stop").touch()
+            app, runtime, env = native_fixture(root, source, settings)
             landofile = app / ".lando.yml"
-            landofile.write_text(source)
-            env = {
-                "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "NO_COLOR": "1",
-                "LANDO_CONFIG__TELEMETRY__ENABLED": "false", "LANDO_PROVIDER": "podman",
-                "LANDO_TEST_PODMAN_SOCKET": str(root / "missing.sock"),
-                **{f"LANDO_{key}_ROOT": str(root / location) for key, location in
-                   (("USER_CACHE", "cache"), ("USER_CONF", "conf"),
-                    ("USER_DATA", "data"), ("SYSTEM_PLUGIN", "plugins"))},
-                **settings,
-            }
+            podman = runtime / "podman"
             if setup == "endpoint":
-                (root / "missing.sock").touch()
+                (podman / "podman.sock").touch()
+            elif setup == "test-override":
+                env["LANDO_TEST_PODMAN_SOCKET"] = str(root / "unrelated-absent.sock")
+                (podman / "podman.sock").touch()
+            elif setup == "only-test-override":
+                env["LANDO_TEST_PODMAN_SOCKET"] = str(root / "unrelated-absent.sock")
+            elif setup == "docker-override":
+                env["DOCKER_HOST"] = "unix://" + str(root / "unrelated-absent.sock")
+            elif setup == "runtime-link":
+                (root / "linked-runtime").symlink_to(runtime)
+                env["XDG_RUNTIME_DIR"] = str(root / "linked-runtime")
+            elif setup == "runtime-mode":
+                runtime.chmod(0o755)
+            elif setup == "podman-missing":
+                podman.rmdir()
+            elif setup == "podman-link":
+                podman.rmdir()
+                podman.symlink_to(root / "shared")
+            elif setup == "endpoint-link":
+                (podman / "podman.sock").symlink_to(root / "outside")
             elif setup == "state":
                 (root / "data").mkdir()
             elif setup == "dotenv":
@@ -114,6 +173,7 @@ def refuse(native):
                 landofile.rename(root / "other")
                 landofile.symlink_to(root / "other")
             elif setup == "bind-link":
+                (root / "shared").rmdir()
                 (root / "shared").symlink_to(app)
             def state():
                 return {p.relative_to(root): (p.lstat().st_mode, os.readlink(p) if p.is_symlink()
@@ -134,6 +194,50 @@ def refuse(native):
             assert json.loads(result.stdout)["error"]["_tag"] == "NativeUnsupportedError", label
     print(f"{len(hazards)} unsupported profiles refused without connections, child commands or writes.")
 
+def changed_source(native):
+    # The interposer changes only this fixture immediately after planning has
+    # sampled its canonical YAML and asks for the configured provider.
+    helper = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+char *getenv(const char *key) {
+    static char *(*next)(const char *);
+    static int fired;
+    if (!next) next = dlsym(RTLD_NEXT, "getenv");
+    char *value = next(key);
+    if (value && !fired && strcmp(key, "LANDO_PROVIDER") == 0) {
+        fired = 1;
+        const char yaml[] = "name: changed\nservices: {web: {type: node:22}}\n";
+        int fd = open(".lando.yml", O_WRONLY | O_TRUNC | O_NOFOLLOW);
+        if (fd < 0 || write(fd, yaml, sizeof(yaml) - 1) != sizeof(yaml) - 1 || close(fd)) _exit(90);
+    }
+    return value;
+}
+"""
+    with tempfile.TemporaryDirectory(prefix="lando-start-change-", dir="/tmp") as folder:
+        temp = Path(folder)
+        hook = temp / "interposer.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
+                        "-x", "c", "-", "-o", hook, "-ldl"], input=helper.encode(), check=True)
+        root = temp / "fixture"
+        root.mkdir()
+        original = "name: sample\nservices: {web: {type: node:22}}\n"
+        app, _, env = native_fixture(root, original)
+        before = snapshot(root)
+        result = subprocess.run([native, *ARGV], cwd=app, env=env | {"LD_PRELOAD": str(hook)},
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+        assert (app / ".lando.yml").read_text() == original.replace("sample", "changed")
+        assert result.returncode == 2 and not result.stderr, result
+        assert json.loads(result.stdout)["error"]["_tag"] == "NativeUnsupportedError", result
+        before[Path("app/.lando.yml")] = snapshot(root)[Path("app/.lando.yml")]
+        assert snapshot(root) == before
+    print("Deterministic post-capture source change refused. Only the interposer changed the synthetic source.")
+
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -146,4 +250,5 @@ if __name__ == "__main__":
     before = verify(source, reference)
     compare(native, reference)
     refuse(native)
+    changed_source(native)
     assert digest(reference) == before
