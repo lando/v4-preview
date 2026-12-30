@@ -117,7 +117,7 @@ priv fn attempt(request: Download, path: str, deadline: u64) -> u64
     fails { Failure } {
     let nonce = std.enc.hex_str(std.sys.Random.bytes(16) ?? fail .Persist)
     let tmp = std.path.join(request.directory, ".lando-fetch-$nonce")
-    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .CreateNew, 0o600) ?? fail .Persist
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .CreateNew, 0o644) ?? fail .Persist
     errdefer { std.sys.Fs.remove(tmp) ?? () }
     let result = try save(request, deadline, fd)
     std.sys.Fs.close(move fd) ?? fail .Persist

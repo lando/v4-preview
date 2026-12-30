@@ -122,7 +122,7 @@ fn fetch_failure(error: fetch.Failure) -> RouteError {
     RouteError.Acceptance { classification: "probe-failed:${std.text.show(error)}" }
 }
 
-fn http_exchange(url: str, move trust: fetch.Trust) -> Result<(u16, str), RouteError>
+fn http_exchange(url: str, move trust: fetch.Trust, move target: Option<str>) -> Result<(u16, str), RouteError>
     needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots } {
     let status = 0u16
     let body = ""
@@ -131,6 +131,7 @@ fn http_exchange(url: str, move trust: fetch.Trust) -> Result<(u16, str), RouteE
         redirect: .Manual,
         control: fetch.Control { deadline_ms: 5000, headers_ms: 5000, idle_ms: 5000 },
         trust: trust,
+        connection_target: target,
     }
     match try fetch.stream(request, { response, bytes =>
         if status == 0 { status = response.status }
@@ -176,7 +177,7 @@ pub layer TraefikProof: RouteProof needs { fetch.Native, std.sys.Net, std.sys.Po
         let owner = RouteOwner.owner(expected.owner.clone())
         let routes = expected.routes.clone()
         loop {
-            let raw = match http_exchange("http://traefik.${domain}:${advertised.http}/api/rawdata", trust.clone()) {
+            let raw = match http_exchange("http://traefik.${domain}:${advertised.http}/api/rawdata", trust.clone(), .Some("127.0.0.1")) {
                 .Ok(v) => v,
                 .Err(e) => {
                     last = match e { RouteError.Acceptance { classification } => classification.clone(), _ => "probe-failed" }
@@ -203,13 +204,12 @@ pub layer TraefikProof: RouteProof needs { fetch.Native, std.sys.Net, std.sys.Po
                     if !names.contains(sample.clone()) { names.push(sample) }
                 }
                 for host in expected.default_names {
-                    if host == expected.domain && host.contains(".") { continue }
                     let sample = proof_hostname(host)
                     if !names.contains(sample.clone()) { names.push(sample) }
                 }
                 let tls_ok = true
                 for name in names {
-                    match http_exchange("https://${name}:${advertised.https}/", tls_trust.clone()) {
+                    match http_exchange("https://${name}:${advertised.https}/", tls_trust.clone(), .Some("127.0.0.1")) {
                         .Ok(probed) => if probed.0 == 0 { tls_ok = false },
                         .Err(_) => { tls_ok = false },
                     }

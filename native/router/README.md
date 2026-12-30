@@ -49,7 +49,6 @@ Caller and depth headers are untrusted. Authenticate before reading the body.
 
 ## Certificates
 
-`CertificateCrypto` is the RSA, X.509, verify and leaf-sign seam. The durable
-implementation is the static TLS library from `blood-ws/net`. `OpenSslCli` is
-the development layer until that library is wired. No host `openssl` in the
-end state.
+`CertificateCrypto` is the RSA, X.509, verify and leaf-sign seam. Production
+uses fetch `CertificateCrypto.Live` (Mbed TLS) through `MbedTlsCrypto`. No
+host `openssl`.

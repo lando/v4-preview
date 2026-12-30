@@ -27,11 +27,14 @@ priv fn decode(mut decoder: Decoder, data: [u8], response: Response,
     let at = 0u64
     loop {
         out.clear()
+        let finished = false
         let state = std.mem.replace(mut decoder, .Identity)
         let used = match move state {
             .Gzip(d) => {
                 let count = if data.len() == 0 {
                     let _ = d.finish_bounded(BLOCK, mut out) ?? fail .Encoding
+                    // A short final chunk can precede validation of the gzip trailer.
+                    finished = d.is_finished()
                     0u64
                 } else {
                     let (n, _) = d.push_bounded(data[at..], BLOCK, mut out) ?? fail .Encoding
@@ -43,6 +46,7 @@ priv fn decode(mut decoder: Decoder, data: [u8], response: Response,
             .Zstd(d) => {
                 let count = if data.len() == 0 {
                     let _ = d.finish_reuse(mut out) ?? fail .Encoding
+                    finished = true
                     0u64
                 } else {
                     let (n, _) = d.push_bounded(data[at..], BLOCK, mut out) ?? fail .Encoding
@@ -55,7 +59,7 @@ priv fn decode(mut decoder: Decoder, data: [u8], response: Response,
         }
         if !out.is_empty() && sink(response, out) is .Some(e) { fail e }
         at += used
-        if at == data.len() && (data.len() != 0 || out.len() < BLOCK) { return }
+        if finished || (data.len() != 0 && at == data.len()) { return }
         if used == 0 && out.is_empty() { fail .Encoding }
     }
 }

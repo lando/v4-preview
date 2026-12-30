@@ -59,8 +59,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Proc
     let args = std.os.args()
     if args.len() > 0 && args[0] == "--extract" {
         if args.len() < 3 { return 2 }
-        provide { std.sys.Host, std.os.Libc, helper_payload.EmbeddedPayload } {
-            return match router.resolve_container_helper_from_payload(args[1].clone(), args[2].clone()) {
+        provide { helper_payload.EmbeddedPayload } {
+            return match helper_payload.HelperPayload.read(args[2].clone()) {
                 .Ok(_) => 0,
                 .Err(_) => 1,
             }
@@ -103,8 +103,7 @@ def main():
     (embedded / "package.blood").write_text(
         'Package { name: "measure-embedded", version: "0.1.0", entry: "measure_embedded.main", '
         'caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio, .Tty], ffi: Ffi {}, '
-        'deps: [Dep { name: "router", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }, '
-        'Dep { name: "helper-payload", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }] }\n'
+        'deps: [Dep { name: "helper-payload", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }] }\n'
     )
     (embedded / "main.blood").write_text(EMBED_MAIN)
     blood = str(NATIVE / ".local/blood/blood")

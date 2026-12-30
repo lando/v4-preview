@@ -93,7 +93,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             .Ok(Option.None) => return 1,
             .Err(_) => return 1,
         }
-        provide { std.sys.Host, std.os.Libc, router.OpenSslCli, fetch.Native, router.TraefikProof, state.StateHost } {
+        provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, router.TraefikProof, state.StateHost } {
             return publish_plan(args[1].clone(), args[2].clone(), text)
         }
     }

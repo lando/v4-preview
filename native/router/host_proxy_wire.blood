@@ -41,10 +41,8 @@ pub fn render_http_response(response: HttpResponse) -> str {
     "${head}${type_line}${len_line}${conn}\r\n${response.body}"
 }
 
-fn read_http_request(client: std.os.Fd) -> Option<HttpRequest> needs { std.sys.Net } {
+fn read_http_headers(client: std.os.Fd) -> Option<(HttpRequest, std.bytes.Bytes, u64, u64)> needs { std.sys.Net } {
     let buf = std.bytes.Bytes.with_capacity(4096)
-    let needed = 0u64
-    let complete = false
     let i = 0u64
     while i < 64 {
         let n = try { std.sys.Net.recv_upto(client, mut buf, 1048576)? } catch {
@@ -54,7 +52,7 @@ fn read_http_request(client: std.os.Fd) -> Option<HttpRequest> needs { std.sys.N
         let view = buf.view_of()
         let header_at = std.bytes.find(view, 0, view.len(), b"\r\n\r\n")
         if header_at < view.len() {
-            let head_text = try { std.bytes.to_str(view[0..header_at])? } catch {
+            let head_text = try { std.bytes.to_str(view[0..header_at + 4])? } catch {
                 std.Malformed { .. } => return Option.None,
             }
             let content_length = 0u64
@@ -64,16 +62,50 @@ fn read_http_request(client: std.os.Fd) -> Option<HttpRequest> needs { std.sys.N
                     content_length = parse_u64_option(line[colon + 1..].trim()) ?? 0
                 }
             }
-            needed = header_at + 4 + content_length
-            if view.len() >= needed { complete = true; break }
+            let request = parse_http_headers(head_text) ?? return Option.None
+            return Option.Some((request, buf, header_at + 4, content_length))
         }
+        if n == 0 { break }
         i += 1
     }
-    if !complete {
-        if buf.len() == 0 { return Option.None }
+    Option.None
+}
+
+fn parse_http_headers(text: str) -> Option<HttpRequest> {
+    let header_end = text.find("\r\n\r\n") ?? return Option.None
+    let head = text[0..header_end].clone()
+    let lines = head.split("\r\n")
+    if lines.is_empty() { return Option.None }
+    let first = lines[0].split(" ")
+    if first.len() < 3 { return Option.None }
+    let headers = Vec.new<(str, str)>()
+    for i in 1..lines.len() {
+        let line = lines[i]
+        let colon = line.find(":") ?? continue
+        let name = lower_ascii(line[0..colon].trim())
+        let value = line[colon + 1..].trim()
+        headers.push((name, value.clone()))
     }
-    let text = buf.into_str_lossy()
-    parse_http_request(text)
+    Option.Some(HttpRequest { method: first[0].clone(), path: first[1].clone(), headers: headers, body: "" })
+}
+
+fn finish_http_body(client: std.os.Fd, mut buf: std.bytes.Bytes, header_end: u64, content_length: u64) -> Option<str> needs { std.sys.Net } {
+    if content_length > HOST_PROXY_MAX_FRAME_BYTES { return Option.None }
+    let needed = header_end + content_length
+    let i = 0u64
+    while buf.len() < needed && i < 64 {
+        let n = try { std.sys.Net.recv_upto(client, mut buf, 1048576)? } catch {
+            std.sys.IoError { .. } => return Option.None,
+        }
+        if n == 0 { break }
+        i += 1
+    }
+    if buf.len() < needed { return Option.None }
+    let view = buf.view_of()
+    match try std.bytes.to_str(view[header_end..needed]) {
+        .Ok(body) => Option.Some(body),
+        .Err(_) => Option.None,
+    }
 }
 
 fn write_response_to_fd(client: std.os.Fd, response: HttpResponse) -> bool needs { std.sys.Net } {
@@ -112,16 +144,28 @@ pub fn serve_host_proxy(run_dir: str, options: HostProxyOptions, max_requests: u
             .Ok(v) => v,
             .Err(_) => break,
         }
-        let request = read_http_request(client)
-        if request is .None {
+        let headed = read_http_headers(client)
+        if headed is .None {
             let _ = write_response_to_fd(client, HttpResponse { status: 400, content_type: "application/json", body: "{\"_tag\":\"error\",\"tag\":\"HostProxyTransportUnavailableError\",\"message\":\"Invalid host-proxy request.\"}", close: true })
             std.sys.Net.close_quiet(move client)
             handled += 1
             continue
         }
-        let req = request ?? HttpRequest { method: "", path: "", headers: [], body: "" }
-        let path = request_pathname(req.path)
-        let action = evaluate_request(req, options)
+        let head = headed ?? (HttpRequest { method: "", path: "", headers: [], body: "" }, std.bytes.Bytes.new(), 0u64, 0u64)
+        let req = head.0
+        let path = request_pathname(req.path.clone())
+        let admitted = admit_host_proxy(req.method.clone(), req.path.clone(), req.headers.clone(), options.clone())
+        let action = match admitted {
+            .Error { failure } => HostProxyAction.Error { failure: failure },
+            .Identify => HostProxyAction.Identify,
+            .Shutdown => HostProxyAction.Shutdown,
+            .NeedBody { path: admitted_path, depth, caller } => {
+                match finish_http_body(client, mut head.1, head.2, head.3) {
+                    .Some(body) => dispatch_admitted_body(body, admitted_path, depth, caller, options.clone()),
+                    .None => HostProxyAction.Error { failure: invalid_request_failure() },
+                }
+            },
+        }
         let stop_serving = false
         let response: HttpResponse = match action {
             .Error { failure } => {

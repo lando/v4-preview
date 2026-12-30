@@ -26,7 +26,7 @@ fn write_state(root_file: str, cert: str, key: str) -> Result<(), RouteError> ne
 }
 
 test "apply writes route file, certificates and TLS config, reuses current material, and withdraws only its owner" {
-    provide { std.sys.Host, std.os.Libc, OpenSslCli, FileGraphProof, state.StateHost } {
+    provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto, FileGraphProof, state.StateHost } {
         let dir = create_temp_dir("router-publish-")?
         defer remove_temp_dir(dir)
         let data_root = "${dir.path}/data"
@@ -79,7 +79,7 @@ test "apply writes route file, certificates and TLS config, reuses current mater
 }
 
 test "wrong-name certificate pair is reissued on apply" {
-    provide { std.sys.Host, std.os.Libc, OpenSslCli, FileGraphProof, state.StateHost } {
+    provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto, FileGraphProof, state.StateHost } {
         let dir = create_temp_dir("router-publish-reissue-")?
         defer remove_temp_dir(dir)
         let ca = "${dir.path}/caroot"
@@ -102,7 +102,7 @@ test "wrong-name certificate pair is reissued on apply" {
 }
 
 test "uncoverable HTTPS hostname and unattributable route file fail before writing" {
-    provide { std.sys.Host, std.os.Libc, OpenSslCli, FileGraphProof, state.StateHost } {
+    provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto, FileGraphProof, state.StateHost } {
         let dir = create_temp_dir("router-publish-refuse-")?
         defer remove_temp_dir(dir)
         let ca = "${dir.path}/caroot"
@@ -127,7 +127,7 @@ test "uncoverable HTTPS hostname and unattributable route file fail before writi
 }
 
 test "publication recovers after a crash at key, cert, owner YAML and withdrawal" {
-    provide { std.sys.Host, std.os.Libc, OpenSslCli, FileGraphProof, state.StateHost } {
+    provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto, FileGraphProof, state.StateHost } {
         let dir = create_temp_dir("router-publish-recover-")?
         defer remove_temp_dir(dir)
         let ca = "${dir.path}/caroot"
@@ -166,7 +166,7 @@ test "publication recovers after a crash at key, cert, owner YAML and withdrawal
 }
 
 test "warm apply repairs issuer-only drift without rewriting certificates" {
-    provide { std.sys.Host, std.os.Libc, OpenSslCli, FileGraphProof, state.StateHost } {
+    provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto, FileGraphProof, state.StateHost } {
         let dir = create_temp_dir("router-publish-issuer-")?
         defer remove_temp_dir(dir)
         let ca = "${dir.path}/caroot"
@@ -199,7 +199,7 @@ test "route owner comes from recorded plan identity, not a caller path string" {
 }
 
 test "stale CAROOT lock file does not block setup" {
-    provide { std.sys.Host, std.os.Libc, OpenSslCli } {
+    provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto } {
         let dir = create_temp_dir("router-caroot-lock-")?
         defer remove_temp_dir(dir)
         let ca = "${dir.path}/caroot"

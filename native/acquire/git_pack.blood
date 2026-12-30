@@ -1,0 +1,138 @@
+namespace acquire
+
+priv struct GitObject { kind: str, data: std.bytes.Bytes }
+priv const PACK_LIMIT: u64 = 536_870_912
+
+priv fn next_byte(data: [u8], mut at: u64) -> u8 fails { Failure } {
+    if at >= data.len() { fail .GitProtocol }
+    let b = data[at]
+    at += 1
+    b
+}
+
+priv fn delta_size(data: [u8], mut at: u64) -> u64 fails { Failure } {
+    let value = 0u64
+    let shift = 0u64
+    loop {
+        if shift > 28 { fail .GitProtocol }
+        let b = next_byte(data, mut at)?
+        value |= (b & 127).to_u64() << shift
+        if b < 128 { return value }
+        shift += 7
+    }
+}
+
+priv fn apply_delta(base: [u8], data: [u8], limit: u64) -> std.bytes.Bytes fails { Failure } {
+    let at = 0u64
+    if delta_size(data, mut at)? != base.len() { fail .GitProtocol }
+    let size = delta_size(data, mut at)?
+    if size > limit { fail .GitProtocol }
+    let out = std.bytes.Bytes.new()
+    while at < data.len() {
+        let op = next_byte(data, mut at)?
+        if op == 0 { fail .GitProtocol }
+        if op < 128 {
+            let n = op.to_u64()
+            if n > data.len() - at || n > size - out.len() { fail .GitProtocol }
+            out.push_bytes(data[at..at + n])
+            at += n
+            continue
+        }
+        // Copy op bits select individual little-endian bytes. A missing
+        // length means exactly 64 KiB, not an empty copy.
+        let offset = 0u64
+        let count = 0u64
+        for i in 0..7 {
+            if (op & (1u8 << i.to_u8())) == 0 { continue }
+            let b = next_byte(data, mut at)?.to_u64()
+            if i < 4 { offset |= b << (i * 8) } else { count |= b << ((i - 4) * 8) }
+        }
+        if count == 0 { count = 65536 }
+        if offset > base.len() || count > base.len() - offset || count > size - out.len() { fail .GitProtocol }
+        out.push_bytes(base[offset..offset + count])
+    }
+    if out.len() != size { fail .GitProtocol }
+    out
+}
+
+priv fn sha1(data: [u8]) -> str needs { fetch.Native } fails { Failure } {
+    let hash = fetch.checksum(.LegacySha1, data) ?? fail .Cache
+    std.enc.hex_str(hash.view_of())
+}
+
+priv fn oid(obj: GitObject) -> str needs { fetch.Native } fails { Failure } {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("${obj.kind} ${obj.data.len()}\0")
+    bytes.push_bytes(obj.data.view_of())
+    sha1(bytes.view_of())?
+}
+
+priv fn base_position(data: [u8], mut at: u64, start: u64) -> u64 fails { Failure } {
+    let b = next_byte(data, mut at)?
+    let distance = (b & 127).to_u64()
+    while b >= 128 {
+        if distance >= start { fail .GitProtocol }
+        b = next_byte(data, mut at)?
+        distance = (distance + 1) * 128 + (b & 127).to_u64()
+    }
+    if distance == 0 || distance > start { fail .GitProtocol }
+    start - distance
+}
+
+// No thin packs: every delta must refer to an object already in this pack.
+priv fn read_pack(bytes: [u8]) -> Map<str, GitObject> needs { fetch.Native } fails { Failure } {
+    if bytes.len() < 32 || !std.bytes.starts_with(bytes, "PACK") { fail .GitProtocol }
+    let end = bytes.len() - 20
+    let data = bytes[0..end]
+    if sha1(data)? != std.enc.hex_str(bytes[end..]) { fail .IntegrityMismatch }
+    let version = std.bytes.load_u32_be(data, 4)
+    let count = std.bytes.load_u32_be(data, 8).to_u64()
+    if !(version is 2 | 3) || count > 250_000 { fail .GitProtocol }
+    let objects = Map.new<str, GitObject>()
+    let offsets = Map.new<u64, str>()
+    let remaining = PACK_LIMIT
+    let at = 12u64
+    for _ in 0..count {
+        let start = at
+        let b = next_byte(data, mut at)?
+        let kind = (b >> 4) & 7
+        let size = (b & 15).to_u64()
+        let shift = 4u64
+        while b >= 128 {
+            if shift > 25 { fail .GitProtocol }
+            b = next_byte(data, mut at)?
+            size |= (b & 127).to_u64() << shift
+            shift += 7
+        }
+        if size > remaining { fail .GitProtocol }
+        let base = ""
+        if kind == 6 {
+            let position = base_position(data, mut at, start)?
+            base = offsets.get(position) ?? fail .GitProtocol
+        } else if kind == 7 {
+            if data.len() - at < 20 { fail .GitProtocol }
+            base = std.enc.hex_str(data[at..at + 20])
+            at += 20
+        }
+        let raw = Vec.new<u8>()
+        let options = std.compress.deflate.Options { max_out: size + 1 }
+        let inflated = std.compress.deflate.inflate_zlib_consumed_into(data[at..], options, mut raw) ?? fail .GitProtocol
+        if raw.len() != size || inflated.consumed > data.len() - at { fail .GitProtocol }
+        at += inflated.consumed
+        remaining -= size
+        let obj = if base.is_empty() {
+            let name = match kind { 1 => "commit", 2 => "tree", 3 => "blob", 4 => "tag", _ => fail .GitProtocol }
+            GitObject { kind: name, data: std.bytes.Bytes.from_vec(move raw) }
+        } else {
+            let prev = objects.get_view(base) ?? fail .GitProtocol
+            let body = apply_delta(prev.data.view_of(), raw, remaining)?
+            remaining -= body.len()
+            GitObject { kind: prev.kind.clone(), data: body }
+        }
+        let hash = oid(obj)?
+        offsets.insert(start, hash.clone())
+        objects.insert(hash, obj)
+    }
+    if at != data.len() { fail .GitProtocol }
+    objects
+}

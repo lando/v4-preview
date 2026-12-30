@@ -220,47 +220,6 @@ pub fn resolve_container_helper(
     .Ok(helper)
 }
 
-/// Unpack and deliver a compressed helper supplied by the payload service.
-/// The compressed bytes and the unpacked binary are both digest-checked before
-/// publication; a verified cached copy is reused without rewriting.
-pub fn resolve_container_helper_from_payload(
-    cache_root: str,
-    arch: str,
-) -> Result<ContainerHelperArtifact, RouteError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, HelperPayload } {
-    let archive = match HelperPayload.read(arch.clone()) {
-        .Ok(v) => v,
-        .Err(e) => return .Err(RouteError.Io { message: e.message }),
-    }
-    if archive.arch != arch {
-        return .Err(RouteError.Io { message: "Container helper payload architecture mismatch." })
-    }
-    let bytes = match try std.compress.gzip.decompress(archive.compressed.view_of(), 67108864) {
-        .Ok(v) => v,
-        .Err(_) => return .Err(RouteError.Io { message: "Unable to unpack the container helper payload." }),
-    }
-    if bytes.len() != archive.size {
-        return .Err(RouteError.Io { message: "Container helper payload size does not match its manifest." })
-    }
-    let digest = sha256_bytes_hex(bytes.view_of())
-    if digest != archive.digest {
-        return .Err(RouteError.Io { message: "Container helper payload failed its checksum." })
-    }
-    let target = cached_container_helper_path(cache_root, arch.clone(), digest.clone())
-    let existing_ok = match read_bytes_optional(target.clone()) {
-        .Ok(Option.Some(current)) => sha256_bytes_hex(current.view_of()) == digest,
-        .Ok(Option.None) => false,
-        .Err(e) => return .Err(RouteError.Io { message: e.message }),
-    }
-    if !existing_ok {
-        if write_atomic_bytes(target.clone(), bytes.view_of(), 493).is_err() {
-            return .Err(RouteError.Io { message: "Unable to deliver the container helper to ${target}." })
-        }
-    }
-    let helper = ContainerHelperArtifact { digest: digest, path: target, arch: arch.clone() }
-    let _ = publish_container_helper_command(helper.clone(), bytes.view_of())?
-    .Ok(helper)
-}
-
 // ---------------------------------------------------------------------------
 // Host-proxy contract overlay and digest
 // ---------------------------------------------------------------------------
