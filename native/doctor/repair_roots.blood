@@ -1,0 +1,119 @@
+namespace doctor
+
+const PRIVACY_OFFER: str = "Run `lando doctor --fix` or `lando setup` (Lando asks before changing these permissions). "
+const PRIVACY_NO_TTY: str = "This run cannot ask for your approval, so doctor changed nothing. Run `lando setup --yes` to let Lando tighten these permissions, or run the manual command yourself. "
+
+fn repair_ownership(paths: state.Paths, options: DoctorOptions) -> RootOwnershipFacts
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.os.Libc } {
+    let before = observe_root_ownership(paths, options)
+    let targets = Vec.new<state.OwnershipTarget>()
+    for entry in before.entries {
+        if entry.kind == "owned" && !entry.in_storage &&
+            state.plan_ownership_target(paths, entry.path, before.uid.to_u32(), before.gid.to_u32()) is .Some(target) {
+            targets.push(target.clone())
+        }
+    }
+    let repairable = targets.map { target => target.path.clone() }
+    before.repairable = .Some(repairable.clone())
+    if targets.is_empty() || !options.fix { return before }
+    let top = targets.filter { target =>
+        !((repairable.any { other => target.path.starts_with("$other/") }))
+    }
+    match setup.repair_root_ownership(top, options.terminal) {
+        .Skipped => {
+            before.fix_outcome = .Some("skipped-manual")
+            before
+        },
+        .Failed(error) => {
+            let after = observe_root_ownership(paths, options)
+            after.repairable = .Some(repairable.clone())
+            after.fix_outcome = .Some("failed")
+            after.fix_error = .Some(ui.redactor([]).text(error))
+            after
+        },
+        .Recovered => {
+            let after = observe_root_ownership(paths, options)
+            after.repairable = .Some(repairable.clone())
+            let still_owned = after.entries.filter { entry =>
+                targets.any { target => target.path == entry.path }
+            }
+            if still_owned.is_empty() {
+                after.fix_outcome = .Some("recovered")
+                after.recovered = true
+            } else {
+                let left = std.text.join(still_owned.map { entry => ui.redactor([]).text(entry.path) }, ", ")
+                after.fix_outcome = .Some("failed")
+                after.fix_error = .Some("$left still belong to root.")
+            }
+            after
+        },
+    }
+}
+
+fn privacy_repair_target(paths: state.Paths, defaults: state.Roots, refusal: PermissionRefusal) -> Option<setup.DirectoryPrivacyTarget>
+    needs { std.sys.Fs, std.os.Libc } {
+    let data = paths.roots.user_data_root
+    let cache = paths.roots.user_cache_root
+    let report = join_path(cache, "web-reports")
+    let uid = read_uid_gid().0.to_u32()
+    if cache == defaults.user_cache_root && refusal.path == report && refusal.reason == "insecure-mode" {
+        return setup.plan_directory_privacy(report, .OwnerOnly, uid)
+    }
+    if !(refusal.reason is "world-writable" | "shared-group-writable" | "group-unproven") { return .None }
+    if (refusal.path == data && data == defaults.user_data_root) ||
+        (refusal.path == cache && cache == defaults.user_cache_root) {
+        return setup.plan_directory_privacy(refusal.path, .RemoveOtherWriters, uid)
+    }
+    .None
+}
+
+fn attach_privacy_outcome(move finding: Finding, outcome: Option<setup.DirectoryRepair>) -> Finding {
+    let prefix = match outcome {
+        .None => PRIVACY_OFFER.clone(),
+        .Some(.Skipped) => {
+            finding.context.push(kv("fixOutcome", "skipped-manual"))
+            PRIVACY_NO_TTY.clone()
+        },
+        .Some(.Recovered) => {
+            if finding.status == "pass" {
+                finding.context.push(kv("fixOutcome", "recovered"))
+            } else {
+                finding.context.push(kv("fixOutcome", "failed"))
+            }
+            PRIVACY_OFFER.clone()
+        },
+        .Some(.Failed(reason)) => {
+            finding.context.push(kv("fixOutcome", "failed"))
+            finding.context.push(kv("fixError", ui.redactor([]).text(reason)))
+            PRIVACY_OFFER.clone()
+        },
+    }
+    for i in 0..finding.solutions.len() {
+        let description = finding.solutions[i].description.clone()
+        finding.solutions[i].description = "$prefix$description"
+    }
+    finding
+}
+
+fn root_privacy_findings(paths: state.Paths, defaults: state.Roots, options: DoctorOptions) -> Vec<Finding>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Stdio } {
+    let checks = Vec.new<Finding>()
+    let observation = DoctorOptions {}
+    let seed = observe_seed_root(paths, observation)
+    let target: Option<setup.DirectoryPrivacyTarget> =
+        if seed.refusal is .Some(refusal) { privacy_repair_target(paths, defaults, refusal) } else { .None }
+    if target is .Some(target) {
+        let outcome: Option<setup.DirectoryRepair> =
+            if options.fix { .Some(setup.repair_directory_privacy(target, options.terminal)) } else { .None }
+        checks.push(attach_privacy_outcome(database_admin_seed_root_check(observe_seed_root(paths, observation)), outcome))
+    } else { checks.push(database_admin_seed_root_check(seed)) }
+    let web = observe_web_report(paths, observation)
+    let target: Option<setup.DirectoryPrivacyTarget> =
+        if web.refusal is .Some(refusal) { privacy_repair_target(paths, defaults, refusal) } else { .None }
+    if target is .Some(target) {
+        let outcome: Option<setup.DirectoryRepair> =
+            if options.fix { .Some(setup.repair_directory_privacy(target, options.terminal)) } else { .None }
+        checks.push(attach_privacy_outcome(web_report_storage_check(observe_web_report(paths, observation)), outcome))
+    } else { checks.push(web_report_storage_check(web)) }
+    checks
+}

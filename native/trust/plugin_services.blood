@@ -1,0 +1,26 @@
+namespace trust
+
+pub struct PluginService {
+    pub owners: Vec<PluginIdentity>
+    pub detail: Vec<str>
+}
+
+// Recheck the pinned effective service, not just the guest's declared
+// defaults. The timestamp changes on every plan, including a no-op start.
+fn collect_plugin_services(input: ProjectInput, mut out: Vec<DiscoveredApproval>) {
+    if input.plugin_services.is_empty() { return }
+    let parsed = state.parse_json(plan.encode(input.plan))
+    let table = match parsed { .Some(doc) => doc.get("services") ?? state.Json.Null, .None => state.Json.Null }
+    for name in input.plugin_services.keys_view() {
+        let item = item_at(input, "plugin-service", key_path(["services", name.clone()]))
+        let (.Some(change), .Some(service)) = (input.plugin_services.lookup(name), table.get(name)) else {
+            out.push(unreviewable(item, "Could not inspect the effective plugin service."))
+            continue
+        }
+        item.detail = change.detail
+        let stable = service.put_path(["metadata", "resolvedAt"], .Null)
+        let owners = change.owners.map { identity => encode_plugin_row(.Review(identity.clone())) }
+        out.push(.Grant(ProjectGrant { scope: "plugin-service:$name", item,
+            first: project_digest("plugin-service", .List([.List(owners), stable])) }))
+    }
+}

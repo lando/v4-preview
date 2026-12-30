@@ -135,6 +135,14 @@ fn secret_refs(input: ProjectInput, value: state.Json, path: Vec<state.Json>,
     }
 }
 
+fn named_secret_refs(input: ProjectInput, source: state.Json, name: str,
+    mut out: Vec<DiscoveredApproval>, mut seen: Set<str>) {
+    let path: Vec<str> = ["secrets", name.clone(), "content"]
+    if source.get_path(path) is .Some(content) {
+        secret_refs(input, content, key_path(path), mut out, mut seen)
+    }
+}
+
 fn collect_exposures(input: ProjectInput, source: state.Json, facts: ObservedFacts, mut out: Vec<DiscoveredApproval>) {
     for use in path_uses(input) {
         if path_approval(use, facts) is .Some(item) { out.push(item) }
@@ -170,12 +178,14 @@ fn collect_exposures(input: ProjectInput, source: state.Json, facts: ObservedFac
                 reads.push(EnvironmentRead { name: value.variable.clone(),
                     item: item_at(input, "environment", key_path(["secrets", grant.name.clone(), "environment"])) })
             }
+            if grant.source is .Value { .. } { named_secret_refs(input, source, grant.name, mut out, mut seen_secrets) }
         }
         for grant in service.build_secrets ?? [] {
             if grant.source is .Environment { value } {
                 reads.push(EnvironmentRead { name: value.variable.clone(),
                     item: item_at(input, "environment", key_path(["secrets", grant.name.clone(), "environment"])) })
             }
+            if grant.source is .Value { .. } { named_secret_refs(input, source, grant.name, mut out, mut seen_secrets) }
         }
         secret_refs(input, authored, key_path(["services", name.clone()]), mut out, mut seen_secrets)
     }

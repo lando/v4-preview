@@ -110,6 +110,19 @@ lando init --agent-skills --yes --format=json && cat .agents/skills/lando/SKILL.
 
 ### Intentional CLI differences
 
+Native server database imports stage and verify a copy off the live volume, then
+publish it with the reference volume swap protocol. Either CLI can discard
+unfinished staging or finish an interrupted publication. The pre-import
+recovery point uses the shared snapshot catalog; an interrupted snapshot is
+not usable until its sidecar commits. An interrupted TypeScript logical
+import can leave partial writes on the live volume. Restore its recovery point
+with `lando db:restore <snapshot-id> --service <service>` before retrying.
+
+MongoDB without a readable offline version starts directly, as in TypeScript.
+An FCV refusal can write a WiredTiger shutdown checkpoint. The recovery proof
+is that the original image opens the retained volume and returns the same
+documents, not that the raw volume hash stays unchanged.
+
 Native masks `x-data.pin` and `x-data.pwd` in `app:config` **resolved**, **raw**
 and **merged** views. The current TypeScript CLI prints their values. Names
 such as `pinned` and `pwdless` are not masked.
