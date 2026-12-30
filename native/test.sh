@@ -18,6 +18,8 @@ python3 -B trust/test-review.py dist/lando
 bash setup/test-runtime.sh
 python3 -B engineapi/test.py
 if [[ $(uname -s) == Linux ]]; then
+    .local/blood/blood --frozen build router_driver.main --release -o .local/router-worker-driver
+    bash router/acceptance/worker-recovery.sh .local/router-worker-driver "${TMPDIR:-/tmp}"
     reference=()
     if [[ -n ${LANDO_SETUP_REFERENCE:-} ]]; then reference=("$LANDO_SETUP_REFERENCE"); fi
     bash setup/test-sudo-pty.sh "${reference[@]}"
