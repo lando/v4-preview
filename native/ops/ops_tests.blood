@@ -220,6 +220,39 @@ test "agent approval binds both socket selections and revocation invalidates a r
     }
 }
 
+test "a scratch app reaches neither the host's lando nor the user's agents" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, std.sys.Random.Live, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, std.os.Libc, state.StateHost } {
+        let (paths, desired) = planned("scratch-reach", "$DATABASE_APP\nsshAgent: {mode: host, socket: /agent-one}\ngpgAgent: {forward: true}\n")?
+        let own = session_of(paths, desired.root)?
+        assert own.host_reach(.None, "digest").proxy is .Published { .. }
+        assert own.host_reach(.None, "digest").ssh is .ApprovedHost(_)
+
+        let shape = ScratchShape { id: "scratch-shop-0a1b2c", source_root: desired.root.clone() }
+        let notes = Vec.new<Warning>()
+        let project = load_scratch_project(own.pin, paths, shape, mut notes)?
+        let scratch = AppSession { desired: project.plan.clone(), project, scratch: .Some(shape), ..own.clone() }
+        assert !needs_managed_ssh(scratch.desired)
+        let reach = scratch.host_reach(.None, "digest")
+        assert reach.proxy is .Unsupported
+        assert reach.agents is .Unsupported
+        assert reach.gpg is .Disabled
+        assert reach.ssh is .Managed
+        // Starting its workers starts none, so no folder for one appears.
+        let helper = router.ContainerHelperArtifact { digest: "digest", path: "/tmp/unused", arch: "x64" }
+        assert (try router.start_workers(scratch.desired, reach, .Some(helper))).is_ok()
+        assert !(std.sys.Fs.exists("${paths.roots.user_data_root}/run") ?? true)
+        provide { router.StartOverlays(reach) } {
+            let facts = overlays.observe(scratch.desired) catch { _ => fail Failure.Cancelled }
+            assert facts.proxy.is_none() && facts.ssh.is_none() && facts.gpg.is_none()
+            let runs = overlays.project(scratch.desired, facts) catch { _ => fail Failure.Cancelled }
+            for service in runs.services.values_view() {
+                assert !service.mounts.any { mount => mount is .Bind { value } && value.target.starts_with("/run/lando/") && value.target != "/run/lando/helper" }
+                for name in service.environment.keys_view() { assert !name.starts_with("LANDO_HOST_PROXY") && name != "SSH_AUTH_SOCK" }
+            }
+        }
+    }
+}
+
 const THREE_SERVICES: str = "name: shop
 services:
   web:
