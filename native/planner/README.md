@@ -19,6 +19,8 @@ pub fn plan_app(loaded: LoadScoped, facts: HostFacts, config: PlanConfig) -> pla
 
 ## Service family author guide
 
+Settled core shape (php/data CORE is in the trunk): `ServiceDraft` carries `planned_port: Option<plan.Port>`, `readiness`/`readiness_source`, `log_sources: Vec<LogSource>`, `certs`, build-step `user`/`acquisitions`/`depends_on`/`build_key_inputs`, tooling `user`/`dir`/`env`, `normalized_environment`, and `generated_certificate_port`. `assemble_plan` evaluates `{{ services.* }}` env facts, then `declare_app_endpoints`, then routes (HTTPS backends get mkcert TLS + internal alias), then app features, then `finalize_service`. Families register in `builtin_families` only and must not edit `assemble_plan`, `draft`, `finalize`, `finalize_helpers`, or `plan_input`.
+
 A service family is one file plus one registration entry. Do not edit the draft, shared features or app assembly to add a family.
 
 1. Create `family_<name>.blood`.
