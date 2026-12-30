@@ -34,3 +34,13 @@ The upstream source and fake-provider run passed 334 tests and 1,124 assertions 
 | Cleanup journal and backup holds | `apps:gc --help` describes the entry point. | `core/test/cli/apps-gc-recovery.test.ts`, `engine/test/operations/apps-gc-backups.test.ts` |
 
 Next, seed exact synthetic receipts for approval/revoke, selected versus applied engine, checkpoint recovery, two-worktree isolation, and a paused cleanup journal with backup holds. Check raw streams, exit codes, state diffs and ordered fake-provider calls before adding separately authorized real lifecycle tests. SDK embedding, actual helper execution, live engines, managed runtime setup, backups and recovery against real stores, release packaging and platforms beyond Linux x64 remain outside the compiled cases.
+
+## Provider-free worktree scenario
+
+Run `python3 -B worktree.py <upstream-checkout> <upstream-checkout>/core/dist/lando` from this directory. This is one additional scenario with four CLI invocations, separate from the 18 compiled checks above. It covers the flow in the upstream Git worktrees guide added by #4459.
+
+The fixture creates one local Git repository with a fixed commit and a dirty source checkout. It invokes `app:worktree:create feature` without `--start`, lists from each checkout, and repeats create to capture the `adoption-required` refusal. The generated sibling shares the source Git common directory and has its own branch and managed local override. Both listings show `uninitialized` with empty routes and connections. The source branch, commit, index entries, configuration and working files are checked before and after. Creation adds the intended shared Git worktree registration and branch. Listing and refusal preserve both registrations and the worktree contents. The only observed Lando data entries are local lock bookkeeping.
+
+[The capture](worktree-expected.json) preserves the two streams and exit code for each invocation, the override bytes, Git observations and the generated Lando state paths. The fixture root is the only substituted value. Git is configured without remotes or transport protocols, and the Docker and Podman endpoints are private nonexistent sockets. The fixture does not cover adoption itself, provider startup, running app preservation, or seed and recovery flows.
+
+At this upstream pin, #4435, #4436 and #4469 exercise internal Git Workspace library operations. They are separate from the compiled `app:worktree:*` surface tested here.

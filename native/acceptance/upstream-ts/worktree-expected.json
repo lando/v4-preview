@@ -1,0 +1,43 @@
+{
+  "create": {
+    "status": 0,
+    "stdout": "{\"apiVersion\":\"v4\",\"command\":\"app:worktree:create\",\"ok\":true,\"result\":{\"path\":\"<FIXTURE_ROOT>/shop-feature\",\"head\":\"5a8441363ad7ef735370357da9698a48c2126672\",\"branch\":\"feature\",\"main\":false,\"name\":\"shop-source-feature\",\"status\":\"uninitialized\",\"routes\":[],\"connections\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "stderr": ""
+  },
+  "list": {
+    "status": 0,
+    "stdout": "{\"apiVersion\":\"v4\",\"command\":\"app:worktree:list\",\"ok\":true,\"result\":{\"worktrees\":[{\"path\":\"<FIXTURE_ROOT>/shop\",\"head\":\"5a8441363ad7ef735370357da9698a48c2126672\",\"branch\":\"main\",\"main\":true,\"status\":\"uninitialized\",\"routes\":[],\"connections\":[]},{\"path\":\"<FIXTURE_ROOT>/shop-feature\",\"head\":\"5a8441363ad7ef735370357da9698a48c2126672\",\"branch\":\"feature\",\"main\":false,\"name\":\"shop-source-feature\",\"status\":\"uninitialized\",\"routes\":[],\"connections\":[]}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "stderr": ""
+  },
+  "list_from_feature": {
+    "status": 0,
+    "stdout": "{\"apiVersion\":\"v4\",\"command\":\"app:worktree:list\",\"ok\":true,\"result\":{\"worktrees\":[{\"path\":\"<FIXTURE_ROOT>/shop\",\"head\":\"5a8441363ad7ef735370357da9698a48c2126672\",\"branch\":\"main\",\"main\":true,\"status\":\"uninitialized\",\"routes\":[],\"connections\":[]},{\"path\":\"<FIXTURE_ROOT>/shop-feature\",\"head\":\"5a8441363ad7ef735370357da9698a48c2126672\",\"branch\":\"feature\",\"main\":false,\"name\":\"shop-source-feature\",\"status\":\"uninitialized\",\"routes\":[],\"connections\":[]}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "stderr": ""
+  },
+  "duplicate": {
+    "status": 1,
+    "stdout": "{\"apiVersion\":\"v4\",\"command\":\"app:worktree:create\",\"ok\":false,\"error\":{\"_tag\":\"AppWorktreeError\",\"message\":\"A linked Git worktree already exists at \\\"<FIXTURE_ROOT>/shop-feature\\\".\",\"remediation\":\"Check the branch and path with `lando worktree:list`. To use this checkout, run `lando worktree:create <name> --adopt --path <dir>` without --branch or --from-ref. If only startup failed, fix the reported problem and run `lando start` in the worktree or add --start and the original --profile flags when adopting.\",\"reason\":\"adoption-required\",\"path\":\"<FIXTURE_ROOT>/shop-feature\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "stderr": ""
+  },
+  "state": {
+    "source_branch": "refs/heads/main",
+    "source_status": " M demo.txt\n?? untracked.txt\n",
+    "commit": "5a8441363ad7ef735370357da9698a48c2126672",
+    "feature_files": [
+      ".git",
+      ".gitignore",
+      ".lando.local.yml",
+      ".lando.yml",
+      "demo.txt"
+    ],
+    "feature_override": "# lando-generated:isolation owner=lando-worktree sha256=925cdc8322800dc46ee66b30ad5b512e3f52fa69754fa32a25bfca72e67969a2 \u2014 managed by Lando; delete this line to adopt this file.\nname: shop-source-feature\nx-lando-worktree:\n  slug: feature\n  hostnames:\n    - web.shop-source.lndo.site\n  ports: []\n",
+    "git_branches": "5a8441363ad7ef735370357da9698a48c2126672 refs/heads/feature\n5a8441363ad7ef735370357da9698a48c2126672 refs/heads/main\n",
+    "worktrees": "worktree <FIXTURE_ROOT>/shop\nHEAD 5a8441363ad7ef735370357da9698a48c2126672\nbranch refs/heads/main\n\nworktree <FIXTURE_ROOT>/shop-feature\nHEAD 5a8441363ad7ef735370357da9698a48c2126672\nbranch refs/heads/feature\n\n",
+    "lando_state_paths": {
+      "data": [
+        "in-use.lck",
+        "operation-locks"
+      ]
+    }
+  }
+}
