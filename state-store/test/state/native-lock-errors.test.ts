@@ -89,8 +89,7 @@ describe("native advisory lock error classification", () => {
             Effect.timeout(2_000),
           ),
         );
-        expect(error).toMatchObject({ _tag: "StateStoreError", reason: "lock" });
-        expect(error.lockFailure).toBeUndefined();
+        expect(error).toMatchObject({ _tag: "StateStoreError", reason: "lock", lockFailure: "invalid" });
         expect(error.remediation).toMatch(/keep Lando data roots on a local disk/i);
         expect(attempts()).toBe(1);
       } finally {

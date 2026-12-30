@@ -1,7 +1,7 @@
 import type { CommandTrace, CommandWarning, DeprecationUse } from "@lando/sdk/schema";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import type { Redactor } from "@lando/sdk/secrets";
-import { Effect, Schema } from "effect";
+import { Effect, Predicate, Schema } from "effect";
 import { JsonProjectionError } from "../errors/command.ts";
 import { internalErrorRemediation } from "./diagnostic.ts";
 import type { ProjectedFailure } from "./failure.ts";
@@ -49,6 +49,32 @@ const encodeResult = (schema: Schema.Codec<unknown, unknown>, value: unknown) =>
     catch: (error) => error,
   });
 
+const projectFailure = (outcome: ProjectedFailure, redactor: Redactor) => {
+  const diagnostic = projectCommandDiagnostic(outcome.error, redactor);
+  const existing = diagnostic.context;
+  const { failureContext, workspaceReceipt } = outcome;
+  const context =
+    failureContext === undefined && workspaceReceipt === undefined
+      ? undefined
+      : {
+          ...(Predicate.isObjectOrArray(existing) && !Array.isArray(existing) ? existing : {}),
+          ...failureContext,
+          ...(workspaceReceipt === undefined ? {} : { receipt: workspaceReceipt }),
+        };
+  return {
+    ...diagnostic,
+    ...(context === undefined ? {} : { context }),
+    ...(outcome.additionalErrors.length
+      ? {
+          additionalErrors: outcome.additionalErrors.map(({ role, error }) => ({
+            ...projectCommandDiagnostic(error, redactor, role),
+            role,
+          })),
+        }
+      : {}),
+  };
+};
+
 export const encodeCommandEnvelope = Effect.fnUntraced(function* (
   options: CommandEnvelopeOptions,
 ): Effect.fn.Return<typeof CommandResultEnvelope.Encoded, unknown> {
@@ -90,20 +116,7 @@ export const encodeCommandEnvelope = Effect.fnUntraced(function* (
                 ),
               }
             : {}),
-          error: {
-            ...projectCommandDiagnostic(options.outcome.error, options.redactor),
-            ...(options.outcome.failureContext === undefined
-              ? {}
-              : { context: options.outcome.failureContext }),
-            ...(options.outcome.additionalErrors.length
-              ? {
-                  additionalErrors: options.outcome.additionalErrors.map(({ role, error }) => ({
-                    ...projectCommandDiagnostic(error, options.redactor, role),
-                    role,
-                  })),
-                }
-              : {}),
-          },
+          error: projectFailure(options.outcome, options.redactor),
         };
   return Schema.encodeSync(CommandResultEnvelope)(envelope as never);
 });
