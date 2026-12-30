@@ -54,10 +54,10 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
         return setup_failure(inv, setup_config_failure(), 1)
     }
     let paths = state.paths_for(roots, host)
-    let (provider_id, source) = if input.values("provider").get_cloned(0) is .Some(flag) { (flag, "flag") }
-        else if env.get("LANDO_PROVIDER") is .Some(id) && !id.is_empty() { (id, "env") }
-        else if sources.setting(["defaultProvider"]) is .Known { value: .Str(id), .. } { (id, "config") }
-        else { ("lando", "default") }
+    let override = input.values("provider").get_cloned(0)
+    let selection = provider_runtime.host_provider(sources, env, override)
+    let provider_id = selection.provider
+    let source = match selection.source { .Override => "flag", .Env => "env", .Config => "config", .Default => "default" }
     let options = setup.SetupOptions {
         provider: diagnostic_token(provider_id),
         skip_install_ca: input.values("skip-install-ca") == ["true"],
@@ -66,7 +66,7 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
     }
     let skip_shell = options.skip_shell_integration || input.values("no-interactive") == ["true"]
     let plan: SetupTargetPlan = if provider_id == "docker" {
-        let persist = source == "flag" && !(sources.setting(["defaultProvider"]) is .Known { value: .Str("docker"), .. })
+        let persist = override.is_some() && !(sources.setting(["defaultProvider"]) is .Known { value: .Str("docker"), .. })
         match setup.plan_docker_setup(paths, options, persist) {
             .Ok(value) => .Docker(value),
             .Err(error) => return setup_failure(inv, error, 1),

@@ -168,7 +168,7 @@ pub fn validate_claims(raw: std.json.Value, document: Document) -> std.Result<()
     let vs = values.view_of()
     for i in 0..ks.len() {
         let key = ks[i]
-        if key == "services" || key == "name" || key == "lando" || key == "primary" || key == "recipe" || key == "tooling" || key == "events" || key == "router" || key == "configs" || key == "secrets" || key == "networks" || is_plan_extension(key) {
+        if key == "services" || key == "name" || key == "lando" || key == "primary" || key == "provider" || key == "recipe" || key == "tooling" || key == "events" || key == "router" || key == "configs" || key == "secrets" || key == "networks" || is_plan_extension(key) {
             if key == "tooling" { check_tooling(vs[i].clone())? }
             continue
         }

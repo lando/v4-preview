@@ -918,7 +918,7 @@ pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move con
     let app_plan = plan.AppPlan {
         value_model: .Some(.V1),
         id: ctx.slug.clone(), name: document.name.clone(), slug: ctx.slug.clone(), root: ctx.app_root.clone(),
-        identity: .Some(identity), provider: "lando",
+        identity: .Some(identity), provider: ctx.provider.clone(),
         services, primary_service: if primary.is_empty() { .None } else { .Some(primary) },
         routes, networking,
         stores, file_sync: [],

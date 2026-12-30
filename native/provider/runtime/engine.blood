@@ -16,6 +16,11 @@ pub fn CheckedEngine.identity(engine: CheckedEngine) -> EngineIdentity {
     engine.identity.clone()
 }
 
+pub fn CheckedEngine.with_helper(move engine: CheckedEngine, root: str) -> CheckedEngine {
+    engine.client.runtime.helper_root = .Some(root.clone())
+    engine
+}
+
 fn clone_client(client: Client) -> Client {
     Client { runtime: client.runtime.clone(), managed: client.managed.clone() }
 }

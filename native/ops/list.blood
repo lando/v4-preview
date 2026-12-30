@@ -9,20 +9,24 @@ pub fn list(request: Request) -> ListResult
     let records = all_records(paths)?
     let apps = Vec.new<ListedApp>()
     if records.is_empty() { return ListResult { apps } }
-    let engine = open_engine(paths, request.version, .None, .None, request.cancel)?
     for record in records {
         let root = record_root(record)
-        let runs = observe_app(engine, record.id, root, request.cancel)?
-        let active = false
-        for name in runs.keys_view() {
-            if runs.lookup(name) is .Some(run) && run.status == "running" { active = true }
+        let status = match try connect_engine(provider_runtime.EngineSelection {
+            paths: paths.clone(), core_version: request.version.clone(), placement: .Recorded { plan: record.clone() },
+        }, request.cancel) {
+            .Ok(engine) => {
+                let runs = observe_app(engine, record.id, root, request.cancel)?
+                if runs.keys_view().any({ name => runs.lookup(name) is .Some(run) && run.status == "running" }) { "active" } else { "stopped" }
+            },
+            .Err(.ConnectUnavailable { .. } | .ManagedNotInstalled { .. } | .ProviderUnavailable { .. }) => "unknown",
+            .Err(error) => fail error,
         }
         let services = Vec.new<str>()
         for name in record.services.keys_view() { services.push(name.clone()) }
         services.sort_by { a, b => std.text.cmp(a, b) }
         apps.push(ListedApp {
             app_id: record.id.clone(), app_name: record.name.clone(), provider_id: record.provider.clone(), app_root: root,
-            services, status: if active { "active" } else { "stopped" },
+            services, status,
         })
     }
     ListResult { apps }

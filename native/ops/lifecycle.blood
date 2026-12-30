@@ -41,9 +41,12 @@ fn attempt(request: Request, command: str, stop_first: bool, ask: (str, Vec<trus
     let session = open_session(request, command, true)?
     session.require_approval(command, request.consent, ask)?
     if session.applied is .Some(record) { refuse_unported_changes(command, record, session.desired)? }
-    let helper = deliver_helper(session.paths)?
-    let engine = session.engine(.Some(helper))?
-    let globals = running_global_services(engine, session.paths, session.cancel)?
+    let engine = connect_engine(provider_runtime.EngineSelection {
+        paths: session.paths.clone(), core_version: session.version.clone(),
+        placement: .Desired { provider: session.desired.provider.clone() }, readiness: .App { id: session.desired.id.clone() },
+    }, session.cancel)?
+    let engine = engine.with_helper(deliver_helper(session.paths)?)
+    let globals = if session.desired.r#requires.is_some() { session.running_global_services()? } else { [] }
     if session.desired.r#requires is .Some(needed) {
         for name in needed.global_services {
             if name != TRAEFIK && !globals.contains(name) {
@@ -215,6 +218,10 @@ fn inadmissible(issues: Vec<plan.AdmissionIssue>) -> Failure {
 /// Changes the native commands would carry out wrongly: a service that left the
 /// Landofile keeps its container, and a database needs its data migrated.
 fn refuse_unported_changes(command: str, applied: plan.AppliedAppPlan, desired: plan.AppPlan) fails { Failure } {
+    if applied.provider != desired.provider {
+        fail .PlacementConflict { app: desired.id.clone(), root: desired.root.clone(),
+            desired: desired.provider.clone(), recorded: applied.provider.clone() }
+    }
     for name in applied.services.keys_view() {
         let old = applied.services.lookup(name) ?? continue
         let next = desired.services.lookup(name) ?? fail .NotPorted {
@@ -283,7 +290,7 @@ fn shutdown_facts(record: plan.AppliedAppPlan, down: BroughtDown, runs: Map<str,
             },
         })
         let ending = ShutdownObservation {
-            app_id: record.id.clone(), provider_id: PROVIDER_ID.clone(), service: receipt.service.clone(),
+            app_id: record.id.clone(), provider_id: record.provider.clone(), service: receipt.service.clone(),
             container_id: receipt.container_id.clone(), status: "unknown",
         }
         match run {
@@ -334,16 +341,22 @@ pub fn stop(request: Request) -> Completed<StopResult>
         state.StateHost }
     fails { Failure } {
     let session = open_session(request, "app:stop", false)?
-    let engine = session.engine(.None)?
     let done: Result<Completed<StopResult>, Failure> = .Err(.Cancelled)
-    session.mutate({ lock => done = try session.stop_locked(engine, lock) })?
+    session.mutate({ lock => done = try session.stop_locked(lock) })?
     done?
 }
 
-fn AppSession.stop_locked(session: AppSession, engine: provider_runtime.CheckedEngine, lock: state.AppMutation) -> Completed<StopResult>
+fn AppSession.stop_locked(session: AppSession, lock: state.AppMutation) -> Completed<StopResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost } fails { Failure } {
     let applied = applied_at("app:stop", session.paths, session.desired)?
-    let record = match applied { .Some(found) => found, .None => plan.applied_record(session.desired.clone(), .None) }
+    let current = AppSession { applied, ..session.clone() }
+    let record = current.record()
+    let engine = match try current.engine(.Engine) {
+        .Ok(value) => value,
+        .Err(.ProviderNotInstalled { .. }) if current.applied.is_none() =>
+            return Completed { value: StopResult { app: "app", outcome: "unchanged", services_stopped: [] } },
+        .Err(error) => fail error,
+    }
     let down = stop_containers(engine, lock, record, session.cancel)?
     let _ = withdraw_routes(record, session.paths)?
     if down.receipts.is_empty() {
@@ -384,17 +397,37 @@ pub fn destroy(request: Request, options: DestroyOptions) -> Completed<DestroyRe
     fails { Failure } {
     let session = open_session(request, "app:destroy", false)?
     if !options.confirmed { fail .Confirmation { steps: destroy_steps(options) } }
-    let engine = session.engine(.None)?
     let done: Result<Completed<DestroyResult>, Failure> = .Err(.Cancelled)
-    session.mutate({ lock => done = try session.destroy_locked(engine, lock, options) })?
+    session.mutate({ lock => done = try session.destroy_locked(lock, options) })?
     done?
 }
 
-fn AppSession.destroy_locked(session: AppSession, engine: provider_runtime.CheckedEngine, lock: state.AppMutation, options: DestroyOptions) -> Completed<DestroyResult>
+fn AppSession.destroy_locked(session: AppSession, lock: state.AppMutation, options: DestroyOptions) -> Completed<DestroyResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost } fails { Failure } {
     let applied = applied_at("app:destroy", session.paths, session.desired)?
     let had_record = applied.is_some()
-    let record = match applied { .Some(found) => found, .None => plan.applied_record(session.desired.clone(), .None) }
+    let current = AppSession { applied, ..session.clone() }
+    let record = current.record()
+    let engine = match try current.engine(.Engine) {
+        .Ok(value) => value,
+        .Err(error) => {
+            let missing = error is .ProviderNotInstalled { .. }
+            let disconnected = error is .ConnectUnavailable { .. } || error is .ManagedNotInstalled { .. }
+            if had_record || !(missing || disconnected) { fail error }
+            if disconnected {
+                let receipts = match try provider_runtime.has_resource_receipts(lock, record.topology()) {
+                    .Ok(value) => value,
+                    .Err(error) => fail provider_failure(error, "destroy"),
+                }
+                if receipts { fail error }
+            }
+            return Completed { value: DestroyResult {
+                app: if missing { "app" } else { record.name.clone() }, outcome: "unchanged",
+                services_destroyed: [], data_volumes_removed: false, cache_volumes_removed: false,
+                snapshots_removed: 0, built_images: .Some(BuiltImageRemoval {}),
+            } }
+        },
+    }
     let down = stop_containers(engine, lock, record, session.cancel)?
     let runs = observe_app(engine, record.id, record_root(record), session.cancel)?
     let (_, endings) = shutdown_facts(record, down, runs)

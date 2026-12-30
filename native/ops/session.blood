@@ -70,20 +70,20 @@ fn load_project(command: str, root: str, paths: state.Paths) -> trust.ProjectInp
         .Blocked { gaps } => fail blocked_landofile(command, root, gaps),
         .Invalid { issues } => fail invalid_landofile(root, issues),
     }
-    let document = match planner.typed_document(scoped) {
+    let document = match planner.typed_document(scoped.entry_file, planner.identity_scoped(scoped)) {
         .Ok(value) => value,
         .Err(issue) => fail plan_failure(command, issue),
     }
     let has_events = document.events is .Some(value) && !(value is .Null)
     let base = match try planner.plan_app(scoped, host_facts()?, planner.PlanConfig {
         data_root: paths.roots.user_data_root.clone(), data_name: document.name.clone(),
+        host_provider: host_provider(),
         resolved_at: iso_now(), files: project_files(root, document),
     }) {
         .Ok(value) => value,
         .Err(issue) => fail plan_failure(command, issue),
     }
     if has_events { fail .NotPorted { command: command.clone(), feature: "The Landofile setting events" } }
-    if base.provider != PROVIDER_ID { fail .NotPorted { command: command.clone(), feature: "A provider other than lando" } }
     trust.ProjectInput { document: scoped, plan: executable(base) }
 }
 
@@ -166,26 +166,18 @@ fn project_file(path: str) -> Option<planner.FileFact> needs { std.sys.Fs } {
     })
 }
 
-/// Connect to the engine that holds this app, and refuse a different one.
-fn AppSession.engine(session: AppSession, helper: Option<str>) -> provider_runtime.CheckedEngine
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
-    let expected: Option<provider_runtime.EngineIdentity> = match session.applied {
-        .Some(record) => match record.engine_identity {
-            .Some(id) => .Some(provider_runtime.EngineIdentity { fingerprint: id.fingerprint.clone(), endpoint: id.endpoint.clone() }),
-            .None => .None,
-        },
-        .None => .None,
-    }
-    open_engine(session.paths, session.version, helper, expected, session.cancel)?
+fn AppSession.engine(session: AppSession, readiness: provider_runtime.Readiness) -> provider_runtime.CheckedEngine
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
+    connect_engine(provider_runtime.EngineSelection {
+        paths: session.paths.clone(), core_version: session.version.clone(), readiness: readiness.clone(),
+        placement: session.applied.clone().map({ move record => provider_runtime.Placement.Recorded { plan: record } }) ??
+            .Desired { provider: session.desired.provider.clone() },
+    }, session.cancel)?
 }
 
-fn open_engine(paths: state.Paths, version: str, helper: Option<str>, expected: Option<provider_runtime.EngineIdentity>,
-    cancel: provider_runtime.CancelToken) -> provider_runtime.CheckedEngine
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
-    let runtime = provider_runtime.Runtime.new(.Podman, paths.provider_socket_path,
-        paths.roots.user_data_root, paths.roots.user_cache_root, helper, .None)
-    runtime.core_version = version.clone()
-    match try provider_runtime.open_engine(runtime, expected, cancel) {
+fn connect_engine(input: provider_runtime.EngineSelection, cancel: provider_runtime.CancelToken) -> provider_runtime.CheckedEngine
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
+    match try provider_runtime.select_engine(input, state.Env.from_process(), cancel) {
         .Ok(engine) => engine,
         .Err(error) => fail provider_failure(error, "connect"),
     }

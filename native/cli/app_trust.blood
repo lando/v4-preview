@@ -31,7 +31,7 @@ priv fn review_input(paths: state.Paths, root: trust.ProjectRoot) -> Result<trus
         .Ready(document) => document.clone(),
         .Blocked { .. } | .Invalid { .. } => return .Err(trust.load_refusal(root, file, outcome)),
     }
-    let decoded = match planner.typed_document(document) {
+    let decoded = match planner.typed_document(document.entry_file, planner.identity_scoped(document)) {
         .Ok(value) => value,
         .Err(issue) => return .Err(planner_trust_refusal(document, issue)),
     }
@@ -45,6 +45,7 @@ priv fn review_input(paths: state.Paths, root: trust.ProjectRoot) -> Result<trus
     }
     let config = planner.PlanConfig {
         data_root: paths.roots.user_data_root.clone(), data_name: decoded.name.clone(),
+        host_provider: ops.host_provider(),
         resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()), files: ops.project_files(path, decoded),
     }
     match planner.resolve_plan(document, facts, config) {

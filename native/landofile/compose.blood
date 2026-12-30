@@ -338,7 +338,7 @@ priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, fil
             layer: first.layer.clone(),
         }
         let validation_issues = [Issue.from_error(Error.from_config(issue)) for issue in report.issues]
-        return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps,
+        return Document { root: folder.clone(), file: file.clone(), pending: sites.pending, sources, dependencies: deps,
             issues: [aggregate], validation_issues }
     }
     if issues.len() > 0 || decoded.is_none() {

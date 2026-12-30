@@ -39,9 +39,9 @@ pub fn authored_namespace(root: str, fold: bool) -> Vec<AuthoredLayer>
             let overlay = compose_source(mut doc, parsed, file, layer, Scope { root: root.clone() }, 0, mut composition)?
             if composition.issues.len() > 0 { fail composition.issues[0].clone() }
             if !composition.includes.is_empty() { includes = true }
-            let pending: Vec<Site> = []
+            let sites = Sites {}
             let problems: Vec<Error> = []
-            let _ = eval_sites(mut doc, overlay, Scope { root: root.clone() }, [], Map.new<u64, Written>(), mut pending, mut problems)?
+            let _ = eval_sites(mut doc, overlay, Scope { root: root.clone() }, [], Map.new<u64, Written>(), mut sites, mut problems)?
             for error in problems {
                 if error.remediation.starts_with("Write {{ env.") { fail error.clone() }
             }

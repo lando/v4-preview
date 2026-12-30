@@ -25,7 +25,7 @@ fn paths_overlap(left: str, right: str) -> bool {
 // A mount over a directory Lando mounts below would write into its source. A
 // tmpfs has none, so it may sit above.
 fn check_reserved_mount(draft: ServiceDraft, path: Vec<str>, mount: plan.MountPlan) -> std.Result<(), Issue> {
-    let target = mount_target(mount)
+    let target = plan.mount_target(mount)
     if covers(HELPER_DIRECTORY, target) || (!(mount is .Tmpfs { .. }) && covers(target, HELPER_DIRECTORY)) {
         return .Err(validation_issue(path, "Service ${draft.name} mounts ${target}, which overlaps Lando's reserved helper directory ${HELPER_DIRECTORY}.",
             "Move the mount at ${target} to a path that is neither above nor inside ${HELPER_DIRECTORY}."))

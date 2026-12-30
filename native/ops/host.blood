@@ -31,11 +31,6 @@ fn require_supported_host(command: str, mutates: bool) needs { std.sys.Env, std.
             }
         }
     }
-    if sources.tree.get("defaultProvider") is .Some(value) {
-        if !(value is .Str(name) && name == PROVIDER_ID) {
-            fail .NotPorted { command: command.clone(), feature: "A provider other than lando" }
-        }
-    }
     if !mutates { return }
     let state.Json.Obj(fields) = sources.tree else { return }
     for field in fields {
@@ -43,6 +38,12 @@ fn require_supported_host(command: str, mutates: bool) needs { std.sys.Env, std.
             fail .NotPorted { command: command.clone(), feature: "The global setting ${field.key}" }
         }
     }
+}
+
+pub fn host_provider() -> str needs { std.sys.Env, std.sys.Fs } {
+    let env = state.Env.from_process()
+    let sources = state.read_sources(state.current_host(), env, state.RootOverrides {}, true, true)
+    provider_runtime.host_provider(sources, env, .None).provider
 }
 
 fn one_of(items: [str], wanted: str) -> bool {

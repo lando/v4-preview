@@ -147,7 +147,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, routes: Ve
         name: draft.name.clone(),
         r#type: draft.plan_type.clone(),
         service_type_id: .Some(draft.service_type_id.clone()),
-        provider: "lando",
+        provider: ctx.provider.clone(),
         artifact: draft.artifact.clone(),
         command: draft.command.clone(),
         entrypoint: draft.entrypoint.clone(),

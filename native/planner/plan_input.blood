@@ -139,6 +139,7 @@ pub struct ServiceConfig {
 @derive(std.Json)
 pub struct Document {
     pub name: str,
+    pub provider: Option<str> = .None,
     pub lando: Option<str> = .None,
     pub primary: Option<str> = .None,
     pub recipe: Option<std.json.Value> = .None,
@@ -157,6 +158,7 @@ pub struct Document {
 // What planning observes besides the Landofile and the host.
 pub struct PlanConfig {
     pub data_root: str,
+    pub host_provider: str = "lando",
     pub data_name: str = "",
     pub repo_group_key: Option<str> = .None,
     pub resolved_at: str,
