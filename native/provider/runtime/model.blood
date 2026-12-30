@@ -416,7 +416,7 @@ pub fn http_port_for(service: plan.ServicePlan) -> Option<u64> {
         match endpoint {
             .Internal { value } => {
                 if value.protocol is .Http || value.protocol is .Https {
-                    return .Some(value.port.to_u64())
+                    return .Some(value.port.number().to_u64())
                 }
             },
             _ => {},
