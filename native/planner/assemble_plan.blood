@@ -909,7 +909,7 @@ pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move con
     extensions.insert("@lando/core/ssh-agent", json_object([("mode", json_str("sidecar"))]))
     extensions.insert("@lando/core/gpg-agent", json_object([("forward", json_bool(false))]))
     extensions.insert("@lando/core/effective-tooling", effective_tooling_value(tooling, origins, document, drafts))
-    extensions.insert("@lando/core/invocation-authority", invocation_authority_value(document, loaded.pending, tooling)?)
+    extensions.insert("@lando/core/invocation-authority", invocation_authority_value(document, loaded, tooling)?)
     let compose: Vec<(str, std.json.Value)> = []
     if resolved is .Object { keys, values } {
         let names = keys.view_of()
@@ -939,7 +939,7 @@ pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move con
         stores, file_sync: [],
         file_sync_policy: .Some(file_sync_policy),
         metadata, extensions, router: .Some(router), r#requires: plan_requires,
-        events: compile_events(document),
+        events: compile_events(document)?,
         committed_literal_digests: committed_literal_digests(loaded.document, origins),
     }
     let admitted = plan.admit(app_plan) catch {

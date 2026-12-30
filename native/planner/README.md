@@ -55,6 +55,8 @@ After family resolution and feature application, `assemble_plan.blood` derives r
 | Mounts, volumes, tmpfs, excludes and includes | `service_mounts.blood` |
 | Compose builds, `build` scripts, `pull_policy`, prepare jobs | `image_builds.blood` |
 | Which services an expression may read | `service_references.blood` |
+| Expressions a run reads, and the environment values an approval shows | `invocation_sites.blood` |
+| Event steps | `app_events.blood` |
 
 A setting or value no rule covers is refused by name. Nothing is skipped.
 

@@ -105,36 +105,6 @@ fn check_dotenv(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
     .Ok(())
 }
 
-fn check_events(value: std.json.Value) -> std.Result<(), Issue> {
-    let .Object { keys, values } = value else { return .Err(unsupported_setting(["events"])) }
-    let ks = keys.view_of()
-    let vs = values.view_of()
-    for i in 0..ks.len() {
-        let .List { items } = vs[i] else { return .Err(unsupported_setting(["events", ks[i].clone()])) }
-        let xs = items.view_of()
-        for j in 0..xs.len() {
-            match xs[j] {
-                .Str { .. } => {},
-                .Object { keys: skeys, values: svals } => {
-                    let sks = skeys.view_of()
-                    let svs = svals.view_of()
-                    let has_task = false
-                    for t in 0..sks.len() {
-                        if sks[t] == "task" {
-                            match svs[t] { .Str { .. } => { has_task = true }, _ => return .Err(unsupported_setting(["events", ks[i].clone(), "${j}", "task"])) }
-                        } else {
-                            return .Err(unsupported_setting(["events", ks[i].clone(), "${j}", sks[t].clone()]))
-                        }
-                    }
-                    if !has_task { return .Err(unsupported_setting(["events", ks[i].clone(), "${j}"])) }
-                },
-                _ => return .Err(unsupported_setting(["events", ks[i].clone(), "${j}"])),
-            }
-        }
-    }
-    .Ok(())
-}
-
 fn check_storage(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
     let .List { items } = value else { return .Err(unsupported_setting(path)) }
     let entries = items.view_of()
@@ -199,12 +169,7 @@ pub fn validate_claims(raw: std.json.Value, document: Document) -> std.Result<()
     for i in 0..ks.len() {
         let key = ks[i]
         if key == "services" || key == "name" || key == "lando" || key == "primary" || key == "recipe" || key == "tooling" || key == "events" || key == "router" || is_plan_extension(key) {
-            if key == "events" {
-                match check_events(vs[i].clone()) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
-            }
-            if key == "tooling" {
-                match check_tooling(vs[i].clone()) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
-            }
+            if key == "tooling" { check_tooling(vs[i].clone())? }
             continue
         }
         return .Err(unsupported_setting([key.clone()]))
