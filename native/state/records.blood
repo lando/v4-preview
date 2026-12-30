@@ -116,6 +116,33 @@ pub fn read_app_data_identity(paths: Paths, owner_key: str) -> Result<Option<Jso
     read_unlocked(app_data_identity_bucket(paths, owner_key))
 }
 
+/// The work an earlier global command left unfinished.
+pub fn read_global_reconciliation(paths: Paths) -> Result<Option<Json>, StoreError>
+    needs { std.sys.Fs, std.sys.Clock, StateHost } {
+    read_unlocked(global_reconciliation_bucket(paths))
+}
+
+/// Edit that work. `edit` is not called, and nothing is written, when no command left any.
+pub fn edit_global_reconciliation(paths: Paths, edit: (Json) -> Json) -> Result<(), StoreError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } {
+    let bucket = global_reconciliation_bucket(paths)
+    match bucket_value_exists(bucket) { .Ok(found) => if !found { return .Ok(()) }, .Err(error) => return .Err(error.clone()) }
+    let stored = bucket.mutate { current => match current { .Some(value) => .Set(edit(value)), .None => .Keep } }
+    match stored {
+        .Ok(_) => .Ok(()),
+        .Err(error) => .Err(error),
+    }
+}
+
+fn global_reconciliation_bucket(paths: Paths) -> Bucket {
+    let key = ".lando.reconciliation.json"
+    make_bucket(join_for(.Linux, [paths.global_app_root.clone(), key.clone()]), key, 1, .Json, .Some(0o600), true, .Fail, .Fail, false)
+}
+
+fn bucket_value_exists(bucket: Bucket) -> Result<bool, StoreError> needs { std.sys.Fs, std.sys.Clock, StateHost } {
+    match read_unlocked(bucket) { .Ok(found) => .Ok(found.is_some()), .Err(error) => .Err(error) }
+}
+
 pub fn volume_initialization_bucket(paths: Paths, coordination_key: str) -> Bucket {
     let digest = sha256_hex(std.bytes.of_str(coordination_key))
     let path = join_for(.Linux, [paths.roots.user_data_root.clone(), "volume-initialization", "${digest}.json"])
