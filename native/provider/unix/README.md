@@ -1,11 +1,14 @@
 # Docker info transport for Linux
 
 This alternate link target implements the existing provider transport ABI for
-exactly two request targets, `GET /v1.43/info` and `GET /v1.44/info`. The caller
-supplies the admitted absolute Unix socket and owns the cancellation pipe.
-No endpoint discovery runs here. The adapter rejects callers that request
-inspection, discovery, Podman routes, or any other HTTP target. Keep the
-curl-backed package for the existing standalone probe.
+versioned Docker info and app-scoped reads. The caller supplies the admitted
+absolute Unix socket and owns the cancellation pipe. No endpoint discovery
+runs here. The allowed routes under API 1.43 and 1.44 are `GET /info`,
+`GET /containers/json?all=true&filters=...` with the one exact encoded app
+label filter, and `GET /containers/<full lowercase ID>/json`. The adapter
+rejects unscoped discovery, other filters, Podman routes and other HTTP
+targets. Keep the curl-backed package for the standalone probe's wider
+provider support.
 
 The adapter uses nonblocking AF_UNIX sockets and a fixed HTTP/1.1 request.
 The original doctorread budget and Docker negotiation rules apply. Polling
@@ -38,3 +41,49 @@ qualification here covers C object compilation. Full Blood link, deployment
 compatibility and execution still require the ARM64 product toolchain and
 runner. Root dispatch, package staging and license installation are separate
 integration work.
+
+
+## Root app info binding
+
+`provider.observe_docker_app(engine, scope, target, remaining_ms)` returns
+`provider.AppObservation` and takes `provider.Transport`. The host supplies:
+
+- A Docker `provider.Engine` bound to its admitted socket and cancellation
+  descriptor, with `.Auto` for normal negotiation.
+- `AppScope { app, project_root, engine_fingerprint }`. Supply the canonical
+  absolute project root and the expected legacy Docker ID fingerprint from
+  admitted evidence. This API checks the spelling of the root and equality of
+  its engine label. The host owns canonicalization and endpoint admission.
+- `.None` for an app list or `.Some(AppTarget { service, container_id })`
+  for a known service and full recorded container ID.
+- A fresh remaining invocation budget of 0–5,000 whole milliseconds.
+
+The narrow name grammar is 1–128 ASCII letters, digits, dots, underscores,
+or hyphens, with an alphanumeric first byte. Container IDs and fingerprints
+are 64 lowercase hexadecimal characters. The original deadline covers info,
+one optional negotiation, scoped list, optional inspect and final info.
+Publish the result only after the host revalidates its outer deadline.
+
+`Listed` carries only service names, full IDs, normalized states and parked
+flags. An empty list means no rows matched. `Inspected` carries the existing
+projected inspection, including bounded status and health fields.
+`Absent` means the requested full ID was absent from the scoped list or its
+inspection returned 404, followed by a matching final engine observation.
+`IdentityMismatch` fails the whole read for missing or conflicting
+app/root/provider/service labels, duplicate IDs, or mismatched inspection ID
+or service. `EngineIdentityUnverified` means the engine failed the expected
+Docker fingerprint check. Other typed failures cover transport unavailability,
+malformed replies, size, deadline and cancellation. The adapter publishes no
+raw info body, labels, environment, or health log. Matching observations
+can miss an intervening replacement or a copy with the same daemon ID.
+
+The separately compiled internal probe exposes:
+
+```sh
+provider docker /absolute/socket app-list APP ROOT FINGERPRINT MS
+provider docker /absolute/socket app-inspect APP ROOT FINGERPRINT MS SERVICE FULL_ID
+```
+
+The alternate-link test command drives these entries through private peers.
+It checks exact request order and path, negotiated prefix reuse, final identity
+refusal, absence, redaction, deadlines and cancellation.

@@ -91,13 +91,18 @@ pub fn info(engine: Engine) -> std.json.Value needs { Transport } fails { Failur
 // Remaining whole milliseconds from the host's invocation clock. The host
 // still owns final deadline checks around report assembly and output.
 pub fn docker_info_with_budget(engine: Engine, remaining_ms: u64) -> std.json.Value needs { Transport } fails { Failure } {
-    if engine.backend != .Docker || remaining_ms > 5000 { fail .InvalidRequest }
-    let start = Transport.monotonic_ms()
-    if start == 0 || start > std.u64.MAX - remaining_ms { fail .InvalidRequest }
-    let deadline = start + remaining_ms
+    if engine.backend != .Docker { fail .InvalidRequest }
+    let deadline = read_deadline(remaining_ms)?
     let result = try info_until(engine, deadline)
     check_budget(deadline, engine.cancel_fd)?
     match result { .Ok(data) => data, .Err(error) => fail error }
+}
+
+fn read_deadline(remaining_ms: u64) -> u64 needs { Transport } fails { Failure } {
+    if remaining_ms > 5000 { fail .InvalidRequest }
+    let start = Transport.monotonic_ms()
+    if start == 0 || start > std.u64.MAX - remaining_ms { fail .InvalidRequest }
+    start + remaining_ms
 }
 
 fn check_budget(deadline: u64, cancel: i32) needs { Transport } fails { Failure } {
@@ -178,12 +183,16 @@ pub fn discover(engine: Engine, app: Option<str>) -> Vec<Service> needs { Transp
 }
 
 fn discover_in(mut engine: Engine, app: Option<str>) -> Vec<Service> needs { Transport } fails { Failure } {
-    let label = match app { .Some(name) => "dev.lando.app=$name", .None => "dev.lando.app" }
-    let query = form("{\"label\":[${std.json.encode(label)}]}")
-    let body = read(mut engine, "/containers/json?all=true&filters=$query", .InvalidJson)?
+    let body = read(mut engine, list_route(app), .InvalidJson)?
     let rows = decode_rows(engine.backend, body)?
     if app is .Some(name) { rows.retain { row => row.app == name } }
     rows
+}
+
+fn list_route(app: Option<str>) -> str {
+    let label = match app { .Some(name) => "dev.lando.app=$name", .None => "dev.lando.app" }
+    let query = form("{\"label\":[${std.json.encode(label)}]}")
+    "/containers/json?all=true&filters=$query"
 }
 
 fn decode_rows(backend: Backend, body: str) -> Vec<Service> fails { Failure } {
@@ -194,6 +203,10 @@ fn decode_rows(backend: Backend, body: str) -> Vec<Service> fails { Failure } {
             fail .InvalidList
         },
     }
+    project_rows(backend, rows)
+}
+
+fn project_rows(backend: Backend, rows: Vec<Row>) -> Vec<Service> {
     let result = Vec.new<Service>()
     for row in rows {
         let labels = row.Labels

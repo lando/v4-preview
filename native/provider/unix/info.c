@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -129,6 +130,42 @@ static int exchange(struct transfer t, int fd, const struct sockaddr_un *address
     }
 }
 
+static int is_hex(uint8_t byte) {
+    return (byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'f');
+}
+
+static int is_alnum(uint8_t byte) {
+    return (byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'z') ||
+        (byte >= 'A' && byte <= 'Z');
+}
+
+static int supported_target(const uint8_t *target, size_t size) {
+    if (size < 7 || (memcmp(target, "/v1.43", 6) && memcmp(target, "/v1.44", 6))) return 0;
+    const uint8_t *route = target + 6;
+    size_t n = size - 6;
+    if (n == 5 && !memcmp(route, "/info", 5)) return 1;
+
+    // Exact wire grammar for form-encoding {"label":["dev.lando.app=APP"]}.
+    static const char list[] = "/containers/json?all=true&filters=%7B%22label%22%3A%5B%22dev.lando.app%3D";
+    static const char end[] = "%22%5D%7D";
+    size_t head = sizeof list - 1, tail = sizeof end - 1;
+    if (n > head + tail && n <= head + tail + 128 &&
+        !memcmp(route, list, head) && !memcmp(route + n - tail, end, tail)) {
+        if (!is_alnum(route[head])) return 0;
+        for (size_t i = head + 1; i < n - tail; ++i) {
+            uint8_t c = route[i];
+            if (!is_alnum(c) && c != '-' && c != '.' && c != '_') return 0;
+        }
+        return 1;
+    }
+    static const char inspect[] = "/containers/";
+    size_t prefix = sizeof inspect - 1;
+    if (n != prefix + 64 + 5 || memcmp(route, inspect, prefix) ||
+        memcmp(route + prefix + 64, "/json", 5)) return 0;
+    for (size_t i = prefix; i < prefix + 64; ++i) if (!is_hex(route[i])) return 0;
+    return 1;
+}
+
 uint64_t lando_provider_get_until(const uint8_t *path, size_t plen,
                             const uint8_t *target, size_t tlen, int32_t cancel, uint64_t deadline,
                             uint8_t *out, size_t capacity, uint64_t *length, size_t slots,
@@ -136,13 +173,11 @@ uint64_t lando_provider_get_until(const uint8_t *path, size_t plen,
     struct sockaddr_un address = {.sun_family = AF_UNIX};
     if (slots != 3 || !plen || plen >= sizeof address.sun_path ||
         path[0] != '/' || memchr(path, 0, plen)) return INVALID_REQUEST;
-    static const char v143[] = "/v1.43/info", v144[] = "/v1.44/info";
-    const char *request;
-    if (tlen == sizeof v143 - 1 && !memcmp(target, v143, tlen))
-        request = "GET /v1.43/info HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
-    else if (tlen == sizeof v144 - 1 && !memcmp(target, v144, tlen))
-        request = "GET /v1.44/info HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
-    else return INVALID_REQUEST;
+    if (!supported_target(target, tlen)) return INVALID_REQUEST;
+    char request[512];
+    int length_written = snprintf(request, sizeof request,
+        "GET %.*s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", (int)tlen, (const char *)target);
+    if (length_written < 0 || (size_t)length_written >= sizeof request) return INVALID_REQUEST;
     length[0] = length[1] = length[2] = 0;
     struct transfer t = {.deadline = deadline, .timeout_code = DEADLINE, .cancel = cancel};
     if (!deadline) {

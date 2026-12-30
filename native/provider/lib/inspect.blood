@@ -47,7 +47,10 @@ priv fn run_status(state: State) -> str {
 }
 
 priv fn project(row: Service, body: str) -> Inspection fails { Failure } {
-    let doc = std.json.decode<Document>(body) ?? fail .InvalidInspect
+    project_doc(row, std.json.decode<Document>(body) ?? fail .InvalidInspect)?
+}
+
+fn project_doc(row: Service, doc: Document) -> Inspection fails { Failure } {
     let labels = doc.Config.Labels
     if doc.Id != row.containerId ||
         (labels.get("dev.lando.app") ?? "") != row.app ||

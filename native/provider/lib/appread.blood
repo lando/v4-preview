@@ -1,0 +1,153 @@
+namespace provider
+
+pub struct AppScope {
+    pub app: str
+    pub project_root: str
+    pub engine_fingerprint: str
+}
+
+pub struct AppTarget { pub service: str, pub container_id: str }
+
+@derive(std.Json)
+pub struct AppService {
+    pub service: str
+    pub containerId: str
+    pub status: str
+    @std.Json(omit_empty) pub parked: Option<bool> = .None
+}
+
+@derive(std.Json)
+pub enum AppObservation { Listed(Vec<AppService>), Inspected(Inspection), Absent }
+
+fn scoped_name(value: str) -> bool {
+    if value.is_empty() || value.len() > 128 { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 { continue }
+        if i == 0 || !(c == 45 || c == 46 || c == 95) { return false }
+    }
+    true
+}
+
+fn canonical_root(root: str) -> bool {
+    if root.len() < 2 || root.len() > 4096 || !root.starts_with("/") || root.contains("\\") { return false }
+    for c in root.chars() { if c < 32 || c == 127 { return false } }
+    for part in root[1..].clone().split("/") {
+        if part.is_empty() || part == "." || part == ".." { return false }
+    }
+    true
+}
+
+// Reject ambiguous decoded keys and excessive structure before projecting
+// identity. The transport separately caps framing and the raw body.
+fn unique_scope_fields(source: std.json.Cursor, depth: u64, mut remaining: u64) -> bool fails { std.json.Bad } {
+    if depth > 24 || remaining == 0 { return false }
+    remaining -= 1
+    let cursor = source
+    match cursor.kind()? {
+        .Object => {
+            let keys = Map.new<str, bool>()
+            while cursor.next_field()? is .Some(field) {
+                let key = field.key_str()?
+                if keys.get_view(key).is_some() { return false }
+                keys.insert(key, true)
+                if !unique_scope_fields(field.value, depth + 1, mut remaining)? { return false }
+            }
+        },
+        .Array => {
+            while cursor.next_elem()? is .Some(value) {
+                if !unique_scope_fields(value, depth + 1, mut remaining)? { return false }
+            }
+        },
+        _ => {},
+    }
+    true
+}
+
+fn scoped_json(body: str) -> bool {
+    let remaining = 16384u64
+    unique_scope_fields(std.json.Cursor.new(std.bytes.of_str(body).view_of()), 0, mut remaining) ?? false
+}
+
+fn verify_docker_engine(mut engine: Engine, expected: str, deadline: u64) needs { Transport } fails { Failure } {
+    let body = read_until(mut engine, "/info", .InvalidInfo, deadline)?
+    if !scoped_json(body) { fail .InvalidInfo }
+    let doc = std.json.decode<std.json.Value>(body) ?? fail .InvalidInfo
+    if (try doc.get("BuildahVersion")).is_ok() { fail .EngineIdentityUnverified }
+    let value = doc.get("ID") ?? fail .EngineIdentityUnverified
+    let daemon_id = value.as_str() ?? fail .EngineIdentityUnverified
+    if daemon_id.is_empty() || daemon_id.len() > 4096 { fail .EngineIdentityUnverified }
+    let parts: Vec<str> = ["docker", daemon_id.clone()]
+    let digest = std.enc.hex_str(std.crypto.sha256(std.json.encode(parts)))
+    if digest != expected { fail .EngineIdentityUnverified }
+}
+
+fn scope_matches(labels: Map<str, str>, scope: AppScope, service: str) -> bool {
+    (labels.get("dev.lando.app") ?? "") == scope.app &&
+        (labels.get("dev.lando.app-root") ?? "") == scope.project_root &&
+        (labels.get("dev.lando.provider") ?? "") == "docker" &&
+        (labels.get("dev.lando.service") ?? "") == service
+}
+
+fn observe_scoped(mut engine: Engine, scope: AppScope, target: Option<AppTarget>, deadline: u64)
+    -> AppObservation needs { Transport } fails { Failure } {
+    verify_docker_engine(mut engine, scope.engine_fingerprint, deadline)?
+    let body = read_until(mut engine, list_route(.Some(scope.app.clone())), .InvalidList, deadline)?
+    if !scoped_json(body) { fail .InvalidList }
+    // Validate every listed row before decode_rows can omit unlabelled rows.
+    let source = std.json.decode<Vec<Row>>(body) ?? fail .InvalidList
+    if source.len() > 256 { fail .TooLarge }
+    let ids = Map.new<str, bool>()
+    for row in source {
+        let service = row.Labels.get("dev.lando.service") ?? fail .IdentityMismatch
+        if !full_id(row.Id) || !scoped_name(service) || !scope_matches(row.Labels, scope, service) ||
+            ids.get_view(row.Id).is_some() { fail .IdentityMismatch }
+        ids.insert(row.Id.clone(), true)
+    }
+
+    let rows = project_rows(.Docker, source)
+    let observation = if target is .Some(item) {
+        inspect_scoped(mut engine, scope, item, rows, deadline)?
+    } else {
+        let visible = Vec.new<AppService>()
+        for row in rows {
+            visible.push(AppService { service: row.service.clone(), containerId: row.containerId.clone(),
+                status: row.status.clone(), parked: row.parked })
+        }
+        AppObservation.Listed(visible)
+    }
+    verify_docker_engine(mut engine, scope.engine_fingerprint, deadline)?
+    observation
+}
+
+fn inspect_scoped(mut engine: Engine, scope: AppScope, item: AppTarget, rows: Vec<Service>, deadline: u64)
+    -> AppObservation needs { Transport } fails { Failure } {
+    for row in rows {
+        if row.containerId != item.container_id { continue }
+        if row.service != item.service { fail .IdentityMismatch }
+        let body = match try read_until(mut engine, "/containers/${item.container_id}/json", .InvalidInspect, deadline) {
+            .Ok(data) => data,
+            .Err(.Http(404)) => return .Absent,
+            .Err(error) => fail error,
+        }
+        if !scoped_json(body) { fail .InvalidInspect }
+        let doc = std.json.decode<Document>(body) ?? fail .InvalidInspect
+        if !scope_matches(doc.Config.Labels, scope, item.service) { fail .IdentityMismatch }
+        return .Inspected(project_doc(row, doc)?)
+    }
+    .Absent
+}
+
+// The host must bind the admission, project root and endpoint to this
+// invocation and revalidate its outer budget before rendering.
+pub fn observe_docker_app(engine: Engine, scope: AppScope, target: Option<AppTarget>, remaining_ms: u64)
+    -> AppObservation needs { Transport } fails { Failure } {
+    if engine.backend != .Docker || !scoped_name(scope.app) || !canonical_root(scope.project_root) ||
+        !full_id(scope.engine_fingerprint) { fail .InvalidSelector }
+    if target is .Some(item) && (!scoped_name(item.service) || !full_id(item.container_id)) { fail .InvalidSelector }
+    let deadline = read_deadline(remaining_ms)?
+    let session = engine.clone()
+    let result = try observe_scoped(mut session, scope, target, deadline)
+    check_budget(deadline, engine.cancel_fd)?
+    match result { .Ok(value) => value, .Err(error) => fail error }
+}

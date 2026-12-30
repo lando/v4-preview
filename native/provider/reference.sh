@@ -13,6 +13,8 @@ if [[ ${1:-} == --unix-info ]]; then
     [[ $# == 2 ]]
     unix_info=true
     python3 -B unix/stage.py "$2" "$stage/lib"
+    cp -R probe "$stage/"
+    cp unix/test_appread.py "$stage/native-appread.py"
 else
     probe=${1:-"$stage/provider"}
     if [[ $# == 0 ]]; then
@@ -39,6 +41,9 @@ cp doctorread/*.blood "$stage/doctorread/"
 cat >"$stage/workspace.blood" <<'EOF'
 Workspace { toolchain: "0.0.26", members: ["lib", "identity", "selection", "doctorread", "doctorreadoracle"] }
 EOF
+if $unix_info; then
+    sed -i 's/"doctorreadoracle"]/"doctorreadoracle", "probe"]/' "$stage/workspace.blood"
+fi
 cat >"$stage/doctorreadoracle/package.blood" <<'EOF'
 Package {
     name: "doctorreadoracle"
@@ -91,3 +96,11 @@ if $unix_info; then
     export LANDO_TEST_UNIX_INFO=1
 fi
 python3 -B native/provider/doctorread/test_read.py "$stage/doctorread-bin" "$stage/doctorread-reference" -v
+if $unix_info; then
+    blood --frozen build probe.main --release --offline -o "$stage/appread-probe"
+    readelf -dW "$stage/appread-probe" > "$stage/appread-needed"
+    grep '(NEEDED)' "$stage/appread-needed"
+    needed=$(awk '/\(NEEDED\)/ { gsub(/[\[\]]/, "", $NF); print $NF }' "$stage/appread-needed")
+    [[ $needed == libc.so.6 ]]
+    PYTHONPATH="$stage/native/provider" python3 -B "$stage/native-appread.py" "$stage/appread-probe" -v
+fi
