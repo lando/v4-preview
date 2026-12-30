@@ -3,32 +3,45 @@ namespace templates
 @derive(std.Json)
 struct InitOutput { destination: str, mode: u64, digest: str, bytes: u64 }
 
-pub fn init_hugo(landofile: str, scaffold: Vec<str>, messages: Vec<str>, destination: str, requested: str) -> u8 needs { Publication, std.sys.Stdio } {
+fn init_target_error(fmt: Format, empty: bool) -> u8 needs { std.sys.Stdio } {
+    if !empty { return target_error(fmt) }
+    return reject(fmt, "TemplateTargetError", "Empty init requires an empty, owned current directory and a valid app name.",
+        "Use an empty directory. Pass an explicit lowercase app name with init . --name=<name> if needed.")
+}
+
+pub fn init_recipe(recipe: str, landofile: str, scaffold: Vec<str>, messages: Vec<str>, destination: str, requested: str) -> u8 needs { Publication, std.sys.Stdio } {
     let fmt = Format { json: true, command: "apps:init" }
+    let empty = recipe == "empty"
+    if empty && (destination != "." || !scaffold.is_empty()) || (!empty && recipe != "hugo") {
+        return init_target_error(fmt, empty)
+    }
     let buffer = [0u8; 4096]
     let n = Publication.cwd(mut buffer)
-    if n == 0 || n >= buffer.len() { return target_error(fmt) }
+    if n == 0 || n >= buffer.len() { return init_target_error(fmt, empty) }
     let current = std.text.from_utf8_lossy(buffer[..n])
-    if destination != "." && !valid_instance(destination) { return target_error(fmt) }
+    if destination != "." && !valid_instance(destination) { return init_target_error(fmt, empty) }
     let cwd = if destination == "." { current.clone() } else { std.path.join(current, destination) }
     let parts = cwd.split("/")
-    let name = parts[parts.len() - 1]
+    let basename = parts[parts.len() - 1]
+    let name = if empty && !requested.is_empty() { requested.clone() } else { basename.clone() }
     if !valid_instance(name) || name.len() > 63 || yaml_name(name) != name ||
-        name.ends_with("-") || name.contains("--") || !reserved_slug(name).is_empty() || (!requested.is_empty() && requested != name) {
-        return target_error(fmt)
+        name.ends_with("-") || name.contains("--") || !reserved_slug(name).is_empty() || (!empty && !requested.is_empty() && requested != name) {
+        return init_target_error(fmt, empty)
     }
-    if !std.text.is_ascii_lower(name.byte(0)) { return target_error(fmt) }
+    if !std.text.is_ascii_lower(name.byte(0)) { return init_target_error(fmt, empty) }
     for i in 0..name.len() {
         let c = name.byte(i)
-        if !std.text.is_ascii_lower(c) && !std.text.is_ascii_digit(c) && c != '-' { return target_error(fmt) }
+        if !std.text.is_ascii_lower(c) && !std.text.is_ascii_digit(c) && c != '-' { return init_target_error(fmt, empty) }
     }
-    let plan = render(hugo_request(name, false))
-    if scaffold.len() != plan.files.len() { return target_error(fmt) }
-    for file in plan.files { if !scaffold.contains(file.path) { return target_error(fmt) } }
     let body = landofile.replace("__NATIVE_NAME__", name)
     let hash = std.enc.hex_str(std.crypto.sha256(body))
     let uuid = [0u8; 36]
-    let result = Publication.init_hugo(cwd, plan.payload, body, mut uuid)
+    let result = if empty { Publication.init_empty(cwd, body, mut uuid) } else {
+        let plan = render(hugo_request(name, false))
+        if scaffold.len() != plan.files.len() { return init_target_error(fmt, empty) }
+        for file in plan.files { if !scaffold.contains(file.path) { return init_target_error(fmt, empty) } }
+        Publication.init_hugo(cwd, plan.payload, body, mut uuid)
+    }
     if result == 5 || result == 6 {
         let leaf = if result == 5 { ".lando.yml" } else { ".lando.ts" }
         let path = std.path.join(cwd, leaf)
@@ -43,6 +56,7 @@ pub fn init_hugo(landofile: str, scaffold: Vec<str>, messages: Vec<str>, destina
             "Inspect the project and its Landofile before retrying.")
     }
     if result == 1 {
+        if empty { return init_target_error(fmt, true) }
         return reject(fmt, "TemplateTargetError", "Hugo init requires an unchanged generated Hugo site in an owned directory.",
             "Use this command from a newly generated Hugo site with its original folder name.")
     }

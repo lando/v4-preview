@@ -462,3 +462,21 @@ When updating the bundled catalog, compare the output of
 build use the reviewed asset data without the TypeScript checkout or PyYAML.
 The root gate places fixtures explicitly in `/tmp` on Linux. Other platforms
 report the fixture as skipped and use the publisher's refusal stub.
+
+## Empty recipe initialization on Linux
+
+From an empty, owned current directory, run
+`lando init . --recipe=empty --name=shop --yes --format=json`.
+An explicit name must be a lowercase ASCII slug that the pinned recipe can
+render as a plain YAML scalar. With an already eligible directory basename,
+`lando init --recipe=empty --yes --format=json` derives the name. When using
+`--name`, keep the explicit dot to distinguish the name from a destination.
+
+The command publishes one new `.lando.yml` from the pinned empty recipe.
+A present `.lando.yml` or `.lando.ts` returns a conflict. Other entries,
+foreign layers, unsafe permissions and protected paths refuse before
+publication. The same atomic, anonymous-file publisher used by Hugo checks
+the empty inventory before linking and the singleton Landofile inventory
+at settlement. Its lock coordinates native initializers. An uncertain
+post-link result leaves the visible file for inspection. The route has no
+managed-file journal and does not run a provider or recipe code.

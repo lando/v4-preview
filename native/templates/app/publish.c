@@ -29,13 +29,14 @@ static bool component(const char *s, size_t n, const char *name) {
     return strlen(name) == n && !strncasecmp(s, name, n);
 }
 
-static bool permitted_path(const char *path) {
+static bool permitted_path(const char *path, bool forbid_lando) {
     if (path[0] != '/' || !safe_ascii(path, strlen(path), false)) return false;
     bool lando = false;
     const char *p = path + 1;
     while (*p) {
         size_t n = strcspn(p, "/");
-        if (component(p, n, ".git") || (lando && component(p, n, "scripts"))) return false;
+        if (component(p, n, ".git") || (lando && component(p, n, "scripts")) ||
+            (forbid_lando && component(p, n, ".lando"))) return false;
         lando = component(p, n, ".lando");
         p += n;
         if (*p) p++;
@@ -45,7 +46,7 @@ static bool permitted_path(const char *path) {
 
 uint64_t lando_template_cwd_v1(uint8_t *out, size_t capacity) {
     char *cwd = (char *)out;
-    if (!capacity || !getcwd(cwd, capacity) || !permitted_path(cwd)) return 0;
+    if (!capacity || !getcwd(cwd, capacity) || !permitted_path(cwd, false)) return 0;
     return strlen(cwd);
 }
 
@@ -321,11 +322,14 @@ static bool starter_tree(int parent, const struct file *files, size_t count) {
     return true;
 }
 
-static uint64_t marker(int parent) {
+static uint64_t marker(int parent, bool empty) {
     struct stat st;
-    if (!fstatat(parent, ".lando.ts", &st, AT_SYMLINK_NOFOLLOW)) return EXISTS_TS;
+    // Match the empty recipe's YAML-first order. Keep Hugo's existing precedence.
+    if (!fstatat(parent, empty ? ".lando.yml" : ".lando.ts", &st, AT_SYMLINK_NOFOLLOW))
+        return empty ? EXISTS_YAML : EXISTS_TS;
     if (errno != ENOENT) return IO;
-    if (!fstatat(parent, ".lando.yml", &st, AT_SYMLINK_NOFOLLOW)) return EXISTS_YAML;
+    if (!fstatat(parent, empty ? ".lando.ts" : ".lando.yml", &st, AT_SYMLINK_NOFOLLOW))
+        return empty ? EXISTS_TS : EXISTS_YAML;
     return errno == ENOENT ? OK : IO;
 }
 
@@ -391,11 +395,11 @@ uint64_t lando_template_publish_owned_v1(const uint8_t *destination, size_t size
 }
 
 // The anonymous inode leaves no staged pathname if interrupted before link.
-uint64_t lando_template_init_hugo_v1(const uint8_t *cwd, size_t cwd_len,
+#if defined(__linux__)
+static uint64_t init_landofile(const uint8_t *cwd, size_t cwd_len,
                                     const uint8_t *starter, size_t starter_len,
                                     const uint8_t *body, size_t length,
-                                    uint8_t *uuid, size_t uuid_len) {
-#if defined(__linux__)
+                                    uint8_t *uuid, size_t uuid_len, bool empty) {
     uint8_t actual[PATH_MAX], path[PATH_MAX];
     size_t current = lando_template_cwd_v1(actual, sizeof actual);
     if (uuid_len != 36 || !length || length > 8192 || starter_len > 65536 ||
@@ -403,7 +407,7 @@ uint64_t lando_template_init_hugo_v1(const uint8_t *cwd, size_t cwd_len,
         memcmp(cwd, actual, current)) return TARGET;
     memcpy(path, cwd, cwd_len);
     path[cwd_len] = 0;
-    if (!permitted_path((char *)path)) return TARGET;
+    if (!permitted_path((char *)path, empty) || (empty && cwd_len != current)) return TARGET;
     int parent;
     if (cwd_len == current) {
         parent = open(".", DIR_FLAGS);
@@ -417,21 +421,21 @@ uint64_t lando_template_init_hugo_v1(const uint8_t *cwd, size_t cwd_len,
     }
     if (parent < 0) return TARGET;
     struct file files[MAX_FILES] = {0};
-    size_t count = parse(starter, starter_len, files, false);
+    size_t count = empty ? 0 : parse(starter, starter_len, files, false);
     uint64_t result = TARGET;
     if (!owned_path((char *)path, parent) || flock(parent, LOCK_EX | LOCK_NB)) goto done;
-    result = marker(parent);
+    result = marker(parent, empty);
     if (result != OK) goto done;
     result = TARGET;
-    if (!starter_tree(parent, files, count)) goto done;
+    if (!(empty ? entry_count(parent, 0) : starter_tree(parent, files, count))) goto done;
     result = IO;
     if (!random_uuid(uuid)) goto done;
     int file = openat(parent, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600);
     if (file < 0) goto done;
     if (!write_data(file, body, length)) goto close_file;
     result = TARGET;
-    if (!owned_path((char *)path, parent) || !starter_tree(parent, files, count)) goto close_file;
-    result = marker(parent);
+    if (!owned_path((char *)path, parent) || !(empty ? entry_count(parent, 0) : starter_tree(parent, files, count))) goto close_file;
+    result = marker(parent, empty);
     if (result != OK) goto close_file;
     if (linkat(file, "", parent, ".lando.yml", AT_EMPTY_PATH)) {
         result = errno == EEXIST ? EXISTS_YAML : IO;
@@ -444,7 +448,8 @@ uint64_t lando_template_init_hugo_v1(const uint8_t *cwd, size_t cwd_len,
     bool settled = synced && !fstat(file, &staged) &&
         !fstatat(parent, ".lando.yml", &published, AT_SYMLINK_NOFOLLOW) &&
         published.st_dev == staged.st_dev && published.st_ino == staged.st_ino &&
-        owned_path((char *)path, parent) && matches_leaf(parent, &expected);
+        owned_path((char *)path, parent) && matches_leaf(parent, &expected) &&
+        (!empty || entry_count(parent, 1));
     bool conflict = !fstatat(parent, ".lando.ts", &alternate, AT_SYMLINK_NOFOLLOW) || errno != ENOENT;
     result = settled && !conflict ? OK : PUBLISHED_UNSYNCED;
 close_file:
@@ -452,9 +457,29 @@ close_file:
 done:
     close(parent);
     return result;
+}
+#endif
+
+uint64_t lando_template_init_hugo_v1(const uint8_t *cwd, size_t cwd_len,
+                                    const uint8_t *starter, size_t starter_len,
+                                    const uint8_t *body, size_t length,
+                                    uint8_t *uuid, size_t uuid_len) {
+#if defined(__linux__)
+    return init_landofile(cwd, cwd_len, starter, starter_len, body, length, uuid, uuid_len, false);
 #else
     (void)cwd; (void)cwd_len; (void)starter; (void)starter_len;
     (void)body; (void)length; (void)uuid; (void)uuid_len;
+    return 1;
+#endif
+}
+
+uint64_t lando_template_init_empty_v1(const uint8_t *cwd, size_t cwd_len,
+                                     const uint8_t *body, size_t length,
+                                     uint8_t *uuid, size_t uuid_len) {
+#if defined(__linux__)
+    return init_landofile(cwd, cwd_len, NULL, 0, body, length, uuid, uuid_len, true);
+#else
+    (void)cwd; (void)cwd_len; (void)body; (void)length; (void)uuid; (void)uuid_len;
     return 1;
 #endif
 }

@@ -130,12 +130,12 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         return terminal.commit([ui.line(channel, response.text)], response.status)
     }
     let hugo_create = templates.owned_hugo_create(args)
-    let hugo_init = hugo_init_request(args)
-    if !hugo_create.is_none() || !hugo_init.is_none() {
+    let bundled_init = bundled_init_request(args)
+    if !hugo_create.is_none() || !bundled_init.is_none() {
         if provide { EnvironmentNames } { bundled_create_environment() } {
             return provide { templates.Publication } {
                 if hugo_create is .Some(dry) { templates.run_owned_hugo(args, dry) }
-                else if hugo_init is .Some(request) { init_bundled_hugo(request) }
+                else if bundled_init is .Some(request) { init_bundled_recipe(request) }
                 else { 2 }
             }
         }
