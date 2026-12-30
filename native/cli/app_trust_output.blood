@@ -1,0 +1,121 @@
+namespace lando
+
+enum TrustResult {
+    List(Vec<str>),
+    Project { root: str, revoked: bool, items: Vec<trust.ApprovalItem> },
+}
+
+fn trust_text(key: str, text: str) -> state.Field {
+    state.Field { key: key.clone(), value: .Str(text.clone()) }
+}
+
+priv fn item_list(items: Vec<trust.ApprovalItem>) -> state.Json {
+    let rows: Vec<state.Json> = []
+    for item in items {
+        let fields: Vec<state.Field> = [trust_text("kind", item.kind), trust_text("file", item.file),
+            state.Field { key: "path", value: .List(item.path.clone()) }]
+        if !item.detail.is_empty() {
+            fields.push(state.Field { key: "detail", value: .List(item.detail.map { line => state.Json.Str(line.clone()) }) })
+        }
+        if item.outside is .Some(outside) { fields.push(state.Field { key: "outside", value: outside.clone() }) }
+        if item.changed { fields.push(state.Field { key: "changed", value: .Bool(true) }) }
+        rows.push(.Obj(fields))
+    }
+    .List(rows)
+}
+
+priv fn trust_payload(value: state.Json) -> Option<std.json.Value> {
+    let json = std.json.Value.parse(state.encode_json(value)) ?? return .None
+    .Some(ui.redactor([]).value(json) ?? return .None)
+}
+
+priv fn quote_project(text: str) -> str {
+    if !text.is_empty() {
+        let plain = for b in std.bytes.of_str(text) {
+            let alpha = b >= 65 && b <= 90 || b >= 97 && b <= 122
+            let digit = b >= 48 && b <= 57
+            if !(alpha || digit || std.bytes.of_str("_./\\:@%+=,~-").contains(b)) { break false }
+        } else { true }
+        if plain { return text.clone() }
+    }
+    ui.escape_diagnostic(std.json.encode(text).replace("`", "\\u0060"))
+}
+
+priv fn human_item(item: trust.ApprovalItem, root: str) -> str {
+    let lines: Vec<str> = []
+    let redactor = ui.redactor([])
+    for line in item.detail {
+        lines.push(if line.is_empty() { "" } else { "  ${ui.escape_diagnostic(redactor.text(line))}" })
+    }
+    let prefix = "$root/"
+    let location = if item.file.starts_with(prefix) { item.file[prefix.len()..].clone() } else { item.file.clone() }
+    let path = ""
+    for entry in item.path {
+        match entry {
+            .Str(key) => {
+                if !path.is_empty() { path.push(".") }
+                path.push(key)
+            },
+            .Num(index) => path.push("[$index]"),
+            .Null | .Bool(_) | .Obj(_) | .List(_) => {},
+        }
+    }
+    let file = quote_project(redactor.text(location))
+    lines.push(if path.is_empty() { "    from $file" } else { "    from $file, ${ui.escape_diagnostic(redactor.text(path))}" })
+    std.text.join(lines, "\n")
+}
+
+priv fn success_payload(value: state.Json, prose: str, inv: Invocation) -> support.Response {
+    if inv.format == "" || inv.format == "text" { return support.line(prose) }
+    let .Some(json) = trust_payload(value) else { return unsupported(inv) }
+    present(.Object { command: "app:trust", value: json }, inv)
+}
+
+fn render_trust_result(result: TrustResult, inv: Invocation) -> support.Response {
+    match result {
+        .List(roots) => {
+            let prose = if roots.is_empty() { "No saved project host approvals." } else {
+                std.text.join(roots.map { root => quote_project(ui.redactor([]).text(root)) }, "\n")
+            }
+            success_payload(.Obj([trust_text("action", "list"),
+                state.Field { key: "roots", value: .List(roots.map { root => state.Json.Str(root.clone()) }) }]), prose, inv)
+        },
+        .Project { root, revoked, items } => {
+            let safe_root = quote_project(ui.redactor([]).text(root))
+            let body = if revoked { "Revoked project host approvals for $safe_root." }
+                else if items.is_empty() { "No project host access to approve in $safe_root." }
+                else {
+                    let blocks: Vec<str> = ["Approved for $safe_root:"]
+                    for item in items { blocks.push(human_item(item, root)) }
+                    if items.any({ item => item.kind == "event-command" || item.kind == "tooling-command" ||
+                        item.kind == "tooling-var" || item.kind == "readiness-command" }) {
+                        blocks.push("Lando asks again if a command here changes, but not if a file it runs changes.")
+                    }
+                    std.text.join(blocks, "\n\n")
+                }
+            success_payload(.Obj([trust_text("appRoot", root),
+                trust_text("action", if revoked { "revoked" } else { "approved" }),
+                state.Field { key: "items", value: item_list(items) },
+            ]), body, inv)
+        },
+    }
+}
+
+fn trust_error(tag: str, message: str, remediation: str, fields: Vec<state.Field>, inv: Invocation) -> support.Response {
+    if inv.format == "" || inv.format == "text" {
+        let redactor = ui.redactor([])
+        return support.failure("${ui.escape_diagnostic(redactor.text(message))}\n${ui.escape_diagnostic(redactor.text(remediation))}", 1)
+    }
+    let all: Vec<state.Field> = [trust_text("_tag", tag), trust_text("message", message), trust_text("remediation", remediation)]
+    for field in fields { all.push(field.clone()) }
+    let .Some(json) = trust_payload(.Obj(all)) else { return unsupported(inv) }
+    support.Response { text: support.envelope("app:trust", false, json.encode()), status: 1 }
+}
+
+fn render_trust_refusal(refusal: trust.Refusal, inv: Invocation) -> support.Response {
+    match refusal {
+        .Project(error) => trust_error("HostApprovalRequiredError", error.message, error.remediation,
+            [trust_text("appRoot", error.app_root), state.Field { key: "items", value: item_list(error.items) }], inv),
+        .PluginStore(_) | .WrongRecordKind | .ChangedPlugin => unsupported(inv),
+    }
+}

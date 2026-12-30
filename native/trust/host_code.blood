@@ -1,0 +1,256 @@
+namespace trust
+
+@derive(Copy)
+enum HostTarget { Container, Host, Unresolved }
+
+fn target_of(service: str) -> HostTarget {
+    if service == ":host" { return .Host }
+    if templated(service) {
+        let lead = service.split(r#"{{"#)[0].split(r#"${"#)[0].trim()
+        if ":host".starts_with(lead) { return .Unresolved }
+    }
+    .Container
+}
+
+fn fields(value: state.Json) -> Vec<state.Field> {
+    if value is .Obj(members) { members.clone() } else { [] }
+}
+
+fn array(value: Option<state.Json>) -> Vec<state.Json> {
+    if value is .Some(.List(items)) { items.clone() } else { [] }
+}
+
+fn resolved_tasks(input: ProjectInput, source: state.Json) -> state.Json {
+    let declared = source.get("tooling") ?? state.Json.Obj([])
+    let .Some(effective) = input.plan.extensions.lookup("@lando/core/effective-tooling") else { return declared }
+    let parsed = state.parse_json(effective.encode()) ?? return declared
+    let compiled = parsed.get("tasks") ?? return declared
+    let ordered = fields(declared).map { field =>
+        state.Field { key: field.key.clone(), value: compiled.get(field.key) ?? field.value.clone() }
+    }
+    for task in fields(compiled) {
+        if declared.get(task.key).is_none() { ordered.push(task.clone()) }
+    }
+    .Obj(ordered)
+}
+
+fn project_captures(input: ProjectInput, at: Vec<state.Json>) -> Option<Vec<Capture>> {
+    let result: Vec<Capture> = []
+    let .Ok(authority) = try input.plan.invocation_authority() else { return .None }
+    let .Some(authority) = authority else {
+        if unsettled(input, at) { return .None }
+        return .Some(result)
+    }
+    for site in authority.sites {
+        let path = site.path.map { part =>
+            match part {
+                .String { value } => state.Json.Str(value.clone()),
+                .Integer { value } => state.Json.Num(std.text.show(value)),
+            }
+        }
+        if !under(path, at) { continue }
+        let values: Vec<state.Field> = []
+        for key in site.captures.keys_view() {
+            let value = site.captures.get_cloned(key) ?? return .None
+            let decoded = state.parse_json(value.encode()) ?? return .None
+            values.push(state.Field { key: key.clone(), value: decoded })
+        }
+        result.push(Capture { path: path.slice(at.len(), path.len()), values })
+    }
+    .Some(result)
+}
+
+struct CodeSite { kind: str, path: Vec<state.Json>, target: HostTarget }
+
+fn site_target(value: state.Json, fallback: str) -> HostTarget {
+    if string_at(value, "service") is .Some(service) { target_of(service) }
+    else { target_of(fallback) }
+}
+
+fn code_sites(task: state.Json, defaults: state.Json) -> Vec<CodeSite> {
+    let sites: Vec<CodeSite> = []
+    if task.get("disabled") == .Some(.Bool(true)) { return sites }
+    let fallback = string_at(task, "service") ?? (string_at(defaults, "service") ?? "")
+    if task.get("cmd").is_some() {
+        sites.push(CodeSite { kind: "tooling-command", path: key_path(["cmd"]), target: target_of(fallback) })
+    }
+    let steps = array(task.get("cmds"))
+    for i in 0..steps.len() {
+        let path: Vec<state.Json> = [.Str("cmds"), .Num(std.text.show(i))]
+        sites.push(CodeSite { kind: "tooling-command", path, target: site_target(steps[i], fallback) })
+    }
+    if task.get("vars") is .Some(vars) {
+        for variable in fields(vars) {
+            if variable.value.get("sh").is_some() {
+                sites.push(CodeSite { kind: "tooling-var",
+                    path: key_path(["vars", variable.key.clone(), "sh"]), target: site_target(variable.value, fallback) })
+            }
+        }
+    }
+    sites
+}
+
+fn tooling_approvals(input: ProjectInput, name: str, task: state.Json, defaults: state.Json, mut out: Vec<DiscoveredApproval>) {
+    let root = key_path(["tooling", name.clone()])
+    let captures = project_captures(input, root)
+    for site in code_sites(task, defaults) {
+        if site.target is .Container { continue }
+        let path = root.clone()
+        for part in site.path { path.push(part.clone()) }
+        let item = item_at(input, site.kind, path)
+        if site.target is .Unresolved || captures.is_none() {
+            out.push(unreviewable(item, "Could not resolve the host tooling from the planned inputs."))
+        } else {
+            out.push(.Grant(ProjectGrant { scope: "tooling:$name", first: tooling_digest(name, task, captures ?? []), item }))
+        }
+    }
+}
+
+fn inactive(step: state.Json) -> bool {
+    if step.get("if") == .Some(.Bool(false)) || step.get("for") == .Some(.List([])) { return true }
+    if step.get_path(["for", "matrix"]) is .Some(matrix) {
+        return fields(matrix).any { axis => axis.value == .List([]) }
+    }
+    false
+}
+
+fn select_tool(operation: Operation, name: str) -> bool {
+    match operation {
+        .Review => true,
+        .Tool { name: selected } => name == selected,
+        .Event { .. } | .Activation { .. } | .Script { .. } => false,
+    }
+}
+
+fn select_event(operation: Operation, name: str) -> bool {
+    match operation {
+        .Review => true,
+        .Tool { name: task } => name == "pre-$task" || name == "post-$task",
+        .Event { name: selected } => name == selected,
+        .Activation { events } => events.contains(name),
+        .Script { .. } => false,
+    }
+}
+
+struct CodeSources {
+    input: ProjectInput
+    tasks: state.Json
+    defaults: state.Json
+    events: state.Json
+    facts: ObservedFacts
+}
+
+fn event_lando(code: CodeSources, step: state.Json, id: str, item: ApprovalItem,
+    mut out: Vec<DiscoveredApproval>) -> Option<Vec<EventTarget>> {
+    let rule = event_command_rule(id)
+    if templated(id) {
+        out.push(unreviewable(item, "Could not resolve the event's Lando command."))
+        return .None
+    }
+    let .Some(paths) = literal_event_paths(step, code.facts) else {
+        out.push(unreviewable(item, "Could not verify where the event's host path leads."))
+        return .None
+    }
+    if rule is .Unlisted {
+        if id.starts_with("app:") {
+            let name = id[4..].clone()
+            if code.events.get("pre-$name").is_some() || code.events.get("post-$name").is_some() {
+                out.push(unreviewable(item, "Could not verify the hooks reached by this Lando command."))
+                return .None
+            }
+            if event_task(code, name, item, mut out) { return .Some(paths) }
+            if code.tasks.get(name).is_none() {
+                out.push(unreviewable(item, "Could not verify whether an installed command owns this name."))
+            }
+            return .None
+        }
+        if id.contains(":") { return .Some(paths) }
+    }
+    if catalog_host_rule(rule, step, paths) { .Some(paths) } else { .None }
+}
+
+fn script_name(relative: str) -> str {
+    if !relative.ends_with(".bun.sh") { return "" }
+    let names: Vec<str> = []
+    let raw = relative[..relative.len() - 7].clone().replace("\\", "/")
+    for segment in raw.split("/") {
+        let normalized = ""
+        let gap = false
+        for b in std.bytes.of_str(std.text.ascii_lower_str(segment)) {
+            if b >= 97 && b <= 122 || b >= 48 && b <= 57 || b == 95 {
+                if gap && !normalized.is_empty() { normalized.push("-") }
+                gap = false
+                normalized.push_char(std.text.Char(b.to_u32()))
+            } else { gap = true }
+        }
+        if !normalized.is_empty() { names.push(normalized) }
+    }
+    std.text.join(names, ":")
+}
+
+fn event_task(code: CodeSources, name: str, item: ApprovalItem, mut out: Vec<DiscoveredApproval>) -> bool {
+    if templated(name) {
+        out.push(unreviewable(item, "Could not resolve the event's tooling task."))
+        return false
+    }
+    if code.tasks.get(name) is .Some(task) {
+        let before = out.len()
+        tooling_approvals(code.input, name, task, code.defaults, mut out)
+        return out.len() > before
+    }
+    let requested = if name.starts_with("app:") { name[4..].clone() } else { name.clone() }
+    for source in code.facts.scripts {
+        let relative = match source {
+            .Ready(snapshot) => snapshot.relative.clone(),
+            .Unreviewable { relative, .. } => relative.clone(),
+        }
+        if script_name(relative) != requested { continue }
+        for approval in script_approvals(code.facts, .Script { relative }) { out.push(approval.clone()) }
+        return true
+    }
+    if code.facts.script_inventory_failure.is_some() {
+        out.push(unreviewable(item, "Could not determine whether the event reaches a project script."))
+    }
+    false
+}
+
+fn event_approvals(code: CodeSources, name: str, event: state.Json, mut out: Vec<DiscoveredApproval>) {
+    let steps = array(.Some(event.clone()))
+    for i in 0..steps.len() {
+        let step = steps[i]
+        if inactive(step) { continue }
+        let .Obj(_) = step else { continue }
+        let target = target_of(string_at(step, "service") ?? "")
+        if target is .Container && step.get("task").is_none() && step.get("lando").is_none() { continue }
+        let path: Vec<state.Json> = [.Str("events"), .Str(name.clone()), .Num(std.text.show(i))]
+        let item = item_at(code.input, "event-command", path)
+        let paths: Vec<EventTarget> = if string_at(step, "task") is .Some(task) {
+            if !event_task(code, task, item, mut out) { continue }
+            []
+        } else if string_at(step, "lando") is .Some(id) {
+            let .Some(paths) = event_lando(code, step, id, item, mut out) else { continue }
+            paths
+        } else { [] }
+        if target is .Unresolved {
+            out.push(unreviewable(item, "The event's host target cannot be determined."))
+        } else if project_captures(code.input, path) is .Some(captures) {
+            out.push(.Grant(ProjectGrant { scope: "event:$name", first: event_digest(name, step, paths, captures), item }))
+        } else {
+            out.push(unreviewable(item, "The event's deferred inputs could not be verified."))
+        }
+    }
+}
+
+fn collect_code(input: ProjectInput, source: state.Json, facts: ObservedFacts, operation: Operation, mut out: Vec<DiscoveredApproval>) {
+    let tasks = resolved_tasks(input, source)
+    let defaults = source.get("toolingDefaults") ?? state.Json.Null
+    for task in fields(tasks) {
+        if select_tool(operation, task.key) { tooling_approvals(input, task.key, task.value, defaults, mut out) }
+    }
+    if source.get("events") is .Some(events) {
+        let code = CodeSources { input: input.clone(), tasks, defaults, events: events.clone(), facts: facts.clone() }
+        for event in fields(events) {
+            if select_event(operation, event.key) { event_approvals(code, event.key, event.value, mut out) }
+        }
+    }
+}

@@ -146,17 +146,26 @@ separate and never grants native execution.
   mode of the opened record on POSIX. On Windows it fails closed rather
   than trusting permissions it cannot prove.
 
-## Consumer boundary and proof
+## Lifecycle and run handoff
 
-- `ops` and `run`: pin via `observe_project_root`, collect current grants,
-  and call `check_project`. Use `Check` at the point where a reviewed
-  event, task, script, or exposure is about to take effect. A caller must
-  keep the verified execution snapshot or re-observe it; do not cache an
-  `Allowed` decision across a prompt, plan reuse, or a new command.
-- `cli`: `Ask` produces `Needs`; `NonInteractive`, `Preview`, and `Check`
-  never ask. Only pass an affirmative decision to `approve_project`; its
-  observer runs under the write lock. `Replace` is the explicit review
-  transaction for `app:trust`, even if no new items need approval.
+1. Pin the selected root with `observe_project_root` before loading; pair that document with the executable plan in `ProjectInput`.
+2. At admission, call `observe_project`, then `discover_project` with the operation and hooks actually reachable.
+3. Build the request with `discovered_request`; an unreviewable item refuses the request in every mode.
+4. Call `check_project` in `.Ask` for interactive admission, or `.NonInteractive` to refuse a missing grant without prompting.
+5. On a real operation, `--trust-project` permits `.Ask` and supplies an affirmative answer only for the pinned invocation root and reviewed digests.
+6. On an affirmative answer, call `approve_project` with an observer that rebuilds the request under the write lock; never use `.Replace` here.
+7. Use `.Preview` for dry runs: report missing grants, never prompt or write, even with `--trust-project`.
+8. For routed scripts, hold only the exact reviewed records and pass them as `OperationCheck.temporary`; never reapprove a changed script at use.
+9. Immediately before each effect, call `check_operation` with the pinned root and original `ProjectInput`; stop on `.Refused`, even with the flag.
+10. Execute only the returned `ScriptSnapshot` bytes, never reopen the path; don't reuse a check result for another effect.
+
+## Review, plugin consent, and proof
+
+- For review, call `observe_project(root, ProjectInput)`, then
+  `discover_project(input, facts, .Review)`. The second call is pure.
+  `discovered_request` refuses the entire review if any item is
+  unreviewable. Use it with `.Replace` to construct the review request
+  and again in the observer passed to `approve_project`.
 - `sdk`: use `check_plugin`, review only `PluginIntent.missing()`, and
   pass an affirmative answer and fresh observer to `approve_plugin`.
   Re-observe before activation or use of effects. Revoke by registration
@@ -167,13 +176,33 @@ separate and never grants native execution.
 shipping Lando command. It exercises host tooling, a host event, and a
 service's named environment read. Its differential runs the real reference
 `app:trust`, host tooling and dry-run start against the same projects and
-state files. The package does not implement the consumers' full grant
-discovery, prompt UI, TypeScript execution, or process execution.
+state files. The operation tests also check a changed script, a symlinked
+script, and an outside env file. A symlinked script is now an explicit
+unreviewable item; the reference script inventory skips symlink entries.
+The script reader currently proves the opened file's location on Linux
+and refuses when that proof is unavailable.
+
+Discovery does not yet have enough native evidence to issue every
+reference grant. Name-only loader environment dependencies lack the
+read's location. Unverified hook reach, device access, seccomp profiles,
+and host agent or proxy resolution are explicitly unreviewable rather
+than saved as consent. Native loading still refuses unsupported
+TypeScript and remote includes before execution.
+
+The docs inventory compares item kinds and authored paths, plus stored scope
+and digest pairs, in all 321 accepted cases. It supplies reference plans to
+native discovery; it does not count reviews through the shipped CLI. The
+shipped proof separately exercises approval exchange for a script and an
+outside bind. Native review requires a native plan, so it can refuse
+configurations the reference reviews, including some Compose binds and
+outside env files.
 
 ```sh
 cd native
 .local/blood/blood --frozen build trustcaller.main --release -o /tmp/opencode/trustcaller
 python3 -B trust/test-differential.py /path/to/reference-lando /tmp/opencode/trustcaller
+python3 -B trust/test-inventory.py /path/to/docs-corpus /path/to/reference-lando /tmp/opencode/trustcaller
+python3 -B trust/test-shipped.py /path/to/reference-lando dist/lando /tmp/opencode/trustcaller
 ```
 
 Reference entry points: `engine/src/project-approval/`,
