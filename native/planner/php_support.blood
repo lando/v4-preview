@@ -342,7 +342,7 @@ fn php_extension_source(name: str, version: str) -> Option<PhpExtensionSource> {
 fn php_extension_versions_with(name: str) -> Vec<str> {
     let out = Vec.new<str>()
     for row in php_versions() {
-        if php_extension_loaded(row.version.clone(), name.clone()) || php_extension_source(name.clone(), row.version.clone()).is_some() {
+        if php_extension_loaded(row.version.clone(), name) || php_extension_source(name, row.version.clone()).is_some() {
             out.push(row.version.clone())
         }
     }
@@ -400,7 +400,7 @@ fn php_unknown_extension_suggestion(canonical: str, allowed: Vec<str>) -> Option
     for i in 0..allowed.len() {
         let key = allowed[i].clone()
         if key == canonical { continue }
-        let distance = php_damerau_distance(canonical.clone(), key.clone())
+        let distance = php_damerau_distance(canonical, key.clone())
         if distance <= max && (distance < best_distance || (distance == best_distance && (best_name.is_empty() || key < best_name))) {
             best_distance = distance
             best_name = key.clone()
@@ -461,7 +461,7 @@ fn php_extensions_validate(name: str, version: str, artifact_source: str, raw_ex
             let path = ["extensions", "${index}".clone()]
             return .Err(php_issue(name, path, "\"${ext_name}\" is not a PHP extension Lando knows.".clone(), mut_suggestion))
         }
-        if php_recipe_lookup(ext_name.clone()).is_some() && !php_extension_loaded(version.clone(), ext_name.clone()) {
+        if php_recipe_lookup(ext_name.clone()).is_some() && !php_extension_loaded(version, ext_name.clone()) {
             installs.push(ext_name.clone())
         }
     }
@@ -483,7 +483,7 @@ fn php_choose_extension(version: str, name: str, mut chosen: Vec<str>) {
     let .Some(recipe) = php_recipe_lookup(name.clone()) else { return }
     chosen.push(name.clone())
     for required in recipe.needs {
-        php_choose_extension(version.clone(), required.clone(), mut chosen)
+        php_choose_extension(version, required.clone(), mut chosen)
     }
 }
 
@@ -500,7 +500,7 @@ fn php_plan_extension(version: str, name: str, chosen: Vec<str>, mut planned: Ve
     }
     for pair in integrations.clone() { earlier.push(pair.0.clone()) }
     for other in earlier.clone() {
-        php_plan_extension(version.clone(), other, chosen.clone(), mut planned)
+        php_plan_extension(version, other, chosen, mut planned)
     }
     let .Some(source) = php_extension_source(name.clone(), version.clone()) else { return }
     let configure = Vec.new<str>()
@@ -512,7 +512,7 @@ fn php_plan_extension(version: str, name: str, chosen: Vec<str>, mut planned: Ve
     }
     let qualifies = false
     for other in earlier.clone() {
-        if other > name.clone() { qualifies = true }
+        if other > name { qualifies = true }
     }
     let ini_name: Option<str> = if qualifies { .Some("docker-php-ext-zz-${name}.ini".clone()) } else { .None }
     match source {
@@ -534,10 +534,10 @@ fn php_planned_contains(planned: Vec<PlannedPhpExtension>, name: str) -> bool {
 
 fn php_extension_build_order(version: str, names: Vec<str>) -> Vec<PlannedPhpExtension> {
     let chosen = Vec.new<str>()
-    for name in names.clone() { php_choose_extension(version.clone(), name.clone(), mut chosen) }
+    for name in names.clone() { php_choose_extension(version, name.clone(), mut chosen) }
     chosen.sort()
     let planned = Vec.new<PlannedPhpExtension>()
-    for name in chosen.clone() { php_plan_extension(version.clone(), name.clone(), chosen.clone(), mut planned) }
+    for name in chosen.clone() { php_plan_extension(version, name.clone(), chosen.clone(), mut planned) }
     planned
 }
 

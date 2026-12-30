@@ -114,7 +114,7 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
             let target: Option<EndpointSpec> = match cert_endpoint.clone() { .Some(value) => .Some(value), .None => endpoint.clone() }
             match target {
                 .Some(target) => {
-                    let hostname = default_route_hostname(draft.name.clone(), ctx.slug.clone(), "lndo.site")
+                    let hostname = default_route_hostname(draft.name.clone(), ctx.slug, "lndo.site")
                     let index = routes.len()
                     let endpoint_field: Option<plan.RouteEndpoint> = if target.name.is_empty() {
                         .Some(.Number { value: port_number(target.port).to_f64() })
@@ -489,7 +489,7 @@ fn eval_env_template(key: str, text: str, draft: ServiceDraft, facts: Map<str, S
             return .Err(validation_issue(path, "Environment value has an unterminated expression.", "Close the {{ expression }}."))
         }
         let expr = tail[0..close].clone()
-        match eval_service_expression(expr, draft.clone(), facts.clone(), path.clone()) {
+        match eval_service_expression(expr, draft, facts, path) {
             .Ok(value) => parts.push(value),
             .Err(issue) => return .Err(issue),
         }
@@ -514,7 +514,7 @@ fn evaluate_service_environments(drafts: Vec<ServiceDraft>, facts: Map<str, Serv
         for key in keys {
             let .Some(.Str { value: text }) = updated.config.environment.lookup(key.clone()) else { continue }
             if !text.contains("{{") { continue }
-            match eval_env_template(key.clone(), text.clone(), updated.clone(), facts.clone()) {
+            match eval_env_template(key.clone(), text.clone(), updated.clone(), facts) {
                 .Ok(value) => {
                     updated.config.environment.insert(key.clone(), env_value_to_json(value))
                 },
@@ -549,7 +549,7 @@ fn refuse_missing_draft_dependencies(drafts: Vec<ServiceDraft>) -> std.Result<()
     for draft in drafts.clone() {
         for edge in draft.config.depends_on.clone() {
             let found = false
-            for other in drafts.clone() {
+            for other in drafts {
                 if other.name == edge.service { found = true }
             }
             if found { continue }
@@ -629,7 +629,7 @@ fn refuse_unused_fields(request: PlanRequest, drafts: Vec<ServiceDraft>) -> std.
             let name = sks[j].clone()
             let .Object { keys: fkeys, .. } = svs[j] else { continue }
             let used = Vec.new<str>()
-            for draft in drafts.clone() {
+            for draft in drafts {
                 if draft.name == name {
                     for field in draft.used_fields.clone() { used.push(field.clone()) }
                 }

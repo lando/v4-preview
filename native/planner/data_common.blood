@@ -188,10 +188,6 @@ pub fn assert_bind_variable(name: str, environment: Map<str, std.json.Value>, ke
                 "Set port: ${pair.1} instead; Lando sets ${key} from port:."))
         },
         .None => {
-            let shown = match raw {
-                .Str { value } => "\"${value}\"",
-                _ => "this value",
-            }
             .Some(env_key_issue(name.clone(), key.clone(),
                 "${key} requires literal text with a wildcard bind address and a TCP port from 1 to 65535.",
                 "Remove it and set port: ${planned} instead."))
@@ -807,8 +803,8 @@ pub fn catalog_database_source(
 fn catalog_artifact_matches(type_id: str, ref: str) -> bool {
     let versions = data_type_versions(type_id.clone()) ?? []
     for version in versions {
-        match data_type_artifact(type_id.clone(), version) {
-            .Some(artifact) => if canonical_image_reference(artifact) == canonical_image_reference(ref.clone()) { return true },
+        match data_type_artifact(type_id, version) {
+            .Some(artifact) => if canonical_image_reference(artifact) == canonical_image_reference(ref) { return true },
             .None => {},
         }
     }
@@ -871,7 +867,6 @@ fn official_image_tag(image: str, repository: str) -> Option<str> {
 }
 
 fn numeric_tag_series(tag: str) -> Option<Vec<str>> {
-    let end = tag.len()
     let i = 0u64
     let last_digit_end = 0u64
     while i < tag.len() {
