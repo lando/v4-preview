@@ -331,7 +331,12 @@ pub fn validate_claims(request: PlanRequest, installed: Vec<TypeDef>) -> std.Res
                     return .Err(unsupported_setting(["services", name.clone(), field]))
                 }
                 let path = ["services", name.clone(), field.clone()]
-                if field == "home" {
+                if field == "creds" {
+                    if !(fvs[k] is .Object { .. }) { return .Err(unsupported_setting(path)) }
+                    if check_object_keys(fvs[k], path, ["user", "database", "password", "rootPassword"]) is .Err(issue) {
+                        return .Err(issue)
+                    }
+                } else if field == "home" {
                     if !(fvs[k] is .Bool { value: false }) { return .Err(unsupported_setting(path)) }
                 } else if field == "routes" {
                     match check_routes(fvs[k].clone(), path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }

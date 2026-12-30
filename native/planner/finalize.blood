@@ -211,6 +211,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
             .Ok(value) => value,
             .Err(issue) => return .Err(issue),
         }
+        let before = endpoints.len()
         for published_for in draft.endpoints.clone() {
             if published_for.port != container { continue }
             let protocol: plan.EndpointPlanPublishedProtocol = if published_for.protocol == "https" { .Https } else if published_for.protocol == "http" { .Http } else if published_for.protocol == "udp" { .Udp } else { .Tcp }
@@ -225,6 +226,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
                 scan,
             } })
         }
+        if endpoints.len() == before { return .Err(unsupported_setting(["services", draft.name.clone(), "ports"])) }
     }
     let depends_on = Vec.new<plan.DependencyPlan>()
     for edge in draft.config.depends_on.clone() { depends_on.push(dependency_plan(edge)) }

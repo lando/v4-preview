@@ -69,11 +69,38 @@ priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { 
     }
 }
 
+// Preserve exact store references as descriptors. No lookup, interpolation
+// or evaluation takes place in this single-document adapter.
+priv fn credential_references(mut doc: config.Document, root: u64) {
+    let .Some(services) = doc.get(root, "services") else { return }
+    let prefix = "$${secret:"
+    for service in doc.nodes[services].children.clone() {
+        let .Some(creds) = doc.get(service, "creds") else { continue }
+        for field in ["password", "rootPassword"] {
+            let .Some(id) = doc.get(creds, field) else { continue }
+            let node = doc.nodes[id].clone()
+            if node.kind != .String || !node.text.starts_with(prefix) || !node.text.ends_with("}") { continue }
+            let key = node.text[prefix.len()..node.text.len()-1].clone()
+            if key.is_empty() || key.contains("}") { continue }
+            let tag = node.clone()
+            tag.text = "SecretRef"
+            let reference = node.clone()
+            reference.text = key
+            node.kind = .Object
+            node.text = ""
+            node.keys = ["_tag", "reference"]
+            node.children = [doc.add(move tag), doc.add(move reference)]
+            doc.nodes[id] = node
+        }
+    }
+}
+
 fn plugin_plan(roots: sdk.PluginRoots, plugins: sdk.Plugins, opts: PluginOptions) -> str
     needs { InstalledRegistry, sdk.PluginWorker, std.sys.Clock } fails { sdk.PluginError } {
     let yaml = plugin_project(roots, "", 1048576)? ?? fail .Document
     let doc = config.document()
     let raw = config.parse(mut doc, ".lando.yml", "raw", yaml) ?? fail .Document
+    credential_references(mut doc, raw)
     let root = config.decode(mut doc, raw) ?? fail .Document
     let wire = config.json(doc, root, false)
     let document = std.json.decode<planner.Document>(wire) ?? fail .Document

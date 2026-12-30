@@ -68,6 +68,34 @@ def inherited(cli: Shell) -> None:
     cli.refuse("PluginDocumentError", "plugin:plan", "--full")
 
 
+def postgres(cli: Shell) -> None:
+    """Late HTTP publication keeps the parent's TCP identity and private credentials."""
+    app = cli.cwd / ".lando.yml"
+    shutil.copy(SDK / "endpoint-postgres/.lando.yml", app)
+    cli.run("plugin:add", SDK / "endpoint-postgres", "--trust")
+    plan = json.loads(cli.run("plugin:plan", "--full"))
+    web = plan["services"]["web"]
+    assert web["type"] == "postgres" and web["serviceTypeId"] == "endpoint-postgres"
+    assert web["connection"] == {
+        "family": "postgres", "port": 5432,
+        "creds": {"user": "app", "database": "app", "password": "[redacted]"},
+    }
+    assert web["environment"]["CLIENT_PASSWORD"] == "[redacted]"
+    assert web["home"] == {"state": "disabled"}
+    assert {"kind": "internal", "protocol": "tcp", "name": "web", "port": 5432, "primary": True} in web["endpoints"]
+    assert {
+        "kind": "published", "protocol": "tcp", "port": 5432, "name": "web", "primary": True,
+        "publication": {"hostPort": 15432},
+    } in web["endpoints"]
+    assert {
+        "kind": "published", "protocol": "http", "port": 7000, "name": "late",
+        "publication": {"hostPort": 17000}, "scan": {"path": "/", "okCodes": []},
+    } in web["endpoints"]
+    assert plan["routes"][0]["backend"] == {"service": "web", "protocol": "http", "port": 7000}
+    app.write_text(app.read_text().replace("ENDPOINT_DB", "bad key"))
+    cli.refuse("PluginDocumentError", "plugin:plan", "--full")
+
+
 def worker_plan(cli: Shell) -> None:
     """A declared project read must reach the admitted plan, not just inspection."""
     shutil.copy(SDK / "resolver/.lando.yml", cli.cwd)
@@ -80,7 +108,7 @@ def worker_plan(cli: Shell) -> None:
 
 
 if __name__ == "__main__":
-    for check in (mail, inherited, worker_plan):
+    for check in (mail, inherited, postgres, worker_plan):
         with tempfile.TemporaryDirectory() as tmp:
             check(Shell(Path(tmp), Path(sys.argv[1]).resolve(strict=True)))
             print(f"Installed plan {check.__name__} passed")

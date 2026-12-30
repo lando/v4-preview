@@ -396,4 +396,4 @@ fn postgres_types() -> Vec<TypeDef> {
     [TypeDef { id: "postgres", family: "postgres", base: "lando" }]
 }
 
-fn postgres_claims() -> Vec<str> { [] }
+fn postgres_claims() -> Vec<str> { ["creds"] }

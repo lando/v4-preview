@@ -122,5 +122,9 @@ pub fn resolve(plugins: sdk.Plugins, request: planner.PlanRequest, redactor: ui.
         if plugins.resolve_type(input)? is .Some(res) { services.insert(name.clone(), res) }
     }
     let result = provide { Installed(plugins, move services) } { planner.resolve_with_drafts(request, types) }
-    match result { .Ok(value) => value, .Err(issue) => fail issue }
+    let admitted = match result { .Ok(value) => value, .Err(issue) => fail issue }
+    // In-memory admission and the persisted plan codec enforce different
+    // constraints. A contributed plan must also survive the wire boundary.
+    let _ = plan.decode(plan.encode(admitted.desired())) ?? fail .Document
+    admitted
 }

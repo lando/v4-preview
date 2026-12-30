@@ -144,7 +144,12 @@ priv fn validate_edit(edit: DraftEdit) fails { PluginError } {
         validate_argv(probe.argv)?
     }
     for task in edit.tooling { if !token(task.name) { fail .Manifest }; validate_argv(task.argv)? }
-    for launcher in edit.launchers { if !token(launcher.name) { fail .Manifest }; validate_argv(launcher.argv)? }
+    for launcher in edit.launchers {
+        if !launcher.name.starts_with(":") || launcher.name == ":host" || !token(launcher.name[1..].clone()) {
+            fail .Manifest
+        }
+        validate_argv(launcher.argv)?
+    }
     for dep in edit.dependencies {
         if !token(dep.service) || !among(dep.condition, ["service_started", "service_healthy", "service_completed_successfully"]) {
             fail .Manifest
