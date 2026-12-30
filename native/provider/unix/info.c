@@ -139,11 +139,16 @@ static int is_alnum(uint8_t byte) {
         (byte >= 'A' && byte <= 'Z');
 }
 
-static int supported_target(const uint8_t *target, size_t size) {
-    if (size < 7 || (memcmp(target, "/v1.43", 6) && memcmp(target, "/v1.44", 6))) return 0;
-    const uint8_t *route = target + 6;
-    size_t n = size - 6;
-    if (n == 5 && !memcmp(route, "/info", 5)) return 1;
+static int supported_target(const uint8_t *target, size_t size, uint64_t deadline) {
+    if (size < 7) return 0;
+    const int docker = !memcmp(target, "/v1.43", 6) || !memcmp(target, "/v1.44", 6);
+    // Podman is available to the budgeted app-read entry point only.
+    if (!docker && (!deadline || size < 8 || memcmp(target, "/v6.0.0", 7))) return 0;
+    const size_t version = docker ? 6 : 7;
+    const uint8_t *route = target + version;
+    const size_t n = size - version;
+    if (docker && n == 5 && !memcmp(route, "/info", 5)) return 1;
+    if (!docker && n == 12 && !memcmp(route, "/libpod/info", 12)) return 1;
 
     // Exact wire grammar for form-encoding {"label":["dev.lando.app=APP"]}.
     static const char list[] = "/containers/json?all=true&filters=%7B%22label%22%3A%5B%22dev.lando.app%3D";
@@ -173,7 +178,7 @@ uint64_t lando_provider_get_until(const uint8_t *path, size_t plen,
     struct sockaddr_un address = {.sun_family = AF_UNIX};
     if (slots != 3 || !plen || plen >= sizeof address.sun_path ||
         path[0] != '/' || memchr(path, 0, plen)) return INVALID_REQUEST;
-    if (!supported_target(target, tlen)) return INVALID_REQUEST;
+    if (!supported_target(target, tlen, deadline)) return INVALID_REQUEST;
     char request[512];
     int length_written = snprintf(request, sizeof request,
         "GET %.*s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", (int)tlen, (const char *)target);

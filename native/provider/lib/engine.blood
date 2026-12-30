@@ -73,6 +73,8 @@ fn attempt(mut engine: Engine, prefix: str, route: str, malformed: Failure, nego
         }
     }
     if status < 200 || status >= 300 { fail .Http(status) }
+    // Only complete 200 responses can establish a scoped Podman observation.
+    if deadline != 0 && engine.backend == .Podman && status != 200 { fail .Http(status) }
     decode_body(out.view_of(), size[0], malformed)?
 }
 

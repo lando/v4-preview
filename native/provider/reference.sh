@@ -104,5 +104,6 @@ if $unix_info; then
     [[ $needed == libc.so.6 ]]
     bun build --compile --external @typescript/typescript6 labels.mjs --outfile "$stage/labels-reference"
     LANDO_TEST_SERVICE_LABELS=$(env -i "$stage/labels-reference") \
+        LANDO_TEST_PODMAN_APP=$(env -i "$stage/labels-reference" podman) \
         PYTHONPATH="$stage/native/provider" python3 -B "$stage/test_appread.py" "$stage/appread-probe" -v
 fi

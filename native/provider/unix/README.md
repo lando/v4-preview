@@ -1,14 +1,14 @@
-# Docker info transport for Linux
+# Bounded local provider transport for Linux
 
-This alternate link target implements the existing provider transport ABI for
-versioned Docker info and app-scoped reads. The caller supplies the admitted
-absolute Unix socket and owns the cancellation pipe. No endpoint discovery
-runs here. The allowed routes under API 1.43 and 1.44 are `GET /info`,
-`GET /containers/json?all=true&filters=...` with the one exact encoded app
-label filter, and `GET /containers/<full lowercase ID>/json`. The adapter
-rejects unscoped discovery, other filters, Podman routes and other HTTP
-targets. Keep the curl-backed package for the standalone probe's wider
-provider support.
+This alternate link implements the existing provider transport ABI for
+Docker diagnostics and scoped Docker and Podman app reads. The caller
+supplies the admitted absolute Unix socket and owns cancellation and endpoint
+selection. Docker API 1.43 and 1.44 allow `GET /info`. The budgeted Podman
+v6.0.0 path allows `GET /libpod/info`. Both allow the exact scoped
+`GET /containers/json?all=true&filters=...` request with its encoded app label
+and `GET /containers/<full lowercase ID>/json`. Requests for an unfiltered
+list, alternate filters or routes are refused. The curl-backed standalone
+probe supports a wider set of provider operations.
 
 The adapter uses nonblocking AF_UNIX sockets and a fixed HTTP/1.1 request.
 The original doctorread budget and Docker negotiation rules apply. Polling
@@ -33,7 +33,7 @@ bash native/provider/reference.sh --unix-info /absolute/llhttp95.tgz
 ```
 
 Use the staged package in place of the curl-linked `provider` package in a
-reviewed doctor-only workspace, with the existing `doctorread` and `selection`
+reviewed workspace, with the existing `doctorread` and `selection`
 packages. The alternate package bundles the parser as compiled C and links the
 system C runtime. The reference harness checks the x64 ELF dependencies and
 executes the existing Blood doctor caller against private Unix peers. ARM64
@@ -104,3 +104,40 @@ The alternate-link test command drives these entries through private peers.
 The fixture produces its labels with the compiled upstream service-create label writer.
 It checks exact request order and path, negotiated prefix reuse, final identity
 refusal, absence, redaction, deadlines and cancellation.
+
+## Rootless Podman app observation
+
+`provider.observe_podman_app(engine, scope, target, remaining_ms)` uses the
+same `AppScope`, `AppTarget`, cancellation and shared budget described above.
+Pass a Podman engine for a local Unix endpoint independently selected and
+admitted by the host. The function accepts `.ObserveSelected` and returns
+`.SelectedEndpoint`. A recorded fingerprint gives an identity-verification
+failure before connection.
+
+The first and last Libpod info reads each require
+`host.security.rootless: true`, a supported server version (6.0.0 or newer),
+a nonblank `host.hostname` and a canonical absolute `store.graphRoot`.
+These fields must be complete, and the hostname and graph-root pair must
+agree across the two reads. The Docker compatibility ID, run root and
+endpoint aliases play no part in the comparison. The same tuple can describe
+replaced storage. A hostname change interrupts this read even when a host
+rename is the cause. Applied state and lifecycle custody require independent
+proof. A complete HTTP 200 list can provide an empty result for this scope.
+When an exact inspect returns 404, `.Absent` refers to that requested ID
+at inspection time. Both cases require the final info check.
+
+The producer normally omits the provider label. If present, it must be
+`podman`. The service's project root and data-root label presence and value
+must agree with the supplied scope, and inspect must agree on the full ID.
+The adapter returns the existing redacted service fields. The pinned
+TypeScript service label producer, ownership predicate and Podman identity
+functions generate and check the synthetic inputs used with the compiled
+probe:
+
+```sh
+provider podman /absolute/socket app-list APP ROOT observe MS [DATA_ROOT]
+provider podman /absolute/socket app-inspect APP ROOT observe MS SERVICE FULL_ID [DATA_ROOT]
+```
+
+The private peer tests check exact paths, order, rejection, shared deadlines,
+cancellation and redaction. Live Podman qualification remains open.

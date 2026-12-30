@@ -1,4 +1,4 @@
-"""Stage the Docker-info-only provider package for an explicit alternate link."""
+"""Stage the bounded Unix provider package for an explicit alternate link."""
 import argparse
 import hashlib
 from pathlib import Path

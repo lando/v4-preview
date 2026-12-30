@@ -47,7 +47,9 @@ fn diagnostic(backend: provider.Backend, operation: str, error: provider.Failure
         } else { "Inspection requires an app and a full lowercase container ID." },
         .InvalidInspect => "Container engine returned an invalid inspection.",
         .Missing => "Container was not found for this app.",
-        .EngineIdentityUnverified => "The reported Docker engine ID could not be verified against the expected fingerprint.",
+        .EngineIdentityUnverified => if backend == .Podman {
+            "The selected rootless Podman endpoint observation could not be verified."
+        } else { "The reported Docker engine ID could not be verified against the expected fingerprint." },
         .IdentityMismatch => "Container identity changed during inspection.",
         .InvalidJson => "provider-$name API returned invalid JSON.",
         .InvalidList => "Container engine returned an invalid container list.",
@@ -71,7 +73,9 @@ fn diagnostic(backend: provider.Backend, operation: str, error: provider.Failure
     }
     let remediation = match error {
         .IncompatibleApi => "Select a Docker engine supporting API 1.43 or 1.44.",
-        .EngineIdentityUnverified => "Check the selected Docker endpoint and refresh the read-only engine observation.",
+        .EngineIdentityUnverified => if backend == .Podman {
+            "Select a supported local rootless Podman endpoint and use observation mode."
+        } else { "Check the selected Docker endpoint and refresh the read-only engine observation." },
         .InvalidSelector | .Missing | .IdentityMismatch => "Refresh discovery and check the app and full container ID.",
         .CancelError => "Provide an open cancellation pipe or disable cancellation.",
         .InvalidRequest => "Check the local socket path and shorten the app filter.",
@@ -87,6 +91,7 @@ fn diagnostic(backend: provider.Backend, operation: str, error: provider.Failure
 fn usage() -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("Usage: provider [--cancel-stdin] docker|podman|lando /absolute/socket info|capabilities|list [APP]|inspect APP ID|doctor|inspect-bound APP ID FINGERPRINT")
     std.sys.Stdio.eprintln("Docker app reads: app-list APP ROOT FINGERPRINT|observe MS | app-inspect APP ROOT FINGERPRINT|observe MS SERVICE ID")
+    std.sys.Stdio.eprintln("Podman app reads: app-list APP ROOT observe MS [DATA_ROOT] | app-inspect APP ROOT observe MS SERVICE ID [DATA_ROOT]")
     2
 }
 
@@ -94,7 +99,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     let raw = std.os.args()
     let cancel = !raw.is_empty() && raw[0] == "--cancel-stdin"
     let args = if cancel { raw.slice(1, raw.len()) } else { raw }
-    if args.len() < 3 || args.len() > 9 || !args[1].starts_with("/") { return usage() }
+    if args.len() < 3 || args.len() > 10 || !args[1].starts_with("/") { return usage() }
     let backend: provider.Backend = match args[0] {
         "docker" => .Docker, "podman" => .Podman, "lando" => .Lando, _ => return usage(),
     }
@@ -105,8 +110,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         "inspect" => args.len() == 5,
         "doctor" => backend == .Docker && args.len() == 3,
         "inspect-bound" => backend == .Docker && args.len() == 6,
-        "app-list" => backend == .Docker && args.len() == 7,
-        "app-inspect" => backend == .Docker && args.len() == 9,
+        "app-list" => (backend == .Docker || backend == .Podman) && (args.len() == 7 || backend == .Podman && args.len() == 8),
+        "app-inspect" => (backend == .Docker || backend == .Podman) && (args.len() == 9 || backend == .Podman && args.len() == 10),
         _ => false,
     }
     if !valid { return usage() }
@@ -158,10 +163,16 @@ fn doctor_output(read: DockerRead) -> u8 needs { provider.Transport, std.sys.Std
 
 fn app_output(engine: provider.Engine, args: Vec<str>) -> str needs { provider.Transport } fails { provider.Failure } {
     let ms = std.json.decode<u64>(args[6]) ?? fail .InvalidRequest
-    let scope = provider.AppScope { app: args[3].clone(), project_root: args[4].clone(),
+    let data_root: Option<str> = if args.len() == 8 || args.len() == 10 {
+        .Some(args[args.len() - 1].clone())
+    } else { .None }
+    let scope = provider.AppScope { app: args[3].clone(), project_root: args[4].clone(), data_root,
         binding: if args[5] == "observe" { .ObserveSelected } else { .RecordedFingerprint(args[5].clone()) } }
-    let target: Option<provider.AppTarget> = if args.len() == 9 {
+    let target: Option<provider.AppTarget> = if args[2] == "app-inspect" {
         .Some(provider.AppTarget { service: args[7].clone(), container_id: args[8].clone() })
     } else { .None }
+    if engine.backend == .Podman {
+        return std.json.encode(provider.observe_podman_app(engine, scope, target, ms)?)
+    }
     std.json.encode(provider.observe_docker_app(engine, scope, target, ms)?)
 }
