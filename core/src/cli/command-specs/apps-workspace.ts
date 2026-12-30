@@ -3,6 +3,7 @@ import {
   type ProjectLocation,
   type WorkspaceListResult,
   WorkspaceListResultSchema,
+  type WorkspacePowerOptions,
   openLocalWorkspaceReads,
   openLocalWorkspaces,
   whereAmI,
@@ -19,10 +20,10 @@ import {
   renderPlainWorkspaceStatusResult,
 } from "../commands/apps-workspace";
 import {
-  type WorkspaceCreateView,
-  buildWorkspaceCreateDocument,
-  formatWorkspaceCreateError,
-  renderPlainWorkspaceCreateResult,
+  type WorkspaceMutationView,
+  buildWorkspaceMutationDocument,
+  formatWorkspaceMutationError,
+  renderPlainWorkspaceMutationResult,
 } from "../commands/apps-workspace-create";
 import { uiDocumentResult } from "../renderer-boundary";
 import type { LandoCommandSpec } from "../spec/command-spec";
@@ -194,46 +195,72 @@ export const workspaceCreateOptionsFromInput = Effect.fnUntraced(function* (
   };
 });
 
-const createFromHere = Effect.fnUntraced(function* (
+const powerOptionsFromInput = Effect.fnUntraced(function* (
+  method: "start" | "stop",
   input: unknown,
-  onView?: (view: WorkspaceCreateView, note: string | undefined) => void,
+): Effect.fn.Return<WorkspacePowerOptions, CommandInputValidationError> {
+  const workspace = stringFlag(specArgsOf(input), "workspace");
+  const requestId = stringFlag(specFlagsOf(input), "request");
+  if (requestId !== undefined) return { requestId, ...(workspace === undefined ? {} : { workspace }) };
+  if (workspace !== undefined && workspace.trim() !== "") return { workspace };
+  return yield* new CommandInputValidationError({
+    target: `apps:workspace:${method}`,
+    field: "workspace",
+    kind: "arg",
+    reason: "required",
+    message: "A workspace name or ID is required.",
+    remediation:
+      "Run `lando workspace:list` to find its name or ID, then pass it as the workspace argument. To retry, supply the request ID with --request.",
+  });
+});
+
+const mutationFromHere = Effect.fnUntraced(function* (
+  method: "create" | "start" | "stop",
+  input: unknown,
+  onView?: (view: WorkspaceMutationView, note: string | undefined) => void,
 ) {
-  const options = yield* workspaceCreateOptionsFromInput(input);
+  const operation =
+    method === "create"
+      ? workspaceCreateOptionsFromInput(input).pipe(
+          Effect.map((options) => (workspaces: LocalWorkspaces) => workspaces.create(options)),
+        )
+      : powerOptionsFromInput(method, input).pipe(
+          Effect.map((options) => (workspaces: LocalWorkspaces) => workspaces[method](options)),
+        );
+  const run = yield* operation;
   const cwd = yield* RuntimeCwd;
   const location = yield* whereAmI(cwd);
   const workspaces = yield* openLocalWorkspaces(location);
-  const created = yield* workspaces.create(options);
-  const view: WorkspaceCreateView = {
-    ...created,
-    projectRoot: location.projectRoot,
-  };
-  onView?.(view, noteFor(location, "Retrying in"));
+  const result = yield* run(workspaces);
+  const view = { ...result, projectRoot: location.projectRoot };
+  onView?.(view, noteFor(location, method === "create" ? "Retrying in" : "Using the project at"));
   return view.receipt;
 });
 
-export const workspaceCreateSpec: LandoCommandSpec<WorkspaceReceipt> = {
-  ...builtInMeta("apps:workspace:create"),
+type LocalWorkspaces = Effect.Success<ReturnType<typeof openLocalWorkspaces>>;
+
+const renderMutation = (view: WorkspaceMutationView, note?: string) =>
+  uiDocumentResult(buildWorkspaceMutationDocument(view, note), () =>
+    renderPlainWorkspaceMutationResult(view, note),
+  );
+
+const mutationSpec = (method: "create" | "start" | "stop"): LandoCommandSpec<WorkspaceReceipt> => ({
+  ...builtInMeta(`apps:workspace:${method}`),
   resultSchema: WorkspaceReceipt,
-  run: (input) => createFromHere(input),
+  run: (input) => mutationFromHere(method, input),
   prepareExecution: ({ input }) => {
-    let note: string | undefined;
-    let view: WorkspaceCreateView | undefined;
+    let render = (receipt: WorkspaceReceipt) => renderMutation({ receipt });
     return Result.succeed({
-      operation: createFromHere(input, (created, locationNote) => {
-        view = created;
-        note = locationNote;
+      operation: mutationFromHere(method, input, (view, note) => {
+        render = () => renderMutation(view, note);
       }),
-      render: (result) => {
-        const rendered = view ?? { receipt: result };
-        return uiDocumentResult(buildWorkspaceCreateDocument(rendered, note), () =>
-          renderPlainWorkspaceCreateResult(rendered, note),
-        );
-      },
+      render: (result) => render(result),
     });
   },
-  render: (result) =>
-    uiDocumentResult(buildWorkspaceCreateDocument({ receipt: result }), () =>
-      renderPlainWorkspaceCreateResult({ receipt: result }),
-    ),
-  formatError: formatWorkspaceCreateError,
-};
+  render: (receipt) => renderMutation({ receipt }),
+  formatError: formatWorkspaceMutationError,
+});
+
+export const workspaceCreateSpec = mutationSpec("create");
+export const workspaceStartSpec = mutationSpec("start");
+export const workspaceStopSpec = mutationSpec("stop");

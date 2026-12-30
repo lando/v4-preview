@@ -27,7 +27,7 @@ const FORK_REMEDIATION: str = "Run from an app directory or pass --source <path>
 /// the folder it is given, for the scratch app of the id it is given.
 pub fn scratch_start(input: ScratchStart, ask: (str, Vec<trust.ApprovalItem>) -> Answer, render: (str, str) -> Result<(), Failure>) -> Completed<ScratchHandle>
     needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress, SecretOutput }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink, SecretOutput }
     fails { Failure } {
     require_supported_host("apps:scratch:start", true)?
     let paths = installation()?
@@ -94,7 +94,7 @@ fn fork_name(root: str) -> str needs { std.sys.Fs, std.sys.Env, state.StateHost 
 fn acquire_scratch(input: ScratchStart, paths: state.Paths, entry: state.ScratchEntry, fork: Option<str>,
     ask: (str, Vec<trust.ApprovalItem>) -> Answer, render: (str, str) -> Result<(), Failure>) -> Completed<ScratchHandle>
     needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress, SecretOutput }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink, SecretOutput }
     fails { Failure } {
     step_scratch(paths, .Acquire, entry)?
     let planned: Option<plan.AppPlan> = .None
@@ -119,22 +119,35 @@ fn acquire_scratch(input: ScratchStart, paths: state.Paths, entry: state.Scratch
 /// A start failure as the scratch command reports it. `kept` names the app when it was kept.
 fn Failure.of_scratch(failure: Failure, kept: Option<str>) -> Failure {
     match failure {
-        .Scratch { operation, message, remediation, cause, .. } => .Scratch {
+        .Scratch { operation, message, remediation, cause, approval, declined, .. } => .Scratch {
             operation: operation.clone(), scratch: kept.clone(), message: message.clone(), remediation: remediation.clone(), cause: cause.clone(),
+            approval: approval.clone(), declined,
         },
         _ => failure.clone(),
     }
 }
 
-/// Failures that keep their own name: the user's own refusal or interruption,
-/// and what this Lando does not do.
+/// A failed activation of a scratch app. A fork that is not approved says so
+/// itself: that message names the project the user knows.
+fn scratch_attempt_failure(id: str, fork: bool, error: Failure) -> Failure {
+    match error {
+        .HostApproval { refusal, .. } if fork => scratch_start_failure(id, refusal.message, error),
+        .HostApproval { .. } => scratch_start_failure(id, "Unable to plan scratch app $id.", error),
+        _ => scratch_start_failure(id, "Unable to start scratch app $id.", error),
+    }
+}
+
+/// Failures that keep their own name: an interruption, and what this Lando
+/// does not do.
 fn scratch_start_failure(id: str, message: str, error: Failure) -> Failure {
     match error {
-        .Cancelled | .NotPorted { .. } | .Scratch { .. } | .HostApproval { .. } | .Confirmation { .. } => error.clone(),
+        .Cancelled | .NotPorted { .. } | .Scratch { .. } | .Confirmation { .. } => error.clone(),
         _ => .Scratch {
             operation: "start", message: message.clone(),
             remediation: if error.remediation().is_empty() { "Run `lando doctor`, fix the provider failure, then retry scratch start." } else { error.remediation() },
             cause: .Some(error.as_cause()),
+            approval: match error { .HostApproval { refusal, .. } => .Some(refusal.clone()), _ => .None },
+            declined: error is .HostApproval { declined: true, .. },
         },
     }
 }
@@ -166,7 +179,7 @@ fn load_scratch_project(pin: trust.ProjectRoot, paths: state.Paths, shape: Scrat
 fn materialize_and_start(input: ScratchStart, paths: state.Paths, entry: state.ScratchEntry, fork: Option<str>,
     ask: (str, Vec<trust.ApprovalItem>) -> Answer, render: (str, str) -> Result<(), Failure>, mut planned: Option<plan.AppPlan>) -> Completed<ScratchHandle>
     needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress, SecretOutput }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink, SecretOutput }
     fails { Failure } {
     let id = entry.id
     let root = entry.root_path
@@ -183,7 +196,10 @@ fn materialize_and_start(input: ScratchStart, paths: state.Paths, entry: state.S
         .None => render(root, id)?,
     }
     let pin = observe_root(root)?
-    let shape = ScratchShape { id: id.clone(), source_root: match fork { .Some(from) => from.clone(), .None => root.clone() }, suffix_hostnames: input.suffix_hostnames }
+    let shape = ScratchShape {
+        id: id.clone(), source_root: match fork { .Some(from) => from.clone(), .None => root.clone() }, suffix_hostnames: input.suffix_hostnames,
+        recipe: match input.source { .Recipe { reference } => .Some(reference.clone()), .Fork { .. } => .None },
+    }
     let notes = Vec.new<Warning>()
     let project = load_scratch_project(pin, paths, shape, mut notes)?
     let desired = project.plan.clone()
@@ -202,8 +218,8 @@ fn materialize_and_start(input: ScratchStart, paths: state.Paths, entry: state.S
     planned = .Some(desired)
     let started = match try AppSession.attempt(move session, .Start, input.request.consent, ask) {
         .Ok(.Done(value)) => value,
-        .Ok(.Broke(failure)) => fail scratch_start_failure(id, "Unable to start scratch app $id.", failure.error),
-        .Err(error) => fail scratch_start_failure(id, "Unable to start scratch app $id.", error),
+        .Ok(.Broke(failure)) => fail scratch_attempt_failure(id, fork.is_some(), failure.error),
+        .Err(error) => fail scratch_attempt_failure(id, fork.is_some(), error),
     }
     step_scratch(paths, .MarkRunning, entry)?
     for warning in started.warnings { notes.push(warning.clone()) }

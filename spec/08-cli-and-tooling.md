@@ -146,9 +146,9 @@ The registry is authoritative for ids, aliases, bootstrap levels, flags, and res
 | `apps:workspace:preview` | `workspace:preview` | `minimal` | Hold a private foreground tunnel to a running workspace's primary route ([Workspaces](./workspaces.md) §4) |
 | `apps:workspace:remove` | `workspace:remove` | `minimal` | Remove a stopped, clean, preserved workspace locally or over SSH; `--include-ignored` is host-only ([Workspaces](./workspaces.md) §4, §9.4) |
 | `apps:workspace:run` | `workspace:run` | `minimal` | Run one declared container tooling task with typed inputs in a running workspace ([Workspaces](./workspaces.md) §4); MCP explicit |
-| `apps:workspace:start` | `workspace:start` | `app` | Start a stopped workspace, or finish a partial one that has a checkout, claiming capacity unless it still holds its claim ([Workspaces](./workspaces.md) §4); MCP explicit |
+| `apps:workspace:start` | `workspace:start` | `app` | Start a stopped workspace, or finish a partial one that has a checkout, claiming capacity unless it still holds its claim ([Workspaces](./workspaces.md) §4); hidden local command in D1, MCP explicit later |
 | `apps:workspace:status` | `workspace:status` | `provider` | Refresh workspace state, trust, and the status of the latest pending request or the one `--request` names ([Workspaces](./workspaces.md) §4); runs at the provider tier to report the app's URLs; MCP explicit |
-| `apps:workspace:stop` | `workspace:stop` | `app` | Stop a workspace app and drain file sync while keeping checkout and data ([Workspaces](./workspaces.md) §4); MCP explicit |
+| `apps:workspace:stop` | `workspace:stop` | `app` | Stop a workspace app and drain file sync while keeping checkout and data ([Workspaces](./workspaces.md) §4); hidden local command in D1, MCP explicit later |
 | `meta:bun` | `bun` | `minimal` | Transparent embedded Bun argv proxy (§8.2.4) |
 | `meta:config` | `config` | `none` | Read, validate, or repair `<userConfRoot>/config.yml` |
 | `meta:doctor` | `doctor` | `none` | Self-resilient diagnostics (§10.9.1), including the filesystem-only `state-compatibility` section for applied state (§5.3) |

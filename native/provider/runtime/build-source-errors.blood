@@ -1,0 +1,133 @@
+namespace provider_runtime
+
+const FILE_NETWORK: str = "Check network, proxy, and CA settings; this pinned file needs host network access once if it is not cached."
+const NPM_NETWORK: str = "Check registry access, proxy, and CA settings. This exact package needs host network access once if it is not cached."
+const NPM_REGISTRY: str = "https://registry.npmjs.org/"
+const GIT_NETWORK: str = "Lando fetches this repository on your host with your own git and SSH setup, without prompting. Check that git ls-remote with the same URL works in your terminal: load your key into your SSH agent and accept the host key first."
+
+// A deadline of ours has no errno, and a failed negotiation is always EPROTO.
+priv fn download_observation(error: fetch.Failure) -> str {
+    match error {
+        .Status(code) => "the origin returned HTTP $code",
+        .ConnectionReset => "the connection was reset (ECONNRESET)",
+        .ConnectionRefused => "the connection was refused (ECONNREFUSED)",
+        .NetworkUnreachable => "the network was unreachable (ENETUNREACH)",
+        .HostNotFound => "the host could not be resolved (ENOTFOUND)",
+        .DnsTemporary => "DNS resolution temporarily failed (EAI_AGAIN)",
+        .Timeout => "the download timed out",
+        .TlsHandshake => "TLS negotiation failed (EPROTO)",
+        .MissingCustomCa | .CertificateInvalid => "TLS trust verification failed",
+        .ProxyAuthentication => "the proxy requires authentication",
+        .ProxyTunnelRefused => "the proxy refused the connection",
+        .RedirectForbidden | .RedirectLoop | .Downgrade | .Loopback | .LinkLocal | .Private => "the redirect was refused",
+        .InvalidRequest | .InvalidProxy | .SourceForbidden | .DestinationEscape | .Cancelled | .Protocol |
+            .Encoding | .TooLarge | .Offline | .Checksum | .SizeMismatch | .Persist => "the transport failed",
+    }
+}
+
+priv fn download_name(path: str) -> str {
+    let name = std.path.file_name(path) ?? return "archive"
+    if path.ends_with("/") || name.is_empty() || name.len() > 100 || !std.text.is_ascii_alnum(name.byte(0)) { return "archive" }
+    let bytes: [u8] = name
+    for b in bytes { if !std.text.is_ascii_alnum(b) && !(b is '.' | '-' | '_') { return "archive" } }
+    name
+}
+
+priv fn download_problem(url: std.url.Url, error: fetch.Failure) -> str {
+    "Couldn't download ${download_name(url.path)} from ${url.origin()}: ${download_observation(error)}."
+}
+
+priv fn file_problem(file: plan.ServiceBuildAcquisitionFile, reason: acquire.Failure, history: fetch.RetryHistory) -> (str, str) {
+    let invalid = ("Invalid pinned file URL.", "Use an absolute HTTPS URL without embedded credentials.")
+    let url = std.url.parse(file.url) ?? return invalid
+    match reason {
+        .ChecksumMismatch => {
+            let observed = if history.mismatched_sha256 is .Some(hash) { ", got ${std.enc.hex_32(hash)}" } else { "" }
+            ("Pinned file SHA-256 mismatch for ${url.origin()}${url.path}: expected ${file.sha256}$observed.",
+                "The download did not match Lando's pinned SHA-256 and was discarded. Retry to refetch it; if it keeps failing, the upstream file changed or a proxy altered it.")
+        },
+        .FetchFailed(error) => (download_problem(url, error), FILE_NETWORK),
+        .OfflineMiss => ("Pinned file source is not cached.", FILE_NETWORK),
+        .InvalidLocator => invalid,
+        .Cache | .ExtractFailed | .VersionNotFound | .IntegrityMissing | .IntegrityMismatch | .GitProtocol |
+            .GitHostAccessRequired | .TarballFailed { .. } | .RegistryIntegrity(_) | .RegistryShasum =>
+            ("Could not store the pinned file.", "Check the source cache permissions and free disk space."),
+    }
+}
+
+priv fn git_problem(git: plan.ServiceBuildAcquisitionGit, reason: acquire.Failure) -> (str, str) {
+    match reason {
+        .GitHostAccessRequired => ("This repository needs host Git (an SSH URL, plain HTTP, or an HTTPS server that asks for credentials), which this Lando does not run for build sources yet.",
+            "Use an HTTPS repository URL that can be read without credentials."),
+        .InvalidLocator => {
+            if git.r#ref is .Some(name) && !acquire.literal_ref(name) {
+                return ("Invalid git ref: $name", "Choose a literal tag, branch, or full commit SHA.")
+            }
+            ("Invalid git source URL.", "Use an HTTPS repository URL without credentials, query or fragment.")
+        },
+        .OfflineMiss => ("Pinned git source is not cached.", "Acquire this exact commit with network access first."),
+        .FetchFailed(.Status(status)) => ("Git server returned HTTP $status.",
+            if status == 404 { "Check the Git repository URL and its visibility." } else { GIT_NETWORK }),
+        .FetchFailed(.MissingCustomCa) | .FetchFailed(.CertificateInvalid) => {
+            let origin = if (try std.url.parse(git.url)) is .Ok(url) { url.origin() } else { "the Git server" }
+            ("TLS trust verification failed for $origin.", GIT_NETWORK)
+        },
+        .FetchFailed(.Timeout) => ("Git HTTP timed out.", GIT_NETWORK),
+        .FetchFailed(_) => ("Could not transfer the Git HTTP response.", GIT_NETWORK),
+        // An unadvertised ref and a malformed answer read alike, as they do for a Git library.
+        .VersionNotFound | .GitProtocol | .ExtractFailed | .IntegrityMismatch | .IntegrityMissing | .ChecksumMismatch |
+            .Cache | .TarballFailed { .. } | .RegistryIntegrity(_) | .RegistryShasum =>
+            ("Git HTTP source acquisition failed.", GIT_NETWORK),
+    }
+}
+
+priv fn npm_problem(npm: plan.ServiceBuildAcquisitionNpm, reason: acquire.Failure) -> (str, str) {
+    let source = "${npm.name}@${npm.version}"
+    match reason {
+        .VersionNotFound => ("npm package \"$source\" has no version or dist-tag matching \"${npm.version}\".",
+            "Pass an exact published version or a valid dist-tag (e.g. latest, next)."),
+        .InvalidLocator => ("Expected an exact npm version for $source.", "Choose an exact published npm version."),
+        .OfflineMiss => ("Exact npm source $source is not cached with the required integrity.", NPM_NETWORK),
+        .FetchFailed(.Status(404)) => ("npm package \"${npm.name}\" was not found in the registry $NPM_REGISTRY.", NPM_NETWORK),
+        .FetchFailed(.Status(status)) => ("npm registry $NPM_REGISTRY returned HTTP $status for \"${npm.name}\".", NPM_NETWORK),
+        .FetchFailed(_) => ("Could not fetch npm metadata for \"${npm.name}\" from $NPM_REGISTRY: Transport error (GET $NPM_REGISTRY${npm.name.replace("/", "%2f")})", NPM_NETWORK),
+        .TarballFailed { url, reason: error } => {
+            let detail = if (try std.url.parse(url)) is .Ok(parsed) { download_problem(parsed, error) }
+                else { "Couldn't download archive: ${download_observation(error)}." }
+            ("Could not download npm tarball for \"${npm.name}\": $detail", NPM_NETWORK)
+        },
+        .IntegrityMissing => ("npm tarball $source has no verifiable integrity or shasum.",
+            "Publish the package with dist.integrity or dist.shasum before acquiring it."),
+        .RegistryIntegrity(algorithm) => ("npm tarball $source failed $algorithm integrity verification.",
+            "The downloaded tarball does not match the registry integrity; retry or report the package."),
+        .RegistryShasum => ("npm tarball $source failed sha1 shasum verification.",
+            "The downloaded tarball does not match the registry shasum; retry or report the package."),
+        .IntegrityMismatch => {
+            let remedy = "Check the published bytes and correct the project package-manager pin before retrying."
+            let .Some(pin) = npm.integrity else { return ("Authored digest mismatch for $source (npm tarball).", remedy) }
+            let authored = npm_integrity(pin)
+            let algorithm = match authored.algorithm {
+                .Sha224 => "sha224", .Sha256 => "sha256", .Sha384 => "sha384", .Sha512 => "sha512",
+            }
+            ("Authored $algorithm digest mismatch for $source (${authored.file ?? "npm tarball"}).", remedy)
+        },
+        .ExtractFailed | .ChecksumMismatch | .Cache | .GitProtocol | .GitHostAccessRequired =>
+            ("Could not extract npm tarball $source.", "Check that the archive contains a safe package tree."),
+    }
+}
+
+fn acquisition_failure(service: plan.ServicePlan, input: plan.ServiceBuildAcquisition,
+    reason: acquire.Failure, history: fetch.RetryHistory) -> Failure {
+    if reason is .FetchFailed(.Cancelled) || reason is .TarballFailed { reason: .Cancelled, .. } {
+        return transport("image.build", .Cancelled)
+    }
+    let (label, problem) = match input {
+        .File(file) => ("Unable to acquire ${file.context_name} for the build", file_problem(file, reason, history)),
+        .Git(git) => ("Unable to fetch the git source for ${git.destination}", git_problem(git, reason)),
+        .Npm(npm) => ("Unable to acquire ${npm.name}@${npm.version} for the build", npm_problem(npm, reason)),
+    }
+    if reason is .Cache {
+        return build_failure(service, "$label: Unable to access the source cache.", "Check the source cache permissions and free disk space.")
+    }
+    build_failure(service, "$label: ${problem.0}", problem.1)
+}

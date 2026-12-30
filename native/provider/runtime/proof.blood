@@ -55,15 +55,6 @@ pub struct PreparedApply {
     priv secrets: SecretEnvironment
 }
 
-@derive(Copy)
-pub enum ImageStage { Pulling, Building, Ready }
-
-pub service ImageProgress {
-    fn image(service: str, stage: ImageStage) -> ()
-    /// One sentence for the user about something the command did on its own.
-    fn note(text: str) -> ()
-}
-
 pub struct ServiceImage {
     pub reference: str
     pub digest: Option<str>

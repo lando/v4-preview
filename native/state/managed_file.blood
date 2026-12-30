@@ -117,7 +117,7 @@ fn managed_read(root: str, name: str, private: bool) -> Option<ManagedFile>
     let opened = std.sys.Fs.stat_fd(fd) ?? fail .Io(path.clone())
     if opened != info { fail .Changed(path.clone()) }
     if private && ((opened.mode & 0o7777) != 0o600 ||
-        opened.nlink != 1 || StateHost.fd_owner(std.os.Fd.borrow(fd).raw_fd()) != 0) {
+        opened.nlink != 1 || fd_owner(fd, path) != 0) {
         fail .Unsafe(path.clone())
     }
     if opened.len > 16_777_216 { fail .Io(path.clone()) }

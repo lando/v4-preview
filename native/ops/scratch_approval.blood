@@ -1,0 +1,86 @@
+namespace ops
+
+// A scratch app is approved for one command. A fork may do what its source
+// project may. Whatever else it asks for takes `--trust-project` or a yes at
+// the terminal, and neither is saved: the folder they are about goes with
+// the app.
+
+/// The project a user knows a fork by. None for an app made from a recipe.
+fn ScratchShape.source(shape: ScratchShape) -> Option<str> needs { std.sys.Fs } {
+    if shape.recipe.is_some() { return .None }
+    match trust.observe_project_root(shape.source_root) {
+        .Ok(root) => .Some(root.path()),
+        .Err(_) => .Some(shape.source_root.clone()),
+    }
+}
+
+/// What the source of a fork is approved for, as approvals of the fork.
+fn AppSession.source_approvals(session: AppSession, shape: ScratchShape) -> Vec<trust.ProjectRecord>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } {
+    let allowed = Vec.new<trust.ProjectRecord>()
+    let source = shape.source() ?? return allowed
+    let .Ok(saved) = trust.read_projects(session.paths) else { return allowed }
+    for row in saved {
+        if row.canonical_root == source {
+            allowed.push(trust.ProjectRecord { canonical_root: session.root.clone(), scope: row.scope.clone(), digest: row.digest.clone() })
+        }
+    }
+    allowed
+}
+
+/// A refusal about a fork names its source, which is what a user can review.
+fn AppSession.at_source(session: AppSession, refusal: trust.HostApprovalRequired) -> trust.HostApprovalRequired needs { std.sys.Fs } {
+    let .Some(shape) = session.scratch else { return refusal.clone() }
+    let source = shape.source() ?? return refusal.clone()
+    trust.HostApprovalRequired {
+        app_root: in_source(session.root, source, refusal.app_root),
+        items: [trust.ApprovalItem { file: in_source(session.root, source, item.file), ..item.clone() } for item in refusal.items],
+        message: refusal.message.clone(), remediation: refusal.remediation.clone(),
+    }
+}
+
+/// The path in `source` that `file` in the copy at `root` was copied from.
+fn in_source(root: str, source: str, file: str) -> str {
+    if path_within(root, file) { "$source${file[root.len()..]}" } else { file.clone() }
+}
+
+fn AppSession.refused(session: AppSession, refusal: trust.Refusal) -> Failure needs { std.sys.Fs } {
+    match refusal {
+        .Project(error) => .HostApproval { refusal: session.at_source(error) },
+        _ => trust_failure(refusal),
+    }
+}
+
+/// Decide what `intent` asks for a scratch app. Returns all that this command may then do.
+fn AppSession.approve_scratch(session: AppSession, shape: ScratchShape, inherited: Vec<trust.ProjectRecord>, intent: trust.ProjectIntent,
+    consent: Consent, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Vec<trust.ProjectRecord>
+    needs { std.sys.Fs } fails { Failure } {
+    let source = shape.source()
+    let subject = session.at_source(trust.HostApprovalRequired {
+        app_root: session.root.clone(), items: intent.items.clone(),
+        message: match source {
+            .Some(root) => "The fork of $root needs your approval to use your computer.",
+            // The id of a bundled recipe needs no quoting.
+            .None => "The scratch app from recipe ${shape.recipe ?? ""} needs your approval to use your computer.",
+        },
+        remediation: match source {
+            .Some(root) => "Review the listed items, then run `lando app:trust` in $root, or start the fork with `--trust-project` to approve only that fork. Approving the app doesn't cover an item that differs in the fork.",
+            .None => "Review the listed items, then start the scratch app yourself with `--trust-project`. That approves only the one scratch app it starts.",
+        },
+    })
+    match consent {
+        .Given => {},
+        .Unavailable => fail .HostApproval { refusal: subject },
+        .Ask => match ask(subject.app_root, subject.items) {
+            .Yes => {},
+            .No => match trust.declined(intent) {
+                .Project(refusal) => fail .HostApproval { refusal: session.at_source(refusal), declined: true },
+                other => fail trust_failure(other),
+            },
+            .Interrupted => fail .Cancelled,
+        },
+    }
+    let allowed = inherited.clone()
+    for row in intent.answered() { allowed.push(row.clone()) }
+    allowed
+}

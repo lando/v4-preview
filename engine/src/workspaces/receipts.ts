@@ -1,4 +1,5 @@
 import type { GitRepositoryError } from "@lando/git/repository-error";
+import { isProviderError } from "@lando/redaction/provider-error";
 import {
   WorkspaceAdmissionError,
   WorkspaceMachineError,
@@ -248,14 +249,12 @@ export const recordable = (error: WorkspaceCapabilityError): TargetFailure | und
       return { tag: "remove", reason: error.reason };
     case "WorkspaceNotFoundError":
       return { tag: "not-found", reason: error.reason };
-    case "StateStoreError":
-    case "WorkspaceExportError":
-    case "WorkspaceUnavailableError":
-    case "WorkspaceUncertainError":
-    case "WorkspaceUseEndedError":
-      return undefined;
-    default:
+    case "HostApprovalRequiredError":
+    case "NoProviderInstalledError":
+    case "ServiceNotReadyError":
       return recordOwnerFailure(error);
+    default:
+      return isProviderError(error) ? recordOwnerFailure(error) : undefined;
   }
 };
 

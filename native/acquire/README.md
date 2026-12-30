@@ -18,6 +18,7 @@ pub struct Input {
 }
 pub service Sources {
     fn file(input: Input) -> Snapshot fails { Failure }
+    fn file_observed(input: Input, history: view std.cell.Cell<fetch.RetryHistory>) -> Snapshot fails { Failure }
     fn archive(input: Input) -> Snapshot fails { Failure }
     fn exact_npm(input: ExactNpm) -> Snapshot fails { Failure }
     fn git(input: Git) -> Snapshot fails { Failure }

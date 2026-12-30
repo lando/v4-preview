@@ -58,7 +58,7 @@ priv fn defaults_failure() -> Failure {
 
 pub fn db_export(request: Request, asked: DbExportRequest, ask: (str) -> Answer) -> DbExportResult
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process,
-        std.sys.Random, std.sys.Stdio, provider_runtime.ImageProgress, engineapi.UnixConnector, state.StateHost } fails { Failure } {
+        std.sys.Random, std.sys.Stdio, events.Sink, engineapi.UnixConnector, state.StateHost } fails { Failure } {
     let command = DB_EXPORT
     let session = open_session(request, command, false)?
     let record = session.applied.clone() ?? fail .NoAppliedDatabasePlan { app: session.desired.name.clone() }

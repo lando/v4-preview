@@ -1,0 +1,270 @@
+namespace lando
+
+// What a recipe gives an app, with the options the app has.
+struct LegacyRecipe {
+    id: str,
+    // The recipe's name in the Lando 3 file.
+    legacy: str,
+    options: std.json.Value,
+    services: std.json.Value,
+    tasks: std.json.Value,
+    // Every field a definition of a task sets, also the ones of other options.
+    task_fields: std.json.Value,
+    // Tasks that any option can bring.
+    tools: Vec<str> = [],
+    primary: str = "",
+    // Each PHP service with the nginx in front of it.
+    frontends: Vec<(str, str)> = [],
+    // The option that would put nginx in front of a PHP service.
+    optional_frontends: Vec<OptionalFrontend> = [],
+    composer: str = "",
+}
+
+struct OptionalFrontend { php: str, option: str, value: str, service: str }
+
+// One Lando 3 app on its way to Lando 4. Each step reads `doc` and adds to the converted parts.
+struct LegacyApp {
+    source: LegacySource,
+    // The source without the sections that hold nothing.
+    doc: std.json.Value,
+    slug: str,
+    recipe: Option<LegacyRecipe> = .None,
+    services: std.json.Value,
+    tasks: std.json.Value,
+    // The service each converted task runs in.
+    task_services: Vec<(str, Option<str>)> = [],
+    events: std.json.Value,
+    routes: std.json.Value,
+    fragment: std.json.Value,
+    notes: Vec<TranslateDiagnostic> = [],
+    // Notes that come after the others.
+    undecided: Vec<TranslateDiagnostic> = [],
+    changes: Vec<LegacyVersionChange> = [],
+    // `<php>_nginx` services and their Lando 4 names, and then every renamed service.
+    companions: Vec<(str, str)> = [],
+    renames: Vec<(str, str)> = [],
+    missing: Vec<str> = [],
+    removed: Vec<str> = [],
+    // Services whose home directory Lando 3 kept.
+    homes: Vec<str> = [],
+    unported: bool = false,
+}
+
+fn legacy_app(source: LegacySource, slug: str) -> LegacyApp {
+    let empty = landofile.json_object()
+    LegacyApp {
+        source: source.clone(), doc: without_unset_sections(source.value), slug: slug.clone(),
+        services: empty.clone(), tasks: empty.clone(), events: empty.clone(), routes: empty.clone(), fragment: empty.clone(),
+    }
+}
+
+fn LegacyApp.note(mut app: LegacyApp, kind: str, path: Vec<str>, message: str, remediation: str) {
+    app.notes.push(app.source.note(kind, path, message, remediation))
+}
+
+fn LegacyApp.note_later(mut app: LegacyApp, kind: str, path: Vec<str>, message: str, remediation: str) {
+    app.undecided.push(app.source.note(kind, path, message, remediation))
+}
+
+fn LegacyApp.put(mut app: LegacyApp, key: str, value: std.json.Value) {
+    app.fragment = landofile.object_put(app.fragment, key, value.clone())
+}
+
+// A setting that Lando 3 added itself has the place of the recipe.
+fn LegacyApp.is_default(app: LegacyApp, path: Vec<str>) -> bool {
+    let place = app.source.place(path) ?? return false
+    place.path.len() > 0 && path_step(place.path[0]) == "recipe"
+}
+
+fn LegacyApp.wrote(app: LegacyApp, path: Vec<str>) -> bool { app.source.place(path).is_some() }
+
+fn LegacyApp.authored(app: LegacyApp) -> std.json.Value {
+    let services = legacy_field(app.doc, "services")
+    if is_legacy_map(services) { services } else { landofile.json_object() }
+}
+
+fn LegacyApp.new_name(app: LegacyApp, name: str) -> str { renamed(app.renames, name) }
+
+fn LegacyApp.legacy_name(app: LegacyApp, name: str) -> str {
+    for (from, to) in app.renames { if to == name && !(app.companions.any { pair => pair.0 == from }) { return from.clone() } }
+    name.clone()
+}
+
+// What the recipe gives the service.
+fn LegacyApp.below(app: LegacyApp, name: str) -> std.json.Value {
+    if app.recipe is .Some(recipe) { return legacy_map(legacy_field(recipe.services, name)) }
+    landofile.json_object()
+}
+
+fn LegacyApp.names(app: LegacyApp) -> Vec<str> {
+    let names: Vec<str> = []
+    if app.recipe is .Some(recipe) { names = landofile.object_keys(recipe.services) }
+    for name in landofile.object_keys(app.services) { if !names.contains(name) { names.push(name.clone()) } }
+    names
+}
+
+fn LegacyApp.patch(app: LegacyApp, name: str) -> std.json.Value { legacy_map(legacy_field(app.services, name)) }
+
+fn LegacyApp.set(mut app: LegacyApp, name: str, value: std.json.Value) { app.services = landofile.object_put(app.services, name, value.clone()) }
+
+// A service with the recipe's settings under the app's own.
+fn LegacyApp.effective(app: LegacyApp, name: str) -> std.json.Value { merge_service(app.below(name), app.patch(name)) }
+
+fn LegacyApp.is_recipe_name(app: LegacyApp, name: str) -> bool {
+    let recipe = app.recipe ?? return false
+    landofile.object_has(recipe.services, name) || name == "database" || name == (if recipe.id == "mean" { "api" } else { "appserver" })
+}
+
+fn renamed(names: Vec<(str, str)>, name: str) -> str {
+    for (from, to) in names { if from == name { return to.clone() } }
+    name.clone()
+}
+
+fn legacy_map(value: std.json.Value) -> std.json.Value { if is_legacy_map(value) { value.clone() } else { landofile.json_object() } }
+
+fn legacy_at(value: std.json.Value, path: Vec<str>) -> Option<std.json.Value> {
+    let held = value.clone()
+    for step in path {
+        if held is .List(items) {
+            let index: Option<u64> = try std.num.parse_u64(step)
+            let at = index ?? return .None
+            if at >= items.len() { return .None }
+            held = items[at].clone()
+        } else { held = landofile.object_get(held, step) ?? return .None }
+    }
+    .Some(held)
+}
+
+fn has_items(value: std.json.Value) -> bool { landofile.object_keys(value).len() > 0 }
+
+fn reset_value() -> std.json.Value { single_key("\u{1}!reset", .Null) }
+fn override_value(value: std.json.Value) -> std.json.Value { single_key("\u{1}!override", value) }
+fn is_reset(value: std.json.Value) -> bool { if legacy_tag(value) is .Some((tag, _)) { tag == "!reset" } else { false } }
+fn overridden(value: std.json.Value) -> Option<std.json.Value> {
+    if legacy_tag(value) is .Some((tag, held)) && tag == "!override" { .Some(held) } else { .None }
+}
+fn is_directive(value: std.json.Value) -> bool { is_reset(value) || overridden(value).is_some() }
+
+fn same_value(left: std.json.Value, right: std.json.Value) -> bool {
+    match left {
+        .Object { keys, values } => {
+            if landofile.object_keys(right).len() != keys.len() || !right.is_object() { return false }
+            for i in 0..keys.len() {
+                let other = landofile.object_get(right, keys[i]) ?? return false
+                if !same_value(values[i], other) { return false }
+            }
+            true
+        },
+        .List(items) => {
+            let others = legacy_items(right)
+            if !right.is_array() || others.len() != items.len() { return false }
+            for i in 0..items.len() { if !same_value(items[i], others[i]) { return false } }
+            true
+        },
+        _ => left.encode() == right.encode(),
+    }
+}
+
+// Joins a service with the file or recipe below it.
+fn merge_service(left: std.json.Value, right: std.json.Value) -> std.json.Value { merge_at(left, right, "") }
+
+priv fn merge_at(left: std.json.Value, right: std.json.Value, key: str) -> std.json.Value {
+    if is_reset(right) { return .Null }
+    if overridden(right) is .Some(value) { return value }
+    if key == "depends_on" && left.is_array() && right.is_array() {
+        let items = legacy_items(left)
+        for item in legacy_items(right) { if !(items.any { held => same_value(held, item) }) { items.push(item.clone()) } }
+        return value_list(items)
+    }
+    if key == "routes" && left.is_array() && right.is_array() {
+        let items = legacy_items(left)
+        for item in legacy_items(right) { items.push(item.clone()) }
+        return value_list(items)
+    }
+    if !is_legacy_map(left) || !is_legacy_map(right) { return right.clone() }
+    let out = left.clone()
+    for name in landofile.object_keys(right) {
+        let value = legacy_field(right, name)
+        if is_reset(value) { out = landofile.object_remove(out, name); continue }
+        out = landofile.object_put(out, name, merge_at(legacy_field(left, name), value, name))
+    }
+    out
+}
+
+fn type_of(service: std.json.Value) -> str {
+    if legacy_field(service, "type") is .Str(type) { legacy_type_id(type) } else { "" }
+}
+
+// Whether a service names what it runs.
+fn has_program(service: std.json.Value) -> bool {
+    has_value(service, "image") || !(legacy_field(legacy_field(service, "build"), "context") is .Null)
+}
+
+fn has_value(service: std.json.Value, key: str) -> bool {
+    let value = landofile.object_get(service, key) ?? return false
+    !is_reset(value)
+}
+
+enum LegacyText { Text(str), NotText, Refused }
+
+// Text as Lando 4 writes it. A tag that reads a file becomes a load() expression.
+fn LegacyApp.text(mut app: LegacyApp, value: std.json.Value, path: Vec<str>) -> LegacyText {
+    if value is .Str(text) { return .Text(expression_literal(text)) }
+    let (tag, held) = legacy_tag(value) ?? return .NotText
+    let tagged = step_path(path, "$LEGACY_TAG$tag")
+    match lower_file_tag(tag, held) {
+        .Load { source, message } => {
+            app.note("rewritten", tagged, message, "Keep the referenced file next to the Landofile; conversion does not read or copy it.")
+            .Text(source)
+        },
+        .Refused { message, remediation } => {
+            app.note("unsupported", tagged, message, remediation)
+            .Refused
+        },
+    }
+}
+
+enum FileTag { Load { source: str, message: str }, Refused { message: str, remediation: str } }
+
+fn lower_file_tag(tag: str, value: std.json.Value) -> FileTag {
+    if !(tag is "!load" | "!import") {
+        return .Refused { message: "The YAML tag $tag has no Lando 4 equivalent.", remediation: "Replace the tagged value with a plain value before converting." }
+    }
+    let written = legacy_word(value) ?? ""
+    if written.trim().is_empty() {
+        return .Refused { message: "$tag must name a file path.", remediation: "Replace the tagged value with a file path or a plain value before converting." }
+    }
+    let parts = written.split("@")
+    let file = parts[0].trim().clone()
+    let type = ""
+    if parts.len() > 1 { type = parts[1].trim().clone() } else if text_rfind(file, ".") is .Some(dot) {
+        let slash = file.rfind("/") ?? 0
+        if dot > slash || (dot == 0 && slash == 0) { type = file[dot + 1..].clone() }
+    }
+    if type == "binary" {
+        return .Refused {
+            message: "$tag $written reads the file as base64, which Lando 4 cannot place in a text value.",
+            remediation: "Inline the value or reference the file from a mount before converting.",
+        }
+    }
+    let unquotable = false
+    for i in 0..file.len() { if file.byte(i) is '\'' | '\\' | '{' | '}' | '\n' | '\r' { unquotable = true } }
+    if file.is_empty() || unquotable {
+        return .Refused {
+            message: "$tag $written is not a path Lando 4 can quote in load().",
+            remediation: "Rename the file to a plain relative path before converting.",
+        }
+    }
+    if file.starts_with("/") || (file.len() > 2 && std.text.is_ascii_alpha(file.byte(0)) && file.byte(1) == ':' && file.byte(2) == '/') {
+        return .Refused {
+            message: "$tag $written is an absolute path; Lando 4 loads files only from inside the app.",
+            remediation: "Move the file inside the app and reference it with an app-relative path.",
+        }
+    }
+    let decoder = match type { "json" => "json", "yaml" | "yml" => "yaml", _ => "text" }
+    let imported = if tag == "!import" { " Lando 4 import() only applies to certificate authorities, so it became load(), which reads the file the way Lando 3 !import did." } else { "" }
+    .Load {
+        source: "{{ load('$file') | $decoder }}",
+        message: "$tag $written became a load() expression with the $decoder decoder; the file is read relative to the Landofile when the app loads.$imported",
+    }
+}

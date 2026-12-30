@@ -40,14 +40,14 @@ pub fn reclaim_destroyed_app(engine: CheckedEngine, lock: state.AppMutation, tar
 
 /// Says so when something abandoned stays. It never fails the command.
 fn tidy_helpers(client: Client, paths: state.Paths, token: CancelToken)
-    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, ImageProgress } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, events.Sink } {
     let left = reclaim_helpers(client, paths, .None, token)
-    if !left.is_empty() { ImageProgress.note(abandoned_message(left)) }
+    if !left.is_empty() { events.info(abandoned_message(left)) }
 }
 
 /// The same for a command that only reads the database.
 pub fn tidy_abandoned_helpers(engine: CheckedEngine, paths: state.Paths, token: CancelToken)
-    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, ImageProgress } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, events.Sink } {
     tidy_helpers(engine_client(engine, token) ?? return, paths, token)
 }
 
@@ -71,7 +71,6 @@ fn reclaim_helpers(client: Client, paths: state.Paths, destroyed: Option<str>, t
         let _ = try post_empty(client, kill, control, "helper.kill")
         if (try remove_container_by_id(client, id, control)).is_err() { left.push(row_name(row) ?? id) }
     }
-    let recorded = publication_texts(paths)
     for row in helper_rows(client, "/volumes", STAGE_LABEL, control) {
         let name = jstr(row, "Name") ?? continue
         let labels = decode_string_map(row.get_view("Labels") ?? .Null)
@@ -80,8 +79,8 @@ fn reclaim_helpers(client: Client, paths: state.Paths, destroyed: Option<str>, t
         let ours = belongs_here(labels, client.runtime.data_root, private)
         let mine = ours && destroyed is .Some(root) && (labels.lookup(STAGE_APP_LABEL) == .Some(root.clone()) || labels.lookup(VOLUME_OWNER_LABEL) == .Some(root.clone()))
         if !mine && !helper_abandoned(labels, provider, client.runtime.data_root, private) { continue }
-        // An unreadable record may be the one that needs it.
-        let texts = recorded ?? continue
+        // Read only now: a dead owner writes no more records. An unreadable one may be the one that needs this copy.
+        let texts = publication_texts(paths) ?? continue
         if texts.any({ text => text.contains(stage) }) { continue }
         match try delete(client, volume_path(client, name), control, "db.stage.remove") {
             .Ok(reply) => if reply.status != 204 && reply.status != 404 { left.push(name) },
@@ -118,7 +117,7 @@ priv fn publication_texts(paths: state.Paths) -> Option<Vec<str>> needs { std.sy
     let texts: Vec<str> = []
     let entries = std.sys.Fs.list(dir) catch {
         std.sys.IoError { kind: .NotFound, .. } => return .Some(texts),
-        _ => return .None,
+        std.sys.IoError { .. } => return .None,
     }
     for entry in entries {
         if !entry.name.ends_with(".json") { continue }
@@ -142,8 +141,8 @@ test "a helper without a data root counts only on a private engine" {
     let labels = Map.new<str, str>()
     assert belongs_here(labels, "/data", true)
     assert !belongs_here(labels, "/data", false)
-    labels.insert(HELPER_DATA_ROOT_LABEL.clone(), "/other".clone())
+    labels.insert(HELPER_DATA_ROOT_LABEL.clone(), "/other")
     assert !belongs_here(labels, "/data", true)
-    labels.insert(HELPER_DATA_ROOT_LABEL.clone(), "/data".clone())
+    labels.insert(HELPER_DATA_ROOT_LABEL.clone(), "/data")
     assert belongs_here(labels, "/data", false)
 }

@@ -73,7 +73,7 @@ type ServiceFields = {
 };
 
 const serviceRow = (
-  status: "running" | "restarting" | "exited" | "absent" = "exited",
+  status: ServiceRuntimeInfo["status"] = "exited",
   overrides: ServiceFields = {},
 ): ServiceRuntimeInfo => {
   const base = {
@@ -83,16 +83,7 @@ const serviceRow = (
     appRoot: overrides.appRoot ?? AbsolutePath.make(root),
     publications: overrides.publications ?? { status: "missing" as const },
   };
-  switch (status) {
-    case "running":
-      return { ...base, status };
-    case "restarting":
-      return { ...base, status };
-    case "exited":
-      return { ...base, status };
-    case "absent":
-      return { ...base, status };
-  }
+  return { ...base, status };
 };
 
 const snapshot = (services: readonly ServiceRuntimeInfo[]): ProviderRuntimeSnapshot => ({
@@ -106,6 +97,9 @@ const snapshot = (services: readonly ServiceRuntimeInfo[]): ProviderRuntimeSnaps
 test.each([
   ["running", "running"],
   ["restarting", "running"],
+  ["paused", "running"],
+  ["unknown", "unknown"],
+  ["removing", "unknown"],
   ["exited", "stopped"],
   ["absent", "stopped"],
 ] as const)("workspaceRuntime maps a %s service row to %s", (status, expected) => {

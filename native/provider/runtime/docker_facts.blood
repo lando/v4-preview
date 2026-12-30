@@ -41,7 +41,7 @@ fn docker_facts(info: std.json.Value, api_version: str) -> DockerFacts {
 pub fn ask_docker(env: state.Env, token: CancelToken) -> DockerEndpointFacts needs { std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } {
     let .Ok(socket) = try selected_docker_socket(env) else { return DockerEndpointFacts {} }
     let facts = DockerEndpointFacts { vm_mediated: is_vm_socket(socket) }
-    let runtime = Runtime.new(.Docker, socket, "", "", .None, .None)
+    let runtime = Runtime.new(.Docker, socket, "", "", .None)
     let pinned = (env.get("DOCKER_API_VERSION") ?? "").trim().clone()
     runtime.docker_api_version = pinned.clone()
     let .Ok(client) = try checked_client(move runtime) else { return facts }

@@ -226,7 +226,7 @@ priv struct Composition {
 priv fn validate_range_syntax(doc: config.Document, root: u64) fails { Error } {
     let .Some(id) = doc.get(root, "lando") else { return }
     let value = doc.nodes[id]
-    if value.kind != .String || config.strict_range(value.text) != .Reject { return }
+    if value.kind != .String || config.landofile_range(value.text) { return }
     fail Error {
         tag: "LandofileParseError",
         message: "Landofile \"lando:\" is not a valid semver range: \"${value.text}\". Use npm semver syntax such as \">=4.1 <5\", \"^4\", or \"4.x\".",

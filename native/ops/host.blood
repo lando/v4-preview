@@ -77,6 +77,8 @@ pub fn project_agents(document: landofile.LoadScoped) -> Result<plan.AgentIntent
     }
 }
 
+fn known_provider(id: str) -> bool { id is "lando" | "docker" | "podman" }
+
 pub fn host_provider() -> str needs { std.sys.Env, std.sys.Fs } {
     let env = state.Env.from_process()
     let sources = state.read_sources(state.current_host(), env, state.RootOverrides {}, true, true)

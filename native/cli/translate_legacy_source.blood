@@ -1,0 +1,152 @@
+namespace lando
+
+// Where a file has a setting.
+struct LegacyPlace {
+    file: str,
+    path: Vec<landofile.PathPart>,
+    span: Option<TranslateSpan> = .None,
+}
+
+// A Lando 3 app as plain values, and where each one is written. Conversion can move a value and keep its place.
+struct LegacySource {
+    // The file to name when nothing wrote a setting.
+    file: str,
+    value: std.json.Value,
+    places: Map<str, LegacyPlace> = Map.new<str, LegacyPlace>(),
+}
+
+// A YAML tag such as `!load`, as a map with one key that no file can have.
+const LEGACY_TAG: str = "\u{1}"
+
+fn legacy_tag(value: std.json.Value) -> Option<(str, std.json.Value)> {
+    let .Object { keys, values } = value else { return .None }
+    if keys.len() != 1 { return .None }
+    let tag = keys[0].strip_prefix(LEGACY_TAG) ?? return .None
+    .Some((tag.clone(), values[0].clone()))
+}
+
+fn has_legacy_tag(value: std.json.Value) -> bool {
+    if legacy_tag(value).is_some() { return true }
+    match value {
+        .List(items) => {
+            for i in 0..items.len() { if has_legacy_tag(items[i]) { return true } }
+            false
+        },
+        .Object { values, .. } => {
+            for i in 0..values.len() { if has_legacy_tag(values[i]) { return true } }
+            false
+        },
+        _ => false,
+    }
+}
+
+// A map that isn't a tag.
+fn is_legacy_map(value: std.json.Value) -> bool { value.is_object() && legacy_tag(value).is_none() }
+
+priv struct LegacyFile { doc: config.Document, parsed: config.ParsedSource, lines: Vec<str> }
+
+// The span of a tagged value without its tag.
+priv fn LegacyFile.after_tag(file: LegacyFile, span: Option<TranslateSpan>, tag: str) -> Option<TranslateSpan> {
+    let found = span ?? return .None
+    let line = file.lines.get_cloned(found.start.line - 1) ?? return span
+    let at = found.start.column - 1
+    if at > line.len() || !line[at..].starts_with(tag) { return span }
+    at += tag.len()
+    while at < line.len() && line.byte(at) == ' ' { at += 1 }
+    .Some(TranslateSpan { start: TranslatePosition { line: found.start.line, column: at + 1 }, end: found.end })
+}
+
+fn legacy_place_key(path: Vec<landofile.PathPart>) -> str { std.text.join([path_step(part) for part in path], "\n") }
+
+fn read_legacy_source(doc: config.Document, parsed: config.ParsedSource, file: str, text: str) -> LegacySource {
+    let source = LegacySource { file: file.clone(), value: .Null }
+    source.value = source.read(LegacyFile { doc: doc.clone(), parsed: parsed.clone(), lines: text.split("\n") }, parsed.root, [])
+    source
+}
+
+priv fn LegacySource.read(mut source: LegacySource, file: LegacyFile, id: u64, path: Vec<landofile.PathPart>) -> std.json.Value {
+    let node = file.doc.nodes[id].clone()
+    let whole: Option<TranslateSpan> = .None
+    if file.parsed.value(id) is .Some(token) { whole = .Some(legacy_span(token.range)) }
+    if !node.directive.is_empty() {
+        whole = file.after_tag(whole, node.directive)
+        let tagged = path.clone()
+        tagged.push(.Key("$LEGACY_TAG${node.directive}"))
+        source.places.insert(legacy_place_key(tagged), LegacyPlace { file: source.file.clone(), path: path.clone(), span: whole })
+    }
+    let span = whole
+    if file.parsed.entry(id) is .Some(range) { span = .Some(legacy_span(range)) }
+    source.places.insert(legacy_place_key(path), LegacyPlace { file: source.file.clone(), path: path.clone(), span })
+    let value: std.json.Value = match node.kind {
+        .Object => {
+            let out = landofile.json_object()
+            for i in 0..node.keys.len() {
+                let at = path.clone()
+                at.push(.Key(node.keys[i].clone()))
+                out = landofile.object_put(out, node.keys[i], source.read(file, node.children[i], at))
+            }
+            out
+        },
+        .Array => {
+            let out: Vec<std.json.Value> = []
+            for i in 0..node.children.len() {
+                let at = path.clone()
+                at.push(.Index(i))
+                out.push(source.read(file, node.children[i], at))
+            }
+            .List(move out.items)
+        },
+        .String => .Str(node.text.clone()),
+        _ => legacy_value(file.doc, id),
+    }
+    if node.directive.is_empty() { value } else { single_key("$LEGACY_TAG${node.directive}", value) }
+}
+
+// The authored place of a path.
+fn LegacySource.place(source: LegacySource, path: Vec<str>) -> Option<LegacyPlace> {
+    source.places.get_cloned(std.text.join(path, "\n"))
+}
+
+// A path with the entries of lists as numbers.
+fn legacy_value_path(root: std.json.Value, path: Vec<str>) -> Vec<landofile.PathPart> {
+    let out: Vec<landofile.PathPart> = []
+    let value = root.clone()
+    for step in path {
+        if value is .List(items) {
+            let index: Option<u64> = try std.num.parse_u64(step)
+            out.push(.Index(index ?? 0))
+            let next: std.json.Value = if (index ?? items.len()) < items.len() { items[index ?? 0].clone() } else { .Null }
+            value = next
+        } else {
+            out.push(.Key(step.clone()))
+            value = legacy_field(value, step)
+        }
+    }
+    out
+}
+
+fn LegacySource.note(source: LegacySource, kind: str, path: Vec<str>, message: str, remediation: str) -> TranslateDiagnostic {
+    let note = TranslateDiagnostic {
+        kind: kind.clone(), sourceId: source.file.clone(), keyPath: [], message: message.clone(), remediation: remediation.clone(),
+    }
+    if source.place(path) is .Some(place) {
+        note.sourceId = place.file
+        note.keyPath = place.path
+        note.span = place.span
+    } else { note.keyPath = legacy_value_path(source.value, path) }
+    note
+}
+
+// A note whose path names the setting, before anyone looked up who wrote it.
+fn LegacySource.located(source: LegacySource, note: TranslateDiagnostic) -> TranslateDiagnostic {
+    let found = source.note(note.kind, note.keyPath.map { part => path_step(part) }, note.message, note.remediation)
+    found.compatibility = note.compatibility.clone()
+    found
+}
+
+// Whether a value holds nothing.
+fn is_unset(value: std.json.Value) -> bool {
+    match value { .Null => true, .List(items) => items.len() == 0, .Object { keys, .. } => keys.len() == 0, _ => false }
+}
+
+fn joined_list(items: Vec<str>) -> str { joined_version_list(items, "and") }
