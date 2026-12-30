@@ -11,6 +11,32 @@ pub struct ContributionView {
     pub appFeatures: Vec<PluginFeature> = []
 }
 
+pub struct ServiceContributor {
+    pub registration: PluginRegistration
+    pub version: str
+    pub ids: Vec<str>
+}
+
+pub fn Plugins.contributors(plugins: Plugins, edits: ContributionView) -> Vec<ServiceContributor> fails { PluginError } {
+    let owners = Vec.new<ServiceContributor>()
+    for row in plugins.selected {
+        if !row.info.active { continue }
+        let ids = Vec.new<str>()
+        if row.info.services.contains(edits.typeId) {
+            ids.push(edits.typeId.clone())
+            for feature in edits.serviceFeatures { ids.push(feature.id.clone()) }
+        }
+        for feature in edits.appFeatures {
+            if row.info.features.contains(feature.id) { ids.push(feature.id.clone()) }
+        }
+        if !ids.is_empty() {
+            owners.push(ServiceContributor { registration: row.package.registration.clone() ?? fail .Untrusted,
+                version: row.info.version.clone(), ids })
+        }
+    }
+    owners
+}
+
 pub fn Plugins.contributions(plugins: Plugins, input: ServiceInput) -> ContributionView
     needs { PluginWorker, ResolverInputs } fails { PluginError } {
     let parts = input.reference.split(":")

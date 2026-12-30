@@ -103,7 +103,10 @@ def mail(cli: Shell) -> None:
     local = cli.cwd / ".lando.local.yml"
     local.write_text("services:\n  mail:\n    volumes: ['../shared:/shared:ro']\n")
     review = json.loads(cli.run("app:trust", "--format=json"))["result"]
-    assert [item["kind"] for item in review["items"]] == ["bind-mount"]
+    assert [item["kind"] for item in review["items"]] == ["bind-mount", "plugin-service"]
+    detail = "\n".join(review["items"][1]["detail"])
+    assert "@garden/mail" in detail and "garden-inbox" in detail and "docker.io/axllent/mailpit:v1.30.1" in detail
+    assert "/shared" in detail and "read-only" in detail
     cli.run("app:trust", "revoke")
     local.unlink()
     plan = json.loads(cli.run("plugin:plan", "--full"))
@@ -207,7 +210,16 @@ def postgres(cli: Shell) -> None:
         "publication": {"hostPort": 17000}, "scan": {"path": "/", "okCodes": []},
     } in web["endpoints"]
     assert plan["routes"][0]["backend"] == {"service": "web", "protocol": "http", "port": 7000}
-    app.write_text(app.read_text().replace("ENDPOINT_DB", "bad key"))
+    original = app.read_text()
+    app.write_text(original.replace("${secret:ENDPOINT_DB}", "private-canary"))
+    review, = json.loads(cli.run("app:trust", "--format=json"))["result"]["items"]
+    assert review["kind"] == "plugin-service" and "CLIENT_PASSWORD" in "\n".join(review["detail"])
+    app.write_text(original.replace("${secret:ENDPOINT_DB}", "changed-canary"))
+    denied = cli.run("start", "--format=json", status=1)
+    assert "changed-canary" not in denied
+    error = json.loads(denied)["envelope"]["error"]
+    assert error["_tag"] == "HostApprovalRequiredError" and error["items"][0]["changed"], error
+    app.write_text(original.replace("ENDPOINT_DB", "bad key"))
     cli.refuse("PluginDocumentError", "plugin:plan", "--full")
 
 

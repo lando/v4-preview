@@ -80,10 +80,11 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
                     if project.observes_terminal && streams && inv.format != "text" {
                         observer = .Some(project.activation.clone())
                     }
-                    project.desired.extensions.insert("@lando/sdk/activation", .Str(project.activation))
+                    project.desired.extensions.insert("@lando/sdk/activation", .Str(project.activation.clone()))
                     PluginBudget.pause_for_lifecycle()
                 }
-                request.planned = .Some((pin, trust.ProjectInput { document, plan: project.desired }))
+                let planned = plugin_trust_input(document, project) catch { error => return plugin_failure(id, inv, error) }
+                request.planned = .Some((pin, planned))
             },
             .Err(error) => return plugin_failure(id, inv, error),
         }

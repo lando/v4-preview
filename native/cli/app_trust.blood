@@ -77,7 +77,9 @@ priv fn review_host(paths: state.Paths, root: trust.ProjectRoot, inv: Invocation
     let input = if selected_source() is .Some((pin, roots, document)) {
         if pin != root { return plugin_failure("app:trust", inv, .ConcurrentChange) }
         match try desired_project(roots, document, []) {
-            .Ok(project) => trust.ProjectInput { document, plan: project.desired },
+            .Ok(project) => plugin_trust_input(document, project) catch {
+                error => return plugin_failure("app:trust", inv, error),
+            },
             .Err(error) => return plugin_failure("app:trust", inv, error),
         }
     } else {

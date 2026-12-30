@@ -91,7 +91,8 @@ def mailhog(binary: Path, root: Path, release: tuple[Path, str] | None) -> None:
         app.grant(owner, digest, task["digest"])
         tools = json.loads(app.run("plugin:plan", "--full"))["extensions"]["@lando/sdk/tooling"]
         app.grant(owner, digest, tools["mail:messages"]["effect"])
-        app.run("start")
+        app.run("start", error="HostApprovalRequiredError")
+        app.run("start", "--trust-project")
         assert app.messages() == 1
         app.run("mail:flush", error="PluginCapabilityError")
         app.grant(owner, digest, tools["mail:flush"]["effect"])

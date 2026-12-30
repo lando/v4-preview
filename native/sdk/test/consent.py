@@ -81,8 +81,60 @@ def resolver(cli: Shell) -> None:
     cli.refuse("PluginCapabilityError", *inspect)
 
 
+def services(cli: Shell) -> None:
+    package = cli.cwd / "matching"
+    package.mkdir()
+    (package / "plugin.json").write_text(json.dumps({
+        "name": "matching", "api": 3, "version": "1.0.0", "capabilities": [],
+        "appFeatures": [{"id": "matching.server", "selectors": {"types": ["lando"]},
+                         "defaults": {"command": ["serve", "public"]}}],
+    }))
+    app = cli.cwd / ".lando.yml"
+    first = ("name: demo\nx-lando-plugins: [matching]\nservices:\n"
+             "  web:\n    type: lando\n    image: alpine:3\n    environment: {COLOR: private-canary}\n")
+    app.write_text(first)
+    cli.install(package, link=True)
+    start = ("start", "--format=json")
+    denied = json.loads(cli.run(*start, status=1))["envelope"]["error"]
+    assert denied["_tag"] == "HostApprovalRequiredError", denied
+    review = ("app:trust", "--format=json")
+    web, = json.loads(cli.run(*review))["result"]["items"]
+    assert web["kind"] == "plugin-service" and web["path"] == ["services", "web"], web
+    detail = "\n".join(web["detail"])
+    assert all(term in detail for term in ("matching.server", "alpine:3", "serve", "public", "COLOR")), detail
+    # An unchanged service must not be re-requested just because resolvedAt advanced.
+    second = "  api:\n    type: lando\n    image: alpine:3\n"
+    app.write_text(first + second)
+    denied = json.loads(cli.run(*start, status=1))["envelope"]["error"]
+    assert denied["_tag"] == "HostApprovalRequiredError", denied
+    api, = denied["items"]
+    assert api["kind"] == "plugin-service" and api["path"] == ["services", "api"], api
+    for change in ("    volumes: ['./data:/data:ro']\n", "    command: [run, new]\n",
+                   "    environment: {COLOR: changed}\n", "    user: '1000:1000'\n"):
+        app.write_text(first + second)
+        cli.run(*review)
+        app.write_text(first + second + change)
+        error = json.loads(cli.run(*start, status=1))["envelope"]["error"]
+        assert error["_tag"] == "HostApprovalRequiredError", error
+        item, = [i for i in error["items"] if i["kind"] == "plugin-service"]
+        assert item["changed"] and item["path"] == ["services", "api"], item
+        if "volumes" in change:
+            assert "/data" in "\n".join(item["detail"])
+    app.write_text(first + "  worker: {from: web, command: [serve, queue]}\n")
+    inherited = json.loads(cli.run(*start, status=1))["envelope"]["error"]
+    worker, = inherited["items"]
+    assert worker["kind"] == "plugin-service" and worker["path"] == ["services", "worker"], worker
+    app.write_text(first)
+    cli.run(*review)
+    manifest = package / "plugin.json"
+    manifest.write_text(manifest.read_text().replace("1.0.0", "1.0.1"))
+    cli.approve("matching")
+    changed = json.loads(cli.run(*start, status=1))["envelope"]["error"]
+    assert changed["_tag"] == "HostApprovalRequiredError" and changed["items"][0]["changed"], changed
+
+
 if __name__ == "__main__":
-    for check in (preflight, resolver):
+    for check in (preflight, resolver, services):
         with tempfile.TemporaryDirectory() as tmp:
             check(Shell(Path(tmp), Path(sys.argv[1]).resolve(strict=True)))
             print(f"Plugin consent {check.__name__} passed")

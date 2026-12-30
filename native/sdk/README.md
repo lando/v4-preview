@@ -105,12 +105,27 @@ on 8080. `plugin:plan --full` shows the redacted plan. `--contributions`
 shows only the defaults behind it. JSON start previews and JSON info for selected
 apps describe desired state, not running containers.
 
+When a plugin supplies a service type or matches a service with an app
+feature, `start` asks about the effective service alongside any host access.
+Check the package digest, image, process, mounts and credential names.
+`lando app:trust` saves this review for the project. A new matching service
+or a change to an approved service requires approval again. Approving the
+project doesn't grant a plugin access to files, variables or service output.
+
 To use another scope, pass `--scope=app` or `--scope=system` to `plugin:add`,
 each `plugin:trust` and `plugin:remove`. The app copy wins over the user
 copy, then the system copy. Lando won't fall back to a lower scope if the
 winner lacks approval.
 
 ## Grant one action at a time
+
+Read `disclosure` in `lando plugin:list` before copying an effect digest.
+File contents and both output streams of a command can contain private
+data, even after redaction. The grant lets the worker see that data.
+For a resolver, `environmentInputs` lists exact service environment names.
+Grant the `resolve-environment` effect only if the named service's value
+and future values at that site are safe to share. No host account details
+or other service settings accompany these values.
 
 To try [the automation package](automation/plugin.json), replace the plugin
 list in the demo's `.lando.yml` and add the task selection. Keep both services.

@@ -4,6 +4,7 @@ pub struct Project {
     pub desired: plan.AppPlan
     pub activation: str
     pub observes_terminal: bool
+    pub owners: Map<str, Vec<sdk.ServiceContributor>>
     pub contributions: Map<str, sdk.ContributionView>
     pub tools: Map<str, sdk.ServiceAction>
     pub tasks: Vec<sdk.PlannedTask>
@@ -63,11 +64,15 @@ pub fn plan_project(plugins: sdk.Plugins, loaded: landofile.LoadScoped, move hos
         desired.extensions.insert("@lando/sdk/post-start", std.json.Value.parse(std.json.encode(tasks)) ?? fail .Document)
     }
     let tools = Map.new<str, sdk.ServiceAction>()
-    if !plugins.list().is_empty() {
+    let owners = Map.new<str, Vec<sdk.ServiceContributor>>()
+    let packages = plugins.list()
+    if !packages.is_empty() {
         let effective = desired.effective_tooling() ?? fail .Document
         let review = std.json.object()
         for service in views.keys_view() {
             let edits = views.get_view(service) ?? fail .Document
+            let contributors = plugins.contributors(edits)?
+            if !contributors.is_empty() { owners.insert(service.clone(), contributors) }
             for action in plugins.tools(service, edits) {
                 let name = action.owner.command
                 if !winning_tool(effective, action) { continue }
@@ -78,6 +83,6 @@ pub fn plan_project(plugins: sdk.Plugins, loaded: landofile.LoadScoped, move hos
         if !tools.is_empty() { desired.extensions.insert("@lando/sdk/tooling", review.finish()) }
     }
     let _ = plan.decode(plan.encode(desired)) ?? fail .Document
-    Project { desired, activation: plugins.activation_key()?, contributions: views, tools, tasks,
-        observes_terminal: plugins.list().any({ row => row.active && row.commandTerminal }) }
+    let observes_terminal = packages.any({ row => row.active && row.commandTerminal })
+    Project { desired, activation: plugins.activation_key()?, contributions: views, tools, tasks, owners, observes_terminal }
 }
