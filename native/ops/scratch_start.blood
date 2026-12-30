@@ -20,7 +20,7 @@ pub struct ScratchStart {
     pub suffix_hostnames: bool = true,
 }
 
-const FORK_REMEDIATION: str = "Run from an app directory or pass --source <path> that points to a Lando app."
+const FORK_REMEDIATION: str = "Pass `--source` a directory inside the Lando app to fork, or omit it to use the current app."
 
 /// Make a scratch app and start it. A start that fails removes what it made,
 /// unless the caller asked to keep it. `render` writes a recipe's files into
@@ -63,7 +63,7 @@ pub fn scratch_start(input: ScratchStart, ask: (str, Vec<trust.ApprovalItem>) ->
 /// The project a fork copies: the one at `path`, else the one around `cwd`.
 fn fork_root(cwd: str, path: Option<str>, paths: state.Paths) -> str needs { std.sys.Fs } fails { Failure } {
     let from = match path {
-        .Some(given) => std.path.normalize(if std.path.is_abs(given) { given.clone() } else { std.path.join(cwd, given) }),
+        .Some(given) => fork_directory(std.path.normalize(if std.path.is_abs(given) { given.clone() } else { std.path.join(cwd, given) }))?,
         .None => cwd.clone(),
     }
     match try app_root(from, paths) {
@@ -73,14 +73,42 @@ fn fork_root(cwd: str, path: Option<str>, paths: state.Paths) -> str needs { std
             }
             root.clone()
         },
-        .Err(.LandofileNotFound { .. }) if path.is_none() => fail .ScratchSourceUnresolved {
-            message: "Unable to resolve scratch source fork.", source: "fork", remediation: FORK_REMEDIATION,
+        .Err(error) if error is .LandofileNotFound { .. } && path.is_none() => fail .ScratchSourceUnresolved {
+            message: "Unable to resolve scratch source fork.", source: "fork", remediation: error.remediation(),
         },
         .Err(error) => fail .Scratch {
             operation: "acquire", message: "Unable to load the scratch fork source from $from: ${error.message()}",
             remediation: if error is .LandofileNotFound { .. } { FORK_REMEDIATION } else { error.remediation() }, cause: .Some(error.as_cause()),
         },
     }
+}
+
+/// The folder `--source` names, which must be there before a project is looked for around it.
+fn fork_directory(directory: str) -> str needs { std.sys.Fs } fails { Failure } {
+    match try std.sys.Fs.stat(directory) {
+        .Ok(info) => if !(info.kind is .Dir) {
+            fail .Scratch { operation: "acquire", message: "Scratch fork source $directory is not a directory.", remediation: FORK_REMEDIATION }
+        },
+        .Err(error) => {
+            if !(error.kind is .NotFound) {
+                fail .Scratch {
+                    operation: "acquire", message: "Unable to access scratch fork source directory $directory: $error", remediation: FORK_REMEDIATION,
+                }
+            }
+            let missing = "File not found: $directory"
+            let remediation = "Create the missing path or correct the path in configuration, then retry."
+            let cause = std.json.object()
+            cause.push("path", .Str(directory.clone()))
+            cause.push("_tag", .Str("FileNotFoundError"))
+            cause.push("message", .Str(missing.clone()))
+            cause.push("remediation", .Str(remediation.clone()))
+            fail .Scratch {
+                operation: "acquire", message: "Unable to access scratch fork source directory $directory: $missing", remediation,
+                cause: .Some(cause.finish()),
+            }
+        },
+    }
+    directory.clone()
 }
 
 /// What a fork is named for: its Landofile's name, or its folder when that has none.
@@ -154,6 +182,17 @@ fn scratch_start_failure(id: str, message: str, error: Failure) -> Failure {
     }
 }
 
+/// A fork's planning problem, said about the files the user wrote rather than their copy.
+fn at_fork_source(failure: Failure, copy: str, shape: ScratchShape) -> Failure {
+    let .Landofile { tag, message, remediation, file, validation, location } = failure else { return failure.clone() }
+    if shape.recipe.is_some() { return failure.clone() }
+    .Landofile {
+        tag: tag.clone(), message: message.clone(), remediation: remediation.clone(), location: location.clone(),
+        file: in_source(copy, shape.source_root, file),
+        validation: validation.map { issue => landofile.Issue { file: in_source(copy, shape.source_root, issue.file), ..issue.clone() } },
+    }
+}
+
 /// Read and plan the Landofile of a scratch app's managed root.
 fn load_scratch_project(pin: trust.ProjectRoot, paths: state.Paths, shape: ScratchShape, mut notes: Vec<Warning>) -> trust.ProjectInput
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
@@ -167,13 +206,15 @@ fn load_scratch_project(pin: trust.ProjectRoot, paths: state.Paths, shape: Scrat
             }
             if cause is .NotPorted { .. } { cause } else {
                 Failure.Scratch {
-                    operation: "materialize", message: "Unable to load the scratch Landofile at ${pin.path()}: ${cause.message()}",
-                    remediation: cause.remediation(), cause: .Some(cause.as_cause()),
+                    operation: "materialize", remediation: cause.remediation(), cause: .Some(cause.as_cause()),
+                    message: if shape.recipe.is_some() { "The rendered scratch Landofile at ${pin.path()}/.lando.yml is invalid." }
+                        else { "Unable to compile the scratch fork Landofile at ${pin.path()}: ${cause.message()}" },
                 }
             }
         },
         .NeedsPlugins { .. } => Failure.NotPorted { command, feature: "A scratch app that uses project plugins" },
-        .Unplanned { document, issue } => scratch_start_failure(shape.id, "Unable to plan scratch app ${shape.id}.", plan_failure(command, document, issue)),
+        .Unplanned { document, issue } => scratch_start_failure(shape.id, "Unable to plan scratch app ${shape.id}.",
+            at_fork_source(plan_failure(command, document, issue), pin.path(), shape)),
         .Host { failure, .. } => failure.clone(),
     } }
 }
