@@ -20,7 +20,6 @@ fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentN
         return .Some(finish(inv, static_cache_refresh()))
     }
     if destroy_preview_args(inv) { return .Some(destroy_preview()) }
-    if app_info_args(inv) is .Some(services) { return .Some(app_info(services)) }
     if doctor_invocation(inv) { return .Some(doctor_request(inv) ?? unsupported(inv)) }
     if start_preview_invocation(inv) is .Some(request) { return .Some(start_preview(request)) }
     if canonical(inv.command) == "meta:plugin:inspect" { return plugin_inspect(inv) }

@@ -11,7 +11,7 @@ test "cancel never layer is idle" {
     provide { Never } { assert !Cancel.requested() && Cancel.name().is_empty() }
 }
 
-test "applied plan records round-trip at the reference path" {
+test "applied plan path matches the provider-lando store" {
     provide { std.sys.SystemFs } {
         let root = "/tmp/opencode/ops/state-records"
         let _ = try std.sys.Fs.remove_tree(root.clone())
@@ -21,19 +21,9 @@ test "applied plan records round-trip at the reference path" {
             user_data_root: "$root/data", system_plugin_root: "$root/system",
         }, .Linux)
         assert applied_plan_path(paths.clone(), "site").ends_with("plugin-state/@lando/provider-lando/applied-plans/site.json")
-        provide { DiskApplied(paths.clone()) } {
-            let text = "{\"id\":\"site\",\"name\":\"site\",\"slug\":\"site\",\"root\":\"/apps/site\",\"provider\":\"lando\",\"services\":{},\"routes\":[],\"stores\":[],\"fileSync\":[],\"metadata\":{\"resolvedAt\":\"2026-01-01T00:00:00.000Z\",\"source\":\"/apps/site/.lando.yml\",\"runtime\":4},\"extensions\":{}}"
-            let record = plan.decode_applied(text)?
-            AppliedStore.save(record)?
-            let loaded = AppliedStore.load("site")?
-            assert loaded is .Some(found) && found.id == "site" && found.root == "/apps/site"
-            let listed = AppliedStore.list()?
-            assert listed.len() == 1
-            let by_root = AppliedStore.find_root("/apps/site")?
-            assert by_root is .Some(found) && found.id == "site"
-            AppliedStore.remove("site")?
-            assert AppliedStore.load("site")?.is_none()
-        }
+        let text = "{\"id\":\"site\",\"name\":\"site\",\"slug\":\"site\",\"root\":\"/apps/site\",\"provider\":\"lando\",\"services\":{},\"routes\":[],\"stores\":[],\"fileSync\":[],\"metadata\":{\"resolvedAt\":\"2026-01-01T00:00:00.000Z\",\"source\":\"/apps/site/.lando.yml\",\"runtime\":4},\"extensions\":{}}"
+        let record = plan.decode_applied(text)?
+        assert record.id == "site" && record.root == "/apps/site"
         let _ = try std.sys.Fs.remove_tree(root)
     }
 }

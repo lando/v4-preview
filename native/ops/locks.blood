@@ -5,7 +5,7 @@ pub service AppLocks {
     fn release(move lock: state.LockHandle);
 }
 
-layer DiskLocks(paths: state.Paths): AppLocks needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+layer DiskLocks(paths: state.Paths): AppLocks needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
     fn acquire(root: str) -> state.LockHandle fails { Failure } {
         acquire_mutation_lock(paths, root)?
     }
@@ -14,7 +14,7 @@ layer DiskLocks(paths: state.Paths): AppLocks needs { std.sys.Fs, std.sys.Clock,
     }
 }
 
-fn acquire_mutation_lock(paths: state.Paths, root: str) -> state.LockHandle needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { Failure } {
+fn acquire_mutation_lock(paths: state.Paths, root: str) -> state.LockHandle needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
     let path = mutation_lock_path(paths, root)
     let owner = state.LockOwner {
         pid: std.sys.Process.pid(),
@@ -26,13 +26,19 @@ fn acquire_mutation_lock(paths: state.Paths, root: str) -> state.LockHandle need
     }
     match state.lock_acquire(path, owner, 30000) {
         .Ok(handle) => handle,
-        .Err(.Timeout { .. }) => fail Failure.Locked {
+        .Err(.Timeout { .. }) | .Err(.Busy { .. }) => fail Failure.Locked {
             message: "Gave up waiting for app ${root}.",
         },
-        .Err(.Io { message }) => fail Failure.State {
+        .Err(.Cancelled { .. }) => fail Failure.Cancelled,
+        .Err(.Io { message, path }) => fail Failure.State {
             message: message.clone(),
             remediation: "Keep Lando data roots on a local disk and retry.",
-            path: mutation_lock_path(paths, root),
+            path: path.clone(),
+        },
+        .Err(.Unsafe { path, defect }) => fail Failure.State {
+            message: defect.clone(),
+            remediation: "Keep Lando data roots on a local disk and retry.",
+            path: path.clone(),
         },
     }
 }

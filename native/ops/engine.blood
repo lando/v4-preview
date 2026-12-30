@@ -1,44 +1,54 @@
 namespace ops
 
-pub service Engine {
-    fn apply(executable: plan.ExecutablePlan) -> provider_runtime.ApplyReport fails { Failure };
-    fn stop(record: plan.AppliedAppPlan) -> () fails { Failure };
-    fn remove(record: plan.AppliedAppPlan, volumes: bool) -> provider_runtime.RemoveReport fails { Failure };
-    fn inspect(record: plan.AppliedAppPlan, service: str) -> Option<provider_runtime.ServiceObservation> fails { Failure };
-    fn exec(record: plan.AppliedAppPlan, service: str, argv: Vec<str>) -> provider_runtime.ExecResult fails { Failure };
+pub fn session_runtime(session: AppSession) -> provider_runtime.Runtime {
+    provider_runtime.Runtime.new(
+        .Podman,
+        session.socket.clone(),
+        session.data_root.clone(),
+        session.cache_root.clone(),
+        session.helper_root.clone(),
+        .None,
+    )
 }
 
-layer LiveEngine(client: provider_runtime.Client): Engine needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock } {
-    fn apply(executable: plan.ExecutablePlan) -> provider_runtime.ApplyReport fails { Failure } {
-        match try provider_runtime.apply(client, executable, control()) {
-            .Ok(report) => report,
-            .Err(error) => fail provider_failure(error),
-        }
+pub fn session_token() -> provider_runtime.CancelToken {
+    provider_runtime.CancelToken.none()
+}
+
+pub fn session_app_ref(session: AppSession) -> state.AppRef {
+    state.AppRef {
+        id: session.id(),
+        root: session.root(),
+        kind: "user",
+        name: session.id(),
     }
-    fn stop(record: plan.AppliedAppPlan) -> () fails { Failure } {
-        match try provider_runtime.stop(client, record, control()) {
-            .Ok(_) => (),
-            .Err(error) => fail provider_failure(error),
-        }
+}
+
+pub fn open_session_engine(session: AppSession) -> provider_runtime.CheckedEngine
+    needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let expected = match session.applied {
+        .Some(record) => expected_identity(record),
+        .None => Option.None<provider_runtime.EngineIdentity>,
     }
-    fn remove(record: plan.AppliedAppPlan, volumes: bool) -> provider_runtime.RemoveReport fails { Failure } {
-        match try provider_runtime.remove(client, record, control(), volumes) {
-            .Ok(report) => report,
-            .Err(error) => fail provider_failure(error),
-        }
+    match try provider_runtime.open_engine(session_runtime(session), expected, session_token()) {
+        .Ok(engine) => engine,
+        .Err(error) => fail provider_failure(error),
     }
-    fn inspect(record: plan.AppliedAppPlan, service: str) -> Option<provider_runtime.ServiceObservation> fails { Failure } {
-        match try provider_runtime.inspect_service(client, record, service, control()) {
-            .Ok(value) => value,
-            .Err(error) => fail provider_failure(error),
-        }
+}
+
+fn expected_identity(record: plan.AppliedAppPlan) -> Option<provider_runtime.EngineIdentity> {
+    match record.engine_identity {
+        .Some(id) => .Some(provider_runtime.EngineIdentity {
+            fingerprint: id.fingerprint.clone(),
+            endpoint: id.endpoint.clone(),
+        }),
+        .None => .None,
     }
-    fn exec(record: plan.AppliedAppPlan, service: str, argv: Vec<str>) -> provider_runtime.ExecResult fails { Failure } {
-        match try provider_runtime.exec_command(client, record, service, argv, "", .None, .None, control()) {
-            .Ok(value) => value,
-            .Err(error) => fail provider_failure(error),
-        }
-    }
+}
+
+pub fn recorded_engine_identity(engine: provider_runtime.CheckedEngine) -> plan.EngineIdentity {
+    let id = provider_runtime.CheckedEngine.identity(engine)
+    plan.EngineIdentity { fingerprint: id.fingerprint.clone(), endpoint: id.endpoint.clone() }
 }
 
 pub fn provider_failure(error: provider_runtime.Failure) -> Failure {
@@ -54,14 +64,69 @@ pub fn provider_failure(error: provider_runtime.Failure) -> Failure {
     }
 }
 
-pub fn live_client(session: AppSession) -> provider_runtime.Client {
-    provider_runtime.Client {
-        runtime: provider_runtime.Runtime.new(
-            .Podman,
-            session.socket.clone(),
-            session.helper_root.clone(),
-            session.cache_root.clone(),
-            .None,
-        ),
+pub fn lock_failure(error: state.LockError) -> Failure {
+    match error {
+        .Timeout { .. } | .Busy { .. } => Failure.Locked { message: state.LockError.message(error) },
+        .Cancelled { .. } => Failure.Cancelled,
+        .Unsafe { path, .. } => Failure.State {
+            message: state.LockError.message(error),
+            remediation: state.LockError.remediation(error),
+            path: path.clone(),
+        },
+        .Io { path, .. } => Failure.State {
+            message: state.LockError.message(error),
+            remediation: state.LockError.remediation(error),
+            path: path.clone(),
+        },
     }
 }
+
+pub fn route_failure(error: router.RouteError) -> Failure {
+    match error {
+        .RootUnavailable { message, remediation } => Failure.Missing {
+            message: message.clone(), remediation: remediation.clone(),
+        },
+        .Certificate { message, remediation } => Failure.Missing {
+            message: message.clone(), remediation: remediation.clone(),
+        },
+        .UncoverableHttps { hostnames } => Failure.Plan {
+            message: "HTTPS hostnames cannot be covered: ${hostnames}.",
+            remediation: "Use a hostname the local CA can sign.",
+        },
+        .UnattributableRouteFile { app } => Failure.State {
+            message: "A router file for ${app} is not attributable to this app.",
+            remediation: "Remove the unmanaged router file and retry.",
+            path: "",
+        },
+        .InvalidBackendRoot { app } => Failure.Plan {
+            message: "The router backend root for ${app} is invalid.",
+            remediation: "Correct the app identity and retry.",
+        },
+        .Acceptance { classification } => Failure.Provider { message: classification.clone() },
+        .Io { message } => Failure.Provider { message: message.clone() },
+    }
+}
+
+pub fn session_caroot() -> Option<str> needs { std.sys.Env } {
+    let env = state.Env.from_process()
+    router.mkcert_ca_root(
+        "linux",
+        env.get("CAROOT"),
+        env.get("XDG_DATA_HOME"),
+        env.get("HOME"),
+        env.get("LOCALAPPDATA"),
+    )
+}
+
+pub fn session_route_paths(paths: state.Paths) -> router.RoutePaths {
+    router.route_paths(paths.global_app_root.clone())
+}
+
+pub fn route_owner_of_record(record: plan.AppliedAppPlan) -> router.RouteOwner {
+    match record.identity {
+        .Some(identity) => router.route_owner_from_identity(record.id.clone(), identity),
+        .None => router.route_owner_from_root(record.id.clone(), record.root.clone()),
+    }
+}
+
+

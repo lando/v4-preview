@@ -1,13 +1,13 @@
 namespace ops
 
-pub fn resolve_app(target: Target) -> AppSession needs { std.sys.Env, std.sys.Fs, std.sys.Clock, router.HelperPayload } fails { Failure } {
+pub fn resolve_app(target: Target) -> AppSession needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, router.HelperPayload, state.StateHost } fails { Failure } {
     let paths = installation()?
     provide { DiskApplied(paths.clone()) } {
         resolve_with_store(target, paths)?
     }
 }
 
-pub fn resolve_with_store(target: Target, paths: state.Paths) -> AppSession needs { std.sys.Env, std.sys.Fs, std.sys.Clock, AppliedStore, router.HelperPayload } fails { Failure } {
+pub fn resolve_with_store(target: Target, paths: state.Paths) -> AppSession needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, AppliedStore, router.HelperPayload } fails { Failure } {
     let root = if target.root.is_empty() { working_directory() } else { target.root.clone() }
     let report = landofile.load(.OnDisk { root: root.clone() })
     let scoped: Option<landofile.LoadScoped> = match report.outcome {

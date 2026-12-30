@@ -1,6 +1,6 @@
 namespace lando
 
-fn ops_command(id: str, args: Vec<str>, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload } {
+fn ops_command(id: str, args: Vec<str>, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, router.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } {
     let cwd = match state.Env.from_process().get("PWD") {
         .Some(value) => if value.starts_with("/") { value } else {
             match try std.sys.Fs.resolve(".") { .Ok(path) => path, .Err(_) => "." }
@@ -140,14 +140,14 @@ fn start_text(result: ops.StartResult) -> str {
     out
 }
 
-fn ops_start(target: ops.Target, options: ops.StartOptions, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload } {
+fn ops_start(target: ops.Target, options: ops.StartOptions, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, router.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } {
     match try ops.start(target, options) {
         .Ok(result) => ops_ok("app:start", start_json(result), start_text(result), inv),
         .Err(error) => ops_error("app:start", error, inv),
     }
 }
 
-fn ops_stop(target: ops.Target, options: ops.StopOptions, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload } {
+fn ops_stop(target: ops.Target, options: ops.StopOptions, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, router.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } {
     match try ops.stop(target, options) {
         .Ok(result) => {
             let payload = "{\"app\":${std.json.encode(result.app)},\"outcome\":${std.json.encode(result.outcome)},\"servicesStopped\":${json_strings(result.stopped)}}"
@@ -157,21 +157,21 @@ fn ops_stop(target: ops.Target, options: ops.StopOptions, inv: Invocation) -> su
     }
 }
 
-fn ops_restart(target: ops.Target, options: ops.RestartOptions, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload } {
+fn ops_restart(target: ops.Target, options: ops.RestartOptions, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, router.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } {
     match try ops.restart(target, options) {
         .Ok(result) => ops_ok("app:restart", start_json(result), start_text(result), inv),
         .Err(error) => ops_error("app:restart", error, inv),
     }
 }
 
-fn ops_rebuild(target: ops.Target, options: ops.RebuildOptions, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload } {
+fn ops_rebuild(target: ops.Target, options: ops.RebuildOptions, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, router.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } {
     match try ops.rebuild(target, options) {
         .Ok(result) => ops_ok("app:rebuild", start_json(result), start_text(result), inv),
         .Err(error) => ops_error("app:rebuild", error, inv),
     }
 }
 
-fn ops_destroy(target: ops.Target, volumes: bool, yes: bool, dry_run: bool, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload } {
+fn ops_destroy(target: ops.Target, volumes: bool, yes: bool, dry_run: bool, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, router.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } {
     let intent = ops.plan_destroy(target, ops.DestroyOptions { dry_run, volumes })
     if dry_run {
         match try ops.preview_destroy(intent) {
@@ -203,7 +203,7 @@ fn info_text(result: ops.InfoResult) -> str {
     out
 }
 
-fn ops_info(target: ops.Target, options: ops.InfoOptions, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload } {
+fn ops_info(target: ops.Target, options: ops.InfoOptions, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, router.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } {
     match try ops.info(target, options) {
         .Ok(result) => {
             let rows = Vec.new<str>()
@@ -217,7 +217,7 @@ fn ops_info(target: ops.Target, options: ops.InfoOptions, inv: Invocation) -> su
     }
 }
 
-fn ops_exec(target: ops.Target, options: ops.ExecOptions, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload } {
+fn ops_exec(target: ops.Target, options: ops.ExecOptions, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, router.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } {
     match try ops.exec(target, options) {
         .Ok(result) => {
             let payload = "{\"app\":${std.json.encode(result.app)},\"service\":${std.json.encode(result.service)},\"exitCode\":${result.exit_code},\"stdout\":${std.json.encode(result.stdout)},\"stderr\":${std.json.encode(result.stderr)}}"
@@ -245,7 +245,7 @@ fn list_text(result: ops.ListResult) -> str {
     out
 }
 
-fn ops_list(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+fn ops_list(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, state.StateHost } {
     match try ops.list() {
         .Ok(result) => {
             let rows = Vec.new<str>()
@@ -258,7 +258,7 @@ fn ops_list(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs
     }
 }
 
-fn ops_poweroff(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload } {
+fn ops_poweroff(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, router.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } {
     match try ops.poweroff() {
         .Ok(result) => ops_ok("apps:poweroff", "{\"apps\":[],\"stopped\":${json_strings(result.stopped)}}", json_strings(result.stopped), inv),
         .Err(error) => ops_error("apps:poweroff", error, inv),
