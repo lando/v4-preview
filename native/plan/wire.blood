@@ -78,6 +78,7 @@ impl Wire for SecretRef {
         check_object(n, ["_tag", "reference"])?
         let _tag = read_key<SecretRefTag>(n, "_tag")?
         let reference = read_key<str>(n, "reference")?
+        check_field_text(n, "reference", .SecretReference)?
         SecretRef { _tag, reference }
     }
     fn write(x: SecretRef, mut w: std.json.Writer) {
@@ -122,6 +123,7 @@ impl Wire for BoundTextReference {
     fn read(n: std.json.DocNode) -> BoundTextReference fails { DecodeError } {
         check_object(n, ["reference", "encoding"])?
         let reference = read_key<str>(n, "reference")?
+        check_field_text(n, "reference", .SecretReference)?
         let encoding = read_key<BoundTextReferenceEncoding>(n, "encoding")?
         BoundTextReference { reference, encoding }
     }
@@ -262,6 +264,7 @@ impl Wire for RouteText {
 
 impl Wire for EnvironmentValue {
     fn read(n: std.json.DocNode) -> EnvironmentValue fails { DecodeError } {
+        check_environment_budget(n)?
         if n.kind() is .Str { return .String(Wire.read<str>(n)?) }
         if !n.is_object() { fail error(.WrongType, "object") }
         let tag = read_key<str>(n, "_tag")?
@@ -304,8 +307,7 @@ impl Wire for DatabaseConnection {
         check_object(n, ["family", "creds", "port"])?
         let family = read_key<DatabaseConnectionFamily>(n, "family")?
         let creds = read_key<ServiceCreds>(n, "creds")?
-        let port = read_key<i64>(n, "port")?
-        check_field_limits(n, "port", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let port = read_key<Port>(n, "port")?
         DatabaseConnection { family, creds, port }
     }
     fn write(x: DatabaseConnection, mut w: std.json.Writer) {
@@ -313,19 +315,6 @@ impl Wire for DatabaseConnection {
         write_key(mut w, "family", x.family)
         write_key(mut w, "creds", x.creds)
         write_key(mut w, "port", x.port)
-        w.end_object()
-    }
-}
-
-impl Wire for SqliteTargetConfig {
-    fn read(n: std.json.DocNode) -> SqliteTargetConfig fails { DecodeError } {
-        check_object(n, ["path"])?
-        let path = read_key<str>(n, "path")?
-        SqliteTargetConfig { path }
-    }
-    fn write(x: SqliteTargetConfig, mut w: std.json.Writer) {
-        w.begin_object()
-        write_key(mut w, "path", x.path)
         w.end_object()
     }
 }
@@ -414,8 +403,8 @@ impl Wire for Artifact {
         if !n.is_object() { fail error(.WrongType, "object") }
         let tag = read_key<str>(n, "kind")?
         if tag == "ref" { return .Ref(Wire.read<ArtifactRef>(n)?) }
-        if tag == "build" && n.get("specInline").is_none() { return .Build(Wire.read<ArtifactBuildSpec>(n)?) }
-        if tag == "build" { return .InlineBuild(Wire.read<InlineArtifactBuildSpec>(n)?) }
+        if (tag == "build") && n.get("specInline").is_none() { return .Build(Wire.read<ArtifactBuildSpec>(n)?) }
+        if (tag == "build") && n.get("specInline").is_some() { return .InlineBuild(Wire.read<InlineArtifactBuildSpec>(n)?) }
         fail at_key(error(.UnknownDiscriminator, "known Artifact discriminator"), "kind")
     }
     fn write(x: Artifact, mut w: std.json.Writer) {
@@ -596,6 +585,7 @@ impl Wire for ServiceHomePlanPersisted {
         check_object(n, ["state", "target", "store", "user"])?
         require_literal(n, "state", "persisted")?
         let target = read_key<str>(n, "target")?
+        check_field_text(n, "target", .ContainerPath)?
         let store = read_key<str>(n, "store")?
         let user = optional_key<str>(n, "user")?
         ServiceHomePlanPersisted { target, store, user }
@@ -633,6 +623,7 @@ impl Wire for ServiceHomePlanAuthored {
         check_object(n, ["state", "target", "mount"])?
         require_literal(n, "state", "authored")?
         let target = read_key<str>(n, "target")?
+        check_field_text(n, "target", .ContainerPath)?
         let mount = read_key<ServiceHomePlanAuthoredMount>(n, "mount")?
         ServiceHomePlanAuthored { target, mount }
     }
@@ -921,8 +912,10 @@ impl Wire for InlineMountPlan {
         require_literal(n, "type", "inline")?
         let target = read_key<str>(n, "target")?
         let content = read_key<str>(n, "content")?
+        check_field_text(n, "content", .InlineContent)?
         let mode = read_key<i64>(n, "mode")?
         check_field_limits(n, "mode", Limits { min: .Some(-9007199254740991.0), max: .Some(9007199254740991.0) })?
+        check_inline_mode(mode)?
         require_literal(n, "readOnly", true)?
         let origin = optional_key<MountOrigin>(n, "origin")?
         InlineMountPlan { target, content, mode, origin }
@@ -979,6 +972,7 @@ impl Wire for SecretFileValueBoundText {
         require_literal(n, "_tag", "BoundText")?
         let parts = read_key<Vec<SecretFileValueBoundTextParts>>(n, "parts")?
         check_field_limits(n, "parts", Limits { max_size: .Some(10000) })?
+        check_secret_parts(parts)?
         SecretFileValueBoundText { parts }
     }
     fn write(x: SecretFileValueBoundText, mut w: std.json.Writer) {
@@ -1089,6 +1083,7 @@ impl Wire for SecretFilePlan {
     fn read(n: std.json.DocNode) -> SecretFilePlan fails { DecodeError } {
         check_object(n, ["name", "target", "uid", "gid", "mode", "source"])?
         let name = read_key<str>(n, "name")?
+        check_field_text(n, "name", .SecretFileName)?
         let target = read_key<str>(n, "target")?
         let uid = read_key<i64>(n, "uid")?
         check_field_limits(n, "uid", Limits { min: .Some(0.0), max: .Some(4294967294.0) })?
@@ -1115,7 +1110,9 @@ impl Wire for BuildSecretPlan {
     fn read(n: std.json.DocNode) -> BuildSecretPlan fails { DecodeError } {
         check_object(n, ["name", "id", "uid", "gid", "mode", "source"])?
         let name = read_key<str>(n, "name")?
+        check_field_text(n, "name", .SecretFileName)?
         let id = read_key<str>(n, "id")?
+        check_field_text(n, "id", .SecretFileName)?
         let uid = read_key<i64>(n, "uid")?
         check_field_limits(n, "uid", Limits { min: .Some(0.0), max: .Some(4294967294.0) })?
         let gid = read_key<i64>(n, "gid")?
@@ -1175,6 +1172,7 @@ impl Wire for EndpointScan {
     fn read(n: std.json.DocNode) -> EndpointScan fails { DecodeError } {
         check_object(n, ["path", "okCodes"])?
         let path = optional_key<str>(n, "path")?
+        check_field_text(n, "path", .Slash)?
         let ok_codes = optional_key<Vec<i64>>(n, "okCodes")?
         check_item_limits(n, "okCodes", Limits { min: .Some(100.0), max: .Some(599.0) })?
         EndpointScan { path, ok_codes }
@@ -1192,8 +1190,7 @@ impl Wire for EndpointPlanInternal {
         check_object(n, ["kind", "protocol", "port", "name", "primary", "appProtocol", "scan"])?
         require_literal(n, "kind", "internal")?
         let protocol = read_key<EndpointPlanInternalProtocol>(n, "protocol")?
-        let port = read_key<i64>(n, "port")?
-        check_field_limits(n, "port", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let port = read_key<Port>(n, "port")?
         let name = optional_key<str>(n, "name")?
         let primary = optional_key<EndpointPlanInternalPrimary>(n, "primary")?
         let app_protocol = optional_key<str>(n, "appProtocol")?
@@ -1258,8 +1255,8 @@ impl Wire for EndpointPlanPublishedPublication {
     fn read(n: std.json.DocNode) -> EndpointPlanPublishedPublication fails { DecodeError } {
         check_object(n, ["bindAddress", "hostPort"])?
         let bind_address = optional_key<str>(n, "bindAddress")?
-        let host_port = optional_key<i64>(n, "hostPort")?
-        check_field_limits(n, "hostPort", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        check_field_text(n, "bindAddress", .Ip)?
+        let host_port = optional_key<Port>(n, "hostPort")?
         EndpointPlanPublishedPublication { bind_address, host_port }
     }
     fn write(x: EndpointPlanPublishedPublication, mut w: std.json.Writer) {
@@ -1289,8 +1286,7 @@ impl Wire for EndpointPlanPublished {
         check_object(n, ["kind", "protocol", "port", "publication", "name", "primary", "appProtocol", "scan"])?
         require_literal(n, "kind", "published")?
         let protocol = read_key<EndpointPlanPublishedProtocol>(n, "protocol")?
-        let port = read_key<i64>(n, "port")?
-        check_field_limits(n, "port", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let port = read_key<Port>(n, "port")?
         let publication = read_key<EndpointPlanPublishedPublication>(n, "publication")?
         let name = optional_key<str>(n, "name")?
         let primary = optional_key<EndpointPlanPublishedPrimary>(n, "primary")?
@@ -1316,8 +1312,8 @@ impl Wire for EndpointPlan {
     fn read(n: std.json.DocNode) -> EndpointPlan fails { DecodeError } {
         if !n.is_object() { fail error(.WrongType, "object") }
         let tag = read_key<str>(n, "kind")?
-        if tag == "internal" && optional_key<str>(n, "protocol")? != .Some("unix") { return .Internal(Wire.read<EndpointPlanInternal>(n)?) }
-        if tag == "internal" { return .Unix(Wire.read<EndpointPlanUnix>(n)?) }
+        if (tag == "internal") && optional_key<str>(n, "protocol")? != .Some("unix") { return .Internal(Wire.read<EndpointPlanInternal>(n)?) }
+        if (tag == "internal") && optional_key<str>(n, "protocol")? == .Some("unix") { return .Unix(Wire.read<EndpointPlanUnix>(n)?) }
         if tag == "published" { return .Published(Wire.read<EndpointPlanPublished>(n)?) }
         fail at_key(error(.UnknownDiscriminator, "known EndpointPlan discriminator"), "kind")
     }
@@ -1348,8 +1344,7 @@ impl Wire for KeyValueEndpoint {
     fn read(n: std.json.DocNode) -> KeyValueEndpoint fails { DecodeError } {
         check_object(n, ["scheme", "port"])?
         let scheme = read_key<KeyValueEndpointScheme>(n, "scheme")?
-        let port = read_key<i64>(n, "port")?
-        check_field_limits(n, "port", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let port = read_key<Port>(n, "port")?
         KeyValueEndpoint { scheme, port }
     }
     fn write(x: KeyValueEndpoint, mut w: std.json.Writer) {
@@ -1380,7 +1375,7 @@ impl Wire for ServiceDotenvPlan {
 impl Wire for RouteRef {
     fn read(n: std.json.DocNode) -> RouteRef fails { DecodeError } {
         check_object(n, ["index"])?
-        let index = read_key<f64>(n, "index")?
+        let index = read_key<u64>(n, "index")?
         RouteRef { index }
     }
     fn write(x: RouteRef, mut w: std.json.Writer) {
@@ -1441,8 +1436,8 @@ impl Wire for HealthcheckPlanExecutionTarget {
     }
 }
 
-impl Wire for HealthcheckPlanKind {
-    fn read(n: std.json.DocNode) -> HealthcheckPlanKind fails { DecodeError } {
+impl Wire for HealthcheckWireKind {
+    fn read(n: std.json.DocNode) -> HealthcheckWireKind fails { DecodeError } {
         match Wire.read<str>(n)? {
             "command" => .Command,
             "http" => .Http,
@@ -1451,7 +1446,7 @@ impl Wire for HealthcheckPlanKind {
             _ => fail error(.InvalidValue, "command | http | tcp | none"),
         }
     }
-    fn write(x: HealthcheckPlanKind, mut w: std.json.Writer) {
+    fn write(x: HealthcheckWireKind, mut w: std.json.Writer) {
         match x {
             .Command => w.str("command"),
             .Http => w.str("http"),
@@ -1480,8 +1475,7 @@ impl Wire for HealthcheckPlanTargetTransport {
 impl Wire for HealthcheckPlanTarget {
     fn read(n: std.json.DocNode) -> HealthcheckPlanTarget fails { DecodeError } {
         check_object(n, ["port", "transport", "names", "primary"])?
-        let port = read_key<i64>(n, "port")?
-        check_field_limits(n, "port", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let port = read_key<Port>(n, "port")?
         let transport = read_key<HealthcheckPlanTargetTransport>(n, "transport")?
         let names = read_key<Vec<str>>(n, "names")?
         let primary = read_key<bool>(n, "primary")?
@@ -1497,16 +1491,17 @@ impl Wire for HealthcheckPlanTarget {
     }
 }
 
-impl Wire for HealthcheckPlan {
-    fn read(n: std.json.DocNode) -> HealthcheckPlan fails { DecodeError } {
+impl Wire for HealthcheckWire {
+    fn read(n: std.json.DocNode) -> HealthcheckWire fails { DecodeError } {
         check_object(n, ["executionTarget", "user", "kind", "command", "target", "url", "port", "intervalSeconds", "timeoutSeconds", "retries", "startPeriodSeconds", "startIntervalSeconds"])?
         let execution_target = optional_key<HealthcheckPlanExecutionTarget>(n, "executionTarget")?
         let user = optional_key<str>(n, "user")?
-        let kind = read_key<HealthcheckPlanKind>(n, "kind")?
+        check_field_text(n, "user", .Principal)?
+        let kind = read_key<HealthcheckWireKind>(n, "kind")?
         let command = optional_key<CommandSpec>(n, "command")?
         let target = optional_key<HealthcheckPlanTarget>(n, "target")?
         let url = optional_key<str>(n, "url")?
-        let port = optional_key<f64>(n, "port")?
+        let port = optional_key<Port>(n, "port")?
         let interval_seconds = read_key<f64>(n, "intervalSeconds")?
         check_field_limits(n, "intervalSeconds", Limits { min: .Some(0.0) })?
         let timeout_seconds = read_key<f64>(n, "timeoutSeconds")?
@@ -1517,9 +1512,9 @@ impl Wire for HealthcheckPlan {
         check_field_limits(n, "startPeriodSeconds", Limits { min: .Some(0.0) })?
         let start_interval_seconds = optional_key<f64>(n, "startIntervalSeconds")?
         check_field_limits(n, "startIntervalSeconds", Limits { min: .Some(0.0) })?
-        HealthcheckPlan { execution_target, user, kind, command, target, url, port, interval_seconds, timeout_seconds, retries, start_period_seconds, start_interval_seconds }
+        HealthcheckWire { execution_target, user, kind, command, target, url, port, interval_seconds, timeout_seconds, retries, start_period_seconds, start_interval_seconds }
     }
-    fn write(x: HealthcheckPlan, mut w: std.json.Writer) {
+    fn write(x: HealthcheckWire, mut w: std.json.Writer) {
         w.begin_object()
         write_optional(mut w, "executionTarget", x.execution_target)
         write_optional(mut w, "user", x.user)
@@ -1573,8 +1568,7 @@ impl Wire for ListenerAuthorityApplication {
         require_literal(n, "owner", "application")?
         let daemon = read_key<str>(n, "daemon")?
         check_field_limits(n, "daemon", Limits { min_size: .Some(1) })?
-        let port = read_key<i64>(n, "port")?
-        check_field_limits(n, "port", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let port = read_key<Port>(n, "port")?
         let keep_alive = optional_key<ListenerAuthorityApplicationKeepAlive>(n, "keepAlive")?
         let variables = read_key<Vec<str>>(n, "variables")?
         check_field_limits(n, "variables", Limits { min_size: .Some(1) })?
@@ -1598,8 +1592,7 @@ impl Wire for ListenerAuthorityLauncher {
         require_literal(n, "owner", "launcher")?
         let daemon = read_key<str>(n, "daemon")?
         check_field_limits(n, "daemon", Limits { min_size: .Some(1) })?
-        let port = read_key<i64>(n, "port")?
-        check_field_limits(n, "port", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let port = read_key<Port>(n, "port")?
         let setting = read_key<str>(n, "setting")?
         check_field_limits(n, "setting", Limits { min_size: .Some(1) })?
         ListenerAuthorityLauncher { daemon, port, setting }
@@ -1620,8 +1613,7 @@ impl Wire for ListenerAuthorityImage {
         require_literal(n, "owner", "image")?
         let daemon = read_key<str>(n, "daemon")?
         check_field_limits(n, "daemon", Limits { min_size: .Some(1) })?
-        let port = read_key<i64>(n, "port")?
-        check_field_limits(n, "port", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let port = read_key<Port>(n, "port")?
         let setting = read_key<str>(n, "setting")?
         check_field_limits(n, "setting", Limits { min_size: .Some(1) })?
         let file = optional_key<str>(n, "file")?
@@ -1956,6 +1948,7 @@ impl Wire for LogSourceFile {
     fn read(n: std.json.DocNode) -> LogSourceFile fails { DecodeError } {
         check_object(n, ["id", "label", "path", "stream", "strategy", "required", "timestamps"])?
         let id = read_key<str>(n, "id")?
+        check_field_text(n, "id", .LogId)?
         let label = optional_key<str>(n, "label")?
         let path = read_key<str>(n, "path")?
         let stream = read_key<LogSourceFileStream>(n, "stream")?
@@ -1997,6 +1990,7 @@ impl Wire for LogSourceConsole {
     fn read(n: std.json.DocNode) -> LogSourceConsole fails { DecodeError } {
         check_object(n, ["id", "label", "stream", "strategy"])?
         let id = read_key<str>(n, "id")?
+        check_field_text(n, "id", .LogId)?
         let label = optional_key<str>(n, "label")?
         let stream = read_key<LogSourceConsoleStream>(n, "stream")?
         require_literal(n, "strategy", "console")?
@@ -2032,7 +2026,9 @@ impl Wire for CertificatePlan {
     fn read(n: std.json.DocNode) -> CertificatePlan fails { DecodeError } {
         check_object(n, ["cn", "sans", "caId"])?
         let cn = read_key<str>(n, "cn")?
+        check_field_text(n, "cn", .Certificate)?
         let sans = read_key<Vec<str>>(n, "sans")?
+        check_items_text(n, "sans", .Certificate)?
         let ca_id = read_key<str>(n, "caId")?
         CertificatePlan { cn, sans, ca_id }
     }
@@ -2049,6 +2045,7 @@ impl Wire for HostAliasPlan {
     fn read(n: std.json.DocNode) -> HostAliasPlan fails { DecodeError } {
         check_object(n, ["hostname", "ip"])?
         let hostname = read_key<str>(n, "hostname")?
+        check_field_text(n, "hostname", .AliasHost)?
         let ip = read_key<str>(n, "ip")?
         HostAliasPlan { hostname, ip }
     }
@@ -2118,8 +2115,7 @@ impl Wire for ServicePlan {
         let secret_files = optional_key<Vec<SecretFilePlan>>(n, "secretFiles")?
         let build_secrets = optional_key<Vec<BuildSecretPlan>>(n, "buildSecrets")?
         let endpoints = read_key<Vec<EndpointPlan>>(n, "endpoints")?
-        let planned_port = optional_key<i64>(n, "plannedPort")?
-        check_field_limits(n, "plannedPort", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let planned_port = optional_key<Port>(n, "plannedPort")?
         let key_value_endpoint = optional_key<KeyValueEndpoint>(n, "keyValueEndpoint")?
         let dotenv = optional_key<ServiceDotenvPlan>(n, "dotenv")?
         let routes = read_key<Vec<RouteRef>>(n, "routes")?
@@ -2185,6 +2181,20 @@ impl Wire for ServicePlan {
     }
 }
 
+impl Wire for SqliteTargetConfig {
+    fn read(n: std.json.DocNode) -> SqliteTargetConfig fails { DecodeError } {
+        check_object(n, ["path"])?
+        let path = read_key<str>(n, "path")?
+        check_field_text(n, "path", .SqlitePath)?
+        SqliteTargetConfig { path }
+    }
+    fn write(x: SqliteTargetConfig, mut w: std.json.Writer) {
+        w.begin_object()
+        write_key(mut w, "path", x.path)
+        w.end_object()
+    }
+}
+
 impl Wire for RoutePlanScheme {
     fn read(n: std.json.DocNode) -> RoutePlanScheme fails { DecodeError } {
         match Wire.read<str>(n)? {
@@ -2224,6 +2234,7 @@ impl Wire for RouteFilterStripPrefix {
         let name = optional_key<str>(n, "name")?
         let prefix = read_key<str>(n, "prefix")?
         check_field_limits(n, "prefix", Limits { min_size: .Some(1) })?
+        check_field_text(n, "prefix", .Slash)?
         RouteFilterStripPrefix { name, prefix }
     }
     fn write(x: RouteFilterStripPrefix, mut w: std.json.Writer) {
@@ -2242,6 +2253,7 @@ impl Wire for RouteFilterAddPrefix {
         let name = optional_key<str>(n, "name")?
         let prefix = read_key<str>(n, "prefix")?
         check_field_limits(n, "prefix", Limits { min_size: .Some(1) })?
+        check_field_text(n, "prefix", .Slash)?
         RouteFilterAddPrefix { name, prefix }
     }
     fn write(x: RouteFilterAddPrefix, mut w: std.json.Writer) {
@@ -2259,6 +2271,7 @@ impl Wire for RouteFilterRequestHeader {
         require_literal(n, "kind", "requestHeader")?
         let name = optional_key<str>(n, "name")?
         let header = read_key<str>(n, "header")?
+        check_field_text(n, "header", .Header)?
         let value = read_key<str>(n, "value")?
         RouteFilterRequestHeader { name, header, value }
     }
@@ -2278,6 +2291,7 @@ impl Wire for RouteFilterResponseHeader {
         require_literal(n, "kind", "responseHeader")?
         let name = optional_key<str>(n, "name")?
         let header = read_key<str>(n, "header")?
+        check_field_text(n, "header", .Header)?
         let value = read_key<str>(n, "value")?
         RouteFilterResponseHeader { name, header, value }
     }
@@ -2354,6 +2368,7 @@ impl Wire for RouteBackendTls {
         check_object(n, ["caId", "serverName"])?
         let ca_id = read_key<str>(n, "caId")?
         let server_name = read_key<str>(n, "serverName")?
+        check_field_text(n, "serverName", .Certificate)?
         RouteBackendTls { ca_id, server_name }
     }
     fn write(x: RouteBackendTls, mut w: std.json.Writer) {
@@ -2369,8 +2384,7 @@ impl Wire for RouteBackend {
         check_object(n, ["service", "protocol", "port", "host", "tls"])?
         let service = read_key<str>(n, "service")?
         let protocol = read_key<RouteBackendProtocol>(n, "protocol")?
-        let port = read_key<i64>(n, "port")?
-        check_field_limits(n, "port", Limits { min: .Some(1.0), max: .Some(65535.0) })?
+        let port = read_key<Port>(n, "port")?
         let host = optional_key<str>(n, "host")?
         let tls = optional_key<RouteBackendTls>(n, "tls")?
         RouteBackend { service, protocol, port, host, tls }
@@ -2392,10 +2406,12 @@ impl Wire for RoutePlan {
         let priority = optional_key<i64>(n, "priority")?
         check_field_limits(n, "priority", Limits { min: .Some(2.0), max: .Some(9007199254740991.0) })?
         let hostname = read_key<str>(n, "hostname")?
+        check_field_text(n, "hostname", .RouteHost)?
         let scheme = read_key<RoutePlanScheme>(n, "scheme")?
         let service = read_key<str>(n, "service")?
         let endpoint = optional_key<RouteEndpoint>(n, "endpoint")?
         let path_prefix = optional_key<str>(n, "pathPrefix")?
+        check_field_text(n, "pathPrefix", .PathPrefix)?
         let filters = optional_key<Vec<RouteFilter>>(n, "filters")?
         let backend = read_key<RouteBackend>(n, "backend")?
         RoutePlan { priority, hostname, scheme, service, endpoint, path_prefix, filters, backend }
@@ -2991,9 +3007,9 @@ impl Wire for CompiledEventStepLandoFlagsValue {
         if n.kind() is .Str { return .String(Wire.read<str>(n)?) }
         if n.kind() is .Number { return .Number(Wire.read<f64>(n)?) }
         if n.kind() is .Bool { return .Boolean(Wire.read<bool>(n)?) }
-        if (try Wire.read<Vec<str>>(n)) is .Ok(value) { return .StringList(value) }
-        if (try Wire.read<Vec<f64>>(n)) is .Ok(value) { return .NumberList(value) }
-        if n.is_array() { return .BooleanList(Wire.read<Vec<bool>>(n)?) }
+        if n.is_array() && (n.len() == 0 || element_is(n, .Str)) { return .StringList(Wire.read<Vec<str>>(n)?) }
+        if n.is_array() && (element_is(n, .Number)) { return .NumberList(Wire.read<Vec<f64>>(n)?) }
+        if n.is_array() && (element_is(n, .Bool)) { return .BooleanList(Wire.read<Vec<bool>>(n)?) }
         fail error(.WrongType, "CompiledEventStepLandoFlagsValue")
     }
     fn write(x: CompiledEventStepLandoFlagsValue, mut w: std.json.Writer) {
@@ -3013,9 +3029,9 @@ impl Wire for CompiledEventStepLandoArgsValue {
         if n.kind() is .Str { return .String(Wire.read<str>(n)?) }
         if n.kind() is .Number { return .Number(Wire.read<f64>(n)?) }
         if n.kind() is .Bool { return .Boolean(Wire.read<bool>(n)?) }
-        if (try Wire.read<Vec<str>>(n)) is .Ok(value) { return .StringList(value) }
-        if (try Wire.read<Vec<f64>>(n)) is .Ok(value) { return .NumberList(value) }
-        if n.is_array() { return .BooleanList(Wire.read<Vec<bool>>(n)?) }
+        if n.is_array() && (n.len() == 0 || element_is(n, .Str)) { return .StringList(Wire.read<Vec<str>>(n)?) }
+        if n.is_array() && (element_is(n, .Number)) { return .NumberList(Wire.read<Vec<f64>>(n)?) }
+        if n.is_array() && (element_is(n, .Bool)) { return .BooleanList(Wire.read<Vec<bool>>(n)?) }
         fail error(.WrongType, "CompiledEventStepLandoArgsValue")
     }
     fn write(x: CompiledEventStepLandoArgsValue, mut w: std.json.Writer) {
@@ -3232,9 +3248,9 @@ impl Wire for CompiledEventStepDeferredLandoFlagsValue {
         if n.kind() is .Str { return .String(Wire.read<str>(n)?) }
         if n.kind() is .Number { return .Number(Wire.read<f64>(n)?) }
         if n.kind() is .Bool { return .Boolean(Wire.read<bool>(n)?) }
-        if (try Wire.read<Vec<str>>(n)) is .Ok(value) { return .StringList(value) }
-        if (try Wire.read<Vec<f64>>(n)) is .Ok(value) { return .NumberList(value) }
-        if n.is_array() { return .BooleanList(Wire.read<Vec<bool>>(n)?) }
+        if n.is_array() && (n.len() == 0 || element_is(n, .Str)) { return .StringList(Wire.read<Vec<str>>(n)?) }
+        if n.is_array() && (element_is(n, .Number)) { return .NumberList(Wire.read<Vec<f64>>(n)?) }
+        if n.is_array() && (element_is(n, .Bool)) { return .BooleanList(Wire.read<Vec<bool>>(n)?) }
         fail error(.WrongType, "CompiledEventStepDeferredLandoFlagsValue")
     }
     fn write(x: CompiledEventStepDeferredLandoFlagsValue, mut w: std.json.Writer) {
@@ -3254,9 +3270,9 @@ impl Wire for CompiledEventStepDeferredLandoArgsValue {
         if n.kind() is .Str { return .String(Wire.read<str>(n)?) }
         if n.kind() is .Number { return .Number(Wire.read<f64>(n)?) }
         if n.kind() is .Bool { return .Boolean(Wire.read<bool>(n)?) }
-        if (try Wire.read<Vec<str>>(n)) is .Ok(value) { return .StringList(value) }
-        if (try Wire.read<Vec<f64>>(n)) is .Ok(value) { return .NumberList(value) }
-        if n.is_array() { return .BooleanList(Wire.read<Vec<bool>>(n)?) }
+        if n.is_array() && (n.len() == 0 || element_is(n, .Str)) { return .StringList(Wire.read<Vec<str>>(n)?) }
+        if n.is_array() && (element_is(n, .Number)) { return .NumberList(Wire.read<Vec<f64>>(n)?) }
+        if n.is_array() && (element_is(n, .Bool)) { return .BooleanList(Wire.read<Vec<bool>>(n)?) }
         fail error(.WrongType, "CompiledEventStepDeferredLandoArgsValue")
     }
     fn write(x: CompiledEventStepDeferredLandoArgsValue, mut w: std.json.Writer) {
@@ -3536,9 +3552,9 @@ impl Wire for CompiledEventStepLoopLandoFlagsValue {
         if n.kind() is .Str { return .String(Wire.read<str>(n)?) }
         if n.kind() is .Number { return .Number(Wire.read<f64>(n)?) }
         if n.kind() is .Bool { return .Boolean(Wire.read<bool>(n)?) }
-        if (try Wire.read<Vec<str>>(n)) is .Ok(value) { return .StringList(value) }
-        if (try Wire.read<Vec<f64>>(n)) is .Ok(value) { return .NumberList(value) }
-        if n.is_array() { return .BooleanList(Wire.read<Vec<bool>>(n)?) }
+        if n.is_array() && (n.len() == 0 || element_is(n, .Str)) { return .StringList(Wire.read<Vec<str>>(n)?) }
+        if n.is_array() && (element_is(n, .Number)) { return .NumberList(Wire.read<Vec<f64>>(n)?) }
+        if n.is_array() && (element_is(n, .Bool)) { return .BooleanList(Wire.read<Vec<bool>>(n)?) }
         fail error(.WrongType, "CompiledEventStepLoopLandoFlagsValue")
     }
     fn write(x: CompiledEventStepLoopLandoFlagsValue, mut w: std.json.Writer) {
@@ -3558,9 +3574,9 @@ impl Wire for CompiledEventStepLoopLandoArgsValue {
         if n.kind() is .Str { return .String(Wire.read<str>(n)?) }
         if n.kind() is .Number { return .Number(Wire.read<f64>(n)?) }
         if n.kind() is .Bool { return .Boolean(Wire.read<bool>(n)?) }
-        if (try Wire.read<Vec<str>>(n)) is .Ok(value) { return .StringList(value) }
-        if (try Wire.read<Vec<f64>>(n)) is .Ok(value) { return .NumberList(value) }
-        if n.is_array() { return .BooleanList(Wire.read<Vec<bool>>(n)?) }
+        if n.is_array() && (n.len() == 0 || element_is(n, .Str)) { return .StringList(Wire.read<Vec<str>>(n)?) }
+        if n.is_array() && (element_is(n, .Number)) { return .NumberList(Wire.read<Vec<f64>>(n)?) }
+        if n.is_array() && (element_is(n, .Bool)) { return .BooleanList(Wire.read<Vec<bool>>(n)?) }
         fail error(.WrongType, "CompiledEventStepLoopLandoArgsValue")
     }
     fn write(x: CompiledEventStepLoopLandoArgsValue, mut w: std.json.Writer) {
@@ -3757,6 +3773,7 @@ impl Wire for AppPlan {
         let file_sync = read_key<Vec<FileSyncPlan>>(n, "fileSync")?
         let file_sync_policy = optional_key<FileSyncPolicy>(n, "fileSyncPolicy")?
         let committed_literal_digests = optional_key<Vec<str>>(n, "committedLiteralDigests")?
+        check_items_text(n, "committedLiteralDigests", .Hex64)?
         let metadata = read_key<PlanMetadata>(n, "metadata")?
         let extensions = read_key<Map<str, std.json.Value>>(n, "extensions")?
         let router = optional_key<RouterPlan>(n, "router")?
@@ -3898,6 +3915,7 @@ impl Wire for AppliedAppPlan {
         let file_sync = read_key<Vec<FileSyncPlan>>(n, "fileSync")?
         let file_sync_policy = optional_key<FileSyncPolicy>(n, "fileSyncPolicy")?
         let committed_literal_digests = optional_key<Vec<str>>(n, "committedLiteralDigests")?
+        check_items_text(n, "committedLiteralDigests", .Hex64)?
         let metadata = read_key<PlanMetadata>(n, "metadata")?
         let extensions = read_key<Map<str, std.json.Value>>(n, "extensions")?
         let router = optional_key<RouterPlan>(n, "router")?
@@ -4002,8 +4020,10 @@ impl Wire for ServiceCaFile {
         let path = read_key<str>(n, "path")?
         check_field_limits(n, "path", Limits { min_size: .Some(1) })?
         let digest = read_key<str>(n, "digest")?
+        check_field_text(n, "digest", .Hex64)?
         let archive_name = read_key<str>(n, "archiveName")?
         check_field_limits(n, "archiveName", Limits { max_size: .Some(80) })?
+        check_field_text(n, "archiveName", .Name)?
         ServiceCaFile { path, digest, archive_name }
     }
     fn write(x: ServiceCaFile, mut w: std.json.Writer) {
@@ -4020,7 +4040,9 @@ impl Wire for ServiceBuildAcquisitionNpmIntegritySha224 {
         check_object(n, ["algorithm", "hex", "file"])?
         require_literal(n, "algorithm", "sha224")?
         let hex = read_key<str>(n, "hex")?
+        check_field_text(n, "hex", .Hex56)?
         let file = optional_key<str>(n, "file")?
+        check_field_text(n, "file", .BuildFile)?
         ServiceBuildAcquisitionNpmIntegritySha224 { hex, file }
     }
     fn write(x: ServiceBuildAcquisitionNpmIntegritySha224, mut w: std.json.Writer) {
@@ -4037,7 +4059,9 @@ impl Wire for ServiceBuildAcquisitionNpmIntegritySha256 {
         check_object(n, ["algorithm", "hex", "file"])?
         require_literal(n, "algorithm", "sha256")?
         let hex = read_key<str>(n, "hex")?
+        check_field_text(n, "hex", .Hex64)?
         let file = optional_key<str>(n, "file")?
+        check_field_text(n, "file", .BuildFile)?
         ServiceBuildAcquisitionNpmIntegritySha256 { hex, file }
     }
     fn write(x: ServiceBuildAcquisitionNpmIntegritySha256, mut w: std.json.Writer) {
@@ -4054,7 +4078,9 @@ impl Wire for ServiceBuildAcquisitionNpmIntegritySha384 {
         check_object(n, ["algorithm", "hex", "file"])?
         require_literal(n, "algorithm", "sha384")?
         let hex = read_key<str>(n, "hex")?
+        check_field_text(n, "hex", .Hex96)?
         let file = optional_key<str>(n, "file")?
+        check_field_text(n, "file", .BuildFile)?
         ServiceBuildAcquisitionNpmIntegritySha384 { hex, file }
     }
     fn write(x: ServiceBuildAcquisitionNpmIntegritySha384, mut w: std.json.Writer) {
@@ -4071,7 +4097,9 @@ impl Wire for ServiceBuildAcquisitionNpmIntegritySha512 {
         check_object(n, ["algorithm", "hex", "file"])?
         require_literal(n, "algorithm", "sha512")?
         let hex = read_key<str>(n, "hex")?
+        check_field_text(n, "hex", .Hex128)?
         let file = optional_key<str>(n, "file")?
+        check_field_text(n, "file", .BuildFile)?
         ServiceBuildAcquisitionNpmIntegritySha512 { hex, file }
     }
     fn write(x: ServiceBuildAcquisitionNpmIntegritySha512, mut w: std.json.Writer) {
@@ -4108,11 +4136,14 @@ impl Wire for ServiceBuildAcquisitionNpm {
         check_object(n, ["kind", "name", "version", "contextName", "destination", "integrity"])?
         require_literal(n, "kind", "npm")?
         let name = read_key<str>(n, "name")?
+        check_field_text(n, "name", .NpmName)?
         let version = read_key<str>(n, "version")?
         let context_name = read_key<str>(n, "contextName")?
         check_field_limits(n, "contextName", Limits { max_size: .Some(60) })?
+        check_field_text(n, "contextName", .LowerName)?
         let destination = read_key<str>(n, "destination")?
         check_field_limits(n, "destination", Limits { max_size: .Some(256) })?
+        check_field_text(n, "destination", .BuildPath)?
         let integrity = optional_key<ServiceBuildAcquisitionNpmIntegrity>(n, "integrity")?
         ServiceBuildAcquisitionNpm { name, version, context_name, destination, integrity }
     }
@@ -4133,11 +4164,15 @@ impl Wire for ServiceBuildAcquisitionFile {
         check_object(n, ["kind", "url", "sha256", "contextName", "path", "executable"])?
         require_literal(n, "kind", "file")?
         let url = read_key<str>(n, "url")?
+        check_field_text(n, "url", .Https)?
         let sha256 = read_key<str>(n, "sha256")?
+        check_field_text(n, "sha256", .Hex64)?
         let context_name = read_key<str>(n, "contextName")?
         check_field_limits(n, "contextName", Limits { max_size: .Some(60) })?
+        check_field_text(n, "contextName", .LowerName)?
         let path = read_key<str>(n, "path")?
         check_field_limits(n, "path", Limits { max_size: .Some(256) })?
+        check_field_text(n, "path", .BuildPath)?
         let executable = read_key<bool>(n, "executable")?
         ServiceBuildAcquisitionFile { url, sha256, context_name, path, executable }
     }
@@ -4163,8 +4198,10 @@ impl Wire for ServiceBuildAcquisitionGit {
         check_field_limits(n, "ref", Limits { min_size: .Some(1) })?
         let context_name = read_key<str>(n, "contextName")?
         check_field_limits(n, "contextName", Limits { max_size: .Some(60) })?
+        check_field_text(n, "contextName", .LowerName)?
         let destination = read_key<str>(n, "destination")?
         check_field_limits(n, "destination", Limits { max_size: .Some(256) })?
+        check_field_text(n, "destination", .BuildPath)?
         ServiceBuildAcquisitionGit { url, r#ref, context_name, destination }
     }
     fn write(x: ServiceBuildAcquisitionGit, mut w: std.json.Writer) {
@@ -4373,6 +4410,22 @@ impl Wire for CompiledToolingTaskFlagsValueSensitive {
     }
 }
 
+impl Wire for CompiledToolingTaskFlagsValueDefault {
+    fn read(n: std.json.DocNode) -> CompiledToolingTaskFlagsValueDefault fails { DecodeError } {
+        if n.kind() is .Str { return .String(Wire.read<str>(n)?) }
+        if n.kind() is .Number { return .Number(Wire.read<f64>(n)?) }
+        if n.kind() is .Bool { return .Boolean(Wire.read<bool>(n)?) }
+        fail error(.WrongType, "CompiledToolingTaskFlagsValueDefault")
+    }
+    fn write(x: CompiledToolingTaskFlagsValueDefault, mut w: std.json.Writer) {
+        match x {
+            .String(value) => Wire.write(value, mut w),
+            .Number(value) => Wire.write(value, mut w),
+            .Boolean(value) => Wire.write(value, mut w),
+        }
+    }
+}
+
 impl Wire for CompiledToolingTaskFlagsValuePrompt {
     fn read(n: std.json.DocNode) -> CompiledToolingTaskFlagsValuePrompt fails { DecodeError } {
         check_object(n, ["message"])?
@@ -4408,11 +4461,14 @@ impl Wire for DeprecationNotice {
     fn read(n: std.json.DocNode) -> DeprecationNotice fails { DecodeError } {
         check_object(n, ["since", "removeIn", "severity", "replacement", "note", "docsUrl", "ticket"])?
         let since = read_key<str>(n, "since")?
+        check_field_text(n, "since", .VersionTriple)?
         let remove_in = optional_key<str>(n, "removeIn")?
+        check_field_text(n, "removeIn", .VersionTriple)?
         let severity = optional_key<DeprecationNoticeSeverity>(n, "severity")?
         let replacement = optional_key<str>(n, "replacement")?
         let note = read_key<str>(n, "note")?
         let docs_url = optional_key<str>(n, "docsUrl")?
+        check_field_text(n, "docsUrl", .HttpUri)?
         let ticket = optional_key<str>(n, "ticket")?
         DeprecationNotice { since, remove_in, severity, replacement, note, docs_url, ticket }
     }
@@ -4438,7 +4494,7 @@ impl Wire for CompiledToolingTaskFlagsValue {
         let required = optional_key<bool>(n, "required")?
         let sensitive = optional_key<CompiledToolingTaskFlagsValueSensitive>(n, "sensitive")?
         let description = optional_key<str>(n, "description")?
-        let r#default = optional_key<std.json.Value>(n, "default")?
+        let r#default = optional_key<CompiledToolingTaskFlagsValueDefault>(n, "default")?
         let prompt = optional_key<CompiledToolingTaskFlagsValuePrompt>(n, "prompt")?
         let deprecated = optional_key<DeprecationNotice>(n, "deprecated")?
         CompiledToolingTaskFlagsValue { alias, choices, boolean, required, sensitive, description, r#default, prompt, deprecated }
@@ -4472,6 +4528,22 @@ impl Wire for CompiledToolingTaskArgsValueSensitive {
     }
 }
 
+impl Wire for CompiledToolingTaskArgsValueDefault {
+    fn read(n: std.json.DocNode) -> CompiledToolingTaskArgsValueDefault fails { DecodeError } {
+        if n.kind() is .Str { return .String(Wire.read<str>(n)?) }
+        if n.kind() is .Number { return .Number(Wire.read<f64>(n)?) }
+        if n.kind() is .Bool { return .Boolean(Wire.read<bool>(n)?) }
+        fail error(.WrongType, "CompiledToolingTaskArgsValueDefault")
+    }
+    fn write(x: CompiledToolingTaskArgsValueDefault, mut w: std.json.Writer) {
+        match x {
+            .String(value) => Wire.write(value, mut w),
+            .Number(value) => Wire.write(value, mut w),
+            .Boolean(value) => Wire.write(value, mut w),
+        }
+    }
+}
+
 impl Wire for CompiledToolingTaskArgsValuePrompt {
     fn read(n: std.json.DocNode) -> CompiledToolingTaskArgsValuePrompt fails { DecodeError } {
         check_object(n, ["message"])?
@@ -4494,7 +4566,7 @@ impl Wire for CompiledToolingTaskArgsValue {
         let sensitive = optional_key<CompiledToolingTaskArgsValueSensitive>(n, "sensitive")?
         let description = optional_key<str>(n, "description")?
         let required = optional_key<bool>(n, "required")?
-        let r#default = optional_key<std.json.Value>(n, "default")?
+        let r#default = optional_key<CompiledToolingTaskArgsValueDefault>(n, "default")?
         let prompt = optional_key<CompiledToolingTaskArgsValuePrompt>(n, "prompt")?
         let deprecated = optional_key<DeprecationNotice>(n, "deprecated")?
         CompiledToolingTaskArgsValue { choices, order, sensitive, description, required, r#default, prompt, deprecated }
@@ -4621,22 +4693,6 @@ impl Wire for CompiledToolingTask {
         write_optional(mut w, "destructive", x.destructive)
         write_optional(mut w, "vars", x.vars)
         write_optional(mut w, "deprecated", x.deprecated)
-        w.end_object()
-    }
-}
-
-impl Wire for EffectiveToolingLauncherServicesValue {
-    fn read(n: std.json.DocNode) -> EffectiveToolingLauncherServicesValue fails { DecodeError } {
-        check_object(n, ["serviceTypeId", "launchers"])?
-        let service_type_id = read_key<str>(n, "serviceTypeId")?
-        let launchers = optional_key<Map<str, Vec<str>>>(n, "launchers")?
-        check_field_limits(n, "launchers", Limits { forbidden_key: .Some(":host") })?
-        EffectiveToolingLauncherServicesValue { service_type_id, launchers }
-    }
-    fn write(x: EffectiveToolingLauncherServicesValue, mut w: std.json.Writer) {
-        w.begin_object()
-        write_key(mut w, "serviceTypeId", x.service_type_id)
-        write_optional(mut w, "launchers", x.launchers)
         w.end_object()
     }
 }
@@ -5045,30 +5101,79 @@ impl Wire for EffectiveToolingProvenanceValue {
     }
 }
 
-impl Wire for EffectiveTooling {
-    fn read(n: std.json.DocNode) -> EffectiveTooling fails { DecodeError } {
-        check_object(n, ["version", "tasks", "internalNames", "connectionClients", "launcherServices", "provenance", "collisions", "disabledSources"])?
-        let version = optional_key<EffectiveToolingVersion>(n, "version")?
+impl Wire for EffectiveToolingLauncherServicesValue {
+    fn read(n: std.json.DocNode) -> EffectiveToolingLauncherServicesValue fails { DecodeError } {
+        check_object(n, ["serviceTypeId", "launchers"])?
+        let service_type_id = read_key<str>(n, "serviceTypeId")?
+        let launchers = optional_key<Map<str, Vec<str>>>(n, "launchers")?
+        check_field_limits(n, "launchers", Limits { forbidden_key: .Some(":host") })?
+        check_launchers(n, "launchers")?
+        EffectiveToolingLauncherServicesValue { service_type_id, launchers }
+    }
+    fn write(x: EffectiveToolingLauncherServicesValue, mut w: std.json.Writer) {
+        w.begin_object()
+        write_key(mut w, "serviceTypeId", x.service_type_id)
+        write_optional(mut w, "launchers", x.launchers)
+        w.end_object()
+    }
+}
+
+impl Wire for EffectiveToolingCurrent {
+    fn read(n: std.json.DocNode) -> EffectiveToolingCurrent fails { DecodeError } {
+        check_object(n, ["version", "tasks", "internalNames", "connectionClients", "provenance", "collisions", "launcherServices"])?
+        let version = read_key<EffectiveToolingVersion>(n, "version")?
+        let tasks = read_key<Map<str, CompiledToolingTask>>(n, "tasks")?
+        let internal_names = read_key<Vec<str>>(n, "internalNames")?
+        let connection_clients = read_key<Map<str, str>>(n, "connectionClients")?
+        let provenance = read_key<Map<str, EffectiveToolingProvenanceValue>>(n, "provenance")?
+        check_tooling_provenance(tasks.keys_view(), provenance)?
+        let collisions = optional_key<Map<str, Vec<str>>>(n, "collisions")?
+        let launcher_services = optional_key<Map<str, EffectiveToolingLauncherServicesValue>>(n, "launcherServices")?
+        EffectiveToolingCurrent { version, tasks, internal_names, connection_clients, provenance, collisions, launcher_services }
+    }
+    fn write(x: EffectiveToolingCurrent, mut w: std.json.Writer) {
+        w.begin_object()
+        write_key(mut w, "version", x.version)
+        write_key(mut w, "tasks", x.tasks)
+        write_key(mut w, "internalNames", x.internal_names)
+        write_key(mut w, "connectionClients", x.connection_clients)
+        write_key(mut w, "provenance", x.provenance)
+        write_optional(mut w, "collisions", x.collisions)
+        write_optional(mut w, "launcherServices", x.launcher_services)
+        w.end_object()
+    }
+}
+
+impl Wire for EffectiveToolingRecorded {
+    fn read(n: std.json.DocNode) -> EffectiveToolingRecorded fails { DecodeError } {
+        check_object(n, ["tasks", "internalNames", "connectionClients", "disabledSources"])?
         let tasks = read_key<Map<str, CompiledToolingTask>>(n, "tasks")?
         let internal_names = read_key<Vec<str>>(n, "internalNames")?
         let connection_clients = optional_key<Map<str, str>>(n, "connectionClients")?
-        let launcher_services = optional_key<Map<str, EffectiveToolingLauncherServicesValue>>(n, "launcherServices")?
-        let provenance = optional_key<Map<str, EffectiveToolingProvenanceValue>>(n, "provenance")?
-        let collisions = optional_key<Map<str, Vec<str>>>(n, "collisions")?
         let disabled_sources = optional_key<Map<str, str>>(n, "disabledSources")?
-        EffectiveTooling { version, tasks, internal_names, connection_clients, launcher_services, provenance, collisions, disabled_sources }
+        EffectiveToolingRecorded { tasks, internal_names, connection_clients, disabled_sources }
     }
-    fn write(x: EffectiveTooling, mut w: std.json.Writer) {
+    fn write(x: EffectiveToolingRecorded, mut w: std.json.Writer) {
         w.begin_object()
-        write_optional(mut w, "version", x.version)
         write_key(mut w, "tasks", x.tasks)
         write_key(mut w, "internalNames", x.internal_names)
         write_optional(mut w, "connectionClients", x.connection_clients)
-        write_optional(mut w, "launcherServices", x.launcher_services)
-        write_optional(mut w, "provenance", x.provenance)
-        write_optional(mut w, "collisions", x.collisions)
         write_optional(mut w, "disabledSources", x.disabled_sources)
         w.end_object()
+    }
+}
+
+impl Wire for EffectiveToolingWire {
+    fn read(n: std.json.DocNode) -> EffectiveToolingWire fails { DecodeError } {
+        if !n.is_object() { fail error(.WrongType, "object") }
+        if n.get("version").is_some() { return .Current(Wire.read<EffectiveToolingCurrent>(n)?) }
+        .Recorded(Wire.read<EffectiveToolingRecorded>(n)?)
+    }
+    fn write(x: EffectiveToolingWire, mut w: std.json.Writer) {
+        match x {
+            .Current(value) => Wire.write(value, mut w),
+            .Recorded(value) => Wire.write(value, mut w),
+        }
     }
 }
 

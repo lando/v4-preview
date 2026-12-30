@@ -11,7 +11,7 @@ import { Schema } from "effect";
 import { infoLogSources } from "./info-log-sources.ts";
 import { plannedServiceArtifact } from "./planned-service-artifact.ts";
 
-const CertsProvenance = Schema.Literals(["none", "custom"]);
+export const CertsProvenance = Schema.Literals(["none", "custom"]);
 
 // A published development default is public as a literal; every deferred
 // descriptor and every other value stays redacted without touching a store.

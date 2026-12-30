@@ -87,11 +87,7 @@ pub struct ServiceCreds {
 pub struct DatabaseConnection {
     pub family: DatabaseConnectionFamily,
     pub creds: ServiceCreds,
-    pub port: i64,
-}
-
-pub struct SqliteTargetConfig {
-    pub path: str,
+    pub port: Port,
 }
 
 @derive(Copy, Eq, Show)
@@ -343,7 +339,7 @@ pub struct EndpointScan {
 
 pub struct EndpointPlanInternal {
     pub protocol: EndpointPlanInternalProtocol,
-    pub port: i64,
+    pub port: Port,
     pub name: Option<str> = .None,
     pub primary: Option<EndpointPlanInternalPrimary> = .None,
     pub app_protocol: Option<str> = .None,
@@ -361,7 +357,7 @@ pub enum EndpointPlanPublishedProtocol { Http, Https, Tcp, Udp }
 
 pub struct EndpointPlanPublishedPublication {
     pub bind_address: Option<str> = .None,
-    pub host_port: Option<i64> = .None,
+    pub host_port: Option<Port> = .None,
 }
 
 @derive(Copy, Eq, Show)
@@ -369,7 +365,7 @@ pub enum EndpointPlanPublishedPrimary { Yes }
 
 pub struct EndpointPlanPublished {
     pub protocol: EndpointPlanPublishedProtocol,
-    pub port: i64,
+    pub port: Port,
     pub publication: EndpointPlanPublishedPublication,
     pub name: Option<str> = .None,
     pub primary: Option<EndpointPlanPublishedPrimary> = .None,
@@ -388,7 +384,7 @@ pub enum KeyValueEndpointScheme { Redis }
 
 pub struct KeyValueEndpoint {
     pub scheme: KeyValueEndpointScheme,
-    pub port: i64,
+    pub port: Port,
 }
 
 pub struct ServiceDotenvPlan {
@@ -398,7 +394,7 @@ pub struct ServiceDotenvPlan {
 }
 
 pub struct RouteRef {
-    pub index: f64,
+    pub index: u64,
 }
 
 @derive(Copy, Eq, Show)
@@ -414,26 +410,26 @@ pub struct DependencyPlan {
 pub enum HealthcheckPlanExecutionTarget { Service, Host }
 
 @derive(Copy, Eq, Show)
-pub enum HealthcheckPlanKind { Command, Http, Tcp, None }
+pub enum HealthcheckWireKind { Command, Http, Tcp, None }
 
 @derive(Copy, Eq, Show)
 pub enum HealthcheckPlanTargetTransport { Tcp, Udp }
 
 pub struct HealthcheckPlanTarget {
-    pub port: i64,
+    pub port: Port,
     pub transport: HealthcheckPlanTargetTransport,
     pub names: Vec<str>,
     pub primary: bool,
 }
 
-pub struct HealthcheckPlan {
+priv struct HealthcheckWire {
     pub execution_target: Option<HealthcheckPlanExecutionTarget> = .None,
     pub user: Option<str> = .None,
-    pub kind: HealthcheckPlanKind,
+    pub kind: HealthcheckWireKind,
     pub command: Option<CommandSpec> = .None,
     pub target: Option<HealthcheckPlanTarget> = .None,
     pub url: Option<str> = .None,
-    pub port: Option<f64> = .None,
+    pub port: Option<Port> = .None,
     pub interval_seconds: f64,
     pub timeout_seconds: f64,
     pub retries: i64,
@@ -449,20 +445,20 @@ pub enum ListenerAuthorityApplicationKeepAlive { Yes }
 
 pub struct ListenerAuthorityApplication {
     pub daemon: str,
-    pub port: i64,
+    pub port: Port,
     pub keep_alive: Option<ListenerAuthorityApplicationKeepAlive> = .None,
     pub variables: Vec<str>,
 }
 
 pub struct ListenerAuthorityLauncher {
     pub daemon: str,
-    pub port: i64,
+    pub port: Port,
     pub setting: str,
 }
 
 pub struct ListenerAuthorityImage {
     pub daemon: str,
-    pub port: i64,
+    pub port: Port,
     pub setting: str,
     pub file: Option<str> = .None,
 }
@@ -628,7 +624,7 @@ pub struct ServicePlan {
     pub secret_files: Option<Vec<SecretFilePlan>> = .None,
     pub build_secrets: Option<Vec<BuildSecretPlan>> = .None,
     pub endpoints: Vec<EndpointPlan>,
-    pub planned_port: Option<i64> = .None,
+    pub planned_port: Option<Port> = .None,
     pub key_value_endpoint: Option<KeyValueEndpoint> = .None,
     pub dotenv: Option<ServiceDotenvPlan> = .None,
     pub routes: Vec<RouteRef>,
@@ -646,6 +642,10 @@ pub struct ServicePlan {
     pub provenance: Option<Map<str, std.json.Value>> = .None,
     pub extensions: Map<str, std.json.Value>,
     pub database: Option<ServiceDatabase> = .None,
+}
+
+pub struct SqliteTargetConfig {
+    pub path: str,
 }
 
 @derive(Copy, Eq, Show)
@@ -703,7 +703,7 @@ pub struct RouteBackendTls {
 pub struct RouteBackend {
     pub service: str,
     pub protocol: RouteBackendProtocol,
-    pub port: i64,
+    pub port: Port,
     pub host: Option<str> = .None,
     pub tls: Option<RouteBackendTls> = .None,
 }
@@ -1374,6 +1374,12 @@ pub enum CompiledToolingTaskCmds {
 @derive(Copy, Eq, Show)
 pub enum CompiledToolingTaskFlagsValueSensitive { Yes }
 
+pub enum CompiledToolingTaskFlagsValueDefault {
+    String { value: str },
+    Number { value: f64 },
+    Boolean { value: bool },
+}
+
 pub struct CompiledToolingTaskFlagsValuePrompt {
     pub message: str,
 }
@@ -1398,13 +1404,19 @@ pub struct CompiledToolingTaskFlagsValue {
     pub required: Option<bool> = .None,
     pub sensitive: Option<CompiledToolingTaskFlagsValueSensitive> = .None,
     pub description: Option<str> = .None,
-    pub r#default: Option<std.json.Value> = .None,
+    pub r#default: Option<CompiledToolingTaskFlagsValueDefault> = .None,
     pub prompt: Option<CompiledToolingTaskFlagsValuePrompt> = .None,
     pub deprecated: Option<DeprecationNotice> = .None,
 }
 
 @derive(Copy, Eq, Show)
 pub enum CompiledToolingTaskArgsValueSensitive { Yes }
+
+pub enum CompiledToolingTaskArgsValueDefault {
+    String { value: str },
+    Number { value: f64 },
+    Boolean { value: bool },
+}
 
 pub struct CompiledToolingTaskArgsValuePrompt {
     pub message: str,
@@ -1416,7 +1428,7 @@ pub struct CompiledToolingTaskArgsValue {
     pub sensitive: Option<CompiledToolingTaskArgsValueSensitive> = .None,
     pub description: Option<str> = .None,
     pub required: Option<bool> = .None,
-    pub r#default: Option<std.json.Value> = .None,
+    pub r#default: Option<CompiledToolingTaskArgsValueDefault> = .None,
     pub prompt: Option<CompiledToolingTaskArgsValuePrompt> = .None,
     pub deprecated: Option<DeprecationNotice> = .None,
 }
@@ -1459,11 +1471,6 @@ pub struct CompiledToolingTask {
     pub destructive: Option<bool> = .None,
     pub vars: Option<Map<str, CompiledToolingTaskVarsValue>> = .None,
     pub deprecated: Option<DeprecationNotice> = .None,
-}
-
-pub struct EffectiveToolingLauncherServicesValue {
-    pub service_type_id: str,
-    pub launchers: Option<Map<str, Vec<str>>> = .None,
 }
 
 @derive(Copy, Eq, Show)
@@ -1593,15 +1600,31 @@ pub struct EffectiveToolingProvenanceValue {
     pub service_type_id: Option<str> = .None,
 }
 
-pub struct EffectiveTooling {
-    pub version: Option<EffectiveToolingVersion> = .None,
+pub struct EffectiveToolingLauncherServicesValue {
+    pub service_type_id: str,
+    pub launchers: Option<Map<str, Vec<str>>> = .None,
+}
+
+pub struct EffectiveToolingCurrent {
+    pub version: EffectiveToolingVersion,
+    pub tasks: Map<str, CompiledToolingTask>,
+    pub internal_names: Vec<str>,
+    pub connection_clients: Map<str, str>,
+    pub provenance: Map<str, EffectiveToolingProvenanceValue>,
+    pub collisions: Option<Map<str, Vec<str>>> = .None,
+    pub launcher_services: Option<Map<str, EffectiveToolingLauncherServicesValue>> = .None,
+}
+
+pub struct EffectiveToolingRecorded {
     pub tasks: Map<str, CompiledToolingTask>,
     pub internal_names: Vec<str>,
     pub connection_clients: Option<Map<str, str>> = .None,
-    pub launcher_services: Option<Map<str, EffectiveToolingLauncherServicesValue>> = .None,
-    pub provenance: Option<Map<str, EffectiveToolingProvenanceValue>> = .None,
-    pub collisions: Option<Map<str, Vec<str>>> = .None,
     pub disabled_sources: Option<Map<str, str>> = .None,
+}
+
+priv enum EffectiveToolingWire {
+    Current { value: EffectiveToolingCurrent },
+    Recorded { value: EffectiveToolingRecorded },
 }
 
 pub enum InvocationSitePath {

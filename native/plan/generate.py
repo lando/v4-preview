@@ -7,42 +7,54 @@
 from __future__ import annotations
 
 import json
-import re
 import sys
 from pathlib import Path
-from wire_names import KINDS, NAMES, PAYLOADS, PRIMITIVES, TAGS, VARIANTS, camel, field_name
-from wire_schema import GenerationError, Schema, entries, limits, literal, schema, text, variant
+from wire_constraints import field_checks, item_checks
+from wire_names import NAMES, PAYLOADS, PRIMITIVES, TAGS, VARIANTS, camel, field_name
+from wire_schema import GenerationError, Schema, WireSchema, entries, limits, literal, schema, text, variant
+from wire_unions import literal_union, union_reader
 
 
 class Generator:
     """Project the wire schema into declarations and typed codecs."""
 
     def __init__(self, defs: Schema) -> None:
-        self.defs = defs
+        self.schema = WireSchema(defs)
         self.models: dict[str, str] = {}
         self.codecs: dict[str, str] = {}
+        self.named_shapes: dict[str, str] = {}
 
     def resolve(self, shape: Schema) -> tuple[Schema, str]:
-        if "$ref" not in shape and "type" not in shape and "allOf" in shape:
-            first, *_ = entries(shape["allOf"])
-            shape = schema(first)
+        shape = self.schema.normalize(shape)
         if "$ref" not in shape:
             return shape, ""
         name = text(shape["$ref"]).rsplit("/", 1)[-1]
-        return schema(self.defs[name]), re.sub(r"_\d+$", "", name)
+        return self.schema.definition(name)
+
+    def bind_name(self, name: str, shape: Schema) -> None:
+        signature = self.schema.signature(shape)
+        if self.named_shapes.setdefault(name, signature) != signature:
+            raise GenerationError(f"{name} is reused for different wire shapes")
 
     def project(self, shape: Schema, hint: str) -> str:
         shape, ref = self.resolve(shape)
         name = ref or NAMES.get(hint, hint)
-        if name in self.models and shape.get("type") != "array":
+        if name == "HealthcheckPlan":
+            self.record("HealthcheckWire", shape)
             return name
-        if "anyOf" in shape:
+        if "anyOf" in shape and "type" not in shape:
             members = [schema(m) for m in entries(shape["anyOf"])]
             if len(members) == 2 and members[1].get("type") == "null":
                 return f"Option<{self.project(members[0], name)}>"
-            self.union(name, members)
+            self.bind_name("ServicePlanUnion" if name == "ServicePlan" else name, shape)
+            if name not in self.models:
+                self.union(name, members)
         elif "enum" in shape:
-            self.literals(name, shape)
+            self.bind_name(name, shape)
+            if name not in self.models:
+                model, read, write = literal_union(name, shape)
+                self.models[name] = model
+                self.codec(name, read, write)
         else:
             match shape.get("type"):
                 case "object" if "properties" in shape:
@@ -55,7 +67,7 @@ class Generator:
                     return f"Vec<{item}>"
                 case "string" | "boolean" | "integer" | "number" as kind:
                     return PRIMITIVES[kind]
-                case None if shape.keys() <= {"description", "title", "x-lando-merge", "allOf"}:
+                case None if not shape:
                     return "std.json.Value"
                 case _:
                     raise GenerationError(f"{name}: unsupported shape {shape}")
@@ -69,27 +81,10 @@ class Generator:
             "}"
         )
 
-    def literals(self, name: str, shape: Schema) -> None:
-        values = entries(shape["enum"])
-        self.models[name] = f"@derive(Copy, Eq, Show)\npub enum {name} {{ {', '.join(map(variant, values))} }}"
-        match shape["type"]:
-            case "number":
-                typ, writer = "i64", "i64"
-            case "boolean":
-                typ, writer = "bool", "bool"
-            case "string":
-                typ, writer = "str", "str"
-            case _:
-                raise GenerationError(f"{name}: unsupported literal type")
-        read = "\n".join(f"            {literal(v)} => .{variant(v)}," for v in values)
-        write = "\n".join(f"            .{variant(v)} => w.{writer}({literal(v)})," for v in values)
-        fallback = "" if typ == "bool" and len(values) == 2 else (
-            f"\n            _ => fail error(.InvalidValue, {literal(' | '.join(map(str, values)))}),"
-        )
-        self.codec(name, f"        match Wire.read<{typ}>(n)? {{\n{read}{fallback}\n        }}",
-                   f"        match x {{\n{write}\n        }}")
-
     def record(self, name: str, shape: Schema, fixed: Schema | None = None) -> None:
+        self.bind_name(name, shape)
+        if name in self.models:
+            return
         fixed = fixed or {}
         props = schema(shape["properties"])
         required = entries(shape.get("required", []))
@@ -110,19 +105,27 @@ class Generator:
                 writes.append(f"        w.field_{typ}({k}, {literal(constant)})")
                 continue
             owner = "AppPlan" if name == "AppliedAppPlan" and key != "engineIdentity" else name
-            typ = "ResolvedAt" if key == "resolvedAt" else self.project(value, owner + camel(key))
+            resolved, reference = self.resolve(value)
+            bounds = limits(resolved)
+            if key == "resolvedAt":
+                typ = "ResolvedAt"
+            elif bounds == "min: .Some(1.0), max: .Some(65535.0)" or (name, key) == ("HealthcheckWire", "port"):
+                typ = "Port"
+                bounds = ""
+            elif (name, key) == ("RouteRef", "index"):
+                typ = "u64"
+            else:
+                typ = self.project(value, owner + camel(key))
             field = field_name(key)
             call = "read_key" if key in required else "optional_key"
             wire = "write_key" if key in required else "write_optional"
             fields.append(f"    pub {field}: {typ if key in required else f'Option<{typ}> = .None'},")
             reads.append(f"        let {field} = {call}<{typ}>(n, {k})?")
-            bounds = limits(self.resolve(value)[0])
             if bounds:
                 reads.append(f"        check_field_limits(n, {k}, Limits {{ {bounds} }})?")
-            if "items" in value:
-                item_bounds = limits(self.resolve(schema(value["items"]))[0])
-                if item_bounds:
-                    reads.append(f"        check_item_limits(n, {k}, Limits {{ {item_bounds} }})?")
+            reads.extend(field_checks(name, key, resolved, reference))
+            if "items" in resolved:
+                reads.extend(item_checks(key, self.resolve(schema(resolved["items"]))[0]))
             writes.append(f"        {wire}(mut w, {k}, x.{field})")
         if name == "ServicePlan":
             allowed_keys.extend(map(literal, ("connection", "nonSqlCreds", "sqlite")))
@@ -130,43 +133,77 @@ class Generator:
             reads.append("        let database = read_database(n)?")
             writes.append("        write_database(mut w, x.database)")
         keys = ", ".join(allowed_keys)
-        self.models[name] = f"pub struct {name} {{\n" + "\n".join(fields) + "\n}"
+        visibility = "priv" if name == "HealthcheckWire" else "pub"
+        self.models[name] = f"{visibility} struct {name} {{\n" + "\n".join(fields) + "\n}"
         members = ", ".join(f.split(":")[0].split()[-1] for f in fields)
         read = [f"        check_object(n, [{keys}])?", *reads, f"        {name} {{ {members} }}"]
         write = ["        w.begin_object()", *writes, "        w.end_object()"]
         self.codec(name, "\n".join(read), "\n".join(write))
         if name == "AppPlan":
-            self.plan_topology(fields[:-1])
+            self.plan_topology([field for field in fields if not field.startswith("    pub events:")])
 
     def union(self, name: str, members: list[Schema]) -> None:
         if name == "ServicePlan":
-            base, creds, sqlite = members
-            for branch, field in ((base, "connection"), (creds, "nonSqlCreds"), (sqlite, "sqlite")):
-                self.project(schema(schema(branch["properties"])[field]), camel(field))
             omitted = {"connection", "nonSqlCreds", "sqlite"}
-            self.record(name, {**base, "properties": {
-                k: v for k, v in schema(base["properties"]).items() if k not in omitted
-            }})
+            seen: set[str] = set()
+            for branch in members:
+                props = schema(branch["properties"])
+                live = [k for k in omitted if "not" not in schema(props[k])]
+                if len(live) != 1 or live[0] in seen:
+                    raise GenerationError("ServicePlan has an ambiguous database branch")
+                [field] = live
+                required = entries(branch["required"])
+                if (field in required) != (field != "connection"):
+                    raise GenerationError(f"ServicePlan changes requiredness of {field}")
+                seen.add(field)
+                self.project(schema(props[field]), camel(field))
+                common = {**branch, "properties": {k: v for k, v in props.items() if k not in omitted},
+                          "required": [k for k in required if k not in omitted]}
+                self.record_common_service(common)
+            if seen != omitted:
+                raise GenerationError("ServicePlan database branch is missing")
             return
         tag = TAGS.get(name, "")
-        parts = [self.union_member(name, member, tag, index) for index, member in enumerate(members)]
-        self.models[name] = f"pub enum {name} {{\n" + "\n".join(
+        parts = [self.union_member(name, member, tag) for member in members]
+        labels = {label for label, _, _ in parts}
+        if len(labels) != len(parts):
+            raise GenerationError(f"{name} has ambiguous union branches")
+        overrides = VARIANTS.get(name)
+        if overrides and labels != set(overrides.values()):
+            raise GenerationError(f"{name} is missing a known branch")
+        wire_name = "EffectiveToolingWire" if name == "EffectiveTooling" else name
+        visibility = "priv" if wire_name != name else "pub"
+        self.models[name] = f"{visibility} enum {wire_name} {{\n" + "\n".join(
             f"    {label} {{ value: {typ} }}," for label, typ, _ in parts
         ) + "\n}"
-        self.codec(name, self.union_reader(name, parts, tag), "\n".join([
+        self.codec(wire_name, union_reader(name, parts, tag), "\n".join([
             "        match x {",
             *(f"            .{label}(value) => Wire.write(value, mut w)," for label, _, _ in parts),
             "        }",
         ]))
 
-    def union_member(self, name: str, member: Schema, tag: str, index: int) -> tuple[str, str, Schema]:
+    def record_common_service(self, shape: Schema) -> None:
+        self.bind_name("ServicePlanFields", shape)
+        if "ServicePlan" not in self.models:
+            self.record("ServicePlan", shape)
+
+    def union_member(self, name: str, member: Schema, tag: str) -> tuple[str, str, Schema]:
         body, ref = self.resolve(member)
         kind = text(body["type"])
         props = schema(body.get("properties", {}))
         tags = entries(schema(props.get(tag, {})).get("enum", []))
         overrides = VARIANTS.get(name)
         if overrides:
-            label = overrides[index]
+            required = sorted(text(k) for k in entries(body.get("required", [])))
+            if tags:
+                key = ",".join(sorted(text(tag) for tag in tags))
+                if (name == "Artifact" and "specInline" in required) or (name == "EndpointPlan" and "socketPath" in required):
+                    key += ":specInline" if name == "Artifact" else ":socketPath"
+            else:
+                key = ("" if ref else ",".join(required)) if kind == "object" else kind
+            if key not in overrides:
+                raise GenerationError(f"{name} has an unrecognized branch: {key!r}")
+            label = overrides[key]
         elif ref:
             label = ref
         elif tags:
@@ -182,66 +219,10 @@ class Generator:
         else:
             typ = PAYLOADS.get(hint, hint)
             fixed = {key: values[0] for key in entries(body.get("required", []))
-                     if isinstance(key, str) and len(values := entries(schema(props[key]).get("enum", []))) == 1}
+                     if isinstance(key, str) and key not in {"version", "valueModel", "runtime"}
+                     and len(values := entries(schema(props[key]).get("enum", []))) == 1}
             self.record(typ, body, fixed)
         return label, typ, body
-
-    def union_reader(self, name: str, parts: list[tuple[str, str, Schema]], tag: str) -> str:
-        read: list[str] = []
-        objects: list[tuple[str, str, Schema]] = []
-        arrays = [p for p in parts if p[2]["type"] == "array"]
-        for label, typ, body in parts:
-            kind = text(body["type"])
-            if kind == "object":
-                objects.append((label, typ, body))
-            elif kind != "array" or len(arrays) == 1:
-                read.append(f"        if n.kind() is .{KINDS[kind]} {{ return .{label}(Wire.read<{typ}>(n)?) }}")
-        if len(arrays) > 1:
-            for label, typ, _ in arrays[:-1]:
-                read.append(f"        if (try Wire.read<{typ}>(n)) is .Ok(value) {{ return .{label}(value) }}")
-            label, typ, _ = arrays[-1]
-            read.append(f"        if n.is_array() {{ return .{label}(Wire.read<{typ}>(n)?) }}")
-        if objects:
-            read.append('        if !n.is_object() { fail error(.WrongType, "object") }')
-        if tag:
-            k = literal(tag)
-            if name == "ServiceDataTree":
-                read.append('        if n.get("owner").is_none() { return .RecordedPlannedUser(Wire.read<ServiceDataTreeRecordedPlannedUser>(n)?) }')
-            read.append(f"        let tag = read_key<str>(n, {k})?")
-            for label, typ, body in objects:
-                values = entries(schema(schema(body["properties"])[tag]).get("enum", []))
-                if not values:
-                    continue
-                condition = " || ".join(f"tag == {literal(v)}" for v in values)
-                if name == "Artifact" and label == "Build":
-                    condition += ' && n.get("specInline").is_none()'
-                if name == "EndpointPlan" and label == "Internal":
-                    condition += ' && optional_key<str>(n, "protocol")? != .Some("unix")'
-                read.append(f"        if {condition} {{ return .{label}(Wire.read<{typ}>(n)?) }}")
-            read.append(f'        fail at_key(error(.UnknownDiscriminator, "known {name} discriminator"), {k})')
-        elif len(objects) == 1:
-            label, typ, _ = objects[0]
-            read.append(f"        .{label}(Wire.read<{typ}>(n)?)")
-        elif objects:
-            self.select_shape(name, objects, read)
-        else:
-            read.append(f'        fail error(.WrongType, "{name}")')
-        return "\n".join(read)
-
-    def select_shape(self, name: str, objects: list[tuple[str, str, Schema]], read: list[str]) -> None:
-        if name == "ServiceDataVersionRecord":
-            a, b = objects
-            read.append(f'        if n.get("format").is_some() {{ return .{b[0]}(Wire.read<{b[1]}>(n)?) }}')
-            read.append(f"        .{a[0]}(Wire.read<{a[1]}>(n)?)")
-            return
-        for label, typ, body in sorted(objects, key=lambda p: -len(entries(p[2].get("required", [])))):
-            props = schema(body["properties"])
-            conditions = [f"n.get({literal(k)}).is_some()" for k in entries(body["required"])]
-            if name == "CompiledEventStep" and "defer" in entries(body["required"]):
-                mode = schema(props["defer"])["type"]
-                conditions.append(f'field_is(n, "defer", .{KINDS[text(mode)]})')
-            read.append(f"        if {' && '.join(conditions)} {{ return .{label}(Wire.read<{typ}>(n)?) }}")
-        read.append(f'        fail error(.InvalidValue, "valid {name} shape")')
 
     def plan_topology(self, fields: list[str]) -> None:
         names = [field.split(":")[0].split()[-1] for field in fields]
@@ -260,18 +241,33 @@ class Generator:
 
 
 def main() -> None:
+    check = sys.argv[1:] == ["--check"]
+    if sys.argv[1:] and not check:
+        raise GenerationError("Only --check is supported")
     root = schema(json.load(sys.stdin))
+    out = Path(__file__).resolve().parent
+    with (out / "reviewed-filters.json").open(encoding="utf-8") as source:
+        reviewed = schema(json.load(source))
+    filters = {text(value) for value in entries(root["x-native-filters"])}
+    if filters != reviewed.keys():
+        raise GenerationError(
+            f"SDK filter review required; added: {sorted(filters - reviewed.keys())}; removed: {sorted(reviewed.keys() - filters)}"
+        )
     gen = Generator(schema(root["$defs"]))
     for name, value in schema(root["properties"]).items():
         gen.project(schema(value), name)
-    out = Path(__file__).resolve().parent
     for dest, definitions in (("types.blood", gen.models), ("wire.blood", gen.codecs)):
-        (out / dest).write_text(
+        source = (
             "// Generated by generate.py from the ordered SDK JSON Schema.\n"
             "// allow: SIZE_OK - generated wire declarations.\n"
-            "namespace plan\n\n" + "\n\n".join(definitions.values()) + "\n",
-            encoding="utf-8",
+            "namespace plan\n\n" + "\n\n".join(definitions.values()) + "\n"
         )
+        path = out / dest
+        if check:
+            if path.read_text(encoding="utf-8") != source:
+                raise GenerationError(f"{path.name} is stale; run bun native/plan/check-generated.ts --write")
+        else:
+            path.write_text(source, encoding="utf-8")
 
 
 if __name__ == "__main__":
