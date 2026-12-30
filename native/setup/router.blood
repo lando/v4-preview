@@ -253,3 +253,9 @@ pub fn router_outcome(offer: Option<RouterOffer>, approval: Option<ApprovedRoute
     let outcome = if approval.is_some() { "applied" } else { "declined" }
     .Some("{\"id\":\"${HELPER_ID}\",\"outcome\":\"$outcome\"}")
 }
+
+pub fn router_declined_notice(offer: Option<RouterOffer>, approval: Option<ApprovedRouterOffer>) -> Option<str> {
+    if approval.is_none() && offer is .Some(helper) && helper.proposal.consent() is .InteractiveOnly {
+        .Some(socket_proxy.Failure.LegacyUnit.message())
+    } else { .None }
+}

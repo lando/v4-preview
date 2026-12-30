@@ -1,5 +1,7 @@
 namespace lando
 
+enum SetupTargetPlan { Managed(setup.SetupPlan), Docker(setup.DockerSetupPlan) }
+
 fn setup_failure(inv: Invocation, error: setup.Failure, status: u8) -> support.Response {
     let doc = ui.Envelope { command: "meta:setup", outcome: .Failure(ui.CommandFailure {
         error: ui.TaggedError { tag: error.tag(), message: error.message(), remediation: error.remediation() },
@@ -63,9 +65,17 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
         skip_shell_integration: input.values("skip-shell-integration") == ["true"],
     }
     let skip_shell = options.skip_shell_integration || input.values("no-interactive") == ["true"]
-    let plan = match setup.plan_setup(paths, options) {
-        .Ok(plan) => plan,
-        .Err(error) => return setup_failure(inv, error, 2),
+    let plan: SetupTargetPlan = if provider_id == "docker" {
+        let persist = source == "flag" && !(sources.setting(["defaultProvider"]) is .Known { value: .Str("docker"), .. })
+        match setup.plan_docker_setup(paths, options, persist) {
+            .Ok(value) => .Docker(value),
+            .Err(error) => return setup_failure(inv, error, 1),
+        }
+    } else {
+        match setup.plan_setup(paths, options) {
+            .Ok(value) => .Managed(value),
+            .Err(error) => return setup_failure(inv, error, 2),
+        }
     }
     let interaction = setup.RouterInteraction { yes: input.values("yes") == ["true"],
         terminal: input.values("no-interactive") != ["true"] &&
@@ -76,7 +86,7 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
             .Err(error) => return setup_failure(inv, error, 1),
         }
     }
-    let offer: Option<setup.RouterOffer> = if options.skip_proxy { .None } else {
+    let offer: Option<setup.RouterOffer> = if options.skip_proxy || plan is .Docker(_) { .None } else {
         let router = if sources.setting(["router"]) is .Known { value, .. } { value } else { state.Json.Null }
         match setup.plan_router(paths, router) {
             .Ok(value) => value,
@@ -100,8 +110,8 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
             let credentials = setup.host_elevation(interaction)
             ("Host changes setup would make:\n${std.text.join(lines, "\n")}\n${credentials.text()}", credentials.json())
         }
-        let payload = "{\"dryRun\":true,\"providerId\":\"lando\",\"selectionSource\":${std.json.encode(source)},\"elevation\":$elevation,\"changes\":$changes,\"notices\":[\"The network trust probe was skipped.\"]}"
-        let text = "lando setup --dry-run: provider lando ($source). Nothing was changed.\n$summary\nThe network trust probe was skipped."
+        let payload = "{\"dryRun\":true,\"providerId\":${std.json.encode(provider_id)},\"selectionSource\":${std.json.encode(source)},\"elevation\":$elevation,\"changes\":$changes,\"notices\":[\"The network trust probe was skipped.\"]}"
+        let text = "lando setup --dry-run: provider $provider_id ($source). Nothing was changed.\n$summary\nThe network trust probe was skipped."
         return setup_result(inv, text, payload, [])
     }
     let trust_approval: Option<setup.ApprovedTrustOffer> = if trust_offer is .Some(trust) {
@@ -123,7 +133,11 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
             .Err(error) => return setup_failure(inv, error, 1),
         }
     } else { "" }
-    let runtime = match setup.apply_setup(setup.approve_setup(plan)) {
+    let applied = match plan {
+        .Managed(value) => setup.apply_setup(setup.approve_setup(value)),
+        .Docker(value) => setup.apply_docker_setup(value),
+    }
+    let runtime = match applied {
         .Ok(value) => value,
         .Err(.UnportedSetup { features }) => return setup_failure(inv, .UnportedSetup { features: features.clone() }, 2),
         .Err(error) => return setup_failure(inv, error, 1),
@@ -140,6 +154,10 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
         }
     }
     let warnings = Vec.new<ui.CommandWarning>()
+    if setup.router_declined_notice(offer, approved) is .Some(message) {
+        warnings.push(ui.CommandWarning { code: "LANDO_LEGACY_PORT_HELPER", message: message.clone(),
+            remediation: .Some("Run `lando setup` interactively to review the takeover."), context: .None })
+    }
     if profile is .Some(target) {
         match setup.install_shell_profile(target, body, paths.roots.user_data_root) {
             .Ok(result) => {
@@ -155,8 +173,8 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
     let host_changes = Vec.new<str>()
     if setup.trust_outcome(trust_offer, trust_result) is .Some(row) { host_changes.push(row.clone()) }
     if setup.router_outcome(offer, approved) is .Some(row) { host_changes.push(row.clone()) }
-    let payload = "{\"dryRun\":false,\"providerId\":\"lando\",\"installDir\":${std.json.encode(install_dir)},\"fileSyncStatus\":\"satisfied\",\"caInheritConfigured\":false,\"hostChanges\":[${std.text.join(host_changes, ",")}]}"
-    let text = "setup complete: Lando runtime (lando)\nfile-sync: already satisfied (ordinary bind mounts)\nLANDO_INSTALL_DIR=${std.json.encode(install_dir)}"
+    let payload = "{\"dryRun\":false,\"providerId\":${std.json.encode(provider_id)},\"installDir\":${std.json.encode(install_dir)},\"fileSyncStatus\":\"satisfied\",\"caInheritConfigured\":false,\"hostChanges\":[${std.text.join(host_changes, ",")}]}"
+    let text = "setup complete: Lando runtime ($provider_id)\nfile-sync: already satisfied (ordinary bind mounts)\nLANDO_INSTALL_DIR=${std.json.encode(install_dir)}"
     setup_result(inv, text, payload, warnings)
 }
 

@@ -124,10 +124,22 @@ write never elevates. The SSH-agent sidecar is a separate, unavailable step.
 bytes and modes with the reference profile writer without starting its SSH
 sidecar. Run it after building `lando` and `dist/setupcaller`.
 
+Setup records the path and digest of an installed or current shellenv block
+when there is an existing install record. It does not create a record for an
+executable it did not install.
+
+## Existing Docker engines
+
+`lando setup --provider=docker` can verify an existing Linux Docker engine
+through a local Unix socket and record Docker as the default provider. It
+does not install or launch a Docker daemon or a managed Podman runtime.
+Use the reference CLI to switch a data root that already has global services.
+`bash setup/test-docker.sh` exercises setup without a real Docker daemon.
+
 ## Not ported yet
 
 - Managed nftables (`nft`) provisioning for netavark network creation. Setup
   requires an existing executable on `PATH` before it applies the runtime plan.
 - Browser-specific trust stores, router port-acquisition records, and the SSH
-  agent sidecar. The profile writer does not yet update installed-binary receipts.
+  agent sidecar.
 - macOS and Windows managed runtimes; WSL targets are refused before mutation.

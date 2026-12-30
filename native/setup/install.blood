@@ -328,7 +328,8 @@ fn write_readiness(paths: state.Paths, result: SetupReadiness) -> Result<(), Fai
     let doc = std.json.Writer.new()
     doc.begin_object()
     doc.field_str("status", status)
-    doc.field_str("providerId", "lando")
+    let provider = if result is .Ready { runtime, .. } { runtime.provider.clone() } else { "lando" }
+    doc.field_str("providerId", provider)
     doc.field_str("updatedAt", iso_utc_now())
     doc.key("steps")
     doc.begin_array()
@@ -336,7 +337,7 @@ fn write_readiness(paths: state.Paths, result: SetupReadiness) -> Result<(), Fai
         .Applying => {},
         .Failed => readiness_step(mut doc, "provider", ("failed", "Managed runtime setup did not finish. Rerun `lando setup` to resume.")),
         .Ready { skip_shell, skip_proxy, skip_ca, .. } => {
-            readiness_step(mut doc, "provider", ("satisfied", "Provider lando setup completed."))
+            readiness_step(mut doc, "provider", ("satisfied", "Provider $provider setup completed."))
             if skip_ca { readiness_step(mut doc, "ca", ("skipped", "Certificate authority trust installation skipped by --skip-install-ca.")) }
             else { readiness_step(mut doc, "ca", ("unavailable", "System trust setup has not been recorded.")) }
             if skip_proxy { readiness_step(mut doc, "proxy", ("skipped", "Router setup skipped by --skip-proxy.")) }
@@ -347,7 +348,7 @@ fn write_readiness(paths: state.Paths, result: SetupReadiness) -> Result<(), Fai
         },
     }
     doc.end_array()
-    if result is .Ready { runtime, .. } {
+    if result is .Ready { runtime, .. } && runtime.pid.is_some() {
         doc.key("runtimeService")
         doc.begin_object()
         doc.field_bool("running", true)
