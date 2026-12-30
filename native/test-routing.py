@@ -17,9 +17,6 @@ with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
     for package in ["cli", "engineapi", "support", "ui", "sdk", "discovery", "state", "setup", "config", "templates", "ops", "plan", "planner"]:
         shutil.copytree(ROOT / package, workspace / package,
                         ignore=shutil.ignore_patterns(".local", "dist", "__pycache__"))
-    (workspace / "platform").mkdir()
-    for source in (ROOT / "platform").glob("*.blood"):
-        shutil.copyfile(source, workspace / "platform" / source.name)
 
     for member in ("lib", "selection", "identity", "doctorread", "unix", "windows"):
         shutil.copytree(ROOT / "provider" / member, workspace / "provider" / member)

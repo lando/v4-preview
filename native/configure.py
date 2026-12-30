@@ -208,7 +208,20 @@ def write_handlers():
         print("fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs { EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty } {", file=out)
         for command_id, call in rows:
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
-        print("    .None\n}", file=out)
+        print("    .None\n}\n", file=out)
+        print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, InstalledRegistry, SdkEvaluator, discovery.Startup, discovery.StaticCacheWriter, std.sys.Env, std.sys.Fs, std.sys.Tty } {
+    if describe_bundled_create(inv) is .Some(response) { return .Some(response) }
+    if canonical(inv.command) == "app:cache:refresh" && inv.format == "json" && inv.rest.is_empty() {
+        return .Some(finish(inv, static_cache_refresh()))
+    }
+    if destroy_preview_args(inv) { return .Some(destroy_preview()) }
+    if app_info_args(inv) is .Some(services) { return .Some(app_info(services)) }
+    if doctor_invocation(inv) { return .Some(doctor_request(inv) ?? unsupported(inv)) }
+    if start_preview_invocation(inv) is .Some(request) { return .Some(start_preview(request)) }
+    if canonical(inv.command) == "meta:plugin:inspect" { return plugin_inspect(inv) }
+    if canonical(inv.command) == "meta:plugin:run" { return plugin_run(inv) }
+    .None
+}""", file=out)
 
 
 def write_routes(owners):
@@ -228,7 +241,7 @@ def write_routes(owners):
         taken = sorted((occupied | routes.keys()) - {""})
         print("fn occupied_commands() -> str { " + literal(" ".join(taken)) + " }", file=out)
         print("fn compiled_commands() -> str { " + literal(" ".join(sorted(plugin_ids))) + " }", file=out)
-        print("fn route(id: str, args: Vec<str>) -> Option<support.Response> needs { std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } {", file=out)
+        print("fn route(id: str, args: Vec<str>) -> Option<support.Response> {", file=out)
         for token, package in routes.items():
             print(f'    if id == "{token}" {{ return .Some({package}.run(args)) }}', file=out)
         print('    .None\n}', file=out)

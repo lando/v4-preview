@@ -3,7 +3,7 @@ Package {
     caps: [.Fs, .Env, .Net, .Clock, .Random, .Process, .Stdio]
     deps: [
         Dep { name: "plan", caps: [] }
-        Dep { name: "state", caps: [.Fs, .Env, .Clock] }
+        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
         Dep { name: "landofile", caps: [.Fs, .Env, .Stdio] }
         Dep { name: "planner", caps: [] }
         Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random] }

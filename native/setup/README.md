@@ -7,7 +7,9 @@ private runtime directory preparation, delegated `systemd-run --user --scope`
 launch, pid/launch/setup state, readiness, `--dry-run` with exact host changes
 and elevation, refusal without consent, and `poweroff`.
 
-Commands: `meta:setup` (`setup`) and `apps:poweroff` (`poweroff`).
+This package is a development entry point only right now; `meta:setup` and
+`apps:poweroff` are NOT routed in the shipped CLI until the runtime proof and
+candidate extraction work below are finished.
 
 What is not ported yet:
 

@@ -744,6 +744,84 @@ pub fn paths_for(roots: Roots, host: Host) -> Paths {
     paths
 }
 
+fn keep_fields(value: Json, allowed: Vec<str>) -> Json {
+    let fields = Vec.new<Field>()
+    if value is Json.Obj(members) {
+        for member in members {
+            if allowed.contains(member.key.clone()) { fields.push(member.clone()) }
+        }
+    }
+    Json.Obj(fields)
+}
+
+fn with_default(value: Json, key: str, fallback: Json) -> Json {
+    if value.get(key.clone()).is_some() { return value.clone() }
+    value.clone().put_path([key.clone()].to_vec(), fallback)
+}
+
+fn resolve_router(value: Json) -> Json {
+    let kept = keep_fields(value, ["enabled", "httpPort", "httpsPort", "httpFallbacks",
+        "httpsFallbacks", "defaultDomain", "bindAddress", "portHelper"])
+    let kept = with_default(kept, "defaultDomain", Json.Str("lndo.site"))
+    with_default(kept, "portHelper", Json.Bool(true))
+}
+
+fn resolve_tls_ca(value: Json) -> Json {
+    let kept = keep_fields(value, ["trustHost", "certs"])
+    let kept = with_default(kept, "trustHost", Json.Bool(true))
+    with_default(kept, "certs", Json.List(Vec.new<Json>()))
+}
+
+fn resolve_proxy(value: Json) -> Json {
+    let kept = keep_fields(value, ["http", "https", "noProxy"])
+    with_default(kept, "noProxy", Json.List(Vec.new<Json>()))
+}
+
+/// Resolve the installation view: schema defaults and unknown-key removal.
+pub fn resolve_installation_view(tree: Json) -> Json {
+    let fields = Vec.new<Field>()
+    let source = tree.clone()
+    if source is Json.Obj(members) {
+        for member in members {
+            let key = member.key.clone()
+            let value = member.value.clone()
+            if key == "telemetry" && is_object(value.clone()) {
+                let kept = keep_fields(value, ["enabled"].to_vec())
+                fields.push(Field { key, value: with_default(kept, "enabled", Json.Bool(true)) })
+            } else if key == "landofileLoad" && is_object(value.clone()) {
+                let kept = keep_fields(value, ["allowOutsideRoot"].to_vec())
+                fields.push(Field { key, value: with_default(kept, "allowOutsideRoot", Json.Bool(false)) })
+            } else if key == "router" && is_object(value.clone()) {
+                fields.push(Field { key, value: resolve_router(value) })
+            } else if key == "tls" && is_object(value.clone()) {
+                let kept = Vec.new<Field>()
+                if value.get("ca") is .Some(ca) && is_object(ca.clone()) {
+                    kept.push(Field { key: "ca", value: resolve_tls_ca(ca) })
+                }
+                fields.push(Field { key, value: Json.Obj(kept) })
+            } else if key == "outboundProxy" && is_object(value.clone()) {
+                fields.push(Field { key, value: resolve_proxy(value) })
+            } else if key == "outboundRedirects" && is_object(value.clone()) {
+                let kept = keep_fields(value, ["allowPrivateHosts"].to_vec())
+                fields.push(Field { key, value: with_default(kept, "allowPrivateHosts", Json.List(Vec.new<Json>())) })
+            } else if key == "serviceDefaults" && is_object(value.clone()) {
+                let kept = keep_fields(value, ["environment", "labels", "tls", "outboundProxy"].to_vec())
+                fields.push(Field { key, value: kept })
+            } else if ["sources", "debugger", "sshAgent", "gpgAgent", "defaultSecretStore",
+                "userDataRoot", "userConfRoot", "userCacheRoot", "systemPluginRoot",
+                "disablePlugins", "defaultProvider", "defaultRouter", "defaultFileSyncEngine",
+                "defaultRenderer", "logLevel", "color", "registryMirrors", "scanner", "mcp",
+                "hostProxy", "agentEnv", "notify", "commandAliases", "hostEvents", "tracing"
+            ].to_vec().contains(key.clone()) {
+                fields.push(Field { key, value })
+            }
+        }
+    }
+    let resolved = Json.Obj(fields)
+    let resolved = with_default(resolved, "telemetry", Json.Obj([Field { key: "enabled", value: Json.Bool(true) }].to_vec()))
+    with_default(resolved, "landofileLoad", Json.Obj([Field { key: "allowOutsideRoot", value: Json.Bool(false) }].to_vec()))
+}
+
 test "orders defaults, main file, lexical yml drop-ins, env and host" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/root/config.d")?
@@ -857,4 +935,21 @@ test "derived paths come from the roots and the resolved platform" {
     assert paths.provider_socket_path == "/d/runtime/run/podman.sock"
     assert paths.logs_dir == "/k/logs"
     assert paths.system_plugins_dir == "/s/plugins"
+}
+
+test "resolved installation view adds schema defaults and drops unknown keys" {
+    provide { std.sys.MemFs } {
+    let entries = Vec.new<(str, str)>()
+    entries.push(("LANDO_CONFIG__router__httpPort", "8080"))
+    entries.push(("LANDO_CONFIG__TELEMETRY__ENABLED", "false"))
+    entries.push(("LANDO_CONFIG__NOPE", "1"))
+    let sources = read_sources(.Linux, Env.from(entries), RootOverrides {}, true, true)
+    let view = resolve_installation_view(sources.tree.clone())
+    assert view.get_path(["router", "defaultDomain"].to_vec()) == .Some(Json.Str("lndo.site"))
+    assert view.get_path(["router", "portHelper"].to_vec()) == .Some(Json.Bool(true))
+    assert view.get_path(["router", "httpport"].to_vec()).is_none()
+    assert view.get_path(["telemetry", "enabled"].to_vec()) == .Some(Json.Bool(false))
+    assert view.get_path(["landofileLoad", "allowOutsideRoot"].to_vec()) == .Some(Json.Bool(false))
+    assert view.get("nope").is_none()
+    }
 }

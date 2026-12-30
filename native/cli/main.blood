@@ -116,11 +116,12 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     if args == ["__internal:sdk-worker-v1"] {
         return provide { SdkEvaluator } { SdkEvaluator.worker().to_u8() }
     }
-    let scoped: Option<support.Response> = provide { EnvironmentNames, ConfigEditFiles } { scoped_config(args) }
-    if scoped is .Some(response) {
-        let terminal = ui.committer()
-        let channel: ui.Channel = if response.stderr { .Stderr } else { .Stdout }
-        return terminal.commit([ui.line(channel, response.text)], response.status)
+    if !args.is_empty() && args[0] == "__internal:complete" {
+        let installed = provide { EnvironmentNames, InstalledRegistry } { installed_first_word(args) }
+        if installed is .Some(reply) {
+            return if (try std.sys.Stdio.write_out(reply)).is_ok() { 0 } else { 1 }
+        }
+        return provide { CompletionSymbols, CompletionHost } { discovery.invocation_completion(args, version()) }
     }
     let bundled_create = templates.owned_bundled_create(args)
     let bundled_init = bundled_init_request(args)
@@ -137,46 +138,21 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
         let terminal = ui.committer()
         return terminal.commit([ui.line(.Stdout, reply.text)], reply.status)
     }
-    if !args.is_empty() && args[0] == "__internal:complete" {
-        let installed = provide { EnvironmentNames, InstalledRegistry } { installed_first_word(args) }
-        if installed is .Some(reply) {
-            return if (try std.sys.Stdio.write_out(reply)).is_ok() { 0 } else { 1 }
-        }
-        return provide { CompletionSymbols, CompletionHost } { discovery.invocation_completion(args, version()) }
-    }
     let host = ui.host()
     let inv = parse(args, host)
+    let scoped: Option<support.Response> = provide { EnvironmentNames, ConfigEditFiles } { scoped_config(inv) }
+    if scoped is .Some(response) {
+        let terminal = ui.committer()
+        let channel: ui.Channel = if response.stderr { .Stderr } else { .Stdout }
+        return terminal.commit([ui.line(channel, response.text)], response.status)
+    }
     let installed: Option<support.Response> = provide { EnvironmentNames, InstalledRegistry } {
         if inv.command == "help" && inv.rest == ["--all"] && inv.format == "text" && inv.error.is_empty() {
             installed_catalog(inv, host)
         } else { Option.None }
     }
     let declared = provide { EnvironmentNames, InstalledRegistry } { installed_declaration_help(args, host) }
-    let described = describe_bundled_create(inv)
-    let special: Option<support.Response> = if described.is_some() { described }
-    else if canonical(inv.command) == "app:cache:refresh" && inv.format == "json" && inv.rest.is_empty() {
-        .Some(finish(inv, provide { CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost } {
-            static_cache_refresh()
-        }))
-    } else if destroy_preview_args(inv) {
-        .Some(provide { CompletionSymbols } { destroy_preview() })
-    } else if doctor_invocation(inv) {
-        .Some(provide { EnvironmentNames, DoctorHost, provider.Transport } {
-            doctor_request(inv) ?? unsupported(inv)
-        })
-    } else if start_preview_invocation(inv) is .Some(request) {
-        .Some(provide { EnvironmentNames, CompletionSymbols, StartStateSymbols } { start_preview(request) })
-    } else if canonical(inv.command) == "meta:plugin:inspect" && inv.format == "json" && !inv.rest.is_empty() && inv.rest.len() <= 2 {
-        let input: Option<str> = if inv.rest.len() == 2 { .Some(inv.rest[1].clone()) } else { .None }
-        .Some(provide { EnvironmentNames, InstalledRegistry, SdkEvaluator } {
-            inspect_installed_cli(inv.rest[0], input)
-        })
-    } else if canonical(inv.command) == "meta:plugin:run" && inv.format == "json" && inv.rest.len() >= 2 && inv.rest.len() <= 3 {
-        let input: Option<str> = if inv.rest.len() == 3 { .Some(inv.rest[2].clone()) } else { .None }
-        .Some(provide { EnvironmentNames, InstalledRegistry, SdkEvaluator } {
-            run_installed_cli(inv.rest[0], inv.rest[1], input)
-        })
-    } else { .None }
+    let special = provide { EnvironmentNames, CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost, DoctorHost, StartStateSymbols, provider.Transport, InstalledRegistry, SdkEvaluator } { run_special(inv) }
     let response = special ?? installed ?? declared ?? provide { EnvironmentNames, RawObservation, WorktreeGit, helper_payload.EmbeddedPayload } {
         dispatch(args, host, .None)
     }

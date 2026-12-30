@@ -49,8 +49,9 @@ priv fn ensure_name(mut doc: config.Document, id: u64, folder: str) -> u64 {
 
 priv fn mapped(err: config.Diagnostic) -> Error { Error.from_config(err) }
 
-priv fn parsed_root(mut doc: config.Document, file: str, layer: str, content: str) -> u64 fails { Error } {
-    try { config.parse(mut doc, file, layer, content)? } catch {
+priv fn parsed_root(mut doc: config.Document, file: str, layer: str, content: str, env: Scope) -> u64 fails { Error } {
+    let rendered = render_landofile(file, content, env)?
+    try { config.parse(mut doc, file, layer, rendered)? } catch {
         config.Diagnostic { tag, file, layer, line, column, path, message, remediation } =>
             fail mapped(config.Diagnostic { tag, file, layer, line, column, path, message, remediation }),
     }
@@ -93,8 +94,13 @@ priv fn resolve_include(file: str, source: str) -> str {
 priv fn read_include(path: str) -> str needs { std.sys.Fs } fails { Error } {
     try { std.sys.Fs.read_text(path)? } catch {
         std.Malformed { .. } => fail Error.syntax(path, "Invalid encoding.", "Use UTF-8."),
-        std.sys.IoError { .. } => fail Error.syntax(path, "Could not read include $path.",
-            "Check that the include path exists and is readable."),
+        std.sys.IoError { .. } => fail Error {
+            tag: "LandofileIncludeError",
+            message: "Could not read include $path.",
+            remediation: "Check that the include path exists and is readable.",
+            path: "includes",
+            file: path.clone(),
+        },
     }
 }
 
@@ -179,9 +185,35 @@ priv fn check_variants(doc: config.Document, id: u64, file: str) fails { Error }
     }
 }
 
-priv fn compose_source(mut doc: config.Document, root: u64, file: str, layer: str, env: Scope, depth: u64) -> u64 needs { std.sys.Fs } fails { Error } {
+priv fn has_portforward(doc: config.Document, id: u64) -> bool {
+    let node = doc.nodes[id]
+    if node.kind == .Object {
+        if node.keys.contains("portforward") { return true }
+        for child in node.children { if has_portforward(doc, child) { return true } }
+    } else if node.kind == .Array {
+        for child in node.children { if has_portforward(doc, child) { return true } }
+    }
+    false
+}
+
+priv fn lando3_layer(doc: config.Document, root: u64) -> bool {
+    if doc.get(root, "recipe") is .Some(id) {
+        if doc.nodes[id].kind == .String { return true }
+    }
+    has_portforward(doc, root)
+}
+
+priv fn compose_source(mut doc: config.Document, root: u64, file: str, layer: str, env: Scope, depth: u64, mut issues: Vec<Error>) -> u64 needs { std.sys.Fs } fails { Error } {
     if depth > 32 {
         fail Error.unsupported(file, "includes", "Landofile includes exceed the maximum depth of 32.")
+    }
+    if lando3_layer(doc, root) {
+        fail Error {
+            tag: "Lando3LandofileDetected",
+            message: "$file is written for Lando 3. Convert it before using this app with Lando 4.",
+            remediation: "Run `lando app:config:translate --from lando3 --write`. Leave out --write to preview the result first.",
+            file: file.clone(),
+        }
     }
     let includes = doc.get(root, "includes")
     let variants = doc.get(root, "variants")
@@ -203,9 +235,27 @@ priv fn compose_source(mut doc: config.Document, root: u64, file: str, layer: st
             }
             if remote_source(source) { fail Error.remote_include(file, source) }
             let path = resolve_include(file, source)
-            let content = read_include(path)?
-            let parsed = parsed_root(mut doc, path, layer, content)?
-            let fragment = compose_source(mut doc, parsed, path, layer, env, depth + 1)?
+            let missing = false
+            let loaded = try { read_include(path)? } catch {
+                Error { tag, message, remediation, path: err_path, file: err_file, layer: err_layer, line, column, expression } => {
+                    issues.push(Error {
+                        tag: tag.clone(),
+                        message: message.clone(),
+                        remediation: remediation.clone(),
+                        path: err_path.clone(),
+                        file: err_file.clone(),
+                        layer: err_layer.clone(),
+                        line,
+                        column,
+                        expression: expression.clone(),
+                    })
+                    missing = true
+                    ""
+                },
+            }
+            if missing { continue }
+            let parsed = parsed_root(mut doc, path, layer, loaded, env)?
+            let fragment = compose_source(mut doc, parsed, path, layer, env, depth + 1, mut issues)?
             out = if started { merged(mut doc, out, fragment)? } else { fragment }
             started = true
         }
@@ -215,6 +265,28 @@ priv fn compose_source(mut doc: config.Document, root: u64, file: str, layer: st
     scope.env = env.env.clone()
     if variants is .Some(id) { return apply_variants(mut doc, out, id, scope, file)? }
     out
+}
+
+priv fn check_derived(doc: config.Document, root: u64, mut issues: Vec<Error>) {
+    let .Some(services) = doc.get(root, "services") else { return }
+    let group = doc.nodes[services]
+    for i in 0..group.keys.len() {
+        let .Some(from_id) = doc.get(group.children[i], "from") else { continue }
+        let parent = doc.nodes[from_id].text.clone()
+        if parent.is_empty() { continue }
+        if doc.get(services, parent).is_some() { continue }
+        let node = doc.nodes[from_id]
+        issues.push(Error {
+            tag: "LandofileValidationError",
+            message: "The parent service does not exist.",
+            remediation: "Set from to the name of an ordinary service in this app.",
+            path: "services.${group.keys[i]}.from",
+            file: node.file.clone(),
+            layer: node.layer.clone(),
+            line: node.line,
+            column: node.column,
+        })
+    }
 }
 
 priv fn layer_digest(content: str) -> str {
@@ -238,6 +310,10 @@ priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, fil
         return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps, issues }
     }
     let ordered = config.order_fields(mut doc, decoded ?? named)
+    check_derived(doc, ordered, mut issues)
+    if issues.len() > 0 {
+        return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps, issues }
+    }
     let origins = Origins {}
     collect_origins(doc, ordered, [], mut origins)
     Document {
@@ -256,18 +332,20 @@ priv fn require_clean(move doc: Document) -> Document fails { Error } {
     doc
 }
 
-pub fn compile_yaml(file: str, content: str, folder: str, env: Scope) -> Document needs { std.sys.Fs } fails { Error } {
+priv fn compile_yaml(file: str, content: str, folder: str, env: Scope) -> Document needs { std.sys.Fs } fails { Error } {
     if file.ends_with(".ts") { fail Error.typescript(file) }
     let doc = config.document()
-    let parsed = parsed_root(mut doc, file, "canonical", content)?
-    let composed = compose_source(mut doc, parsed, file, "canonical", env, 0)?
+    let parsed = parsed_root(mut doc, file, "canonical", content, env)?
+    let issues: Vec<Error> = []
+    let composed = compose_source(mut doc, parsed, file, "canonical", env, 0, mut issues)?
+    if issues.len() > 0 { fail issues[0].clone() }
     let digest = layer_digest(content)
     require_clean(move finish(mut doc, composed, env, folder, file,
         move [AuthoredSource { file: file.clone(), layer: .Canonical, digest: digest.clone() }],
         move [.LocalFile { path: file.clone(), digest }])?)?
 }
 
-pub fn compile_layers(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str, env: Scope) -> Document needs { std.sys.Fs } fails { Error } {
+priv fn compile_layers(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str, env: Scope) -> Document needs { std.sys.Fs } fails { Error } {
     let doc = config.document()
     let current = 0u64
     let started = false
@@ -275,8 +353,10 @@ pub fn compile_layers(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, fol
     let deps: Vec<Dependency> = []
     for i in 0..contents.len() {
         if files[i].ends_with(".ts") { fail Error.typescript(files[i]) }
-        let parsed = parsed_root(mut doc, files[i], layers[i], contents[i])?
-        let overlay = compose_source(mut doc, parsed, files[i], layers[i], env, 0)?
+        let parsed = parsed_root(mut doc, files[i], layers[i], contents[i], env)?
+        let issues: Vec<Error> = []
+        let overlay = compose_source(mut doc, parsed, files[i], layers[i], env, 0, mut issues)?
+        if issues.len() > 0 { fail issues[0].clone() }
         let digest = layer_digest(contents[i])
         sources.push(AuthoredSource { file: files[i].clone(), layer: Layer.from_name(layers[i]), digest: digest.clone() })
         deps.push(.LocalFile { path: files[i].clone(), digest })
@@ -304,9 +384,11 @@ pub fn compile_contents(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, f
     let names: Vec<str> = []
     let sources: Vec<AuthoredSource> = []
     let deps: Vec<Dependency> = []
+    for i in 0..contents.len() { scan_env_text(contents[i], mut names) }
+    let env = env_from_names(names.clone())
     for i in 0..contents.len() {
         if files[i].ends_with(".ts") { fail Error.typescript(files[i]) }
-        let parsed = parsed_root(mut doc, files[i], layers[i], contents[i])?
+        let parsed = parsed_root(mut doc, files[i], layers[i], contents[i], env)?
         collect_env_node(doc, parsed, mut names)?
         roots.push(parsed)
         let digest = layer_digest(contents[i])
@@ -314,11 +396,12 @@ pub fn compile_contents(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, f
         deps.push(.LocalFile { path: files[i].clone(), digest })
     }
     for name in names { deps.push(.HostEnvironment { name: name.clone() }) }
-    let env = env_from_names(names)
+    env = env_from_names(names.clone())
     let current = 0u64
     let started = false
+    let issues: Vec<Error> = []
     for i in 0..roots.len() {
-        let overlay = compose_source(mut doc, roots[i], files[i], layers[i], env, 0)?
+        let overlay = compose_source(mut doc, roots[i], files[i], layers[i], env, 0, mut issues)?
         current = if started { merged(mut doc, current, overlay)? } else { overlay }
         started = true
     }
@@ -326,5 +409,8 @@ pub fn compile_contents(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, f
         fail Error.syntax(folder, "No eligible Landofile layer found at $folder.", "Specify a directory containing a Landofile.")
     }
     let file = if files.len() > 0 { files[files.len()-1].clone() } else { folder.clone() }
+    if issues.len() > 0 {
+        return Document { root: folder.clone(), file: file.clone(), sources, dependencies: deps, issues }
+    }
     finish(mut doc, current, env, folder, file, move sources, move deps)?
 }

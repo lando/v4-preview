@@ -19,8 +19,6 @@ priv fn layer_names() -> Vec<str> {
     ["base", "dist", "upstream", "canonical", "local", "user"]
 }
 
-pub fn Document.json(doc: Document) -> str { doc.value.encode() }
-
 priv fn present(entries: Vec<std.sys.DirEntry>, name: str) -> bool {
     for entry in entries { if entry.name == name { return true } }
     false
@@ -96,7 +94,7 @@ pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env }
                     for err in doc.issues { issues.push(Issue.from_error(err)) }
                     return LoadReport { authored_sources: sources, issues: issues.clone(), outcome: .Invalid { issues } }
                 }
-                match LoadScoped.from_document(doc) {
+                match scoped_from_document(doc) {
                     .Ready(scoped) => LoadReport { authored_sources: sources, outcome: .Ready(scoped) },
                     .Blocked { gaps } => LoadReport { outcome: .Blocked { gaps } },
                     .Invalid { issues } => LoadReport { issues: issues.clone(), outcome: .Invalid { issues } },

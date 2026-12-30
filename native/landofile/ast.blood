@@ -18,6 +18,7 @@ pub enum Piece {
     Text(str),
     Code(Expr),
     Shell { name: str, operator: str = "plain" },
+    Secret { name: str },
 }
 
 pub struct Template {

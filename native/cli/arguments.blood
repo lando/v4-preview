@@ -4,6 +4,7 @@ namespace lando
 // their own option arity, passthrough boundaries and consent stay intact.
 pub struct Invocation {
     pub command: str = "",
+    pub owner: str = "",
     pub rest: Vec<str> = [],
     pub help: bool = false,
     pub version: bool = false,
@@ -108,6 +109,28 @@ priv fn parse_format(value: str) -> Option<ui.Format> {
     }
 }
 
+priv fn renderer_control(mut inv: Invocation, flag: str) {
+    let kind = if flag.ends_with("expand") { "expand" } else { "collapse" }
+    let feature = if flag.ends_with("tail") { "renderer `task.detail` streaming-tail control flag" }
+        else { "renderer task tree $kind configuration flag" }
+    inv.reject(flag, "", "Renderer flag $flag: $feature is not available.")
+}
+
+priv fn command_flag_kind(spec: Option<CommandSpec>, token: str) -> str {
+    let .Some(row) = spec else { return "" }
+    for i in 0..row.flags.len() {
+        let flag = row.flags[i]
+        let hit = token == "--${flag.name}" || !flag.char.is_empty() && token == "-${flag.char}"
+        if !hit {
+            for alias in flag.aliases {
+                if token == "--$alias" { hit = true }
+            }
+        }
+        if hit { return flag.kind.clone() }
+    }
+    ""
+}
+
 priv fn drain_owner_tail(mut inv: Invocation, mut flags: ui.Flags, mut formats: ui.FormatFlags) {
     let spec = load_spec(canonical(inv.command))
     let tail_kind = if spec is .Some(row) { row.tail.clone() } else { "none" }
@@ -154,9 +177,22 @@ priv fn drain_owner_tail(mut inv: Invocation, mut flags: ui.Flags, mut formats: 
         let eq = token.find("=") ?? token.len()
         let flag = token[..eq].clone()
         let adjacent = i < inv.rest.len() && !inv.rest[i].starts_with("-")
+        let attached = eq < token.len()
+        let owned = command_flag_kind(spec, flag)
+        if !owned.is_empty() {
+            kept.push(token.clone())
+            if owned != "boolean" && !attached && !adjacent {
+                while i < inv.rest.len() {
+                    kept.push(inv.rest[i].clone())
+                    i += 1
+                }
+                break
+            }
+            continue
+        }
         if flag == "--expand" || flag == "--no-expand" || flag == "--collapse" || flag == "--no-collapse" ||
             flag == "--no-tail" || token == "--tail" && !adjacent {
-            inv.reject(flag, "", "Renderer flag $flag: renderer control is not available.")
+            renderer_control(mut inv, flag)
             continue
         }
         if flag == "--json" || flag == "--jq" || flag == "--format" || flag == "--renderer" ||
@@ -264,10 +300,7 @@ pub fn parse(args: Vec<str>, host: ui.Host) -> Invocation {
         let adjacent = i < args.len() && !args[i].starts_with("-")
         if flag == "--expand" || flag == "--no-expand" || flag == "--collapse" || flag == "--no-collapse" ||
             flag == "--no-tail" || token == "--tail" && !adjacent {
-            let kind = if flag.ends_with("expand") { "expand" } else { "collapse" }
-            let feature = if flag.ends_with("tail") { "renderer `task.detail` streaming-tail control flag" }
-                else { "renderer task tree $kind configuration flag" }
-            inv.reject(flag, "", "Renderer flag $flag: $feature is not available.")
+            renderer_control(mut inv, flag)
             continue
         }
         if flag == "--json" || flag == "--jq" || flag == "--format" || flag == "--renderer" ||
@@ -402,6 +435,14 @@ test "exec keeps a child --format after the command tail starts" {
 test "logs --tail 5 is a command flag, not a renderer option" {
     let inv = parse(["logs", "--tail", "5"], ui.Host {})
     assert inv.error.is_empty() && inv.rest == ["--tail", "5"]
+    let missing = parse(["logs", "--tail"], ui.Host {})
+    assert missing.error.is_empty() && missing.rest == ["--tail"] && missing.format == "text"
+    let later = parse(["logs", "--tail", "--format=json"], ui.Host {})
+    assert later.error.is_empty() && later.format == "text" && later.rest == ["--tail", "--format=json"]
+    let earlier = parse(["logs", "--format=json", "--tail"], ui.Host {})
+    assert earlier.error.is_empty() && earlier.format == "json" && earlier.rest == ["--tail"]
+    let start = parse(["start", "--tail"], ui.Host {})
+    assert start.flag == "--tail" && start.error.contains("streaming-tail")
 }
 
 test "UI errors preserve source, original order and the last valid output intent" {

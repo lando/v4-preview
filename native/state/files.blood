@@ -1,0 +1,130 @@
+namespace state
+
+/// Proof that a directory exists, is a real directory, and is owned by this user.
+pub struct OwnedDir {
+    priv path: str
+    priv dev: u64
+    priv inode: u64
+    priv inode_hi: u64
+}
+
+fn safe_name(name: str) -> bool {
+    if name.is_empty() || name == "." || name == ".." { return false }
+    for b in std.bytes.of_str(name) {
+        if b == 47u8 || b == 92u8 || b == 0u8 { return false }
+    }
+    true
+}
+
+fn prove_dir(path: str) -> Result<OwnedDir, StoreError> needs { std.sys.Fs, StateHost } {
+    let .Ok(canonical) = try std.sys.Fs.resolve(path.clone()) else {
+        return .Err(io_error("path", path.clone(), "Owned directory does not exist.", "Create the directory and retry."))
+    }
+    let info = match try std.sys.Fs.lstat(canonical.clone()) {
+        .Ok(info) => info,
+        .Err(_) => return .Err(io_error("path", canonical.clone(), "Owned directory could not be inspected.", "Check permissions and retry.")),
+    }
+    if !(info.kind is .Dir) || (info.mode & 18u16) != 0 {
+        return .Err(io_error("path", canonical.clone(), "Owned directory is not a safe directory.", "Use a user-owned directory without group/other write access."))
+    }
+    let fd = match try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(canonical.clone()), .ReadNonBlockNoFollow, 0) {
+        .Ok(fd) => fd,
+        .Err(_) => return .Err(io_error("path", canonical.clone(), "Owned directory could not be opened.", "Check permissions and retry.")),
+    }
+    let owner = StateHost.fd_owner(std.os.Fd.borrow(fd).raw_fd())
+    let _ = try std.sys.Fs.close(move fd)
+    if owner != 0 {
+        return .Err(io_error("path", canonical.clone(), "Owned directory is not owned by this user.", "Use a directory owned by your account."))
+    }
+    .Ok(OwnedDir { path: canonical, dev: info.dev, inode: info.inode, inode_hi: info.inode_hi })
+}
+
+fn verify_dir(dir: OwnedDir) -> Result<str, StoreError> needs { std.sys.Fs } {
+    let .Ok(canonical) = try std.sys.Fs.resolve(dir.path.clone()) else {
+        return .Err(io_error("path", dir.path.clone(), "Owned directory disappeared.", "Recreate the directory and retry."))
+    }
+    if canonical != dir.path {
+        return .Err(io_error("path", dir.path.clone(), "Owned directory path changed.", "Use the original directory."))
+    }
+    match try std.sys.Fs.lstat(dir.path.clone()) {
+        .Ok(info) => if info.kind is .Dir && info.dev == dir.dev && info.inode == dir.inode && info.inode_hi == dir.inode_hi {
+            .Ok(dir.path.clone())
+        } else {
+            .Err(io_error("path", dir.path.clone(), "Owned directory identity changed.", "Retry after the directory is stable."))
+        },
+        .Err(_) => .Err(io_error("path", dir.path.clone(), "Owned directory disappeared.", "Recreate the directory and retry.")),
+    }
+}
+
+pub fn own_dir(path: str) -> Result<OwnedDir, StoreError> needs { std.sys.Fs, StateHost } {
+    prove_dir(path)
+}
+
+pub fn ensure_owned_dir(path: str, mode: u32) -> Result<OwnedDir, StoreError> needs { std.sys.Fs, StateHost } {
+    if (try std.sys.Fs.exists(path.clone())) is .Ok(false) {
+        let .Ok(parent) = try std.path.parent(path.clone()) else {
+            return .Err(io_error("path", path.clone(), "Directory path has no parent.", "Use an absolute path."))
+        }
+        let _ = try std.sys.Fs.make_dir_all(parent.clone())
+        match try std.sys.Fs.create_dir_mode(path.clone(), mode) {
+            .Ok(_) => {},
+            .Err(_) => {},
+        }
+    }
+    prove_dir(path)
+}
+
+pub fn publish_file(dir: OwnedDir, name: str, bytes: Vec<u8>, mode: Option<u32>) -> Result<(), StoreError> needs { std.sys.Fs } {
+    if !safe_name(name) {
+        return .Err(io_error("path", dir.path.clone(), "File name is not a single safe path segment.", "Use a plain file name inside the owned directory."))
+    }
+    let base = verify_dir(dir.clone())?
+    let path = join_for(.Linux, [base, name.clone()])
+    if (try std.sys.Fs.lstat(path.clone())) is .Ok(info) {
+        if info.kind is .Dir || info.kind is .Symlink {
+            return .Err(io_error("path", path.clone(), "File target is not a regular file.", "Remove the conflicting entry and retry."))
+        }
+    }
+    write_atomic_bytes(path, bytes, mode)
+}
+
+pub fn remove_file(dir: OwnedDir, name: str) -> Result<bool, StoreError> needs { std.sys.Fs } {
+    if !safe_name(name) {
+        return .Err(io_error("path", dir.path.clone(), "File name is not a single safe path segment.", "Use a plain file name inside the owned directory."))
+    }
+    let base = verify_dir(dir.clone())?
+    let path = join_for(.Linux, [base, name.clone()])
+    match try std.sys.Fs.lstat(path.clone()) {
+        .Ok(info) => if info.kind is .Dir {
+            return .Err(io_error("path", path.clone(), "Refusing to remove a directory as a file.", "Remove the directory explicitly."))
+        },
+        .Err(error) => if error.kind is .NotFound { return .Ok(false) } else {
+            return .Err(io_error("path", path.clone(), "Could not inspect the file before removal.", "Check permissions and retry."))
+        },
+    }
+    match try std.sys.Fs.remove(path.clone()) {
+        .Ok(_) => .Ok(true),
+        .Err(error) => if error.kind is .NotFound { .Ok(false) } else {
+            .Err(io_error("remove", path.clone(), "Could not remove the owned file.", "Check permissions and retry."))
+        },
+    }
+}
+
+test "owned directory publishes and removes plain files atomically" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, StateHost } {
+        let root = "/tmp/opencode/platform/state-files"
+        let _ = try std.sys.Fs.remove_tree(root.clone())
+        let dir = ensure_owned_dir(root.clone(), 493)?
+        let file = dir.clone()
+        publish_file(file, "a.txt", std.bytes.of_str("one"), .Some(384))?
+        assert std.sys.Fs.read_text("$root/a.txt")? == "one"
+        let removed = remove_file(dir.clone(), "a.txt")?
+        assert removed
+        assert !(try std.sys.Fs.exists("$root/a.txt"))?
+        match publish_file(dir.clone(), "../escape", std.bytes.of_str("x"), .Some(384)) {
+            .Ok(_) => assert false,
+            .Err(_) => {},
+        }
+        let _ = try std.sys.Fs.remove_tree(root)
+    }
+}
