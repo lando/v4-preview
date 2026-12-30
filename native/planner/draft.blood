@@ -433,9 +433,9 @@ pub fn take_port(draft: ServiceDraft) -> plan.Port {
 pub fn require_port(service: str, value: i64) -> std.Result<plan.Port, Issue> {
     .Ok(plan.Port.checked(value) catch {
         _ => return .Err(validation_issue(
-            ["services".clone(), service.clone(), "port".clone()],
-            "Expected a value between 1 and 65535".clone(),
-            "Fix each listed value.".clone(),
+            ["services", service.clone(), "port"],
+            "Expected a value between 1 and 65535",
+            "Fix each listed value.",
         ))
     })
 }
@@ -444,8 +444,8 @@ pub fn require_named_port(path: Vec<str>, value: i64) -> std.Result<plan.Port, I
     .Ok(plan.Port.checked(value) catch {
         _ => return .Err(validation_issue(
             path.clone(),
-            "Expected a value between 1 and 65535".clone(),
-            "Fix each listed value.".clone(),
+            "Expected a value between 1 and 65535",
+            "Fix each listed value.",
         ))
     })
 }

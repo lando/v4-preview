@@ -59,9 +59,9 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
     for bind in binds.clone() {
         let excludes = am_effective_excludes(bind.clone())
         for exclude in excludes {
-            let target = am_join_target(bind.target.clone(), exclude)
+            let target = am_join_target(bind.target, exclude)
             if has_mount_target(mounts.clone(), target.clone()) { continue }
-            let store = shadow_store_name(ctx.data_slug.clone(), draft.name.clone(), target.clone())
+            let store = shadow_store_name(ctx.data_slug, draft.name, target.clone())
             shadow_targets.push(target.clone())
             mounts.push(.Volume { value: plan.VolumeMountPlan {
                 store, target, read_only: false, subpath: .None,
@@ -72,13 +72,13 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
     for bind in binds.clone() {
         let includes = match bind.includes.clone() { .Some(items) => items, .None => [] }
         for rel in includes {
-            let target = am_join_target(bind.target.clone(), rel)
+            let target = am_join_target(bind.target, rel)
             if has_mount_target(mounts.clone(), target.clone()) { continue }
             let parent_shadow = false
             let parent_depth = 0u64
             for mount in mounts.clone() {
                 let mt = mount_target(mount.clone())
-                if am_target_nested_under(mt.clone(), target.clone()) && shadow_targets.contains(mt.clone()) {
+                if am_target_nested_under(mt, target) && shadow_targets.contains(mt) {
                     if mt.len() >= parent_depth {
                         parent_shadow = true
                         parent_depth = mt.len()
@@ -86,7 +86,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
                 }
             }
             if parent_shadow {
-                let source = am_join_target(bind.source.clone(), rel)
+                let source = am_join_target(bind.source, rel)
                 mounts.push(.Bind { value: plan.BindMountPlan {
                     source, target, read_only: bind.read_only,
                     realization: .Passthrough, origin: .Some(.Derived),
@@ -102,17 +102,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
                 .Volume { value: vol } => {
                     if shadow_targets.contains(vol.target.clone()) {
                         let parents = am_mount_parents(vol.target.clone(), mounts.clone())
-                        let init: plan.VolumeRootInitialization = match project.project_user.clone() {
-                            .Some(user) => .User { value: plan.VolumeRootInitializationUser {
-                                user: .Some("${user.uid}:${user.gid}".clone()),
-                                mode: 504,
-                                mount_parents: if parents.len() > 0 { .Some(parents.clone()) } else { .None },
-                            } },
-                            .None => .User { value: plan.VolumeRootInitializationUser {
-                                user: .None, mode: 493,
-                                mount_parents: if parents.len() > 0 { .Some(parents.clone()) } else { .None },
-                            } },
-                        }
+                        let init: plan.VolumeRootInitialization = shadow_initialization_with(project.project_user, parents.clone())
                         mounts[i] = .Volume { value: plan.VolumeMountPlan {
                             store: vol.store.clone(), target: vol.target.clone(), read_only: vol.read_only,
                             subpath: vol.subpath.clone(), initialization: .Some(init.clone()), origin: vol.origin,
@@ -204,7 +194,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
     let scanner_enabled = match draft.config.scanner { .Some(.Bool { value: false }) => false, _ => true }
     let scanner = match draft.scanner_plan.clone() {
         .Some(value) => value,
-        .None => plan.ScanPlan { enabled: scanner_enabled, path: "/".clone(), ok_codes: [], retries: 2, timeout_ms: 20000 },
+        .None => plan.ScanPlan { enabled: scanner_enabled, path: "/", ok_codes: [], retries: 2, timeout_ms: 20000 },
     }
     let init: Option<bool> = match draft.init_explicit {
         .Some(value) => .Some(value),
@@ -235,7 +225,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         depends_on,
         healthcheck: draft.healthcheck.clone(),
         readiness: draft.readiness.clone(),
-        readiness_source: draft.readiness_source.clone(),
+        readiness_source: draft.readiness_source,
         listener_authority: draft.listener_authority.clone(),
         data_version: draft.data_version.clone(),
         key_value_endpoint: draft.key_value_endpoint.clone(),

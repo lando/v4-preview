@@ -57,7 +57,7 @@ fn minio_default_bucket(data_name: str) -> str {
     if name.len() > 63 { name = name[0..63].clone() }
     name = trim_bucket_edges(name)
     name = std.text.ascii_lower_str(name)
-    if name.is_empty() { return "app".clone() }
+    if name.is_empty() { return "app" }
     if name.len() < 3 || name == "minio" { return "${name}-bucket".clone() }
     if minio_bucket_valid(name.clone()) { return name.clone() }
     name.replace(".", "-")
@@ -71,44 +71,44 @@ fn apply_minio_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     let port = match draft.planned_port { .Some(value) => port_number(value), .None => MINIO_DEFAULT_API_PORT }
     let console = draft.config.console_port ?? MINIO_DEFAULT_CONSOLE_PORT
     let environment = draft.config.environment.clone()
-    let user_value = match environment.lookup("MINIO_ROOT_USER".clone()) {
-        .Some(raw) => json_env_value(raw) ?? plan.EnvironmentValue.String { value: "lando".clone() },
-        .None => plan.EnvironmentValue.String { value: "lando".clone() },
+    let user_value = match environment.lookup("MINIO_ROOT_USER") {
+        .Some(raw) => json_env_value(raw) ?? plan.EnvironmentValue.String { value: "lando" },
+        .None => plan.EnvironmentValue.String { value: "lando" },
     }
-    let pass_value = match environment.lookup("MINIO_ROOT_PASSWORD".clone()) {
+    let pass_value = match environment.lookup("MINIO_ROOT_PASSWORD") {
         .Some(raw) => json_env_value(raw) ?? plan.EnvironmentValue.String { value: DATA_MINIO_DEFAULT_PASSWORD.clone() },
         .None => plan.EnvironmentValue.String { value: DATA_MINIO_DEFAULT_PASSWORD.clone() },
     }
     let bucket = draft.config.bucket.clone() ?? minio_default_bucket(ctx.data_name.clone())
-    draft.environment.insert("MINIO_ROOT_USER".clone(), user_value.clone())
-    draft.environment.insert("MINIO_ROOT_PASSWORD".clone(), pass_value.clone())
+    draft.environment.insert("MINIO_ROOT_USER", user_value.clone())
+    draft.environment.insert("MINIO_ROOT_PASSWORD", pass_value.clone())
     env_text(mut draft, "MINIO_BUCKET", bucket)
     let parts = Vec.new<plan.EnvironmentValue>()
-    parts.push(.String { value: "http://".clone() })
+    parts.push(.String { value: "http://" })
     match encode_env_component(user_value) { .Some(v) => parts.push(v), .None => {} }
-    parts.push(.String { value: ":".clone() })
+    parts.push(.String { value: ":" })
     match encode_env_component(pass_value) { .Some(v) => parts.push(v), .None => {} }
     parts.push(.String { value: "@127.0.0.1:${port}".clone() })
-    let host: plan.EnvironmentValue = .String { value: "".clone() }
-    match concat_env_values(parts) { .Some(v) => draft.environment.insert("MC_HOST_local".clone(), v), .None => {} }
+    let host: plan.EnvironmentValue = .String { value: "" }
+    match concat_env_values(parts) { .Some(v) => draft.environment.insert("MC_HOST_local", v), .None => {} }
     add_service_volume(mut draft, ctx.data_slug.clone(), "minio-data", MINIO_DATA.clone())
-    add_data_tree(mut draft, DataTreeSpec { target: MINIO_DATA.clone(), owner: "planned-user".clone(), seeded_owners: .Some([]) })
-    draft.healthcheck = .Some(command_healthcheck(["mc".clone(), "ready".clone(), "local".clone()], 30.0, 10.0, 5.0, 5))
+    add_data_tree(mut draft, DataTreeSpec { target: MINIO_DATA.clone(), owner: "planned-user", seeded_owners: .Some([]) })
+    draft.healthcheck = .Some(command_healthcheck(["mc", "ready", "local"], 30.0, 10.0, 5.0, 5))
     let config = draft.config.clone()
     if config.command is .None && config.entrypoint is .None {
-        draft.entrypoint = .Some(.Argv { value: ["/bin/sh".clone(), "-c".clone()] })
-        draft.command = .Some(.Argv { value: [minio_default_command(port, console), "minio".clone()] })
+        draft.entrypoint = .Some(.Argv { value: ["/bin/sh", "-c"] })
+        draft.command = .Some(.Argv { value: [minio_default_command(port, console), "minio"] })
     } else {
         if config.command is .Some(_) {
             draft.command = draft.authored_command.clone()
             draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-                daemon: "MinIO".clone(), port: take_port(draft),
+                daemon: "MinIO", port: take_port(draft),
                 setting: "--address :${port} --console-address :${console}".clone(),
             } })
         } else {
             draft.command = .Some(.Argv { value: [
-                "server".clone(), "/data".clone(), "--address".clone(), ":${port}".clone(),
-                "--console-address".clone(), ":${console}".clone(),
+                "server", "/data", "--address", ":${port}".clone(),
+                "--console-address", ":${console}".clone(),
             ] })
         }
         if config.entrypoint is .Some(_) { draft.entrypoint = draft.authored_entrypoint.clone() }
@@ -131,8 +131,8 @@ fn minio_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
     let port = draft.config.port ?? MINIO_DEFAULT_API_PORT
     let console = draft.config.console_port ?? MINIO_DEFAULT_CONSOLE_PORT
-    match assert_port_reservation(name.clone(), port, "MinIO".clone(),
-        [(console, "console listener (consolePort:)".clone())]) {
+    match assert_port_reservation(name.clone(), port, "MinIO",
+        [(console, "console listener (consolePort:)")]) {
         .Some(issue) => return .Err(issue), .None => {},
     }
     match draft.config.bucket.clone() {
@@ -147,7 +147,7 @@ fn minio_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     }
     let image = match draft.config.image.clone() {
         .Some(value) => value.trim(),
-        .None => "".clone(),
+        .None => "",
     }
     if image.is_empty() {
         let path = Vec.new<str>()
@@ -156,7 +156,7 @@ fn minio_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
             "MinIO requires an effective compatible image or Compose build.",
             "Set image to a compatible MinIO image or provide a Compose build with context; a Lando build-script alone is not a base artifact."))
     }
-    draft.plan_type = "minio".clone()
+    draft.plan_type = "minio"
     draft.service_type_id = reference_type.type_id.clone()
     draft.base = "lando"
     match require_port(draft.name.clone(), port.to_i64()) {
@@ -166,16 +166,16 @@ fn minio_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     draft.app_mount_target = .None
     draft.artifact = .Some(ref_artifact(image))
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "http".clone(), port: take_port(draft), name: name.clone(), primary: true,
-        scan_path: .Some("/minio/health/live".clone()),
+        protocol: "http", port: take_port(draft), name: name.clone(), primary: true,
+        scan_path: .Some("/minio/health/live"),
     })
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "http".clone(), port: match require_port(draft.name.clone(), console.to_i64()) { .Ok(checked) => checked, .Err(issue) => return .Err(issue) }, name: "console".clone(), primary: false,
+        protocol: "http", port: match require_port(draft.name.clone(), console.to_i64()) { .Ok(checked) => checked, .Err(issue) => return .Err(issue) }, name: "console", primary: false,
     })
     add_tooling_task(mut draft, ToolingTaskSpec {
-        name: "mc".clone(),
-        description: "".clone(),
-        cmd_string: .Some("mc".clone()),
+        name: "mc",
+        description: "",
+        cmd_string: .Some("mc"),
         wrapper: true,
     })
     prepare_authored_process(port, mut draft)
@@ -185,7 +185,7 @@ fn minio_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
 }
 
 pub fn minio_family() -> Family {
-    Family { id: "minio".clone(), types: minio_types, claims: minio_claims, resolve: minio_family_resolve }
+    Family { id: "minio", types: minio_types, claims: minio_claims, resolve: minio_family_resolve }
 }
 
 

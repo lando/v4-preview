@@ -75,13 +75,13 @@ fn bp_project_user_exec_user(user: plan.ServiceProjectUser) -> str {
 fn bp_project_user_environment(consumer: plan.ServicePlan, user: plan.ServiceProjectUser) -> Map<str, str> {
     let env = Map.new<str, str>()
     match consumer.home.clone() {
-        .Some(.Persisted { value }) => env.insert("HOME".clone(), value.target.clone()),
-        .Some(.Authored { value }) => env.insert("HOME".clone(), value.target.clone()),
+        .Some(.Persisted { value }) => env.insert("HOME", value.target.clone()),
+        .Some(.Authored { value }) => env.insert("HOME", value.target.clone()),
         _ => {},
     }
-    env.insert("LANDO_USER".clone(), user.name.clone())
-    env.insert("LANDO_UID".clone(), "${user.uid}".clone())
-    env.insert("LANDO_GID".clone(), "${user.gid}".clone())
+    env.insert("LANDO_USER", user.name.clone())
+    env.insert("LANDO_UID", "${user.uid}".clone())
+    env.insert("LANDO_GID", "${user.gid}".clone())
     env
 }
 
@@ -90,20 +90,20 @@ fn bp_digest(command: Vec<str>, user: Option<str>, environment: Map<str, str>) -
     for key in environment.keys_view() { keys.push(key.clone()) }
     keys.sort()
     let env_json = Vec.new<str>()
-    env_json.push("{".clone())
+    env_json.push("{")
     for i in 0..keys.len() {
-        if i > 0 { env_json.push(",".clone()) }
+        if i > 0 { env_json.push(",") }
         let .Some(value) = environment.lookup(keys[i].clone()) else { continue }
         env_json.push(std.json.encode(keys[i].clone()))
-        env_json.push(":".clone())
+        env_json.push(":")
         env_json.push(std.json.encode(value.clone()))
     }
-    env_json.push("}".clone())
+    env_json.push("}")
     let env_text = ""
     for part in env_json { env_text = "${env_text}${part}".clone() }
     let user_json = match user {
         .Some(value) => std.json.encode(value.clone()),
-        .None => "null".clone(),
+        .None => "null",
     }
     let input = "{\"command\":${std.json.encode(command)},\"environment\":${env_text},\"user\":${user_json}}"
     sha256_hex(input)
@@ -118,7 +118,7 @@ fn bp_extension_copy(extensions: Map<str, std.json.Value>, key: str, mut out: Ma
 
 fn bp_filter_build_steps(consumer: plan.ServicePlan) -> std.json.Value {
     let out = Vec.new<std.json.Value>()
-    match consumer.extensions.lookup("@lando/core/service-features".clone()) {
+    match consumer.extensions.lookup("@lando/core/service-features") {
         .Some(features) => match json_field(features, "buildSteps") {
             .Some(.List { items }) => {
                 for item in items.view_of() {
@@ -134,7 +134,7 @@ fn bp_filter_build_steps(consumer: plan.ServicePlan) -> std.json.Value {
 }
 
 fn bp_feature_ids(consumer: plan.ServicePlan) -> std.json.Value {
-    match consumer.extensions.lookup("@lando/core/service-features".clone()) {
+    match consumer.extensions.lookup("@lando/core/service-features") {
         .Some(features) => match json_field(features, "featureIds") {
             .Some(value) => value.clone(),
             .None => json_array([]),
@@ -146,7 +146,7 @@ fn bp_feature_ids(consumer: plan.ServicePlan) -> std.json.Value {
 fn bp_compose_extension(consumer: plan.ServicePlan) -> std.json.Value {
     let fields = Vec.new<(str, std.json.Value)>()
     fields.push(("restart", json_str("no")))
-    match consumer.extensions.lookup("compose".clone()) {
+    match consumer.extensions.lookup("compose") {
         .Some(compose) => match json_field(compose, "platform") {
             .Some(value) => fields.push(("platform", value)),
             .None => {},
@@ -178,7 +178,7 @@ pub fn apply_build_prepare_jobs(ctx: PlannerContext, drafts: Vec<ServiceDraft>, 
         let .Some(consumer) = services.lookup(consumer_name.clone()) else { continue }
         let prepare_name = "${consumer_name}-prepare".clone()
         if services.contains(prepare_name.clone()) {
-            return .Err(validation_issue(["services".clone(), consumer_name.clone(), "build".clone(), "prepare".clone()],
+            return .Err(validation_issue(["services", consumer_name.clone(), "build", "prepare"],
                 "The build.prepare job ${prepare_name} conflicts with an existing service.",
                 "Rename the conflicting service, hostname or network alias."))
         }
@@ -203,16 +203,14 @@ pub fn apply_build_prepare_jobs(ctx: PlannerContext, drafts: Vec<ServiceDraft>, 
                 .None => Map.new<str, str>(),
             },
         }
+        let first_user = match identity_user.clone() { .Some(u) => u, .None => "" }
         for step in steps.clone() {
-            let step_user = match step.user.clone() { .Some(u) => u, .None => "".clone() }
-            let effective = if !step_user.is_empty() { step_user } else {
-                match identity_user.clone() { .Some(u) => u, .None => "".clone() }
-            }
-            let first = match identity_user.clone() { .Some(u) => u, .None => "".clone() }
-            if effective != first {
-                return .Err(validation_issue(["services".clone(), consumer_name.clone(), "build".clone(), "prepare".clone()],
-                    "Service ${consumer_name} runs build.prepare steps as different users, but they run in one job container.",
-                    "Give every services.${consumer_name}.build.prepare step the same user, or move root setup to services.${consumer_name}.build.artifact."))
+            if step.user is .Some(step_user) {
+                if !step_user.is_empty() && step_user != first_user {
+                    return .Err(validation_issue(["services", consumer_name.clone(), "build", "prepare"],
+                        "Service ${consumer_name} runs build.prepare steps as different users, but they run in one job container.",
+                        "Give every services.${consumer_name}.build.prepare step the same user, or move root setup to services.${consumer_name}.build.artifact."))
+                }
             }
         }
         let user: Option<str> = match identity_user.clone() {
@@ -230,10 +228,10 @@ pub fn apply_build_prepare_jobs(ctx: PlannerContext, drafts: Vec<ServiceDraft>, 
             _ => .Image { value: plan.ServiceProcessUserImage {} },
         }
         let command = Vec.new<str>()
-        command.push("sh".clone())
-        command.push("-c".clone())
-        command.push("for step do sh -c \"$$step\" || exit; done".clone())
-        command.push("lando-prepare".clone())
+        command.push("sh")
+        command.push("-c")
+        command.push("for step do sh -c \"$$step\" || exit; done")
+        command.push("lando-prepare")
         for step in steps.clone() { command.push(step.run.clone()) }
         let digest = bp_digest(command.clone(), identity_user.clone(), identity_env.clone())
         let environment = Map.new<str, plan.EnvironmentValue>()
@@ -245,15 +243,14 @@ pub fn apply_build_prepare_jobs(ctx: PlannerContext, drafts: Vec<ServiceDraft>, 
             let .Some(value) = identity_env.lookup(key.clone()) else { continue }
             environment.insert(key.clone(), .String { value: value.clone() })
         }
-        let compose_features = Map.new<str, std.json.Value>()
         let feature_fields = Vec.new<(str, std.json.Value)>()
         feature_fields.push(("featureIds", bp_feature_ids(consumer.clone())))
         feature_fields.push(("buildSteps", bp_filter_build_steps(consumer.clone())))
         let extensions = Map.new<str, std.json.Value>()
         extensions.insert("compose", bp_compose_extension(consumer.clone()))
         extensions.insert("@lando/core/service-features", json_object(feature_fields))
-        bp_extension_copy(consumer.extensions.clone(), "@lando/core/project-user-mapping".clone(), mut extensions)
-        bp_extension_copy(consumer.extensions.clone(), "@lando/core/environment-settings".clone(), mut extensions)
+        bp_extension_copy(consumer.extensions.clone(), "@lando/core/project-user-mapping", mut extensions)
+        bp_extension_copy(consumer.extensions.clone(), "@lando/core/environment-settings", mut extensions)
         extensions.insert("@lando/core/build-prepare-job", json_object([
             ("consumer", json_str(consumer_name.clone())),
             ("digest", json_str(digest.clone())),
@@ -266,7 +263,7 @@ pub fn apply_build_prepare_jobs(ctx: PlannerContext, drafts: Vec<ServiceDraft>, 
         let depends = Vec.new<plan.DependencyPlan>()
         for edge in consumer.depends_on.clone() {
             let is_env_job = match services.lookup(edge.service.clone()) {
-                .Some(job) => job.extensions.lookup("@lando/core/dependency-environment".clone()) is .Some(_),
+                .Some(job) => job.extensions.lookup("@lando/core/dependency-environment") is .Some(_),
                 .None => false,
             }
             if is_env_job { depends.push(edge.clone()) }
@@ -290,7 +287,7 @@ pub fn apply_build_prepare_jobs(ctx: PlannerContext, drafts: Vec<ServiceDraft>, 
                 kind: .None { command: .None, target: .None, url: .None, port: .None },
                 interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5,
             }),
-            scanner: .Some(plan.ScanPlan { enabled: true, path: "/".clone(), ok_codes: [], retries: 2, timeout_ms: 20000 }),
+            scanner: .Some(plan.ScanPlan { enabled: true, path: "/", ok_codes: [], retries: 2, timeout_ms: 20000 }),
             host_aliases: consumer.host_aliases.clone(), metadata: consumer.metadata.clone(),
             provenance: .Some(provenance), extensions,
         }

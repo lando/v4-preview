@@ -27,18 +27,18 @@ fn php_apache_site_directives(webroot: str, allow_override: bool, upload_dirs: V
     let out = Vec.new<str>()
     out.push("DocumentRoot \"${path}\"".clone())
     out.push("<Directory \"${path}\">".clone())
-    out.push("Options -Indexes +FollowSymLinks".clone())
-    out.push(if allow_override { "AllowOverride All".clone() } else { "AllowOverride None".clone() })
-    out.push("Require all granted".clone())
+    out.push("Options -Indexes +FollowSymLinks")
+    out.push(if allow_override { "AllowOverride All" } else { "AllowOverride None" })
+    out.push("Require all granted")
     match front_controller.clone() {
         .Some(value) => out.push("FallbackResource ${value}".clone()),
         .None => {},
     }
-    out.push("</Directory>".clone())
-    if forwarded_scheme { out.push("SetEnvIf X-Forwarded-Proto \"^https$\" HTTPS=on".clone()) }
-    out.push("<FilesMatch \"\\.(?!php$)(?i:php)$\">".clone())
-    out.push("Require all denied".clone())
-    out.push("</FilesMatch>".clone())
+    out.push("</Directory>")
+    if forwarded_scheme { out.push("SetEnvIf X-Forwarded-Proto \"^https$\" HTTPS=on") }
+    out.push("<FilesMatch \"\\.(?!php$)(?i:php)$\">")
+    out.push("Require all denied")
+    out.push("</FilesMatch>")
     if upload_dirs.len() > 0 {
         let patterns = Vec.new<str>()
         for index in 0..upload_dirs.len() {
@@ -49,13 +49,13 @@ fn php_apache_site_directives(webroot: str, allow_override: bool, upload_dirs: V
         let root_regex = php_directive_path(php_regex_escape(root))
         let joined = php_directive_path(std.text.join(patterns, "|"))
         out.push("<DirectoryMatch \"(?i)^${root_regex}/(?:${joined})(?:/|$)\">".clone())
-        out.push("<IfModule php_module>".clone())
-        out.push("php_admin_flag engine off".clone())
-        out.push("</IfModule>".clone())
-        out.push("<FilesMatch \"(?i)\\.php$\">".clone())
-        out.push("Require all denied".clone())
-        out.push("</FilesMatch>".clone())
-        out.push("</DirectoryMatch>".clone())
+        out.push("<IfModule php_module>")
+        out.push("php_admin_flag engine off")
+        out.push("</IfModule>")
+        out.push("<FilesMatch \"(?i)\\.php$\">")
+        out.push("Require all denied")
+        out.push("</FilesMatch>")
+        out.push("</DirectoryMatch>")
     }
     for line in php_apache_error_page_directives() { out.push(line.clone()) }
     for line in php_apache_hidden_path_directives() { out.push(line.clone()) }
@@ -70,10 +70,10 @@ fn php_apache_command(ctx: PlannerContext, service_name: str, config: ServiceCon
     let site = php_apache_site_directives(webroot.clone(), allow_override, upload_dirs.clone(), front_controller.clone(), true)
     let tls_site = php_apache_site_directives(webroot.clone(), allow_override, upload_dirs.clone(), front_controller, false)
     let directives = Vec.new<str>()
-    directives.push("ServerName localhost".clone())
-    directives.push("ErrorLog \"|/bin/sh -c 'exec /bin/cat >&3'\"".clone())
-    directives.push("CustomLog \"|/bin/cat\" vhost_combined".clone())
-    directives.push("LimitRequestBody 0".clone())
+    directives.push("ServerName localhost")
+    directives.push("ErrorLog \"|/bin/sh -c 'exec /bin/cat >&3'\"")
+    directives.push("CustomLog \"|/bin/cat\" vhost_combined")
+    directives.push("LimitRequestBody 0")
     let authored_port = config.port.is_some()
     if !tls_enabled {
         if !authored_port {
@@ -83,59 +83,59 @@ fn php_apache_command(ctx: PlannerContext, service_name: str, config: ServiceCon
             directives.push("<VirtualHost *:${port}>".clone())
             for line in php_apache_plain_listener_directives() { directives.push(line.clone()) }
             for line in site.clone() { directives.push(line.clone()) }
-            directives.push("</VirtualHost>".clone())
+            directives.push("</VirtualHost>")
         }
     } else {
         if authored_port { directives.push("Listen ${port}".clone()) }
         let tls_port = php_tls_listener_port(port)
         directives.push("Listen ${tls_port}".clone())
         directives.push("<VirtualHost *:${port}>".clone())
-        directives.push("SSLEngine off".clone())
+        directives.push("SSLEngine off")
         for line in php_apache_plain_listener_directives() { directives.push(line.clone()) }
         for line in site.clone() { directives.push(line.clone()) }
-        directives.push("</VirtualHost>".clone())
+        directives.push("</VirtualHost>")
         directives.push("<VirtualHost *:${tls_port}>".clone())
         let server_name = php_apache_tls_server_name(ctx.clone(), service_name.clone())
         for line in php_apache_tls_directives_template() {
-            directives.push(line.replace("{{SERVER_NAME}}", server_name.clone()))
+            directives.push(line.replace("{{SERVER_NAME}}", server_name))
         }
         for line in tls_site { directives.push(line.clone()) }
-        directives.push("</VirtualHost>".clone())
+        directives.push("</VirtualHost>")
     }
     let script = Vec.new<str>()
-    script.push("set -eu".clone())
-    script.push("exec 3>&2".clone())
+    script.push("set -eu")
+    script.push("exec 3>&2")
     if config.user.is_none() {
         for line in php_windows_bind_worker_lines() { script.push(line.clone()) }
     }
-    script.push("exec apache2-foreground \"$$@\"".clone())
+    script.push("exec apache2-foreground \"$$@\"")
     let argv = Vec.new<str>()
-    argv.push("sh".clone())
-    argv.push("-c".clone())
+    argv.push("sh")
+    argv.push("-c")
     argv.push(std.text.join(script, "\n"))
-    argv.push("lando-apache".clone())
+    argv.push("lando-apache")
     for directive in directives {
-        argv.push("-c".clone())
+        argv.push("-c")
         argv.push(directive.clone())
     }
     if config.environment.contains("BACKDROP_SETTINGS") {
-        argv.push("-c".clone())
-        argv.push("PassEnv BACKDROP_SETTINGS".clone())
+        argv.push("-c")
+        argv.push("PassEnv BACKDROP_SETTINGS")
     }
     argv
 }
 
 fn php_fpm_command(port: u64, config: ServiceConfig) -> Vec<str> {
     let script = Vec.new<str>()
-    script.push("set -eu".clone())
+    script.push("set -eu")
     if config.user.is_none() {
         for line in php_windows_bind_worker_lines_default() { script.push(line.clone()) }
     }
     script.push("printf 'include=/usr/local/etc/php-fpm.conf\\n[www]\\nlisten = ${port}\\n' > ${php_fpm_config_path()}".clone())
     script.push("exec php-fpm -y ${php_fpm_config_path()}".clone())
     let argv = Vec.new<str>()
-    argv.push("sh".clone())
-    argv.push("-c".clone())
+    argv.push("sh")
+    argv.push("-c")
     argv.push(std.text.join(script, "\n"))
     argv
 }

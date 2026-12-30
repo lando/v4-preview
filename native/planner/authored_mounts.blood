@@ -40,7 +40,7 @@ fn am_kebab(raw: str) -> str {
     let bytes = Vec.new<u8>()
     for i in start..end { bytes.push(out[i]) }
     let text = std.text.from_utf8(bytes) ?? ""
-    if text.is_empty() { "shadow".clone() } else { text }
+    if text.is_empty() { "shadow" } else { text }
 }
 
 fn am_app_store_name(slug: str, source: str) -> str {
@@ -229,7 +229,7 @@ fn am_compile_tmpfs_entry(entry: std.json.Value, stores: Vec<StoreSpec>) -> Opti
         .Str { value: spec } => {
             let colon = spec.find(":") ?? spec.len()
             let target = spec[0..colon].clone()
-            let options = if colon < spec.len() { spec[colon + 1..spec.len()].clone() } else { "".clone() }
+            let options = if colon < spec.len() { spec[colon + 1..spec.len()].clone() } else { "" }
             .Some(am_tmpfs_mount(target, false, options))
         },
         .Object { .. } => {
@@ -267,7 +267,7 @@ fn am_compile_tmpfs_entry(entry: std.json.Value, stores: Vec<StoreSpec>) -> Opti
                     }
                     std.text.join(parts, ",")
                 },
-                _ => "".clone(),
+                _ => "",
             }
             .Some(am_tmpfs_mount(target, read_only, options))
         },
@@ -282,13 +282,13 @@ fn am_compile_mount_entry(ctx: PlannerContext, entry: std.json.Value, draft_name
             if parts.len() < 2 { return .None }
             let source = parts[0].clone()
             let target = parts[1].clone()
-            let mode = if parts.len() > 2 { parts[2].clone() } else { "".clone() }
-            let read_only = mode.split(",").contains("ro".clone())
+            let mode = if parts.len() > 2 { parts[2].clone() } else { "" }
+            let read_only = mode.split(",").contains("ro")
             .Some(am_bind_mount(ctx.clone(), source, target, read_only, .None, .None, .None))
         },
         .Object { .. } => {
             let .Some(target) = am_json_field_str(entry.clone(), "target") else { return .None }
-            let kind = am_json_field_str(entry.clone(), "type") ?? "bind".clone()
+            let kind = am_json_field_str(entry.clone(), "type") ?? "bind"
             let read_only = am_json_field_bool(entry.clone(), "readOnly") ?? false
             if kind == "inline" {
                 let .Some(content) = am_json_field_str(entry.clone(), "content") else { return .None }
@@ -339,7 +339,7 @@ fn am_compile_mount_entry(ctx: PlannerContext, entry: std.json.Value, draft_name
                         }
                         std.text.join(parts, ",")
                     },
-                    _ => "".clone(),
+                    _ => "",
                 }
                 return .Some(am_tmpfs_mount(target, read_only, options))
             }
@@ -369,7 +369,7 @@ fn am_compile_volume_entry(ctx: PlannerContext, entry: std.json.Value, draft_nam
             }
             let source = parts[0].clone()
             let target = parts[1].clone()
-            let mode = if parts.len() > 2 { parts[2].clone() } else { "".clone() }
+            let mode = if parts.len() > 2 { parts[2].clone() } else { "" }
             let read_only = false
             let tokens = mode.split(",")
             for token in tokens {
@@ -390,8 +390,8 @@ fn am_compile_volume_entry(ctx: PlannerContext, entry: std.json.Value, draft_nam
             let kind = match am_json_field_str(entry.clone(), "type") {
                 .Some(value) => value,
                 .None => match source.clone() {
-                    .Some(value) if am_path_like_source(value) => "bind".clone(),
-                    _ => "volume".clone(),
+                    .Some(value) if am_path_like_source(value) => "bind",
+                    _ => "volume",
                 },
             }
             if kind == "tmpfs" {
@@ -426,10 +426,10 @@ fn am_compile_storage(ctx: PlannerContext, entry: std.json.Value, draft_name: st
         },
         .Object { .. } => {
             let .Some(target) = am_json_field_str(entry.clone(), "target") else { return }
-            let kind = am_json_field_str(entry.clone(), "kind") ?? "data".clone()
+            let kind = am_json_field_str(entry.clone(), "kind") ?? "data"
             let read_only = am_json_field_bool(entry.clone(), "readOnly") ?? false
             let authored_key = am_json_field_str(entry.clone(), "key")
-            let scope_raw = am_json_field_str(entry.clone(), "scope") ?? "service".clone()
+            let scope_raw = am_json_field_str(entry.clone(), "scope") ?? "service"
             if kind == "cache" {
                 let key = am_cache_key(target.clone(), authored_key)
                 let store = cache_store_name(key.clone())
@@ -465,9 +465,9 @@ fn am_compile_storage(ctx: PlannerContext, entry: std.json.Value, draft_name: st
 pub fn compile_authored_mounts(ctx: PlannerContext, config: ServiceConfig, draft_name: str) -> (Vec<plan.MountPlan>, Vec<StoreSpec>) {
     let lando = Vec.new<plan.MountPlan>()
     let stores = Vec.new<StoreSpec>()
-    for entry in config.storage.clone() { am_compile_storage(ctx.clone(), entry, draft_name.clone(), mut lando, mut stores) }
+    for entry in config.storage.clone() { am_compile_storage(ctx, entry, draft_name, mut lando, mut stores) }
     for entry in config.mounts.clone() {
-        match am_compile_mount_entry(ctx.clone(), entry, draft_name.clone(), mut stores) {
+        match am_compile_mount_entry(ctx, entry, draft_name, mut stores) {
             .Some(mount) => lando.push(mount),
             .None => {},
         }
@@ -480,7 +480,7 @@ pub fn compile_authored_mounts(ctx: PlannerContext, config: ServiceConfig, draft
     }
     let compose = Vec.new<plan.MountPlan>()
     for entry in config.volumes.clone() {
-        match am_compile_volume_entry(ctx.clone(), entry, draft_name.clone(), mut stores) {
+        match am_compile_volume_entry(ctx, entry, draft_name, mut stores) {
             .Some(mount) => compose.push(mount),
             .None => {},
         }
@@ -506,14 +506,14 @@ fn am_target_nested_under(base: str, child: str) -> bool {
 
 fn am_dirname(path: str) -> str {
     let slash = path.rfind("/") ?? 0u64
-    if slash == 0 { "/".clone() } else { path[0..slash].clone() }
+    if slash == 0 { "/" } else { path[0..slash].clone() }
 }
 
 pub fn am_mount_parents(target: str, mounts: Vec<plan.MountPlan>) -> Vec<str> {
     let out = Vec.new<str>()
     for mount in mounts {
         let other = mount_target(mount)
-        if am_target_nested_under(target.clone(), other.clone()) {
+        if am_target_nested_under(target, other.clone()) {
             let parent = am_dirname(other)
             if parent != target && !out.contains(parent.clone()) { out.push(parent) }
         }

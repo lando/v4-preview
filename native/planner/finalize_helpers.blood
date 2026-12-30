@@ -32,7 +32,7 @@ fn resolve_project_user(draft: ServiceDraft) -> ProjectResult {
             project_user: .None,
             explanation: .Some(plan.ProjectUserExplanation {
                 state: .NotApplicable, explicit: false,
-                detail: "The service does not mount the app source, so it has no host content to own.".clone(),
+                detail: "The service does not mount the app source, so it has no host content to own.",
             }),
         }
     }
@@ -43,7 +43,7 @@ fn resolve_project_user(draft: ServiceDraft) -> ProjectResult {
             project_user: .None,
             explanation: .Some(plan.ProjectUserExplanation {
                 state: .OptedOut, explicit: true,
-                detail: "The Landofile explicitly opts this service out of a project user.".clone(),
+                detail: "The Landofile explicitly opts this service out of a project user.",
             }),
         }
     }
@@ -53,14 +53,14 @@ fn resolve_project_user(draft: ServiceDraft) -> ProjectResult {
                 project_user: .None,
                 explanation: .Some(plan.ProjectUserExplanation {
                     state: .Unresolved, explicit: false,
-                    detail: "The service runs as root, and root processes keep their own identity.".clone(),
+                    detail: "The service runs as root, and root processes keep their own identity.",
                 }),
             }
         }
     }
     let authored_detail = match authored_user.clone() {
         .Some(user) => " and authored user \"${user}\"".clone(),
-        .None => "".clone(),
+        .None => "",
     }
     let unresolved = ProjectResult {
         project_user: .None,
@@ -421,6 +421,19 @@ fn shadow_initialization() -> plan.VolumeRootInitialization {
     .User { value: plan.VolumeRootInitializationUser { user: .None, mode: 493, mount_parents: .None } }
 }
 
+fn shadow_initialization_with(project_user: Option<plan.ServiceProjectUser>, parents: Vec<str>) -> plan.VolumeRootInitialization {
+    let mount_parents: Option<Vec<str>> = if parents.len() > 0 { .Some(parents.clone()) } else { .None }
+    match project_user {
+        .Some(user) => .User { value: plan.VolumeRootInitializationUser {
+            user: .Some("${user.uid}:${user.gid}".clone()),
+            mode: 504, mount_parents,
+        } },
+        .None => .User { value: plan.VolumeRootInitializationUser {
+            user: .None, mode: 493, mount_parents,
+        } },
+    }
+}
+
 fn bind_mount(source: str, target: str, read_only: bool, create_host_path: Option<bool>, origin: plan.MountOrigin) -> plan.MountPlan {
     .Bind { value: plan.BindMountPlan {
         source: source.clone(), target: target.clone(), read_only, create_host_path,
@@ -614,7 +627,7 @@ fn has_command_supervision(draft: ServiceDraft) -> bool {
 
 fn endpoint_plan(spec: EndpointSpec) -> plan.EndpointPlan {
     let scan: Option<plan.EndpointScan> = if spec.protocol == "http" || spec.protocol == "https" {
-        let scan_path: str = match spec.scan_path.clone() { .Some(path) => path, .None => "/".clone() }
+        let scan_path: str = match spec.scan_path.clone() { .Some(path) => path, .None => "/" }
         let ok_codes: Vec<i64> = match spec.scan_ok_codes.clone() { .Some(value) => value, .None => [] }
         .Some(plan.EndpointScan { path: .Some(scan_path), ok_codes: .Some(ok_codes) })
     } else { .None }

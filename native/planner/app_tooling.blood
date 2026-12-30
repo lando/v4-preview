@@ -143,6 +143,7 @@ pub fn effective_tooling_value(ctx: PlannerContext, document: Document, drafts: 
     let task_values = Vec.new<(str, std.json.Value)>()
     let provenance_fields = Vec.new<(str, std.json.Value)>()
     let collision_fields = Vec.new<(str, std.json.Value)>()
+    let primary_service = primary_service_name(document.clone())
     for name in task_names {
         let authored = document.tooling.contains(name)
         let services = contributors.get(name.clone()) ?? []
@@ -162,11 +163,10 @@ pub fn effective_tooling_value(ctx: PlannerContext, document: Document, drafts: 
         }
         let winner = services[0]
         if services.len() > 1 {
-            let primary = primary_service_name(document.clone())
             let winner_name = drafts[winner].name.clone()
             for index in services.clone() {
                 let candidate = drafts[index].name.clone()
-                let take = (candidate == primary && winner_name != primary) || (winner_name != primary && candidate < winner_name)
+                let take = (candidate == primary_service && winner_name != primary_service) || (winner_name != primary_service && candidate < winner_name)
                 if take { winner = index; winner_name = candidate }
             }
         }
@@ -204,10 +204,12 @@ pub fn effective_tooling_value(ctx: PlannerContext, document: Document, drafts: 
         }
     }
     client_names.sort()
-    let primary_name = primary_service_name(document.clone())
+    let primary_name = primary_service.clone()
+    let drafts_snapshot = drafts.clone()
     for client_name in client_names {
         let winner = ""
-        for draft in drafts.clone() {
+        for di in 0..drafts_snapshot.len() {
+            let draft = drafts_snapshot[di].clone()
             let has_client = false
             for entry in draft.connection_clients.clone() {
                 if entry.0 == client_name { has_client = true }

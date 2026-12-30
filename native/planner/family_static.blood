@@ -130,7 +130,7 @@ fn apply_static_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     draft.command = .Some(command)
     if draft.authored_command is .Some(_) {
         draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-            daemon: "nginx".clone(), port, setting: "listen ${port_number(port)};".clone(),
+            daemon: "nginx", port, setting: "listen ${port_number(port)};".clone(),
         } })
     }
     if draft.config.command.is_none() && draft.config.entrypoint.is_none() {
@@ -160,9 +160,9 @@ fn static_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
     let reference = service_reference(draft.config.clone())
     if reference != "static" && reference != "static:nginx" {
         return .Err(Issue {
-            tag: "Unsupported".clone(), path: ["services".clone(), draft.name.clone(), "type".clone()],
+            tag: "Unsupported", path: ["services", draft.name.clone(), "type"],
             message: "Unsupported static service type ${reference}.".clone(),
-            remediation: "Only type: static and static:nginx are supported.".clone(),
+            remediation: "Only type: static and static:nginx are supported.",
         })
     }
     draft.plan_type = "static:nginx"

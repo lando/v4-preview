@@ -356,7 +356,7 @@ fn check_tooling(value: std.json.Value) -> std.Result<(), Issue> {
             if key == "service" || key == "cmd" || key == "cmds" || key == "description" || key == "user" || key == "dir" || key == "env" || key == "flags" || key == "disabled" || key == "wrapper" || key == "whenStopped" {
                 continue
             }
-            return .Err(unsupported_setting(["tooling".clone(), ks[i].clone(), key.clone()]))
+            return .Err(unsupported_setting(["tooling", ks[i].clone(), key.clone()]))
         }
     }
     .Ok(())
@@ -412,11 +412,11 @@ pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
             }
             if has_image && has_build_context {
                 let path = Vec.new<str>()
-                path.push("services"); path.push(name.clone()); path.push("build".clone())
+                path.push("services"); path.push(name.clone()); path.push("build")
                 return .Err(validation_issue(
                     path,
                     "Service ${name} must declare exactly one of image or a Compose build, not both. Remove image or replace build with a Lando build-script block.".clone(),
-                    "Remove image or replace build with a Lando build-script block.".clone(),
+                    "Remove image or replace build with a Lando build-script block.",
                 ))
             }
             let raw_ref = match raw_field(svs[j].clone(), "type") {
@@ -482,7 +482,7 @@ pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
                                 return .Err(validation_issue(
                                     owned,
                                     "Expected a value between 1 and 65535",
-                                    "Fix each listed value.".clone(),
+                                    "Fix each listed value.",
                                 ))
                             }
                         },

@@ -173,9 +173,9 @@ pub fn apply_compose_settings(ctx: PlannerContext, raw_document: Option<std.json
         }
         let changed = false
         for knob in knobs {
-            if !compose_field_present(config.clone(), knob.clone()) { continue }
+            if !compose_field_present(config, knob.clone()) { continue }
             use_field(mut draft, knob.clone())
-            let .Some(value) = compose_service_knob(config.clone(), knob.clone()) else { continue }
+            let .Some(value) = compose_service_knob(config, knob.clone()) else { continue }
             fields = compose_map_set(fields.clone(), knob.clone(), value)
             changed = true
         }
@@ -190,7 +190,7 @@ pub fn apply_compose_settings(ctx: PlannerContext, raw_document: Option<std.json
             fields = compose_map_set(fields.clone(), "profiles", json_str_array(config.profiles.clone()))
             changed = true
         }
-        let extras = compose_raw_service_extensions(raw_document.clone(), draft.name.clone())
+        let extras = compose_raw_service_extensions(raw_document, draft.name.clone())
         for entry in extras {
             use_field(mut draft, entry.0.clone())
             fields = compose_map_set(fields.clone(), entry.0, entry.1)

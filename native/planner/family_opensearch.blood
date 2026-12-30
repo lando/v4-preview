@@ -6,18 +6,18 @@ const OPENSEARCH_DATA: str = "/usr/share/opensearch/data"
 const OPENSEARCH_FEATURE_ID: str = "service-lando.opensearch"
 
 fn opensearch_transport_port(name: str, environment: Map<str, std.json.Value>, fallback: u64) -> std.Result<u64, Issue> {
-    let .Some(raw) = environment.lookup("transport.port".clone()) else { return .Ok(fallback) }
+    let .Some(raw) = environment.lookup("transport.port") else { return .Ok(fallback) }
     match raw {
         .Str { value } => match parse_port_text(.Some(.Str { value: value.clone() })) {
             .Some(port) => .Ok(port),
             .None => .Err(env_key_issue(name,
-                "transport.port".clone(),
+                "transport.port",
                 "transport.port is \"${value}\", which is not a TCP port number.".clone(),
-                "Set transport.port to a single integer from 1 to 65535.".clone())),
+                "Set transport.port to a single integer from 1 to 65535.")),
         },
-        _ => .Err(env_key_issue(name, "transport.port".clone(),
-            "transport.port requires a literal TCP port number.".clone(),
-            "Set transport.port to a single integer from 1 to 65535.".clone())),
+        _ => .Err(env_key_issue(name, "transport.port",
+            "transport.port requires a literal TCP port number.",
+            "Set transport.port to a single integer from 1 to 65535.")),
     }
 }
 
@@ -34,7 +34,7 @@ fn apply_opensearch_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     env_text(mut draft, "OPENSEARCH_JAVA_OPTS", "-Xms512m -Xmx512m")
     add_service_volume(mut draft, ctx.data_slug.clone(), "opensearch-data", OPENSEARCH_DATA.clone())
     draft.healthcheck = .Some(command_healthcheck([
-        "bash".clone(), "-c".clone(), "curl -sf http://localhost:${port}/_cluster/health".clone(),
+        "bash", "-c", "curl -sf http://localhost:${port}/_cluster/health".clone(),
     ], 90.0, 15.0, 10.0, 5))
     let config = draft.config.clone()
     if config.command is .Some(_) { draft.command = draft.authored_command.clone() }
@@ -58,14 +58,14 @@ fn opensearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dr
     let transport = match opensearch_transport_port(name.clone(), draft.config.environment.clone(), OPENSEARCH_DEFAULT_TRANSPORT) {
         .Ok(value) => value, .Err(issue) => return .Err(issue),
     }
-    let reserved: Vec<(u64, str)> = [(transport, "transport listener".clone())]
-    match assert_port_variable(name.clone(), draft.config.environment.clone(), "http.port".clone(), port, "OpenSearch".clone(), reserved.clone()) {
+    let reserved: Vec<(u64, str)> = [(transport, "transport listener")]
+    match assert_port_variable(name.clone(), draft.config.environment.clone(), "http.port", port, "OpenSearch", reserved.clone()) {
         .Some(issue) => return .Err(issue), .None => {},
     }
-    match assert_port_reservation(name.clone(), port, "OpenSearch".clone(), reserved) {
+    match assert_port_reservation(name.clone(), port, "OpenSearch", reserved) {
         .Some(issue) => return .Err(issue), .None => {},
     }
-    draft.plan_type = "opensearch".clone()
+    draft.plan_type = "opensearch"
     draft.service_type_id = reference_type.type_id.clone()
     draft.base = "lando"
     match require_port(draft.name.clone(), port.to_i64()) {
@@ -73,14 +73,14 @@ fn opensearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dr
         .Err(issue) => return .Err(issue),
     }
     draft.app_mount_target = .None
-    draft.image_identity = data_identity("opensearch".clone(), [("opensearch".clone(), "/usr/share/opensearch".clone())])
+    draft.image_identity = data_identity("opensearch", [("opensearch", "/usr/share/opensearch")])
     let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
-        return .Err(validation_issue(["services".clone(), name.clone(), "type".clone()],
+        return .Err(validation_issue(["services", name.clone(), "type"],
             "OpenSearch has no artifact for this reference.", "Choose a supported OpenSearch version."))
     }
     draft.artifact = .Some(ref_artifact(ref_value))
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "http".clone(), port: take_port(draft), name: name.clone(), primary: true,
+        protocol: "http", port: take_port(draft), name: name.clone(), primary: true,
     })
     prepare_authored_process(port, mut draft)
     register_data_features(mut draft, OPENSEARCH_FEATURE_ID.clone(), apply_opensearch_feature)
@@ -89,7 +89,7 @@ fn opensearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dr
 }
 
 pub fn opensearch_family() -> Family {
-    Family { id: "opensearch".clone(), types: opensearch_types, claims: opensearch_claims, resolve: opensearch_family_resolve }
+    Family { id: "opensearch", types: opensearch_types, claims: opensearch_claims, resolve: opensearch_family_resolve }
 }
 
 

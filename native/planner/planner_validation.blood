@@ -27,22 +27,22 @@ fn pv_check_launcher(draft: ServiceDraft, command: Option<plan.CommandSpec>, fie
     if pv_declared_launcher(draft.clone(), marker.clone()) { return .Ok(()) }
     let declared = Vec.new<str>()
     for launcher in draft.launchers.clone() { declared.push(launcher.name.clone()) }
-    let names = if declared.len() == 0 { "none".clone() } else { std.text.join(declared, ", ") }
+    let names = if declared.len() == 0 { "none" } else { std.text.join(declared, ", ") }
     let reason = if draft.launchers.len() == 0 { "is not declared" } else { "is not declared" }
     .Err(validation_issue(
-        ["services".clone(), draft.name.clone(), field.clone()],
+        ["services", draft.name.clone(), field.clone()],
         "Launcher ${marker} ${reason} for service ${draft.name} (${draft.plan_type}). Declared launchers: ${names}.",
-        "Use a launcher declared by the target service followed by a command, or use a literal executable (./:name for a colon-prefixed filename).".clone(),
+        "Use a launcher declared by the target service followed by a command, or use a literal executable (./:name for a colon-prefixed filename).",
     ))
 }
 
 pub fn validate_launcher_markers(drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
     for draft in drafts.clone() {
-        match pv_check_launcher(draft.clone(), draft.command.clone(), "command".clone()) {
+        match pv_check_launcher(draft.clone(), draft.command.clone(), "command") {
             .Ok(_) => {},
             .Err(issue) => return .Err(issue),
         }
-        match pv_check_launcher(draft.clone(), draft.entrypoint.clone(), "entrypoint".clone()) {
+        match pv_check_launcher(draft.clone(), draft.entrypoint.clone(), "entrypoint") {
             .Ok(_) => {},
             .Err(issue) => return .Err(issue),
         }
@@ -59,7 +59,7 @@ pub fn validate_dependency_services(drafts: Vec<ServiceDraft>) -> std.Result<(),
             if !edge.required { continue }
             let message = "Service ${draft.name} depends on missing service ${edge.service} with condition ${edge.condition}. Add service ${edge.service} to services or set required: false on this dependency."
             return .Err(validation_issue(
-                ["services".clone(), draft.name.clone(), "depends_on".clone()],
+                ["services", draft.name.clone(), "depends_on"],
                 message,
                 "Add service ${edge.service} to services or set required: false on this dependency.",
             ))
@@ -83,14 +83,14 @@ pub fn validate_data_tree_ownership(draft: ServiceDraft) -> std.Result<(), Issue
         if tree.owner == "each-writer" || each_writer.contains(tree.target.clone()) { continue }
         if !draft.custom_image {
             match tree.seeded_owners.clone() {
-                .Some(seeded) => if seeded.contains(principal.clone()) { continue },
+                .Some(seeded) => if seeded.contains(principal) { continue },
                 .None => {},
             }
             continue
         }
         let reason = "its custom image has no catalog identity, so Lando does not know whether user ${principal} exists inside it."
         return .Err(validation_issue(
-            ["services".clone(), draft.name.clone(), "image".clone()],
+            ["services", draft.name.clone(), "image"],
             "Service ${draft.name} writes to ${tree.target} at start, but ${reason}",
             "Set services.${draft.name}.user to root, to a numeric uid such as \"10001\", or to a user service type ${draft.plan_type} declares.",
         ))

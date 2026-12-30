@@ -31,9 +31,9 @@ fn ep_parse_filters(raw: std.json.Value) -> Vec<std.json.Value> {
 
 fn ep_parse_route_value(service_name: str, raw: std.json.Value) -> std.Result<Vec<RouteSpec>, Issue> {
     let path = Vec.new<str>()
-    path.push("services"); path.push(service_name.clone()); path.push("routes".clone())
+    path.push("services"); path.push(service_name.clone()); path.push("routes")
     let hostname = ""
-    let scheme = "https".clone()
+    let scheme = "https"
     let endpoint_name: Option<str> = .None
     let endpoint_port: Option<u64> = .None
     let path_prefix: Option<str> = .None
@@ -58,7 +58,7 @@ fn ep_parse_route_value(service_name: str, raw: std.json.Value) -> std.Result<Ve
         }
         if colon < authority.len() {
             let port_text = authority[colon + 1..authority.len()].clone()
-            let parsed = std.num.parse_u64(port_text.clone()) ?? 0u64
+            let parsed = std.num.parse_u64(port_text) ?? 0u64
             if parsed < 1 || parsed > 65535 {
                 return .Err(validation_issue(path, "Use a numeric port from 1 through 65535, followed by / if a path is present.", "Correct the route port."))
             }
@@ -81,9 +81,9 @@ fn ep_parse_route_value(service_name: str, raw: std.json.Value) -> std.Result<Ve
             } else if key == "scheme" {
                 match ep_value_str(value) {
                     .Some(text) => if text == "http" || text == "https" || text == "both" { scheme = text.clone() } else {
-                        return .Err(unsupported_setting(["services".clone(), service_name.clone(), "routes".clone(), "scheme".clone()]))
+                        return .Err(unsupported_setting(["services", service_name.clone(), "routes", "scheme"]))
                     },
-                    .None => return .Err(unsupported_setting(["services".clone(), service_name.clone(), "routes".clone(), "scheme".clone()])),
+                    .None => return .Err(unsupported_setting(["services", service_name.clone(), "routes", "scheme"])),
                 }
             } else if key == "endpoint" {
                 match value {
@@ -94,7 +94,7 @@ fn ep_parse_route_value(service_name: str, raw: std.json.Value) -> std.Result<Ve
                         },
                         .None => return .Err(validation_issue(path, "A numeric route endpoint must be an integer from 1 to 65535.", "Correct the route endpoint.")),
                     },
-                    _ => return .Err(unsupported_setting(["services".clone(), service_name.clone(), "routes".clone(), "endpoint".clone()])),
+                    _ => return .Err(unsupported_setting(["services", service_name.clone(), "routes", "endpoint"])),
                 }
             } else if key == "pathPrefix" {
                 match ep_value_str(value) {
@@ -116,8 +116,8 @@ fn ep_parse_route_value(service_name: str, raw: std.json.Value) -> std.Result<Ve
     }
     let out = Vec.new<RouteSpec>()
     if scheme == "both" {
-        out.push(RouteSpec { hostname: hostname.clone(), scheme: "http".clone(), endpoint_name: endpoint_name.clone(), endpoint_port, path_prefix: path_prefix.clone(), filters: filters.clone() })
-        out.push(RouteSpec { hostname, scheme: "https".clone(), endpoint_name, endpoint_port, path_prefix, filters })
+        out.push(RouteSpec { hostname: hostname.clone(), scheme: "http", endpoint_name: endpoint_name.clone(), endpoint_port, path_prefix: path_prefix.clone(), filters: filters.clone() })
+        out.push(RouteSpec { hostname, scheme: "https", endpoint_name, endpoint_port, path_prefix, filters })
     } else {
         out.push(RouteSpec { hostname, scheme, endpoint_name, endpoint_port, path_prefix, filters })
     }
@@ -126,14 +126,14 @@ fn ep_parse_route_value(service_name: str, raw: std.json.Value) -> std.Result<Ve
 
 fn ep_parse_endpoint(service_name: str, raw: std.json.Value, index: u64) -> std.Result<EndpointSpec, Issue> {
     let path = Vec.new<str>()
-    path.push("services"); path.push(service_name.clone()); path.push("endpoints".clone()); path.push("${index}".clone())
+    path.push("services"); path.push(service_name.clone()); path.push("endpoints"); path.push("${index}".clone())
     let .Object { keys, values } = raw else { return .Err(unsupported_setting(path)) }
     let ks = keys.view_of()
     let vs = values.view_of()
-    let kind = "internal".clone()
-    let protocol = "".clone()
+    let kind = "internal"
+    let protocol = ""
     let port_raw = 0u64
-    let name = "".clone()
+    let name = ""
     let primary = false
     let app_protocol: Option<str> = .None
     let bind_address: Option<str> = .None
@@ -143,42 +143,42 @@ fn ep_parse_endpoint(service_name: str, raw: std.json.Value, index: u64) -> std.
         let value = vs[i].clone()
         if key == "kind" {
             match ep_value_str(value) {
-                .Some(text) => if text == "internal" || text == "published" { kind = text } else { return .Err(unsupported_setting(append_str_path(path, "kind".clone()))) },
-                .None => return .Err(unsupported_setting(append_str_path(path, "kind".clone()))),
+                .Some(text) => if text == "internal" || text == "published" { kind = text } else { return .Err(unsupported_setting(append_str_path(path, "kind"))) },
+                .None => return .Err(unsupported_setting(append_str_path(path, "kind"))),
             }
         } else if key == "protocol" {
             match ep_value_str(value) {
-                .Some(text) => if text == "http" || text == "https" || text == "tcp" || text == "udp" { protocol = text } else { return .Err(unsupported_setting(append_str_path(path, "protocol".clone()))) },
-                .None => return .Err(unsupported_setting(append_str_path(path, "protocol".clone()))),
+                .Some(text) => if text == "http" || text == "https" || text == "tcp" || text == "udp" { protocol = text } else { return .Err(unsupported_setting(append_str_path(path, "protocol"))) },
+                .None => return .Err(unsupported_setting(append_str_path(path, "protocol"))),
             }
         } else if key == "port" {
             match ep_value_u64(value) {
-                .Some(value) => if value >= 1 && value <= 65535 { port_raw = value } else { return .Err(validation_issue(append_str_path(path, "port".clone()), "Expected a value between 1 and 65535", "Fix each listed value.")) },
-                .None => return .Err(unsupported_setting(append_str_path(path, "port".clone()))),
+                .Some(value) => if value >= 1 && value <= 65535 { port_raw = value } else { return .Err(validation_issue(append_str_path(path, "port"), "Expected a value between 1 and 65535", "Fix each listed value.")) },
+                .None => return .Err(unsupported_setting(append_str_path(path, "port"))),
             }
         } else if key == "name" {
-            match ep_value_str(value) { .Some(text) => name = text, .None => return .Err(unsupported_setting(append_str_path(path, "name".clone()))) }
+            match ep_value_str(value) { .Some(text) => name = text, .None => return .Err(unsupported_setting(append_str_path(path, "name"))) }
         } else if key == "primary" {
-            match ep_value_bool(value) { .Some(flag) => primary = flag, .None => return .Err(unsupported_setting(append_str_path(path, "primary".clone()))) }
+            match ep_value_bool(value) { .Some(flag) => primary = flag, .None => return .Err(unsupported_setting(append_str_path(path, "primary"))) }
         } else if key == "appProtocol" {
-            match ep_value_str(value) { .Some(text) => app_protocol = .Some(text), .None => return .Err(unsupported_setting(append_str_path(path, "appProtocol".clone()))) }
+            match ep_value_str(value) { .Some(text) => app_protocol = .Some(text), .None => return .Err(unsupported_setting(append_str_path(path, "appProtocol"))) }
         } else if key == "publication" {
-            let .Object { keys: pkeys, values: pvals } = value else { return .Err(unsupported_setting(append_str_path(path, "publication".clone()))) }
+            let .Object { keys: pkeys, values: pvals } = value else { return .Err(unsupported_setting(append_str_path(path, "publication"))) }
             let pks = pkeys.view_of()
             let pvs = pvals.view_of()
             for j in 0..pks.len() {
                 if pks[j] == "bindAddress" {
-                    match ep_value_str(pvs[j].clone()) { .Some(text) => bind_address = .Some(text), .None => return .Err(unsupported_setting(append_str_path(path, "publication".clone()))) }
+                    match ep_value_str(pvs[j].clone()) { .Some(text) => bind_address = .Some(text), .None => return .Err(unsupported_setting(append_str_path(path, "publication"))) }
                 } else if pks[j] == "hostPort" {
                     match ep_value_u64(pvs[j].clone()) {
-                        .Some(value) => match require_named_port(append_str_path(path, "publication".clone()), value.to_i64()) {
+                        .Some(value) => match require_named_port(append_str_path(path, "publication"), value.to_i64()) {
                             .Ok(checked) => host_port = .Some(checked),
                             .Err(issue) => return .Err(issue),
                         },
-                        .None => return .Err(unsupported_setting(append_str_path(path, "publication".clone()))),
+                        .None => return .Err(unsupported_setting(append_str_path(path, "publication"))),
                     }
                 } else {
-                    return .Err(unsupported_setting(append_str_path(path, "publication".clone())))
+                    return .Err(unsupported_setting(append_str_path(path, "publication")))
                 }
             }
         } else {
@@ -203,16 +203,15 @@ fn ep_parse_endpoint(service_name: str, raw: std.json.Value, index: u64) -> std.
 
 fn ep_parse_port_entry(service_name: str, raw: std.json.Value, index: u64) -> std.Result<(u64, Option<u64>, Option<str>, str, Option<str>, Option<str>), Issue> {
     let path = Vec.new<str>()
-    path.push("services"); path.push(service_name.clone()); path.push("ports".clone()); path.push("${index}".clone())
+    path.push("services"); path.push(service_name.clone()); path.push("ports"); path.push("${index}".clone())
     let target = 0u64
     let published: Option<u64> = .None
     let host_ip: Option<str> = .None
-    let protocol = "tcp".clone()
+    let protocol = "tcp"
     let name: Option<str> = .None
     let app_protocol: Option<str> = .None
     if raw is .Str { value: text } {
         let first_colon = text.find(":") ?? text.len()
-        let last_colon = text.rfind(":") ?? 0u64
         if first_colon == text.len() {
             return .Err(validation_issue(path, "Use target or published:target port syntax.", "Correct ports."))
         }
@@ -241,7 +240,7 @@ fn ep_parse_port_entry(service_name: str, raw: std.json.Value, index: u64) -> st
             } else if key == "hostIp" {
                 host_ip = ep_value_str(value)
             } else if key == "protocol" {
-                match ep_value_str(value) { .Some(text) => protocol = text, .None => return .Err(unsupported_setting(append_str_path(path, "protocol".clone()))) }
+                match ep_value_str(value) { .Some(text) => protocol = text, .None => return .Err(unsupported_setting(append_str_path(path, "protocol"))) }
             } else if key == "name" {
                 name = ep_value_str(value)
             } else if key == "appProtocol" {
@@ -254,47 +253,47 @@ fn ep_parse_port_entry(service_name: str, raw: std.json.Value, index: u64) -> st
         return .Err(unsupported_setting(path))
     }
     if target < 1 || target > 65535 {
-        return .Err(validation_issue(append_str_path(path, "target".clone()), "Expected a value between 1 and 65535", "Fix each listed value."))
+        return .Err(validation_issue(append_str_path(path, "target"), "Expected a value between 1 and 65535", "Fix each listed value."))
     }
     if published is .Some(port) {
         if port < 1 || port > 65535 {
-            return .Err(validation_issue(append_str_path(path, "published".clone()), "Expected a value between 1 and 65535", "Fix each listed value."))
+            return .Err(validation_issue(append_str_path(path, "published"), "Expected a value between 1 and 65535", "Fix each listed value."))
         }
     }
     if protocol != "tcp" && protocol != "udp" {
-        return .Err(unsupported_setting(append_str_path(path, "protocol".clone())))
+        return .Err(unsupported_setting(append_str_path(path, "protocol")))
     }
     .Ok((target, published, host_ip, protocol, name, app_protocol))
 }
 
 fn ep_resolve_scanner(service_name: str, draft: ServiceDraft) -> std.Result<plan.ScanPlan, Issue> {
     let enabled = true
-    let path = "/".clone()
+    let path = "/"
     let ok_codes = Vec.new<i64>()
     let retries = 2i64
     let timeout_ms = 20000i64
     match draft.config.scanner.clone() {
         .Some(.Bool { value: false }) => { enabled = false },
         .Some(value) => {
-            let .Object { keys, values } = value else { return .Err(unsupported_setting(["services".clone(), service_name.clone(), "scanner".clone()])) }
+            let .Object { keys, values } = value else { return .Err(unsupported_setting(["services", service_name.clone(), "scanner"])) }
             let ks = keys.view_of()
             let vs = values.view_of()
             for i in 0..ks.len() {
                 if ks[i] == "path" {
-                    match ep_value_str(vs[i].clone()) { .Some(text) => path = text, .None => return .Err(unsupported_setting(["services".clone(), service_name.clone(), "scanner".clone(), "path".clone()])) }
+                    match ep_value_str(vs[i].clone()) { .Some(text) => path = text, .None => return .Err(unsupported_setting(["services", service_name.clone(), "scanner", "path"])) }
                 } else if ks[i] == "okCodes" {
-                    let .List { items } = vs[i].clone() else { return .Err(unsupported_setting(["services".clone(), service_name.clone(), "scanner".clone(), "okCodes".clone()])) }
+                    let .List { items } = vs[i].clone() else { return .Err(unsupported_setting(["services", service_name.clone(), "scanner", "okCodes"])) }
                     let next = Vec.new<i64>()
                     for item in items.view_of() {
-                        match item { .Number { value: n } => next.push(std.num.parse_i64(n.text.clone()) ?? 0i64), _ => return .Err(unsupported_setting(["services".clone(), service_name.clone(), "scanner".clone(), "okCodes".clone()])) }
+                        match item { .Number { value: n } => next.push(std.num.parse_i64(n.text.clone()) ?? 0i64), _ => return .Err(unsupported_setting(["services", service_name.clone(), "scanner", "okCodes"])) }
                     }
                     ok_codes = next
                 } else if ks[i] == "retries" {
-                    match vs[i] { .Number { value: n } => { retries = std.num.parse_i64(n.text.clone()) ?? 0i64 }, _ => return .Err(unsupported_setting(["services".clone(), service_name.clone(), "scanner".clone(), "retries".clone()])) }
+                    match vs[i] { .Number { value: n } => { retries = std.num.parse_i64(n.text.clone()) ?? 0i64 }, _ => return .Err(unsupported_setting(["services", service_name.clone(), "scanner", "retries"])) }
                 } else if ks[i] == "timeoutMs" {
-                    match vs[i] { .Number { value: n } => { timeout_ms = std.num.parse_i64(n.text.clone()) ?? 0i64 }, _ => return .Err(unsupported_setting(["services".clone(), service_name.clone(), "scanner".clone(), "timeoutMs".clone()])) }
+                    match vs[i] { .Number { value: n } => { timeout_ms = std.num.parse_i64(n.text.clone()) ?? 0i64 }, _ => return .Err(unsupported_setting(["services", service_name.clone(), "scanner", "timeoutMs"])) }
                 } else {
-                    return .Err(unsupported_setting(["services".clone(), service_name.clone(), "scanner".clone(), ks[i].clone()]))
+                    return .Err(unsupported_setting(["services", service_name.clone(), "scanner", ks[i].clone()]))
                 }
             }
         },
@@ -306,9 +305,9 @@ fn ep_resolve_scanner(service_name: str, draft: ServiceDraft) -> std.Result<plan
 fn ep_parse_expose_port(service_name: str, raw: std.json.Value) -> std.Result<u64, Issue> {
     match ep_value_u64(raw) {
         .Some(port) => if port >= 1 && port <= 65535 { .Ok(port) } else {
-            .Err(validation_issue(["services".clone(), service_name.clone(), "expose".clone()], "Expected a value between 1 and 65535", "Fix each listed value."))
+            .Err(validation_issue(["services", service_name.clone(), "expose"], "Expected a value between 1 and 65535", "Fix each listed value."))
         },
-        .None => .Err(unsupported_setting(["services".clone(), service_name.clone(), "expose".clone()])),
+        .None => .Err(unsupported_setting(["services", service_name.clone(), "expose"])),
     }
 }
 
@@ -327,20 +326,20 @@ fn ep_validate_endpoints(service_name: str, endpoints: Vec<EndpointSpec>) -> std
         if endpoint.primary { primaries += 1 }
     }
     let path = Vec.new<str>()
-    path.push("services"); path.push(service_name.clone()); path.push("endpoints".clone())
+    path.push("services"); path.push(service_name.clone()); path.push("endpoints")
     if primaries > 1 {
         return .Err(validation_issue(path, "Multiple primary endpoint listeners are declared.", "Mark at most one listener primary: true."))
     }
     for i in 0..endpoints.len() {
+        let a = endpoints[i].clone()
         for j in i + 1..endpoints.len() {
-            let a = endpoints[i].clone()
             let b = endpoints[j].clone()
-            if port_number(a.port) == port_number(b.port) && ep_logical_transport(a.protocol.clone()) == ep_logical_transport(b.protocol.clone()) {
+            if port_number(a.port) == port_number(b.port) && ep_logical_transport(a.protocol) == ep_logical_transport(b.protocol) {
                 if a.protocol != b.protocol {
                     return .Err(validation_issue(path, "Endpoint listener declares conflicting protocols.", "Agree on one protocol for each logical listener."))
                 }
             }
-            if !a.name.is_empty() && a.name == b.name && (port_number(a.port) != port_number(b.port) || ep_logical_transport(a.protocol.clone()) != ep_logical_transport(b.protocol.clone())) {
+            if !a.name.is_empty() && a.name == b.name && (port_number(a.port) != port_number(b.port) || ep_logical_transport(a.protocol) != ep_logical_transport(b.protocol)) {
                 return .Err(validation_issue(path, "Endpoint alias belongs to different listeners.", "Use each endpoint alias for one logical listener."))
             }
         }
@@ -357,7 +356,7 @@ pub fn apply_service_endpoints(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -
         if config.routes is .Some(routes_raw) {
             let parsed = Vec.new<RouteSpec>()
             for route_raw in routes_raw {
-                match ep_parse_route_value(service_name.clone(), route_raw) {
+                match ep_parse_route_value(service_name, route_raw) {
                     .Ok(values) => for value in values { parsed.push(value.clone()) },
                     .Err(issue) => return .Err(issue),
                 }
@@ -375,10 +374,10 @@ pub fn apply_service_endpoints(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -
         let authored_endpoints = config.endpoints is .Some(_)
         if authored_endpoints {
             use_field(mut draft, "endpoints")
-            let .Some(raw_endpoints) = config.endpoints.clone() else { return .Err(unsupported_setting(["services".clone(), service_name.clone(), "endpoints".clone()])) }
-            let .List { items: list } = raw_endpoints else { return .Err(unsupported_setting(["services".clone(), service_name.clone(), "endpoints".clone()])) }
+            let .Some(raw_endpoints) = config.endpoints.clone() else { return .Err(unsupported_setting(["services", service_name.clone(), "endpoints"])) }
+            let .List { items: list } = raw_endpoints else { return .Err(unsupported_setting(["services", service_name.clone(), "endpoints"])) }
             for idx in 0..list.len() {
-                match ep_parse_endpoint(service_name.clone(), list[idx].clone(), idx) {
+                match ep_parse_endpoint(service_name, list[idx].clone(), idx) {
                     .Ok(spec) => endpoints.push(spec),
                     .Err(issue) => return .Err(issue),
                 }
@@ -391,22 +390,22 @@ pub fn apply_service_endpoints(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -
             let all_endpoints = endpoints.clone()
             for route in draft.routes_spec.clone() {
                 let .Some(port) = route.endpoint_port else { continue }
-                let matching = ep_find_endpoint_index(all_endpoints.clone(), port, "tcp".clone())
+                let matching = ep_find_endpoint_index(all_endpoints, port, "tcp")
                 match matching {
                     .Some(idx) => {
                         let protocol = all_endpoints[idx].protocol.clone()
                         if protocol != "http" && protocol != "https" {
-                            return .Err(validation_issue(["services".clone(), service_name.clone(), "routes".clone()],
+                            return .Err(validation_issue(["services", service_name.clone(), "routes"],
                                 "Route selects port ${port}, which does not declare HTTP.",
                                 "Select an HTTP or HTTPS port, or declare http:${port}."))
                         }
                     },
                     .None => {
-                        let .Some(checked) = match require_named_port(["services".clone(), service_name.clone(), "routes".clone()], port.to_i64()) {
+                        let .Some(checked) = match require_named_port(["services", service_name.clone(), "routes"], port.to_i64()) {
                             .Ok(value) => .Some(value),
                             .Err(issue) => return .Err(issue),
-                        } else { return .Err(unsupported_setting(["services".clone(), service_name.clone(), "routes".clone()])) }
-                        endpoints.push(EndpointSpec { protocol: "http".clone(), port: checked, name: "".clone(), primary: false })
+                        } else { return .Err(unsupported_setting(["services", service_name.clone(), "routes"])) }
+                        endpoints.push(EndpointSpec { protocol: "http", port: checked, name: "", primary: false })
                     },
                 }
             }
@@ -414,7 +413,7 @@ pub fn apply_service_endpoints(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -
         if !authored_endpoints {
             let current = endpoints.clone()
             for idx in 0..config.ports.len() {
-                let parsed = match ep_parse_port_entry(service_name.clone(), config.ports[idx].clone(), idx) {
+                let parsed = match ep_parse_port_entry(service_name, config.ports[idx].clone(), idx) {
                     .Ok(value) => value,
                     .Err(issue) => return .Err(issue),
                 }
@@ -429,7 +428,8 @@ pub fn apply_service_endpoints(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -
                 let names = Vec.new<str>()
                 let app_protocols = Vec.new<str>()
                 let any_primary = false
-                for endpoint in current.clone() {
+                for eidx in 0..current.len() {
+                    let endpoint = current[eidx]
                     if port_number(endpoint.port) != target || ep_logical_transport(endpoint.protocol.clone()) != transport { continue }
                     if !protocols.contains(endpoint.protocol.clone()) { protocols.push(endpoint.protocol.clone()) }
                     if !endpoint.name.is_empty() && !names.contains(endpoint.name.clone()) { names.push(endpoint.name.clone()) }
@@ -437,25 +437,25 @@ pub fn apply_service_endpoints(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -
                     if endpoint.primary { any_primary = true }
                 }
                 let declared_protocol = if protocols.len() == 1 && (protocols[0] == "http" || protocols[0] == "https") { protocols[0].clone() } else { entry_protocol.clone() }
-                let name = match entry_name { .Some(value) => value, .None => if names.len() == 1 { names[0].clone() } else { "".clone() } }
+                let name = match entry_name { .Some(value) => value, .None => if names.len() == 1 { names[0].clone() } else { "" } }
                 let app_protocol: Option<str> = match entry_app_protocol { .Some(value) => .Some(value), .None => if app_protocols.len() == 1 { .Some(app_protocols[0].clone()) } else { .None } }
                 let host_port: Option<plan.Port> = match published {
-                    .Some(value) => match require_named_port(["services".clone(), service_name.clone(), "ports".clone()], value.to_i64()) { .Ok(p) => .Some(p), .Err(issue) => return .Err(issue) },
+                    .Some(value) => match require_named_port(["services", service_name.clone(), "ports"], value.to_i64()) { .Ok(p) => .Some(p), .Err(issue) => return .Err(issue) },
                     .None => .None,
                 }
-                let port = match require_named_port(["services".clone(), service_name.clone(), "ports".clone()], target.to_i64()) { .Ok(p) => p, .Err(issue) => return .Err(issue) }
+                let port = match require_named_port(["services", service_name.clone(), "ports"], target.to_i64()) { .Ok(p) => p, .Err(issue) => return .Err(issue) }
                 endpoints.push(EndpointSpec {
-                    protocol: declared_protocol, port, name, primary: any_primary, kind: "published".clone(),
+                    protocol: declared_protocol, port, name, primary: any_primary, kind: "published",
                     app_protocol, scan_path: .None, scan_ok_codes: .None, bind_address: host_ip, host_port,
                 })
             }
             for raw_port in config.expose.clone() {
-                let port = match ep_parse_expose_port(service_name.clone(), raw_port) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
-                if ep_find_endpoint_index(endpoints.clone(), port, "tcp".clone()) is .None {
-                    let .Some(checked) = match require_named_port(["services".clone(), service_name.clone(), "expose".clone()], port.to_i64()) {
+                let port = match ep_parse_expose_port(service_name, raw_port) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
+                if ep_find_endpoint_index(endpoints.clone(), port, "tcp") is .None {
+                    let .Some(checked) = match require_named_port(["services", service_name.clone(), "expose"], port.to_i64()) {
                         .Ok(value) => .Some(value), .Err(issue) => return .Err(issue),
-                    } else { return .Err(unsupported_setting(["services".clone(), service_name.clone(), "expose".clone()])) }
-                    endpoints.push(EndpointSpec { protocol: "tcp".clone(), port: checked, name: "".clone(), primary: false })
+                    } else { return .Err(unsupported_setting(["services", service_name.clone(), "expose"])) }
+                    endpoints.push(EndpointSpec { protocol: "tcp", port: checked, name: "", primary: false })
                 }
             }
         }
@@ -497,7 +497,7 @@ pub fn apply_service_endpoints(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -
             if endpoint.protocol == "http" || endpoint.protocol == "https" {
                 let path = match scanner_path.clone() {
                     .Some(value) => value,
-                    .None => match endpoint.scan_path.clone() { .Some(value) => value, .None => "/".clone() },
+                    .None => match endpoint.scan_path.clone() { .Some(value) => value, .None => "/" },
                 }
                 let codes = match scanner_codes.clone() {
                     .Some(value) => value,
@@ -516,7 +516,7 @@ pub fn apply_service_endpoints(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -
                         if endpoint.name == name && (endpoint.protocol == "http" || endpoint.protocol == "https") { found = true }
                     }
                     if !found {
-                        return .Err(validation_issue(["services".clone(), service_name.clone(), "routes".clone()],
+                        return .Err(validation_issue(["services", service_name.clone(), "routes"],
                             "Route endpoint ${name} does not match an HTTP endpoint.", "Select an existing HTTP endpoint name."))
                     }
                 },
@@ -535,7 +535,7 @@ pub fn apply_service_endpoints(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -
                     }
                     if !has_http {
                         return .Err(validation_issue(
-                            ["services".clone(), service_name.clone(), "routes".clone(), "${idx}".clone()],
+                            ["services", service_name.clone(), "routes", "${idx}".clone()],
                             "Route ${route.hostname} for service ${service_name} does not resolve to an HTTP endpoint.".clone(),
                             "Declare an HTTP endpoint for service ${service_name}, or remove the route.".clone(),
                         ))
