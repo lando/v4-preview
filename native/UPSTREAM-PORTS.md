@@ -27,12 +27,12 @@ reference behavior. The TypeScript merge gives them no native parity credit.
 | #4409 | Track live Workspace use and recover abandoned staging | Platform and App. Verify locks and journal replay with interruption fixtures. |
 | #4456 | Engine-bound image identity, publication and volume removal guards | Provider. Test identity changes, cross-engine refusals and guarded volume deletion. |
 | #4457 | Coordinated multi-store checkpoints | App and Provider. Verify consistent capture, restore and partial failure recovery. |
-| #4459 | Isolated seeded Git worktree apps | App and Platform. Check isolation, seed semantics and runtime routing. |
-| #4460 | Read-only previews for app and worktree destruction | App, CLI and UI. Compare plan and refusal outputs with filesystem snapshots. |
+| #4459 | Isolated seeded Git worktree apps | App and Platform. Wired app:worktree:* is separate from internal Workspace APIs. Verify provider-free create without start, list the uninitialized app, and preserve the source. |
+| #4460 | Read-only previews for app and worktree destruction | App, CLI and UI. Wired --dry-run. Compare plan and refusal outputs with filesystem snapshots. |
 | #4461 | Journaled missing-root cleanup with backup holds | App, Provider and Platform. Test crash recovery and hold enforcement before cleanup. |
-| #4435 | Standalone Git repositories for Workspaces | App and Platform. Verify independent history and safe initialization. |
-| #4436 | Move Workspace commits between repositories without trusting either | Platform and App. Verify bounded transfer, verification and refusal with synthetic repositories. |
-| #4469 | Inspect a Workspace and export a patch | App, Platform and CLI. Compare read-only status, diff and patch output on disposable repos. |
+| #4435 | Create standalone Workspace repositories | Platform and App. Internal Git library operation. Test independent history and safe initialization at the library boundary. |
+| #4436 | Move Workspace commits between repositories | Platform and App. Internal Git library operation. Verify bounded transfer and refusal with synthetic repositories. |
+| #4469 | Inspect a Workspace and export a patch | Platform and App. Internal Git library operations. Test status and patch output at the library boundary. Planned workspace:status/export commands are unwired and have no CLI parity case. |
 
 ## Reference qualification
 
