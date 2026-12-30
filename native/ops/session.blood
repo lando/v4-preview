@@ -1,0 +1,209 @@
+namespace ops
+
+pub fn resolve_app(target: Target) -> AppSession needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Failure } {
+    let paths = installation()?
+    provide { DiskApplied(paths.clone()) } {
+        resolve_with_store(target, paths)?
+    }
+}
+
+pub fn resolve_with_store(target: Target, paths: state.Paths) -> AppSession needs { std.sys.Env, std.sys.Fs, std.sys.Clock, AppliedStore } fails { Failure } {
+    let root = if target.root.is_empty() { working_directory() } else { target.root.clone() }
+    let report = landofile.load(.OnDisk { root: root.clone() })
+    let scoped: Option<landofile.LoadScoped> = match report.outcome {
+        .Ready(value) => .Some(value.clone()),
+        .Blocked { .. } => .None,
+        .Invalid { .. } => .None,
+    }
+    let applied: Option<plan.AppliedAppPlan> = AppliedStore.find_root(root.clone()) catch { _ => .None }
+    let desired: Option<plan.AppPlan> = match scoped {
+        .Some(loaded) => plan_desired(loaded, root.clone(), paths.clone())?,
+        .None => .None,
+    }
+    let id = if !target.id.is_empty() {
+        target.id.clone()
+    } else if desired is .Some(plan) {
+        plan.id.clone()
+    } else if applied is .Some(record) {
+        record.id.clone()
+    } else {
+        ""
+    }
+    if desired.is_none() && applied.is_none() {
+        fail missing_app(root, report)
+    }
+    AppSession {
+        target: Target { root: root.clone(), id },
+        report,
+        scoped,
+        desired,
+        applied,
+        provider: "lando",
+        data_root: paths.roots.user_data_root.clone(),
+        cache_root: paths.roots.user_cache_root.clone(),
+        socket: provider_socket(paths),
+        helper_root: prepare_helper(paths.clone())?,
+    }
+}
+
+fn missing_app(root: str, report: landofile.LoadReport) -> Failure {
+    match report.outcome {
+        .Blocked { gaps } => {
+            for gap in gaps {
+                if gap is .HostEnvironment { name, .. } {
+                    return Failure.Approval {
+                        message: "This project needs approval to read ${name}.",
+                        remediation: "Run `lando trust` for this app, then retry.",
+                        app_root: root.clone(),
+                    }
+                }
+            }
+            Failure.Landofile {
+                message: "Could not load a Landofile at ${root}.",
+                remediation: "Run this command from an app directory.",
+            }
+        },
+        .Invalid { issues } => {
+            let message = if issues.is_empty() {
+                "Could not load a Landofile at ${root}."
+            } else {
+                issues[0].message.clone()
+            }
+            Failure.Landofile {
+                message,
+                remediation: "Fix the Landofile and retry.",
+            }
+        },
+        .Ready(_) => Failure.Missing {
+            message: "No applied app exists at ${root}.",
+            remediation: "Start the app from a directory that contains a Landofile.",
+        },
+    }
+}
+
+fn plan_desired(scoped: landofile.LoadScoped, root: str, paths: state.Paths) -> Option<plan.AppPlan> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Failure } {
+    let text = scoped.document.encode()
+    let decoded = try std.json.decode<planner.Document>(text)
+    let document = match decoded {
+        .Ok(value) => value,
+        .Err(_) => fail Failure.Plan {
+            message: "The loaded Landofile could not be planned.",
+            remediation: "Fix the Landofile and retry.",
+        },
+    }
+    let data_name = document.name.clone()
+    let loaded = planner.LoadScoped {
+        document,
+        source: if scoped.entry_file.is_empty() { "${root}/.lando.yml".clone() } else { scoped.entry_file.clone() },
+        raw_document: .Some(scoped.document.clone()),
+    }
+    let config = planner.PlanConfig {
+        app_root: root.clone(),
+        data_root: paths.roots.user_data_root.clone(),
+        data_name,
+        resolved_at: iso_now(),
+        files: project_files(root),
+        capabilities: planner.Capabilities {},
+    }
+    match try planner.plan_app(move loaded, host_facts(), move config) {
+        .Ok(base) => .Some(plan_from_base(base)),
+        .Err(issue) => fail Failure.Plan {
+            message: issue.message.clone(),
+            remediation: issue.remediation.clone(),
+        },
+    }
+}
+
+fn plan_from_base(move base: plan.AppPlanBase) -> plan.AppPlan {
+    plan.AppPlan {
+        value_model: base.value_model,
+        id: base.id,
+        name: base.name,
+        slug: base.slug,
+        root: base.root,
+        identity: base.identity,
+        provider: base.provider,
+        services: base.services,
+        primary_service: base.primary_service,
+        routes: base.routes,
+        networking: base.networking,
+        stores: base.stores,
+        file_sync: base.file_sync,
+        file_sync_policy: base.file_sync_policy,
+        committed_literal_digests: base.committed_literal_digests,
+        metadata: base.metadata,
+        extensions: base.extensions,
+        router: base.router,
+        r#requires: base.r#requires,
+        events: Map.new<str, Vec<plan.EventStepPlan>>(),
+    }
+}
+
+fn project_files(root: str) -> Map<str, planner.FileFact> needs { std.sys.Fs } {
+    let files = Map.new<str, planner.FileFact>()
+    for name in ["package.json", ".yarnrc.yml", ".nvmrc", "composer.json"] {
+        let path = "${root}/${name}"
+        match try std.sys.Fs.read(path) {
+            .Ok(bytes) => {
+                let text = std.bytes.to_str(bytes.clone()) ?? ""
+                files.insert(name.clone(), planner.FileFact {
+                    present: true,
+                    text,
+                    sha256: std.enc.hex_str(std.crypto.sha256(bytes.view_of())),
+                })
+            },
+            .Err(_) => {},
+        }
+    }
+    files
+}
+
+pub fn gate_report(root: str, report: landofile.LoadReport) -> () fails { Failure } {
+    match report.outcome {
+        .Blocked { gaps } => {
+            for gap in gaps {
+                if gap is .HostEnvironment { name, .. } {
+                    fail Failure.Approval {
+                        message: "This project needs approval to read ${name}.",
+                        remediation: "Run `lando trust` for this app, then retry.",
+                        app_root: root.clone(),
+                    }
+                }
+                if gap is .ProjectApproval { .. } {
+                    fail Failure.Approval {
+                        message: "This project needs host approval before it can run.",
+                        remediation: "Run `lando trust` for this app, then retry.",
+                        app_root: root.clone(),
+                    }
+                }
+            }
+        },
+        _ => {},
+    }
+}
+
+fn prepare_helper(paths: state.Paths) -> Option<str> needs { std.sys.Fs, std.sys.Env } fails { Failure } {
+    let .Some(source) = helper_bin(paths.clone()) else { return .None }
+    match try provider_runtime.helper_directory(source, paths.roots.user_cache_root.clone()) {
+        .Ok(value) => value,
+        .Err(error) => fail Failure.Provider { message: "${error}" },
+    }
+}
+
+/// Admit a desired plan. Mutation commands call this after resolve_app.
+pub fn admit_session(move session: AppSession) -> plan.ExecutablePlan fails { Failure } {
+    let desired = match session.desired {
+        .Some(value) => value.clone(),
+        .None => fail Failure.Missing {
+            message: "No desired plan is available for ${session.root()}.",
+            remediation: "Start from a directory that contains a Landofile.",
+        },
+    }
+    match try plan.admit(desired) {
+        .Ok(value) => value,
+        .Err(_) => fail Failure.Plan {
+            message: "The planned app is not executable.",
+            remediation: "Correct the Landofile and retry.",
+        },
+    }
+}

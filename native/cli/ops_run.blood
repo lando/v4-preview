@@ -1,0 +1,226 @@
+namespace lando
+
+fn ops_command(id: str, args: Vec<str>) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } {
+    let cwd = match state.Env.from_process().get("PWD") {
+        .Some(value) => if value.starts_with("/") { value } else {
+            match try std.sys.Fs.resolve(".") { .Ok(path) => path, .Err(_) => "." }
+        },
+        .None => match try std.sys.Fs.resolve(".") { .Ok(path) => path, .Err(_) => "." },
+    }
+    let target = ops.Target { root: cwd.clone(), id: "" }
+    let yes = false
+    let volumes = false
+    let dry_run = false
+    let services = Vec.new<str>()
+    let argv = Vec.new<str>()
+    let service = ""
+    let in_command = false
+    let i = 1u64
+    while i < args.len() {
+        let arg = args[i]
+        if in_command {
+            argv.push(arg.clone())
+        } else if arg == "--" {
+            in_command = true
+        } else if arg == "--yes" || arg == "-y" {
+            yes = true
+        } else if arg == "--volumes" {
+            volumes = true
+        } else if arg == "--dry-run" {
+            dry_run = true
+        } else if arg == "--format=json" || arg == "-j" || arg == "--format=ndjson" || arg == "--format" || arg == "json" {
+            {}
+        } else if arg.starts_with("--service=") {
+            services.push(arg[10..].clone())
+            if service.is_empty() { service = arg[10..].clone() }
+        } else if arg == "--service" || arg == "-s" {
+            i += 1
+            if i < args.len() {
+                services.push(args[i].clone())
+                if service.is_empty() { service = args[i].clone() }
+            }
+        }
+        i += 1
+    }
+    match id {
+        "app:start" => ops_start(target, ops.StartOptions { services, dry_run }),
+        "app:stop" => ops_stop(target, ops.StopOptions { services }),
+        "app:restart" => ops_restart(target, ops.RestartOptions { services, dry_run }),
+        "app:rebuild" => ops_rebuild(target, ops.RebuildOptions { services, dry_run }),
+        "app:destroy" => ops_destroy(target, volumes, yes, dry_run),
+        "app:info" => ops_info(target, ops.InfoOptions { services }),
+        "app:exec" => ops_exec(target, ops.ExecOptions { service, argv }),
+        "app:ssh" => ops_exec(target, ops.ExecOptions { service, argv }),
+        "app:shell" => ops_exec(target, ops.ExecOptions { service, argv }),
+        "app:logs" => ops_logs(target, ops.LogsOptions { services }),
+        "apps:list" => ops_list(),
+        "apps:poweroff" => ops_poweroff(),
+        _ => support.failure("This operation is unavailable in the native preview.", 2),
+    }
+}
+
+fn ops_error(command: str, error: ops.Failure) -> support.Response {
+    let payload = "{\"_tag\":${std.json.encode(ops.Failure.tag(error))},\"message\":${std.json.encode(ops.Failure.message(error))},\"remediation\":${std.json.encode(ops.Failure.remediation(error))}}"
+    let status: u8 = match error {
+        .Cancelled => 130,
+        .Approval { .. } => 1,
+        .NotPorted { .. } => 2,
+        _ => 1,
+    }
+    support.Response { text: support.line(support.envelope(command, false, payload)).text, status }
+}
+
+fn ops_start(target: ops.Target, options: ops.StartOptions) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } {
+    match try ops.start(target, options) {
+        .Ok(result) => support.line(support.envelope("app:start", true, start_json(result))),
+        .Err(error) => ops_error("app:start", error),
+    }
+}
+
+fn start_json(result: ops.StartResult) -> str {
+    let services = Vec.new<str>()
+    for service in result.services_started {
+        services.push("{\"name\":${std.json.encode(service.name)},\"state\":${std.json.encode(service.state)}}")
+    }
+    let started = "["
+    let i = 0u64
+    while i < services.len() {
+        if i > 0 { started.push(",") }
+        started.push(services[i])
+        i += 1
+    }
+    started.push("]")
+    "{\"app\":${std.json.encode(result.app)},\"servicesStarted\":$started,\"servicesRemoved\":[]}"
+}
+
+fn ops_stop(target: ops.Target, options: ops.StopOptions) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } {
+    match try ops.stop(target, options) {
+        .Ok(result) => {
+            let names = Vec.new<str>()
+            for name in result.stopped { names.push(std.json.encode(name)) }
+            let payload = "{\"app\":${std.json.encode(result.app)},\"outcome\":${std.json.encode(result.outcome)},\"servicesStopped\":${json_strings(result.stopped)}}"
+            support.line(support.envelope("app:stop", true, payload))
+        },
+        .Err(error) => ops_error("app:stop", error),
+    }
+}
+
+fn json_strings(items: Vec<str>) -> str {
+    let out = "["
+    let i = 0u64
+    while i < items.len() {
+        if i > 0 { out.push(",") }
+        out.push(std.json.encode(items[i]))
+        i += 1
+    }
+    out.push("]")
+    out
+}
+
+fn ops_restart(target: ops.Target, options: ops.RestartOptions) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } {
+    match try ops.restart(target, options) {
+        .Ok(result) => support.line(support.envelope("app:restart", true, start_json(result))),
+        .Err(error) => ops_error("app:restart", error),
+    }
+}
+
+fn ops_rebuild(target: ops.Target, options: ops.RebuildOptions) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } {
+    match try ops.rebuild(target, options) {
+        .Ok(result) => support.line(support.envelope("app:rebuild", true, start_json(result))),
+        .Err(error) => ops_error("app:rebuild", error),
+    }
+}
+
+fn ops_destroy(target: ops.Target, volumes: bool, yes: bool, dry_run: bool) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } {
+    let intent = ops.plan_destroy(target, ops.DestroyOptions { dry_run, volumes })
+    if dry_run {
+        match try ops.preview_destroy(intent) {
+            .Ok(preview) => support.line(support.envelope("app:destroy", true, "{\"app\":${std.json.encode(preview.app)},\"dryRun\":true}")),
+            .Err(error) => ops_error("app:destroy", error),
+        }
+    } else {
+        match try ops.destroy(intent, ops.Approval { yes }) {
+            .Ok(result) => support.line(support.envelope("app:destroy", true, "{\"app\":${std.json.encode(result.app)},\"outcome\":${std.json.encode(result.outcome)},\"servicesDestroyed\":${json_strings(result.services_destroyed)}}")),
+            .Err(error) => ops_error("app:destroy", error),
+        }
+    }
+}
+
+fn ops_info(target: ops.Target, options: ops.InfoOptions) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } {
+    match try ops.info(target, options) {
+        .Ok(result) => {
+            let rows = Vec.new<str>()
+            for service in result.services {
+                rows.push("{\"service\":${std.json.encode(service.service)},\"status\":${std.json.encode(service.status)},\"primary\":${service.primary},\"type\":${std.json.encode(service.r#type)},\"api\":4,\"provider\":\"lando\",\"app\":${std.json.encode(result.app)},\"connections\":[],\"routes\":[]}")
+            }
+            let body = "["
+            let i = 0u64
+            while i < rows.len() {
+                if i > 0 { body.push(",") }
+                body.push(rows[i])
+                i += 1
+            }
+            body.push("]")
+            support.line(support.envelope("app:info", true, "{\"app\":${std.json.encode(result.app)},\"services\":$body}"))
+        },
+        .Err(error) => ops_error("app:info", error),
+    }
+}
+
+fn ops_exec(target: ops.Target, options: ops.ExecOptions) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } {
+    match try ops.exec(target, options) {
+        .Ok(result) => {
+            let payload = "{\"app\":${std.json.encode(result.app)},\"service\":${std.json.encode(result.service)},\"exitCode\":${result.exit_code},\"stdout\":${std.json.encode(result.stdout)},\"stderr\":${std.json.encode(result.stderr)}}"
+            let status: u8 = if result.exit_code == 0 { 0 } else { 1 }
+            support.Response { text: support.line(support.envelope("app:exec", result.exit_code == 0, payload)).text, status }
+        },
+        .Err(error) => ops_error("app:exec", error),
+    }
+}
+
+fn ops_logs(target: ops.Target, options: ops.LogsOptions) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    match try ops.logs(target, options) {
+        .Ok(result) => {
+            let lines = Vec.new<str>()
+            for line in result.lines { lines.push("{\"service\":\"\",\"stream\":\"stdout\",\"line\":${std.json.encode(line)}}") }
+            let body = "["
+            let i = 0u64
+            while i < lines.len() {
+                if i > 0 { body.push(",") }
+                body.push(lines[i])
+                i += 1
+            }
+            body.push("]")
+            support.line(support.envelope("app:logs", true, "{\"app\":${std.json.encode(result.app)},\"lines\":$body}"))
+        },
+        .Err(error) => ops_error("app:logs", error),
+    }
+}
+
+fn ops_list() -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    match try ops.list() {
+        .Ok(result) => {
+            let rows = Vec.new<str>()
+            for app in result.apps {
+                rows.push("{\"appId\":${std.json.encode(app.app_id)},\"appName\":${std.json.encode(app.app_name)},\"providerId\":${std.json.encode(app.provider_id)},\"appRoot\":${std.json.encode(app.app_root)},\"status\":${std.json.encode(app.status)},\"services\":${json_strings(app.services)}}")
+            }
+            let body = "["
+            let i = 0u64
+            while i < rows.len() {
+                if i > 0 { body.push(",") }
+                body.push(rows[i])
+                i += 1
+            }
+            body.push("]")
+            support.line(support.envelope("apps:list", true, "{\"apps\":$body}"))
+        },
+        .Err(error) => ops_error("apps:list", error),
+    }
+}
+
+fn ops_poweroff() -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } {
+    match try ops.poweroff() {
+        .Ok(result) => support.line(support.envelope("apps:poweroff", true, "{\"apps\":[],\"stopped\":${json_strings(result.stopped)}}")),
+        .Err(error) => ops_error("apps:poweroff", error),
+    }
+}

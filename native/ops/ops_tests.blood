@@ -1,16 +1,63 @@
 namespace ops
 
-test "unported lifecycle functions refuse by command id" {
-    let err = try start(Target {}, StartOptions { dry_run: true })
-    assert err is .Err(NotPorted { command: "app:start", .. })
-    let listed = try list()
-    assert listed is .Err(NotPorted { command: "apps:list", .. })
-    let intent = plan_destroy(Target { id: "site" }, DestroyOptions { volumes: true })
-    assert intent.app == "site" && intent.volumes
-    assert (try preview_destroy(intent)) is .Err(NotPorted { command: "app:destroy", .. })
-    assert (try destroy(intent, Approval { yes: true })) is .Err(NotPorted { command: "app:destroy", .. })
+test "destroy intent records the app and volume flag" {
+    let intent = plan_destroy(Target { id: "site", root: "/apps/site" }, DestroyOptions { volumes: true })
+    assert intent.app == "site" && intent.volumes && intent.root == "/apps/site"
+    let preview = preview_destroy(intent)?
+    assert preview.app == "site" && preview.dry_run
 }
 
 test "cancel never layer is idle" {
     provide { Never } { assert !Cancel.requested() && Cancel.name().is_empty() }
 }
+
+test "applied plan records round-trip at the reference path" {
+    provide { std.sys.SystemFs } {
+        let root = "/tmp/opencode/ops/state-records"
+        let _ = try std.sys.Fs.remove_tree(root.clone())
+        std.sys.Fs.make_dir_all(root.clone())?
+        let paths = state.paths_for(state.Roots {
+            user_conf_root: "$root/conf", user_cache_root: "$root/cache",
+            user_data_root: "$root/data", system_plugin_root: "$root/system",
+        }, .Linux)
+        assert applied_plan_path(paths.clone(), "site").ends_with("plugin-state/@lando/provider-lando/applied-plans/site.json")
+        provide { DiskApplied(paths.clone()) } {
+            let text = "{\"id\":\"site\",\"name\":\"site\",\"slug\":\"site\",\"root\":\"/apps/site\",\"provider\":\"lando\",\"services\":{},\"routes\":[],\"stores\":[],\"fileSync\":[],\"metadata\":{\"resolvedAt\":\"2026-01-01T00:00:00.000Z\",\"source\":\"/apps/site/.lando.yml\",\"runtime\":4},\"extensions\":{}}"
+            let record = plan.decode_applied(text)?
+            AppliedStore.save(record)?
+            let loaded = AppliedStore.load("site")?
+            assert loaded is .Some(found) && found.id == "site" && found.root == "/apps/site"
+            let listed = AppliedStore.list()?
+            assert listed.len() == 1
+            let by_root = AppliedStore.find_root("/apps/site")?
+            assert by_root is .Some(found) && found.id == "site"
+            AppliedStore.remove("site")?
+            assert AppliedStore.load("site")?.is_none()
+        }
+        let _ = try std.sys.Fs.remove_tree(root)
+    }
+}
+
+test "mutation lock path matches the reference operation-locks key" {
+    provide { std.sys.SystemFs } {
+        let root = "/tmp/opencode/ops/state-locks"
+        let _ = try std.sys.Fs.remove_tree(root.clone())
+        std.sys.Fs.make_dir_all(root.clone())?
+        let paths = state.paths_for(state.Roots {
+            user_conf_root: "$root/conf", user_cache_root: "$root/cache",
+            user_data_root: "$root/data", system_plugin_root: "$root/system",
+        }, .Linux)
+        let path = mutation_lock_path(paths.clone(), "/apps/site")
+        assert path.contains("/operation-locks/app-")
+        assert path.ends_with(".lck")
+        let _ = try std.sys.Fs.remove_tree(root)
+    }
+}
+
+test "failure tags match the reference machine names" {
+    assert Failure.tag(.Approval { message: "need trust", remediation: "lando trust", app_root: "/a" }) == "HostApprovalRequiredError"
+    assert Failure.tag(.Locked { message: "busy" }) == "AppLockTimeoutError"
+    assert Failure.tag(.Cancelled) == "CommandCancelledError"
+}
+
+

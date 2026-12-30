@@ -69,19 +69,27 @@ pub struct StartPreview {
     pub dry_run: bool = true,
 }
 
+pub struct StartedService {
+    pub name: str,
+    pub state: str = "running",
+}
+
 pub struct StartResult {
     pub app: str = "",
-    pub services_started: Vec<str> = [],
+    pub services_started: Vec<StartedService> = [],
     pub services_stayed_down: Vec<str> = [],
+    pub services_removed: Vec<str> = [],
 }
 
 pub struct StopResult {
     pub app: str = "",
+    pub outcome: str = "stopped",
     pub stopped: Vec<str> = [],
 }
 
 pub struct DestroyIntent {
     pub app: str = "",
+    pub root: str = "",
     pub volumes: bool = false,
 }
 
@@ -92,23 +100,47 @@ pub struct DestroyPreview {
 
 pub struct DestroyResult {
     pub app: str = "",
+    pub outcome: str = "destroyed",
+    pub services_destroyed: Vec<str> = [],
+}
+
+pub struct InfoService {
+    pub service: str,
+    pub status: str = "unknown",
+    pub primary: bool = false,
+    pub r#type: str = "",
+    pub url: str = "",
 }
 
 pub struct InfoResult {
     pub app: str = "",
-    pub services: Vec<str> = [],
+    pub services: Vec<InfoService> = [],
 }
 
 pub struct ExecResult {
-    pub exit_code: u8 = 0,
+    pub app: str = "",
+    pub service: str = "",
+    pub exit_code: i64 = 0,
+    pub stdout: str = "",
+    pub stderr: str = "",
 }
 
 pub struct LogsResult {
     pub app: str = "",
+    pub lines: Vec<str> = [],
+}
+
+pub struct ListApp {
+    pub app_id: str,
+    pub app_name: str,
+    pub app_root: str,
+    pub provider_id: str = "lando",
+    pub status: str = "unknown",
+    pub services: Vec<str> = [],
 }
 
 pub struct ListResult {
-    pub apps: Vec<str> = [],
+    pub apps: Vec<ListApp> = [],
 }
 
 pub struct PoweroffResult {
@@ -117,4 +149,44 @@ pub struct PoweroffResult {
 
 pub struct SetupResult {
     pub provider: str = "",
+}
+
+/// Shared seam every mutating or observing command uses to reach an app.
+pub struct AppSession {
+    pub target: Target,
+    pub report: landofile.LoadReport = landofile.LoadReport { outcome: .Invalid { issues: [] } },
+    pub scoped: Option<landofile.LoadScoped> = .None,
+    pub desired: Option<plan.AppPlan> = .None,
+    pub applied: Option<plan.AppliedAppPlan> = .None,
+    pub provider: str = "lando",
+    pub data_root: str = "",
+    pub cache_root: str = "",
+    pub socket: str = "",
+    pub helper_root: Option<str> = .None,
+}
+
+pub fn AppSession.id(session: AppSession) -> str {
+    if !session.target.id.is_empty() { return session.target.id.clone() }
+    match session.desired {
+        .Some(plan) => return plan.id.clone(),
+        .None => {},
+    }
+    match session.applied {
+        .Some(record) => return record.id.clone(),
+        .None => {},
+    }
+    ""
+}
+
+pub fn AppSession.root(session: AppSession) -> str {
+    if !session.target.root.is_empty() { return session.target.root.clone() }
+    match session.desired {
+        .Some(plan) => return plan.root.clone(),
+        .None => {},
+    }
+    match session.applied {
+        .Some(record) => return record.root.clone(),
+        .None => {},
+    }
+    ""
 }

@@ -1,0 +1,67 @@
+namespace ops
+
+pub service Engine {
+    fn apply(executable: plan.ExecutablePlan) -> provider_runtime.ApplyReport fails { Failure };
+    fn stop(record: plan.AppliedAppPlan) -> () fails { Failure };
+    fn remove(record: plan.AppliedAppPlan, volumes: bool) -> provider_runtime.RemoveReport fails { Failure };
+    fn inspect(record: plan.AppliedAppPlan, service: str) -> Option<provider_runtime.ServiceObservation> fails { Failure };
+    fn exec(record: plan.AppliedAppPlan, service: str, argv: Vec<str>) -> provider_runtime.ExecResult fails { Failure };
+}
+
+layer LiveEngine(client: provider_runtime.Client): Engine needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    fn apply(executable: plan.ExecutablePlan) -> provider_runtime.ApplyReport fails { Failure } {
+        match try provider_runtime.apply(client, executable, control()) {
+            .Ok(report) => report,
+            .Err(error) => fail provider_failure(error),
+        }
+    }
+    fn stop(record: plan.AppliedAppPlan) -> () fails { Failure } {
+        match try provider_runtime.stop(client, record, control()) {
+            .Ok(_) => (),
+            .Err(error) => fail provider_failure(error),
+        }
+    }
+    fn remove(record: plan.AppliedAppPlan, volumes: bool) -> provider_runtime.RemoveReport fails { Failure } {
+        match try provider_runtime.remove(client, record, control(), volumes) {
+            .Ok(report) => report,
+            .Err(error) => fail provider_failure(error),
+        }
+    }
+    fn inspect(record: plan.AppliedAppPlan, service: str) -> Option<provider_runtime.ServiceObservation> fails { Failure } {
+        match try provider_runtime.inspect_service(client, record, service, control()) {
+            .Ok(value) => value,
+            .Err(error) => fail provider_failure(error),
+        }
+    }
+    fn exec(record: plan.AppliedAppPlan, service: str, argv: Vec<str>) -> provider_runtime.ExecResult fails { Failure } {
+        match try provider_runtime.exec_command(client, record, service, argv, "", .None, .None, control()) {
+            .Ok(value) => value,
+            .Err(error) => fail provider_failure(error),
+        }
+    }
+}
+
+pub fn provider_failure(error: provider_runtime.Failure) -> Failure {
+    match error {
+        .Transport { reason, .. } => if reason is .Cancelled { Failure.Cancelled }
+            else { Failure.Provider { message: "${error}" } },
+        .Refused { message } => Failure.Provider { message: message.clone() },
+        .MissingService { service } => Failure.Missing {
+            message: "Service ${service} is not in the applied plan.",
+            remediation: "Name a planned service and retry.",
+        },
+        _ => Failure.Provider { message: "${error}" },
+    }
+}
+
+pub fn live_client(session: AppSession) -> provider_runtime.Client {
+    provider_runtime.Client {
+        runtime: provider_runtime.Runtime.new(
+            .Podman,
+            session.socket.clone(),
+            session.helper_root.clone(),
+            session.cache_root.clone(),
+            .None,
+        ),
+    }
+}

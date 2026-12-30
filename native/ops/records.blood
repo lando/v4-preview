@@ -1,0 +1,106 @@
+namespace ops
+
+const APPLIED_STATE_VERSION: u64 = 28
+
+pub service AppliedStore {
+    fn load(app_id: str) -> Option<plan.AppliedAppPlan> fails { Failure };
+    fn save(record: plan.AppliedAppPlan) -> () fails { Failure };
+    fn remove(app_id: str) -> () fails { Failure };
+    fn list() -> Vec<plan.AppliedAppPlan> fails { Failure };
+    fn find_root(root: str) -> Option<plan.AppliedAppPlan> fails { Failure };
+}
+
+layer DiskApplied(paths: state.Paths): AppliedStore needs { std.sys.Fs } {
+    fn load(app_id: str) -> Option<plan.AppliedAppPlan> fails { Failure } {
+        read_applied(paths, app_id)?
+    }
+    fn save(record: plan.AppliedAppPlan) -> () fails { Failure } {
+        write_applied(paths, record)?
+    }
+    fn remove(app_id: str) -> () fails { Failure } {
+        delete_applied(paths, app_id)?
+    }
+    fn list() -> Vec<plan.AppliedAppPlan> fails { Failure } {
+        list_applied(paths)?
+    }
+    fn find_root(root: str) -> Option<plan.AppliedAppPlan> fails { Failure } {
+        find_applied_root(paths, root)?
+    }
+}
+
+fn store_error(path: str, message: str) -> Failure {
+    Failure.State { message: message.clone(), remediation: "Check permissions on the Lando data root and retry.", path: path.clone() }
+}
+
+fn read_applied(paths: state.Paths, app_id: str) -> Option<plan.AppliedAppPlan> needs { std.sys.Fs } fails { Failure } {
+    let path = applied_plan_path(paths, app_id)
+    let spec = state.BucketSpec { key: "applied-plan", version: APPLIED_STATE_VERSION, corrupt: .Fail }
+    match state.read_bucket(path.clone(), spec, 0) {
+        .Ok(bucket) => {
+            if !bucket.present { return .None }
+            let text = state.encode_json(bucket.value)
+            match try plan.decode_applied(text) {
+                .Ok(record) => .Some(record),
+                .Err(error) => fail store_error(path, "Could not decode the applied plan: ${error}."),
+            }
+        },
+        .Err(error) => fail store_error(error.path, error.message),
+    }
+}
+
+fn write_applied(paths: state.Paths, record: plan.AppliedAppPlan) -> () needs { std.sys.Fs } fails { Failure } {
+    let path = applied_plan_path(paths, record.id)
+    let encoded = plan.encode_applied(record)
+    let .Some(value) = state.parse_json(encoded) else {
+        fail store_error(path, "Could not encode the applied plan.")
+    }
+    let spec = state.BucketSpec { key: "applied-plan", version: APPLIED_STATE_VERSION, mode: .Some(384) }
+    match state.write_bucket(path.clone(), spec, value, "lando-native") {
+        .Ok(_) => (),
+        .Err(error) => fail store_error(error.path, error.message),
+    }
+}
+
+fn delete_applied(paths: state.Paths, app_id: str) -> () needs { std.sys.Fs } fails { Failure } {
+    let path = applied_plan_path(paths, app_id)
+    match try std.sys.Fs.remove(path.clone()) {
+        .Ok(_) => (),
+        .Err(error) => if error.kind is std.sys.IoKind.NotFound { () }
+            else { fail store_error(path, "Could not remove the applied plan record.") },
+    }
+}
+
+fn list_applied(paths: state.Paths) -> Vec<plan.AppliedAppPlan> needs { std.sys.Fs } fails { Failure } {
+    let dir = applied_plan_dir(paths)
+    let records = Vec.new<plan.AppliedAppPlan>()
+    let entries = match try std.sys.Fs.list(dir) {
+        .Ok(value) => value,
+        .Err(error) => if error.kind is std.sys.IoKind.NotFound { return records }
+            else { fail store_error(dir, "Could not list applied plans.") },
+    }
+    for entry in entries {
+        if !entry.name.ends_with(".json") { continue }
+        let stem = entry.name[0..entry.name.len() - 5].clone()
+        match read_applied(paths, stem)? {
+            .Some(record) => records.push(record),
+            .None => {},
+        }
+    }
+    records
+}
+
+fn find_applied_root(paths: state.Paths, root: str) -> Option<plan.AppliedAppPlan> needs { std.sys.Fs } fails { Failure } {
+    let records = list_applied(paths)?
+    for record in records {
+        let recorded = match record.identity {
+            .Some(identity) => identity.app_root.clone(),
+            .None => record.root.clone(),
+        }
+        if recorded == root { return .Some(record.clone()) }
+    }
+    .None
+}
+
+pub fn persist_desired(move desired: plan.AppPlan, engine: Option<plan.EngineIdentity>) -> () needs { AppliedStore } fails { Failure } {
+    AppliedStore.save(plan.applied_record(move desired, engine))?
+}

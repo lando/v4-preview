@@ -1,5 +1,13 @@
 Package {
     name: "ops"
-    caps: []
-    deps: [Dep { name: "plan", caps: [] }]
+    caps: [.Fs, .Env, .Net, .Clock, .Random, .Process, .Stdio]
+    deps: [
+        Dep { name: "plan", caps: [] }
+        Dep { name: "state", caps: [.Fs, .Env, .Clock] }
+        Dep { name: "landofile", caps: [.Fs, .Env, .Stdio] }
+        Dep { name: "planner", caps: [] }
+        Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random] }
+        Dep { name: "engineapi", caps: [.Net] }
+        Dep { name: "setup", caps: [.Fs, .Env, .Process, .Clock, .Net] }
+    ]
 }
