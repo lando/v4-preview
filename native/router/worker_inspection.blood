@@ -56,7 +56,7 @@ fn observe_proxy_worker(data: str, directory: str, provider: str, idle: bool) ->
     let metadata: Option<ProxySocketMetadata> = if matching && !idle { proxy_socket_metadata(expected) } else { .None }
     let reachable: Option<bool> = if private && metadata is .Some(stat) && stat.kind == "socket" && stat.owned {
         match try site.read_record() {
-            .Ok(.Some(record)) => .Some((try record.verify(site)).is_ok()),
+            .Ok(.Some(record)) => .Some(record.probe_proxy(site)),
             _ => return .Some(.Unchecked { app, reason: "Not checked: could not verify the host-proxy control record." }),
         }
     } else { .None }
