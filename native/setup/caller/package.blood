@@ -4,6 +4,9 @@ Package {
     caps: [.Fs, .Env, .Clock, .Process, .Net, .Random, .Stdio]
     ffi: Ffi {}
     deps: [
+        Dep { name: "acquire", caps: [], allow_ffi: true }
+        Dep { name: "fetch", caps: [], allow_ffi: true }
+        Dep { name: "socket_proxy", caps: [.Fs, .Env, .Clock, .Process, .Net, .Random] }
         Dep { name: "setup", caps: [.Fs, .Env, .Clock, .Process, .Net, .Random, .Stdio], allow_ffi: true }
         Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
     ]

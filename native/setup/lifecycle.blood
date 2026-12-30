@@ -596,6 +596,7 @@ fn wait_for_readiness(paths: state.Paths, pid: u32, private_dir: str, uid: u64, 
 pub struct Launched {
     pub pid: u32
     pub container_cgroups: str
+    pub engine: Option<provider_runtime.LaunchedManagedEngine>
 }
 
 fn launch_runtime(paths: state.Paths, private_dir: str, uid: u64, bundle_version: str) -> Result<Launched, Failure>
@@ -672,6 +673,10 @@ fn launch_runtime(paths: state.Paths, private_dir: str, uid: u64, bundle_version
         },
     }
     let pid32 = pid
+    let process: Option<provider_runtime.ManagedLaunchProcess> = match try provider_runtime.capture_managed_launch(pid32) {
+        .Ok(value) => .Some(value),
+        .Err(_) => .None,
+    }
     match record_launch(paths.clone(), pid32, private_dir.clone(), host_path, bundle_version.clone()) {
         .Ok(_) => {},
         .Err(failure) => {
@@ -704,7 +709,13 @@ fn launch_runtime(paths: state.Paths, private_dir: str, uid: u64, bundle_version
             return .Err(failure)
         },
     }
-    .Ok(Launched { pid: pid32, container_cgroups: placement })
+    let engine: Option<provider_runtime.LaunchedManagedEngine> = if process is .Some(expected) {
+        match try provider_runtime.observe_launched_engine(paths, expected) {
+            .Ok(value) => .Some(value),
+            .Err(_) => .None,
+        }
+    } else { .None }
+    .Ok(Launched { pid: pid32, container_cgroups: placement, engine })
 }
 
 fn inspect_healthy(paths: state.Paths, private_dir: str, host_path: str, uid: u64, expected_version: str) -> Option<u32>

@@ -1,0 +1,57 @@
+namespace setupcaller
+
+layer RouterFixture(paths: state.Paths, hop: socket_proxy.PortState): socket_proxy.Host
+    needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process } {
+    fn inspect(request: socket_proxy.Request) -> socket_proxy.Snapshot fails { socket_proxy.Failure } {
+        let observed = provide { socket_proxy.LinuxHost(paths) } { socket_proxy.Host.inspect(request)? }
+        let ports = Map.new<u16, socket_proxy.PortState>()
+        ports.insert(80, .Denied)
+        ports.insert(443, .Denied)
+        ports.insert(38080, hop)
+        ports.insert(48080, .Free)
+        ports.insert(38443, .Free)
+        socket_proxy.Snapshot {
+            engine: observed.engine, ports, systemd: true, proxyd: .Some("/usr/lib/systemd/systemd-socket-proxyd"),
+            units: socket_proxy.Units {
+                http_socket: .Absent, http_service: .Absent, https_socket: .Absent, https_service: .Absent, polkit: .Absent,
+            },
+        }
+    }
+    fn owner_exists(path: str) -> bool fails { socket_proxy.Failure } { true }
+}
+
+layer RejectAnyCall: socket_proxy.Runner {
+    fn install(command: socket_proxy.CheckedCommand) fails { socket_proxy.Failure } { fail .InstallFailed }
+}
+
+layer PrintCommand: socket_proxy.Runner needs { std.sys.Stdio } {
+    fn install(command: socket_proxy.CheckedCommand) fails { socket_proxy.Failure } {
+        if emit(std.json.encode(command.argv())) != 0 { fail .InstallFailed }
+    }
+}
+
+fn verify_router_launch(paths: state.Paths)
+    -> u8 needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Stdio, std.sys.Env,
+        std.sys.Clock, std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
+    let .Ok(root) = try socket_proxy.canonical_root(paths.roots.user_data_root) else { return 1 }
+    let .Ok(user) = try socket_proxy.effective_account() else { return 1 }
+    let request = socket_proxy.Request { root, user }
+    let .Ok(.Some(preview)) = provide { RouterFixture(paths, .Free) } { try socket_proxy.plan(request) } else { return 1 }
+    if !preview.cold() { return 1 }
+    let .Ok(approved) = try socket_proxy.approve(preview, .YesFlag) else { return 1 }
+    let .Ok(plan) = setup.plan_setup(paths, setup.SetupOptions {
+        skip_install_ca: true, skip_proxy: true, skip_shell_integration: true,
+    }) else { return 1 }
+    let .Ok(runtime) = setup.apply_setup(setup.approve_setup(plan)) else { return 1 }
+    let .Some(launch) = runtime.launched_engine() else {
+        std.sys.Stdio.eprintln("No instance proof for the engine this setup launched.")
+        return 1
+    }
+    let stale = provide { RouterFixture(paths, .Occupied), RejectAnyCall } {
+        try socket_proxy.apply_after_launch(approved, launch)
+    }
+    if !(stale is .Err(.Changed)) { return 1 }
+    let .Ok(_) = provide { RouterFixture(paths, .Free), PrintCommand } { try socket_proxy.apply_after_launch(approved, launch) }
+        else { return 1 }
+    0
+}
