@@ -114,7 +114,7 @@ pub fn stream_database_archive(database: DatabaseVolume, emit: ([u8]) -> bool)
         ("Labels", database_helper_labels(database, database.topology.provider)?),
     ])
     let uuid = std.Uuid.v4() ?? fail Failure.Refused { message: "Could not allocate a storage helper identity." }
-    let id = create_container(client, "lando-volume-archive-${uuid.text()}", ContainerRequest { body }, control)?
+    let id = create_container(client, "lando-volume-archive-${uuid.text()}", ContainerRequest { body, gateway_priority: false }, control)?
     let result = try archive_attach(client, id, control, emit)
     remove_container_by_id(client, id, engineapi.Control { deadline_ms: 5000 })?
     result?
