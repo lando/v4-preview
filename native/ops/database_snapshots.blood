@@ -50,8 +50,8 @@ fn database_target(record: plan.AppliedAppPlan, service: Option<str>, command: s
         fail .NotPorted { command: command.clone(), feature: "A unique supported database service" }
     }
     DatabaseTarget { service: name, family: match family {
-        .Mariadb => "mariadb", .Postgres => "postgres", .Mongodb => "mongodb",
-        .Mysql | .Mssql => fail .NotPorted { command: command.clone(), feature: "Physical recovery for this database family" },
+        .Mariadb => "mariadb", .Mysql => "mysql", .Postgres => "postgres", .Mongodb => "mongodb",
+        .Mssql => fail .NotPorted { command: command.clone(), feature: "Physical recovery for this database family" },
     } }
 }
 

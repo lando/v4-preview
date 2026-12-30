@@ -4,6 +4,7 @@ pub struct DatabaseStageLaunch {
     pub command: Vec<str>,
     pub environment: Vec<(str, str)> = [],
     pub expect: str,
+    pub mysql_socket: bool = false,
 }
 
 struct DatabaseStage {
@@ -19,7 +20,14 @@ for entry in .lando-import-* .lando-replaced-* .lando-installing-*; do
     if test -e "$entry" || test -L "$entry"; then exit 86; fi
 done
 test -f "$1" && test ! -L "$1"
-test -z "$(find . -type l -print -quit)"
+# The MySQL image leaves this compatibility link after a clean stop.
+if [ "$2" = mysql ] && test -L ./mysql.sock &&
+    [ "$(readlink ./mysql.sock)" = /var/run/mysqld/mysqld.sock ]; then
+    links=$(find . ! -path ./mysql.sock -type l -print -quit)
+else
+    links=$(find . -type l -print -quit)
+fi
+test -z "$links"
 required=$(du -sk . | cut -f1)
 available=$(df -Pk /lando-copy | awk 'NR == 2 { print $4 }')
 test -n "$required" && test -n "$available"
@@ -49,7 +57,8 @@ pub fn import_into_database(database: DatabaseVolume, launch: DatabaseStageLaunc
         let mounts: Vec<str> = [database_volume_mount(live, "/lando-data", true),
             database_volume_mount(stage.name, "/lando-copy", false)]
         reprove_database_volume(database)?
-        stage_helper(stage, mounts, [COPY_DATABASE_STAGE.clone(), launch.expect.clone()], control)?
+        let socket = if launch.mysql_socket { "mysql" } else { "" }
+        stage_helper(stage, mounts, [COPY_DATABASE_STAGE.clone(), launch.expect.clone(), socket], control)?
         let contract = database.target.contract ?? fail stage_refused("The database storage contract disappeared.")
         let target = database_volume_mount(stage.name, contract.target, false)
         let host = json_object([("NetworkMode", q("none")), ("Mounts", "[$target]"),
