@@ -347,12 +347,43 @@ compares both pinned file observations around a second registry scan. An
 entry that is missing, symlinked, oversized or concurrently replaced yields
 a generic refusal without printing paths or source.
 
-The JSON reports `manifestApi: 4`, `implementation: "discovered"` and
-`execution: "unavailable"`. This is an inspection receipt for the installed
-metadata format. It records neither an executable SDK v1 contract nor consent.
-The CLI supplies no approval writer or guest evaluator. The existing QuickJS
-proof compiles an independently pinned expression into a separate fixture
-binary. A production evaluator needs an independently granted approval bound
-to the selected owner, scope, executable SDK version, manifest and entry
-bytes, then must consume the exact admitted bytes without reopening the path.
-The receipt and `--trust-project` are insufficient for that admission.
+The JSON reports `manifestApi: 4` and `implementation: "discovered"`.
+API 4 remains an inert registry format. Opt-in native execution requires a
+strict package-level `"landoNativeSdk": {"api": 1, "capabilities": []}` field
+and one visible canonical command. In an evaluator-enabled build, inspection
+of such an entry also prints an `approvalChallenge`.
+
+#### Run one confirmed native SDK v1 command
+
+`lando plugin:run COMMAND --confirm=CHALLENGE --format=json` explicitly
+authorizes one evaluation in the current process. It reselects the owner and
+reobserves the manifest and entry before comparing the challenge. The
+challenge binds scope, command, package, version, exact manifest and entry
+digests, and filesystem identities. Same-byte inode replacement invalidates
+it. The challenge is a deterministic digest confirmation. The same digest
+can be submitted again while the observation still matches, and each
+explicit invocation separately confirms its execution. It has no nonce or
+replay-protection semantics and grants no independent authority. There is no durable consent, automatic activation or
+`--trust-project` shortcut. The evaluator receives the agreed in-memory
+bytes directly, with no file reopen.
+
+SDK v1 accepts a UTF-8 JavaScript function expression. The VM evaluates it
+once and calls the resulting function once with no arguments. The only output
+is a nonempty printable ASCII string up to 256 bytes in a JSON result.
+The VM has no libc bindings, module loader, native guest callbacks, job
+pump, filesystem, process, network or secret interface. Date and randomness
+are excluded from this contract. The engine has an 8 MiB allocation limit,
+256 KiB stack limit, 100,000-bytecode fuel, and cooperative 20 ms thread CPU
+and 250 ms monotonic wall limits. Native engine work between polls may
+overrun a deadline. Use this opt-in host for independently reviewed local
+code. The in-process evaluator has no isolation against hostile code and cannot
+preempt native engine work. It remains opt-in pending sandbox and security
+qualification.
+
+Normal builds link a refusal stub. To build an opt-in Linux x86-64 product,
+supply the prototype's exact pinned QuickJS archive to
+`native/sdk/runtime/build-product.sh ARCHIVE NEW_OUTPUT_DIRECTORY`.
+The script assembles the committed checkout privately, checks the archive
+hash and license, applies the dispatch-fuel hook, links the static engine,
+and includes the license and source pin in the output. It requires the
+existing Blood toolchain, Clang and ar and uses no Bun runtime.

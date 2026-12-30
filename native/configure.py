@@ -66,7 +66,11 @@ catalog = json.loads(Path("catalog.json").read_text())
 # This native-only SDK diagnostic is distinct from the frozen TS catalog.
 native_diagnostic = Path("cli/installed_registry.blood").is_file()
 native_id, native_alias = "meta:plugin:inspect", "plugin:inspect"
+run_id, run_alias = "meta:plugin:run", "plugin:run"
+native_evaluator = native_diagnostic and Path("cli/sdk_engine/enabled.h").is_file()
 native_spellings = {native_id, native_alias} if native_diagnostic else set()
+if native_evaluator:
+    native_spellings.update((run_id, run_alias))
 aliases = {alias for row in catalog["commands"] for alias in row[1:]}
 if native_spellings & ({row[0] for row in catalog["commands"]} | aliases | catalog["builtins"].keys()):
     raise SystemExit("Native SDK diagnostic collides with the reference catalog")
@@ -74,6 +78,8 @@ aliases.update(native_spellings)
 commands = "\n".join(" ".join(row) for row in catalog["commands"])
 if native_diagnostic:
     commands += f"\n{native_id} {native_alias}"
+if native_evaluator:
+    commands += f"\n{run_id} {run_alias}"
 
 
 def literal(text):
@@ -100,12 +106,24 @@ with open("cli/catalog.blood", "w") as out:
             summary=summary,
             destructive="",
             footer=["Requires an eligible Linux registry observation and a visible canonical command.",
-                    "Reports manifest and entry digests. Execution and approval are unavailable."],
+                    "Reports manifest and entry digests.",
+                    "Eligible SDK v1 entries include a one-invocation confirmation challenge." if native_evaluator
+                    else "Execution is unavailable."],
         )
+        diagnostics = [dict(term=native_alias, summary=summary, aside="")]
+        if native_evaluator:
+            run_summary = "Run one zero-capability native SDK v1 command after explicit confirmation."
+            pages[run_id] = dict(
+                usage="lando plugin:run COMMAND --confirm=CHALLENGE --format=json",
+                sections=[], summary=run_summary, destructive="",
+                footer=["Use the exact challenge printed by plugin:inspect.",
+                        "Confirmation applies only to this invocation and is never saved."],
+            )
+            diagnostics.append(dict(term=run_alias, summary=run_summary, aside=""))
         plugin = pages["plugin"]
         pages["plugin"] = {**plugin, "sections": [*plugin["sections"], dict(
             title="NATIVE SDK DIAGNOSTICS", intro="",
-            rows=[dict(term=native_alias, summary=summary, aside="")],
+            rows=diagnostics,
         )]}
     for topic, page in pages.items():
         # Help is built solely from reviewed static text. Reject control bytes

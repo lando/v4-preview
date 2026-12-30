@@ -178,7 +178,7 @@ def check(binary, baseline, base, original=None):
     for args in [("plugin:inspect", "--help"), ("help", "plugin:inspect"), ("help", "meta:plugin:inspect")]:
         guide = run(args=args)
         assert "lando plugin:inspect COMMAND --format=json" in guide
-        assert "Execution and approval are unavailable." in guide
+        assert "Reports manifest and entry digests." in guide
         assert "synthetic:" not in guide
     assert "plugin:inspect" in run(args=("help", "plugin"))
     run(status=2, args=("plugin:inspect",))

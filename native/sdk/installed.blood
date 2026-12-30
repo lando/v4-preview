@@ -57,7 +57,14 @@ priv struct Descriptor { name: str, version: str, api: u64, entry: str, contribu
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
-priv struct Envelope { name: str, version: str, landoPlugin: Descriptor }
+priv struct NativeSdk { api: u64, capabilities: Vec<str> }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Envelope {
+    name: str, version: str, landoPlugin: Descriptor
+    landoNativeSdk: Option<NativeSdk> = .None
+}
 
 priv struct Observed { scope: str, descriptor: Descriptor, digest: str }
 
@@ -315,4 +322,15 @@ pub fn has_npm_js_entry(body: str) -> bool {
     if body.len() > 16384 { return false }
     let .Ok(package) = try std.json.decode<Envelope>(body) else { return false }
     package.landoPlugin.api == 4 && package.landoPlugin.entry == "index.js"
+}
+
+// API 4 remains an inert registry adapter. Execution requires an explicit,
+// capability-free native SDK contract and exactly one canonical command.
+pub fn native_sdk_v1(body: str, id: str) -> bool {
+    if body.len() > 16384 { return false }
+    let .Ok(package) = try std.json.decode<Envelope>(body) else { return false }
+    let .Some(contract) = package.landoNativeSdk else { return false }
+    let manifest = package.landoPlugin
+    contract.api == 1 && contract.capabilities.is_empty() && manifest.entry == "index.js" &&
+        manifest.contributes.commands.len() == 1 && manifest.contributes.commands[0].id == id
 }

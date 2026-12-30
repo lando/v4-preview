@@ -141,12 +141,21 @@ fn installed_catalog(inv: Invocation, host: ui.Host) -> Option<support.Response>
 priv struct InstalledInspection {
     command: str, package: str, version: str, provenance: str
     manifestSha256: str, entrySha256: str
+    @std.Json(omit_empty) approvalChallenge: str = ""
     entry: str = "index.js", manifestApi: u64 = 4
     implementation: str = "discovered", execution: str = "unavailable"
 }
 
-priv fn inspect_entry(view: InstalledObservation, id: str) -> Option<InstalledInspection>
-    needs { InstalledRegistry } {
+// The captured bytes and proof remain in this process. Only the typed
+// inspection projection can be encoded for stdout.
+priv struct CapturedEntry {
+    inspection: InstalledInspection
+    source: str
+    runnable: bool
+}
+
+priv fn inspect_entry(view: InstalledObservation, id: str) -> Option<CapturedEntry>
+    needs { InstalledRegistry, SdkEvaluator } {
     for row in view.snapshot.commands {
         if row.id != id || row.hidden { continue }
         if row.provenance != "system" && row.provenance != "user" { return .None }
@@ -167,20 +176,82 @@ priv fn inspect_entry(view: InstalledObservation, id: str) -> Option<InstalledIn
         let .Some(last_entry) = installed_document(4, anchor, tail) else { return .None }
         if last_manifest.receipt != manifest.receipt || last_manifest.body != manifest.body ||
             last_entry.receipt != entry.receipt || last_entry.body != entry.body { return .None }
-        return .Some(InstalledInspection { command: row.id.clone(), package: row.plugin.clone(),
-            version: row.version.clone(), provenance: row.provenance.clone(),
-            manifestSha256: row.manifest_digest.clone(), entrySha256: std.enc.hex_str(std.crypto.sha256(entry.body)) })
+        let entry_digest = std.enc.hex_str(std.crypto.sha256(entry.body))
+        // Domain and exact public and private observations are unambiguous
+        // array elements. No paths or filesystem identity fields are printed.
+        let binding: Vec<str> = [
+            "lando-native-sdk-run-v1", row.id.clone(), row.plugin.clone(), row.version.clone(),
+            row.provenance.clone(), "native-sdk1-no-capabilities", "index.js", row.manifest_digest.clone(),
+            entry_digest.clone(), anchor.clone(), view.roots.cwd.clone(), manifest.receipt.clone(),
+            entry.receipt.clone(), view.first.receipts[0].clone(),
+        ]
+        let challenge = std.enc.hex_str(std.crypto.sha256(std.json.encode(binding)))
+        let runnable = sdk.native_sdk_v1(manifest.body, id) && SdkEvaluator.available() == 1
+        return .Some(CapturedEntry {
+            runnable, source: entry.body.clone(),
+            inspection: InstalledInspection { command: row.id.clone(), package: row.plugin.clone(),
+                version: row.version.clone(), provenance: row.provenance.clone(),
+                manifestSha256: row.manifest_digest.clone(), entrySha256: entry_digest,
+                approvalChallenge: if runnable { "v1-$challenge" } else { "" } },
+        })
     }
     .None
 }
 
 fn inspect_installed_cli(id: str) -> support.Response
-    needs { InstalledRegistry, EnvironmentNames, std.sys.Env, std.sys.Fs } {
+    needs { InstalledRegistry, SdkEvaluator, EnvironmentNames, std.sys.Env, std.sys.Fs } {
     let inv = Invocation { format: "json" }
     if id.len() > 96 || !id.contains(":") || id.starts_with("-") { return unsupported(inv) }
     let .Some(view) = selected_installed() else { return unsupported(inv) }
     let .Some(result) = inspect_entry(view, id) else { return unsupported(inv) }
-    let .Ok(value) = try std.json.Value.parse(std.json.encode(result)) else { return unsupported(inv) }
+    let .Ok(value) = try std.json.Value.parse(std.json.encode(result.inspection)) else { return unsupported(inv) }
     let response = ui.Envelope { command: "meta:plugin:inspect", outcome: .Success(value) }
+    support.line(ui.json_envelope(response))
+}
+
+extern service SdkEvaluator {
+    fn available() -> u64 = "lando_sdk_evaluator_v1"
+    fn execute(source: [u8], mut out: [u8]) -> u64 = "lando_sdk_evaluate_v1"
+}
+
+@derive(std.Json)
+priv struct SdkResult { sdkApi: u64 = 1, command: str, value: str }
+
+priv fn valid_challenge(token: str) -> bool {
+    if token.len() != 67 || !token.starts_with("v1-") { return false }
+    for i in 3..67 {
+        let c = token.byte(i)
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+fn run_installed_cli(id: str, confirm: str) -> support.Response
+    needs { InstalledRegistry, SdkEvaluator, EnvironmentNames, std.sys.Env, std.sys.Fs } {
+    let inv = Invocation { format: "json" }
+    if SdkEvaluator.available() != 1 || id.len() > 96 || !id.contains(":") || id.starts_with("-") ||
+        !confirm.starts_with("--confirm=") || confirm.len() != 77 { return unsupported(inv) }
+    let token = confirm[10..]
+    if !valid_challenge(token) { return unsupported(inv) }
+    let .Some(view) = selected_installed() else { return unsupported(inv) }
+    let .Some(capture) = inspect_entry(view, id) else { return unsupported(inv) }
+    if !capture.runnable || capture.inspection.approvalChallenge != token ||
+        std.enc.hex_str(std.crypto.sha256(capture.source)) != capture.inspection.entrySha256 {
+        return unsupported(inv)
+    }
+    let out = [0u8; 256]
+    let n = SdkEvaluator.execute(capture.source, mut out)
+    if n == 257 {
+        let failure = ui.Envelope { command: "meta:plugin:run", outcome: .Failure(ui.CommandFailure {
+            error: ui.TaggedError { tag: "SdkExecutionLimitError", message: "SDK execution exceeded its budget.",
+                remediation: "Review the confirmed command's computational cost." },
+        }) }
+        return support.Response { text: ui.json_envelope(failure), status: 2 }
+    }
+    if n == 0 || n > out.len() { return unsupported(inv) }
+    let .Ok(text) = try std.bytes.to_str(out[..n]) else { return unsupported(inv) }
+    let result = SdkResult { command: capture.inspection.command.clone(), value: text }
+    let .Ok(value) = try std.json.Value.parse(std.json.encode(result)) else { return unsupported(inv) }
+    let response = ui.Envelope { command: "meta:plugin:run", outcome: .Success(value) }
     support.line(ui.json_envelope(response))
 }
