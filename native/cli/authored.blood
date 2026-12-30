@@ -548,8 +548,8 @@ fn parse_failure(id: str, inv: Invocation, content: str, problem: config.Diagnos
     let lines = content.lines()
     let row = line
     let col = problem.column
-    let title = ""
-    let remedy = ""
+    let title = problem.message.clone()
+    let remedy = problem.remediation.clone()
     let extra = ""
     if message.starts_with("Duplicate mapping key ") {
         let marker = " (first at line "
@@ -569,8 +569,9 @@ fn parse_failure(id: str, inv: Invocation, content: str, problem: config.Diagnos
         col = lines[row-1].len()
         title = "Unclosed inline list."
         remedy = "Close the list on the line it starts on and quote any value that contains #, or write it as an indented block."
-    } else { return unsupported(inv) }
-    let error = "{\"_tag\":\"LandofileParseError\",\"message\":${std.json.encode(title)},\"remediation\":${std.json.encode(remedy)}$extra,\"filePath\":${std.json.encode(path)},\"layer\":\"$layer\",\"line\":$row,\"column\":$col}"
+    }
+    let location = if row == 0 { "" } else if col == 0 { ",\"line\":$row" } else { ",\"line\":$row,\"column\":$col" }
+    let error = "{\"_tag\":\"LandofileParseError\",\"message\":${std.json.encode(title)},\"remediation\":${std.json.encode(remedy)}$extra,\"filePath\":${std.json.encode(path)},\"layer\":${std.json.encode(layer)}$location}"
     view_error(id, inv, error)
 }
 

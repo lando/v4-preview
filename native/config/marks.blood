@@ -243,6 +243,7 @@ priv fn SourceCursor.value(mut c: SourceCursor, tree: yaml.Doc, id: yaml.NodeId,
     c.skip()
     if c.mode == .Canonical && !flow && c.here.line > source_line {
         if tree.kind(id) == .Seq && !tree.is_flow(id) && c.here.column <= column {
+            if c.here.column == 1 { fail c.malformed() }
             let line = c.here.line
             let file = c.file
             fail c.problem(c.here, "Malformed YAML indentation at line $line", "Correct the YAML syntax in $file at line $line.")
