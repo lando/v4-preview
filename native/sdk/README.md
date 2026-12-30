@@ -1,13 +1,14 @@
 # Write a native Lando plugin
 
-Start with [the template](template). A plugin is a `plugin.json` manifest
-and, only if it needs code, an `index.js` expression. Lando does not run
-package scripts, install dependencies or import modules. These examples
-use the Linux x64 build from `native/`. Other hosts are not qualified yet.
+Use [the template](template) to add a service type or a command. A data-only
+plugin needs just `plugin.json`. Commands and computed defaults also need
+one self-contained `index.js` expression. Lando doesn't install dependencies,
+import modules or run package scripts. Use the Linux x64 build with the
+worker enabled for these examples.
 
 ## Try a command without installing it
 
-Run these commands from `native/` in a shell with a disposable home.
+Run these commands from `native/` in Bash with a disposable home.
 The example uses an isolated app so it won't pick up your project settings.
 
 ```sh
@@ -17,59 +18,149 @@ demo=$(mktemp -d)
 mkdir "$demo/home" "$demo/app"
 cp "$sdk/example/.lando.yml" "$demo/app/"
 cd "$demo/app"
-lando() { env -i HOME="$demo/home" PATH=/usr/bin:/bin LANDO_SYSTEM_PLUGIN_ROOT="$demo/system" "$bin" "$@"; }
-lando plugin:test "$sdk/template" -- Ada
+lando() {
+  env -i HOME="$demo/home" PATH=/usr/bin:/bin LANDO_TELEMETRY=0 \
+    LANDO_SYSTEM_PLUGIN_ROOT="$demo/system" LANDO_USER_DATA_ROOT="$demo/data" \
+    LANDO_USER_CONF_ROOT="$demo/conf" LANDO_USER_CACHE_ROOT="$demo/cache" "$bin" "$@"
+}
+lando plugin:schema
+lando plugin:test "$sdk/template" --command=myweb:hello -- Ada
 ```
 
-Look for `myweb:hello: Hello Ada` in `results`. `plugin:test` runs each
-command with the same arguments, lists the declared service types and
-leaves no registration. It denies host requests and does not run resolvers.
-
-## Install and inspect a plugin
+Look for `myweb:hello: Hello Ada` in `result`. `plugin:test` runs only the
+named command. It doesn't register the package, save trust or read real
+command inputs. For a command that declares requests, supply exactly one
+fixture per request ID:
 
 ```sh
-lando plugin:add "$sdk/example"
-lando plugin:list
-lando plugin:trust @garden/tools
-lando help garden:greet
-lando garden:greet --lang=fr Léa
-lando garden:greet Ada --format=json
-lando plugin:plan
+lando plugin:test "$sdk/automation" --command=garden:report \
+  --inputs='{"project":{"name":"fixture","services":["web"]},"release":"v7\n"}'
 ```
 
-Review [the manifest](example/plugin.json) and [the code](example/index.js)
-before granting trust. Until then the command is unavailable and the app
-cannot plan its `garden` services. The plan shows `web` using the default
-`nginx:alpine` on port 80 and `preview` overriding it with `nginx:stable`
-on 8080. Use `plugin:plan --full` for the redacted plan.
+The report should identify `fixture` and version `v7`. A read takes a string,
+app info takes a name and service names, and a service command takes
+`{"exitCode":0,"stdout":"","stderr":""}`. Use synthetic data, not secrets.
 
-`plugin:add` copies the two plugin files from a local directory, tar or
-gzipped tar. It refuses network sources. To develop against a checkout,
-replace the copy with a user link:
+## Package a release
+
+Review [the manifest](example/plugin.json) and [the command](example/index.js).
+From the same shell, create a local tarball and test the packaged bytes:
+
+```sh
+tar --format=ustar -czf "$demo/garden.tgz" -C "$sdk/example" plugin.json index.js
+lando plugin:test "$demo/garden.tgz" --command=garden:greet -- Ada
+lando plugin:add "$demo/garden.tgz"
+lando plugin:list
+```
+
+Distribute the tarball with your release. Omit `index.js` for data-only
+plugins. Keep both files at the archive root or both under `package/`.
+Use regular UTF-8 files of at most 16 KiB each. Lando accepts a local
+directory, tar or gzipped tar, not a registry name or URL. The package
+digest identifies the two contract files, not the compressed archive.
+
+## Select and approve the package for one app
+
+The [example Landofile](example/.lando.yml) you copied selects the package:
+
+```yaml
+x-lando-plugins: ["@garden/tools"]
+```
+
+Put this top-level list in the Landofile or a local layer such as
+`.lando.local.yml`. Lando uses the resolved list. Installation doesn't
+activate the package, and a project can't approve it.
+
+Check `name`, `scope` and `requested` in `plugin:list`. After reviewing the
+files, run each `read` line separately and paste the indicated digest.
+The first grant records your review. The second activates that digest
+for this app root.
+
+```sh
+read -rp 'Package digest: ' digest
+lando plugin:trust @garden/tools --digest="$digest"
+lando plugin:trust @garden/tools --digest="$digest" --app="$(pwd -P)"
+lando plugin:list
+lando help garden:greet
+lando garden:greet --lang=fr Léa
+lando plugin:plan
+lando start --dry-run --format=json
+lando info --format=json
+```
+
+Look for `"active":true` in the inventory. The plan shows `web` using
+`nginx:alpine` on port 80 and `preview` overriding it with `nginx:stable`
+on 8080. `plugin:plan --full` shows the redacted plan. `--contributions`
+shows only the defaults behind it. Start previews and info for selected
+apps describe desired state, not running containers.
+
+To use another scope, pass `--scope=app` or `--scope=system` to `plugin:add`,
+each `plugin:trust` and `plugin:remove`. The app copy wins over the user
+copy, then the system copy. Lando won't fall back to a lower scope if the
+winner lacks approval.
+
+## Grant one action at a time
+
+To try [the automation package](automation/plugin.json), replace the plugin
+list in the demo's `.lando.yml` and add the task selection. Keep both services.
+
+```yaml
+x-lando-plugins: ["@garden/tools", "@garden/automation"]
+x-lando-post-start: ["@garden/automation#seed"]
+```
+
+```sh
+lando plugin:add "$sdk/automation"
+lando plugin:list
+```
+
+Review `@garden/automation` and its [code](automation/index.js). Paste its
+package digest, then the two `effects[].digest` values for `garden:report`
+in request order: `project`, then `release`. These approvals allow the
+command to see the app name, service names and up to 128 bytes of `release.txt`.
+
+```sh
+read -rp 'Automation package digest: ' digest
+lando plugin:trust @garden/automation --digest="$digest"
+lando plugin:trust @garden/automation --digest="$digest" --app="$(pwd -P)"
+read -rp 'Project effect digest: ' project
+read -rp 'Release effect digest: ' release
+lando plugin:trust @garden/automation --digest="$digest" --app="$(pwd -P)" --effects="$project"
+lando plugin:trust @garden/automation --digest="$digest" --app="$(pwd -P)" --effects="$release"
+printf 'v4.2\n' > release.txt
+lando garden:report --allow-request=project --allow-request=release --format=json
+lando plugin:plan --full
+```
+
+Check the report for `v4.2`. Each invocation still needs both `--allow-request`
+flags. In the plan, `extensions["@lando/sdk/post-start"]` shows `seed` as
+unapproved. Review its service and argv before granting the separate
+`post-start` effect with the same `--effects` syntax. Replan to check
+`approved`. Approval doesn't run the task. This build refuses service
+execution, including `garden:version`, until the provider can verify the target.
+
+## Develop against a checkout
+
+Replace the installed copy with a user link. Removal revokes its grants.
 
 ```sh
 lando plugin:remove @garden/tools
 lando plugin:link "$sdk/example"
-lando plugin:trust @garden/tools
-lando garden:greet Ada
-lando plugin:unlink @garden/tools
+lando plugin:list
 ```
 
-Changing either linked file invalidates consent. Review changes before
-running `plugin:trust` again. `plugin:trust revoke @garden/tools` withdraws
-consent without removing a registration. To disable a package, put its
-name in `disablePlugins` in user configuration.
-
-Use `--scope=app` or `--scope=system` on both `plugin:add` and the separate
-`plugin:trust` command for a non-user install. An app registration takes
-precedence over the user copy, which takes precedence over the system copy.
-An untrusted winner does not expose a lower-priority copy.
+Repeat review and activation for the link. If either file changes, the old
+digest won't authorize the new bytes. On `PluginUntrustedError` or
+`PluginConcurrentChangeError`, inspect the files and current digest again.
+`plugin:trust revoke @garden/tools` withdraws consent without removing the
+link. `plugin:unlink @garden/tools` removes it. To disable a package by
+name, list it in `disablePlugins` in your user configuration.
 
 ## Choose a service example
 
-Each example has its own `.lando.yml`. Copy it into the disposable app
-and install the matching directory. Remove the previous example first:
-an app feature can affect services from other packages.
+Copy the example's `.lando.yml` into the demo, install its directory and
+repeat review and activation for the package it selects. Unselected
+packages don't contribute, even when installed and reviewed.
 
 * [Mailpit](mail/plugin.json) declares an image, SMTP and web listeners,
   environment and a health check without JavaScript.
@@ -77,43 +168,21 @@ an app feature can affect services from other packages.
   adds an HTTP endpoint to `web` and copies the inherited password reference
   into `CLIENT_PASSWORD`. Both password fields stay redacted in CLI output.
 * [Release resolver](resolver/index.js) distinguishes a missing `release.txt`
-  from an empty one. The file must be declared and separately authorized:
+  from an empty one. Grant its `resolve` effect for `release-web` and
+  `release.txt`, then permit that read on the invocation:
 
 ```sh
-cp "$sdk/resolver/.lando.yml" .lando.yml
-lando plugin:add "$sdk/resolver" --trust
 printf 'v4\n' > release.txt
 lando plugin:plan --allow-file=release-web:release.txt --full
-lando plugin:remove @garden/release
 ```
 
-Look for `RELEASE` set to `v4`. Use `--contributions` instead of `--full`
-to inspect edits before planner validation. This diagnostic is not a plan.
-The CLI adapter accepts a single Landofile, not recipes or layered sources.
-It also refuses projects with `package.json` or `.yarnrc.yml`.
-
-## Request app data and observe the result
-
-```sh
-cp "$sdk/example/.lando.yml" .lando.yml
-lando plugin:add "$sdk/example" --trust
-lando plugin:add "$sdk/automation" --trust
-lando garden:report --allow-request=project --allow-request=release --format=json
-lando plugin:remove @garden/automation
-lando plugin:remove @garden/tools
-```
-
-[The report command](automation/index.js) requests app information and
-then reads `release.txt`. Each approval permits one named request. A fresh
-worker resumes with `state` and `reply`. The terminal subscriber adds a
-notice to `warnings` and sees only the event family, command and success
-flag. It cannot read the command's output.
-
-`garden:version` requires a host that binds `sdk.ServiceExec` to an applied
-app and provider. The [integration host](live/build.sh) supplies this
-binding. The normal CLI refuses it with `PluginCapabilityError`.
+Look for `RELEASE` set to `v4`. Project reads reject symlinks and oversized
+files. This plugin path also refuses Landofile dependencies on host
+environment values or includes.
 
 See [the contract](CONTRACT.md) for limits and host responsibilities,
 [the installed tests](test/native_plugins.py) for failure cases and
 [the plan tests](test/installed_plans.py) for expected service behavior.
+[The MailHog release test](test/author.py) packages a data-only type,
+adds `mail:flush` tooling and checks the seed grant across two apps.
 The [v1 experiments](LEGACY.md) are separate from the installed API.

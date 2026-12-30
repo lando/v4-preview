@@ -46,6 +46,13 @@ supported until its containment and negative tests run on that target.
 
 `plugin.json` is UTF-8 JSON, at most 16 KiB. Unknown fields, duplicate keys,
 duplicate IDs, unsupported APIs and nonempty capabilities are errors.
+`lando plugin:schema` emits the structural JSON Schema derived from `Manifest`,
+including API 3 and the empty capability list. Admission also checks invariants
+such as unique names, valid references, mutually exclusive request kinds and
+limits that depend on other fields. Schema validation alone is not admission.
+`commands.json` supplies native author command metadata for both text and
+machine help. Installed command help comes from the selected descriptor, not
+from running the guest.
 
 ```json
 {
@@ -80,6 +87,11 @@ framing. The host collects every declared input by request ID before the
 single call. Each requires an app effect grant and `--allow-request=ID`.
 Inputs are bounded project text, app info or a named service argv result.
 No worker can ask for more data or resume. Author tests have no host authority.
+`plugin:test [PATH] --command=ID [--inputs=JSON] [-- ARGS...]` requires the
+exact set of request IDs as keys, with string, `{name,services}` or
+`{exitCode,stdout,stderr}` values respectively. It calls one local command
+with JSON format. It neither installs nor grants the package. It never
+falls back to real inputs.
 
 `postStart` declares named `{id,exec:{service,argv}}` tasks. Select them
 in order with `x-lando-post-start: ["owner#id"]` (at most 16, no repeats).
@@ -97,8 +109,11 @@ concrete target and action and caps capture while streaming. An applied JSON
 record, a socket path or truncation after capture cannot meet that contract.
 
 No guest OS callbacks, secret resolution, stdio, async jobs, arbitrary paths
-or environment. A directory or a tar/tar.gz (including npm's `package/` wrapper) is transport,
-not executable input. Only the two contract files constitute the plugin.
+or environment. A directory or a tar/tar.gz (including npm's `package/`
+wrapper) is transport, not executable input. Only the contract files
+constitute the plugin. Read at most 4 MiB of archive, expand at most 8 MiB
+in memory and never extract to the project. Reject links and unsafe paths
+even in ignored members.
 
 ## Admission, not replay
 
@@ -107,8 +122,11 @@ receipts. Select by package name across system, user and nearest app, later
 scope replacing earlier before applying disables. Keep the original selection
 slot as in `engine/src/plugins/manifest-selection.ts`. Reserve built-in owners
 and tokens: external data must not replace privileged built-in implementations.
-First command owner wins with a diagnostic; a duplicate service type is an
-error. Never fall back through an untrusted or disabled winner.
+Only active packages claim IDs. First active command owner wins with a
+diagnostic. Duplicate service types or feature IDs fail planning. Never
+fall back through an untrusted or disabled winner. Project discovery skips
+unselected links before capture. `plugin:list` inventories registrations
+including inactive descriptors and their declared requests.
 
 Installation only registers data. The user store, never the
 project, owns grants binding scope, registry location, package name, link
@@ -116,11 +134,24 @@ target if any, and SHA-256 over the exact manifest and entry bytes with
 unambiguous framing. Recompute from a bounded no-follow snapshot on every
 invocation. Changes to either file, location, capabilities or API require new
 consent. A link is a user-owned reference, not a filesystem symlink to follow.
-Removal drops the corresponding grant. A project may supply copies, not
-arbitrary host links or grants. Before consent only inspect inert identifiers,
-versions and digests. No code, service defaults, file requests or callbacks.
+Removal drops the corresponding grants. A project may supply copies, not
+arbitrary host links or grants. Before consent, inspect declarations but
+do not execute code, apply defaults or perform requested actions.
 Neither `--trust-project`, a name wildcard, a serialized proposal, a challenge
 nor the old `plugin-trust.yml` authoring-root list can authorize execution.
+
+`plugins/registry-v2.json` stores copies and user links, never consent.
+`trust.check_plugin` and `trust.approve_plugin` use the shared user
+`native-plugin-consent.json` bucket. Each grant requires `--digest` for
+the reviewed package. Add `--app` for activation at the current absolute
+project root. Add `--effects` as well to approve one action there. The
+effect digest binds the kind, subject (command, resolver or task) and
+complete declared request, including any byte limit or argv. The store
+checks prerequisites and observes the registration again under its lock.
+Before each worker and broker effect, rediscover the active registration.
+Check the effect grant before the action. A resolver read also requires
+`--allow-file=TYPE:PATH` for this invocation. Revocation blocks new calls
+and subsequent checks, not work already admitted.
 
 `sdk_planning.plan_project(plugins, request, redactor)` takes the invocation's
 `sdk.Plugins` and a `planner.PlanRequest` including `raw_document`.
@@ -129,8 +160,7 @@ the plan codec. There is no JSON decoder for authority. A command
 result is display data, never a plan input. Rebuild the snapshot per plan; a future
 plan cache must include the selection, consent and input facts or replan.
 Approval for applying a plan, using a provider, reading project files or
-exposing secrets remains a separate host decision. `plugin:test` explicitly
-runs an author's local package once without saving trust or installing it.
+exposing secrets remains a separate host decision.
 
 ## Demand and boundaries
 
@@ -146,9 +176,9 @@ Coverage below is vocabulary, not a claim of implementation parity.
 
 | Bundled owner | Contribution kinds and contract coverage | Missing or intentionally native |
 | --- | --- | --- |
-| service-lando | Service families, service/app edits, commands | Global services, full inheritance, profile and feature parity |
+| service-lando | Service families, service and app defaults, commands | Global services, full inheritance, profile and feature parity |
 | github-actions | Command, declared workflow reads | Arbitrary workflow enumeration |
-| schedule | App feature edits and commands | Scheduler lowering and daemon operation |
+| schedule | App defaults and commands | Scheduler lowering and daemon operation |
 | sql | Commands, service argv | Snapshot participants, database movement |
 | notify-lando | No subscribers | Desktop notifications need native broker |
 | lando3 | No translator | Translation and doctor checks |
@@ -168,3 +198,22 @@ Recipes and template files require the owning merger and scaffold policies
 before admission. Dynamic features must not replace arbitrary documents.
 The old scaffold's provider and template-engine variants are not evidence
 that a guest should get host authority. Unsupported kinds fail at decode.
+
+### Decisions that stay native
+
+* **Schedule:** a post-start task is one bounded action. Scheduler supervision
+  owns long-lived sidecars, user-specific state, time zones, overlap policy,
+  job limits and cancellation. A worker must not outlive its invocation.
+* **GitHub Actions:** acquiring the repository's workflow inventory requires
+  directory identity checks, bounded enumeration, safe opens and per-file
+  diagnostics. An approved read of one declared file is not permission to
+  walk a checkout or follow links.
+* **Providers:** engine selection, ownership proofs, locks, transport,
+  cancellation and cleanup must remain with the host. A guest must never
+  receive a daemon socket or turn an unverified plan into an exec target.
+* **Mailpit:** the example describes the receiving service. `mailFrom`
+  chooses resolved PHP senders (all by default, none for `false`, or named
+  PHP services). Each sender needs proof of its base family before a pinned
+  `msmtp` build step can run as root. A replacement build can invalidate
+  that proof. Sender validation, dependency wiring and build keys therefore
+  belong to native PHP planning, not a guest sibling selector.
