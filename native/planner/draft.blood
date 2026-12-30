@@ -170,6 +170,7 @@ pub struct ServiceDraft {
     pub log_sources: Vec<plan.LogSource> = [],
     pub dependency_environments: Vec<DependencyEnvIntent> = [],
     pub init: bool = true,
+    pub dotenv: Option<plan.ServiceDotenvPlan> = .None,
     pub used_fields: Vec<str> = [],
     pub custom_image: bool = false,
 }
@@ -272,6 +273,7 @@ pub fn mark_core_consumed_fields(mut draft: ServiceDraft) {
         "type", "image", "command", "entrypoint", "port", "appMount", "routes",
         "depends_on", "build", "user", "working_dir", "projectUser", "mounts",
         "ports", "environment", "storage", "volumes", "home", "tls",
+        "dotenv", "endpoints",
     ] {
         use_field(mut draft, field)
     }

@@ -288,5 +288,6 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         database: draft.database.clone(),
         certs: draft.certs.clone(),
         log_sources: if draft.log_sources.len() > 0 { .Some(draft.log_sources.clone()) } else { .None },
+        dotenv: draft.dotenv.clone(),
     })
 }

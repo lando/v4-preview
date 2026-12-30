@@ -25,6 +25,8 @@ fn core_service_fields(reference: str) -> Vec<str> {
         fields.push("environment")
         fields.push("storage")
         fields.push("volumes")
+        fields.push("dotenv")
+        fields.push("endpoints")
     }
     fields
 }
@@ -133,6 +135,35 @@ fn check_build(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
     .Ok(())
 }
 
+fn check_dotenv(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
+    let .Object { keys, values } = value else { return .Err(unsupported_setting(path)) }
+    let ks = keys.view_of()
+    let vs = values.view_of()
+    let has_values = false
+    for i in 0..ks.len() {
+        if ks[i] == "file" || ks[i] == "seed" {
+            match vs[i] { .Str { .. } => {}, _ => return .Err(unsupported_setting(append_str_path(path, ks[i]))) }
+        } else if ks[i] == "values" {
+            has_values = true
+            let .Object { keys: vkeys, values: vvals } = vs[i] else { return .Err(unsupported_setting(append_str_path(path, "values"))) }
+            let vks = vkeys.view_of()
+            let vvs = vvals.view_of()
+            for j in 0..vks.len() {
+                match vvs[j] {
+                    .Str { .. } => {},
+                    .Bool { .. } => {},
+                    .Number { .. } => {},
+                    _ => return .Err(unsupported_setting(append_str_path(append_str_path(path, "values"), vks[j]))),
+                }
+            }
+        } else {
+            return .Err(unsupported_setting(append_str_path(path, ks[i])))
+        }
+    }
+    if !has_values { return .Err(unsupported_setting(append_str_path(path, "values"))) }
+    .Ok(())
+}
+
 fn check_events(value: std.json.Value) -> std.Result<(), Issue> {
     let .Object { keys, values } = value else { return .Err(unsupported_setting(["events"])) }
     let ks = keys.view_of()
@@ -143,6 +174,19 @@ fn check_events(value: std.json.Value) -> std.Result<(), Issue> {
         for j in 0..xs.len() {
             match xs[j] {
                 .Str { .. } => {},
+                .Object { keys: skeys, values: svals } => {
+                    let sks = skeys.view_of()
+                    let svs = svals.view_of()
+                    let has_task = false
+                    for t in 0..sks.len() {
+                        if sks[t] == "task" {
+                            match svs[t] { .Str { .. } => { has_task = true }, _ => return .Err(unsupported_setting(["events", ks[i].clone(), "${j}", "task"])) }
+                        } else {
+                            return .Err(unsupported_setting(["events", ks[i].clone(), "${j}", sks[t].clone()]))
+                        }
+                    }
+                    if !has_task { return .Err(unsupported_setting(["events", ks[i].clone(), "${j}"])) }
+                },
                 _ => return .Err(unsupported_setting(["events", ks[i].clone(), "${j}"])),
             }
         }
@@ -286,7 +330,7 @@ fn check_tooling(value: std.json.Value) -> std.Result<(), Issue> {
         let ts = tkeys.view_of()
         for j in 0..ts.len() {
             let key = ts[j]
-            if key == "service" || key == "cmd" || key == "cmds" || key == "description" || key == "user" || key == "dir" || key == "env" || key == "flags" || key == "disabled" || key == "wrapper" || key == "whenStopped" {
+            if key == "service" || key == "cmd" || key == "cmds" || key == "description" || key == "user" || key == "dir" || key == "env" || key == "flags" || key == "disabled" || key == "wrapper" || key == "whenStopped" || key == "args" || key == "arguments" || key == "destructive" {
                 continue
             }
             return .Err(unsupported_setting(["tooling", ks[i].clone(), key.clone()]))
@@ -393,6 +437,15 @@ pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
                         },
                         _ => return .Err(unsupported_setting(path)),
                     }
+                } else if field == "endpoints" {
+                    match fvs[k] {
+                        .List { items } => if items.view_of().len() > 0 {
+                            return .Err(unsupported_setting(path))
+                        },
+                        _ => return .Err(unsupported_setting(path)),
+                    }
+                } else if field == "dotenv" {
+                    match check_dotenv(fvs[k].clone(), path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
                 } else if field == "environment" {
                     match fvs[k] {
                         .Object { keys: ekeys, values: evals } => {
