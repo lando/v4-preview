@@ -52,6 +52,9 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
         }, "", inv),
         cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() },
     }
+    if id is "app:start" | "app:restart" {
+        if unapproved_project(inv) is .Some(refusal) { return refusal }
+    }
     match id {
         "app:start" => started(id, "ready", "Start", "start", try ops.start(request, { root, items => ask_approval(root, items) }), inv),
         "app:restart" => started(id, "restarted", "Restart", "restart", try ops.restart(request, { root, items => ask_approval(root, items) }), inv),
