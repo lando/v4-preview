@@ -1,0 +1,6 @@
+name: node-appmount-target
+services:
+  web:
+    type: "node:22"
+    appMount:
+      target: /srv/app

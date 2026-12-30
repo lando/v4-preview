@@ -18,8 +18,8 @@ priv fn network_image(image: str) -> bool {
     view_atom(tag) && tag.byte(0) != '-' && tag.byte(0) != '.'
 }
 
-priv fn network_declarations(doc: config.Document, root: u64) -> Option<Vec<app.NetworkDeclaration>> {
-    let rows: Vec<app.NetworkDeclaration> = []
+priv fn network_declarations(doc: config.Document, root: u64) -> Option<Vec<planner.NetworkDeclaration>> {
+    let rows: Vec<planner.NetworkDeclaration> = []
     let .Some(id) = doc.get(root, "networks") else { return .Some(rows) }
     let group = doc.nodes[id]
     if group.kind != .Object || group.keys.len() > 16 { return .None }
@@ -28,7 +28,7 @@ priv fn network_declarations(doc: config.Document, root: u64) -> Option<Vec<app.
         let child = group.children[i]
         let item = doc.nodes[child]
         if !network_key(key) || item.kind != .Object { return .None }
-        let row = app.NetworkDeclaration { key: key.clone() }
+        let row = planner.NetworkDeclaration { key: key.clone() }
         for field in item.keys {
             if field == "external" {
                 let .Some(flag) = doc.get(child, field) else { return .None }
@@ -47,7 +47,7 @@ priv fn network_declarations(doc: config.Document, root: u64) -> Option<Vec<app.
     .Some(rows)
 }
 
-priv fn attachment_findings(doc: config.Document, root: u64) -> Vec<app.NetworkFinding> {
+priv fn attachment_findings(doc: config.Document, root: u64) -> Vec<planner.NetworkFinding> {
     let .Some(rows) = network_declarations(doc, root) else { return [] }
     let .Some(id) = doc.get(root, "services") else { return [] }
     let group = doc.nodes[id]
@@ -66,7 +66,7 @@ priv fn attachment_findings(doc: config.Document, root: u64) -> Vec<app.NetworkF
             if value.kind != .String || !network_key(value.text) || joined.contains(value.text) { return [] }
             joined.push(value.text.clone())
         }
-        return app.networkFindings(rows, service, joined)
+        return planner.networkFindings(rows, service, joined)
     }
     if attached.keys.len() != 1 { return [] }
     let key = attached.keys[0]
@@ -76,7 +76,7 @@ priv fn attachment_findings(doc: config.Document, root: u64) -> Vec<app.NetworkF
     let value = doc.nodes[options.children[0]]
     if field == "ipv4_address" && (value.kind != .String || !view_atom(value.text)) { return [] }
     if field == "use_service_name_alias" && value.kind != .Bool { return [] }
-    let .Some(issue) = app.rejectedAttachment(service, key, field) else { return [] }
+    let .Some(issue) = planner.rejectedAttachment(service, key, field) else { return [] }
     [issue]
 }
 
@@ -102,7 +102,7 @@ priv struct NetworkViolation {
 
 // Array joins normalize to a map. The member has no authored key, so its
 // source and location point at the parent networks field.
-priv fn locate_network(doc: config.Document, root: u64, lines: Vec<str>, issue: app.NetworkFinding) -> Option<NetworkViolation> {
+priv fn locate_network(doc: config.Document, root: u64, lines: Vec<str>, issue: planner.NetworkFinding) -> Option<NetworkViolation> {
     let id = root
     let parts: Vec<str> = []
     for part in issue.path {

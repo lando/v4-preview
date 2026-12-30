@@ -380,7 +380,7 @@ fn start_state(path: str, stock: Option<StockStartTarget>, endpoint: Option<str>
     let .Ok(frame) = try std.bytes.to_str(body[..size-2]) else { return .None }
     // APPLIED_STATE_VERSION from container-runtime/src/applied-state-migrate.ts.
     // Preserve the old ceiling and decoder on the empty receipt path.
-    if !locks_observed && frame.len() <= 256 && (try app.checkDocument(frame)) is .Ok(_) &&
+    if !locks_observed && frame.len() <= 256 && (try planner.checkDocument(frame)) is .Ok(_) &&
         (try std.json.decode<EmptyAppliedRecord>(frame)) is .Ok(record) &&
         record.version == 28 && record.data.keys_view().is_empty() {
         return .Some(StartStateObservation { recorded: .EmptyCurrentRecord, identity, frame })

@@ -1,0 +1,8 @@
+name: node-two-services
+services:
+  one:
+    type: "node:22"
+    port: 3101
+  two:
+    type: "node:24"
+    port: 3102

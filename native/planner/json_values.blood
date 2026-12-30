@@ -1,0 +1,49 @@
+namespace planner
+
+// Typed construction of provider extension values; no JSON text passes through planning.
+
+pub fn json_str(value: str) -> std.json.Value {
+    .Str { value: value.clone() }
+}
+
+pub fn json_bool(value: bool) -> std.json.Value {
+    .Bool { value }
+}
+
+pub fn json_u64(value: u64) -> std.json.Value {
+    std.json.Value.from_u64(value)
+}
+
+pub fn json_i64(value: i64) -> std.json.Value {
+    std.json.Value.from_i64(value)
+}
+
+pub fn json_null() -> std.json.Value {
+    .Null
+}
+
+pub fn json_array(values: Vec<std.json.Value>) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for value in values { std.buf.push(mut items, value.clone()) }
+    .List { items }
+}
+
+pub fn json_object(fields: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let builder = std.json.object()
+    for field in fields {
+        std.json.ObjectBuilder.push(mut builder, field.0, field.1)
+    }
+    std.json.ObjectBuilder.finish(builder)
+}
+
+pub fn json_u64_array(values: Vec<u64>) -> std.json.Value {
+    let items = Vec.new<std.json.Value>()
+    for value in values { items.push(json_u64(value)) }
+    json_array(items)
+}
+
+pub fn json_str_array(values: Vec<str>) -> std.json.Value {
+    let items = Vec.new<std.json.Value>()
+    for value in values { items.push(json_str(value)) }
+    json_array(items)
+}

@@ -1,0 +1,336 @@
+namespace planner
+
+struct PathPart {
+    pub key: str,
+    pub index: bool = false,
+}
+
+fn path_part_values(path: [PathPart]) -> Vec<std.json.Value> {
+    let values = Vec.new<std.json.Value>()
+    for part in path {
+        if part.index {
+            values.push(json_u64(std.num.parse_u64(part.key) ?? 0))
+        } else {
+            values.push(json_str(part.key))
+        }
+    }
+    values
+}
+
+fn origin_known(file: str, path: [PathPart]) -> std.json.Value {
+    json_object([
+        ("_tag", json_str("Known")),
+        ("source", json_object([
+            ("file", json_str(file)),
+            ("layer", json_str("canonical")),
+            ("path", json_array(path_part_values(path))),
+        ])),
+    ])
+}
+
+fn append_path(path: [PathPart], key: str, index: bool) -> Vec<PathPart> {
+    let out = Vec.new<PathPart>()
+    for part in path { out.push(part.clone()) }
+    out.push(PathPart { key: key.clone(), index })
+    out
+}
+
+fn task_source_path(task_name: str, relative: [PathPart]) -> Vec<PathPart> {
+    let out = Vec.new<PathPart>()
+    out.push(PathPart { key: "tooling" })
+    out.push(PathPart { key: task_name.clone() })
+    for part in relative { out.push(part.clone()) }
+    out
+}
+
+fn emit_overrides(value: std.json.Value, task_name: str, file: str, path: Vec<PathPart>, mut out: Vec<std.json.Value>) {
+    match value {
+        .Object { keys, values } => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            for i in 0..ks.len() {
+                let next = append_path(path, ks[i], false)
+                out.push(json_object([
+                    ("path", json_array(path_part_values(next))),
+                    ("origin", origin_known(file, task_source_path(task_name, next))),
+                ]))
+                emit_overrides(vs[i].clone(), task_name, file, next, mut out)
+            }
+        },
+        .List { items } => {
+            let xs = items.view_of()
+            for i in 0..xs.len() {
+                let next = append_path(path, "${i}", true)
+                out.push(json_object([
+                    ("path", json_array(path_part_values(next))),
+                    ("origin", origin_known(file, task_source_path(task_name, next))),
+                ]))
+                emit_overrides(xs[i].clone(), task_name, file, next, mut out)
+            }
+        },
+        _ => {},
+    }
+}
+
+fn authored_provenance(task_name: str, task: std.json.Value, file: str) -> std.json.Value {
+    let overrides = Vec.new<std.json.Value>()
+    emit_overrides(task.clone(), task_name.clone(), file.clone(), [], mut overrides)
+    json_object([
+        ("origin", origin_known(file, task_source_path(task_name.clone(), []))),
+        ("overrides", json_array(overrides)),
+    ])
+}
+
+fn contributed_task_value(task: ToolingTaskSpec, service: str) -> std.json.Value {
+    let fields = Vec.new<(str, std.json.Value)>()
+    fields.push(("service", json_str(service)))
+    if task.cmd.len() > 0 { fields.push(("cmd", json_str_array(task.cmd))) }
+    if task.cmds.len() > 0 { fields.push(("cmds", json_str_array(task.cmds))) }
+    fields.push(("description", json_str(task.description)))
+    if task.wrapper { fields.push(("wrapper", json_bool(true))) }
+    match task.when_stopped {
+        .Some(value) => fields.push(("whenStopped", json_str(value))),
+        .None => {},
+    }
+    json_object(fields)
+}
+
+fn find_task(draft: ServiceDraft, name: str) -> Option<ToolingTaskSpec> {
+    for task in draft.tooling_tasks {
+        if task.name == name { return .Some(task.clone()) }
+    }
+    .None
+}
+
+pub fn effective_tooling_value(ctx: PlannerContext, document: Document, drafts: Vec<ServiceDraft>) -> std.json.Value {
+    let file = if ctx.source.is_empty() { "${ctx.app_root}/.lando.yml".clone() } else { ctx.source.clone() }
+    let contributors = Map.new<str, Vec<u64>>()
+    for index in 0..drafts.len() {
+        let draft = drafts[index]
+        for task in draft.tooling_tasks {
+            match contributors.lookup(task.name.clone()) {
+                .Some(existing) => {
+                    let list = existing.clone()
+                    list.push(index)
+                    contributors.insert(task.name.clone(), list)
+                },
+                .None => contributors.insert(task.name.clone(), [index]),
+            }
+        }
+    }
+    let task_names = Vec.new<str>()
+    for name in contributors.keys_view() { task_names.push(name.clone()) }
+    task_names.sort()
+    let task_values = Vec.new<(str, std.json.Value)>()
+    let provenance_fields = Vec.new<(str, std.json.Value)>()
+    let collision_fields = Vec.new<(str, std.json.Value)>()
+    for name in task_names {
+        let authored = document.tooling.contains(name)
+        let services = contributors.get(name.clone()) ?? []
+        if authored {
+            let .Some(task) = document.tooling.lookup(name.clone()) else { continue }
+            task_values.push((name.clone(), task.clone()))
+            provenance_fields.push((name.clone(), authored_provenance(name, task, file)))
+            continue
+        }
+        if services.len() == 1 {
+            let draft = drafts[services[0]]
+            let .Some(task) = find_task(draft, name) else { continue }
+            task_values.push((name.clone(), contributed_task_value(task, draft.name.clone())))
+            provenance_fields.push((name.clone(), json_object([
+                ("origin", origin_known(file, {
+                    let p = Vec.new<PathPart>()
+                    p.push(PathPart { key: "services" })
+                    p.push(PathPart { key: draft.name.clone() })
+                    p.push(PathPart { key: "type" })
+                    p
+                })),
+                ("overrides", json_array([])),
+                ("serviceTypeId", json_str(draft.service_type_id.clone())),
+            ])))
+            continue
+        }
+        // Duplicate Node contributions are unordered and never win; they are reported as collisions.
+        let is_node = drafts[services[0]].service_type_id.starts_with("node")
+        if is_node {
+            let names = Vec.new<str>()
+            for index in services { names.push(drafts[index].name.clone()) }
+            names.sort()
+            collision_fields.push((name.clone(), json_str_array(names)))
+        }
+    }
+    // Authored tasks always win and are added after contributed names.
+    let authored_names = Vec.new<str>()
+    for name in document.tooling.keys_view() {
+        if !contributors.contains(name.clone()) { authored_names.push(name.clone()) }
+    }
+    for name in authored_names {
+        let .Some(task) = document.tooling.lookup(name.clone()) else { continue }
+        task_values.push((name.clone(), task.clone()))
+        provenance_fields.push((name.clone(), authored_provenance(name, task, file)))
+    }
+    let connection_fields = Vec.new<(str, std.json.Value)>()
+    for draft in drafts.clone() {
+        for entry in draft.connection_clients.clone() {
+            connection_fields.push((entry.0.clone(), json_str(entry.1.clone())))
+        }
+    }
+    let launcher_fields = Vec.new<(str, std.json.Value)>()
+    for draft in drafts.clone() {
+        let fields = Vec.new<(str, std.json.Value)>()
+        fields.push(("serviceTypeId", json_str(draft.service_type_id.clone())))
+        if draft.launchers.len() > 0 {
+            let launchers = Vec.new<(str, std.json.Value)>()
+            for launcher in draft.launchers.clone() {
+                launchers.push((launcher.name.clone(), json_str_array(launcher.argv.clone())))
+            }
+            fields.push(("launchers", json_object(launchers)))
+        }
+        launcher_fields.push((draft.name.clone(), json_object(fields)))
+    }
+    let fields = Vec.new<(str, std.json.Value)>()
+    fields.push(("version", json_u64(2)))
+    fields.push(("tasks", json_object(task_values)))
+    fields.push(("internalNames", json_str_array([])))
+    fields.push(("connectionClients", json_object(connection_fields)))
+    fields.push(("launcherServices", json_object(launcher_fields)))
+    fields.push(("provenance", json_object(provenance_fields)))
+    if collision_fields.len() > 0 {
+        fields.push(("collisions", json_object(collision_fields)))
+    }
+    json_object(fields)
+}
+
+fn json_quote(text: str) -> str {
+    let escaped = text.replace("\\", "\\\\").replace("\"", "\\\"")
+    "\"${escaped}\""
+}
+
+fn site_id_value(file: str, path: Vec<PathPart>) -> str {
+    let out = "{\"file\":${json_quote(file)},\"layer\":\"canonical\",\"path\":["
+    for i in 0..path.len() {
+        if i > 0 { out.push(",") }
+        if path[i].index { out.push(path[i].key.clone()) }
+        else { out.push(json_quote(path[i].key.clone())) }
+    }
+    out.push("]}")
+    out
+}
+
+fn extract_hostname_template(text: str) -> Option<(str, str)> {
+    let trimmed = text.trim()
+    if !trimmed.starts_with("{{") || !trimmed.ends_with("}}") { return .None }
+    let body = trimmed[2..trimmed.len() - 2].clone().trim()
+    if !body.starts_with("services.") { return .None }
+    let rest = body["services.".len()..].clone()
+    let dot = rest.find(".hostname") ?? 9999u64
+    if dot == 0 || dot + ".hostname".len() != rest.len() { return .None }
+    let service = rest[0..dot].clone()
+    if service.contains(".") || service.is_empty() { return .None }
+    .Some((service, trimmed.clone()))
+}
+
+fn scan_sites(route_hosts: Map<str, str>, file: str, value: std.json.Value, path: Vec<PathPart>, mut out: Vec<std.json.Value>) {
+    match value {
+        .Str { value: text } => {
+            match extract_hostname_template(text.clone()) {
+                .Some(pair) => {
+                    let service = pair.0.clone()
+                    if route_hosts.lookup(service.clone()) is .Some(host) {
+                        let site = json_object([
+                            ("id", json_str(site_id_value(file.clone(), path.clone()))),
+                            ("path", json_array(path_part_values(path.clone()))),
+                            ("source", json_object([
+                                ("file", json_str(file.clone())),
+                                ("layer", json_str("canonical")),
+                                ("path", json_array(path_part_values(path.clone()))),
+                            ])),
+                            ("template", json_object([
+                                ("whole", json_bool(true)),
+                                ("segments", json_array([json_object([
+                                    ("kind", json_str("InterpolationSegment")),
+                                    ("expression", json_object([
+                                        ("kind", json_str("Path")),
+                                        ("head", json_str("services")),
+                                        ("segments", json_array([
+                                            json_object([("type", json_str("key")), ("key", json_str(service.clone()))]),
+                                            json_object([("type", json_str("prop")), ("name", json_str("hostname"))]),
+                                        ])),
+                                    ])),
+                                    ("trimLeft", json_bool(false)),
+                                    ("trimRight", json_bool(false)),
+                                ])])),
+                            ])),
+                            ("expression", json_str(pair.1)),
+                            ("captures", json_object([
+                                ("[\"route\",\"${service}\"]".clone(), json_array([json_array([
+                                    json_str(host.clone()), json_null(), json_null(),
+                                ])])),
+                            ])),
+                        ])
+                        out.push(site)
+                    }
+                },
+                .None => {},
+            }
+        },
+        .Object { keys, values } => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            for i in 0..ks.len() {
+                let next = append_path(path, ks[i], false)
+                scan_sites(route_hosts, file, vs[i].clone(), next, mut out)
+            }
+        },
+        .List { items } => {
+            let xs = items.view_of()
+            for i in 0..xs.len() {
+                let next = append_path(path, "${i}", true)
+                scan_sites(route_hosts, file, xs[i].clone(), next, mut out)
+            }
+        },
+        _ => {},
+    }
+}
+
+pub fn invocation_authority_value(ctx: PlannerContext, document: Document, route_hosts: Map<str, str>) -> std.json.Value {
+    let file = if ctx.source.is_empty() { "${ctx.app_root}/.lando.yml".clone() } else { ctx.source.clone() }
+    let sites = Vec.new<std.json.Value>()
+    for task_name in document.tooling.keys_view() {
+        let .Some(task) = document.tooling.lookup(task_name.clone()) else { continue }
+        let path = Vec.new<PathPart>()
+        path.push(PathPart { key: "tooling" })
+        path.push(PathPart { key: task_name.clone() })
+        scan_sites(route_hosts, file, task.clone(), path, mut sites)
+    }
+    json_object([
+        ("sites", json_array(sites)),
+        ("environmentSites", json_array([])),
+    ])
+}
+
+pub fn compile_events(document: Document) -> Map<str, Vec<plan.EventStepPlan>> {
+    let events = Map.new<str, Vec<plan.EventStepPlan>>()
+    let .Some(raw) = document.events else { return events }
+    let .Object { keys, values } = raw else { return events }
+    let ks = keys.view_of()
+    let vs = values.view_of()
+    for i in 0..ks.len() {
+        let .List { items } = vs[i] else { continue }
+        let steps = Vec.new<plan.EventStepPlan>()
+        let xs = items.view_of()
+        for j in 0..xs.len() {
+            match xs[j] {
+                .Str { value: script } => {
+                    steps.push(plan.EventStepPlan {
+                        step: .Shell { value: script.clone() },
+                        source: .Project, source_index: j.to_i64(), status: .Active,
+                    })
+                },
+                _ => {},
+            }
+        }
+        events.insert(ks[i].clone(), steps)
+    }
+    events
+}

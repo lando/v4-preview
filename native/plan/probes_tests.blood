@@ -1,0 +1,59 @@
+namespace plan
+
+priv const ORIGINAL_PROBE: str = r#"{"kind":"command","command":["true"],"intervalSeconds":2,"timeoutSeconds":5,"retries":5}"#
+
+test "TCP readiness with a dial port keeps its follow-up and fractional timing" {
+    provide { std.sys.SystemFs } {
+        let sample = r#"{"kind":"tcp","command":["true"],"port":65535,"intervalSeconds":0.125,"timeoutSeconds":0.5,"retries":0}"#
+        let text = fixture("compose")?.replace(ORIGINAL_PROBE, sample)
+        let app = decode(text)?
+        let .Some(service) = app.services.get_view("cache") else { assert false; return }
+        let .Some(probe) = service.healthcheck else { assert false; return }
+        let .Tcp { dial: .Port(port), command: .Some(.Argv(argv)), .. } = probe.kind else { assert false; return }
+        assert port.number() == 65535
+        assert argv == ["true"]
+        assert probe.interval_seconds == 0.125
+        assert probe.timeout_seconds == 0.5
+        assert encode(app) == text
+    }
+}
+
+test "probe variants reject missing payloads and unusable HTTP or TCP targets" {
+    provide { std.sys.SystemFs } {
+        let plans = [
+            (r#"{"kind":"command","intervalSeconds":2,"timeoutSeconds":5,"retries":5}"#, "command", Problem.Missing),
+            (r#"{"kind":"http","url":"http:///example.com","intervalSeconds":2,"timeoutSeconds":5,"retries":5}"#, "url", Problem.InvalidValue),
+            (r#"{"kind":"tcp","intervalSeconds":2,"timeoutSeconds":5,"retries":5}"#, "port", Problem.Missing),
+            (r#"{"kind":"tcp","port":0,"intervalSeconds":2,"timeoutSeconds":5,"retries":5}"#, "port", Problem.InvalidValue),
+            (r#"{"kind":"tcp","target":{"port":4321,"transport":"udp","names":[],"primary":false},"intervalSeconds":2,"timeoutSeconds":5,"retries":5}"#, "target", Problem.InvalidValue),
+        ]
+        let original = fixture("compose")?
+        for row in plans {
+            let result = try decode(original.replace(ORIGINAL_PROBE, row.0))
+            let .Err(e) = result else { assert false; return }
+            assert e.path == "$$[\"services\"][\"cache\"][\"healthcheck\"][${std.json.encode(row.1)}]"
+            assert e.problem == row.2
+        }
+        let disabled = r#"{"kind":"none","intervalSeconds":2,"timeoutSeconds":5,"retries":5}"#
+        let wire = original.replace(ORIGINAL_PROBE, disabled)
+        assert encode(decode(wire)?) == wire
+    }
+}
+
+test "route references must be integer indexes into the containing plan at admission" {
+    provide { std.sys.SystemFs } {
+        let original = fixture("compose")?
+        let broken = try decode(original.replace("\"index\":0", "\"index\":0.1"))
+        let .Err(wrong) = broken else { assert false; return }
+        assert wrong.path == "$$[\"services\"][\"web\"][\"routes\"][0][\"index\"]"
+        let observed = decode(original.replace("\"index\":0", "\"index\":3"))?
+        let result = try admit(move observed)
+        let .Err(e) = result else { assert false; return }
+        assert e.issues.len() == 1
+        assert e.issues[0].path == "$$[\"services\"][\"web\"][\"routes\"][0][\"index\"]"
+        assert e.issues[0].problem == .RouteIndexOutOfBounds
+        let slice = decode(original.replace("\"primaryService\":\"web\",", ""))?
+        let current = admit(move slice)?
+        assert current.desired().primary_service.is_none()
+    }
+}

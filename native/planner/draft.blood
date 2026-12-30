@@ -1,0 +1,288 @@
+namespace planner
+
+// One service draft extended by features and family resolvers, then finalized into plan types.
+
+pub struct PlannerContext {
+    pub host: HostFacts,
+    pub app_root: str,
+    pub data_root: str,
+    pub app_name: str,
+    pub slug: str,
+    pub data_slug: str,
+    pub repo_group_key: Option<str>,
+    pub source: str,
+    pub resolved_at: str,
+    pub files: Map<str, FileFact>,
+    pub capabilities: Capabilities,
+}
+
+pub struct FeatureSpec {
+    pub id: str,
+    pub priority: u32,
+    pub apply: fn(PlannerContext, mut ServiceDraft) -> (),
+}
+
+pub struct Family {
+    pub id: str,
+    pub types: fn() -> Vec<TypeDef>,
+    pub claims: fn() -> Vec<str>,
+    pub resolve: fn(PlannerContext, ServiceConfig, mut ServiceDraft) -> std.Result<(), Issue>,
+}
+
+pub struct AppMountSpec {
+    pub source: str,
+    pub target: str,
+    pub read_only: bool,
+    pub excludes: Vec<str>,
+    pub includes: Vec<str>,
+}
+
+pub enum StoreScope { Service, App, Global }
+
+pub enum StoreKind { Data, Cache }
+
+pub struct StoreSpec {
+    pub name: str,
+    pub target: str,
+    pub scope: StoreScope,
+    pub kind: StoreKind,
+    pub key: Option<str> = .None,
+    pub origin: plan.MountOrigin,
+    pub initialization: Option<plan.VolumeRootInitialization> = .None,
+}
+
+pub struct DataTreeSpec {
+    pub target: str,
+    pub owner: str,
+}
+
+pub struct AdvisorySpec {
+    pub code: str,
+    pub message: str,
+    pub remediation: str,
+}
+
+pub struct BuildStepSpec {
+    pub id: str,
+    pub phase: str,
+    pub command: plan.CommandSpec,
+    pub user: Option<str> = .None,
+    pub advisory: Option<AdvisorySpec> = .None,
+    pub nested_command: bool = false,
+}
+
+pub struct EndpointSpec {
+    pub protocol: str,
+    pub port: plan.Port,
+    pub name: str,
+    pub primary: bool,
+}
+
+pub struct ToolingTaskSpec {
+    pub name: str,
+    pub cmd: Vec<str> = [],
+    pub cmds: Vec<str> = [],
+    pub description: str,
+    pub wrapper: bool = false,
+    pub when_stopped: Option<str> = .None,
+}
+
+pub struct LauncherSpec {
+    pub name: str,
+    pub argv: Vec<str>,
+}
+
+pub struct ServiceDraft {
+    pub name: str,
+    pub config: ServiceConfig,
+    pub plan_type: str,
+    pub service_type_id: str,
+    pub base: str,
+    pub features: Vec<FeatureSpec>,
+    pub artifact: Option<plan.Artifact> = .None,
+    pub command: Option<plan.CommandSpec> = .None,
+    pub entrypoint: Option<plan.CommandSpec> = .None,
+    pub authored_command: Option<plan.CommandSpec> = .None,
+    pub authored_entrypoint: Option<plan.CommandSpec> = .None,
+    pub user: Option<str> = .None,
+    pub environment: Map<str, plan.EnvironmentValue> = Map.new<str, plan.EnvironmentValue>(),
+    pub authored_env_keys: Vec<str> = [],
+    pub app_mount: Option<AppMountSpec> = .None,
+    pub mounts: Vec<plan.MountPlan> = [],
+    pub stores: Vec<StoreSpec> = [],
+    pub data_trees: Vec<DataTreeSpec> = [],
+    pub build_steps: Vec<BuildStepSpec> = [],
+    pub endpoints: Vec<EndpointSpec> = [],
+    pub healthcheck: Option<plan.HealthcheckPlan> = .None,
+    pub listener_authority: Option<plan.ListenerAuthority> = .None,
+    pub host_aliases: Vec<plan.HostAliasPlan> = [],
+    pub working_directory: Option<str> = .None,
+    pub document_root: Option<str> = .None,
+    pub resolved_webroot: Option<str> = .None,
+    pub resolved_document_root: Option<str> = .None,
+    pub planned_port: Option<plan.Port> = .None,
+    pub app_mount_target: Option<str> = .None,
+    pub app_mount_read_only: Option<bool> = .None,
+    pub app_mount_excludes: Vec<str> = [],
+    pub app_mount_includes: Vec<str> = [],
+    pub extensions: Map<str, std.json.Value> = Map.new<str, std.json.Value>(),
+    pub route_hostname_env_keys: Vec<str> = [],
+    pub image_identity: ImageIdentity = ImageIdentity {},
+    pub provenance: Option<Map<str, std.json.Value>> = .None,
+    pub tooling_tasks: Vec<ToolingTaskSpec> = [],
+    pub launchers: Vec<LauncherSpec> = [],
+    pub connection_clients: Vec<(str, str)> = [],
+    pub connection_tasks: Vec<(str, str)> = [],
+    pub database: Option<plan.ServiceDatabase> = .None,
+    pub data_version: Option<plan.ServiceDataVersion> = .None,
+    pub key_value_endpoint: Option<plan.KeyValueEndpoint> = .None,
+    pub init: bool = true,
+}
+
+pub fn env_text(mut draft: ServiceDraft, key: str, value: str) {
+    draft.environment.insert(key.clone(), .String { value: value.clone() })
+}
+
+pub fn env_set(mut draft: ServiceDraft, key: str, value: plan.EnvironmentValue) {
+    draft.environment.insert(key.clone(), value.clone())
+}
+
+pub fn env_get(draft: ServiceDraft, key: str) -> Option<plan.EnvironmentValue> {
+    draft.environment.lookup(key)
+}
+
+pub fn extension_set(mut draft: ServiceDraft, key: str, value: std.json.Value) {
+    draft.extensions.insert(key.clone(), value.clone())
+}
+
+pub fn add_mount(mut draft: ServiceDraft, mount: plan.MountPlan) {
+    draft.mounts.push(mount.clone())
+}
+
+pub fn add_store(mut draft: ServiceDraft, store: StoreSpec) {
+    draft.stores.push(store.clone())
+}
+
+pub fn add_data_tree(mut draft: ServiceDraft, tree: DataTreeSpec) {
+    draft.data_trees.push(tree.clone())
+}
+
+pub fn add_build_step(mut draft: ServiceDraft, step: BuildStepSpec) {
+    draft.build_steps.push(step.clone())
+}
+
+pub fn add_endpoint(mut draft: ServiceDraft, endpoint: EndpointSpec) {
+    draft.endpoints.push(endpoint.clone())
+}
+
+pub fn add_host_alias(mut draft: ServiceDraft, hostname: str, ip: str) {
+    draft.host_aliases.push(plan.HostAliasPlan { hostname: hostname.clone(), ip: ip.clone() })
+}
+
+pub fn add_tooling_task(mut draft: ServiceDraft, task: ToolingTaskSpec) {
+    draft.tooling_tasks.push(task.clone())
+}
+
+pub fn add_launcher(mut draft: ServiceDraft, launcher: LauncherSpec) {
+    draft.launchers.push(launcher.clone())
+}
+
+pub fn argv_command(argv: Vec<str>) -> plan.CommandSpec {
+    .Argv { value: argv.clone() }
+}
+
+pub fn shell_command(shell: str) -> plan.CommandSpec {
+    .Shell { value: shell.clone() }
+}
+
+pub fn ref_artifact(reference: str) -> plan.Artifact {
+    .Ref { value: plan.ArtifactRef { r#ref: reference.clone(), digest: .None, origin: .None } }
+}
+
+pub fn passthrough_bind(source: str, target: str, read_only: bool) -> plan.MountPlan {
+    .Bind { value: plan.BindMountPlan {
+        source: source.clone(), target: target.clone(), read_only,
+        realization: .Passthrough, origin: .Some(.Service),
+    } }
+}
+
+pub fn context_from_request(move req: PlanRequest, slug: str, data_slug: str) -> PlannerContext {
+    PlannerContext {
+        host: req.host, app_root: req.app_root, data_root: req.data_root,
+        app_name: req.document.name.clone(), slug: slug.clone(), data_slug: data_slug.clone(),
+        repo_group_key: req.repo_group_key.clone(), source: req.source, resolved_at: req.resolved_at, files: req.files,
+        capabilities: req.capabilities,
+    }
+}
+
+pub fn sorted_env_keys(keys: Vec<str>) -> Vec<str> {
+    let out = keys.clone()
+    out.sort()
+    out
+}
+
+pub fn command_from_value(value: Option<std.json.Value>, port: u64) -> Option<plan.CommandSpec> {
+    let .Some(raw) = value else { return .None }
+    match raw {
+        .Str { value: text } => .Some(.Shell { value: apply_service_template(text, port) }),
+        .List { items } => {
+            let argv = Vec.new<str>()
+            for item in items.view_of() {
+                match item {
+                    .Str { value: text } => argv.push(apply_service_template(text, port)),
+                    _ => {},
+                }
+            }
+            .Some(.Argv { value: argv })
+        },
+        _ => .None,
+    }
+}
+
+fn lower_launcher(command: plan.CommandSpec, launchers: Vec<LauncherSpec>) -> plan.CommandSpec {
+    if command is .Argv { value: argv } {
+        if argv.len() > 0 {
+            let first = argv[0].clone()
+            for launcher in launchers {
+                if launcher.name == first {
+                    let out = Vec.new<str>()
+                    for part in launcher.argv { out.push(part.clone()) }
+                    for i in 1..argv.len() { out.push(argv[i].clone()) }
+                    return .Argv { value: out }
+                }
+            }
+        }
+    }
+    command.clone()
+}
+
+pub fn port_number(port: plan.Port) -> u64 {
+    plan.Port.number(port).to_u64()
+}
+
+pub fn require_port(service: str, value: i64) -> std.Result<plan.Port, Issue> {
+    .Ok(plan.Port.checked(value) catch {
+        _ => return .Err(validation_issue(
+            ["services".clone(), service.clone(), "port".clone()],
+            "Expected a value between 1 and 65535".clone(),
+            "Fix each listed value.".clone(),
+        ))
+    })
+}
+
+pub fn require_named_port(path: Vec<str>, value: i64) -> std.Result<plan.Port, Issue> {
+    .Ok(plan.Port.checked(value) catch {
+        _ => return .Err(validation_issue(
+            path.clone(),
+            "Expected a value between 1 and 65535".clone(),
+            "Fix each listed value.".clone(),
+        ))
+    })
+}
+
+pub fn prepare_authored_process(port: u64, mut draft: ServiceDraft) {
+    let command = command_from_value(draft.config.command.clone(), port)
+    let entrypoint = command_from_value(draft.config.entrypoint.clone(), port)
+    if command is .Some(cmd) { draft.authored_command = .Some(lower_launcher(cmd, draft.launchers.clone())) }
+    if entrypoint is .Some(cmd) { draft.authored_entrypoint = .Some(lower_launcher(cmd, draft.launchers.clone())) }
+}

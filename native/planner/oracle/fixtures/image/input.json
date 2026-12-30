@@ -1,0 +1,35 @@
+{
+ "document": {
+  "name": "image",
+  "services": {
+   "web": {
+    "type": "lando",
+    "image": "nginx:1.27",
+    "port": 80,
+    "volumes": [
+     {
+      "type": "bind",
+      "source": "./html",
+      "target": "/usr/share/nginx/html",
+      "readOnly": true,
+      "createHostPath": true
+     }
+    ]
+   }
+  }
+ },
+ "host": {
+  "os": "linux",
+  "user": "aaron",
+  "uid": "1000",
+  "gid": "1000",
+  "home": "/home/aaron"
+ },
+ "appRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/image",
+ "repoGroupKey": "2b23aefba04ffcc73e984a19240eefad5242f71590116cbc68b27969e80c5a28",
+ "dataRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/home/.local/share/lando",
+ "dataName": "image",
+ "resolvedAt": "2026-12-30T09:25:21.677Z",
+ "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/image/.lando.yml",
+ "files": {}
+}
