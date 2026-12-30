@@ -1,0 +1,111 @@
+namespace sql
+
+@derive(Copy, Eq)
+pub enum DumpReadError { Read, Empty, Compression, Format, Truncated, Sink }
+
+enum DumpDecoder {
+    Plain,
+    Gzip(std.compress.gzip.Decoder),
+    Zstd(std.compress.zstd.Decoder),
+}
+
+const DUMP_BLOCK: u64 = 65536
+
+pub fn check_dump(path: str) -> () needs { std.sys.Fs } fails { DumpReadError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail .Read
+    defer std.sys.Fs.close_quiet(move fd)
+    let stat = std.sys.Fs.stat_fd(fd) ?? fail .Read
+    if stat.kind != .File { fail .Read }
+    if stat.len == 0 { fail .Empty }
+}
+
+priv fn decode_dump(mut decoder: DumpDecoder, input: [u8], sink: ([u8]) -> bool) -> ()
+    fails { DumpReadError } {
+    if decoder is .Plain {
+        if input.len > 0 && !sink(input) { fail .Sink }
+        return
+    }
+    let decoded: Vec<u8> = []
+    let at = 0u64
+    loop {
+        let done = false
+        let current = std.mem.replace(mut decoder, .Plain)
+        let consumed = match move current {
+            .Plain => return,
+            .Gzip(d) => {
+                let used = if input.len == 0 {
+                    let _ = d.finish_bounded(DUMP_BLOCK, mut decoded) ?? fail .Compression
+                    done = d.is_finished()
+                    0u64
+                } else {
+                    let (used, _) = d.push_bounded(input[at..], DUMP_BLOCK, mut decoded) ?? fail .Compression
+                    used
+                }
+                decoder = .Gzip(d)
+                used
+            },
+            .Zstd(d) => {
+                let used = if input.len == 0 {
+                    let _ = d.finish_reuse(mut decoded) ?? fail .Compression
+                    done = true
+                    0u64
+                } else {
+                    let (used, _) = d.push_bounded(input[at..], DUMP_BLOCK, mut decoded) ?? fail .Compression
+                    used
+                }
+                decoder = .Zstd(d)
+                used
+            },
+        }
+        if !decoded.is_empty() && !sink(decoded) { fail .Sink }
+        at += consumed
+        if done || (input.len != 0 && at == input.len) { return }
+        if consumed == 0 && decoded.is_empty() { fail .Compression }
+        decoded.clear()
+    }
+}
+
+pub fn stream_dump(path: str, family: plan.DatabaseConnectionFamily, sink: ([u8]) -> bool) -> u64
+    needs { std.sys.Fs } fails { DumpReadError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail .Read
+    defer std.sys.Fs.close_quiet(move fd)
+    let before = std.sys.Fs.stat_fd(fd) ?? fail .Read
+    if before.kind != .File { fail .Read }
+    let input = std.bytes.Bytes.new()
+    let count = std.sys.Fs.read_some_max(fd, mut input, DUMP_BLOCK) ?? fail .Read
+    if count == 0 { fail .Empty }
+    let codec: DumpDecoder = match compression(input) {
+        .Plain => .Plain,
+        .Gzip => .Gzip(std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: std.u64.MAX })),
+        .Zstd => .Zstd(std.compress.zstd.Decoder.with_options(
+            std.compress.zstd.DecodeOptions { max_out: std.u64.MAX, reject_large_window: true })),
+    }
+    let first = std.bytes.Bytes.new()
+    let edges = DumpEdges.new()
+    let mongo = MongoArchive {}
+    let uncompressed = 0u64
+    let wire = count
+    loop {
+        decode_dump(mut codec, input.view_of(), { bytes =>
+            if first.len() < 16 { first.push_bytes(bytes[..std.num.min(16 - first.len(), bytes.len)]) }
+            edges.push(bytes)
+            if family == .Mongodb { mongo.push(bytes) }
+            uncompressed += bytes.len
+            sink(bytes)
+        })?
+        if input.is_empty() { break }
+        input.clear()
+        wire += std.sys.Fs.read_some_max(fd, mut input, DUMP_BLOCK) ?? fail .Read
+    }
+    let after = std.sys.Fs.stat_fd(fd) ?? fail .Read
+    if wire != before.len || before.len != after.len || before.modified.ns != after.modified.ns ||
+        before.changed.ns != after.changed.ns { fail .Read }
+    if uncompressed == 0 { fail .Empty }
+    if family == .Mongodb {
+        if !mongo.complete() { fail .Truncated }
+    } else {
+        if format(first) != .Text { fail .Format }
+        if edges.verdict(family) == .Truncated { fail .Truncated }
+    }
+    uncompressed
+}

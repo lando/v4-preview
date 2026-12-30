@@ -1,0 +1,208 @@
+namespace sdk
+
+@derive(Show)
+pub enum PluginError {
+    AbsentManifest(str),
+    MissingNativeManifest(str),
+    Malformed { line: u64, column: u64 },
+    InvalidField(ManifestField),
+    Manifest, Archive, UnsupportedApi, Capability, Remote, Storage, ConcurrentChange,
+    Missing, AlreadyInstalled, WrongKind, Scope, Untrusted, Collision,
+    Arguments, Engine, Execution, Limit, Document
+}
+
+@derive(Copy, Show)
+pub enum ManifestField { Identity, Contributions, Entry, Commands, Requests, Flags, Keys }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct PluginFiles {
+    pub manifest: str
+    pub source: str = ""
+}
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+pub struct PluginCommand {
+    pub id: str
+    pub summary: str
+    pub flags: Vec<str> = []
+    pub requests: Vec<str> = []
+}
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct Manifest {
+    api: u64
+    name: str
+    version: str
+    capabilities: Vec<str>
+    commands: Vec<PluginCommand> = []
+    commandTerminal: bool = false
+    postStart: Vec<ContainerTask> = []
+    requests: Vec<DeclaredRequest> = []
+    entry: str = ""
+    serviceTypes: Vec<TypeDef> = []
+    serviceFeatures: Vec<PluginFeature> = []
+    appFeatures: Vec<PluginFeature> = []
+}
+
+priv fn plugin_api() -> u64 { 3 }
+
+pub fn valid_plugin_name(name: str) -> bool {
+    if !name.starts_with("@") { return name.len() + "@local/".len() <= 96 && token(name) }
+    if name.len() > 96 { return false }
+    let parts = name[1..].clone().split("/")
+    parts.len() == 2 && token(parts[0]) && token(parts[1])
+}
+
+priv fn valid_identity(name: str, version: str) -> bool {
+    name.starts_with("@") && valid_plugin_name(name) && valid_plugin_version(version)
+}
+
+priv fn valid_plugin_version(version: str) -> bool {
+    if version.len() > 32 { return false }
+    let numbers = version.split(".")
+    if numbers.len() != 3 { return false }
+    for number in numbers {
+        if number.is_empty() || (number.len() > 1 && number.starts_with("0")) { return false }
+        for c in number.chars() { if c < 48 || c > 57 { return false } }
+    }
+    true
+}
+
+pub fn manifest_schema() -> std.json.Value {
+    let schema = std.json.object()
+    if Manifest.json_schema() is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] == "properties" && values[i] is .Object { keys: names, values: fields } {
+                let properties = std.json.object()
+                for j in 0..names.len() {
+                    let field = std.json.object()
+                    if fields[j] is .Object { keys: terms, values: rules } {
+                        for k in 0..terms.len() { field.push(terms[k].clone(), rules[k].clone()) }
+                    }
+                    if names[j] == "api" { field.push("const", std.json.Value.from_u64(plugin_api())) }
+                    if names[j] == "capabilities" { field.push("maxItems", std.json.Value.from_u64(0)) }
+                    properties.push(names[j].clone(), field.finish())
+                }
+                schema.push("properties", properties.finish())
+            } else { schema.push(keys[i].clone(), values[i].clone()) }
+        }
+    }
+    schema.finish()
+}
+
+priv struct PackageSnapshot {
+    manifest: Manifest
+    source: str
+    digest: str
+    registration: Option<PluginRegistration> = .None
+    project: str = ""
+    target: str = ""
+}
+
+priv fn distinct_keys(value: std.json.Cursor, depth: u64) -> bool fails { std.json.Bad } {
+    if depth > 16 { return false }
+    let cursor = value
+    match cursor.kind()? {
+        .Object => {
+            let seen = Set.new<str>()
+            while cursor.next_field()? is .Some(field) {
+                if seen.len() >= 32 || !seen.insert(field.key_str()?) ||
+                    !distinct_keys(field.value, depth + 1)? { return false }
+            }
+        },
+        .Array => {
+            while cursor.next_elem()? is .Some(item) {
+                if !distinct_keys(item, depth + 1)? { return false }
+            }
+        },
+        _ => {},
+    }
+    true
+}
+
+priv fn plugin_image(image: str) -> bool {
+    if image.is_empty() || image.len() > 255 || image.starts_with("-") || image.starts_with("/") ||
+        image.ends_with("/") || image.contains("..") || image.contains("//") { return false }
+    for c in image.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+            c == '-' || c == '_' || c == '.' || c == ':' || c == '/' || c == '@') { return false }
+    }
+    true
+}
+
+priv fn snapshot(files: PluginFiles) -> PackageSnapshot fails { PluginError } {
+    if files.manifest.len() > 16384 || files.source.len() > 16384 || files.source.contains("\0") { fail .Manifest }
+    let distinct = distinct_keys(std.json.Cursor.new(files.manifest), 0) catch {
+        bad => {
+            let at = bad.location(files.manifest)
+            fail .Malformed { line: at.line, column: at.column }
+        },
+    }
+    if !distinct { fail .InvalidField(.Keys) }
+    let item = std.json.decode<Manifest>(files.manifest) catch {
+        bad => {
+            let at = bad.location(files.manifest)
+            fail .Malformed { line: at.line, column: at.column }
+        },
+    }
+    if item.api != plugin_api() { fail .UnsupportedApi }
+    if !item.capabilities.is_empty() { fail .Capability }
+    let count = item.commands.len() + item.serviceTypes.len() + item.postStart.len() +
+        item.serviceFeatures.len() + item.appFeatures.len() + (if item.commandTerminal { 1 } else { 0 })
+    if !valid_plugin_name(item.name) || !valid_plugin_version(item.version) {
+        fail .InvalidField(.Identity)
+    }
+    if count == 0 || count > 64 { fail .InvalidField(.Contributions) }
+    let worker = !item.commands.is_empty() || item.commandTerminal
+    let tasks = Set.new<str>()
+    for task in item.postStart {
+        if !token(task.id) || !tasks.insert(task.id.clone()) { fail .Manifest }
+        let _ = host_action(task_request(task))?
+    }
+    let ids = Set.new<str>()
+    for feature in item.serviceFeatures {
+        if feature.selectors.is_some() || !ids.insert(feature.id.clone()) { fail .Manifest }
+        check_feature(feature)?
+    }
+    for feature in item.appFeatures {
+        if !ids.insert(feature.id.clone()) { fail .Manifest }
+        check_feature(feature)?
+    }
+    let services = Set.new<str>()
+    for service in item.serviceTypes {
+        if !services.insert(service.id.clone()) { fail .Manifest }
+        validate_type(service, item.serviceFeatures)?
+        if service.worker { worker = true }
+    }
+    if !worker {
+        if !item.entry.is_empty() || !files.source.is_empty() { fail .InvalidField(.Entry) }
+    } else if item.entry != "index.js" || files.source.trim().is_empty() { fail .InvalidField(.Entry) }
+    let commands = Set.new<str>()
+    let requests = Set.new<str>()
+    for request in item.requests {
+        if !token(request.id) || !requests.insert(request.id.clone()) { fail .InvalidField(.Requests) }
+        let _ = host_action(request)?
+    }
+    for cmd in item.commands {
+        if (try check_id(cmd.id)).is_err() || !commands.insert(cmd.id.clone()) ||
+            !printable(cmd.summary, 256) || cmd.summary.trim().is_empty() { fail .InvalidField(.Commands) }
+        let ids = Set.new<str>()
+        for id in cmd.requests { if !requests.contains(id) || !ids.insert(id.clone()) { fail .InvalidField(.Requests) } }
+        let flags = Set.new<str>()
+        for name in cmd.flags {
+            if !token(name) || reserved_flag(name) || !flags.insert(name.clone()) { fail .InvalidField(.Flags) }
+        }
+    }
+    let digest = std.enc.hex_str(std.crypto.sha256(std.json.encode(files)))
+    PackageSnapshot { manifest: item, source: files.source.clone(), digest }
+}
+
+// Global controls are consumed before dispatch, but not after plugin:test's separator.
+priv fn reserved_flag(name: str) -> bool {
+    name is "allow-request" | "help" | "version" | "format" | "json" | "jq" | "renderer" | "color" |
+        "log-level" | "debug" | "trace" | "verbose" | "trust-project" | "no-deprecation-warnings" |
+        "expand" | "no-expand" | "collapse" | "no-collapse" | "tail" | "no-tail"
+}

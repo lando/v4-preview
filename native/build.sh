@@ -10,6 +10,7 @@ if [[ ! -f ../core/container-helper/dist/linux-x64/lando-container-helper && ${L
     echo 'Run `bun run scripts/bootstrap-container-helper.ts` from the repository root.' >&2
     exit 1
 fi
+if [[ $(uname -s) == Linux ]]; then bash sdk/runtime/build-product.sh; fi
 python3 configure.py
 "$blood" --frozen check
 mkdir -p dist/licenses/blood

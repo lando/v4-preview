@@ -143,6 +143,10 @@ fn resolve_project_user(ctx: PlannerContext, draft: ServiceDraft) -> std.Result<
             "No non-root project user could be resolved for this service type${named}."))
     }
     if ctx.capabilities.project_user_mapping != "userns-keep-id" {
+        if !explicit {
+            return .Ok(no_project_user(.ProviderUnsupported, false,
+                "Provider ${ctx.provider} does not map one container id to the host user, so the service keeps the container default identity."))
+        }
         return .Err(unsupported_issue("project user mapping ${ctx.capabilities.project_user_mapping}",
             "Use a provider that maps one container id to the host user."))
     }

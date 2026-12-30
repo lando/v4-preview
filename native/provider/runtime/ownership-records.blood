@@ -242,8 +242,10 @@ fn retain_after_remove(inventory: ReceiptInventory, removed: Set<str>, engine: O
             groups.push(group.clone())
             continue
         }
+        // Containers are removed by the app's label, planned or not, so no note of one stays true.
         let kept = [item.clone() for item in group.resources if
-            !removed.contains(receipt_slot(item)) || (item.dataRoot.is_some() && item.dataRoot != data_root(plan))]
+            !(removed.contains(receipt_slot(item)) || item.kind == "container" && item.appId == plan.id) ||
+            (item.dataRoot.is_some() && item.dataRoot != data_root(plan))]
         if !kept.is_empty() || (group.adoptions.is_some() && !(group.adoptions ?? []).is_empty()) {
             groups.push(ReceiptGroup { resources: kept, ..group.clone() })
         }

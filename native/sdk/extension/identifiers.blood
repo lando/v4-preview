@@ -1,0 +1,29 @@
+namespace sdk
+
+priv fn printable(value: str, limit: u64) -> bool {
+    if value.len() > limit { return false }
+    for c in value.chars() {
+        if c < 32 || c > 126 { return false }
+    }
+    true
+}
+
+priv fn token(value: str) -> bool {
+    if value.is_empty() || value.byte(0) < 97 || value.byte(0) > 122 { return false }
+    for c in value.chars() {
+        if !(c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45) { return false }
+    }
+    true
+}
+
+priv fn check_id(id: str) fails { PluginError } {
+    if id.len() > 96 { fail .Manifest }
+    let parts = id.split(":")
+    if parts.len() < 2 { fail .Manifest }
+    for part in parts {
+        if !token(part) { fail .Manifest }
+    }
+    for reserved in ["plugin", "global", "scratch", "meta:plugin", "meta:global", "apps:scratch", "internal"] {
+        if id == reserved || id.starts_with("$reserved:") { fail .Manifest }
+    }
+}

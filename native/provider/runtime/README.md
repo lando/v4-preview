@@ -20,6 +20,7 @@ on Linux with Bun, Python and Bubblewrap:
 python3 -B provider/runtime/test-requests.py \
   --oracle /path/to/bootstrapped/typescript-checkout \
   --probe /tmp/opencode/provider_dev \
+  --lifecycle \
   --output /tmp/opencode/new-wire-run \
   /path/to/docs-corpus /path/to/generated-corpus
 ```
@@ -30,29 +31,42 @@ provider receives the same projected desired plan, with the provider selected by
 the test dialect. The script opens fresh recording sockets and uses separate
 host state for each side. It does not start either engine, run application
 processes, execute hooks, or verify the behavior of an engine. The oracle
-checkout is linked read-only. The sandbox disables IP networking and seeds only
+checkout is linked read-only. `--lifecycle` records restart, stop, destroy
+with data kept, and destroy, using the engine state from an earlier apply.
+These are provider operations, not comparisons of CLI hooks or route serving.
+The sandbox disables IP networking and seeds only
 the Lando-owned certificate bind sources; it cannot fetch remote build inputs.
 
-The output directory contains each command's result, the exact ordered method,
-path, query, and base64 body, and a decoded diff (non-JSON bodies show their
-byte length and digest). Keep that directory private: request bodies can contain
-environment values, source archives and credentials. A case with a planner
-refusal, an unhandled fake endpoint, a timeout or a provider refusal is not a
-successful comparison. In particular, the recorder does not implement Docker's
-upgraded BuildKit session, so it records `/session` and stops that request.
+The output contains each command's result, the exact ordered method, path,
+query and base64 body, and a normalized diff. Each side assigns a symbol to
+valid per-run identifiers in encounter order and reuses the symbol in later
+phases. This includes volume-instance UUIDs and numeric ports only for
+unpinned publications. Archive comparisons retain entry order, ownership,
+modes and content digests but ignore header mtime. Fingerprints, authored
+labels, port allocation mode, and request order still compare literally.
+Keep the output private: it can contain environment values, source archives
+and credentials.
+
+Reference planner refusals also run the native CLI with an unavailable engine
+in the sandbox. Reaching provider selection is reported separately from a
+native refusal; it does not prove the app would start. The recorder accepts the
+BuildKit transport upgrade without running BuildKit, and services container
+waits from recorded state transitions. It does not run application health
+checks, fetch remote build inputs, or offer BuildKit credentials. A missing
+phase, truly unsupported endpoint or timed-out command is not parity.
 
 The fixed comparison does not assert HTTP byte equality. At this seam:
 
 | Difference | Reason |
 | --- | --- |
-| Docker `/v1.43` versus `/v1.44`; create-time `GwPriority` | The reference uses a base API prefix and advertises a higher feature floor for `GwPriority`; native uses a fixed prefix and does not send that priority. This is an open compatibility difference on engines that honor the field, not a JSON-format difference. |
+| Docker `/v1.43` versus `/v1.44` | The providers still use different base API prefixes, retained in the trace. Native now carries `GwPriority: 1` on Docker's create-time endpoint and raises that request to 1.48 when the engine advertises support. |
 | Extra engine identity and resource reads; image read order | Native checks the engine for each checked phase and verifies existing ownership before mutation. The reference also lists labeled containers for convergence and inspects images again for create-time defaults. The reference can prepare independent image pulls concurrently. |
 | Network ordering, Podman shared-network endpoint and body | Native ensures the shared network first and uses native Libpod bridge creation with DNS and a metric. The reference creates the private bridge first and uses the compatible create endpoint for the shared bridge. The recorder does not establish that their network defaults are interchangeable. |
-| Volume inspect/create order and generation labels | For current plans the reference tries idempotent create first. Native inspects before creating. Each creates a fresh instance identifier for independently created owned volumes. |
+| Volume inspect/create order | For current plans the reference tries idempotent create first. Native inspects before creating to verify an existing volume's ownership. The raw run still records each fresh generation UUID. |
 | Container start and Docker network target spelling | Native uses an inspected container ID and the network name. The reference uses the verified network ID when available and may start a container by name. Keep native's inspected-ID ownership check. Docker now attaches the network before start on both sides. |
-| Environment archive bytes | The native tar writer uses zero mtime while the reference stamps the current time. For example, native also writes `_` as an octal escape in `PATH`, where the reference writes it literally. Compare the decoded entries before treating a body mismatch as just tar metadata. |
-| Dynamic host port | The reference allocates an explicit port before create for dynamic publication (for example, port `30000` in `landofile-convert-from-lando-3-9`). Native sends an empty `HostPort` and leaves allocation to the engine. |
-| Built images shared with derived services | In `services-derived-services-0`, the reference gives the worker its parent's built image. Native builds and tags an image separately for the worker, which changes its create fingerprint. The recorder uses the native probe's derived cache root on both sides so a separate cache-store prefix does not obscure this difference. |
+| Environment archive bytes | Native writes `_` literally to match the reference snapshot encoder. Header timestamps are excluded from the decoded comparison; environment payload bytes are not. |
+| Dynamic host port | In `landofile-convert-from-lando-3-9`, the reference probes a host port and sends it to the engine. Native sends an empty `HostPort` and lets the engine allocate atomically. Choosing a number on the host without the reference's collision retries would introduce a bind race, so these requests still differ. |
+| Derived-service image builds | Native now uses the same artifact preparation for a source service and its derived services (for example, `services-derived-services-0`), preserving each derived service's own command. Docker build-session and staging traffic can still differ. |
 | App-phase execution, completion probes, and build requests | Native applies app steps service by service and polls completion by inspect. Reference build steps run in a separate scheduler and its completion requests use the engine's `wait` endpoint. BuildKit sessions, staged builds, missing build folders and remote acquisitions must be distinguished from a successfully uploaded and built context. |
 | Refused create settings, mounts, environment or build inputs | Native fails closed on unsupported Compose/create settings, unbound external networks, missing strict bind sources, unresolved environment and unsupported or unavailable acquisitions. These cases are not parity, even if the reference can proceed further. |
 

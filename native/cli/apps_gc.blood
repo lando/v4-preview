@@ -1,0 +1,227 @@
+namespace lando
+
+@derive(std.Json)
+struct MissingApp {
+    root: str
+    apps: Vec<str> = []
+    providers: Vec<str> = []
+    appliedState: bool = false
+    runtimeObserved: bool = true
+    fileSyncCopiesRemovable: bool = true
+    services: Vec<str> = []
+    dataVolumes: Vec<str> = []
+    cacheVolumes: Vec<str> = []
+    journals: Vec<std.json.Value> = []
+    ownershipMembers: Vec<str> = []
+    workerState: bool = false
+    appCaches: bool = false
+    dataIdentity: bool = false
+    @std.Json(omit_empty) recovery: Option<RecoverySummary> = .None
+}
+
+@derive(std.Json)
+struct MissingScan {
+    providerId: str
+    runtimeObserved: bool
+    recordedState: bool
+    message: str
+    complete: bool
+    @std.Json(omit_empty) errorTag: Option<str> = .None
+}
+
+@derive(std.Json)
+struct CleanupScan {
+    provider: str
+    status: str
+    @std.Json(omit_empty) endpoint: Option<str> = .None
+    @std.Json(omit_empty) reason: Option<str> = .None
+    @std.Json(omit_empty) errorTag: Option<str> = .None
+    @std.Json(omit_empty) message: Option<str> = .None
+}
+
+@derive(std.Json)
+struct RootCleanup { root: str, providers: Vec<str>, outcome: str, confirmed: bool = true, reason: str }
+
+@derive(std.Json)
+struct UnreadableRoot {
+    path: str
+    kind: str
+    message: str
+    remediation: str = "Restore the record from a backup or repair it with the Lando version that wrote it. The sweep deletes nothing it cannot read."
+}
+
+@derive(std.Json)
+struct AppsGcReport {
+    prune: bool
+    candidates: Vec<MissingApp> = []
+    scans: Vec<MissingScan> = []
+    roots: Vec<RootCleanup> = []
+    completedJournalsRemoved: u64 = 0
+    unreadableJournals: Vec<UnreadableJournal> = []
+    orphanedDataRoots: Vec<std.json.Value> = []
+    orphanScans: Vec<CleanupScan> = []
+    orphans: Vec<std.json.Value> = []
+    runtimeStorage: Vec<provider_runtime.PrivateStorage> = []
+    runtimeStorageScans: Vec<CleanupScan> = []
+    runtimeStorageOutcomes: Vec<std.json.Value> = []
+    unmatchedApprovals: Vec<str> = []
+    unreadableRecords: Vec<UnreadableRoot> = []
+    unattributableRecords: u64 = 0
+    @std.Json(omit_empty) builtImages: Option<ops.BuiltImageRemoval> = .None
+}
+
+struct ProviderEvidence {
+    engine: Option<provider_runtime.CheckedEngine> = .None
+    holdings: Vec<provider_runtime.AppHolding> = []
+    records: Vec<plan.AppliedAppPlan> = []
+    receipts: Vec<provider_runtime.OwnershipRow> = []
+}
+
+struct MissingInventory {
+    report: AppsGcReport
+    providers: Map<str, ProviderEvidence> = Map.new<str, ProviderEvidence>()
+    roots: Map<str, MissingApp> = Map.new<str, MissingApp>()
+    identities: Map<str, state.Json> = Map.new<str, state.Json>()
+    workers: Vec<router.WorkerOwner> = []
+    completed: Map<str, state.Json> = Map.new<str, state.Json>()
+    caches: Map<str, Vec<PurgeItem>> = Map.new<str, Vec<PurgeItem>>()
+}
+
+fn gc_add(mut values: Vec<str>, name: str) {
+    if !name.is_empty() && !values.contains(name) { values.push(name.clone()); values.sort() }
+}
+
+fn missing_app(inventory: MissingInventory, root: str, app: str, provider: str, observed: bool) -> MissingApp {
+    let row = inventory.roots.lookup(root) ?? MissingApp { root: root.clone() }
+    gc_add(mut row.apps, app)
+    gc_add(mut row.providers, provider)
+    if !observed { row.runtimeObserved = false }
+    row
+}
+
+priv fn scan_provider(paths: state.Paths, provider: str, token: provider_runtime.CancelToken, mut inventory: MissingInventory)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock, state.StateHost, engineapi.UnixConnector } {
+    let facts = ProviderEvidence {}
+    let unavailable = ""
+    let failed = false
+    match try gc_engine(paths, provider, token) {
+        .Err(error) => unavailable = error.message.clone(),
+        .Ok(engine) => match try provider_runtime.gc_holdings(engine, token) {
+            .Ok(rows) => { facts.holdings = rows; facts.engine = .Some(engine) },
+            .Err(_) => failed = true,
+        },
+    }
+    match try provider_runtime.purge_records(paths, provider) {
+        .Ok(records) => facts.records = records,
+        .Err(_) => failed = true,
+    }
+    match try provider_runtime.gc_ownership(paths, provider) {
+        .Ok(rows) => facts.receipts = rows,
+        .Err(_) => failed = true,
+    }
+    let online = facts.engine.is_some()
+    let message = if failed { "Cannot verify all provider records and resources. No cleanup is authorized." }
+        else if online { "Runtime resources inspected." } else { "Runtime not observed; containers and volumes are not listed." }
+    inventory.report.scans.push(MissingScan { providerId: provider.clone(), runtimeObserved: online,
+        recordedState: failed || !facts.records.is_empty() || !facts.receipts.is_empty(), complete: online && !failed, message,
+        errorTag: if failed { .Some("ProviderUnavailableError") } else { .None } })
+    let skipped = CleanupScan { provider: provider.clone(), status: "skipped", reason: .Some("runtime-not-running") }
+    let unsupported = CleanupScan { provider: provider.clone(), status: "skipped", reason: .Some("unsupported") }
+    inventory.report.orphanScans.push(if !online { skipped.clone() } else if provider == "lando" {
+        CleanupScan { reason: .Some("engine-not-local"), ..skipped.clone() }
+    } else { unsupported.clone() })
+    inventory.report.runtimeStorageScans.push(if provider == "lando" && facts.engine is .Some(engine) {
+        match try provider_runtime.private_storage(engine, token) {
+            .Ok(storage) => {
+                inventory.report.runtimeStorage.push(storage)
+                CleanupScan { provider: provider.clone(), status: "scanned", endpoint: .Some(engine.identity().endpoint) }
+            },
+            .Err(_) => CleanupScan { provider: provider.clone(), status: "failed", errorTag: .Some("ProviderUnavailableError"),
+                message: .Some("Cannot verify private runtime storage.") },
+        }
+    } else if provider == "docker" || online { unsupported }
+        else if provider == "podman" && !unavailable.is_empty() { CleanupScan { provider: provider.clone(), status: "failed",
+            errorTag: .Some("ProviderUnavailableError"), message: .Some(unavailable) } } else { skipped })
+    for record in facts.records {
+        if record.id == "global" || record.extensions.lookup("@lando/core/scratch").is_some() { continue }
+        let row = missing_app(inventory, record.root, record.id, provider, online)
+        row.appliedState = true
+        if !record.file_sync.is_empty() { row.fileSyncCopiesRemovable = false }
+        inventory.roots.insert(record.root.clone(), row)
+    }
+    for claim in facts.receipts {
+        let row = missing_app(inventory, claim.root, "", provider, online)
+        for app in claim.apps { gc_add(mut row.apps, app) }
+        for member in claim.members { gc_add(mut row.ownershipMembers, member) }
+        inventory.roots.insert(claim.root.clone(), row)
+    }
+    for item in facts.holdings {
+        let row = missing_app(inventory, item.root, item.app, provider, true)
+        if item.service is .Some(name) { gc_add(mut row.services, "${item.app}/$name") }
+        if item.volume is .Some(name) {
+            if item.cache { gc_add(mut row.cacheVolumes, name) } else { gc_add(mut row.dataVolumes, name) }
+        }
+        inventory.roots.insert(item.root.clone(), row)
+    }
+    if !failed { inventory.providers.insert(provider.clone(), facts) }
+}
+
+fn apps_gc(paths: state.Paths, input: CommandInput, inv: Invocation) -> support.Response
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Stdio, fetch.Native,
+        state.StateHost, engineapi.UnixConnector, std.os.Libc, HostSignals } {
+    let prune = input.values("prune") == ["true"]
+    let approvals = input.values("approve")
+    if !prune && !approvals.is_empty() {
+        return maintenance_error(inv, ui.TaggedError { tag: "CommandInputValidationError",
+            message: "apps:gc: --approve requires --prune.",
+            remediation: "Run `lando apps:gc --prune --approve <token>` with a token from `lando apps:gc`.",
+            reason: .Some("requires"), extra: [("target", .Str("apps:gc")), ("field", .Str("approve")), ("kind", .Str("flag"))] })
+    }
+    let selected = first_value(input, "provider")
+    let token = provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd(), deadline_ms: 5000 }
+    let inventory = MissingInventory { report: AppsGcReport { prune } }
+    for provider in ["lando", "docker", "podman"] {
+        if selected.is_none() || selected == .Some(provider.clone()) { scan_provider(paths, provider, token, mut inventory) }
+    }
+    scan_gc_journals(paths, selected, mut inventory)
+    if selected.is_none() {
+        scan_gc_caches(paths, mut inventory)
+        if (try scan_gc_recovery(paths, mut inventory)) is .Err(problem) {
+            inventory.report.unreadableRecords.push(UnreadableRoot { path: problem.path.clone(), kind: "recovery",
+                message: "Cannot verify the backup catalog. No unverified backup will be removed." })
+        }
+    }
+    scan_gc_host(paths, selected, mut inventory)
+    let names = [key.clone() for key in inventory.roots.keys_view()]
+    names.sort()
+    for root in names {
+        if !ops.missing_root(paths, root) { continue }
+        let row = inventory.roots.lookup(root) ?? continue
+        inventory.report.candidates.push(row)
+    }
+    let report = inventory.report.clone()
+    if prune {
+        report.builtImages = .Some(ops.BuiltImageRemoval {})
+        for approval in approvals {
+            if !(report.candidates.any { row => row.recovery is .Some(data) && data.approval == approval }) {
+                gc_add(mut report.unmatchedApprovals, approval)
+            }
+        }
+        let yes = is_set(input, "yes")
+        let policy = CleanupPolicy { volumes: is_set(input, "volumes") || is_set(input, "purge"), caches: is_set(input, "purge-caches"),
+            scoped: selected.is_some(), purge: is_set(input, "purge"), ordinary: yes || approvals.is_empty(), approvals: approvals.clone() }
+        if !yes && approvals.is_empty() {
+            let steps: Vec<str> = ["Remove records of finished accelerated starts."]
+            for row in report.candidates { steps.push(cleanup_step(row, policy)) }
+            if gc_confirm(inv, steps, "Clean up missing apps?") is .Some(response) { return response }
+        }
+        if policy.ordinary { sweep_gc_journals(paths, inventory, mut report) }
+        for row in report.candidates {
+            if !policy.ordinary && !(row.recovery is .Some(data) && approvals.contains(data.approval)) { continue }
+            report.roots.push(gc_cleanup(paths, inventory, row, policy, token))
+        }
+    }
+    let ok = !prune || report.unmatchedApprovals.is_empty() && report.unreadableJournals.is_empty() &&
+        !(report.roots.any { row => row.outcome is "failed" | "retained" })
+    gc_response(inv, std.json.encode(report), apps_gc_text(report), ok)
+}

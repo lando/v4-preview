@@ -1,0 +1,75 @@
+namespace setup
+
+fn nft_elf_num(bytes: [u8], offset: u64, width: u64) -> u64 {
+    let result = 0u64
+    for i in 0..width { result |= bytes[offset + i].to_u64() << (i * 8) }
+    result
+}
+
+fn nft_elf_host_library(name: str) -> bool {
+    for prefix in ["libc.so", "libdl.so", "libpthread.so", "libm.so", "librt.so", "libgcc_s.so",
+        "ld-linux", "linux-vdso.so"] {
+        if name.starts_with(prefix) { return true }
+    }
+    false
+}
+
+struct NftElfSegment { address: u64, offset: u64, size: u64 }
+
+fn nft_elf_needed(bytes: [u8]) -> Vec<str> {
+    if bytes.len() < 64 || bytes[0..4] != b"\x7fELF" || bytes[5] != 1 { return [] }
+    let wide = bytes[4] == 2
+    let word = if wide { 8u64 } else { 4u64 }
+    let table = nft_elf_num(bytes, if wide { 32 } else { 28 }, word)
+    let stride = nft_elf_num(bytes, if wide { 54 } else { 42 }, 2)
+    let count = nft_elf_num(bytes, if wide { 56 } else { 44 }, 2)
+    if stride < (if wide { 56u64 } else { 32u64 }) || table > bytes.len() ||
+        count > (bytes.len() - table) / stride { return [] }
+    let loads = Vec.new<NftElfSegment>()
+    let dynamic: Option<NftElfSegment> = .None
+    for i in 0..count {
+        let at = table + i * stride
+        let kind = nft_elf_num(bytes, at, 4)
+        let segment = NftElfSegment {
+            address: nft_elf_num(bytes, at + (if wide { 16 } else { 8 }), word),
+            offset: nft_elf_num(bytes, at + (if wide { 8 } else { 4 }), word),
+            size: nft_elf_num(bytes, at + (if wide { 32 } else { 16 }), word),
+        }
+        match kind {
+            1 => loads.push(segment),
+            2 => dynamic = .Some(segment),
+            _ => {},
+        }
+    }
+    let dyn = dynamic ?? return []
+    if dyn.offset > bytes.len() { return [] }
+    let offsets = Vec.new<u64>()
+    let strings: Option<u64> = .None
+    for i in 0..(std.num.min(dyn.size, bytes.len() - dyn.offset) / (word * 2)) {
+        let at = dyn.offset + i * word * 2
+        let tag = nft_elf_num(bytes, at, word)
+        let value = nft_elf_num(bytes, at + word, word)
+        if tag == 0 { break }
+        if tag == 1 { offsets.push(value) }
+        if tag == 5 { strings = .Some(value) }
+    }
+    let address = strings ?? return []
+    let base = for load in loads {
+        if address >= load.address && address - load.address < load.size && load.offset < bytes.len() &&
+            address - load.address < bytes.len() - load.offset {
+            break load.offset + (address - load.address)
+        }
+    } else { return [] }
+    let names = Vec.new<str>()
+    for offset in offsets {
+        if offset >= bytes.len() - base { continue }
+        let start = base + offset
+        let end = start
+        while end < bytes.len() && bytes[end] != 0 { end += 1 }
+        if (try std.text.from_utf8_slice(bytes[start..end])) is .Ok(name) &&
+            !name.is_empty() && !nft_elf_host_library(name) {
+            names.push(name.clone())
+        }
+    }
+    names
+}

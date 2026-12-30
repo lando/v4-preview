@@ -20,6 +20,9 @@ pub struct AdditionalError {
     pub failure: Failure
 }
 
+@derive(Copy)
+pub enum ReportLayout { Full, Inline, Notice }
+
 pub struct Report {
     pub primary: Failure
     pub command_id: str
@@ -28,6 +31,7 @@ pub struct Report {
     pub logs_dir: str = "Unavailable"
     pub cache_dir: str = "Unavailable"
     pub usage: bool = false
+    pub layout: ReportLayout = .Full
     pub additional: Vec<AdditionalError> = []
     // The non-interactive confirmation path supplies its already bounded display steps.
     pub steps: Vec<str> = []
@@ -79,9 +83,37 @@ priv fn report_text(text: str) -> str { multiline(text, "\n") }
 
 priv fn leading(key: str) -> bool { key == "failures" || key == "items" }
 
-priv fn explain(mut out: str, failure: Failure, steps: Vec<str>) {
+@derive(Copy)
+pub struct ReportStyle {
+    pub dim: bool = false,
+    pub columns: u64 = 0,
+}
+
+priv fn report_leading(text: str, columns: u64) -> str {
+    let clean = report_text(redactor([]).text(text))
+    if columns < 2 { return clean }
+    let rows: Vec<str> = []
+    for row in clean.split("\n") {
+        if std.text.str_width(row) <= columns {
+            rows.push(row.clone())
+            continue
+        }
+        let width = std.num.min(std.num.max(row.len() - std.text.trim_start(row).len() + 4, 6u64), columns / 2)
+        let hang = std.text.repeat(" ", width)
+        let start = field_value_cut(row, 0, columns)
+        rows.push(row[0..start].clone())
+        while start < row.len() {
+            let end = field_value_cut(row, start, columns - width)
+            rows.push("$hang${row[start..end]}")
+            start = end
+        }
+    }
+    std.text.join(rows, "\n")
+}
+
+priv fn explain(mut out: str, failure: Failure, steps: Vec<str>, style: ReportStyle) {
     for field in failure.extra {
-        if leading(field.key) { out.push("\n${report_text(field.value)}") }
+        if leading(field.key) { out.push("\n${report_leading(field.value, style.columns)}") }
     }
     if !steps.is_empty() {
         out.push("\nThis would:")
@@ -102,31 +134,50 @@ priv fn role_label(role: FailureRole) -> str {
 // core/src/cli/bug-report.ts renderPlainBugReport, unwrapped layout.
 // The terminal writer owns the final newline.
 pub fn plain_report(report: Report) -> str {
+    text_report(report, ReportStyle {})
+}
+
+priv fn report_detail(mut out: str, line: str, dim: bool) {
+    for row in line.split("\n") {
+        out.push(if dim { "\n\x1b[2m$row\x1b[22m" } else { "\n$row" })
+    }
+}
+
+pub fn text_report(report: Report, style: ReportStyle) -> str {
     let primary = report.primary
     let out = report_text(primary.body)
-    explain(mut out, primary, report.steps)
+    match report.layout {
+        .Inline => return "$out ${report_text(primary.remediation)}",
+        .Notice => {
+            for field in primary.extra {
+                if leading(field.key) { out.push("\n${report_leading(field.value, style.columns)}") }
+            }
+            return "$out\n${report_text(primary.remediation)}"
+        },
+        .Full => {},
+    }
+    explain(mut out, primary, report.steps, style)
     for other in report.additional {
         let failure = other.failure
         out.push("\n${role_label(other.role)} (${report_text(failure.code)}): ")
         out.push(multiline(failure.body, "\n  "))
-        explain(mut out, failure, [])
+        explain(mut out, failure, [], style)
         for field in failure.extra {
             if !leading(field.key) {
-                out.push("\n  ${report_text(field.key)}: ")
-                out.push(multiline(field.value, "\n  "))
+                report_detail(mut out, "  ${report_text(field.key)}: ${multiline(field.value, "\n  ")}", style.dim)
             }
         }
     }
-    out.push("\ncode: ${report_text(primary.code)}\ncommandId: ${report_text(report.command_id)}")
-    if !report.app_id.is_empty() { out.push("\nappId: ${report_text(report.app_id)}") }
-    if !report.provider_id.is_empty() { out.push("\nproviderId: ${report_text(report.provider_id)}") }
+    report_detail(mut out, "code: ${report_text(primary.code)}\ncommandId: ${report_text(report.command_id)}", style.dim)
+    if !report.app_id.is_empty() { report_detail(mut out, "appId: ${report_text(report.app_id)}", style.dim) }
+    if !report.provider_id.is_empty() { report_detail(mut out, "providerId: ${report_text(report.provider_id)}", style.dim) }
     for field in primary.extra {
         if leading(field.key) || field.value.is_empty() { continue }
         if field.key == "steps" && primary.code == "CommandConfirmationError" { continue }
-        out.push("\n${report_text(field.key)}: ${report_text(field.value)}")
+        report_detail(mut out, "${report_text(field.key)}: ${report_text(field.value)}", style.dim)
     }
     if !report.usage {
-        out.push("\nlogsDir: ${report_text(report.logs_dir)}\ncacheDir: ${report_text(report.cache_dir)}")
+        report_detail(mut out, "logsDir: ${report_text(report.logs_dir)}\ncacheDir: ${report_text(report.cache_dir)}", style.dim)
     }
     out
 }

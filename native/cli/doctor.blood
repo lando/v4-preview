@@ -50,7 +50,8 @@ fn doctor_ndjson(report: doctor.Report, completion: doctor.Completion) -> str {
 }
 
 fn doctor(id: str, inv: Invocation) -> support.Response needs {
-    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost } {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio,
+    std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost } {
     let .Some(spec) = load_spec("meta:doctor") else { return not_implemented(id, inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
     let input = parse_command(spec, inv.rest)
@@ -85,11 +86,16 @@ fn doctor(id: str, inv: Invocation) -> support.Response needs {
         sections: sections.clone(),
         provider,
         fix: doctor_flag_true(input, "fix"),
+        terminal: std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2),
         app: doctor_flag_true(input, "app"),
         deprecations: doctor_flag_true(input, "deprecations"),
         all: doctor_flag_true(input, "all"),
     }
-    let report = doctor.collect(version(), options.clone())
+    let full = doctor.collect(version(), options.clone())
+    let progress = if inv.format == "text" && !inv.has_jq && !inv.json_list && inv.fields.is_empty() {
+        (try doctor.render_progress(full)).ok() ?? ""
+    } else { "" }
+    let report = doctor.select_view(full, doctor.ViewOptions { statuses: statuses.clone(), limit, after: after.clone() })
     let completion = doctor.completion(report.clone())
     let exit = completion.exit_code
     if inv.json_list {
@@ -136,5 +142,6 @@ fn doctor(id: str, inv: Invocation) -> support.Response needs {
     let text = doctor.render_text(report, doctor.RenderOptions { all, selection })
     let response = support.line(text)
     response.status = exit
+    response.notice = progress
     response
 }

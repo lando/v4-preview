@@ -1,5 +1,43 @@
 namespace cache
 
+priv fn sha(value: str) -> str {
+    std.enc.hex_str(std.crypto.sha256(value))
+}
+
+pub fn canonical_json(value: std.json.Value) -> str {
+    match value {
+        .Object { .. } => {
+            let keys = landofile.object_keys(value)
+            keys.sort()
+            let fields = Vec.new<str>()
+            for key in keys {
+                let encoded = std.json.encode(key)
+                let child = canonical_json(value.get(key) ?? .Null)
+                fields.push("$encoded:$child")
+            }
+            "{${std.text.join(fields, ",")}}"
+        },
+        .List(values) => {
+            let parts = [canonical_json(child) for child in values.view_of()]
+            "[${std.text.join(parts, ",")}]"
+        },
+        _ => value.encode(),
+    }
+}
+
+pub fn tooling_fingerprint(document: std.json.Value) -> str {
+    let value = std.json.object()
+    for name in ["services", "tooling", "toolingDefaults", "commandAliases", "includes"] {
+        value.push(name.clone(), document.get(name) ?? .Null)
+    }
+    value.push("versionConstraints", landofile.json_list())
+    sha(canonical_json(value.finish()))
+}
+
+pub fn no_input_revision() -> str {
+    sha(r#"{"acceptsArguments":true,"args":[],"flags":[],"semanticsVersion":1}"#)
+}
+
 // canonicalCacheJson orders object keys by code unit. All keys here are
 // fixed ASCII. Preserve array order and omit the absent wrapper property.
 @derive(std.Json)
@@ -8,14 +46,25 @@ priv struct Inputs {
 }
 
 @derive(std.Json)
-priv struct Target { kind: str = "service", name: str }
+priv struct Target {
+    kind: str,
+    @std.Json(omit_empty)
+    name: Option<str> = .None,
+}
 
 @derive(std.Json)
-priv struct Runs { kind: str = "commands", program: str, steps: u64 = 1, targets: Vec<Target> }
+priv struct Runs {
+    kind: str = "commands",
+    @std.Json(omit_empty)
+    program: Option<str> = .None,
+    steps: u64 = 1, targets: Vec<Target>,
+}
 
 @derive(std.Json)
 priv struct Canonical {
-    _tag: str = "Ready", id: str, input: Inputs, runs: Runs, service: str,
+    _tag: str = "Ready", id: str, input: Inputs, runs: Runs,
+    @std.Json(omit_empty)
+    service: Option<str> = .None,
     sourceKind: str = "tooling", summary: str, visibility: str = "public",
     @std.Json(omit_empty) wrapper: Option<bool> = .None
 }
@@ -23,9 +72,11 @@ priv struct Canonical {
 pub fn entries_hash(entries: Vec<Entry>) -> str {
     let rows: Vec<Canonical> = []
     for e in entries {
+        let service: Option<str> = if e.service.is_empty() { .None } else { .Some(e.service.clone()) }
         rows.push(Canonical { id: e.id.clone(), input: Inputs { revision: e.revision.clone() },
-            runs: Runs { program: e.program.clone(), targets: [Target { name: e.service.clone() }] },
-            service: e.service.clone(), summary: e.summary.clone(),
+            runs: Runs { program: if e.program.is_empty() { .None } else { .Some(e.program.clone()) },
+                targets: [Target { kind: if service.is_some() { "service" } else { "primary" }, name: service.clone() }] },
+            service, summary: e.summary.clone(),
             wrapper: if e.wrapper { .Some(true) } else { .None } })
     }
     std.enc.hex_str(std.crypto.sha256(std.json.encode(rows)))

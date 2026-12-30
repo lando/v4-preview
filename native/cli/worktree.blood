@@ -99,6 +99,40 @@ priv fn worktree_error(id: str, path: str, partial: bool) -> support.Response {
 
 priv struct WorktreeRoots { data: str, conf: str }
 
+// This is only a negative proof. Any Git marker, including one we cannot
+// read, leaves discovery to the guarded repository adapter.
+fn worktree_repository_failure(id: str, inv: Invocation) -> Option<support.Response>
+    needs { std.sys.Fs, std.sys.Env } {
+    let .Some(spec) = load_spec(id) else { return .None }
+    if inv.help || inv.version || inv.json_list || !format_allowed(spec, inv.format) { return .None }
+    let input = parse_command(spec, inv.rest)
+    let list = id == "app:worktree:list"
+    if !input.error.is_empty() || input.positionals.len() != (if list { 0u64 } else { 1u64 }) { return .None }
+    let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return .None }
+    let dir = cwd.clone()
+    let absent = false
+    for n in 0..64 {
+        if !( (try std.sys.Fs.lstat(std.path.join(dir, ".git"))) is .Err(e) && e.kind is .NotFound ) ||
+            !( (try std.sys.Fs.lstat(std.path.join(dir, "HEAD"))) is .Err(e) && e.kind is .NotFound ) {
+            return .None
+        }
+        let parent = std.path.parent(dir) ?? dir.clone()
+        if parent == dir { absent = true; break }
+        dir = parent
+    }
+    if !absent { return .None }
+    let tag = "AppWorktreeError"
+    let message = "Could not locate this checkout's Git common directory."
+    let remediation = "Run the command inside a local Git worktree with its repository available."
+    let reason = "not-a-repository"
+    if is_machine(inv) {
+        return .Some(predispatch_error(id, inv, move ui.TaggedError { tag, message, remediation,
+            reason: .Some(reason), path: .Some(ui.redactor([]).text(cwd)) }, 1))
+    }
+    .Some(text_failure(inv, cli_report(id, ui.Failure { code: tag, body: message, remediation,
+        extra: [ui.Detail { key: "path", value: cwd }, ui.Detail { key: "reason", value: reason }] }), 1))
+}
+
 priv fn worktree_roots() -> Option<WorktreeRoots> needs { EnvironmentNames, std.sys.Env } {
     let bytes = [0u8; 65536]
     let size = EnvironmentNames.collect(mut bytes)

@@ -271,19 +271,41 @@ test "list takes a folder, a relative folder, or part of a path" {
     }
 }
 
-test "without a runtime nothing runs, and only noted resources need one" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, std.os.Libc, state.StateHost } {
+test "without a runtime, destroy needs one only for what Lando noted" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, std.sys.Random.Live, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, std.os.Libc, state.StateHost } {
         let (paths, desired) = planned("no-runtime", DATABASE_APP)?
-        let session = session_of(paths, desired.root)?
-        assert session.reach()? is .Down(.Missing)
-        assert !session.holds_resources()
-        assert session.destroy_nothing()?.value.outcome == "unchanged"
-        assert session.stop_idle()?.value.outcome == "unchanged"
-        // What `destroy --keep-data` leaves behind: volumes on record, no applied app.
-        let owner = record_owner(session.record()).owner_key()
-        let noted = state.resource_ownership_bucket(paths, PROVIDER_PLUGIN, owner)
-        assert state.Bucket.mutate(noted, { _ => state.Change.Set(state.Json.Str("volumes")) }).is_ok()
-        assert session.holds_resources()
+        let site = Site { command: "app:destroy", root: desired.root.clone(), landofile: true, paths: paths.clone(), version: "test",
+            cancel: provider_runtime.CancelToken.none(), wanted: [] }
+        let agreed = DestroyOptions { confirmed: true, yes: true }
+        let done = site.destroy_found(agreed)?.value
+        assert done.outcome == "unchanged" && done.app == desired.name
+        // A Landofile nobody can read names no app, so the folder does.
+        std.sys.write_text("${desired.root}/.lando.yml", "name: [\n")?
+        assert site.destroy_found(agreed)?.value.app == "app"
+        assert (try Site { landofile: false, ..site.clone() }.destroy_found(agreed)) is .Err(.LandofileNotFound { .. })
+        // Notes that cannot be read could still list volumes, so they are not nothing.
+        let owner = planner.app_identity_key("owner", desired.root)
+        assert state.Bucket.mutate(state.resource_ownership_bucket(paths, PROVIDER_PLUGIN, owner), { _ => state.Change.Set(state.Json.Str("volumes")) }).is_ok()
+        assert (try site.destroy_found(agreed)).is_err()
+    }
+}
+
+test "event steps are skipped aloud when the Landofile no longer describes the applied app" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, state.StateHost } {
+        let (paths, desired) = planned("skipped-steps", DATABASE_APP)?
+        let record = plan.applied_record(desired.clone(), .None)
+        let site = Site { command: "app:stop", root: desired.root.clone(), landofile: true, paths: paths.clone(), version: "test",
+            cancel: provider_runtime.CancelToken.none(), wanted: [] }
+        assert site.hooks(record)?.receipt.status == "ran"
+        let file = "${desired.root}/.lando.yml"
+        std.sys.write_text(file, DATABASE_APP.replace("name: ", "name: other-"))?
+        let renamed = site.hooks(record)?
+        assert renamed.receipt.status == "skipped" && renamed.warning.is_some()
+        assert renamed.receipt.reason == .Some("the Landofile in ${desired.root} describes app other-${desired.id} but ${desired.id} is applied")
+        assert Site { landofile: false, ..site.clone() }.hooks(record)?.warning.is_none()
+        // Steps this command could not run are refused, never passed over.
+        std.sys.write_text(file, "${DATABASE_APP}events:\n  pre-stop:\n    - echo saved\n")?
+        assert (try site.hooks(record)) is .Err(.NotPorted { .. })
     }
 }
 
@@ -297,7 +319,13 @@ test "only a database's own data volume needs a known version" {
         let left = provider_runtime.ServiceObservation { service: "db", container_id: "1", container_name: "db", status: "exited", running: false }
         left.image = "docker.io/library/${image_of(db)}"
         assert wrote_with(left, db)
+        let record = plan.applied_record(desired.clone(), .None)
+        assert !serves_its_data(record, .Some(left.clone()), "db")
+        left.running = true
+        assert !serves_its_data(record, .Some(left.clone()), "db")
+        left.mounts = [provider_runtime.ObservedMount { kind: "volume", target: "/var/lib/mysql", source: .Some(stores[0].clone()), read_only: .Some(false) }]
+        assert serves_its_data(record, .Some(left.clone()), "db")
         left.image = "docker.io/library/postgres:16"
-        assert !wrote_with(left, db)
+        assert !wrote_with(left, db) && !serves_its_data(record, .Some(left.clone()), "db")
     }
 }

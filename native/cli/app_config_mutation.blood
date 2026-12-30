@@ -1,0 +1,316 @@
+namespace lando
+
+priv struct WriteInputIssue {
+    file: str = "",
+    message: str,
+    remediation: str,
+    issue: str,
+}
+
+priv fn write_input_failure(id: str, inv: Invocation, error: WriteInputIssue) -> support.Response
+    needs { std.sys.Fs, std.sys.Env } {
+    let issue = std.json.object()
+    issue.push("path", landofile.json_list())
+    issue.push("message", .Str(error.issue.clone()))
+    cli_failure(id, inv, cli_report(id, ui.Failure {
+        code: "LandofileWriteValidationError", body: error.message.clone(), remediation: error.remediation.clone(),
+        structured: ui.StructuredDetails { issues: .Some([issue.finish()]) },
+        extra: [ui.Detail { key: "file", value: error.file.clone() }, ui.Detail { key: "issues", value: "\n${error.issue}" }],
+    }), 1)
+}
+
+fn app_config_mutation(id: str, inv: Invocation) -> support.Response
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.os.Libc,
+        ConfigEditFiles, EnvironmentNames, state.StateHost } {
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    let input = parse_command(spec, inv.rest)
+    let set = id == "app:config:set"
+    let edit = id == "app:config:edit"
+    let command = if inv.owner.is_empty() { id.clone() } else { inv.owner.clone() }
+    let paths = match installation_paths(["userDataRoot"]) {
+        .Ok(paths) => paths,
+        .Err(error) => return installation_root_failure(command, inv, error),
+    }
+    if !edit && input.positionals.len() < (if set { 2 } else { 1 }) {
+        let verb = if set { "set" } else { "unset" }
+        let second = if set { " and a <value>" } else { "" }
+        let local = if input.values("local").contains("true") { " --local" } else { "" }
+        let argument = if set { " <value>" } else { "" }
+        return write_input_failure(command, inv, WriteInputIssue {
+            message: "`app config $verb` requires a <key.path>$second.",
+            remediation: "Usage: `lando app config $verb$local <key.path>$argument`.",
+            issue: "Missing key path or value.",
+        })
+    }
+    let root = match config_app_root(command, inv, paths) {
+        .Ok(root) => root,
+        .Err(error) => return error,
+    }
+    let editor = input.values("editor").get_cloned(0) ?? (std.sys.Env.var_non_empty("VISUAL") ?? (std.sys.Env.var_non_empty("EDITOR") ?? ""))
+    if edit && editor.is_empty() {
+        return write_input_failure(command, inv, WriteInputIssue {
+            file: std.path.join(root, ".lando.yml"),
+            message: "No editor is configured.",
+            remediation: r#"Set `$VISUAL` or `$EDITOR`, or pass `--editor <bin>`."#,
+            issue: r#"Neither $VISUAL nor $EDITOR is set."#,
+        })
+    }
+    if !edit_environment() { return unsupported(inv) }
+    try { landofile.recover_project(root, paths.roots.user_data_root)? } catch {
+        error => return app_load_failure(command, inv, root, error),
+    }
+    let .Some(source) = edit_source(root) else { return unsupported(inv) }
+    let dry = input.values("dry-run").contains("true")
+    let local = !edit && input.values("local").contains("true")
+    let file = std.path.join(root, if local { ".lando.local.yml" } else { ".lando.yml" })
+    let write = ConfigWrite { root, file, local, dry, source }
+    if edit {
+        let .Some(candidate) = run_config_editor(write, editor) else {
+            return write_rejected(command, inv, write.file, "The editor did not return a readable buffer.")
+        }
+        if !valid_config_write(write, candidate) {
+            return write_rejected(command, inv, write.file, "The edited Landofile is not valid.")
+        }
+        return write_result(command, inv, write, Candidate { verb: "edit", body: candidate })
+    }
+    let key = input.positionals[0]
+    let verb = if set { "set" } else { "unset" }
+    let raw = if set { input.positionals[1].clone() } else { "" }
+    let kind = input.values("type").get_cloned(0) ?? ""
+    let values = config_write_values(raw, kind)
+    if set && values.is_empty() {
+        return write_rejected(command, inv, write.file, "The value does not have the requested type.")
+    }
+    let edits: Vec<config.ConfigChange> = if set { [config.ConfigChange.Set(value.clone()) for value in values] } else { [config.ConfigChange.Unset] }
+    for change in edits {
+        let .Some(candidate) = key_candidate(write, verb, key, change) else { continue }
+        return write_result(command, inv, write, candidate)
+    }
+    write_rejected(command, inv, write.file, "The change does not round-trip to a valid Landofile.")
+}
+
+priv struct ConfigWrite {
+    root: str,
+    file: str,
+    local: bool,
+    dry: bool,
+    source: EditSource,
+}
+
+priv fn ConfigWrite.text(w: ConfigWrite) -> str {
+    if w.local { w.source.local.clone() } else { w.source.canonical.clone() }
+}
+
+priv struct Candidate {
+    verb: str,
+    body: str,
+    key: str = "",
+    paths: Vec<str> = [],
+    value: Option<std.json.Value> = .None,
+}
+
+priv fn write_rejected(id: str, inv: Invocation, file: str, issue: str) -> support.Response
+    needs { std.sys.Fs, std.sys.Env } {
+    write_input_failure(id, inv, WriteInputIssue { file: file.clone(),
+        message: "The Landofile at $file could not be updated.",
+        remediation: "Correct the reported issue and retry. The file was left unchanged.", issue: issue.clone() })
+}
+
+priv fn config_write_values(raw: str, kind: str) -> Vec<std.json.Value> {
+    let original = std.json.Value.Str(raw.clone())
+    if kind == "string" { return [original] }
+    if kind == "json" || kind == "number" || kind == "boolean" {
+        let .Ok(value) = try std.json.Value.parse(raw.trim()) else { return [] }
+        if kind == "number" && !(value is .Number(_)) || kind == "boolean" && !(value is .Bool(_)) { return [] }
+        return [value]
+    }
+    let body = if raw.contains("\n") { "value:\n${std.text.join(["  $line" for line in raw.split("\n")], "\n")}" }
+        else { "value: $raw" }
+    let value = try (edit_authored(body) ?? .Null).get("value")
+    if kind == "yaml" { return if value is .Ok(data) { [data] } else { [] } }
+    if value is .Ok(data) && !(data is .Str(_)) {
+        if data is .Bool(_) { return [data, original] }
+        return [original, data]
+    }
+    [original]
+}
+
+fn config_write_document(w: ConfigWrite, candidate: str) -> Option<landofile.Document> needs { std.sys.Env, std.sys.Fs } {
+    let canonical = if w.local { w.source.canonical.clone() } else { candidate.clone() }
+    let local = if w.local { candidate.clone() } else { w.source.local.clone() }
+    let files: Vec<str> = [std.path.join(w.root, ".lando.yml")]
+    let names: Vec<str> = ["canonical"]
+    let bodies: Vec<str> = [canonical]
+    if !local.is_empty() {
+        files.push(std.path.join(w.root, ".lando.local.yml"))
+        names.push("local")
+        bodies.push(local)
+    }
+    let folder = std.path.file_name(w.root) ?? w.root.clone()
+    (try landofile.compile_contents(files, names, bodies, folder)).ok()
+}
+
+priv fn valid_config_write(w: ConfigWrite, candidate: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let .Some(doc) = config_write_document(w, candidate) else { return false }
+    let folder = std.path.file_name(w.root) ?? w.root.clone()
+    let name = (landofile.object_get(doc.value, "name") ?? .Null).as_str() ?? folder
+    doc.issues.is_empty() && !reserved_app_slug(planner.normalize_app_slug(name, w.root))
+}
+
+priv fn key_candidate(w: ConfigWrite, verb: str, key: str, change: config.ConfigChange) -> Option<Candidate>
+    needs { std.sys.Env, std.sys.Fs } {
+    let text = w.text()
+    let selector = key.clone()
+    if verb == "set" && key.ends_with("[+]") {
+        let parent = key[..key.len() - 3]
+        let .Ok(.Some(.List(items))) = config_selector(edit_authored(text) ?? .Null, parent) else { return .None }
+        selector = "$parent[${items.len()}]"
+    }
+    let plan = config.plan_config_edit(text, selector, change) ?? return .None
+    let expected = plan.expected.clone()
+    let paths = plan.affected_paths.clone()
+    let body = splice_config(text, plan.site, change) ?? return .None
+    for depth in 0..64 {
+        if !(plan.site is .Expand { .. }) { break }
+        plan = config.plan_config_edit(body, selector, change) ?? return .None
+        body = splice_config(body, plan.site, change) ?? return .None
+    }
+    let authored = edit_authored(body) ?? return .None
+    if authored.encode() != expected.encode() || !valid_config_write(w, body) { return .None }
+    let safe = ui.redactor([]).value(authored) ?? return .None
+    let selected: Option<std.json.Value> = if verb == "set" {
+        let .Ok(value) = config_selector(safe, selector) else { return .None }
+        value
+    } else { .None }
+    if verb == "set" && selected.is_none() { return .None }
+    .Some(Candidate { verb: verb.clone(), body, key: key.clone(), paths, value: selected })
+}
+
+priv fn run_config_editor(w: ConfigWrite, editor: str) -> Option<str>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.os.Libc } {
+    let .Ok(temp) = router.create_temp_dir("lando-config-") else { return .None }
+    defer router.remove_temp_dir(temp)
+    let path = std.path.join(temp.path, "lando-config.yml")
+    if router.write_secret_file(path, w.text(), 0o600) is .Err(_) { return .None }
+    let argv: Vec<std.bytes.Bytes> = []
+    for word in [editor.clone(), path.clone()] {
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_str(word)
+        argv.push(move bytes)
+    }
+    let run = std.sys.RawCommand.new(move argv)
+    run.in_dir(w.root)
+    let exit = std.sys.run_raw_inherit(run, std.sys.SpawnOptions {
+        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true,
+    }) ?? return .None
+    if !(exit is .Code { code: 0 }) { return .None }
+    let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? return .None
+    defer std.sys.Fs.close_quiet(move file)
+    let bytes = std.sys.Fs.read_regular_bounded_fd(file, 65536) ?? return .None
+    (try std.bytes.to_str(bytes.view_of())).ok()
+}
+
+priv fn write_result(id: str, inv: Invocation, w: ConfigWrite, candidate: Candidate) -> support.Response
+    needs { std.sys.Fs, std.sys.Env, ConfigEditFiles } {
+    let changed = candidate.body != w.text()
+    let verb = candidate.verb
+    let file = w.file
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("filePath", file)
+    out.field("dryRun", w.dry)
+    out.field_str("subcommand", verb)
+    let summary = ""
+    if verb == "edit" {
+        out.field("changed", changed)
+        out.field("merged", false)
+        out.field("valid", true)
+        summary = if !changed { "$file: no edits made to Landofile (no change)." }
+            else if w.dry { "$file: would save edited Landofile (dry run)." } else { "$file: saved edited Landofile." }
+    } else {
+        let affected: Vec<str> = if changed { candidate.paths.clone() } else { [] }
+        out.field("affectedPaths", affected)
+        out.field_str("key", candidate.key)
+        if candidate.value is .Some(value) { out.field("value", value) }
+        out.field("changed", changed)
+        summary = write_key_summary(w, candidate, changed, mut out)
+    }
+    out.end_object()
+    let .Ok(result) = try std.json.Value.parse(out.finish()) else { return unsupported(inv) }
+    if settle_config_write(id, inv, w, candidate) is .Some(error) { return error }
+    if changed && !w.dry {
+        if config_write_document(w, candidate.body) is .Some(doc) {
+            let issues = config_write_lint(w, candidate, doc)
+            if !issues.is_empty() { return warned_config_write(id, inv, w.file, result, summary, issues) }
+        }
+    }
+    safe_config_result(id, inv, move result, ui.redactor([]).text(summary))
+}
+
+priv fn settle_config_write(id: str, inv: Invocation, w: ConfigWrite, candidate: Candidate) -> Option<support.Response>
+    needs { std.sys.Fs, std.sys.Env, ConfigEditFiles } {
+    let mode = if w.dry || candidate.body == w.text() { 0u64 } else if w.local { 1u64 } else { 2u64 }
+    let verb = candidate.verb
+    let file = w.file
+    let command = if w.local { "lando app:config $verb --local" } else { "lando app:config $verb" }
+    match ConfigEditFiles.commit(w.root, w.source.frame, candidate.body, mode) {
+        1 => .None,
+        3 => .Some(cli_failure(id, inv, cli_report(id, ui.Failure {
+            code: "ConfigWriteConflictError", body: "The app Landofile kept changing during `$command`.",
+            remediation: "Retry `$command` once nothing else is writing $file.",
+            extra: [ui.Detail { key: "file", value: file.clone() }],
+        }), 1)),
+        2 => .Some(cli_failure(id, inv, cli_report(id, ui.Failure {
+            code: if w.local { "LocalConfigPublicationUncertainError" } else { "ConfigPublicationUncertainError" },
+            body: if w.local { "The local edit was published but settlement could not be verified." }
+                else { "The edit was published but settlement could not be verified." },
+            remediation: if w.local { "Inspect the local configuration before retrying." }
+                else { "Inspect the Landofile before retrying." },
+        }), 1)),
+        _ => .Some(unsupported(inv)),
+    }
+}
+
+priv fn write_key_summary(w: ConfigWrite, candidate: Candidate, changed: bool, mut out: std.json.Writer) -> str {
+    let key = candidate.key
+    let unset = candidate.verb == "unset"
+    let sibling = if w.local { w.source.canonical.clone() } else { w.source.local.clone() }
+    let inherited = config_selector(edit_authored(sibling) ?? .Null, key) is .Ok(.Some(_))
+    let mode = if w.dry { "would be" } else { "is" }
+    let note = ""
+    if unset && inherited {
+        let layer = if w.local { "canonical" } else { "local" }
+        let path = std.path.join(w.root, if w.local { ".lando.yml" } else { ".lando.local.yml" })
+        out.key("effective")
+        out.begin_object()
+        out.field_str("kind", if w.local { "inherited" } else { "still-present" })
+        out.field_str("layer", layer)
+        out.field_str("file", path)
+        out.end_object()
+        note = if w.local { "\nThis key $mode inherited from $path ($layer layer)." }
+            else { "\n$path ($layer layer) ${if w.dry { "would still set" } else { "still sets" }} this key." }
+    } else if unset && key != "name" && !key.contains("[") {
+        out.key("effective")
+        out.begin_object()
+        out.field_str("kind", "absent")
+        out.end_object()
+        note = "\nThis key $mode absent from the resolved Landofile."
+    }
+    let value = candidate.value ?? .Null
+    let kind = match value {
+        .Str(_) => "text", .Bool(_) => "boolean", .Number(_) => "number",
+        .List(_) => "list", .Object { .. } => "map", .Null => "null",
+    }
+    let shown = "${value.encode()} ($kind)"
+    let text = if !changed { "$key ${if unset { "was not present" } else { "is already set to $shown" }} (no change)" }
+        else {
+            let action = if unset { "unset $key" } else { "set $key = $shown" }
+            if w.dry { "would $action (dry run)" } else { action }
+        }
+    let also = if changed && candidate.paths.len() > 1 {
+        let paths = [path.clone() for path in candidate.paths if path != key]
+        "\n${if candidate.paths.contains(key) { "Also changes" } else { "Changed paths:" }} ${std.text.join(paths, ", ")}."
+    } else { "" }
+    "${w.file}: $text.$also$note"
+}

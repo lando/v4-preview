@@ -1,0 +1,80 @@
+namespace lando
+
+@derive(Copy)
+priv enum PlanOutput { Images, Contributions, Full }
+
+priv struct PluginOptions {
+    scope: sdk.PluginScope = .User
+    sha256: Option<str> = .None
+    registry: Option<str> = .None
+    offline: bool = false
+    stage: bool = false
+    digest: Option<str> = .None
+    app: Option<str> = .None
+    effects: Option<str> = .None
+    command: Option<str> = .None
+    inputs: Option<str> = .None
+    words: Vec<str> = []
+    argv: Vec<str> = []
+    output: PlanOutput = .Images
+    files: Vec<str> = []
+}
+
+priv fn plugin_options(id: str, rest: Vec<str>) -> PluginOptions fails { sdk.PluginError } {
+    let opts = PluginOptions {}
+    let scoped = false
+    let passthrough = false
+    let install = id is "plugin:add" | "plugin:update"
+    for word in rest {
+        if passthrough { opts.argv.push(word.clone()); continue }
+        if word == "--" && id == "plugin:test" { passthrough = true; continue }
+        if word == "--yes" && id == "plugin:remove" { continue }
+        if install && word == "--offline" { opts.offline = true; continue }
+        if id == "plugin:update" && word == "--stage" && !opts.stage { opts.stage = true; continue }
+        if install && word.starts_with("--sha256=") && opts.sha256.is_none() {
+            opts.sha256 = .Some(word[9..].clone())
+            continue
+        }
+        if install && word.starts_with("--registry=") && opts.registry.is_none() {
+            opts.registry = .Some(word[11..].clone())
+            continue
+        }
+        if id == "plugin:test" && word.starts_with("--command=") && opts.command.is_none() {
+            opts.command = .Some(word[10..].clone())
+            continue
+        }
+        if id == "plugin:test" && word.starts_with("--inputs=") && opts.inputs.is_none() {
+            opts.inputs = .Some(word[9..].clone())
+            continue
+        }
+        if id == "plugin:plan" && (word == "--contributions" || word == "--full") && opts.output is .Images {
+            opts.output = if word == "--full" { .Full } else { .Contributions }
+            continue
+        }
+        if id == "plugin:plan" && word.starts_with("--allow-file=") {
+            let grant = word[13..].clone()
+            if !grant.contains(":") || opts.files.contains(grant) { fail .Arguments }
+            opts.files.push(grant)
+            continue
+        }
+        if id == "plugin:trust" && word.starts_with("--app=") && opts.app.is_none() {
+            opts.app = .Some(word[6..].clone())
+        } else if id == "plugin:trust" && word.starts_with("--effects=") && opts.effects.is_none() {
+            opts.effects = .Some(word[10..].clone())
+        } else if id == "plugin:trust" && word.starts_with("--digest=") && opts.digest.is_none() {
+            if word.len() != 73 { fail .Arguments }
+            opts.digest = .Some(word[9..].clone())
+        } else if word.starts_with("--scope=") && !scoped &&
+            (install || id == "plugin:remove" || id == "plugin:trust") {
+            scoped = true
+            opts.scope = match word {
+                "--scope=user" => .User,
+                "--scope=app" => .App,
+                "--scope=system" => .System,
+                _ => fail .Scope,
+            }
+        } else if word.starts_with("-") || word.is_empty() { fail .Arguments }
+        else { opts.words.push(word.clone()) }
+    }
+    opts
+}

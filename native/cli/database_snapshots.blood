@@ -1,0 +1,30 @@
+namespace lando
+
+fn snapshot_database(request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Env,
+        std.sys.Process, std.sys.Clock, state.StateHost, fetch.Native } {
+    let id = "db:snapshot"
+    let compression: sql.Compression = match first_value(input, "compression") {
+        .None | .Some("zstd") => .Zstd,
+        .Some("gzip") => .Gzip,
+        .Some("none") => .Plain,
+        .Some(_) => return malformed_flag(id, "compression", "invalid_option", inv),
+    }
+    let asked = ops.DbSnapshotRequest { service: first_value(input, "service"), compression, label: first_value(input, "label") }
+    match try ops.db_snapshot(request, asked) {
+        .Ok(result) => completed(id, std.json.encode(result), "Captured database snapshot ${result.snapshotId}.", [], inv),
+        .Err(error) => ops_failure(id, error, "", inv),
+    }
+}
+
+fn listed_database_snapshots(request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } {
+    let id = "db:snapshots"
+    for flag in ["from-app", "from-path"] {
+        if first_value(input, flag).is_some() { return not_ported(id, "--$flag", inv) }
+    }
+    match try ops.db_snapshots(request, first_value(input, "service")) {
+        .Ok(result) => completed(id, std.json.encode(result), "${result.snapshots.len()} database snapshot(s) for ${result.service}.", [], inv),
+        .Err(error) => ops_failure(id, error, "", inv),
+    }
+}

@@ -1,5 +1,27 @@
 namespace lando
 
+@derive(std.Json)
+struct UninstallStep {
+    id: str
+    label: str
+    target: str
+    destructive: bool = true
+    detail: str
+    status: str = "skipped"
+    @std.Json(omit_empty) outcome: Option<str> = .None
+}
+
+@derive(std.Json)
+struct UninstallReport {
+    dryRun: bool
+    refused: bool
+    mode: str
+    failed: bool = false
+    @std.Json(omit_empty) reportPath: Option<str> = .None
+    steps: Vec<UninstallStep> = []
+    @std.Json(omit_empty) engines: Option<Vec<PurgeEngine>> = .None
+}
+
 fn ownership_detail(problem: InstallProblem, path: str, invalid: bool) -> str {
     let reason = if invalid {
         let message = match problem {
@@ -78,6 +100,7 @@ priv fn append_engines(mut fields: Vec<state.Field>, report: UninstallReport) {
         if engine.placement.is_none() { row.push(scope.clone()) }
         row.push(state.Field { key: "inspection", value: state.parse_json(std.json.encode(engine.inspection)) ?? return })
         if engine.placement.is_some() { row.push(scope) }
+        if engine.outsideScope is .Some(count) { row.push(state.Field { key: "outsideScope", value: .Num("$count") }) }
         if engine.result is .Some(result) {
             row.push(state.Field { key: "result", value: state.parse_json(std.json.encode(result)) ?? return })
         }
@@ -86,18 +109,38 @@ priv fn append_engines(mut fields: Vec<state.Field>, report: UninstallReport) {
     fields.push(state.Field { key: "engines", value: .List(rows) })
 }
 
+priv fn engine_list(items: Vec<str>) -> str {
+    if items.len() <= 5 { return std.text.join(items, "; ") }
+    let first = [items[i].clone() for i in 0..5]
+    "${std.text.join(first, "; ")}; and ${items.len()-5} more"
+}
+
 fn purge_engine_text(engine: PurgeEngine) -> str {
     let reason = engine.inspection.reason.clone() ?? ""
-    if engine.scope == "data-root" { return "\n- ${engine.provider} (data-root) at ${engine.endpoint}: Skipped: $reason" }
-    let text = "\n- lando (private Linux runtime) at ${engine.endpoint}: Private Linux runtime: "
+    let shared = engine.scope == "data-root"
+    let text = if shared { "\n- ${engine.provider} (data-root) at ${engine.endpoint}: " }
+        else { "\n- lando (private Linux runtime) at ${engine.endpoint}: Private Linux runtime: " }
+    if shared && engine.inspection.status == "skipped" { return "${text}Skipped: $reason" }
+    if shared { text.push("Reachable: ") }
     let .Some(counts) = engine.inspection.counts else { return "${text}could not be counted (${std.text.strip_suffix(reason, ".") ?? reason})." }
     let parts = Vec.new<str>()
-    for pair in [(counts.container, "container"), (counts.pod, "pod"), (counts.volume, "volume"),
-        (counts.network, "network"), (counts.image, "image")] {
+    let entries: Vec<(u64, str)> = if counts.pod is .Some(pods) {
+        [(counts.container, "container"), (pods, "pod"), (counts.volume, "volume"), (counts.network, "network"), (counts.image, "image")]
+    } else { [(counts.container, "container"), (counts.network, "network"), (counts.volume, "volume"), (counts.image, "image")] }
+    for pair in entries {
         parts.push("${pair.0} ${pair.1}${if pair.0 == 1 { "" } else { "s" }}")
     }
     text.push("${std.text.join(parts, ", ")}.")
-    if engine.result.is_some() { text.push(" Reset; nothing was removed.") }
+    if engine.result is .Some(result) {
+        text.push(if shared { " Swept" } else { " Reset" })
+        let details = Vec.new<str>()
+        if !result.removed.is_empty() { details.push("removed ${engine_list(result.removed)}") }
+        if !result.retained.is_empty() { details.push("kept ${engine_list(result.retained)}") }
+        if !result.failed.is_empty() { details.push("failed ${engine_list(result.failed)}") }
+        if engine.outsideScope is .Some(n) { details.push("$n resource${if n == 1 { "" } else { "s" }} outside scope") }
+        if details.is_empty() { text.push("; nothing was removed.") }
+        else { text.push(": ${std.text.join(details, "; ")}.") }
+    }
     text
 }
 

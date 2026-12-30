@@ -83,7 +83,7 @@ fn open_logs_base(client: Client, plan: plan.AppPlanBase, service_name: str, fol
         engineapi.build_path(["containers", container.clone(), "logs"]), params)
     let req = engineapi.Request {
         method: .Get,
-        path: "${prefix(client.runtime)}$path",
+        path: "${prefix(client)}$path",
         control,
     }
     let stream = match try engineapi.open_stream(endpoint(client), req) {
@@ -166,6 +166,7 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
             .None => continue,
             .Some(inspect) => {
                 let labels = container_labels_of(inspect)
+                if client.purge_scope.is_some() && labels.data_root != data_root(plan) { continue }
                 let service = labels.service ?? ""
                 if service.is_empty() {
                     fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
@@ -211,9 +212,10 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
             .Some(app_name) => if app_name == name { mut_own_app_network = true },
             .None => {},
         }
-        if mut_own_app_network {
+        if mut_own_app_network && client.purge_scope.is_none() {
             disconnect_global_app_containers(client, plan, id.clone(), control)?
         }
+        check_purge_scope(client, .Network, id, control)?
         let deleted = delete(client, network_path(client, id), control, "network.remove")?
         if deleted.status != 200 && deleted.status != 204 && deleted.status != 404 {
             fail Failure.Http { operation: "network.remove", status: deleted.status, body: std.Redacted.new(body_text(deleted)) }
@@ -239,6 +241,10 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
             if !volume_labels_owned(plan, store, labels) {
                 fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
             }
+            if client.purge_volumes is .Some(approved) &&
+                (labels.instance.is_none() || approved.lookup(store.name) != labels.instance) {
+                fail invalid_record("uninstall.volume.changed")
+            }
             let claimed = owned_volume(store.name, labels.instance ?? "")
             let again = get(client, volume_path(client, owned_volume_name(claimed)), control, "volume.inspect")?
             if again.status == 404 { continue }
@@ -257,6 +263,7 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
                 fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
             }
             if (again_labels.instance ?? "") != owned_volume_generation(claimed) { continue }
+            check_purge_scope(client, .Volume, owned_volume_name(claimed), control)?
             let deleted = delete(client, volume_path(client, owned_volume_name(claimed)), control, "volume.remove")?
             if deleted.status != 200 && deleted.status != 204 && deleted.status != 404 {
                 fail Failure.Http { operation: "volume.remove", status: deleted.status, body: std.Redacted.new(body_text(deleted)) }
@@ -624,7 +631,7 @@ fn dummy_follower(client: Client, control: engineapi.Control)
     let path = engineapi.path_with_query(engineapi.build_path(["containers", "json"]), [("all", "true")])
     let req = engineapi.Request {
         method: .Get,
-        path: "${prefix(client.runtime)}$path",
+        path: "${prefix(client)}$path",
         control,
     }
     let stream = match try engineapi.open_stream(endpoint(client), req) {

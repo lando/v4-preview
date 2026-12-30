@@ -17,7 +17,7 @@ priv fn strict_context(doc: config.Document, root: u64) -> bool {
 }
 
 fn strict_view(id: str, inv: Invocation, content: str, file: str, doc: config.Document,
-               item: u64) -> Option<support.Response> {
+               item: u64) -> Option<support.Response> needs { std.sys.Fs, std.sys.Env } {
     if !strict_context(doc, item) { return .Some(unsupported(inv)) }
     // Only these fixed public identifiers may enter a diagnostic. In
     // particular, never authorize a path using names found in the document.
@@ -31,7 +31,7 @@ fn strict_view(id: str, inv: Invocation, content: str, file: str, doc: config.Do
             let message = "The resulting config failed validation for $file."
             let remedy = std.json.encode(issue.remediation)
             let error = "{\"_tag\":\"LandofileWriteValidationError\",\"message\":${std.json.encode(message)},\"remediation\":$remedy,\"issues\":[${issue.json(file)}],\"file\":$path}"
-            .Some(view_error(id, inv, error, message))
+            .Some(view_error(id, inv, error))
         },
         // A rejected range appears verbatim in the reference parse error.
         .SuppressedRange | .Unknown => .Some(unsupported(inv)),
@@ -51,7 +51,10 @@ test "canonical validation does not publish rejected ranges or relative git path
         let content = "name: demo\n${clauses[i]}\n"
         let .Ok(root) = try config.parse(mut doc, file, "canonical", content) else { assert false; return }
         let inv = Invocation { format: "json" }
-        let .Some(answer) = strict_view("app:config:validate", inv, content, file, doc, root) else { assert false; return }
+        let response = provide { std.sys.MemFs, std.sys.Env.Empty } {
+            strict_view("app:config:validate", inv, content, file, doc, root)
+        }
+        let .Some(answer) = response else { assert false; return }
         assert answer.status == (if i == 0 { 2u8 } else { 1u8 })
         assert !answer.text.contains("synthetic_private")
     }

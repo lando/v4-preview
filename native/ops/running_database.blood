@@ -1,0 +1,36 @@
+namespace ops
+
+/// The volumes that hold a database's data; empty for any other service.
+fn database_stores(stores: Vec<plan.DataStorePlan>, service: plan.ServicePlan) -> Vec<str> {
+    let is_database = service.data_version.is_some() || service.database is .Some(.Connection(_)) || service.database is .Some(.NonSqlCreds(_))
+    let out = Vec.new<str>()
+    if !is_database { return out }
+    for mount in service.mounts {
+        let volume = match mount { .Volume(value) => value, _ => continue }
+        if service.data_version is .Some(version) && volume.target != version.target { continue }
+        let cache = stores.any { store => store.name == volume.store && store.kind is .Some(.Cache) }
+        if !cache { out.push(volume.store.clone()) }
+    }
+    out
+}
+
+fn mounts_store(service: plan.ServicePlan, store: str) -> bool {
+    service.mounts.any { mount => mount is .Volume(value) && value.store == store }
+}
+
+/// Whether this container already ran on the volume with the image wanted now.
+fn wrote_with(run: provider_runtime.ServiceObservation, service: plan.ServicePlan) -> bool {
+    let image = image_of(service)
+    let wanted = [image.clone(), "docker.io/$image", "docker.io/library/$image"]
+    !image.is_empty() && one_of(wanted, run.image)
+}
+
+/// A start that failed on another service leaves its database running without a
+/// record. That server opened the volume with the wanted image, so the data fits.
+fn serves_its_data(record: plan.AppliedAppPlan, run: Option<provider_runtime.ServiceObservation>, name: str) -> bool {
+    let (Option.Some(found), Option.Some(service)) = (run.clone(), record.services.lookup(name)) else { return false }
+    let stores = database_stores(record.stores, service)
+    found.running && wrote_with(found, service) && !stores.is_empty() && stores.all { store =>
+        found.mounts.any { mount => mount.kind == "volume" && mount.source == .Some(store.clone()) }
+    }
+}

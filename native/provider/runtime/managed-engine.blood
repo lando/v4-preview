@@ -3,12 +3,14 @@ namespace provider_runtime
 @derive(std.Json)
 struct ManagedLaunch {
     pid: u64,
+    runtimeBundleVersion: Option<str> = .None,
 }
 
 @derive(Eq)
 struct LaunchEvidence {
     pid: u64,
     digest: str,
+    bundle_version: Option<str>,
 }
 
 @derive(Copy, Eq)
@@ -80,7 +82,7 @@ fn launch_record(paths: state.Paths) -> LaunchEvidence needs { std.sys.Fs } fail
     let text = std.bytes.to_str(bytes.view_of()) ?? fail managed_refused()
     let record = std.json.decode<ManagedLaunch>(text) ?? fail managed_refused()
     if pid == 0 || pid != record.pid { fail managed_refused() }
-    LaunchEvidence { pid, digest: sha256_hex(text) }
+    LaunchEvidence { pid, digest: sha256_hex(text), bundle_version: record.runtimeBundleVersion }
 }
 
 fn rootless_uid() -> u32 needs { std.sys.Fs } fails { Failure } {

@@ -66,10 +66,11 @@ class QualificationTests(unittest.TestCase):
 
     def test_changed_lock_blocks_fetch(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(product.subprocess, "run") as run:
-            root = Path(tmp)
+            root = Path(tmp) / "source"
+            root.mkdir()
             (root / "package.lock").write_bytes(b"unreviewed")
             with self.assertRaisesRegex(SystemExit, "SHA-256 mismatch"):
-                product.fetch_yaml(root, root / "cache")
+                product.fetch_packages(root, root / "cache")
             run.assert_not_called()
 
     def test_linux_raw_preflight_uses_target_driver(self):
