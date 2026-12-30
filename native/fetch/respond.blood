@@ -1,0 +1,44 @@
+namespace fetch
+
+const PROBE_TOTAL_MS: u64 = 3000
+
+priv fn await_response(mut w: Wire, secure: bool, idle_ms: u64)
+    needs { std.sys.Net, std.sys.Poll, Bridge, http1.Native } fails { Failure } {
+    if secure {
+        let s = Bridge.tls_probe() ?? fail .TlsHandshake
+        w.tls = .Some(s)
+        loop {
+            w.deadline = until(idle_ms, w.total)
+            let rc = Bridge.handshake(s)
+            pump(mut w, s, rc)?
+            if rc == 0 { break }
+        }
+    }
+    w.deadline = until(idle_ms, w.total)
+    send_bytes(mut w, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?
+    let parser = http1.Native.open(0) ?? fail .Protocol
+    defer http1.Native.free(parser)
+    let input = std.bytes.Bytes.new()
+    let body = std.bytes.Bytes.zeroed(BLOCK)
+    while http1.Native.status(parser) == 0 {
+        w.deadline = until(idle_ms, w.total)
+        read_bytes(mut w, mut input)?
+        if http1.Native.feed(parser, input.view_of(), mut body.slice_mut(0, BLOCK)) < 0 { fail .Protocol }
+        if input.is_empty() && http1.Native.status(parser) == 0 { fail .ConnectionReset }
+    }
+}
+
+priv fn respond(addr: std.sys.SocketAddr, secure: bool, idle_ms: u64)
+    needs { std.sys.Net, std.sys.Poll, Bridge, http1.Native } fails { Failure } {
+    let total = until(PROBE_TOTAL_MS, std.u64.MAX)
+    let w = dial(addr, Control { idle_ms }, total, until(idle_ms, total))?
+    defer close_wire(move w)
+    await_response(mut w, secure, idle_ms)?
+}
+
+/// Whether an HTTP server answers at this address with any status. HTTPS accepts
+/// every certificate, so the answer proves reachability and never identity.
+pub fn responds(addr: std.sys.SocketAddr, secure: bool, idle_ms: u64) -> bool
+    needs { Native, std.sys.Net, std.sys.Poll } {
+    (try respond(addr, secure, idle_ms)) is .Ok(_)
+}

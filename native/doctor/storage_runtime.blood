@@ -38,8 +38,12 @@ fn observe_database_credentials(paths: state.Paths, version: str) -> SectionResu
     let .Ok(cwd) = try std.sys.Fs.resolve(".") else {
         return SectionResult { skipped: [unchecked(section, section, "The current project directory could not be resolved.")] }
     }
-    let .Ok(applied) = try provider_runtime.resolve_applied_plan(paths, cwd, .None, .Ancestor) else {
-        return SectionResult { skipped: [unchecked(section, section, "The applied plan could not be verified.")] }
+    let applied = match try provider_runtime.resolve_applied_plan(paths, cwd, .None, .Ancestor) {
+        .Ok(applied) => applied,
+        .Err(.State { message, .. }) => return SectionResult { skipped: [Skip {
+            section, reason: "failure: ${ui.redactor([]).text(message)}",
+        }] },
+        .Err(_) => return SectionResult { skipped: [unchecked(section, section, "The applied plan could not be verified.")] },
     }
     let .Some(applied) = applied else {
         return SectionResult { skipped: [Skip { section, reason: "No applied plan was found for the current app; no credentials were checked." }] }
