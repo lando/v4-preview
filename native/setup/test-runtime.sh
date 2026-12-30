@@ -41,6 +41,10 @@ printf '\n' >&"${HELD[1]}"
 wait "$holder"
 holder=
 [[ $(run "$caller" shutdown) == idle ]]
+status=0
+answer=$(run "$caller" ready) || status=$?
+printf 'Readiness without an installed runtime (exit %s): %s\n' "$status" "$answer"
+[[ $status == 1 && $answer == ProviderUnavailableError\ * && ! -S $socket ]]
 
 if [[ ${1:-} == --live ]]; then
     run "${2:?pass the reference lando executable}" setup --provider=lando \
@@ -58,4 +62,8 @@ if [[ ${1:-} == --live ]]; then
     api -X POST 'http://localhost/v1.41/containers/shutdown-blocker/stop?t=1'
     [[ $(run "$caller" shutdown) == stopped && ! -S $socket ]]
     printf 'Shutdown after container stops: stopped\n'
+    [[ $(run "$caller" ready) == "$socket" && -S $socket ]]
+    api 'http://localhost/v1.41/_ping'
+    [[ $(run "$caller" shutdown) == stopped && ! -S $socket ]]
+    printf '\nEnsure ready after shutdown: relaunched and answered; powered off again\n'
 fi

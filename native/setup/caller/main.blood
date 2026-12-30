@@ -5,7 +5,7 @@ fn emit(text: str) -> u8 needs { std.sys.Stdio } {
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Unix,
-    std.sys.Net, std.sys.Poll, std.os.Libc, std.sys.Stdio } {
+    std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, std.sys.Stdio } {
     provide { state.StateHost } {
         let args = std.os.args()
         if args.len() != 1 { return 2 }
@@ -23,9 +23,20 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Proc
                 .Err(_) => 2,
             }
         }
-        if args[0] != "shutdown" { return 2 }
-        match setup.shutdown(setup.ManagedTarget.for_host(paths, host, false)) {
-            .Ok(receipt) => emit(receipt.state),
+        let target = setup.ManagedTarget.for_host(paths, host, false)
+        let result: Result<str, setup.Failure> = match args[0] {
+            "ready" => match setup.ensure_ready(target.clone()) {
+                .Ok(ready) => .Ok(ready.socket_path.clone()),
+                .Err(error) => .Err(error),
+            },
+            "shutdown" => match setup.shutdown(target.clone()) {
+                .Ok(receipt) => .Ok(receipt.state.clone()),
+                .Err(error) => .Err(error),
+            },
+            _ => return 2,
+        }
+        match result {
+            .Ok(text) => emit(text),
             .Err(error) => {
                 let _ = emit("${error.tag()} ${error.message()}")
                 1

@@ -20,9 +20,13 @@ below is finished.
 - `apply_setup(approved) -> Result<ReadyRuntime, Failure>` acquires the shared
   provider launch lock, re-observes an already healthy matching runtime, and
   otherwise stages, publishes, admits, launches, and verifies readiness.
-- `ensure_ready(ManagedTarget) -> Result<ReadyRuntime, Failure>` adopts or
-  relaunches an installed runtime without downloading and without replacing a
-  live runtime while it has running or paused containers.
+- `setup.ensure_ready(ManagedTarget) -> Result<ReadyRuntime, Failure>` is called
+  once before opening the engine for lifecycle, logs or exec. It returns the
+  answering `socket_path` for the selected target, adopting or relaunching an
+  installed runtime without downloading or replacing a live runtime while it
+  has running or paused containers. A missing install requires `lando setup`.
+  Pass an external target for probe-only behavior. Do not call this from poweroff,
+  which must not start an engine.
 - `setup.shutdown(ManagedTarget) -> Result<ShutdownResult, Failure>` is the last
   call in poweroff, after lifecycle has stopped apps and decided that background
   teardown is allowed. It must acquire the launch lock. It will not terminate the
