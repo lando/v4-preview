@@ -12,6 +12,9 @@ python3 -B trust/test-review.py dist/lando
 .local/blood/blood --frozen build setupcaller.main --release -o dist/setupcaller
 bash setup/test-runtime.sh
 python3 -B engineapi/test.py
+if [[ $(uname -s) == Linux ]]; then
+    bash setup/test-sudo-pty.sh "$PWD/dist/lando"
+fi
 .local/blood/blood --frozen build landofile_cli.main --release -o dist/landofile
 python3 -B provider/runtime/test.py --with-request-selection
 python3 -B provider/runtime/test-selection.py dist/lando
