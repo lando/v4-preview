@@ -15,24 +15,25 @@ priv struct StartExposure {
 @derive(Copy)
 enum StartPreviewRequest { Node, HugoWeb }
 
-fn start_preview_invocation(args: Vec<str>) -> Option<StartPreviewRequest> {
-    if args == ["app:start", "--dry-run", "--format=json"] ||
-        args == ["start", "--dry-run", "--format=json"] { return .Some(.Node) }
-    if args.len() < 4 || args.len() > 5 || args[0] != "app:start" && args[0] != "start" { return .None }
+fn start_preview_invocation(inv: Invocation) -> Option<StartPreviewRequest> {
+    if canonical(inv.command) != "app:start" || inv.format != "json" || inv.help || inv.version {
+        return .None
+    }
     let dry_run = false
-    let json = false
     let web = false
-    let i = 1u64
-    while i < args.len() {
-        let arg = args[i]
+    let i = 0u64
+    while i < inv.rest.len() {
+        let arg = inv.rest[i]
         i += 1
         if arg == "--dry-run" && !dry_run { dry_run = true }
-        else if arg == "--format=json" && !json { json = true }
         else if arg == "--service=web" && !web { web = true }
-        else if arg == "--service" && !web && i < args.len() && args[i] == "web" { web = true; i += 1 }
-        else { return .None }
+        else if arg == "--service" && !web && i < inv.rest.len() && inv.rest[i] == "web" {
+            web = true
+            i += 1
+        } else { return .None }
     }
-    if dry_run && json && web { .Some(.HugoWeb) } else { .None }
+    if !dry_run { return .None }
+    if web { .Some(.HugoWeb) } else { .Some(.Node) }
 }
 
 priv fn start_preview_environment() -> Option<support.EnvironmentNames> needs { EnvironmentNames, std.sys.Env } {

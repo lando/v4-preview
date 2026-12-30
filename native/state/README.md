@@ -1,43 +1,111 @@
 # Native state package
 
-`state` owns Lando roots and derived paths, the installation config, durable
-versioned stores, locks, declared transitions, and the app registry.
+`state` owns Lando roots and derived paths, installation config, durable
+versioned buckets, locks with shared/exclusive modes, declared transitions,
+and the typed locations of every shared durable record.
 
 ## Roots and environment
 
-`Env` is a snapshot of `KEY=VALUE` pairs. `paths.blood` resolves the host and
-the platform defaults from that snapshot; `overlay.blood` ports the friendly
-and generic `LANDO_CONFIG__` overlays, including conflict detection and
-whole-value key rules. `config.blood` reads `config.yml` and lexical
-`config.d/*.yml` drop-ins, merges them with the environment and host layers,
-and resolves roots with attributed origin (`ColdSetting`).
+`Env` is a snapshot of `KEY=VALUE` pairs. `paths.blood` resolves host and
+platform defaults from that snapshot; `overlay.blood` ports friendly and
+generic `LANDO_CONFIG__` overlays with conflict detection and whole-value
+rules; `config.blood` reads `config.yml` and lexical `config.d/*.yml`,
+merges layers, and resolves roots with source attribution.
 
-`lint_host.blood` consumes this package instead of a closed environment-name
-allowlist. Ordinary shell environments are accepted, `LANDO_*` settings take
-effect, and malformed or conflicting installation settings are refused.
+`resolve_installation_view(tree)` applies the schema defaults (`telemetry.enabled`,
+`landofileLoad.allowOutsideRoot`, `router.defaultDomain`, `router.portHelper`,
+`tls.ca`, `outboundProxy`, `outboundRedirects`) and drops unknown keys as the
+reference resolved view does; `config_view` and `config_get` use it.
 
-## Durable formats
+## Locks
 
-Lando 4 is unreleased, so native-only buckets are new. The native store reads
-both text envelopes (`{"version":N,"writtenBy":...,"data":...}`) and binary
-`LSB1` frames written by the TypeScript store, and writes the same text
-envelope shape. A newer or unknown version is refused unless the bucket
-declares `discard_newer`; it is never silently misread.
+`lock.blood` implements the reference advisory protocol: `realpath` target or
+sentinel resolution, no-follow open, sentinel checks (regular file, one link,
+owner-only mode), nonblocking `flock`, identity re-check after acquire,
+record write only for exclusive holders, unlink-if-current then unlock on
+release, shared and exclusive modes, 5ms-to-20ms brief / 250ms operation
+backoff, wait notices, nested-contention refusal, timeout with holder details,
+and cancellation via callback. `LockHandle` is linear and has no id method;
+release is mandatory and every failure path closes its descriptor.
 
-Deliberate compatibility decisions:
+```blood
+pub enum LockMode { Shared, Exclusive }
+pub enum LockWait { Brief, Operation }
+pub enum LockLocation { Sentinel { path: str }, Target { path: str } }
+pub struct LockOwner { pid, token, created_at_ms, resource, command, app }
+pub struct LockOptions { mode, wait, timeout_ms: Option<u64>, refuse_on_contention }
+pub enum LockError { Timeout, Busy, Unsafe, Io, Cancelled }
+pub fn lock_acquire_with(location, owner, options, cancelled, on_wait) -> Result<LockHandle, LockError>
+pub fn lock_acquire_simple(location, owner, options) -> Result<LockHandle, LockError>
+pub fn lock_acquire(path, owner, timeout_ms) -> Result<LockHandle, LockError>
+pub fn resolve_lock_path(location) -> Result<str, LockError>
+pub fn peek_lock(path) -> Option<LockRecord>
+pub fn LockHandle.release(move handle: LockHandle)
+```
 
-- `provider-lando/setup-state.json` and `runtime/run/podman.pid*` keep the
-  TypeScript shapes so the TypeScript CLI accepts a native-managed runtime.
-- `plugin-state/@lando/provider-lando/runtime-generation.json` and
-  `runtime-shutdown.json` use the same envelope and payload shapes.
-- Native-only `registry.json` and `applied/<id>.json` buckets are version 1
-  text envelopes with native payloads. The TypeScript build has no reader for
-  those payloads yet; they are not shared with it until a reader is specified.
+Scoped entry points bind the lock to its root and never expose the handle:
 
-Modes: files default to 0644 narrowed by the umask, replaced files keep their
-mode, private state and secrets use 0600, directories use 0755 (private 0700),
-and the process umask is never changed.
+```blood
+pub fn with_app_mutation<R>(paths: Paths, app: AppRef, use: (AppMutation) -> R)
+    -> Result<R, LockError>
+pub fn with_router_mutation<R>(paths: Paths, use: (RouterMutation) -> R)
+    -> Result<R, LockError>
+pub fn with_in_use<R>(paths: Paths, mode: InUseMode, use: () -> R)
+    -> Result<R, LockError>
+```
 
-Locks are one advisory file per bucket (`flock`), holding a diagnostic JSON
-record with holder pid and token. The OS lock is authoritative; a stale record
-after a killed holder does not block acquisition and is reported while waiting.
+`AppMutation.installation()` and `RouterMutation.installation()` return the
+`Paths` inside the held lock; callbacks cannot obtain the lock handle.
+
+## Buckets
+
+Buckets are created only by state-owned typed location functions and expose
+only `read` and `mutate`, plus `transition`. Raw paths, envelope writes, and
+caller-chosen policies are private.
+
+```blood
+pub fn Bucket.read(bucket: Bucket) -> Result<Option<Json>, StoreError>
+pub fn Bucket.mutate(bucket: Bucket, change: (Option<Json>) -> Change)
+    -> Result<Option<Json>, StoreError>
+pub fn Bucket.transition(bucket, transitions, operation,
+    state_of: (Option<Json>) -> str, next: (str, Option<Json>) -> Option<Json>)
+    -> Result<TransitionOutcome, StoreError>
+pub enum Change { Keep, Set(Json), Remove }
+```
+
+`mutate` and `transition` hold the bucket lock across read, callback and
+write. `Keep` skips the write; `Remove` and a null transition payload unlink
+the file instead of writing a tombstone. Corrupt-file quarantine happens only
+under the lock. Text envelopes match the reference bytes: two-space JSON with
+`version`, `writtenBy`, `data` and a trailing newline; binary buckets use the
+`LSB1` magic plus big-endian version and compact payload. Native reads both
+reference text and `LSB1` files. A newer version is refused unless the bucket
+is a cache that discards newer records; older versions are refused rather
+than silently misread (payload migrations remain with the owner package).
+
+Typed locations:
+
+```blood
+pub fn applied_plan_bucket(paths, provider_plugin, app_id) -> Bucket
+    // plugin-state/<plugin>/applied-plans/<appId>.json, v28, json, 0600, lock, corrupt fail
+pub fn applied_plans_record_bucket(paths, provider_plugin) -> Bucket
+    // plugin-state/<plugin>/applied-plans.json, v28
+pub fn resource_ownership_bucket(paths, provider_plugin, owner_key) -> Bucket
+    // plugin-state/<plugin>/resource-ownership/<ownerKey>.json, v4, json, 0600, lock, corrupt fail
+pub fn app_data_identity_bucket(paths, owner_key) -> Bucket
+    // app-data-identity/<ownerKey>.json, v2, json, lock, corrupt fail
+pub fn volume_initialization_bucket(paths, coordination_key) -> Bucket
+    // volume-initialization/<sha256(key)>.json, v3, json, lock, corrupt fail
+pub fn credential_failures_bucket(paths, owner_key) -> Bucket
+    // credential-convergence-failures/<ownerKey>.json, v1, json, lock, corrupt fail
+pub fn readiness_path(paths) -> str              // setup/readiness.json
+pub fn setup_state_path(paths) -> str            // providers/provider-lando/setup-state.json
+pub fn setup_plugin_state_dir(paths) -> str      // plugin-state/@lando/provider-lando
+pub fn plugin_state_root(paths, plugin_id) -> str
+pub fn app_mutation_key(app: AppRef, canonical_root: str) -> str
+```
+
+App mutation locks use `operation-locks/app-<sha256(canonicalRoot)>` (or the
+scratch/global id seed), router mutation uses
+`plugin-state/@lando/proxy-traefik/locks/routes.lock.lck`, and in-use uses
+`in-use.lck` shared by commands and exclusive for uninstall.

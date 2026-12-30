@@ -1,0 +1,120 @@
+namespace ops
+
+pub struct Target {
+    pub root: str = "",
+    pub id: str = "",
+}
+
+pub struct StartOptions {
+    pub services: Vec<str> = [],
+    pub dry_run: bool = false,
+    pub park: bool = false,
+    pub web: bool = false,
+    pub no_snapshot: bool = false,
+    pub restore_point: str = "",
+}
+
+pub struct StopOptions {
+    pub services: Vec<str> = [],
+}
+
+pub struct RestartOptions {
+    pub services: Vec<str> = [],
+    pub dry_run: bool = false,
+}
+
+pub struct RebuildOptions {
+    pub services: Vec<str> = [],
+    pub dry_run: bool = false,
+}
+
+pub struct DestroyOptions {
+    pub dry_run: bool = false,
+    pub volumes: bool = false,
+}
+
+pub struct InfoOptions {
+    pub services: Vec<str> = [],
+}
+
+pub struct ExecOptions {
+    pub service: str = "",
+    pub user: str = "",
+    pub cwd: str = "",
+    pub argv: Vec<str> = [],
+}
+
+pub struct LogsOptions {
+    pub services: Vec<str> = [],
+    pub follow: bool = false,
+    pub timestamps: bool = false,
+    pub tail: str = "",
+    pub since: str = "",
+    pub source: str = "",
+    pub build: bool = false,
+}
+
+pub struct SetupOptions {
+    pub provider: str = "",
+    pub dry_run: bool = false,
+    pub yes: bool = false,
+}
+
+pub struct Approval {
+    pub yes: bool = false,
+}
+
+pub struct StartPreview {
+    pub app: str = "",
+    pub dry_run: bool = true,
+}
+
+pub struct StartResult {
+    pub app: str = "",
+    pub services_started: Vec<str> = [],
+    pub services_stayed_down: Vec<str> = [],
+}
+
+pub struct StopResult {
+    pub app: str = "",
+    pub stopped: Vec<str> = [],
+}
+
+pub struct DestroyIntent {
+    pub app: str = "",
+    pub volumes: bool = false,
+}
+
+pub struct DestroyPreview {
+    pub app: str = "",
+    pub dry_run: bool = true,
+}
+
+pub struct DestroyResult {
+    pub app: str = "",
+}
+
+pub struct InfoResult {
+    pub app: str = "",
+    pub services: Vec<str> = [],
+}
+
+pub struct ExecResult {
+    pub exit_code: u8 = 0,
+}
+
+pub struct LogsResult {
+    pub app: str = "",
+}
+
+pub struct ListResult {
+    pub apps: Vec<str> = [],
+}
+
+pub struct PoweroffResult {
+    pub stopped: Vec<str> = [],
+}
+
+pub struct SetupResult {
+    pub provider: str = "",
+}

@@ -1,0 +1,11 @@
+name: varlocal
+services:
+  web:
+    type: node:22
+    command: [echo, base]
+variants:
+  - when: true
+    config:
+      services:
+        web:
+          command: [echo, variant]

@@ -1,0 +1,87 @@
+namespace landofile
+
+@derive(Eq, Show, std.Json)
+pub struct Error {
+    pub tag: str,
+    pub message: str,
+    pub remediation: str,
+    pub path: str = "",
+    pub file: str = "",
+    pub layer: str = "",
+    pub line: u64 = 0,
+    pub column: u64 = 0,
+    pub expression: str = "",
+}
+
+pub fn Error.from_config(err: config.Diagnostic) -> Error {
+    Error {
+        tag: err.tag.clone(),
+        message: err.message.clone(),
+        remediation: err.remediation.clone(),
+        path: err.path.clone(),
+        file: err.file.clone(),
+        layer: err.layer.clone(),
+        line: err.line,
+        column: err.column,
+    }
+}
+
+pub fn Error.syntax(file: str, message: str, remediation: str) -> Error {
+    Error { tag: "LandofileParseError", message: message.clone(), remediation: remediation.clone(), file: file.clone() }
+}
+
+pub fn Error.validation(file: str, path: str, message: str, remediation: str) -> Error {
+    Error {
+        tag: "LandofileValidationError",
+        message: message.clone(),
+        remediation: remediation.clone(),
+        path: path.clone(),
+        file: file.clone(),
+        layer: "canonical",
+    }
+}
+
+pub fn Error.expression(file: str, path: str, expression: str, message: str, remediation: str) -> Error {
+    Error {
+        tag: "ConfigExpressionError",
+        message: message.clone(),
+        remediation: remediation.clone(),
+        path: path.clone(),
+        file: file.clone(),
+        layer: "canonical",
+        expression: expression.clone(),
+    }
+}
+
+pub fn Error.unsupported(file: str, path: str, message: str) -> Error {
+    Error {
+        tag: "Unsupported",
+        message: message.clone(),
+        remediation: "Use the TypeScript implementation for this feature.",
+        path: path.clone(),
+        file: file.clone(),
+        layer: "canonical",
+    }
+}
+
+pub fn Error.typescript(file: str) -> Error {
+    Error {
+        tag: "LandofileTypeScriptUnsupportedError",
+        message: "TypeScript Landofiles cannot run without a JavaScript runtime.",
+        remediation: "Author YAML, or wait for the isolated JS worker the sdk workstream owns.",
+        file: file.clone(),
+        layer: "canonical",
+    }
+}
+
+pub fn Error.remote_include(file: str, source: str) -> Error {
+    Error {
+        tag: "LandofileRemoteIncludeUnsupportedError",
+        message: "Remote include $source is a typed refusal in this slice.",
+        remediation: "Use a local include path, or wait for source-acquisition wiring.",
+        path: "includes",
+        file: file.clone(),
+        layer: "canonical",
+        expression: source.clone(),
+    }
+}
