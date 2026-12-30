@@ -144,7 +144,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
         let channel: ui.Channel = if response.stderr { .Stderr } else { .Stdout }
         return terminal.commit([ui.line(channel, response.text)], response.status)
     }
-    let special = provide { EnvironmentNames, CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost, DoctorHost, StartStateSymbols, provider.Transport } { run_special(inv) }
+    let special = provide { EnvironmentNames, CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost, DoctorHost, StartStateSymbols, provider.Transport,
+        state.StateHost, ProjectReader, InstalledRegistry, PluginStorage, SdkEvaluator, SupervisedWorker } { run_special(inv) }
     let response = special ?? provide { EnvironmentNames, RawObservation, WorktreeGit, state.StateHost, ProjectReader, InstalledRegistry, PluginStorage,
         SdkEvaluator, SupervisedWorker, sdk.UnboundServices } {
         dispatch(args, host)

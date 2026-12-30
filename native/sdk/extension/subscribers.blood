@@ -17,7 +17,7 @@ priv struct Subscriber {
 }
 
 @derive(Copy)
-priv struct Listener { plugin: u64, index: u64, priority: u64 }
+priv struct SubscriberSlot { plugin: u64, index: u64, priority: u64 }
 
 priv fn check_subscriber(sub: Subscriber) fails { PluginError } {
     if !token(sub.id) || !token(sub.family) || sub.exec.is_some() == sub.worker ||
@@ -27,7 +27,7 @@ priv fn check_subscriber(sub: Subscriber) fails { PluginError } {
 
 pub fn Plugins.notify(plugins: Plugins, event: PluginEvent) -> Vec<str>
     needs { PluginWorker, PluginBroker } fails { PluginError } {
-    let queue: Vec<Listener> = []
+    let queue: Vec<SubscriberSlot> = []
     for i in 0..plugins.selected.len() {
         let row = plugins.selected[i]
         if !row.info.active { continue }
@@ -36,7 +36,7 @@ pub fn Plugins.notify(plugins: Plugins, event: PluginEvent) -> Vec<str>
             let sub = subs[j]
             if sub.family != event.family || !sub.command.is_empty() && sub.command != event.command { continue }
             if queue.len() == 16 { fail .Limit }
-            queue.push(Listener { plugin: i, index: j, priority: sub.priority })
+            queue.push(SubscriberSlot { plugin: i, index: j, priority: sub.priority })
         }
     }
     queue.sort_by { a, b => a.priority.cmp(b.priority) }

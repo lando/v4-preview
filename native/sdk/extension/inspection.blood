@@ -1,19 +1,17 @@
 namespace sdk
 
-// Display only. This projection cannot supply a guest, a trusted owner or
-// an executable plan. Planning consumes resolve_type and app_edits directly.
 @derive(std.Json)
 pub struct ContributionView {
     pub typeId: str
     pub extends: str = ""
     pub artifact: Option<str> = .None
     pub port: Option<u64> = .None
-    pub defaults: Option<DraftEdit> = .None
+    pub defaults: Option<ServiceDefaults> = .None
     pub serviceFeatures: Vec<PluginFeature> = []
     pub appFeatures: Vec<PluginFeature> = []
 }
 
-pub fn Plugins.inspect_contributions(plugins: Plugins, input: ServiceInput) -> ContributionView
+pub fn Plugins.contributions(plugins: Plugins, input: ServiceInput) -> ContributionView
     needs { PluginWorker, ResolverFiles } fails { PluginError } {
     let config = input.service.encode()
     let cursor = std.json.Cursor.new(config)
@@ -26,8 +24,8 @@ pub fn Plugins.inspect_contributions(plugins: Plugins, input: ServiceInput) -> C
         result.defaults = service.defaults
         result.serviceFeatures = service.features
     }
-    let facts = EditFacts { service: input.name.clone(), app: input.appName.clone(),
+    let facts = ServiceFacts { service: input.name.clone(), app: input.appName.clone(),
         dataName: input.dataName.clone(), version: parts.get(1) ?? "", port: result.port }
-    result.appFeatures = plugins.app_edits(result.typeId, facts)?
+    result.appFeatures = plugins.app_features(result.typeId, facts)?
     result
 }

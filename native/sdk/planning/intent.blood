@@ -1,0 +1,81 @@
+namespace sdk_planning
+
+// Each layer fills missing Landofile fields. The authored service wins,
+// followed by its type, named features in request order, then app defaults.
+priv fn fill(defaults: sdk.ServiceDefaults, mut config: planner.ServiceConfig, mut intent: planner.ServiceIntent)
+    fails { sdk.PluginError } {
+    if config.command.is_none() && !defaults.command.is_empty() {
+        config.command = .Some(planner.json_str_array(defaults.command))
+    }
+    if config.entrypoint.is_none() && !defaults.entrypoint.is_empty() {
+        config.entrypoint = .Some(planner.json_str_array(defaults.entrypoint))
+    }
+    if config.user.is_none() && !defaults.user.is_empty() { config.user = .Some(defaults.user.clone()) }
+    if config.working_dir.is_none() && !defaults.working_dir.is_empty() { config.working_dir = .Some(defaults.working_dir.clone()) }
+    for key in defaults.environment.keys_view() {
+        if config.environment.contains(key) { continue }
+        config.environment.insert(key.clone(), .Str(defaults.environment.lookup(key) ?? fail .Manifest))
+    }
+    if config.app_mount.is_none() && defaults.appMount is .Some(mount) {
+        config.app_mount = .Some(std.json.Value.parse(std.json.encode(mount)) ?? fail .Manifest)
+    }
+    if config.storage.is_empty() {
+        for store in defaults.storage {
+            config.storage.push(std.json.Value.parse(std.json.encode(store)) ?? fail .Manifest)
+        }
+    }
+    for dep in defaults.depends_on {
+        if (config.depends_on.find_index { item => item.service == dep.service }).is_some() { continue }
+        config.depends_on.push(planner.DependencyConfig {
+            service: dep.service.clone(), condition: dep.condition.clone(), required: dep.required,
+        })
+    }
+    if !defaults.connectionPasswordEnv.is_empty() && intent.password_env.is_none() {
+        intent.password_env = .Some(defaults.connectionPasswordEnv.clone())
+    }
+    for endpoint in defaults.endpoints {
+        let port = endpoint.port ?? fail .Document
+        intent.endpoints.push(planner.EndpointSpec { name: endpoint.name.clone(), primary: endpoint.primary,
+            protocol: endpoint.protocol.clone(), port: plan.Port.checked(port.to_i64()) ?? fail .Manifest })
+    }
+    if intent.healthcheck.is_none() && defaults.healthcheck is .Some(probe) {
+        intent.healthcheck = .Some(plan.HealthcheckPlan {
+            kind: .Command { command: planner.argv_command(probe.argv) },
+            interval_seconds: probe.intervalSeconds.to_f64(), timeout_seconds: probe.timeoutSeconds.to_f64(),
+            retries: probe.retries.to_i64(), start_period_seconds: .Some(probe.startPeriodSeconds.to_f64()),
+        })
+    }
+    for task in defaults.tooling {
+        if (intent.tooling.find_index { item => item.name == task.name }).is_some() { fail .Collision }
+        intent.tooling.push(planner.ToolingTaskSpec { name: task.name.clone(), cmd: task.cmd.clone(),
+            description: task.description.clone(), user: task.user.clone(), dir: task.dir.clone() })
+    }
+    for launcher in defaults.launchers {
+        intent.launchers.push(planner.LauncherSpec { name: launcher.name.clone(), argv: launcher.argv.clone() })
+    }
+}
+
+priv fn merge(viewed: sdk.ContributionView, types: Vec<planner.TypeDef>, mut config: planner.ServiceConfig)
+    -> planner.ServiceIntent fails { sdk.PluginError } {
+    let intent = planner.ServiceIntent {}
+    let reference = planner.service_reference(config)
+    if planner.lookup_type(types, reference) is .Some(pair) {
+        let def = pair.0
+        intent.type_id = .Some(def.id.clone())
+        if def.extends is .Some(parent) { config.r#type = .Some(parent.clone()) }
+        else {
+            config.r#type = .Some(if def.base == "lando" { "lando" } else { "compose" })
+            intent.reference = .Some(reference)
+        }
+        if config.image.is_none() && viewed.artifact.is_some() {
+            config.image = viewed.artifact.clone()
+            intent.identity = .Some(def.image_identity.clone())
+        }
+        config.port = viewed.port
+    }
+    if viewed.defaults is .Some(values) { fill(values, mut config, mut intent)? }
+    for feature in viewed.serviceFeatures { fill(feature.defaults, mut config, mut intent)? }
+    for feature in viewed.appFeatures { fill(feature.defaults, mut config, mut intent)? }
+    if intent.reference.is_some() && config.app_mount.is_none() { config.app_mount = .Some(.Bool(false)) }
+    intent
+}

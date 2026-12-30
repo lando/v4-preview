@@ -71,8 +71,7 @@ priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> s
         return std.json.encode(rows)
     }
     if id == "meta:plugin:plan" && words.is_empty() {
-        let plugins = selected_plugins(roots, .Project)?
-        return plugin_plan(roots, plugins, opts)?
+        return plugin_plan(desired_project(roots, opts.files)?, opts)?
     }
     if id == "meta:plugin:test" && words.len() <= 1 {
         return std.json.encode(sdk.test_plugin(local_package(words.get(0) ?? ".")?, opts.argv)?)

@@ -54,9 +54,10 @@ priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { 
     }
 }
 
-fn plugin_plan(roots: sdk.PluginRoots, plugins: sdk.Plugins, opts: PluginOptions) -> str
+fn desired_project(roots: sdk.PluginRoots, grants: Vec<str>) -> sdk_planning.Project
     needs { ProjectReader, InstalledRegistry, sdk.PluginWorker, sdk.PluginStore, std.sys.Clock, std.sys.Fs, std.sys.Env } fails { sdk.PluginError } {
     let value = plugin_document(roots)?
+    let plugins = selected_plugins(roots, .Project)?
     let items = plugins.list()
     for name in roots.selected {
         let index = items.find_index { row => row.name == name } ?? fail .Document
@@ -70,35 +71,20 @@ fn plugin_plan(roots: sdk.PluginRoots, plugins: sdk.Plugins, opts: PluginOptions
         data_root: std.path.parent(roots.user) ?? fail .Scope, resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()),
         host: planner.HostFacts { os: host.os, arch: host.arch, home: host.home, user: host.user, uid: host.uid, gid: host.gid },
     }
-    if opts.output is .Contributions {
-        let services = (request.raw_document ?? fail .Document).get("services") ?? fail .Document
-        let results = Map.new<str, sdk.ContributionView>()
-        let _ = sdk_planning.validate(plugins, request) catch {
+    provide { ProjectFiles(roots, grants) } {
+        sdk_planning.plan_project(plugins, move request, redactor) catch {
             planner.Issue { .. } => fail .Document,
             _ => ?,
         }
-        let facts = request.host
-        for name in request.document.services.keys_view() {
-            let config_value = services.get(name) ?? fail .Document
-            let input = sdk.ServiceInput { name: name.clone(), appName: request.document.name.clone(),
-                dataName: request.document.name.clone(), host: sdk.ResolverHost { os: facts.os.clone(), arch: facts.arch.clone(),
-                    user: facts.user.clone(), uid: facts.uid.clone(), gid: facts.gid.clone(), home: facts.home.clone() },
-                service: redactor.value(config_value) ?? fail .Document }
-            let result = provide { ProjectFiles(roots, opts.files) } { plugins.inspect_contributions(input)? }
-            results.insert(name.clone(), result)
-        }
-        return std.json.encode(results)
     }
-    let admitted = provide { ProjectFiles(roots, opts.files) } {
-        sdk_planning.resolve(plugins, request, redactor) catch {
-            planner.Issue { .. } | sdk.PluginError.Untrusted => fail .Document,
-            _ => ?,
-        }
-    }
-    let desired = admitted.desired()
+}
+
+fn plugin_plan(project: sdk_planning.Project, opts: PluginOptions) -> str fails { sdk.PluginError } {
+    if opts.output is .Contributions { return std.json.encode(project.contributions) }
+    let desired = project.desired
     if opts.output is .Full {
         let full = std.json.Value.parse(plan.encode(desired)) ?? fail .Document
-        return (redactor.value(full) ?? fail .Document).encode()
+        return (ui.redactor([]).value(full) ?? fail .Document).encode()
     }
     let images: Vec<ResolvedImage> = []
     for name in desired.services.keys_view() {

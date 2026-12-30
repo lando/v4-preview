@@ -16,17 +16,14 @@
   "serviceFeatures": [
     {
       "id": "garden.mail",
-      "priority": 600,
-      "edits": [
-        { "environment": { "MP_SMTP_BIND_ADDR": "0.0.0.0:{{port}}" } },
-        {
-          "endpoints": [
-            { "name": "smtp", "protocol": "tcp", "primary": true },
-            { "name": "ui", "protocol": "http", "port": 8025 }
-          ]
-        },
-        { "healthcheck": { "argv": ["/mailpit", "readyz"], "startPeriodSeconds": 15 } }
-      ]
+      "defaults": {
+        "environment": { "MP_SMTP_BIND_ADDR": "0.0.0.0:{{port}}" },
+        "endpoints": [
+          { "name": "smtp", "protocol": "tcp", "primary": true },
+          { "name": "ui", "protocol": "http", "port": 8025 }
+        ],
+        "healthcheck": { "argv": ["/mailpit", "readyz"], "startPeriodSeconds": 15 }
+      }
     }
   ]
 }

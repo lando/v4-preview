@@ -17,8 +17,7 @@
   "serviceFeatures": [
     {
       "id": "release.http",
-      "priority": 600,
-      "edits": [{ "endpoints": [{ "name": "web", "protocol": "http", "primary": true }] }]
+      "defaults": { "endpoints": [{ "name": "web", "protocol": "http", "primary": true }] }
     }
   ]
 }

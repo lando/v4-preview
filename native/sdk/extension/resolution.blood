@@ -48,11 +48,11 @@ pub struct ServiceContribution {
     pub definition: TypeDef
     pub artifact: Option<str>
     pub port: Option<u64>
-    pub defaults: Option<DraftEdit>
+    pub defaults: Option<ServiceDefaults>
     pub features: Vec<PluginFeature>
 }
 
-pub struct EditFacts {
+pub struct ServiceFacts {
     pub service: str
     pub app: str
     pub dataName: str
@@ -62,7 +62,7 @@ pub struct EditFacts {
 
 // Parse each placeholder once. Neither a substituted value nor a guest
 // string is interpreted as a Landofile, environment or secret expression.
-priv fn interpolate(value: str, facts: EditFacts) -> str fails { PluginError } {
+priv fn interpolate(value: str, facts: ServiceFacts) -> str fails { PluginError } {
     let output = ""
     let start = 0u64
     while (try std.text.find_from(value, "{{", start)) is .Ok(at) {
@@ -86,17 +86,17 @@ priv fn interpolate(value: str, facts: EditFacts) -> str fails { PluginError } {
         start = end + 2
     }
     output.push(value[start..])
-    if output.contains("\0") || output.contains("$${") || output.contains("}}") { fail .Manifest }
+    if output.contains("\0") || output.contains("$${") || output.contains("{{") || output.contains("}}") { fail .Manifest }
     output
 }
 
-priv fn edit_args(argv: Vec<str>, facts: EditFacts) -> Vec<str> fails { PluginError } {
+priv fn edit_args(argv: Vec<str>, facts: ServiceFacts) -> Vec<str> fails { PluginError } {
     let out: Vec<str> = []
     for arg in argv { out.push(interpolate(arg, facts)?) }
     out
 }
 
-priv fn materialize_edit(move edit: DraftEdit, facts: EditFacts) -> DraftEdit fails { PluginError } {
+priv fn materialize(move edit: ServiceDefaults, facts: ServiceFacts) -> ServiceDefaults fails { PluginError } {
     edit.command = edit_args(edit.command, facts)?
     edit.entrypoint = edit_args(edit.entrypoint, facts)?
     edit.user = interpolate(edit.user, facts)?
@@ -109,36 +109,26 @@ priv fn materialize_edit(move edit: DraftEdit, facts: EditFacts) -> DraftEdit fa
     for i in 0..edit.endpoints.len() {
         if edit.endpoints[i].port.is_none() { edit.endpoints[i].port = .Some(facts.port ?? fail .Document) }
     }
-    for i in 0..edit.build.len() { edit.build[i].argv = edit_args(edit.build[i].argv, facts)? }
-    for i in 0..edit.tooling.len() { edit.tooling[i].argv = edit_args(edit.tooling[i].argv, facts)? }
+    for i in 0..edit.tooling.len() { edit.tooling[i].cmd = edit_args(edit.tooling[i].cmd, facts)? }
     for i in 0..edit.launchers.len() { edit.launchers[i].argv = edit_args(edit.launchers[i].argv, facts)? }
     if edit.healthcheck is .Some(probe) {
         let updated = probe.clone()
         updated.argv = edit_args(probe.argv, facts)?
         edit.healthcheck = .Some(updated)
     }
-    if edit.connection is .Some(db) {
-        let updated = db.clone()
-        updated.database = interpolate(db.database, facts)?
-        updated.user = interpolate(db.user, facts)?
-        edit.connection = .Some(updated)
-    }
-    validate_edit(edit)?
+    validate_defaults(edit)?
     edit
 }
 
-priv fn ordered_features(move features: Vec<PluginFeature>, facts: EditFacts) -> Vec<PluginFeature> fails { PluginError } {
-    features.sort_by { a, b => a.priority.cmp(b.priority) }
+priv fn resolve_features(move features: Vec<PluginFeature>, facts: ServiceFacts) -> Vec<PluginFeature> fails { PluginError } {
     for i in 0..features.len() {
-        for j in 0..features[i].edits.len() {
-            let edit = features[i].edits[j].clone()
-            features[i].edits[j] = materialize_edit(move edit, facts)?
-        }
+        let defaults = features[i].defaults.clone()
+        features[i].defaults = materialize(move defaults, facts)?
     }
     features
 }
 
-pub fn Plugins.app_edits(plugins: Plugins, id: str, facts: EditFacts) -> Vec<PluginFeature> fails { PluginError } {
+pub fn Plugins.app_features(plugins: Plugins, id: str, facts: ServiceFacts) -> Vec<PluginFeature> fails { PluginError } {
     let selected: Vec<PluginFeature> = []
     for row in plugins.selected {
         if !row.info.active { continue }
@@ -151,7 +141,7 @@ pub fn Plugins.app_edits(plugins: Plugins, id: str, facts: EditFacts) -> Vec<Plu
             selected.push(feature.clone())
         }
     }
-    ordered_features(move selected, facts)?
+    resolve_features(move selected, facts)?
 }
 
 priv fn worker_resolution(package: PackageSnapshot, def: TypeDef, input: ServiceInput) -> TypeResolution
@@ -197,7 +187,7 @@ pub fn Plugins.resolve_type(plugins: Plugins, input: ServiceInput) -> Option<Ser
         if artifact.is_none() && def.extends.is_empty() { fail .Document }
         let port = cursor.opt_u64("port") ?? fail .Document
         if port is .Some(number) && !valid_port(number) { fail .Document }
-        let facts = EditFacts { service: input.name.clone(), app: input.appName.clone(), dataName: input.dataName.clone(),
+        let facts = ServiceFacts { service: input.name.clone(), app: input.appName.clone(), dataName: input.dataName.clone(),
             version: version.clone(), port: if port.is_some() { port } else { def.port } }
         let res = if def.worker { worker_resolution(package, def, input)? } else { def.resolution.clone() ?? fail .Manifest }
         let features: Vec<PluginFeature> = []
@@ -206,12 +196,12 @@ pub fn Plugins.resolve_type(plugins: Plugins, input: ServiceInput) -> Option<Ser
             let found = package.manifest.serviceFeatures.find_index { item => item.id == name } ?? fail .Manifest
             features.push(package.manifest.serviceFeatures[found].clone())
         }
-        let defaults: Option<DraftEdit> = if res.defaults is .Some(value) {
+        let defaults: Option<ServiceDefaults> = if res.defaults is .Some(value) {
             let edit = value.clone()
-            .Some(materialize_edit(move edit, facts)?)
+            .Some(materialize(move edit, facts)?)
         } else { .None }
         return .Some(ServiceContribution { definition: def.clone(), artifact, port: facts.port,
-            defaults, features: ordered_features(move features, facts)? })
+            defaults, features: resolve_features(move features, facts)? })
     }
     .None
 }

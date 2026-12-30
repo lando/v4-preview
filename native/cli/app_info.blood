@@ -1,15 +1,18 @@
 namespace lando
 
-fn app_info_args(inv: Invocation) -> Option<Vec<str>> {
-    if canonical(inv.command) != "app:info" || inv.format != "json" || inv.help || inv.version {
-        return .None
-    }
+fn project_args(inv: Invocation, start: bool, mut grants: Vec<str>) -> Option<Vec<str>> {
     let selected = Vec.new<str>()
     let i = 0u64
+    let dry_run = false
     while i < inv.rest.len() {
         let arg = inv.rest[i]
         i += 1
-        if arg == "--service" || arg == "-s" {
+        if start && arg == "--dry-run" && !dry_run { dry_run = true }
+        else if arg.starts_with("--allow-file=") {
+            let grant = arg[13..].clone()
+            if !grant.contains(":") || grants.contains(grant) { return .None }
+            grants.push(grant)
+        } else if arg == "--service" || arg == "-s" {
             if i >= inv.rest.len() { return .None }
             if selected.len() <= 256 { selected.push(inv.rest[i].clone()) }
             i += 1
@@ -17,7 +20,7 @@ fn app_info_args(inv: Invocation) -> Option<Vec<str>> {
             if selected.len() <= 256 { selected.push(arg[10..].clone()) }
         } else { return .None }
     }
-    .Some(selected)
+    if start != dry_run || selected.len() > 256 { .None } else { .Some(selected) }
 }
 
 priv fn info_provider_failure(id: str, message: str) -> support.Response {
@@ -51,35 +54,6 @@ priv fn default_podman_endpoint() -> bool needs { CompletionSymbols } {
         if keys.contains(key) { return false }
     }
     true
-}
-
-// Keep the admitted authored selectors and their canonical planner IDs explicit.
-priv fn info_desired_type(reference: str) -> str {
-    match reference {
-        "node:22" => "node:22",
-        "postgres:17" => "postgres",
-        "redis:7" => "redis",
-        _ => "",
-    }
-}
-
-priv fn info_desired_plan(content: str, shape: StaticPreviewApp) -> Option<planner.Plan> {
-    let doc = config.document()
-    let .Ok(root) = try config.parse(mut doc, ".lando.yml", "canonical", content) else { return .None }
-    let .Some(services) = doc.get(root, "services") else { return .None }
-    let declarations = Vec.new<planner.Service>()
-    for name in shape.services {
-        let .Some(service) = doc.get(services, name) else { return .None }
-        let .Some(kind) = doc.get(service, "type") else { return .None }
-        let reference = doc.nodes[kind].text.clone()
-        if info_desired_type(reference).is_empty() || !static_slug(name) { return .None }
-        declarations.push(planner.Service { name: name.clone(), reference })
-    }
-    let .Ok(plan) = try planner.plan(planner.Config { name: shape.name.clone(), services: declarations }, planner.builtins()) else { return .None }
-    for item in plan.services {
-        if item.typeId != info_desired_type(item.config.reference) { return .None }
-    }
-    .Some(plan)
 }
 
 @derive(std.Json)
@@ -177,7 +151,7 @@ priv fn info_selected_rows(plan: planner.Plan, id: str, selected: Vec<str>, insp
     rows
 }
 
-fn app_info(requested: Vec<str>) -> support.Response needs { CompletionSymbols, DoctorHost, StartStateSymbols, std.sys.Env, std.sys.Fs, provider.Transport } {
+fn app_info(requested: Vec<str>, desired: Option<planner.Plan>) -> support.Response needs { CompletionSymbols, DoctorHost, StartStateSymbols, std.sys.Env, std.sys.Fs, provider.Transport } {
     let refused = unsupported(Invocation { command: "app:info", format: "json" })
     if requested.len() > 256 { return refused }
     for service in requested {
@@ -191,6 +165,7 @@ fn app_info(requested: Vec<str>) -> support.Response needs { CompletionSymbols, 
     // The admitted shape consists solely of a literal name and service types.
     // It grants no named env, secret, host bind, plugin or hook access.
     let .Some(app) = static_preview_app(source.text) else { return refused }
+    if desired is .Some(graph) && (graph.name != app.name || [s.config.name.clone() for s in graph.services] != app.services) { return refused }
     if !view_atom(app.name) { return refused }
     for service in app.services { if !view_atom(service) { return refused } }
     let .Ok(env) = try std.sys.Env.var_strict("LANDO_PROVIDER") else { return refused }
@@ -222,13 +197,13 @@ fn app_info(requested: Vec<str>) -> support.Response needs { CompletionSymbols, 
     if parent != canonical { return refused }
     let selected_plan: Option<planner.Plan> = if requested.is_empty() { .None } else {
         if data_present != 0 || CompletionSymbols.directory(data, 1) != 1 { return refused }
-        let .Some(plan) = info_desired_plan(source.text, app) else { return refused }
+        let .Some(plan) = desired else { return refused }
         if plan.primary.is_empty() { return refused }
         for item in plan.services { if item.typeId != "node:22" { return refused } }
         for service in requested {
             if !app.services.contains(service) { return refused }
         }
-        .Some(plan)
+        .Some(plan.clone())
     }
     let ordered = Vec.new<str>()
     if selected_plan is .Some(plan) {
@@ -239,7 +214,6 @@ fn app_info(requested: Vec<str>) -> support.Response needs { CompletionSymbols, 
             }
         }
     }
-    let desired = info_desired_plan(source.text, app)
     let .Ok(project_parent) = try std.path.parent(root) else { return refused }
     let location = StartLocation { root: root.clone(), parent: project_parent }
     let stock: Option<InfoStockObservation> = if requested.is_empty() && podman && data_present == 1 && selected.source == .Env &&

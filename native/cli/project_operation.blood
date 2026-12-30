@@ -1,0 +1,67 @@
+namespace lando
+
+// The selection API needs the admitted graph, not a second parse of the
+// Landofile. In particular an inherited type may have a different family id.
+priv fn selection_graph(desired: plan.AppPlan) -> planner.Plan fails { sdk.PluginError } {
+    let services: Vec<planner.PlannedService> = []
+    for name in desired.services.keys_view() {
+        let service = desired.services.get_view(name) ?? fail .Document
+        let edges: Vec<planner.Dependency> = []
+        for edge in service.depends_on {
+            let condition = match edge.condition {
+                .ServiceStarted => "service_started",
+                .ServiceHealthy => "service_healthy",
+                .ServiceCompletedSuccessfully => "service_completed_successfully",
+            }
+            edges.push(planner.Dependency { service: edge.service.clone(), condition, required: edge.required })
+        }
+        services.push(planner.PlannedService {
+            config: planner.Service { name: name.clone(), reference: service.r#type.clone() },
+            typeId: service.service_type_id.clone() ?? service.r#type.clone(), dependsOn: edges,
+            plannedPort: match service.planned_port { .Some(port) => .Some(planner.port_number(port)), .None => .None },
+            artifact: match service.artifact { .Some(.Ref(image)) => image.r#ref.clone(), _ => "" },
+            readyProbe: service.readiness.is_some(),
+        })
+    }
+    planner.Plan { name: desired.name.clone(), primary: desired.primary_service.clone() ?? "", services }
+}
+
+priv fn project_operation(inv: Invocation) -> Option<support.Response>
+    needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport,
+        ProjectReader, InstalledRegistry, sdk.PluginStore, sdk.PluginWorker, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    if inv.help || inv.version || inv.format != "json" || !inv.error.is_empty() { return .None }
+    let id = canonical(inv.command)
+    let info = id == "app:info"
+    let grants: Vec<str> = []
+    let .Some(requested) = project_args(inv, !info, mut grants) else { return .None }
+    let graph: Option<planner.Plan> = .None
+    if (try plugin_roots()) is .Ok(base) && (try project_roots(move base)) is .Ok(roots) && roots.app.is_some() {
+        let result = try desired_project(roots, grants)
+        if result is .Ok(project) { graph = try selection_graph(project.desired) }
+        // The current provider observation adapter cannot verify plugin placement.
+        // Return desired state only and never claim to have inspected a container.
+        if !roots.selected.is_empty() {
+            let provider_id = match result {
+                .Ok(project) => project.desired.provider.clone(),
+                .Err(error) => return .Some(plugin_failure(id, inv, error)),
+            }
+            let .Some(desired) = graph else { return .Some(unsupported(inv)) }
+            let operation: planner.Operation = if info { .Info } else { .Start }
+            let selection: Option<Vec<str>> = try planner.select(desired, operation, requested)
+            let .Some(names) = selection else { return .Some(unsupported(inv)) }
+            let order: Option<Vec<str>> = try planner.select(desired, .Start, names)
+            if names.is_empty() || order.is_none() { return .Some(unsupported(inv)) }
+            let app = std.json.encode(desired.name)
+            if info {
+                let rows = std.json.encode(info_selected_rows(desired, provider_id, names, []))
+                return .Some(support.line(support.envelope(id, true,
+                    "{\"app\":$app,\"providerId\":${std.json.encode(provider_id)},\"observationSource\":\"desired-plan\",\"services\":$rows}")))
+            }
+            let rows = ["{\"service\":${std.json.encode(name)},\"action\":\"unknown\"}" for name in names]
+            return .Some(start_preview_frame("{\"dryRun\":true,\"app\":$app,\"operation\":\"start\",\"runtime\":\"not-observed\",\"services\":[${std.text.join(rows, ",")}],\"imageBuilds\":[],\"removed\":[],\"volumesLeftUnused\":[],\"secrets\":[],\"notes\":[]}", true))
+        }
+    }
+    if info { return .Some(app_info(requested, graph)) }
+    if start_preview_invocation(inv) is .Some(request) { return .Some(start_preview(request, graph)) }
+    .None
+}

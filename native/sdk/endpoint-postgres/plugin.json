@@ -9,12 +9,11 @@
   "appFeatures": [
     {
       "id": "test.late-http",
-      "priority": 100,
       "selectors": { "names": ["web"] },
-      "edits": [
-        { "endpoints": [{ "name": "late", "protocol": "http", "port": 7000 }] },
-        { "connectionPasswordEnv": "CLIENT_PASSWORD" }
-      ]
+      "defaults": {
+        "endpoints": [{ "name": "late", "protocol": "http", "port": 7000 }],
+        "connectionPasswordEnv": "CLIENT_PASSWORD"
+      }
     }
   ]
 }

@@ -43,17 +43,17 @@ priv layer NoFiles: ResolverFiles {
     fn read(owner: RequestOwner, file: ProjectRead) -> Option<ResolverFile> fails { PluginError } { fail .Capability }
 }
 
-test "versioned families resolve ordered edits from authored port and stable data name without an engine" {
+test "versioned families resolve defaults in request order from authored port and stable data name" {
     let files = PluginFiles { manifest: r#"{
         "api":3,"name":"demo","version":"1.0.0","capabilities":[],
         "serviceTypes":[{"id":"demo","base":"lando","versions":["2"],"artifacts":{"2":"example:2"},"port":80,
             "resolution":{"features":["late","early"]}}],
         "serviceFeatures":[
-            {"id":"late","priority":80,"edits":[{"endpoints":[{"name":"web","protocol":"http"}]}]},
-            {"id":"early","priority":10,"edits":[{"command":["serve","{{service}}","{{dataName}}","{{version}}","{{port}}"]}]}
+            {"id":"early","defaults":{"command":["serve","{{service}}","{{dataName}}","{{version}}","{{port}}"]}},
+            {"id":"late","defaults":{"endpoints":[{"name":"web","protocol":"http"}]}}
         ],
-        "appFeatures":[{"id":"sibling","priority":90,"selectors":{"names":["peer"]},
-            "edits":[{"environment":{"APP":"{{app}}"}}]}]
+        "appFeatures":[{"id":"sibling","selectors":{"names":["peer"]},
+            "defaults":{"environment":{"APP":"{{app}}"}}}]
     }"# }
     provide { FixtureStore(files, true), NoWorker, NoFiles } {
         let plugins = discover_plugins(PluginRoots { system: "/sys", user: "/user", app: .None,
@@ -63,12 +63,12 @@ test "versioned families resolve ordered edits from authored port and stable dat
             host: ResolverHost { os: "linux", user: "me", home: "/home/me", uid: "1000", gid: "1000", arch: "x64" } }
         let .Some(res) = plugins.resolve_type(input)? else { assert false; return }
         assert res.artifact == .Some("example:2")
-        assert res.features[0].edits[0].command == ["serve","web","original","2","8080"]
-        assert res.features[1].edits[0].endpoints[0].port == .Some(8080)
-        let facts = EditFacts { service: "web", app: "renamed", dataName: "original", version: "2", port: .Some(8080) }
-        assert plugins.app_edits("demo", facts)?.is_empty()
+        assert res.features[1].defaults.command == ["serve","web","original","2","8080"]
+        assert res.features[0].defaults.endpoints[0].port == .Some(8080)
+        let facts = ServiceFacts { service: "web", app: "renamed", dataName: "original", version: "2", port: .Some(8080) }
+        assert plugins.app_features("demo", facts)?.is_empty()
         facts.service = "peer"
-        assert plugins.app_edits("demo", facts)?[0].edits[0].environment.lookup("APP") == .Some("renamed")
+        assert plugins.app_features("demo", facts)?[0].defaults.environment.lookup("APP") == .Some("renamed")
         input.service = std.json.Value.parse(r#"{"type":"demo:3"}"#)?
         assert (try plugins.resolve_type(input)) is .Err(.Document)
     }

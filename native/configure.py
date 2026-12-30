@@ -206,15 +206,15 @@ def write_handlers():
         for command_id, call in rows:
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
         print("    .None\n}\n", file=out)
-        print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, discovery.Startup, discovery.StaticCacheWriter, std.sys.Env, std.sys.Fs, std.sys.Tty } {
+        print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, discovery.Startup, discovery.StaticCacheWriter, std.sys.Env, std.sys.Fs, std.sys.Tty,
+    ProjectReader, InstalledRegistry, sdk.PluginStore, sdk.PluginWorker, std.sys.Clock } {
     if describe_bundled_create(inv) is .Some(response) { return .Some(response) }
     if canonical(inv.command) == "app:cache:refresh" && inv.format == "json" && inv.rest.is_empty() {
         return .Some(finish(inv, static_cache_refresh()))
     }
     if destroy_preview_args(inv) { return .Some(destroy_preview()) }
-    if app_info_args(inv) is .Some(services) { return .Some(app_info(services)) }
     if doctor_invocation(inv) { return .Some(doctor_request(inv) ?? unsupported(inv)) }
-    if start_preview_invocation(inv) is .Some(request) { return .Some(start_preview(request)) }
+    if canonical(inv.command) == "app:start" || canonical(inv.command) == "app:info" { return project_operation(inv) }
     .None
 }""", file=out)
 

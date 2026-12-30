@@ -2,6 +2,18 @@
 
 ## Decision
 
+`x-lando-plugins` selects registered package names after Landofile layer
+resolution. Selection grants no authority. The same `landofile.load` and
+`sdk_planning.plan_project` path feeds `plugin:plan`, JSON start dry runs and
+JSON info. Raw field claims and type references are checked before guest code.
+Authored fields win, then the type defaults, its requested features in order,
+then matching app defaults. Environment keys and dependency names fill gaps;
+duplicate tooling within a service and conflicting listeners are errors.
+The SDK passes typed service config and load-scoped facts to `planner.plan_app`.
+Only the planner orders built-in features and decides routes, publication,
+tooling precedence, secrets and admission. Selected apps report desired state,
+not runtime observations, until ops can verify placement.
+
 Use data first, then one synchronous JavaScript function in a fresh supervised
 process. Do not import npm modules, run lifecycle scripts or load guest code
 into the CLI. TypeScript authors can emit a self-contained JS expression;
@@ -42,17 +54,16 @@ duplicate IDs, unsupported APIs and nonempty capabilities are errors.
 Service types are family contributions. `base`, optional built-in `extends`,
 versions and artifacts, image identity, planned port, project file requests
 and a resolution feed the planner. Specify either `resolution` or `worker: true`.
-Both produce a `TypeResolution`: optional `defaults` (one `DraftEdit`)
-and `features` (IDs from this package's `serviceFeatures`). Edits can set
-process, environment, endpoints, storage, app mount, build steps, probes,
-dependencies, tooling and launchers. They can refine a parent connection
-or copy its typed password into an environment field, not read its value.
+Both produce a `TypeResolution`: optional `defaults` (one `ServiceDefaults`)
+and `features` (IDs from this package's `serviceFeatures`). Defaults can set
+process, environment, endpoints, storage, app mount, probes, dependencies,
+tooling and launchers. They can bind a parent connection's typed password
+to an environment field, not read its value.
 There are no guest fields for peer facts, log sources or certificate intent.
 A worker resolver gets redacted service config, service name, app name,
 data name, host facts and only authorized declared files. Planner
 validation and lowering are never guest operations. Reject unsupported
-edits before emitting a partial plan. Service and app features have numeric
-priority and ordered edits; app selectors choose siblings. Substitutions
+defaults before emitting a partial plan. App selectors choose siblings. Substitutions
 are closed over `service`, `app`, `dataName`, `version`, `port`, never
 environment, secrets, paths or evaluation.
 Command descriptors are inert. Only a package with worker steps has `entry`,

@@ -77,7 +77,7 @@ def resolver(cli: Shell) -> None:
         assert web["defaults"]["environment"] == {
             "RELEASE": expected, "TARGET": "linux-x64", "LISTEN": "8080",
         }
-        assert web["serviceFeatures"][0]["edits"][0]["endpoints"][0]["port"] == 8080
+        assert web["serviceFeatures"][0]["defaults"]["endpoints"][0]["port"] == 8080
     release.unlink()
     release.symlink_to(".lando.yml")
     cli.refuse("PluginDocumentError", *inspect)
@@ -114,6 +114,20 @@ def mail(cli: Shell) -> None:
         {"kind": "internal", "name": "ui", "protocol": "http", "port": 8025, "scan": {"path": "/", "okCodes": []}},
     ]
     assert plan["routes"][0]["backend"] == {"service": "mail", "protocol": "http", "port": 8025}
+    info = json.loads(cli.run("info", "--format=json"))["result"]
+    assert info["services"][0]["type"] == "garden-mail"
+    assert not info["services"][0]["runtimeObserved"]
+    start = json.loads(cli.run("start", "--dry-run", "--format=json"))["envelope"]["result"]
+    assert start["services"] == [{"service": "mail", "action": "unknown"}]
+    (cli.cwd / ".lando.local.yml").write_text(
+        "services:\n  mail:\n    environment: {MP_SMTP_BIND_ADDR: custom}\n    command: [serve]\n"
+    )
+    overridden = json.loads(cli.run("plugin:plan", "--full"))["services"]["mail"]
+    assert overridden["environment"]["MP_SMTP_BIND_ADDR"] == "custom"
+    assert overridden["command"] == ["serve"]
+    cli.run("plugin:trust", "revoke", "@garden/mail")
+    cli.refuse("PluginUntrustedError", "info")
+    cli.refuse("PluginUntrustedError", "start", "--dry-run")
 
 
 def inherited(cli: Shell) -> None:
@@ -124,8 +138,8 @@ def inherited(cli: Shell) -> None:
         "api": 3, "name": "late", "version": "1.0.0", "capabilities": [],
         "serviceTypes": [{"id": "edge", "base": "l337", "extends": "compose", "resolution": {}}],
         "appFeatures": [{
-            "id": "late.http", "priority": 100, "selectors": {"names": ["web"]},
-            "edits": [{"endpoints": [{"name": "late", "protocol": "http", "port": 7000, "primary": True}]}],
+            "id": "late.http", "selectors": {"names": ["web"]},
+            "defaults": {"endpoints": [{"name": "late", "protocol": "http", "port": 7000, "primary": True}]},
         }],
     }))
     app = cli.cwd / ".lando.yml"
@@ -195,6 +209,8 @@ def worker_plan(cli: Shell) -> None:
     plan = json.loads(cli.run("plugin:plan", "--full", "--allow-file=release-web:release.txt"))
     assert plan["services"]["web"]["environment"]["RELEASE"] == "v4.1"
     assert plan["routes"][0]["backend"]["port"] == 8080
+    cli.refuse("PluginCapabilityError", "info")
+    cli.run("start", "--dry-run", "--format=json", "--allow-file=release-web:release.txt")
     first = cli.cwd
     cli.cwd = first.parent / "second"
     cli.cwd.mkdir()
