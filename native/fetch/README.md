@@ -1,6 +1,7 @@
 # Outbound HTTP
 
-Add `Dep { name: "fetch", caps: [], allow_ffi: true }`. Setup needs only
+Add `Dep { name: "fetch", caps: [], allow_ffi: true }`. The binary providing
+the live layers needs `ffi: Ffi {}` or its existing FFI declaration. Setup needs only
 `needs { fetch.Downloader }` and can supply a test layer. The binary wires
 `provide { std.sys.Host, fetch.Native, fetch.Downloader.Live }`.
 
@@ -16,6 +17,46 @@ hex. `deadline_ms` is a relative total budget (0 means none). A nonnegative
 `Trust.ca_certs` lists PEM paths, supplemented by `LANDO_TLS_CA_CERTS`.
 `trust_host: false` means custom roots only, never skip verification.
 `proxy: .None` reads the environment; `.Some(Proxy {})` is explicitly direct.
+
+## Router contract
+
+`needs { fetch.CertificateCrypto }`, wired with
+`provide { fetch.Native, fetch.CertificateCrypto.Live }`. The following names
+are in `fetch`. The router owns CA location, renewal, subject and time policy.
+Times are Unix epoch milliseconds. All PEM values are text, with the leaf
+first in a chain. No paths, persistent handles or key storage.
+
+```blood
+pub struct CertificateSpec { pub cn: str, pub sans: Vec<str> }
+pub struct CertificateMaterial { pub certificate: str, pub private_key: str }
+pub struct RootSubject { pub common_name: str, pub organizational_unit: str }
+pub struct CertInfo {
+    pub not_before_ms: i64
+    pub not_after_ms: i64
+    pub san_dns: Vec<str>
+    pub san_ip: Vec<str>
+    pub subject_cn: str
+    pub subject: str
+    pub issuer: str
+    pub is_ca: bool
+    pub key_usage: u32
+}
+pub service CertificateCrypto {
+    fn inspect(certificate: str) -> CertInfo fails { CryptoError }
+    fn key_matches(certificate: str, private_key: str) -> bool
+    fn verify_at(certificate: str, root: str, now_ms: i64) -> bool
+    fn generate_rsa(bits: u32) -> str fails { CryptoError }
+    fn issue_leaf(root_certificate: str, root_private_key: str, spec: CertificateSpec,
+        organizational_unit: str, not_before_ms: i64, not_after_ms: i64)
+        -> CertificateMaterial fails { CryptoError }
+    fn create_root(subject: RootSubject, not_before_ms: i64, not_after_ms: i64)
+        -> CertificateMaterial fails { CryptoError }
+}
+```
+
+`key_usage` is the X.509 bit mask (digital signature `0x80`, key encipherment
+`0x20`, cert signing `0x04`). `CryptoError` has no input-bearing payload.
+Pass the same `now_ms` to `verify_at` that the router uses for currency.
 
 ## TLS choice
 
