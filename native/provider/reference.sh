@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: ./reference.sh [--offline] [absolute-path-to-release-probe]
+# Usage: ./reference.sh [--offline] [absolute-path-to-release-probe | --unix-info pinned-llhttp-archive]
 # Requires Bun as pinned by .bun-version. Only this differential test needs Bun.
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
@@ -8,15 +8,22 @@ stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 install_args=(--cache-dir "$stage/cache")
 if [[ ${1:-} == --offline ]]; then install_args=(--offline); shift; fi
-probe=${1:-"$stage/provider"}
-if [[ $# == 0 ]]; then
-    blood --frozen build probe.main --release -o "$probe"
+unix_info=false
+if [[ ${1:-} == --unix-info ]]; then
+    [[ $# == 2 ]]
+    unix_info=true
+    python3 -B unix/stage.py "$2" "$stage/lib"
+else
+    probe=${1:-"$stage/provider"}
+    if [[ $# == 0 ]]; then
+        blood --frozen build probe.main --release -o "$probe"
+    fi
+    fixture=$stage/fixture
+    schedule=$stage/schedule
+    blood --frozen build schedule.main --release -o "$schedule"
+    blood --frozen build fixture.main --release -o "$fixture"
+    cp -R lib "$stage/"
 fi
-
-fixture=$stage/fixture
-schedule=$stage/schedule
-blood --frozen build schedule.main --release -o "$schedule"
-blood --frozen build fixture.main --release -o "$fixture"
 
 # Resolve the two external dependencies from the repository lock without
 # installing the rest of the monorepo or writing to the source checkout.
@@ -26,7 +33,7 @@ cp diagnosis.mjs test_transport.py "$stage/native/provider/"
 mkdir -p "$stage/native/provider/doctorread" "$stage/doctorreadoracle"
 cp doctorread/{reference.mjs,test_read.py} "$stage/native/provider/doctorread/"
 cp doctorread/caller.blood.in "$stage/doctorreadoracle/main.blood"
-cp -R lib identity selection "$stage/"
+cp -R identity selection "$stage/"
 mkdir "$stage/doctorread"
 cp doctorread/*.blood "$stage/doctorread/"
 cat >"$stage/workspace.blood" <<'EOF'
@@ -62,11 +69,25 @@ mkdir -p node_modules/@lando
 for package in sdk paths state-store redaction container-runtime engine git; do
     ln -s "../../$package" "node_modules/@lando/$package"
 done
-bun --no-install native/provider/reference.ts "$probe"
-bun --no-install native/provider/lifecycle-reference.ts "$fixture" "$schedule"
-bun build --compile --external @typescript/typescript6 native/provider/diagnosis.mjs --outfile "$stage/diagnose"
-python3 -B native/provider/test_transport.py "$probe" --oracle "$stage/diagnose" -v \
-    Transport.test_missing_then_refused Transport.test_access_denied
+if ! $unix_info; then
+    bun --no-install native/provider/reference.ts "$probe"
+    bun --no-install native/provider/lifecycle-reference.ts "$fixture" "$schedule"
+    bun build --compile --external @typescript/typescript6 native/provider/diagnosis.mjs --outfile "$stage/diagnose"
+    python3 -B native/provider/test_transport.py "$probe" --oracle "$stage/diagnose" -v \
+        Transport.test_missing_then_refused Transport.test_access_denied
+fi
 blood --frozen build doctorreadoracle.main --release --offline -o "$stage/doctorread-bin"
 bun build --compile --external @typescript/typescript6 native/provider/doctorread/reference.mjs --outfile "$stage/doctorread-reference"
+readelf -dW "$stage/doctorread-bin" > "$stage/needed"
+grep '(NEEDED)' "$stage/needed"
+wc -c "$stage/doctorread-bin"
+sha256sum "$stage/doctorread-bin"
+if $unix_info; then
+    needed=$(awk '/\(NEEDED\)/ { gsub(/[\[\]]/, "", $NF); print $NF }' "$stage/needed")
+    if [[ $needed != libc.so.6 ]]; then
+        echo "Unexpected runtime libraries: $needed" >&2
+        exit 1
+    fi
+    export LANDO_TEST_UNIX_INFO=1
+fi
 python3 -B native/provider/doctorread/test_read.py "$stage/doctorread-bin" "$stage/doctorread-reference" -v

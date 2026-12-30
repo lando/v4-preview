@@ -1,0 +1,8 @@
+Package {
+    name: "provider"
+    version: "0.1.0"
+    ffi: Ffi {
+        symbols: ["lando_provider_get_v2", "lando_provider_get_until", "lando_provider_monotonic_ms", "lando_provider_checkpoint"]
+        common: Link { c_sources: ["info.c", "framing.c", "api.c", "http.c", "llhttp.c"] }
+    }
+}

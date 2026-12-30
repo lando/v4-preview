@@ -85,8 +85,15 @@ class DoctorRead(unittest.TestCase):
                             else:
                                 if index == 0 and first_delay:
                                     time.sleep(first_delay)
-                                conn.sendall(f"HTTP/1.1 {status} Fixture\r\nContent-Length: {len(body)}\r\n"
-                                             "Connection: close\r\n\r\n".encode() + body)
+                                if status == "raw":
+                                    conn.sendall(body)
+                                else:
+                                    try:
+                                        conn.sendall(f"HTTP/1.1 {status} Fixture\r\nContent-Length: {len(body)}\r\n"
+                                                     "Connection: close\r\n\r\n".encode() + body)
+                                    except (BrokenPipeError, ConnectionResetError):
+                                        if len(body) <= 4 * 1024 * 1024:
+                                            raise
                     if not steps or steps[-1][1] is not None:
                         observation = self.result(proc, code)
                     server.setblocking(False)
@@ -236,6 +243,48 @@ class DoctorRead(unittest.TestCase):
         large = self.wire([(INFO, 200, b'PRIVATE' * 600000)], "budget")
         self.assert_failure(large, "TooLarge")
         self.assertFalse(large["requiresTimeoutSelfCheck"])
+
+
+@unittest.skipUnless(os.environ.get("LANDO_TEST_UNIX_INFO") == "1", "alternate Unix info transport")
+class UnixInfoFraming(unittest.TestCase):
+    def test_complete_responses(self):
+        ok = b"HTTP/1.1 200 OK\r\n"
+        for frame in [
+            ok + b"Content-Length: 2\r\n\r\n{}",
+            ok + b"Transfer-Encoding: chunked\r\n\r\n1\r\n{\r\n1\r\n}\r\n0\r\nTrailer: PRIVATE\r\n\r\n",
+            ok + b"Connection: close\r\n\r\n{}",
+            b"HTTP/1.1 103 Early Hints\r\nLink: PRIVATE\r\n\r\n" + ok + b"Content-Length: 2\r\n\r\n{}",
+        ]:
+            with self.subTest(frame=frame):
+                result = DoctorRead().wire([(INFO, "raw", frame)], "budget")
+                self.assertEqual(result["findingCompletion"], {"ok": True, "exitCode": 0})
+                self.assertTrue(result["runtime"]["running"])
+
+    def test_rejects_ambiguous_or_incomplete_framing(self):
+        ok = b"HTTP/1.1 200 OK\r\n"
+        for frame in [
+            b"HTTP/1.1 PRIVATE\r\n\r\n",
+            b"HTTP/1.1 101 Switching Protocols\r\n\r\n",
+            ok + b"Content-Length: 3\r\n\r\n{}",
+            ok + b"Content-Length: 2\r\nContent-Length: 1\r\n\r\n{}",
+            ok + b"Content-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n",
+            ok + b"Transfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n",
+            ok + b"Transfer-Encoding: chunked\r\n\r\nG\r\nPRIVATE",
+            ok + b"Content-Length: 2\r\n\r\n{}" + ok + b"\r\n",
+            b"HTTP/1.1 103 Early Hints\r\n\r\n",
+        ]:
+            with self.subTest(frame=frame):
+                result = DoctorRead().wire([(INFO, "raw", frame)], "budget")
+                DoctorRead().assert_failure(result, "Unavailable")
+
+    def test_header_and_declared_chunk_limits(self):
+        ok = b"HTTP/1.1 200 OK\r\n"
+        for frame in [
+            ok + b"X-Test: " + b"x" * (64 * 1024),
+            ok + b"Transfer-Encoding: chunked\r\n\r\n400001\r\n",
+        ]:
+            result = DoctorRead().wire([(INFO, "raw", frame)], "budget")
+            DoctorRead().assert_failure(result, "TooLarge")
 
 
 if __name__ == "__main__":
