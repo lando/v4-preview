@@ -130,3 +130,10 @@ denials. The fetch consumer emitted IR and Clang compiled all shards for
 both architectures on each OS (54 per Linux target, 47 per Darwin and
 Windows target). The discovery observations above are from those builds;
 only Linux x64 was executed.
+
+The release `fetch_probe.main` downloader (system roots plus the local CA)
+peaked at 4,436 KiB RSS on both TLS 1.2 and 1.3 in `/usr/bin/time` for
+100,000,000 bytes over loopback, including hashing, sync and publication.
+From `native`, `python3 -B -m fetch.test` runs the local TLS suite.
+`python3 -B -m fetch.interop` additionally compares decoded sizes and
+failure tags with the TypeScript downloader on the same loopback peers.

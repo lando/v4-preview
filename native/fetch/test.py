@@ -6,13 +6,10 @@
 """Run from native after configure.py. Only the test CA uses the OpenSSL CLI."""
 from __future__ import annotations
 
-import gzip
 import hashlib
-import http.client
 import json
 import os
 import socket
-import socketserver
 import ssl
 import subprocess
 import tempfile
@@ -21,11 +18,12 @@ import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import ClassVar
+
+from fetch.peer import SECRET, Peer
 
 HERE = Path(__file__).resolve().parents[1]
 ABC = hashlib.sha256(b"abc").hexdigest()
-SECRET = "test-private-data"
-OK = b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc"
 
 
 def certificates(root: Path) -> None:
@@ -78,77 +76,11 @@ commonName=supplied
     (root / "unordered.pem").write_bytes(leaf + (root / "root.pem").read_bytes() + middle)
 
 
-class Peer(socketserver.ThreadingTCPServer):
-    daemon_threads = True
+class PeerCase(unittest.TestCase):
+    entry: ClassVar[str]
+    client: ClassVar[Path]
+    root: ClassVar[Path]
 
-    def __init__(self, context: ssl.SSLContext | None, proxy: bool) -> None:
-        super().__init__(("127.0.0.1", 0), Handler)
-        self.context = context
-        self.proxy = proxy
-        self.requests: list[tuple[str, http.client.HTTPMessage, bytes]] = []
-        self.sni: list[str] = []
-        self.alpn: list[str | None] = []
-        self.stall = threading.Event()
-        self.release = threading.Event()
-        scheme = "https" if context else "http"
-        self.url = f"{scheme}://localhost:{self.server_address[1]}"
-
-
-class Handler(socketserver.BaseRequestHandler):
-    server: Peer
-
-    def read(self, conn: socket.socket) -> str:
-        with conn.makefile("rb") as stream:
-            line = stream.readline().decode().strip()
-            headers = http.client.parse_headers(stream)
-            body = stream.read(int(headers.get("content-length", "0")))
-        self.server.requests.append((line, headers, body))
-        return line
-
-    def handle(self) -> None:
-        conn = self.request
-        conn.settimeout(5)
-        try:
-            if self.server.proxy:
-                self.read(conn)
-                conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
-            if self.server.context:
-                conn = self.server.context.wrap_socket(conn, server_side=True)
-                self.server.alpn.append(conn.selected_alpn_protocol())
-            with conn:
-                line = self.read(conn)
-                if not line:
-                    return
-                path = line.split()[1]
-                redirects = {
-                    "/loop": "/loop", "/same": "/ok",
-                    "/other": self.server.url.replace("localhost", "127.0.0.1") + "/ok",
-                    "/down": "http://localhost/", "/local": self.server.url,
-                    "/creds": f"https://user:{SECRET}@localhost/",
-                }
-                if path in redirects:
-                    conn.sendall(f"HTTP/1.1 302 Found\r\nLocation: {redirects[path]}\r\nContent-Length: 0\r\n\r\n".encode())
-                elif path == "/retry" and len(self.server.requests) < 2:
-                    conn.sendall(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n")
-                elif path in ("/idle", "/stall"):
-                    if path == "/idle":
-                        conn.sendall(OK[:-1])
-                    self.server.stall.set()
-                    self.server.release.wait(5)
-                elif path == "/truncate":
-                    conn.sendall(OK[:-1])
-                elif path == "/chunked":
-                    conn.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n2\r\nbc\r\n0\r\n\r\n")
-                elif path == "/gzip":
-                    payload = gzip.compress(b"abc" * 100000)
-                    conn.sendall(f"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {len(payload)}\r\n\r\n".encode() + payload)
-                else:
-                    conn.sendall(OK)
-        except (ssl.SSLError, ConnectionError):
-            pass  # Deliberately rejected certificates and cancelled requests.
-
-
-class Fetch(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         temp = tempfile.TemporaryDirectory()
@@ -156,7 +88,7 @@ class Fetch(unittest.TestCase):
         cls.root = Path(temp.name)
         certificates(cls.root)
         cls.client = cls.root / "probe"
-        subprocess.run([HERE / ".local/blood/blood", "--frozen", "build", "fetch_probe.main",
+        subprocess.run([HERE / ".local/blood/blood", "--frozen", "build", cls.entry,
                         "--release", "-o", cls.client], cwd=HERE, check=True)
 
     @contextmanager
@@ -180,6 +112,10 @@ class Fetch(unittest.TestCase):
                 peer.release.set()
                 peer.shutdown()
                 thread.join()
+
+
+class Fetch(PeerCase):
+    entry = "fetch_probe.main"
 
     def probe(self, url: str, digest: str = ABC, expected: str = "3 false", *,
               directory: Path | None = None, **env: str) -> Path:
