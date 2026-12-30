@@ -124,8 +124,8 @@ fn app_config_translate(id: str, inv: Invocation) -> support.Response
     let sources = try { landofile.translation_sources(root, input.values("file"))? } catch {
         landofile.TranslationSourceError { message, remediation } =>
             return translate_failure(id, inv, landofile.TranslationSourceError { message, remediation }),
-        landofile.Error { tag, message, remediation, file, layer, line, column, path, expression, transaction } =>
-            return translate_load_failure(id, inv, root, landofile.Error { tag, message, remediation, file, layer, line, column, path, expression, transaction }),
+        landofile.Error { tag, message, remediation, file, layer, line, column, path, expression, transaction, rule } =>
+            return translate_load_failure(id, inv, root, landofile.Error { tag, message, remediation, file, layer, line, column, path, expression, transaction, rule }),
     }
     if input.values("detect").contains("true") { return show_translate_detection(id, inv, path, sources) }
     let target = input.values("to").get_cloned(0) ?? "lando4"

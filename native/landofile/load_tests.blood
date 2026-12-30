@@ -195,8 +195,9 @@ test "an empty secret key is a validation error" {
         let yaml = "name: s\nservices:\n  web:\n    type: node:22\n    environment: { D: \"$${secret:}\" }\n"
 
         let .Err(err) = try compile_yaml(".lando.yml", yaml, "s", Scope {}) else { assert false; return }
-        assert err.tag == "LandofileValidationError"
-        assert err.message.contains("must include a key")
+        let .Some(finding) = Issue.from_error(err).expression_validation() else { assert false; return }
+        assert format_path(finding.path) == "services.web.environment.D"
+        assert finding.message == "Secret references must include a key."
     }
 }
 

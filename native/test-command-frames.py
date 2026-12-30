@@ -102,10 +102,10 @@ def main(native: Path) -> None:
             assert f"code: {tag}".encode() in ran.stderr.splitlines(), ran
 
         (app / ".lando.yml").write_text("name: demo\nservices:\n  web:\n    type: nope:1\n", encoding="utf-8")
-        for command in ("start", "info"):
+        for command in (["start"], ["restart"], ["rebuild", "--dry-run"], ["info"]):
             for fmt in ("text", "json"):
                 ran = subprocess.run(
-                    [native, command, f"--format={fmt}"], cwd=app, env=env, stdin=subprocess.DEVNULL,
+                    [native, *command, f"--format={fmt}"], cwd=app, env=env, stdin=subprocess.DEVNULL,
                     capture_output=True, check=False, timeout=15,
                 )
                 assert ran.returncode == 1, ran

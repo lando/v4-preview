@@ -198,6 +198,8 @@ pub struct Issue {
     pub message: str = "",
     pub reason: str = "",
     pub rule: str = "",
+    /// The whole value, when an expression in it is at fault.
+    pub expression: str = "",
     pub kind: Option<ValidationKind> = .None,
     pub suggestion: str = "",
     pub path: Vec<PathPart> = [],
@@ -214,6 +216,8 @@ pub fn Issue.from_error(err: Error) -> Issue {
         tag: err.tag.clone(),
         message: err.message.clone(),
         suggestion: err.remediation.clone(),
+        rule: err.rule.clone(),
+        expression: err.expression.clone(),
         path: parse_path(err.path),
         authored_path: parse_path(err.path),
         file: err.file.clone(),

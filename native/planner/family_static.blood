@@ -67,13 +67,6 @@ fn apply_static_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
 
 fn static_family_resolve(_ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(config)
-    if reference != "static" && reference != "static:nginx" && reference != "static:caddy" {
-        return .Err(Issue {
-            tag: "Unsupported", path: ["services", draft.name.clone(), "type"],
-            message: "Unsupported static service type ${reference}.",
-            remediation: "Set type to static:nginx or static:caddy.",
-        })
-    }
     let caddy = reference == "static:caddy"
     draft.plan_type = if caddy { "static:caddy" } else { "static:nginx" }
     draft.service_type_id = if caddy { "static:caddy" } else { "static" }

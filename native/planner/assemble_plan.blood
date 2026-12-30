@@ -421,41 +421,91 @@ fn planned_local_ca(ctx: PlannerContext, routes: Vec<plan.RoutePlan>, drafts: Ve
     ctx.router_enabled && routes.any({ route => !(route.scheme is .Http) }) || drafts.any { draft => has_generated_certificate(draft) }
 }
 
-fn resolve_services(ctx: PlannerContext, document: Document, installed: Map<str, Family>,
-    resolve: (PlannerContext, Family, ServiceDraft) -> std.Result<ServiceDraft, Issue>) -> std.Result<Vec<ServiceDraft>, Issue> {
-    let drafts: Vec<ServiceDraft> = []
-    let hostnames = Map.new<str, str>()
+// The services that resolved, and what is wrong with each one that did not.
+struct Seeds {
+    drafts: Vec<ServiceDraft>,
+    failed: Map<str, Issue>,
+}
+
+fn resolve_seed(ctx: PlannerContext, document: Document, installed: Map<str, Family>, name: str, config: ServiceConfig,
+    resolve: (PlannerContext, Family, ServiceDraft) -> std.Result<ServiceDraft, Issue>) -> std.Result<ServiceDraft, Issue> {
+    let reference = service_reference(config)
+    if type_finding(name, reference, installed) is .Some(finding) { return .Err(findings_issue([finding])) }
+    let .Some(family) = selected_family(reference, installed) else { return .Err(unsupported_setting(["services", name.clone(), "type"])) }
+    let seed = ServiceDraft {
+        name: name.clone(), config: config.clone(), plan_type: reference.clone(),
+        service_type_id: reference, base: "lando", features: [], routes: authored_routes(name, config.routes)?,
+    }
+    let shared_proxy = object_field(document.service_defaults ?? json_null(), "outboundProxy")
+    if family.base == "lando" && object_field(config.outbound_proxy ?? json_null(), "inherit") is .None { seed.config.outbound_proxy = shared_proxy }
+    let draft = resolve(ctx, family, seed)?
+    check_environment(draft)?
+    check_url_credentials(draft)?
+    .Ok(draft)
+}
+
+fn resolve_seeds(ctx: PlannerContext, document: Document, installed: Map<str, Family>,
+    resolve: (PlannerContext, Family, ServiceDraft) -> std.Result<ServiceDraft, Issue>) -> Seeds {
+    let seeds = Seeds { drafts: [], failed: Map.new<str, Issue>() }
     for name in service_names(document) {
         let .Some(config) = document.services.lookup(name) else { continue }
         if config.from is .Some(_) { continue }
-        let reference = service_reference(config)
-        let .Some(family) = selected_family(reference, installed) else {
-            let types = catalog_type_ids()
-            for id in installed.keys_view() {
-                if !types.contains(id) { types.push(id.clone()) }
-            }
-            types.sort()
-            return .Err(Issue {
-                tag: "UnknownServiceType", path: ["services", name.clone(), "type"],
-                message: "Unsupported service type $reference for service $name. Registered service types: ${std.text.join(types, ", ")}.",
-                remediation: "Fix each listed value.",
-            })
+        match resolve_seed(ctx, document, installed, name, config, resolve) {
+            .Ok(draft) => seeds.drafts.push(draft),
+            .Err(issue) => seeds.failed.insert(name.clone(), issue.clone()),
         }
-        let seed = ServiceDraft {
-            name: name.clone(), config: config.clone(), plan_type: reference.clone(),
-            service_type_id: reference, base: "lando", features: [], routes: authored_routes(name, config.routes)?,
-        }
-        let shared_proxy = object_field(document.service_defaults ?? json_null(), "outboundProxy")
-        if family.base == "lando" && object_field(config.outbound_proxy ?? json_null(), "inherit") is .None { seed.config.outbound_proxy = shared_proxy }
-        let draft = resolve(ctx, family, seed)?
-        check_environment(draft)?
-        check_url_credentials(draft)?
+    }
+    seeds
+}
+
+// Every service that is wrong, in the order the services settle. A setting that
+// could not be read, or that this planner does not know, stands alone.
+fn seed_issue(failed: Map<str, Issue>, order: Vec<str>) -> Option<Issue> {
+    let findings: Vec<ServiceFinding> = []
+    let other: Option<Issue> = .None
+    for name in order {
+        let .Some(issue) = failed.lookup(name) else { continue }
+        if issue.tag == "ConfigExpressionError" { return .Some(issue) }
+        if !issue.findings.is_empty() { for finding in issue.findings { findings.push(finding.clone()) } }
+        else if issue.tag == "LandofileValidationError" { findings.push(finding_of(issue)) }
+        else if other is .None { other = .Some(issue) }
+    }
+    if findings.is_empty() { other } else { .Some(findings_issue(findings)) }
+}
+
+fn resolve_services(ctx: PlannerContext, document: Document, order: Vec<str>, installed: Map<str, Family>,
+    resolve: (PlannerContext, Family, ServiceDraft) -> std.Result<ServiceDraft, Issue>) -> std.Result<Vec<ServiceDraft>, Issue> {
+    let seeds = resolve_seeds(ctx, document, installed, resolve)
+    if seed_issue(seeds.failed, order) is .Some(issue) { return .Err(issue) }
+    let hostnames = Map.new<str, str>()
+    for draft in mut seeds.drafts {
+        check_base_artifact(draft)?
         isolate_routes(ctx, mut draft, mut hostnames)?
         apply_route_certificate_defaults(ctx, mut draft)
         if draft.config.init is .Some(authored) { draft.init = .Some(authored) }
-        drafts.push(draft)
     }
-    .Ok(drafts)
+    .Ok(seeds.drafts)
+}
+
+// These two types run nothing of their own.
+fn check_base_artifact(draft: ServiceDraft) -> std.Result<(), Issue> {
+    let message = match draft.plan_type { "compose" => "A Compose service requires an image or build artifact.", "lando" => "The raw type: lando base has no default artifact.", _ => return .Ok(()) }
+    if !(draft.config.image ?? "").is_empty() || has_build_context(draft.config) { return .Ok(()) }
+    let issue = validation_issue(["services", draft.name.clone(), "type"], message, "Set \"image:\" or \"build:\" (Compose build block).")
+    issue.findings = [finding_of(issue)]
+    .Err(issue)
+}
+
+// The unknown types of an app that something else already refused.
+fn unknown_types(loaded: landofile.LoadScoped, installed: Map<str, Family>) -> Option<Issue> {
+    let document = project_document(loaded).ok()?
+    let findings: Vec<ServiceFinding> = []
+    for name in service_names(document) {
+        let .Some(config) = document.services.lookup(name) else { continue }
+        if config.from is .Some(_) { continue }
+        if type_finding(name, service_reference(config), installed) is .Some(finding) { findings.push(finding) }
+    }
+    if findings.is_empty() { .None } else { .Some(findings_issue(findings)) }
 }
 
 pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move config: PlanConfig) -> std.Result<plan.ExecutablePlan, Issue> {
@@ -469,6 +519,15 @@ pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move con
 pub fn resolve_with_families(loaded: landofile.LoadScoped, move host: HostFacts, move config: PlanConfig,
     installed: Map<str, Family>, resolve: (PlannerContext, Family, ServiceDraft) -> std.Result<ServiceDraft, Issue>)
     -> std.Result<plan.ExecutablePlan, Issue> {
+    match resolve_app(loaded, move host, move config, installed, resolve) {
+        .Ok(admitted) => .Ok(admitted),
+        .Err(issue) => .Err(if issue.findings.is_empty() && issue.tag != "ConfigExpressionError" { unknown_types(loaded, installed) ?? issue } else { issue }),
+    }
+}
+
+fn resolve_app(loaded: landofile.LoadScoped, move host: HostFacts, move config: PlanConfig,
+    installed: Map<str, Family>, resolve: (PlannerContext, Family, ServiceDraft) -> std.Result<ServiceDraft, Issue>)
+    -> std.Result<plan.ExecutablePlan, Issue> {
     let resolved = identity_scoped(loaded)?
     let document = typed_document(loaded.entry_file, resolved)?
     validate_claims(resolved, document, installed)?
@@ -478,7 +537,7 @@ pub fn resolve_with_families(loaded: landofile.LoadScoped, move host: HostFacts,
     check_secrets(document)?
     resolved = with_env_files(ctx, resolved)?
     resolved = settle_service_settings(ctx, resolved, document, loaded.pending, order, { partial =>
-        resolve_services(ctx, partial, installed, resolve)
+        resolve_seeds(ctx, partial, installed, resolve)
     })?
     document = typed_document(loaded.entry_file, resolved)?
     validate_claims(resolved, document, installed)?
@@ -487,7 +546,7 @@ pub fn resolve_with_families(loaded: landofile.LoadScoped, move host: HostFacts,
         .Ok(value) => value,
         .Err(issue) => return .Err(issue),
     }
-    let drafts = resolve_services(ctx, document, installed, resolve)?
+    let drafts = resolve_services(ctx, document, order, installed, resolve)?
     for draft in drafts { if definition(raw_field(resolved, "services"), draft.name) is .Some(service) { check_settings_are_read(draft, service, installed)? } }
     apply_dotenv_plans(mut drafts, ctx.app_root, ctx.source)?
     let scope = app_scope(resolved, ctx.slug)

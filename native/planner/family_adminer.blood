@@ -75,7 +75,7 @@ fn apply_adminer_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std
         if target.mount is .Some(mount) { if !mounts.contains(mount) { mounts.push(mount) } }
     }
     if servers.is_empty() {
-        return .Err(validation_issue(["services"], "Adminer found no browsable database in this app.",
+        return .Err(feature_issue("service-lando.adminer.wire", "Adminer found no browsable database in this app.",
             "Add a postgres, mysql, or mariadb service, or declare sqlite.path on an app service."))
     }
     let encoded = json_object(servers).encode()

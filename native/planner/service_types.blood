@@ -47,3 +47,40 @@ pub fn match_type(reference: str) -> Option<TypeMatch> {
     }
     .Some(TypeMatch { family, facts, pinned_image })
 }
+
+// The one answer to a type, or a version of a type, that nothing provides.
+pub fn type_finding(name: str, reference: str, installed: Map<str, Family>) -> Option<ServiceFinding> {
+    let known = catalog_type_ids()
+    for id in installed.keys_view() { if !known.contains(id) { known.push(id.clone()) } }
+    if known.contains(reference) { return .None }
+    let path: Vec<str> = ["services", name.clone(), "type"]
+    let colon = reference.rfind(":") ?? 0
+    let versioned = colon > 0 && colon + 1 < reference.len()
+    let base = if versioned { reference[..colon].clone() } else { reference.clone() }
+    let first = reference.find(":") ?? 0
+    if known.contains(base) {
+        let versions = published_versions(base, known)
+        let version = reference[colon + 1..].clone()
+        if versions.contains(version) { return .None }
+        if !versions.is_empty() {
+            return .Some(ServiceFinding { path, message: "Service $name requests unsupported version $version of service type $base. Supported versions: ${std.text.join(versions, ", ")}." })
+        }
+    } else if first > 0 && known.contains(reference[..first]) {
+        return .Some(ServiceFinding { path: ["services", name.clone()], message: "Service type $base is not registered.",
+            suggestion: "Install a plugin that contributes service type $base, or correct the type: field in the Landofile." })
+    }
+    let siblings = if first > 0 { known.filter { id => id.starts_with(reference[..first + 1]) } } else { [] }
+    let label = if siblings.is_empty() { "Registered service types" } else { "Supported alternatives" }
+    let offered = if siblings.is_empty() { known } else { siblings }
+    offered.sort()
+    .Some(ServiceFinding { path, message: "Unsupported service type $reference for service $name. $label: ${std.text.join(offered, ", ")}." })
+}
+
+fn published_versions(id: str, known: Vec<str>) -> Vec<str> {
+    let versions = match catalog_type(id) {
+        .Some(facts) => if facts.versioned { [entry.0.clone() for entry in facts.artifacts] } else { [] },
+        .None => [other[id.len() + 1..].clone() for other in known if other.starts_with("$id:")],
+    }
+    versions.sort()
+    versions
+}

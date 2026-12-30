@@ -29,7 +29,7 @@ priv fn list_failure(doc: config.Document, id: u64, name: str, content: str) -> 
     let path: Vec<str> = ["services", name.clone(), "environment"]
     if entry.text.starts_with("=") {
         return .Some(LintFinding {
-            path, mark, first_item: true, reason: "environment.empty-name",
+            path, mark: .Some(mark), first_item: true, reason: "environment.empty-name",
             message: "Environment names cannot be empty.",
             suggestion: "Choose a name and write KEY=value.",
         })
@@ -37,7 +37,7 @@ priv fn list_failure(doc: config.Document, id: u64, name: str, content: str) -> 
     let key = entry.text
     if !public_example(key) { return .None }
     .Some(LintFinding {
-        path, mark, first_item: true, reason: "environment.bare-entry",
+        path, mark: .Some(mark), first_item: true, reason: "environment.bare-entry",
         message: "Lando does not pass host variables through by name. Use KEY=value or the map form.",
         suggestion: "Write \"$key={{ env.$key }}\" to read the host value, or supply a literal value after =.",
     })
@@ -57,7 +57,7 @@ priv fn map_failure(doc: config.Document, id: u64, name: str, task: bool) -> Opt
     }
     if key.ends_with("=") && public_example(key[0..key.len()-1].clone()) && inert_literal(value) {
         return .Some(LintFinding {
-            path, mark, reason: "environment.equals-in-name",
+            path, mark: .Some(mark), reason: "environment.equals-in-name",
             message: "Environment names cannot contain \"=\": the container reads everything before the first = as the name.",
             suggestion: "Rename the key without =. A value may contain =, as in KEY: a=b.",
         })
@@ -65,14 +65,14 @@ priv fn map_failure(doc: config.Document, id: u64, name: str, task: bool) -> Opt
     if task || group.keys.len() != 1 { return .None }
     if key == "__proto__" && inert_literal(value) {
         return .Some(LintFinding {
-            path, mark, reason: "environment.reserved-name",
+            path, mark: .Some(mark), reason: "environment.reserved-name",
             message: "The key \"__proto__\" is reserved and cannot be used in an environment map. Choose another name.",
             suggestion: "Choose a name and write KEY: value.",
         })
     }
     if !public_example(key) || value.kind != .Null { return .None }
     .Some(LintFinding {
-        path, mark, reason: "environment.null-value",
+        path, mark: .Some(mark), reason: "environment.null-value",
         message: "For environment key \"$key\", supply a concrete value; use an empty string for an empty value.",
         suggestion: "Write $key: \"\" for a literal empty value. Use {{ env.$key }} to read the host value.",
     })
@@ -142,5 +142,5 @@ fn environment_lint(inv: Invocation, mut doc: config.Document, root: u64, app: s
         let issue = report.issues[i]
         if issue.tag != "LandofileValidationError" || issue.path != validation_path(findings[i]) { return unsupported(inv) }
     }
-    lint_result(inv, app, file, .Validation(move findings))
+    lint_result(inv, app, file, .Validation { stop: if findings[0].first_item { .Entry } else { .Fragment }, findings })
 }

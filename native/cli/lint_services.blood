@@ -1,0 +1,116 @@
+namespace lando
+
+// What is wrong with whole services: a value that cannot be read, a type nothing
+// provides, a setting its type refuses. Anything outside this closed set stays
+// with the other lints.
+
+// Neither a secret by name nor text that may hold one.
+priv fn plain_setting(doc: config.Document, id: u64, key: str) -> bool {
+    let node = doc.nodes[id]
+    match key {
+        "type" => node.kind == .String,
+        "port" => node.kind == .Number,
+        "from" | "framework" | "webroot" => lint_command(node),
+        "command" => node.kind == .Array && !(node.children.any { word => !lint_command(doc.nodes[word]) }),
+        "environment" => {
+            if node.kind != .Object { return false }
+            for i in 0..node.keys.len() {
+                let value = doc.nodes[node.children[i]]
+                if !view_atom(node.keys[i]) || value.kind != .String { return false }
+                if !value.text.contains("{{") && !value.text.contains("$${") && !inert_literal(value) { return false }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+priv fn plain_service(doc: config.Document, service: u64) -> bool {
+    if doc.nodes[service].kind != .Object { return false }
+    for i in 0..doc.nodes[service].keys.len() {
+        if !plain_setting(doc, doc.nodes[service].children[i], doc.nodes[service].keys[i]) { return false }
+    }
+    true
+}
+
+// The services of an app this lint can answer for.
+priv fn plain_app(doc: config.Document, root: u64, app: str) -> Option<u64> {
+    if !lint_app_name(app) { return .None }
+    for key in doc.nodes[root].keys { if !(key is "name" | "services" | "tooling") { return .None } }
+    let group = doc.get(root, "services")?
+    let services = doc.nodes[group]
+    if services.kind != .Object || services.keys.is_empty() || services.keys.len() > 16 { return .None }
+    for node in doc.nodes { if !node.directive.is_empty() { return .None } }
+    for i in 0..services.keys.len() {
+        let name = services.keys[i]
+        if !static_slug(name) || !view_atom(name) || !std.text.is_ascii_alpha(name.byte(0)) || name.starts_with("lando") ||
+            !plain_service(doc, services.children[i]) { return .None }
+    }
+    if doc.get(root, "tooling") is .Some(tools) && !lint_tooling(doc, tools, services.keys) { return .None }
+    .Some(group)
+}
+
+// The key the Landofile wrote for the finding, or for its nearest parent.
+priv fn finding_of(doc: config.Document, root: u64, issue: landofile.Issue, rule: str, move scopes: Vec<str>) -> LintFinding {
+    let finding = LintFinding { path: planner.path_words(issue.path), rule: rule.clone(), scopes, reason: issue.rule.clone(),
+        message: issue.message.clone(), suggestion: issue.suggestion.clone(), mark: .None }
+    if issue.rule == "landofile.service" || issue.rule.is_empty() { finding.reason = "" }
+    if issue.file.is_empty() { return finding }
+    let at = root
+    let authored = planner.path_words(issue.authored_path)
+    for key in authored { at = doc.get(at, key) ?? break }
+    finding.mark = doc.authored_key(at)
+    finding.authored = .Some(authored)
+    finding
+}
+
+// A PHP release past its last day of support earns a warning, which this lint does not give.
+priv fn retired_php(topology: plan.AppPlanBase, today: str) -> bool {
+    for service in topology.services.values() {
+        if !service.r#type.starts_with("php:") { continue }
+        let support = service.extensions.lookup("@lando/php-security-support") ?? continue
+        if support.get_view(service.r#type[4..]) is .Some(.Str(last)) && today > last { return true }
+    }
+    false
+}
+
+/// None for an app this lint cannot answer for.
+fn service_lint(doc: config.Document, root: u64, app: str, paths: state.Paths, folder: str) -> Option<LintOutcome>
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
+    let group = plain_app(doc, root, app)?
+    let services = doc.nodes[group]
+    let report = landofile.inspect_without_environment(folder)
+    match report.outcome {
+        .Blocked { .. } => .None,
+        .Invalid { issues } => {
+            let findings: Vec<LintFinding> = []
+            for issue in issues {
+                if issue.tag == "ConfigExpressionError" { return .None }
+                let detail = issue.expression_validation()?
+                findings.push(finding_of(doc, root, detail, if detail.rule.is_empty() { "landofile.validation" } else { "landofile.load" }, ["fragment", "effective"]))
+            }
+            for i in 0..services.keys.len() {
+                let name = services.keys[i]
+                if findings.any({ finding => finding.path[1] == name }) { continue }
+                let kind = lint_field(doc, services.children[i], "type")
+                if kind.is_empty() { return .None }
+                if planner.type_finding(name, kind, Map.new<str, planner.Family>()) is .Some(found) {
+                    let path = [landofile.PathPart.Key(key.clone()) for key in found.path]
+                    findings.push(finding_of(doc, root, landofile.Issue { path: path.clone(), authored_path: path, file: folder.clone(), message: found.message, suggestion: found.suggestion }, "landofile.service", ["effective"]))
+                } else if !lint_service(doc, services.children[i], app) { return .None }
+            }
+            .Some(.Validation { findings, stop: .Entry })
+        },
+        .Ready(project) => match ops.inspect_plan(paths, project) {
+            .Unsupported => .None,
+            .Planned(topology) => {
+                for service in services.children { if doc.nodes[service].keys != ["type"] { return .None } }
+                if retired_php(topology, std.time.format_rfc3339(std.sys.Clock.wall())[..10].clone()) { .None } else { .Some(.Clean) }
+            },
+            .Refused { issues, by_service } => .Some(.Validation {
+                findings: issues.map { issue => finding_of(doc, root, issue, if issue.rule.is_empty() { "landofile.validation" } else { issue.rule }, ["effective"]) },
+                stop: if by_service { .Resolve } else { .Plan },
+            }),
+        },
+    }
+}

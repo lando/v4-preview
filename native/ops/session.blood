@@ -124,22 +124,26 @@ pub fn plan_failure(command: str, document: landofile.LoadScoped, issue: planner
     if issue.tag == "Unsupported" {
         return .NotPorted { command: command.clone(), feature: "The Landofile setting ${std.text.join(issue.path, ".")}" }
     }
-    if issue.tag == "UnknownServiceType" {
-        let path = issue.path.map { key => landofile.PathPart.Key(key.clone()) }
-        let detail = landofile.Issue { rule: "landofile.service", path: path.clone(), authored_path: path.clone(),
-            message: issue.message.clone(), file: document.entry_file.clone() }
-        for entry in document.origins.entries {
-            if entry.path.len() == path.len() && landofile.path_starts_with(entry.path, path) {
-                detail.file = entry.value.file.clone()
-                detail.layer = entry.value.layer
-                detail.authored_path = entry.value.authored_path.clone()
-                break
-            }
-        }
-        return .Landofile { tag: "LandofileValidationError", message: "Landofile has invalid values (1 issue).",
-            remediation: "Fix each listed value.", file: document.entry_file.clone(), validation: [detail] }
+    if !issue.findings.is_empty() {
+        let origins = planner.authored_origins(document.origins)
+        return .Landofile { tag: issue.tag.clone(), message: issue.message.clone(), remediation: issue.remediation.clone(), file: document.entry_file.clone(),
+            validation: issue.findings.map { finding => located_finding(document, origins, finding, issue.feature.is_none()) }, feature: issue.feature.clone() }
     }
     .Plan { message: issue.message.clone(), remediation: issue.remediation.clone() }
+}
+
+// One finding of the planner at the place the Landofile wrote it, or nearest to it.
+fn located_finding(document: landofile.LoadScoped, origins: planner.AuthoredOrigins, finding: planner.ServiceFinding, of_service: bool) -> landofile.Issue {
+    let detail = landofile.Issue { path: finding.path.map { key => landofile.PathPart.Key(key.clone()) }, message: finding.message.clone(), suggestion: finding.suggestion.clone() }
+    if !of_service { return detail }
+    detail.rule = "landofile.service"
+    detail.file = document.entry_file.clone()
+    if origins.nearest(detail.path) is .Some(origin) {
+        detail.file = origin.file.clone()
+        detail.layer = origin.layer
+        detail.authored_path = origin.authored_path.clone()
+    }
+    detail
 }
 
 fn blocked_landofile(command: str, root: str, gaps: Vec<landofile.Gap>) -> Failure {
@@ -162,22 +166,23 @@ fn blocked_landofile(command: str, root: str, gaps: Vec<landofile.Gap>) -> Failu
     .NotPorted { command: command.clone(), feature }
 }
 
-fn invalid_landofile(root: str, issues: Vec<landofile.Issue>, validation: Vec<landofile.Issue>) -> Failure {
+/// Why a Landofile that was read is not valid.
+pub fn invalid_landofile(root: str, issues: Vec<landofile.Issue>, validation: Vec<landofile.Issue>) -> Failure {
     if issues.is_empty() {
         return .Landofile {
             tag: "LandofileValidationError", message: "The Landofile at $root is not valid.",
             remediation: "Fix the Landofile, then retry.", file: "",
         }
     }
-    let issue = issues[0]
-    let expressions: Vec<landofile.Issue> = []
-    for item in issues { if item.expression_validation() is .Some(detail) { expressions.push(detail) } }
-    if !expressions.is_empty() {
-        let message = if issue.tag == "LandofileParseError" { issue.message.clone() }
-            else { "${landofile.format_path(issue.path)}: ${issue.message}" }
-        return .Landofile { tag: "LandofileValidationError", message,
-            remediation: issue.suggestion.clone(), file: issue.file.clone(), validation: expressions }
+    let problems: Vec<Failure> = []
+    for item in issues {
+        let .Some(detail) = item.expression_validation() else { continue }
+        let message = if item.tag == "LandofileParseError" { item.message.clone() } else { "${landofile.format_path(item.path)}: ${item.message}" }
+        problems.push(.Landofile { tag: "LandofileValidationError", message, remediation: item.suggestion.clone(), file: item.file.clone(), validation: [detail] })
     }
+    if problems.len() == 1 { return problems[0].clone() }
+    if !problems.is_empty() { return .LandofileLoad { file: issues[0].file.clone(), problems } }
+    let issue = issues[0]
     .Landofile {
         tag: if issue.tag.is_empty() { "LandofileValidationError" } else { issue.tag.clone() },
         message: issue.message.clone(),

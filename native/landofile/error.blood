@@ -20,6 +20,8 @@ pub struct Error {
     pub column: u64 = 0,
     pub expression: str = "",
     pub transaction: Option<Transaction> = .None,
+    /// Why the reference refuses a value, where it names a reason.
+    pub rule: str = "",
 }
 
 pub fn Error.from_config(err: config.Diagnostic) -> Error {

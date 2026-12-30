@@ -2,12 +2,8 @@ namespace planner
 
 const TOMCAT_DEFAULT_MAJOR: str = "11"
 
-fn tomcat_major_of(reference: str) -> Option<str> {
-    if reference == "tomcat" { return .Some(TOMCAT_DEFAULT_MAJOR.clone()) }
-    if !reference.starts_with("tomcat:") { return .None }
-    let major = reference["tomcat:".len()..reference.len()].clone()
-    if tomcat_versions().contains(major.clone()) { return .Some(major) }
-    .None
+fn tomcat_major_of(reference: str) -> str {
+    if reference == "tomcat" { TOMCAT_DEFAULT_MAJOR.clone() } else { reference["tomcat:".len()..].clone() }
 }
 
 fn tomcat_owns_image_config(config: ServiceConfig, major: str) -> bool {
@@ -19,7 +15,7 @@ fn tomcat_owns_image_config(config: ServiceConfig, major: str) -> bool {
 }
 
 fn apply_tomcat_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
-    let .Some(major) = tomcat_major_of(service_reference(draft.config.clone())) else { return }
+    let major = tomcat_major_of(service_reference(draft.config))
     let .Some(port) = draft.planned_port else { return }
     let owns = tomcat_owns_image_config(draft.config.clone(), major.clone())
     let server_path = tomcat_server_xml_path()
@@ -49,15 +45,7 @@ fn apply_tomcat_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
 
 fn tomcat_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
-    let .Some(major) = tomcat_major_of(reference.clone()) else {
-        let path = Vec.new<str>()
-        path.push("services"); path.push(draft.name.clone()); path.push("type")
-        return .Err(Issue {
-            tag: "Unsupported", path,
-            message: "Unsupported service type ${reference}.",
-            remediation: "Use a supported Tomcat service type: tomcat, tomcat:9, tomcat:10 or tomcat:11.",
-        })
-    }
+    let major = tomcat_major_of(reference)
     let raw_port = draft.config.port ?? tomcat_default_port()
     let port = match require_port(draft.name.clone(), raw_port.to_i64()) {
         .Ok(value) => value,

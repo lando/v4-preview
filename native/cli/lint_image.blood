@@ -5,7 +5,7 @@ namespace lando
 priv fn rename_issue(path: Vec<str>, mark: config.Mark, canonical: str) -> LintFinding {
     let old = path[path.len()-1]
     LintFinding {
-        path: path.clone(), mark, reason: "key.renamed",
+        path: path.clone(), mark: .Some(mark), reason: "key.renamed",
         message: "\"$old\" was renamed to \"$canonical\".",
         suggestion: "Rename $old to $canonical.",
     }
@@ -38,7 +38,7 @@ priv fn image_finding(doc: config.Document, service: u64, name: str) -> Option<L
     path.push("build")
     if node.keys.is_empty() {
         return .Some(LintFinding {
-            path, mark, reason: "build.empty",
+            path, mark: .Some(mark), reason: "build.empty",
             message: "Landofile service \"build\" is empty. Provide Compose image-build keys or Lando build-script keys.",
             suggestion: "Add an image-build key such as context. Only remove build or use build scripts alone if type or image defines the service.",
         })
@@ -48,7 +48,7 @@ priv fn image_finding(doc: config.Document, service: u64, name: str) -> Option<L
         let .Some(inline) = doc.get(build, "dockerfile_inline") else { return .None }
         if !lint_command(doc.nodes[inline]) { return .None }
         return .Some(LintFinding {
-            path, mark, reason: "build.dockerfile-conflict",
+            path, mark: .Some(mark), reason: "build.dockerfile-conflict",
             message: "Landofile service \"build\" sets both \"dockerfile\" and \"dockerfile_inline\". Keep exactly one.",
             suggestion: "Keep exactly one of dockerfile and dockerfile_inline.",
         })
@@ -60,7 +60,7 @@ priv fn image_finding(doc: config.Document, service: u64, name: str) -> Option<L
     path.push(key.clone())
     if key == "dockerfileInline" { return .Some(rename_issue(path, field, "dockerfile_inline")) }
     .Some(LintFinding {
-        path, mark: field, reason: "build.unsupported-key",
+        path, mark: .Some(field), reason: "build.unsupported-key",
         message: "Unsupported Compose build key \"$key\". Use a listed build key; spell an inline Dockerfile as \"dockerfile_inline\".",
         suggestion: "Remove the unsupported build key.",
     })
@@ -100,5 +100,5 @@ fn lint_image(inv: Invocation, mut doc: config.Document, root: u64, app: str, pa
     if finding.reason == "key.renamed" || finding.reason == "build.unsupported-key" {
         if issue.message != "Expected no excess property" { return unsupported(inv) }
     } else if issue.message != finding.message { return unsupported(inv) }
-    lint_result(inv, app, path, .Validation([move finding]))
+    lint_result(inv, app, path, .Validation { findings: [move finding], stop: .Fragment })
 }

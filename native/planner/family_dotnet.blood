@@ -4,16 +4,12 @@ const DOTNET_DEFAULT_VERSION: str = "10.0"
 const DOTNET_NUGET_STORE: str = "lando-cache-nuget"
 const DOTNET_NUGET_TARGET: str = "/root/.nuget/packages"
 
-fn dotnet_version_of(reference: str) -> Option<str> {
-    if reference == "dotnet" { return .Some(DOTNET_DEFAULT_VERSION.clone()) }
-    if !reference.starts_with("dotnet:") { return .None }
-    let version = reference["dotnet:".len()..reference.len()].clone()
-    if dotnet_versions().contains(version.clone()) { return .Some(version) }
-    .None
+fn dotnet_version_of(reference: str) -> str {
+    if reference == "dotnet" { DOTNET_DEFAULT_VERSION.clone() } else { reference["dotnet:".len()..].clone() }
 }
 
 fn apply_dotnet_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
-    let .Some(version) = dotnet_version_of(service_reference(draft.config.clone())) else { return }
+    let version = dotnet_version_of(service_reference(draft.config))
     let .Some(port) = draft.planned_port else { return }
     let stock = dotnet_artifact(version)
     let image = match draft.config.image.clone() { .Some(value) => value, .None => stock }
@@ -37,15 +33,6 @@ fn apply_dotnet_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
 
 fn dotnet_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
-    let .Some(version) = dotnet_version_of(reference.clone()) else {
-        let path = Vec.new<str>()
-        path.push("services"); path.push(draft.name.clone()); path.push("type")
-        return .Err(Issue {
-            tag: "Unsupported", path,
-            message: "Unsupported service type ${reference}.",
-            remediation: "Use a supported .NET service type: dotnet, dotnet:8.0, dotnet:9.0, dotnet:10.0 or dotnet:11.0.",
-        })
-    }
     let raw_port = draft.config.port ?? dotnet_default_port()
     let port = match require_port(draft.name.clone(), raw_port.to_i64()) {
         .Ok(value) => value,

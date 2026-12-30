@@ -122,7 +122,7 @@ fn apply_minio_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
 fn minio_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
     let name = draft.name.clone()
-    let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
+    let reference_type = data_type_of(reference)
     let port = draft.config.port ?? MINIO_DEFAULT_API_PORT
     let console = draft.config.console_port ?? MINIO_DEFAULT_CONSOLE_PORT
     match assert_port_reservation(name.clone(), port, "MinIO",

@@ -270,6 +270,19 @@ pub fn validation_issue(path: Vec<str>, message: str, remediation: str) -> Issue
     Issue { tag: "LandofileValidationError", path: path.clone(), message: message.clone(), remediation: remediation.clone() }
 }
 
+const FIX_EACH: str = "Fix each listed value."
+
+// Everything wrong with the app's services, as one refusal.
+fn findings_issue(findings: Vec<ServiceFinding>) -> Issue {
+    let issue = validation_issue(findings[0].path, "Landofile has invalid values (${findings.len()} issue${if findings.len() == 1 { "" } else { "s" }}).", FIX_EACH)
+    issue.findings = findings.clone()
+    issue
+}
+
+fn finding_of(issue: Issue) -> ServiceFinding {
+    ServiceFinding { path: issue.path.clone(), message: issue.message.clone(), suggestion: if issue.remediation == FIX_EACH { "" } else { issue.remediation.clone() } }
+}
+
 pub fn unsupported_issue(key: str, remediation: str) -> Issue {
     Issue {
         tag: "Unsupported", path: [key.clone()],

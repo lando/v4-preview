@@ -67,16 +67,6 @@ fn apply_desktop_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
 }
 
 fn desktop_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
-    let reference = service_reference(draft.config.clone())
-    if reference != "desktop" {
-        let path = Vec.new<str>()
-        path.push("services"); path.push(draft.name.clone()); path.push("type")
-        return .Err(Issue {
-            tag: "Unsupported", path,
-            message: "Unsupported service type ${reference}.",
-            remediation: "Use the desktop service type.",
-        })
-    }
     let raw_port = draft.config.port ?? desktop_default_port()
     let port = match require_port(draft.name.clone(), raw_port.to_i64()) {
         .Ok(value) => value,

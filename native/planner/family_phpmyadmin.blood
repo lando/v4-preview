@@ -57,7 +57,7 @@ fn missing_credential(draft: ServiceDraft, member: str) -> Issue {
 
 fn wire_phpmyadmin(mut draft: ServiceDraft, siblings: Vec<ServiceDraft>) -> std.Result<(), Issue> {
     if phpmyadmin_hosts(draft.config) is .None && siblings.is_empty() {
-        return .Err(validation_issue(["services", draft.name.clone()], "phpMyAdmin found no mysql or mariadb service and no hosts: setting.",
+        return .Err(feature_issue("service-lando.phpmyadmin.wire", "App feature service-lando.phpmyadmin.wire found no mysql/mariadb siblings and no hosts: override",
             "Add a mysql or mariadb service, or author hosts: on the phpmyadmin service."))
     }
     let hosts = phpmyadmin_hosts(draft.config) ?? siblings.map { sibling => sibling.name.clone() }

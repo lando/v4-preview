@@ -15,8 +15,13 @@ fn validation_summary(issues: Vec<Issue>) -> (str, str) {
 
 pub fn Issue.expression_validation(issue: Issue) -> Option<Issue> {
     if issue.path.is_empty() { return .None }
-    if issue.tag != "ConfigExpressionError" &&
-        !(issue.tag == "LandofileParseError" && format_path(issue.path) != "lando") { return .None }
+    let unread = match issue.tag {
+        "ConfigExpressionError" => true,
+        "LandofileValidationError" => !issue.expression.is_empty() || issue.rule == "unsupported-expression",
+        "LandofileParseError" => format_path(issue.path) != "lando",
+        _ => false,
+    }
+    if !unread { return .None }
     let detail = issue.clone()
     detail.line = 0
     detail.column = 0

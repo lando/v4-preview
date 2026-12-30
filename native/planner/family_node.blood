@@ -171,15 +171,15 @@ fn node_tooling_tasks(service: str, manager: str) -> Vec<ToolingTaskSpec> {
     } }
 }
 
+// `type: node` takes its version from the project, which this planner does not do yet.
+fn uninferred_node(ctx: PlannerContext, draft: ServiceDraft) -> Issue {
+    if ctx.files.contains(".nvmrc") || ctx.files.contains("package.json") { return unsupported_setting(["services", draft.name.clone(), "type"]) }
+    validation_issue(["services", draft.name.clone()], "Node inference found neither .nvmrc nor package.json.", "Add .nvmrc or package.json engines.node, then retry.")
+}
+
 fn node_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
-    let .Some(version) = node_selected_version(reference.clone()) else {
-        return .Err(Issue {
-            tag: "Unsupported", path: ["services", draft.name.clone(), "type"],
-            message: "Unsupported Node service type ${reference}.".clone(),
-            remediation: "Use a supported Node service type: node:22, node:24, node:26 or node:lts.",
-        })
-    }
+    let .Some(version) = node_selected_version(reference) else { return .Err(uninferred_node(ctx, draft)) }
     draft.plan_type = reference.clone()
     draft.service_type_id = reference.clone()
     draft.base = "lando"

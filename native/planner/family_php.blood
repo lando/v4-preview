@@ -536,17 +536,7 @@ fn php_add_tooling(config: ServiceConfig, draft: ServiceDraft, version: str, via
 
 fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(config.clone())
-    if !reference.starts_with("php:") {
-        return .Err(php_issue(draft.name.clone(), ["type"],
-            "Unsupported service type ${reference} for service ${draft.name}. Supported alternatives: ${php_versions_text()}.".clone(),
-            "Fix each listed value."))
-    }
     let version = reference["php:".len()..reference.len()].clone()
-    if !php_version_supported(version.clone()) {
-        return .Err(php_issue(draft.name.clone(), ["type"],
-            "Unsupported service type ${reference} for service ${draft.name}. Supported alternatives: ${php_versions_text()}.".clone(),
-            "Fix each listed value."))
-    }
     let framework = match config.framework.clone() { .Some(value) => value.clone(), .None => "none" }
     if framework != "none" && framework != "wordpress" && framework != "symfony" {
         return .Err(php_issue(draft.name.clone(), ["framework"],

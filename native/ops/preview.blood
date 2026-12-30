@@ -198,7 +198,8 @@ fn observe_overlays(base: plan.AppPlan, config: router.OverlayConfig) -> overlay
 fn AppSession.unread_versions(session: AppSession, names: Vec<str>, unsettled: Vec<str>, volumes: Option<Vec<str>>) -> Vec<str> {
     names.filter { name =>
         let service = session.desired.services.lookup(name) ?? return false
-        if service.data_version.is_none() { return false }
+        let .Some(contract) = service.data_version else { return false }
+        if !(contract.series is .Some(series) && series.image_version.is_some()) { return false }
         let stored = mounted_stores(service)
         let exists = match volumes { .Some(found) => stored.any({ store => found.contains(store) }), .None => true }
         let vouched = session.applied is .Some(record) && record.services.contains(name)

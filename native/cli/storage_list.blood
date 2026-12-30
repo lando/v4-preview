@@ -112,6 +112,7 @@ priv fn unapplied_storage(id: str, inv: Invocation, paths: state.Paths) -> Resul
     let loaded = landofile.inspect_without_environment(root)
     let .Ready(scoped) = loaded.outcome else {
         let .Some(issue) = loaded.issues.get_view(0) else { return .Err(not_implemented(id, inv)) }
+        if unread_values(id, inv, root, loaded.issues) is .Some(response) { return .Err(response) }
         return .Err(if loaded.validation_issues.is_empty() { app_load_failure(id, inv, root, as_load_error(issue)) }
             else { report_landofile_issues(id, inv, issue, loaded.validation_issues) })
     }
@@ -122,7 +123,7 @@ priv fn unapplied_storage(id: str, inv: Invocation, paths: state.Paths) -> Resul
     let .Ok(.None) = state.read_app_data_identity(paths, owner) else { return .Err(not_implemented(id, inv)) }
     let config = ops.plan_config(paths, root, host, document)
     let topology = planner.plan_app(scoped, host, config) catch {
-        issue => return .Err(if issue.tag == "UnknownServiceType" { ops_failure(id, ops.plan_failure(id, scoped, issue), "", inv) }
+        issue => return .Err(if !issue.findings.is_empty() { ops_failure(id, ops.plan_failure(id, scoped, issue), "", inv) }
             else { not_implemented(id, inv) }),
     }
     if topology.provider != "lando" { return .Err(not_implemented(id, inv)) }

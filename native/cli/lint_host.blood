@@ -14,10 +14,7 @@ fn dir_has_content(path: str) -> bool needs { std.sys.Fs } {
 }
 
 fn has_installed_plugins(data_root: str, system_root: str) -> bool needs { std.sys.Fs } {
-    if dir_has_content("$data_root/plugins") { return true }
-    if dir_has_content("$data_root/plugin-state") { return true }
-    if dir_has_content("$system_root/plugins") { return true }
-    false
+    dir_has_content("$data_root/plugins") || dir_has_content("$system_root/plugins")
 }
 
 fn lint_paths() -> Option<state.Paths> needs { std.sys.Env, std.sys.Fs } {
@@ -42,8 +39,7 @@ fn lint_paths() -> Option<state.Paths> needs { std.sys.Env, std.sys.Fs } {
         .None => {},
     }
     let .Ok(roots) = sources.resolve_roots(required) else { return .None }
-    // Installed plugin discovery is not part of this lint adapter. Refuse only
-    // when plugin state could change the result instead of refusing any root shape.
+    // An installed plugin can add service types, which this lint does not read.
     if has_installed_plugins(roots.user_data_root.clone(), roots.system_plugin_root.clone()) { return .None }
     .Some(state.paths_for(roots, host))
 }

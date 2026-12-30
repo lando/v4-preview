@@ -345,7 +345,7 @@ fn mysql_feature_apply(ctx: PlannerContext, mut draft: ServiceDraft) {
 fn mysql_family_resolve_common(ctx: PlannerContext, mut draft: ServiceDraft, family: str, feature_id: str, feature_apply: fn(PlannerContext, mut ServiceDraft) -> ()) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
     let name = draft.name.clone()
-    let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
+    let reference_type = data_type_of(reference)
     let port = draft.config.port ?? 3306
     match assert_port_variable(name.clone(), draft.config.environment.clone(), "MYSQL_TCP_PORT", port,
         if family == "mariadb" { "MariaDB" } else { "MySQL" },

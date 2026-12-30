@@ -392,9 +392,8 @@ fn failure_with_cleanup(id: str, error: ops.Failure, cleanup: Option<ops.Failure
         for failure in failures { body.push("\n${std.text.join(failure.services, ", ")}: ${failure.message} ${failure.remediation}") }
     }
     let fields = error.fields()
-    let issues: Option<Vec<std.json.Value>> = if error is .Landofile { validation, .. } && !validation.is_empty() {
-        .Some(validation.map { issue => issue.validation_json() })
-    } else { .None }
+    let found = error.issues()
+    let issues: Option<Vec<std.json.Value>> = if found.is_empty() { .None } else { .Some(found) }
     let wanted: Vec<trust.ApprovalItem> = match error { .HostApproval { refusal, .. } => refusal.items.clone(), _ => [] }
     if is_machine(inv) {
         if !wanted.is_empty() { fields.push(("items", approval_items(wanted))) }
@@ -419,7 +418,9 @@ fn failure_with_cleanup(id: str, error: ops.Failure, cleanup: Option<ops.Failure
             },
             .Object { .. } => if field.0 == "cause" {
                 extra.push(ui.Detail { key: "cause", value: json_text(.Some(field.1.clone()), "_tag") })
-                extra.push(ui.Detail { key: "kind", value: json_text(.Some(field.1.clone()), "kind") })
+                for key in ["kind", "feature"] {
+                    if field.1.get_view(key) is .Some(.Str(value)) { extra.push(ui.Detail { key: key.clone(), value: value.clone() }) }
+                }
             },
             .List(items) => {
                 let names = Vec.new<str>()
@@ -430,6 +431,9 @@ fn failure_with_cleanup(id: str, error: ops.Failure, cleanup: Option<ops.Failure
             },
             _ => {},
         }
+    }
+    if error is .LandofileLoad { problems, .. } {
+        extra.push(ui.Detail { key: "failures", value: std.text.join([load_problem_text(problem) for problem in problems], "\n") })
     }
     extra = in_report_order(extra)
     if error is .HostApproval { refusal, declined } && !declined {
@@ -476,8 +480,16 @@ fn approval_items(items: Vec<trust.ApprovalItem>) -> std.json.Value {
 }
 
 /// The reference's report names these first, in this order.
+fn load_problem_text(problem: ops.Failure) -> str {
+    let lines = [problem.message()].to_vec()
+    for field in problem.fields() { if field.0 == "file" { lines.push("  at ${field.1.as_str() ?? ""}") } }
+    if ui.issue_block(ui.StructuredDetails { issues: .Some(problem.issues()) }) is .Some(block) { lines.push("  ${block.replace("\n", "\n  ")}") }
+    lines.push("  ↳ ${problem.remediation()}")
+    std.text.join(lines, "\n")
+}
+
 fn in_report_order(details: Vec<ui.Detail>) -> Vec<ui.Detail> {
-    let first = ["providerId", "cause", "kind", "operation", "service", "flag", "exitCode", "storeId"].to_vec()
+    let first = ["providerId", "cause", "kind", "feature", "operation", "service", "flag", "exitCode", "storeId"].to_vec()
     let out = Vec.new<ui.Detail>()
     for key in first { for detail in details { if detail.key == key { out.push(detail.clone()) } } }
     for detail in details { if !first.contains(detail.key) { out.push(detail.clone()) } }

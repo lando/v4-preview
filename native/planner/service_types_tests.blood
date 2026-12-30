@@ -1,0 +1,27 @@
+namespace planner
+
+fn type_refusal(reference: str) -> str {
+    type_finding("web", reference, Map.new<str, Family>()).map({ move finding => finding.message }) ?? ""
+}
+
+test "a published type is accepted with or without a version" {
+    for reference in ["nginx", "node", "node:22", "php:8.3", "postgres:17", "static:nginx"] {
+        assert type_refusal(reference) == ""
+    }
+}
+
+test "a version of a family that has none is refused like an unknown type" {
+    for reference in ["nginx:1.27", "alpine:3.20", "nope", "Nginx", ":8"] {
+        assert type_refusal(reference).starts_with("Unsupported service type $reference for service web. Registered service types: ")
+    }
+}
+
+test "an unpublished version is answered with the published ones" {
+    assert type_refusal("node:3") == "Unsupported service type node:3 for service web. Supported alternatives: node:22, node:24, node:26, node:lts."
+    assert type_refusal("mariadb:9") == "Service web requests unsupported version 9 of service type mariadb. Supported versions: 10.11, 11.4, 11.8."
+}
+
+test "the refusal names the type of the service" {
+    let .Some(finding) = type_finding("web", "nope", Map.new<str, Family>()) else { assert false; return }
+    assert finding.path == ["services", "web", "type"]
+}

@@ -10,10 +10,6 @@ fn refuse(issue: Option<Issue>) -> std.Result<(), Issue> {
 // mounts the app.
 fn resolve_tool(mut draft: ServiceDraft, default_port: u64) -> std.Result<plan.Port, Issue> {
     let reference = service_reference(draft.config)
-    if catalog_type(reference) is .None {
-        return .Err(validation_issue(["services", draft.name.clone(), "type"],
-            "Service ${draft.name} requests an unsupported version of its service type: ${reference}.", "Choose a version the service type publishes."))
-    }
     let port = require_port(draft.name, (draft.config.port ?? default_port).to_i64())?
     draft.plan_type = reference[0..reference.find(":") ?? reference.len()].clone()
     draft.service_type_id = reference

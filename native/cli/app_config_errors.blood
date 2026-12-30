@@ -90,7 +90,7 @@ priv fn app_validation_issue(id: str, inv: Invocation, err: landofile.Error) -> 
             }), 1)
         }
     }
-    let shell = err.remediation.starts_with("Write {{ env.")
+    let shell = err.rule == "unsupported-expression"
     let issue = std.json.object()
     let path = std.buf.new<std.json.Value>()
     for part in landofile.Issue.from_error(err).path {
@@ -155,7 +155,14 @@ priv fn schedule_issue(err: landofile.Error) -> Option<std.json.Value> needs { s
 fn as_load_error(issue: landofile.Issue) -> landofile.Error {
     landofile.Error { tag: issue.tag.clone(), message: issue.message.clone(),
         remediation: issue.suggestion.clone(), file: issue.file.clone(), path: landofile.format_path(issue.path),
-        layer: landofile.layer_name(issue.layer), line: issue.line, column: issue.column }
+        layer: landofile.layer_name(issue.layer), line: issue.line, column: issue.column, rule: issue.rule.clone() }
+}
+
+/// The answer for values of a Landofile that hold an expression nothing can read, or for several bad ones.
+fn unread_values(id: str, inv: Invocation, root: str, issues: Vec<landofile.Issue>) -> Option<support.Response> needs { std.sys.Fs, std.sys.Env } {
+    let failure = ops.invalid_landofile(root, issues, [])
+    let unread = issues.any { issue => issue.tag != "ConfigExpressionError" && issue.expression_validation().is_some() }
+    if failure is .LandofileLoad { .. } || unread { .Some(ops_failure(id, failure, "", inv)) } else { .None }
 }
 
 fn report_landofile_issues(id: str, inv: Invocation, summary: landofile.Issue, issues: Vec<landofile.Issue>) -> support.Response

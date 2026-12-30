@@ -137,8 +137,8 @@ fn app_config_read(id: str, inv: Invocation) -> support.Response
     let folder = std.path.file_name(root) ?? root.clone()
     if source != "resolved" {
         let layers = try { landofile.authored_namespace(root, source == "merged")? } catch {
-            landofile.Error { tag, message, remediation, path, file, layer, line, column, expression, transaction } =>
-                return app_load_failure(id, inv, root, landofile.Error { tag, message, remediation, path, file, layer, line, column, expression, transaction }),
+            landofile.Error { tag, message, remediation, path, file, layer, line, column, expression, transaction, rule } =>
+                return app_load_failure(id, inv, root, landofile.Error { tag, message, remediation, path, file, layer, line, column, expression, transaction, rule }),
             std.sys.IoError { .. } => return not_implemented(id, inv),
         }
         if source == "raw" { return raw_app_config(id, inv, req, layers) }
@@ -153,6 +153,7 @@ fn app_config_read(id: str, inv: Invocation) -> support.Response
         .Ready(scoped) => resolved_app_config(id, inv, req, paths, scoped, report.authored_sources),
         .Invalid { issues } => {
             let .Some(summary) = issues.get_view(0) else { return not_implemented(id, inv) }
+            if unread_values(id, inv, root, issues) is .Some(response) { return response }
             if !report.validation_issues.is_empty() { return report_landofile_issues(id, inv, summary, report.validation_issues) }
             app_load_failure(id, inv, root, as_load_error(summary))
         },

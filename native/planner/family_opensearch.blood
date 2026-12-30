@@ -47,7 +47,7 @@ fn apply_opensearch_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
 fn opensearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
     let name = draft.name.clone()
-    let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
+    let reference_type = data_type_of(reference)
     let port = draft.config.port ?? OPENSEARCH_DEFAULT_PORT
     let transport = match opensearch_transport_port(name.clone(), draft.config.environment.clone(), OPENSEARCH_DEFAULT_TRANSPORT) {
         .Ok(value) => value, .Err(issue) => return .Err(issue),

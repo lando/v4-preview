@@ -320,7 +320,7 @@ pub fn render_landofile(file: str, content: str, env: Scope) -> str fails { Erro
             "Use template: lando or template: none.")
     }
     let chunks = try { parse_chunks(blanked)? } catch {
-        Error { tag, message, remediation, path, file: err_file, layer, line, column, expression, transaction } =>
+        Error { tag, message, remediation, path, file: err_file, layer, line, column, expression, transaction, rule } =>
             fail Error {
                 tag: "LandofileParseError",
                 message: message.clone(),
@@ -334,7 +334,7 @@ pub fn render_landofile(file: str, content: str, env: Scope) -> str fails { Erro
             },
     }
     try { render_chunks(chunks, env, file)? } catch {
-        Error { tag, message, remediation, path, file: err_file, layer, line, column, expression, transaction } =>
+        Error { tag, message, remediation, path, file: err_file, layer, line, column, expression, transaction, rule } =>
             fail Error {
                 tag: if tag == "LandofileParseError" { tag.clone() } else { "LandofileParseError" },
                 message: message.clone(),

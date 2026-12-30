@@ -168,8 +168,9 @@ def main():
             raise SystemExit(f"changed include completed stale tooling: {code} {out!r} {err!r}")
         (app / ".lando.local.yml").write_text("services:\n  web: {type: 'unported-service:1'}\n")
         code, out, err = run(binary, ["app:cache:refresh", "--format=json"], cwd, env)
-        if code != 2 or err or b"unported-service" not in out:
-            raise SystemExit(f"planner refusal did not name the service: {code} {out!r} {err!r}")
+        error = json.loads(out)["error"]
+        if code != 1 or err or error["_tag"] != "LandofileValidationError" or error["issues"][0]["path"] != ["services", "web", "type"]:
+            raise SystemExit(f"an unknown service type was not a validation error: {code} {out!r} {err!r}")
         code, out, err = complete(binary, cwd, env, ["1", "lando", "ver"])
         if code or err or not out.startswith(b"lando-completion 1 none\nversion\t"):
             raise SystemExit(f"planner refusal disturbed static completion: {code} {out!r} {err!r}")

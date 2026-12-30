@@ -25,15 +25,12 @@ EXAMPLES = [
 ]
 REFUSED = [
     {".lando.yml": APP + 'services:\n  site: {type: compose, image: nginx:stable, ports: ["8080:65536"]}\n'},
-    {".lando.yml": APP + "services:\n  ui: {type: adminer}\n"},
-    {".lando.yml": APP + "services:\n  ui: {type: adminer}\n  a: {type: postgres}\n  b: {type: postgres}\n"},
     {".lando.yml": WEB + "    environment: {TOKEN: synthetic-never-print-375}\n"},
     {".lando.yml": WEB, ".lando.local.yml": APP},
     {".lando.yml": WEB, ".lando.ts": "throw new Error('never')"},
     {".lando.yml": WEB, ".env": "TOKEN=synthetic-never-print-375"},
     {".lando.yml": WEB + "tooling:\n  start: {service: web, cmd: echo shadowed}\n"},
     {".lando.yml": WEB + "tooling:\n  other: {service: nowhere, cmd: echo wrong}\n"},
-    {".lando.yml": WEB.replace("node:22", "unknown")},
     {".lando.yml": APP + "primary: absent\n"},
     {".lando.yml": "name: sample-api-key\n"},
     {".lando.yml": "name: sample-key-other\n"},
