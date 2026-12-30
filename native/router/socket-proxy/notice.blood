@@ -92,7 +92,7 @@ test "the port helper's units say which install they belong to" {
     let mine = "$unit# lando-data-root: \"/home/me/lando\"\n"
     let rule = "// lando-proxy-socket-helper\n// lando-data-root: \"/home/me/lando\"\n"
     assert owner_of(.Absent, .Absent, .Absent) is .Nobody
-    assert owner_of(.Regular(mine.clone()), .Regular(mine.clone()), .Regular(rule.clone())) is .Ours && owner_of(.Regular(mine.clone()), .Absent, .Unreadable) is .Ours
+    assert owner_of(.Regular(mine.clone()), .Regular(mine.clone()), .Regular(rule)) is .Ours && owner_of(.Regular(mine.clone()), .Absent, .Unreadable) is .Ours
     assert owner_of(.Regular(unit.clone()), .Regular(unit.clone()), .Unreadable) is .Unstamped
     assert owner_of(.Regular("[Unit]\n"), .Absent, .Absent) is .Unmarked
     assert owner_of(.Regular(mine.clone()), .Regular(unit.clone()), .Absent) is .Conflicting && owner_of(.Regular(mine.clone()), .Regular("[Unit]\n"), .Absent) is .Conflicting
