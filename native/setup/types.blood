@@ -21,6 +21,7 @@ pub enum Failure {
     CertificateAuthority { message: str, remediation: str }
     ShellProfile { message: str, remediation: str }
     RouterChange(socket_proxy.Failure)
+    TrustChange { stale: bool, message: str }
 }
 
 pub fn Failure.tag(failure: Failure) -> str {
@@ -41,6 +42,7 @@ pub fn Failure.tag(failure: Failure) -> str {
         .RouterChange(.Changed) => "HostChangeStaleError"
         .RouterChange(.InstallFailed) => "HostChangeFailedError"
         .RouterChange(_) => "RouterSetupError"
+        .TrustChange { stale, .. } => if stale { "HostChangeStaleError" } else { "HostChangeFailedError" }
     }
 }
 
@@ -55,6 +57,7 @@ pub fn Failure.message(failure: Failure) -> str {
         .ShutdownBusy { containers } => "The managed runtime was left running: ${std.text.join(containers, ", ")}.",
         .UnportedSetup { features } => "Native setup does not implement ${std.text.join(features, ", ")}. Nothing was changed.",
         .RouterChange(error) => error.message(),
+        .TrustChange { message, .. } => message.clone(),
     }
 }
 
@@ -70,6 +73,8 @@ pub fn Failure.remediation(failure: Failure) -> str {
         .UnportedSetup { .. } => "Use the reference CLI for these setup steps.",
         .RouterChange(.InstallFailed) => "Review the helper with `lando doctor`, then rerun `lando setup`. Lando keeps its fallback ports.",
         .RouterChange(_) => "Rerun `lando setup` so Lando can plan it again.",
+        .TrustChange { stale, .. } => if stale { "Rerun `lando setup` so Lando can plan it again." }
+            else { "Check the CA and trust store, then rerun `lando setup`, or use `--skip-install-ca`." },
     }
 }
 
@@ -167,6 +172,7 @@ pub struct SetupPlan {
     priv paths: state.Paths
     priv skip_shell: bool
     priv skip_proxy: bool
+    priv skip_ca: bool
 }
 
 pub fn SetupPlan.paths(plan: SetupPlan) -> state.Paths { plan.paths.clone() }
@@ -223,6 +229,7 @@ pub fn ManagedTarget.for_host(paths: state.Paths, host: state.Host, external: bo
 
 pub struct ReadyRuntime {
     priv setup_launch: Option<provider_runtime.LaunchedManagedEngine> = .None
+    priv setup_ca: Option<EnsuredCa> = .None
     pub provider: str
     pub runtime_bundle_version: str
     pub runtime_bin_dir: str

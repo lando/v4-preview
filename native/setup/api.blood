@@ -40,9 +40,6 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
             "Use the reference CLI on this platform.",
         ))
     }
-    let features = Vec.new<str>()
-    if !options.skip_install_ca { features.push("system certificate trust installation") }
-    if !features.is_empty() { return .Err(.UnportedSetup { features }) }
     let arch = if options.arch.is_empty() { arch_name() } else { options.arch.clone() }
     let .Some(pin) = bundle_pin(arch.clone()) else {
         return .Err(bundle_checksum(
@@ -62,7 +59,7 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
         "one administrative step: enable a systemd user manager (loginctl enable-linger) before launch"
     }
     let skipped = Vec.new<str>()
-    skipped.push("certificate authority trust")
+    if options.skip_install_ca { skipped.push("certificate authority trust") }
     if options.skip_proxy { skipped.push("proxy") }
     if options.skip_shell_integration { skipped.push("shell integration") }
     let plan = SetupPlan {
@@ -81,6 +78,7 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
         paths: installation.clone(),
         skip_shell: options.skip_shell_integration,
         skip_proxy: options.skip_proxy,
+        skip_ca: options.skip_install_ca,
     }
     let final_plan = SetupPlan {
         provider: plan.provider.clone(),
@@ -98,6 +96,7 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
         paths: plan.paths.clone(),
         skip_shell: plan.skip_shell,
         skip_proxy: plan.skip_proxy,
+        skip_ca: plan.skip_ca,
     }
     .Ok(final_plan)
 }
@@ -208,14 +207,21 @@ fn record_setup(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
     write_readiness(plan.paths, .Applying)?
     let outcome: Result<ReadyRuntime, Failure> = match ensure_mkcert(plan.paths, plan.arch) {
         .Ok(_) => match ensure_local_ca() {
-            .Ok(_) => apply_locked(plan),
+            .Ok(ca) => match apply_locked(plan) {
+                .Ok(runtime) => {
+                    runtime.setup_ca = .Some(ca.clone())
+                    .Ok(runtime)
+                },
+                .Err(error) => .Err(error),
+            },
             .Err(error) => .Err(error),
         },
         .Err(error) => .Err(error),
     }
     match outcome {
         .Ok(runtime) => {
-            write_readiness(plan.paths, .Ready { runtime: runtime.clone(), skip_shell: plan.skip_shell, skip_proxy: plan.skip_proxy })?
+            write_readiness(plan.paths, .Ready { runtime: runtime.clone(), skip_shell: plan.skip_shell,
+                skip_proxy: plan.skip_proxy, skip_ca: plan.skip_ca })?
             .Ok(runtime)
         },
         .Err(error) => {

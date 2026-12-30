@@ -5,8 +5,11 @@ cd -- "$(dirname -- "$0")/.."
 
 home=$(mktemp -d /tmp/opencode/bl-setup.XXXXXXXX)
 caller=$PWD/dist/setupcaller
+mkdir "$home/no-elevation"
+printf '#!/bin/sh\nexit 1\n' >"$home/no-elevation/sudo"
+chmod 0700 "$home/no-elevation/sudo"
 run() {
-    env -i HOME="$home" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+    env -i HOME="$home" PATH="$home/no-elevation:/usr/bin:/bin:/usr/sbin:/sbin" \
         XDG_RUNTIME_DIR="/run/user/$(id -u)" LANDO_LOCK_TIMEOUT_MS=100 LANDO_TELEMETRY=0 "$@"
 }
 socket="$home/.local/share/lando/runtime/run/podman.sock"
@@ -27,20 +30,18 @@ cleanup() {
 }
 trap cleanup EXIT
 
-status=0
-answer=$(run "$PWD/dist/lando" setup --format=json) || status=$?
-[[ $status == 2 ]]
+answer=$(run "$PWD/dist/lando" setup --dry-run --no-interactive --format=json)
 python3 -c '
 import json, sys
 envelope = json.loads(sys.argv[1])
-assert envelope["command"] == "meta:setup" and not envelope["ok"]
-assert envelope["error"]["_tag"] == "NativeSetupUnsupportedError"
+assert envelope["command"] == "meta:setup" and envelope["ok"]
+assert envelope["result"]["dryRun"]
 ' "$answer"
 preview=$(run "$PWD/dist/lando" setup --dry-run --skip-install-ca --skip-proxy \
     --skip-shell-integration --provider=lando --format=json)
 python3 -c 'import json, sys; assert json.loads(sys.argv[1]) == json.load(sys.stdin)' \
     "$preview" < setup/fixtures/skipped-preview.json
-[[ -z $(find "$home" -mindepth 1 -print -quit) ]]
+[[ -z $(find "$home" -mindepth 1 -maxdepth 1 ! -name no-elevation -print -quit) ]]
 
 coproc HELD {
     exec env -i HOME="$home" PATH=/usr/bin:/bin LANDO_LOCK_TIMEOUT_MS=100 "$caller" hold-lock
@@ -62,9 +63,6 @@ printf 'Readiness without an installed runtime (exit %s): %s\n' "$status" "$answ
 [[ $status == 1 && $answer == ProviderUnavailableError\ * && ! -S $socket ]]
 
 if [[ ${1:-} == --live ]]; then
-    mkdir "$home/no-elevation"
-    printf '#!/bin/sh\nexit 1\n' >"$home/no-elevation/sudo"
-    chmod 0700 "$home/no-elevation/sudo"
     env -i HOME="$home" PATH="$home/no-elevation:/usr/bin:/bin:/usr/sbin:/sbin" \
         XDG_RUNTIME_DIR="/run/user/$(id -u)" LANDO_TELEMETRY=0 \
         "${2:?pass the reference lando executable}" setup --provider=lando \

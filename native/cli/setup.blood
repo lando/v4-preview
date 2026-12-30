@@ -70,6 +70,12 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
     let interaction = setup.RouterInteraction { yes: input.values("yes") == ["true"],
         terminal: input.values("no-interactive") != ["true"] &&
             std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2) }
+    let trust_offer: Option<setup.TrustOffer> = if options.skip_install_ca { .None } else {
+        match setup.plan_trust() {
+            .Ok(value) => value,
+            .Err(error) => return setup_failure(inv, error, 1),
+        }
+    }
     let offer: Option<setup.RouterOffer> = if options.skip_proxy { .None } else {
         let router = if sources.setting(["router"]) is .Known { value, .. } { value } else { state.Json.Null }
         match setup.plan_router(paths, router) {
@@ -78,14 +84,32 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
         }
     }
     if dry_run {
-        let (changes, summary, elevation) = if offer is .Some(helper) {
-            let credentials = setup.router_elevation(interaction)
-            ("[${setup.router_preview(helper, interaction)}]", setup.router_preview_text(helper, interaction, credentials), credentials.json())
-        } else { ("[]", "No host changes planned.", "{\"state\":\"not-needed\"}") }
+        let change_rows = Vec.new<str>()
+        let lines = Vec.new<str>()
+        if trust_offer is .Some(trust) {
+            change_rows.push(setup.trust_preview(trust, interaction))
+            lines.push(setup.trust_preview_text(trust, interaction))
+        }
+        if offer is .Some(helper) {
+            change_rows.push(setup.router_preview(helper, interaction))
+            lines.push(setup.router_preview_text(helper, interaction))
+        }
+        let changes = "[${std.text.join(change_rows, ",")}]"
+        let (summary, elevation) = if lines.is_empty() { ("No host changes planned.", "{\"state\":\"not-needed\"}") }
+        else {
+            let credentials = setup.host_elevation(interaction)
+            ("Host changes setup would make:\n${std.text.join(lines, "\n")}\n${credentials.text()}", credentials.json())
+        }
         let payload = "{\"dryRun\":true,\"providerId\":\"lando\",\"selectionSource\":${std.json.encode(source)},\"elevation\":$elevation,\"changes\":$changes,\"notices\":[\"The network trust probe was skipped.\"]}"
         let text = "lando setup --dry-run: provider lando ($source). Nothing was changed.\n$summary\nThe network trust probe was skipped."
         return setup_result(inv, text, payload, [])
     }
+    let trust_approval: Option<setup.ApprovedTrustOffer> = if trust_offer is .Some(trust) {
+        match setup.approve_trust(trust, interaction) {
+            .Ok(value) => value,
+            .Err(error) => return setup_failure(inv, error, 1),
+        }
+    } else { .None }
     let approved: Option<setup.ApprovedRouterOffer> = if offer is .Some(helper) {
         match setup.approve_router(helper, interaction) {
             .Ok(value) => value,
@@ -104,6 +128,12 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
         .Err(.UnportedSetup { features }) => return setup_failure(inv, .UnportedSetup { features: features.clone() }, 2),
         .Err(error) => return setup_failure(inv, error, 1),
     }
+    let trust_result: Option<bool> = if trust_approval is .Some(change) {
+        match setup.install_trust(change, runtime) {
+            .Ok(applied) => .Some(applied),
+            .Err(error) => return setup_failure(inv, error, 1),
+        }
+    } else { .None }
     if approved is .Some(change) {
         if setup.install_router(change, runtime, interaction.terminal) is .Err(error) {
             return setup_failure(inv, error, 1)
@@ -117,8 +147,10 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
         }
     }
     let install_dir = profile_bin_dir(paths)
-    let host_changes = setup.router_outcome(offer, approved)
-    let payload = "{\"dryRun\":false,\"providerId\":\"lando\",\"installDir\":${std.json.encode(install_dir)},\"fileSyncStatus\":\"satisfied\",\"caInheritConfigured\":false,\"hostChanges\":$host_changes}"
+    let host_changes = Vec.new<str>()
+    if setup.trust_outcome(trust_offer, trust_result) is .Some(row) { host_changes.push(row.clone()) }
+    if setup.router_outcome(offer, approved) is .Some(row) { host_changes.push(row.clone()) }
+    let payload = "{\"dryRun\":false,\"providerId\":\"lando\",\"installDir\":${std.json.encode(install_dir)},\"fileSyncStatus\":\"satisfied\",\"caInheritConfigured\":false,\"hostChanges\":[${std.text.join(host_changes, ",")}]}"
     let text = "setup complete: Lando runtime (lando)\nfile-sync: already satisfied (ordinary bind mounts)\nLANDO_INSTALL_DIR=${std.json.encode(install_dir)}"
     setup_result(inv, text, payload, warnings)
 }

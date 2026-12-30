@@ -33,7 +33,7 @@ pub fn RouterElevation.json(elevation: RouterElevation) -> str {
     }
 }
 
-fn RouterElevation.text(elevation: RouterElevation) -> str {
+pub fn RouterElevation.text(elevation: RouterElevation) -> str {
     match elevation {
         .Cached => "Administrator access: sudo already has your credentials.",
         .Required => "Administrator access: not available to this run. ${CREDENTIALS_REMEDIATION}",
@@ -123,9 +123,9 @@ pub fn router_preview(offer: RouterOffer, interaction: RouterInteraction) -> str
     std.json.encode(preview)
 }
 
-pub fn router_preview_text(offer: RouterOffer, interaction: RouterInteraction, elevation: RouterElevation) -> str {
+pub fn router_preview_text(offer: RouterOffer, interaction: RouterInteraction) -> str {
     let info = offer.proposal.details()
-    let text = "Host changes setup would make:\n"
+    let text = ""
     if offer.proposal.consent() is .InteractiveOnly { text.push("Approved separately:\n") }
     let note = match consent_status(offer, interaction) {
         "approved" => "approved",
@@ -137,7 +137,7 @@ pub fn router_preview_text(offer: RouterOffer, interaction: RouterInteraction, e
     let script = argv[2]
     let digest = sha256_hex(std.bytes.of_str(script))
     text.push("- ${info.summary} (recommended, $note)\n  ${info.reason}\n  $$ sudo /bin/sh -c <script, ${script.len()} bytes, sha256 ${digest[0..12]}…>\n")
-    text.push("  undo: `lando uninstall --purge` removes the helper's units and polkit rule.\n${elevation.text()}")
+    text.push("  undo: `lando uninstall --purge` removes the helper's units and polkit rule.")
     text
 }
 
@@ -156,7 +156,7 @@ fn sudo_ok(program: str, args: Vec<str>, timeout: u64) -> bool needs { std.sys.E
     run_capture(program, args, timeout) is .Some(output) && output.status is .Code { code: 0 }
 }
 
-pub fn router_elevation(interaction: RouterInteraction) -> RouterElevation
+pub fn host_elevation(interaction: RouterInteraction) -> RouterElevation
     needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let .Some(program) = sudo_path() else { return .Unavailable }
     if sudo_ok(program, ["-n", "-v"], 2_000_000_000) { .Cached }
@@ -164,16 +164,15 @@ pub fn router_elevation(interaction: RouterInteraction) -> RouterElevation
     else { .Required }
 }
 
-fn show_offer(offer: RouterOffer) -> bool needs { std.sys.Stdio } {
+fn offer_summary(offer: RouterOffer) -> str {
     let info = offer.proposal.details()
-    let text = "${info.summary}\n${info.reason}\nAccount: ${info.account}\nTargets: 127.0.0.1:80 -> 127.0.0.1:${info.http_target}, 127.0.0.1:443 -> 127.0.0.1:${info.https_target}\nFiles: ${std.text.join(info.paths, ", ")}\n"
-    (try std.sys.Stdio.write_err_bytes(std.bytes.of_str(text))).is_ok()
+    "${info.summary}\n${info.reason}\nAccount: ${info.account}\nTargets: 127.0.0.1:80 -> 127.0.0.1:${info.http_target}, 127.0.0.1:443 -> 127.0.0.1:${info.https_target}\nFiles: ${std.text.join(info.paths, ", ")}\n"
 }
 
-fn ask_offer(offer: RouterOffer) -> bool needs { std.sys.Stdio } {
-    if !show_offer(offer) || (try std.sys.Stdio.write_err_bytes(b"Apply this host change? [y/N] ")).is_err() {
-        return false
-    }
+fn approve_host_prompt(summary: str, yes: bool) -> bool needs { std.sys.Stdio } {
+    if (try std.sys.Stdio.write_err_bytes(std.bytes.of_str(summary))).is_err() { return false }
+    if yes { return true }
+    if (try std.sys.Stdio.write_err_bytes(b"Apply this host change? [y/N] ")).is_err() { return false }
     let input = std.bytes.Bytes.new()
     if (try std.sys.Stdio.read_in_max(mut input, 64)).is_err() { return false }
     let answer = (std.bytes.to_str(input) ?? "").trim().lower()
@@ -183,21 +182,27 @@ fn ask_offer(offer: RouterOffer) -> bool needs { std.sys.Stdio } {
 pub fn approve_router(offer: RouterOffer, interaction: RouterInteraction) -> Result<Option<ApprovedRouterOffer>, Failure>
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
     let decision: socket_proxy.Decision = match consent_status(offer, interaction) {
-        "approved" => if show_offer(offer) { .YesFlag } else { return .Err(.RouterChange(.NotApproved)) },
-        "ask" => if ask_offer(offer) { .Terminal } else { return .Ok(.None) },
+        "approved" => if approve_host_prompt(offer_summary(offer), true) { .YesFlag } else { return .Err(.RouterChange(.NotApproved)) },
+        "ask" => if approve_host_prompt(offer_summary(offer), false) { .Terminal } else { return .Ok(.None) },
         _ => return .Ok(.None),
     }
     let approved = socket_proxy.approve(offer.proposal, decision) ?? return .Err(.RouterChange(.NotApproved))
+    let sudo = require_sudo(interaction, "--skip-proxy")?
+    .Ok(.Some(ApprovedRouterOffer { offer: offer.clone(), approved, sudo }))
+}
+
+fn require_sudo(interaction: RouterInteraction, opt_out: str) -> Result<str, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let .Some(sudo) = sudo_path() else {
         return .Err(unavailable("Administrator access is unavailable: sudo is not installed.",
-            "Install sudo or run `lando setup --skip-proxy`."))
+            "Install sudo or run `lando setup $opt_out`."))
     }
     if !sudo_ok(sudo, ["-n", "-v"], 2_000_000_000) &&
         !(interaction.terminal && sudo_ok(sudo, ["-v"], 60_000_000_000)) {
-        return .Err(unavailable("Administrator access is required for the approved port helper.",
-            "Authorize sudo in a terminal or run `lando setup --skip-proxy`."))
+        return .Err(unavailable("Administrator access is required for the approved host change.",
+            "Authorize sudo in a terminal or run `lando setup $opt_out`."))
     }
-    .Ok(.Some(ApprovedRouterOffer { offer: offer.clone(), approved, sudo }))
+    .Ok(sudo)
 }
 
 layer SudoSocketRunner(program: str): socket_proxy.Runner needs { std.sys.Process, std.sys.Env } {
@@ -235,7 +240,7 @@ pub fn install_router(approval: ApprovedRouterOffer, runtime: ReadyRuntime, term
         return .Err(.RouterChange(.Changed))
     }
     let changed = RouterOffer { paths: offer.paths.clone(), request: offer.request.clone(), proposal }
-    if !ask_offer(changed) { return .Err(.RouterChange(.Changed)) }
+    if !approve_host_prompt(offer_summary(changed), false) { return .Err(.RouterChange(.Changed)) }
     let confirmed = socket_proxy.approve(changed.proposal, .Terminal) ?? return .Err(.RouterChange(.Changed))
     let applied = provide { socket_proxy.LinuxHost(offer.paths), SudoSocketRunner(approval.sudo) } {
         try socket_proxy.apply(confirmed)
@@ -243,8 +248,8 @@ pub fn install_router(approval: ApprovedRouterOffer, runtime: ReadyRuntime, term
     match applied { .Ok(_) => .Ok(()), .Err(error) => .Err(.RouterChange(error)) }
 }
 
-pub fn router_outcome(offer: Option<RouterOffer>, approval: Option<ApprovedRouterOffer>) -> str {
-    if offer.is_none() { return "[]" }
+pub fn router_outcome(offer: Option<RouterOffer>, approval: Option<ApprovedRouterOffer>) -> Option<str> {
+    if offer.is_none() { return .None }
     let outcome = if approval.is_some() { "applied" } else { "declined" }
-    "[{\"id\":\"${HELPER_ID}\",\"outcome\":\"$outcome\"}]"
+    .Some("{\"id\":\"${HELPER_ID}\",\"outcome\":\"$outcome\"}")
 }
