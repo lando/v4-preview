@@ -84,13 +84,32 @@ fn authored_provenance(task_name: str, task: std.json.Value, file: str) -> std.j
 fn contributed_task_value(task: ToolingTaskSpec, service: str) -> std.json.Value {
     let fields = Vec.new<(str, std.json.Value)>()
     fields.push(("service", json_str(service)))
-    if task.cmd.len() > 0 { fields.push(("cmd", json_str_array(task.cmd))) }
-    if task.cmds.len() > 0 { fields.push(("cmds", json_str_array(task.cmds))) }
-    fields.push(("description", json_str(task.description)))
+    match task.cmd_string {
+        .Some(text) => fields.push(("cmd", json_str(text))),
+        .None => if task.cmd.len() > 0 { fields.push(("cmd", json_str_array(task.cmd.clone()))) },
+    }
+    if task.cmds.len() > 0 { fields.push(("cmds", json_str_array(task.cmds.clone()))) }
+    if !task.description.is_empty() { fields.push(("description", json_str(task.description.clone()))) }
     if task.wrapper { fields.push(("wrapper", json_bool(true))) }
+    match task.user {
+        .Some(user) => fields.push(("user", json_str(user))),
+        .None => {},
+    }
     match task.when_stopped {
         .Some(value) => fields.push(("whenStopped", json_str(value))),
         .None => {},
+    }
+    match task.dir {
+        .Some(value) => fields.push(("dir", json_str(value))),
+        .None => {},
+    }
+    if task.env.len() > 0 {
+        let env = Vec.new<(str, std.json.Value)>()
+        for key in task.env.keys_view() {
+            let .Some(value) = task.env.lookup(key.clone()) else { continue }
+            env.push((key.clone(), env_value_to_json(value)))
+        }
+        fields.push(("env", json_object(env)))
     }
     json_object(fields)
 }
@@ -142,7 +161,7 @@ pub fn effective_tooling_value(ctx: PlannerContext, document: Document, drafts: 
                     let p = Vec.new<PathPart>()
                     p.push(PathPart { key: "services" })
                     p.push(PathPart { key: draft.name.clone() })
-                    p.push(PathPart { key: "type" })
+                    if draft.config.r#type is .Some(_) { p.push(PathPart { key: "type" }) }
                     p
                 })),
                 ("overrides", json_array([])),

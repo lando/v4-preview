@@ -3,6 +3,7 @@ namespace planner
 pub struct RouteInfo {
     pub hostname: str,
     pub indexes: Vec<u64>,
+    pub hostnames: Vec<str> = [],
 }
 
 struct ProjectResult {
@@ -131,8 +132,19 @@ fn resolve_home(ctx: PlannerContext, draft: ServiceDraft, project_user: Option<p
     let principal = pair.0.clone()
     let target = pair.1.clone()
     let store = home_store_name(ctx.data_slug.clone(), draft.name.clone(), .Some(principal.clone()))
+    let initialization: Option<plan.VolumeRootInitialization> = match project_user.clone() {
+        .Some(user) => .Some(.User { value: plan.VolumeRootInitializationUser {
+            user: .Some(user.name.clone()), mode: 493, mount_parents: .None,
+        } }),
+        .None => if identity.prepared_homes.contains(principal.clone()) {
+            .Some(.User { value: plan.VolumeRootInitializationUser {
+                user: .Some(principal.clone()), mode: 493, mount_parents: .None,
+            } })
+        } else { .None },
+    }
     let mount: plan.MountPlan = .Volume { value: plan.VolumeMountPlan {
-        store: store.clone(), target: target.clone(), read_only: false, origin: .Some(.Derived),
+        store: store.clone(), target: target.clone(), read_only: false,
+        initialization, origin: .Some(.Derived),
     } }
     HomeResult {
         home: .Persisted { value: plan.ServiceHomePlanPersisted {
@@ -225,6 +237,42 @@ fn build_step_value(step: BuildStepSpec) -> std.json.Value {
             ])))
         },
         .None => {},
+    }
+    match step.build_key_inputs {
+        .Some(inputs) => fields.push(("buildKeyInputs", json_map(inputs))),
+        .None => {},
+    }
+    if step.acquisitions.len() > 0 {
+        let items = Vec.new<std.json.Value>()
+        for acquisition in step.acquisitions.clone() {
+            match acquisition {
+                .File { value } => items.push(json_object([
+                    ("kind", json_str("file")),
+                    ("url", json_str(value.url)),
+                    ("sha256", json_str(value.sha256)),
+                    ("contextName", json_str(value.context_name)),
+                    ("path", json_str(value.path)),
+                    ("executable", json_bool(value.executable)),
+                ])),
+                .Npm { value } => items.push(json_object([
+                    ("kind", json_str("npm")),
+                    ("name", json_str(value.name)),
+                    ("version", json_str(value.version)),
+                    ("contextName", json_str(value.context_name)),
+                    ("destination", json_str(value.destination)),
+                ])),
+                .Git { value } => items.push(json_object([
+                    ("kind", json_str("git")),
+                    ("url", json_str(value.url)),
+                    ("contextName", json_str(value.context_name)),
+                    ("destination", json_str(value.destination)),
+                ])),
+            }
+        }
+        fields.push(("acquisitions", json_array(items)))
+    }
+    if step.depends_on.len() > 0 {
+        fields.push(("dependsOn", json_str_array(step.depends_on.clone())))
     }
     match step.user {
         .Some(user) => fields.push(("user", json_str(user))),
@@ -321,7 +369,8 @@ fn has_command_supervision(draft: ServiceDraft) -> bool {
 
 fn endpoint_plan(spec: EndpointSpec) -> plan.EndpointPlan {
     let scan: Option<plan.EndpointScan> = if spec.protocol == "http" || spec.protocol == "https" {
-        .Some(plan.EndpointScan { path: .Some("/"), ok_codes: .Some([]) })
+        let scan_path: str = match spec.scan_path.clone() { .Some(path) => path, .None => "/".clone() }
+        .Some(plan.EndpointScan { path: .Some(scan_path), ok_codes: .Some([]) })
     } else { .None }
     let protocol: plan.EndpointPlanInternalProtocol = if spec.protocol == "https" { .Https } else if spec.protocol == "http" { .Http } else if spec.protocol == "udp" { .Udp } else { .Tcp }
     .Internal { value: plan.EndpointPlanInternal {

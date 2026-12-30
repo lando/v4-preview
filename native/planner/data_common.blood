@@ -1,0 +1,965 @@
+namespace planner
+
+// Shared behavior for the database, cache, search and queue service families.
+
+pub const DATA_DEFAULT_PASSWORD: str = "lando"
+pub const DATA_MINIO_DEFAULT_PASSWORD: str = "landolando"
+pub const DATA_MSSQL_DEFAULT_PASSWORD: str = "Landolando1"
+
+pub struct DataType {
+    pub type_id: str,
+    pub version: Option<str>,
+    pub pinned_image: Option<str>,
+    pub default_image: Option<str>,
+}
+
+fn sorted_versions(versions: Vec<str>) -> str {
+    let list = versions.clone()
+    list.sort()
+    let out = ""
+    for i in 0..list.len() {
+        if i > 0 { out.push(", ") }
+        out.push(list[i].clone())
+    }
+    out
+}
+
+pub fn data_resolve_type(name: str, reference: str) -> std.Result<DataType, Issue> {
+    let path = Vec.new<str>()
+    path.push("services"); path.push(name.clone()); path.push("type")
+    let last_colon = reference.rfind(":") ?? 0u64
+    let type_id = reference.clone()
+    if !data_type_known(type_id.clone()) {
+        if last_colon == 0 {
+            return .Err(validation_issue(path,
+                "Unsupported service type ${reference} for service ${name}.",
+                "Choose a registered service type."))
+        }
+        type_id = reference[0..last_colon].clone()
+        if !data_type_known(type_id.clone()) {
+            return .Err(validation_issue(path,
+                "Unsupported service type ${reference} for service ${name}.",
+                "Choose a registered service type."))
+        }
+    }
+    let declared = data_type_versions(type_id.clone())
+    let version: Option<str> = .None
+    if last_colon > 0 && declared is .Some(_) {
+        version = .Some(reference[last_colon + 1..].clone())
+    }
+    let pinned: Option<str> = .None
+    if version is .Some(value) {
+        let .Some(versions) = declared.clone() else {
+            return .Err(validation_issue(path,
+                "Service ${name} requests version ${value} of service type ${type_id}, but that ServiceType does not publish any supported versions. Use the bare type ${type_id} or choose a ServiceType with shipped version metadata.",
+                "Use the bare type ${type_id} or choose a ServiceType with shipped version metadata."))
+        }
+        if !versions.contains(value.clone()) {
+            let supported = sorted_versions(versions)
+            return .Err(validation_issue(path,
+                "Service ${name} requests unsupported version ${value} of service type ${type_id}. Supported versions: ${supported}.",
+                "Choose a supported version: ${supported}."))
+        }
+        match data_type_artifact(type_id.clone(), value.clone()) {
+            .Some(artifact) => pinned = .Some(artifact),
+            .None => return .Err(validation_issue(path,
+                "Service type ${type_id} declares supported version ${value} but does not publish an artifact for supported version ${value}. Fix the ServiceType metadata before using this version.",
+                "Fix the ServiceType metadata before using this version.")),
+        }
+    }
+    let default_image: Option<str> = if pinned is .None { data_type_default_artifact(type_id.clone()) } else { .None }
+    .Ok(DataType { type_id, version, pinned_image: pinned, default_image })
+}
+
+pub fn data_artifact(reference: DataType, authored_image: Option<str>) -> Option<str> {
+    match authored_image {
+        .Some(image) => if image.is_empty() { reference.pinned_image.clone() } else { .Some(image.clone()) },
+        .None => match reference.pinned_image.clone() {
+            .Some(image) => .Some(image),
+            .None => reference.default_image.clone(),
+        },
+    }
+}
+
+// ===== Authoring validation =====
+
+fn is_core_env_key(key: str) -> bool {
+    core_service_env_keys().contains(key)
+}
+
+pub fn validate_data_environment(name: str, environment: Map<str, std.json.Value>) -> Option<Issue> {
+    let reserved = Vec.new<str>()
+    for key in environment.keys_view() {
+        if is_core_env_key(key.clone()) { reserved.push(key.clone()) }
+    }
+    if reserved.len() == 0 { return .None }
+    let joined = ""
+    for i in 0..reserved.len() {
+        if i > 0 { joined.push(", ") }
+        joined.push(reserved[i].clone())
+    }
+    let path = Vec.new<str>()
+    path.push("services"); path.push(name.clone()); path.push("environment"); path.push(reserved[0].clone())
+    .Some(validation_issue(path,
+        "User environment cannot override reserved LANDO_* keys: ${joined}.",
+        "Remove these environment keys; plugins use LANDO_PLUGIN_<NAME>_* instead."))
+}
+
+pub fn env_key_issue(name: str, key: str, message: str, suggestion: str) -> Issue {
+    let path = Vec.new<str>()
+    path.push("services"); path.push(name.clone()); path.push("environment"); path.push(key.clone())
+    validation_issue(path, message, suggestion)
+}
+
+fn parse_port_text(raw: Option<std.json.Value>) -> Option<u64> {
+    match raw {
+        .Some(.Str { value }) => {
+            if value.is_empty() { return .None }
+            for i in 0..value.len() {
+                let c = value.byte(i)
+                if c < 48 || c > 57 { return .None }
+            }
+            let port = std.text.parse_u64(value.clone()) ?? 0u64
+            if port < 1 || port > 65535 { return .None }
+            .Some(port)
+        },
+        _ => .None,
+    }
+}
+
+pub fn assert_port_variable(name: str, environment: Map<str, std.json.Value>, key: str, planned: u64, daemon: str, reserved: Vec<(u64, str)>) -> Option<Issue> {
+    let .Some(raw) = environment.lookup(key.clone()) else { return .None }
+    match raw {
+        .Str { value } => match parse_port_text(.Some(.Str { value: value.clone() })) {
+            .Some(port) => {
+                if port == planned { return .None }
+                for entry in reserved.clone() {
+                    if entry.0 == port {
+                        return .Some(env_key_issue(name.clone(), key.clone(),
+                            "${key} is ${value}, which ${daemon} reserves for its ${entry.1}.",
+                            "Remove it and set port: to another TCP port number; Lando sets ${key} from port:."))
+                    }
+                }
+                .Some(env_key_issue(name.clone(), key.clone(),
+                    "${key} is ${value}, but the service listens on ${planned}.",
+                    "Set port: ${value} instead; Lando sets ${key} from port:."))
+            },
+            .None => .Some(env_key_issue(name.clone(), key.clone(),
+                "${key} is \"${value}\", which is not a TCP port number.",
+                "Remove it and set port: instead; Lando sets ${key} from port:.")),
+        },
+        _ => .Some(env_key_issue(name.clone(), key.clone(),
+            "${key} requires a literal TCP port number.",
+            "Remove it and set port: instead; Lando sets ${key} from port:.")),
+    }
+}
+
+pub fn assert_port_reservation(name: str, planned: u64, daemon: str, reserved: Vec<(u64, str)>) -> Option<Issue> {
+    for entry in reserved {
+        if entry.0 == planned {
+            let path = Vec.new<str>()
+            path.push("services"); path.push(name.clone()); path.push("port")
+            return .Some(validation_issue(path,
+                "${daemon} listens on port ${planned}, which ${daemon} reserves for its ${entry.1}.",
+                "Set port: to another TCP port number."))
+        }
+    }
+    .None
+}
+
+fn parse_wildcard_bind(raw: std.json.Value) -> Option<(str, u64)> {
+    let .Str { value } = raw else { return .None }
+    let rest = if value.starts_with("0.0.0.0:") { value["0.0.0.0:".len()..].clone() }
+        else if value.starts_with("[::]:") { value["[::]:".len()..].clone() }
+        else if value.starts_with(":") { value[1..].clone() }
+        else { return .None }
+    let port = parse_port_text(.Some(.Str { value: rest })) ?? 0u64
+    if port < 1 || port > 65535 { return .None }
+    .Some((value.clone(), port))
+}
+
+pub fn assert_bind_variable(name: str, environment: Map<str, std.json.Value>, key: str, planned: u64) -> Option<Issue> {
+    let .Some(raw) = environment.lookup(key.clone()) else { return .None }
+    match parse_wildcard_bind(raw.clone()) {
+        .Some(pair) => {
+            if pair.1 == planned { return .None }
+            .Some(env_key_issue(name.clone(), key.clone(),
+                "${key} binds port ${pair.1}, but the service listens on ${planned}.",
+                "Set port: ${pair.1} instead; Lando sets ${key} from port:."))
+        },
+        .None => {
+            let shown = match raw {
+                .Str { value } => "\"${value}\"",
+                _ => "this value",
+            }
+            .Some(env_key_issue(name.clone(), key.clone(),
+                "${key} requires literal text with a wildcard bind address and a TCP port from 1 to 65535.",
+                "Remove it and set port: ${planned} instead."))
+        },
+    }
+}
+
+// ===== Credentials =====
+
+fn credential_descriptor(raw: std.json.Value) -> Option<str> {
+    match raw {
+        .Str { value } => .Some("s:${value}"),
+        .Object { .. } => {
+            let tag = object_str(raw.clone(), "_tag") ?? ""
+            if tag == "SecretRef" {
+                let .Some(reference) = object_str(raw.clone(), "reference") else { return .None }
+                return .Some("ref:${reference}")
+            }
+            if tag == "BoundText" {
+                let .Some(.List { items }) = object_field(raw.clone(), "parts") else { return .None }
+                let out = "text:"
+                for item in items.view_of() {
+                    match item {
+                        .Str { value } => {
+                            out.push("s"); out.push("${value.len()}"); out.push(":"); out.push(value.clone())
+                        },
+                        .Object { .. } => {
+                            let reference = object_str(item.clone(), "reference") ?? ""
+                            let encoding = object_str(item.clone(), "encoding") ?? "raw"
+                            out.push("r"); out.push("${reference}"); out.push("/"); out.push(encoding)
+                        },
+                        _ => return .None,
+                    }
+                }
+                return .Some(out)
+            }
+            if tag == "RouteText" {
+                let .Some(.List { items }) = object_field(raw.clone(), "parts") else { return .None }
+                let out = "route:"
+                for item in items.view_of() {
+                    match item {
+                        .Str { value } => { out.push("s:"); out.push(value.clone()) },
+                        .Object { .. } => {
+                            out.push("p:"); out.push(object_str(item.clone(), "service") ?? "")
+                            out.push("/"); out.push(object_str(item.clone(), "member") ?? "")
+                            out.push("/"); out.push(object_str(item.clone(), "encoding") ?? "")
+                        },
+                        _ => return .None,
+                    }
+                }
+                return .Some(out)
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+pub fn credential_values_agree(left: std.json.Value, right: std.json.Value) -> bool {
+    match credential_descriptor(left) {
+        .Some(a) => match credential_descriptor(right) {
+            .Some(b) => a == b,
+            .None => false,
+        },
+        .None => false,
+    }
+}
+
+pub fn default_database_name(family: str, data_name: str) -> str {
+    let lower = std.text.ascii_lower_str(data_name.clone())
+    let reserved = Vec.new<str>()
+    if family == "postgres" { reserved.push("template0"); reserved.push("template1") }
+    else if family == "mysql" || family == "mariadb" {
+        reserved.push("mysql"); reserved.push("information_schema"); reserved.push("performance_schema"); reserved.push("sys")
+    } else if family == "mongodb" { reserved.push("admin"); reserved.push("config"); reserved.push("local") }
+    else if family == "mssql" { reserved.push("master"); reserved.push("model"); reserved.push("msdb"); reserved.push("tempdb") }
+    if reserved.contains(lower) { return "${data_name}_db" }
+    data_name.clone()
+}
+
+fn family_env_keys(family: str, field: str) -> Vec<str> {
+    if family == "mysql" {
+        if field == "user" { return ["MYSQL_USER".clone()] }
+        if field == "password" { return ["MYSQL_PASSWORD".clone()] }
+        if field == "database" { return ["MYSQL_DATABASE".clone()] }
+        if field == "rootPassword" { return ["MYSQL_ROOT_PASSWORD".clone()] }
+        return []
+    }
+    if family == "mariadb" {
+        if field == "user" { return ["MYSQL_USER".clone(), "MARIADB_USER".clone()] }
+        if field == "password" { return ["MYSQL_PASSWORD".clone(), "MARIADB_PASSWORD".clone()] }
+        if field == "database" { return ["MYSQL_DATABASE".clone(), "MARIADB_DATABASE".clone()] }
+        if field == "rootPassword" { return ["MYSQL_ROOT_PASSWORD".clone(), "MARIADB_ROOT_PASSWORD".clone()] }
+        return []
+    }
+    if family == "postgres" {
+        if field == "user" { return ["POSTGRES_USER".clone()] }
+        if field == "password" { return ["POSTGRES_PASSWORD".clone()] }
+        if field == "database" { return ["POSTGRES_DB".clone()] }
+        return []
+    }
+    if family == "mongodb" {
+        if field == "user" { return ["MONGO_INITDB_ROOT_USERNAME".clone()] }
+        if field == "password" { return ["MONGO_INITDB_ROOT_PASSWORD".clone()] }
+        if field == "database" { return ["MONGO_INITDB_DATABASE".clone()] }
+        return []
+    }
+    if family == "mssql" {
+        if field == "rootPassword" { return ["SA_PASSWORD".clone(), "MSSQL_SA_PASSWORD".clone()] }
+        return []
+    }
+    []
+}
+
+fn resolve_creds_fact(name: str, family: str, field: str, authored: Option<std.json.Value>, environment: Map<str, std.json.Value>) -> std.Result<Option<std.json.Value>, Issue> {
+    let selected = authored.clone()
+    let selected_path = "creds.${field}".clone()
+    for key in family_env_keys(family.clone(), field.clone()) {
+        let .Some(value) = environment.lookup(key.clone()) else { continue }
+        match selected.clone() {
+            .Some(existing) => {
+                if !credential_values_agree(existing, value.clone()) {
+                    return .Err(env_key_issue(name, key.clone(),
+                        "${selected_path} conflicts with environment.${key}.",
+                        "Make both credential descriptors agree or remove one source."))
+                }
+            },
+            .None => {},
+        }
+        selected = .Some(value.clone())
+        selected_path = "environment.${key}".clone()
+    }
+    .Ok(selected.clone())
+}
+
+fn creds_literal(name: str, family: str, field: str, authored: Option<std.json.Value>, environment: Map<str, std.json.Value>) -> std.Result<Option<str>, Issue> {
+    match resolve_creds_fact(name.clone(), family, field.clone(), authored, environment) {
+        .Ok(.Some(raw)) => match raw {
+            .Str { value } => .Ok(.Some(value.clone())),
+            _ => {
+                let path = Vec.new<str>()
+                path.push("services"); path.push(name.clone()); path.push("creds"); path.push(field.clone())
+                .Err(validation_issue(path,
+                    "creds.${field} and its native environment aliases must be literal text.", ""))
+            },
+        },
+        .Ok(.None) => .Ok(.None),
+        .Err(issue) => .Err(issue),
+    }
+}
+
+fn literal_env_value(text: str) -> plan.EnvironmentValue {
+    .String { value: text.clone() }
+}
+
+fn creds_password_value(name: str, raw: std.json.Value) -> std.Result<plan.EnvironmentValue, Issue> {
+    match json_env_value(raw) {
+        .Some(value) => .Ok(value),
+        .None => {
+            let path = Vec.new<str>()
+            path.push("services"); path.push(name.clone()); path.push("creds"); path.push("password")
+            .Err(Issue {
+                tag: "Unsupported", path,
+                message: "Unsupported credential descriptor.".clone(),
+                remediation: "Use a literal or a secret reference.".clone(),
+            })
+        },
+    }
+}
+
+fn creds_member_path(name: str, member: str) -> Vec<str> {
+    let path = Vec.new<str>()
+    path.push("services"); path.push(name.clone()); path.push("creds"); path.push(member.clone())
+    path
+}
+
+fn unused_creds_issue(name: str, family: str, config: ServiceConfig) -> Option<Issue> {
+    let .Some(authored) = config.creds else { return .None }
+    if (family == "postgres" || family == "mongodb") && authored.root_password is .Some(_) {
+        let message = if family == "postgres" {
+            "PostgreSQL has no separate root account; creds.password is the superuser password.".clone()
+        } else {
+            "MongoDB has no separate root account; creds.user and creds.password are the root account.".clone()
+        }
+        let suggestion = if family == "postgres" {
+            "Remove creds.rootPassword and set the superuser password with creds.password.".clone()
+        } else {
+            "Remove creds.rootPassword and set the root account with creds.user and creds.password.".clone()
+        }
+        return .Some(validation_issue(creds_member_path(name, "rootPassword"), message, suggestion))
+    }
+    .None
+}
+
+pub struct DataCreds {
+    pub creds: plan.ServiceCreds,
+}
+
+pub fn resolve_database_creds(
+    name: str,
+    family: str,
+    config: ServiceConfig,
+    data_name: str,
+    default_user: str,
+    default_password: str,
+    default_root: Option<str>,
+) -> std.Result<DataCreds, Issue> {
+    match unused_creds_issue(name.clone(), family.clone(), config.clone()) {
+        .Some(issue) => return .Err(issue),
+        .None => {},
+    }
+    let creds_config = config.creds.clone() ?? CredsConfig {}
+    let environment = config.environment.clone()
+    if family == "mssql" {
+        let user = match creds_literal(name.clone(), family.clone(), "user".clone(), creds_config.user.clone(), environment.clone()) {
+            .Ok(value) => value, .Err(issue) => return .Err(issue),
+        }
+        if user is .Some(value) {
+            if value != "sa" {
+                let path = Vec.new<str>()
+                path.push("services"); path.push(name.clone()); path.push("creds"); path.push("user")
+                return .Err(validation_issue(path,
+                    "creds.user conflicts with the SQL Server image administrator identity sa.",
+                    "Set creds.user to sa or remove it; the image does not create another login."))
+            }
+        }
+        let authored_root = match resolve_creds_fact(name.clone(), family.clone(), "rootPassword".clone(), creds_config.root_password.clone(), environment.clone()) {
+            .Ok(value) => value, .Err(issue) => return .Err(issue),
+        }
+        let authored_password = match resolve_creds_fact(name.clone(), family.clone(), "password".clone(), creds_config.password.clone(), environment.clone()) {
+            .Ok(value) => value, .Err(issue) => return .Err(issue),
+        }
+        if authored_root is .Some(root) && authored_password is .Some(password) {
+            if !credential_values_agree(root, password) {
+                let path = Vec.new<str>()
+                path.push("services"); path.push(name.clone()); path.push("creds"); path.push("password")
+                return .Err(validation_issue(path,
+                    "creds.password conflicts with creds.rootPassword / environment.SA_PASSWORD / environment.MSSQL_SA_PASSWORD.",
+                    "Use one administrator password descriptor."))
+            }
+        }
+        let password_value = match authored_password {
+            .Some(raw) => match creds_password_value(name.clone(), raw) { .Ok(v) => v, .Err(e) => return .Err(e) },
+            .None => match authored_root {
+                .Some(raw) => match creds_password_value(name.clone(), raw) { .Ok(v) => v, .Err(e) => return .Err(e) },
+                .None => match default_root {
+                    .Some(text) => literal_env_value(text),
+                    .None => literal_env_value(default_password),
+                },
+            },
+        }
+        let database = match creds_literal(name.clone(), family.clone(), "database".clone(), creds_config.database.clone(), environment) {
+            .Ok(value) => value, .Err(issue) => return .Err(issue),
+        }
+        let db_name = database ?? default_database_name(family, data_name)
+        return .Ok(DataCreds { creds: plan.ServiceCreds {
+            user: "sa".clone(), password: password_value.clone(), database: db_name,
+            root_password: .Some(password_value),
+        } })
+    }
+    let user = match creds_literal(name.clone(), family.clone(), "user".clone(), creds_config.user.clone(), environment.clone()) {
+        .Ok(value) => value, .Err(issue) => return .Err(issue),
+    }
+    let database = match creds_literal(name.clone(), family.clone(), "database".clone(), creds_config.database.clone(), environment.clone()) {
+        .Ok(value) => value, .Err(issue) => return .Err(issue),
+    }
+    let authored_password = match resolve_creds_fact(name.clone(), family.clone(), "password".clone(), creds_config.password.clone(), environment.clone()) {
+        .Ok(value) => value, .Err(issue) => return .Err(issue),
+    }
+    let authored_root = match resolve_creds_fact(name.clone(), family.clone(), "rootPassword".clone(), creds_config.root_password.clone(), environment.clone()) {
+        .Ok(value) => value, .Err(issue) => return .Err(issue),
+    }
+    let password = match authored_password {
+        .Some(raw) => match creds_password_value(name.clone(), raw) { .Ok(v) => v, .Err(e) => return .Err(e) },
+        .None => literal_env_value(default_password),
+    }
+    let root: Option<plan.EnvironmentValue> = .None
+    match authored_root {
+        .Some(raw) => match creds_password_value(name.clone(), raw) { .Ok(v) => root = .Some(v), .Err(e) => return .Err(e) },
+        .None => match default_root { .Some(text) => root = .Some(literal_env_value(text)), .None => {} },
+    }
+    .Ok(DataCreds { creds: plan.ServiceCreds {
+        user: user ?? default_user,
+        password,
+        database: database ?? default_database_name(family, data_name),
+        root_password: root,
+    } })
+}
+
+pub fn set_lando_db_env(mut draft: ServiceDraft, creds: plan.ServiceCreds, port: u64) {
+    let values = Vec.new<(str, plan.EnvironmentValue)>()
+    values.push(("LANDO_DB_PORT".clone(), .String { value: "${port}".clone() }))
+    values.push(("LANDO_DB_USER".clone(), .String { value: creds.user.clone() }))
+    values.push(("LANDO_DB_PASSWORD".clone(), creds.password.clone()))
+    values.push(("LANDO_DB_NAME".clone(), .String { value: creds.database.clone() }))
+    match creds.root_password.clone() {
+        .Some(value) => values.push(("LANDO_DB_ROOT_PASSWORD".clone(), value)),
+        .None => {},
+    }
+    for entry in values {
+        draft.environment.insert(entry.0.clone(), entry.1.clone())
+    }
+}
+
+pub fn command_healthcheck(command: Vec<str>, start: f64, interval: f64, timeout: f64, retries: i64) -> plan.HealthcheckPlan {
+    plan.HealthcheckPlan {
+        kind: .Command { command: .Argv { value: command.clone() } },
+        interval_seconds: interval, timeout_seconds: timeout, retries,
+        start_period_seconds: .Some(start),
+    }
+}
+
+pub fn tcp_healthcheck(port: plan.Port, start: f64, interval: f64, timeout: f64, retries: i64, command: Option<Vec<str>>) -> plan.HealthcheckPlan {
+    let argv: Option<plan.CommandSpec> = match command { .Some(value) => .Some(.Argv { value: value.clone() }), .None => .None }
+    plan.HealthcheckPlan {
+        kind: .Tcp { dial: .Listener {
+            listener: plan.TcpListener { port, names: [], primary: false },
+            fallback_port: .None,
+        }, command: argv },
+        interval_seconds: interval, timeout_seconds: timeout, retries,
+        start_period_seconds: .Some(start),
+    }
+}
+
+pub fn add_service_volume(mut draft: ServiceDraft, slug: str, role: str, target: str) {
+    let store = service_store_name(slug, draft.name.clone(), role.clone())
+    add_store(mut draft, StoreSpec {
+        name: store, target: target.clone(), scope: .Service, kind: .Data, origin: plan.MountOrigin.Service,
+    })
+}
+
+pub fn add_config_file_mount(ctx: PlannerContext, mut draft: ServiceDraft, key: str, target: str) -> bool {
+    let .Some(files) = draft.config.config_files.clone() else { return false }
+    let file: Option<str> = if key == "server" { files.server } else if key == "dir" { files.dir } else { files.php }
+    let .Some(source) = file else { return false }
+    if source.is_empty() { return false }
+    let mount = bind_mount(resolve_bind_source(ctx.clone(), source.clone()), target.clone(), true, .None, plan.MountOrigin.Service)
+    add_mount(mut draft, mount)
+    true
+}
+
+pub fn resolve_bind_source(ctx: PlannerContext, source: str) -> str {
+    if source.starts_with("/") { return source.clone() }
+    if source == "~" { return ctx.host.home.clone() }
+    if source.starts_with("~/") { return "${ctx.host.home}${source[1..]}".clone() }
+    "${ctx.app_root}/${source.trim_start()}".clone()
+}
+
+pub fn register_data_features(mut draft: ServiceDraft, feature_id: str, feature_apply: fn(PlannerContext, mut ServiceDraft) -> ()) {
+    draft.features.push(feature_spec(feature_id, 600, feature_apply))
+}
+
+pub fn data_root_identity(homes: Vec<(str, str)>) -> ImageIdentity {
+    let map = Map.new<str, str>()
+    map.insert("root", "/root")
+    for entry in homes { map.insert(entry.0.clone(), entry.1.clone()) }
+    ImageIdentity { default_user: "root", homes: map }
+}
+
+pub fn normalize_database_environment(mut draft: ServiceDraft, family: str, creds: plan.ServiceCreds) {
+    let values = Vec.new<(str, plan.EnvironmentValue)>()
+    if family == "mariadb" {
+        values.push(("MARIADB_USER".clone(), .String { value: creds.user.clone() }))
+        values.push(("MARIADB_PASSWORD".clone(), creds.password.clone()))
+        values.push(("MARIADB_DATABASE".clone(), .String { value: creds.database.clone() }))
+        match creds.root_password.clone() {
+            .Some(value) => values.push(("MARIADB_ROOT_PASSWORD".clone(), value)),
+            .None => {},
+        }
+    }
+    if family == "mariadb" || family == "mysql" {
+        values.push(("MYSQL_USER".clone(), .String { value: creds.user.clone() }))
+        values.push(("MYSQL_PASSWORD".clone(), creds.password.clone()))
+        values.push(("MYSQL_DATABASE".clone(), .String { value: creds.database.clone() }))
+        match creds.root_password.clone() {
+            .Some(value) => values.push(("MYSQL_ROOT_PASSWORD".clone(), value)),
+            .None => {},
+        }
+    } else if family == "postgres" {
+        values.push(("POSTGRES_USER".clone(), .String { value: creds.user.clone() }))
+        values.push(("POSTGRES_PASSWORD".clone(), creds.password.clone()))
+        values.push(("POSTGRES_DB".clone(), .String { value: creds.database.clone() }))
+    } else if family == "mongodb" {
+        values.push(("MONGO_INITDB_ROOT_USERNAME".clone(), .String { value: creds.user.clone() }))
+        values.push(("MONGO_INITDB_ROOT_PASSWORD".clone(), creds.password.clone()))
+        values.push(("MONGO_INITDB_DATABASE".clone(), .String { value: creds.database.clone() }))
+    } else if family == "mssql" {
+        values.push(("SA_PASSWORD".clone(), creds.password.clone()))
+        values.push(("MSSQL_SA_PASSWORD".clone(), creds.password.clone()))
+        values.push(("SQLCMDPASSWORD".clone(), creds.password.clone()))
+    }
+    for entry in values {
+        draft.normalized_environment.insert(entry.0.clone(), entry.1.clone())
+    }
+}
+
+pub fn canonical_image_reference(reference: str) -> str {
+    let slash = reference.find("/") ?? reference.len()
+    let first = if slash < reference.len() { reference[0..slash].clone() } else { reference.clone() }
+    let explicit_registry = slash < reference.len() && (first.contains(".") || first.contains(":") || first == "localhost")
+    let registry = if explicit_registry { first.clone() } else { "docker.io".clone() }
+    let hub = registry == "docker.io" || registry == "index.docker.io" || registry == "registry-1.docker.io"
+    let name = if explicit_registry { reference[slash + 1..].clone() } else { reference.clone() }
+    if hub && !name.contains("/") { name = "library/${name}".clone() }
+    let last_slash = name.rfind("/") ?? 0u64
+    let last = if name.contains("/") { name[last_slash + 1..].clone() } else { name.clone() }
+    let tagged = last.contains(":")
+    let suffix = if tagged || name.contains("@") { "" } else { ":latest" }
+    "${if hub { "docker.io" } else { registry }}/${name}${suffix}".clone()
+}
+
+pub fn canonical_image_repository(reference: str) -> str {
+    let full = canonical_image_reference(reference)
+    let last_slash = full.rfind("/") ?? 0u64
+    let tail = full[last_slash + 1..].clone()
+    let cut = if tail.contains("@") { tail.find("@") ?? tail.len() } else { tail.rfind(":") ?? tail.len() }
+    full[0..last_slash + 1 + cut].clone()
+}
+
+pub fn is_official_image(image: str, repository: str) -> bool {
+    canonical_image_repository(image) == "docker.io/library/${repository}"
+}
+
+pub fn image_is(image: str, prefix: str) -> bool {
+    image == prefix || image.starts_with("${prefix}:")
+}
+
+pub fn has_known_launcher(config: ServiceConfig, repository: str, extra_repositories: Vec<str>) -> bool {
+    match config.build.clone() {
+        .Some(build) => if object_field(build, "context") is .Some(_) { return false },
+        .None => {},
+    }
+    let .Some(image) = config.image.clone() else { return true }
+    if is_official_image(image.clone(), repository) { return true }
+    let repo = canonical_image_repository(image)
+    extra_repositories.contains(repo)
+}
+
+fn mysql_tool_names(family: str, tool: str) -> Vec<str> {
+    if family == "mysql" {
+        if tool == "server" { return ["mysqld".clone()] }
+        if tool == "client" { return ["mysql".clone()] }
+        if tool == "admin" { return ["mysqladmin".clone()] }
+        if tool == "dump" { return ["mysqldump".clone()] }
+        return []
+    }
+    if tool == "server" { return ["mariadbd".clone(), "mysqld".clone()] }
+    if tool == "client" { return ["mariadb".clone(), "mysql".clone()] }
+    if tool == "admin" { return ["mariadb-admin".clone(), "mysqladmin".clone()] }
+    if tool == "dump" { return ["mariadb-dump".clone(), "mysqldump".clone()] }
+    []
+}
+
+pub fn mysql_tool_shell_word(family: str, tool: str) -> str {
+    let names = mysql_tool_names(family, tool)
+    if names.len() == 1 { return names[0].clone() }
+    let list = ""
+    for i in 0..names.len() {
+        if i > 0 { list.push(" ") }
+        list.push(names[i].clone())
+    }
+    "\"$(for tool in ${list}; do command -v \"$$tool\" >/dev/null 2>&1 && { printf %s \"$$tool\"; exit 0; }; done; printf %s ${names[0]})\"".clone()
+}
+
+pub fn mysql_tool_argv(family: str, tool: str, args: Vec<str>) -> Vec<str> {
+    let names = mysql_tool_names(family, tool)
+    let out = Vec.new<str>()
+    if names.len() == 1 {
+        out.push(names[0].clone())
+    } else {
+        out.push("sh"); out.push("-c")
+        out.push("exec ${mysql_tool_shell_word(family, tool)} \"$@\"".clone())
+        out.push(names[0].clone())
+    }
+    for arg in args { out.push(arg.clone()) }
+    out
+}
+
+pub fn mysql_local_client_args(family: str) -> Vec<str> {
+    if family == "mariadb" {
+        return ["--skip-ssl-verify-server-cert".clone(), "--default-character-set=utf8mb4".clone()]
+    }
+    if family == "mysql" { return ["--default-character-set=utf8mb4".clone()] }
+    []
+}
+
+pub fn data_refuse(name: str, field: str) -> Issue {
+    let path = Vec.new<str>()
+    path.push("services"); path.push(name.clone()); path.push(field.clone())
+    Issue {
+        tag: "Unsupported",
+        path: path.clone(),
+        message: "Unsupported ${field}.".clone(),
+        remediation: "This planner slice does not handle ${field} on this service type yet.".clone(),
+    }
+}
+
+pub struct AllowedFields {
+    pub cnf: bool = false,
+    pub conf: bool = false,
+    pub config_files: bool = false,
+    pub cores: bool = false,
+    pub persist: bool = false,
+    pub bucket: bool = false,
+    pub console_port: bool = false,
+}
+
+pub fn validate_data_fields(name: str, config: ServiceConfig, allowed: AllowedFields) -> Option<Issue> {
+    if config.extra_args.len() > 0 { return .Some(data_refuse(name, "extraArgs")) }
+    if config.mounts.len() > 0 { return .Some(data_refuse(name, "mounts")) }
+    if config.ports.len() > 0 { return .Some(data_refuse(name, "ports")) }
+    if config.storage.len() > 0 { return .Some(data_refuse(name, "storage")) }
+    if config.healthcheck is .Some(_) { return .Some(data_refuse(name, "healthcheck")) }
+    if config.readiness is .Some(_) { return .Some(data_refuse(name, "readiness")) }
+    if config.endpoints is .Some(_) { return .Some(data_refuse(name, "endpoints")) }
+    if config.build is .Some(_) { return .Some(data_refuse(name, "build")) }
+    if config.home is .Some(_) { return .Some(data_refuse(name, "home")) }
+    if config.dotenv is .Some(_) { return .Some(data_refuse(name, "dotenv")) }
+    if config.shm_size is .Some(_) { return .Some(data_refuse(name, "shm_size")) }
+    if config.tls is .Some(_) { return .Some(data_refuse(name, "tls")) }
+    if config.hostnames.len() > 0 { return .Some(data_refuse(name, "hostnames")) }
+    if config.globals.len() > 0 { return .Some(data_refuse(name, "globals")) }
+    if config.scanner is .Some(_) { return .Some(data_refuse(name, "scanner")) }
+    if config.upload_dirs.len() > 0 { return .Some(data_refuse(name, "uploadDirs")) }
+    if config.webroot is .Some(_) { return .Some(data_refuse(name, "webroot")) }
+    if config.allow_override is .Some(true) { return .Some(data_refuse(name, "allowOverride")) }
+    if config.composer is .Some(_) { return .Some(data_refuse(name, "composer")) }
+    if config.via is .Some(_) { return .Some(data_refuse(name, "via")) }
+    if config.backend is .Some(_) { return .Some(data_refuse(name, "backend")) }
+    if config.framework is .Some(_) { return .Some(data_refuse(name, "framework")) }
+    if config.package_root is .Some(_) { return .Some(data_refuse(name, "packageRoot")) }
+    if config.package_cache is .Some(_) { return .Some(data_refuse(name, "packageCache")) }
+    if config.disableEndpoints { return .Some(data_refuse(name, "disableEndpoints")) }
+    if config.project_user is .Some(_) { return .Some(data_refuse(name, "projectUser")) }
+    if !allowed.cnf && config.cnf is .Some(cnf) { if cnf.len() > 0 { return .Some(data_refuse(name, "cnf")) } }
+    if !allowed.conf && config.conf is .Some(conf) { if conf.len() > 0 { return .Some(data_refuse(name, "conf")) } }
+    if !allowed.config_files && config.config_files is .Some(_) {
+        let files = config.config_files.clone()
+        if files is .Some(value) {
+            if value.server is .Some(_) || value.dir is .Some(_) || value.php is .Some(_) {
+                return .Some(data_refuse(name, "configFiles"))
+            }
+        }
+    }
+    if !allowed.cores && config.cores.len() > 0 { return .Some(data_refuse(name, "cores")) }
+    if !allowed.persist && config.persist is .Some(_) { return .Some(data_refuse(name, "persist")) }
+    if !allowed.bucket && config.bucket is .Some(_) { return .Some(data_refuse(name, "bucket")) }
+    if !allowed.console_port && config.console_port is .Some(_) { return .Some(data_refuse(name, "consolePort")) }
+    .None
+}
+
+fn catalog_env_key(key: str) -> bool {
+    if key == "PGDATA" || key == "POSTGRES_HOST_AUTH_METHOD" || key == "POSTGRES_INITDB_ARGS" { return true }
+    if key == "MYSQL_ALLOW_EMPTY" || key == "MYSQL_RANDOM_ROOT" || key == "MARIADB_ALLOW_EMPTY" || key == "MARIADB_RANDOM_ROOT" { return true }
+    if key.starts_with("MYSQL_") && key.ends_with("_FILE") { return true }
+    if key.starts_with("MARIADB_") && key.ends_with("_FILE") { return true }
+    if key.starts_with("MONGO_INITDB_") && key.ends_with("_FILE") { return true }
+    false
+}
+
+pub fn catalog_database_source(
+    authored: ServiceConfig,
+    type_id: str,
+    family: str,
+    pinned: Option<str>,
+    default_image: Option<str>,
+    effective_ref: str,
+) -> Option<str> {
+    if authored.command is .Some(_) || authored.entrypoint is .Some(_) { return .None }
+    if authored.build is .Some(_) { return .None }
+    if authored.extra_args.len() > 0 { return .None }
+    if authored.storage.len() > 0 { return .None }
+    match authored.config_files.clone() {
+        .Some(files) => if files.server is .Some(_) || files.dir is .Some(_) || files.php is .Some(_) { return .None },
+        .None => {},
+    }
+    for key in authored.environment.keys_view() {
+        if catalog_env_key(key.clone()) { return .None }
+    }
+    let id_matches = type_id == family || match pinned {
+        .Some(_) => type_id.split(":")[0] == family,
+        .None => false,
+    }
+    if !id_matches { return .None }
+    let candidates = Vec.new<str>()
+    match pinned.clone() {
+        .Some(tag) => candidates.push(tag),
+        .None => {
+            // Every artifact of the type; the effective image has to be one of them.
+            if data_type_default_artifact(type_id.clone()) is .None { return .None }
+        },
+    }
+    if pinned is .Some(tag) {
+        if canonical_image_reference(tag.clone()) != canonical_image_reference(effective_ref.clone()) { return .None }
+        match authored.image.clone() {
+            .Some(image) => if canonical_image_reference(image) != canonical_image_reference(tag) { return .None },
+            .None => {},
+        }
+        return .Some(effective_ref.clone())
+    }
+    match authored.image.clone() {
+        .Some(image) => {
+            if catalog_artifact_matches(type_id, image.clone()) { return .Some(effective_ref.clone()) }
+            .None
+        },
+        .None => {
+            if catalog_artifact_matches(type_id, effective_ref.clone()) { return .Some(effective_ref.clone()) }
+            .None
+        },
+    }
+}
+
+fn catalog_artifact_matches(type_id: str, ref: str) -> bool {
+    let versions = data_type_versions(type_id.clone()) ?? []
+    for version in versions {
+        match data_type_artifact(type_id.clone(), version) {
+            .Some(artifact) => if canonical_image_reference(artifact) == canonical_image_reference(ref.clone()) { return true },
+            .None => {},
+        }
+    }
+    false
+}
+
+pub fn env_map(entries: Vec<(str, plan.EnvironmentValue)>) -> Map<str, plan.EnvironmentValue> {
+    let map = Map.new<str, plan.EnvironmentValue>()
+    for entry in entries { map.insert(entry.0.clone(), entry.1.clone()) }
+    map
+}
+
+pub fn database_client_env(family: str, creds: plan.ServiceCreds, port: u64, password_override: Option<plan.EnvironmentValue>) -> Map<str, plan.EnvironmentValue> {
+    let password: plan.EnvironmentValue = match password_override {
+        .Some(value) => value.clone(),
+        .None => creds.password.clone(),
+    }
+    if family == "mysql" || family == "mariadb" {
+        return env_map([("MYSQL_PWD".clone(), password.clone())])
+    }
+    if family == "postgres" {
+        return env_map([("PGPASSWORD".clone(), password.clone())])
+    }
+    if family == "mssql" {
+        let map = Map.new<str, plan.EnvironmentValue>()
+        map.insert("SQLCMDPASSWORD".clone(), password.clone())
+        map.insert("SA_PASSWORD".clone(), password.clone())
+        map.insert("MSSQL_SA_PASSWORD".clone(), password.clone())
+        return map
+    }
+    let parts = Vec.new<plan.EnvironmentValue>()
+    parts.push(.String { value: "mongodb://".clone() })
+    match encode_env_component(.String { value: creds.user.clone() }) {
+        .Some(value) => parts.push(value), .None => {},
+    }
+    parts.push(.String { value: ":".clone() })
+    match encode_env_component(password.clone()) {
+        .Some(value) => parts.push(value), .None => {},
+    }
+    parts.push(.String { value: "@127.0.0.1:${port}/".clone() })
+    match encode_env_component(.String { value: creds.database.clone() }) {
+        .Some(value) => parts.push(value), .None => {},
+    }
+    parts.push(.String { value: "?authSource=admin".clone() })
+    let url: plan.EnvironmentValue = .String { value: "".clone() }
+    match concat_env_values(parts) {
+        .Some(value) => url = value, .None => {},
+    }
+    env_map([("MONGO_URI".clone(), url)])
+}
+
+fn official_image_tag(image: str, repository: str) -> Option<str> {
+    let canonical = canonical_image_reference(image.clone())
+    if !is_official_image(image, repository) || canonical.contains("@") { return .None }
+    let last_slash = canonical.rfind("/") ?? 0u64
+    let tail = canonical[last_slash + 1..].clone()
+    let colon = tail.rfind(":") ?? tail.len()
+    if colon == tail.len() { return .None }
+    .Some(tail[colon + 1..].clone())
+}
+
+fn numeric_tag_series(tag: str) -> Option<Vec<str>> {
+    let end = tag.len()
+    let i = 0u64
+    let last_digit_end = 0u64
+    while i < tag.len() {
+        let b = tag.byte(i)
+        if b >= 48 && b <= 57 { i += 1; last_digit_end = i; continue }
+        if b == 46 { i += 1; continue }
+        break
+    }
+    if last_digit_end == 0 { return .None }
+    let rest = tag[last_digit_end..].clone()
+    if !rest.is_empty() {
+        if !rest.starts_with("-") { return .None }
+        for j in 1..rest.len() {
+            let c = rest.byte(j)
+            let ok = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 46 || c == 95 || c == 45
+            if !ok { return .None }
+        }
+    }
+    let numeric = tag[0..last_digit_end].clone()
+    let parts = Vec.new<str>()
+    for part in numeric.split(".") { parts.push(part.clone()) }
+    .Some(parts)
+}
+
+pub fn official_image_series(image: str, repository: str, depth: u64) -> Option<str> {
+    let .Some(tag) = official_image_tag(image, repository) else { return .None }
+    let .Some(parts) = numeric_tag_series(tag) else { return .None }
+    if parts.len() < depth { return .None }
+    let out = ""
+    for i in 0..depth {
+        if i > 0 { out.push(".") }
+        out.push(parts[i].clone())
+    }
+    .Some(out)
+}
+
+pub fn database_client_version_provenance(config: ServiceConfig, repository: str) -> Option<Map<str, std.json.Value>> {
+    match config.build.clone() {
+        .Some(build) => if object_field(build, "context") is .Some(_) { return .None },
+        .None => {},
+    }
+    let depth: u64 = if repository == "mariadb" || repository == "mysql" { 2 } else { 1 }
+    let value: Option<str> = match config.image.clone() {
+        .Some(image) => match official_image_series(image.clone(), repository.clone(), depth) {
+            .Some(series) => .Some(series),
+            .None => {
+                if repository == "mysql" && official_image_tag(image, repository.clone()) is .Some(_) { return .None }
+                .None
+            },
+        },
+        .None => .None,
+    }
+    if value is .None {
+        let .Some(reference) = config.r#type.clone() else { return .None }
+        let sep = reference.find(":") ?? reference.len()
+        if sep > 0 && sep + 1 < reference.len() {
+            let version = reference[sep + 1..].clone()
+            if !version.is_empty() {
+                let map = Map.new<str, std.json.Value>()
+                map.insert("@lando/service-lando/database-client-version".clone(), json_str(version))
+                return .Some(map)
+            }
+        }
+        return .None
+    }
+    let map = Map.new<str, std.json.Value>()
+    map.insert("@lando/service-lando/database-client-version".clone(), json_str(value ?? ""))
+    .Some(map)
+}
+
+pub fn apply_client_version_provenance(mut draft: ServiceDraft, repository: str) {
+    match database_client_version_provenance(draft.config.clone(), repository) {
+        .Some(map) => draft.provenance = .Some(map),
+        .None => {},
+    }
+}
+
+pub fn creds_member_issue(name: str, member: str, message: str, suggestion: str) -> Issue {
+    validation_issue(creds_member_path(name, member), message, suggestion)
+}
+
+pub fn data_identity(default_user: str, homes: Vec<(str, str)>) -> ImageIdentity {
+    data_identity_prepared(default_user, homes, [])
+}
+
+pub fn data_identity_prepared(default_user: str, homes: Vec<(str, str)>, prepared: Vec<str>) -> ImageIdentity {
+    let map = Map.new<str, str>()
+    map.insert("root", "/root")
+    for entry in homes { map.insert(entry.0.clone(), entry.1.clone()) }
+    ImageIdentity { default_user: default_user.clone(), homes: map, prepared_homes: prepared.clone() }
+}

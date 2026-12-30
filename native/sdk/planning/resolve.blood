@@ -60,15 +60,16 @@ priv fn compose(ctx: planner.PlannerContext, extra: Vec<sdk.PluginFeature>, mut 
     }
 }
 
-priv layer Installed(plugins: view sdk.Plugins, move services: Map<str, sdk.ServiceContribution>,
-    move data_name: str): planner.DraftSource {
+priv layer Installed(plugins: view sdk.Plugins, move services: Map<str, sdk.ServiceContribution>): planner.DraftSource {
     fn resolve(ctx: planner.PlannerContext, mut draft: planner.ServiceDraft) -> std.Result<(), planner.Issue> {
         let .Some(service) = services.get_view(draft.name) else {
             let config = draft.config.clone()
-            if planner.resolve_family(ctx, config, mut draft) is .Err(issue) { return .Err(issue) }
-            return try compose(ctx, [], mut draft)
+            return planner.resolve_family(ctx, config, mut draft)
         }
-        if (try seed(ctx, service, mut draft)) is .Err(issue) { return .Err(issue) }
+        try seed(ctx, service, mut draft)
+    }
+    fn features(ctx: planner.PlannerContext, mut draft: planner.ServiceDraft) -> std.Result<(), planner.Issue> {
+        let .Some(service) = services.get_view(draft.name) else { return try compose(ctx, [], mut draft) }
         if (try compose(ctx, service.features, mut draft)) is .Err(issue) { return .Err(issue) }
         let port = match draft.planned_port { .Some(value) => planner.port_number(value), .None => 0u64 }
         planner.prepare_authored_process(port, mut draft)
@@ -82,8 +83,8 @@ priv layer Installed(plugins: view sdk.Plugins, move services: Map<str, sdk.Serv
         for i in 0..drafts.len() {
             let draft = drafts[i].clone()
             let facts = sdk.EditFacts {
-                service: draft.name.clone(), app: ctx.app_name.clone(), dataName: data_name.clone(),
-                version: draft.plan_type.split(":").get(1) ?? "",
+                service: draft.name.clone(), app: ctx.app_name.clone(), dataName: ctx.data_name.clone(),
+                version: planner.service_reference(draft.config).split(":").get(1) ?? "",
                 port: match draft.planned_port { .Some(port) => .Some(planner.port_number(port)), .None => .None },
             }
             let edits = plugins.app_edits(draft.service_type_id, facts) ?? return .Err(edit_issue(draft, "appFeatures"))
@@ -120,6 +121,6 @@ pub fn resolve(plugins: sdk.Plugins, request: planner.PlanRequest, redactor: ui.
                 home: host.home.clone(), os: host.os.clone(), arch: host.arch.clone() } }
         if plugins.resolve_type(input)? is .Some(res) { services.insert(name.clone(), res) }
     }
-    let result = provide { Installed(plugins, move services, move data_name) } { planner.resolve_with_drafts(request, types) }
+    let result = provide { Installed(plugins, move services) } { planner.resolve_with_drafts(request, types) }
     match result { .Ok(value) => value, .Err(issue) => fail issue }
 }
