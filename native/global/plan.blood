@@ -140,7 +140,7 @@ pub fn error_json(err: GlobalError) -> str {
     out
 }
 
-fn format_now_iso() -> str needs { std.sys.Clock } {
+pub fn format_now_iso() -> str needs { std.sys.Clock } {
     let wall = std.sys.Clock.wall()
     let ms = wall.ns / 1_000_000
     let days = ms / 86_400_000
