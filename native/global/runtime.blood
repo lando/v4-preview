@@ -71,6 +71,7 @@ pub fn router_settings(ctx: EnsureRuntimeContext) -> router.PortLists needs { st
                 "httpFallbacks" => ports.http_fallbacks = .Some(port_settings(name, option.value)?),
                 "httpsFallbacks" => ports.https_fallbacks = .Some(port_settings(name, option.value)?),
                 "bindAddress" => ports.bind_address = .Some(option.value.as_str_value() ?? fail bad_setting(name)),
+                "portHelper" => if !(option.value is .Bool(_)) { fail bad_setting(name) },
                 "defaultDomain" => if option.value.as_str_value() != .Some(router.DEFAULT_ROUTER_DOMAIN) { fail unported("The global setting $name") },
                 _ => fail unported("The global setting $name"),
             }

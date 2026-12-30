@@ -3,7 +3,7 @@ namespace doctor
 /// A repair that may ask for approval. It runs once every section has reported,
 /// so its question has the terminal to itself.
 @derive(Copy, Eq)
-pub enum Repair { RootOwnership, SeedRoot, WebReport }
+pub enum Repair { Router, RootOwnership, SeedRoot, WebReport }
 
 /// What doctor found, and the repairs `--fix` offers for it.
 pub struct Inspection {
@@ -26,6 +26,10 @@ pub fn run_repair(inspection: Inspection, repair: Repair, report: Report, option
     let env = state.Env.from_process()
     let warnings = Vec.new<ui.CommandWarning>()
     let (section, name, findings) = match repair {
+        .Router => {
+            let settled: Vec<Finding> = [repair_router(paths, inspection.config, env, options, report.version, mut warnings)]
+            ("subsystems", "router", settled)
+        },
         .RootOwnership => ("lando-roots", "root-owned-entries", root_ownership_checks(repair_ownership(paths, options))),
         .SeedRoot | .WebReport => {
             let name = if repair is .SeedRoot { "database-admin-seed-root" } else { "web-report-storage" }

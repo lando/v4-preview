@@ -94,7 +94,7 @@ pub fn inspect(move version: str, options: DoctorOptions) -> Inspection needs {
             let facts = observe_network_trust(sources.tree, env)
             findings.push(at("network-trust", network_trust_check(facts)))
         } else if section == "subsystems" {
-            let result = observe_subsystems(sources.tree, paths_value, host, env, options, version)
+            let result = observe_subsystems(sources.tree, paths_value, host, env, options, version, mut repairs)
             for finding in result.findings { findings.push(finding.clone()) }
             for skip in result.skipped { skipped.push(skip.clone()) }
         } else if section == "global-app" {
