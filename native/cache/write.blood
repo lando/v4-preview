@@ -1,0 +1,7 @@
+namespace cache
+
+pub fn write_index(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.AtomicFile.create(path, 384u32)?
+    if (try file.write_all(bytes)) is .Err(e) { file.abort(); fail e }
+    file.commit_durable(.Stable)?
+}

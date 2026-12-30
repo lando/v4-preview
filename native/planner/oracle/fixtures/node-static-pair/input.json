@@ -1,0 +1,38 @@
+{
+ "document": {
+  "name": "node-static-pair",
+  "services": {
+   "builder": {
+    "type": "node:lts",
+    "command": [
+     ":node-local",
+     "build"
+    ],
+    "port": 8080
+   },
+   "web": {
+    "type": "static:nginx",
+    "webroot": "dist",
+    "routes": [
+     {
+      "hostname": "app.example.test"
+     }
+    ]
+   }
+  }
+ },
+ "host": {
+  "os": "linux",
+  "user": "aaron",
+  "uid": "1000",
+  "gid": "1000",
+  "home": "/home/aaron"
+ },
+ "appRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/node-static-pair",
+ "repoGroupKey": "2b23aefba04ffcc73e984a19240eefad5242f71590116cbc68b27969e80c5a28",
+ "dataRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/home/.local/share/lando",
+ "dataName": "node-static-pair",
+ "resolvedAt": "2026-12-30T09:33:40.513Z",
+ "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/node-static-pair/.lando.yml",
+ "files": {}
+}

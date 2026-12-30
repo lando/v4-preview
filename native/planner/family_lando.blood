@@ -1,0 +1,48 @@
+namespace planner
+
+fn lando_claims() -> Vec<str> { [] }
+
+pub fn feature_spec(id: str, priority: u32, apply: fn(PlannerContext, mut ServiceDraft) -> ()) -> FeatureSpec {
+    FeatureSpec { id: id.clone(), priority, apply }
+}
+
+fn apply_lando_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
+    if draft.config.image is .Some(image) {
+        if !image.is_empty() { draft.artifact = .Some(ref_artifact(image.clone())) }
+    }
+    draft.command = draft.authored_command.clone()
+    draft.entrypoint = draft.authored_entrypoint.clone()
+    let user: Option<str> = match draft.config.user { .Some(value) => .Some(value.clone()), .None => .None }
+    if user is .Some(value) { draft.user = .Some(value.clone()) }
+}
+
+fn lando_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    match draft.config.image {
+        .Some(image) => {
+            if image.is_empty() {
+                return .Err(validation_issue(["type"], "The raw type: lando base has no default artifact.", "Set \"image:\" or \"build:\" (Compose build block)."))
+            }
+        },
+        .None => return .Err(validation_issue(["type"], "The raw type: lando base has no default artifact.", "Set \"image:\" or \"build:\" (Compose build block).")),
+    }
+    draft.plan_type = "lando"
+    draft.service_type_id = "lando"
+    draft.base = "lando"
+    match draft.config.port {
+        .Some(raw) => match require_port(draft.name.clone(), raw.to_i64()) {
+            .Ok(value) => draft.planned_port = .Some(value),
+            .Err(issue) => return .Err(issue),
+        },
+        .None => {},
+    }
+    draft.app_mount_target = .Some("/app")
+    draft.app_mount_read_only = .Some(false)
+    prepare_authored_process(match draft.planned_port { .Some(port) => port_number(port), .None => 0u64 }, mut draft)
+    draft.features.push(feature_spec("service-lando.lando", 600, apply_lando_feature))
+    let _ = ctx
+    .Ok(())
+}
+
+pub fn lando_family() -> Family {
+    Family { id: "lando", types: lando_types, claims: lando_claims, resolve: lando_family_resolve }
+}

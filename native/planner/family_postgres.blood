@@ -1,0 +1,399 @@
+namespace planner
+
+const POSTGRES_DEFAULT_PORT: u64 = 5432
+const POSTGRES_DATA: str = "/var/lib/postgresql/data"
+const POSTGRES_CONFIG_TARGET: str = "/etc/lando/postgresql.conf"
+const POSTGRES_FEATURE_ID: str = "service-lando.postgres"
+
+fn postgres_first_start_script() -> str {
+    r####"drop=
+if [ ! -s "$PGDATA/PG_VERSION" ] &&
+  { [ "$(id -u)" != 0 ] || drop=$(command -v gosu || command -v su-exec); } &&
+  scratch=$(mktemp -d 2>/dev/null); then
+  as_postgres() { if [ -n "$drop" ]; then "$drop" postgres "$@"; else "$@"; fi; }
+  refuse() { rm -rf "$scratch"; exit 1; }
+  : > "$scratch/postgresql.conf"
+  : > "$scratch/postgresql.auto.conf"
+  [ -z "$drop" ] || chown -R postgres "$scratch"
+  as_postgres postgres -D "$scratch" -C data_directory "$@" > /dev/null || refuse
+  data="$scratch/data"
+  if [ "${PG_MAJOR%%.*}" -ge 15 ] 2>/dev/null && [ -z "$POSTGRES_INITDB_ARGS" ] &&
+    as_postgres initdb --no-sync -U postgres -A trust -D "$data" > /dev/null 2>&1; then
+    as_postgres postgres -D "$data" -c "data_directory=$data" -C shared_memory_size "$@" > /dev/null || refuse
+  fi
+  rm -rf "$scratch"
+fi
+exec docker-entrypoint.sh postgres "$@""####
+}
+
+fn postgres_conf_value_text(raw: std.json.Value) -> Option<str> {
+    match raw {
+        .Bool { value } => .Some(if value { "on" } else { "off" }),
+        .Number { value } => .Some(value.text.clone()),
+        .Str { value } => .Some(value.clone()),
+        _ => .None,
+    }
+}
+
+fn postgres_managed_suggestion(name: str) -> Option<str> {
+    if name == "port" { return .Some("Remove it from conf and set port: on the service.") }
+    if name == "config_file" { return .Some("Remove it. To load your own postgresql.conf, set configFiles.server.") }
+    if name == "data_directory" { return .Some("Remove it. Lando keeps the database volume at /var/lib/postgresql/data.") }
+    if name == "listen_addresses" { return .Some("Remove it. Other services and Lando's health check connect over the network, on every address by default.") }
+    if name == "unix_socket_directories" { return .Some("Remove it. Lando's own clients connect through the socket directory the image sets.") }
+    if name == "hba_file" { return .Some("Remove it. Lando manages the database user through the image's own pg_hba.conf.") }
+    if name == "ident_file" { return .Some("Remove it. Lando manages the database user through the image's own authentication files.") }
+    .None
+}
+
+fn postgres_setting_issue(name: str, key: str, message: str, suggestion: str) -> Issue {
+    let path = Vec.new<str>()
+    path.push("services"); path.push(name.clone()); path.push("conf"); path.push(key.clone())
+    validation_issue(path, message, suggestion)
+}
+
+fn postgres_conf_issue(name: str, config: ServiceConfig, conf: Map<str, std.json.Value>) -> Option<Issue> {
+    let known = has_known_launcher(config.clone(), "postgres",
+        ["docker.io/pgvector/pgvector", "docker.io/postgis/postgis"])
+    let builds = match config.build.clone() {
+        .Some(build) => object_field(build, "context") is .Some(_),
+        .None => false,
+    }
+    if !known {
+        let path = Vec.new<str>()
+        path.push("services"); path.push(name.clone()); path.push("conf")
+        let kind = if builds { "builds its own image" } else { "runs an image Lando does not know" }
+        let remove = if builds { "the build context" } else { "image:" }
+        return .Some(validation_issue(path,
+            "This PostgreSQL service ${kind}, so Lando cannot tell how its server starts and cannot apply conf: settings.",
+            "If the image runs its command the way the official postgres image does, remove conf: and set command: [postgres, -c, name=value]. Otherwise use the image's own way to configure the server, or remove ${remove} to use Lando's PostgreSQL image."))
+    }
+    if config.entrypoint is .Some(_) || config.command is .Some(_) {
+        let process = if config.entrypoint is .Some(_) { "entrypoint" } else { "command" }
+        let path = Vec.new<str>()
+        path.push("services"); path.push(name.clone()); path.push("conf")
+        return .Some(validation_issue(path,
+            "This PostgreSQL service sets ${process}:, so Lando does not start the server and cannot pass it conf: settings.",
+            "Remove conf: and pass each setting to the server in your own command as -c name=value, or remove ${process}: so Lando starts the server."))
+    }
+    let keys = Vec.new<str>()
+    for key in conf.keys_view() { keys.push(key.clone()) }
+    keys.sort()
+    for key in keys.clone() {
+        let lower = std.text.ascii_lower_str(key.clone())
+        match postgres_managed_suggestion(lower.clone()) {
+            .Some(suggestion) => return .Some(postgres_setting_issue(name,
+                key.clone(), "conf sets ${key}, which Lando manages.", suggestion)),
+            .None => {},
+        }
+        let same = Vec.new<str>()
+        for other in keys.clone() {
+            if std.text.ascii_lower_str(other.clone()) == lower { same.push(other.clone()) }
+        }
+        if same.len() > 1 {
+            let shown = ""
+            for i in 0..same.len() {
+                if i > 0 { shown.push(" and ") }
+                shown.push(same[i].clone())
+            }
+            return .Some(postgres_setting_issue(name, key.clone(),
+                "conf sets one setting under ${same.len()} names: ${shown}. The server ignores letter case, so only one of them would apply.",
+                "Keep one spelling, ${lower}, in every Landofile that sets it."))
+        }
+        if conf.lookup(key.clone()) is .Some(.Str { value }) {
+            let value = match conf.lookup(key.clone()) { .Some(.Str { value }) => value, _ => "" }
+            for i in 0..value.len() {
+                let b = value.byte(i)
+                if b < 32 || b == 127 {
+                    return .Some(postgres_setting_issue(name, key.clone(),
+                        "${key} contains a newline or another character that cannot be passed to the server.",
+                        "Remove control characters and unpaired surrogates from ${key}. For a value on several lines, load your own postgresql.conf with configFiles.server."))
+                }
+            }
+        }
+    }
+    .None
+}
+
+fn postgres_conf_args(conf: Map<str, std.json.Value>) -> Vec<str> {
+    let keys = Vec.new<str>()
+    for key in conf.keys_view() { keys.push(key.clone()) }
+    keys.sort()
+    let args = Vec.new<str>()
+    for key in keys {
+        let .Some(raw) = conf.lookup(key.clone()) else { continue }
+        let text = postgres_conf_value_text(raw) ?? ""
+        args.push("-c")
+        args.push("${key}=${text}".clone())
+    }
+    args
+}
+
+fn postgres_setting_of(token: str, next: Option<str>) -> Option<(str, str)> {
+    let assignment: Option<str> = if token.starts_with("--") {
+        .Some(token[2..].clone())
+    } else if token == "-c" {
+        next
+    } else if token.starts_with("-c") && token.len() > 2 {
+        .Some(token[2..].clone())
+    } else {
+        .None
+    }
+    let .Some(raw) = assignment else { return .None }
+    let eq = raw.find("=") ?? raw.len()
+    if eq == raw.len() { return .None }
+    let name = std.text.ascii_lower_str(raw[0..eq].clone().trim())
+    let name = name.replace("-", "_")
+    .Some((name, raw[eq + 1..].clone()))
+}
+
+fn postgres_server_settings_from_args(args: Vec<str>) -> Vec<str> {
+    let out = Vec.new<str>()
+    for i in 0..args.len() {
+        let token = args[i].clone()
+        let next: Option<str> = if i + 1 < args.len() { .Some(args[i + 1].clone()) } else { .None }
+        let .Some(pair) = postgres_setting_of(token, next) else { continue }
+        if !pair.0.is_empty() { out.push("${pair.0}=${pair.1}".clone()) }
+    }
+    out
+}
+
+fn split_command_text(text: str) -> Vec<str> {
+    let words = Vec.new<str>()
+    let word = std.bytes.Bytes.new()
+    let quote = 0u8
+    let i = 0u64
+    while i < text.len() {
+        let b = text.byte(i)
+        if quote != 0 {
+            if b == quote { quote = 0 } else { word.push_byte(b) }
+            i += 1
+            continue
+        }
+        if b == 34 || b == 39 { quote = b; i += 1; continue }
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            if word.len() > 0 {
+                words.push(word.to_str() ?? "")
+                word = std.bytes.Bytes.new()
+            }
+            i += 1
+            continue
+        }
+        word.push_byte(b)
+        i += 1
+    }
+    if word.len() > 0 { words.push(word.to_str() ?? "") }
+    words
+}
+
+fn postgres_command_argv(value: Option<std.json.Value>) -> Vec<str> {
+    let .Some(raw) = value else { return [] }
+    match raw {
+        .Str { value } => {
+            let argv = ["sh", "-c", value.clone()]
+            argv
+        },
+        .List { items } => {
+            let argv = Vec.new<str>()
+            for item in items.view_of() {
+                match item {
+                    .Str { value } => argv.push(value.clone()),
+                    _ => {},
+                }
+            }
+            argv
+        },
+        _ => [],
+    }
+}
+
+fn postgres_server_args(argv: Vec<str>) -> Vec<str> {
+    if argv.len() == 0 { return [] }
+    let program = argv[0].clone()
+    let in_shell = (program == "sh" || program == "bash" || program == "dash" || program == "ash") && argv.len() >= 3 && argv[1] == "-c"
+    let words = argv.clone()
+    if in_shell {
+        let script = argv[2].clone()
+        words = split_command_text(script)
+        for i in 0..words.len() {
+            let word = words[i].clone()
+            if word.contains("$") { words[i] = "" }
+        }
+    }
+    if words.len() > 0 && words[0].starts_with("-") { return words }
+    for i in 0..words.len() {
+        let word = words[i].clone()
+        let slashed = word.ends_with("/postgres") || word == "postgres"
+        if slashed {
+            let rest = Vec.new<str>()
+            for j in i + 1..words.len() { rest.push(words[j].clone()) }
+            return rest
+        }
+    }
+    []
+}
+
+fn postgres_server_settings(config: ServiceConfig, config_file: str) -> Vec<str> {
+    if config.command is .Some(_) || config.entrypoint is .Some(_) {
+        let entry = postgres_server_args(postgres_command_argv(config.entrypoint.clone()))
+        let command = postgres_server_args(postgres_command_argv(config.command.clone()))
+        let all = Vec.new<str>()
+        for part in entry { all.push(part.clone()) }
+        for part in command { all.push(part.clone()) }
+        return postgres_server_settings_from_args(all)
+    }
+    let args = Vec.new<str>()
+    match config.config_files.clone() {
+        .Some(files) => match files.server.clone() {
+            .Some(server) => if !server.is_empty() { args.push("-c"); args.push("config_file=${config_file}".clone()) },
+            .None => {},
+        },
+        .None => {},
+    }
+    match config.conf.clone() {
+        .Some(conf) => for part in postgres_conf_args(conf) { args.push(part.clone()) },
+        .None => {},
+    }
+    for item in config.extra_args.clone() {
+        match item {
+            .Str { value } => args.push(value.clone()),
+            _ => {},
+        }
+    }
+    postgres_server_settings_from_args(args)
+}
+
+fn postgres_healthcheck(port: u64, user: str, database: str) -> plan.HealthcheckPlan {
+    command_healthcheck([
+        "pg_isready", "-h", "127.0.0.1",
+        "-p", "${port}".clone(), "-U", user.clone(), "-d", database.clone(),
+    ], 30.0, 10.0, 5.0, 5)
+}
+
+fn postgres_drop_series_if_foreign_data(contract: plan.ServiceDataVersion, config: ServiceConfig) -> plan.ServiceDataVersion {
+    match config.environment.lookup("PGDATA") {
+        .Some(.Str { value }) => if value == POSTGRES_DATA { return contract.clone() }
+        .Some(_) => return plan.ServiceDataVersion { target: contract.target.clone(), label: contract.label.clone(), series: .None, refusals: contract.refusals.clone() },
+        .None => return contract.clone(),
+    }
+    plan.ServiceDataVersion { target: contract.target.clone(), label: contract.label.clone(), series: .None, refusals: contract.refusals.clone() }
+}
+
+fn apply_postgres_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let port = match draft.planned_port { .Some(value) => port_number(value), .None => POSTGRES_DEFAULT_PORT }
+    let .Some(.Connection { value: connection }) = draft.database.clone() else { return }
+    let creds = connection.creds
+    set_lando_db_env(mut draft, creds.clone(), port)
+    env_text(mut draft, "PGDATA", POSTGRES_DATA.clone())
+    env_text(mut draft, "PGPORT", "${port}")
+    add_service_volume(mut draft, ctx.data_slug.clone(), "postgresql-data", POSTGRES_DATA.clone())
+    draft.healthcheck = .Some(postgres_healthcheck(port, creds.user.clone(), creds.database.clone()))
+    let server_config = add_config_file_mount(ctx.clone(), mut draft, "server", POSTGRES_CONFIG_TARGET.clone())
+    let config = draft.config.clone()
+    let known_launcher = has_known_launcher(config.clone(), "postgres",
+        ["docker.io/pgvector/pgvector", "docker.io/postgis/postgis"])
+    let process_owned = config.command is .Some(_) || config.entrypoint is .Some(_)
+    let conf_args = match config.conf.clone() { .Some(conf) => postgres_conf_args(conf), .None => [] }
+    let has_extra = config.extra_args.len() > 0
+    if !process_owned && (server_config || (known_launcher && (conf_args.len() > 0 || has_extra))) {
+        let argv = Vec.new<str>()
+        if known_launcher {
+            argv.push("sh"); argv.push("-c"); argv.push(postgres_first_start_script()); argv.push("lando-postgres")
+        } else {
+            argv.push("postgres")
+        }
+        if server_config {
+            argv.push("-c"); argv.push("config_file=${POSTGRES_CONFIG_TARGET}")
+        }
+        for arg in conf_args { argv.push(arg.clone()) }
+        argv.push("-c"); argv.push("port=${port}")
+        draft.command = .Some(.Argv { value: argv })
+    }
+    if config.command is .Some(_) { draft.command = draft.authored_command.clone() }
+    if config.entrypoint is .Some(_) { draft.entrypoint = draft.authored_entrypoint.clone() }
+    if config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
+    if config.user is .Some(user) { draft.user = .Some(user.clone()) }
+    let settings = postgres_server_settings(config.clone(), POSTGRES_CONFIG_TARGET.clone())
+    let contract = postgres_data_version(settings)
+    draft.data_version = .Some(postgres_drop_series_if_foreign_data(contract, config))
+    add_tooling_task(mut draft, ToolingTaskSpec {
+        name: "psql",
+        dir: .Some("/"),
+        description: "Open the PostgreSQL client for this service.",
+        cmd: [
+            "psql", "-p", "${port}".clone(), "-U", creds.user.clone(),
+            "-d", creds.database.clone(),
+        ],
+        wrapper: true,
+        env: env_map([("PGPASSWORD", creds.password.clone())]),
+    })
+    draft.connection_clients.push(("psql", draft.name.clone()))
+    let _ = ctx
+}
+
+fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let reference = service_reference(draft.config.clone())
+    let name = draft.name.clone()
+    match validate_data_environment(name.clone(), draft.config.environment.clone()) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { conf: true, config_files: true }) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
+    let port = draft.config.port ?? POSTGRES_DEFAULT_PORT
+    match assert_port_variable(name.clone(), draft.config.environment.clone(), "PGPORT", port, "Postgres", []) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    match draft.config.conf.clone() {
+        .Some(conf) => match postgres_conf_issue(name.clone(), draft.config.clone(), conf) {
+            .Some(issue) => return .Err(issue), .None => {},
+        },
+        .None => {},
+    }
+    draft.plan_type = "postgres"
+    draft.service_type_id = reference_type.type_id.clone()
+    draft.base = "lando"
+    match require_port(draft.name.clone(), port.to_i64()) {
+        .Ok(checked) => draft.planned_port = .Some(checked),
+        .Err(issue) => return .Err(issue),
+    }
+    draft.app_mount_target = .None
+    draft.image_identity = data_root_identity([])
+    let image = data_artifact(reference_type.clone(), draft.config.image.clone())
+    let .Some(ref_value) = image else {
+        return .Err(validation_issue(["services", name.clone(), "type"],
+            "PostgreSQL has no artifact for this reference.", "Choose a supported PostgreSQL version."))
+    }
+    draft.artifact = .Some(ref_artifact(ref_value.clone()))
+    apply_client_version_provenance(mut draft, "postgres")
+    let creds = match resolve_database_creds(name.clone(), "postgres", draft.config.clone(),
+        ctx.data_name.clone(), "lando", DATA_DEFAULT_PASSWORD.clone(), .None) {
+        .Ok(value) => value.creds, .Err(issue) => return .Err(issue),
+    }
+    normalize_database_environment(mut draft, "postgres", creds.clone())
+    draft.database = .Some(.Connection { value: plan.DatabaseConnection {
+        family: .Postgres, creds, port: take_port(draft),
+    } })
+    add_endpoint(mut draft, EndpointSpec {
+        protocol: "tcp", port: take_port(draft), name: name.clone(), primary: true,
+    })
+    if catalog_database_source(draft.config.clone(), reference_type.type_id.clone(), "postgres",
+        reference_type.pinned_image.clone(), reference_type.default_image.clone(), ref_value) is .Some(source) {
+        extension_set(mut draft, "@lando/core/catalog-database", json_str(source))
+    }
+    prepare_authored_process(port, mut draft)
+    register_data_features(mut draft, POSTGRES_FEATURE_ID.clone(), apply_postgres_feature)
+    .Ok(())
+}
+
+pub fn postgres_family() -> Family {
+    Family { id: "postgres", types: postgres_types, claims: postgres_claims, resolve: postgres_family_resolve }
+}
+
+
+fn postgres_types() -> Vec<TypeDef> {
+    [TypeDef { id: "postgres", family: "postgres", base: "lando" }]
+}
+
+fn postgres_claims() -> Vec<str> { [] }

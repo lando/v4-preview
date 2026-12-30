@@ -1,0 +1,76 @@
+namespace acquire
+
+priv struct Checkout {
+    objects: Map<str, GitObject>
+    links: Map<str, str>
+    remaining: u64 = PACK_LIMIT
+    entries: u64 = 250_000
+}
+
+priv fn tree_name(bytes: [u8]) -> str fails { Failure } {
+    let name = std.text.from_utf8_slice(bytes) ?? fail .ExtractFailed
+    if name.is_empty() || name == "." || name == ".." || std.text.ascii_lower_str(name) == ".git" ||
+        name.contains("/") || name.contains("\\") || name.contains(":") ||
+        (std.os.target() is .Windows && (name.ends_with(".") || name.ends_with(" "))) { fail .ExtractFailed }
+    name
+}
+
+priv fn checkout_tree(mut state: Checkout, dir: str, hash: str, depth: u64) needs { std.sys.Fs } fails { Failure } {
+    if depth > 128 { fail .ExtractFailed }
+    let obj = state.objects.get(hash) ?? fail .IntegrityMismatch
+    if obj.kind != "tree" { fail .IntegrityMismatch }
+    let data = obj.data.view_of()
+    let at = 0u64
+    let names = Map.new<str, bool>()
+    while at < data.len() {
+        if state.entries == 0 { fail .ExtractFailed }
+        state.entries -= 1
+        let start = at
+        while at < data.len() && data[at] != ' ' { at += 1 }
+        if at == data.len() { fail .GitProtocol }
+        let mode = std.text.from_utf8_slice(data[start..at]) ?? fail .GitProtocol
+        at += 1
+        let from = at
+        while at < data.len() && data[at] != 0 { at += 1 }
+        if data.len() - at < 21 { fail .GitProtocol }
+        let name = tree_name(data[from..at])?
+        if names.contains(name) { fail .GitProtocol }
+        names.insert(name.clone(), true)
+        let path = std.path.join(dir, name)
+        let id = std.enc.hex_str(data[at + 1..at + 21])
+        at += 21
+        if mode is "40000" | "160000" {
+            std.sys.Fs.create_dir_mode(path, 0o755) ?? fail .ExtractFailed
+            // Gitlinks are empty directories. Never contact submodule URLs.
+            if mode == "40000" { checkout_tree(mut state, path, id, depth + 1)? }
+            continue
+        }
+        let blob = state.objects.get_view(id) ?? fail .IntegrityMismatch
+        if blob.kind != "blob" || blob.data.len() > state.remaining { fail .IntegrityMismatch }
+        state.remaining -= blob.data.len()
+        let bytes = blob.data.view_of()
+        match mode {
+            "100644" | "100755" => create(path, bytes, if mode == "100755" { 0o755 } else { 0o644 })?,
+            "120000" => {
+                let target = std.text.from_utf8_slice(bytes) ?? fail .ExtractFailed
+                let _ = segments(target)?
+                state.links.insert(path, target)
+            },
+            _ => fail .ExtractFailed,
+        }
+    }
+}
+
+priv fn checkout(pack: [u8], commit: str, root: str) needs { std.sys.Fs, fetch.Native } fails { Failure } {
+    let objects = read_pack(pack)?
+    let obj = objects.get(commit) ?? fail .IntegrityMismatch
+    let header = obj.data.view_of()
+    if obj.kind != "commit" || header.len() < 46 || !std.bytes.starts_with(header, "tree ") ||
+        header[45] != '\n' { fail .IntegrityMismatch }
+    let tree = std.text.from_utf8_slice(header[5..45]) ?? fail .GitProtocol
+    let state = Checkout { objects, links: Map.new<str, str>() }
+    checkout_tree(mut state, root, tree, 0)?
+    for path in state.links.keys_view() {
+        std.sys.Fs.symlink(state.links.get(path) ?? fail .ExtractFailed, path) ?? fail .ExtractFailed
+    }
+}

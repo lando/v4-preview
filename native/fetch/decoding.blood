@@ -1,0 +1,65 @@
+namespace fetch
+
+priv enum Decoder {
+    Identity,
+    Gzip(std.compress.gzip.Decoder),
+    Zstd(std.compress.zstd.Decoder),
+}
+
+priv fn decoding(encoding: str) -> Decoder fails { Failure } {
+    match encoding {
+        "" | "identity" => .Identity,
+        "gzip" | "x-gzip" => .Gzip(std.compress.gzip.Decoder.with_options(
+            std.compress.gzip.Options { max_out: std.u64.MAX })),
+        "zstd" => .Zstd(std.compress.zstd.Decoder.with_options(
+            std.compress.zstd.DecodeOptions { max_out: std.u64.MAX, reject_large_window: true })),
+        _ => fail .Encoding,
+    }
+}
+
+priv fn decode(mut decoder: Decoder, data: [u8], response: Response,
+    sink: (Response, [u8]) -> Option<Failure>) fails { Failure } {
+    if decoder is .Identity {
+        if data.len() > 0 && sink(response, data) is .Some(e) { fail e }
+        return
+    }
+    let out = Vec.new<u8>()
+    let at = 0u64
+    loop {
+        out.clear()
+        let finished = false
+        let state = std.mem.replace(mut decoder, .Identity)
+        let used = match move state {
+            .Gzip(d) => {
+                let count = if data.len() == 0 {
+                    let _ = d.finish_bounded(BLOCK, mut out) ?? fail .Encoding
+                    // A short final chunk can precede validation of the gzip trailer.
+                    finished = d.is_finished()
+                    0u64
+                } else {
+                    let (n, _) = d.push_bounded(data[at..], BLOCK, mut out) ?? fail .Encoding
+                    n
+                }
+                decoder = .Gzip(d)
+                count
+            },
+            .Zstd(d) => {
+                let count = if data.len() == 0 {
+                    let _ = d.finish_reuse(mut out) ?? fail .Encoding
+                    finished = true
+                    0u64
+                } else {
+                    let (n, _) = d.push_bounded(data[at..], BLOCK, mut out) ?? fail .Encoding
+                    n
+                }
+                decoder = .Zstd(d)
+                count
+            },
+            .Identity => return,
+        }
+        if !out.is_empty() && sink(response, out) is .Some(e) { fail e }
+        at += used
+        if finished || (data.len() != 0 && at == data.len()) { return }
+        if used == 0 && out.is_empty() { fail .Encoding }
+    }
+}

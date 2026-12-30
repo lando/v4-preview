@@ -1,0 +1,6 @@
+name: node-volumes-bind
+services:
+  web:
+    type: "node:22"
+    volumes:
+      - ./data:/data:ro

@@ -1,0 +1,154 @@
+namespace planner
+
+const REDIS_DEFAULT_PORT: u64 = 6379
+const REDIS_DATA: str = "/data"
+const REDIS_FEATURE_ID: str = "service-lando.redis"
+
+fn redis_auth_start() -> str {
+    r####"hash=$(printf %s "$REDISCLI_AUTH" | sha256sum); printf "user default on #%s ~* &* +@all\n" "${hash%% *}" > /tmp/lando-redis.conf; chmod 0444 /tmp/lando-redis.conf; exec docker-entrypoint.sh redis-server /tmp/lando-redis.conf "$@""####
+}
+
+fn redis_unused_creds(name: str, config: ServiceConfig) -> Option<Issue> {
+    let .Some(creds) = config.creds else { return .None }
+    let single = "Redis authenticates its single default user with creds.password; there is no per-user or per-database login."
+    let suggestion = "Remove this member and keep only creds.password."
+    if creds.user is .Some(_) { return .Some(creds_member_issue(name, "user", single, suggestion)) }
+    if creds.database is .Some(_) { return .Some(creds_member_issue(name, "database", single, suggestion)) }
+    if creds.root_password is .Some(_) {
+        return .Some(creds_member_issue(name, "rootPassword",
+            "Redis has no separate root account; creds.password is the only Redis password.",
+            suggestion))
+    }
+    .None
+}
+
+fn apply_redis_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let port = match draft.planned_port { .Some(value) => port_number(value), .None => REDIS_DEFAULT_PORT }
+    let password: Option<plan.EnvironmentValue> = match draft.config.creds.clone() {
+        .Some(creds) => match creds.password.clone() {
+            .Some(raw) => json_env_value(raw),
+            .None => .None,
+        },
+        .None => .None,
+    }
+    let persist = draft.config.persist ?? true
+    let config = draft.config.clone()
+    let mut_command = ""
+    if config.command is .Some(_) {
+        draft.command = draft.authored_command.clone()
+        draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
+            daemon: "Redis", port: take_port(draft), setting: "--port ${port}".clone(),
+        } })
+    } else {
+        let argv = Vec.new<str>()
+        argv.push("redis-server")
+        if persist {
+            argv.push("--appendonly"); argv.push("yes")
+        } else {
+            argv.push("--appendonly"); argv.push("no"); argv.push("--save"); argv.push("")
+        }
+        if config.port is .Some(_) { argv.push("--port"); argv.push("${port}".clone()) }
+        match password.clone() {
+            .Some(_) => {
+                let wrapped = Vec.new<str>()
+                wrapped.push("sh"); wrapped.push("-ec"); wrapped.push(redis_auth_start()); wrapped.push("redis-auth")
+                for i in 1..argv.len() { wrapped.push(argv[i].clone()) }
+                draft.command = .Some(.Argv { value: wrapped })
+            },
+            .None => draft.command = .Some(.Argv { value: argv }),
+        }
+    }
+    if config.entrypoint is .Some(_) { draft.entrypoint = draft.authored_entrypoint.clone() }
+    if config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
+    if config.user is .Some(user) { draft.user = .Some(user.clone()) }
+    if persist {
+        add_service_volume(mut draft, ctx.data_slug.clone(), "redis-data", REDIS_DATA.clone())
+    } else {
+        add_mount(mut draft, .Tmpfs { value: plan.TmpfsMountPlan {
+            target: REDIS_DATA.clone(), read_only: false, options: .None, origin: .Some(.Service),
+        } })
+    }
+    draft.healthcheck = .Some(command_healthcheck([
+        "redis-cli", "-p", "${port}".clone(), "ping",
+    ], 15.0, 10.0, 5.0, 5))
+    let task_cmd = Vec.new<str>()
+    task_cmd.push("redis-cli")
+    if config.port is .Some(_) { task_cmd.push("-p"); task_cmd.push("${port}".clone()) }
+    let env = Map.new<str, plan.EnvironmentValue>()
+    match password.clone() { .Some(value) => { env.insert("REDISCLI_AUTH", value) }, .None => {} }
+    add_tooling_task(mut draft, ToolingTaskSpec {
+        name: "redis-cli",
+        description: "",
+        cmd: task_cmd,
+        wrapper: true,
+        env,
+    })
+    let _ = mut_command
+    let _ = ctx
+}
+
+fn redis_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let reference = service_reference(draft.config.clone())
+    let name = draft.name.clone()
+    match validate_data_environment(name.clone(), draft.config.environment.clone()) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    match redis_unused_creds(name.clone(), draft.config.clone()) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { persist: true }) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
+    let port = draft.config.port ?? REDIS_DEFAULT_PORT
+    draft.plan_type = "redis"
+    draft.service_type_id = reference_type.type_id.clone()
+    draft.base = "lando"
+    match require_port(draft.name.clone(), port.to_i64()) {
+        .Ok(checked) => draft.planned_port = .Some(checked),
+        .Err(issue) => return .Err(issue),
+    }
+    draft.app_mount_target = .None
+    draft.image_identity = data_root_identity([])
+    let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
+        return .Err(validation_issue(["services", name.clone(), "type"],
+            "Redis has no artifact for this reference.", "Choose a supported Redis version."))
+    }
+    draft.artifact = .Some(ref_artifact(ref_value))
+    let password: Option<plan.EnvironmentValue> = match draft.config.creds.clone() {
+        .Some(creds) => match creds.password.clone() { .Some(raw) => json_env_value(raw), .None => .None },
+        .None => .None,
+    }
+    match password.clone() {
+        .Some(value) => {
+            draft.normalized_environment.insert("REDISCLI_AUTH", value.clone())
+            draft.database = .Some(.NonSqlCreds { value: plan.ServiceCreds {
+                user: "default", password: value, database: "0",
+                root_password: .None,
+            } })
+        },
+        .None => {},
+    }
+    draft.key_value_endpoint = .Some(plan.KeyValueEndpoint { scheme: .Redis, port: take_port(draft) })
+    if draft.config.persist == .Some(false) && draft.config.home is .None {
+        draft.config.home = .Some(.Bool { value: false })
+    }
+    add_endpoint(mut draft, EndpointSpec {
+        protocol: "tcp", port: take_port(draft), name: name.clone(), primary: true,
+    })
+    prepare_authored_process(port, mut draft)
+    register_data_features(mut draft, REDIS_FEATURE_ID.clone(), apply_redis_feature)
+    let _ = ctx
+    .Ok(())
+}
+
+pub fn redis_family() -> Family {
+    Family { id: "redis", types: redis_types, claims: redis_claims, resolve: redis_family_resolve }
+}
+
+
+fn redis_types() -> Vec<TypeDef> {
+    [TypeDef { id: "redis", family: "redis", base: "lando" }]
+}
+
+fn redis_claims() -> Vec<str> { [] }

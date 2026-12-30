@@ -25,16 +25,16 @@ def stage_member(name, source=None):
         raise SystemExit("Refusing symlinked member staging directory")
     dest.mkdir(parents=True, exist_ok=True)
     files = {p.name: p.read_text() for p in source.glob("*.blood")}
-    if name == "app":
+    if name == "planner":
         # Remove the standalone inspector and its host grant together.
-        entry = '    caps: [.Stdio]\n    entry: "app.main"\n'
+        entry = '    caps: [.Stdio]\n    entry: "planner.main"\n'
         manifest = files["package.blood"]
-        header = 'Package {\n    name: "app"\n    version: "0.1.0"\n'
+        header = 'Package {\n    name: "planner"\n    version: "0.1.0"\n'
         if manifest != header + entry + "}\n":
-            raise SystemExit("Review app inspector manifest")
+            raise SystemExit("Review planner inspector manifest")
         del files["main.blood"]
         files["input.blood"] = (source / "input.blood.in").read_text()
-        files["package.blood"] = header + '    caps: []\n    deps: [Dep { name: "config", caps: [] }]\n}\n'
+        files["package.blood"] = header + '    caps: []\n    deps: [Dep { name: "config", caps: [] }, Dep { name: "plan", caps: [] }]\n}\n'
     if name == "config":
         pin = '    toolchain: "0.0.26"\n'
         manifest = files["package.blood"]
@@ -74,8 +74,10 @@ for name, source in [("selection", "provider/selection"), ("identity", "provider
                      ("doctorread", "provider/doctorread")]:
     stage_member(name, source)
 runpy.run_path("doctor_source.py")["stage_doctor"](Path.cwd())
+if Path("fetch/stage.py").is_file():
+    runpy.run_path("fetch/stage.py")["stage"](Path.cwd())
 if Path("cli/recipes.blood").is_file():
-    stage_member("app")
+    stage_member("planner")
 
 catalog = json.loads(Path("catalog.json").read_text())
 # This native-only SDK diagnostic is distinct from the frozen TS catalog.

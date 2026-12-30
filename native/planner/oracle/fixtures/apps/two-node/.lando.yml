@@ -1,0 +1,8 @@
+name: two-node
+services:
+  alpha:
+    type: node:lts
+    port: 3001
+  beta:
+    type: node:22
+    port: 3002

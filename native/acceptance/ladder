@@ -225,7 +225,7 @@ def read_result_file(path, stage=None):
     return doc
 
 
-def run_adapter(manifest, corpus_path, stage, workdir):
+def run_adapter(manifest, corpus_path, stage, workdir, binary=None):
     command = manifest.get("command")
     if not isinstance(command, list) or not command or not all(isinstance(x, str) for x in command):
         raise ValueError("adapter manifest needs a command array")
@@ -234,6 +234,8 @@ def run_adapter(manifest, corpus_path, stage, workdir):
         raise ValueError("adapter arguments must be strings")
     result_path = Path(workdir) / f"{stage}.result.json"
     argv = [*command, *arguments, "--corpus", str(corpus_path), "--out", str(result_path)]
+    if binary is not None:
+        argv += ["--binary", str(binary)]
     proc = subprocess.run(argv, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if proc.returncode != 0:
         raise ValueError(f"adapter {' '.join(shlex.quote(x) for x in argv)} exited {proc.returncode}: {proc.stderr.strip()[:500]}")
@@ -245,7 +247,7 @@ def run_adapter(manifest, corpus_path, stage, workdir):
     return doc
 
 
-def collect_stage(args, corpus_path, stage, explicit, workdir, apps):
+def collect_stage(args, corpus_path, stage, explicit, workdir, apps, binaries):
     source = None
     doc = None
     if stage in explicit:
@@ -265,7 +267,7 @@ def collect_stage(args, corpus_path, stage, explicit, workdir, apps):
                     validate_result(raw, stage)
                     doc = raw
                 else:
-                    doc = run_adapter(raw, corpus_path, stage, workdir)
+                    doc = run_adapter(raw, corpus_path, stage, workdir, binaries.get(stage))
                 source = f"adapter:{candidate}"
             except Exception as error:
                 doc = {
@@ -304,6 +306,13 @@ def table_text(corpus, merged):
         lines.append(
             f"{stage:10} {counts['equal']:7} {counts['different']:9} {counts['absent']:7} {counts['error']:6} {counts['skipped']:7}"
         )
+    for stage in STAGES:
+        counts = merged["summary"].get("classifications", {}).get(stage)
+        if counts:
+            order = ["wrong-exit-0", "refused-by-name", "equal"]
+            ordered = [(key, counts.get(key, 0)) for key in order]
+            ordered += sorted((key, value) for key, value in counts.items() if key not in order)
+            lines.append(f"  {stage:10} " + " ".join(f"{key}={value}" for key, value in ordered))
     furthest = merged["summary"]["furthest"]
     lines.append(
         "furthest: " + " ".join(f"{stage}={furthest[stage]}" for stage in ("none", *STAGES))
@@ -327,13 +336,33 @@ def cmd_run(args):
         if stage not in STAGES:
             fail(f"unknown stage {stage!r}")
         explicit[stage] = path
+    binaries = {}
+    for item in args.binary or []:
+        if "=" in item:
+            stage, path = item.split("=", 1)
+            if stage not in STAGES:
+                fail(f"unknown stage in --binary: {stage!r}")
+            binaries[stage] = path
+        else:
+            for stage in STAGES:
+                binaries.setdefault(stage, item)
     with tempfile.TemporaryDirectory(prefix="ladder-adapter-") as workdir:
         stage_docs = {
-            stage: collect_stage(args, corpus_path, stage, explicit, workdir, apps)
+            stage: collect_stage(args, corpus_path, stage, explicit, workdir, apps, binaries)
             for stage in STAGES
         }
     stage_entries = {stage: doc["entries"] for stage, doc in stage_docs.items()}
     rows = ladder_lib.merge_entries(apps, stage_entries)
+    summary = ladder_lib.summarize(apps, rows)
+    summary["classifications"] = {}
+    for stage, entries in stage_entries.items():
+        counts = {}
+        for entry in entries.values():
+            if isinstance(entry, dict) and entry.get("classification"):
+                label = entry["classification"]
+                counts[label] = counts.get(label, 0) + 1
+        if counts:
+            summary["classifications"][stage] = counts
     merged = {
         "schema": 1,
         "corpus": str(corpus_path),
@@ -347,7 +376,7 @@ def cmd_run(args):
             }
             for stage, doc in stage_docs.items()
         },
-        "summary": ladder_lib.summarize(apps, rows),
+        "summary": summary,
     }
     text = table_text(corpus, merged)
     if args.out:
@@ -380,6 +409,7 @@ def main():
     run_p.add_argument("--adapter-dir", default=str(HERE / "ladder.d"))
     run_p.add_argument("--results-dir")
     run_p.add_argument("--stage-result", action="append", metavar="STAGE=FILE")
+    run_p.add_argument("--binary", action="append", metavar="[STAGE=]PATH", help="binary under test passed to the stage adapter (repeatable; bare path applies to every stage)")
     run_p.add_argument("--out", help="write machine-readable result JSON here")
     run_p.add_argument("--table", action="store_true", help="print the short table to stdout instead of JSON")
     run_p.set_defaults(func=cmd_run)

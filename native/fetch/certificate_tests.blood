@@ -1,0 +1,28 @@
+namespace fetch
+
+test "router leaf matches its own key, issuing root, identities and supplied verification time" {
+    provide { Native, CertificateCrypto.Live } {
+        let start = 1_700_000_000_000i64
+        let end = start + 86_400_000
+        let root = CertificateCrypto.create_root(RootSubject {
+            common_name: "mkcert test@host", organizational_unit: "test@host",
+        }, start, end + 86_400_000)?
+        let ca = CertificateCrypto.inspect(root.certificate)?
+        assert ca.is_ca && ca.key_usage == 4 && ca.subject_cn == "mkcert test@host"
+        let names = CertificateSpec { cn: "app.test", sans: ["*.app.test", "127.0.0.1", "::1", "app.test"] }
+        let leaf = CertificateCrypto.issue_leaf(root.certificate, root.private_key, names, "test@host", start, end)?
+        let info = CertificateCrypto.inspect(leaf.certificate)?
+        assert !info.is_ca && info.key_usage == 0xa0 && info.issuer == ca.subject
+        assert info.not_before_ms == start && info.not_after_ms == end
+        assert info.san_dns.len() == 2 && info.san_dns.contains("*.app.test") && info.san_dns.contains("app.test")
+        assert info.san_ip.len() == 2 && info.san_ip.contains("127.0.0.1") && info.san_ip.contains("::1")
+        assert CertificateCrypto.key_matches(leaf.certificate, leaf.private_key)
+        assert !CertificateCrypto.key_matches(leaf.certificate, root.private_key)
+        assert CertificateCrypto.verify_at(leaf.certificate, root.certificate, start)
+        assert !CertificateCrypto.verify_at(leaf.certificate, root.certificate, start - 1)
+        assert !CertificateCrypto.verify_at(leaf.certificate, root.certificate, end)
+        assert !CertificateCrypto.verify_at(leaf.certificate, leaf.certificate, start)
+        assert (try CertificateCrypto.issue_leaf(root.certificate, leaf.private_key, names,
+            "test@host", start, end)) is .Err(.Signing)
+    }
+}

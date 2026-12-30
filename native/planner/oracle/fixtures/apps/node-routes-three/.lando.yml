@@ -1,0 +1,9 @@
+name: node-routes-three
+services:
+  web:
+    type: "node:22"
+    routes:
+      - hostname: one.example.test
+      - hostname: two.example.test
+        pathPrefix: /two
+      - hostname: three.example.test

@@ -1,0 +1,7 @@
+name: user
+services:
+  web:
+    type: node:22
+    port: 3000
+    user: root
+    working_dir: /srv

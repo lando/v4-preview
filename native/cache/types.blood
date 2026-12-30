@@ -1,0 +1,52 @@
+namespace cache
+
+// Wire projection of a Ready public command. run.Task maps name from id
+// without the app: prefix, plus summary, service, wrapper, and revision.
+@derive(std.Json, Eq)
+@std.Json(deny_unknown_fields)
+pub struct Entry {
+    pub id: str = "",
+    pub summary: str = "",
+    pub service: str = "",
+    pub revision: str = "",
+    pub program: str = "",
+    pub wrapper: bool = false,
+}
+
+@derive(std.Json, Eq)
+@std.Json(deny_unknown_fields)
+pub struct Payload {
+    pub version: str = "",
+    pub name: str = "",
+    pub services: Vec<str> = [],
+    pub file: str = "",
+    pub content: str = "",
+    pub modified: f64 = 0.0,
+    pub size: u32 = 0,
+    pub tooling: str = "",
+    pub fingerprint: str = "",
+    pub generated: f64 = 0.0,
+    pub entries: Vec<Entry> = [],
+}
+
+@derive(Copy, Show, Eq)
+pub struct Invalid {}
+
+pub struct TaskDescription {
+    pub name: str,
+    pub summary: str = "",
+    pub service: str,
+    pub wrapper: bool = false,
+    pub revision: str,
+    pub program: str,
+}
+
+pub fn task_description(e: Entry) -> TaskDescription {
+    let name = if e.id.starts_with("app:") && e.id.len() > 4 { e.id[4..].clone() } else { e.id.clone() }
+    TaskDescription { name, summary: e.summary.clone(), service: e.service.clone(),
+        wrapper: e.wrapper, revision: e.revision.clone(), program: e.program.clone() }
+}
+
+priv fn check(ok: bool) fails { Invalid } {
+    if !ok { fail Invalid {} }
+}

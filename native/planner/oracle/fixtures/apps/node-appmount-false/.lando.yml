@@ -1,0 +1,5 @@
+name: node-appmount-false
+services:
+  web:
+    type: "node:22"
+    appMount: false

@@ -1,0 +1,7 @@
+name: compose-user
+services:
+  task:
+    type: compose
+    image: "busybox:1.36"
+    user: root
+    working_dir: /tmp
