@@ -84,11 +84,14 @@ fn purge_shared(paths: state.Paths, files: PurgeFiles, mut report: UninstallRepo
         let blocked = purge_block("running-apps", "Shared engine cleanup did not finish. Check ownership and retry.")
         let engines = report.engines.clone() ?? fail blocked
         let index = shared.index
-        if !ops.purge_applied(paths, shared.sweep.engine, shared.records, token) { fail blocked }
-        let removed = provider_runtime.sweep_shared(shared.sweep, token) ?? fail blocked
+        let destroyed = ops.purge_applied(paths, shared.sweep.engine, shared.records, token)
+        let receipt = provider_runtime.sweep_shared(shared.sweep, token, destroyed)
+        let complete = receipt.retained.is_empty() && receipt.failed.is_empty()
         if shared.sweep.outside > 0 { engines[index].outsideScope = .Some(shared.sweep.outside) }
-        engines[index].result = .Some(PurgeReset { action: "swept", removed })
+        engines[index].result = .Some(PurgeReset { action: "swept", removed: receipt.removed,
+            retained: receipt.retained, failed: receipt.failed })
         report.engines = .Some(engines)
+        if !complete { fail blocked }
         for item in files.items {
             if item.step == "claims" && matches_claim(paths, shared.records, item.path) &&
                 purge_path_status(item.path) != "skipped" { fail blocked }

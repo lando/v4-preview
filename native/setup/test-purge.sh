@@ -26,7 +26,7 @@ cleanup() {
     for target in "$home" "$other"; do
         if [[ -S $target/$data/runtime/run/podman.sock ]]; then
             run "$target" destroy --yes >"$target/cleanup" || true
-            run "$target" poweroff >"$target/poweroff" || true
+            run "$target" uninstall --purge --yes >"$target/cleanup-purge" || true
         fi
     done
 }
@@ -120,6 +120,31 @@ if [[ -n ${2:-} ]]; then
             jq -e 'length == 1 and .[0].State == "running" and .[0].Labels["dev.lando.app"] == "purgetest"'
         echo "shared $provider passed"
     done
+    # Losing an owned container must not give us permission to disconnect
+    # another engine user from the shared bridge, or lose the partial receipt.
+    api() { curl -qfsS --max-time 10 --unix-socket "$socket" "$@"; }
+    base=http://localhost/v1.44
+    shared "$reference" start >"$home/restart"
+    bridge=$(api "$base/networks" | jq -er --arg data "$home/$data" '.[] |
+        select(.Labels["dev.lando.data-root"] == $data and .Labels["dev.lando.network-role"] == "shared-cross-app") | .Name')
+    blocker=$(api --json "$(jq -cn --arg network "$bridge" \
+        '{Image:"docker.io/library/nginx:alpine",Cmd:["sleep","600"],HostConfig:{NetworkMode:$network}}')" \
+        "$base/containers/create?name=bridge-user" | jq -er .Id)
+    api -X POST "$base/containers/$blocker/start"
+    status=0
+    shared "$native" uninstall --purge --yes >"$home/blocked" || status=$?
+    api "$base/containers/$blocker/json" | jq -e --arg network "$bridge" \
+        '.State.Running and (.NetworkSettings.Networks | has($network))'
+    api -X POST "$base/containers/$blocker/stop?t=1"
+    api -X DELETE "$base/containers/$blocker"
+    [[ $status == 1 ]]
+    jq -se '.[0].result.engines == .[1].engines and any(.[1].engines[];
+        .provider == "docker" and (.result.removed | length) == 2 and (.result.retained | length) == 1)' \
+        "$home/blocked" "$home/$data/uninstall/report.json"
+    shared "$native" uninstall --purge --yes >"$home/retry"
+    jq -e '.ok and any(.result.engines[]; (.result.removed | length) == 1)' "$home/retry"
+    sha256sum --check "$root/other"
+    echo "attached shared network and retry passed"
 fi
 run "$other" uninstall --purge --yes >"$other/result"
 [[ ! -e $other/$data && ! -e $other/.cache/lando ]]

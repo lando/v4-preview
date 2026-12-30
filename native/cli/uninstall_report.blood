@@ -87,6 +87,12 @@ priv fn append_engines(mut fields: Vec<state.Field>, report: UninstallReport) {
     fields.push(state.Field { key: "engines", value: .List(rows) })
 }
 
+priv fn engine_list(items: Vec<str>) -> str {
+    if items.len() <= 5 { return std.text.join(items, "; ") }
+    let first = [items[i].clone() for i in 0..5]
+    "${std.text.join(first, "; ")}; and ${items.len()-5} more"
+}
+
 fn purge_engine_text(engine: PurgeEngine) -> str {
     let reason = engine.inspection.reason.clone() ?? ""
     let shared = engine.scope == "data-root"
@@ -106,7 +112,9 @@ fn purge_engine_text(engine: PurgeEngine) -> str {
     if engine.result is .Some(result) {
         text.push(if shared { " Swept" } else { " Reset" })
         let details = Vec.new<str>()
-        if !result.removed.is_empty() { details.push("removed ${std.text.join(result.removed, "; ")}") }
+        if !result.removed.is_empty() { details.push("removed ${engine_list(result.removed)}") }
+        if !result.retained.is_empty() { details.push("kept ${engine_list(result.retained)}") }
+        if !result.failed.is_empty() { details.push("failed ${engine_list(result.failed)}") }
         if engine.outsideScope is .Some(n) { details.push("$n resource${if n == 1 { "" } else { "s" }} outside scope") }
         if details.is_empty() { text.push("; nothing was removed.") }
         else { text.push(": ${std.text.join(details, "; ")}.") }
