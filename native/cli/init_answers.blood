@@ -69,13 +69,11 @@ fn init_answers(row: InitManifest, name: str, supplied: std.json.Value) -> InitA
         if fixed.is_none() && excluded.contains(value) {
             let type = landofile.object_get(row.options, key) ?? fail .Manifest
             let choices = init_list(landofile.object_get(type, "values") ?? .Null)
-            let found = false
-            for choice in choices {
+            let found = for choice in choices {
                 if excluded.contains(choice) { continue }
                 value = choice.clone()
-                found = true
-                break
-            }
+                break true
+            } else { false }
             if !found { fail .Manifest }
         }
         options = landofile.object_put(options, key, value.clone())

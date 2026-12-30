@@ -30,6 +30,7 @@ if [[ $(uname -s) == Linux ]]; then
         .local/test-sdk-worker
     fi
     python3 -B acceptance/oracle/init.py check dist/lando
+    python3 -B acceptance/oracle/init-recovery.py dist/lando
     python3 -B test-create-hugo.py
     python3 -B test-init-empty.py
     python3 -B test-stock-publication.py --native

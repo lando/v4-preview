@@ -121,17 +121,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     }
     let host = ui.host()
     let inv = parse(args, host)
-    if provide { templates.Publication } { run_named_init(inv) } is .Some(status) { return status }
+    if provide { templates.Publication, state.StateHost } { run_bundled_init(inv) } is .Some(status) { return status }
     let bundled_create = templates.owned_bundled_create(args)
-    let bundled_init = bundled_init_request(args)
-    if !bundled_create.is_none() || !bundled_init.is_none() {
-        let empty_init = if bundled_init is .Some(request) { request.recipe == "empty" } else { false }
-        if provide { EnvironmentNames } { bundled_create_environment(empty_init) } {
-            return provide { templates.Publication } {
-                if bundled_create is .Some(request) { templates.run_owned_bundled_create(request) }
-                else if bundled_init is .Some(request) { init_bundled_recipe(request) }
-                else { 2 }
-            }
+    if bundled_create is .Some(request) {
+        if provide { EnvironmentNames } { bundled_create_environment() } {
+            return provide { templates.Publication } { templates.run_owned_bundled_create(request) }
         }
         let reply = unsupported(Invocation { format: "json" })
         let terminal = ui.committer()
