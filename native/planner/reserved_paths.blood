@@ -1,0 +1,51 @@
+namespace planner
+
+// Container paths a Landofile may not take over: the ones Lando mounts into
+// every service, and the ones the kernel provides.
+
+const HELPER_DIRECTORY: str = "/run/lando/helper"
+
+fn helper_commands() -> Vec<str> { ["lando-create-project", "lando-drupal-scaffold", "lando-drupal-cms-scaffold", "lando-drupal-contrib-sync"] }
+
+fn host_commands() -> Vec<str> { ["lando", "xdg-open", "open"] }
+
+fn covers(outer: str, inner: str) -> bool { outer == "/" || outer == inner || below(outer, inner) }
+
+// `/var/run` links to `/run`, so both spellings name one path.
+fn physical_target(target: str) -> str {
+    if target == "/var/run" || target.starts_with("/var/run/") { target["/var".len()..].clone() } else { target.clone() }
+}
+
+fn paths_overlap(left: str, right: str) -> bool {
+    let a = physical_target(left)
+    let b = physical_target(right)
+    covers(a, b) || covers(b, a)
+}
+
+// A mount over a directory Lando mounts below would write into its source. A
+// tmpfs has none, so it may sit above.
+fn check_reserved_mount(draft: ServiceDraft, path: Vec<str>, mount: plan.MountPlan) -> std.Result<(), Issue> {
+    let target = mount_target(mount)
+    if covers(HELPER_DIRECTORY, target) || (!(mount is .Tmpfs { .. }) && covers(target, HELPER_DIRECTORY)) {
+        return .Err(validation_issue(path, "Service ${draft.name} mounts ${target}, which overlaps Lando's reserved helper directory ${HELPER_DIRECTORY}.",
+            "Move the mount at ${target} to a path that is neither above nor inside ${HELPER_DIRECTORY}."))
+    }
+    let commands = helper_commands()
+    if draft.features.any({ feature => feature.id == "lando.host-proxy" }) { for name in host_commands() { commands.push(name.clone()) } }
+    for name in commands {
+        if target != "/usr/local/bin/${name}" { continue }
+        return .Err(validation_issue(path, "Service ${draft.name} mounts ${target}, which is reserved for Lando's ${name} command.", "Move the mount at ${target} to another path."))
+    }
+    .Ok(())
+}
+
+fn reserved_file_target(target: str) -> Option<str> {
+    let reserved: Vec<str> = ["/run/lando", "/etc/lando-service-environment", "/etc/profile.d/zz-lando-service-path.sh"]
+    for name in helper_commands() { reserved.push("/usr/local/bin/${name}") }
+    reserved.find({ path => paths_overlap(path, target) })
+}
+
+fn kernel_directory(target: str) -> Option<str> {
+    let directories: Vec<str> = ["/proc", "/sys", "/dev"]
+    directories.find({ path => paths_overlap(path, target) })
+}

@@ -26,7 +26,7 @@ fn is_planned_expression(path: Vec<landofile.PathPart>) -> bool {
 // Text the app's own name settled, in a setting that takes any text.
 fn is_settled(resolved: std.json.Value, site: landofile.Site, words: Vec<str>) -> bool {
     let field = if words[0] == "services" && words.len() > 2 { words[2] } else { words[0] }
-    match field { "image" | "labels" | "storage" | "volumes" | "mounts" | "scanner" | "working_dir" => {}, _ => if !is_extension(field) { return false }, }
+    match field { "image" | "labels" | "storage" | "volumes" | "mounts" | "scanner" | "working_dir" | "configs" | "secrets" | "networks" => {}, _ => if !is_extension(field) { return false }, }
     value_at(resolved, site.destination) is .Some(.Str { value: text }) && !text.contains("{{")
 }
 

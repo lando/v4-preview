@@ -53,7 +53,7 @@ fn compose_extension(ctx: PlannerContext, service: std.json.Value, mut draft: Se
             if names[i] == "deploy" { check_deploy(ctx, draft.name, entries[i])? }
             if names[i] == "security_opt" { check_security(draft.name, entries[i])? }
             if is_extension(names[i]) { use_field(mut draft, names[i]) }
-            else if !compose_knobs().contains(names[i]) && !compose_fields().contains(names[i]) { continue }
+            else if names[i] != "configs" && !compose_knobs().contains(names[i]) && !compose_fields().contains(names[i]) { continue }
             fields.push((names[i].clone(), entries[i].clone()))
         }
     }

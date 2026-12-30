@@ -131,6 +131,9 @@ pub struct ServiceConfig {
     pub scanner: Option<std.json.Value> = .None,
     pub init: Option<bool> = .None,
     pub pull_policy: Option<str> = .None,
+    pub configs: Vec<std.json.Value> = [],
+    pub secrets: Vec<std.json.Value> = [],
+    pub networks: Map<str, NetworkAttachment> = Map.new<str, NetworkAttachment>(),
 }
 
 @derive(std.Json)
@@ -148,6 +151,7 @@ pub struct Document {
     @std.Json(rename: "serviceDefaults")
     pub service_defaults: Option<std.json.Value> = .None,
     pub configs: Option<std.json.Value> = .None,
+    pub secrets: Option<std.json.Value> = .None,
 }
 
 // What planning observes besides the Landofile and the host.

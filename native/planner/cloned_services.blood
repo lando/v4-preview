@@ -89,6 +89,7 @@ fn clone_draft(ctx: PlannerContext, parent: ServiceDraft, request: CloneRequest)
     draft.config.dotenv = .None
     draft.config.sqlite = .None
     draft.config.schedule = []
+    for (network, _) in parent.config.networks.entries() { draft.config.networks.insert(network.clone(), NetworkAttachment {}) }
     draft.config.mail_from = .None
     draft.endpoints = []
     draft.log_sources = []

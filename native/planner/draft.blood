@@ -16,6 +16,9 @@ pub struct PlannerContext {
     pub files: Map<str, FileFact>,
     pub capabilities: Capabilities,
     pub router_enabled: bool,
+    // The entries of the app's top-level `configs` and `secrets`.
+    pub configs: Option<std.json.Value> = .None,
+    pub secrets: Option<std.json.Value> = .None,
 }
 
 pub struct FeatureSpec {
@@ -289,7 +292,7 @@ pub fn mark_core_consumed_fields(mut draft: ServiceDraft) {
         "type", "image", "command", "entrypoint", "port", "appMount", "routes",
         "depends_on", "build", "user", "working_dir", "projectUser", "mounts",
         "ports", "environment", "storage", "volumes", "home", "tls",
-        "dotenv", "endpoints", "scanner", "readiness", "healthcheck", "from", "schedule", "sqlite", "extraArgs", "configFiles", "init", "pull_policy", "expose", "tmpfs",
+        "dotenv", "endpoints", "scanner", "readiness", "healthcheck", "from", "schedule", "sqlite", "extraArgs", "configFiles", "init", "pull_policy", "expose", "tmpfs", "configs", "secrets", "networks",
     ] {
         use_field(mut draft, field)
     }
@@ -360,7 +363,8 @@ pub fn passthrough_bind(source: str, target: str, read_only: bool) -> plan.Mount
     } }
 }
 
-pub fn planner_context(app_name: str, loaded: landofile.LoadScoped, move host: HostFacts, move config: PlanConfig, router_enabled: bool) -> PlannerContext {
+pub fn planner_context(document: Document, loaded: landofile.LoadScoped, move host: HostFacts, move config: PlanConfig, router_enabled: bool) -> PlannerContext {
+    let app_name = document.name
     let data_name = if config.data_name.is_empty() { app_name.clone() } else { config.data_name.clone() }
     PlannerContext {
         host, app_root: loaded.root.clone(), data_root: config.data_root,
@@ -368,6 +372,7 @@ pub fn planner_context(app_name: str, loaded: landofile.LoadScoped, move host: H
         data_slug: normalize_app_slug(data_name.clone(), loaded.root.clone()), data_name,
         repo_group_key: config.repo_group_key, source: loaded.entry_file.clone(), resolved_at: config.resolved_at,
         files: config.files, capabilities: config.capabilities, router_enabled,
+        configs: document.configs.clone(), secrets: document.secrets.clone(),
     }
 }
 

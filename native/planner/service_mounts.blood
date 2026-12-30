@@ -27,13 +27,60 @@ fn host_source(ctx: PlannerContext, source: str) -> str {
     lang_normalize_posix(if source == "~" || source.starts_with("~/") { "${ctx.host.home}${source[1..]}" } else { "${ctx.app_root}/${source}" })
 }
 
+fn is_app_relative(source: str) -> bool { !source.starts_with("~") && !source.starts_with("/") }
+
+// The host path of a file a top-level entry names.
+fn file_source(ctx: PlannerContext, path: Vec<str>, source: str) -> std.Result<str, Issue> {
+    if source.contains("\\") || (source.len() > 1 && source.byte(1) == 58) { return .Err(unsupported_setting(path)) }
+    .Ok(lang_normalize_posix(host_source(ctx, source)))
+}
+
+// What the caller observed at a host path, or nothing when it did not look.
+fn file_fact(ctx: PlannerContext, host_path: str) -> Option<FileFact> {
+    let root = "${ctx.app_root}/"
+    ctx.files.lookup(if host_path.starts_with(root) { host_path[root.len()..].clone() } else { host_path.clone() })
+}
+
+const MODE_MAX: u64 = 4095
+
+// Permission bits: a number, or an octal string.
+fn permission_mode(raw: std.json.Value) -> Option<i64> {
+    let bits: u64 = 0
+    match raw {
+        .Number { value } => bits = std.num.parse_u64(value.text) ?? MODE_MAX + 1,
+        .Str { value } => {
+            if value.is_empty() || value.len() > 16 { return .None }
+            for i in 0..value.len() {
+                if value.byte(i) < 48 || value.byte(i) > 55 { return .None }
+                bits = bits * 8 + (value.byte(i) - 48).to_u64()
+            }
+        },
+        _ => return .None,
+    }
+    if bits <= MODE_MAX { .Some(bits.to_i64()) } else { .None }
+}
+
+fn inline_file(path: Vec<str>, target: str, content: str, authored: Option<std.json.Value>) -> std.Result<plan.MountPlan, Issue> {
+    if content.len() > INLINE_MAX_BYTES {
+        return .Err(validation_issue(path, "The inline content for ${target} must be UTF-8 text of at most 64 KiB.",
+            "Keep a larger or binary file on the host and mount it with source, or with configs.<name>.file."))
+    }
+    let mode: i64 = match authored { .Some(raw) => permission_mode(raw) ?? 0, .None => 292 }
+    // Owner-readable, and nobody may write: 0400 to 0555.
+    if mode < 256 || mode > 365 || (mode & 146) != 0 {
+        return .Err(validation_issue(path, "The mode for ${target} must let the owner read the file and nobody write it (0400 to 0555).",
+            "Use a mode such as 0444, or 0555 for a script. In YAML, write it with a leading zero or as a quoted octal string such as \"0444\"."))
+    }
+    .Ok(.Inline { value: plan.InlineMountPlan { target: target.clone(), content: content.clone(), mode, origin: .Some(.Authored) } })
+}
+
 fn authored_bind(ctx: PlannerContext, source: str, target: str, read_only: bool, raw: std.json.Value) -> plan.MountPlan {
     .Bind { value: plan.BindMountPlan {
         source: lang_normalize_posix(host_source(ctx, source)), target: target.clone(), read_only,
         create_host_path: if object_field(raw, "createHostPath") is .Some(.Bool { value: false }) { .Some(false) } else { .None },
         excludes: json_strings(raw, "excludes"), includes: json_strings(raw, "includes"),
         realization: .Passthrough, origin: .Some(.Authored),
-        relative_to: if source == "~" || source.starts_with("~/") || source.starts_with("/") { .None } else { .Some(.App) },
+        relative_to: if is_app_relative(source) { .Some(.App) } else { .None },
     } }
 }
 
@@ -129,11 +176,7 @@ fn authored_mount(ctx: PlannerContext, draft: ServiceDraft, path: Vec<str>, raw:
         },
         "inline" => {
             let content = object_str(raw, "content") ?? return .Err(unsupported_setting(path))
-            if content.len() > INLINE_MAX_BYTES {
-                return .Err(validation_issue(path, "The inline content for ${target} must be UTF-8 text of at most 64 KiB.",
-                    "Keep a larger or binary file on the host and mount it with source, or with configs.<name>.file."))
-            }
-            .Ok(.Inline { value: plan.InlineMountPlan { target, content, mode: 292, origin: .Some(.Authored) } })
+            inline_file(append_str_path(path, "mode"), target, content, object_field(raw, "mode"))
         },
         _ => .Err(unsupported_setting(path)),
     }
@@ -163,9 +206,14 @@ fn authored_mounts(ctx: PlannerContext, draft: ServiceDraft) -> std.Result<Vec<p
         let path: Vec<str> = ["services", draft.name.clone(), "volumes", "${i}"]
         claim_mount(mut compose, path, authored_mount(ctx, draft, path, draft.config.volumes[i])?)?
     }
+    for i in 0..draft.config.configs.len() {
+        let path: Vec<str> = ["services", draft.name.clone(), "configs", "${i}"]
+        claim_mount(mut compose, path, config_mount(ctx, draft, path, draft.config.configs[i])?)?
+    }
     let out: Vec<plan.MountPlan> = []
     for mount in compose.mounts { if !has_mount_target(lando.mounts, mount_target(mount)) { out.push(mount.clone()) } }
     for mount in lando.mounts { out.push(mount.clone()) }
+    for mount in out { check_reserved_mount(draft, ["services", draft.name.clone(), "mounts"], mount)? }
     .Ok(out)
 }
 
@@ -222,8 +270,7 @@ fn canonical_entries(entries: Vec<str>) -> Vec<str> {
 // path the Landofile excludes has no answer until the caller reports it.
 fn is_host_file(ctx: PlannerContext, source: str, entry: str, authored: bool, path: Vec<str>) -> std.Result<bool, Issue> {
     let host_path = lang_normalize_posix("${source}/${entry}")
-    let root = "${ctx.app_root}/"
-    if ctx.files.lookup(if host_path.starts_with(root) { host_path[root.len()..].clone() } else { host_path }) is .Some(file) { return .Ok(file.present) }
+    if file_fact(ctx, host_path) is .Some(file) { return .Ok(file.present) }
     if authored { .Err(unsupported_setting(path)) } else { .Ok(false) }
 }
 

@@ -213,19 +213,14 @@ fn prepare_extensions(consumer: Map<str, std.json.Value>) -> Map<str, std.json.V
 }
 
 // Adds a job for each service with prepare scripts, and returns a draft of each job.
-fn add_prepare_jobs(drafts: Vec<ServiceDraft>, mut services: Map<str, plan.ServicePlan>) -> std.Result<Vec<ServiceDraft>, Issue> {
+fn add_prepare_jobs(ctx: PlannerContext, drafts: Vec<ServiceDraft>, mut services: Map<str, plan.ServicePlan>) -> std.Result<Vec<ServiceDraft>, Issue> {
     let jobs: Vec<ServiceDraft> = []
     for draft in drafts {
         let scripts = build_scripts(draft.config, "prepare")
         if scripts.is_empty() || draft.clone_of is .Some(_) { continue }
         let .Some(consumer) = services.lookup(draft.name) else { continue }
         let (job, digest) = prepare_job(consumer, services, scripts)?
-        for name in services.keys() {
-            if std.text.ascii_lower_str(name) == std.text.ascii_lower_str(job.name) {
-                return .Err(validation_issue(["services", name.clone()], "The build.prepare job ${job.name} for service ${draft.name} conflicts with service ${name}.",
-                    "Rename the conflicting service, hostname or network alias."))
-            }
-        }
+        check_job_name(ctx, drafts, job.name)?
         consumer.depends_on.push(plan.DependencyPlan { service: job.name.clone(), condition: .ServiceCompletedSuccessfully, required: true })
         consumer.extensions.insert("@lando/core/build-prepare", json_object([("job", json_str(job.name)), ("digest", json_str(digest))]))
         jobs.push(ServiceDraft {

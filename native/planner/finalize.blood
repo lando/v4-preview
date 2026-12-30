@@ -130,6 +130,9 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, routes: Ve
         check_supervised_stop(draft)?
         extension_set(mut draft, "@lando/core/command-supervision", json_str("service-run"))
     }
+    check_credential_files(draft)?
+    let secrets = secret_files(ctx, draft)?
+    check_secret_cover(draft.name, secrets, mounts)?
     let route_refs = Vec.new<plan.RouteRef>()
     for i in 0..routes.len() { if routes[i].service == draft.name { route_refs.push(plan.RouteRef { index: i }) } }
     let endpoints = planned_endpoints(draft)
@@ -158,6 +161,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, routes: Ve
         working_directory: draft.working_directory.clone(),
         document_root: draft.document_root.clone(),
         mounts: order_mounts(mounts),
+        secret_files: if secrets.is_empty() { .None } else { .Some(secrets) },
         endpoints,
         planned_port,
         routes: route_refs,

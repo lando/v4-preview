@@ -70,25 +70,6 @@ fn build_file_sync_policy(services: Map<str, plan.ServicePlan>, drafts: Vec<Serv
     plan.FileSyncPolicy { reason: overall, services: policies }
 }
 
-fn build_networking(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> Option<plan.NetworkingPlan> {
-    if drafts.len() == 0 { return .None }
-    let aliases = Map.new<str, Vec<str>>()
-    for draft in drafts {
-        aliases.insert(draft.name.clone(), ["${draft.name}.${ctx.slug}.internal".clone()])
-    }
-    let shared: Option<plan.SharedNetworkMembershipPlan> = if ctx.capabilities.shared_cross_app_network {
-        .Some(plan.SharedNetworkMembershipPlan {
-            name: shared_network_name(ctx.data_root.clone()), aliases,
-        })
-    } else { .None }
-    .Some(plan.NetworkingPlan {
-        per_app_bridge: .Some(plan.PerAppBridgePlan {
-            name: "lando-${ctx.slug}", driver: .Some("bridge"),
-        }),
-        shared_network_membership: shared,
-    })
-}
-
 struct ServiceFacts {
     connection_url: Option<plan.EnvironmentValue>,
     creds: Option<plan.ServiceCreds>,
@@ -806,7 +787,9 @@ pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move con
     let document = typed_document(loaded.entry_file, resolved)?
     validate_claims(resolved, document)?
     check_service_references(document, resolved, loaded.pending)?
-    let ctx = planner_context(document.name, loaded, move host, move config, router_enabled(resolved))
+    let ctx = planner_context(document, loaded, move host, move config, router_enabled(resolved))
+    check_configs(ctx, document)?
+    check_secrets(document)?
     let origins = authored_origins(loaded.origins)
     let resolved_at = match parse_resolved_at(ctx.resolved_at.clone()) {
         .Ok(value) => value,
@@ -866,6 +849,7 @@ pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move con
         compose_extension(ctx, raw_field(raw_services, draft.name) ?? json_object([]), mut draft)?
     }
     add_cloned_services(ctx, document, mut drafts)?
+    check_networks(ctx, document, drafts)?
     let dep_groups = prepare_dependency_environments(ctx, mut drafts)?
     let tooling = compose_tooling(document, drafts)
     check_app_names(document, tooling)?
@@ -899,18 +883,19 @@ pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move con
     }
     let all_drafts = drafts.clone()
     for draft in finish.drafts.clone() { all_drafts.push(draft.clone()) }
-    for draft in add_prepare_jobs(drafts, mut services)? { all_drafts.push(draft.clone()) }
+    for draft in add_prepare_jobs(ctx, all_drafts, mut services)? { all_drafts.push(draft.clone()) }
     validate_dependency_plans(services)?
     check_route_urls(ctx, services, routes)?
     let stores = build_stores(ctx.data_slug, all_drafts.clone(), services.clone())
     let file_sync_policy = build_file_sync_policy(services, all_drafts)
-    let networking = build_networking(ctx.clone(), all_drafts.clone())
+    let networking = build_networking(ctx, document.networks, all_drafts)
     let extensions = Map.new<str, std.json.Value>()
     extensions.insert("@lando/core/ssh-agent", json_object([("mode", json_str("sidecar"))]))
     extensions.insert("@lando/core/gpg-agent", json_object([("forward", json_bool(false))]))
     extensions.insert("@lando/core/effective-tooling", effective_tooling_value(tooling, origins, document, drafts))
     extensions.insert("@lando/core/invocation-authority", invocation_authority_value(document, loaded, tooling)?)
     let compose: Vec<(str, std.json.Value)> = []
+    if document.configs is .Some(configs) { compose.push(("configs", config_definitions(configs))) }
     if resolved is .Object { keys, values } {
         let names = keys.view_of()
         let entries = values.view_of()

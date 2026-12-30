@@ -57,6 +57,11 @@ def project_files(root, document=None):
             for entry in bind.get("excludes") or []:
                 path = os.path.normpath(Path(root) / os.path.expanduser(source) / entry.lstrip("/"))
                 files[os.path.relpath(path, root) if path.startswith(f"{root}/") else path] = {"present": any(os.path.isfile(p) for p in (path, *map(str, Path(path).parents)))}
+    # Planning reads each file a top-level config names, wherever it is.
+    for entry in ((document or {}).get("configs") or {}).values():
+        if entry.get("file"):
+            path = os.path.normpath(Path(root) / re.sub(r"^~(?=/|$)", HOST["home"], entry["file"]))
+            files[os.path.relpath(path, root) if path.startswith(f"{root}/") else path] = {"present": os.path.isfile(path)}
     for name in ("package.json", ".yarnrc.yml", ".nvmrc", "composer.json", *config):
         path = Path(root) / name
         if path.is_file() and path.resolve() == Path(root).resolve() / name:

@@ -358,7 +358,8 @@ pub fn finish_dependency_environments(ctx: PlannerContext, groups: Vec<DepEnvGro
         let job_name = if count == 1 { "${group.kind}-env" } else {
             "${group.kind}-env-${group.digest[0..8].clone()}"
         }
-        let taken = services.contains(job_name.clone())
+        check_job_name(ctx, drafts, job_name)?
+        let taken = false
         for item in extra_services.clone() { if item.0 == job_name { taken = true } }
         if taken {
             return .Err(validation_issue(["services", first.clone()],
@@ -396,6 +397,10 @@ pub fn finish_dependency_environments(ctx: PlannerContext, groups: Vec<DepEnvGro
                 })
             },
             .None => {},
+        }
+        let secret_files: Vec<plan.SecretFilePlan> = []
+        for name in names {
+            if services.lookup(name) is .Some(member) && member.secret_files is .Some(own) { shared_secret_files(mut secret_files, name, own, job_mounts)? }
         }
         let default_user = match rep.user.clone() { .Some(user) => user, .None => "root" }
         let build_steps = Vec.new<std.json.Value>()
@@ -445,7 +450,7 @@ pub fn finish_dependency_environments(ctx: PlannerContext, groups: Vec<DepEnvGro
             environment, user: .Some("root"), process_user: .User { value: plan.ServiceProcessUserUser { user: "root" } },
             project_user: rep.project_user.clone(), project_user_explanation: .None, home: .None,
             working_directory: .Some(app_bind.target.clone()), document_root: .None,
-            mounts: dep_order_mounts(job_mounts), endpoints: [], planned_port: .None, routes: [], depends_on: [],
+            mounts: dep_order_mounts(job_mounts), secret_files: if secret_files.is_empty() { .None } else { .Some(secret_files) }, endpoints: [], planned_port: .None, routes: [], depends_on: [],
             healthcheck: .Some(plan.HealthcheckPlan {
                 kind: .None { command: .None, target: .None, url: .None, port: .None },
                 interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5,
@@ -483,7 +488,6 @@ pub fn finish_dependency_environments(ctx: PlannerContext, groups: Vec<DepEnvGro
             services.insert(consumer_name.clone(), consumer)
         }
     }
-    let _ = ctx
     .Ok(DepEnvFinish { drafts: extra_drafts, services: extra_services })
 }
 
