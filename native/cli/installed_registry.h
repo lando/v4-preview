@@ -42,13 +42,14 @@ uint64_t lando_installed_read_v1(uint64_t mode, const uint8_t *root, size_t len,
                                const uint8_t *tail, size_t n, uint8_t *out, size_t cap) {
 #ifdef LANDO_HANDLES
     enum { receipt = 48, header = 6 * receipt };
-    int chain[6], depth = 0, result = 0;
+    int chain[6], depth = 0, result = 0, app_dir = -1;
+    struct stat app_before;
     struct stat before[6], now;
     char relative[160];
     const char *names[6];
     size_t bytes = 0;
     char cwd[4096];
-    if (!out || cap < header || !root || len > 504 || mode > 4) return 0;
+    if (!out || cap < header || !root || len > 504 || mode > 5) return 0;
     memset(out, 0, header);
     if (mode == 1 || mode == 4) {
         if (!package_tail(tail, n)) return 0;
@@ -57,9 +58,12 @@ uint64_t lando_installed_read_v1(uint64_t mode, const uint8_t *root, size_t len,
     if (chain[0] < 0) return 0;
     depth = 1;
     if (!source_dir(chain[0], &before[0])) goto done;
-    if (mode == 2) {
+    if (mode == 2 || mode == 5) {
         if (!getcwd(cwd, sizeof(cwd)) || strlen(cwd) != len || memcmp(cwd, root, len) ||
-            !cwd_matches(cwd, &before[0]) || !stop_only(chain[0])) goto done;
+            !cwd_matches(cwd, &before[0])) goto done;
+    }
+    if (mode == 2) {
+        if (!stop_only(chain[0])) goto done;
     } else if (mode == 3) {
         if (!absent_entry(chain[0], "config.yml") || !absent_entry(chain[0], "config.d") ||
             !absent_entry(chain[0], "global.config.yml")) goto done;
@@ -68,7 +72,14 @@ uint64_t lando_installed_read_v1(uint64_t mode, const uint8_t *root, size_t len,
             const char *leaf = mode == 1 ? "package.json" : "index.js";
             snprintf(relative, sizeof(relative), "plugins/%.*s/%s", (int)n, (const char *)tail, leaf);
         }
-        else strcpy(relative, "plugins/registry.json");
+        else if (mode == 5) {
+            if (!source_layers_absent(chain[0], 0, 1) ||
+                !absent_entry(chain[0], ".lando.stop")) goto done;
+            app_dir = lando_pin(chain[0], ".lando");
+            if (app_dir < 0 ? errno != ENOENT :
+                !source_dir(app_dir, &app_before) || !absent_entry(app_dir, "scripts")) goto done;
+            strcpy(relative, ".lando.yml");
+        } else strcpy(relative, "plugins/registry.json");
         for (char *part = relative; part;) {
             char *next = strchr(part, '/');
             if (next) *next++ = 0;
@@ -84,7 +95,7 @@ uint64_t lando_installed_read_v1(uint64_t mode, const uint8_t *root, size_t len,
             if (next) {
                 if (!source_dir(child, st)) goto done;
             } else {
-                size_t limit = mode == 0 ? 32768 : 16384;
+                size_t limit = mode == 0 ? 32768 : mode == 5 ? 1024 : 16384;
                 if (fstat(child, st) || !S_ISREG(st->st_mode) || st->st_uid != geteuid() ||
                     st->st_nlink != 1 || (st->st_mode & 022) || st->st_size <= 0 ||
                     (uint64_t)st->st_size > limit || (uint64_t)st->st_size > cap - header ||
@@ -101,8 +112,23 @@ uint64_t lando_installed_read_v1(uint64_t mode, const uint8_t *root, size_t len,
         if (!same) goto done;
         registry_receipt(out + i * receipt, &before[i]);
     }
+    if (mode == 5) {
+        if (!source_layers_absent(chain[0], 0, 1) || !absent_entry(chain[0], ".lando.stop"))
+            goto done;
+        if (app_dir < 0) {
+            if (!absent_entry(chain[0], ".lando")) goto done;
+        } else {
+            int again = lando_pin(chain[0], ".lando");
+            int same = again >= 0 && source_dir(again, &now) &&
+                       lando_equal(&app_before, &now) && absent_entry(again, "scripts");
+            if (again >= 0) close(again);
+            if (!same) goto done;
+            registry_receipt(out + 2 * receipt, &app_before);
+        }
+    }
     result = header + bytes;
 done:
+    if (app_dir >= 0) close(app_dir);
     while (depth) close(chain[--depth]);
     return result;
 #else

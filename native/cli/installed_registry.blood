@@ -36,28 +36,48 @@ priv fn installed_names() -> Option<support.EnvironmentNames> needs { Environmen
     .Some(frame)
 }
 
-priv struct RegistryRoots { cwd: str, config: str, system: str, user: str }
+priv struct RegistryRoots { cwd: str, config: str, system: str, user: str, app_metadata: bool }
 
 priv struct PackageReceipt { path: str, identity: str }
 priv struct RegistryObservation {
-    sources: Vec<sdk.InstalledSource>, receipts: Vec<str>, packages: Vec<PackageReceipt>
+    sources: Vec<sdk.InstalledSource>, receipts: Vec<str>, packages: Vec<PackageReceipt>, app_body: str
+}
+
+// Only canonical name-only YAML can prove this narrow app profile.
+priv fn registry_app_name(body: str) -> bool {
+    let doc = config.marked_document()
+    let .Ok(root) = try config.parse(mut doc, ".lando.yml", "canonical", body) else { return false }
+    let .Some(name) = doc.get(root, "name") else { return false }
+    if doc.nodes[root].kind != .Object || doc.nodes[root].keys != ["name"] ||
+        !doc.nodes[root].directive.is_empty() || !doc.nodes[name].directive.is_empty() ||
+        doc.nodes[name].kind != .String || doc.direct_key(name).is_none() { return false }
+    lint_app_name(doc.nodes[name].text)
 }
 
 priv fn observe_registries(roots: RegistryRoots, disabled: Vec<str>)
     -> Option<RegistryObservation> needs { InstalledRegistry } {
-    let .Some(app) = installed_document(2, roots.cwd, "") else { return .None }
+    let outside = installed_document(2, roots.cwd, "")
+    let local = outside.is_none() && roots.app_metadata
+    let .Some(app) = (if local { installed_document(5, roots.cwd, "") } else { outside }) else { return .None }
+    if local && !registry_app_name(app.body) { return .None }
     let .Some(conf) = installed_document(3, roots.config, "") else { return .None }
     let receipts: Vec<str> = [app.receipt.clone(), conf.receipt.clone()]
     let identities = Set.new<str>()
     let _ = identities.insert(app.receipt[..32].clone())
     if !identities.insert(conf.receipt[..32].clone()) { return .None }
+    let app_anchor = app.receipt[192..288]
     let sources: Vec<sdk.InstalledSource> = []
     let packages_seen: Vec<PackageReceipt> = []
     let bytes = 0u64
-    for scope in ["system", "user"] {
-        let anchor = if scope == "system" { roots.system } else { roots.user }
+    for scope in ["system", "user", "app"] {
+        let anchor = if scope == "system" { roots.system } else if scope == "user" { roots.user } else { "${roots.cwd}/.lando" }
+        if scope == "app" && (!local || app_anchor == app.receipt[288..384]) {
+            sources.push(sdk.InstalledSource { scope: "app", root: "$anchor/plugins", registry: "{}", packages: [] })
+            continue
+        }
         let root = "$anchor/plugins"
         let .Some(registry) = installed_document(0, anchor, "") else { return .None }
+        if scope == "app" && registry.receipt[..96] != app_anchor { return .None }
         if !identities.insert(registry.receipt[..32].clone()) { return .None }
         receipts.push(registry.receipt.clone())
         bytes += registry.body.len()
@@ -77,16 +97,14 @@ priv fn observe_registries(roots: RegistryRoots, disabled: Vec<str>)
         }
         sources.push(sdk.InstalledSource { scope: scope.clone(), root, registry: if registry.body.is_empty() { "{}" } else { registry.body.clone() }, packages })
     }
-    // The pinned cwd proves a stop marker and no local Landofile or .lando directory.
-    sources.push(sdk.InstalledSource { scope: "app", root: "${roots.cwd}/.lando/plugins", registry: "{}", packages: [] })
-    .Some(RegistryObservation { sources, receipts, packages: packages_seen })
+    .Some(RegistryObservation { sources, receipts, packages: packages_seen, app_body: app.body.clone() })
 }
 
 priv struct InstalledObservation {
     snapshot: sdk.Installed, first: RegistryObservation, roots: RegistryRoots, disabled: Vec<str>
 }
 
-priv fn selected_installed() -> Option<InstalledObservation>
+priv fn selected_installed(app_metadata: bool) -> Option<InstalledObservation>
     needs { InstalledRegistry, EnvironmentNames, std.sys.Env, std.sys.Fs } {
     let .Some(frame) = installed_names() else { return .None }
     let .Ok(telemetry) = try std.sys.Env.var_strict("LANDO_CONFIG__TELEMETRY__ENABLED") else { return .None }
@@ -111,7 +129,7 @@ priv fn selected_installed() -> Option<InstalledObservation>
             disabled.push(name.clone())
         }
     }
-    let policy_roots = RegistryRoots { cwd, config: conf, system, user }
+    let policy_roots = RegistryRoots { cwd, config: conf, system, user, app_metadata }
     let .Some(first) = observe_registries(policy_roots, disabled) else { return .None }
     let occupied = occupied_commands().split(" ")
     let .Ok(snapshot) = try sdk.discover_npm_for_completion(1, first.sources, occupied, disabled) else { return .None }
@@ -123,14 +141,14 @@ priv fn selected_installed() -> Option<InstalledObservation>
 
 priv fn stable_installed(view: InstalledObservation) -> bool needs { InstalledRegistry } {
     let .Some(last) = observe_registries(view.roots, view.disabled) else { return false }
-    view.first.receipts == last.receipts && std.json.encode(view.first.sources) == std.json.encode(last.sources)
+    view.first.app_body == last.app_body && view.first.receipts == last.receipts && std.json.encode(view.first.sources) == std.json.encode(last.sources)
 }
 
 fn installed_catalog(inv: Invocation, host: ui.Host) -> Option<support.Response>
     needs { InstalledRegistry, EnvironmentNames, std.sys.Env, std.sys.Fs } {
     if inv.format != "text" || inv.trust_project || inv.help || inv.version || inv.json_list ||
         inv.has_jq || !inv.fields.is_empty() || host.stdout_tty { return .None }
-    let .Some(view) = selected_installed() else { return .None }
+    let .Some(view) = selected_installed(true) else { return .None }
     if !stable_installed(view) { return .None }
     .Some(observed_catalog_page(view.snapshot, inv, host))
 }
@@ -207,7 +225,7 @@ fn inspect_installed_cli(id: str, input_flag: Option<str>) -> support.Response
     needs { InstalledRegistry, SdkEvaluator, EnvironmentNames, std.sys.Env, std.sys.Fs } {
     let inv = Invocation { format: "json" }
     if id.len() > 96 || !id.contains(":") || id.starts_with("-") { return unsupported(inv) }
-    let .Some(view) = selected_installed() else { return unsupported(inv) }
+    let .Some(view) = selected_installed(false) else { return unsupported(inv) }
     let .Some(input) = sdk_input(input_flag) else { return unsupported(inv) }
     let .Some(result) = inspect_entry(view, id, input) else { return unsupported(inv) }
     let .Ok(value) = try std.json.Value.parse(std.json.encode(result.inspection)) else { return unsupported(inv) }
@@ -252,7 +270,7 @@ fn run_installed_cli(id: str, confirm: str, input_flag: Option<str>) -> support.
         !confirm.starts_with("--confirm=") || confirm.len() != 77 { return unsupported(inv) }
     let token = confirm[10..]
     if !valid_challenge(token) { return unsupported(inv) }
-    let .Some(view) = selected_installed() else { return unsupported(inv) }
+    let .Some(view) = selected_installed(false) else { return unsupported(inv) }
     let .Some(input) = sdk_input(input_flag) else { return unsupported(inv) }
     let .Some(capture) = inspect_entry(view, id, input) else { return unsupported(inv) }
     if !capture.runnable || capture.inspection.approvalChallenge != token ||

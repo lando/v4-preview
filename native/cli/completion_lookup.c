@@ -141,23 +141,28 @@ uint64_t lando_tooling(const uint8_t *cache, size_t len, const uint8_t *key, siz
 
 
 #ifdef LANDO_HANDLES
-static int source_absent(int dir, int nested) {
+static int source_layers_absent(int dir, int nested, int app_registry) {
     static const char *const markers[] = {
         ".lando.base.yml", ".lando.base.ts", ".lando.dist.yml", ".lando.dist.ts",
         ".lando.upstream.yml", ".lando.upstream.ts", ".lando.ts",
         ".lando.local.yml", ".lando.local.ts", ".lando.user.yml", ".lando.user.ts",
-        ".lando", ".lando.lock.yml", "package.json", ".yarnrc.yml"
+        ".lando.lock.yml", "package.json", ".yarnrc.yml"
     };
     struct stat st;
     for (size_t i = 0; i < sizeof(markers) / sizeof(markers[0]); i++) {
         if (!fstatat(dir, markers[i], &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
             return 0;
     }
+    if (!app_registry && (!fstatat(dir, ".lando", &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)) return 0;
     if (nested && (!fstatat(dir, ".lando.yml", &st, AT_SYMLINK_NOFOLLOW) ||
                    errno != ENOENT ||
                    !fstatat(dir, ".lando.stop", &st, AT_SYMLINK_NOFOLLOW) ||
                    errno != ENOENT)) return 0;
     return 1;
+}
+
+static int source_absent(int dir, int nested) {
+    return source_layers_absent(dir, nested, 0);
 }
 
 static int source_dir(int fd, struct stat *st) {

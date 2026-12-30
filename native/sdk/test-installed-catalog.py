@@ -246,6 +246,44 @@ def check(binary, baseline, base, original=None):
     run(fallback=True)
 
     run(args=bare, fallback=True)
+
+    source = app / ".lando.yml"
+    source.write_text("name: fixture\n")
+    assert "(user, discovered)" in run(args=bare)
+    anchor = app / ".lando"
+    anchor.mkdir()
+    local_registry, local_manifest = install(anchor, "3.0.0", "synthetic:app")
+    local_wire = local_registry.read_bytes()
+    local_body = local_manifest.read_bytes()
+    for args in (bare, exact):
+        out = run(args=args)
+        assert "synthetic:app" in out and "(app, discovered)" in out
+        assert "synthetic:user" not in out and "synthetic:system" not in out
+    assert "synthetic:app" not in run(args=bare, updates={"LANDO_CONFIG__DISABLE_PLUGINS": json.dumps([name])})
+    inspect("synthetic:app", refused=True)
+    local_registry.unlink()
+    assert "synthetic:user" in run(args=bare)
+    assert local_manifest.read_bytes() == local_body
+    local_registry.write_bytes(local_wire)
+    local_registry.write_bytes(local_wire.replace(str(anchor).encode(), str(system).encode()))
+    run(args=bare, fallback=True)
+    local_registry.write_bytes(local_wire)
+    local_manifest.write_bytes(local_body.replace(b'"3.0.0"', b'"9.0.0"'))
+    run(args=bare, fallback=True)
+    local_manifest.write_bytes(local_body)
+    source.write_text("name: fixture\nplugins: []\n")
+    run(args=bare, fallback=True)
+    source.write_text("name: fixture\n")
+    competing = app / ".lando.local.yml"
+    competing.touch()
+    run(args=bare, fallback=True)
+    competing.unlink()
+    relocated = base / "relocated-app-state"
+    anchor.rename(relocated)
+    anchor.symlink_to(relocated, target_is_directory=True)
+    run(args=bare, fallback=True)
+    assert not marker.exists()
+    print("App-local listing, supersession, unregister, foreign path and alternate-layer refusals passed")
     print(f"{comparisons} byte-exact baseline fallback checks, {observed_regressions} original candidate regressions")
     print("Installed catalog CLI passed absence, provenance, precedence, disables and refusal controls")
     print("Inspection passed digest, entry replacement, missing and symlink checks with no module execution")
