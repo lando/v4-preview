@@ -20,19 +20,10 @@ pub struct FileFact {
     pub present: bool = false,
     pub text: str = "",
     pub sha256: str = "",
+    // Where a link leads, as a path in the app.
+    pub link: Option<str> = .None,
     // The names in a directory.
     pub entries: Option<Vec<str>> = .None,
-}
-
-@derive(std.Json)
-pub struct Capabilities {
-    pub project_user_mapping: str = "userns-keep-id",
-    pub bind_mount_performance: str = "native",
-    pub host_reachability: str = "emulated",
-    pub service_init: bool = true,
-    pub shared_cross_app_network: bool = true,
-    // False where the engine cannot limit a container's memory and CPU.
-    pub resource_limits: bool = true,
 }
 
 @derive(std.Json)
@@ -69,6 +60,7 @@ pub struct ServiceConfig {
     pub schedule: Vec<ScheduleJob> = [],
     pub sqlite: Option<SqliteConfig> = .None,
     pub hosts: Option<std.json.Value> = .None,
+    pub logs: Vec<std.json.Value> = [],
     @std.Json(rename: "mailFrom")
     pub mail_from: Option<std.json.Value> = .None,
     pub r#type: Option<str> = .None,
@@ -98,6 +90,7 @@ pub struct ServiceConfig {
     pub upload_dirs: Vec<str> = [],
     pub working_dir: Option<str> = .None,
     pub dotenv: Option<std.json.Value> = .None,
+    pub env_file: Vec<str> = [],
     pub creds: Option<CredsConfig> = .None,
     pub endpoints: Option<Vec<std.json.Value>> = .None,
     pub mounts: Vec<std.json.Value> = [],
@@ -132,6 +125,7 @@ pub struct ServiceConfig {
     @std.Json(rename: "dbClient")
     pub db_client: Option<std.json.Value> = .None,
     pub hostnames: Vec<str> = [],
+    pub providers: Map<str, std.json.Value> = Map.new<str, std.json.Value>(),
     @std.Json(rename: "projectUser")
     pub project_user: Option<std.json.Value> = .None,
     pub scanner: Option<std.json.Value> = .None,
@@ -173,7 +167,7 @@ pub struct PlanConfig {
     pub repo_group_key: Option<str> = .None,
     pub resolved_at: str,
     pub files: Map<str, FileFact> = Map.new<str, FileFact>(),
-    pub capabilities: Capabilities = Capabilities {},
+    pub engine: EngineFacts = EngineFacts {},
     /// The app that holds the services all apps share, such as the router.
     pub global: bool = false,
 }

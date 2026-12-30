@@ -1,0 +1,11 @@
+name: template-trims
+services:
+  web:
+    type: node:22
+    environment:
+      BOTH: "a  {{- app.name -}}  b"
+      LEFT: "a \n{{- app.name }} b"
+      NOTE: "x {{# not {{ read }} #}} y"
+      TEXT: "{{{{ kept }} $${A:-b}"
+tooling:
+  show: { service: web, cmd: "echo  {{- flags.x -}}  end", flags: { x: {} } }

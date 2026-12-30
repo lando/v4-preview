@@ -24,7 +24,7 @@ pub fn find_project(cwd: str, paths: state.Paths) -> landofile.SearchResult need
 /// Read and plan the project. Observe its folder first: a folder swapped while
 /// this runs then no longer matches what the user approved.
 pub fn read_project(root: trust.ProjectRoot, paths: state.Paths) -> trust.ProjectInput
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { ProjectRefusal } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { ProjectRefusal } {
     let outcome = landofile.load(.OnDisk { root: root.path() }).outcome
     let document = match outcome { .Ready(value) => value.clone(), other => fail .Unread(other.clone()) }
     for setting in ["x-lando-plugins", "x-lando-post-start"] {
@@ -35,10 +35,7 @@ pub fn read_project(root: trust.ProjectRoot, paths: state.Paths) -> trust.Projec
         .Err(issue) => fail .Unplanned { document, issue },
     }
     let facts = host_facts() catch { failure => fail ProjectRefusal.Host { document, failure } }
-    let config = planner.PlanConfig {
-        data_root: paths.roots.user_data_root.clone(), data_name: settings.name.clone(),
-        host_provider: host_provider(), resolved_at: iso_now(), files: project_files(root.path(), settings),
-    }
+    let config = plan_config(paths, root.path(), facts, settings)
     let planned = match planner.resolve_plan(document, facts, config) {
         .Ok(admitted) => admitted.desired().to_owned(),
         .Err(issue) => fail .Unplanned { document, issue },

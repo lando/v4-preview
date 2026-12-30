@@ -1,0 +1,101 @@
+namespace planner
+
+// What each provider can do for an app on this host. Planning reads these
+// facts and never asks which provider it plans for.
+
+@derive(Copy, std.Json)
+pub enum ProjectUserMapping {
+    // One container id is the host user.
+    KeepId,
+    // The image build moves the project account to the host user's ids.
+    ImageRenumber,
+    Unsupported,
+}
+
+@derive(Copy)
+pub enum BindOwnership { HostUserIsRoot, HostIds, UsernsRemap, Unknown }
+
+pub struct Capabilities {
+    pub project_user_mapping: ProjectUserMapping = .KeepId,
+    pub bind_ownership: BindOwnership = .HostUserIsRoot,
+    // The engine runs in a virtual machine, so bind mounts are slow and need a sync engine.
+    pub slow_binds: bool = false,
+    pub host_reachability: str = "emulated",
+    pub shared_cross_app_network: bool = true,
+    // False where the engine cannot limit a container's memory and CPU.
+    pub resource_limits: bool = true,
+    pub gpus: bool = false,
+    pub start_interval: bool = false,
+    pub start_interval_remedy: str = "",
+    pub build_secrets: bool = true,
+    // False where a secret file has to be written into the container's own filesystem.
+    pub mounted_secrets: bool = true,
+    // The `lando` command in a container has a build for this engine.
+    pub run_lando: bool = true,
+}
+
+// What a running engine reports about itself.
+@derive(std.Json)
+pub struct LiveEngine {
+    pub rootless: bool = false,
+    pub userns_remap: bool = false,
+    pub arch: str = "",
+    pub api_version: str = "",
+}
+
+@derive(std.Json)
+pub struct EngineFacts {
+    // Absent when the engine did not answer, which leaves the safe assumptions.
+    pub live: Option<LiveEngine> = .None,
+    pub vm_mediated: bool = false,
+    pub resource_limits: bool = true,
+}
+
+fn api_at_least(version: str, minor: u64) -> bool {
+    let parts = version.split(".")
+    parts.len() == 2 && parts[0] == "1" && (std.num.parse_u64(parts[1]) ?? 0) >= minor
+}
+
+fn docker_capabilities(engine: EngineFacts) -> Capabilities {
+    let live = engine.live.clone() ?? LiveEngine {}
+    let ownership: BindOwnership = if engine.vm_mediated { .Unknown }
+        else if live.userns_remap { .UsernsRemap }
+        else if live.rootless { .HostUserIsRoot } else { .HostIds }
+    Capabilities {
+        project_user_mapping: if ownership is .HostIds { .ImageRenumber } else { .Unsupported },
+        bind_ownership: ownership, slow_binds: engine.vm_mediated, gpus: true,
+        start_interval: api_at_least(live.api_version, 44),
+        start_interval_remedy: if engine.live is .Some(_) {
+            "Upgrade to Docker Engine 25 or newer (API 1.44), or unset DOCKER_API_VERSION when it pins an older API."
+        } else {
+            "Lando declares `start_interval` only after it verifies live that Docker Engine speaks API 1.44 or newer (Docker Engine 25 and later); start Docker and rerun the command."
+        },
+        build_secrets: false, mounted_secrets: false,
+        run_lando: match live.arch { "x64" | "amd64" | "x86_64" | "arm64" | "aarch64" => true, _ => false },
+    }
+}
+
+fn provider_capabilities(provider: str, engine: EngineFacts) -> Capabilities {
+    if provider == "docker" { return docker_capabilities(engine) }
+    let rootless = if engine.live is .Some(live) { live.rootless } else { true }
+    let facts = Capabilities {
+        project_user_mapping: if rootless { .KeepId } else if provider == "podman" { .ImageRenumber } else { .Unsupported },
+        bind_ownership: if rootless { .HostUserIsRoot } else { .HostIds },
+    }
+    if provider == "lando" {
+        facts.start_interval = true
+        facts.resource_limits = engine.resource_limits
+    }
+    facts
+}
+
+// A provider that cannot do what a service asks for, with the ones that can.
+fn capability_issue(ctx: PlannerContext, path: Vec<str>, message: str, removal: str, supports: fn(Capabilities) -> bool) -> Issue {
+    let able: Vec<str> = []
+    for provider in ["docker", "lando", "podman"] {
+        if provider == ctx.provider || !supports(provider_capabilities(provider, EngineFacts {})) { continue }
+        able.push("$provider (`lando setup --provider=$provider`)")
+    }
+    let other = if able.is_empty() { "" } else { ", or use a provider that supports it: ${std.text.join(able, ", ")}" }
+    Issue { tag: "CapabilityError", path: path.clone(), message: message.clone(), remediation: "$removal$other." }
+}

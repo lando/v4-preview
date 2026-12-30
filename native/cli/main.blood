@@ -33,7 +33,7 @@ fn command_flags(id: str, input: CommandInput, inv: Invocation) -> Option<suppor
 }
 
 fn prepare_command(id: str, mut inv: Invocation) -> Option<support.Response>
-    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, state.StateHost } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, state.StateHost } {
     if id == "meta:doctor" { return .None }
     let .Some(spec) = load_spec(id) else { return .None }
     let input = parse_command(spec, inv.rest)

@@ -69,6 +69,8 @@ instead of starting another runtime. Run `bun` or `bun x` directly.
 | #4451 | no - Workspace recovery tests and contributor docs | Cross-ledger Workspace recovery proofs and adapter obligations | Acceptance and Platform. Run the dual-ledger recovery suites and repository adapter contract checks against synthetic stores. |
 | #4453 | no - engine and SDK Workspace internals | Per-Workspace engine repositories and one removal path | Platform. Verify independent Workspace repositories, repository adoption, deletion and refusal paths at the engine boundary. |
 | #4477 | yes - `app:worktree:create` and `app:worktree:destroy` no longer run Git programs or filters the project's own Git configuration names | Create and remove linked worktrees without the project's Git configuration | App and Platform. Native refuses both commands today. Port `git/src/worktree-create.ts`, `worktree-remove.ts` and `owned-directory.ts` together with #4459, never the older host-Git path. |
+| #4482 | yes - a workspace app has no host `lando` in its containers, and `lando info` says why | Plan no host-proxy for workspace apps | Planner and App. Ported in `planner/worktree_isolation.blood` and `ops/info.blood`. The stored `workspace` case in `acceptance/oracle/cases` holds the reference plan. |
+| #4274 | yes - `extensions: [brotli]` on PHP services | Add brotli to the PHP extension catalog | Planner. Ported by `planner/generate_plan_data.mjs --write`, which reads the reference catalog. |
 
 ## Reference qualification
 
@@ -96,6 +98,17 @@ lando exec web -- test -f /copied/fixture-secret.txt
 
 The final command exits zero on the reference. With `fixture-secret.txt` in
 `context/.dockerignore`, the required mount still works and the copy is absent.
+
+### Intentional difference: an expression in a `sysctls` list entry
+
+TypeScript plans the text of the expression, not its value, for a list entry
+such as `sysctls: ["net.core.somaxconn={{ app.name }}"]`: the kernel setting
+becomes `{{ app.name }}`. Compose list entries turn into a map before the
+expressions are read, and nothing carries the expression's position over to the
+new key, as is done for `environment`. The map form
+`sysctls: {net.core.somaxconn: "{{ app.name }}"}` plans the value in both.
+Native refuses the list form by name. The TypeScript fix is to move the
+position when the list turns into a map.
 
 ### Reference baseline
 

@@ -5,8 +5,6 @@ fn invalid_defaults(name: str) -> planner.Issue {
         "The installed defaults conflict with the service.", "Check the selected plugin's features and settings.")
 }
 
-priv fn claims() -> Vec<str> { [] }
-
 // Declarative defaults were applied during resolution so sibling facts and
 // launcher lowering can see them. There is no second guest application.
 priv fn resolved_feature(_ctx: planner.PlannerContext, mut _draft: planner.ServiceDraft) {}
@@ -41,11 +39,11 @@ fn declarations(types: Vec<sdk.TypeDef>) -> Map<str, planner.Family> fails { sdk
             parent
         } else if def.extends.is_empty() {
             planner.Family { id: def.id.clone(), base: def.base.clone(),
-                claims: if def.phpMail.is_some() { planner.mailpit_family().claims } else { claims }, resolve: standalone }
+                resolve: standalone }
         } else {
             let parent = planner.family_for(def.extends) ?? fail .Manifest
             if parent.base != def.base { fail .Manifest }
-            planner.Family { id: def.id.clone(), base: parent.base, claims: parent.claims, resolve: parent.resolve }
+            planner.Family { id: def.id.clone(), base: parent.base, reads: parent.reads, resolve: parent.resolve }
         }
         for version in def.versions { installed.insert("${def.id}:$version", family.clone()) }
         installed.insert(def.id.clone(), family)

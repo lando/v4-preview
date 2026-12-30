@@ -1,0 +1,5 @@
+name: hostnames
+networks: { shared: {} }
+services:
+  web: { type: node:22, port: 80, hostnames: [api.test, "Web.Test"], tls: { cert: true } }
+  more: { from: web, command: sleep 1 }

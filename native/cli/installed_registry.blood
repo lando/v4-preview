@@ -52,7 +52,7 @@ priv fn resolver_host() -> planner.HostFacts needs { InstalledRegistry } fails {
 }
 
 fn desired_project(roots: sdk.PluginRoots, loaded: landofile.LoadScoped, grants: Vec<str>) -> sdk_planning.Project
-    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginWorker, sdk.PluginStore, std.sys.Clock, std.sys.Fs, std.sys.Env, state.StateHost } fails { sdk.PluginError } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginWorker, sdk.PluginStore, std.sys.Clock, std.sys.Fs, std.sys.Env, state.StateHost } fails { sdk.PluginError } {
     let source = loaded.clone()
     source.document = plugin_document(roots)?
     let plugins = selected_plugins(roots, .Project)?
@@ -64,10 +64,11 @@ fn desired_project(roots: sdk.PluginRoots, loaded: landofile.LoadScoped, grants:
     }
     let .Ok(document) = planner.project_document(source) else { fail .Document }
     let host = resolver_host()?
+    let host_provider = ops.host_provider()
     let config = planner.PlanConfig {
-        host_provider: ops.host_provider(),
+        engine: ops.engine_facts(document.provider ?? host_provider), host_provider,
         data_root: std.path.parent(roots.user) ?? fail .Scope, resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()),
-        files: provide { ProjectSources(roots.project.clone(), "") } { ops.project_files(roots.project, document) },
+        files: provide { ProjectSources(roots.project.clone(), "") } { planner.observe_files(roots.project, host.home, document) },
     }
     let mask = resolver_redactor(document)
     let result = provide { ProjectInputs(roots, grants, source.pending, mask) } {

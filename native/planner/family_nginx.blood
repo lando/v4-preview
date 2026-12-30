@@ -10,10 +10,6 @@ const NGINX_ERROR_ALIAS: str = "/usr/share/lando/errors"
 const NGINX_APP_MOUNT_TARGET: str = "/app"
 const NGINX_FPM_PORT: u64 = 9000u64
 
-fn nginx_claims() -> Vec<str> {
-    ["backend", "uploadDirs", "webroot"]
-}
-
 fn nginx_issue(name: str, tail: [str], message: str, remedy: str) -> Issue {
     let path = Vec.new<str>()
     path.push("services")
@@ -267,7 +263,7 @@ fn nginx_family_resolve(ctx: PlannerContext, config: ServiceConfig, mut draft: S
             "nginx configuration lines cannot contain a line break.",
             "Set backend to a single service name."))
     }
-    if !config.upload_dirs.is_empty() && (backend.is_empty() || !nginx_generated_launcher(config)) { return .Err(unguarded_uploads(draft.name)) }
+    if !config.upload_dirs.is_empty() && (backend.is_empty() || !nginx_generated_launcher(config)) { return .Err(unread_setting(draft.name, "uploadDirs", "php")) }
     php_validate_upload_dirs(draft.name.clone(), config.upload_dirs.clone())?
     let webroot = resolve_webroot(draft.name, "nginx", config.webroot, config)?
     draft.plan_type = "nginx"
@@ -289,7 +285,7 @@ fn nginx_family_resolve(ctx: PlannerContext, config: ServiceConfig, mut draft: S
 }
 
 pub fn nginx_family() -> Family {
-    Family { id: "nginx", base: "lando", claims: nginx_claims, resolve: nginx_family_resolve }
+    Family { id: "nginx", base: "lando", reads: ["uploadDirs", "webroot"], resolve: nginx_family_resolve }
 }
 
 fn nginx_php_fpm_declare(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {

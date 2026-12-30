@@ -249,11 +249,7 @@ pub fn install_global(input: PlanRequestInput) -> std.Result<InstallResult, Glob
     let prepared = prepare_policy(current_policy.clone())
     let policy = prepared.0
     let policy_changed = prepared.1
-    let capabilities = match input.capabilities {
-        .Some(value) => value.clone(),
-        .None => planner.Capabilities {},
-    }
-    let resolved = resolve_global_services(policy.clone(), capabilities, input.data_root.clone(), input.home.clone())
+    let resolved = resolve_global_services(policy.clone(), planner.Capabilities {}, input.data_root.clone(), input.home.clone())
     let root = input.root.clone()
     let dist_path = "${root}/.lando.dist.yml"
     let user_path = "${root}/.lando.yml"

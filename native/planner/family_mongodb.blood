@@ -71,12 +71,6 @@ fn apply_mongodb_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
 fn mongodb_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
     let name = draft.name.clone()
-    match validate_data_environment(name.clone(), draft.config.environment.clone()) {
-        .Some(issue) => return .Err(issue), .None => {},
-    }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields {}) {
-        .Some(issue) => return .Err(issue), .None => {},
-    }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
     let port = draft.config.port ?? MONGODB_DEFAULT_PORT
     draft.plan_type = "mongodb"
@@ -113,7 +107,6 @@ fn mongodb_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
     .Ok(())
 }
 
-fn mongodb_claims() -> Vec<str> { ["creds", "healthcheck", "readiness", "home"] }
 pub fn mongodb_family() -> Family {
-    Family { id: "mongodb", base: "lando", claims: mongodb_claims, resolve: mongodb_family_resolve }
+    Family { id: "mongodb", base: "lando", reads: ["creds"], resolve: mongodb_family_resolve }
 }

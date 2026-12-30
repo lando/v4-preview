@@ -1,7 +1,5 @@
 namespace planner
 
-fn lando_claims() -> Vec<str> { [] }
-
 pub fn feature_spec(id: str, priority: u32, apply: fn(PlannerContext, mut ServiceDraft) -> ()) -> FeatureSpec {
     FeatureSpec { id: id.clone(), priority, apply }
 }
@@ -44,5 +42,5 @@ fn lando_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
 }
 
 pub fn lando_family() -> Family {
-    Family { id: "lando", base: "lando", claims: lando_claims, resolve: lando_family_resolve }
+    Family { id: "lando", base: "lando", resolve: lando_family_resolve }
 }

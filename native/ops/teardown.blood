@@ -82,7 +82,7 @@ fn Site.noted(site: Site) -> Option<(str, str)>
 }
 
 /// What the Landofile describes now.
-fn Site.project(site: Site) -> trust.ProjectInput needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
+fn Site.project(site: Site) -> trust.ProjectInput needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
     let pin = observe_root(site.root)?
     if site.planned is .Some((observed, input)) && fits_project(pin, site.paths, observed, input) { return input.clone() }
     load_project(site.command, pin, site.paths)?
@@ -91,7 +91,7 @@ fn Site.project(site: Site) -> trust.ProjectInput needs { std.sys.Clock, std.sys
 /// The app the Landofile describes. Only its name matters here, for an app Lando
 /// knows nothing about, so a broken Landofile is no reason to fail.
 fn Site.planned(site: Site) -> Option<plan.AppPlan>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
     if site.missing.is_some() { return .None }
     match try site.project() {
         .Ok(project) => .Some(project.plan.clone()),
@@ -145,7 +145,7 @@ fn with_leftovers(record: plan.AppliedAppPlan, left: provider_runtime.AppRemains
 /// Event steps come from the Landofile as it is now, never from the record. They
 /// are skipped, and that is said, when it no longer describes the applied app.
 fn Site.hooks(site: Site, record: plan.AppliedAppPlan) -> Hooks
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
     if site.missing.is_some() { return skipped_hooks(record, "no Landofile in ${site.root}", false) }
     let unreadable = "the Landofile in ${site.root} could not be loaded"
     let project = match try site.project() {

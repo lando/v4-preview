@@ -1,0 +1,8 @@
+name: shop-feature
+x-lando-worktree:
+  slug: feature
+  hostnames: [web.shop.lndo.site, "*.shop.test", api-of-the-shop-with-a-name-that-is-close-to-the-limit-of-63.lndo.site]
+  ports:
+    - { hostPort: 8080, bindAddress: 0.0.0.0, transport: tcp }
+    - { hostPort: 9000, bindAddress: "::1", transport: tcp }
+    - { hostPort: 53, bindAddress: "::", transport: udp }

@@ -8,8 +8,7 @@ priv struct FileEvaluation {
 priv struct FileCall { authored: str, decoder: str, importing: bool }
 
 priv fn file_call(template: Template) -> Option<FileCall> {
-    if !template.whole || template.pieces.len() != 1 { return .None }
-    let .Code(.Call { callee, args }) = template.pieces[0] else { return .None }
+    let .Some(.Call { callee, args }) = template.sole_code() else { return .None }
     if (callee != "load" && callee != "import") || args.len() < 1 || args.len() > 2 { return .None }
     let .Literal(.Str(authored)) = args[0] else { return .None }
     let decoder = if args.len() == 2 {

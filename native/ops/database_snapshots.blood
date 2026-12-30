@@ -169,7 +169,7 @@ pub struct DbSnapshotResult { pub service: str, pub family: str, pub snapshotId:
 pub struct DbSnapshotsResult { pub service: str, pub family: str, pub snapshots: Vec<DatabaseSnapshot> }
 
 pub fn db_snapshots(request: Request, service: Option<str>) -> DbSnapshotsResult
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
     let session = open_session(request, "db:snapshots", false)?
     let record = session.record()
     let target = database_target(record, service, "db:snapshots")?
