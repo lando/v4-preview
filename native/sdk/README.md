@@ -254,3 +254,42 @@ Eighteen native refusals and five diagnostic checks cover
 unsupported requests and synthetic private values. It uses the existing pinned
 reference receipt and disposable roots. Only metadata queries reach the
 reference. The check excludes command execution and installed plugins.
+
+### Invocation admission v1
+
+`admit_invocation` compares a bounded current request with a host-verified
+approval snapshot. The input is metadata: environment names, secret names and
+host access atoms. It takes no value map and has no resolver or capabilities.
+A project incarnation and plugin owner identity jointly bind the approval.
+The host must verify both current identities and both trust decisions before
+calling. Approval from a different identity contributes no scope.
+
+| Result | Host action |
+| --- | --- |
+| `Preview(change)` | Report the scope changes. Skip consent writes and value resolution. |
+| `Review(change)` | Review the additions through the host's consent flow. A decline ends the invocation. Reobserve and rerun admission after verified approval. |
+| `Ready(grant)` | Keep the opaque grant on the host. Gate each individual lookup with `require_input_access` and the current verified identity. |
+
+An equal scope or a reduction uses the matching approval without another
+prompt. A reduction grants only the names currently requested. New names,
+including a secret with the same spelling as an approved environment name,
+require review. Host atoms compare exactly. A host policy adapter must
+canonicalize each atom and represent reductions as subsets. Replace a
+parameterized atom when its meaning changes. The SDK assigns no privilege
+ordering to provider policies.
+
+Scope changes contain names for an explicit review surface. General diagnostics
+use the closed `AdmissionRefusal` tags, which carry no names or values. Bounds
+are 128 access entries and 128 bytes per name. Environment names use portable
+identifier syntax. Secrets and opaque host atom IDs allow ASCII alphanumerics,
+underscore, dot and hyphen. Duplicate entries in one namespace are refused.
+
+This SDK contract is available to native host adapters. The shipping CLI
+has no adapter for this contract yet. Project pinning and freshness, trust
+verification, durable consent, scoped flag placement, value lookup,
+value lifetime and provider mapping are host integration responsibilities.
+Never accept a plugin's requested scope as consent, or send the approval
+snapshot or grant to the plugin. A positive return only covers the listed
+access for this invocation. Re-admit if identity, trust or requested scope
+changes. Keep resolver effects behind the gateway and do not use them to
+prepare review or preview output.
