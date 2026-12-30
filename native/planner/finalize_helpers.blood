@@ -58,7 +58,7 @@ fn resolve_project_user(draft: ServiceDraft) -> ProjectResult {
             }
         }
     }
-    if identity.project_user_name.is_empty() {
+    if draft.custom_image || identity.project_user_name.is_empty() {
         let authored = if authored_user is .Some(user) { " and authored user \"${user}\"" } else { "" }
         return ProjectResult {
             project_user: .None,
@@ -169,7 +169,7 @@ fn apply_service_certificate(ctx: PlannerContext, mut draft: ServiceDraft, route
     let .Some(info) = route.clone() else { return }
     let cn = cert_service_internal_alias(ctx.clone(), draft.name.clone())
     let sans = cert_sans(ctx.clone(), draft.clone(), info.hostnames.clone())
-    draft.certs = .Some(plan.CertificatePlan { cn, sans, ca_id: "mkcert".clone() })
+    draft.certs = .Some(plan.CertificatePlan { cn, sans, ca_id: "mkcert" })
     let owner = app_identity_key("owner", ctx.app_root.clone())
     let dir = "${ctx.data_root}/certs/services/${owner}".clone()
     let stem = cert_leaf_stem(draft.name.clone())
@@ -179,7 +179,7 @@ fn apply_service_certificate(ctx: PlannerContext, mut draft: ServiceDraft, route
     add_mount(mut draft, bind_mount("${dir}/${stem}.key", key_target.clone(), true, .Some(false), .Service))
     env_text(mut draft, "LANDO_SERVICE_CERT", cert_target)
     env_text(mut draft, "LANDO_SERVICE_KEY", key_target)
-    let _ = draft.extensions.remove("@lando/core/certs".clone())
+    let _ = draft.extensions.remove("@lando/core/certs")
 }
 
 fn is_numeric_principal(value: str) -> bool {
@@ -338,7 +338,7 @@ fn apply_mount_initializations(ctx: PlannerContext, draft: ServiceDraft, project
                 .Volume { value } => {
                     updated.push(.Volume { value: plan.VolumeMountPlan {
                         store: value.store.clone(), target: value.target.clone(), read_only: value.read_only,
-                        subpath: value.subpath.clone(), initialization, origin: value.origin.clone(),
+                        subpath: value.subpath.clone(), initialization, origin: value.origin,
                     } })
                 },
                 _ => updated.push(mount.clone()),
@@ -566,7 +566,7 @@ fn has_command_supervision(draft: ServiceDraft) -> bool {
 
 fn endpoint_plan(spec: EndpointSpec) -> plan.EndpointPlan {
     let scan: Option<plan.EndpointScan> = if spec.protocol == "http" || spec.protocol == "https" {
-        let scan_path: str = match spec.scan_path.clone() { .Some(path) => path, .None => "/".clone() }
+        let scan_path: str = match spec.scan_path.clone() { .Some(path) => path, .None => "/" }
         .Some(plan.EndpointScan { path: .Some(scan_path), ok_codes: .Some([]) })
     } else { .None }
     let protocol: plan.EndpointPlanInternalProtocol = if spec.protocol == "https" { .Https } else if spec.protocol == "http" { .Http } else if spec.protocol == "udp" { .Udp } else { .Tcp }

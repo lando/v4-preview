@@ -4,17 +4,17 @@ namespace planner
 
 pub fn tools_common_claims() -> Vec<str> {
     [
-        "healthcheck".clone(), "tls".clone(), "home".clone(), "extraArgs".clone(),
+        "healthcheck", "tls", "home", "extraArgs",
     ]
 }
 
 pub fn tool_field_issue(name: str, field: str, message: str, remediation: str) -> Issue {
-    validation_issue(["services".clone(), name.clone(), field.clone()], message, remediation)
+    validation_issue(["services", name.clone(), field.clone()], message, remediation)
 }
 
 pub fn tool_env_issue(name: str, key: str, message: str, remediation: str) -> Issue {
     validation_issue(
-        ["services".clone(), name.clone(), "environment".clone(), key.clone()],
+        ["services", name.clone(), "environment", key.clone()],
         message, remediation,
     )
 }
@@ -228,7 +228,7 @@ pub fn tool_disable_app_mount(mut draft: ServiceDraft) {
 
 pub fn tool_enable_default_tls_cert(mut draft: ServiceDraft) {
     match draft.config.tls.clone() {
-        .None => draft.config.tls = .Some(json_object([("cert".clone(), json_bool(true))])),
+        .None => draft.config.tls = .Some(json_object([("cert", json_bool(true))])),
         .Some(raw) => {
             match raw {
                 .Object { keys, values } => {
@@ -244,7 +244,7 @@ pub fn tool_enable_default_tls_cert(mut draft: ServiceDraft) {
                             if ks[i] == "cert" { continue }
                             fields.push((ks[i].clone(), vs[i].clone()))
                         }
-                        fields.push(("cert".clone(), json_bool(true)))
+                        fields.push(("cert", json_bool(true)))
                         draft.config.tls = .Some(json_object(fields))
                     }
                 },
@@ -308,14 +308,14 @@ pub fn tool_canonical_image(reference: str) -> str {
     let slash = reference.find("/") ?? 999999u64
     let first = if slash >= 999999u64 { reference.clone() } else { reference[0..slash].clone() }
     let explicit = slash < 999999u64 && (first.contains(".") || first.contains(":") || first == "localhost")
-    let registry = if explicit { first.clone() } else { "docker.io".clone() }
+    let registry = if explicit { first.clone() } else { "docker.io" }
     let hub = registry == "docker.io" || registry == "index.docker.io" || registry == "registry-1.docker.io"
     let name = if explicit { reference[slash + 1..reference.len()].clone() } else { reference.clone() }
     let name = if hub && !name.contains("/") { "library/${name}".clone() } else { name }
     let last_slash = name.rfind("/") ?? 999999u64
     let base = if last_slash >= 999999u64 { name.clone() } else { name[last_slash + 1..name.len()].clone() }
     let tagged = base.contains(":") || name.contains("@")
-    let suffix = if tagged { "" } else { ":latest".clone() }
+    let suffix = if tagged { "" } else { ":latest" }
     if hub { "docker.io/${name}${suffix}".clone() } else { "${registry}/${name}${suffix}".clone() }
 }
 
@@ -418,7 +418,7 @@ pub fn tool_concat_env_values(values: Vec<plan.EnvironmentValue>) -> Option<plan
             }),
         }
     }
-    if merged.len() == 0 { return .Some(.String { value: "".clone() }) }
+    if merged.len() == 0 { return .Some(.String { value: "" }) }
     if merged.len() == 1 {
         match merged[0].clone() {
             .String { value } => return .Some(.String { value: value.clone() }),
@@ -432,6 +432,31 @@ pub fn tool_concat_env_values(values: Vec<plan.EnvironmentValue>) -> Option<plan
     .Some(.BoundText { value: plan.BoundText { _tag: .BoundText, parts: merged } })
 }
 
+fn tool_resolve_host_path(path: str) -> str {
+    let absolute = path.starts_with("/")
+    let parts = Vec.new<str>()
+    for segment in path.split("/") {
+        if segment.is_empty() || segment == "." { continue }
+        if segment == ".." {
+            if parts.len() > 0 && parts[parts.len() - 1] != ".." {
+                let _ = parts.pop() ?? ""
+            } else if !absolute {
+                parts.push(segment.clone())
+            }
+            continue
+        }
+        parts.push(segment.clone())
+    }
+    let out = ""
+    for i in 0..parts.len() {
+        if i > 0 { out = "${out}/".clone() }
+        out = "${out}${parts[i]}".clone()
+    }
+    if absolute { out = "/${out}".clone() }
+    if out.is_empty() { return "." }
+    out
+}
+
 pub fn tool_build_artifact(ctx: PlannerContext, config: ServiceConfig) -> Option<plan.Artifact> {
     let .Some(build) = config.build.clone() else { return .None }
     let .Some(context) = json_field(build.clone(), "context") else { return .None }
@@ -439,9 +464,9 @@ pub fn tool_build_artifact(ctx: PlannerContext, config: ServiceConfig) -> Option
     let context_path = if raw_context.is_empty() || raw_context == "." {
         ctx.app_root.clone()
     } else if raw_context.starts_with("/") {
-        raw_context.clone()
+        tool_resolve_host_path(raw_context.clone())
     } else {
-        "${ctx.app_root}/${raw_context}".clone()
+        tool_resolve_host_path("${ctx.app_root}/${raw_context}")
     }
     if json_field(build.clone(), "dockerfile_inline") is .Some(_) || json_field(build.clone(), "dockerfileInline") is .Some(_) {
         let inline_value = match json_field(build.clone(), "dockerfile_inline") {
@@ -474,7 +499,7 @@ pub fn tool_build_artifact(ctx: PlannerContext, config: ServiceConfig) -> Option
                 match vs[i] {
                     .Str { value } => args.insert(ks[i].clone(), value.clone()),
                     .Number { value } => args.insert(ks[i].clone(), value.text.clone()),
-                    .Bool { value } => args.insert(ks[i].clone(), if value { "true".clone() } else { "false".clone() }),
+                    .Bool { value } => args.insert(ks[i].clone(), if value { "true" } else { "false" }),
                     _ => {},
                 }
             }
@@ -493,7 +518,7 @@ pub fn tool_extra_args_strings(name: str, config: ServiceConfig) -> std.Result<V
     for i in 0..config.extra_args.len() {
         match config.extra_args[i] {
             .Str { value } => out.push(value.clone()),
-            _ => return .Err(tool_field_issue(name, "extraArgs".clone(),
+            _ => return .Err(tool_field_issue(name, "extraArgs",
                 "Expected a string in extraArgs.", "Use an argv-style list of strings."))
         }
     }
@@ -501,7 +526,7 @@ pub fn tool_extra_args_strings(name: str, config: ServiceConfig) -> std.Result<V
 }
 
 pub fn tool_json_quote(text: str) -> str {
-    let out = "\"".clone()
+    let out = "\""
     for i in 0..text.len() {
         let b = text.byte(i)
         if b == 34 {
@@ -529,7 +554,7 @@ pub fn tool_canonical_container_target(target: str) -> str {
         if part == ".." { continue }
         parts.push(part.clone())
     }
-    if parts.len() == 0 { return "/".clone() }
+    if parts.len() == 0 { return "/" }
     let out = ""
     for part in parts {
         out = "${out}/${part}".clone()
@@ -626,27 +651,27 @@ pub fn tool_env_values_agree(left: plan.EnvironmentValue, right: plan.Environmen
 fn tool_json_text(raw: std.json.Value, key: str) -> str {
     match json_field(raw, key.clone()) {
         .Some(.Str { value }) => value.clone(),
-        _ => "".clone(),
+        _ => "",
     }
 }
 
 pub fn tool_msmtp_build_step_command(family: str, host: str, port: u64) -> str {
     let pin = msmtp_pin(family)
-    let suite = tool_json_text(pin.clone(), "suite".clone())
-    let snapshot = tool_json_text(pin.clone(), "snapshot".clone())
-    let package = tool_json_text(pin.clone(), "package".clone())
-    let version = tool_json_text(pin.clone(), "version".clone())
+    let suite = tool_json_text(pin.clone(), "suite")
+    let snapshot = tool_json_text(pin.clone(), "snapshot")
+    let package = tool_json_text(pin.clone(), "package")
+    let version = tool_json_text(pin.clone(), "version")
     let source = "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/${snapshot}/ ${suite} main".clone()
-    let apt = "apt-get -o Dir::Etc::SourceList=\"$$LANDO_MSMTP_LIST\" -o Dir::Etc::SourceParts=- -o Acquire::Check-Valid-Until=false".clone()
+    let apt = "apt-get -o Dir::Etc::SourceList=\"$$LANDO_MSMTP_LIST\" -o Dir::Etc::SourceParts=- -o Acquire::Check-Valid-Until=false"
     let sendmail = "sendmail_path = \"/usr/bin/msmtp --host=${host} --port=${port} --from=lando@localhost -t\"".clone()
     let parts = Vec.new<str>()
-    parts.push("set -eu".clone())
-    parts.push("LANDO_MSMTP_LIST=\"$$(mktemp)\"".clone())
+    parts.push("set -eu")
+    parts.push("LANDO_MSMTP_LIST=\"$$(mktemp)\"")
     parts.push("printf '%s\\n' '${source}' > \"$$LANDO_MSMTP_LIST\"".clone())
     parts.push("${apt} update".clone())
     parts.push("DEBIAN_FRONTEND=noninteractive ${apt} install -y --no-install-recommends ${package}=${version}".clone())
-    parts.push("rm -f \"$$LANDO_MSMTP_LIST\"".clone())
-    parts.push("rm -rf /var/lib/apt/lists/*".clone())
+    parts.push("rm -f \"$$LANDO_MSMTP_LIST\"")
+    parts.push("rm -rf /var/lib/apt/lists/*")
     parts.push("printf '%s\\n' '${sendmail}' > /usr/local/etc/php/conf.d/zz-lando-mailpit.ini".clone())
     std.text.join(parts, " && ")
 }

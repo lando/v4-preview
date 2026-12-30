@@ -247,7 +247,7 @@ pub fn msmtp_pin(family: str) -> std.json.Value {
         "debian-bullseye" => r####"{"family":"debian-bullseye","suite":"bullseye","snapshot":"20260101T000000Z","package":"msmtp","version":"1.8.11-2.1","artifacts":{"amd64":{"file":"msmtp_1.8.11-2.1_amd64.deb","sha256":"e8b6b0f62be6b23d35e3286a265c84e69420c3ba473814d4787381b272a80204","sizeBytes":175116,"url":"https://snapshot.debian.org/archive/debian/20260101T000000Z/pool/main/m/msmtp/msmtp_1.8.11-2.1_amd64.deb"},"arm64":{"file":"msmtp_1.8.11-2.1_arm64.deb","sha256":"d20d4012110e38d49f99fee3cda777245ac259da6021f5e0bedd61e6dfbc0085","sizeBytes":170376,"url":"https://snapshot.debian.org/archive/debian/20260101T000000Z/pool/main/m/msmtp/msmtp_1.8.11-2.1_arm64.deb"}}}"####,
         _ => "null",
     }
-    std.json.Value.parse(text) catch { _ => .Null }
+    std.json.Value.parse(text) catch { std.json.Bad { .. } => .Null }
 }
 
 pub fn php_db_client_step_json(family: str, version: str) -> std.json.Value {
@@ -281,7 +281,7 @@ pub fn php_db_client_step_json(family: str, version: str) -> std.json.Value {
         },
         _ => "null",
     }
-    std.json.Value.parse(text) catch { _ => .Null }
+    std.json.Value.parse(text) catch { std.json.Bad { .. } => .Null }
 }
 
 pub fn php_xhprof_collector_on() -> str { r####"<?php
@@ -1454,7 +1454,7 @@ pub fn mongodb_data_version() -> plan.ServiceDataVersion {
 }
 
 pub fn postgres_migration(settings: Vec<str>) -> plan.ServiceDataMigration {
-    let dump_command: Vec<str> = ["bash".clone(), "-c".clone(), r####"set -euo pipefail
+    let dump_command: Vec<str> = ["bash", "-c", r####"set -euo pipefail
 unset LC_ALL PGDATABASE PGUSER PGHOST PGPORT PGSERVICE PGPASSWORD PGCLIENTENCODING
 # A database or role can carry settings that would stop a dump, a load, or the queries here.
 export PGOPTIONS='-c default_transaction_read_only=off -c statement_timeout=0'
@@ -1685,8 +1685,8 @@ wait "$child" || { child=''; fail dump-failed "$(sed -n 's/^pg_dump\(all\)*: *er
 child=''
 stop_server || fail old-server "$(last_error "$work/log")"
 echo "SELECT 'lando-postgres-dump-complete';"
-"####, "lando-postgres-migration".clone()]
-    let load_command: Vec<str> = ["bash".clone(), "-c".clone(), r####"set -euo pipefail
+"####, "lando-postgres-migration"]
+    let load_command: Vec<str> = ["bash", "-c", r####"set -euo pipefail
 unset LC_ALL PGDATABASE PGUSER PGHOST PGPORT PGSERVICE PGPASSWORD PGCLIENTENCODING
 # A database or role can carry settings that would stop a dump, a load, or the queries here.
 export PGOPTIONS='-c default_transaction_read_only=off -c statement_timeout=0'
@@ -1911,7 +1911,7 @@ rm -f "$data/postmaster.opts"
 [ -z "$owner" ] || chown -R "$owner" "$data"
 # Nothing was flushed so far, and Lando moves the old data aside right after this.
 sync
-"####, "lando-postgres-migration".clone()]
+"####, "lando-postgres-migration"]
     let file: Option<str> = .None
     for setting in settings.clone() {
         let prefix = "config_file="

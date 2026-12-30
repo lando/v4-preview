@@ -72,8 +72,8 @@ fn route_endpoint_for(draft: ServiceDraft, endpoint: Option<EndpointSpec>, route
             for candidate in draft.endpoints.clone() {
                 if port_number(candidate.port) == port { return .Some(candidate.clone()) }
             }
-            let parsed = plan.Port.checked(port.to_i64()) catch { _ => return .None }
-            .Some(EndpointSpec { protocol: "http".clone(), port: parsed, name: "".clone(), primary: false })
+            let parsed = plan.Port.checked(port.to_i64()) catch { plan.PortError.OutOfRange => return .None }
+            .Some(EndpointSpec { protocol: "http", port: parsed, name: "", primary: false })
         },
         _ => .None,
     }
@@ -130,7 +130,7 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
                 let backend = plan.RouteBackend {
                     service: draft.name.clone(), protocol, port: target.port,
                     host: if use_cert { .Some(internal_alias.clone()) } else { .None },
-                    tls: if use_cert { .Some(plan.RouteBackendTls { ca_id: "mkcert".clone(), server_name: internal_alias.clone() }) } else { .None },
+                    tls: if use_cert { .Some(plan.RouteBackendTls { ca_id: "mkcert", server_name: internal_alias.clone() }) } else { .None },
                 }
                 let index = routes.len()
                 routes.push(plan.RoutePlan {
@@ -171,7 +171,7 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
                     let backend = plan.RouteBackend {
                         service: draft.name.clone(), protocol, port: target.port,
                         host: if use_cert { .Some(internal_alias.clone()) } else { .None },
-                        tls: if use_cert { .Some(plan.RouteBackendTls { ca_id: "mkcert".clone(), server_name: internal_alias.clone() }) } else { .None },
+                        tls: if use_cert { .Some(plan.RouteBackendTls { ca_id: "mkcert", server_name: internal_alias.clone() }) } else { .None },
                     }
                     let priority = route_priority(hostname.clone(), "")
                     routes.push(plan.RoutePlan {
@@ -363,7 +363,7 @@ pub fn concat_env_values(values: Vec<plan.EnvironmentValue>) -> Option<plan.Envi
             }),
         }
     }
-    if merged.len() == 0 { return .Some(.String { value: "".clone() }) }
+    if merged.len() == 0 { return .Some(.String { value: "" }) }
     if merged.len() == 1 {
         match merged[0].clone() {
             .String { value } => return .Some(.String { value: value.clone() }),
@@ -388,7 +388,7 @@ fn database_connection_url(draft: ServiceDraft) -> Option<plan.EnvironmentValue>
     parts.push(.String { value: "${scheme}://".clone() })
     let .Some(user) = encode_env_component(.String { value: connection.creds.user.clone() }) else { return .None }
     parts.push(user)
-    parts.push(.String { value: ":".clone() })
+    parts.push(.String { value: ":" })
     let .Some(password) = encode_env_component(connection.creds.password.clone()) else { return .None }
     parts.push(password)
     parts.push(.String { value: "@${draft.name}:${plan.Port.number(connection.port)}/".clone() })
@@ -405,13 +405,13 @@ fn key_value_connection_url(draft: ServiceDraft) -> Option<plan.EnvironmentValue
         _ => .None,
     }
     let parts = Vec.new<plan.EnvironmentValue>()
-    parts.push(.String { value: "redis://".clone() })
+    parts.push(.String { value: "redis://" })
     match password {
         .Some(value) => {
-            parts.push(.String { value: ":".clone() })
+            parts.push(.String { value: ":" })
             let .Some(encoded) = encode_env_component(value) else { return .None }
             parts.push(encoded)
-            parts.push(.String { value: "@".clone() })
+            parts.push(.String { value: "@" })
         },
         .None => {},
     }
@@ -476,7 +476,7 @@ fn fact_member_value(member: str, facts: Map<str, ServiceFacts>, service: str, p
         tag: "Unsupported",
         path: path.clone(),
         message: "Unsupported service expression services.${service}.${member}.".clone(),
-        remediation: "Use services.<name>.connectionUrl, .port, or .creds.<member>.".clone(),
+        remediation: "Use services.<name>.connectionUrl, .port, or .creds.<member>.",
     })
 }
 
@@ -495,7 +495,7 @@ fn eval_service_expression(expr: str, draft: ServiceDraft, facts: Map<str, Servi
             return .Err(Issue {
                 tag: "Unsupported", path: path.clone(),
                 message: "Unsupported service expression ${trimmed}.".clone(),
-                remediation: "Use services.<name>.connectionUrl, .port, or .creds.<member>.".clone(),
+                remediation: "Use services.<name>.connectionUrl, .port, or .creds.<member>.",
             })
         }
         let service = rest[0..dot].clone()
@@ -505,7 +505,7 @@ fn eval_service_expression(expr: str, draft: ServiceDraft, facts: Map<str, Servi
     .Err(Issue {
         tag: "Unsupported", path: path.clone(),
         message: "Unsupported expression ${trimmed}.".clone(),
-        remediation: "Use services.<name>.connectionUrl, .port, or .creds.<member>.".clone(),
+        remediation: "Use services.<name>.connectionUrl, .port, or .creds.<member>.",
     })
 }
 
@@ -538,7 +538,7 @@ fn eval_env_template(key: str, text: str, draft: ServiceDraft, facts: Map<str, S
         .None => .Err(Issue {
             tag: "Unsupported", path: path.clone(),
             message: "Unsupported secret and route mix in environment.${key}.".clone(),
-            remediation: "Split the value into separate variables.".clone(),
+            remediation: "Split the value into separate variables.",
         }),
     }
 }
@@ -608,6 +608,19 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
         }
         drafts.push(draft)
     }
+    let reserved_keys = core_service_env_keys()
+    for i in 0..drafts.len() {
+        let reserved = Vec.new<str>()
+        for key in drafts[i].config.environment.keys_view() {
+            if reserved_keys.contains(key.clone()) { reserved.push(key.clone()) }
+        }
+        if reserved.len() > 0 {
+            return .Err(validation_issue(
+                ["services", drafts[i].name.clone(), "environment", reserved[0].clone()],
+                "User environment cannot override reserved LANDO_* keys: ${std.text.join(reserved, ", ")}.".clone(),
+                "Remove these environment keys; plugins use LANDO_PLUGIN_<NAME>_* instead."))
+        }
+    }
     for i in 0..drafts.len() {
         let draft = drafts[i].clone()
         let config = draft.config.clone()
@@ -629,6 +642,23 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
         drafts[i] = draft
     }
     declare_app_endpoints(ctx, mut drafts)
+    for draft in drafts.clone() {
+        if draft.config.routes.len() > 0 { continue }
+        let listeners = Vec.new<str>()
+        let primary = false
+        for endpoint in draft.endpoints.clone() {
+            if endpoint.protocol != "http" && endpoint.protocol != "https" { continue }
+            listeners.push("${port_number(endpoint.port)}/tcp".clone())
+            if endpoint.primary { primary = true }
+        }
+        if listeners.len() > 1 && !primary {
+            let hostname = default_route_hostname(draft.name.clone(), ctx.slug.clone(), "lndo.site")
+            return .Err(validation_issue(
+                ["services", draft.name.clone(), "routes"],
+                "Route ${hostname} for service ${draft.name} is ambiguous between HTTP listeners: ${std.text.join(listeners, ", ")}.".clone(),
+                "Author routes with endpoint: to select one listener."))
+        }
+    }
     let route_pass = compute_routes(ctx.clone(), drafts.clone())
     let local_ca = routes_use_https_or_certs(drafts.clone(), route_pass.routes.clone())
     match apply_app_features(ctx.clone(), mut drafts) {

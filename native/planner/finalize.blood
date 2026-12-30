@@ -1,6 +1,7 @@
 namespace planner
 
 pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Option<RouteInfo>, local_ca: bool, resolved_at: plan.ResolvedAt) -> std.Result<plan.ServicePlan, Issue> {
+    apply_authored_probes(mut draft)
     apply_generated_certificate(ctx.clone(), mut draft, route.clone())
     apply_service_certificate(ctx.clone(), mut draft, route.clone())
     if ctx.capabilities.host_reachability != "none" {
@@ -186,6 +187,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
     for port_raw in draft.config.ports.clone() {
         let host_port = 0u64
         let container_port = 0u64
+        let entry_protocol = "tcp"
         match port_raw {
             .Str { value: spec } => {
                 let parts = spec.split(":")
@@ -201,24 +203,28 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
                         match vs[idx] { .Number { value } => container_port = std.num.parse_u64(value.text.clone()) ?? 0u64, _ => {} }
                     } else if ks[idx] == "published" {
                         match vs[idx] { .Number { value } => host_port = std.num.parse_u64(value.text.clone()) ?? 0u64, _ => {} }
+                    } else if ks[idx] == "protocol" {
+                        match vs[idx] { .Str { value } => entry_protocol = value.clone(), _ => {} }
                     }
                 }
             },
             _ => continue,
         }
         let container = match require_named_port(
-            ["services".clone(), draft.name.clone(), "ports".clone()], container_port.to_i64()) {
+            ["services", draft.name.clone(), "ports"], container_port.to_i64()) {
             .Ok(value) => value,
             .Err(issue) => return .Err(issue),
         }
         let published = match require_named_port(
-            ["services".clone(), draft.name.clone(), "ports".clone()], host_port.to_i64()) {
+            ["services", draft.name.clone(), "ports"], host_port.to_i64()) {
             .Ok(value) => value,
             .Err(issue) => return .Err(issue),
         }
+        let matched = false
         for published_for in draft.endpoints.clone() {
             if published_for.port != container { continue }
-            let protocol: plan.EndpointPlanPublishedProtocol = if published_for.protocol == "https" { .Https } else if published_for.protocol == "http" { .Http } else if published_for.protocol == "udp" { .Udp } else { .Tcp }
+            matched = true
+            let protocol: plan.EndpointPlanPublishedProtocol = if published_for.protocol == "https" { .Https } else if published_for.protocol == "http" { .Http } else if published_for.protocol == "udp" || entry_protocol == "udp" { .Udp } else { .Tcp }
             let scan: Option<plan.EndpointScan> = if published_for.protocol == "http" || published_for.protocol == "https" {
                 .Some(plan.EndpointScan { path: .Some("/"), ok_codes: .Some([]) })
             } else { .None }
@@ -228,6 +234,14 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
                 name: .Some(published_for.name.clone()),
                 primary: if published_for.primary { .Some(.Yes) } else { .None },
                 scan,
+            } })
+        }
+        if !matched {
+            let protocol: plan.EndpointPlanPublishedProtocol = if entry_protocol == "udp" { .Udp } else { .Tcp }
+            endpoints.push(.Published { value: plan.EndpointPlanPublished {
+                protocol, port: container,
+                publication: plan.EndpointPlanPublishedPublication { host_port: .Some(published) },
+                name: .None, primary: .None, scan: .None,
             } })
         }
     }
@@ -289,7 +303,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         depends_on,
         healthcheck: draft.healthcheck.clone(),
         readiness: draft.readiness.clone(),
-        readiness_source: draft.readiness_source.clone(),
+        readiness_source: draft.readiness_source,
         listener_authority: draft.listener_authority.clone(),
         data_version: draft.data_version.clone(),
         key_value_endpoint: draft.key_value_endpoint.clone(),
