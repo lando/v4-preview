@@ -12,9 +12,27 @@ priv struct StartExposure {
     sibling_identity: Option<std.sys.Stat> = .None,
 }
 
-fn start_preview_invocation(args: Vec<str>) -> bool {
-    args == ["app:start", "--dry-run", "--format=json"] ||
-        args == ["start", "--dry-run", "--format=json"]
+@derive(Copy)
+enum StartPreviewRequest { Node, HugoWeb }
+
+fn start_preview_invocation(args: Vec<str>) -> Option<StartPreviewRequest> {
+    if args == ["app:start", "--dry-run", "--format=json"] ||
+        args == ["start", "--dry-run", "--format=json"] { return .Some(.Node) }
+    if args.len() < 4 || args.len() > 5 || args[0] != "app:start" && args[0] != "start" { return .None }
+    let dry_run = false
+    let json = false
+    let web = false
+    let i = 1u64
+    while i < args.len() {
+        let arg = args[i]
+        i += 1
+        if arg == "--dry-run" && !dry_run { dry_run = true }
+        else if arg == "--format=json" && !json { json = true }
+        else if arg == "--service=web" && !web { web = true }
+        else if arg == "--service" && !web && i < args.len() && args[i] == "web" { web = true; i += 1 }
+        else { return .None }
+    }
+    if dry_run && json && web { .Some(.HugoWeb) } else { .None }
 }
 
 priv fn start_preview_environment() -> Option<support.EnvironmentNames> needs { EnvironmentNames, std.sys.Env } {
@@ -180,8 +198,8 @@ priv struct StartPreview {
     stock: Option<StockStartTarget>,
 }
 
-priv fn start_stock_target(shape: StartPreview, root: str) -> Option<StockStartTarget> needs { CompletionSymbols } {
-    let .Some(target) = shape.stock else { return .None }
+priv fn start_stock_target(stock: Option<StockStartTarget>, root: str) -> Option<StockStartTarget> needs { CompletionSymbols } {
+    let .Some(target) = stock else { return .None }
     // An existing node_modules of any kind can change the shadow-store
     // decision. The source capture already excludes package.json and .yarnrc.yml.
     if !start_preview_absent("$root/node_modules", root) { return .None }
@@ -290,7 +308,61 @@ priv fn start_preview_refusal(root: str, exposure: StartExposure, names: Vec<str
     start_preview_frame("{\"_tag\":\"HostApprovalRequiredError\",\"message\":\"This project needs your approval to use your computer.\",\"remediation\":\"Review the listed items, then run `lando app:trust`.\",\"appRoot\":$app_root,\"items\":[$item]}", false)
 }
 
-fn start_preview() -> support.Response needs { EnvironmentNames, CompletionSymbols, StartStateSymbols, std.sys.Env, std.sys.Fs } {
+priv struct StartDesired {
+    name: str,
+    services: Vec<str>,
+    stock: Option<StockStartTarget> = .None,
+}
+
+// The stock expansion contains expressions and builder commands. Admit it by
+// exact comparison to the init renderer without parsing or evaluating them.
+priv fn start_hugo_desired(source: str) -> Option<StartDesired> {
+    let .Ok(recipes) = try std.json.decode<Vec<StockRecipe>>(recipe_defaults()) else { return .None }
+    for recipe in recipes {
+        if recipe.id != "hugo" { continue }
+        let parts = recipe.landofile.split("__NATIVE_NAME__")
+        if parts.len() != 2 { return .None }
+        let prefix = parts[0]
+        let suffix = parts[1]
+        if source.len() <= prefix.len() + suffix.len() ||
+            !source.starts_with(prefix) || !source.ends_with(suffix) { return .None }
+        let name = source[prefix.len()..source.len()-suffix.len()].clone()
+        if !templates.init_plain_name(name) || !lint_app_name(name) ||
+            ui.redactor([]).text(name) != name || templates.render_init_landofile(recipe.landofile, name) != source { return .None }
+        // This route requires absent installation roots, so use the bundled
+        // planner's router default from engine/src/planner/naming.ts.
+        let planned: Option<app.BundledStaticWeb> = try app.bundledStaticWeb("hugo", name, "lndo.site", ["web"])
+        let .Some(web) = planned else { return .None }
+        let .Some(descriptor) = provider.bundledStaticDescriptor(web.service, web.artifact, web.documentRoot, web.port)
+            else { return .None }
+        return .Some(StartDesired { name, services: [descriptor.summary().service] })
+    }
+    .None
+}
+
+priv fn start_preview_plan(location: StartLocation, move boundary: StartBoundary, move source: StartSource,
+    names: Vec<str>, desired: StartDesired) -> support.Response needs { CompletionSymbols, StartStateSymbols, std.sys.Env, std.sys.Fs } {
+    let inv = Invocation { format: "json" }
+    let data_root = boundary.data.clone()
+    let .Some(offline) = start_preview_offline(names) else { return unsupported(inv) }
+    if offline.runtime == data_root || offline.runtime.starts_with("${data_root}/") ||
+        data_root.starts_with("${offline.runtime}/") { return unsupported(inv) }
+    let endpoint = "${offline.runtime}/podman/podman.sock"
+    let .Some(recorded) = start_state(data_root, start_stock_target(desired.stock, location.root), .Some(endpoint.clone())) else { return unsupported(inv) }
+    // Compare complete bounded observations again before reporting. This
+    // detects changes between samples, without claiming an atomic snapshot.
+    if start_preview_boundary(location) != .Some(boundary) ||
+        start_preview_capture(location.root) != .Some(source) ||
+        start_preview_offline(names) != .Some(offline) ||
+        start_state(data_root, start_stock_target(desired.stock, location.root), .Some(endpoint.clone())) != .Some(recorded) { return unsupported(inv) }
+    let rows = Vec.new<str>()
+    for name in desired.services { rows.push("{\"service\":${std.json.encode(name)},\"action\":\"unknown\"}") }
+    let app_name = std.json.encode(desired.name)
+    let note = "The container runtime is not running, and the preview does not start it. Lando did not read any container or image."
+    start_preview_frame("{\"dryRun\":true,\"app\":$app_name,\"operation\":\"start\",\"runtime\":\"unavailable\",\"services\":[${std.text.join(rows, ",")}],\"imageBuilds\":[],\"removed\":[],\"volumesLeftUnused\":[],\"secrets\":[],\"notes\":[{\"code\":\"runtime-not-observed\",\"message\":${std.json.encode(note)}}]}", true)
+}
+
+fn start_preview(request: StartPreviewRequest) -> support.Response needs { EnvironmentNames, CompletionSymbols, StartStateSymbols, std.sys.Env, std.sys.Fs } {
     let inv = Invocation { format: "json" }
     let .Some(frame) = start_preview_environment() else { return unsupported(inv) }
     let .Ok(root) = try std.sys.Fs.resolve(".") else { return unsupported(inv) }
@@ -300,11 +372,15 @@ fn start_preview() -> support.Response needs { EnvironmentNames, CompletionSymbo
     let .Some(boundary) = start_preview_boundary(location) else { return unsupported(inv) }
     let data_root = boundary.data.clone()
     let .Some(source) = start_preview_capture(location.root) else { return unsupported(inv) }
+    let names = support.ordered_environment_names(frame)
+    if request is .HugoWeb {
+        let .Some(desired) = start_hugo_desired(source.text) else { return unsupported(inv) }
+        return start_preview_plan(location, move boundary, move source, names, desired)
+    }
     if !literal_layer(source.text) { return unsupported(inv) }
     let doc = config.document()
     let .Ok(item) = try config.parse(mut doc, "", "canonical", source.text) else { return unsupported(inv) }
     let .Some(shape) = start_preview_shape(doc, item, location) else { return unsupported(inv) }
-    let names = support.ordered_environment_names(frame)
     if shape.exposure is .Some(exposure) {
         // An existing data root could contain prior approval. This route
         // neither opens that registry nor guesses its decision.
@@ -319,23 +395,10 @@ fn start_preview() -> support.Response needs { EnvironmentNames, CompletionSymbo
         }
         return response
     }
-    let .Some(offline) = start_preview_offline(names) else { return unsupported(inv) }
-    if offline.runtime == data_root || offline.runtime.starts_with("${data_root}/") ||
-        data_root.starts_with("${offline.runtime}/") { return unsupported(inv) }
     let .Ok(desired) = try app.fromStrict(source.text) else { return unsupported(inv) }
     let ordered: Option<app.StartOrder> = try desired.startOrder()
     let .Some(order) = ordered else { return unsupported(inv) }
-    let endpoint = "${offline.runtime}/podman/podman.sock"
-    let .Some(recorded) = start_state(data_root, start_stock_target(shape, location.root), .Some(endpoint.clone())) else { return unsupported(inv) }
-    // Compare complete bounded observations again before reporting. This
-    // detects changes between samples, without claiming an atomic snapshot.
-    if start_preview_boundary(location) != .Some(boundary) ||
-        start_preview_capture(location.root) != .Some(source) ||
-        start_preview_offline(names) != .Some(offline) ||
-        start_state(data_root, start_stock_target(shape, location.root), .Some(endpoint.clone())) != .Some(recorded) { return unsupported(inv) }
-    let rows = Vec.new<str>()
-    for name in order.declaration { rows.push("{\"service\":${std.json.encode(name)},\"action\":\"unknown\"}") }
-    let app = std.json.encode(shape.name)
-    let note = "The container runtime is not running, and the preview does not start it. Lando did not read any container or image."
-    start_preview_frame("{\"dryRun\":true,\"app\":$app,\"operation\":\"start\",\"runtime\":\"unavailable\",\"services\":[${std.text.join(rows, ",")}],\"imageBuilds\":[],\"removed\":[],\"volumesLeftUnused\":[],\"secrets\":[],\"notes\":[{\"code\":\"runtime-not-observed\",\"message\":${std.json.encode(note)}}]}", true)
+    start_preview_plan(location, move boundary, move source, names, StartDesired {
+        name: shape.name, services: order.declaration, stock: shape.stock,
+    })
 }

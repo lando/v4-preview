@@ -1,5 +1,6 @@
 // Copy this entry point to the root of the pinned upstream checkout and
 // compile it with Bun. Run it only against a private disposable /tmp fixture:
+// env -i write-stock-node APP_ROOT DATA_ROOT APP_NAME web hugo
 // env -i write-stock-node APP_ROOT DATA_ROOT APP_NAME SERVICE_NAME [22|24|26] [placed|other-endpoint|lock-entry|bad-router|bad-endpoint|bad-port|bad-listener]
 import { lstat, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
@@ -25,6 +26,15 @@ import { HostProviderOverride } from "./engine/src/providers/host-provider.ts";
 import * as PlanSanitizer from "./engine/src/subsystems/host-proxy/plan-sanitizer-live.ts";
 import { makeTestRuntimeProviderRegistry } from "./sdk/src/test/runtime-provider-registry.ts";
 
+// SHA-256 of the expanded .lando.yml from the pinned compiled TS
+// `apps:init . --recipe hugo --name=stock-hugo --yes --format=json`.
+const stockHugoDigest = "9ed24fdff50ba739a7ad4b51ad1012fefd1b1500209ff9e3fdd14a1b8f766471";
+const hugoScaffold = {
+  archetypes: ["default.md"],
+  content: ["_index.md"],
+  layouts: ["baseof.html", "home.html", "list.html", "single.html"],
+};
+
 const syntheticSlug = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u;
 
 const ownedDirectory = async (path: string, uid: number) => {
@@ -37,6 +47,7 @@ const ownedDirectory = async (path: string, uid: number) => {
 
 const writeStockNode = async (args: readonly string[]) => {
   const [root, dataRoot, name, service, major = "22", control] = args;
+  const hugo = major === "hugo";
   if (
     process.platform !== "linux" ||
     APPLIED_STATE_VERSION !== 28 ||
@@ -51,9 +62,9 @@ const writeStockNode = async (args: readonly string[]) => {
     root === dataRoot ||
     !syntheticSlug.test(name) ||
     !syntheticSlug.test(service) ||
-    !["22", "24", "26"].includes(major)
+    (hugo ? service !== "web" || control !== undefined : !["22", "24", "26"].includes(major))
   ) {
-    throw new Error("Expected Linux v28, an empty environment and APP_ROOT DATA_ROOT APP_NAME SERVICE_NAME [22|24|26] [invalid-control].");
+    throw new Error("Expected Linux v28, an empty environment and APP_ROOT DATA_ROOT APP_NAME SERVICE_NAME [22|24|26|hugo] [invalid-control].");
   }
 
   const parent = dirname(root);
@@ -68,17 +79,35 @@ const writeStockNode = async (args: readonly string[]) => {
   if ((await readdir(dataRoot)).length !== 0) throw new Error("Expected an empty disposable data root.");
 
   const entries = await readdir(root);
-  if (entries.length !== 1 || entries[0] !== ".lando.yml") {
-    throw new Error("Expected only the canonical synthetic Landofile in the project.");
+  const generatedScaffold = hugo && Bun.deepEquals(entries.sort(), [".lando.yml", "archetypes", "content", "hugo.toml", "layouts"]);
+  if (!generatedScaffold && (entries.length !== 1 || entries[0] !== ".lando.yml")) {
+    throw new Error("Expected only the canonical synthetic Landofile or its Hugo init scaffold.");
+  }
+  if (generatedScaffold) {
+    for (const [dir, files] of Object.entries(hugoScaffold)) {
+      const path = join(root, dir);
+      await ownedDirectory(path, uid);
+      if (!Bun.deepEquals((await readdir(path)).sort(), files)) throw new Error("Unexpected Hugo scaffold entries.");
+    }
+    for (const path of ["hugo.toml", ...Object.entries(hugoScaffold).flatMap(([dir, files]) => files.map((file) => join(dir, file)))]) {
+      const info = await lstat(join(root, path));
+      if (!info.isFile() || info.uid !== uid || info.nlink !== 1) throw new Error("Expected an owned regular scaffold file.");
+    }
   }
   const file = join(root, ".lando.yml");
   const fileInfo = await lstat(file);
-  if (!fileInfo.isFile() || fileInfo.uid !== uid || fileInfo.nlink !== 1 || fileInfo.size > 1024) {
+  if (!fileInfo.isFile() || fileInfo.uid !== uid || fileInfo.nlink !== 1 || fileInfo.size > (hugo ? 4096 : 1024)) {
     throw new Error("Expected a small owned canonical Landofile.");
   }
   const content = await readFile(file, "utf8");
   const value: unknown = Bun.YAML.parse(content);
-  if (!Bun.deepEquals(value, { name, services: { [service]: { type: `node:${major}` } } })) {
+  if (hugo) {
+    const normalized = content.replace(`\nname: ${name}\n`, "\nname: stock-hugo\n");
+    const digest = new Bun.CryptoHasher("sha256").update(normalized).digest("hex");
+    if (!content.includes(`\nname: ${name}\n`) || digest !== stockHugoDigest) {
+      throw new Error("Expected the pinned stock Hugo init Landofile.");
+    }
+  } else if (!Bun.deepEquals(value, { name, services: { [service]: { type: `node:${major}` } } })) {
     throw new Error("Expected the literal synthetic one-service Landofile.");
   }
 
@@ -124,18 +153,20 @@ const writeStockNode = async (args: readonly string[]) => {
       ),
     );
     const plannedService = plan.services[ServiceName.make(service)];
+    const type = hugo ? "static:nginx" : `node:${major}`;
     if (
       plan.provider !== provider ||
       plan.id !== name ||
       plan.root !== root ||
       plan.identity?.dataRoot !== dataRoot ||
       plannedService?.provider !== provider ||
-      plannedService.type !== `node:${major}` ||
+      plannedService.type !== type ||
       plannedService.environment.LANDO_HOST_USER !== syntheticAccount.username ||
       plannedService.environment.LANDO_HOST_HOME !== syntheticAccount.homedir ||
       plannedService.environment.LANDO_HOST_UID !== String(syntheticAccount.uid) ||
       plannedService.environment.LANDO_HOST_GID !== String(syntheticAccount.gid) ||
-      Object.keys(plan.services).length !== 1
+      Object.keys(plan.services).length !== (hugo ? 2 : 1) ||
+      (hugo && plan.services[ServiceName.make("builder")]?.type !== "node:lts")
     ) {
       throw new Error("Stock planner returned an unexpected app, provider, identity or service.");
     }

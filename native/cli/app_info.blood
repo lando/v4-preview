@@ -142,7 +142,7 @@ priv fn info_stock_observation(location: StartLocation, data: str, runtime: str,
     let doc = config.document()
     let .Ok(item) = try config.parse(mut doc, "", "canonical", source.text) else { return .None }
     let .Some(shape) = start_preview_shape(doc, item, location) else { return .None }
-    let .Some(target) = start_stock_target(shape, location.root) else { return .None }
+    let .Some(target) = start_stock_target(shape.stock, location.root) else { return .None }
     if target.node_type != "node:22" { return .None }
     // Passing no endpoint admits only unstamped records. This path cannot
     // turn a record's placement stamp into selected-endpoint authority.

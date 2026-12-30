@@ -20,6 +20,21 @@ fn init_target_error(fmt: Format, recipe: str, empty: bool) -> u8 needs { std.sy
         "Use an empty directory. Pass an explicit lowercase app name with init . --name=<name> if needed.")
 }
 
+pub fn render_init_landofile(landofile: str, name: str) -> str {
+    landofile.replace("__NATIVE_NAME__", name)
+}
+
+pub fn init_plain_name(name: str) -> bool {
+    if !valid_instance(name) || name.len() > 63 || yaml_name(name) != name ||
+        name.ends_with("-") || name.contains("--") || !reserved_slug(name).is_empty() ||
+        !std.text.is_ascii_lower(name.byte(0)) { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !std.text.is_ascii_lower(c) && !std.text.is_ascii_digit(c) && c != '-' { return false }
+    }
+    true
+}
+
 pub fn init_recipe(recipe: str, landofile: str, scaffold: Vec<str>, messages: Vec<str>, destination: str, requested: str) -> u8 needs { Publication, std.sys.Stdio } {
     let fmt = Format { json: true, command: "apps:init" }
     let .Some(target) = stock_init_target(recipe) else { return target_error(fmt) }
@@ -36,16 +51,10 @@ pub fn init_recipe(recipe: str, landofile: str, scaffold: Vec<str>, messages: Ve
     let parts = cwd.split("/")
     let basename = parts[parts.len() - 1]
     let name = if empty && !requested.is_empty() { requested.clone() } else { basename.clone() }
-    if !valid_instance(name) || name.len() > 63 || yaml_name(name) != name ||
-        name.ends_with("-") || name.contains("--") || !reserved_slug(name).is_empty() || (!empty && !requested.is_empty() && requested != name) {
+    if !init_plain_name(name) || (!empty && !requested.is_empty() && requested != name) {
         return init_target_error(fmt, recipe, empty)
     }
-    if !std.text.is_ascii_lower(name.byte(0)) { return init_target_error(fmt, recipe, empty) }
-    for i in 0..name.len() {
-        let c = name.byte(i)
-        if !std.text.is_ascii_lower(c) && !std.text.is_ascii_digit(c) && c != '-' { return init_target_error(fmt, recipe, empty) }
-    }
-    let body = landofile.replace("__NATIVE_NAME__", name)
+    let body = render_init_landofile(landofile, name)
     let hash = std.enc.hex_str(std.crypto.sha256(body))
     let uuid = [0u8; 36]
     let result = if empty { Publication.init_empty(cwd, body, mut uuid) } else {

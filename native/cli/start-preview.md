@@ -71,3 +71,30 @@ done
 (cd "$stage" && bun build --compile ./write-stock-node.ts --outfile "$stage/write-stock-node")
 python3 -B native/test-start-stock.py native/dist/lando "$upstream" "$stage/write-stock-node"
 ```
+
+## Selected Hugo web preview
+
+An unchanged expanded Landofile produced by the bundled Hugo init supports
+`app:start --service=web --dry-run --format=json` and the `start` alias.
+The split `--service web` spelling also works. Admission checks the exact
+stock expansion using the same renderer as init and a public app name of
+at most 40 characters. The comparison covers the Landofile bytes.
+Edited recipes, recipe ID shorthand, unscoped Hugo starts, and selections
+other than web fall outside this profile.
+
+The app planner selects web from the bundled desired graph. The provider
+descriptor supplies the selected service facts. The preview keeps the same
+bounded, repeated source, endpoint and state observations as offline Node
+start. A missing or empty Podman receipt can support the preview. A
+populated Hugo receipt requires a separate scoped join and refuses here.
+
+The result reports one unknown service action and an unavailable runtime.
+It leaves the builder untouched. Image identity, launcher execution, mounts,
+routing, engine observation and consent remain separate preparation and
+execution prerequisites. No file in the project is published or changed.
+
+To check the path, compile the pinned writer as described above and run
+`python3 -B native/test-start-hugo.py native/dist/lando "$upstream" "$stage/write-stock-node"`.
+The comparison initializes disposable projects through native create/init or
+pinned upstream init, and tests a populated receipt produced by the actual
+stock planner and upstream store with offline Podman capabilities.
