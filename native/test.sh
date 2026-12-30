@@ -8,5 +8,9 @@ python3 smoke.py "$@"
 python3 test-authored.py "$@"
 python3 test-lint.py "$@"
 python3 test-recipes.py "$@"
-python3 -B test-create-hugo.py
+if [[ $(uname -s) == Linux ]]; then
+    python3 -B test-create-hugo.py
+else
+    printf "%s\n" "Skipped Hugo publication fixture on non-Linux host (Linux publisher required)."
+fi
 python3 test-routing.py

@@ -17,7 +17,7 @@ def run(work, args=ARGS, overrides=None):
                           capture_output=True, timeout=10)
 
 
-with tempfile.TemporaryDirectory() as directory:
+with tempfile.TemporaryDirectory(dir="/tmp", prefix="lando-hugo-") as directory:
     work = Path(directory) / "work"
     work.mkdir(mode=0o700)
     keep = work / "keep.txt"

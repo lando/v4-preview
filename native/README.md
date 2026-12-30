@@ -445,3 +445,7 @@ When updating the bundled catalog, compare the output of
 `python3 -B native/templates/embed.py` with
 `native/templates/root-catalog.blood.in`. The snapshot lets the native
 build use the reviewed asset data without the TypeScript checkout or PyYAML.
+
+The root test gate runs Hugo publication on Linux, with its fixture rooted
+explicitly in `/tmp` even when `TMPDIR` points elsewhere. Other platforms
+report the fixture as skipped and use the publisher's refusal stub.
