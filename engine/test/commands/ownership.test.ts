@@ -112,7 +112,7 @@ describe("resolveCommandNamespace precedence", () => {
     ]);
   });
 
-  test.each(["create", "scratch:foo"])(
+  test.each(["create", "scratch:foo", "workspace", "workspace:foo"])(
     "a plugin id that spells the reserved name %s holds nothing and is reported as Lando's",
     (id) => {
       const namespace = resolveCommandNamespace({ builtIns, plugins: [plugin(id, ["fx:alt"])] });
@@ -300,6 +300,8 @@ describe("dispatcher-owned tokens", () => {
     { token: "meta:sources", reason: "namespace" },
     { token: "global:thing", reason: "reserved-name" },
     { token: "create", reason: "reserved-name" },
+    { token: "workspace", reason: "reserved-name" },
+    { token: "workspace:create", reason: "reserved-name" },
   ])("$token is the dispatcher's ($reason), even when a task has that name", ({ token, reason }) => {
     const namespace = resolveCommandNamespace({ builtIns, tooling: tooling(token) });
     expect(namespace.lookup(token)).toEqual({ kind: "reserved", reason });

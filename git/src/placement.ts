@@ -1,9 +1,5 @@
-import { rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { isErrnoCode } from "@lando/sdk/errno";
 import { Effect } from "effect";
-import { gitFs, optionalStat } from "./inert-git.ts";
-import { repositoryError } from "./repository-error.ts";
 import { samePath, underPath } from "./worktree-repository.ts";
 
 const hiddenFolderName = (identity: string) =>
@@ -46,50 +42,4 @@ export const retryHeldOpen = Effect.fnUntraced(function* <E>(attempt: Effect.Eff
   }
   const last = yield* attempt;
   return last === "held" ? "files-open" : last;
-});
-
-export const moveFolder = (
-  folder: string,
-  target: string,
-  noun: "workspace" | "worktree",
-): Effect.Effect<FolderMove, ReturnType<typeof repositoryError>> =>
-  retryHeldOpen(
-    gitFs(async () => {
-      try {
-        await rename(folder, target);
-        return "moved" as const;
-      } catch (cause) {
-        if (isErrnoCode(cause, "EXDEV")) return "cross-device" as const;
-        if (
-          ["EPERM", "EBUSY", "EACCES"].some(
-            (code) => process.platform === "win32" && isErrnoCode(cause, code),
-          )
-        )
-          return "held" as const;
-        throw cause;
-      }
-    }, `Could not move the finished ${noun} into place.`),
-  );
-
-export const publishFolder = Effect.fnUntraced(function* (
-  folder: string,
-  target: string,
-  noun: "workspace" | "worktree",
-) {
-  // A rename would replace an empty folder.
-  if ((yield* gitFs(() => optionalStat(target), "Could not inspect the new folder.")) !== undefined)
-    return yield* repositoryError("path-conflict", `The ${noun} folder already exists.`, [target]);
-  const moved = yield* moveFolder(folder, target, noun);
-  if (moved === "moved") return;
-  if (moved === "cross-device")
-    return yield* repositoryError(
-      "git-failed",
-      `Could not move the ${noun} into place because the destination is on another file system.`,
-      [folder],
-    );
-  return yield* repositoryError(
-    "git-failed",
-    `Windows could not move the ${noun} into place because another program has its files open.`,
-    [folder],
-  );
 });

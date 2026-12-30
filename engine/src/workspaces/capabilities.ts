@@ -14,6 +14,7 @@ import type {
   WorkspaceUncertainError,
   WorkspaceUseEndedError,
 } from "@lando/sdk/errors";
+import type { WorkspaceClaim } from "@lando/sdk/schema";
 import type { Effect, Scope } from "effect";
 import type { WorkspaceIntent, WorkspaceScope } from "./intent.ts";
 import type { ReplayedOwnerFailure, WorkspaceOwnerError } from "./owner-failure.ts";
@@ -73,7 +74,16 @@ export type RemovalGuard =
 export type CompletedStep =
   | { readonly step: "stop" | "destroy" | "prune" }
   | { readonly step: "checkout"; readonly checkout: GitWorktreePin }
-  | { readonly step: "activate"; readonly activation: Activation & { readonly routes?: readonly string[] } };
+  | {
+      readonly step: "activate";
+      readonly activation: Activation & { readonly routes?: readonly string[] } & (
+          | { readonly enforcement: "per-container"; readonly enforcementReason?: never }
+          | {
+              readonly enforcement: "advisory";
+              readonly enforcementReason?: NonNullable<WorkspaceClaim["enforcementReason"]>;
+            }
+        );
+    };
 export type StopEvidence =
   | { readonly outcome: "unknown" | "not-applied" }
   | { readonly outcome: "complete"; readonly completed: CompletedStep };

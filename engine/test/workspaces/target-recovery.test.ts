@@ -1,8 +1,13 @@
 import { expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { sha256Hex } from "@lando/sdk/digest";
-import { StateStoreError, WorkspaceSourceError } from "@lando/sdk/errors";
-import { Effect, type Scope } from "effect";
+import {
+  StateStoreError,
+  WorkspaceNotStartedError,
+  WorkspaceSourceError,
+  WorkspaceUncertainError,
+} from "@lando/sdk/errors";
+import { Deferred, Effect, Fiber, type Scope } from "effect";
 import type { BundleReceiver } from "../../src/workspaces/capabilities.ts";
 import { intentDigest } from "../../src/workspaces/intent.ts";
 import type { WorkspaceStep } from "../../src/workspaces/state.ts";
@@ -224,17 +229,18 @@ test.each([
     ),
 );
 
-test("unknown activation evidence preserves partial state and blocks rerun, fresh start, and fetch", () =>
+test("a fresh start finishes a claim-holding partial workspace and fences the old request", () =>
   run(
     Effect.gen(function* () {
       const activated: string[] = [];
+      let activationFails = true;
       const h = yield* fixture({
         uncertainEvidenceFor: "activate",
         after: ({ entry, workspace }) =>
           entry.step === "activate"
             ? Effect.sync(() => {
                 activated.push(workspace.id);
-              }).pipe(Effect.andThen(Effect.fail(crash())))
+              }).pipe(Effect.andThen(activationFails ? Effect.fail(crash()) : Effect.void))
             : Effect.void,
       });
       const intent = h.create("one");
@@ -244,7 +250,8 @@ test("unknown activation evidence preserves partial state and blocks rerun, fres
         failure: { _tag: "StateStoreError" },
       });
 
-      expect(yield* Effect.result(h.run(intent))).toMatchObject({
+      const retry = yield* Effect.result(h.run(intent));
+      expect(retry).toMatchObject({
         _tag: "Failure",
         failure: {
           _tag: "WorkspaceUncertainError",
@@ -252,22 +259,53 @@ test("unknown activation evidence preserves partial state and blocks rerun, fres
           context: { receipt: { delivery: "unfinished", completed: ["checkout"] } },
         },
       });
+      if (retry._tag === "Failure") {
+        expect(retry.failure.remediation).toContain("lando workspace:start one");
+        expect(retry.failure.remediation).not.toContain("workspace:status");
+      }
       const status = yield* h.target.status({ ...selection, requestId: intent.requestId });
       expect(status.workspace).toMatchObject({ state: "partial", generation: 1, claim: { cpus: 2 } });
-      expect(
-        yield* Effect.result(
-          h.run({
-            scope: intent.scope,
-            workspaceId: intent.workspaceId,
-            machine: intent.machine,
-            name: intent.name,
-            method: "start",
-            requestId: "fresh-start",
-            generation: 1,
+      expect(status.next).toMatchObject([
+        { kind: "supersede", id: "apps:workspace:start", reason: "finish-partial" },
+        { kind: "supersede", id: "apps:workspace:stop", reason: "release-held-claim" },
+        { kind: "inspect", id: "apps:workspace:status" },
+        { kind: "resume", id: "apps:workspace:create", flags: { request: intent.requestId } },
+      ]);
+
+      let fetched = false;
+      const beforeStart = yield* Effect.result(
+        h.target.withUse({ ...selection, kind: "fetch" }, () =>
+          Effect.sync(() => {
+            fetched = true;
           }),
         ),
-      ).toMatchObject({ _tag: "Failure", failure: { reason: "invalid-state" } });
-      let fetched = false;
+      );
+      expect(beforeStart).toMatchObject({ _tag: "Failure", failure: { reason: "invalid-state" } });
+      if (beforeStart._tag === "Failure")
+        expect(beforeStart.failure.remediation).toContain("workspace:start");
+      expect(fetched).toBe(false);
+
+      activationFails = false;
+      const started = yield* h.run({
+        scope: intent.scope,
+        workspaceId: intent.workspaceId,
+        machine: intent.machine,
+        name: intent.name,
+        method: "start",
+        requestId: "fresh-start",
+        generation: 1,
+      });
+      expect(started).toMatchObject({
+        delivery: "settled",
+        completed: ["activate"],
+        workspace: { state: "running", generation: 2, claim: { cpus: 2 } },
+      });
+      expect(activated).toEqual(["one", "one"]);
+
+      expect(yield* Effect.result(h.run(intent))).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "WorkspaceRequestError", reason: "stale" },
+      });
       expect(
         yield* Effect.result(
           h.target.withUse({ ...selection, kind: "fetch" }, () =>
@@ -276,9 +314,192 @@ test("unknown activation evidence preserves partial state and blocks rerun, fres
             }),
           ),
         ),
-      ).toMatchObject({ _tag: "Failure", failure: { reason: "invalid-state" } });
-      expect(fetched).toBe(false);
-      expect(activated).toEqual(["one"]);
+      ).toMatchObject({ _tag: "Success" });
+      expect(fetched).toBe(true);
+    }),
+  ));
+
+test("a fresh start supersedes an uncertain stop checkpoint", () =>
+  run(
+    Effect.gen(function* () {
+      let stopFails = true;
+      const h = yield* fixture({
+        after: ({ entry }) =>
+          entry.step === "stop" && stopFails
+            ? Effect.fail(
+                new WorkspaceUncertainError({
+                  reason: "outcome-unknown",
+                  message: "Stop acknowledgement was lost.",
+                  remediation: "Inspect the workspace.",
+                }),
+              )
+            : Effect.void,
+      });
+      const create = h.create("one");
+      yield* h.run(create);
+      const { workspaceId, name, scope, machine } = create;
+      const base = { workspaceId, name, scope, machine };
+      const stop = { ...base, method: "stop", requestId: "stop-one", generation: 1 } as const;
+      expect(yield* Effect.result(h.run(stop))).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: "WorkspaceUncertainError",
+          context: { receipt: { delivery: "unfinished", workspace: { state: "partial" } } },
+        },
+      });
+      expect(yield* h.target.status({ ...base, origin: h.origin })).toMatchObject({
+        workspace: { state: "partial", generation: 2 },
+      });
+
+      stopFails = false;
+      const started = yield* h.run({
+        ...base,
+        method: "start",
+        requestId: "start-one",
+        generation: 2,
+      });
+
+      expect(started).toMatchObject({
+        delivery: "settled",
+        completed: ["activate"],
+        workspace: { state: "running", generation: 3 },
+      });
+      expect(yield* Effect.result(h.run(stop))).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "WorkspaceRequestError", reason: "stale" },
+      });
+    }),
+  ));
+
+test("a fresh start answers busy while the earlier owner holds the workspace lock", () =>
+  run(
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const h = yield* fixture({
+        before: ({ entry }) =>
+          entry.step === "activate"
+            ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)))
+            : Effect.void,
+      });
+      const create = h.create("one");
+      const owner = yield* Effect.forkScoped(Effect.result(h.run(create)));
+      yield* Deferred.await(entered);
+      const start = {
+        workspaceId: create.workspaceId,
+        name: create.name,
+        scope: create.scope,
+        machine: create.machine,
+        method: "start",
+        requestId: "fresh-start",
+        generation: 1,
+      } as const;
+
+      const refused = yield* Effect.flip(h.run(start));
+
+      expect(refused).toMatchObject({ _tag: "WorkspaceAdmissionError", reason: "busy" });
+      yield* Deferred.succeed(release, undefined);
+      expect(yield* Fiber.join(owner)).toMatchObject({
+        _tag: "Success",
+        success: { workspace: { state: "running", generation: 1 } },
+      });
+    }),
+  ));
+
+test("a fresh start of a claim-holding partial workspace asks for no new claim", () =>
+  run(
+    Effect.gen(function* () {
+      const h = yield* fixture({
+        after: ({ entry, intent }) =>
+          entry.step === "activate" && intent.method === "create"
+            ? Effect.fail(
+                new WorkspaceNotStartedError({
+                  reason: "start-failed",
+                  message: "Activation failed.",
+                  remediation: "Inspect startup diagnostics.",
+                }),
+              )
+            : Effect.void,
+      });
+      yield* h.target.setBudget({ cpus: 2, memoryBytes: 4 * GiB });
+      const create = { ...h.create("one"), cpus: 2, memoryBytes: 4 * GiB };
+      expect(yield* Effect.flip(h.run(create))).toMatchObject({ _tag: "WorkspaceNotStartedError" });
+      yield* h.target.setBudget({ cpus: 1, memoryBytes: 1 * GiB });
+
+      const started = yield* h.run({
+        scope: create.scope,
+        workspaceId: create.workspaceId,
+        name: create.name,
+        machine: create.machine,
+        method: "start",
+        requestId: "finish-one",
+        generation: 1,
+      });
+
+      expect(started).toMatchObject({
+        delivery: "settled",
+        completed: ["activate"],
+        workspace: { state: "running", generation: 2, claim: { cpus: 2, memoryBytes: 4 * GiB } },
+        warnings: ["overcommitted"],
+      });
+    }),
+  ));
+
+test("a fresh start reacquires a released claim at its stored size without counting its own row", () =>
+  run(
+    Effect.gen(function* () {
+      let activationFails = true;
+      const h = yield* fixture({
+        after: ({ entry, workspace }) =>
+          entry.step === "activate" && workspace.id === "one" && activationFails
+            ? Effect.fail(
+                new WorkspaceNotStartedError({
+                  reason: "start-failed",
+                  message: "Activation failed.",
+                  remediation: "Inspect startup diagnostics.",
+                }),
+              )
+            : Effect.void,
+      });
+      yield* h.target.setBudget({ cpus: 2, memoryBytes: 4 * GiB });
+      const create = { ...h.create("one"), cpus: 2, memoryBytes: 4 * GiB };
+      expect(yield* Effect.flip(h.run(create))).toMatchObject({ _tag: "WorkspaceNotStartedError" });
+      h.running.delete(create.workspaceId);
+      const sibling = { ...h.create("sibling"), cpus: 2, memoryBytes: 4 * GiB };
+      yield* h.run(sibling);
+      const released = yield* h.target.status({
+        origin: h.origin,
+        scope: h.scope,
+        workspaceId: create.workspaceId,
+      });
+      expect(released.workspace).toMatchObject({ state: "partial" });
+      expect(released.workspace?.claim).toBeUndefined();
+      yield* h.run({
+        scope: sibling.scope,
+        workspaceId: sibling.workspaceId,
+        name: sibling.name,
+        machine: sibling.machine,
+        method: "stop",
+        requestId: "stop-sibling",
+        generation: 1,
+      });
+
+      activationFails = false;
+      const started = yield* h.run({
+        scope: create.scope,
+        workspaceId: create.workspaceId,
+        name: create.name,
+        machine: create.machine,
+        method: "start",
+        requestId: "finish-one",
+        generation: 1,
+      });
+
+      expect(started).toMatchObject({
+        delivery: "settled",
+        completed: ["activate"],
+        workspace: { state: "running", generation: 2, claim: { cpus: 2, memoryBytes: 4 * GiB } },
+      });
     }),
   ));
 

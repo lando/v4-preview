@@ -26,9 +26,9 @@ A receipt's `next` array lists alternatives. Show them as choices and let the ca
 | --- | --- |
 | `inspect` | Changes nothing on the target, such as `workspace:status`. The client saves what it observes. |
 | `resume` | Sends the same stored request to the same machine. `flags.request` carries the request ID. |
-| `supersede` | Sends a new request, such as a stop. Once accepted, the earlier request answers `stale` instead of resuming. |
+| `supersede` | Sends a new request, such as a stop or a start. Once accepted, the earlier request answers `stale` instead of resuming. |
 
-Show only the actions the receipt lists, and do not invent one. The controller drops `resume` for a create or start under a revoked offer. A stop or remove can still resume there. Accepting a superseding stop does not release the claim until the target proves the app stopped.
+Show only the actions the receipt lists, and do not invent one. A `create` or `start` checkpoint on a `partial` workspace that has a checkout also lists a superseding `start` that finishes it while its offer is active. The controller drops `resume` for a create or start under a revoked offer, and the superseding `start` with it; a stop or remove can still resume there, and a superseding `stop` stays while the claim is held. Accepting a superseding stop does not release the claim until the target proves the app stopped.
 
 The client saves an explicit `revoked` denial for the target installation and frozen offer generation, whatever the machine alias; do not infer revocation from a missing `resume`. The client may narrow the target's choices but cannot add to them, and may suggest its own actions only when the target has no record of the request and lists none. An empty list on a checkpoint stays empty.
 

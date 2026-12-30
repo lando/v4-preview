@@ -132,7 +132,7 @@ const writeData = (path: string, data: Parameters<typeof writeFile>[1], mode: nu
         throw cause;
       }
     },
-    "Could not write the worktree's metadata file.",
+    "Could not write the Git metadata file.",
   );
 
 export type OwnedDirectory = {
@@ -223,13 +223,13 @@ const makeOwnedDirectory = (
               throw cause;
             }
           },
-          "Could not inspect the worktree folder.",
+          "Could not inspect the folder.",
         ),
       ),
     remove: (name) =>
       Effect.uninterruptible(
         Effect.flatMap(writePath(name), (target) =>
-          ownedFs([join(path, name)], () => removeGitFolder(target), "Could not remove the worktree folder."),
+          ownedFs([join(path, name)], () => removeGitFolder(target), "Could not remove the folder."),
         ),
       ),
     removeEmpty: (name) =>
@@ -249,7 +249,7 @@ const makeOwnedDirectory = (
                 throw cause;
               }
             },
-            "Could not remove an empty worktree folder.",
+            "Could not remove an empty folder.",
           );
         }),
       ),
@@ -307,7 +307,7 @@ const makeOwnedDirectory = (
                 throw cause;
               }
             },
-            "Could not move the worktree folder.",
+            "Could not move the folder.",
           );
         }),
       ),
@@ -319,7 +319,7 @@ const makeOwnedDirectory = (
             async () => {
               await handle.chmod(mode);
             },
-            "Could not keep the worktree destination's mode.",
+            "Could not keep the destination's mode.",
           ),
     inheritAccess: (parent) =>
       ownedFs([path], () => inheritAccess(parent.access, handle), "Could not inherit access."),
@@ -336,7 +336,7 @@ const makeOwnedDirectory = (
             copyRegular(source, target, {
               flag: "wx",
               mode,
-              message: "Could not write the worktree's metadata file.",
+              message: "Could not write the Git metadata file.",
               reason: "git-redirected",
             }),
           );
@@ -360,7 +360,7 @@ const makeOwnedDirectory = (
                 throw cause;
               }
             },
-            "Could not update the worktree's metadata file.",
+            "Could not update the Git metadata file.",
           );
         }),
       ),
