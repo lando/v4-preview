@@ -150,10 +150,8 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
             ("owner", json_str(tree.owner)),
         ]))
     }
-    let feature_ids = Vec.new<str>()
-    for feature in draft.features.clone() { feature_ids.push(feature.id.clone()) }
     let features_value = json_object([
-        ("featureIds", json_str_array(feature_ids)),
+        ("featureIds", json_str_array(draft.applied_features)),
         ("dataTrees", json_array(data_tree_values)),
         ("buildSteps", json_array(build_values)),
     ])
@@ -199,12 +197,12 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
             _ => continue,
         }
         let container = match require_named_port(
-            ["services".clone(), draft.name.clone(), "ports".clone()], container_port.to_i64()) {
+            ["services", draft.name.clone(), "ports"], container_port.to_i64()) {
             .Ok(value) => value,
             .Err(issue) => return .Err(issue),
         }
         let published = match require_named_port(
-            ["services".clone(), draft.name.clone(), "ports".clone()], host_port.to_i64()) {
+            ["services", draft.name.clone(), "ports"], host_port.to_i64()) {
             .Ok(value) => value,
             .Err(issue) => return .Err(issue),
         }

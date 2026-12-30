@@ -99,6 +99,7 @@ pub struct ServiceDraft {
     pub service_type_id: str,
     pub base: str,
     pub features: Vec<FeatureSpec>,
+    pub applied_features: Vec<str> = [],
     pub artifact: Option<plan.Artifact> = .None,
     pub command: Option<plan.CommandSpec> = .None,
     pub entrypoint: Option<plan.CommandSpec> = .None,
@@ -263,9 +264,9 @@ pub fn port_number(port: plan.Port) -> u64 {
 pub fn require_port(service: str, value: i64) -> std.Result<plan.Port, Issue> {
     .Ok(plan.Port.checked(value) catch {
         _ => return .Err(validation_issue(
-            ["services".clone(), service.clone(), "port".clone()],
-            "Expected a value between 1 and 65535".clone(),
-            "Fix each listed value.".clone(),
+            ["services", service.clone(), "port"],
+            "Expected a value between 1 and 65535",
+            "Fix each listed value.",
         ))
     })
 }
@@ -274,8 +275,8 @@ pub fn require_named_port(path: Vec<str>, value: i64) -> std.Result<plan.Port, I
     .Ok(plan.Port.checked(value) catch {
         _ => return .Err(validation_issue(
             path.clone(),
-            "Expected a value between 1 and 65535".clone(),
-            "Fix each listed value.".clone(),
+            "Expected a value between 1 and 65535",
+            "Fix each listed value.",
         ))
     })
 }

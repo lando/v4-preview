@@ -6,13 +6,27 @@ struct RoutePass {
     hosts: Map<str, str>,
 }
 
-fn apply_features(ctx: PlannerContext, mut draft: ServiceDraft) {
-    let ordered = compose_feature_list(draft.base.clone(), draft.features.clone())
-    draft.features = ordered
-    for feature in draft.features.clone() {
-        let apply = feature.apply
-        apply(ctx, mut draft)
+pub service DraftSource {
+    fn resolve(ctx: PlannerContext, mut draft: ServiceDraft) -> std.Result<(), Issue>;
+    fn app(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue>;
+}
+
+pub fn apply_feature(ctx: PlannerContext, feature: FeatureSpec, mut draft: ServiceDraft) {
+    let apply = feature.apply
+    apply(ctx, mut draft)
+    draft.applied_features.push(feature.id.clone())
+}
+
+priv layer BuiltinDrafts: DraftSource {
+    fn resolve(ctx: PlannerContext, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+        let config = draft.config.clone()
+        if resolve_family(ctx, config, mut draft) is .Err(issue) { return .Err(issue) }
+        for feature in compose_feature_list(draft.base, draft.features) {
+            apply_feature(ctx, feature, mut draft)
+        }
+        .Ok(())
     }
+    fn app(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> { .Ok(()) }
 }
 
 fn select_http_endpoint(draft: ServiceDraft) -> Option<EndpointSpec> {
@@ -93,7 +107,7 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
         } else {
             match endpoint {
                 .Some(target) => {
-                    let hostname = default_route_hostname(draft.name.clone(), ctx.slug.clone(), "lndo.site")
+                    let hostname = default_route_hostname(draft.name, ctx.slug, "lndo.site")
                     let index = routes.len()
                     let endpoint_field: Option<plan.RouteEndpoint> = if target.name.is_empty() {
                         .Some(.Number { value: port_number(target.port).to_f64() })
@@ -215,12 +229,12 @@ fn service_names(document: Document) -> Vec<str> {
     names
 }
 
-pub fn plan_app(loaded: LoadScoped, facts: HostFacts, config: PlanConfig) -> plan.AppPlanBase fails { Issue } {
+pub fn plan_app(move loaded: LoadScoped, move facts: HostFacts, move config: PlanConfig) -> plan.AppPlanBase fails { Issue } {
     let request = PlanRequest {
-        document: loaded.document.clone(), host: facts.clone(), app_root: config.app_root.clone(), data_root: config.data_root.clone(),
-        data_name: config.data_name.clone(), repo_group_key: config.repo_group_key.clone(), resolved_at: config.resolved_at.clone(),
-        source: loaded.source.clone(), files: config.files.clone(), capabilities: config.capabilities.clone(),
-        raw_document: loaded.raw_document.clone(),
+        document: loaded.document, host: facts, app_root: config.app_root, data_root: config.data_root,
+        data_name: config.data_name, repo_group_key: config.repo_group_key, resolved_at: config.resolved_at,
+        source: loaded.source, files: config.files, capabilities: config.capabilities,
+        raw_document: loaded.raw_document,
     }
     match resolve_plan(request) {
         .Ok(admitted) => plan.AppPlan.topology(plan.ExecutablePlan.desired(admitted)),
@@ -229,7 +243,11 @@ pub fn plan_app(loaded: LoadScoped, facts: HostFacts, config: PlanConfig) -> pla
 }
 
 pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Issue> {
-    match validate_claims(request.clone()) {
+    provide { BuiltinDrafts } { resolve_with_drafts(request, []) }
+}
+
+pub fn resolve_with_drafts(request: PlanRequest, installed: Vec<TypeDef>) -> std.Result<plan.ExecutablePlan, Issue> needs { DraftSource } {
+    match validate_claims(request, installed) {
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),
     }
@@ -255,14 +273,14 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
     }
     for i in 0..drafts.len() {
         let draft = drafts[i].clone()
-        let config = draft.config.clone()
-        match resolve_family(ctx, config, mut draft) {
+        match DraftSource.resolve(ctx, mut draft) {
             .Ok(()) => {},
             .Err(issue) => return .Err(issue),
         }
-        apply_features(ctx, mut draft)
         drafts[i] = draft
     }
+    declare_app_endpoints(ctx, mut drafts)
+    if DraftSource.app(ctx, mut drafts) is .Err(issue) { return .Err(issue) }
     let route_pass = compute_routes(ctx.clone(), drafts.clone())
     let local_ca = route_pass.routes.len() > 0
     apply_app_features(ctx, mut drafts)

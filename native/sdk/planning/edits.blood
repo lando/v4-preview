@@ -1,0 +1,90 @@
+namespace sdk_planning
+
+priv fn edit_issue(draft: planner.ServiceDraft, key: str) -> planner.Issue {
+    planner.unsupported_setting(["services", draft.name.clone(), key.clone()])
+}
+
+priv fn connection(db: sdk.ConnectionEdit, draft: planner.ServiceDraft) -> plan.DatabaseConnection fails { planner.Issue } {
+    let family: plan.DatabaseConnectionFamily = match db.family {
+        "postgres" => .Postgres,
+        "mysql" => .Mysql,
+        "mariadb" => .Mariadb,
+        "mongodb" => .Mongodb,
+        "mssql" => .Mssql,
+        _ => fail edit_issue(draft, "connection"),
+    }
+    // An extension can refine a connection but cannot create a password or
+    // change a host-owned secret reference into a literal.
+    let .Some(.Connection(parent)) = draft.database else { fail edit_issue(draft, "connection") }
+    if parent.family != family { fail edit_issue(draft, "connection") }
+    let creds = parent.creds.clone()
+    creds.database = db.database.clone()
+    creds.user = db.user.clone()
+    plan.DatabaseConnection { family, port: plan.Port.checked(db.port.to_i64()) ?? fail edit_issue(draft, "port"), creds }
+}
+
+priv fn apply_edit(ctx: planner.PlannerContext, edit: sdk.DraftEdit, mut draft: planner.ServiceDraft) fails { planner.Issue } {
+    if !edit.command.is_empty() { draft.command = .Some(planner.argv_command(edit.command)) }
+    if !edit.entrypoint.is_empty() { draft.entrypoint = .Some(planner.argv_command(edit.entrypoint)) }
+    if !edit.user.is_empty() { draft.user = .Some(edit.user.clone()) }
+    for key in edit.environment.keys_view() {
+        planner.env_text(mut draft, key, edit.environment.lookup(key) ?? fail edit_issue(draft, "environment"))
+    }
+    if edit.connection is .Some(db) {
+        draft.database = .Some(.Connection(connection(db, draft)?))
+    }
+    if !edit.connectionPasswordEnv.is_empty() {
+        let .Some(.Connection(db)) = draft.database else { fail edit_issue(draft, "connectionPasswordEnv") }
+        let password = db.creds.password.clone()
+        planner.env_set(mut draft, edit.connectionPasswordEnv, password)
+    }
+    for item in edit.endpoints {
+        let raw = item.port ?? fail edit_issue(draft, "endpoints")
+        let port = plan.Port.checked(raw.to_i64()) ?? fail edit_issue(draft, "endpoints")
+        for previous in draft.endpoints {
+            if previous.name == item.name || previous.primary && item.primary { fail edit_issue(draft, "endpoints") }
+        }
+        planner.add_endpoint(mut draft, planner.EndpointSpec {
+            name: item.name.clone(), protocol: item.protocol.clone(), port, primary: item.primary,
+        })
+    }
+    for store in edit.storage {
+        planner.add_store(mut draft, planner.StoreSpec {
+            name: store.name.clone(), target: store.target.clone(), scope: .Service, origin: .Service,
+            kind: if store.kind == "cache" { .Cache } else { .Data },
+        })
+    }
+    if edit.appMount is .Some(mount) {
+        draft.app_mount_target = .Some(mount.target.clone())
+        draft.app_mount_read_only = .Some(mount.readOnly)
+        planner.feature_app_mount(ctx, mut draft)
+    }
+    for step in edit.build {
+        planner.add_build_step(mut draft, planner.BuildStepSpec {
+            id: step.id.clone(), phase: step.phase.clone(), user: .Some(step.user.clone()),
+            command: planner.argv_command(step.argv),
+        })
+    }
+    if edit.healthcheck is .Some(probe) {
+        draft.healthcheck = .Some(plan.HealthcheckPlan {
+            kind: .Command { command: planner.argv_command(probe.argv) },
+            interval_seconds: probe.intervalSeconds.to_f64(), timeout_seconds: probe.timeoutSeconds.to_f64(),
+            retries: probe.retries.to_i64(), start_period_seconds: .Some(probe.startPeriodSeconds.to_f64()),
+        })
+    }
+    for edge in edit.dependencies {
+        if edge.service == draft.name { fail edit_issue(draft, "depends_on") }
+        if (draft.config.depends_on.find_index { old => old.service == edge.service }).is_some() { continue }
+        draft.config.depends_on.push(planner.DependencyConfig {
+            service: edge.service.clone(), condition: edge.condition.clone(), required: edge.required,
+        })
+    }
+    for task in edit.tooling {
+        planner.add_tooling_task(mut draft, planner.ToolingTaskSpec {
+            name: task.name.clone(), cmd: task.argv.clone(), description: task.description.clone(),
+        })
+    }
+    for launcher in edit.launchers {
+        planner.add_launcher(mut draft, planner.LauncherSpec { name: launcher.name.clone(), argv: launcher.argv.clone() })
+    }
+}

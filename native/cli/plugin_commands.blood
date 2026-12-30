@@ -1,11 +1,13 @@
 namespace lando
 
+priv enum PlanOutput { Images, Contributions, Full }
+
 priv struct PluginOptions {
     scope: sdk.PluginScope = .User
     trust: bool = false
     words: Vec<str> = []
     argv: Vec<str> = []
-    contributions: bool = false
+    output: PlanOutput = .Images
     files: Vec<str> = []
 }
 
@@ -16,8 +18,8 @@ priv fn plugin_options(id: str, rest: Vec<str>) -> PluginOptions fails { sdk.Plu
     for word in rest {
         if passthrough { opts.argv.push(word.clone()); continue }
         if word == "--" && id == "meta:plugin:test" { passthrough = true; continue }
-        if id == "meta:plugin:plan" && word == "--contributions" && !opts.contributions {
-            opts.contributions = true
+        if id == "meta:plugin:plan" && (word == "--contributions" || word == "--full") && opts.output is .Images {
+            opts.output = if word == "--full" { .Full } else { .Contributions }
             continue
         }
         if id == "meta:plugin:plan" && word.starts_with("--allow-file=") {
@@ -51,7 +53,7 @@ priv fn local_package(raw: str) -> str needs { std.sys.Fs } fails { sdk.PluginEr
 }
 
 priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> str
-    needs { sdk.PluginStore, sdk.PluginWorker, std.sys.Fs, InstalledRegistry } fails { sdk.PluginError } {
+    needs { sdk.PluginStore, sdk.PluginWorker, std.sys.Fs, InstalledRegistry, std.sys.Clock } fails { sdk.PluginError } {
     let words = opts.words
     if id == "meta:plugin:list" && words.is_empty() || id == "meta:plugin:trust" && words == ["list"] {
         let rows = selected_plugins(roots)?.list()
@@ -91,7 +93,9 @@ priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError) -> supp
         .Manifest => "Check plugin.json and index.js against the native plugin contract.",
         .Archive => "Use an intact tar or tar.gz with regular files and safe relative paths.",
         .UnsupportedApi => "Use native plugin API 3.",
-        .Capability => "Review declared requests. Approve a supported operation with --allow-request=ID.",
+        .Capability => if id == "meta:plugin:plan" {
+            "Review declared project files. Approve a read with --allow-file=TYPE:PATH."
+        } else { "Review declared requests. Approve a supported operation with --allow-request=ID." },
         .Remote => "Network installation is unavailable. Supply a local directory or tarball.",
         .Storage => "Check plugin roots, file ownership, permissions, links and size limits.",
         .ConcurrentChange => "The registry changed. Check plugin:list before retrying.",
@@ -116,7 +120,7 @@ priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError) -> supp
 }
 
 priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option<support.Response>
-    needs { sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, std.sys.Env, std.sys.Fs, InstalledRegistry } fails { sdk.PluginError } {
+    needs { sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, std.sys.Env, std.sys.Fs, InstalledRegistry, std.sys.Clock } fails { sdk.PluginError } {
     if target.starts_with("meta:plugin:") {
         let opts = plugin_options(target, inv.rest)?
         let result = manage_plugin(target, plugin_roots()?, opts)?
@@ -165,7 +169,7 @@ priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option
 }
 
 fn plugin_request(inv: Invocation, host: ui.Host) -> Option<support.Response>
-    needs { sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, std.sys.Env, std.sys.Fs, InstalledRegistry } {
+    needs { sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, std.sys.Env, std.sys.Fs, InstalledRegistry, std.sys.Clock } {
     if inv.version || !inv.fields.is_empty() || inv.format != "text" && inv.format != "json" { return .None }
     let indirect = inv.command == "help" || inv.help && inv.command.is_empty()
     if indirect && inv.rest.len() != 1 { return .None }

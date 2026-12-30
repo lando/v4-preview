@@ -1,0 +1,10 @@
+Package {
+    name: "sdk_planning"
+    caps: [.Env, .Stdio]
+    deps: [
+        Dep { name: "sdk", caps: [] }
+        Dep { name: "planner", caps: [] }
+        Dep { name: "plan", caps: [] }
+        Dep { name: "ui", caps: [.Env, .Stdio] }
+    ]
+}

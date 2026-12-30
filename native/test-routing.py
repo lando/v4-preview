@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+with tempfile.TemporaryDirectory() as tmp:
     workspace = Path(tmp) / "native"
     workspace.mkdir()
     shutil.copy(ROOT.parent / ".bun-version", tmp)
@@ -34,7 +34,7 @@ pub fn run(args: Vec<str>) -> support.Response {
 ''')
     # Grant only this temporary consumer access to the test handler.
     (workspace / "workspace.blood").write_text(
-        'Workspace { toolchain: "0.0.26", members: ["cli", "support", "ui", "sdk", ".local/discovery", ".local/config", ".local/configcli", ".local/planner", "plan", ".local/provider", ".local/selection", ".local/identity", ".local/doctorread", ".local/templates", "fixture"] }')
+        'Workspace { toolchain: "0.0.26", members: ["cli", "support", "ui", "sdk", "sdk/planning", ".local/discovery", ".local/config", ".local/configcli", ".local/planner", "plan", ".local/provider", ".local/selection", ".local/identity", ".local/doctorread", ".local/templates", "fixture"] }')
     package = workspace / "cli/package.blood"
     package.write_text(package.read_text().replace(
         "deps: [", 'deps: [Dep { name: "fixture", caps: [] }'))

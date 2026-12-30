@@ -1,0 +1,125 @@
+namespace sdk_planning
+
+priv fn definition(def: sdk.TypeDef) -> planner.TypeDef {
+    let identity = planner.ImageIdentity {}
+    if def.identity is .Some(user) {
+        identity.default_user = user.defaultUser.clone()
+        identity.homes = user.homes.clone()
+    }
+    planner.TypeDef {
+        id: def.id.clone(), base: def.base.clone(), family: def.id.clone(),
+        extends: if def.extends.is_empty() { .None } else { .Some(def.extends.clone()) },
+        versions: def.versions.clone(), artifacts: def.artifacts.clone(),
+        default_artifact: def.artifacts.lookup("default") ?? "", default_port: def.port, image_identity: identity,
+        file_requests: [planner.FileRequest { path: f.path.clone(), max_bytes: f.maxBytes } for f in def.projectFiles],
+    }
+}
+
+priv fn seed(ctx: planner.PlannerContext, service: sdk.ServiceContribution, mut draft: planner.ServiceDraft) fails { planner.Issue } {
+    let def = definition(service.definition)
+    let reference = planner.service_reference(draft.config)
+    if draft.config.image.is_none() { draft.config.image = service.artifact.clone() }
+    draft.config.port = service.port
+    if def.extends is .Some(parent) {
+        let config = draft.config.clone()
+        config.r#type = .Some(parent.clone())
+        draft.config = config.clone()
+        if planner.resolve_family(ctx, config, mut draft) is .Err(issue) { fail issue }
+        if draft.base != def.base { fail edit_issue(draft, "base") }
+        draft.config.r#type = .Some(reference.clone())
+    } else {
+        draft.base = def.base.clone()
+        draft.plan_type = reference
+        let image = draft.config.image.clone() ?? fail edit_issue(draft, "image")
+        draft.artifact = .Some(planner.ref_artifact(image))
+    }
+    draft.service_type_id = def.id
+    if service.port is .Some(value) {
+        draft.planned_port = .Some(plan.Port.checked(value.to_i64()) ?? fail edit_issue(draft, "port"))
+    }
+    if service.definition.identity.is_some() && draft.config.image == service.artifact {
+        draft.image_identity = def.image_identity
+    }
+    if service.defaults is .Some(edit) { apply_edit(ctx, edit, mut draft)? }
+}
+
+priv fn compose(ctx: planner.PlannerContext, extra: Vec<sdk.PluginFeature>, mut draft: planner.ServiceDraft) fails { planner.Issue } {
+    let native = planner.compose_feature_list(draft.base, draft.features)
+    let next = 0u64
+    for feature in extra {
+        while next < native.len() && native[next].priority.to_i64() <= feature.priority {
+            planner.apply_feature(ctx, native[next], mut draft)
+            next += 1
+        }
+        for edit in feature.edits { apply_edit(ctx, edit, mut draft)? }
+        draft.applied_features.push(feature.id.clone())
+    }
+    while next < native.len() {
+        planner.apply_feature(ctx, native[next], mut draft)
+        next += 1
+    }
+}
+
+priv layer Installed(plugins: view sdk.Plugins, move services: Map<str, sdk.ServiceContribution>,
+    move data_name: str): planner.DraftSource {
+    fn resolve(ctx: planner.PlannerContext, mut draft: planner.ServiceDraft) -> std.Result<(), planner.Issue> {
+        let .Some(service) = services.get_view(draft.name) else {
+            let config = draft.config.clone()
+            if planner.resolve_family(ctx, config, mut draft) is .Err(issue) { return .Err(issue) }
+            return try compose(ctx, [], mut draft)
+        }
+        if (try seed(ctx, service, mut draft)) is .Err(issue) { return .Err(issue) }
+        if (try compose(ctx, service.features, mut draft)) is .Err(issue) { return .Err(issue) }
+        let port = match draft.planned_port { .Some(value) => planner.port_number(value), .None => 0u64 }
+        planner.prepare_authored_process(port, mut draft)
+        if draft.authored_command.is_some() { draft.command = draft.authored_command.clone() }
+        if draft.authored_entrypoint.is_some() { draft.entrypoint = draft.authored_entrypoint.clone() }
+        if draft.config.user.is_some() { draft.user = draft.config.user.clone() }
+        if draft.config.working_dir.is_some() { draft.working_directory = draft.config.working_dir.clone() }
+        .Ok(())
+    }
+    fn app(ctx: planner.PlannerContext, mut drafts: Vec<planner.ServiceDraft>) -> std.Result<(), planner.Issue> {
+        for i in 0..drafts.len() {
+            let draft = drafts[i].clone()
+            let facts = sdk.EditFacts {
+                service: draft.name.clone(), app: ctx.app_name.clone(), dataName: data_name.clone(),
+                version: draft.plan_type.split(":").get(1) ?? "",
+                port: match draft.planned_port { .Some(port) => .Some(planner.port_number(port)), .None => .None },
+            }
+            let edits = plugins.app_edits(draft.service_type_id, facts) ?? return .Err(edit_issue(draft, "appFeatures"))
+            for feature in edits {
+                for edit in feature.edits {
+                    if (try apply_edit(ctx, edit, mut draft)) is .Err(issue) { return .Err(issue) }
+                }
+            }
+            drafts[i] = draft
+        }
+        .Ok(())
+    }
+}
+
+pub fn resolve(plugins: sdk.Plugins, request: planner.PlanRequest, redactor: ui.Redactor)
+    -> plan.ExecutablePlan needs { sdk.PluginWorker, sdk.ResolverFiles } fails { sdk.PluginError, planner.Issue } {
+    let families = plugins.families()?
+    let types = [definition(def) for def in families]
+    let raw = request.raw_document.clone() ?? fail .Document
+    let inputs = raw.get("services") ?? fail .Document
+    let services = Map.new<str, sdk.ServiceContribution>()
+    let data_name = if request.data_name.is_empty() { request.document.name.clone() } else { request.data_name.clone() }
+    let host = request.host
+    for name in request.document.services.keys_view() {
+        let config = request.document.services.get_view(name) ?? fail .Document
+        let value = inputs.get(name) ?? fail .Document
+        let safe = redactor.value(value) ?? fail .Document
+        let wire = safe.encode()
+        let reference = std.json.Cursor.new(wire).str_or("type", "lando") ?? fail .Document
+        if reference != planner.service_reference(config) { fail .Document }
+        let input = sdk.ServiceInput { name: name.clone(), appName: request.document.name.clone(),
+            dataName: data_name.clone(), service: safe,
+            host: sdk.ResolverHost { user: host.user.clone(), uid: host.uid.clone(), gid: host.gid.clone(),
+                home: host.home.clone(), os: host.os.clone(), arch: host.arch.clone() } }
+        if plugins.resolve_type(input)? is .Some(res) { services.insert(name.clone(), res) }
+    }
+    let result = provide { Installed(plugins, move services, move data_name) } { planner.resolve_with_drafts(request, types) }
+    match result { .Ok(value) => value, .Err(issue) => fail issue }
+}

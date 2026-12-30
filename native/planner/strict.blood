@@ -60,24 +60,16 @@ pub fn fromStrictWithNode(content: str, project: NodeProject) -> Desired fails {
     strictState(content, .Some(project.clone()))?
 }
 
-priv fn checkedProjection(content: str) -> str fails { Issue } {
+fn strictState(content: str, project: Option<NodeProject>) -> Desired fails { Issue } {
     let projection = strictProjection(content)?
     // config.json emits canonical strings after YAML escapes have been decoded.
     if projection.contains("{{") || projection.contains("$${") {
         fail unsupported("document", "Resolve all templates before planning.")
     }
-    projection
-}
-
-fn strictState(content: str, project: Option<NodeProject>) -> Desired fails { Issue } {
-    Desired { graph: projectionPlan(checkedProjection(content)?, project)? }
+    Desired { graph: projectionPlan(projection, project)? }
 }
 
 priv fn projectionPlan(document: str, project: Option<NodeProject>) -> Plan fails { Issue } {
-    registryPlan(document, project, builtins())?
-}
-
-priv fn registryPlan(document: str, project: Option<NodeProject>, registry: Vec<ServiceType>) -> Plan fails { Issue } {
     checkDocument(document)?
     let input = try { std.json.decode<Authored>(document)? } catch {
         std.json.Bad { .. } => fail unsupported("document", "Provide a supported strict config projection."),
@@ -105,7 +97,7 @@ priv fn registryPlan(document: str, project: Option<NodeProject>, registry: Vec<
     let config = Config { name: input.name.clone(), primary: input.primary.clone(), services }
     let graph = try {
         if project is .Some(observed) { planNodeProject(config, observed)? }
-        else { plan(config, registry)? }
+        else { plan(config, builtins())? }
     } catch {
         Issue { tag, .. } => fail Issue {
             tag, path: ["services"], message: "Cannot plan the supplied services.",
@@ -113,18 +105,6 @@ priv fn registryPlan(document: str, project: Option<NodeProject>, registry: Vec<
         },
     }
     graph
-}
-
-// Keep user commands, environment and other private config inside the planner.
-@derive(std.Json)
-pub struct ResolvedImage { pub name: str, pub typeId: str, pub image: str, pub port: Option<u64> }
-
-pub fn resolveImages(content: str, extra: Vec<ServiceType>) -> Vec<ResolvedImage> fails { Issue } {
-    let registry = builtins()
-    for entry in extra { registry.push(entry.clone()) }
-    let graph = registryPlan(checkedProjection(content)?, .None, registry)?
-    [ResolvedImage { name: s.config.name.clone(), typeId: s.typeId.clone(),
-        image: s.artifact.clone(), port: s.plannedPort } for s in graph.services]
 }
 
 pub fn fromRecipe(id: str, name: str, domain: str) -> Desired fails { Issue } {

@@ -15,9 +15,8 @@ done
 cd "$stage"
 sed -i '/^pub fn main()/,$d' cli/main.blood
 cp sdk/live/main.blood.in cli/live.blood
-sed -i '/^    caps:/s/\.Tty]/.Tty, .Net, .Random, .Clock]/; /^    deps:/a\
+sed -i '/^    caps:/s/\.Clock]/.Clock, .Net, .Random]/; /^    deps:/a\
         Dep { name: "sdk_exec", caps: [.Fs, .Net, .Random, .Stdio, .Env] }\
-        Dep { name: "plan", caps: [] }\
         Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random] }\
         Dep { name: "engineapi", caps: [.Net] }' cli/package.blood
 "$blood" --frozen build lando.main --release -o "$out"

@@ -70,44 +70,59 @@ priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { 
 }
 
 fn plugin_plan(roots: sdk.PluginRoots, plugins: sdk.Plugins, opts: PluginOptions) -> str
-    needs { InstalledRegistry, sdk.PluginWorker } fails { sdk.PluginError } {
+    needs { InstalledRegistry, sdk.PluginWorker, std.sys.Clock } fails { sdk.PluginError } {
     let yaml = plugin_project(roots, "", 1048576)? ?? fail .Document
-    if opts.contributions {
-        let doc = config.document()
-        let raw = config.parse(mut doc, ".lando.yml", "raw", yaml) ?? fail .Document
-        let root = config.decode(mut doc, raw) ?? fail .Document
-        let name = doc.get(root, "name") ?? fail .Document
-        let group = doc.get(root, "services") ?? fail .Document
-        let services = doc.nodes[group]
-        let app_name = doc.nodes[name].text
-        let host = resolver_host()?
+    let doc = config.document()
+    let raw = config.parse(mut doc, ".lando.yml", "raw", yaml) ?? fail .Document
+    let root = config.decode(mut doc, raw) ?? fail .Document
+    let wire = config.json(doc, root, false)
+    let document = std.json.decode<planner.Document>(wire) ?? fail .Document
+    let value = std.json.Value.parse(wire) ?? fail .Document
+    let host = resolver_host()?
+    let redactor = ui.redactor([])
+    if opts.output is .Contributions {
+        let services = value.get("services") ?? fail .Document
         let results = Map.new<str, sdk.ContributionView>()
         let _ = plugins.families()?
-        for i in 0..services.keys.len() {
-            let service = std.json.Value.parse(config.json(doc, services.children[i], false)) ?? fail .Document
-            let input = sdk.ServiceInput { name: services.keys[i].clone(), appName: app_name.clone(),
-                dataName: app_name.clone(), host: host.clone(), service: ui.redactor([]).value(service) ?? fail .Document }
+        for name in document.services.keys_view() {
+            let config_value = services.get(name) ?? fail .Document
+            let input = sdk.ServiceInput { name: name.clone(), appName: document.name.clone(),
+                dataName: document.name.clone(), host: host.clone(), service: redactor.value(config_value) ?? fail .Document }
             let result = provide { ProjectFiles(roots, opts.files) } { plugins.inspect_contributions(input)? }
-            results.insert(services.keys[i].clone(), result)
+            results.insert(name.clone(), result)
         }
         return std.json.encode(results)
     }
-    if !opts.files.is_empty() { fail .Arguments }
-    let extra: Vec<planner.ServiceType> = []
-    for row in plugins.list() { if row.trusted && !row.features.is_empty() { fail .Document } }
-    for item in plugins.families()? {
-        let resolution = item.resolution ?? fail .Document
-        if item.base != "l337" || !item.extends.is_empty() || item.identity.is_some() ||
-            resolution.defaults.is_some() || !resolution.features.is_empty() { fail .Document }
-        let versions: Vec<planner.Version> = []
-        for key in item.versions {
-            versions.push(planner.Version { key: key.clone(), artifact: item.artifacts.lookup(key) ?? fail .Manifest })
-        }
-        let image = item.artifacts.lookup("default") ?? ""
-        extra.push(planner.ServiceType { id: item.id.clone(), defaultImage: image, defaultPort: item.port, versions })
+    if wire.contains("{{") || wire.contains("$${") || document.recipe.is_some() { fail .Document }
+    let request = planner.PlanRequest {
+        document, raw_document: .Some(value), app_root: plugin_app_root(roots)?,
+        data_root: std.path.parent(roots.user) ?? fail .Scope, resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()),
+        host: planner.HostFacts { os: host.os, arch: host.arch, home: host.home, user: host.user, uid: host.uid, gid: host.gid },
     }
-    std.json.encode(planner.resolveImages(yaml, extra) ?? fail .Document)
+    let admitted = provide { ProjectFiles(roots, opts.files) } {
+        sdk_planning.resolve(plugins, request, redactor) catch {
+            planner.Issue { .. } | sdk.PluginError.Untrusted => fail .Document,
+            _ => ?,
+        }
+    }
+    let desired = admitted.desired()
+    if opts.output is .Full {
+        let full = std.json.Value.parse(plan.encode(desired)) ?? fail .Document
+        return (redactor.value(full) ?? fail .Document).encode()
+    }
+    let images: Vec<ResolvedImage> = []
+    for name in desired.services.keys_view() {
+        let service = desired.services.get_view(name) ?? fail .Document
+        let .Some(.Ref(image)) = service.artifact else { fail .Document }
+        let port: Option<u64> = match service.planned_port { .Some(p) => .Some(planner.port_number(p)), .None => .None }
+        images.push(ResolvedImage { name: name.clone(), typeId: service.service_type_id.clone() ?? fail .Document,
+            image: image.r#ref.clone(), port })
+    }
+    std.json.encode(images)
 }
+
+@derive(std.Json)
+priv struct ResolvedImage { name: str, typeId: str, image: str, port: Option<u64> }
 
 layer PluginStorage: sdk.PluginStore needs { InstalledRegistry } {
     fn read(root: str, system: bool) -> str fails { sdk.PluginError } {
