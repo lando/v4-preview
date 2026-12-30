@@ -150,12 +150,7 @@ named by advisory findings.
 | `lando-roots/database-admin-seed-root` | Seed storage privacy check refuses a covered default directory that can be tightened | Ask in terminal; remove group and other write bits on the verified directory descriptor; leave seed contents alone | `fixOutcome: recovered`, passing seed-root check | Warn with `skipped-manual` without terminal, or `failed` on unsuccessful apply or recheck | Linux, default location under private ancestry |
 | `lando-roots/web-report-storage` | Report storage privacy check refuses a covered default directory that can be tightened | Ask in terminal; tighten the verified directory descriptor to `0700`, or remove group and other write bits on a refused default cache root; recheck | `fixOutcome: recovered`, passing storage check | Warn with `skipped-manual` without terminal, or `failed` on unsuccessful apply or recheck | Linux, default location under private ancestry |
 
-For the live JSON comparison, run `bash acceptance/oracle/doctor-live.sh`
-with the path to an idle disposable engine home, the reference binary, and
-the native binary. It refuses a home with an existing socket, uses only the
-managed socket in the supplied home, and leaves the reports there for
-inspection. It compares exit status, check IDs, statuses, context, and skips;
-differences fail the run.
+From `native/`, run `bash acceptance/oracle/doctor-live.sh <idle-disposable-engine-home> <reference-lando> <native-lando>` to compare JSON checks and skips, text stdout/stderr, and exit status for all eleven scenarios; differences fail the run and raw captures stay in the supplied home.
 
 Run `bash acceptance/oracle/doctor-ownership.sh dist/lando` for the privileged
 repair fixture. It uses a disposable user and mount namespace and fake `sudo`;

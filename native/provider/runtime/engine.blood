@@ -107,7 +107,10 @@ fn read_engine_identity(mut client: Client, control: engineapi.Control)
 }
 
 fn placement_matches(recorded: EngineIdentity, current: EngineIdentity) -> bool {
-    recorded.fingerprint == current.fingerprint || recorded.endpoint == current.endpoint
+    if recorded.fingerprint == current.fingerprint { return true }
+    let from = std.text.strip_prefix(recorded.endpoint, "unix://") ?? recorded.endpoint.clone()
+    let to = std.text.strip_prefix(current.endpoint, "unix://") ?? current.endpoint.clone()
+    from.starts_with("/") && from == to
 }
 
 fn placement_refused(recorded: EngineIdentity, current: EngineIdentity) -> Failure {

@@ -9,7 +9,7 @@ enum Reached {
     Down(setup.RuntimeState),
 }
 
-fn connect_engine(input: provider_runtime.EngineSelection, cancel: provider_runtime.CancelToken) -> provider_runtime.CheckedEngine
+pub fn connect_engine(input: provider_runtime.EngineSelection, cancel: provider_runtime.CancelToken) -> provider_runtime.CheckedEngine
     needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
     match try provider_runtime.select_engine(input, state.Env.from_process(), cancel) {
         .Ok(engine) => engine,

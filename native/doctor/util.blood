@@ -55,8 +55,7 @@ pub fn config_string_or_empty(tree: state.Json, path: Vec<str>) -> str {
 pub fn format_mode(mode: u32) -> str {
     let value = mode & 0o7777
     let out = ""
-    out.push("0")
-    let shift = 9u32
+    let shift = 12u32
     while shift > 0 {
         shift -= 3
         let digit = (value >> shift) & 7u32
