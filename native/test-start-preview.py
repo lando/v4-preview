@@ -165,6 +165,7 @@ def refuse(native):
                 (podman / "podman.sock").symlink_to(root / "outside")
             elif setup == "state":
                 (root / "data").mkdir()
+                (root / "data/unknown").touch()
             elif setup == "dotenv":
                 (app / ".env").write_text("CANARY=OracleCanaryValue")
             elif setup == "layer":
@@ -194,26 +195,140 @@ def refuse(native):
             assert json.loads(result.stdout)["error"]["_tag"] == "NativeUnsupportedError", label
     print(f"{len(hazards)} unsupported profiles refused without connections, child commands or writes.")
 
-def changed_source(native):
-    # The interposer changes only this fixture immediately after planning has
-    # sampled its canonical YAML and asks for the configured provider.
+def recorded_state(native, reference):
+    source = """name: ferns
+services:
+  website: {type: node:24, depends_on: [worker]}
+  worker: {type: node:22}
+"""
+    exposure = 'name: ferns\nservices: {web: {type: node:24, environment: {VALUE: "{{env.REQUEST}}" }}}\n'
+    record_path = Path("data/plugin-state/@lando/provider-podman/applied-plans.json")
+    current = b'{"version":28,"data":{}}'
+    writer = b'{\n  "version": 28,\n  "writtenBy": "4.0.0-dev+OracleCanaryValue",\n  "data": {}\n}\n'
+    valid = ("data-missing", "data-empty", "plugin-state-empty", "scope-empty",
+             "provider-empty", "record", "writer")
+    refused = ("populated", "old", "newer", "duplicate", "duplicate-decoded", "unknown-field",
+               "array-data", "missing-data", "null-data", "bad-writer", "malformed", "trailing",
+               "oversized", "unsafe-mode", "unsafe-directory", "fifo", "hardlink", "symlink",
+               "directory-link", "data-link", "extra", "legacy", "runtime-alias", "approval")
+    variants = {"record": current, "writer": writer, "old": b'{"version":27,"data":{}}',
+                "newer": b'{"version":29,"data":{}}',
+                "populated": b'{"version":28,"data":{"OracleCanaryValue":true}}',
+                "duplicate": b'{"version":28,"data":{},"data":{}}',
+                "duplicate-decoded": br'{"version":28,"data":{},"d\u0061ta":{}}',
+                "unknown-field": b'{"version":28,"data":{},"future":true}',
+                "array-data": b'{"version":28,"data":[]}', "missing-data": b'{"version":28}',
+                "null-data": b'{"version":28,"data":null}',
+                "bad-writer": b'{"version":28,"data":{},"writtenBy":42}',
+                "malformed": b'{"version":28,"data":{', "trailing": current + b' true',
+                "oversized": current + b' ' * 256}
+    for label in valid + refused:
+        with tempfile.TemporaryDirectory(prefix="lando-start-record-", dir="/tmp") as folder:
+            scope = Path(folder)
+            root = scope / "fixture"
+            root.mkdir()
+            app, runtime, env = native_fixture(root, exposure if label == "approval" else source)
+            path = root / record_path
+            data = root / "data"
+            if label == "data-link":
+                data.symlink_to(root / "shared")
+            elif label not in ("data-missing", "runtime-alias"):
+                data.mkdir(mode=0o700)
+                if label not in ("data-empty", "legacy", "approval"):
+                    levels = [data / "plugin-state", data / "plugin-state/@lando", path.parent]
+                    depth = {"plugin-state-empty": 1, "scope-empty": 2}.get(label, len(levels))
+                    for level in levels[:depth]:
+                        level.mkdir(mode=0o755)
+            if label in variants:
+                path.write_bytes(variants[label])
+                path.chmod(0o600)
+            if label in ("unsafe-mode", "hardlink", "symlink", "directory-link", "extra"):
+                path.write_bytes(current)
+                path.chmod(0o644 if label == "unsafe-mode" else 0o600)
+                if label == "hardlink":
+                    (scope / "linked").hardlink_to(path)
+                if label == "symlink":
+                    path.rename(scope / "other")
+                    path.symlink_to(scope / "other")
+                if label == "directory-link":
+                    path.parent.rename(scope / "other")
+                    path.parent.symlink_to(scope / "other")
+                if label == "extra":
+                    path.with_name("applied-plans.json.lock").touch()
+            if label == "unsafe-directory":
+                path.parent.chmod(0o777)
+            if label == "fifo":
+                os.mkfifo(path, 0o600)
+            if label == "legacy":
+                (data / "apps.json").write_text("OracleCanaryValue")
+            if label == "runtime-alias":
+                env["LANDO_USER_DATA_ROOT"] = str(runtime)
+            if label == "approval":
+                env["REQUEST"] = "OracleCanaryValue"
+                (data / "trust.json").write_text("OracleCanaryValue")
+
+            def state():
+                return {p.relative_to(root): (p.lstat().st_mode, os.readlink(p) if p.is_symlink()
+                                              else digest(p) if p.is_file() else None)
+                        for p in root.rglob("*")}
+
+            trace = scope / "trace"
+            before = state()
+            got = subprocess.run(["/usr/bin/strace", "-f", "-s", "256", "-e",
+                                  "trace=socket,connect,execve,execveat,openat,openat2",
+                                  "-o", trace, native, *ARGV], cwd=app, env=env,
+                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+            assert_isolated(trace)
+            assert before == state(), label
+            assert CANARY not in got.stdout + got.stderr, label
+            calls = trace.read_text()
+            if label in valid:
+                # Same fixture path and same initial bytes. Only the reference
+                # receives its test endpoint overrides, both verified absent.
+                test_env = env | {"CI": "1", "GIT_CEILING_DIRECTORIES": str(root),
+                                  "LANDO_TEST_PODMAN_SOCKET": str(root / "no-engine.sock"),
+                                  "LANDO_TEST_DOCKER_SOCKET": f"unix://{root}/no-docker.sock",
+                                  "DOCKER_HOST": f"unix://{root}/no-docker.sock"}
+                want = subprocess.run([reference, *ARGV], cwd=app, env=test_env,
+                                      stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+                assert (got.returncode, got.stdout, got.stderr) == (0, want.stdout, want.stderr), (label, got, want)
+                assert want.returncode == 0 and before == state(), (label, want)
+            else:
+                assert got.returncode == 2 and not got.stderr, (label, got)
+                assert json.loads(got.stdout)["error"]["_tag"] == "NativeUnsupportedError"
+                if label == "approval":
+                    assert "trust.json" not in calls and '"podman"' not in calls
+    print(f"{len(valid)} same-path recorded-state CLI comparisons; {len(refused)} recorded-state refusals.")
+
+def changed_observations(native):
+    # On the first provider lookup the source has already been sampled. On
+    # the second lookup both the original source and record have been sampled.
     helper = r"""
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 char *getenv(const char *key) {
     static char *(*next)(const char *);
-    static int fired;
+    static unsigned calls;
     if (!next) next = dlsym(RTLD_NEXT, "getenv");
     char *value = next(key);
-    if (value && !fired && strcmp(key, "LANDO_PROVIDER") == 0) {
-        fired = 1;
+    const char *record = next("TEST_CHANGE_RECORD");
+    if (value && strcmp(key, "LANDO_PROVIDER") == 0 && ++calls == (record ? 2 : 1)) {
         const char yaml[] = "name: changed\nservices: {web: {type: node:22}}\n";
-        int fd = open(".lando.yml", O_WRONLY | O_TRUNC | O_NOFOLLOW);
-        if (fd < 0 || write(fd, yaml, sizeof(yaml) - 1) != sizeof(yaml) - 1 || close(fd)) _exit(90);
+        const char empty[] = "{\"version\":28,\"writtenBy\":\"changed\",\"data\":{}}";
+        const char *path = record ? "../data/plugin-state/@lando/provider-podman/applied-plans.json" : ".lando.yml";
+        if (record && strcmp(record, "replace") == 0) {
+            if (rename("replacement", path)) _exit(90);
+            return value;
+        }
+        const char *body = record ? empty : yaml;
+        size_t length = strlen(body);
+        int fd = open(path, O_WRONLY | O_TRUNC | O_NOFOLLOW);
+        if (fd < 0 || write(fd, body, length) != (ssize_t)length || close(fd)) _exit(90);
     }
     return value;
 }
@@ -223,20 +338,38 @@ char *getenv(const char *key) {
         hook = temp / "interposer.so"
         subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
                         "-x", "c", "-", "-o", hook, "-ldl"], input=helper.encode(), check=True)
-        root = temp / "fixture"
-        root.mkdir()
         original = "name: sample\nservices: {web: {type: node:22}}\n"
-        app, _, env = native_fixture(root, original)
-        before = snapshot(root)
-        result = subprocess.run([native, *ARGV], cwd=app, env=env | {"LD_PRELOAD": str(hook)},
-                                stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
-        assert (app / ".lando.yml").read_text() == original.replace("sample", "changed")
-        assert result.returncode == 2 and not result.stderr, result
-        assert json.loads(result.stdout)["error"]["_tag"] == "NativeUnsupportedError", result
-        before[Path("app/.lando.yml")] = snapshot(root)[Path("app/.lando.yml")]
-        assert snapshot(root) == before
-    print("Deterministic post-capture source change refused. Only the interposer changed the synthetic source.")
-
+        for change in ("source", "record", "replace"):
+            root = temp / change
+            root.mkdir()
+            app, _, env = native_fixture(root, original)
+            path = app / ".lando.yml"
+            expected = original.replace("sample", "changed")
+            if change != "source":
+                env["TEST_CHANGE_RECORD"] = change
+                path = root / "data/plugin-state/@lando/provider-podman/applied-plans.json"
+                path.parent.mkdir(parents=True)
+                path.write_text('{"version":28,"data":{}}')
+                path.chmod(0o600)
+                expected = '{"version":28,"writtenBy":"changed","data":{}}'
+            replaced = app / "replacement"
+            if change == "replace":
+                expected = path.read_text()
+                replaced.write_text(expected)
+                replaced.chmod(0o600)
+            original_inode = path.stat().st_ino
+            before = snapshot(root)
+            result = subprocess.run([native, *ARGV], cwd=app, env=env | {"LD_PRELOAD": str(hook)},
+                                    stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+            assert path.read_text() == expected, (change, result)
+            if change == "replace":
+                assert path.stat().st_ino != original_inode and not replaced.exists()
+                del before[replaced.relative_to(root)]
+            assert result.returncode == 2 and not result.stderr, result
+            assert json.loads(result.stdout)["error"]["_tag"] == "NativeUnsupportedError", result
+            before[path.relative_to(root)] = snapshot(root)[path.relative_to(root)]
+            assert snapshot(root) == before
+    print("Three deterministic changes refused: source edit, receipt edit, and same-byte receipt replacement. Only the interposer changed the fixtures.")
 
 
 if __name__ == "__main__":
@@ -250,5 +383,6 @@ if __name__ == "__main__":
     before = verify(source, reference)
     compare(native, reference)
     refuse(native)
-    changed_source(native)
+    recorded_state(native, reference)
+    changed_observations(native)
     assert digest(reference) == before

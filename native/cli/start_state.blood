@@ -1,0 +1,38 @@
+namespace lando
+
+extern service StartStateSymbols {
+    fn record(path: [u8], mut identity: [u8], mut body: [u8]) -> u64 = "lando_start_state_v1"
+}
+
+@derive(Copy, Eq)
+priv enum StartRecorded { DataRootAbsent, RecordAbsent, EmptyCurrentRecord }
+
+@derive(Eq)
+priv struct StartStateObservation { recorded: StartRecorded, identity: str, frame: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct EmptyAppliedRecord {
+    version: u64,
+    data: Map<str, bool>,
+    writtenBy: Option<str> = .None,
+}
+
+// This is the Podman shared record, not a per-app receipt. Positive evidence
+// says nothing about containers and never authorizes a provider operation.
+fn start_state(path: str) -> Option<StartStateObservation> needs { StartStateSymbols } {
+    let stamp = [0u8; 480]
+    let body = [0u8; 256]
+    let size = StartStateSymbols.record(std.bytes.of_str(path), mut stamp, mut body)
+    if size == 0 || size > body.len()+2 { return .None }
+    let identity = std.enc.hex_str(stamp[..])
+    if size == 1 { return .Some(StartStateObservation { recorded: .DataRootAbsent, identity, frame: "" }) }
+    if size == 2 { return .Some(StartStateObservation { recorded: .RecordAbsent, identity, frame: "" }) }
+    let .Ok(frame) = try std.bytes.to_str(body[..size-2]) else { return .None }
+    if !((try app.checkDocument(frame)) is .Ok(_)) { return .None }
+    let .Ok(record) = try std.json.decode<EmptyAppliedRecord>(frame) else { return .None }
+    // container-runtime/src/applied-state.ts opens its record with
+    // APPLIED_STATE_VERSION from applied-state-migrate.ts (no migration here).
+    if record.version != 28 || !record.data.keys_view().is_empty() { return .None }
+    .Some(StartStateObservation { recorded: .EmptyCurrentRecord, identity, frame })
+}

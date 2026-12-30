@@ -244,3 +244,28 @@ test "version observations never relax unconditional node admission" {
     let .Err(issue) = result else { assert false; return }
     assert issue.tag == "Unsupported"
 }
+
+test "start preparation keeps authored rows and orders all prerequisites" {
+    let graph = plan(Config { name: "demo", services: [
+        Service { name: "web", reference: "node:24", dependencies: [Dependency {
+            service: "init", condition: "service_completed_successfully",
+        }] },
+        Service { name: "cache", reference: "redis" },
+        Service { name: "init", reference: "node:22", dependencies: [Dependency { service: "cache" }] },
+    ] }, builtins())?
+    let order = Desired { graph: graph.clone() }.startOrder()?
+    assert order.declaration == ["web", "cache", "init"]
+    assert order.prerequisitesFirst == ["cache", "init", "web"]
+    assert graph.services[0].dependsOn[0].condition == "service_completed_successfully"
+}
+
+test "start preparation rejects an empty desired graph" {
+    let desired = Desired { graph: plan(Config { name: "demo", services: [] }, builtins())? }
+    try {
+        let _ = desired.startOrder()?
+        assert false
+    } catch {
+        Issue { path, .. } => { assert path == ["services"] },
+        SelectionError { .. } => { assert false },
+    }
+}

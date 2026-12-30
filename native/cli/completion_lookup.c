@@ -16,6 +16,7 @@ uint64_t lando_admit(void) {
 }
 
 #ifdef LANDO_HANDLES
+#include <dirent.h>
 
 static int local(int fd) {
     struct statfs fs;
@@ -464,6 +465,100 @@ uint64_t lando_static_cache_create(const uint8_t *cache, size_t len,
 #else
     (void)cache; (void)len; (void)key; (void)n; (void)name; (void)name_len; (void)root; (void)root_len;
     (void)source; (void)size; (void)identity; (void)identity_len; (void)modified; (void)body; (void)body_len;
+    return 0;
+#endif
+}
+
+#ifdef LANDO_HANDLES
+// List only the proven directory. Its only possible entry is the next
+// component of the provider record path. Never descend into other state.
+static int start_state_directory(int pin, const char *next, int present) {
+    int fd = openat(pin, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOATIME);
+    if (fd < 0) return 0;
+    DIR *dir = fdopendir(fd);
+    if (!dir) { close(fd); return 0; }
+    int seen = 0, ok = 0;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (!entry) { ok = !errno && seen == present; break; }
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
+        if (!present || seen || strcmp(entry->d_name, next)) break;
+        seen = 1;
+    }
+    return !closedir(dir) && ok;
+}
+
+static int start_state_equal(const struct stat *before, const struct stat *after) {
+    return lando_equal(before, after) && before->st_mode == after->st_mode &&
+           before->st_uid == after->st_uid && before->st_gid == after->st_gid &&
+           before->st_nlink == after->st_nlink;
+}
+#endif
+
+// One observation of the isolated Podman record chain. On failure no bytes
+// are eligible for use. The stamp is process-local evidence, not a file
+// format, resource identity, or permission to mutate.
+uint64_t lando_start_state_v1(const uint8_t *path, size_t len, uint8_t *identity,
+                              size_t identity_len, uint8_t *body, size_t capacity) {
+#ifdef LANDO_HANDLES
+    enum { LEVELS = 6, FIELDS = 10 };
+    if (!path || !identity || identity_len != LEVELS * FIELDS * sizeof(uint64_t) ||
+        !body || !capacity || len < 3 || len > 4095 || path[0] != '/' ||
+        path[len-1] == '/' || memchr(path, 0, len)) return 0;
+    char relative[4096];
+    memcpy(relative, path, len);
+    relative[len] = 0;
+    char *leaf = strrchr(relative, '/');
+    if (leaf == relative || !strcmp(leaf+1, ".") || !strcmp(leaf+1, "..")) return 0;
+    *leaf++ = 0;
+    const char *names[LEVELS] = {NULL, leaf, "plugin-state", "@lando", "provider-podman", "applied-plans.json"};
+    int pins[LEVELS] = {-1, -1, -1, -1, -1, -1};
+    struct stat states[LEVELS], current;
+    uint64_t stamp[LEVELS][FIELDS] = {{0}}, result = 0;
+    int count = 0, fresh_parent = -1;
+    pins[0] = walk((const uint8_t *)relative, strlen(relative), 0);
+    if (pins[0] < 0 || fstat(pins[0], &states[0])) goto done;
+    count = 1;
+    for (int i = 1; i < LEVELS; i++) {
+        pins[i] = lando_pin(pins[i-1], names[i]);
+        if (pins[i] < 0 && errno != ENOENT) goto done;
+        if (i > 1 && !start_state_directory(pins[i-1], names[i], pins[i] >= 0)) goto done;
+        if (pins[i] < 0) break;
+        if (fstat(pins[i], &states[i]) || states[i].st_uid != geteuid()) goto done;
+        mode_t mode = states[i].st_mode;
+        if (i < LEVELS-1) {
+            if (!S_ISDIR(mode) || ((mode & 07777) != 0700 && (mode & 07777) != 0755)) goto done;
+        } else {
+            if (!S_ISREG(mode) || (mode & 07777) != 0600 || states[i].st_nlink != 1 ||
+                states[i].st_size <= 0 || (uint64_t)states[i].st_size > capacity ||
+                !lando_read_pin(pins[i], body, (size_t)states[i].st_size, &states[i])) goto done;
+        }
+        count++;
+    }
+    fresh_parent = walk((const uint8_t *)relative, strlen(relative), 0);
+    if (fresh_parent < 0 || fstat(fresh_parent, &current) ||
+        !start_state_equal(&states[0], &current)) goto done;
+    if (count < LEVELS &&
+        (!fstatat(pins[count-1], names[count], &current, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)) goto done;
+    for (int i = count-1; i >= 0; i--) {
+        if (fstat(pins[i], &current) || !start_state_equal(&states[i], &current)) goto done;
+        if (i > 0 && (fstatat(pins[i-1], names[i], &current, AT_SYMLINK_NOFOLLOW) ||
+            !start_state_equal(&states[i], &current))) goto done;
+        const struct stat *st = &states[i];
+        const uint64_t fields[FIELDS] = {st->st_dev, st->st_ino, st->st_size, st->st_uid,
+            st->st_mode, st->st_nlink, st->st_ctim.tv_sec, st->st_ctim.tv_nsec,
+            st->st_mtim.tv_sec, st->st_mtim.tv_nsec};
+        memcpy(stamp[i], fields, sizeof(fields));
+    }
+    memcpy(identity, stamp, sizeof(stamp));
+    result = count == 1 ? 1 : count < LEVELS ? 2 : 2 + (uint64_t)states[LEVELS-1].st_size;
+done:
+    if (fresh_parent >= 0) close(fresh_parent);
+    for (int i = 0; i < LEVELS; i++) if (pins[i] >= 0) close(pins[i]);
+    return result;
+#else
+    (void)path; (void)len; (void)identity; (void)identity_len; (void)body; (void)capacity;
     return 0;
 #endif
 }

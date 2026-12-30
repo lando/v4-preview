@@ -36,6 +36,22 @@ pub fn Desired.targets(state: Desired, op: Operation, requested: Vec<str>) -> Ve
     select(state.graph, op, requested)?
 }
 
+// Presentation uses declaration order. A future executor must use dependency
+// order and preserve the graph's dependency conditions during lowering.
+pub struct StartOrder {
+    pub declaration: Vec<str>,
+    pub prerequisitesFirst: Vec<str>,
+}
+
+pub fn Desired.startOrder(state: Desired) -> StartOrder fails { Issue, SelectionError } {
+    let declaration = state.targets(.Start, [])?
+    if declaration.is_empty() {
+        fail invalid(["services"], "Cannot prepare a start without services.", "Add a service first.")
+    }
+    let prerequisitesFirst = state.targets(.Start, declaration)?
+    StartOrder { declaration, prerequisitesFirst }
+}
+
 pub fn fromStrict(content: str) -> Desired fails { Issue } {
     strictState(content, .None)?
 }

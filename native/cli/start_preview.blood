@@ -37,13 +37,15 @@ priv fn start_preview_slug(name: str) -> bool {
     static_slug(name) && std.text.is_ascii_alpha(name.byte(0)) && view_atom(name)
 }
 
-// Only explicit sibling roots with owned, reachable parents and absent
-// leaves. Existing state or an approval record requires a state reader.
-priv fn start_preview_absent(path: str, parent: str) -> bool needs { CompletionSymbols } {
+// State roots must be distinct direct siblings of the current project.
+priv fn start_preview_child(path: str, parent: str) -> bool {
     if !path.starts_with("$parent/") { return false }
     let leaf = path[parent.len()+1..].clone()
-    if leaf == "." || leaf == ".." || !view_atom(leaf) { return false }
-    CompletionSymbols.directory(path, 1) == 1
+    leaf != "." && leaf != ".." && view_atom(leaf)
+}
+
+priv fn start_preview_absent(path: str, parent: str) -> bool needs { CompletionSymbols } {
+    start_preview_child(path, parent) && CompletionSymbols.directory(path, 1) == 1
 }
 
 @derive(Eq)
@@ -52,6 +54,7 @@ priv struct StartBoundary {
     root: std.sys.Stat,
     marker: std.sys.Stat,
     isolated: Vec<str>,
+    data: str,
 }
 
 priv fn start_preview_boundary(location: StartLocation) -> Option<StartBoundary> needs { CompletionSymbols, std.sys.Env, std.sys.Fs } {
@@ -66,12 +69,14 @@ priv fn start_preview_boundary(location: StartLocation) -> Option<StartBoundary>
     if !(above.kind is .Dir) || !(app.kind is .Dir) || !(marker.kind is .File) ||
         marker.nlink != 1 || above.inode == 0 || app.inode == 0 || marker.inode == 0 { return .None }
     let isolated: Vec<str> = []
-    for name in ["LANDO_USER_CACHE_ROOT", "LANDO_USER_DATA_ROOT", "LANDO_USER_CONF_ROOT", "LANDO_SYSTEM_PLUGIN_ROOT"] {
+    let .Ok(.Some(data)) = try std.sys.Env.var_strict("LANDO_USER_DATA_ROOT") else { return .None }
+    if data == root || !start_preview_child(data, parent) { return .None }
+    for name in ["LANDO_USER_CACHE_ROOT", "LANDO_USER_CONF_ROOT", "LANDO_SYSTEM_PLUGIN_ROOT"] {
         let .Ok(.Some(path)) = try std.sys.Env.var_strict(name) else { return .None }
-        if !start_preview_absent(path, parent) || isolated.contains(path) { return .None }
+        if !start_preview_absent(path, parent) || path == data || isolated.contains(path) { return .None }
         isolated.push(path)
     }
-    .Some(StartBoundary { parent: above, root: app, marker, isolated })
+    .Some(StartBoundary { parent: above, root: app, marker, isolated, data })
 }
 
 @derive(Eq)
@@ -268,7 +273,7 @@ priv fn start_preview_refusal(root: str, exposure: StartExposure, names: Vec<str
     start_preview_frame("{\"_tag\":\"HostApprovalRequiredError\",\"message\":\"This project needs your approval to use your computer.\",\"remediation\":\"Review the listed items, then run `lando app:trust`.\",\"appRoot\":$app_root,\"items\":[$item]}", false)
 }
 
-fn start_preview() -> support.Response needs { EnvironmentNames, CompletionSymbols, std.sys.Env, std.sys.Fs } {
+fn start_preview() -> support.Response needs { EnvironmentNames, CompletionSymbols, StartStateSymbols, std.sys.Env, std.sys.Fs } {
     let inv = Invocation { format: "json" }
     let .Some(frame) = start_preview_environment() else { return unsupported(inv) }
     let .Ok(root) = try std.sys.Fs.resolve(".") else { return unsupported(inv) }
@@ -276,6 +281,7 @@ fn start_preview() -> support.Response needs { EnvironmentNames, CompletionSymbo
     if !view_path(root) || root == parent || ui.redactor([]).text(root) != root { return unsupported(inv) }
     let location = StartLocation { root, parent }
     let .Some(boundary) = start_preview_boundary(location) else { return unsupported(inv) }
+    let data_root = boundary.data.clone()
     let .Some(source) = start_preview_capture(location.root) else { return unsupported(inv) }
     if !literal_layer(source.text) { return unsupported(inv) }
     let doc = config.document()
@@ -283,8 +289,12 @@ fn start_preview() -> support.Response needs { EnvironmentNames, CompletionSymbo
     let .Some(shape) = start_preview_shape(doc, item, location) else { return unsupported(inv) }
     let names = support.ordered_environment_names(frame)
     if shape.exposure is .Some(exposure) {
+        // An existing data root could contain prior approval. This route
+        // neither opens that registry nor guesses its decision.
+        if !start_preview_absent(data_root, location.parent) { return unsupported(inv) }
         let response = start_preview_refusal(location.root, exposure, names)
         if start_preview_boundary(location) != .Some(boundary) ||
+            !start_preview_absent(data_root, location.parent) ||
             start_preview_capture(location.root) != .Some(source) { return unsupported(inv) }
         if exposure.sibling_identity is .Some(original) {
             if CompletionSymbols.directory(exposure.outside, 0) != 1 ||
@@ -293,17 +303,21 @@ fn start_preview() -> support.Response needs { EnvironmentNames, CompletionSymbo
         return response
     }
     let .Some(offline) = start_preview_offline(names) else { return unsupported(inv) }
-    let .Ok(state) = try app.fromStrict(source.text) else { return unsupported(inv) }
-    let targets: Option<Vec<str>> = try state.targets(.Start, [])
-    let .Some(services) = targets else { return unsupported(inv) }
+    if offline.runtime == data_root || offline.runtime.starts_with("${data_root}/") ||
+        data_root.starts_with("${offline.runtime}/") { return unsupported(inv) }
+    let .Ok(desired) = try app.fromStrict(source.text) else { return unsupported(inv) }
+    let ordered: Option<app.StartOrder> = try desired.startOrder()
+    let .Some(order) = ordered else { return unsupported(inv) }
+    let .Some(recorded) = start_state(data_root) else { return unsupported(inv) }
     let rows = Vec.new<str>()
-    for name in services { rows.push("{\"service\":${std.json.encode(name)},\"action\":\"unknown\"}") }
+    for name in order.declaration { rows.push("{\"service\":${std.json.encode(name)},\"action\":\"unknown\"}") }
     let app = std.json.encode(shape.name)
     let note = "The container runtime is not running, and the preview does not start it. Lando did not read any container or image."
     // Compare complete bounded observations again before reporting. This
     // detects changes between samples, without claiming an atomic snapshot.
     if start_preview_boundary(location) != .Some(boundary) ||
         start_preview_capture(location.root) != .Some(source) ||
-        start_preview_offline(names) != .Some(offline) { return unsupported(inv) }
+        start_preview_offline(names) != .Some(offline) ||
+        start_state(data_root) != .Some(recorded) { return unsupported(inv) }
     start_preview_frame("{\"dryRun\":true,\"app\":$app,\"operation\":\"start\",\"runtime\":\"unavailable\",\"services\":[${std.text.join(rows, ",")}],\"imageBuilds\":[],\"removed\":[],\"volumesLeftUnused\":[],\"secrets\":[],\"notes\":[{\"code\":\"runtime-not-observed\",\"message\":${std.json.encode(note)}}]}", true)
 }

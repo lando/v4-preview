@@ -164,7 +164,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
             doctor_request(args) ?? unsupported(Invocation { format: "json" })
         }
     } else if start_preview_route {
-        provide { EnvironmentNames, CompletionSymbols } { start_preview() }
+        provide { EnvironmentNames, CompletionSymbols, StartStateSymbols } { start_preview() }
     } else if args.len() == 3 && args[0] == "plugin:inspect" && args[2] == "--format=json" {
         provide { EnvironmentNames, InstalledRegistry, SdkEvaluator } { inspect_installed_cli(args[1]) }
     } else if args.len() == 4 && args[0] == "plugin:run" && args[3] == "--format=json" {
