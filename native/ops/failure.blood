@@ -11,6 +11,7 @@ pub enum Failure {
         location: Option<landofile.Issue> = .None,
     },
     Plan { message: str, remediation: str },
+    Expression { expression: str, path: Vec<str>, file: str, origin: Option<landofile.Origin>, message: str, remediation: str },
     /// The project asks for something on this computer that the user has not allowed.
     /// `declined` when the user just read the list and said no.
     HostApproval { refusal: trust.HostApprovalRequired, declined: bool = false },
@@ -32,13 +33,16 @@ pub enum Failure {
     HelperUnavailable { message: str },
     Certificate { message: str, remediation: str },
     Routes { app: str, message: str, remediation: str },
+    RouteUrl { service: str, reason: str, message: str, remediation: str, consumers: Vec<str> = [] },
     DatabaseVersion { refusal: DatabaseVersionRefusal },
     MongoVersion { app: str, service: str, image: str, version: Option<str> },
     ServiceNotFound { app: str, service: str, available: Vec<str>, requested: Vec<str> = [] },
     ServiceNotRunning { service: str, state: Option<str>, exit_code: Option<i64> },
     /// The container has no helper to run the command under, so it could not be stopped.
     HelperNotMounted { service: str },
-    Tooling { message: str, remediation: str },
+    Tooling { message: str, remediation: str, tool: str = "app:exec" },
+    /// What the global app's own code reports.
+    Global { error: globalapp.GlobalError },
     /// `declined` when the user was asked and said no.
     Confirmation { command: str, steps: Vec<str>, declined: bool = false },
     /// What Lando recorded about the folder does not say which app to act on.
@@ -60,6 +64,7 @@ pub fn Failure.tag(failure: Failure) -> str {
         .LandofileNotFound { .. } => "LandofileNotFoundError",
         .Landofile { tag, .. } => tag.clone(),
         .Plan { .. } => "LandofileValidationError",
+        .Expression { .. } => "ConfigExpressionError",
         .HostApproval { .. } => "HostApprovalRequiredError",
         .AgentUnavailable { tag, .. } => tag.clone(),
         .GpgHome { .. } => "GpgAgentTransportError",
@@ -75,11 +80,13 @@ pub fn Failure.tag(failure: Failure) -> str {
         .HelperUnavailable { .. } => "ContainerHelperUnavailableError",
         .Certificate { .. } => "CaError",
         .Routes { .. } => "ProxyApplyError",
+        .RouteUrl { .. } => "RouteUrlBindingError",
         .DatabaseVersion { .. } => "ServiceDataVersionError",
         .MongoVersion { .. } => "ServiceNotReadyError",
         .ServiceNotFound { .. } => "ServiceNotFoundError",
         .ServiceNotRunning { .. } | .HelperNotMounted { .. } => "ServiceExecError",
         .Tooling { .. } => "ToolingExecError",
+        .Global { error } => error.tag.clone(),
         .Confirmation { .. } => "CommandConfirmationError",
         .AppState { .. } => "AppResolveError",
         .HooksSkipped { .. } => "LandofileEventsSkippedError",
@@ -97,11 +104,13 @@ pub fn Failure.message(failure: Failure) -> str {
         },
         .GpgHome { service } => "Unable to prepare the GPG home for service $service.",
         .Web(error) => error.message.clone(),
+        .RouteUrl { message, .. } | .Expression { message, .. } => message.clone(),
         .AgentUnavailable { message, .. } | .Landofile { message, .. } | .Plan { message, .. } |
         .State { message, .. } | .Locked { message, .. } | .ProviderUnavailable { message, .. } |
         .EngineUnreachable { message, .. } |
         .Provider { message, .. } | .HelperUnavailable { message } | .Certificate { message, .. } |
         .Routes { message, .. } | .Tooling { message, .. } | .AppState { message, .. } => message.clone(),
+        .Global { error } => error.message.clone(),
         .HooksSkipped { reason } => "Landofile events cannot run ($reason), and this destroy removes data.",
         .NoAppliedDatabasePlan { .. } => "No applied database plan is available for this app.",
         .DatabaseImportExit { .. } => "The service command failed during the data transfer.",
@@ -134,10 +143,12 @@ pub fn Failure.remediation(failure: Failure) -> str {
         } else { "Run `lando init` in $cwd to create an app." },
         .GpgHome { .. } => "Install gpg in the service image, ensure the service user can write GNUPGHOME, and retry start.",
         .Web(error) => error.remediation.clone(),
+        .RouteUrl { remediation, .. } | .Expression { remediation, .. } => remediation.clone(),
         .AgentUnavailable { remediation, .. } | .Landofile { remediation, .. } | .Plan { remediation, .. } | .State { remediation, .. } |
         .Locked { remediation, .. } | .ProviderUnavailable { remediation, .. } |
         .Provider { remediation, .. } | .Certificate { remediation, .. } | .Routes { remediation, .. } |
         .Tooling { remediation, .. } | .AppState { remediation, .. } => remediation.clone(),
+        .Global { error } => error.remediation.clone(),
         .HooksSkipped { .. } => "Fix the Landofile so its pre-destroy steps can run, or rerun with --yes to remove the data without them.",
         .NoAppliedDatabasePlan { .. } => "Run `lando start` to apply the database plan, then retry.",
         .DatabaseImportExit { .. } => "Inspect the SQL error and retry with a corrected dump. The live data was not changed.",
@@ -167,6 +178,11 @@ pub fn Failure.remediation(failure: Failure) -> str {
             else { "Re-run where the prompt can be displayed, or pass --yes to skip it." },
         .Cancelled => "Rerun the command when ready.",
     }
+}
+
+/// The global app's own failure as every command reports it.
+pub fn global_failure(error: globalapp.GlobalError) -> Failure {
+    match error.approval { .Some(refusal) => .HostApproval { refusal: refusal.clone() }, .None => .Global { error: error.clone() } }
 }
 
 fn text_value(text: str) -> std.json.Value { std.json.Value.Str(text.clone()) }
@@ -226,6 +242,25 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
         },
         .GpgHome { .. } => out.push(("stage", text_value("worker"))),
         .Web(error) => return error.fields(),
+        .Expression { expression, path, file, origin, .. } => {
+            out.push(("expression", text_value(expression)))
+            out.push(("path", list_value(path)))
+            out.push(("filePath", text_value(file)))
+            if origin is .Some(found) {
+                let source = std.json.object()
+                source.push("file", text_value(found.file))
+                source.push("layer", text_value(landofile.layer_name(found.layer)))
+                source.push("path", std.json.Value.List([match part {
+                    .Key(key) => text_value(key), .Index(i) => std.json.Value.from_u64(i),
+                } for part in found.authored_path].items))
+                out.push(("source", source.finish()))
+            }
+        },
+        .RouteUrl { service, reason, consumers, .. } => {
+            out.push(("service", text_value(service)))
+            if !consumers.is_empty() { out.push(("consumers", list_value(consumers))) }
+            out.push(("reason", text_value(reason)))
+        },
         .State { path, .. } => if !path.is_empty() { out.push(("path", text_value(path))) },
         .AppState { reason, detail, .. } => {
             out.push(("reason", text_value(reason)))
@@ -343,7 +378,12 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
             out.push(("operation", text_value("exec")))
             out.push(("service", text_value(service)))
         },
-        .Tooling { .. } => out.push(("tool", text_value("app:exec"))),
+        .Tooling { tool, .. } => out.push(("tool", text_value(tool))),
+        .Global { error } => if plan_json(globalapp.error_json(error)) is .Object { keys, values } {
+            for i in 0..keys.len() {
+                if !(keys[i] is "_tag" | "message" | "remediation") { out.push((keys[i].clone(), values[i].clone())) }
+            }
+        },
         .NameTaken { taken } => taken.fields(mut out),
         .Confirmation { command, steps, declined } => {
             if !declined { out.push(("steps", list_value(steps))) }

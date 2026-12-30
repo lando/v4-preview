@@ -28,6 +28,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Proc
                 .Err(_) => 2,
             }
         }
+        if args[0] == "write-config" {
+            // The write setup makes when it records an external provider.
+            return match state.set_config(paths, ["defaultProvider"], "docker") {
+                .Ok(_) => emit("written"),
+                .Err(error) => { let _ = emit(error.message); 1 },
+            }
+        }
         let target = setup.ManagedTarget.for_host(paths, host, false)
         let result: Result<str, setup.Failure> = match args[0] {
             "ready" => match setup.ensure_ready(target.clone()) {

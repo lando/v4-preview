@@ -24,7 +24,7 @@ pub fn Issue.expression_validation(issue: Issue) -> Option<Issue> {
     .Some(detail)
 }
 
-priv fn issue_wire_path(path: Vec<PathPart>) -> std.json.Value {
+pub fn path_json(path: Vec<PathPart>) -> std.json.Value {
     let parts = std.buf.new<std.json.Value>()
     for part in path {
         parts.push(match part {
@@ -39,7 +39,7 @@ pub fn Issue.validation_json(issue: Issue) -> std.json.Value {
     let wire = std.json.object()
     if !issue.rule.is_empty() { wire.push("rule", .Str(issue.rule.clone())) }
     if !issue.reason.is_empty() { wire.push("reason", .Str(issue.reason.clone())) }
-    wire.push("path", issue_wire_path(issue.path))
+    wire.push("path", path_json(issue.path))
     if issue.kind is .Some(kind) {
         let text = match kind { .Type => "type", .Value => "value", .Missing => "missing", .Unexpected => "unexpected" }
         wire.push("kind", .Str(text))
@@ -50,7 +50,7 @@ pub fn Issue.validation_json(issue: Issue) -> std.json.Value {
         let source = std.json.object()
         source.push("file", .Str(issue.file.clone()))
         source.push("layer", .Str(layer_name(issue.layer)))
-        source.push("path", issue_wire_path(issue.authored_path))
+        source.push("path", path_json(issue.authored_path))
         wire.push("source", source.finish())
     }
     if issue.line != 0 { wire.push("line", std.json.Value.from_u64(issue.line)) }

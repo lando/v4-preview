@@ -1,0 +1,48 @@
+namespace globalapp
+
+/// What a command has just proven about work an earlier one left unfinished.
+pub enum Settled {
+    /// The router serves nothing of the global app.
+    RoutesWithdrawn,
+    /// The router serves exactly the routes of these services.
+    RoutesReplaced { services: Vec<str> },
+    /// No container of the global app is left.
+    Destroyed,
+}
+
+pub fn settle_work(paths: state.Paths, done: Settled) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { GlobalError } {
+    if state.edit_global_reconciliation(paths, { saved => settled(saved, done) }) is .Err(error) {
+        fail GlobalError {
+            tag: "GlobalAppError", message: "Unable to read or save global service reconciliation state.",
+            remediation: error.remediation.clone(), operation: "reconciliation",
+        }
+    }
+}
+
+fn settled(saved: state.Json, done: Settled) -> state.Json {
+    let pending: Vec<state.Json> = match saved.get("pending") { .Some(.List(items)) => items, _ => [] }
+    let left = Vec.new<state.Json>()
+    for work in pending {
+        let phase = match work.get("phase") { .Some(value) => value.as_str_value() ?? "", .None => "" }
+        match done {
+            .Destroyed => if phase == "generation" { left.push(work.clone()) },
+            .RoutesWithdrawn => if phase != "routes" { left.push(work.clone()) },
+            .RoutesReplaced { services } => {
+                let named: Vec<state.Json> = match work.get("services") { .Some(.List(items)) => items, _ => [] }
+                if phase != "routes" || named.is_empty() { left.push(work.clone()); continue }
+                let open = named.filter { name => services.contains(name.as_str_value() ?? "") }
+                if !open.is_empty() { left.push(work.put_path(["services"], .List(open))) }
+            },
+        }
+    }
+    let next = saved.put_path(["pending"], .List(left))
+    match done {
+        .RoutesReplaced { .. } => next.remove_path(["routesClearedRevision"]),
+        .RoutesWithdrawn => with_cleared_revision(next),
+        .Destroyed => with_cleared_revision(next).put_path(["targets"], .List([])),
+    }
+}
+
+fn with_cleared_revision(saved: state.Json) -> state.Json {
+    match saved.get("revision") { .Some(revision) => saved.put_path(["routesClearedRevision"], revision), .None => saved.clone() }
+}

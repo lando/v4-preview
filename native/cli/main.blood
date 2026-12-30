@@ -52,7 +52,7 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
     WorktreeGit, EnvironmentNames, CompletionSymbols, ConfigEditFiles, templates.Publication, HostSignals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     std.sys.Clock, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc,
     helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof,
-    fetch.Native, fetch.CertificateCrypto, std.sys.TlsRoots, acquire.Sources } {
+    fetch.Native, fetch.Downloader, fetch.CertificateCrypto, std.sys.TlsRoots, acquire.Sources } {
     if args.len() == 2 && args[0] == "__internal:repair-root-ownership" {
         if state.apply_privileged_ownership(args[1]) { return support.Response { text: "", status: 0 } }
         return support.failure("The approved ownership repair could not be completed.", 1)
@@ -92,16 +92,17 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
         let flag = inv.rest[0]
         if unknown_log_flag(flag) { return flag_error(id, flag, inv) }
     }
-    if !id.is_empty() && !inv.rest.contains("--preview") {
+    if !id.is_empty() && !(id.starts_with("meta:recipes:") && inv.rest.contains("--preview")) {
         if prepare_command(id, mut inv) is .Some(error) { return error }
     }
     if id.starts_with("app:worktree:") {
         if worktree_repository_failure(id, inv) is .Some(error) { return error }
     }
-    if id is "meta:sources:gc" | "meta:uninstall" | "apps:gc" | "meta:snapshots:gc" {
+    if id is "meta:install" | "meta:update" | "meta:sources:gc" | "meta:uninstall" | "apps:gc" | "meta:snapshots:gc" {
         return maintenance(id, inv)
     }
     if id == "meta:mcp" { return mcp(inv) }
+    if id == "apps:poweroff" { return poweroff_command(inv) }
     if run_registered(id, inv, host) is .Some(response) { return finish(inv, response) }
     if inv.command == "help" || inv.command.is_empty() && (inv.help || inv.rest.is_empty()) {
         if inv.rest.is_empty() && (inv.format == "ndjson" || inv.format == "table") {
@@ -166,8 +167,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
             let denied = match installation_paths(["userDataRoot"]) {
                 .Ok(paths) => match state.with_in_use(paths, .Shared, { => execute_invocation(args, host, inv) }) {
                     .Ok(status) => return status,
-                    .Err(.Unsafe { .. }) | .Err(.Io { .. }) if unlocked_source_inspection(id, inv) =>
-                        return execute_invocation(args, host, inv),
                     .Err(error) => in_use_failure(command, inv, error),
                 },
                 .Err(_) if id == "app:config:lint" => return execute_invocation(args, host, inv),
@@ -181,13 +180,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     }
 }
 
-fn unlocked_source_inspection(id: str, inv: Invocation) -> bool {
-    if id != "meta:sources:gc" { return false }
-    let .Some(spec) = load_spec(id) else { return false }
-    !parse_command(spec, inv.rest).values("prune").contains("true")
-}
-
 fn command_needs_in_use(id: str, inv: Invocation) -> bool {
+    if id == "meta:install" { return false }
     if !inv.error.is_empty() || inv.help || inv.version || inv.json_list { return false }
     let .Some(spec) = load_spec(id) else { return false }
     if !format_allowed(spec, inv.format) { return false }
@@ -196,6 +190,7 @@ fn command_needs_in_use(id: str, inv: Invocation) -> bool {
     if id.starts_with("plugin:") { return (try plugin_options(id, inv.rest)).is_ok() }
     let parsed = command_input(spec, inv)
     if !parsed.error.is_empty() { return false }
+    if id == "meta:update" && parsed.values("only") != ["plugins"] { return false }
     if input_rejected_before_lifecycle(spec, parsed) { return false }
     !(spec.lifecycle_preview && parsed.values("dry-run").contains("true"))
 }
@@ -206,7 +201,7 @@ fn execute_invocation(args: Vec<str>, host: ui.Host, inv: Invocation) -> u8 need
     EnvironmentNames, HostSignals, WorktreeGit, CompletionSymbols, DoctorHost, StartStateSymbols,
     ConfigEditFiles, InstalledRegistry, ProjectReader, sdk.PluginStore, SdkEvaluator, provider.Transport, templates.Publication,
     engineapi.UnixConnector,
-    state.StateHost, helper_payload.HelperPayload, fetch.Native, fetch.CertificateCrypto, std.sys.TlsRoots, acquire.Sources,
+    state.StateHost, helper_payload.HelperPayload, fetch.Native, fetch.Downloader, fetch.CertificateCrypto, std.sys.TlsRoots, acquire.Sources,
     router.CertificateCrypto, router.RouteProof,
 } {
     let id = canonical(inv.command)

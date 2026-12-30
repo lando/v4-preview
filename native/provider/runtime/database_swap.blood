@@ -5,18 +5,22 @@ struct ImportPublication {
     state: str,
     coordinationKey: str,
     nativeName: str,
-    generation: str,
-    ownerRoot: str,
-    engine: EngineIdentity,
+    @std.Json(omit_empty)
+    generation: Option<str> = .None,
+    @std.Json(omit_empty)
+    ownerRoot: Option<str> = .None,
+    @std.Json(omit_empty)
+    engine: Option<EngineIdentity> = .None,
     providerId: str,
     transactionId: str,
     operation: str,
-    snapshotId: str,
+    @std.Json(omit_empty)
+    snapshotId: Option<str> = .None,
     startedAt: str,
 }
 
 @derive(std.Json)
-struct ImportPublicationEnvelope { version: u64, writtenBy: str, data: ImportPublication }
+struct ImportPublicationEnvelope { version: u64, writtenBy: str, data: Option<ImportPublication> }
 
 const PREPARE_DATABASE_SWAP: str = r####"set -eu
 set -o pipefail
@@ -30,38 +34,11 @@ tar -cf - -C /lando-copy --numeric-owner . | tar -xpf - --numeric-owner -C "$sta
 sync
 "####
 
-// The replaced directory is the reference commit point. Once it exists,
-// there must be no attempt to resume the database before reconciliation.
-const PUBLISH_DATABASE_SWAP: str = r####"set -eu
-cd /lando-data
-stage=".lando-import-$1"
-replaced=".lando-replaced-$1"
-installing=".lando-installing-$1"
-test -d "$stage" && test ! -L "$stage"
-owner=$(stat -c '%u:%g' "$stage")
-mode=$(stat -c '%a' "$stage")
-mkdir -- "$replaced"
-for entry in ./* ./.[!.]* ./..?*; do
-    test -e "$entry" || test -L "$entry" || continue
-    case "${entry#./}" in
-        .lando-volume-witness.json|.lando-witness-stage-*|.lando-import-*|.lando-replaced-*|.lando-installing-*) continue ;;
-    esac
-    mv -- "$entry" "$replaced/"
-done
-: >"$installing"
-sync
-for entry in "$stage"/* "$stage"/.[!.]* "$stage"/..?*; do
-    test -e "$entry" || test -L "$entry" || continue
-    case "${entry##*/}" in
-        .lando-volume-witness.json|.lando-witness-stage-*|.lando-import-*|.lando-replaced-*|.lando-installing-*) continue ;;
-    esac
-    mv -- "$entry" ./
-done
-chown "$owner" .
-chmod "$mode" .
-rm -rf -- "$stage"
-rm -f -- "$installing"
-rm -rf -- "$replaced"
+const PUBLISH_DATABASE_SWAP: str = r####"
+test ! -e ".lando-replaced-$1" && test ! -L ".lando-replaced-$1"
+test ! -e ".lando-installing-$1" && test ! -L ".lando-installing-$1"
+publish_volume "$1"
+rm -rf -- ".lando-replaced-$1"
 sync
 "####
 
@@ -93,11 +70,11 @@ fn publish_database_stage(stage: DatabaseStage, snapshot: str)
         .Ok(_) => fail stage_refused("A previous volume publication has not been settled."),
     }
     let journal = ImportPublicationEnvelope { version: 3, writtenBy: database.check.client.runtime.core_version.clone(),
-        data: ImportPublication { state: "publishing", coordinationKey: database.target.lock_key.clone(),
-            nativeName: owned_volume_name(database.volume), generation: database.generation(),
-            ownerRoot: app_root(database.topology), engine: database.engine.clone(), providerId: database.topology.provider.clone(),
-            transactionId: stage.id.clone(), operation: "import", snapshotId: snapshot.clone(),
-            startedAt: std.time.format_rfc3339(std.sys.Clock.wall()) },
+        data: .Some(ImportPublication { state: "publishing", coordinationKey: database.target.lock_key.clone(),
+            nativeName: owned_volume_name(database.volume), generation: .Some(database.generation()),
+            ownerRoot: .Some(app_root(database.topology)), engine: .Some(database.engine.clone()), providerId: database.topology.provider.clone(),
+            transactionId: stage.id.clone(), operation: "import", snapshotId: .Some(snapshot.clone()),
+            startedAt: std.time.format_rfc3339(std.sys.Clock.wall()) }),
     }
     reprove_database_volume(database)?
     state.publish_file(catalog, filename, std.bytes.of_str(std.json.encode(journal)), .Some(0o600)) catch {
@@ -113,11 +90,11 @@ fn publish_database_stage(stage: DatabaseStage, snapshot: str)
         fail error
     }
     reprove_database_volume(database)?
-    stage_helper(stage, [live], [PUBLISH_DATABASE_SWAP.clone(), stage.id.clone()], control)?
+    stage_helper(stage, [live], [database_swap_script(PUBLISH_DATABASE_SWAP), stage.id.clone()], control)?
     clear_database_publication(catalog, directory, filename)?
 }
 
-priv fn clear_database_publication(catalog: state.OwnedDir, directory: str, filename: str)
+fn clear_database_publication(catalog: state.OwnedDir, directory: str, filename: str)
     needs { std.sys.Fs, state.StateHost } fails { Failure } {
     state.remove_file(catalog, filename) catch { error => fail database_journal_error(error) }
     std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(directory)) ??

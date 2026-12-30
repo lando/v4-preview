@@ -352,7 +352,7 @@ pub fn ensure_ready(target: ManagedTarget) -> Result<ReadyRuntime, Failure>
     }
 }
 
-fn shutdown_locked(paths: state.Paths) -> Result<ShutdownResult, Failure>
+fn shutdown_locked(paths: state.Paths, require_quiet: bool) -> Result<ShutdownResult, Failure>
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.os.Libc, state.StateHost } {
     let uid = current_uid()?
@@ -364,7 +364,7 @@ fn shutdown_locked(paths: state.Paths) -> Result<ShutdownResult, Failure>
         },
     }
     let before = receipt_generation_before_shutdown(paths.clone())
-    let result = teardown_runtime(paths.clone(), private_dir, uid)?
+    let result = teardown_runtime(paths.clone(), private_dir, uid, require_quiet)?
     if result.quiescent && before is .Some(generation) {
         let _ = quiesce_runtime(paths.clone(), generation)
     }
@@ -377,7 +377,7 @@ pub fn shutdown(target: ManagedTarget) -> Result<ShutdownResult, Failure>
     let paths = target.paths.clone()
     match ManagedTarget.kind(target.clone()) {
         .Linux => {
-            match state.with_provider_launch_lock(paths.clone(), { => shutdown_locked(paths.clone()) }) {
+            match state.with_provider_launch_lock(paths.clone(), { => shutdown_locked(paths.clone(), false) }) {
                 .Ok(result) => result,
                 .Err(error) => .Err(Failure.ShutdownLock {
                     message: "The managed runtime was not stopped. ${error.message()}",

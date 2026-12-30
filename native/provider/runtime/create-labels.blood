@@ -92,10 +92,7 @@ fn create_labels(plan: plan.AppPlanBase, service: plan.ServicePlan) -> Map<str, 
     put(mut labels, APP_LABEL, plan.id)
     put(mut labels, APP_ROOT_LABEL, plan.root)
     put(mut labels, SERVICE_LABEL, service.name)
-    if plan.extensions.lookup("@lando/core/scratch") is .Some(scratch) && jstr(scratch, "id") == .Some(plan.id.clone()) {
-        put(mut labels, SCRATCH_LABEL, "TRUE")
-        put(mut labels, SCRATCH_ID_LABEL, plan.id)
-    }
+    put_scratch_labels(mut labels, plan)
     if helper_source(service) is .Some(root) { put(mut labels, HELPER_SOURCE_LABEL, root) }
     if data_root(plan) is .Some(root) { put(mut labels, DATA_ROOT_LABEL, root) }
     if host_proxy_contract(service) is .Some(digest) { put(mut labels, HOST_PROXY_CONTRACT_LABEL, digest) }

@@ -7,14 +7,16 @@ struct McpInputError {
     remediation: str
 }
 
-fn McpInputError.envelope(error: McpInputError, command: str) -> str {
+fn McpInputError.tagged(error: McpInputError) -> ui.TaggedError {
     let redact = ui.redactor([])
-    ui.json_envelope(ui.Envelope {
-        command: command.clone(), outcome: .Failure(ui.CommandFailure { error: ui.TaggedError {
-            tag: "McpToolInputError", message: redact.text(error.message), remediation: redact.text(error.remediation),
-            extra: [("toolId", .Str(redact.text(error.tool))), ("path", .Str(redact.text(error.path)))],
-        } }),
-    })
+    ui.TaggedError {
+        tag: "McpToolInputError", message: redact.text(error.message), remediation: redact.text(error.remediation),
+        extra: [("toolId", .Str(redact.text(error.tool))), ("path", .Str(redact.text(error.path)))],
+    }
+}
+
+fn McpInputError.envelope(error: McpInputError, command: str) -> str {
+    ui.json_envelope(ui.Envelope { command: command.clone(), outcome: .Failure(ui.CommandFailure { error: error.tagged() }) })
 }
 
 struct McpCall {

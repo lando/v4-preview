@@ -137,8 +137,8 @@ fn app_config_read(id: str, inv: Invocation) -> support.Response
     let folder = std.path.file_name(root) ?? root.clone()
     if source != "resolved" {
         let layers = try { landofile.authored_namespace(root, source == "merged")? } catch {
-            landofile.Error { tag, message, remediation, path, file, layer, line, column, expression } =>
-                return app_load_failure(id, inv, root, landofile.Error { tag, message, remediation, path, file, layer, line, column, expression }),
+            landofile.Error { tag, message, remediation, path, file, layer, line, column, expression, transaction } =>
+                return app_load_failure(id, inv, root, landofile.Error { tag, message, remediation, path, file, layer, line, column, expression, transaction }),
             std.sys.IoError { .. } => return not_implemented(id, inv),
         }
         if source == "raw" { return raw_app_config(id, inv, req, layers) }

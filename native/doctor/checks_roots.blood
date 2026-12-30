@@ -47,7 +47,7 @@ fn root_entry_remediation(facts: RootOwnershipFacts, entry: RootOwnedFact, offer
     } else if facts.fix_outcome == .Some("skipped-manual") {
         "This run cannot ask for your approval, so doctor changed nothing. Run `lando setup --yes` to let Lando give it back, or give it back yourself"
     } else {
-        "Run `lando doctor --fix` or `lando setup` (Lando asks before giving these back to you)"
+        "Run `lando doctor --fix` or `lando setup` (Lando asks before giving these back to you), or give it back yourself"
     }
     "${entry.path} belongs to root, so Lando cannot write it. This usually happens after running lando with sudo. $remedy, then run lando without sudo: Lando asks for administrator access itself when a step needs it."
 }

@@ -4,6 +4,7 @@ fn app_remote(id: str, inv: Invocation) -> support.Response needs {
     std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, ConfigEditFiles, EnvironmentNames, state.StateHost } {
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    if refused_output(id, spec, inv) is .Some(refusal) { return refusal }
     let input = parse_command(spec, inv.rest)
     let remote = input.values("remote").get_cloned(0)
     let paths = match installation_paths(["userDataRoot", "systemPluginRoot"]) {
@@ -21,16 +22,19 @@ fn app_remote(id: str, inv: Invocation) -> support.Response needs {
     let .Ready(app) = report.outcome else {
         let .Some(issue) = report.issues.get_view(0) else { return unsupported(inv) }
         let error = as_load_error(issue)
-        if id == "app:remote:add" {
+        if id is "app:remote:add" | "app:remote:remove" {
             // An edit may leave other mistakes in the file, but not one it cannot read past.
             if error.tag != "LandofileParseError" { return unsupported(inv) }
+            if id == "app:remote:remove" {
+                return unconfigured_remote(id, inv, input.positionals.get_cloned(0) ?? (remote ?? "default"))
+            }
             error.layer = ""
         } else if !report.validation_issues.is_empty() {
             return report_landofile_issues(id, inv, issue, report.validation_issues)
         }
         return app_load_failure(id, inv, root, error)
     }
-    let checks = id is "app:remote:test" | "app:remote:setup" | "app:remote:env:list"
+    let checks = id is "app:remote:test" | "app:remote:setup" | "app:remote:env:list" | "app:pull" | "app:push"
     let entry: Option<str> = .None
     if checks {
         let wanted = remote ?? (input.positionals.get_cloned(0) ?? "").split("@")[0].clone()
@@ -52,15 +56,6 @@ fn app_remote(id: str, inv: Invocation) -> support.Response needs {
     }
     if !edit_environment() { return unsupported(inv) }
     let name = input.positionals.get_cloned(0) ?? (remote ?? "default")
-    let source_name = input.positionals.get_cloned(1) ?? "local"
-    let config = std.json.object()
-    config.push("source", .Str(source_name))
-    let config = config.finish()
-    for part in input.values("set") {
-        let eq = part.find("=") ?? 0
-        if eq == 0 { continue }
-        config = landofile.object_put(config, part[..eq].clone(), .Str(part[eq+1..part.len()].clone()))
-    }
     let .Some(source) = edit_source(root) else { return unsupported(inv) }
     let key = "remotes[${std.json.encode(name)}]"
     let file = std.path.join(root, ".lando.yml")
@@ -70,7 +65,16 @@ fn app_remote(id: str, inv: Invocation) -> support.Response needs {
         .Err(_) => return unsupported(inv),
     }
     let write = ConfigWrite { root, file: file.clone(), local: false, dry: false, source }
-    let .Some(candidate) = key_candidate(write, "set", key, .Set(config)) else {
+    let removed = std.json.Value.Null
+    let candidate = if id == "app:remote:remove" {
+        let authored = landofile.object_get(edit_authored(write.source.canonical) ?? .Null, "remotes") ?? .Null
+        let .Some(config) = landofile.object_get(authored, name) else {
+            return unconfigured_remote(id, inv, name)
+        }
+        removed = ui.redactor([]).value(config) ?? return unsupported(inv)
+        key_candidate(write, "unset", if landofile.object_keys(authored).len() == 1 { "remotes" } else { key }, .Unset)
+    } else { key_candidate(write, "set", key, .Set(remote_config(input))) }
+    let .Some(candidate) = candidate else {
         return write_rejected(id, inv, file, "The remote is not valid for the Landofile.")
     }
     let safe_name = ui.redactor([]).text(name)
@@ -78,9 +82,21 @@ fn app_remote(id: str, inv: Invocation) -> support.Response needs {
     result.push("app", .Str((landofile.object_get(redacted, "name") ?? .Null).as_str() ?? "app"))
     result.push("remote", .Str(safe_name.clone()))
     result.push("file", .Str(file))
-    result.push("config", candidate.value ?? .Null)
+    result.push("config", candidate.value ?? removed)
     if settle_config_write(id, inv, write, candidate) is .Some(error) { return error }
-    safe_config_result(id, inv, result.finish(), "added: $safe_name")
+    safe_config_result(id, inv, result.finish(), "${if id == "app:remote:remove" { "removed" } else { "added" }}: $safe_name")
+}
+
+priv fn remote_config(input: CommandInput) -> std.json.Value {
+    let config = std.json.object()
+    config.push("source", .Str(input.positionals.get_cloned(1) ?? "local"))
+    let config = config.finish()
+    for part in input.values("set") {
+        let eq = part.find("=") ?? 0
+        if eq == 0 { continue }
+        config = landofile.object_put(config, part[..eq].clone(), .Str(part[eq+1..part.len()].clone()))
+    }
+    config
 }
 
 priv fn remote_list(id: str, inv: Invocation, document: std.json.Value, remote: Option<str>) -> support.Response {
@@ -110,6 +126,12 @@ priv fn remote_failure(id: str, inv: Invocation, name: Option<str>, problem: Rem
     cli_failure(id, inv, cli_report(id, ui.Failure {
         code: "RemoteError", body: problem.message.clone(), remediation: problem.remedy.clone(), extra,
     }), 1)
+}
+
+priv fn unconfigured_remote(id: str, inv: Invocation, name: str) -> support.Response needs { std.sys.Fs, std.sys.Env } {
+    remote_failure(id, inv, .Some(name.clone()), RemoteProblem {
+        message: "Remote $name is not configured in this Landofile.",
+        remedy: "Add remote $name under remotes: in the Landofile, then retry." })
 }
 
 /// The source of the remote these arguments select, or what was asked for when none is configured.

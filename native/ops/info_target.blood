@@ -48,7 +48,7 @@ fn InfoTarget.observe(target: InfoTarget, services: Vec<str>) -> InfoResult
     }
     let runs = observe_app(engine, record.id, record_root(record), target.cancel)?
     let traefik = !record.routes.is_empty() && global_services_up(selection.paths, selection.core_version, target.cancel)?.contains(TRAEFIK)
-    let view = view_router(selection.paths, record_owner(record), traefik)?
+    let view = view_router(selection.paths, record, traefik)
     let taken = target.desired is .Some(plan) && name_owner(selection.paths, plan)?.is_some()
     let subject = Subject { record: record.clone(), primary, document: plan_json(plan.encode_applied(record)), view, taken }
     let names = Vec.new<str>()
@@ -75,7 +75,7 @@ fn InfoTarget.observe(target: InfoTarget, services: Vec<str>) -> InfoResult
             rows.push(row)
         } else if target.desired is .Some(desired) && desired.services.lookup(name) is .Some(service) {
             rows.push(subject.described(service, service_json(plan_json(plan.encode(desired)), name)))
-        } else if run is .Some(found) { rows.push(leftover_row(record, found)) }
+        } else if run is .Some(found) { rows.push(leftover_row(record, found, true)) }
     }
     let shown = rows.map { row => row.service.clone() }
     let planned: Option<FilesPolicy> = match target.desired {
@@ -92,7 +92,7 @@ fn InfoTarget.observe(target: InfoTarget, services: Vec<str>) -> InfoResult
     InfoResult {
         app: app.clone(), services: rows,
         data_name: if data_name is .Some(name) && name != app { Option.Some(name.clone()) } else { Option.None },
-        file_sync: ProjectFiles { planned, applied, pending_change: pending },
+        file_sync: .Some(ProjectFiles { planned, applied, pending_change: pending }),
         host_proxy: proxy_info(record, shown),
     }
 }

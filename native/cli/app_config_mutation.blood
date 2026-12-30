@@ -23,7 +23,7 @@ fn app_config_mutation(id: str, inv: Invocation) -> support.Response
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.os.Libc,
         ConfigEditFiles, EnvironmentNames, state.StateHost } {
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
-    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    if refused_output(if inv.owner.is_empty() { id } else { inv.owner }, spec, inv) is .Some(refusal) { return refusal }
     let input = command_input(spec, inv)
     let set = id == "app:config:set"
     let edit = id == "app:config:edit"
