@@ -157,7 +157,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         // Bare help in core/bin/lando.ts uses only the physical stdout width.
         if args[0] == "-h" || args[0] == "--help" { host.columns = "" }
     }
-    let installed: Option<support.Response> = if args == ["help", "--all", "--format=text"] {
+    let installed: Option<support.Response> = if args == ["help", "--all"] || args == ["help", "--all", "--format=text"] {
         provide { EnvironmentNames, InstalledRegistry } {
             let inv = parse(args, host)
             if inv.error.is_empty() { installed_catalog(inv, host) } else { Option.None }

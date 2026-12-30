@@ -43,7 +43,8 @@ def check(binary, baseline, base, original=None):
         return registry, desc
 
     exact = ("help", "--all", "--format=text")
-    alternatives = [("help", "--all"), ("help", "--format=text", "--all"),
+    bare = ("help", "--all")
+    alternatives = [("help", "--format=text", "--all"),
                     ("--format=text", "help", "--all"), ("help", "--all", "--format", "text")]
     comparisons = 0
     observed_regressions = 0
@@ -121,7 +122,7 @@ def check(binary, baseline, base, original=None):
         return payload["result"]
 
     for tty in (False, True):
-        for args in [exact, *alternatives]:
+        for args in [exact, bare, *alternatives]:
             run(args=args, tty=tty, fallback=True, defaults=True)
 
     assert "INSTALLED PLUGIN COMMANDS" not in run(fallback=True)
@@ -131,6 +132,8 @@ def check(binary, baseline, base, original=None):
     registry, desc = install(user, "2.0.0", "synthetic:user")
     out = run()
     assert "synthetic:user" in out and "(user, discovered)" in out and "synthetic:system" not in out
+    assert run(args=bare) == out
+    run(args=bare, tty=True, fallback=True)
     assert run(updates={"LANDO_CONFIG__TELEMETRY__ENABLED": "false"}) == out
     run(updates={"LANDO_CONFIG__TELEMETRY__ENABLED": "true"}, fallback=True)
     for tty in (False, True):
@@ -215,6 +218,18 @@ def check(binary, baseline, base, original=None):
     assert "synthetic:" not in run()
     desc.write_bytes(body)
     wire = registry.read_bytes()
+    # A package left on disk after unregistration no longer shadows system.
+    registry.write_text("{}")
+    for args in (exact, bare):
+        visible = run(args=args)
+        assert "synthetic:system" in visible and "synthetic:user" not in visible
+    assert desc.read_bytes() == body and entry.read_bytes() == entry_bytes
+    legacy = json.loads(wire)
+    del legacy[name]["source"]
+    del legacy[name]["requestedSelector"]
+    registry.write_text(json.dumps(legacy))
+    for args in (exact, bare):
+        run(args=args, fallback=True)
     registry.write_bytes(wire[:-1] + b',' + wire[1:])
     run(fallback=True)
     registry.write_bytes(wire.replace(str(user).encode(), str(system).encode()))
@@ -230,7 +245,7 @@ def check(binary, baseline, base, original=None):
     stop.unlink()
     run(fallback=True)
 
-    assert "synthetic:user" not in run(args=("help", "--all"))
+    run(args=bare, fallback=True)
     print(f"{comparisons} byte-exact baseline fallback checks, {observed_regressions} original candidate regressions")
     print("Installed catalog CLI passed absence, provenance, precedence, disables and refusal controls")
     print("Inspection passed digest, entry replacement, missing and symlink checks with no module execution")
