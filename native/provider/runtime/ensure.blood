@@ -123,7 +123,9 @@ fn ensure_services(engine: CheckedEngine, locked: state.AppMutation, prepared: P
     }
     let record = prepared.record.clone()
     record.services = Map.new<str, plan.ServicePlan>()
-    for step in steps { record.services.insert(step.service.name.clone(), remove_start_overlays(step.service)) }
+    for name in plan.services.keys_view() {
+        for step in steps { if step.service.name == name { record.services.insert(name.clone(), remove_start_overlays(step.service)) } }
+    }
     let merged = merge_record(stored, encoded_record(record)?)?
     let recorded = stored is .Some(raw) && state.json_eq(with_recorded_times(merged, raw), raw)
     let settled = recorded && !steps.view_of().any({ step => !(step.change is .Kept) })

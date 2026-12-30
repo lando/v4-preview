@@ -335,3 +335,33 @@ fn acquire_build_lock(paths: state.Paths) -> state.LockHandle
         },
     }
 }
+
+test "a destroy keeps each service's last image for a while, and the next start takes it back" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, state.StateHost } {
+        let root = "/tmp/opencode/platform/released-builds"
+        let _ = try std.sys.Fs.remove_tree(root)
+        std.sys.Fs.make_dir_all("$root/cache")?
+        let paths = state.paths_for(state.Roots {
+            user_conf_root: "$root/conf", user_cache_root: "$root/cache", user_data_root: "$root/data", system_plugin_root: "$root/system",
+        }, .Linux)
+        let store = BuildRecords { paths: paths.clone(), owner: "mine", scratch: false }
+        let receipt = ArtifactBuildReceipt {
+            owner: "mine", providerId: "lando", service: "agent", buildKey: "old", artifactRef: "image-old", durationMs: 1.0,
+            transcriptPath: "$root/data/log", completedAt: "",
+        }
+        write_artifact_build(store, receipt)?
+        let last = ArtifactBuildReceipt { buildKey: "new", artifactRef: "image-new", ..receipt.clone() }
+        write_artifact_build(store, last)?
+        write_artifact_build(store, ArtifactBuildReceipt { owner: "other", ..receipt.clone() })?
+        assert has_image_builds(paths, "lando", "mine")? && !has_image_builds(paths, "docker", "mine")?
+
+        let app = state.AppRef { id: "app", kind: "user", name: "app", root: root.clone() }
+        let outcome: Result<RetiredBuilds, Failure> = .Ok(RetiredBuilds {})
+        assert state.with_app_mutation(paths, app, { lock => outcome = try release_image_builds(lock, "lando", "mine") }).is_ok()
+        assert outcome?.released == 1
+        let rows = artifact_rows(paths)?
+        assert rows.len() == 2 && rows[0].get("releasedAt").is_none() && json_string(rows[1], "artifactRef") == .Some("image-new") && rows[1].get("releasedAt").is_some()
+        assert !reuse_artifact_build(store, receipt)?
+        assert reuse_artifact_build(store, last)? && artifact_rows(paths)?[1].get("releasedAt").is_none()
+    }
+}

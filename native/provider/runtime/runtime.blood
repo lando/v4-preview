@@ -1306,7 +1306,15 @@ fn stop_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
             .None => {},
         }
     }
-    StopReport { stopped, receipts }
+    // Reported in reverse plan order, whatever had to stop first.
+    let report = StopReport { stopped: [], receipts: [] }
+    let names = [name.clone() for name in plan.services.keys_view()]
+    names.reverse()
+    for name in names {
+        if stopped.contains(name) { report.stopped.push(name.clone()) }
+        for receipt in receipts { if receipt.service == name { report.receipts.push(receipt.clone()) } }
+    }
+    report
 }
 
 pub fn verify_applied(engine: CheckedEngine, locked: state.AppMutation, record: plan.AppliedAppPlan, token: CancelToken)
