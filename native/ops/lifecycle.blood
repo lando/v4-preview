@@ -111,8 +111,6 @@ fn AppSession.activate_locked(session: AppSession, how: Activation, engine: prov
     let applied = applied_at(how.command(), session.paths, session.desired)?
     if applied is .Some(record) { refuse_unported_changes(how.command(), record, session.desired)? }
     let before = observe_app(engine, session.desired.id, desired_root(session.desired), session.cancel)?
-    // Without a record the version check below reads the volumes themselves.
-    if applied is .Some(_) { session.refuse_unknown_data(how, engine, applied, before)? }
     // Preparing pulls and builds images, which can read a folder outside the project.
     session.recheck_approval()?
     let base = prepare_certificates(session.desired.clone(), session.paths)?
@@ -141,7 +139,9 @@ priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, h
     let facts = overlays.observe(base) catch { error => fail worker_failure(.Overlay(error)) }
     let desired = overlays.project(base, facts) catch { error => fail worker_failure(.Overlay(error)) }
     let record = plan.applied_record(desired.clone(), .Some(recorded_identity(engine)))
-    let retained: Option<plan.AppPlanBase> = if applied.is_none() { .Some(record.topology()) } else { .None }
+    let retained = provider_runtime.RetainedActivation {
+        desired: record.topology(), applied: applied.clone().map { move applied_plan => applied_plan.topology() }, selection: selection.clone(),
+    }
     let done: Result<Attempt, Failure> = .Err(.Cancelled)
     provider_runtime.with_retained_data(engine, lock, retained, session.cancel, { reads =>
         done = try {
@@ -238,7 +238,7 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
         services_removed: if whole { Option.Some([]) } else { Option.None },
         services_stayed_down: if down.is_empty() { Option.None } else { Option.Some(down) },
     }
-    let warnings = start_warnings(served, change.selection, change.serves_routes)
+    let warnings = start_warnings(served, change.serves_routes)
     for stale in outcome.stale {
         let cause = provider_failure(stale.error, "apply")
         warnings.push(Warning {
@@ -277,21 +277,10 @@ fn started_artifact(service: plan.ServicePlan, run: Option<provider_runtime.Serv
     }
 }
 
-fn start_warnings(record: plan.AppliedAppPlan, selection: Vec<str>, serves_routes: bool) -> Vec<Warning> {
+fn start_warnings(record: plan.AppliedAppPlan, serves_routes: bool) -> Vec<Warning> {
     let out = Vec.new<Warning>()
     if !record.routes.is_empty() && !serves_routes {
         out.push(routes_warning(record.id))
-    }
-    for name in record.services.keys_view() {
-        if !selection.is_empty() && !selection.contains(name) { continue }
-        if record.services.lookup(name) is .Some(service) && service.readiness is .Some(probe) && !(probe.kind is .None) {
-            out.push(Warning {
-                code: "LANDO_NATIVE_READINESS_SKIPPED",
-                message: "The readiness check of service $name was not run.",
-                remediation: "Check the service yourself, or use the complete Lando CLI.",
-                context: [("app", record.id.clone()), ("service", name.clone())],
-            })
-        }
     }
     out
 }

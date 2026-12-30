@@ -121,6 +121,7 @@ struct ContainerNetworkSettings {
 @derive(std.Json)
 struct ContainerInspect {
     Id: str = ""
+    Image: str = ""
     Name: str = ""
     State: Option<ContainerState> = .None
     Config: Option<ContainerConfig> = .None
@@ -840,16 +841,14 @@ fn wait_healthy(client: Client, plan: plan.AppPlanBase, service: plan.ServicePla
         match inspect {
             .Some(found) => match found.State {
                 .Some(state) => {
+                    if !state.Running && state.Status != "created" {
+                        fail startup_exit(client, plan, service, state.ExitCode, control)
+                    }
                     if state.Health is .Some(health) {
                         if health.Status == "healthy" { return }
                         if health.Status == "unhealthy" {
                             fail Failure.Refused { message: "Service ${service.name} reported unhealthy.".clone() }
                         }
-                        if !state.Running && state.Status != "created" {
-                            fail Failure.Refused { message: "Service ${service.name} exited before becoming healthy (exit ${state.ExitCode}).".clone() }
-                        }
-                    } else if !state.Running && state.Status != "created" {
-                        fail Failure.Refused { message: "Service ${service.name} exited during startup (exit ${state.ExitCode}).".clone() }
                     } else {
                         return
                     }
@@ -948,6 +947,12 @@ fn preflight(client: Client, plan: plan.AppPlanBase) needs { std.sys.Fs } fails 
             append_helper_mounts(mut service, root)?
         }
         let _projection = create_projection_json(plan, service, create_labels(plan, service)?)?
+        if service.readiness is .Some(probe) {
+            let _argv = probe_argv(plan, service, probe)?
+            let _timeout = duration_ns(probe.timeout_seconds)?
+            let _interval = duration_ns(probe.interval_seconds)?
+            let _grace = duration_ns(probe.start_period_seconds ?? 0.0)?
+        }
         let build_features = features_of(service)?
         let step_index = 0u64
         for step in build_features.buildSteps {
@@ -1114,6 +1119,7 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
             wait_completed(client, service, container_id, control)?
         } else {
             wait_healthy(client, plan, service, container_id, control)?
+            wait_ready(client, plan, service, container_id, control)?
         }
         report.services.push(service.name)
         applied.insert(service_name.clone(), prepared_service)

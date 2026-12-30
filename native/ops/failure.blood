@@ -24,6 +24,7 @@ pub enum Failure {
     Certificate { message: str, remediation: str },
     Routes { app: str, message: str, remediation: str },
     DatabaseVersion { refusal: DatabaseVersionRefusal },
+    MongoVersion { app: str, service: str, image: str, version: Option<str> },
     ServiceNotFound { app: str, service: str, available: Vec<str>, requested: Vec<str> = [] },
     ServiceNotRunning { service: str, state: Option<str>, exit_code: Option<i64> },
     /// The container has no helper to run the command under, so it could not be stopped.
@@ -57,6 +58,7 @@ pub fn Failure.tag(failure: Failure) -> str {
         .Certificate { .. } => "CaError",
         .Routes { .. } => "ProxyApplyError",
         .DatabaseVersion { .. } => "ServiceDataVersionError",
+        .MongoVersion { .. } => "ServiceNotReadyError",
         .ServiceNotFound { .. } => "ServiceNotFoundError",
         .ServiceNotRunning { .. } | .HelperNotMounted { .. } => "ServiceExecError",
         .Tooling { .. } => "ToolingExecError",
@@ -80,6 +82,10 @@ pub fn Failure.message(failure: Failure) -> str {
         .Routes { message, .. } | .Tooling { message, .. } => message.clone(),
         .HostApproval { refusal, .. } => refusal.message.clone(),
         .DatabaseVersion { refusal } => refusal.message.clone(),
+        .MongoVersion { service, image, version, .. } => {
+            let data = if version is .Some(fcv) { "data with MongoDB feature compatibility version $fcv" } else { "the retained data" }
+            "Service $service: MongoDB image $image refused $data (exit 62)."
+        },
         .ProviderNotInstalled { provider } => "Runtime provider $provider is not installed.",
         .ConnectUnavailable { .. } => "Failed to connect to the container runtime socket.",
         .ManagedNotInstalled { .. } => "The managed runtime bundle is not installed.",
@@ -116,6 +122,10 @@ pub fn Failure.remediation(failure: Failure) -> str {
             "From $root, run `lando destroy --provider=$recorded --keep-data --yes` before starting on $desired. To keep the existing realization, select $recorded instead.",
         .EngineUnreachable { .. } => UNREACHABLE_REMEDIATION.clone(),
         .DatabaseVersion { refusal } => refusal.remediation.clone(),
+        .MongoVersion { service, version, .. } => {
+            let original = if version is .Some(fcv) { "the previous image compatible with FCV $fcv" } else { "the previous image" }
+            "Select $original for `services.$service` and start it again. To upgrade, follow MongoDB's supported sequence one required version at a time, setting featureCompatibilityVersion at each required step."
+        },
         .HelperUnavailable { .. } => HELPER_REMEDIATION.clone(),
         .ServiceNotFound { available, .. } => if available.is_empty() {
             "Add a service to the Landofile, then retry with a defined service name."
@@ -140,6 +150,20 @@ fn list_value(items: Vec<str>) -> std.json.Value {
 pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
     let out = Vec.new<(str, std.json.Value)>()
     match failure {
+        .MongoVersion { app, service, image, version } => {
+            out.push(("app", text_value(app)))
+            out.push(("service", text_value(service)))
+            out.push(("providerId", text_value(PROVIDER_ID)))
+            out.push(("reason", text_value("not-running")))
+            out.push(("state", text_value("exited")))
+            out.push(("exitCode", std.json.Value.from_i64(62)))
+            out.push(("image", text_value(image)))
+            let finding = std.json.object()
+            finding.push("direction", text_value("incompatible"))
+            finding.push("evidence", text_value("server"))
+            if version is .Some(fcv) { finding.push("dataVersion", text_value(fcv)) }
+            out.push(("dataVersion", finding.finish()))
+        },
         .LandofileNotFound { cwd, .. } => out.push(("cwd", text_value(cwd))),
         .Landofile { file, .. } => if !file.is_empty() { out.push(("file", text_value(file))) },
         .HostApproval { refusal, .. } => out.push(("appRoot", text_value(refusal.app_root))),
@@ -294,6 +318,9 @@ fn provider_failure(error: provider_runtime.Failure, operation: str) -> Failure 
         .ImageTransfer { .. } => return .ProviderUnavailable {
             message: "Container image build failed.",
             operation: operation.clone(), remediation: APPLY_REMEDIATION.clone(),
+        },
+        .MongoVersion { app, service, image, version } => return .MongoVersion {
+            app: app.clone(), service: service.clone(), image: image.clone(), version: version.clone(),
         },
         .Unsupported { feature } => return .NotPorted { command: operation.clone(), feature: feature.clone() },
         .State { message, remediation, .. } => return .Provider {
