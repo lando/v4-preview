@@ -47,3 +47,180 @@ test "setup without confirmation refuses and dry-run does not need consent" {
     let parsed_dry = parse_args(dry)
     assert parsed_dry.dry_run && !parsed_dry.yes
 }
+
+
+test "setup plan refuses unsupported provider, platform and unported steps before mutation" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.os.Libc } {
+        let roots = state.Roots {
+            user_conf_root: "/tmp/opencode/platform/setup-plan/conf",
+            user_cache_root: "/tmp/opencode/platform/setup-plan/cache",
+            user_data_root: "/tmp/opencode/platform/setup-plan/data",
+            system_plugin_root: "/tmp/opencode/platform/setup-plan/system",
+        }
+        let paths = state.paths_for(roots.clone(), .Linux)
+        let options = SetupOptions {
+            provider: "docker",
+            skip_install_ca: true,
+            skip_proxy: true,
+            skip_shell_integration: true,
+        }
+        let provider_rejected = match plan_setup(paths.clone(), options) {
+            .Err(.Configuration { .. }) => true,
+            _ => false,
+        }
+        assert provider_rejected
+        let wsl = state.paths_for(roots.clone(), .Wsl)
+        let lando = SetupOptions {
+            provider: "lando",
+            skip_install_ca: true,
+            skip_proxy: true,
+            skip_shell_integration: true,
+        }
+        let platform_rejected = match plan_setup(wsl, lando) {
+            .Err(.Unavailable { .. }) => true,
+            _ => false,
+        }
+        assert platform_rejected
+        let partial = SetupOptions { provider: "lando" }
+        let unported_rejected = match plan_setup(paths, partial) {
+            .Err(.Unavailable { .. }) => true,
+            _ => false,
+        }
+        assert unported_rejected
+    }
+}
+
+test "managed targets keep their kind and are path-bound" {
+    let roots = state.Roots {
+        user_conf_root: "/tmp/opencode/platform/setup-target/conf",
+        user_cache_root: "/tmp/opencode/platform/setup-target/cache",
+        user_data_root: "/tmp/opencode/platform/setup-target/data",
+        system_plugin_root: "/tmp/opencode/platform/setup-target/system",
+    }
+    let paths = state.paths_for(roots, .Linux)
+    let linux = ManagedTarget.linux(paths.clone())
+    assert ManagedTarget.kind(linux.clone()) is .Linux
+    assert ManagedTarget.kind(ManagedTarget.wsl(paths.clone())) is .Wsl
+    assert ManagedTarget.kind(ManagedTarget.macos_machine(paths.clone())) is .MacOSMachine
+    assert ManagedTarget.kind(ManagedTarget.windows_machine(paths.clone())) is .WindowsMachine
+    assert ManagedTarget.kind(ManagedTarget.external(paths.clone())) is .External
+}
+
+test "runtime base and private directory proofs reject unsafe shapes and tighten modes" {
+    provide { std.sys.SystemFs, std.os.Libc } {
+        let uid = current_uid()?
+        assert uid > 0
+        let root = "/tmp/opencode/platform/setup-host-proof"
+        let _ = try std.sys.Fs.remove_tree(root.clone())
+        std.sys.Fs.make_dir_all(root.clone())?
+        let base = "$root/base"
+        std.sys.Fs.create_dir_mode(base.clone(), 448)?
+        match prove_runtime_base(base.clone(), uid) {
+            .Ok(value) => assert value == base,
+            .Err(_) => assert false,
+        }
+        match prove_runtime_base("$root/missing".clone(), uid) {
+            .Err(_) => {},
+            .Ok(_) => assert false,
+        }
+        let private = "$root/private"
+        prepare_private_dir(base.clone(), private.clone(), uid)?
+        let info = std.sys.Fs.lstat(private.clone())?
+        assert (info.mode & 511u16) == 448u16
+        let loose = "$root/loose"
+        std.sys.Fs.create_dir_mode(loose.clone(), 488)?
+        prepare_private_dir(base.clone(), loose.clone(), uid)?
+        let tightened = std.sys.Fs.lstat(loose.clone())?
+        assert (tightened.mode & 511u16) == 448u16
+        let link = "$root/private-link"
+        std.sys.Fs.symlink(base.clone(), link.clone())?
+        match prepare_private_dir(base.clone(), link, uid) {
+            .Err(.RuntimeLaunch { .. }) => {},
+            _ => assert false,
+        }
+        let _ = try std.sys.Fs.remove_tree(root)
+    }
+}
+
+test "shutdown transitions admit and quiesce only declared edges" {
+    let transitions = shutdown_transitions()
+    assert state.Transitions.step(transitions.clone(), "admit", "absent") is .Advance { to, .. } && to == "admitted"
+    assert state.Transitions.step(transitions.clone(), "admit", "stopped") is .Advance { to, .. } && to == "admitted"
+    assert state.Transitions.step(transitions.clone(), "quiesce", "admitted") is .Advance { to, .. } && to == "stopped"
+    assert state.Transitions.step(transitions.clone(), "quiesce", "stopped") is .Settled { .. }
+    assert state.Transitions.step(transitions, "quiesce", "unknown") is .Illegal { .. }
+}
+
+test "runtime receipts admit before launch and quiesce idempotently" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, state.StateHost } {
+        let root = "/tmp/opencode/platform/setup-receipts"
+        let _ = try std.sys.Fs.remove_tree(root.clone())
+        std.sys.Fs.make_dir_all("$root/data/plugin-state/@lando/provider-lando".clone())?
+        let paths = state.paths_for(state.Roots {
+            user_conf_root: "$root/conf",
+            user_cache_root: "$root/cache",
+            user_data_root: "$root/data",
+            system_plugin_root: "$root/system",
+        }, .Linux)
+        admit_runtime(paths.clone())?
+        let before = receipt_generation_before_shutdown(paths.clone())
+        assert before is .Some(_)
+        let .Some(generation) = before else { assert false; return }
+        quiesce_runtime(paths.clone(), generation.clone())?
+        quiesce_runtime(paths.clone(), generation)?
+        let bucket = state.runtime_shutdown_bucket(paths.clone())
+        let stored = state.Bucket.read(bucket)?
+        let .Some(json) = stored else { assert false; return }
+        assert json.get("state") == .Some(state.Json.Str("stopped"))
+        let _ = try std.sys.Fs.remove_tree(root)
+    }
+}
+
+test "managed service identity requires the exact owned argv" {
+    let paths = state.paths_for(state.Roots {
+        user_conf_root: "/tmp/opencode/platform/setup-argv/conf",
+        user_cache_root: "/tmp/opencode/platform/setup-argv/cache",
+        user_data_root: "/tmp/opencode/platform/setup-argv/data",
+        system_plugin_root: "/tmp/opencode/platform/setup-argv/system",
+    }, .Linux)
+    let expected = podman_argv(paths.clone())
+    assert is_managed_launch_argv(expected.clone(), paths.clone(), "/run/user/1000/lando-private")
+    assert is_managed_service_argv(expected.clone(), paths.clone())
+    let wrong_binary = expected.clone()
+    wrong_binary[0] = "/usr/bin/podman"
+    assert !is_managed_launch_argv(wrong_binary.clone(), paths.clone(), "/run/user/1000/lando-private")
+    assert !is_managed_service_argv(wrong_binary, paths.clone())
+    let wrong_root = expected.clone()
+    wrong_root[2] = "/tmp/other-storage"
+    assert !is_managed_launch_argv(wrong_root.clone(), paths.clone(), "/run/user/1000/lando-private")
+    assert !is_managed_service_argv(wrong_root, paths.clone())
+    let wrong_socket = expected.clone()
+    wrong_socket[wrong_socket.len() - 1] = "unix:///tmp/other.sock"
+    assert !is_managed_launch_argv(wrong_socket.clone(), paths.clone(), "/run/user/1000/lando-private")
+    assert !is_managed_service_argv(wrong_socket, paths.clone())
+    let scope = Vec.new<str>()
+    scope.push("/usr/bin/systemd-run")
+    scope.push("--user")
+    scope.push("--scope")
+    scope.push("--")
+    scope.push("/bin/sh")
+    scope.push("-c")
+    scope.push(SCOPE_SH_SCRIPT.clone())
+    scope.push("lando-podman-scope")
+    scope.push("/run/user/1000/lando-private")
+    for arg in expected.clone() { scope.push(arg.clone()) }
+    assert is_managed_launch_argv(scope.clone(), paths.clone(), "/run/user/1000/lando-private")
+    assert !is_managed_launch_argv(scope, paths.clone(), "/run/user/1000/other-private")
+}
+
+test "launch env comparison ignores only the host PATH suffix" {
+    let map = Map.new<str, str>()
+    map.insert("CONTAINERS_CONF", "/runtime/config/containers.conf")
+    map.insert("PATH", "/runtime/bin:/usr/bin:/bin")
+    let expected = Vec.new<(str, str)>()
+    expected.push(("CONTAINERS_CONF", "/runtime/config/containers.conf"))
+    expected.push(("PATH", "/runtime/bin:/opt/other/bin"))
+    assert same_launch_env(map.clone(), expected)
+    map.insert("EXTRA", "1")
+    assert !same_launch_env(map, expected)
+}

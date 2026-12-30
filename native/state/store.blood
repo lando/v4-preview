@@ -48,7 +48,7 @@ pub struct Envelope {
     pub data: Json
 }
 
-pub fn encode_envelope(version: u64, data: Json, written_by: str) -> str {
+priv fn encode_envelope(version: u64, data: Json, written_by: str) -> str {
     let bytes = encode_envelope_bytes(version, data, written_by, .Json)
     match try std.bytes.to_str(bytes.view_of()) { .Ok(text) => text, .Err(_) => "" }
 }
@@ -113,7 +113,7 @@ fn write_atomic_bytes(path: str, content: Vec<u8>, mode: Option<u32>) -> Result<
     }
 }
 
-fn write_atomic(path: str, content: str, mode: Option<u32>) -> Result<(), StoreError> needs { std.sys.Fs } {
+priv fn write_atomic(path: str, content: str, mode: Option<u32>) -> Result<(), StoreError> needs { std.sys.Fs } {
     write_atomic_bytes(path, std.bytes.of_str(content), mode)
 }
 
