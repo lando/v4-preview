@@ -22,20 +22,18 @@ fn io_error(operation: str, path: str, message: str) -> GlobalError {
 }
 
 /// Publish `content` whole, and leave a file that already has it alone.
-fn write_text_file(path: str, content: str) -> std.Result<(), GlobalError> needs { std.sys.Fs, state.StateHost } {
+fn write_text_file(path: str, content: str) -> std.Result<(), GlobalError> needs { std.sys.Fs } {
     let failed = io_error("write", path, "Unable to write ${path}.")
     let current: Option<str> = try std.sys.Fs.read_text(path)
     if current == .Some(content.clone()) { return .Ok(()) }
-    let cut = std.text.rfind(path, "/") ?? return .Err(failed)
-    let dir = match state.own_dir(path[0..cut].clone()) { .Ok(value) => value, .Err(_) => return .Err(failed) }
-    match state.publish_file(dir, path[cut + 1..].clone(), std.bytes.of_str(content), .None) {
+    match state.write_atomic_bytes(path, std.bytes.of_str(content), .None) {
         .Ok(_) => .Ok(()),
         .Err(_) => .Err(failed),
     }
 }
 
 fn ensure_directory(path: str) -> std.Result<(), GlobalError> needs { std.sys.Fs } {
-    match try std.sys.Fs.make_dir_all(path.clone()) {
+    match try state.make_dirs(path) {
         .Ok(_) => .Ok(()),
         .Err(_) => .Err(io_error("mkdir", path.clone(), "Unable to create the global app directory at ${path}.")),
     }

@@ -134,7 +134,7 @@ fn realpath_parent(path: str) -> Result<str, LockError> needs { std.sys.Fs } {
     let .Ok(parent) = try std.path.parent(path.clone()) else {
         return .Err(LockError.Io { path: path.clone(), message: "Lock path has no parent directory." })
     }
-    let made = try std.sys.Fs.make_dir_all(parent.clone())
+    let made = try make_dirs(parent)
     if made is .Err { return .Err(LockError.Io { path: path.clone(), message: "Could not create the lock directory." }) }
     match try std.sys.Fs.resolve(parent.clone()) {
         .Ok(resolved) => {

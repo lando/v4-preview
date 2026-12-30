@@ -33,7 +33,7 @@ fn publish_private_copy(path: str, content: [u8], mode: i64) -> str needs { std.
     if slash < 0 { fail Failure.Io { operation: "private.path", path: path.clone() } }
     let slash = slash.to_u64()
     let parent = path[0..slash].clone()
-    std.sys.Fs.make_dir_all(parent) ?? fail Failure.Io { operation: "private.mkdir", path: path.clone() }
+    state.make_dirs(parent) ?? fail Failure.Io { operation: "private.mkdir", path: path.clone() }
     if std.sys.Fs.exists(path) ?? false {
         std.sys.Fs.remove(path) ?? fail Failure.Io { operation: "private.remove", path: path.clone() }
     }
