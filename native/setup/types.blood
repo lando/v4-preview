@@ -173,9 +173,6 @@ pub struct SetupPlan {
     pub skipped: Vec<str>
     pub changes: Vec<str>
     priv paths: state.Paths
-    priv skip_shell: bool
-    priv skip_proxy: bool
-    priv skip_ca: bool
 }
 
 pub fn SetupPlan.paths(plan: SetupPlan) -> state.Paths { plan.paths.clone() }
