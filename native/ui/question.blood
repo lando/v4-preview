@@ -1,0 +1,67 @@
+namespace ui
+
+pub struct Choice { pub value: str, pub label: str }
+
+pub enum QuestionKind { Text, Confirm, Select(Vec<Choice>) }
+
+pub struct Question {
+    pub message: str,
+    pub kind: QuestionKind,
+    pub default_value: Option<str> = .None,
+}
+
+pub enum QuestionAnswer { Value(str), Invalid(str), End, Interrupted, Unreadable }
+
+pub fn Question.read(q: Question, input: () -> i32) -> QuestionAnswer needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let title = preview_text(q.message)
+    let display = match q.kind {
+        .Text => if q.default_value is .Some(value) { "$title (default: ${preview_text(value)}): " } else { "$title: " },
+        .Confirm => {
+            let hint = match q.default_value {
+                .Some("true") => "Y/n",
+                .Some("false") => "y/N",
+                _ => "y/n",
+            }
+            "$title ($hint): "
+        },
+        .Select(choices) => {
+            let lines = "$title\n"
+            for i in 0..choices.len() { lines.push("  ${i + 1}) ${preview_text(choices[i].label)}\n") }
+            lines.push("(value or index): ")
+            lines
+        },
+    }
+    std.sys.Stdio.write_err_bytes(display)?
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() < 65536 {
+        match input() {
+            -3 => return .Interrupted,
+            -1 => { if bytes.len() == 0 { return .End }; break },
+            10 => break,
+            byte => {
+                if byte < 0 || byte > 255 { return .Unreadable }
+                bytes.push_byte(byte.to_u8())
+            },
+        }
+    }
+    let raw = (std.text.from_utf8_slice(bytes.view_of()) ?? "").trim()
+    let value = if raw.is_empty() { q.default_value.clone() ?? "" } else { raw.clone() }
+    match q.kind {
+        .Text => .Value(value),
+        .Confirm => match std.text.ascii_lower_str(value) {
+            "y" | "yes" | "true" | "1" => .Value("true"),
+            "n" | "no" | "false" | "0" => .Value("false"),
+            _ => .Invalid("answer yes or no"),
+        },
+        .Select(choices) => {
+            for choice in choices {
+                if choice.value == value { return .Value(choice.value.clone()) }
+            }
+            let parsed: Option<u64> = try std.num.parse_u64(value)
+            if parsed is .Some(index) && index > 0 && index <= choices.len() {
+                return .Value(choices[index - 1].value.clone())
+            }
+            .Invalid("select one of the listed choices")
+        },
+    }
+}

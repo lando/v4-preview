@@ -2,6 +2,8 @@ namespace lando
 
 struct InitPublished {
     name: str, directory: str, answers: std.json.Value, rendered: RenderedInit, skipped: Vec<str>, id: str,
+    skills: Option<SkillInstall> = .None,
+    reviewed: bool = false,
 }
 
 @derive(std.Json)
@@ -15,9 +17,19 @@ fn render_init_output(inv: Invocation, p: InitPublished, elapsed: u64) -> u8 nee
     if inv.format == "text" {
         let count = rendered.files.len()
         let files = if count == 1 { "file" } else { "files" }
-        std.sys.Stdio.eprintln("▼ Initialize ${p.name} (1 step)\n[render] start: Render recipe files ($count)\n[render] ✓ complete: Rendered $count $files (${elapsed}ms)\n▶ Initialized ${p.name} (1 ✓ · 0 ✗) (${elapsed}ms)")
-        let out = "Created ${p.name} at ${p.directory}\n"
+        let steps: u64 = if p.skills.is_some() { 2 } else { 1 }
+        let noun = if steps == 1 { "step" } else { "steps" }
+        let progress = "▼ Initialize ${p.name} ($steps $noun)\n[render] start: Render recipe files ($count)\n[render] ✓ complete: Rendered $count $files (${elapsed}ms)\n"
+        let out = if p.reviewed { "Next\n  In this directory:\n  ${p.directory}\n  Inspect the generated configuration:\n  lando app:config\n" }
+            else { "Created ${p.name} at ${p.directory}\n" }
         for note in rendered.messages { out.push("$note\n") }
+        let total = elapsed
+        if p.skills is .Some(skills) {
+            total += skills.elapsed
+            progress.push("[agentskills] start: Install agent skills\n[agentskills] ✓ complete: Installed agent skills (${skills.elapsed}ms)\n")
+            out.push("${skills.text()}\n")
+        }
+        std.sys.Stdio.eprintln("${progress}▶ Initialized ${p.name} ($steps ✓ · 0 ✗) (${total}ms)")
         return if (try std.sys.Stdio.write_out(out)).is_ok() { 0 } else { 1 }
     }
     let outputs: Vec<InitPreviewFile> = []
@@ -41,7 +53,8 @@ fn render_init_output(inv: Invocation, p: InitPublished, elapsed: u64) -> u8 nee
     let preview = "{\"landofile\":${std.json.encode(rendered.landofile)},\"outputs\":${std.json.encode(outputs)},\"messages\":$notes,\"conflicts\":[],\"skippedScaffold\":$skipped}"
     let receipt = "{\"id\":\"${p.id}\",\"written\":${std.json.encode(written)},\"removed\":[],\"backups\":[],\"created\":${std.json.encode(created)}}"
     let .Ok(answers) = try ui.redactor([]).value(p.answers) else { return 1 }
-    let result = "{\"appName\":${std.json.encode(p.name)},\"directory\":${std.json.encode(p.directory)},\"answers\":${answers.encode()},\"messages\":$notes,\"skippedScaffold\":$skipped,\"preview\":$preview,\"receipt\":$receipt}"
+    let skills = if p.skills is .Some(installed) { ",\"agentSkills\":${std.json.encode(installed.result())}" } else { "" }
+    let result = "{\"appName\":${std.json.encode(p.name)},\"directory\":${std.json.encode(p.directory)},\"answers\":${answers.encode()},\"messages\":$notes,\"skippedScaffold\":$skipped,\"preview\":$preview,\"receipt\":$receipt$skills}"
     let keys = ["appName", "directory", "answers", "messages", "skippedScaffold", "preview", "receipt", "agentSkills"].to_vec()
     let response = if inv.fields.any({ field => !keys.contains(field.split(".")[0]) }) {
         command_projection_error("apps:init", inv, keys, "unknown_key")
