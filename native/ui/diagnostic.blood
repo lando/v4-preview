@@ -98,13 +98,14 @@ priv fn report_leading(text: str, columns: u64) -> str {
             rows.push(row.clone())
             continue
         }
-        let first = task_segments(row, columns, row.len() + 1) ?? [row.clone()]
         let width = std.num.min(std.num.max(row.len() - std.text.trim_start(row).len() + 4, 6u64), columns / 2)
         let hang = std.text.repeat(" ", width)
-        let front = first.get_cloned(0) ?? ""
-        rows.push(front.clone())
-        for part in task_segments(std.text.trim_start(row[front.len()..row.len()]), columns - width, row.len() + 1) ?? [] {
-            rows.push("$hang$part")
+        let start = field_value_cut(row, 0, columns)
+        rows.push(row[0..start].clone())
+        while start < row.len() {
+            let end = field_value_cut(row, start, columns - width)
+            rows.push("$hang${row[start..end]}")
+            start = end
         }
     }
     std.text.join(rows, "\n")
