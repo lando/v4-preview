@@ -1,0 +1,106 @@
+namespace config
+
+priv fn union_branch(doc: Document, id: u64, rows: Vec<str>, row: Vec<str>) -> u64 {
+    let fallback = schema_id(row[1])
+    let kind = doc.nodes[id].kind
+    for i in 1..row.len() {
+        let candidate = schema_id(row[i])
+        let report = Diagnostics {}
+        visit_shape(doc, id, rows, candidate, "", mut report)
+        if !report.inconclusive && report.issues.is_empty() { return candidate }
+        let tag = rows[candidate].split(" ")[0]
+        let relevant = match kind {
+            .String => tag == "String" || tag == "Literal",
+            .Number => tag == "Number",
+            .Object => tag == "Object",
+            .Array => tag == "Array",
+            .Bool => tag == "Boolean" || tag == "Constant",
+            .Null => tag == "Null",
+        }
+        if relevant { fallback = candidate }
+    }
+    fallback
+}
+
+priv fn object_named(row: Vec<str>, key: str) -> Option<u64> {
+    let i = 1u64
+    while i + 2 < row.len() {
+        if (row[i] == "req" || row[i] == "opt") && row[i+1] == key { return .Some(schema_id(row[i+2])) }
+        i += 3
+    }
+    .None
+}
+
+priv fn object_rest(row: Vec<str>, key: str) -> Option<u64> {
+    let i = 1u64
+    while i + 2 < row.len() {
+        if row[i] == "dict" { return .Some(schema_id(row[i+2])) }
+        if row[i] == "ext" && key.starts_with(row[i+1]) { return .Some(schema_id(row[i+2])) }
+        i += 3
+    }
+    .None
+}
+
+priv fn order_at(mut doc: Document, id: u64, rows: Vec<str>, index: u64) -> u64 {
+    let row = rows[index].split(" ")
+    if row[0] == "Union" { return order_at(mut doc, id, rows, union_branch(doc, id, rows, row)) }
+    if row[0] == "Array" {
+        if doc.nodes[id].kind != .Array { return id }
+        let children = doc.nodes[id].children.clone()
+        let changed = false
+        let item = schema_id(row[1])
+        for i in 0..children.len() {
+            let next = order_at(mut doc, children[i], rows, item)
+            if next != children[i] {
+                children[i] = next
+                changed = true
+            }
+        }
+        if !changed { return id }
+        let node = doc.nodes[id].clone()
+        node.children = children
+        return doc.add(move node)
+    }
+    if row[0] != "Object" || doc.nodes[id].kind != .Object { return id }
+    let keys = doc.nodes[id].keys.clone()
+    let children = doc.nodes[id].children.clone()
+    let out_keys: Vec<str> = []
+    let out_children: Vec<u64> = []
+    let used = Vec.filled(keys.len(), false)
+    let i = 1u64
+    while i + 2 < row.len() {
+        if row[i] == "req" || row[i] == "opt" {
+            let name = row[i+1]
+            let at = keys.index_of(name) ?? keys.len()
+            if at < keys.len() {
+                used[at] = true
+                out_keys.push(name.clone())
+                out_children.push(order_at(mut doc, children[at], rows, schema_id(row[i+2])))
+            }
+        }
+        i += 3
+    }
+    for j in 0..keys.len() {
+        if used[j] { continue }
+        let child_row = object_rest(row, keys[j]) ?? object_named(row, keys[j]) ?? index
+        out_keys.push(keys[j].clone())
+        out_children.push(order_at(mut doc, children[j], rows, child_row))
+    }
+    let same = out_keys.len() == keys.len()
+    if same {
+        for j in 0..keys.len() {
+            if out_keys[j] != keys[j] || out_children[j] != children[j] { same = false; break }
+        }
+    }
+    if same { return id }
+    let node = doc.nodes[id].clone()
+    node.keys = out_keys
+    node.children = out_children
+    doc.add(move node)
+}
+
+// Reorder mappings to the generated Object member order from landofile_shape().
+pub fn order_fields(mut doc: Document, root: u64) -> u64 {
+    let rows = landofile_shape().lines()
+    order_at(mut doc, root, rows, rows.len() - 1)
+}

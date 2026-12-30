@@ -1,0 +1,123 @@
+namespace landofile
+
+pub struct Document {
+    pub value: std.json.Value,
+    pub root: str = "",
+    pub file: str = "",
+    pub origins: Origins = Origins {},
+    pub pending: Vec<Site> = [],
+    pub sources: Vec<AuthoredSource> = [],
+    pub dependencies: Vec<Dependency> = [],
+}
+
+priv fn layer_stem(layer: str) -> str {
+    if layer == "canonical" { ".lando" } else { ".lando.$layer" }
+}
+
+priv fn layer_names() -> Vec<str> {
+    ["base", "dist", "upstream", "canonical", "local", "user"]
+}
+
+pub fn Document.json(doc: Document) -> str { doc.value.encode() }
+
+priv fn present(entries: Vec<std.sys.DirEntry>, name: str) -> bool {
+    for entry in entries { if entry.name == name { return true } }
+    false
+}
+
+pub fn discover(start: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = start.clone()
+    loop (n: u64 = 0) {
+        let entries = std.sys.Fs.list(dir)?
+        for layer in layer_names() {
+            let stem = layer_stem(layer)
+            if present(entries, "$stem.yml") || present(entries, "$stem.ts") { return .Some(dir.clone()) }
+        }
+        if present(entries, ".lando.stop") { return .None }
+        let .Ok(parent) = try std.path.parent(dir) else { return .None }
+        if parent == dir || n == 64 { return .None }
+        dir = parent
+        continue(n + 1)
+    }
+}
+
+pub fn load_directory(root: str) -> Document needs { std.sys.Fs, std.sys.Env } fails { Error, std.sys.IoError } {
+    let entries = std.sys.Fs.list(root)?
+    let files: Vec<str> = []
+    let layers: Vec<str> = []
+    let contents: Vec<str> = []
+    for layer in layer_names() {
+        let stem = layer_stem(layer)
+        let yaml = "$stem.yml"
+        let ts = "$stem.ts"
+        let yaml_found = present(entries, yaml)
+        let ts_found = present(entries, ts)
+        let path = "$root/$yaml"
+        if ts_found && yaml_found {
+            fail Error.validation(path, "", "Both $path and $root/$ts are present for the $layer Landofile layer.",
+                "Remove either $path or $root/$ts; each layer accepts exactly one form.")
+        }
+        if ts_found { fail Error.typescript("$root/$ts") }
+        if !yaml_found { continue }
+        files.push(path.clone())
+        layers.push(layer.clone())
+        let text = try { std.sys.Fs.read_text(path)? } catch {
+            std.Malformed { .. } => fail Error.syntax(path, "Invalid encoding.", "Use UTF-8."),
+            _ => ?,
+        }
+        contents.push(text)
+    }
+    if files.is_empty() {
+        fail Error.syntax(root, "No eligible Landofile layer found at $root.", "Specify a directory containing a Landofile.")
+    }
+    let parts = root.split("/")
+    let name = if parts.is_empty() { root.clone() } else { parts[parts.len() - 1].clone() }
+    let loaded = compile_contents(files, layers, contents, name)?
+    loaded.root = root.clone()
+    loaded
+}
+
+pub fn load_from(start: str) -> Document needs { std.sys.Fs, std.sys.Env } fails { Error, std.sys.IoError } {
+    let .Some(root) = discover(start)? else {
+        fail Error.syntax(start, "Could not find a Landofile from $start.", "Run this command from an app directory.")
+    }
+    load_directory(root)?
+}
+
+pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env } {
+    match input {
+        .OnDisk { root } => {
+            try {
+                let doc = load_directory(root)?
+                let sources = doc.sources.clone()
+                match LoadScoped.from_document(doc) {
+                    .Ready(scoped) => LoadReport { authored_sources: sources, outcome: .Ready(scoped) },
+                    .Blocked { gaps } => LoadReport { outcome: .Blocked { gaps } },
+                    .Invalid { issues } => LoadReport { issues: issues.clone(), outcome: .Invalid { issues } },
+                }
+            } catch {
+                Error { tag, message, remediation, path, file, layer, line, column, expression } => {
+                    let issue = Issue.from_error(Error { tag, message, remediation, path, file, layer, line, column, expression })
+                    LoadReport { issues: [issue.clone()], outcome: .Invalid { issues: [issue] } }
+                },
+                std.sys.IoError { .. } => LoadReport {
+                    outcome: .Blocked { gaps: [.Unreadable { path: root.clone(), kind: .Io }] },
+                },
+            }
+        },
+        .Replacement { file, .. } => LoadReport {
+            outcome: .Blocked { gaps: [.Unsupported {
+                construct: "replacement",
+                site: [],
+                origin: Origin { source_id: file.clone(), layer: .Canonical, file: file.clone() },
+            }] },
+        },
+        .Candidate { .. } => LoadReport {
+            outcome: .Blocked { gaps: [.Unsupported {
+                construct: "candidate",
+                site: [],
+                origin: Origin { source_id: "", layer: .Canonical, file: "" },
+            }] },
+        },
+    }
+}

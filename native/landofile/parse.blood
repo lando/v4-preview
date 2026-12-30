@@ -1,0 +1,323 @@
+namespace landofile
+
+priv struct Parser {
+    cur: Cursor,
+    tok: Token,
+}
+
+priv fn Parser.fail(p: Parser, message: str) -> Error {
+    Error.syntax("", message, "Fix the {{ }} expression, or write {{{{ to keep {{ as text.")
+}
+
+priv fn Parser.advance(mut p: Parser) fails { Error } {
+    p.tok = p.cur.next_token()?
+}
+
+priv fn Parser.eat(mut p: Parser, text: str) -> bool fails { Error } {
+    if p.tok.kind == .Symbol && p.tok.text == text {
+        p.advance()?
+        return true
+    }
+    false
+}
+
+priv fn Parser.expect(mut p: Parser, text: str) fails { Error } {
+    if !p.eat(text)? { fail p.fail("Expected \"$text\".") }
+}
+
+priv fn Parser.expect_ident(mut p: Parser, message: str) -> str fails { Error } {
+    if p.tok.kind != .Ident { fail p.fail(message) }
+    let name = p.tok.text.clone()
+    p.advance()?
+    name
+}
+
+priv fn namespace_name(name: str) -> bool {
+    name == "path" || name == "fs" || name == "url" || name == "semver"
+}
+
+priv fn Parser.parse_args(mut p: Parser) -> Vec<Expr> fails { Error } {
+    let args: Vec<Expr> = []
+    if p.eat(")")? { return args }
+    loop {
+        args.push(p.parse_ternary()?)
+        if p.eat(")")? { break }
+        p.expect(",")?
+        if p.eat(")")? { break }
+    }
+    args
+}
+
+priv fn Parser.parse_object_key(mut p: Parser) -> str fails { Error } {
+    if p.tok.kind == .Ident || p.tok.kind == .String {
+        let key = p.tok.text.clone()
+        p.advance()?
+        return key
+    }
+    fail p.fail("Expected object literal key.")
+}
+
+priv fn Parser.parse_primary(mut p: Parser) -> Expr fails { Error } {
+    if p.tok.kind == .Ident {
+        let name = p.tok.text.clone()
+        p.advance()?
+        if name == "true" { return literal_bool(true) }
+        if name == "false" { return literal_bool(false) }
+        if name == "null" { return literal_null() }
+        return path_expr(name)
+    }
+    if p.tok.kind == .Number {
+        let text = p.tok.text.clone()
+        p.advance()?
+        return literal_number(text)
+    }
+    if p.tok.kind == .String {
+        let text = p.tok.text.clone()
+        p.advance()?
+        return literal_str(text)
+    }
+    if p.eat("[")? {
+        let items: Vec<Expr> = []
+        if p.eat("]")? { return call_expr("__array", move items) }
+        loop {
+            items.push(p.parse_ternary()?)
+            if p.eat("]")? { break }
+            p.expect(",")?
+            if p.eat("]")? { break }
+        }
+        return call_expr("__array", move items)
+    }
+    if p.eat("{")? {
+        let entries: Vec<Expr> = []
+        if p.eat("}")? { return call_expr("__object", move entries) }
+        loop {
+            let key = p.parse_object_key()?
+            p.expect(":")?
+            entries.push(literal_str(key))
+            entries.push(p.parse_ternary()?)
+            if p.eat("}")? { break }
+            p.expect(",")?
+            if p.eat("}")? { break }
+        }
+        return call_expr("__object", move entries)
+    }
+    if p.eat("(")? {
+        let inner = p.parse_ternary()?
+        p.expect(")")?
+        return inner
+    }
+    fail p.fail("Expected expression.")
+}
+
+priv fn with_seg(head: str, segs: Vec<Seg>, move seg: Seg) -> Expr {
+    let next: Vec<Seg> = []
+    for s in segs { next.push(s.clone()) }
+    next.push(move seg)
+    .Path { head: head.clone(), segs: next }
+}
+
+priv fn Parser.append_member(expr: Expr, member: str) -> Expr {
+    if expr is .Path { head, segs } {
+        return with_seg(head, segs, .Prop(member.clone()))
+    }
+    call_expr("get", [expr.clone(), literal_str(member)])
+}
+
+priv fn Parser.append_index(mut p: Parser, expr: Expr) -> Expr fails { Error } {
+    let key = p.parse_ternary()?
+    p.expect("]")?
+    if expr is .Path { head, segs } {
+        if key is .Literal(v) {
+            if v is .Str(s) { return with_seg(head, segs, .Key(s.clone())) }
+            if v.as_i64() is .Some(n) { return with_seg(head, segs, .Index(n)) }
+        }
+        return with_seg(head, segs, .Dyn(std.Box.new(key)))
+    }
+    call_expr("get", [expr.clone(), key])
+}
+
+priv fn Parser.parse_postfix(mut p: Parser) -> Expr fails { Error } {
+    let expr = p.parse_primary()?
+    loop {
+        if p.eat(".")? {
+            let member = p.expect_ident("Expected property name after '.'.")?
+            if expr is .Path { head, segs } {
+                if segs.is_empty() && namespace_name(head) {
+                    expr = path_expr("$head.$member")
+                    continue
+                }
+            }
+            expr = Parser.append_member(expr, member)
+            continue
+        }
+        if p.eat("[")? {
+            expr = p.append_index(expr)?
+            continue
+        }
+        if p.eat("(")? {
+            let args = p.parse_args()?
+            let callee = if expr is .Path { head, segs } {
+                if segs.is_empty() { head.clone() } else { fail p.fail("Only named helpers can be called.") }
+            } else { fail p.fail("Only named helpers can be called.") }
+            expr = call_expr(callee, move args)
+            continue
+        }
+        break
+    }
+    expr
+}
+
+priv fn Parser.parse_pipe_call(mut p: Parser, input: Expr) -> Expr fails { Error } {
+    if p.tok.kind != .Ident { fail p.fail("Expected filter or helper name after '|'.") }
+    let parts = p.tok.text.clone()
+    p.advance()?
+    while p.eat(".")? {
+        let next = p.expect_ident("Expected namespaced helper name after '.'.")?
+        parts.push(".$next")
+    }
+    let extra = if p.eat("(")? { p.parse_args()? } else { [] }
+    let args: Vec<Expr> = [input.clone()]
+    for a in move extra { args.push(a) }
+    call_expr(parts, move args)
+}
+
+priv fn Parser.parse_pipe(mut p: Parser) -> Expr fails { Error } {
+    let expr = p.parse_postfix()?
+    while p.eat("|")? { expr = p.parse_pipe_call(expr)? }
+    expr
+}
+
+priv fn Parser.parse_unary(mut p: Parser) -> Expr fails { Error } {
+    if p.eat("!")? { return call_expr("not", [p.parse_unary()?]) }
+    p.parse_pipe()?
+}
+
+priv fn Parser.parse_relational(mut p: Parser) -> Expr fails { Error } {
+    let expr = p.parse_unary()?
+    loop {
+        let callee = if p.tok.kind == .Symbol {
+            match p.tok.text {
+                "<" => "lt",
+                ">" => "gt",
+                "<=" => "le",
+                ">=" => "ge",
+                _ => "",
+            }
+        } else { "" }
+        if callee.is_empty() { break }
+        p.advance()?
+        expr = call_expr(callee, [expr, p.parse_unary()?])
+    }
+    expr
+}
+
+priv fn Parser.parse_equality(mut p: Parser) -> Expr fails { Error } {
+    let expr = p.parse_relational()?
+    loop {
+        let callee = if p.tok.kind == .Symbol {
+            if p.tok.text == "==" { "eq" } else if p.tok.text == "!=" { "ne" } else { "" }
+        } else { "" }
+        if callee.is_empty() { break }
+        p.advance()?
+        expr = call_expr(callee, [expr, p.parse_relational()?])
+    }
+    expr
+}
+
+priv fn Parser.parse_and(mut p: Parser) -> Expr fails { Error } {
+    let expr = p.parse_equality()?
+    while p.eat("&&")? { expr = call_expr("and", [expr, p.parse_equality()?]) }
+    expr
+}
+
+priv fn Parser.parse_or(mut p: Parser) -> Expr fails { Error } {
+    let expr = p.parse_and()?
+    while p.eat("||")? { expr = call_expr("or", [expr, p.parse_and()?]) }
+    expr
+}
+
+priv fn Parser.parse_ternary(mut p: Parser) -> Expr fails { Error } {
+    let pred = p.parse_or()?
+    if !p.eat("?")? { return pred }
+    let yes = p.parse_ternary()?
+    p.expect(":")?
+    let no = p.parse_ternary()?
+    .Cond { pred: std.Box.new(pred), yes: std.Box.new(yes), no: std.Box.new(no) }
+}
+
+pub fn parse_expr(source: str) -> Expr fails { Error } {
+    let p = Parser { cur: Cursor { source: source.clone() }, tok: Token { kind: .Eof } }
+    p.advance()?
+    let expr = p.parse_ternary()?
+    if p.tok.kind != .Eof { fail p.fail("Unexpected token after expression.") }
+    expr
+}
+
+priv fn scan_code(source: str, start: u64) -> u64 fails { Error } {
+    let depth = 0u64
+    let i = start
+    let quote = 0u8
+    while i < source.len() {
+        let b = source.byte(i)
+        if quote != 0 {
+            if b == '\\' && i + 1 < source.len() { i += 2; continue }
+            if b == quote { quote = 0 }
+            i += 1
+            continue
+        }
+        if b == '"' || b == '\'' { quote = b; i += 1; continue }
+        if b == '{' { depth += 1; i += 1; continue }
+        if b == '}' {
+            if depth == 0 && i + 1 < source.len() && source.byte(i + 1) == '}' { return i }
+            if depth > 0 { depth -= 1 }
+            i += 1
+            continue
+        }
+        i += 1
+    }
+    fail Error.syntax("", "Unterminated {{ }} expression.",
+        "Close the {{ }} expression, or write {{{{ to keep {{ as text.")
+}
+
+pub fn parse_template(text: str) -> Template fails { Error } {
+    let pieces: Vec<Piece> = []
+    let i = 0u64
+    let whole = text.starts_with("{{") && text.ends_with("}}") && !text.starts_with("{{{{")
+    while i < text.len() {
+        if text.matches_at(i, "{{{{") {
+            pieces.push(.Text("{{"))
+            i += 4
+            continue
+        }
+        if text.matches_at(i, "$$$$") {
+            pieces.push(.Text("$"))
+            i += 2
+            continue
+        }
+        if text.matches_at(i, "{{") {
+            let end = scan_code(text, i + 2)?
+            let code = text[i+2..end].trim().clone()
+            pieces.push(.Code(parse_expr(code)?))
+            i = end + 2
+            continue
+        }
+        if text.matches_at(i, "$${") {
+            pieces.push(.Text("$${"))
+            i += 3
+            continue
+        }
+        let start = i
+        i += 1
+        while i < text.len() {
+            if text.matches_at(i, "{{") || text.matches_at(i, "$${") || text.matches_at(i, "$$$$") { break }
+            i += 1
+        }
+        pieces.push(.Text(text[start..i].clone()))
+    }
+    if whole && pieces.len() == 1 {
+        if pieces[0] is .Code(_) { return Template { whole: true, pieces } }
+    }
+    Template { whole: false, pieces }
+}
+
+pub fn has_opener(text: str) -> bool { text.contains("{{") || text.contains("$${") }
