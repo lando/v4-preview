@@ -175,6 +175,10 @@ class FakeEngine:
                 self.send(c, 200, json.dumps({"Id": "img-1", "Config": {"Entrypoint": None, "User": ""}}))
             return
         if route in ("/v6.0.0/libpod/images/pull", "/v6.0.0/build") and method == "POST":
+            if self.scenario == "build-cancel":
+                self.start_entered.set()
+                self.release_start.wait(10)
+                return
             status = 502 if self.scenario.endswith("-http") else 200
             self.send(c, status, json.dumps({"error": DAEMON_PAYLOAD}))
             return
@@ -337,14 +341,15 @@ class FakeEngine:
         self.dir.cleanup()
 
 
-def run_apply(probe, plan, engine, helper=None, stdin_file=None):
+def run_apply(probe, plan, engine, helper=None, stdin_file=None, *, review=False):
     with tempfile.NamedTemporaryFile("w", suffix=".json", dir=engine.dir.name, delete=False) as f:
         json.dump(plan, f)
         plan_path = f.name
     args = [str(probe), plan_path, engine.path, "apply"]
     if helper:
         args += [f"--helper-bin={helper}"]
-    return subprocess.run(args, capture_output=True, text=True, timeout=30)
+    env = {**os.environ, "LANDO_PROVIDER_DEV_REVIEW_BUILD_SECRETS": "1" if review else "0"}
+    return subprocess.run(args, capture_output=True, text=True, timeout=30, env=env)
 
 
 def run_exec(probe, plan, engine, argv, stdin_text=None, stdin_file=None):
@@ -427,6 +432,85 @@ def main():
                           f"rc={res.returncode}")
                 finally:
                     engine.close()
+
+    # Exercise actual trust admission and verify refusal happens before the engine sees a build.
+    for alias in ("direct", "symlink", "hardlink", "ignored"):
+        with tempfile.TemporaryDirectory(dir="/tmp") as root:
+            plan = load_plan(root)
+            project = Path(plan["root"])
+            context = project / "context"
+            context.mkdir()
+            (context / "Dockerfile").write_text("FROM scratch\nCOPY . /\n")
+            source = (context if alias in ("direct", "ignored") else project) / "fixture.txt"
+            source.write_bytes(b"synthetic-build-secret")
+            if alias == "symlink":
+                (context / "fixture.txt").symlink_to(source)
+            if alias == "hardlink":
+                (context / "fixture.txt").hardlink_to(source)
+            if alias == "ignored":
+                (context / ".dockerignore").write_text("fixture.txt\n")
+            (project / ".lando.yml").write_text(
+                "name: app\n"
+                "services: {web: {type: lando, build: {context: ./context, secrets: [fixture]}}}\n"
+                f"secrets: {{fixture: {{file: ./{source.relative_to(project)}}}}}\n"
+            )
+            service = plan["services"]["web"]
+            service["artifact"] = {"kind": "build", "context": str(context), "spec": "Dockerfile"}
+            service["buildSecrets"] = [{
+                "name": "fixture", "id": "fixture", "uid": 0, "gid": 0, "mode": 384,
+                "source": {"kind": "file", "path": str(source), "relativeTo": "app"},
+            }]
+            engine = FakeEngine(plan, "build-frame")
+            try:
+                if alias == "direct":
+                    missing = run_apply(probe, plan, engine)
+                    check("a decoded plan cannot authorize a build secret",
+                          missing.returncode == 1 and
+                          not any(method == "POST" for method, _, _ in engine.requests) and
+                          "fixture" in missing.stderr and "reviewed access" in missing.stderr)
+                res = run_apply(probe, plan, engine, review=True)
+                builds = [(path, body) for method, path, body in engine.requests
+                          if method == "POST" and path.startswith("/v6.0.0/build?")]
+                if alias == "ignored":
+                    check("ignored source is delivered only as a Podman build secret",
+                          res.returncode == 1 and len(builds) == 1 and
+                          "secrets=" in builds[0][0] and "nocache=true" in builds[0][0] and
+                          b".lando-secret-" in builds[0][1] and
+                          builds[0][1].count(b"synthetic-build-secret") == 1 and
+                          "synthetic-build-secret" not in res.stdout + res.stderr,
+                          res.stderr.strip())
+                else:
+                    check(f"refuse build secret context {alias} before upload",
+                          res.returncode == 1 and not builds and
+                          "fixture.txt" in res.stderr and ".dockerignore" in res.stderr,
+                          res.stderr.strip())
+            finally:
+                engine.close()
+
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        plan = load_plan(root)
+        project = Path(plan["root"])
+        plan["services"]["web"]["artifact"] = {
+            "kind": "build", "context": str(project), "specInline": "FROM scratch\n",
+        }
+        engine = FakeEngine(plan, "build-cancel")
+        plan_file = Path(engine.dir.name) / "build-cancel.plan"
+        plan_file.write_text(json.dumps(plan))
+        with subprocess.Popen([str(probe), str(plan_file), engine.path, "apply"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+            try:
+                entered = engine.start_entered.wait(5)
+                child.terminate()
+                _, stderr = child.communicate(timeout=5)
+                check("cancelling an image build does not mutate containers",
+                      entered and child.returncode == 130 and
+                      not any("/containers/" in path and method != "GET"
+                              for method, path, _ in engine.requests),
+                      stderr.strip())
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                engine.close()
 
     # 2. object app-step form runs and unsupported form fails before any request
     plan = load_plan(app_root)

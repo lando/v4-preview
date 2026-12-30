@@ -65,8 +65,24 @@ fn AppSession.activate_locked(session: AppSession, command: str, stop_first: boo
     if applied is .Some(record) { refuse_unported_changes(command, record, session.desired)? }
     let desired = prepare_certificates(session.desired.clone(), session.paths)?
     let record = plan.applied_record(desired.clone(), .Some(recorded_identity(engine)))
+    let access: Option<trust.BuildSecretAccess> = if desired.services.keys_view().any({ name =>
+        let service = desired.services.get_view(name) ?? return false
+        !(service.build_secrets ?? []).is_empty()
+    }) {
+        let .Ok(root) = trust.observe_project_root(session.root) else {
+            fail .HostApproval { message: "Lando could not verify the project root for build secret access.", app_root: session.root.clone() }
+        }
+        let .Ready(document) = landofile.load(.OnDisk { root: session.root.clone() }).outcome else {
+            fail .HostApproval { message: "Lando could not verify the Landofile for build secret access.", app_root: session.root.clone() }
+        }
+        match trust.admit_build_secrets(session.paths, root, trust.ProjectInput { document, plan: desired.clone() }) {
+            .Ok(value) => .Some(value),
+            .Err(.Project(refusal)) => fail .HostApproval { message: refusal.message.clone(), app_root: session.root.clone() },
+            .Err(_) => fail .HostApproval { message: "Lando could not verify build secret access.", app_root: session.root.clone() },
+        }
+    } else { .None }
     let executable = plan.admit(desired) catch { plan.AdmissionError { issues } => fail inadmissible(issues) }
-    let prepared = match try provider_runtime.prepare(engine, lock, executable, session.cancel) {
+    let prepared = match try provider_runtime.prepare(engine, lock, executable, session.cancel, move access) {
         .Ok(value) => value,
         .Err(error) => fail provider_failure(error, "apply"),
     }

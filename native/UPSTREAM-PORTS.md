@@ -45,6 +45,33 @@ The TypeScript merge gives them no native parity credit.
 
 ## Reference qualification
 
+### Intentional difference: a build secret is not a context file
+
+TypeScript packs an included file as ordinary context data
+(`container-runtime/src/build-context.ts:147–161`), then appends the secret
+separately (`container-runtime/src/image-build.ts:360–369`). Podman removes
+only the randomly named upload before the build runs
+(`container-runtime/src/image-build-secrets.ts:27–41`). `COPY .` can therefore
+copy the original file into an image layer. Native refuses before hashing or
+uploading a context that includes the source or a physical alias. Exclude
+the file and its aliases in `.dockerignore`, or move the source outside the
+context; native does not silently change what `COPY` sees.
+
+Five-line reproduction on a disposable reference engine, in an empty app directory:
+
+```sh
+printf '%s\n' 'name: context-secret-check' 'services: {web: {type: lando, command: "sleep 100000", build: {context: ./context, dockerfile: Dockerfile, secrets: [fixture]}}}' 'secrets: {fixture: {file: ./context/fixture-secret.txt}}' > .lando.yml
+mkdir context; printf '%s\n' synthetic-context-check > context/fixture-secret.txt
+printf '%s\n' 'FROM alpine:3.20' 'COPY . /copied/' 'RUN --mount=type=secret,id=fixture test -r /run/secrets/fixture' > context/Dockerfile
+lando start --format=json
+lando exec web -- test -f /copied/fixture-secret.txt
+```
+
+The final command exits zero on the reference. With `fixture-secret.txt` in
+`context/.dockerignore`, the required mount still works and the copy is absent.
+
+### Reference baseline
+
 Keep `48d4e918701ed311fcef13826167c09619fdc4f2` and its existing native
 acceptance inputs immutable as the historical lane. Stage the exact new main
 commit in a separate checkout using the committed Bun version and frozen

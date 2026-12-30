@@ -222,7 +222,23 @@ fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: Opt
                 return 2
             }
             match state.with_app_mutation(mutation_paths(plan), mutation_app(plan), { locked =>
-                let prepared = match try provider_runtime.prepare(engine, locked, desired, token) {
+                let access: Option<trust.BuildSecretAccess> = if std.sys.Env.var("LANDO_PROVIDER_DEV_REVIEW_BUILD_SECRETS") == .Some("1") {
+                    let current = desired.desired().to_owned()
+                    let .Ok(root) = trust.observe_project_root(current.root) else {
+                        std.sys.Stdio.eprintln("Could not verify the project root for build secret access.")
+                        return 1
+                    }
+                    let .Ready(document) = landofile.load(.OnDisk { root: root.path() }).outcome else {
+                        std.sys.Stdio.eprintln("Could not verify the Landofile for build secret access.")
+                        return 1
+                    }
+                    match trust.admit_build_secrets(locked.installation(), root, trust.ProjectInput { document, plan: current }) {
+                        .Ok(value) => .Some(value),
+                        .Err(.Project(refusal)) => { std.sys.Stdio.eprintln(refusal.message); return 1 },
+                        .Err(_) => { std.sys.Stdio.eprintln("Could not verify build secret access."); return 1 },
+                    }
+                } else { .None }
+                let prepared = match try provider_runtime.prepare(engine, locked, desired, token, move access) {
                     .Ok(value) => value,
                     .Err(error) => return report_failure("apply", error),
                 }

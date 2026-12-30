@@ -67,6 +67,7 @@ fn send_upload(mut conn: Connection, req: Request, next: u64 -> Option<Vec<u8>>,
             .Some(value) => value,
             .None => break,
         }
+        defer { chunk.zeroize() }
         index += 1
         if chunk.is_empty() { continue }
         match length {
@@ -74,6 +75,7 @@ fn send_upload(mut conn: Connection, req: Request, next: u64 -> Option<Vec<u8>>,
             .None => {},
         }
         let frame = std.bytes.Bytes.new()
+        defer { frame.zeroize() }
         if chunked {
             frame.push_str(hex_size(chunk.len()))
             frame.push_str("\r\n")

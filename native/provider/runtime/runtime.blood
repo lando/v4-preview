@@ -944,7 +944,7 @@ fn preflight(client: Client, plan: plan.AppPlanBase) needs { std.sys.Fs } fails 
         if client.runtime.helper_root is .Some(root) && helper_source(service).is_none() {
             append_helper_mounts(mut service, root)?
         }
-        let _identity = create_identity(plan, service)?
+        let _projection = create_projection_json(plan, service, create_labels(plan, service)?)?
         let build_features = features_of(service)?
         let step_index = 0u64
         for step in build_features.buildSteps {
@@ -987,7 +987,8 @@ fn preflight(client: Client, plan: plan.AppPlanBase) needs { std.sys.Fs } fails 
     }
 }
 
-fn apply_services(client: Client, plan: plan.AppPlanBase, records: BuildRecords, control: engineapi.Control, mut created_ids: Vec<str>)
+fn apply_services(client: Client, plan: plan.AppPlanBase, records: BuildRecords, control: engineapi.Control,
+    images: Map<str, RealizedImage>, mut created_ids: Vec<str>)
     -> (ApplyReport, Map<str, plan.ServicePlan>) needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
         std.sys.Clock, std.sys.Process, state.StateHost }
     fails { Failure } {
@@ -1003,8 +1004,8 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, records: BuildRecords,
             .None => fail Failure.MissingService { service: service_name.clone() },
         }
         let name = container_name(plan, service.name)
-        let image = ensure_image(client, records, service, control)?
-        let prepared_service = with_realized_artifact(service, image.artifact)?
+        let image = images.lookup(service_name) ?? fail Failure.MissingService { service: service_name.clone() }
+        let prepared_service = with_realized_artifact(service, image.artifact, image.context_digest)?
         if client.runtime.helper_root is .Some(root) && helper_source(prepared_service).is_none() {
             append_helper_mounts(mut prepared_service, root)?
         }
@@ -1094,14 +1095,20 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, records: BuildRecords,
     (report, applied)
 }
 
-fn apply_base(client: Client, plan: plan.AppPlanBase, records: BuildRecords, control: engineapi.Control)
+fn apply_base(client: Client, plan: plan.AppPlanBase, records: BuildRecords, control: engineapi.Control,
+    contexts: Map<str, BuildContext>, mut secrets: Option<trust.BuildSecretAccess>)
     -> (ApplyReport, Map<str, plan.ServicePlan>) needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
-        std.sys.Clock, std.sys.Process, state.StateHost }
+        std.sys.Clock, std.sys.Env, std.sys.Process, state.StateHost }
     fails { Failure } {
+    let images = Map.new<str, RealizedImage>()
+    for name in service_order(plan) {
+        let service = plan.services.lookup(name) ?? fail Failure.MissingService { service: name.clone() }
+        images.insert(name.clone(), ensure_image(client, records, plan, service, contexts.lookup(name), control, mut secrets)?)
+    }
     ensure_networks(client, plan, control)?
     ensure_volumes(client, plan, control)?
     let created_ids = Vec.new<str>()
-    match try apply_services(client, plan, records, control, mut created_ids) {
+    match try apply_services(client, plan, records, control, images, mut created_ids) {
         .Ok(report) => report,
         .Err(error) => {
             if is_cancel_failure(error) {
@@ -1112,21 +1119,48 @@ fn apply_base(client: Client, plan: plan.AppPlanBase, records: BuildRecords, con
     }
 }
 
-pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan, token: CancelToken)
+pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan, token: CancelToken,
+    move secrets: Option<trust.BuildSecretAccess>)
     -> PreparedApply needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let client = engine_client(engine, token)?
+    let current = desired.desired().to_owned()
     let topology = desired.desired().topology()
     require_locked_app(locked, topology)?
+    let contexts = Map.new<str, BuildContext>()
+    for name in topology.services.keys_view() {
+        let service = topology.services.lookup(name) ?? continue
+        for secret in service.build_secrets ?? [] {
+            if !(client.runtime.dialect is .Podman) {
+                fail Failure.Refused { message: "This engine cannot safely mount build secret ${secret.name}.".clone() }
+            }
+            if !(secrets is .Some(access) && access.matches(current)) {
+                fail Failure.Refused { message: "Build secret ${secret.name} has no reviewed access.".clone() }
+            }
+            if dockerfile_input(service.artifact).is_none() {
+                fail Failure.Refused { message: "Build secret ${secret.name} requires a Dockerfile build.".clone() }
+            }
+        }
+    }
+    let has_context = topology.services.keys_view().any { name =>
+        topology.services.lookup(name).and_then({ move service => dockerfile_input(service.artifact) }).is_some()
+    }
+    let protected = if has_context { protected_sources(topology, secrets)? } else { [] }
+    for name in topology.services.keys_view() {
+        let service = topology.services.lookup(name) ?? continue
+        if dockerfile_input(service.artifact) is .Some(input) {
+            contexts.insert(name.clone(), snapshot_context(input, protected)?)
+        }
+    }
     preflight(client, topology)?
     let identity = record_engine(engine, locked.installation()).map { move value =>
         plan.EngineIdentity { fingerprint: value.fingerprint, endpoint: value.endpoint }
     }
-    PreparedApply { plan: topology, record: plan.applied_record(desired.desired().to_owned(), identity) }
+    PreparedApply { plan: topology, record: plan.applied_record(current, identity), contexts, secrets }
 }
 
 pub fn apply(engine: CheckedEngine, locked: state.AppMutation, prepared: PreparedApply, token: CancelToken)
     -> ApplyOutcome needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock,
-        std.sys.Process, state.StateHost }
+        std.sys.Env, std.sys.Process, state.StateHost }
     fails { Failure } {
     let client = engine_client(engine, token)?
     let plan = prepared.plan.clone()
@@ -1138,7 +1172,8 @@ pub fn apply(engine: CheckedEngine, locked: state.AppMutation, prepared: Prepare
         verify_record_placement(engine, record)?
     }
     write_ownership(locked, plan, record_engine(engine, paths), previous)?
-    let (report, realized) = apply_base(client, plan, build_records(locked, plan), control_of(token))?
+    let secrets = prepared.secrets.clone()
+    let (report, realized) = apply_base(client, plan, build_records(locked, plan), control_of(token), prepared.contexts, mut secrets)?
     let record = prepared.record.clone()
     record.services = realized
     persist_applied(locked, record)?
