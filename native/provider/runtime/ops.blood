@@ -18,7 +18,7 @@ pub struct ExecOptions {
 
 fn exec_base(client: Client, plan: plan.AppPlanBase, service_name: str, argv: Vec<str>,
     options: ExecOptions, control: engineapi.Control)
-    -> ExecResult needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    -> ExecResult needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
     let service = match plan.services.lookup(service_name.clone()) {
         .Some(value) => value,
         .None => fail Failure.MissingService { service: service_name.clone() },
@@ -86,7 +86,7 @@ fn open_logs_base(client: Client, plan: plan.AppPlanBase, service_name: str, fol
         path: "${prefix(client.runtime)}$path",
         control,
     }
-    let stream = match try engineapi.open_stream(endpoint(client.runtime), req) {
+    let stream = match try engineapi.open_stream(endpoint(client), req) {
         .Ok(value) => value,
         .Err(reason) => fail transport("logs.open", reason),
     }
@@ -150,7 +150,7 @@ pub struct RemoveReport {
 }
 
 fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control, remove_volumes: bool)
-    -> RemoveReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> RemoveReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let report = RemoveReport { containers: 0, networks: 0, volumes: 0 }
     let filters = "{\"label\":[\"${APP_LABEL}=${plan.id}\"]}"
     let list_path = engineapi.path_with_query(engineapi.build_path(["containers", "json"]),
@@ -515,7 +515,7 @@ fn dummy_follower(client: Client, control: engineapi.Control)
         path: "${prefix(client.runtime)}$path",
         control,
     }
-    let stream = match try engineapi.open_stream(endpoint(client.runtime), req) {
+    let stream = match try engineapi.open_stream(endpoint(client), req) {
         .Ok(value) => value,
         .Err(reason) => fail transport("logs.open", reason),
     }
@@ -529,14 +529,14 @@ fn dummy_follower(client: Client, control: engineapi.Control)
 
 pub fn exec_command(engine: CheckedEngine, record: plan.AppliedAppPlan, service: str,
     argv: Vec<str>, options: ExecOptions, token: CancelToken)
-    -> ExecResult needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    -> ExecResult needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
     let client = engine_client(engine, token)?
     exec_base(client, record.topology(), service, argv, options, control_of(token))?
 }
 
 pub fn open_log_stream(engine: CheckedEngine, record: plan.AppliedAppPlan,
     options: LogOptions, token: CancelToken)
-    -> LogStream needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> LogStream needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let client = engine_client(engine, token)?
     let control = control_of(token)
     let selected = selected_log_services(record, options)
@@ -634,7 +634,7 @@ pub fn remove(engine: CheckedEngine, locked: state.AppMutation, target: Verified
 }
 
 pub fn observe(engine: CheckedEngine, target: ObserveTarget, token: CancelToken)
-    -> Vec<ServiceObservation> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> Vec<ServiceObservation> needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let client = engine_client(engine, token)?
     observe_base(client, target, control_of(token))?
 }
@@ -663,7 +663,7 @@ pub fn restart_running(engine: CheckedEngine, locked: state.AppMutation, provide
 }
 
 pub fn inspect_service(engine: CheckedEngine, record: plan.AppliedAppPlan, service_name: str, token: CancelToken)
-    -> Option<ServiceObservation> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> Option<ServiceObservation> needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let client = engine_client(engine, token)?
     inspect_base(client, record.topology(), service_name, control_of(token))?
 }

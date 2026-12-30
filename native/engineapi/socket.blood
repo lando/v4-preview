@@ -13,12 +13,20 @@ pub enum Failure {
     TooLarge,
     Closed,
     InvalidRequest,
+    PeerChanged,
+}
+
+@derive(Copy, Eq)
+pub struct Peer {
+    pub pid: i32,
+    pub uid: u32,
 }
 
 // A local engine endpoint. A Windows adapter adds its named-pipe variant and
 // implements the same wire operations; HTTP framing never inspects the path.
 pub enum Endpoint {
     Unix { path: str },
+    VerifiedUnix { path: str, peer: Peer },
 }
 
 // Per-request limits. A non-negative cancel_fd is a pipe or socketpair read end
@@ -57,12 +65,36 @@ fn connect_failure(error: std.sys.IoError) -> Failure {
     }
 }
 
-fn open(endpoint: Endpoint, control: Control)
-    -> Connection needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
-    let path = match endpoint { .Unix { path } => path }
+fn connected_peer(fd: std.os.Fd) -> Peer needs { std.sys.Unix } fails { Failure } {
+    let credentials = std.sys.Unix.peer(fd) ?? fail .PeerChanged
+    let pid = credentials.pid() ?? fail .PeerChanged
+    if pid <= 0 { fail .PeerChanged }
+    Peer { pid, uid: credentials.uid() }
+}
+
+pub fn unix_peer(path: str) -> Peer needs { std.sys.Unix, std.sys.Net } fails { Failure } {
     let fd = match try std.sys.Unix.connect(path) {
         .Ok(value) => value,
         .Err(error) => fail connect_failure(error),
+    }
+    defer std.sys.Net.close_quiet(move fd)
+    connected_peer(fd)?
+}
+
+fn open(endpoint: Endpoint, control: Control)
+    -> Connection needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let path = match endpoint {
+        .Unix { path } | .VerifiedUnix { path, .. } => path,
+    }
+    let fd = match try std.sys.Unix.connect(path) {
+        .Ok(value) => value,
+        .Err(error) => fail connect_failure(error),
+    }
+    if endpoint is .VerifiedUnix { peer, .. } {
+        if (try connected_peer(fd)) != .Ok(peer) {
+            std.sys.Net.close_quiet(move fd)
+            fail .PeerChanged
+        }
     }
     std.sys.Net.set_nonblocking(fd, true) ?? {
         std.sys.Net.close_quiet(move fd)
