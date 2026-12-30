@@ -2,9 +2,8 @@ import type { BuiltInCommandFacts } from "./ownership.ts";
 import { fixedAliasOwner, reservedToolingNameOwner } from "./reserved-tokens.ts";
 
 /**
- * Why no `commandAliases` setting moves a token: `reserved-alias` for a reserved built-in name (`run`,
- * `scratch`, `scratch:*`, `global:*`, `init`, `create`), `fixed-alias` for the short name of an `app:` built-in
- * (`start` for `app:start`).
+ * Why no `commandAliases` setting moves a token: `reserved-alias` for a name held by
+ * `reservedToolingNameOwner`, `fixed-alias` for the short name of an `app:` built-in (`start` for `app:start`).
  */
 export type UnmovableAliasRule = "reserved-alias" | "fixed-alias";
 
@@ -15,7 +14,7 @@ export interface UnmovableAliasEntry {
     | readonly ["commandAliases", "excludes", number];
   readonly token: string;
   readonly rule: UnmovableAliasRule;
-  /** The built-in the token always runs. */
+  /** The canonical id the token belongs to, even if not registered yet. */
   readonly owner: string;
 }
 
@@ -52,7 +51,7 @@ export const describeUnmovableAlias = (
   switch (entry.rule) {
     case "reserved-alias":
       return {
-        message: `Top-level alias ${token} belongs to the built-in ${owner} command, so ${setting} can't ${refusal} it.`,
+        message: `Top-level alias ${token} is reserved for ${owner}, so ${setting} can't ${refusal} it.`,
         remediation: `${removal}; no commandAliases setting remaps or disables ${token}.`,
       };
     case "fixed-alias":
