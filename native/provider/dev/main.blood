@@ -1,10 +1,17 @@
 namespace provider_dev
 
+layer ImageProgress: provider_runtime.ImageProgress needs { std.sys.Stdio } {
+    fn image(service: str, stage: provider_runtime.ImageStage) -> () {
+        let name = match stage { .Pulling => "pulling", .Building => "building", .Ready => "ready" }
+        std.sys.Stdio.eprintln("image $name: $service")
+    }
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Signals, std.os.Libc } {
-    provide { state.StateHost, engineapi.UnixConnector.Live } {
+    provide { state.StateHost, engineapi.UnixConnector.Live, ImageProgress } {
     let args = std.os.args()
     if args.len() < 3 {
-        std.sys.Stdio.eprintln("usage: provider_dev <plan.json> <socket> <apply|stop|remove|exec|logs|inspect|observe|restart-running> [options] [-- command...]")
+        std.sys.Stdio.eprintln("usage: provider_dev <plan.json> <socket> <prepare|apply|stop|remove|exec|logs|inspect|observe|restart-running> [options] [-- command...]")
         return 2
     }
     let plan_path = args[0].clone()
@@ -89,7 +96,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
         .Applied { value } => (value, .None),
         .Desired { value } => {
             let record = plan.applied_record(value.clone(), .None)
-            if action != "apply" { (record, .None) } else {
+            if action != "apply" && action != "prepare" { (record, .None) } else {
                 match try plan.admit(move value) {
                     .Ok(admitted) => (record, .Some(admitted)),
                     .Err(error) => {
@@ -217,11 +224,11 @@ fn lock_failure(error: state.LockError) -> u8 needs { std.sys.Stdio } {
 fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: Option<plan.ExecutablePlan>,
     plan: plan.AppliedAppPlan, token: provider_runtime.CancelToken, services: Vec<str>, command: Vec<str>, follow: bool,
     timestamps: bool, tail: Option<i64>, remove_volumes: bool, user: Option<str>,
-    cwd: Option<str>, stdin: Vec<u8>) -> u8 needs { std.sys.Stdio, std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Env, std.sys.Process, state.StateHost } {
+    cwd: Option<str>, stdin: Vec<u8>) -> u8 needs { std.sys.Stdio, std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Env, std.sys.Process, state.StateHost, provider_runtime.ImageProgress } {
     match action {
-        "apply" => {
+        action if action == "prepare" || action == "apply" => {
             let .Some(desired) = executable else {
-                std.sys.Stdio.eprintln("apply requires a desired plan, not an applied record")
+                std.sys.Stdio.eprintln("$action requires a desired plan, not an applied record")
                 return 2
             }
             match state.with_app_mutation(mutation_paths(plan), mutation_app(plan), { locked =>
@@ -243,9 +250,13 @@ fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: Opt
                 } else { .None }
                 let prepared = match try provider_runtime.prepare(engine, locked, desired, token, move access) {
                     .Ok(value) => value,
-                    .Err(error) => return report_failure("apply", error),
+                    .Err(error) => return report_failure(action, error),
                 }
-                let report = match try provider_runtime.apply(engine, locked, prepared, token) {
+                if action == "prepare" {
+                    std.sys.Stdio.write_out(std.bytes.of_str("{\"ok\":true}\n")) ?? ()
+                    return 0
+                }
+                let report = match try provider_runtime.apply(locked, prepared, token) {
                     .Ok(value) => value,
                     .Err(error) => return report_failure("apply", error),
                 }

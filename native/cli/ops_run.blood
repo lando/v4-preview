@@ -31,6 +31,16 @@ fn not_ported(id: str, feature: str, inv: Invocation) -> support.Response needs 
     ops_failure(id, .NotPorted { command: id.clone(), feature: feature.clone() }, "", inv)
 }
 
+layer AppImageProgress: provider_runtime.ImageProgress needs { std.sys.Stdio } {
+    fn image(service: str, stage: provider_runtime.ImageStage) -> () {
+        match stage {
+            .Pulling => std.sys.Stdio.eprintln("Pulling image for $service"),
+            .Building => std.sys.Stdio.eprintln("Building image for $service"),
+            .Ready => {},
+        }
+    }
+}
+
 fn ops_command(id: str, inv: Invocation) -> support.Response
     needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio,
         engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
@@ -53,8 +63,8 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
         cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() },
     }
     match id {
-        "app:start" => started(id, "ready", "Start", "start", try ops.start(request, { root, items => ask_approval(root, items) }), inv),
-        "app:restart" => started(id, "restarted", "Restart", "restart", try ops.restart(request, { root, items => ask_approval(root, items) }), inv),
+        "app:start" => provide { AppImageProgress } { started(id, "ready", "Start", "start", try ops.start(request, { root, items => ask_approval(root, items) }), inv) },
+        "app:restart" => provide { AppImageProgress } { started(id, "restarted", "Restart", "restart", try ops.restart(request, { root, items => ask_approval(root, items) }), inv) },
         "app:stop" => match try ops.stop(request) {
             .Ok(done) => completed(id, std.json.encode(done.value), stop_line(done.value), done.warnings, inv),
             .Err(error) => ops_failure(id, error, "", inv),
