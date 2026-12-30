@@ -13,6 +13,7 @@ priv struct SourceCursor {
     text: view str,
     file: str,
     layer: str,
+    mode: ParseMode = .Canonical,
     pos: u64 = 0,
     here: Mark = Mark {},
     locations: Vec<Mark> = Vec.new<Mark>(),
@@ -124,7 +125,7 @@ priv fn SourceCursor.scalar(mut c: SourceCursor, tree: yaml.Doc, id: yaml.NodeId
         .Literal | .Folded => c.block(column)?,
         .Plain => {
             let s = tree.as_str(id) ?? ""
-            if key && !plain_key(s) { fail c.malformed() }
+            if c.mode == .Canonical && key && !plain_key(s) { fail c.malformed() }
             for i in 0..s.len() {
                 if c.peek() != s.byte(i) { fail c.malformed() }
                 c.step()
@@ -151,7 +152,7 @@ priv fn SourceCursor.collection(mut c: SourceCursor, tree: yaml.Doc, id: yaml.No
             if tree.kind(child) != .Scalar || tree.tag(child).is_some() || tree.anchor(child).is_some() { fail c.malformed() }
             c.locations.push(entry)
             c.scalar(tree, child, entry.column, true)?
-            if flow { c.spaces() }
+            if flow || c.mode == .Legacy { c.spaces() }
             if c.peek() != ':' { fail c.malformed() }
             c.step()
             let .Some(v) = tree.next_child(id, child) else { fail c.malformed() }
@@ -160,7 +161,7 @@ priv fn SourceCursor.collection(mut c: SourceCursor, tree: yaml.Doc, id: yaml.No
             if c.peek() != '-' { fail c.malformed() }
             c.step()
             c.spaces()
-            if c.peek() == 0 || c.peek() == '\n' || c.peek() == '\r' || c.peek() == '#' {
+            if c.mode == .Canonical && (c.peek() == 0 || c.peek() == '\n' || c.peek() == '\r' || c.peek() == '#') {
                 let line = entry.line
                 fail c.problem(entry, "A list item needs its value on the - line at line $line",
                     "Write the item's first key or its value after the -.")
@@ -203,7 +204,7 @@ priv fn SourceCursor.value(mut c: SourceCursor, tree: yaml.Doc, id: yaml.NodeId,
     }
     let source_line = c.here.line
     c.skip()
-    if !flow && c.here.line > source_line {
+    if c.mode == .Canonical && !flow && c.here.line > source_line {
         if tree.kind(id) == .Seq && !tree.is_flow(id) && c.here.column <= column {
             let line = c.here.line
             let file = c.file
@@ -218,7 +219,7 @@ priv fn SourceCursor.value(mut c: SourceCursor, tree: yaml.Doc, id: yaml.NodeId,
             let at = c.here
             c.reference()
             let tag = c.text[start..c.pos]
-            if flow || (tag != "!override" && tag != "!reset") {
+            if c.mode == .Canonical && (flow || (tag != "!override" && tag != "!reset")) {
                 fail c.problem(at, "YAML tags are supported only as !override or !reset on the values of block mapping keys.",
                     "Write the mapping as an indented block and tag the key's value, or !override the containing value.")
             }
@@ -235,7 +236,11 @@ priv fn SourceCursor.value(mut c: SourceCursor, tree: yaml.Doc, id: yaml.NodeId,
 }
 
 pub fn marks(tree: yaml.Doc, content: str, file: str, layer: str) -> Vec<Mark> fails { Diagnostic } {
-    let c = SourceCursor { text: content, file: file.clone(), layer: layer.clone() }
+    document_marks(tree, content, file, layer, .Canonical)?
+}
+
+priv fn document_marks(tree: yaml.Doc, content: str, file: str, layer: str, mode: ParseMode) -> Vec<Mark> fails { Diagnostic } {
+    let c = SourceCursor { text: content, file: file.clone(), layer: layer.clone(), mode }
     if content.len() >= 3 && content.byte(0) == 239 && content.byte(1) == 187 && content.byte(2) == 191 { c.pos = 3 }
     c.skip()
     if c.here.column != 1 && c.peek() != 0 {
