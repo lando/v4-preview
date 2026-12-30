@@ -6,9 +6,10 @@ pub struct RoutePaths {
 }
 
 pub fn route_paths(global_app_root: str) -> RoutePaths {
+    let user_data = std.path.parent(global_app_root) ?? global_app_root.clone()
     RoutePaths {
         global_app_root: global_app_root.clone(),
-        lock_path: "${global_app_root}/proxy-traefik/routes.lock",
+        lock_path: "${user_data}/operation-locks/routes.lock.lck",
     }
 }
 
@@ -325,13 +326,19 @@ pub fn replace_routes(
         .Some(prepared_tls) => prepared_tls.generation.clone(),
         .None => "",
     }
+    let issuer_file = match tls {
+        .Some(prepared_tls) => prepared_tls.issuer_file.clone(),
+        .None => "",
+    }
     let expected = ExpectedGraph {
         owner: intent.owner.clone(),
         routes: routes.clone(),
         transports: backend_plan.references.clone(),
         https_identities: hostnames.clone(),
-        default_names: default_proof_hostnames(domain),
+        default_names: default_proof_hostnames(domain.clone()),
         generation: generation.clone(),
+        domain: domain.clone(),
+        issuer_file: issuer_file,
     }
     let observed = match RouteProof.accept(expected, advertised) {
         .Ok(ports) => ports,

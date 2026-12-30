@@ -207,3 +207,18 @@ test "stale CAROOT lock file does not block setup" {
         assert root_pem_is_usable(pem)
     }
 }
+
+test "live graph comparison requires every owner router and no leftover slug" {
+    let owner = owned(test_owner("alpha", "/srv/alpha"))
+    let routes = Vec.new<plan.RoutePlan>()
+    routes.push(simple_route("app.alpha.lndo.site")?)
+    let ns = route_namespace(owner.clone())
+    let good = "{\"routers\":{\"${ns}0-https@file\":{},\"${ns}0-upgrade@file\":{}}}"
+    assert accepts_owner_graph(good, owner.clone(), routes.clone())
+    let leftover = "{\"routers\":{\"${ns}0-https@file\":{},\"${ns}0-upgrade@file\":{},\"${ns}old-0-http@file\":{}}}"
+    assert !accepts_owner_graph(leftover, owner.clone(), routes.clone())
+    let missing = "{\"routers\":{\"${ns}0-https@file\":{}}}"
+    assert !accepts_owner_graph(missing, owner, routes)
+    assert proof_hostname("*.alpha.lndo.site") == "x.alpha.lndo.site"
+    assert proof_hostname("App.Alpha.lndo.site") == "app.alpha.lndo.site"
+}
