@@ -34,10 +34,7 @@ priv fn GlobalWrite.stopped(w: GlobalWrite, stop: VerbStop) -> support.Response 
     match stop {
         .Refused(refusal) => w.refused(refusal),
         .Reported(response) => response.clone(),
-        .Unwritable => w.refused(WriteRefusal {
-            message: "`lando global:config ${w.verb}` cannot make this change in ${w.file} without rewriting how it is written.",
-            issues: [std.json.Value.parse(r#"{"path":[],"message":"This change cannot be written in place."}"#) ?? .Null],
-            remediation: "Use `lando global:config edit` or edit the file by hand. The file was left unchanged." }),
+        .Unwritable => unsupported(w.inv),
     }
 }
 
