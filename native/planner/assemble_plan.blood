@@ -1043,32 +1043,6 @@ fn refuse_unused_fields(request: PlanRequest, drafts: Vec<ServiceDraft>) -> std.
     .Ok(())
 }
 
-fn env_key_is_secret(key: str) -> bool {
-    let upper = std.text.ascii_upper_str(key)
-    upper.contains("SECRET") || upper.contains("PASSWORD") || upper.contains("TOKEN") || upper.ends_with("_KEY")
-}
-
-fn committed_literal_digests(document: Document) -> Option<Vec<str>> {
-    let digests = Vec.new<str>()
-    for name in service_names(document.clone()) {
-        let .Some(config) = document.services.lookup(name.clone()) else { continue }
-        for key in config.environment.keys_view() {
-            if !env_key_is_secret(key.clone()) { continue }
-            let .Some(raw) = config.environment.lookup(key.clone()) else { continue }
-            match raw {
-                .Str { value } => {
-                    let digest = sha256_hex(value)
-                    let seen = false
-                    for item in digests.clone() { if item == digest { seen = true } }
-                    if !seen { digests.push(digest) }
-                },
-                _ => {},
-            }
-        }
-    }
-    if digests.len() == 0 { .None } else { .Some(digests) }
-}
-
 pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Issue> {
     match validate_claims(request.clone()) {
         .Ok(_) => {},
@@ -1209,7 +1183,7 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
         file_sync_policy: .Some(file_sync_policy),
         metadata, extensions, router: .Some(router), r#requires: plan_requires,
         events: compile_events(document),
-        committed_literal_digests: committed_literal_digests(document.clone()),
+        committed_literal_digests: if request.raw_document is .Some(raw) { committed_literal_digests(raw) } else { .None },
     }
     let admitted = plan.admit(app_plan) catch {
         plan.AdmissionError { .. } => return .Err(validation_issue(
