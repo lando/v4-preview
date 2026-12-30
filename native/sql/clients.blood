@@ -26,6 +26,14 @@ priv fn mysql_arguments(db: plan.DatabaseConnection, family: str) -> Vec<str> {
     args
 }
 
+pub fn mysql_defaults_argv(db: plan.DatabaseConnection) -> Vec<str> {
+    let family = if db.family == .Mariadb { "mariadb" } else { "mysql" }
+    let args = mysql_arguments(db, family)
+    extend(mut args, ["-D", db.creds.database.clone(), "-N", "-B", "-e",
+        "SELECT @@session.character_set_database, @@session.collation_database"])
+    planner.mysql_tool_argv(family, "client", args)
+}
+
 priv fn mysql_has(kind: str) -> str {
     "EXISTS (SELECT 1 FROM information_schema.${kind}s WHERE ${kind}_schema=DATABASE() AND (@@lower_case_table_names <> 0 OR ${kind}_schema=CAST(DATABASE() AS BINARY)))"
 }

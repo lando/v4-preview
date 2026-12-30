@@ -157,6 +157,17 @@ Export of MySQL/MariaDB routines the app user cannot `SHOW CREATE` is a
 
 ## Streaming and files
 
+Native file export uses literal credentials and the exact applied service plan.
+It supports MariaDB, MySQL, PostgreSQL and MongoDB server dumps. The destination
+is private and staged beside the output file. A checked client exit and dump
+completion precede publication. Existing files require confirmation; a file
+that appears during a new export is never replaced. Client stderr is not
+forwarded, since it can contain credentials and dump data.
+
+Stdout, SQLite, SQL Server backup export and selectable zstd levels are
+explicitly refused by this native implementation. Import is not routed until
+physical-volume recovery and locking are available.
+
 - Dump bytes come from `open_exec` stdout as a stream. Do not collect the dump into a `Vec`/`Buffer`.
 - File export: write `<name>.tmp-<id>` in the destination directory, fsync, rename to `<name>` on success. On cancel or failure, unlink the temp. Never leave a partial file at the user-facing name.
 - Stdout export (`-`): stream through; completeness cannot rewind. Exit status is the proof.
