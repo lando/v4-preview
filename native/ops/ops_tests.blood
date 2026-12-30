@@ -1,0 +1,16 @@
+namespace ops
+
+test "unported lifecycle functions refuse by command id" {
+    let err = try start(Target {}, StartOptions { dry_run: true })
+    assert err is .Err(NotPorted { command: "app:start", .. })
+    let listed = try list()
+    assert listed is .Err(NotPorted { command: "apps:list", .. })
+    let intent = plan_destroy(Target { id: "site" }, DestroyOptions { volumes: true })
+    assert intent.app == "site" && intent.volumes
+    assert (try preview_destroy(intent)) is .Err(NotPorted { command: "app:destroy", .. })
+    assert (try destroy(intent, Approval { yes: true })) is .Err(NotPorted { command: "app:destroy", .. })
+}
+
+test "cancel never layer is idle" {
+    provide { Never } { assert !Cancel.requested() && Cancel.name().is_empty() }
+}

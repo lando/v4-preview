@@ -139,6 +139,27 @@ with open("cli/catalog.blood", "w") as out:
             raise SystemExit("Unsafe control character in help metadata")
         print(f'    if topic == {literal(topic)} {{ return {literal(data)} }}', file=out)
     print('    ""\n}', file=out)
+    print("fn command_spec(id: str) -> str {", file=out)
+    for command_id, spec in (catalog.get("commandsMeta") or {}).items():
+        data = json.dumps(spec, ensure_ascii=False, separators=(",", ":"))
+        if re.search(r'\\(?:[bfnrt]|u00[01])', data) or not data.isprintable():
+            raise SystemExit("Unsafe control character in command metadata")
+        print(f'    if id == {literal(command_id)} {{ return {literal(data)} }}', file=out)
+    print('    ""\n}', file=out)
+    spellings = []
+    for verb in native_plugins:
+        for spelling in (f"plugin:{verb}", f"meta:plugin:{verb}"):
+            spellings.append((spelling, f"meta:plugin:{verb}"))
+    for command_id, spec in (catalog.get("commandsMeta") or {}).items():
+        for spelling in spec.get("spellings") or [command_id]:
+            spellings.append((spelling, command_id))
+    if Path("cli/fold.blood").is_file():
+        spellings.append(("experimental:config:fold", "experimental:config:fold"))
+    spellings.sort()
+    print("fn spelling_owner(token: str) -> str {", file=out)
+    for spelling, command_id in sorted(set(spellings)):
+        print(f'    if token == {literal(spelling)} {{ return {literal(command_id)} }}', file=out)
+    print('    ""\n}', file=out)
     print('fn help_topics() -> str { ' + literal(" ".join(catalog["pages"])) + ' }', file=out)
     print('fn fixed_aliases() -> str { ' + literal(" ".join(catalog["fixed"])) + ' }', file=out)
 
@@ -161,6 +182,39 @@ occupied.update(f"meta:plugin:{verb}" for verb in native_plugins)
 RESERVED.update(f"meta:plugin:{verb}" for verb in native_plugins)
 if Path("cli/help.blood").is_file():
     RESERVED.update(plugin_ids)
+
+
+def write_handlers():
+    # Direct-call glue. Blood cannot store needs-bearing function values.
+    rows = [
+        ("meta:version", "print_version(inv, host)"),
+        ("meta:completion", "completion_script(inv)"),
+        ("meta:shellenv", "shellenv(inv)"),
+        ("meta:recipes:list", "recipes(id, inv)"),
+        ("meta:recipes:describe", "recipes(id, inv)"),
+        ("meta:templates:describe", "describe_template(inv, host)"),
+        ("app:config", "authored(id, inv)"),
+        ("app:config:validate", "authored(id, inv)"),
+        ("app:config:lint", "lint(inv)"),
+        ("experimental:config:fold", "fold(inv)"),
+    ]
+    with open("cli/handlers.blood", "w") as out:
+        print("namespace lando\n", file=out)
+        print("fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs { EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty } {", file=out)
+        for command_id, call in rows:
+            print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
+        print("    .None\n}\n", file=out)
+        print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, discovery.Startup, discovery.StaticCacheWriter, std.sys.Env, std.sys.Fs, std.sys.Tty } {
+    if describe_bundled_create(inv) is .Some(response) { return .Some(response) }
+    if canonical(inv.command) == "app:cache:refresh" && inv.format == "json" && inv.rest.is_empty() {
+        return .Some(finish(inv, static_cache_refresh()))
+    }
+    if destroy_preview_args(inv) { return .Some(destroy_preview()) }
+    if app_info_args(inv) is .Some(services) { return .Some(app_info(services)) }
+    if doctor_invocation(inv) { return .Some(doctor_request(inv) ?? unsupported(inv)) }
+    if start_preview_invocation(inv) is .Some(request) { return .Some(start_preview(request)) }
+    .None
+}""", file=out)
 
 
 def write_routes(owners):
@@ -187,4 +241,5 @@ def write_routes(owners):
 
 
 if __name__ == "__main__":
+    write_handlers()
     write_routes(())

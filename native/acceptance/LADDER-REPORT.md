@@ -32,7 +32,7 @@ Stage sources were all `absent`: no adapter manifest or result file exists in
 `native/acceptance/ladder.d/` yet. The stage counts are truthful zeros; no app
 is credited from a passing CLI gate case or a preview. Workstream branches
 already have comparison scripts in progress (`config`:
-`native/acceptance/oracle/compare-documents.py`; `planner`:
+`native/acceptance/oracle/corpus.py`; `planner`:
 `native/planner/compare.mjs`; `provider`: engineapi branch commits), but they
 are not yet wired through the ladder adapter contract in
 [LADDER.md](LADDER.md). Each workstream registers

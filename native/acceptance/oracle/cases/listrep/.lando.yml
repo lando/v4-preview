@@ -1,0 +1,11 @@
+name: listrep
+services:
+  web:
+    type: node:22
+    command: [echo, old]
+variants:
+  - when: true
+    config:
+      services:
+        web:
+          command: [echo, new]

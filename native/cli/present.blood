@@ -1,0 +1,36 @@
+namespace lando
+
+pub enum Outcome {
+    Text { body: str },
+    Keys { keys: Vec<str> },
+    Object { command: str, value: std.json.Value },
+    Done { response: support.Response },
+}
+
+fn present(move outcome: Outcome, inv: Invocation) -> support.Response {
+    match outcome {
+        .Text { body } => support.line(body),
+        .Keys { keys } => support.line(std.json.encode(keys)),
+        .Done { response } => response,
+        .Object { command, value } => present_object(command, value, inv),
+    }
+}
+
+priv fn present_object(command: str, move value: std.json.Value, inv: Invocation) -> support.Response {
+    let doc = ui.Envelope { command: command.clone(), outcome: .Success(value) }
+    if inv.has_jq { return apply_jq(ui.json_envelope(doc), inv) }
+    if inv.format == "json" || inv.format == "ndjson" && false {
+        return support.line(ui.json_envelope(doc))
+    }
+    if inv.format == "ndjson" { return support.line(ui.result_frame(doc)) }
+    if inv.format == "yaml" {
+        let yaml: Option<str> = try ui.yaml_envelope(doc)
+        if yaml is .Some(text) { return support.line(text) }
+    }
+    unsupported(inv)
+}
+
+fn schema_keys(id: str) -> Vec<str> {
+    if load_spec(id) is .Some(spec) { return spec.result_keys.clone() }
+    []
+}

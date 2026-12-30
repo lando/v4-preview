@@ -86,33 +86,33 @@ priv fn scoped_config_view() -> Option<support.Response> needs { std.sys.Fs, std
     .Some(support.line(support.envelope("app:config", true, payload)))
 }
 
-fn scoped_config(args: Vec<str>) -> Option<support.Response> needs { std.sys.Fs, std.sys.Env, EnvironmentNames, ConfigEditFiles } {
-    let inv = Invocation { format: "json" }
-    if args == ["app:config", "--format=json"] { return scoped_config_view() }
-    if args == ["app:config", "get", "name", "--jq", ".result.value"] {
-        if !edit_environment() { return .Some(unsupported(inv)) }
-        let .Some(source) = edit_source() else { return .Some(unsupported(inv)) }
+fn scoped_config(inv: Invocation) -> Option<support.Response> needs { std.sys.Fs, std.sys.Env, EnvironmentNames, ConfigEditFiles } {
+    let json_inv = Invocation { format: "json" }
+    if inv.format != "json" || inv.help || inv.version { return .None }
+    let id = if !inv.owner.is_empty() { inv.owner.clone() } else { inv.command.clone() }
+    let owned = canonical(inv.command)
+    if owned == "app:config" && inv.rest.is_empty() && !inv.has_jq && !inv.json_list && inv.fields.is_empty() {
+        return scoped_config_view()
+    }
+    if owned == "app:config" && inv.rest == ["get", "name"] && inv.has_jq && inv.jq == ".result.value" &&
+        inv.fields.is_empty() && !inv.json_list {
+        if !edit_environment() { return .Some(unsupported(json_inv)) }
+        let .Some(source) = edit_source() else { return .Some(unsupported(json_inv)) }
         return .Some(support.line(if source.local.is_empty() { source.canonical.name } else { source.local }))
     }
-    if args.len() < 4 || args[args.len()-1] != "--format=json" { return .None }
-    let id = args[0]
-    let subcommand = if id == "app:config" { args[1].clone() }
-        else if id == "app:config:set" { "set" }
-        else if id == "app:config:unset" { "unset" }
-        else { return .None }
-    if subcommand != "set" && subcommand != "unset" { return .None }
-    let set = subcommand == "set"
-    let key = if id == "app:config" { 2u64 } else { 1u64 }
-    let tail = if set { key + 2 } else { key + 1 }
-    if args.len() < tail + 2 || args[key] != "name" { return .None }
-    let name = if set { args[key+1].clone() } else { "" }
-    let dry = args[tail..] == ["--local", "--dry-run", "--format=json"]
-    let typo = args[tail..] == ["--locla", "--format=json"]
-    if !dry && !typo && args[tail..] != ["--local", "--format=json"] { return .None }
-    if set && !edit_name(name) { return .Some(unsupported(inv)) }
-    if typo { return .Some(flag_error(id, "--locla", inv)) }
-    if !edit_environment() { return .Some(unsupported(inv)) }
-    let .Some(source) = edit_source() else { return .Some(unsupported(inv)) }
+    let set = owned == "app:config:set"
+    if !set && owned != "app:config:unset" { return .None }
+    let flags_at = if set { 2u64 } else { 1u64 }
+    if inv.rest.len() <= flags_at || inv.rest[0] != "name" { return .None }
+    let name = if set { inv.rest[1].clone() } else { "" }
+    let flags = inv.rest[flags_at..]
+    let dry = flags == ["--local", "--dry-run"]
+    let typo = flags == ["--locla"]
+    if !dry && !typo && flags != ["--local"] { return .None }
+    if set && !edit_name(name) { return .Some(unsupported(json_inv)) }
+    if typo { return .Some(flag_error(id, "--locla", json_inv)) }
+    if !edit_environment() { return .Some(unsupported(json_inv)) }
+    let .Some(source) = edit_source() else { return .Some(unsupported(json_inv)) }
     let changed = name != source.local
     let body = if set { "name: $name\n" } else { "" }
     let settlement = ConfigEditFiles.commit(source.root, source.frame, body, if changed && !dry { 1 } else { 0 })
