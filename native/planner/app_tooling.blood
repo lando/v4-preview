@@ -308,3 +308,29 @@ pub fn invocation_authority_value(ctx: PlannerContext, document: Document, route
         ("environmentSites", json_array([])),
     ])
 }
+
+pub fn compile_events(document: Document) -> Map<str, Vec<plan.EventStepPlan>> {
+    let events = Map.new<str, Vec<plan.EventStepPlan>>()
+    let .Some(raw) = document.events else { return events }
+    let .Object { keys, values } = raw else { return events }
+    let ks = keys.view_of()
+    let vs = values.view_of()
+    for i in 0..ks.len() {
+        let .List { items } = vs[i] else { continue }
+        let steps = Vec.new<plan.EventStepPlan>()
+        let xs = items.view_of()
+        for j in 0..xs.len() {
+            match xs[j] {
+                .Str { value: script } => {
+                    steps.push(plan.EventStepPlan {
+                        step: .Shell { value: script.clone() },
+                        source: .Project, source_index: j.to_i64(), status: .Active,
+                    })
+                },
+                _ => {},
+            }
+        }
+        events.insert(ks[i].clone(), steps)
+    }
+    events
+}

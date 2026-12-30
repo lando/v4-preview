@@ -1,0 +1,5 @@
+name: node-workdir
+services:
+  web:
+    type: "node:22"
+    working_dir: /workspace

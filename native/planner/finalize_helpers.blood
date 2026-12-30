@@ -2,8 +2,7 @@ namespace planner
 
 pub struct RouteInfo {
     pub hostname: str,
-    pub index: u64,
-    pub authored: bool,
+    pub indexes: Vec<u64>,
 }
 
 struct ProjectResult {

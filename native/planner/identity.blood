@@ -105,6 +105,12 @@ pub fn shadow_store_name(slug: str, service: str, target: str) -> str {
     "${service_container_name(slug, service)}--shadow--${label}-${hash}"
 }
 
+pub fn storage_store_name(slug: str, service: str, target: str) -> str {
+    let part = segment(target, 48)
+    let label = if part.is_empty() { "x" } else { part }
+    "${service_container_name(slug, service)}--storage--${label}-${sha256_hex(target)[0..8]}"
+}
+
 pub fn cache_store_name(key: str) -> str {
     let clean = canonical(key) && key.len() <= 64
     if clean { return "lando-cache-${key}" }

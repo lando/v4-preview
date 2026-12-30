@@ -34,6 +34,17 @@ fn evaluate_route_template(template: str, ctx: PlannerContext) -> str {
     value.replace("{{ router.defaultDomain }}", "lndo.site")
 }
 
+fn route_priority(hostname: str, path_prefix: str) -> i64 {
+    let base: i64 = if hostname.starts_with("*.") { 2 } else { 65539 }
+    let weight = if path_prefix.is_empty() { 1u64 } else { path_prefix.len() }
+    let capped = if weight > 65536 { 65536 } else { weight }
+    base + capped.to_i64()
+}
+
+fn scheme_from_text(text: str) -> plan.RoutePlanScheme {
+    if text == "http" { .Http } else { .Https }
+}
+
 fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
     let routes = Vec.new<plan.RoutePlan>()
     let infos = Vec.new<Option<RouteInfo>>()
@@ -42,7 +53,7 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
         let endpoint = select_http_endpoint(draft.clone())
         let selected: Option<RouteInfo> = .None
         if draft.config.routes.len() > 0 {
-            let target_protocol: Option<plan.RouteBackendProtocol> = match endpoint {
+            let target_protocol: Option<plan.RouteBackendProtocol> = match endpoint.clone() {
                 .Some(target) => .Some(backend_protocol(target.protocol)),
                 .None => .None,
             }
@@ -52,33 +63,45 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
             }
             for route in draft.config.routes {
                 let hostname = evaluate_route_template(route.hostname.clone(), ctx)
-                let scheme: plan.RoutePlanScheme = if route.scheme == "http" { .Http } else { .Https }
+                let scheme = scheme_from_text(route.scheme.clone())
                 let .Some(protocol) = target_protocol else { continue }
+                let prefix: Option<str> = if route.path_prefix.is_empty() { .None } else { .Some(route.path_prefix.clone()) }
+                let priority = route_priority(hostname.clone(), route.path_prefix.clone())
                 let index = routes.len()
                 routes.push(plan.RoutePlan {
-                    priority: .Some(65540), hostname: hostname.clone(), scheme,
-                    service: draft.name.clone(),
+                    priority: .Some(priority), hostname: hostname.clone(), scheme,
+                    service: draft.name.clone(), path_prefix: prefix,
                     backend: plan.RouteBackend {
                         service: draft.name.clone(), protocol, port: target_port,
                     },
                 })
-                if selected is .None {
-                    selected = .Some(RouteInfo { hostname: hostname.clone(), index, authored: true })
-                    hosts.insert(draft.name.clone(), hostname)
+                match selected {
+                    .Some(existing) => {
+                        let indexes = existing.indexes.clone()
+                        indexes.push(index)
+                        selected = .Some(RouteInfo { hostname: existing.hostname.clone(), indexes })
+                    },
+                    .None => {
+                        let indexes = Vec.new<u64>()
+                        indexes.push(index)
+                        selected = .Some(RouteInfo { hostname: hostname.clone(), indexes })
+                        hosts.insert(draft.name.clone(), hostname)
+                    },
                 }
             }
         } else {
             match endpoint {
                 .Some(target) => {
-                    let hostname = default_route_hostname(draft.name, ctx.slug, "lndo.site")
+                    let hostname = default_route_hostname(draft.name.clone(), ctx.slug.clone(), "lndo.site")
                     let index = routes.len()
                     let endpoint_field: Option<plan.RouteEndpoint> = if target.name.is_empty() {
                         .Some(.Number { value: target.port.to_f64() })
                     } else {
                         .Some(.String { value: target.name.clone() })
                     }
+                    let priority = route_priority(hostname.clone(), "")
                     routes.push(plan.RoutePlan {
-                        priority: .Some(65540), hostname: hostname.clone(), scheme: .Https,
+                        priority: .Some(priority), hostname: hostname.clone(), scheme: .Https,
                         service: draft.name.clone(), endpoint: endpoint_field,
                         backend: plan.RouteBackend {
                             service: draft.name.clone(),
@@ -86,7 +109,9 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
                             port: target.port,
                         },
                     })
-                    selected = .Some(RouteInfo { hostname: hostname.clone(), index, authored: false })
+                    let indexes = Vec.new<u64>()
+                    indexes.push(index)
+                    selected = .Some(RouteInfo { hostname: hostname.clone(), indexes })
                     hosts.insert(draft.name.clone(), hostname)
                 },
                 .None => {},
@@ -113,7 +138,7 @@ struct StoreMeta {
 fn store_meta_for(draft: ServiceDraft, store_name: str) -> StoreMeta {
     for store in draft.stores.clone() {
         if store.name == store_name {
-            let scope: plan.DataStorePlanScope = match store.scope { .Service => .Service, .Global => .Global }
+            let scope: plan.DataStorePlanScope = match store.scope { .Service => .Service, .App => .App, .Global => .Global }
             let kind: plan.DataStorePlanKind = match store.kind { .Data => .Data, .Cache => .Cache }
             return StoreMeta { scope, kind, key: store.key.clone() }
         }
@@ -265,7 +290,7 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
         stores, file_sync: [],
         file_sync_policy: .Some(file_sync_policy),
         metadata, extensions, router: .Some(router), r#requires: plan_requires,
-        events: Map.new<str, Vec<plan.EventStepPlan>>(),
+        events: compile_events(document),
     }
     let admitted = plan.admit(app_plan) catch {
         plan.AdmissionError { .. } => return .Err(validation_issue(

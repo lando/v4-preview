@@ -37,7 +37,7 @@ pub struct AppMountSpec {
     pub includes: Vec<str>,
 }
 
-pub enum StoreScope { Service, Global }
+pub enum StoreScope { Service, App, Global }
 
 pub enum StoreKind { Data, Cache }
 

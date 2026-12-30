@@ -1,0 +1,8 @@
+name: node-env-varied
+services:
+  web:
+    type: "node:22"
+    environment:
+      A: x
+      B: 5
+      C: true

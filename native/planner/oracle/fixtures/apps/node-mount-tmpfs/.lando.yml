@@ -1,0 +1,10 @@
+name: node-mount-tmpfs
+services:
+  web:
+    type: "node:22"
+    mounts:
+      - type: tmpfs
+        target: /scratch
+      - type: tmpfs
+        target: /ro
+        readOnly: true

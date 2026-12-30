@@ -1,0 +1,5 @@
+name: node-user-root
+services:
+  web:
+    type: "node:22"
+    user: root
