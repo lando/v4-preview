@@ -106,6 +106,12 @@ pub fn PreparedActivation.owner(value: PreparedActivation) -> RouteOwner {
     RouteOwner { id: value.owner.id.clone(), owner_key: value.owner.owner_key.clone() }
 }
 
+pub fn PreparedActivation.request(value: PreparedActivation) -> str { value.request.clone() }
+
+pub fn PreparedActivation.cert_source(value: PreparedActivation) -> str { value.cert_source.clone() }
+
+pub fn PreparedActivation.key_source(value: PreparedActivation) -> str { value.key_source.clone() }
+
 fn bind_prepared_activation(move owner: RouteOwner, digest: str, request: str, cert_source: str, key_source: str) -> PreparedActivation {
     PreparedActivation {
         owner: owner,
@@ -116,9 +122,54 @@ fn bind_prepared_activation(move owner: RouteOwner, digest: str, request: str, c
     }
 }
 
+fn bind_source_for_target(mounts: Vec<plan.MountPlan>, target: str) -> Option<str> {
+    for mount in mounts {
+        match mount {
+            .Bind(bind) => if bind.target == target { return Option.Some(bind.source.clone()) },
+            _ => {},
+        }
+    }
+    Option.None
+}
+
+fn certificate_request_id(certs: plan.CertificatePlan) -> str {
+    let names = certs.sans.clone()
+    names.sort_by { a, b => std.text.cmp(a, b) }
+    "${certs.ca_id}\n${certs.cn}\n${std.text.join(names, "\n")}"
+}
+
 /// Bind owner, certificate request and bind sources from the recorded plan.
 pub fn prepare_service_tls(plan: plan.AppPlan) -> Result<PreparedActivation, RouteError> {
     let owner = route_owner_from_plan(plan.clone())
-    let digest = sha256_hex("${owner.owner_key}:${plan.id}")
-    .Ok(bind_prepared_activation(owner, digest, plan.id.clone(), "", ""))
+    let request = ""
+    let cert_source = ""
+    let key_source = ""
+    let mismatch = ""
+    plan.services.for_each { _name, service =>
+        match service.certs {
+            .None => {},
+            .Some(certs) => {
+                if !request.is_empty() || !mismatch.is_empty() { return }
+                let leaf = service_leaf_certificate_paths(service.name.clone())
+                let cert = bind_source_for_target(service.mounts.clone(), leaf.0)
+                let key = bind_source_for_target(service.mounts.clone(), leaf.1)
+                match (cert, key) {
+                    (.Some(c), .Some(k)) => {
+                        request = certificate_request_id(certs)
+                        cert_source = c
+                        key_source = k
+                    },
+                    _ => { mismatch = service.name.clone() },
+                }
+            },
+        }
+    }
+    if !mismatch.is_empty() {
+        return .Err(RouteError.Certificate {
+            message: "Prepared certificates do not match service ${mismatch}.",
+            remediation: "Re-run the command so Lando plans and prepares the app again.",
+        })
+    }
+    let digest = sha256_hex("${owner.owner_key}:${request}:${cert_source}:${key_source}")
+    .Ok(bind_prepared_activation(owner, digest, request, cert_source, key_source))
 }
