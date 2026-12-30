@@ -262,7 +262,7 @@ pub fn open_logs(engine: CheckedEngine, target: LogTarget, options: LogOptions, 
 }
 
 fn stream_caller(engine: CheckedEngine, target: OwnedContainer, token: CancelToken)
-    -> ExecExit needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    -> ExecExit needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
     let spec = ExecSpec { argv: ["true"], attach_stdin: false }
     let stream = open_exec(engine, target, spec, token)?
     match try ExecStream.resize(mut stream, 80, 24) {
@@ -284,7 +284,7 @@ fn stream_caller(engine: CheckedEngine, target: OwnedContainer, token: CancelTok
 }
 
 fn logs_caller(engine: CheckedEngine, target: LogTarget, token: CancelToken)
-    -> Option<LogLine> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> Option<LogLine> needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let options = LogOptions { follow: false, tail: .Some(10) }
     let stream = open_logs(engine, target, options, token)?
     let line = match try LogStream.next(mut stream) {
