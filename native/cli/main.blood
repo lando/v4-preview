@@ -147,33 +147,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         } else { Option.None }
     }
     let declared = provide { EnvironmentNames, InstalledRegistry } { installed_declaration_help(args, host) }
-    let described = describe_bundled_create(inv)
-    let special: Option<support.Response> = if described.is_some() { described }
-    else if canonical(inv.command) == "app:cache:refresh" && inv.format == "json" && inv.rest.is_empty() {
-        .Some(finish(inv, provide { CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost } {
-            static_cache_refresh()
-        }))
-    } else if destroy_preview_args(inv) {
-        .Some(provide { CompletionSymbols } { destroy_preview() })
-    } else if app_info_args(inv) is .Some(services) {
-        .Some(provide { CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport } { app_info(services) })
-    } else if doctor_invocation(inv) {
-        .Some(provide { EnvironmentNames, DoctorHost, provider.Transport } {
-            doctor_request(inv) ?? unsupported(inv)
-        })
-    } else if start_preview_invocation(inv) is .Some(request) {
-        .Some(provide { EnvironmentNames, CompletionSymbols, StartStateSymbols } { start_preview(request) })
-    } else if canonical(inv.command) == "meta:plugin:inspect" && inv.format == "json" && !inv.rest.is_empty() && inv.rest.len() <= 2 {
-        let input: Option<str> = if inv.rest.len() == 2 { .Some(inv.rest[1].clone()) } else { .None }
-        .Some(provide { EnvironmentNames, InstalledRegistry, SdkEvaluator } {
-            inspect_installed_cli(inv.rest[0], input)
-        })
-    } else if canonical(inv.command) == "meta:plugin:run" && inv.format == "json" && inv.rest.len() >= 2 && inv.rest.len() <= 3 {
-        let input: Option<str> = if inv.rest.len() == 3 { .Some(inv.rest[2].clone()) } else { .None }
-        .Some(provide { EnvironmentNames, InstalledRegistry, SdkEvaluator } {
-            run_installed_cli(inv.rest[0], inv.rest[1], input)
-        })
-    } else { .None }
+    let special = provide { EnvironmentNames, CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost, DoctorHost, StartStateSymbols, provider.Transport, InstalledRegistry, SdkEvaluator } { run_special(inv) }
     let response = special ?? installed ?? declared ?? provide { EnvironmentNames, RawObservation, WorktreeGit } {
         dispatch(args, host, .None)
     }
