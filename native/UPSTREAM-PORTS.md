@@ -71,6 +71,8 @@ instead of starting another runtime. Run `bun` or `bun x` directly.
 | #4477 | yes - `app:worktree:create` and `app:worktree:destroy` no longer run Git programs or filters the project's own Git configuration names | Create and remove linked worktrees without the project's Git configuration | App and Platform. Native refuses both commands today. Port `git/src/worktree-create.ts`, `worktree-remove.ts` and `owned-directory.ts` together with #4459, never the older host-Git path. |
 | #4482 | yes - a workspace app has no host `lando` in its containers, and `lando info` says why | Plan no host-proxy for workspace apps | Planner and App. Ported in `planner/worktree_isolation.blood` and `ops/info.blood`. The stored `workspace` case in `acceptance/oracle/cases` holds the reference plan. |
 | #4274 | yes - `extensions: [brotli]` on PHP services | Add brotli to the PHP extension catalog | Planner. Ported by `planner/generate_plan_data.mjs --write`, which reads the reference catalog. |
+| #4493 | yes, on Windows - a program named without a path is looked up on `PATH`, never in the project folder | Look up host programs on PATH only on Windows | Platform. Not ported. Every native host-program lookup on Windows must skip the working directory; prove it with a planted `git.exe` in the project. |
+| #4494 | no - hidden `apps:workspace:create` | Create a local workspace and start its app | App and Platform. Not ported. Lands with the other `apps:workspace:*` commands, including the refusal of `--trust-project` with `--request`. |
 
 ## Reference qualification
 
@@ -241,7 +243,7 @@ of the reference's build, apply, and readiness task lines. On a bundle
 download failure, Native reports the actual retries and the terminal task
 result together after the last attempt.
 
-Native still refuses `apps:poweroff` with `NotImplementedError`. The reference
+At the time of this first-run capture, native refused `apps:poweroff`. The reference
 powered off the native app and its disposable engine after recording that
 refusal. Both managed sockets were gone at the end. This comparison does not
 exercise global Traefik or the managed SSH service.

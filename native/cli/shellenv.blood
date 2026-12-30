@@ -23,6 +23,17 @@ priv fn shell_quote(shell: str, text: str) -> str {
     }
 }
 
+fn shell_activation(path: str) -> str needs { std.sys.Env } {
+    let shell = shellenv_name("")
+    let command = "${shell_quote(shell, path)} shellenv"
+    match shell {
+        "fish" => "$command | source",
+        "csh" => "eval \"`$command`\"",
+        "powershell" => "& $command | Out-String | Invoke-Expression",
+        _ => "eval \"$$($command)\"",
+    }
+}
+
 priv fn shellenv_render(shell: str, root: str, bin: str) -> str {
     if shell == "csh" && (bin.contains("*") || bin.contains("?") || bin.contains("[")) {
         let data = shell_quote(shell, root)

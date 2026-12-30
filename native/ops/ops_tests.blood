@@ -351,3 +351,71 @@ test "only a database's own data volume needs a known version" {
         assert !wrote_with(left, db) && !serves_its_data(record, .Some(left.clone()), "db")
     }
 }
+
+test "a route is active only when the router says it serves it" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
+        let (_, desired) = planned("routed", "name: shop\nservices:\n  web:\n    type: node:lts\n    port: 3000\n    routes: [shop.lndo.site]\n")?
+        let record = plan.applied_record(desired, .None)
+        let web = record.services.lookup("web") ?? { assert false; return }
+        let ports: Option<router.AdvertisedPorts> = .Some(router.AdvertisedPorts { http: 80, https: 443 })
+        let all = [router.ServedRoute { index: 0, scheme: scheme.clone() } for scheme in route_protocols(record.routes[0])]
+        assert !all.is_empty()
+        assert project_routes(record, web, "running", .Observed { ports, served: .Some(all.clone()) }).all { route => route.state == "active" }
+        assert project_routes(record, web, "running", .Observed { ports, served: .Some([]) }).all { route => route.state == "inactive" }
+        assert project_routes(record, web, "running", .Observed { ports, served: .None }).all { route => route.state == "unknown" }
+        assert project_routes(record, web, "stopped", .Observed { ports, served: .Some(all) }).all { route => route.state == "inactive" } && project_routes(record, web, "stopped", .Observed { ports, served: .None }).all { route => route.state == "inactive" }
+    }
+}
+
+test "global status without a runtime says so and reports unfinished work" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, std.sys.Random.Live, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, router.FileGraphProof, state.StateHost } {
+        let (paths, _) = planned("global-status", DATABASE_APP)?
+        let ctx = globalapp.runtime_ensure_context(paths, state.Env.from_process(), "test")
+        assert global_info(ctx, [])?.services.is_empty()
+        let status = global_status(ctx, [])?
+        assert !status.materialized && status.policy_state == "available" && status.runtime_state == "unavailable"
+        assert status.services.len() == 4 && status.services.all { row => row.status == "unknown" && row.routes.is_empty() }
+        assert status.pending.is_empty() && status.diagnostics == [UNVERIFIED.clone()]
+        assert (try global_status(ctx, ["nope"])) is .Err(.Tooling { .. })
+        assert !(std.sys.Fs.exists(paths.global_app_root)?)
+
+        std.sys.Fs.make_dir_all(paths.global_app_root)?
+        let file = "${paths.global_app_root}/.lando.reconciliation.json"
+        let saved = "{\"version\":1,\"writtenBy\":\"test\",\"data\":{\"revision\":1,\"contributions\":[],\"servicesRemoved\":[],\"pending\":[{\"phase\":\"routes\",\"services\":[\"mailpit\"],\"message\":\"Routes remain.\"}]}}"
+        std.sys.write_text(file, saved)?
+        let told = global_status(ctx, ["mailpit"])?
+        assert told.pending.len() == 1 && told.services.len() == 1 && told.services[0].pending == told.pending && told.pending[0].phase == "routes"
+        std.sys.write_text(file, "{")?
+        let broken = global_status(ctx, [])?
+        assert broken.pending.len() == 1 && broken.pending[0].phase == "evidence" && broken.diagnostics.len() == 2
+    }
+}
+
+layer NoImages: provider_runtime.ImageProgress needs {} {
+    fn image(service: str, stage: provider_runtime.ImageStage) -> () {}
+    fn note(text: str) -> () {}
+}
+
+fn says_not_installed(error: Option<Failure>) -> bool {
+    error is .Some(found) && found.tag() == "ProviderUnavailableError" && found.message() == "The managed runtime bundle is not installed."
+}
+
+test "global commands without a runtime name what is missing and claim nothing" {
+    provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, router.FileGraphProof, engineapi.UnixConnector.Live, helper_payload.EmbeddedPayload, NoImages, state.StateHost } {
+        let (paths, _) = planned("global-lifecycle", DATABASE_APP)?
+        let ctx = globalapp.runtime_ensure_context(paths, state.Env.from_process(), "test")
+        assert global_rebuild_targets(ctx)?.is_empty()
+        let stopped = global_stop(ctx, [])?
+        assert stopped.value.outcome == "unchanged" && stopped.value.containers.is_empty() && stopped.value.shutdown_observations.is_none()
+        assert stopped.warnings.len() == 1 && stopped.warnings[0].code == "LANDO_ROUTER_APP_NETWORK_FAILED"
+        assert global_stop(ctx, ["mailpit"])?.warnings.is_empty()
+        let gone = global_destroy(ctx, GlobalDestroyOptions { purge: true })?
+        assert gone.value.outcome == "unchanged" && gone.value.services_destroyed.is_empty() && gone.warnings.len() == 1
+        assert !(std.sys.Fs.exists(paths.global_app_root)?)
+
+        assert (try global_start(ctx, ["nope"])) is .Err(.Tooling { .. })
+        assert says_not_installed((try global_start(ctx, [])).err()) && says_not_installed((try global_restart(ctx)).err())
+        assert says_not_installed((try global_rebuild(ctx)).err())
+        assert global_record(ctx)?.is_none()
+    }
+}

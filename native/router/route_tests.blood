@@ -174,3 +174,25 @@ test "root PEM usability rejects text without a certificate body" {
     assert !root_pem_is_usable("-----BEGIN CERTIFICATE-----\nnot base64!!\n-----END CERTIFICATE-----")
 }
 
+
+test "a route is served only while Traefik's own graph sends it to this app" {
+    provide { std.sys.Host } {
+        let graph = std.sys.Fs.read_text("router/fixtures/rawdata.json")?
+        let app = Owner { id: "global", owner_key: "a5048ae27f0ba9dd017e41cdfc2c14c8d6bfd32562e97b12e967d782f8935388" }
+        let mail = troute("mailpit.lndo.site", .Https, "mailpit", .Some(65540), .None, .None, tbackend("mailpit", .Http, 8025, .None, .None)?)
+        let gone = troute("gone.lndo.site", .Both, "mailpit", .Some(65540), .None, .None, tbackend("mailpit", .Http, 8025, .None, .None)?)
+        let served = routes_in_graph(graph, app.clone(), [gone, mail.clone()]) ?? []
+        assert served.len() == 1 && served[0].index == 1 && served[0].scheme == "https"
+        // Every part of the route counts, and so does what Traefik thinks of it.
+        for changed in [
+            graph.replace("\"priority\": 65540", "\"priority\": 65541"), graph.replace("http://mailpit.global.internal:8025", "http://mailpit.other.internal:8025"),
+            graph.replace("Host(\\\"mailpit.lndo.site\\\")", "Host(\\\"mail.lndo.site\\\")"), graph.replace("\"status\": \"enabled\"", "\"status\": \"disabled\""),
+            graph.replace("\"tls\": {}", "\"tls\": null"),
+        ] {
+            assert changed != graph
+            assert routes_in_graph(changed, app, [mail.clone()]) is .Some(none) && none.is_empty()
+        }
+        assert routes_in_graph(graph, Owner { owner_key: sha256_hex("other"), ..app.clone() }, [mail.clone()]) is .Some(none) && none.is_empty()
+        assert routes_in_graph("<html></html>", app.clone(), [mail.clone()]).is_none() && routes_in_graph("{}", app.clone(), [mail.clone()]).is_none()
+    }
+}

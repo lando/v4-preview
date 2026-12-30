@@ -106,51 +106,9 @@ pub fn append_list_context(context: Vec<(str, ContextValue)>, key: str, values: 
     out
 }
 
-pub struct RouterFacts {
-    pub fix: bool = false
-    pub unavailable: Option<RouterUnavailable> = .None
-    pub subsystem_id: str = "traefik"
-    pub state: Option<str> = .None
-    pub port_helper: bool = true
-}
-
-pub struct RouterUnavailable {
-    pub message: str
-    pub remediation: str
-    pub proxy_id: str = "unavailable"
-}
-
-pub fn router_subsystem_check(facts: RouterFacts) -> Finding {
-    if facts.unavailable is .Some(unavailable) {
-        let context: Vec<(str, ContextValue)> = [
-            kv("subsystem", "router"),
-            kv("subsystemId", facts.subsystem_id.clone()),
-            kv("ready", "false"),
-            kv("routerId", unavailable.proxy_id.clone()),
-        ]
-        let context = if facts.fix { append_context(context, "fixOutcome", "skipped-manual") } else { context }
-        let finding = warn_check("router", context, [
-            manual("${unavailable.message} ${unavailable.remediation}"),
-        ])
-        return with_recovery(finding, "manual")
-    }
-    let running = facts.state is .Some(state) && state == "running"
-    let context: Vec<(str, ContextValue)> = [
-        kv("subsystem", "router"),
-        kv("subsystemId", facts.subsystem_id.clone()),
-        kv("ready", bool_text(running)),
-    ]
-    let context = if facts.port_helper { context } else { append_context(context, "portHelper", "disabled") }
-    let context = if facts.state is .Some(state) { append_context(context, "state", state.clone()) } else { context }
-    if running {
-        let finding = pass_check("router", context)
-        return with_recovery(finding, "automatic")
-    }
-    let finding = warn_check("router", context, [automatic_cmd(
-        "The HTTPS router is not running. Run `lando doctor --fix` to re-provision Traefik routing through the global app.",
-        "lando doctor --fix",
-    )])
-    with_recovery(finding, "automatic")
+pub struct SshRepair {
+    /// Empty when the sidecar answered afterwards.
+    pub error: str
 }
 
 pub struct SshFacts {
@@ -165,6 +123,9 @@ pub struct SshFacts {
     pub dangling_env_socket: Option<str> = .None
     pub delivery: str = "bind-directory"
     pub runtime_volume: Option<str> = .None
+    /// What the last look at the sidecar found instead of a ready one.
+    pub detail: str = ""
+    pub repaired: Option<SshRepair> = .None
     pub gpg_ready: Option<bool> = .None
     pub gpg_upstream_reachable: bool = false
     pub gpg_keyring_exported: bool = false
@@ -230,6 +191,12 @@ pub fn ssh_subsystem_check(facts: SshFacts) -> Finding {
     let context = if facts.fix && facts.mode == "host" {
         append_context(context, "fixOutcome", "skipped-manual")
     } else { context }
+    if facts.repaired is .Some(repair) {
+        context.push(kv("fixOutcome", if repair.error.is_empty() { "recovered" } else { "failed" }))
+        context.push(kv("fixCommand", "ssh.setup"))
+        context.push(kv("fixExitCode", if repair.error.is_empty() { "0" } else { "1" }))
+        if !repair.error.is_empty() { context.push(kv("fixError", ui.redactor([]).text(repair.error))) }
+    }
     if ready {
         let finding = pass_check("ssh", context)
         let finding = with_details(finding, ssh_details(facts.clone()))

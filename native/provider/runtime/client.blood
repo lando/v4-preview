@@ -21,6 +21,7 @@ pub enum Failure {
     InvalidPlan { message: str },
     InvalidJson { operation: str },
     Unsupported { feature: str },
+    Publication(UnfinishedPublication),
     /// `detail` is the part of `message` that says what was wrong with the record, when known.
     State { operation: str, message: str, remediation: str, detail: str = "" },
 }
@@ -279,8 +280,7 @@ pub fn container_labels_owned(plan: plan.AppPlanBase, service: str, labels: Labe
     if labels.provider is .Some(provider) && provider != plan.provider { return false }
     if labels.owner is .Some(owner) && owner != owner_key(plan) { return false }
     if labels.role is .Some(_) { return false }
-    if labels.scratch is .Some(_) || labels.scratch_id is .Some(_) { return false }
-    true
+    scratch_labels_match(plan, labels.scratch, labels.scratch_id)
 }
 
 pub fn network_labels_owned(plan: plan.AppPlanBase, name: str, labels: Labels) -> bool {
@@ -295,7 +295,7 @@ pub fn network_labels_owned(plan: plan.AppPlanBase, name: str, labels: Labels) -
         .Some(root) => labels.data_root is .Some(found) && found == root,
         .None => labels.data_root is .None,
     }
-    data_ok &&
+    data_ok && scratch_labels_match(plan, labels.scratch, labels.scratch_id) &&
         labels.app is .Some(app) && app == plan.id &&
         labels.app_root is .Some(root) && root == app_root(plan) &&
         labels.owner is .Some(owner) && owner == owner_key(plan) &&

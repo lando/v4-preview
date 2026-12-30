@@ -13,7 +13,12 @@ jq -c --arg h "$HOME" --arg helper "$1" --arg digest "$(sha256sum < "$1" | cut -
 ' plan/fixtures/hugo.json > "$HOME/case"
 cd "$HOME"
 cleanup() {
-    if [[ -f saved-record ]]; then mv saved-record "$proxy/../worker.json"; fi
+    if [[ -f saved-record && $(jq -r .pid saved-record) == "$(jq -r .pid "${records[0]}")" ]]; then
+        mv saved-record "${records[0]}"
+    fi
+    if [[ -f saved-relay && $(jq -r .pid saved-relay) == "$(jq -r .pid "$relay_record")" ]]; then
+        mv saved-relay "$relay_record"
+    fi
     ./driver retire-workers < case || echo "Worker cleanup failed" >&2
 }
 trap cleanup EXIT
@@ -34,8 +39,12 @@ bindings() { stat -c '%d:%i' "$proxy" "$ssh" "$gpg" "$proxy/.generation"; }
 configure() {
     jq -r '"authorization: Bearer \(.token)", "x-lando-host-proxy-control: \(.controlToken)",
            "x-lando-host-proxy-session: \(.sessionId)", "x-lando-host-proxy-app: \(.appId)"' "${records[0]}" |
-        curl -qs --max-time 5 --unix-socket "$proxy/sock" --header @- --data-binary "@$1" \
+        curl -qs --max-time 5 --unix-socket "${proxy#"$HOME"/}/sock" --header @- --data-binary "@$1" \
             --output /dev/null --write-out '%{http_code}' http://localhost/_lando/host-proxy/configure
+}
+relay_gpg() {
+    timeout 4 gpg-connect-agent --raw-socket /proc/self/fd/8/S.gpg-agent \
+        'GETINFO restricted' /bye 8< "$gpg" 2>/dev/null
 }
 check() {
     local record pid path
@@ -55,10 +64,10 @@ check() {
     done
     [[ $(stat -c %a "$proxy/credentials") == 444 ]]
     [[ $(stat -c %a "$proxy/.generation") == 444 ]]
-    SSH_AUTH_SOCK="$ssh/agent.sock" timeout 4 ssh-add -l >/dev/null 2>&1
-    timeout 4 gpg-connect-agent --raw-socket "$gpg/S.gpg-agent" 'GETINFO restricted' /bye 2>/dev/null | grep -qx OK
+    SSH_AUTH_SOCK="${ssh#"$HOME"/}/agent.sock" timeout 4 ssh-add -l >/dev/null 2>&1
+    relay_gpg | grep -qx OK
     local status=0
-    LANDO_HOST_PROXY_SOCKET="$proxy/sock" LANDO_HOST_PROXY_CREDENTIALS_FILE="$proxy/credentials" \
+    LANDO_HOST_PROXY_SOCKET="${proxy#"$HOME"/}/sock" LANDO_HOST_PROXY_CREDENTIALS_FILE="$proxy/credentials" \
         timeout 5 "$proxy/../lando" info > response 2>&1 || status=$?
     [[ $status == 1 ]]
     grep -q allowlist response
@@ -67,7 +76,7 @@ check
 # Replacing the extra socket after approval must not expose the unrestricted agent.
 mv "$GNUPGHOME/S.gpg-agent.extra" "$GNUPGHOME/saved-extra"
 ln -s S.gpg-agent "$GNUPGHOME/S.gpg-agent.extra"
-reply=$(timeout 4 gpg-connect-agent --raw-socket "$gpg/S.gpg-agent" 'GETINFO restricted' /bye 2>/dev/null || :)
+reply=$(relay_gpg || :)
 [[ -z $reply ]]
 mv -T "$GNUPGHOME/saved-extra" "$GNUPGHOME/S.gpg-agent.extra"
 check
@@ -82,7 +91,7 @@ start
 [[ $(pids) == "$before" ]]
 clients=()
 for _ in {1..8}; do
-    SSH_AUTH_SOCK="$ssh/agent.sock" timeout 5 ssh-add -l >/dev/null 2>&1 &
+    SSH_AUTH_SOCK="${ssh#"$HOME"/}/agent.sock" timeout 5 ssh-add -l >/dev/null 2>&1 &
     clients+=("$!")
 done
 for client in "${clients[@]}"; do wait "$client"; done
@@ -97,15 +106,28 @@ for record in "${records[@]}"; do
     cmp -s initial projected
     check
 done
-cp "${records[0]}" saved-record
-chmod 400 "${records[0]}"
-if ./driver start-workers < case > projected 2> diagnostic; then exit 1; fi
-chmod 600 "${records[0]}"
 before=$(pids)
-jq '.sessionId="foreign-session-canary"' saved-record > "${records[0]}"
-if ./driver start-workers < case > projected 2> diagnostic; then exit 1; fi
-mv saved-record "${records[0]}"
+chmod 400 "${records[0]}"
+start
 [[ $(pids) == "$before" ]]
+chmod 600 "${records[0]}"
+old_proxy=$(jq -er .pid "${records[0]}")
+cp "${records[0]}" saved-record
+jq '.sessionId="foreign-session-canary"' saved-record > "${records[0]}"
+start
+[[ $(jq -er .pid "${records[0]}") != "$old_proxy" && $(bindings) == "$mounted" ]]
+timeout 5 tail --pid="$old_proxy" -s .02 -f /dev/null
+rm saved-record
+for relay_record in "${records[@]:1}"; do
+    cp "$relay_record" saved-relay
+    jq '.sessionId="foreign-session-canary"' saved-relay > "$relay_record"
+    cp "$relay_record" foreign-relay
+    if ./driver start-workers < case > projected 2> diagnostic; then exit 1; fi
+    cmp -s "$relay_record" foreign-relay
+    kill -0 "$(jq -er .pid "$relay_record")"
+    mv saved-relay "$relay_record"
+done
+start
 check
 ./driver stop-workers < case
 [[ $(bindings) == "$mounted" && ! -e $proxy/credentials && ! -S $proxy/sock && ! -S $ssh/agent.sock && ! -S $gpg/S.gpg-agent ]]

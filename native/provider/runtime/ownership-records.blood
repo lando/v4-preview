@@ -62,10 +62,8 @@ fn sign_receipt(move receipt: ResourceReceipt) -> ResourceReceipt {
 }
 
 fn network_receipt(plan: plan.AppPlanBase, name: str, role: Option<str>) -> ResourceReceipt {
-    let scratch = plan.extensions.lookup("@lando/core/scratch")
-    let id: Option<str> = if scratch is .Some(value) && jstr(value, "id") == .Some(plan.id.clone()) { .Some(plan.id.clone()) } else { .None }
     sign_receipt(ResourceReceipt {
-        nativeName: name.clone(), kind: "network", role: role.clone(), scratchId: id, ..receipt_owner(plan)
+        nativeName: name.clone(), kind: "network", role: role.clone(), scratchId: scratch_identity(plan), ..receipt_owner(plan)
     })
 }
 

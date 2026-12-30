@@ -150,6 +150,28 @@ test "container ownership refuses foreign app roots and services" {
     assert !container_labels_owned(p, "web", labels_from_map(foreign))
 }
 
+test "scratch container and private network ownership require the exact scratch label pair" {
+    let p = sample()
+    let labels = labels_from_map(private_network_labels(p))
+    labels.service = .Some("web")
+    labels.scratch = .Some("TRUE")
+    labels.scratch_id = .Some("demo")
+    assert !container_labels_owned(p, "web", labels)
+    assert !network_labels_owned(p, "lando-demo", labels)
+    let scratch = std.json.object()
+    scratch.push("id", .Str("demo"))
+    p.extensions.insert("@lando/core/scratch", scratch.finish())
+    assert container_labels_owned(p, "web", labels)
+    assert network_labels_owned(p, "lando-demo", labels)
+    labels.scratch_id = .Some("other")
+    assert !container_labels_owned(p, "web", labels)
+    assert !network_labels_owned(p, "lando-demo", labels)
+    labels.scratch_id = .None
+    labels.scratch = .None
+    assert !container_labels_owned(p, "web", labels)
+    assert !network_labels_owned(p, "lando-demo", labels)
+}
+
 test "service attachments include the app bridge and shared aliases" {
     let p = sample()
     let per_app = plan.PerAppBridgePlan { name: "lando-demo", driver: .Some("bridge"), aliases: .None }
@@ -200,4 +222,49 @@ test "podman attach-copy diagnostics match the reference regex" {
     assert !is_podman_attach_copy_error("Error: read unixpacket @->/proc/self/fd/16/attach: read: connection reset by peer\n\n")
     assert !is_podman_attach_copy_error("real stderr\nError: read unixpacket @->/proc/self/fd/16/attach: read: connection reset by peer\n")
     assert !is_podman_attach_copy_error("Error: something else\n")
+}
+
+test "readiness probes give the create fingerprints the reference computes" {
+    provide { std.sys.SystemFs } {
+        let app = plan.decode_any(std.sys.Fs.read_text("provider/runtime/fixtures/plan.json")?)?.topology()
+        let .Some(service) = app.services.lookup("web") else { assert false; return }
+        let labels = Map.new<str, str>()
+        let listener = plan.TcpListener { port: plan.Port.checked(5672)?, names: ["amqp"], primary: true }
+        let cases: Vec<(plan.HealthcheckPlanKind, str)> = [
+            (.Command { command: .Argv { value: ["true"] } }, "7aae6a04cb41f9ae717c7e45fed019ccf340d86072ce9d48d8d3a5d2c8a36617"),
+            (.Tcp { dial: .Listener { listener: listener.clone() } }, "c924a621c874190f642087bf78cf39dd4f138a665e7040623b9f3849466cd8cf"),
+            (.Tcp { dial: .Listener { listener }, command: .Some(.Argv { value: ["rabbitmq-diagnostics", "-q", "ping"] }) },
+                "8c8a5dafec8728fc2b0a90d023accd692c9f856d6663daad05499e1f02ff7c49"),
+            (.Tcp { dial: .Port { port: plan.Port.checked(5672)? } }, "3446edabc7b69d7afaa583ab27832d9f31f4b677957d7ad659d76c382fda132b"),
+            (.Http { url: plan.ProbeUrl.checked("http://localhost:3000/ready")? },
+                "7b5f18c7b3a3db49dfacb5cd61e1d0e45a63f09da5f48ef5a9c6aaf13daa5c10"),
+            (.None {}, "43b8ff7bb7e05311cff343e350d476009392b0ea91f5d46058d51f9336db59a7"),
+        ]
+        assert sha256_hex(create_projection_json(app, service, labels)?) ==
+            "08fa69359082f7c01db2062ff673f058b2020344d98410ab5c2b2307b83a6cb4"
+        for case in cases {
+            service.readiness = .Some(plan.HealthcheckPlan {
+                kind: case.0.clone(), interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5, start_period_seconds: .Some(30.0),
+            })
+            assert sha256_hex(create_projection_json(app, service, labels)?) == case.1
+        }
+    }
+}
+
+test "services start by dependency depth and then by name" {
+    provide { std.sys.SystemFs } {
+        let app = plan.decode_any(std.sys.Fs.read_text("provider/runtime/fixtures/plan.json")?)?.topology()
+        let .Some(service) = app.services.lookup("web") else { assert false; return }
+        app.services = Map.new<str, plan.ServicePlan>()
+        let cases: Vec<(str, Vec<str>)> = [("worker", ["web"]), ("web", ["db-1"]), ("db-1", []), ("db_1", []), ("admin", ["db_1", "elsewhere"])]
+        for case in cases {
+            service.name = case.0.clone()
+            service.depends_on = Vec.new<plan.DependencyPlan>()
+            for name in case.1 {
+                service.depends_on.push(plan.DependencyPlan { service: name.clone(), condition: .ServiceStarted, required: true })
+            }
+            app.services.insert(case.0.clone(), service.clone())
+        }
+        assert service_order(app) == ["db_1", "db-1", "admin", "web", "worker"]
+    }
 }

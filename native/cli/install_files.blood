@@ -2,11 +2,11 @@ namespace lando
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
-priv struct InstalledBuild { sha256: str, size: u64, version: str }
+struct InstalledBuild { sha256: str, size: u64, version: str }
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
-priv struct InstalledFile { path: str, builds: Vec<InstalledBuild> }
+struct InstalledFile { path: str, builds: Vec<InstalledBuild> }
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
@@ -14,11 +14,11 @@ struct InstalledProfile { path: str, blockSha256: str }
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
-priv struct InstallData { executable: InstalledFile, shellProfiles: Vec<InstalledProfile> }
+struct InstallData { executable: InstalledFile, shellProfiles: Vec<InstalledProfile> }
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
-priv struct InstallRecord { version: u64, data: InstallData }
+struct InstallRecord { version: u64, data: InstallData }
 
 @derive(Copy)
 enum InstallProblem {
@@ -56,7 +56,7 @@ priv fn check_install_path(path: str) needs { std.sys.Fs, state.StateHost } fail
     if state.own_dir(parent) is .Err(_) { fail .Invalid }
 }
 
-priv fn verify_install_file(path: str, expected: std.sys.Stat, builds: Vec<InstalledBuild>) -> str
+fn verify_install_file(path: str, expected: std.sys.Stat, builds: Vec<InstalledBuild>) -> str
     needs { std.sys.Fs, fetch.Native } fails { InstallProblem } {
     if expected.kind != .File { fail .NotRegular }
     let candidates = Vec.new<str>()
@@ -170,7 +170,7 @@ fn record_install_profile(file: str, profile: setup.ProfileReceipt) -> Result<()
     }
 }
 
-priv fn workspace_digest(name: str) -> Option<str> {
+fn workspace_digest(name: str) -> Option<str> {
     let stem = std.text.strip_suffix(name, ".exe") ?? name.clone()
     if stem.len() < 64 || !std.text.is_ascii(stem) { return .None }
     let digest = stem[..64].clone()
@@ -183,7 +183,7 @@ priv fn workspace_digest(name: str) -> Option<str> {
     .Some(digest)
 }
 
-priv fn prune_workspace(dir: str, builds: Vec<InstalledBuild>)
+fn prune_workspace(dir: str, builds: Vec<InstalledBuild>)
     needs { std.sys.Fs, fetch.Native, state.StateHost } fails { InstallProblem } {
     let .Some(st) = install_stat(dir)? else { return }
     if st.kind != .Dir || (!(std.os.target() is .Windows) && (st.mode & 0o777) != 0o700) { fail .Cleanup }

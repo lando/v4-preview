@@ -1,7 +1,7 @@
 namespace lando
 
 priv fn run_lifecycle(id: str, request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
-    needs { ops.ActivationHooks, provider_runtime.ImageProgress, HostSignals, std.sys.Clock, std.sys.Env,
+    needs { ops.ActivationHooks, ops.SecretOutput, provider_runtime.ImageProgress, HostSignals, std.sys.Clock, std.sys.Env,
         std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix,
         engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost }
     fails { ops.StartFailure, ops.Failure } {
@@ -26,10 +26,10 @@ priv fn run_lifecycle(id: str, request: ops.Request, input: CommandInput, inv: I
         "app:destroy" => {
             let keep_data = is_set(input, "keep-data")
             if keep_data && is_set(input, "volumes") { fail .NotPorted { command: id.clone(), feature: "Combining --keep-data with --volumes" } }
-            let options = ops.DestroyOptions { confirmed: true, keep_data }
+            let options = ops.DestroyOptions { confirmed: true, yes: is_set(input, "yes"), keep_data }
             confirm_lifecycle(id, ops.destroy_steps(options), destroy_question(keep_data), input, inv)?
             let done = ops.destroy(request, options)?
-            completed(id, std.json.encode(done.value), destroy_line(done.value), done.warnings, inv)
+            completed(id, std.json.encode(done.value), destroy_text(done.value), done.warnings, inv)
         },
         _ => fail .NotPorted { command: id.clone(), feature: "Lifecycle operation" },
     }

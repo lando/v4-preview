@@ -28,33 +28,6 @@ pub struct ApprovedTrustOffer { priv offer: TrustOffer }
 
 pub enum TrustResult { Applied { digest: str }, AlreadySatisfied }
 
-@derive(std.Json)
-struct TrustInput {
-    summary: str = "The local CA certificate (never its private key)",
-    @std.Json(omit_empty) sha256: Option<str> = .None,
-    @std.Json(omit_empty) boundAt: Option<str> = .None,
-    @std.Json(omit_empty) verifiedBy: Option<str> = .None,
-}
-
-@derive(std.Json)
-struct TrustStep {
-    id: str, summary: str, argv: Vec<str>, privileged: bool = true, when: str = "always",
-    @std.Json(omit_empty) stdin: Option<TrustInput> = .None,
-}
-
-@derive(std.Json)
-struct TrustUndo { _tag: str = "steps", consent: str = "separate", summary: str, steps: Vec<TrustStep> }
-
-@derive(std.Json)
-struct TrustView {
-    id: str, owner: str = "@lando/ca-mkcert", stage: str = "ca", summary: str, reason: str,
-    consent: str = "standard", persistent: bool = false, requirement: str = "recommended",
-    details: Map<str, str>, steps: Vec<TrustStep>, manual: str, undo: TrustUndo,
-}
-
-@derive(std.Json)
-struct TrustPreview { change: TrustView, approval: str, approvedBy: Vec<str> = ["--yes"] }
-
 fn anchor_store() -> Option<AnchorStore> needs { std.sys.Fs } {
     let stores = [
         AnchorStore { family: "Fedora/RHEL", dir: "/etc/pki/ca-trust/source/anchors",
@@ -120,89 +93,42 @@ pub fn plan_trust(paths: state.Paths) -> Result<Option<TrustOffer>, Failure>
     .Ok(.Some(TrustOffer { store, path, digest }))
 }
 
-fn trust_steps(offer: TrustOffer) -> Vec<TrustStep> {
+fn trust_steps(offer: TrustOffer) -> Vec<ChangeStep> {
     let anchor = trust_anchor(offer.store)
-    let input = if offer.digest.is_some() { TrustInput { sha256: offer.digest.clone() } }
-        else { TrustInput { boundAt: .Some("apply"), verifiedBy: .Some(VERIFY_ROOT.clone()) } }
-    [TrustStep { id: "write-anchor", summary: "Write the CA certificate to $anchor",
+    let input = if offer.digest.is_some() { ChangeInput { summary: "The local CA certificate (never its private key)", sha256: offer.digest.clone() } }
+        else { ChangeInput { summary: "The local CA certificate (never its private key)", boundAt: .Some("apply"), verifiedBy: .Some(VERIFY_ROOT.clone()) } }
+    [ChangeStep { id: "write-anchor", summary: "Write the CA certificate to $anchor",
         argv: ["/usr/bin/tee", anchor.clone()], stdin: .Some(input) },
-        TrustStep { id: "chmod-anchor", summary: "Make $anchor readable", argv: ["/usr/bin/chmod", "0644", anchor] },
-        TrustStep { id: "refresh", summary: "Rebuild the system trust store", argv: offer.store.refresh.clone() }].to_vec()
+        ChangeStep { id: "chmod-anchor", summary: "Make $anchor readable", argv: ["/usr/bin/chmod", "0644", anchor] },
+        ChangeStep { id: "refresh", summary: "Rebuild the system trust store", argv: offer.store.refresh.clone() }].to_vec()
 }
 
-fn trust_undo(store: AnchorStore) -> TrustUndo {
+fn trust_undo(store: AnchorStore) -> ChangeUndo {
     let anchor = trust_anchor(store)
-    TrustUndo { summary: "Remove Lando's local CA from the system store", steps: [
-        TrustStep { id: "remove-anchor", summary: "Remove $anchor", argv: ["/usr/bin/rm", "-f", "--", anchor] },
-        TrustStep { id: "refresh", summary: "Rebuild the system trust store", argv: store.refresh.clone() },
-    ] }
+    undo_steps("Remove Lando's local CA from the system store", [
+        ChangeStep { id: "remove-anchor", summary: "Remove $anchor", argv: ["/usr/bin/rm", "-f", "--", anchor] },
+        ChangeStep { id: "refresh", summary: "Rebuild the system trust store", argv: store.refresh.clone() },
+    ])
 }
 
 fn trust_reason(offer: TrustOffer) -> str {
     "Browsers and command-line tools accept the HTTPS URLs Lando serves only when the system store trusts its local CA. Lando writes the CA certificate, never its key, to ${trust_anchor(offer.store)} and rebuilds the ${offer.store.family} store."
 }
 
-fn trust_decision(interaction: RouterInteraction) -> str {
-    if interaction.yes { "approved" } else if interaction.terminal { "will-ask" } else { "will-skip" }
-}
-
 fn trust_manual(offer: TrustOffer) -> str {
     let refresh = Vec.new<str>()
-    for arg in offer.store.refresh { refresh.push(quote_trust_word(arg)) }
-    "sudo install -m 0644 ${quote_trust_word(offer.path)} ${quote_trust_word(trust_anchor(offer.store))} && sudo ${std.text.join(refresh, " ")}"
+    for arg in offer.store.refresh { refresh.push(quote_word(arg)) }
+    "sudo install -m 0644 ${quote_word(offer.path)} ${quote_word(trust_anchor(offer.store))} && sudo ${std.text.join(refresh, " ")}"
 }
 
-pub struct SkippedTrustNotice { pub id: str, pub message: str, pub remediation: str }
-
-pub fn trust_skipped_notice(offer: TrustOffer) -> SkippedTrustNotice {
-    SkippedTrustNotice { id: TRUST_ID.clone(), message: "Lando skipped this change: ${TRUST_SUMMARY}. ${trust_reason(offer)}",
-        remediation: "To apply it, rerun `lando setup` in a terminal and approve it, or run `${trust_manual(offer)}` yourself." }
-}
-
-pub fn trust_preview(offer: TrustOffer, interaction: RouterInteraction) -> str {
-    let anchor = trust_anchor(offer.store)
+pub fn TrustOffer.change(offer: TrustOffer) -> HostChange {
     let details = Map.new<str, str>()
-    details.insert("anchor", anchor.clone())
+    details.insert("anchor", trust_anchor(offer.store))
     if offer.digest is .Some(hash) { details.insert("sha256", hash.clone()) }
-    std.json.encode(TrustPreview {
-        change: TrustView {
-            id: TRUST_ID.clone(), summary: TRUST_SUMMARY.clone(), reason: trust_reason(offer), details,
-            steps: trust_steps(offer), manual: trust_manual(offer),
-            undo: trust_undo(offer.store),
-        },
-        approval: trust_decision(interaction),
-    })
-}
-
-fn quote_trust_word(word: str) -> str {
-    if word.is_empty() { return "''" }
-    for c in word.chars() {
-        let plain = c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 ||
-            c == 95 || c == 64 || c == 37 || c == 43 || c == 61 || c == 58 || c == 44 ||
-            c == 46 || c == 47 || c == 45
-        if !plain { return "'${word.replace("'", "'\\''")}'" }
+    HostChange {
+        id: TRUST_ID.clone(), owner: TRUST_OWNER.clone(), stage: "ca", summary: TRUST_SUMMARY.clone(), reason: trust_reason(offer),
+        requirement: "recommended", details, steps: trust_steps(offer), manual: .Some(trust_manual(offer)), undo: trust_undo(offer.store),
     }
-    word.clone()
-}
-
-pub fn trust_preview_text(offer: TrustOffer, interaction: RouterInteraction) -> str {
-    let approval = match trust_decision(interaction) {
-        "approved" => "approved",
-        "will-ask" => "this run asks",
-        _ => "this run skips it; --yes approves it",
-    }
-    let lines = ["- ${TRUST_SUMMARY} (recommended, $approval)", "  ${trust_reason(offer)}"].to_vec()
-    for step in trust_steps(offer) {
-        let line = "  $$ sudo ${std.text.join(step.argv, " ")}"
-        if step.stdin is .Some(input) {
-            let suffix = if input.sha256 is .Some(digest) { ", sha256 ${digest[0..12]}…" }
-                else { "; checked when applied: ${VERIFY_ROOT}" }
-            line.push("  (input: ${input.summary}$suffix)")
-        }
-        lines.push(line)
-    }
-    lines.push("  undo: sudo /usr/bin/rm -f -- ${trust_anchor(offer.store)}; sudo ${std.text.join(offer.store.refresh, " ")}")
-    std.text.join(lines, "\n")
 }
 
 fn trust_failure(message: str) -> Failure {
@@ -266,11 +192,10 @@ pub fn install_trust(paths: state.Paths, approval: ApprovedTrustOffer, runtime: 
     let last = receipt_write(bucket, previous, receipt)?
     for step in trust_steps(offer) {
         if host_change_cancelled(cancel_fd) { return .Err(trust_failure("Interrupted while trusting the local CA.")) }
-        let args = checked_sudo_args(session, step.argv, owns_ticket) ?? return .Err(trust_failure("Lando lost its sudo credentials while trusting the local CA."))
+        let command = elevated_command(session, step.argv, owns_ticket) ?? return .Err(trust_failure("Lando lost its sudo credentials while trusting the local CA."))
         if host_change_cancelled(cancel_fd) { return .Err(trust_failure("Interrupted while trusting the local CA.")) }
-        let ok = if step.stdin.is_some() { sudo_with_certificate(session.program, args, ca.pem) }
-            else { sudo_ok(session.program, args, 30_000_000_000) }
-        if !ok { return .Err(trust_failure("${step.summary} failed.")) }
+        let input: Option<str> = if step.stdin.is_some() { .Some(ca.pem.clone()) } else { .None }
+        if run_elevated(command, input, 30_000_000_000).code != 0 { return .Err(trust_failure("${step.summary} failed.")) }
         receipt.facts.insert("completedStep", step.id.clone())
         if step.stdin.is_some() { receipt.facts.insert("stdin.write-anchor.sha256", digest.clone()) }
         last = receipt_write(bucket, .Some(last.clone()), receipt)?
@@ -282,26 +207,6 @@ pub fn install_trust(paths: state.Paths, approval: ApprovedTrustOffer, runtime: 
     receipt.appliedAt = .Some(iso_utc_now())
     let _ = receipt_write(bucket, .Some(last), receipt)?
     .Ok(.Applied { digest })
-}
-
-fn sudo_with_certificate(program: str, args: Vec<str>, pem: str) -> bool needs { std.sys.Process, std.sys.Env } {
-    // A public CA must fit in one pipe write even if the privileged child stops reading.
-    if pem.len() > 4096 { return false }
-    let cmd = std.sys.command(program)
-    for arg in args { std.sys.arg(mut cmd, arg) }
-    std.sys.in_dir(mut cmd, "/")
-    cmd.env = .Some(host_environment())
-    let .Ok(child) = try std.sys.spawn_io(cmd, std.sys.SpawnOptions {
-        stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true,
-    }) else { return false }
-    if (try child.write_all(std.bytes.of_str(pem))).is_err() {
-        child.abort()
-        return false
-    }
-    child.close_stdin()
-    let exit = try child.wait_within(30_000_000_000)
-    child.abort()
-    exit is .Ok(.Some(.Code { code: 0 }))
 }
 
 pub fn trust_outcome(offer: Option<TrustOffer>, result: Option<TrustResult>) -> Option<str> {

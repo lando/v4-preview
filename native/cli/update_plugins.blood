@@ -1,0 +1,73 @@
+namespace lando
+
+@derive(std.Json)
+priv struct PluginUpdateRow {
+    kind: str = "plugin"
+    name: str
+    currentVersion: str
+    @std.Json(omit_empty) targetVersion: Option<str> = .None
+    @std.Json(omit_empty) currentCommit: Option<str> = .None
+    @std.Json(omit_empty) selector: Option<str> = .None
+    status: str = "held"
+    reason: str = "selector-unknown"
+}
+
+@derive(std.Json)
+priv struct PluginUpdates {
+    updatedCore: bool = false
+    updatedPlugins: Vec<str> = []
+    pluginResults: Vec<PluginUpdateRow> = []
+    hasFailures: bool = false
+}
+
+// Native inventory keeps exact npm pins and provenance digests, not a
+// mutable selector or a remote URL. A new pin requires plugin:update.
+priv fn plugin_update_row(info: sdk.PluginInfo) -> PluginUpdateRow {
+    let row = PluginUpdateRow { name: info.name.clone(), currentVersion: info.version.clone() }
+    if info.linked {
+        row.reason = "linked"
+        return row
+    }
+    let .Some(origin) = info.acquired else { return row }
+    match origin.source {
+        .Archive => {},
+        .Git => row.currentCommit = .Some(origin.integrity.clone()),
+        .Npm => {
+            row.selector = origin.version.clone()
+            if release_version(info.version).is_none() {
+                row.status = "failed"
+                row.reason = "invalid-current-version"
+            } else if !info.trusted { row.reason = "trust-required" }
+            else {
+                row.status = "unchanged"
+                row.reason = "up-to-date"
+                row.targetVersion = origin.version.clone()
+            }
+        },
+    }
+    row
+}
+
+fn update_plugins(inv: Invocation) -> support.Response
+    needs { std.sys.Env, std.sys.Fs, InstalledRegistry, sdk.PluginStore } {
+    let id = "meta:update"
+    let inventory = match try { selected_plugins(plugin_roots()?, .Inventory)?.list() } {
+        .Ok(rows) => rows,
+        .Err(error) => return plugin_failure(id, inv, error),
+    }
+    inventory.sort_by({ left, right => left.name.cmp(right.name) })
+    let result = PluginUpdates {}
+    let text = "core: unchanged"
+    for item in inventory {
+        let row = plugin_update_row(item)
+        if row.status == "failed" { result.hasFailures = true }
+        text.push("\n\nplugin: ${row.name}\nstatus: ${row.status}\ncurrent: ${row.currentVersion}")
+        if row.currentCommit is .Some(commit) { text.push("\ncurrent-commit: $commit") }
+        if row.targetVersion is .Some(target) { text.push("\ntarget: $target") }
+        text.push("\nreason: ${row.reason}")
+        result.pluginResults.push(row)
+    }
+    let response = completed(id, std.json.encode(result), text, [], inv)
+    if result.hasFailures { response.status = 1 }
+    response
+}

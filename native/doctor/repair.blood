@@ -1,0 +1,81 @@
+namespace doctor
+
+/// A repair that may ask for approval. It runs once every section has reported,
+/// so its question has the terminal to itself.
+@derive(Copy, Eq)
+pub enum Repair { Router, RootOwnership, SeedRoot, WebReport }
+
+/// What doctor found, and the repairs `--fix` offers for it.
+pub struct Inspection {
+    pub report: Report
+    pub repairs: Vec<Repair> = []
+    priv paths: Option<state.Paths> = .None
+    priv config: state.Json = .Null
+}
+
+pub struct RepairResult {
+    /// The report with this repair's findings in place of the ones it settles.
+    pub report: Report
+    pub warnings: Vec<ui.CommandWarning> = []
+}
+
+pub fn run_repair(inspection: Inspection, repair: Repair, report: Report, options: DoctorOptions) -> RepairResult needs {
+    std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random,
+    engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+    let .Some(paths) = inspection.paths else { return RepairResult { report: report.clone() } }
+    let env = state.Env.from_process()
+    let warnings = Vec.new<ui.CommandWarning>()
+    let (section, name, findings) = match repair {
+        .Router => {
+            let settled: Vec<Finding> = [repair_router(paths, inspection.config, env, options, report.version, mut warnings)]
+            ("subsystems", "router", settled)
+        },
+        .RootOwnership => ("lando-roots", "root-owned-entries", root_ownership_checks(repair_ownership(paths, options))),
+        .SeedRoot | .WebReport => {
+            let name = if repair is .SeedRoot { "database-admin-seed-root" } else { "web-report-storage" }
+            let defaults = state.platform_defaults(state.current_host(), env)
+            let settled: Vec<Finding> = [repair_privacy(repair, paths, defaults, options, mut warnings)]
+            ("lando-roots", name, settled)
+        },
+    }
+    RepairResult { report: settle(report, section, name, findings), warnings }
+}
+
+/// The findings of a repair take the place of the ones it settles.
+fn settle(report: Report, section: str, name: str, findings: Vec<Finding>) -> Report {
+    let rows = Vec.new<Finding>()
+    let placed = false
+    for check in report.checks {
+        if check.section != section || check.name != name { rows.push(check.clone()); continue }
+        if placed { continue }
+        placed = true
+        for finding in findings { rows.push(at(section, finding.clone())) }
+    }
+    if !placed { for finding in findings { rows.push(at(section, finding.clone())) } }
+    let next = make_report(report.version.clone(), report.provider.clone(), rows, report.skipped.clone())
+    next.section_times = report.section_times.clone()
+    next.elapsed_ms = report.elapsed_ms
+    next
+}
+
+fn skipped_change(id: str, summary: str, reason: str, manual: str) -> ui.CommandWarning {
+    let context = Map.new<str, str>()
+    context.insert("change", id.clone())
+    ui.CommandWarning {
+        code: "LANDO_HOST_CHANGE_SKIPPED",
+        message: "Lando skipped this change: $summary. $reason",
+        remediation: .Some("To apply it, rerun `lando doctor --fix` in a terminal and approve it, or run $manual yourself."),
+        context: .Some(context),
+    }
+}
+
+test "a repair's findings replace the settled ones in place" {
+    let before = make_report("v", .None, [
+        at("lando-roots", with_subject(fail_check("root-owned-entries", [], []), "/a")),
+        at("lando-roots", with_subject(fail_check("root-owned-entries", [], []), "/b")),
+        at("lando-roots", pass_check("web-report-storage", [])),
+    ], [])
+    let after = settle(before, "lando-roots", "root-owned-entries", [pass_check("root-owned-entries", [])])
+    assert after.checks.len() == 2 && after.checks[0].id == "lando-roots/root-owned-entries"
+    assert after.checks[1].name == "web-report-storage" && after.summary.failed == 0
+}

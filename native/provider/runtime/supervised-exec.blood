@@ -1,0 +1,40 @@
+namespace provider_runtime
+
+/// Run a build step under the container helper's `exec-run`, which owns the step's process tree and
+/// stops it when stdin closes. A cancelled or killed Lando therefore leaves nothing running.
+fn run_supervised(client: Client, service: plan.ServicePlan, container: str, argv: Vec<str>, user: Option<str>,
+    cwd: Option<str>, env: Vec<(str, str)>, control: engineapi.Control)
+    -> i64 needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Failure } {
+    let root = helper_source(service) ?? fail Failure.Refused {
+        message: "Service ${service.name} has no container helper, so its build steps cannot be supervised.",
+    }
+    // The engine name is a link to the current helper, which containers also see under its digest.
+    let current = "$root/engines/lando-container-helper"
+    let digest = file_digest(current) ?? fail Failure.Io { operation: "helper.read", path: current.clone() }
+    let nonce = std.sys.Random.bytes(16) ?? fail Failure.Io { operation: "exec.nonce", path: "/dev/urandom" }
+    let command = ["$CONTAINER_HELPER_TARGET/$digest/lando-container-helper", "exec-run", "--nonce",
+        std.enc.hex_str(nonce), "--umask-if-zero", "0022", "--"]
+    let words = Vec.new<str>()
+    for word in command { words.push(word.clone()) }
+    for word in argv { words.push(word.clone()) }
+    let stream = open_container_exec(client, container, ExecSpec { argv: words, user: user.clone(), cwd: cwd.clone(), env: env.clone() }, control)?
+    match try drain_supervised(mut stream) {
+        .Ok(_) => stream.finish()?.exit_code,
+        .Err(error) => {
+            stream.close()
+            fail error
+        },
+    }
+}
+
+fn drain_supervised(mut stream: ExecStream) needs { std.sys.Net, std.sys.Poll } fails { Failure } {
+    // A frame of type 1 and no payload ends the step's own stdin; the channel itself stays open.
+    let pending: Vec<u8> = [1, 0, 0, 0, 0]
+    loop {
+        if !pending.is_empty() {
+            let count = stream.write(pending)?
+            pending = pending.slice(count, pending.len())
+        }
+        if stream.read(STREAM_READ_MAX)? is .Eof { return }
+    }
+}

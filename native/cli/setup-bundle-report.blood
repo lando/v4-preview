@@ -21,8 +21,8 @@ fn setup_bundle_failure(inv: Invocation, paths: state.Paths, download: setup.Bun
         cause.end_object()
         let value = std.json.decode<std.json.Value>(cause.finish()) ?? return unsupported(inv)
         let doc = ui.Envelope { command: "meta:setup", warnings: warnings.clone(), outcome: .Failure(ui.CommandFailure {
-            error: ui.TaggedError { tag: "ProviderUnavailableError", message, remediation, operation: .Some("setup"),
-                extra: [("providerId", .Str("lando")), ("cause", value)] },
+            error: ui.TaggedError { tag: "ProviderUnavailableError", message, remediation,
+                extra: [("providerId", .Str("lando")), ("operation", .Str("setup")), ("cause", value)] },
         }) }
         let text = if inv.format == "yaml" { ui.yaml_envelope(doc) ?? ui.json_envelope(doc) } else { ui.json_envelope(doc) }
         return support.Response { text, status: 1 }
