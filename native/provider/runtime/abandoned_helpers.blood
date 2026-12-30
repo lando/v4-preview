@@ -1,23 +1,18 @@
 namespace provider_runtime
 
-// A killed command leaves its storage helpers behind, and an import also a complete copy of the database.
-// Both carry the identity of the process that owned them. As in the reference, the next command that works
-// with storage removes whatever a provably dead process owned; anything else stays.
+// A killed command leaves its storage helpers behind. They carry the identity of the process that owned them. As in
+// the reference, the next command that works with storage removes those of a provably dead process; anything else stays.
 
-const STAGE_LABEL: str = "dev.lando.database-stage"
-/// The app a staging copy was made for. It is no volume owner: `apps:gc` of either CLI then names a copy nobody removed.
-const STAGE_APP_LABEL: str = "dev.lando.database-stage-app-root"
 const HELPER_DATA_ROOT_LABEL: str = "dev.lando.helper-data-root"
 
 /// What was abandoned and could not be removed.
-pub fn reclaim_abandoned_helpers(engine: CheckedEngine, paths: state.Paths, token: CancelToken) -> Vec<str>
+pub fn reclaim_abandoned_helpers(engine: CheckedEngine, token: CancelToken) -> Vec<str>
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process } {
     let client = engine_client(engine, token) ?? return []
-    reclaim_helpers(client, paths, .None, token)
+    reclaim_helpers(client, token)
 }
 
-/// The same after a destroy that deletes the app's data: its staging copies go even when their owner cannot be judged,
-/// because the caller holds the app's lock. A publication record of a removed volume goes too.
+/// The same after a destroy that deletes the app's data. A publication record of a removed volume goes too.
 pub fn reclaim_destroyed_app(engine: CheckedEngine, lock: state.AppMutation, target: plan.AppliedAppPlan, token: CancelToken) -> Vec<str>
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, state.StateHost } {
     let client = engine_client(engine, token) ?? return []
@@ -35,59 +30,48 @@ pub fn reclaim_destroyed_app(engine: CheckedEngine, lock: state.AppMutation, tar
             clear_database_publication(owned, dir, std.path.file_name(path) ?? "")?
         }
     }
-    reclaim_helpers(client, paths, .Some(app_root(target.topology())), token)
+    reclaim_helpers(client, token)
 }
 
 /// Says so when something abandoned stays. It never fails the command.
-fn tidy_helpers(client: Client, paths: state.Paths, token: CancelToken)
+fn tidy_helpers(client: Client, token: CancelToken)
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, events.Sink } {
-    let left = reclaim_helpers(client, paths, .None, token)
+    let left = reclaim_helpers(client, token)
     if !left.is_empty() { events.info(abandoned_message(left)) }
 }
 
 /// The same for a command that only reads the database.
-pub fn tidy_abandoned_helpers(engine: CheckedEngine, paths: state.Paths, token: CancelToken)
+pub fn tidy_abandoned_helpers(engine: CheckedEngine, token: CancelToken)
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, events.Sink } {
-    tidy_helpers(engine_client(engine, token) ?? return, paths, token)
+    tidy_helpers(engine_client(engine, token) ?? return, token)
 }
 
 pub fn abandoned_message(left: Vec<str>) -> str {
     "Could not remove what an interrupted database command left behind: ${std.text.join(left, ", ")}."
 }
 
-fn reclaim_helpers(client: Client, paths: state.Paths, destroyed: Option<str>, token: CancelToken) -> Vec<str>
+fn reclaim_helpers(client: Client, token: CancelToken) -> Vec<str>
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process } {
     let left: Vec<str> = []
     // The cleanup has its own limit and does not run when the user already cancelled.
     let control = engineapi.Control { cancel_fd: token.cancel_fd, deadline_ms: 10000 }
     let private = client.managed.is_some()
     let provider = if client.managed.is_some() { "lando" } else if client.runtime.dialect == .Docker { "docker" } else { "podman" }
-    for row in helper_rows(client, "/containers/json", ROLE_LABEL, control) {
+    for row in helper_rows(client, control) {
         let labels = decode_string_map(row.get_view("Labels") ?? .Null)
         if !helper_abandoned(labels, provider, client.runtime.data_root, private) { continue }
         let id = jstr(row, "Id") ?? continue
-        // Nothing it wrote is kept, so it gets no time for a clean stop. A stopped one refuses the signal.
-        let kill = engineapi.path_with_query(engineapi.build_path(["containers", id.clone(), "kill"]), [("signal", "KILL")])
-        let _ = try post_empty(client, kill, control, "helper.kill")
-        if (try remove_container_by_id(client, id, control)).is_err() { left.push(row_name(row) ?? id) }
-    }
-    for row in helper_rows(client, "/volumes", STAGE_LABEL, control) {
-        let name = jstr(row, "Name") ?? continue
-        let labels = decode_string_map(row.get_view("Labels") ?? .Null)
-        let stage = labels.lookup(STAGE_LABEL) ?? continue
-        if name != "lando-db-stage-$stage" { continue }
-        let ours = belongs_here(labels, client.runtime.data_root, private)
-        let mine = ours && destroyed is .Some(root) && (labels.lookup(STAGE_APP_LABEL) == .Some(root.clone()) || labels.lookup(VOLUME_OWNER_LABEL) == .Some(root.clone()))
-        if !mine && !helper_abandoned(labels, provider, client.runtime.data_root, private) { continue }
-        // Read only now: a dead owner writes no more records. An unreadable one may be the one that needs this copy.
-        let texts = publication_texts(paths) ?? continue
-        if texts.any({ text => text.contains(stage) }) { continue }
-        match try delete(client, volume_path(client, name), control, "db.stage.remove") {
-            .Ok(reply) => if reply.status != 204 && reply.status != 404 { left.push(name) },
-            .Err(_) => left.push(name),
-        }
+        if (try drop_helper(client, id, control)).is_err() { left.push(row_name(row) ?? id) }
     }
     left
+}
+
+/// Nothing a helper would still write is kept, so it gets no time for a clean stop. A stopped one refuses the signal.
+fn drop_helper(client: Client, id: str, control: engineapi.Control)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let kill = engineapi.path_with_query(engineapi.build_path(["containers", id.clone(), "kill"]), [("signal", "KILL")])
+    let _ = try post_empty(client, kill, control, "helper.kill")
+    remove_container_by_id(client, id, control)?
 }
 
 priv fn row_name(row: std.json.Value) -> Option<str> {
@@ -97,37 +81,16 @@ priv fn row_name(row: std.json.Value) -> Option<str> {
     .Some(if name.starts_with("/") { name[1..].clone() } else { name.clone() })
 }
 
-priv fn helper_rows(client: Client, path: str, label: str, control: engineapi.Control) -> Vec<std.json.Value>
-    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } {
-    let volumes = path == "/volumes"
-    let filters = json_object([("label", json_string_array([if volumes { label.clone() } else { "$label=data-helper" }]))])
-    let query: Vec<(str, str)> = [("filters", filters)]
-    if !volumes { query.push(("all", "true")) }
-    let reply = get(client, engineapi.path_with_query(path, query), control, "helper.list") ?? return []
+priv fn helper_rows(client: Client, control: engineapi.Control) -> Vec<std.json.Value>
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    let query: Vec<(str, str)> = [("filters", json_object([("label", json_string_array(["$ROLE_LABEL=data-helper"]))])), ("all", "true")]
+    let reply = get(client, engineapi.path_with_query("/containers/json", query), control, "helper.list") ?? return []
     if reply.status != 200 { return [] }
-    let body = parse_or_fail(reply, "helper.list") ?? return []
-    let rows = if volumes { body.get("Volumes") ?? return [] } else { body }
-    let .List { items } = rows else { return [] }
+    let .List { items } = parse_or_fail(reply, "helper.list") ?? return [] else { return [] }
     [item.clone() for item in items.view_of()]
 }
 
-/// The publication records as saved; none when one cannot be read.
-priv fn publication_texts(paths: state.Paths) -> Option<Vec<str>> needs { std.sys.Fs } {
-    let dir = std.path.parent(volume_publication_path(paths, "")) ?? return .None
-    let texts: Vec<str> = []
-    let entries = std.sys.Fs.list(dir) catch {
-        std.sys.IoError { kind: .NotFound, .. } => return .Some(texts),
-        std.sys.IoError { .. } => return .None,
-    }
-    for entry in entries {
-        if !entry.name.ends_with(".json") { continue }
-        let bytes = std.sys.Fs.read_regular_bounded_nofollow(std.path.join(dir, entry.name), 65536) ?? return .None
-        texts.push(std.bytes.to_str(bytes.view_of()) ?? return .None)
-    }
-    .Some(texts)
-}
-
-/// Whether the process that owned this helper or staging copy is provably gone and it belongs to this installation.
+/// Whether the process that owned this helper is provably gone and it belongs to this installation.
 fn helper_abandoned(labels: Map<str, str>, provider: str, data_root: str, private: bool) -> bool needs { std.sys.Fs, std.sys.Process } {
     belongs_here(labels, data_root, private) && abandoned_helper_labels(labels, provider)
 }

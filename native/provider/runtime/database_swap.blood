@@ -22,21 +22,10 @@ struct ImportPublication {
 @derive(std.Json)
 struct ImportPublicationEnvelope { version: u64, writtenBy: str, data: Option<ImportPublication> }
 
-const PREPARE_DATABASE_SWAP: str = r####"set -eu
-set -o pipefail
-cd /lando-data
-for entry in .lando-import-* .lando-replaced-* .lando-installing-*; do
-    if test -e "$entry" || test -L "$entry"; then exit 86; fi
-done
-stage=".lando-import-$1"
-mkdir -m 700 -- "$stage"
-tar -cf - -C /lando-copy --numeric-owner . | tar -xpf - --numeric-owner -C "$stage"
-sync
-"####
-
 const PUBLISH_DATABASE_SWAP: str = r####"
 test ! -e ".lando-replaced-$1" && test ! -L ".lando-replaced-$1"
 test ! -e ".lando-installing-$1" && test ! -L ".lando-installing-$1"
+sync
 publish_volume "$1"
 rm -rf -- ".lando-replaced-$1"
 sync
@@ -50,12 +39,13 @@ rm -rf -- ".lando-import-$1"
 sync
 "####
 
-fn publish_database_stage(stage: DatabaseStage, snapshot: str)
+struct StageRecord { catalog: state.OwnedDir, directory: str, filename: str }
+
+/// Saves the publication record before anything is written to the volume.
+fn record_database_stage(stage: DatabaseStage, snapshot: str) -> StageRecord
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock,
         std.sys.Process, state.StateHost } fails { Failure } {
     let database = stage.database
-    let live = database_volume_mount(owned_volume_name(database.volume), "/lando-data", false)
-    let source = database_volume_mount(stage.name, "/lando-copy", true)
     let marker = volume_publication_path(database.check.paths, database.target.lock_key)
     let directory = std.path.parent(marker) ?? fail stage_refused("The volume publication location is invalid.")
     let filename = std.path.file_name(marker) ?? fail stage_refused("The volume publication location is invalid.")
@@ -80,20 +70,20 @@ fn publish_database_stage(stage: DatabaseStage, snapshot: str)
     state.publish_file(catalog, filename, std.bytes.of_str(std.json.encode(journal)), .Some(0o600)) catch {
         error => fail database_journal_error(error),
     }
-    let control = control_of(database.check.cancel)
-    let prepared = try stage_helper(stage, [live.clone(), source], [PREPARE_DATABASE_SWAP.clone(), stage.id.clone()], control)
-    if prepared is .Err(error) {
-        // Whatever this leaves, the record stays with it, and the next step settles both.
-        let _ = try {
-            stage_helper(stage, [live.clone()], [DISCARD_DATABASE_STAGE.clone(), stage.id.clone()],
-                engineapi.Control { deadline_ms: 30000 })?
-            clear_database_publication(catalog, directory, filename)?
-        }
-        fail error
-    }
-    reprove_database_volume(database)?
-    stage_helper(stage, [live], [database_swap_script(PUBLISH_DATABASE_SWAP), stage.id.clone()], control)?
-    clear_database_publication(catalog, directory, filename)?
+    StageRecord { catalog, directory, filename }
+}
+
+fn publish_database_stage(stage: DatabaseStage, record: StageRecord)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    reprove_database_volume(stage.database)?
+    stage_helper(stage, [database_swap_script(PUBLISH_DATABASE_SWAP), stage.id.clone()], control_of(stage.database.check.cancel))?
+    clear_database_publication(record.catalog, record.directory, record.filename)?
+}
+
+fn discard_database_stage(stage: DatabaseStage, record: StageRecord)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    stage_helper(stage, [DISCARD_DATABASE_STAGE.clone(), stage.id.clone()], engineapi.Control { deadline_ms: 30000 })?
+    clear_database_publication(record.catalog, record.directory, record.filename)?
 }
 
 fn clear_database_publication(catalog: state.OwnedDir, directory: str, filename: str)

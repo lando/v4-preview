@@ -83,18 +83,21 @@ priv fn import_client(record: plan.AppliedAppPlan, target: DatabaseTarget, actio
     spec
 }
 
-pub fn db_import(request: Request, asked: DbImportRequest, confirm: (str) -> Answer, leftover: (Failure) -> ()) -> DbImportResult
+/// `unresumed` gets the reason when a failed import could not start the database again. The import's own failure stays first.
+pub fn db_import(request: Request, asked: DbImportRequest, confirm: (str) -> Answer, mut unresumed: Option<Failure>) -> DbImportResult
     needs { events.Sink, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Env,
         std.sys.Process, std.sys.Clock, state.StateHost, fetch.Native } fails { Failure } {
     let session = open_session(request, DB_IMPORT, false)?
     let path = std.path.normalize(if std.path.is_abs(asked.file) { asked.file.clone() } else { std.path.join(request.cwd, asked.file) })
     let outcome: Result<DbImportResult, Failure> = .Err(.Cancelled)
-    session.mutate { locked => outcome = try import_locked(session, locked, asked, path, confirm, leftover) }?
+    let down: Option<Failure> = .None
+    session.mutate { locked => outcome = try import_locked(session, locked, asked, path, confirm, mut down) }?
+    unresumed = down
     outcome?
 }
 
 priv fn import_locked(session: AppSession, locked: state.AppMutation, asked: DbImportRequest, path: str, confirm: (str) -> Answer,
-    leftover: (Failure) -> ()) -> DbImportResult needs { events.Sink, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
+    mut unresumed: Option<Failure>) -> DbImportResult needs { events.Sink, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
         std.sys.Env, std.sys.Process, std.sys.Clock, state.StateHost, fetch.Native } fails { Failure } {
     let record = applied_at(DB_IMPORT, session.paths, session.desired)? ??
         fail .NoAppliedDatabasePlan { app: session.desired.name.clone() }
@@ -117,7 +120,7 @@ priv fn import_locked(session: AppSession, locked: state.AppMutation, asked: DbI
     let recovery: Option<str> = .None
     let delivery: Option<sql.DumpDelivery> = .None
     let ready = import_client(record, import.target, .Readiness)?
-    provider_runtime.with_quiet_database(engine, locked, record, service, session.cancel, true, { live, state =>
+    let ended = try provider_runtime.with_quiet_database(engine, locked, record, service, session.cancel, true, { live, state =>
         let admit = try {
             if !state.running { fail .ServiceNotRunning { service: service.clone(), state: .None, exit_code: .None } }
             let occupancy = import_client(record, import.target, .Occupancy)?
@@ -163,7 +166,7 @@ priv fn import_locked(session: AppSession, locked: state.AppMutation, asked: DbI
                         .Err(provider_runtime.Failure.Refused { message: "The staged import failed verification." })
                     },
                 }
-            }, { name => leftover(.StagingLeft { service: service.clone(), volume: name.clone() }) }) catch { error => fail stage_failure ?? provider_failure(error, DB_IMPORT) }
+            }) catch { error => fail stage_failure ?? provider_failure(error, DB_IMPORT) }
         }
         match staged {
             .Ok(_) => .Ok(()),
@@ -174,13 +177,16 @@ priv fn import_locked(session: AppSession, locked: state.AppMutation, asked: DbI
             .Ok(_) => .Ok(()),
             .Err(_) => .Err(provider_runtime.Failure.Refused { message: "The original database container did not become ready after restart." }),
         }
-    }) catch {
-        error => {
-            if error is .State { operation: "db.resume", message, remediation, .. } {
-                fail .Provider { operation: DB_IMPORT, message: "$DB_IMPORT: $message", remediation: remediation.clone() }
-            }
-            fail failure_before ?? failure_stage ?? provider_failure(error, DB_IMPORT)
-        },
+    })
+    if ended is .Err(error) {
+        let cause = if failure_before.is_some() { failure_before.clone() } else { failure_stage.clone() }
+        if error is .State { operation: "db.resume", message, remediation, .. } {
+            let down = Failure.Provider { operation: DB_IMPORT, message: "$DB_IMPORT: $message", remediation: remediation.clone() }
+            if cause is .Some(first) { unresumed = .Some(down); fail first.clone() }
+            fail down
+        }
+        if cause is .Some(first) { fail first.clone() }
+        fail provider_failure(error, DB_IMPORT)
     }
     let delivered = delivery ?? fail import_error("The staged client did not complete delivery.")
     let adjustments: Option<Vec<DbDumpAdjustment>> = if delivered.sandbox_marker_removed {

@@ -296,7 +296,7 @@ pub fn with_retained_data(engine: CheckedEngine, locked: state.AppMutation, acti
             let evidence = probe_retained_volume(check, engine.identity(), activation, target)?
             reads.push(RetainedDataRead { service: target.service.clone(), evidence })
         }
-        if !check.stores.is_empty() { tidy_helpers(check.client, check.paths, token) }
+        if !check.stores.is_empty() { tidy_helpers(check.client, token) }
         use(reads)
     } })?
 }

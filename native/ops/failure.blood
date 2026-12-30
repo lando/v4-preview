@@ -36,8 +36,6 @@ pub enum Failure {
     DatabaseRecovery { service: str, message: str, reason: str, remediation: str },
     /// The same, met by a start.
     VolumeSettlement { store: str, message: str, remediation: str },
-    /// A staging copy of a database that an import could not remove.
-    StagingLeft { service: str, volume: str },
     HelperUnavailable { message: str },
     Certificate { message: str, remediation: str },
     Routes { app: str, message: str, remediation: str },
@@ -102,7 +100,7 @@ pub fn Failure.tag(failure: Failure) -> str {
         .NoAppliedDatabasePlan { .. } => "PlanReplanRequiredError",
         .DatabaseImportExit { .. } => "DataTransferError",
         .DatabaseRecovery { .. } => "SqlRecoveryUnavailableError",
-        .VolumeSettlement { .. } | .StagingLeft { .. } => "VolumeOperationError",
+        .VolumeSettlement { .. } => "VolumeOperationError",
         .HelperUnavailable { .. } => "ContainerHelperUnavailableError",
         .Certificate { .. } => "CaError",
         .Routes { .. } => "ProxyApplyError",
@@ -152,7 +150,6 @@ pub fn Failure.message(failure: Failure) -> str {
         .HooksSkipped { reason } => "Landofile events cannot run ($reason), and this destroy removes data.",
         .NoAppliedDatabasePlan { .. } => "No applied database plan is available for this app.",
         .DatabaseRecovery { message, .. } | .VolumeSettlement { message, .. } => message.clone(),
-        .StagingLeft { service, volume } => "The staging volume $volume of the import into $service could not be removed.",
         .DatabaseImportExit { .. } => "The service command failed during the data transfer.",
         .HostApproval { refusal, .. } => refusal.message.clone(),
         .DatabaseVersion { refusal } => refusal.message.clone(),
@@ -197,7 +194,6 @@ pub fn Failure.remediation(failure: Failure) -> str {
         .HooksSkipped { .. } => "Fix the Landofile so its pre-destroy steps can run, or rerun with --yes to remove the data without them.",
         .NoAppliedDatabasePlan { .. } => "Run `lando start` to apply the database plan, then retry.",
         .DatabaseRecovery { remediation, .. } | .VolumeSettlement { remediation, .. } => remediation.clone(),
-        .StagingLeft { .. } => "It holds only a copy. Lando removes it at the next `lando start` or `lando db:import`.",
         .DatabaseImportExit { .. } => "Inspect the SQL error and retry with a corrected dump. The live data was not changed.",
         .HostApproval { refusal, .. } => refusal.remediation.clone(),
         .ProviderNotInstalled { .. } => "Run `lando setup` to install a runtime provider.",
@@ -261,11 +257,6 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
             out.push(("providerId", text_value(PROVIDER_ID)))
             out.push(("operation", text_value("finishInterruptedRestore")))
             out.push(("store", text_value(store)))
-        },
-        .StagingLeft { volume, .. } => {
-            out.push(("providerId", text_value(PROVIDER_ID)))
-            out.push(("operation", text_value("removeVolume")))
-            out.push(("store", text_value(volume)))
         },
         .NoAppliedDatabasePlan { app } => {
             out.push(("providerId", text_value("unobserved")))

@@ -93,27 +93,15 @@ def leave():
     """Make one leftover per case; returns object name -> whether it must go."""
     expected = {}
     for name, (owned, goes) in cases().items():
-        stage = str(uuid.uuid4())
-        volume = f"lando-db-stage-{stage}"
-        api("POST", "/v1.41/volumes/create", {"Name": volume, "Labels": {**owned, "dev.lando.database-stage": stage, "dev.lando.database-stage-app-root": str(app)}})
-        container = f"lando-db-server-{stage}"
-        api("POST", f"/v1.41/containers/create?name={container}", {"Image": HELPER, "Cmd": ["sleep", "600"], "Labels": owned,
-            "HostConfig": {"NetworkMode": "none", "Mounts": [{"Type": "volume", "Source": volume, "Target": "/x"}]}})
+        container = f"lando-db-server-{uuid.uuid4()}"
+        api("POST", f"/v1.41/containers/create?name={container}", {"Image": HELPER, "Cmd": ["sleep", "600"], "Labels": owned, "HostConfig": {"NetworkMode": "none"}})
         api("POST", f"/v1.41/containers/{container}/start")
-        expected[volume] = expected[container] = goes
-    # A helper of the reference names no data root and mounts no staging volume.
+        expected[container] = goes
+    # A helper of the reference names no data root.
     name = f"lando-lando-data-{uuid.uuid4()}"
     api("POST", f"/v1.41/containers/create?name={name}", {"Image": HELPER, "Cmd": ["true"], "Labels": labels({**ME, **dead_process()}, None)})
     expected[name] = True
-    # A staging volume a publication record still names stays, although its owner is dead.
-    stage = str(uuid.uuid4())
-    api("POST", "/v1.41/volumes/create", {"Name": f"lando-db-stage-{stage}", "Labels": {**labels({**ME, **dead_process()}), "dev.lando.database-stage": stage}})
-    records = DATA / "volume-publication"
-    records.mkdir(mode=0o700, exist_ok=True)
-    record = records / f"{hashlib.sha256(stage.encode()).hexdigest()}.json"
-    record.write_text(json.dumps({"version": 3, "writtenBy": "test", "data": {"transactionId": stage}}))
-    expected[f"lando-db-stage-{stage}"] = False
-    return expected, record
+    return expected
 
 
 def objects():
@@ -138,32 +126,38 @@ def check(what, condition, detail=""):
 
 
 def after(command):
-    expected, record = leave()
+    expected = leave()
     done = run(native, *command, ok=False)
     now = objects()
     wrong = [f"{name} {'kept' if name in now else 'removed'}" for name, goes in expected.items() if (name in now) == goes]
     extra = now - set(expected)
     check(" ".join(command[:1]), done.returncode == 0 and not wrong and not extra, [done.returncode, done.stderr[-600:], wrong, sorted(extra)])
-    if command[0] == "db:export":
-        listed = run(native, "apps:gc", "--format=json", ok=False).stdout
-        kept = [name for name in now if name.startswith("lando-db-stage-") and f"lando-db-server-{name[15:]}" not in now]
-        check("apps:gc names a staging volume nobody can judge", bool(kept) and all(name in listed for name in kept), kept)
-    record.unlink()
     wipe()
+
+
+def copies():
+    """The unfinished copies on the app's database volume."""
+    return [entry for volume in (DATA / "runtime/storage/volumes").glob(f"*{app.name}*/_data") for entry in os.listdir(volume)
+            if entry.startswith((".lando-import-", ".lando-replaced-", ".lando-installing-"))]
+
+
+def records():
+    return list((DATA / "volume-publication").glob("*.json"))
 
 
 def killed_import(then, program):
     process = subprocess.Popen([*ENV, str(native), "db:import", "dump.sql", "--yes"], cwd=app, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     limit = time.monotonic() + 120
+    unannounced = False
     while process.poll() is None and time.monotonic() < limit and not any(name.startswith("lando-db-server-") for name in objects()):
+        unannounced = unannounced or bool(copies() and not records())
         time.sleep(0.02)
     process.send_signal(signal.SIGKILL)
     process.wait()
-    left = objects()
-    check("the killed import left a server and a copy", any(name.startswith("lando-db-stage-") for name in left), left)
+    check("the killed import left a server and a recorded copy", objects() and copies() and records() and not unannounced, [objects(), copies(), records(), unannounced])
     done = run(program, *then, ok=False)
-    check(f"{'native' if program == native else 'reference'} {then[0]} after a killed import", done.returncode == 0 and (program != native or not objects()), [done.returncode, done.stderr[-600:], objects()])
-    return objects()
+    now = [*objects(), *copies(), *records()]
+    check(f"{'native' if program == native else 'reference'} {then[0]} after a killed import", done.returncode == 0 and not now, [done.returncode, done.stderr[-600:], now])
 
 
 def main():
@@ -171,6 +165,7 @@ def main():
         sys.exit("The engine is already running.")
     run(reference, "setup", "--provider=lando", "--skip-install-ca", "--skip-proxy", "--skip-shell-integration", "--no-interactive", "--yes")
     try:
+        wipe()
         app.mkdir(parents=True)
         (app / ".lando.yml").write_text(f"name: {app.name}\nservices:\n  db:\n    type: mariadb:11.4\n    routes: []\n")
         (app / "dump.sql").write_text("DROP TABLE IF EXISTS a;\nCREATE TABLE a (i int);\nINSERT INTO a VALUES (1);\n")
@@ -182,13 +177,10 @@ def main():
         run(native, "start")
         killed_import(["start"], native)
         killed_import(["start"], reference)
-        run(native, "db:import", "dump.sql", "--yes")
-        check("native import clears what the reference left standing", not objects(), objects())
         killed_import(["destroy", "--yes"], native)
         rest = [row["Name"] for row in api("GET", "/v1.41/volumes")["Volumes"] if app.name in json.dumps(row)]
         check("destroy leaves no volume of the app", not rest, rest)
-        records = list((DATA / "volume-publication").glob("*.json"))
-        check("no publication record is left", not records, records)
+        check("no publication record is left", not records(), records())
     finally:
         run(reference, "destroy", "--yes", ok=False)
         run(reference, "poweroff", ok=False)

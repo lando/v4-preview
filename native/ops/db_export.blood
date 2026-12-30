@@ -110,7 +110,7 @@ pub fn db_export(request: Request, asked: DbExportRequest, ask: (str) -> Answer)
         .Engine(value) => value,
         .Down(observed) => fail runtime_failure(observed),
     }
-    provider_runtime.tidy_abandoned_helpers(engine, session.paths, session.cancel)
+    provider_runtime.tidy_abandoned_helpers(engine, session.cancel)
     let runs = observe_app(engine, record.id, record_root(record), session.cancel)?
     let run = runs.lookup(service)
     if !(run is .Some(found) && found.running) { fail .ServiceNotRunning { service, state: .None, exit_code: .None } }
