@@ -12,24 +12,47 @@ pub enum Failure {
     Io { operation: str, path: str },
     InvalidPlan { message: str },
     InvalidJson { operation: str },
+    Unsupported { feature: str },
+    State { operation: str, message: str, remediation: str },
 }
 
 pub struct Runtime {
     pub dialect: Dialect
     pub socket: str
-    pub helper_root: Option<str> = .None
+    pub data_root: str = ""
     pub cache_root: str = ""
+    pub helper_root: Option<str> = .None
     pub acquisition_root: Option<str> = .None
 }
 
-pub fn Runtime.new(dialect: Dialect, socket: str, helper_root: Option<str>, cache_root: str,
-    acquisition_root: Option<str>) -> Runtime {
-    Runtime { dialect, socket: socket.clone(), helper_root: helper_root.clone(),
-        cache_root: cache_root.clone(), acquisition_root: acquisition_root.clone() }
+pub fn Runtime.new(dialect: Dialect, socket: str, data_root: str, cache_root: str,
+    helper_root: Option<str>, acquisition_root: Option<str>) -> Runtime {
+    Runtime {
+        dialect, socket: socket.clone(), data_root: data_root.clone(),
+        cache_root: cache_root.clone(), helper_root: helper_root.clone(),
+        acquisition_root: acquisition_root.clone(),
+    }
 }
 
 pub struct Client {
     pub runtime: Runtime
+}
+
+// Cancellation: cancel_fd is the read end of a pipe, socketpair or signalfd;
+// readability, EOF or error cancels the exchange promptly. deadline_ms is a
+// relative total budget (0 = none). The provider never closes cancel_fd.
+@derive(Copy, Eq)
+pub struct CancelToken {
+    pub cancel_fd: i32 = -1
+    pub deadline_ms: u64 = 0
+}
+
+pub fn CancelToken.none() -> CancelToken {
+    CancelToken { cancel_fd: -1, deadline_ms: 0 }
+}
+
+fn control_of(token: CancelToken) -> engineapi.Control {
+    engineapi.Control { cancel_fd: token.cancel_fd, deadline_ms: token.deadline_ms }
 }
 
 fn transport(operation: str, reason: engineapi.Failure) -> Failure {
@@ -47,7 +70,7 @@ fn prefix(runtime: Runtime) -> str {
     }
 }
 
-pub fn send(client: Client, method: engineapi.Method, path: str, body: str,
+fn send(client: Client, method: engineapi.Method, path: str, body: str,
     content_type: str, control: engineapi.Control, operation: str)
     -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     let req = engineapi.Request {
@@ -62,22 +85,22 @@ pub fn send(client: Client, method: engineapi.Method, path: str, body: str,
     }
 }
 
-pub fn get(client: Client, path: str, control: engineapi.Control, operation: str)
+fn get(client: Client, path: str, control: engineapi.Control, operation: str)
     -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     send(client, .Get, path, "", "", control, operation)?
 }
 
-pub fn delete(client: Client, path: str, control: engineapi.Control, operation: str)
+fn delete(client: Client, path: str, control: engineapi.Control, operation: str)
     -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     send(client, .Delete, path, "", "", control, operation)?
 }
 
-pub fn post_json(client: Client, path: str, body: str, control: engineapi.Control, operation: str)
+fn post_json(client: Client, path: str, body: str, control: engineapi.Control, operation: str)
     -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     send(client, .Post, path, body, "application/json", control, operation)?
 }
 
-pub fn post_empty(client: Client, path: str, control: engineapi.Control, operation: str)
+fn post_empty(client: Client, path: str, control: engineapi.Control, operation: str)
     -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     send(client, .Post, path, "", "", control, operation)?
 }

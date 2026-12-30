@@ -1,0 +1,90 @@
+namespace provider_runtime
+
+const OWNERSHIP_REFUSED: str =
+    "Native resource ownership labels or identity could not be verified. No mutation is authorized."
+
+pub struct OwnedContainer {
+    priv id: str
+}
+
+pub struct OwnedNetwork {
+    priv id: str
+}
+
+pub struct OwnedVolume {
+    priv name: str
+    priv generation: str
+}
+
+fn owned_container(id: str) -> OwnedContainer {
+    OwnedContainer { id: id.clone() }
+}
+
+fn owned_network(id: str) -> OwnedNetwork {
+    OwnedNetwork { id: id.clone() }
+}
+
+fn owned_volume(name: str, generation: str) -> OwnedVolume {
+    OwnedVolume { name: name.clone(), generation: generation.clone() }
+}
+
+fn owned_container_id(owned: OwnedContainer) -> str {
+    owned.id.clone()
+}
+
+fn owned_network_id(owned: OwnedNetwork) -> str {
+    owned.id.clone()
+}
+
+fn owned_volume_name(owned: OwnedVolume) -> str {
+    owned.name.clone()
+}
+
+fn owned_volume_generation(owned: OwnedVolume) -> str {
+    owned.generation.clone()
+}
+
+pub struct PreparedApply {
+    priv plan: plan.AppPlanBase
+}
+
+pub struct ApplyOutcome {
+    pub services: Vec<str>
+    pub created: Vec<str>
+    pub reused: Vec<str>
+    pub started: Vec<str>
+}
+
+pub struct VerifiedAppliedTarget {
+    priv plan: plan.AppPlanBase
+}
+
+fn require_locked_app(locked: state.AppMutation, plan: plan.AppPlanBase) fails { Failure } {
+    if locked.app.id != plan.id {
+        fail Failure.Refused { message: "App mutation lock does not match this plan." }
+    }
+    let expected_root = app_root(plan)
+    if locked.app.root != expected_root && locked.app.root != plan.root {
+        fail Failure.Refused { message: "App mutation lock root does not match this plan." }
+    }
+}
+
+fn claim_container(plan: plan.AppPlanBase, service: str, inspect: ContainerInspect)
+    -> OwnedContainer fails { Failure } {
+    if inspect.Id.is_empty() {
+        fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
+    }
+    let labels = container_labels_of(inspect)
+    if !container_labels_owned(plan, service, labels) {
+        fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
+    }
+    owned_container(inspect.Id)
+}
+
+fn prepared_plan(prepared: PreparedApply) -> plan.AppPlanBase {
+    prepared.plan.clone()
+}
+
+fn verified_plan(target: VerifiedAppliedTarget) -> plan.AppPlanBase {
+    target.plan.clone()
+}

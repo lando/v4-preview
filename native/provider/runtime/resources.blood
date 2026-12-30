@@ -35,30 +35,39 @@ fn ensure_network(client: Client, plan: plan.AppPlanBase, name: str, driver: str
         }
         let again = get(client, network_path(client, name), control, operation)?
         if again.status != 200 { fail Failure.Http { operation: "network.inspect", status: again.status, body: body_text(again) } }
-        let found = parse_or_fail(again, "network.inspect")?
-        if found is .Object { return }
-        fail Failure.Refused { message: "Network ${name} could not be verified after create.".clone() }
+        accept_owned_network(plan, name, driver, again)?
+        return
     }
     if inspect.status != 200 {
         fail Failure.Http { operation: "network.inspect", status: inspect.status, body: body_text(inspect) }
     }
+    accept_owned_network(plan, name, driver, inspect)?
+    if shared { return }
+}
+
+fn accept_owned_network(plan: plan.AppPlanBase, name: str, driver: str, inspect: engineapi.Response)
+    -> OwnedNetwork fails { Failure } {
     let found = parse_or_fail(inspect, "network.inspect")?
     if found.get_view("Name") is .Some(field) {
         if field.as_str() is .Some(actual) && actual != name {
             fail Failure.Refused { message: "Exact network name ${name} could not be verified.".clone() }
         }
     }
+    let id = jstr(found, "Id") ?? jstr(found, "ID") ?? jstr(found, "id") ?? ""
+    if id.is_empty() {
+        fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
+    }
     let labels_value = found.get_view("Labels") ?? .Null
     let actual = decode_string_map(labels_value)
     if !network_labels_owned(plan, name, labels_from_map(actual)) {
-        fail Failure.Refused { message: "Network ${name} is not verifiably owned by this app; refusing to reuse or modify it.".clone() }
+        fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
     }
     if found.get_view("Driver") is .Some(field) {
         if field.as_str() is .Some(actual) && actual != driver {
-            fail Failure.Refused { message: "Network ${name} uses driver ${actual}, not planned ${driver}.".clone() }
+            fail Failure.Refused { message: "Network ${name} uses driver ${actual}, not planned ${driver}. Run `lando destroy --keep-data`, then `lando start` to recreate the network with the planned driver.".clone() }
         }
     }
-    if shared { return }
+    owned_network(id)
 }
 
 pub fn labels_from_map(labels: Map<str, str>) -> Labels {
