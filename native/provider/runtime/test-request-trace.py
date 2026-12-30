@@ -74,6 +74,25 @@ def records_network_attachment() -> None:
         assert inspect["NetworkSettings"]["Networks"] == {}
 
 
+def reports_container_mounts() -> None:
+    body = {"HostConfig": {
+        "Binds": ["/host/helper:/run/lando/helper:ro", "/host/app:/app", "data:/var/lib:rw"],
+        "Mounts": [{"Type": "bind", "Source": "/host/ca.pem", "Target": "/etc/ca.pem", "ReadOnly": True}],
+    }}
+    with TemporaryDirectory() as directory, Engine(str(Path(directory) / "engine.sock")) as engine:
+        engine.request("POST", "/v1.43/containers/create?name=web", json.dumps(body).encode())
+
+        inspect = json.loads(engine.request("GET", "/v1.43/containers/web/json", b"").body)
+
+        assert inspect["Mounts"] == [
+            {"Type": "bind", "Source": "/host/helper", "Destination": "/run/lando/helper", "RW": False},
+            {"Type": "bind", "Source": "/host/app", "Destination": "/app", "RW": True},
+            {"Type": "volume", "Name": "data", "Source": "/engine/volumes/data/_data",
+             "Destination": "/var/lib", "RW": True},
+            {"Type": "bind", "Source": "/host/ca.pem", "Destination": "/etc/ca.pem", "RW": False},
+        ]
+
+
 def attributes_safeguards_without_hiding_other_changes() -> None:
     create = {**post("/v1.43/containers/create", {}), "query": "name=web"}
     volume = volumes(
@@ -157,6 +176,7 @@ def main() -> None:
     assert normalize([publish("65536")], dynamic).invalid
     compare_writes_and_reads()
     records_network_attachment()
+    reports_container_mounts()
     attributes_safeguards_without_hiding_other_changes()
     print("Wire identity normalization preserves format, identity reuse and request order")
 
