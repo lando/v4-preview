@@ -139,9 +139,9 @@ fn node_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     let reference = service_reference(draft.config.clone())
     let .Some(version) = node_selected_version(reference.clone()) else {
         return .Err(Issue {
-            tag: "Unsupported".clone(), path: ["services".clone(), draft.name.clone(), "type".clone()],
+            tag: "Unsupported", path: ["services", draft.name.clone(), "type"],
             message: "Unsupported Node service type ${reference}.".clone(),
-            remediation: "Use a supported Node service type: node:22, node:24, node:26 or node:lts.".clone(),
+            remediation: "Use a supported Node service type: node:22, node:24, node:26 or node:lts.",
         })
     }
     draft.plan_type = reference.clone()

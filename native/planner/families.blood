@@ -33,12 +33,12 @@ pub fn family_claims(reference: str) -> Vec<str> {
 pub fn resolve_family(ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(config.clone())
     let service_path = Vec.new<str>()
-    service_path.push("services".clone())
+    service_path.push("services")
     service_path.push(draft.name.clone())
-    service_path.push("type".clone())
+    service_path.push("type")
     let .Some(family_id) = lookup_family_for(builtin_types(), reference) else {
         return .Err(Issue {
-            tag: "Unsupported".clone(), path: service_path,
+            tag: "Unsupported", path: service_path,
             message: "Unsupported service type ${reference}.".clone(),
             remediation: "Install the plugin that provides ${reference}.".clone(),
         })
