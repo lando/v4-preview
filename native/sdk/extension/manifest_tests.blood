@@ -1,0 +1,34 @@
+namespace sdk
+
+priv layer FixtureStore(files: view PluginFiles): PluginStore {
+    fn read(root: str, system: bool) -> str {
+        if !system { return "" }
+        let row = Record { name: "demo", files: .Some(files.to_owned()) }
+        std.json.encode(Store { packages: [row] })
+    }
+    fn replace(root: str, before: str, after: str) fails { PluginError } { fail .Storage }
+    fn capture(path: str, directory_only: bool) -> PluginFiles fails { PluginError } { fail .Storage }
+}
+
+test "a system descriptor is inspectable but cannot supply planner defaults without consent" {
+    let files = PluginFiles { manifest: r#"{"api":2,"name":"demo","version":"1.0.0","capabilities":[],"serviceTypes":[{"id":"widget","image":"nginx:alpine"}]}"# }
+    provide { FixtureStore(files) } {
+        let plugins = discover_plugins(PluginRoots { system: "/sys", user: "/user", app: .None }, [])?
+        assert plugins.list()[0].services == ["widget"]
+        provide { InstalledTypes(move plugins) } {
+            assert ServiceTypeSource.defaults()?.is_empty()
+        }
+    }
+}
+
+test "registration refuses undeclared authority, ambiguous JSON and invalid service defaults" {
+    let valid = r#"{"api":2,"name":"demo","version":"1.0.0","capabilities":[],"serviceTypes":[{"id":"widget","image":"nginx:alpine","port":80}]}"#
+    for wire in [valid.replace("[]", r#"["env"]"#), valid.replace("80", "65536"),
+        valid.replace("80", "0"), valid.replace("nginx:alpine", "../image"),
+        valid.replace("\"api\"", r#""\u0061pi":2,"api""#), valid.replace("\"api\"", "\"extra\":1,\"api\"")] {
+        let files = PluginFiles { manifest: wire.clone() }
+        provide { FixtureStore(files) } {
+            assert (try discover_plugins(PluginRoots { system: "/sys", user: "/user", app: .None }, [])).is_err()
+        }
+    }
+}

@@ -1,0 +1,140 @@
+namespace sdk
+
+@derive(std.Json)
+pub struct PluginInfo {
+    pub name: str
+    pub version: str
+    pub scope: str
+    pub digest: str
+    pub linked: bool
+    pub trusted: bool
+    pub commands: Vec<str>
+    pub services: Vec<str>
+    pub conflicts: Vec<str>
+}
+
+priv struct Selected {
+    info: PluginInfo
+    package: PackageSnapshot
+}
+
+pub struct Plugins { priv selected: Vec<Selected> }
+
+pub fn Plugins.list(plugins: Plugins) -> Vec<PluginInfo> {
+    [row.info.clone() for row in plugins.selected]
+}
+
+priv struct Candidate { scope: PluginScope, root: str, row: Record }
+
+pub fn discover_plugins(roots: PluginRoots, occupied: Vec<str>) -> Plugins needs { PluginStore } fails { PluginError } {
+    let candidates = Map.new<str, Candidate>()
+    let grants: Vec<Consent> = []
+    for scope in [PluginScope.System, .User, .App] {
+        if scope == .App && roots.app.is_none() { continue }
+        let revision = load_store(roots, scope)?
+        if scope == .User { grants = revision.store.grants }
+        for row in move revision.store.packages {
+            if roots.disabled.contains(row.name) { continue }
+            candidates.insert(row.name.clone(), Candidate { scope, root: revision.root.clone(), row })
+        }
+    }
+    let commands = Set.new<str>()
+    let services = Set.new<str>()
+    for id in occupied { let _ = commands.insert(id.clone()) }
+    for owner in builtins() {
+        if candidates.contains(owner.name) { fail .Collision }
+        for cmd in owner.commands { let _ = commands.insert(cmd.id.clone()) }
+        for group in owner.groups {
+            if group.kind == "serviceTypes" {
+                for id in group.ids { let _ = services.insert(id.clone()) }
+            }
+        }
+    }
+    let selected: Vec<Selected> = []
+    for name in candidates.keys_view() {
+        let .Some(candidate) = candidates.get_view(name) else { fail .Storage }
+        let package = capture_record(candidate.row)?
+        let key = Consent { name: name.clone(), scope: scope_name(candidate.scope), root: candidate.root.clone(),
+            link: candidate.row.link.clone(), digest: package.digest.clone() }
+        let trusted = false
+        for grant in grants {
+            if applies(grant, key) && grant.digest == key.digest && grant.link == key.link { trusted = true }
+        }
+        let info = PluginInfo { name: name.clone(), version: package.manifest.version.clone(),
+            scope: key.scope, digest: key.digest, linked: !key.link.is_empty(), trusted,
+            commands: [], services: [], conflicts: [] }
+        for command in package.manifest.commands {
+            if commands.insert(command.id.clone()) { info.commands.push(command.id.clone()) }
+            else { info.conflicts.push(command.id.clone()) }
+        }
+        for service in package.manifest.serviceTypes {
+            if !services.insert(service.id.clone()) { info.conflicts.push(service.id.clone()) }
+            info.services.push(service.id.clone())
+        }
+        selected.push(Selected { info, package })
+    }
+    Plugins { selected }
+}
+
+pub service ServiceTypeSource {
+    fn defaults() -> Vec<ServiceDefault> fails { PluginError };
+}
+
+pub layer InstalledTypes(move plugins: Plugins): ServiceTypeSource {
+    fn defaults() -> Vec<ServiceDefault> fails { PluginError } {
+        let output: Vec<ServiceDefault> = []
+        for row in plugins.selected {
+            if !row.info.trusted { continue }
+            for service in row.package.manifest.serviceTypes {
+                if row.info.conflicts.contains(service.id) { fail .Collision }
+                output.push(service.clone())
+            }
+        }
+        output
+    }
+}
+
+pub service PluginWorker {
+    fn execute(source: str, input: str) -> str fails { PluginError };
+}
+
+@derive(std.Json)
+priv struct WorkerRequest { command: str, argv: Vec<str> }
+
+priv fn execute_command(package: PackageSnapshot, id: str, args: Vec<str>) -> str needs { PluginWorker } fails { PluginError } {
+    let input = std.json.encode(WorkerRequest { command: id.clone(), argv: args.clone() })
+    if input.len() > 8192 { fail .Arguments }
+    PluginWorker.execute(package.source, input)?
+}
+
+pub fn Plugins.command(plugins: Plugins, id: str) -> Option<PluginCommand> fails { PluginError } {
+    for row in plugins.selected {
+        if !row.info.commands.contains(id) { continue }
+        if !row.info.trusted { fail .Untrusted }
+        for command in row.package.manifest.commands {
+            if command.id == id { return .Some(command.clone()) }
+        }
+    }
+    .None
+}
+
+pub fn Plugins.run(plugins: Plugins, id: str, args: Vec<str>) -> str needs { PluginWorker } fails { PluginError } {
+    for row in plugins.selected {
+        if !row.info.commands.contains(id) { continue }
+        if !row.info.trusted { fail .Untrusted }
+        return execute_command(row.package, id, args)?
+    }
+    fail .Missing
+}
+
+@derive(std.Json)
+pub struct TestOutput { pub serviceTypes: Vec<ServiceDefault>, pub results: Map<str, str> }
+
+pub fn test_plugin(path: str, args: Vec<str>) -> TestOutput needs { PluginStore, PluginWorker } fails { PluginError } {
+    let package = snapshot(PluginStore.capture(path, false)?)?
+    let results = Map.new<str, str>()
+    for cmd in package.manifest.commands {
+        results.insert(cmd.id.clone(), execute_command(package, cmd.id, args)?)
+    }
+    TestOutput { serviceTypes: package.manifest.serviceTypes, results }
+}

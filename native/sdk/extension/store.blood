@@ -1,0 +1,162 @@
+namespace sdk
+
+pub service PluginStore {
+    fn read(root: str, system: bool) -> str fails { PluginError };
+    fn replace(root: str, before: str, after: str) fails { PluginError };
+    fn capture(path: str, directory_only: bool) -> PluginFiles fails { PluginError };
+}
+
+@derive(Copy, Eq, Show)
+pub enum PluginScope { System, User, App }
+
+pub struct PluginRoots {
+    pub system: str
+    pub user: str
+    pub app: Option<str>
+    pub disabled: Vec<str> = []
+}
+
+priv fn scope_name(scope: PluginScope) -> str {
+    match scope { .System => "system", .User => "user", .App => "app" }
+}
+
+priv fn registry_root(roots: PluginRoots, scope: PluginScope) -> str fails { PluginError } {
+    match scope {
+        .System => roots.system.clone(),
+        .User => roots.user.clone(),
+        .App => roots.app.clone() ?? fail .Scope,
+    }
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Record {
+    name: str
+    link: str = ""
+    files: Option<PluginFiles> = .None
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Consent {
+    name: str
+    scope: str
+    root: str
+    link: str
+    digest: str
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Store {
+    api: u64 = 2
+    packages: Vec<Record> = []
+    grants: Vec<Consent> = []
+}
+
+priv struct Revision { root: str, before: str, store: Store }
+
+priv fn load_store(roots: PluginRoots, scope: PluginScope) -> Revision needs { PluginStore } fails { PluginError } {
+    let root = registry_root(roots, scope)?
+    let before = PluginStore.read(root, scope == .System)?
+    let store = if before.is_empty() { Store {} } else {
+        if !(distinct_keys(std.json.Cursor.new(before), 0) ?? false) { fail .Storage }
+        std.json.decode<Store>(before) ?? fail .Storage
+    }
+    if store.api != 2 || store.packages.len() > 128 || store.grants.len() > 512 ||
+        scope != .User && !store.grants.is_empty() { fail .Storage }
+    let names = Set.new<str>()
+    for row in store.packages {
+        if !names.insert(row.name.clone()) || row.link.is_empty() != row.files.is_some() ||
+            !row.link.is_empty() && (scope != .User || !row.link.starts_with("/")) { fail .Storage }
+    }
+    Revision { root, before, store }
+}
+
+priv fn commit_store(current: Revision) needs { PluginStore } fails { PluginError } {
+    let store = current.store
+    if store.packages.len() > 128 || store.grants.len() > 512 { fail .Storage }
+    let after = if store.packages.is_empty() && store.grants.is_empty() { "" } else { std.json.encode(store) }
+    if after.len() > 4194304 { fail .Storage }
+    PluginStore.replace(current.root, current.before, after)?
+}
+
+priv fn capture_record(row: Record) -> PackageSnapshot needs { PluginStore } fails { PluginError } {
+    let package = if row.files is .Some(files) { snapshot(files)? }
+        else { snapshot(PluginStore.capture(row.link, true)?)? }
+    if package.manifest.name != row.name { fail .Manifest }
+    package
+}
+
+priv fn consent_for(revision: Revision, scope: PluginScope, row: Record, digest: str) -> Consent {
+    Consent { name: row.name.clone(), scope: scope_name(scope), root: revision.root.clone(),
+        link: row.link.clone(), digest: digest.clone() }
+}
+
+priv fn applies(grant: Consent, key: Consent) -> bool {
+    grant.name == key.name && grant.scope == key.scope && grant.root == key.root
+}
+
+priv fn forget(mut user: Revision, key: Consent) {
+    user.store.grants.retain { grant => !applies(grant, key) }
+}
+
+pub struct Install {
+    pub path: str
+    pub scope: PluginScope = .User
+    pub link: bool = false
+    pub trust: bool = false
+}
+
+@derive(std.Json)
+pub struct PluginIdentity { pub name: str, pub scope: str, pub digest: str }
+
+pub fn install_plugin(roots: PluginRoots, request: Install) -> PluginIdentity needs { PluginStore } fails { PluginError } {
+    if request.scope != .User && (request.trust || request.link) { fail .Scope }
+    let files = PluginStore.capture(request.path, request.link)?
+    let package = snapshot(files)?
+    let name = package.manifest.name
+    for builtin in builtins() { if builtin.name == name { fail .Collision } }
+    let revision = load_store(roots, request.scope)?
+    for row in revision.store.packages { if row.name == name { fail .AlreadyInstalled } }
+    let row = if request.link { Record { name: name.clone(), link: request.path.clone() } }
+        else { Record { name: name.clone(), files: .Some(files) } }
+    let key = consent_for(revision, request.scope, row, package.digest)
+    forget(mut revision, key)
+    if request.trust { revision.store.grants.push(key) }
+    revision.store.packages.push(row)
+    commit_store(revision)?
+    PluginIdentity { name, scope: scope_name(request.scope), digest: package.digest }
+}
+
+@derive(Copy)
+pub enum PluginEdit { Remove, Unlink, Grant, Revoke }
+
+pub struct Edit {
+    pub name: str
+    pub scope: PluginScope
+    pub action: PluginEdit
+}
+
+pub fn edit_plugin(roots: PluginRoots, edit: Edit) needs { PluginStore } fails { PluginError } {
+    let revision = load_store(roots, edit.scope)?
+    let index = revision.store.packages.find_index { row => row.name == edit.name } ?? fail .Missing
+    let row = revision.store.packages[index].clone()
+    let digest = match edit.action {
+        .Grant => capture_record(row)?.digest,
+        .Revoke => "",
+        .Remove | .Unlink => {
+            if (edit.action is .Unlink) != !row.link.is_empty() { fail .WrongKind }
+            let _ = revision.store.packages.remove(index) ?? fail .Missing
+            ""
+        },
+    }
+    let key = consent_for(revision, edit.scope, row, digest)
+    let user = if edit.scope == .User { revision.clone() } else { load_store(roots, .User)? }
+    forget(mut user, key)
+    if edit.action is .Grant { user.store.grants.push(key) }
+    // For external scopes revoke first. An interruption can leave an untrusted
+    // registration, never a grant for a removed registration.
+    if user.before != "" || !user.store.grants.is_empty() { commit_store(user)? }
+    if edit.scope != .User && edit.action is .Remove { commit_store(revision)? }
+}

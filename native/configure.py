@@ -38,7 +38,11 @@ def stage_member(name, source=None):
     if name == "config":
         pin = '    toolchain: "0.0.26"\n'
         manifest = files["package.blood"]
-        if manifest.count(pin) != 1 or (source / "package.lock").read_bytes() != Path("package.lock").read_bytes():
+        workspace_lock = Path("package.lock").read_text()
+        config_lock = (source / "package.lock").read_text()
+        # The workspace also locks the SDK's archive reader.
+        blocks = re.findall(r"    LockedDep \{[^}]*\}", config_lock)
+        if manifest.count(pin) != 1 or not blocks or not all(workspace_lock.count(block) == 1 for block in blocks):
             raise SystemExit("Review config toolchain and dependency lock")
         files["package.blood"] = manifest.replace(pin, "")
     if name == "templates":

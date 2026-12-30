@@ -1,0 +1,107 @@
+namespace sdk
+
+@derive(Copy, Show)
+pub enum PluginError {
+    Manifest, Archive, UnsupportedApi, Capability, Remote, Storage, ConcurrentChange,
+    Missing, AlreadyInstalled, WrongKind, Scope, Untrusted, Collision,
+    Arguments, Engine, Execution, Limit, Document
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct PluginFiles {
+    pub manifest: str
+    pub source: str = ""
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ServiceDefault {
+    pub id: str
+    pub image: str
+    pub port: Option<u64> = .None
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct PluginCommand {
+    pub id: str
+    pub summary: str
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Manifest {
+    api: u64
+    name: str
+    version: str
+    capabilities: Vec<str>
+    commands: Vec<PluginCommand> = []
+    entry: str = ""
+    serviceTypes: Vec<ServiceDefault> = []
+}
+
+priv struct PackageSnapshot {
+    manifest: Manifest
+    source: str
+    digest: str
+}
+
+priv fn distinct_keys(value: std.json.Cursor, depth: u64) -> bool fails { std.json.Bad } {
+    if depth > 8 { return false }
+    let cursor = value
+    match cursor.kind()? {
+        .Object => {
+            let seen = Set.new<str>()
+            while cursor.next_field()? is .Some(field) {
+                if seen.len() >= 32 || !seen.insert(field.key_str()?) ||
+                    !distinct_keys(field.value, depth + 1)? { return false }
+            }
+        },
+        .Array => {
+            while cursor.next_elem()? is .Some(item) {
+                if !distinct_keys(item, depth + 1)? { return false }
+            }
+        },
+        _ => {},
+    }
+    true
+}
+
+priv fn plugin_image(image: str) -> bool {
+    if image.is_empty() || image.len() > 255 || image.starts_with("-") || image.starts_with("/") ||
+        image.ends_with("/") || image.contains("..") || image.contains("//") { return false }
+    for c in image.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+            c == '-' || c == '_' || c == '.' || c == ':' || c == '/' || c == '@') { return false }
+    }
+    true
+}
+
+priv fn snapshot(files: PluginFiles) -> PackageSnapshot fails { PluginError } {
+    if files.manifest.len() > 16384 || files.source.len() > 16384 || files.source.contains("\0") ||
+        !(distinct_keys(std.json.Cursor.new(files.manifest), 0) ?? false) { fail .Manifest }
+    let item = std.json.decode<Manifest>(files.manifest) ?? fail .Manifest
+    if item.api != 2 { fail .UnsupportedApi }
+    if !item.capabilities.is_empty() { fail .Capability }
+    let identity = if item.name.starts_with("@") { item.name.clone() } else { "@local/${item.name}" }
+    if !valid_identity(identity, item.version) || (!item.name.starts_with("@") && !token(item.name)) ||
+        item.commands.len() + item.serviceTypes.len() > 64 ||
+        item.commands.is_empty() && item.serviceTypes.is_empty() { fail .Manifest }
+    if item.commands.is_empty() {
+        if !item.entry.is_empty() || !files.source.is_empty() { fail .Manifest }
+    } else if item.entry != "index.js" || files.source.trim().is_empty() { fail .Manifest }
+    let commands = Set.new<str>()
+    for cmd in item.commands {
+        if (try check_id(cmd.id)).is_err() || !commands.insert(cmd.id.clone()) ||
+            !printable(cmd.summary, 256) || cmd.summary.trim().is_empty() { fail .Manifest }
+    }
+    let services = Set.new<str>()
+    for service in item.serviceTypes {
+        if service.id.len() > 96 || !token(service.id) || !services.insert(service.id.clone()) ||
+            !plugin_image(service.image) { fail .Manifest }
+        if service.port is .Some(port) && (port == 0 || port > 65535) { fail .Manifest }
+    }
+    let digest = std.enc.hex_str(std.crypto.sha256(std.json.encode(files)))
+    PackageSnapshot { manifest: item, source: files.source.clone(), digest }
+}

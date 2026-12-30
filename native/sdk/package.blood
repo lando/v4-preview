@@ -1,1 +1,4 @@
-Package { name: "sdk", version: "1.0.0", caps: [] }
+Package {
+    name: "sdk", version: "2.0.0", caps: []
+    deps: [Dep { name: "tar", source: .Git { url: "https://github.com/anomalyco/blood.git", rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d", path: "pkg/tar" } }]
+}
