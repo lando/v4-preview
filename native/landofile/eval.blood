@@ -30,26 +30,39 @@ priv fn lookup(scope: Scope, head: str) -> Option<std.json.Value> {
     }
 }
 
-priv fn index_value(value: std.json.Value, seg: Seg, scope: Scope) -> std.json.Value fails { Error } {
+priv fn index_value(value: std.json.Value, seg: Seg, scope: Scope) -> Option<std.json.Value> fails { Error } {
     match seg {
-        .Prop(name) | .Key(name) => object_get(value, name) ?? json_null(),
-        .Index(n) => {
-            if n < 0 { return json_null() }
-            list_at(value, n.to_u64()) ?? json_null()
-        },
+        .Prop(name) | .Key(name) => object_get(value, name),
+        .Index(n) => if n < 0 { .None } else { list_at(value, n.to_u64()) },
         .Dyn(expr) => {
             let key = eval_expr(std.Box.get(expr), scope)?
-            if key is .Str(s) { return object_get(value, s) ?? json_null() }
-            if key.as_i64() is .Some(i) {
-                if i < 0 { return json_null() }
-                return list_at(value, i.to_u64()) ?? json_null()
-            }
-            json_null()
+            if key is .Str(s) { return object_get(value, s) }
+            let .Some(i) = key.as_i64() else { return .None }
+            if i < 0 { .None } else { list_at(value, i.to_u64()) }
         },
     }
 }
 
-priv fn walk_path(scope: Scope, head: str, segs: Vec<Seg>) -> std.json.Value fails { Error } {
+priv fn path_text(head: str, segs: Vec<Seg>) -> str {
+    let text = head.clone()
+    for seg in segs {
+        match seg {
+            .Prop(name) | .Key(name) => text.push(".$name"),
+            .Index(at) => text.push("[$at]"),
+            .Dyn(_) => return "This value",
+        }
+    }
+    text
+}
+
+priv fn missing_path(head: str, segs: Vec<Seg>) -> Error {
+    let name = path_text(head, segs)
+    if head != "env" || segs.len() != 1 { return missing(name) }
+    Error.expression("", "", name, "$name is not set.",
+        "Set ${name["env.".len()..]}, or give a default, such as default($name, '0').")
+}
+
+priv fn walk_path(scope: Scope, head: str, segs: Vec<Seg>) -> Option<std.json.Value> fails { Error } {
     if head.contains(".") {
         let parts = head.split(".")
         if parts.len() == 2 && (parts[0] == "path" || parts[0] == "url" || parts[0] == "semver" || parts[0] == "fs") {
@@ -58,15 +71,14 @@ priv fn walk_path(scope: Scope, head: str, segs: Vec<Seg>) -> std.json.Value fai
     }
     let .Some(start) = lookup(scope, head) else { fail missing(head) }
     let cur = start
-    for seg in segs { cur = index_value(cur, seg, scope)? }
-    cur
+    for seg in segs { cur = index_value(cur, seg, scope)? ?? return .None }
+    .Some(cur)
 }
 
 priv fn unavailable(value: std.json.Value) -> bool { value.is_null() }
 
 priv fn as_string(name: str, value: std.json.Value) -> str fails { Error } {
     if value is .Str(s) { return s.clone() }
-    if value.is_number() || value is .Bool(_) { return as_text(value) }
     fail helper_err(name, "Helper \"$name\" expected a string.")
 }
 
@@ -75,12 +87,13 @@ priv fn as_array(name: str, value: std.json.Value) -> std.json.Value fails { Err
     fail helper_err(name, "Helper \"$name\" expected an array.")
 }
 
-priv fn compare_text(a: std.json.Value, b: std.json.Value) -> i64 {
-    let left = as_text(a)
-    let right = as_text(b)
-    if left < right { return -1 }
-    if left > right { return 1 }
-    0
+priv fn compare_values(name: str, a: std.json.Value, b: std.json.Value) -> i64 fails { Error } {
+    if a.as_f64() is .Some(left) && b.as_f64() is .Some(right) {
+        return if left < right { -1 } else if left > right { 1 } else { 0 }
+    }
+    let .Str(left) = a else { fail helper_err(name, "Helper \"$name\" expected comparable string or number values.") }
+    let .Str(right) = b else { fail helper_err(name, "Helper \"$name\" expected comparable string or number values.") }
+    if left < right { -1 } else if left > right { 1 } else { 0 }
 }
 
 priv fn encode_component(s: str) -> str {
@@ -165,36 +178,25 @@ priv fn call_helper(name: str, args: Vec<std.json.Value>, scope: Scope) -> std.j
         },
         "lt" => {
             if args.len() != 2 { fail helper_err(name, "lt takes 2 arguments.") }
-            json_bool(compare_text(args[0], args[1]) < 0)
+            json_bool(compare_values(name, args[0], args[1])? < 0)
         },
         "gt" => {
             if args.len() != 2 { fail helper_err(name, "gt takes 2 arguments.") }
-            json_bool(compare_text(args[0], args[1]) > 0)
+            json_bool(compare_values(name, args[0], args[1])? > 0)
         },
         "le" => {
             if args.len() != 2 { fail helper_err(name, "le takes 2 arguments.") }
-            json_bool(compare_text(args[0], args[1]) <= 0)
+            json_bool(compare_values(name, args[0], args[1])? <= 0)
         },
         "ge" => {
             if args.len() != 2 { fail helper_err(name, "ge takes 2 arguments.") }
-            json_bool(compare_text(args[0], args[1]) >= 0)
-        },
-        "and" => {
-            if args.len() != 2 { fail helper_err(name, "and takes 2 arguments.") }
-            json_bool(truthy(args[0]) && truthy(args[1]))
-        },
-        "or" => {
-            if args.len() != 2 { fail helper_err(name, "or takes 2 arguments.") }
-            json_bool(truthy(args[0]) || truthy(args[1]))
+            json_bool(compare_values(name, args[0], args[1])? >= 0)
         },
         "not" => {
             if args.len() != 1 { fail helper_err(name, "not takes 1 argument.") }
             json_bool(!truthy(args[0]))
         },
-        "default" => {
-            if args.len() != 2 { fail helper_err(name, "default takes 2 arguments.") }
-            if unavailable(args[0]) { args[1].clone() } else { args[0].clone() }
-        },
+        "default" => fail helper_err(name, "default takes 2 arguments."),
         "startsWith" => {
             if args.len() != 2 { fail helper_err(name, "startsWith takes 2 arguments.") }
             json_bool(as_string(name, args[0])?.starts_with(as_string(name, args[1])?))
@@ -260,7 +262,7 @@ priv fn call_helper(name: str, args: Vec<std.json.Value>, scope: Scope) -> std.j
         },
         "concat" => {
             let out = ""
-            for a in args { out.push(as_text(a)) }
+            for a in args { out.push(as_string(name, a)?) }
             json_str(out)
         },
         "boolean" => {
@@ -320,23 +322,42 @@ priv fn call_helper(name: str, args: Vec<std.json.Value>, scope: Scope) -> std.j
     }
 }
 
-pub fn eval_expr(expr: Expr, scope: Scope) -> std.json.Value fails { Error } {
+pub fn eval_expr(expr: Expr, scope: Scope) -> std.json.Value fails { Error } { eval_value(expr, scope, false)? }
+
+// `default` and `get` take a missing first argument. Anything else fails on one.
+priv fn eval_value(expr: Expr, scope: Scope, optional: bool) -> std.json.Value fails { Error } {
     match expr {
         .Literal(v) => v.clone(),
-        .Path { head, segs } => walk_path(scope, head, segs)?,
+        .Path { head, segs } => {
+            if walk_path(scope, head, segs)? is .Some(value) { return value }
+            if optional { json_null() } else { fail missing_path(head, segs) }
+        },
         .Call { callee, args } => {
+            if (callee == "and" || callee == "or") && args.len() == 2 {
+                let left = eval_expr(args[0], scope)?
+                return if truthy(left) == (callee == "and") { eval_value(args[1], scope, optional)? } else { left }
+            }
+            if callee == "default" && args.len() == 2 {
+                let value = eval_value(args[0], scope, true)?
+                return if unavailable(value) { eval_value(args[1], scope, optional)? } else { value }
+            }
             let values: Vec<std.json.Value> = []
-            for a in args { values.push(eval_expr(a, scope)?) }
+            for i in 0..args.len() { values.push(eval_value(args[i], scope, i == 0 && callee == "get")?) }
             call_helper(callee, values, scope)?
         },
         .Cond { pred, yes, no } => {
-            if truthy(eval_expr(std.Box.get(pred), scope)?) {
-                eval_expr(std.Box.get(yes), scope)?
-            } else {
-                eval_expr(std.Box.get(no), scope)?
-            }
+            let taken = if truthy(eval_expr(std.Box.get(pred), scope)?) { yes } else { no }
+            eval_value(std.Box.get(taken), scope, optional)?
         },
     }
+}
+
+priv fn read_environment(tpl: Template, scope: Scope) -> std.json.Value {
+    let names: Vec<str> = []
+    template_env_names(tpl, mut names)
+    let out = json_object()
+    for name in names { if object_get(scope.env, name) is .Some(value) { out = object_put(out, name, value) } }
+    out
 }
 
 pub fn eval_template(tpl: Template, scope: Scope) -> std.json.Value fails { Error } {
@@ -349,7 +370,7 @@ pub fn eval_template(tpl: Template, scope: Scope) -> std.json.Value fails { Erro
             .Text(s) => out.push(s),
             .Code(expr) => out.push(as_text(eval_expr(expr, scope)?)),
             .Shell { name, .. } => fail helper_err(name, "Shell parameters do not run in {{ }} evaluation."),
-            .Secret { name } => fail helper_err(name, "Secret references do not run in {{ }} evaluation."),
+            .Secret { name, .. } => fail helper_err(name, "Secret references do not run in {{ }} evaluation."),
         }
     }
     json_str(out)
@@ -550,44 +571,100 @@ pub fn secret_reference_ok(name: str) -> bool {
     true
 }
 
+// Text that needs nothing but its secrets once the load has filled in the rest.
 pub fn template_is_binding(tpl: Template) -> bool {
-    let secrets = 0u64
-    for piece in tpl.pieces {
-        match piece {
-            .Text(_) => {},
-            .Secret { .. } => secrets += 1,
-            _ => return false,
-        }
-    }
-    secrets > 0
+    if tpl.pieces.any({ piece => piece is .Shell { .. } }) { return false }
+    let heads = template_heads(tpl)
+    (heads.contains("secrets") || tpl.pieces.any { piece => piece is .Secret { .. } }) && heads.all { head => load_scope(head) || head == "secrets" }
 }
 
-pub fn binding_value(tpl: Template) -> std.json.Value {
-    let parts = json_list()
-    let secrets = 0u64
-    let text_len = 0u64
-    let last = ""
+pub fn eval_binding(tpl: Template, scope: Scope) -> std.json.Value fails { Error } {
+    let pieces: Vec<Piece> = []
     for piece in tpl.pieces {
-        match piece {
-            .Text(s) => {
-                if !s.is_empty() {
-                    parts = list_push(parts, json_str(s))
-                    text_len += s.len()
-                }
-            },
-            .Secret { name } => {
-                secrets += 1
-                last = name.clone()
-                let part = object_put(json_object(), "reference", json_str(name))
-                part = object_put(part, "encoding", json_str("raw"))
-                parts = list_push(parts, part)
-            },
-            _ => {},
+        if piece is .Code(expr) { for part in bound_pieces(expr, scope)? { pieces.push(part.clone()) } } else { pieces.push(piece.clone()) }
+    }
+    if !pieces.any({ piece => piece is .Secret { .. } }) { return eval_template(tpl, scope)? }
+    binding_value(pieces.filter { piece => !(piece is .Text(text) && text.is_empty()) })
+}
+
+priv fn reads_secret(expr: Expr) -> bool {
+    let heads: Vec<str> = []
+    collect_heads(expr, mut heads)
+    heads.contains("secrets")
+}
+
+priv fn binding_err(user: str) -> Error {
+    Error.expression("", "", user, "$user cannot consume a binding.",
+        "Copy bindings directly, concatenate text, or use url.encodeComponent(); other helpers require literal values.")
+}
+
+// The text and the secrets that an expression comes to. A secret has no value
+// yet, so it can only be copied, joined to text or URL encoded.
+priv fn bound_pieces(expr: Expr, scope: Scope) -> Vec<Piece> fails { Error } {
+    if !reads_secret(expr) { return [.Text(as_text(eval_expr(expr, scope)?))] }
+    match expr {
+        .Path { segs, .. } => {
+            if segs.len() == 1 {
+                let name = match segs[0] { .Prop(name) | .Key(name) => name.clone(), _ => "" }
+                if secret_reference_ok(name) { return [.Secret { name }] }
+            }
+            fail helper_err("secrets", "Invalid secret reference identifier.")
+        },
+        .Cond { pred, yes, no } => {
+            if reads_secret(pred.get()) { fail binding_err("A condition") }
+            bound_pieces(if truthy(eval_expr(pred.get(), scope)?) { yes.get() } else { no.get() }, scope)?
+        },
+        .Call { callee, args } => {
+            if callee == "concat" { return joined_pieces(args, scope)? }
+            if callee == "url.encodeComponent" && args.len() == 1 { return encoded_pieces(bound_pieces(args[0], scope)?, scope)? }
+            // These read their second argument only when the first doesn't decide.
+            if (callee == "default" || callee == "and" || callee == "or") && args.len() == 2 && !reads_secret(args[0]) {
+                let first = eval_value(args[0], scope, callee == "default")?
+                if if callee == "default" { !unavailable(first) } else { truthy(first) == (callee == "or") } { return [.Text(as_text(first))] }
+            }
+            fail binding_err("Helper \"$callee\"")
+        },
+        .Literal(_) => [],
+    }
+}
+
+priv fn joined_pieces(args: Vec<Expr>, scope: Scope) -> Vec<Piece> fails { Error } {
+    let out: Vec<Piece> = []
+    for arg in args {
+        if !reads_secret(arg) && !(eval_expr(arg, scope)? is .Str(_)) { fail helper_err("concat", "Helper \"concat\" expected a string value.") }
+        for part in bound_pieces(arg, scope)? { out.push(part.clone()) }
+    }
+    out
+}
+
+priv fn encoded_pieces(pieces: Vec<Piece>, scope: Scope) -> Vec<Piece> fails { Error } {
+    let out: Vec<Piece> = []
+    for piece in pieces {
+        if piece is .Secret { name, encoded } {
+            if encoded { fail helper_err("url.encodeComponent", "Repeated binding encoding is unsupported.") }
+            out.push(.Secret { name: name.clone(), encoded: true })
+        } else if piece is .Text(text) {
+            out.push(.Text(as_text(eval_expr(call_expr("url.encodeComponent", [.Literal(json_str(text))]), scope)?)))
         }
     }
-    if secrets == 1 && text_len == 0 {
-        return object_put(object_put(json_object(), "_tag", json_str("SecretRef")), "reference", json_str(last))
+    out
+}
+
+priv fn binding_value(pieces: Vec<Piece>) -> std.json.Value {
+    if pieces.len() == 1 && pieces[0] is .Secret { name, encoded: false } {
+        return object_put(object_put(json_object(), "_tag", json_str("SecretRef")), "reference", json_str(name))
     }
+    let parts = json_list()
+    let text = ""
+    for piece in pieces {
+        if piece is .Text(part) { text.push(part) }
+        if piece is .Secret { name, encoded } {
+            if !text.is_empty() { parts = list_push(parts, json_str(text)); text = "" }
+            let part = object_put(json_object(), "reference", json_str(name))
+            parts = list_push(parts, object_put(part, "encoding", json_str(if encoded { "uri-component" } else { "raw" })))
+        }
+    }
+    if !text.is_empty() { parts = list_push(parts, json_str(text)) }
     object_put(object_put(json_object(), "_tag", json_str("BoundText")), "parts", parts)
 }
 
@@ -596,19 +673,6 @@ pub fn template_has_shell(tpl: Template) -> bool {
         if piece is .Shell { .. } { return true }
     }
     false
-}
-
-pub fn env_missing_name(tpl: Template) -> str {
-    if tpl.pieces.len() != 1 { return "" }
-    if tpl.pieces[0] is .Code(expr) {
-        if expr is .Path { head, segs } {
-            if head == "env" && segs.len() == 1 {
-                if segs[0] is .Prop(name) { return name.clone() }
-                if segs[0] is .Key(name) { return name.clone() }
-            }
-        }
-    }
-    ""
 }
 
 pub fn first_shell(tpl: Template) -> Option<Piece> {
@@ -679,11 +743,30 @@ pub fn template_heads(tpl: Template) -> Vec<str> {
     heads
 }
 
-pub fn admitted_head(head: str, path: Vec<PathPart>) -> bool {
-    if load_scope(head) || head == "app" || head == "router" || head == "services" { return true }
-    if head == "service" { return true }
-    if invoke_scope(head) { return executable_path(path) }
-    false
+// A read of the scope itself, or of a member only a run can name.
+priv fn reads_whole_scope(expr: Expr, scope: str) -> bool {
+    match expr {
+        .Literal(_) => false,
+        .Path { head, segs } => {
+            if head == scope && (segs.is_empty() || !(segs[0] is .Prop(_) || segs[0] is .Key(_))) { return true }
+            segs.any { seg => seg is .Dyn(inner) && reads_whole_scope(inner.get(), scope) }
+        },
+        .Call { args, .. } => args.any { arg => reads_whole_scope(arg, scope) },
+        .Cond { pred, yes, no } => reads_whole_scope(pred.get(), scope) || reads_whole_scope(yes.get(), scope) || reads_whole_scope(no.get(), scope),
+    }
+}
+
+// A field that binds secrets reads them by name. A command does so only beside
+// a plain reference, which is what makes it one Lando binds.
+priv fn admits_secrets(tpl: Template, path: Vec<PathPart>) -> bool {
+    let bound = secret_binding_path(path) || secret_command_path(path) && tpl.pieces.any { piece => piece is .Secret { .. } }
+    bound && !tpl.pieces.any { piece => piece is .Code(expr) && reads_whole_scope(expr, "secrets") }
+}
+
+priv fn admitted_head(tpl: Template, head: str, path: Vec<PathPart>) -> bool {
+    if load_scope(head) || head == "app" || head == "router" || head == "services" || head == "service" { return true }
+    if head == "secrets" { return admits_secrets(tpl, path) }
+    invoke_scope(head) && executable_path(path)
 }
 
 priv fn env_seg(seg: Seg, mut names: Vec<str>) {

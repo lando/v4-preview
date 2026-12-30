@@ -41,7 +41,7 @@ fn nginx_generated_launcher(config: ServiceConfig) -> bool {
     config.command.is_none() && config.entrypoint.is_none()
 }
 
-fn nginx_runs_as_root(user: Option<str>) -> bool {
+fn starts_as_root(user: Option<str>) -> bool {
     match user {
         .None => true,
         .Some(value) => {
@@ -56,7 +56,7 @@ fn nginx_runs_as_root(user: Option<str>) -> bool {
 
 fn nginx_render_config(user: Option<str>, http_block: Vec<str>) -> str {
     let lines = Vec.new<str>()
-    if nginx_runs_as_root(user) { lines.push("user nginx;") }
+    if starts_as_root(user) { lines.push("user nginx;") }
     lines.push("worker_processes auto;")
     lines.push("error_log /dev/stderr notice;")
     lines.push("pid /tmp/lando-nginx.pid;")

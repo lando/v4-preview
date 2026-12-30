@@ -19,7 +19,7 @@ priv fn review_mount(mount: plan.MountPlan) -> str {
     "$source -> ${std.json.encode(plan.mount_target(mount))} ($access)"
 }
 
-priv fn service_review(service: plan.ServicePlan, contributors: Vec<sdk.ServiceContributor>) -> trust.PluginService fails { sdk.PluginError } {
+priv fn service_review(service: plan.ServicePlan, contributors: Vec<sdk.ServiceContributor>, mask: ui.Redactor) -> trust.PluginService fails { sdk.PluginError } {
     let image = match service.artifact {
         .Some(.Ref(ref)) => ref.r#ref.clone(),
         .Some(.Build(build)) => "build from ${build.context}",
@@ -37,12 +37,10 @@ priv fn service_review(service: plan.ServicePlan, contributors: Vec<sdk.ServiceC
     if service.working_directory is .Some(dir) { lines.push("Working directory: $dir") }
     if service.mounts.is_empty() { lines.push("Mounts: none") }
     for mount in service.mounts { lines.push("Mount: ${review_mount(mount)}") }
-    let tokens = Vec.new<str>()
     let credentials = Vec.new<str>()
     for key in service.environment.keys_view() {
         if !ui.secret_field(key) { continue }
         credentials.push(key.clone())
-        if service.environment.get_view(key) is .Some(.String(value)) { tokens.push(value.clone()) }
     }
     if service.database is .Some(database) {
         let creds: Option<plan.ServiceCreds> = match database {
@@ -53,17 +51,13 @@ priv fn service_review(service: plan.ServicePlan, contributors: Vec<sdk.ServiceC
         if creds is .Some(value) {
             credentials.push("database password")
             if value.password is .String(text) {
-                tokens.push(text.clone())
                 for key in service.environment.keys_view() {
                     if service.environment.get_view(key) is .Some(.String(bound)) && bound == text {
                         credentials.push("database password in $key")
                     }
                 }
             }
-            if value.root_password is .Some(password) {
-                credentials.push("database root password")
-                if password is .String(text) { tokens.push(text.clone()) }
-            }
+            if value.root_password.is_some() { credentials.push("database root password") }
         }
     }
     if service.secret_files is .Some(files) {
@@ -73,7 +67,6 @@ priv fn service_review(service: plan.ServicePlan, contributors: Vec<sdk.ServiceC
         for file in files { credentials.push("build secret ${file.name}") }
     }
     if service.dotenv is .Some(dotenv) { credentials.push("dotenv ${dotenv.file}") }
-    let mask = ui.redactor(tokens)
     let result: Vec<str> = ["Apply plugin settings to service ${service.name}"]
     let owners = Vec.new<trust.PluginIdentity>()
     for owner in contributors {
@@ -91,6 +84,7 @@ priv fn service_review(service: plan.ServicePlan, contributors: Vec<sdk.ServiceC
 
 priv fn plugin_trust_input(document: landofile.LoadScoped, project: sdk_planning.Project) -> trust.ProjectInput fails { sdk.PluginError } {
     let changes = Map.new<str, trust.PluginService>()
+    let mask = plan_redactor(project.desired.services)
     for name in project.desired.services.keys_view() {
         let service = project.desired.services.get_view(name) ?? fail .Document
         let source = name.clone()
@@ -101,7 +95,7 @@ priv fn plugin_trust_input(document: landofile.LoadScoped, project: sdk_planning
             }
         }
         let owners = project.owners.get_view(source) ?? continue
-        changes.insert(name.clone(), service_review(service, owners)?)
+        changes.insert(name.clone(), service_review(service, owners, mask)?)
     }
     trust.ProjectInput { document: document.clone(), plan: project.desired.clone(), plugin_services: changes }
 }

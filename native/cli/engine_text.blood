@@ -1,0 +1,40 @@
+namespace lando
+
+/// Text that came from the container engine, with secrets taken out. It can
+/// repeat a registry login or a value from the user's shell.
+fn engine_text(text: str) -> str needs { std.sys.Env } { ui.redactor(shell_secrets(std.sys.Env.vars())).text(text) }
+
+fn shell_secrets(vars: Vec<(str, str)>) -> Vec<str> {
+    let out = Vec.new<str>()
+    for pair in vars {
+        if ui.secret_field(pair.0) && (pair.0.starts_with("LANDO_SECRET_") || looks_secret(pair.1)) { out.push(pair.1.clone()) }
+    }
+    out
+}
+
+/// A name only suggests a secret. Hiding `root` or `true` would garble ordinary text.
+fn looks_secret(value: str) -> bool {
+    let text = value.trim()
+    if text.len() < 6 { return false }
+    let digits = true
+    let letters = true
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if !std.text.is_ascii_digit(c) { digits = false }
+        if !std.text.is_ascii_lower(c) && !std.text.is_ascii_upper(c) { letters = false }
+    }
+    if digits { return text.len() >= 8 }
+    if text.len() >= 16 || !letters { return true }
+    // `Password` and `PASSWORD` are words, `PassWord` is not.
+    let tail = text[1..text.len()].clone()
+    std.text.ascii_lower_str(tail) != tail && std.text.ascii_upper_str(text) != text
+}
+
+test "a secret from the shell is hidden, an ordinary word is not" {
+    let vars: Vec<(str, str)> = [("DB_PASSWORD", "root"), ("REGISTRY_TOKEN", "abc-123-xyz"), ("HOME", "/home/me-and-you"), ("API_SECRET", "Password"),
+        ("PIN", "123456"), ("LANDO_SECRET_X", "short")]
+    let hide = ui.redactor(shell_secrets(vars))
+    assert hide.text("root sent abc-123-xyz from /home/me-and-you") == "root sent [redacted] from /home/me-and-you"
+    assert hide.text("Password 123456") == "Password 123456"
+    assert hide.text("a short one") == "a [redacted] one"
+}

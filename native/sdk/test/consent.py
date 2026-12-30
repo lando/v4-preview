@@ -51,7 +51,7 @@ def resolver(cli: Shell) -> None:
     package.mkdir()
     app = cli.cwd / ".lando.yml"
     app.write_text("name: demo\nx-lando-plugins: [listener]\nservices:\n"
-                   "  web: {type: listener, environment: {COLOR: private-canary, OTHER: private-canary}}\n")
+                   "  web: {type: listener, environment: {COLOR: private-canary, OTHER: unseen}}\n")
     manifest = package / "plugin.json"
     manifest.write_text(json.dumps({
         "name": "listener", "api": 3, "version": "1.0.0", "capabilities": [], "entry": "index.js",
@@ -59,7 +59,8 @@ def resolver(cli: Shell) -> None:
     }))
     (package / "index.js").write_text("""({service,host}) => ({
       defaults:{environment:{
-        OBSERVED:service.environment?.COLOR === 'private-canary' ? 'present' : 'absent',
+        OBSERVED:service.environment?.COLOR === 'private-canary' ? 'present' :
+          service.environment?.COLOR && service.environment.COLOR !== '[redacted]' ? 'unexpected' : 'absent',
         OTHER_INPUT:service.environment?.OTHER || host.home || host.user || host.uid || host.gid ? 'present' : 'absent'
       }}
     })""")
@@ -77,6 +78,21 @@ def resolver(cli: Shell) -> None:
     cli.allow("listener", "COLOR")
     shared = json.loads(cli.run(*inspect))["web"]["defaults"]["environment"]
     assert shared == {"OBSERVED": "present", "OTHER_INPUT": "absent"}, shared
+    original = app.read_text()
+    for color in ("{{ services.db.creds.password }}", "{{ services.db.connectionUrl }}", "private-canary@x"):
+        app.write_text(original.replace("COLOR: private-canary", f"COLOR: '{color}'") +
+                       "  db: {type: postgres:16, creds: {password: 'private-canary@x'}}\n")
+        masked = json.loads(cli.run(*inspect))["web"]["defaults"]["environment"]
+        assert masked == {"OBSERVED": "absent", "OTHER_INPUT": "absent"}, masked
+        plan = json.loads(cli.run("plugin:plan", "--full"))
+        assert "[redacted]" in plan["services"]["web"]["environment"]["COLOR"]
+        cli.run("app:trust", "--format=json")
+    public = original.replace("private-canary", "blue")
+    app.write_text(public)
+    cli.env["LANDO_PROVIDER"] = "docker"
+    assert json.loads(cli.run("plugin:plan", "--full"))["provider"] == "docker"
+    app.write_text("provider: lando\n" + public)
+    assert json.loads(cli.run("plugin:plan", "--full"))["provider"] == "lando"
     app.write_text(app.read_text() + "  second: {type: listener, environment: {COLOR: private-canary}}\n")
     cli.refuse("PluginCapabilityError", *inspect)
 

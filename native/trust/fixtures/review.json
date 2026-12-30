@@ -1130,31 +1130,42 @@
     },
     "native": {
       "json": {
-        "status": 1,
+        "status": 0,
         "stderr": "",
-        "error": {
-          "_tag": "HostApprovalRequiredError",
-          "message": "Native Lando does not support `services.web.build.context` yet, so it approved nothing.",
-          "remediation": "Use the reference Lando CLI to review this setting.",
+        "result": {
           "appRoot": "$ROOT/apps/project",
+          "action": "approved",
           "items": [
             {
-              "kind": "plan-exposure",
+              "kind": "build-context",
               "file": "$ROOT/apps/project/.lando.yml",
               "path": [
                 "services",
                 "web",
                 "build",
                 "context"
+              ],
+              "detail": [
+                "Build the image of service web from $ROOT/outside",
+                "  The image can get every file in that folder."
+              ],
+              "outside": [
+                {
+                  "path": "$ROOT/outside",
+                  "leadsTo": {
+                    "kind": "path",
+                    "target": "$ROOT/outside"
+                  }
+                }
               ]
             }
           ]
         }
       },
       "text": {
-        "status": 1,
-        "stdout": "",
-        "stderr": "Native Lando does not support `services.web.build.context` yet, so it approved nothing.\nUse the reference Lando CLI to review this setting.\n"
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Build the image of service web from $ROOT/outside\n    The image can get every file in that folder.\n    from .lando.yml, services.web.build.context\n",
+        "stderr": ""
       }
     }
   },

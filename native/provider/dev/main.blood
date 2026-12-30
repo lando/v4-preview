@@ -248,7 +248,7 @@ fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: Opt
                         .Err(_) => { std.sys.Stdio.eprintln("Could not verify build secret access."); return 1 },
                     }
                 } else { .None }
-                let prepared = match try provider_runtime.prepare(engine, locked, desired, token, move access) {
+                let prepared = match try provider_runtime.prepare(engine, locked, desired, [], token, move access) {
                     .Ok(value) => value,
                     .Err(error) => return report_failure(action, error),
                 }
@@ -368,7 +368,7 @@ fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: Opt
                         stdin_done = true
                     }
                 }
-                match try provider_runtime.ExecStream.read(mut stream, 65536) {
+                match try provider_runtime.ExecStream.read(mut stream, 4096) {
                     .Ok(.Data(chunk)) => {
                         let text = std.bytes.to_str(chunk.bytes.view_of()) ?? ""
                         if chunk.channel == "stderr" { stderr.push(text) } else { stdout.push(text) }

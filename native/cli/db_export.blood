@@ -1,0 +1,44 @@
+namespace lando
+
+fn exported_database(request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
+    needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random,
+        std.sys.Stdio, engineapi.UnixConnector, state.StateHost } {
+    let id = "db:export"
+    if input.positionals.len() > 1 { return not_ported(id, "More than one export destination", inv) }
+    let file: Option<str> = if input.positionals.is_empty() { .None } else { .Some(input.positionals[0].clone()) }
+    let level: Option<i64> = if first_value(input, "compression-level") is .Some(text) {
+        let number = std.num.parse_i64(text) ?? return malformed_flag(id, "compression-level", "invalid_integer", inv)
+        .Some(number)
+    } else { .None }
+    let compression: Option<sql.Compression> = match first_value(input, "compression") {
+        .None => .None,
+        .Some("gzip") => .Some(.Gzip),
+        .Some("zstd") => .Some(.Zstd),
+        .Some(_) => return malformed_flag(id, "compression", "invalid_option", inv),
+    }
+    let asked = ops.DbExportRequest {
+        service: first_value(input, "service"), confirmed: is_set(input, "yes"),
+        output: sql.ExportRequest { file, level, stdout_compression: compression },
+    }
+    let interactive = inv.format == "text" && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2)
+    match try ops.db_export(request, asked, { path =>
+        if interactive { ask_overwrite(path) } else { .No }
+    }) {
+        .Ok(result) => completed(id, std.json.encode(result), "Exported ${ui.escape_diagnostic(result.service)} to ${ui.escape_diagnostic(result.file)}.", [], inv),
+        .Err(error) => ops_failure(id, error, "", inv),
+    }
+}
+
+priv fn ask_overwrite(path: str) -> ops.Answer needs { HostSignals, std.sys.Poll, std.sys.Stdio } {
+    if !say("Overwrite the existing file ${quote_project(path)} with this export? (y/N): ") { return .No }
+    loop {
+        if !answer_ready() { return .Interrupted }
+        let input = std.bytes.Bytes.new()
+        if (std.sys.Stdio.read_in_max(mut input, 4096) ?? 0) == 0 { return .No }
+        match std.text.ascii_lower_str((std.bytes.to_str(input.view_of()) ?? "").trim()) {
+            "y" | "yes" => return .Yes,
+            "" | "n" | "no" => return .No,
+            _ => if !say("Answer y or n: ") { return .No },
+        }
+    }
+}

@@ -7,7 +7,8 @@ extern service InstalledRegistry {
     fn capture(path: [u8], directory_only: u64, mut bytes: [u8]) -> u64 = "lando_plugin_capture"
 }
 
-priv layer ProjectInputs(roots: view sdk.PluginRoots, grants: view Vec<str>): sdk.ResolverInputs needs { ProjectReader, InstalledRegistry, PluginBudget, std.sys.Fs, std.sys.Env, state.StateHost, sdk.PluginStore } {
+priv layer ProjectInputs(roots: view sdk.PluginRoots, grants: view Vec<str>, pending: view Vec<landofile.Site>, mask: view ui.Redactor):
+    sdk.ResolverInputs needs { ProjectReader, InstalledRegistry, PluginBudget, std.sys.Fs, std.sys.Env, state.StateHost, sdk.PluginStore } {
     fn environment(owner: sdk.RequestOwner, service: str, name: str) -> Option<str> fails { sdk.PluginError } {
         let doc = roots.document ?? fail .Document
         let services = doc.get_view("services") ?? fail .Document
@@ -16,9 +17,16 @@ priv layer ProjectInputs(roots: view sdk.PluginRoots, grants: view Vec<str>): sd
         let value = env.get_view(name) ?? return .None
         recheck_owner(owner)?
         owner.require_environment(service, name)?
-        let text = value.as_str_view() ?? fail .Capability
-        PluginBudget.spend(.Effect(text.len()))?
-        .Some(text.to_owned())
+        PluginBudget.spend(.Effect(value.encode().len()))?
+        // A grant covers a literal at this site, never a binding or a read
+        // of another service that the planner has not settled yet.
+        for site in pending {
+            if planner.path_words(site.destination) == ["services", service.clone(), "environment", name.clone()] {
+                return .Some("[redacted]")
+            }
+        }
+        if ui.secret_field(name) || value is .Object { .. } { return .Some("[redacted]") }
+        .Some(mask.text(value.as_str_view() ?? fail .Capability))
     }
     fn read(owner: sdk.RequestOwner, file: sdk.ProjectRead) -> Option<sdk.ResolverFile> fails { sdk.PluginError } {
         if !grants.contains("${owner.command}:${file.path}") { fail .Capability }
@@ -26,7 +34,7 @@ priv layer ProjectInputs(roots: view sdk.PluginRoots, grants: view Vec<str>): sd
         owner.require_effect("resolve", sdk.DeclaredRequest { id: file.path.clone(), read: .Some(file.clone()) })?
         PluginBudget.spend(.Effect(file.maxBytes))?
         let .Some(text) = plugin_project(roots.project, file.path, file.maxBytes)? else { return .None }
-        .Some(sdk.ResolverFile { text: ui.redactor([]).text(text), sha256: std.enc.hex_str(std.crypto.sha256(text)) })
+        .Some(sdk.ResolverFile { text: mask.text(text), sha256: std.enc.hex_str(std.crypto.sha256(text)) })
     }
 }
 
@@ -53,13 +61,15 @@ fn desired_project(roots: sdk.PluginRoots, loaded: landofile.LoadScoped, grants:
         let index = items.find_index { row => row.name == name } ?? fail .Document
         if !items[index].active { fail .Untrusted }
     }
-    let .Ok(document) = planner.typed_document(source) else { fail .Document }
+    let .Ok(document) = planner.project_document(source) else { fail .Document }
     let host = resolver_host()?
     let config = planner.PlanConfig {
+        host_provider: ops.host_provider(),
         data_root: std.path.parent(roots.user) ?? fail .Scope, resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()),
         files: provide { ProjectSources(roots.project.clone(), "") } { ops.project_files(roots.project, document) },
     }
-    let result = provide { ProjectInputs(roots, grants) } {
+    let mask = resolver_redactor(document)
+    let result = provide { ProjectInputs(roots, grants, source.pending, mask) } {
         sdk_planning.plan_project(plugins, source, move host, move config) catch {
             planner.Issue { .. } => fail .Document,
             _ => ?,
@@ -74,7 +84,7 @@ fn plugin_plan(project: sdk_planning.Project, opts: PluginOptions) -> str fails 
     let desired = project.desired
     if opts.output is .Full {
         let full = std.json.Value.parse(plan.encode(desired)) ?? fail .Document
-        return (ui.redactor([]).value(full) ?? fail .Document).encode()
+        return (plan_redactor(desired.services).value(full) ?? fail .Document).encode()
     }
     let images: Vec<ResolvedImage> = []
     for name in desired.services.keys_view() {

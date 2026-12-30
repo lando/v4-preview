@@ -257,29 +257,25 @@ struct PhpIniRender {
     issue: Option<Issue>,
 }
 
-fn php_ini_render(name: str, raw: Option<std.json.Value>, artifact_source: str, base_family_reason: str) -> PhpIniRender {
+// Lando writes ini files into the scan directory of an official PHP image. An
+// unknown base family leaves a reason.
+fn unknown_ini_directory(name: str, setting: Vec<str>, subject: str, base_reason: str) -> Option<Issue> {
+    let runs = match base_reason {
+        "" => return .None,
+        "replacement-build" => "builds its own image",
+        _ => "runs an image Lando cannot prove is an official php:<version>-<variant>-<debian-suite> image",
+    }
+    .Some(php_issue(name, setting, "This PHP service ${runs}, so Lando cannot tell which directory its PHP reads ini files from and cannot apply ${subject}.",
+        "Mount your own .ini file into your image's PHP ini scan directory with mounts:, or remove image: or the build context to use Lando's PHP image."))
+}
+
+fn php_ini_render(name: str, raw: Option<std.json.Value>, base_family_reason: str) -> PhpIniRender {
     let .Some(ini_raw) = raw else { return PhpIniRender { has_value: false, text: "", issue: .None } }
     let .Object { keys, values } = ini_raw.clone() else { return PhpIniRender { has_value: false, text: "", issue: .None } }
     let ks = keys.view_of()
     let vs = values.view_of()
     if ks.len() == 0 { return PhpIniRender { has_value: false, text: "", issue: .None } }
-    if artifact_source != "stock" {
-        let runs = if artifact_source == "context-build" {
-            "builds its own image"
-        } else if base_family_reason == "replacement-build" {
-            "builds its own image"
-        } else {
-            "runs an image Lando cannot prove is an official php:<version>-<variant>-<debian-suite> image"
-        }
-        let message = if runs == "builds its own image" {
-            "This PHP service builds its own image, so Lando cannot tell which directory its PHP reads ini files from and cannot apply ini: settings."
-        } else {
-            "This PHP service ${runs}, so Lando cannot tell which directory its PHP reads ini files from and cannot apply ini: settings.".clone()
-        }
-        return PhpIniRender { has_value: true, text: "",
-            issue: .Some(php_issue(name, ["ini"], message,
-                "Mount your own .ini file into your image's PHP ini scan directory with mounts:, or remove image: or the build context to use Lando's PHP image.")) }
-    }
+    if unknown_ini_directory(name, ["ini"], "ini: settings", base_family_reason) is .Some(issue) { return PhpIniRender { has_value: true, text: "", issue: .Some(issue) } }
     let order = Vec.new<str>()
     for key in ks { order.push(key.clone()) }
     order.sort()
@@ -356,17 +352,9 @@ fn php_ini_render(name: str, raw: Option<std.json.Value>, artifact_source: str, 
     PhpIniRender { has_value: true, text: "${std.text.join(lines, "\n")}\n".clone(), issue: .None }
 }
 
-fn php_config_file(name: str, raw: Option<ConfigFilesConfig>, artifact_source: str) -> std.Result<Option<str>, Issue> {
+fn php_config_file(name: str, raw: Option<ConfigFilesConfig>, base_reason: str) -> std.Result<Option<str>, Issue> {
     let .Some(config_files) = raw else { return .Ok(.None) }
     let .Some(value) = config_files.php.clone() else { return .Ok(.None) }
-    if artifact_source != "stock" {
-        let message = if artifact_source == "context-build" {
-            "This PHP service builds its own image, so Lando cannot tell which directory its PHP reads ini files from and cannot apply the configFiles.php file."
-        } else {
-            "This PHP service runs an image Lando cannot prove is an official php:<version>-<variant>-<debian-suite> image, so Lando cannot tell which directory its PHP reads ini files from and cannot apply the configFiles.php file."
-        }
-        return .Err(php_issue(name, ["configFiles", "php"], message,
-            "Mount your own .ini file into your image's PHP ini scan directory with mounts:, or remove image: or the build context to use Lando's PHP image."))
-    }
-    .Ok(.Some(value.clone()))
+    if unknown_ini_directory(name, ["configFiles", "php"], "the configFiles.php file", base_reason) is .Some(issue) { return .Err(issue) }
+    .Ok(.Some(value))
 }

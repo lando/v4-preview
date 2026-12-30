@@ -1,0 +1,161 @@
+namespace doctor
+
+fn app_config_unchecked(reason: str) -> SectionResult {
+    SectionResult { skipped: [Skip {
+        section: "app-config", check: .Some("app-config-lint"), reason: "Not checked: $reason",
+    }] }
+}
+
+fn discovery_failure(cwd: str, directory: str, reason: landofile.SearchStop) -> SectionResult {
+    let stop = match reason {
+        .Root => "the filesystem root.",
+        .Marker => "a .lando.stop marker.",
+        .Bound => return app_config_unchecked("Landofile discovery reached the native depth limit."),
+        .Excluded => return app_config_unchecked("Landofile discovery reached an internal app root."),
+    }
+    let message = "No .lando.yml or .lando.ts found. Searched from $cwd through $directory; stopped at $stop"
+    let details = std.json.object()
+    details.push("rule", .Str("landofile.discovery"))
+    details.push("severity", .Str("error"))
+    details.push("path", landofile.json_list())
+    details.push("message", .Str(message.clone()))
+    details.push("scopes", landofile.list_push(landofile.json_list(), .Str("fragment")))
+    let check = fail_check("landofile.discovery", [
+        kv("file", "(none)"), kv("location", "(root)"), kv("message", message),
+    ], [])
+    SectionResult { findings: [at("app-config", with_details(with_subject(check, "(none)#(root)"), details.finish()))] }
+}
+
+fn parse_failure(error: landofile.Error) -> SectionResult {
+    let redactor = ui.redactor([])
+    let file = redactor.text(error.file)
+    let message = redactor.text(error.message)
+    let suggestion = redactor.text(error.remediation)
+    let layer = error.layer.clone()
+    let source = std.json.object()
+    source.push("file", .Str(file.clone()))
+    source.push("layer", .Str(layer.clone()))
+    source.push("path", landofile.json_list())
+    let details = std.json.object()
+    details.push("rule", .Str("landofile.load"))
+    details.push("reason", .Str("LandofileParseError"))
+    details.push("severity", .Str("error"))
+    details.push("path", landofile.json_list())
+    details.push("message", .Str(message.clone()))
+    details.push("suggestion", .Str(suggestion.clone()))
+    details.push("line", std.json.Value.from_u64(error.line))
+    details.push("column", std.json.Value.from_u64(error.column))
+    details.push("scopes", landofile.list_push(landofile.json_list(), .Str("effective")))
+    details.push("source", source.finish())
+    let finding = fail_check("landofile.load", [
+        kv("file", file), kv("location", "(root)"), kv("message", message), kv("reason", "LandofileParseError"),
+        kv("line", "${error.line}"), kv("column", "${error.column}"), kv("source", layer),
+    ], [manual(suggestion)])
+    SectionResult {
+        findings: [at("app-config", with_details(with_subject(finding, "$file#(root)"), details.finish()))],
+        skipped: [Skip {
+            section: "app-config", check: .Some("effective"),
+            reason: "Full effective validation, service resolution, and final planning did not run because loading failed at $file.",
+        }],
+    }
+}
+
+fn refine_parse_failure(move error: landofile.Error) -> landofile.Error needs { std.sys.Fs } {
+    if !error.message.starts_with("Malformed YAML at line ") { return error }
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(error.file, 1048576) else { return error }
+    let .Some(issue) = minimal_yaml_issue(landofile.utf8_lossy(bytes.view_of())) else { return error }
+    error.message = "${issue.message}."
+    error.line = issue.line
+    error.column = issue.column
+    error.remediation = issue.remediation
+    error
+}
+
+fn validation_check(issue: landofile.Issue) -> Finding {
+    let safe = ui.redactor([])
+    let file = safe.text(issue.file)
+    let path = landofile.format_path(issue.path)
+    let location = if path.is_empty() { "(root)" } else { safe.text(path) }
+    let message = safe.text(issue.message)
+    let suggestion = safe.text(issue.suggestion)
+    let layer = landofile.layer_name(issue.layer)
+    let parts = landofile.json_list()
+    for part in issue.path {
+        parts = landofile.list_push(parts, match part {
+            .Key(key) => std.json.Value.Str(safe.text(key)),
+            .Index(index) => std.json.Value.from_u64(index),
+        })
+    }
+    let authored_path = landofile.json_list()
+    for part in issue.authored_path {
+        authored_path = landofile.list_push(authored_path, match part {
+            .Key(key) => std.json.Value.Str(safe.text(key)),
+            .Index(index) => std.json.Value.from_u64(index),
+        })
+    }
+    let source = std.json.object()
+    source.push("file", .Str(file.clone()))
+    source.push("layer", .Str(layer.clone()))
+    source.push("path", authored_path)
+    let details = std.json.object()
+    details.push("rule", .Str("landofile.validation"))
+    if !issue.reason.is_empty() { details.push("reason", .Str(safe.text(issue.reason))) }
+    details.push("severity", .Str("error"))
+    details.push("path", parts)
+    details.push("message", .Str(message.clone()))
+    if !suggestion.is_empty() { details.push("suggestion", .Str(suggestion.clone())) }
+    if issue.line > 0 { details.push("line", std.json.Value.from_u64(issue.line)) }
+    if issue.column > 0 { details.push("column", std.json.Value.from_u64(issue.column)) }
+    details.push("scopes", landofile.list_push(landofile.list_push(landofile.json_list(), .Str("fragment")), .Str("effective")))
+    details.push("source", source.finish())
+    let context: Vec<(str, ContextValue)> = [kv("file", file), kv("location", location), kv("message", message)]
+    if !issue.reason.is_empty() { context.push(kv("reason", safe.text(issue.reason))) }
+    if issue.line > 0 { context.push(kv("line", "${issue.line}")) }
+    if issue.column > 0 { context.push(kv("column", "${issue.column}")) }
+    context.push(kv("source", layer))
+    let solutions: Vec<Solution> = if suggestion.is_empty() { [] } else { [manual(suggestion)] }
+    let check = fail_check("landofile.validation", context, solutions)
+    at("app-config", with_details(with_subject(check, "$file#$location"), details.finish()))
+}
+
+fn validate_authored(root: str, layers: Vec<landofile.AuthoredLayer>) -> SectionResult
+    needs { std.sys.Fs, std.sys.Env, state.StateHost } {
+    for layer in layers {
+        if layer.document.get_view("includes").is_some() || layer.document.get_view("variants").is_some() ||
+            layer.document.encode().contains("{{") {
+            return app_config_unchecked("Effective Landofile validation needs project inputs beyond this inspection.")
+        }
+    }
+    let report = landofile.inspect_without_environment(root)
+    if report.validation_issues.is_empty() {
+        return app_config_unchecked("Effective Landofile validation and planning are not yet wired into native doctor.")
+    }
+    let findings = Vec.new<Finding>()
+    for issue in report.validation_issues { findings.push(validation_check(issue)) }
+    SectionResult { findings, skipped: [
+        Skip { section: "app-config", check: .Some("resolve"),
+            reason: "Resolve checks and final planning did not run because no effective Landofile was available." },
+        Skip { section: "app-config", check: .Some("planning"),
+            reason: "Final planning did not run because earlier checks reported errors." },
+    ] }
+}
+
+fn observe_app_config(paths: state.Paths) -> SectionResult needs { std.sys.Fs, std.sys.Env, state.StateHost } {
+    let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return app_config_unchecked("Could not resolve the working directory.") }
+    let .Ok(result) = try landofile.search(cwd, [paths.global_app_root.clone(), paths.scratch_dir.clone()]) else {
+        return app_config_unchecked("Could not inspect the project directory.")
+    }
+    match result {
+        .Stopped { directory, reason } => discovery_failure(ui.redactor([]).text(cwd), ui.redactor([]).text(directory), reason),
+        .Found(root) => try {
+            let layers = landofile.authored_namespace(root, false)?
+            validate_authored(root, layers)
+        } catch {
+            landofile.Error { tag, message, remediation, file, layer, line, column, .. } =>
+                if tag == "LandofileParseError" && line > 0 && column > 0 {
+                    parse_failure(refine_parse_failure(landofile.Error { tag, message, remediation, file, layer, line, column }))
+                } else { app_config_unchecked("Could not inspect all authored Landofile layers.") },
+            std.sys.IoError { .. } => app_config_unchecked("Could not read the Landofile."),
+        },
+    }
+}

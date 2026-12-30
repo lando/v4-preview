@@ -13,18 +13,11 @@ priv fn current_selection() -> (sdk.PluginRoots, sdk.Plugins)
 // A service can print a password without its field name. Never send such
 // output to the worker and hope that it preserves the masking context.
 priv fn service_redactor(record: plan.AppliedAppPlan) -> ui.Redactor fails { sdk.PluginError } {
-    let tokens = Vec.new<str>()
     for name in record.services.keys_view() {
         let service = record.services.get_view(name) ?? fail .Document
         if service.secret_files is .Some(files) && !files.is_empty() { fail .Capability }
         for key in service.environment.keys_view() {
-            let .Some(.String(text)) = service.environment.get_view(key) else { fail .Capability }
-            if ui.secret_field(key) { tokens.push(text.clone()) }
-        }
-        if service.dotenv is .Some(dotenv) {
-            for key in dotenv.values.keys_view() {
-                if ui.secret_field(key) { tokens.push(dotenv.values.lookup(key) ?? fail .Document) }
-            }
+            let .Some(.String(_)) = service.environment.get_view(key) else { fail .Capability }
         }
         let .Some(database) = service.database else { continue }
         let creds = match database {
@@ -32,14 +25,10 @@ priv fn service_redactor(record: plan.AppliedAppPlan) -> ui.Redactor fails { sdk
             .Connection(value) => value.creds,
             .NonSqlCreds(value) => value,
         }
-        let .String(password) = creds.password else { fail .Capability }
-        tokens.push(password.clone())
-        if creds.root_password is .Some(root) {
-            let .String(text) = root else { fail .Capability }
-            tokens.push(text.clone())
-        }
+        let .String(_) = creds.password else { fail .Capability }
+        if creds.root_password is .Some(root) && !(root is .String(_)) { fail .Capability }
     }
-    ui.redactor(tokens)
+    plan_redactor(record.services)
 }
 
 priv fn authorize_service(record: plan.AppliedAppPlan, action: sdk.ServiceAction) -> ui.Redactor

@@ -7,6 +7,7 @@ pub service ActivationHooks {
 
 pub struct AppliedSession {
     priv engine: provider_runtime.CheckedEngine
+    priv provider: str
     priv lock: state.AppMutation
     priv cancel: provider_runtime.CancelToken
 }
@@ -22,12 +23,15 @@ pub fn with_applied(request: Request, use: (AppliedSession) -> ())
         .Ok(.None) => fail .Tooling { message: "No applied app was found.", remediation: "Start this app first." },
         .Err(error) => fail provider_failure(error, "inspect"),
     }
-    if record.provider != PROVIDER_ID || record_root(record) != root {
-        fail .NotPorted { command: "app:exec", feature: "A different provider or app root" }
+    if record_root(record) != root {
+        fail .NotPorted { command: "app:exec", feature: "A different app root" }
     }
-    let engine = open_engine(paths, request.version, .None, expected_engine(record), request.cancel)?
+    let engine = connect_engine(provider_runtime.EngineSelection {
+        paths: paths.clone(), core_version: request.version.clone(), placement: .Recorded { plan: record.clone() },
+    }, request.cancel)?
     let app = state.AppRef { id: record.id.clone(), root, kind: "user", name: record.name.clone() }
-    mutate_app(paths, app, { lock => use(AppliedSession { engine: engine.clone(), lock: lock.clone(), cancel: request.cancel }) })?
+    mutate_app(paths, app, { lock => use(AppliedSession { engine: engine.clone(),
+        provider: record.provider.clone(), lock: lock.clone(), cancel: request.cancel }) })?
 }
 
 pub struct AppliedCommand {
@@ -47,7 +51,7 @@ pub fn AppliedSession.exec_target(session: AppliedSession, service: str, deadlin
     -> (plan.AppliedAppPlan, provider_runtime.OwnedContainer)
     needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll,
         engineapi.UnixConnector, state.StateHost } fails { Failure } {
-    let record = match try provider_runtime.read_applied_plan(session.lock.installation(), PROVIDER_ID, session.lock.app.id) {
+    let record = match try provider_runtime.read_applied_plan(session.lock.installation(), session.provider, session.lock.app.id) {
         .Ok(.Some(value)) => value,
         .Ok(.None) => fail refused_action(),
         .Err(error) => fail provider_failure(error, "inspect"),

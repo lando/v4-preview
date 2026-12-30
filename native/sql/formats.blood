@@ -1,0 +1,65 @@
+namespace sql
+
+@derive(Copy, Eq, Show)
+pub enum Compression { Plain, Gzip, Zstd }
+
+@derive(Copy, Eq, Show)
+pub enum DumpFormat { Text, Sqlite, MongoArchive, PostgresCustom }
+
+pub fn compression(prefix: std.bytes.Bytes) -> Compression {
+    if prefix.len() >= 2 && prefix.byte(0) == 31 && prefix.byte(1) == 139 { return .Gzip }
+    if prefix.len() >= 4 && prefix.byte(0) == 40 && prefix.byte(1) == 181 &&
+        prefix.byte(2) == 47 && prefix.byte(3) == 253 { return .Zstd }
+    .Plain
+}
+
+priv fn starts(prefix: std.bytes.Bytes, magic: Vec<u8>) -> bool {
+    if prefix.len() < magic.len() { return false }
+    for i in 0..magic.len() { if prefix.byte(i) != magic[i] { return false } }
+    true
+}
+
+// Inspects the decoded prefix, after any outer compression. A PGDMP archive
+// is identified, not promoted to a pg_restore operation the reference lacks.
+pub fn format(prefix: std.bytes.Bytes) -> DumpFormat {
+    if starts(prefix, std.bytes.of_str("SQLite format 3\0")) { return .Sqlite }
+    if starts(prefix, std.bytes.of_str("PGDMP")) { return .PostgresCustom }
+    if prefix.len() >= 4 && prefix.byte(0) == 109 && prefix.byte(1) == 226 &&
+        prefix.byte(2) == 153 && prefix.byte(3) == 129 { return .MongoArchive }
+    .Text
+}
+
+pub struct ExportRequest {
+    pub file: Option<str> = .None,
+    pub stdout_compression: Option<Compression> = .None,
+    pub level: Option<i64> = .None,
+}
+
+@derive(Copy)
+pub enum ExportError { CompressionRequiresStdout, LevelRequiresCompression, GzipLevel, ZstdLevel }
+
+@derive(Copy)
+pub struct ExportFormat {
+    pub compression: Compression,
+    pub sqlite_copy: bool,
+}
+
+pub fn export_format(request: ExportRequest) -> Result<ExportFormat, ExportError> {
+    let path = std.text.ascii_lower_str(request.file ?? "dump.sql.gz")
+    let stdout = request.file == .Some("-")
+    if request.stdout_compression.is_some() && !stdout { return .Err(.CompressionRequiresStdout) }
+    let codec: Compression = if stdout { request.stdout_compression ?? .Plain }
+        else if path.ends_with(".gz") { .Gzip }
+        else if path.ends_with(".zst") { .Zstd } else { .Plain }
+    if request.level is .Some(level) {
+        match codec {
+            .Plain => return .Err(.LevelRequiresCompression),
+            .Gzip => if level < 0 || level > 9 { return .Err(.GzipLevel) },
+            .Zstd => if level < 1 || level > 22 { return .Err(.ZstdLevel) },
+        }
+    }
+    let bare = if !stdout && codec == .Gzip { path[..path.len() - 3].clone() }
+        else if !stdout && codec == .Zstd { path[..path.len() - 4].clone() }
+        else { path.clone() }
+    .Ok(ExportFormat { compression: codec, sqlite_copy: [".sqlite", ".sqlite3", ".db", ".db3"].any { ext => bare.ends_with(ext) } })
+}

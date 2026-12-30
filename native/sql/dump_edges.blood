@@ -1,0 +1,82 @@
+namespace sql
+
+const EDGE: u64 = 512
+
+@derive(Copy, Eq)
+pub enum DumpVerdict { Empty, Truncated, Complete, Unrecognized }
+
+pub struct DumpEdges {
+    priv first: std.bytes.Bytes,
+    priv last: std.bytes.Bytes,
+    priv whitespace: std.bytes.Bytes,
+}
+
+pub fn DumpEdges.new() -> DumpEdges {
+    DumpEdges { first: std.bytes.Bytes.new(), last: std.bytes.Bytes.new(), whitespace: std.bytes.Bytes.new() }
+}
+
+priv fn append_tail(mut tail: std.bytes.Bytes, bytes: [u8]) {
+    let take = std.num.min(bytes.len, EDGE + 1)
+    let keep = EDGE + 1 - take
+    if tail.len() > keep { tail.consume(tail.len() - keep) }
+    tail.push_bytes(bytes[bytes.len - take..bytes.len])
+}
+
+// Only the head and the tail before trailing whitespace are relevant.
+pub fn DumpEdges.push(mut edges: DumpEdges, bytes: [u8]) {
+    if edges.first.len() < EDGE {
+        let take = std.num.min(bytes.len, EDGE - edges.first.len())
+        edges.first.push_bytes(bytes[0..take])
+    }
+    let end = bytes.len
+    while end > 0 {
+        let byte = bytes[end - 1]
+        if byte != 32 && byte != 9 && byte != 10 && byte != 13 { break }
+        end -= 1
+    }
+    if end != 0 {
+        append_tail(mut edges.last, edges.whitespace.view_of())
+        append_tail(mut edges.last, bytes[0..end])
+        edges.whitespace.clear()
+    }
+    append_tail(mut edges.whitespace, bytes[end..bytes.len])
+}
+
+priv fn text(bytes: std.bytes.Bytes) -> str {
+    std.bytes.Bytes.into_str_lossy(bytes.clone())
+}
+
+pub fn DumpEdges.verdict(edges: DumpEdges, backend: plan.DatabaseConnectionFamily) -> DumpVerdict {
+    if edges.first.len() == 0 { return .Empty }
+    let head = text(edges.first).split("\n")
+    let end = text(edges.last)
+    let lines = end.split("\n")
+    let start = if edges.last.len() > EDGE { 1u64 } else { 0u64 }
+    let tail = 0u64
+    for i in start..lines.len() {
+        if !lines[i].trim().is_empty() { tail = i }
+    }
+    match backend {
+        .Mysql | .Mariadb => {
+            let known = head.any { line => line.starts_with("-- MySQL dump ") || line.starts_with("-- MariaDB dump ") }
+            if !known { return .Unrecognized }
+            let close = lines[tail].trim_end()
+            if close == "-- Dump completed" || close.starts_with("-- Dump completed on ") { .Complete } else { .Truncated }
+        },
+        .Postgres => {
+            if !head.any({ line => line == "-- PostgreSQL database dump" || line == "-- PostgreSQL database dump\r" }) {
+                return .Unrecognized
+            }
+            for i in start..lines.len() {
+                if i + 2 < lines.len() && (lines[i] == "--" || lines[i] == "--\r") &&
+                    (lines[i + 1] == "-- PostgreSQL database dump complete" ||
+                        lines[i + 1] == "-- PostgreSQL database dump complete\r") &&
+                    (lines[i + 2] == "--" || lines[i + 2] == "--\r") {
+                    return .Complete
+                }
+            }
+            .Truncated
+        },
+        .Mongodb | .Mssql => .Unrecognized,
+    }
+}

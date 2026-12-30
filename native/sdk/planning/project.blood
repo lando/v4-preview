@@ -33,7 +33,10 @@ pub fn winning_tool(effective: Option<plan.EffectiveTooling>, action: sdk.Servic
 
 pub fn plan_project(plugins: sdk.Plugins, loaded: landofile.LoadScoped, move host: planner.HostFacts, move config: planner.PlanConfig)
     -> Project needs { sdk.PluginWorker, sdk.PluginStore, sdk.ResolverInputs } fails { sdk.PluginError, planner.Issue } {
-    let document = planner.typed_document(loaded)?
+    for key in landofile.object_keys(loaded.document) {
+        if key.starts_with("x-") { fail sdk.PluginError.Document }
+    }
+    let document = planner.project_document(loaded)?
     let types = plugins.families()?
     let installed = declarations(types)?
     planner.validate_claims(loaded.document, document, installed)?

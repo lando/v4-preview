@@ -201,17 +201,19 @@ def write_handlers():
         ("app:config", "app_config_read(id, inv)"),
         ("app:config:explain", "app_config_explain(id, inv)"),
         ("app:config:migrate", "app_config_migrate(id, inv)"),
+        ("app:config:translate", "app_config_translate(id, inv)"),
         ("app:config:validate", "app_config_validate(id, inv)"),
         ("app:config:lint", "lint(inv)"),
         ("app:trust", "app_trust(inv)"),
         ("experimental:config:fold", "fold(inv)"),
+        ("meta:doctor", "doctor(id, inv)"),
     ]
     with open("cli/handlers.blood", "w") as out:
         print("namespace lando\n", file=out)
         print("""fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs {
     ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker,
-    EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
-    engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, std.sys.Stdio, acquire.Sources, state.StateHost, fetch.CertificateCrypto } {""", file=out)
+    EnvironmentNames, HostSignals, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
+    engineapi.UnixConnector, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc, std.sys.Stdio, acquire.Sources, state.StateHost, fetch.CertificateCrypto } {""", file=out)
         for command_id, call in rows:
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
         print("    .None\n}\n", file=out)
@@ -222,7 +224,6 @@ def write_handlers():
         return .Some(finish(inv, static_cache_refresh()))
     }
     if destroy_preview_args(inv) { return .Some(destroy_preview()) }
-    if doctor_invocation(inv) { return .Some(doctor_request(inv) ?? unsupported(inv)) }
     if canonical(inv.command) == "app:start" || canonical(inv.command) == "app:info" { return project_operation(inv) }
     .None
 }""", file=out)

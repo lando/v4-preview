@@ -242,3 +242,48 @@ test "each broken utf-8 sequence becomes one replacement character per valid pre
     ]
     for case in cases { assert utf8_lossy(case.0.clone()) == case.1 }
 }
+
+test "a missing environment value fails unless a default covers it" {
+    provide { std.sys.MemFs } {
+        let app = "name: a\ntooling:\n  t:\n    service: web\n    cmd: "
+        for text in ["'x {{ env.NOPE }}'", "'{{ upper(env.NOPE) }}'", "'{{ default(env.NOPE, env.NOPE) }}'"] {
+            let .Err(err) = try compile_yaml(".lando.yml", "$app$text\n", "a", Scope {}) else { assert false; return }
+            assert err.message == "env.NOPE is not set."
+        }
+        let doc = compile_yaml(".lando.yml", "$app'{{ default(env.NOPE, \"b\") }}'\n", "a", Scope {})?
+        assert doc.value.encode().contains("\"cmd\":\"b\"")
+        assert doc.environment.len() == 1
+    }
+}
+
+test "a secret binds with the text the load knows, and nothing else reads it" {
+    provide { std.sys.MemFs } {
+        let scope = Scope { env: object_put(json_object(), "HOME", json_str("/h")) }
+        let app = "name: a\nservices:\n  web: { type: node:22 }\ntooling:\n  t:\n    service: web\n    cmd: x\n    env:\n      A: "
+        let bound: Vec<(str, str)> = [
+            ("{{ secrets.K }}", "{\"_tag\":\"SecretRef\",\"reference\":\"K\"}"),
+            ("{{ default(env.HOME, secrets.K) }}", "\"/h\""),
+            ("{{ env.HOME }}:$${secret:K}", "{\"_tag\":\"BoundText\",\"parts\":[\"/h:\",{\"reference\":\"K\",\"encoding\":\"raw\"}]}"),
+            ("{{ url.encodeComponent(concat(\"a b\", secrets.K)) }}", "{\"_tag\":\"BoundText\",\"parts\":[\"a%20b\",{\"reference\":\"K\",\"encoding\":\"uri-component\"}]}"),
+        ]
+        for case in bound {
+            let doc = compile_yaml(".lando.yml", "$app'${case.0}'\n", "a", scope)?
+            assert doc.value.encode().contains("\"env\":{\"A\":${case.1}}")
+            assert doc.pending.is_empty()
+        }
+        for text in ["{{ upper(secrets.K) }}", "{{ secrets.K ? \"a\" : \"b\" }}", "{{ default(env.NOPE, secrets.K) }}"] {
+            let .Err(err) = try compile_yaml(".lando.yml", "$app'$text'\n", "a", scope) else { assert false; return }
+            assert err.message.contains("cannot consume a binding")
+        }
+    }
+}
+
+test "an approval names each part of a task's bound value, and an event's as one" {
+    provide { std.sys.MemFs } {
+        let scope = Scope { env: object_put(json_object(), "HOME", json_str("/h")) }
+        let value = "'{{ env.HOME }}$${secret:K}'"
+        let doc = compile_yaml(".lando.yml", "name: a\ntooling:\n  t:\n    cmd: x\n    env: { A: $value }\nevents:\n  post-start:\n    - { cmd: x, env: { A: $value } }\n", "a", scope)?
+        let shown = doc.environment.map { site => format_path(site.destination) }
+        assert shown == ["tooling.t.env.A._tag", "tooling.t.env.A.parts[0]", "tooling.t.env.A.parts[1].reference", "tooling.t.env.A.parts[1].encoding", "events.post-start[0].env.A"]
+    }
+}

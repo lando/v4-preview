@@ -50,10 +50,6 @@ fn dotnet_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
             remediation: "Use a supported .NET service type: dotnet, dotnet:8.0, dotnet:9.0, dotnet:10.0 or dotnet:11.0.",
         })
     }
-    match lang_validate_catalog_fields(draft.name.clone(), draft.config.clone()) {
-        .Ok(_) => {},
-        .Err(issue) => return .Err(issue),
-    }
     let raw_port = draft.config.port ?? dotnet_default_port()
     let port = match require_port(draft.name.clone(), raw_port.to_i64()) {
         .Ok(value) => value,

@@ -25,7 +25,7 @@ priv fn standalone(_ctx: planner.PlannerContext, config: planner.ServiceConfig, 
     draft.user = config.user.clone()
     draft.working_directory = config.working_dir.clone()
     if draft.base == "l337" {
-        draft.init = false
+        draft.init = .Some(false)
         draft.features.push(planner.feature_spec("lando.app-mount", 800, planner.feature_app_mount))
     }
     .Ok(())

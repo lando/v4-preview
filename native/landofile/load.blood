@@ -6,6 +6,7 @@ pub struct Document {
     pub file: str = "",
     pub origins: Origins = Origins {},
     pub pending: Vec<Site> = [],
+    pub environment: Vec<Site> = [],
     pub sources: Vec<AuthoredSource> = [],
     pub dependencies: Vec<Dependency> = [],
     pub issues: Vec<Error> = [],
@@ -190,20 +191,35 @@ priv fn capture_layers(root: str) -> Layers needs { std.sys.Fs } fails { Error, 
     Layers { files, names: layers, contents }
 }
 
-priv fn load_directory(root: str) -> Document needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { Error, std.sys.IoError } {
+priv enum ProjectEnvironment { Host, Empty }
+
+priv fn load_directory_with_env(root: str, env: ProjectEnvironment) -> Document
+    needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { Error, std.sys.IoError } {
     let layers = read_layers(root)?
     let parts = root.split("/")
     let name = if parts.is_empty() { root.clone() } else { parts[parts.len() - 1].clone() }
-    let loaded = compile_contents(layers.files, layers.names, layers.contents, name)?
+    let loaded = match env {
+        .Host => compile_contents(layers.files, layers.names, layers.contents, name)?,
+        .Empty => provide { InspectionEnv } { compile_contents(layers.files, layers.names, layers.contents, name)? },
+    }
     loaded.root = root.clone()
     loaded
 }
 
+priv fn load_directory(root: str) -> Document needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { Error, std.sys.IoError } {
+    load_directory_with_env(root, .Host)?
+}
+
 pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env, state.StateHost } {
+    load_with_project_env(input, .Host)
+}
+
+priv fn load_with_project_env(input: ProjectInput, env: ProjectEnvironment) -> LoadReport
+    needs { std.sys.Fs, std.sys.Env, state.StateHost } {
     match input {
         .OnDisk { root } => {
             try {
-                let doc = load_directory(root)?
+                let doc = load_directory_with_env(root, env)?
                 let sources = doc.sources.clone()
                 if doc.issues.len() > 0 {
                     let issues: Vec<Issue> = []

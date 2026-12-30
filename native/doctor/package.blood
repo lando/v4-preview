@@ -1,0 +1,17 @@
+Package {
+    name: "doctor"
+    caps: [.Fs, .Env, .Clock, .Process, .Net, .Random, .Stdio]
+    deps: [
+        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
+        Dep { name: "engineapi", caps: [.Net] }
+        Dep { name: "platform", caps: [.Env, .Process] }
+        Dep { name: "selection", caps: [] }
+        Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random, .Clock, .Env, .Process] }
+        Dep { name: "ops", caps: [.Fs, .Env, .Net, .Clock, .Random, .Process, .Stdio], allow_ffi: true }
+        Dep { name: "plan", caps: [] }
+        Dep { name: "router", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }
+        Dep { name: "landofile", caps: [.Env, .Fs, .Stdio, .Clock, .Process], allow_ffi: true }
+        Dep { name: "ui", caps: [.Env, .Stdio] }
+        Dep { name: "setup", caps: [.Fs, .Env, .Process, .Clock, .Net, .Random, .Stdio], allow_ffi: true }
+    ]
+}
