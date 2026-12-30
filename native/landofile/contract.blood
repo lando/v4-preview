@@ -140,6 +140,7 @@ pub struct CandidateFile {
 
 pub enum ProjectInput {
     OnDisk { root: str },
+    FromDirectory { start: str, excluded: Vec<str> },
     Replacement { root: str, file: str, bytes: str, snapshot: Snapshot },
     Candidate { root: str, files: Vec<CandidateFile> },
 }
@@ -209,6 +210,7 @@ pub enum Outcome {
 
 pub struct LoadReport {
     pub authored_sources: Vec<AuthoredSource> = [],
+    pub input_snapshot: Option<InputSnapshot> = .None,
     pub issues: Vec<Issue> = [],
     pub validation_issues: Vec<Issue> = [],
     pub outcome: Outcome,

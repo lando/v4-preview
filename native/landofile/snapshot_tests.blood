@@ -1,0 +1,49 @@
+namespace landofile
+
+test "a newly discovered Landofile or overlay invalidates the loaded inputs" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        std.sys.Fs.make_dir_all("/app/sub")?
+        std.sys.Fs.write("/app/.lando.yml", std.bytes.of_str("name: demo\n"))?
+        let input = ProjectInput.FromDirectory { start: "/app/sub", excluded: [] }
+        let .Some(before) = load(input).input_snapshot else { assert false; return }
+        assert inputs_unchanged(before)
+        std.sys.Fs.write("/app/.lando.local.yml", std.bytes.of_str("name: overlay\n"))?
+        assert !inputs_unchanged(before)
+        let .Some(overlay) = load(input).input_snapshot else { assert false; return }
+        assert inputs_unchanged(overlay)
+        std.sys.Fs.write("/app/sub/.lando.yml", std.bytes.of_str("name: nearer\n"))?
+        assert !inputs_unchanged(overlay)
+    }
+}
+
+test "editing an include or replacing a layer with a symlink invalidates the loaded inputs" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        std.sys.Fs.make_dir_all("/app")?
+        std.sys.Fs.write("/app/fragment.yml", std.bytes.of_str("services:\n  web: {type: 'node:22'}\n"))?
+        let layer = "name: demo\nincludes: [fragment.yml]\n"
+        std.sys.Fs.write("/app/.lando.yml", std.bytes.of_str(layer))?
+        let input = ProjectInput.OnDisk { root: "/app" }
+        let .Some(before) = load(input).input_snapshot else { assert false; return }
+        assert inputs_unchanged(before)
+        std.sys.Fs.write("/app/fragment.yml", std.bytes.of_str("services:\n  web: {type: 'node:24'}\n"))?
+        assert !inputs_unchanged(before)
+        let .Some(edited) = load(input).input_snapshot else { assert false; return }
+        assert inputs_unchanged(edited)
+        std.sys.Fs.rename("/app/.lando.yml", "/app/same.yml")?
+        std.sys.Fs.symlink("/app/same.yml", "/app/.lando.yml")?
+        assert !inputs_unchanged(edited)
+    }
+}
+
+test "a changed host environment value invalidates the loaded inputs" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        std.sys.Fs.make_dir_all("/app")?
+        std.sys.Fs.write("/app/.lando.yml", std.bytes.of_str("name: '{{ default(env.LANDO_SNAPSHOT_SAMPLE, \"demo\") }}'\n"))?
+        let .Some(before) = load(.OnDisk { root: "/app" }).input_snapshot else { assert false; return }
+        assert inputs_unchanged(before)
+        let changed = std.sys.EnvPatch.new().set("LANDO_SNAPSHOT_SAMPLE", "changed")?
+        provide { std.sys.Env.Overlay(move changed) } {
+            assert !inputs_unchanged(before)
+        }
+    }
+}

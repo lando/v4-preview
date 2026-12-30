@@ -76,12 +76,19 @@ pub enum SearchStop { Marker, Bound, Root, Excluded }
 pub enum SearchResult { Found(str), Stopped { directory: str, reason: SearchStop } }
 
 pub fn search(start: str, excluded: Vec<str>) -> SearchResult needs { std.sys.Fs } fails { std.sys.IoError } {
+    let snapshot = InputSnapshot {}
+    search_inputs(start, excluded, mut snapshot)?
+}
+
+priv fn search_inputs(start: str, excluded: Vec<str>, mut snapshot: InputSnapshot) -> SearchResult
+    needs { std.sys.Fs } fails { std.sys.IoError } {
     let dir = start.clone()
     loop (n: u64 = 0) {
         for root in excluded {
             if dir == root || dir.starts_with("$root/") { return .Stopped { directory: dir, reason: .Excluded } }
         }
         let entries = std.sys.Fs.list(dir)?
+        snapshot.directories.push((dir.clone(), landofile_markers(entries)))
         for layer in layer_names() {
             let stem = layer_stem(layer)
             if present(entries, "$stem.yml") || present(entries, "$stem.ts") { return .Found(dir.clone()) }
@@ -108,7 +115,13 @@ pub struct Layers {
 }
 
 priv fn read_layers(root: str) -> Layers needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let snapshot = InputSnapshot {}
+    read_layer_inputs(root, mut snapshot)?
+}
+
+priv fn read_layer_inputs(root: str, mut snapshot: InputSnapshot) -> Layers needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let entries = std.sys.Fs.list(root)?
+    snapshot.directories.push((root.clone(), landofile_markers(entries)))
     let files: Vec<str> = []
     let layers: Vec<str> = []
     let contents: Vec<str> = []
@@ -131,7 +144,9 @@ priv fn read_layers(root: str) -> Layers needs { std.sys.Fs } fails { Error, std
         }
         files.push(path.clone())
         layers.push(layer.clone())
-        contents.push(read_landofile_text(physical)?)
+        let (input, bytes) = observe_file(path, physical)?
+        snapshot.files.push(input)
+        contents.push(utf8_lossy(bytes.view_of()))
     }
     if files.is_empty() {
         fail Error.syntax(root, "No eligible Landofile layer found at $root.", "Specify a directory containing a Landofile.")
@@ -139,11 +154,11 @@ priv fn read_layers(root: str) -> Layers needs { std.sys.Fs } fails { Error, std
     Layers { files, names: layers, contents }
 }
 
-priv fn load_directory(root: str) -> Document needs { std.sys.Fs, std.sys.Env } fails { Error, std.sys.IoError } {
-    let layers = read_layers(root)?
+priv fn load_directory(root: str, mut snapshot: InputSnapshot) -> Document needs { std.sys.Fs, std.sys.Env } fails { Error, std.sys.IoError } {
+    let layers = read_layer_inputs(root, mut snapshot)?
     let parts = root.split("/")
     let name = if parts.is_empty() { root.clone() } else { parts[parts.len() - 1].clone() }
-    let loaded = compile_contents(layers.files, layers.names, layers.contents, name)?
+    let loaded = compile_inputs(layers.files, layers.names, layers.contents, name, mut snapshot)?
     loaded.root = root.clone()
     loaded
 }
@@ -151,28 +166,19 @@ priv fn load_directory(root: str) -> Document needs { std.sys.Fs, std.sys.Env } 
 pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env } {
     match input {
         .OnDisk { root } => {
-            try {
-                let doc = load_directory(root)?
-                let sources = doc.sources.clone()
-                if doc.issues.len() > 0 {
-                    let issues: Vec<Issue> = []
-                    for err in doc.issues { issues.push(Issue.from_error(err)) }
-                    return LoadReport { authored_sources: sources, issues: issues.clone(),
-                        validation_issues: doc.validation_issues.clone(), outcome: .Invalid { issues } }
-                }
-                match scoped_from_document(doc) {
-                    .Ready(scoped) => LoadReport { authored_sources: sources, outcome: .Ready(scoped) },
-                    .Blocked { gaps } => LoadReport { outcome: .Blocked { gaps } },
-                    .Invalid { issues } => LoadReport { issues: issues.clone(), outcome: .Invalid { issues } },
-                }
-            } catch {
-                Error { tag, message, remediation, path, file, layer, line, column, expression } => {
-                    let issue = Issue.from_error(Error { tag, message, remediation, path, file, layer, line, column, expression })
-                    LoadReport { issues: [issue.clone()], outcome: .Invalid { issues: [issue] } }
-                },
-                std.sys.IoError { .. } => LoadReport {
-                    outcome: .Blocked { gaps: [.Unreadable { path: root.clone(), kind: .Io }] },
-                },
+            let snapshot = InputSnapshot {}
+            load_report(root, mut snapshot)
+        },
+        .FromDirectory { start, excluded } => {
+            let snapshot = InputSnapshot {}
+            match try search_inputs(start, excluded, mut snapshot) {
+                .Ok(.Found(root)) => load_report(root, mut snapshot),
+                .Ok(.Stopped { directory, .. }) => LoadReport { outcome: .Blocked {
+                    gaps: [.Unreadable { path: directory, kind: .NotFound }],
+                } },
+                .Err(_) => LoadReport { outcome: .Blocked {
+                    gaps: [.Unreadable { path: start.clone(), kind: .Io }],
+                } },
             }
         },
         .Replacement { file, .. } => LoadReport {
@@ -188,6 +194,32 @@ pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env }
                 site: [],
                 origin: Origin { source_id: "", layer: .Canonical, file: "" },
             }] },
+        },
+    }
+}
+
+priv fn load_report(root: str, mut snapshot: InputSnapshot) -> LoadReport needs { std.sys.Fs, std.sys.Env } {
+    try {
+        let doc = load_directory(root, mut snapshot)?
+        let sources = doc.sources.clone()
+        if doc.issues.len() > 0 {
+            let issues: Vec<Issue> = []
+            for err in doc.issues { issues.push(Issue.from_error(err)) }
+            return LoadReport { authored_sources: sources, issues: issues.clone(),
+                validation_issues: doc.validation_issues.clone(), outcome: .Invalid { issues } }
+        }
+        match scoped_from_document(doc) {
+            .Ready(scoped) => LoadReport { authored_sources: sources, input_snapshot: .Some(snapshot.clone()), outcome: .Ready(scoped) },
+            .Blocked { gaps } => LoadReport { outcome: .Blocked { gaps } },
+            .Invalid { issues } => LoadReport { issues: issues.clone(), outcome: .Invalid { issues } },
+        }
+    } catch {
+        Error { tag, message, remediation, path, file, layer, line, column, expression } => {
+            let issue = Issue.from_error(Error { tag, message, remediation, path, file, layer, line, column, expression })
+            LoadReport { issues: [issue.clone()], outcome: .Invalid { issues: [issue] } }
+        },
+        std.sys.IoError { .. } => LoadReport {
+            outcome: .Blocked { gaps: [.Unreadable { path: root.clone(), kind: .Io }] },
         },
     }
 }

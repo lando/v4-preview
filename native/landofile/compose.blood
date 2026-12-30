@@ -91,8 +91,12 @@ priv fn resolve_include(file: str, source: str) -> str {
     "$dir/$rest"
 }
 
-priv fn read_include(path: str) -> str needs { std.sys.Fs } fails { Error } {
-    try { read_landofile_text(path)? } catch {
+priv fn read_include(path: str, physical: str, mut files: Vec<FileInput>) -> str needs { std.sys.Fs } fails { Error } {
+    try {
+        let (input, bytes) = observe_file(path, physical)?
+        files.push(input)
+        utf8_lossy(bytes.view_of())
+    } catch {
         std.sys.IoError { .. } => fail Error {
             tag: "LandofileIncludeError",
             message: "Could not read include $path.",
@@ -205,6 +209,7 @@ priv fn lando3_layer(doc: config.Document, root: u64) -> bool {
 priv struct Composition {
     issues: Vec<Error> = [],
     includes: Vec<Dependency> = [],
+    files: Vec<FileInput> = [],
 }
 
 priv fn compose_source(mut doc: config.Document, root: u64, file: str, layer: str, env: Scope, depth: u64, mut composition: Composition) -> u64 needs { std.sys.Fs } fails { Error } {
@@ -254,7 +259,7 @@ priv fn compose_source(mut doc: config.Document, root: u64, file: str, layer: st
                         remediation: "Check that the include path exists and is readable.",
                     }
                 }
-                read_include(target)?
+                read_include(path, target, mut composition.files)?
             } catch {
                 Error { .. } => {
                     composition.issues.push(Error {
@@ -411,13 +416,19 @@ pub fn env_from_names(names: Vec<str>) -> Scope needs { std.sys.Env } {
 }
 
 pub fn compile_contents(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str) -> Document needs { std.sys.Env, std.sys.Fs } fails { Error } {
+    let snapshot = InputSnapshot {}
+    compile_inputs(files, layers, contents, folder, mut snapshot)?
+}
+
+priv fn compile_inputs(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str,
+    mut snapshot: InputSnapshot) -> Document needs { std.sys.Env, std.sys.Fs } fails { Error } {
     let doc = config.document()
     let roots: Vec<u64> = []
     let names: Vec<str> = []
     let sources: Vec<AuthoredSource> = []
     let deps: Vec<Dependency> = []
     for i in 0..contents.len() { scan_env_text(contents[i], mut names) }
-    let env = env_from_names(names.clone())
+    let env = snapshot_scope(names.clone(), mut snapshot)
     for i in 0..contents.len() {
         if files[i].ends_with(".ts") { fail Error.typescript(files[i]) }
         let parsed = parsed_root(mut doc, files[i], layers[i], contents[i], env)?
@@ -428,7 +439,7 @@ pub fn compile_contents(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, f
         deps.push(.LocalFile { path: files[i].clone(), digest })
     }
     for name in names { deps.push(.HostEnvironment { name: name.clone() }) }
-    env = env_from_names(names.clone())
+    env = snapshot_scope(names, mut snapshot)
     if !files.is_empty() { env.root = std.path.parent(files[0]) ?? "" }
     let current = 0u64
     let started = false
@@ -446,5 +457,6 @@ pub fn compile_contents(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, f
         return Document { root: folder.clone(), file: file.clone(), sources, dependencies: deps, issues: composition.issues }
     }
     for include in composition.includes { deps.push(include.clone()) }
+    for input in composition.files { snapshot.files.push(input.clone()) }
     finish(mut doc, current, env, folder, file, move sources, move deps)?
 }
