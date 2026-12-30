@@ -502,10 +502,10 @@ fn eval_service_expression(expr: str, draft: ServiceDraft, facts: Map<str, Servi
         let member = rest[dot + 1..].clone()
         if service == draft.name {
             return .Err(Issue {
-                tag: "ConfigExpressionError".clone(),
+                tag: "ConfigExpressionError",
                 path: path.clone(),
                 message: "Service ${draft.name} cannot read its own published facts.".clone(),
-                remediation: "Remove the self-reference; a service's published facts are only available after it resolves.".clone(),
+                remediation: "Remove the self-reference; a service's published facts are only available after it resolves.",
             })
         }
         return fact_member_value(member, facts, service, path)

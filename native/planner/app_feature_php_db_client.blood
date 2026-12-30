@@ -48,18 +48,13 @@ fn php_db_client_version(draft: ServiceDraft, family: str) -> Option<str> {
     let .Some(image_raw) = php_db_client_configured_image(draft) else { return .None }
     let at = image_raw.find("@") ?? image_raw.len()
     let image = if at < image_raw.len() { image_raw[0..at].clone() } else { image_raw.clone() }
-    let repository = if family == "mongodb" { "mongo".clone() } else { family.clone() }
+    let repository = if family == "mongodb" { "mongo" } else { family.clone() }
     let depth: u64 = if family == "mariadb" || family == "mysql" { 2u64 } else { 1u64 }
     official_image_series(image, repository, depth)
 }
 
 fn php_db_client_join(items: Vec<str>, separator: str) -> str {
-    let out = ""
-    for i in 0..items.len() {
-        if i > 0 { out.push(separator.clone()) }
-        out.push(items[i].clone())
-    }
-    out
+    std.text.join(items, separator)
 }
 
 fn php_db_client_auto_issue(
@@ -183,7 +178,7 @@ fn apply_php_db_client_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) 
                 let target = if automatic_names.len() == 1 {
                     "services.${automatic_names[0]}.dbClient".clone()
                 } else {
-                    "dbClient".clone()
+                    "dbClient"
                 }
                 let failure = "because Lando can't tell which MySQL version ${draft.name}'s image runs"
                 let remediation = "Set ${target} to the version ${draft.name} runs (${php_db_client_join(choices, ", ")}), or false to install no client."

@@ -147,7 +147,7 @@ fn apply_static_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     draft.command = .Some(command)
     if authored_command {
         draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-            daemon: "nginx".clone(), port, setting: "listen ${port_number(port)};".clone(),
+            daemon: "nginx", port, setting: "listen ${port_number(port)};".clone(),
         } })
     }
     if draft.authored_command is .None && draft.authored_entrypoint is .None {

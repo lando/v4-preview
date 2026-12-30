@@ -36,8 +36,8 @@ pub fn validate_route_surfaces(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -
     for draft in drafts {
         for i in 0..draft.config.routes.len() {
             let route = draft.config.routes[i].clone()
-            let hostname = evaluate_route_template(route.hostname.clone(), ctx.clone())
-            let target = route_target_for(draft.clone(), route.clone())
+            let hostname = evaluate_route_template(route.hostname.clone(), ctx)
+            let target = route_target_for(draft, route.clone())
             let valid = match target.clone() {
                 .Some(endpoint) => endpoint.protocol == "http" || endpoint.protocol == "https",
                 .None => false,
@@ -71,11 +71,11 @@ pub fn validate_authored_launchers(drafts: Vec<ServiceDraft>) -> std.Result<(), 
             if value.len() == 0 { continue }
             let marker = value[0].clone()
             if !marker.starts_with(":") { continue }
-            if launcher_declared(draft.clone(), marker.clone()) { continue }
+            if launcher_declared(draft, marker) { continue }
             let declared = Vec.new<str>()
             for launcher in draft.launchers.clone() { declared.push(launcher.name.clone()) }
             declared.sort()
-            let names = if declared.is_empty() { "none".clone() } else { std.text.join(declared, ", ") }
+            let names = if declared.is_empty() { "none" } else { std.text.join(declared, ", ") }
             return .Err(validation_issue(
                 ["services", draft.name.clone(), pair.0.clone()],
                 "Launcher ${marker} is not declared for service ${draft.name} (${service_reference(draft.config.clone())}). Declared launchers: ${names}.",
@@ -86,11 +86,11 @@ pub fn validate_authored_launchers(drafts: Vec<ServiceDraft>) -> std.Result<(), 
 }
 
 fn route_scheme_text(scheme: plan.RoutePlanScheme) -> str {
-    match scheme { .Http => "http".clone(), .Https => "https".clone(), .Both => "both".clone() }
+    match scheme { .Http => "http", .Https => "https", .Both => "both" }
 }
 
 fn route_protocol_text(protocol: plan.RouteBackendProtocol) -> str {
-    match protocol { .Http => "http".clone(), .Https => "https".clone() }
+    match protocol { .Http => "http", .Https => "https" }
 }
 
 pub fn validate_route_conflicts(ctx: PlannerContext, routes: Vec<plan.RoutePlan>) -> std.Result<(), Issue> {
@@ -101,17 +101,17 @@ pub fn validate_route_conflicts(ctx: PlannerContext, routes: Vec<plan.RoutePlan>
             if routes[i].path_prefix != routes[j].path_prefix { continue }
             let same_backend = routes[i].backend.service == routes[j].backend.service &&
                 routes[i].backend.port == routes[j].backend.port &&
-                route_protocol_text(routes[i].backend.protocol.clone()) == route_protocol_text(routes[j].backend.protocol.clone())
+                route_protocol_text(routes[i].backend.protocol) == route_protocol_text(routes[j].backend.protocol)
             if same_backend { continue }
             let scheme = route_scheme_text(routes[i].scheme)
             let path = match routes[i].path_prefix.clone() { .Some(value) => value, .None => "" }
             let source = if ctx.source.is_empty() { "${ctx.app_root}/.lando.yml".clone() } else { ctx.source.clone() }
             let message = "Route services.${routes[j].service}.routes conflicts with ${source}:services.${routes[i].service}.routes for ${scheme}://${routes[i].hostname}${path}: backend or ordered filters differ."
             return .Err(Issue {
-                tag: "RouteInputError".clone(),
-                path: ["services".clone(), routes[j].service.clone(), "routes".clone()],
+                tag: "RouteInputError",
+                path: ["services", routes[j].service.clone(), "routes"],
                 message,
-                remediation: "Use distinct hosts, schemes or path prefixes, or make the backend and ordered filters equivalent. The shorthand port selects the backend endpoint, not a listener.".clone(),
+                remediation: "Use distinct hosts, schemes or path prefixes, or make the backend and ordered filters equivalent. The shorthand port selects the backend endpoint, not a listener.",
             })
         }
     }
@@ -120,9 +120,9 @@ pub fn validate_route_conflicts(ctx: PlannerContext, routes: Vec<plan.RoutePlan>
 
 fn dependency_condition_text(condition: plan.ServiceDependencyCondition) -> str {
     match condition {
-        .ServiceStarted => "service_started".clone(),
-        .ServiceHealthy => "service_healthy".clone(),
-        .ServiceCompletedSuccessfully => "service_completed_successfully".clone(),
+        .ServiceStarted => "service_started",
+        .ServiceHealthy => "service_healthy",
+        .ServiceCompletedSuccessfully => "service_completed_successfully",
     }
 }
 
@@ -152,7 +152,7 @@ fn find_dependency_cycle(
         if visited.contains(edge.service.clone()) { continue }
         let next_visited = visited.clone()
         next_visited.push(edge.service.clone())
-        match find_dependency_cycle(services.clone(), edge.service.clone(), target, next_visited, next_names, next_conditions) {
+        match find_dependency_cycle(services, edge.service.clone(), target, next_visited, next_names, next_conditions) {
             .Some(found) => return .Some(found),
             .None => {},
         }
@@ -197,12 +197,16 @@ pub fn validate_final_dependencies(services: Map<str, plan.ServicePlan>) -> std.
         let path_names = Vec.new<str>()
         path_names.push(start.clone())
         let conditions = Vec.new<str>()
-        match find_dependency_cycle(services.clone(), start.clone(), start.clone(), visited, path_names, conditions) {
+        match find_dependency_cycle(services, start.clone(), start.clone(), visited, path_names, conditions) {
             .Some(found) => {
-                let description = found.0[0].clone()
+                let first_name = found.0[0].clone()
+                let description = first_name.clone()
                 for i in 0..found.1.len() {
-                    let next = if i + 1 < found.0.len() { found.0[i + 1].clone() } else { found.0[0].clone() }
-                    description = "${description} --[${found.1[i]}]--> ${next}"
+                    if i + 1 < found.0.len() {
+                        description = "${description} --[${found.1[i]}]--> ${found.0[i + 1]}"
+                    } else {
+                        description = "${description} --[${found.1[i]}]--> ${first_name}"
+                    }
                 }
                 let message = "Dependency cycle detected: ${description}. Remove or redirect one dependency edge; required: false does not break a dependency cycle."
                 return .Err(validation_issue(
@@ -227,37 +231,37 @@ pub fn validate_data_tree_ownership(draft: ServiceDraft) -> std.Result<(), Issue
         if tree.owner == "each-writer" { shared.push(tree.target.clone()) }
     }
     let service_type = draft.plan_type.clone()
+    let identity = draft.image_identity.clone()
     for tree in draft.data_trees.clone() {
         if tree.owner == "each-writer" { continue }
         if shared.contains(tree.target.clone()) { continue }
-        if is_numeric_principal(principal.clone()) { continue }
+        if is_numeric_principal(principal) { continue }
         if !draft.custom_image {
             let seeded = tree.seeded_owners ?? []
-            if seeded.contains(principal.clone()) { continue }
+            if seeded.contains(principal) { continue }
         }
         let remediation = "Set services.${draft.name}.user to root, to a numeric uid such as \"10001\", or to a user service type ${service_type} declares."
         if draft.custom_image {
             return .Err(Issue {
-                tag: "DataTreeOwnershipCapabilityError".clone(),
-                path: ["services".clone(), draft.name.clone(), "image".clone()],
-                message: "Service ${draft.name} writes to ${tree.target} at start, but its custom image has no catalog identity, so Lando does not know whether user ${principal} exists inside it.".clone(),
+                tag: "DataTreeOwnershipCapabilityError",
+                path: ["services", draft.name.clone(), "image"],
+                message: "Service ${draft.name} writes to ${tree.target} at start, but its custom image has no catalog identity, so Lando does not know whether user ${principal} exists inside it.",
                 remediation,
             })
         }
-        let identity = draft.image_identity.clone()
         if identity.default_user.is_empty() && identity.homes.len() == 0 {
             return .Err(Issue {
-                tag: "DataTreeOwnershipCapabilityError".clone(),
-                path: ["services".clone(), draft.name.clone(), "type".clone()],
-                message: "Service ${draft.name} writes to ${tree.target} at start, but service type ${service_type} declares no image identities, so Lando does not know whether user ${principal} exists inside it.".clone(),
+                tag: "DataTreeOwnershipCapabilityError",
+                path: ["services", draft.name.clone(), "type"],
+                message: "Service ${draft.name} writes to ${tree.target} at start, but service type ${service_type} declares no image identities, so Lando does not know whether user ${principal} exists inside it.",
                 remediation,
             })
         }
-        if !identity.homes.contains(principal.clone()) {
+        if !identity.homes.contains(principal) {
             return .Err(Issue {
-                tag: "DataTreeOwnershipCapabilityError".clone(),
-                path: ["services".clone(), draft.name.clone(), "user".clone()],
-                message: "Service ${draft.name} writes to ${tree.target} at start, but service type ${service_type} does not declare user ${principal}, so Lando cannot give that user the tree.".clone(),
+                tag: "DataTreeOwnershipCapabilityError",
+                path: ["services", draft.name.clone(), "user"],
+                message: "Service ${draft.name} writes to ${tree.target} at start, but service type ${service_type} does not declare user ${principal}, so Lando cannot give that user the tree.",
                 remediation,
             })
         }
