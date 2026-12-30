@@ -24,7 +24,7 @@ fn app_config_mutation(id: str, inv: Invocation) -> support.Response
         ConfigEditFiles, EnvironmentNames, state.StateHost } {
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
-    let input = parse_command(spec, inv.rest)
+    let input = command_input(spec, inv)
     let set = id == "app:config:set"
     let edit = id == "app:config:edit"
     let command = if inv.owner.is_empty() { id.clone() } else { inv.owner.clone() }
