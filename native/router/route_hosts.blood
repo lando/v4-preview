@@ -75,10 +75,10 @@ pub fn certificate_name_for_hostname(hostname: str) -> Option<str> {
     Option.None
 }
 
-pub fn https_hostnames(routes: Vec<Route>) -> Vec<str> {
+pub fn https_hostnames(routes: Vec<plan.RoutePlan>) -> Vec<str> {
     let by_lower = Map.new<str, str>()
     for route in routes {
-        if route.scheme == "http" { continue }
+        if route.scheme is .Http { continue }
         if certificate_name_for_hostname(route.hostname) is .Some(name) {
             let key = lower_ascii(name)
             if by_lower.lookup(key).is_none() { by_lower.insert(key, name) }
@@ -173,7 +173,7 @@ pub struct PreparedTls {
 
 /// Render the route file plus its certificate generation marker for an owner's HTTPS routes.
 pub fn route_config_with_tls(
-    routes: Vec<Route>,
+    routes: Vec<plan.RoutePlan>,
     owner: Owner,
     backend: Option<BackendTransportPlan>,
     tls: Option<PreparedTls>,

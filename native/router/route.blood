@@ -17,36 +17,6 @@ pub const TRAEFIK_CONTAINER_CERTIFICATE_DIR: str = "/etc/traefik/dynamic/certs"
 pub const TRAEFIK_HTTP_PORT: u64 = 80
 pub const TRAEFIK_HTTPS_PORT: u64 = 443
 
-pub struct Filter {
-    pub kind: str
-    pub prefix: Option<str> = .None
-    pub header: Option<str> = .None
-    pub value: Option<str> = .None
-    pub to: Option<str> = .None
-    pub permanent: Option<bool> = .None
-}
-
-pub struct BackendTls { pub caId: str, pub serverName: str }
-
-pub struct Backend {
-    pub service: str
-    pub protocol: str
-    pub port: u64
-    pub host: Option<str> = .None
-    pub tls: Option<BackendTls> = .None
-}
-
-pub struct Route {
-    pub priority: u64 = 2
-    pub hostname: str
-    pub scheme: str
-    pub service: str
-    pub endpoint: Option<str> = .None
-    pub pathPrefix: Option<str> = .None
-    pub filters: Vec<Filter> = []
-    pub backend: Backend
-}
-
 pub struct Owner { pub id: str, pub ownerKey: str }
 
 pub struct TlsFiles { pub certFile: str, pub keyFile: str }
@@ -105,22 +75,53 @@ pub fn route_hostname_match_source(route_hostname: str) -> str {
     out
 }
 
-pub fn route_rule(route: Route) -> str {
+pub fn route_scheme_text(route: plan.RoutePlan) -> str {
+    match route.scheme { .Http => "http", .Https => "https", .Both => "both" }
+}
+
+fn scheme_is_http(scheme: plan.RoutePlanScheme) -> bool { match scheme { .Http => true, _ => false } }
+fn scheme_is_https(scheme: plan.RoutePlanScheme) -> bool { match scheme { .Https => true, _ => false } }
+
+fn backend_protocol_text(protocol: plan.RouteBackendProtocol) -> str {
+    match protocol { .Http => "http", .Https => "https" }
+}
+
+pub fn route_priority_value(route: plan.RoutePlan) -> u64 {
+    match route.priority {
+        .Some(p) => if p > 0 { p.to_u64() } else { 2 },
+        .None => 2,
+    }
+}
+
+pub fn filter_kind_text(filter: plan.RouteFilter) -> str {
+    match filter {
+        .StripPrefix { .. } => "stripPrefix",
+        .AddPrefix { .. } => "addPrefix",
+        .RequestHeader { .. } => "requestHeader",
+        .ResponseHeader { .. } => "responseHeader",
+        .Redirect { .. } => "redirect",
+    }
+}
+
+pub fn route_rule(route: plan.RoutePlan) -> str {
     let host = if is_wildcard_hostname(route.hostname) {
         let source = route_hostname_match_source(route.hostname)
         "HostRegexp(${quote_rule_argument(source)})"
     } else {
         "Host(${quote_rule_argument(route.hostname)})"
     }
-    if route.pathPrefix is .Some(prefix) {
+    if route.path_prefix is .Some(prefix) {
         return "$host && PathPrefix(${quote_rule_argument(prefix)})"
     }
     host
 }
 
-pub fn route_schemes(route: Route) -> Vec<str> {
-    if route.scheme == "both" { return ["http", "https"] }
-    [route.scheme.clone()]
+pub fn route_schemes(route: plan.RoutePlan) -> Vec<str> {
+    match route.scheme {
+        .Http => ["http"],
+        .Https => ["https"],
+        .Both => ["http", "https"],
+    }
 }
 
 pub fn entrypoints_for(scheme: str) -> Vec<str> {
@@ -144,60 +145,49 @@ pub fn encode_uri_component(value: str) -> str {
     out
 }
 
-pub fn route_priority(route: Route) -> u64 {
+pub fn route_priority(route: plan.RoutePlan) -> u64 {
     let base = if is_wildcard_hostname(route.hostname) { ROUTE_PRIORITY_WILDCARD_BASE } else { ROUTE_PRIORITY_EXACT_BASE }
-    let path = if route.pathPrefix is .Some(prefix) { prefix.len() } else { 1 }
+    let path = if route.path_prefix is .Some(prefix) { prefix.len() } else { 1 }
     let weight = if path < ROUTE_PATH_WEIGHT_CAP { path } else { ROUTE_PATH_WEIGHT_CAP }
     base + weight
 }
 
-pub fn route_match_key(route: Route, scheme: str) -> str {
+pub fn route_match_key(route: plan.RoutePlan, scheme: str) -> str {
     let host = if route.hostname.contains("{{") { route.hostname.clone() } else { lower_ascii(route.hostname) }
-    let path = if route.pathPrefix is .Some(prefix) { prefix.clone() } else { "/" }
+    let path = if route.path_prefix is .Some(prefix) { prefix.clone() } else { "/" }
     "[\"${scheme}\",${json_quote(host)},${json_quote(path)}]"
 }
 
-pub fn https_upgrade_indexes(routes: Vec<Route>) -> Vec<u64> {
+pub fn https_upgrade_indexes(routes: Vec<plan.RoutePlan>) -> Vec<u64> {
     let http_keys = Map.new<str, bool>()
     for route in routes {
-        if route.scheme != "https" { http_keys.insert(route_match_key(route, "http"), true) }
+        if !scheme_is_https(route.scheme) { http_keys.insert(route_match_key(route, "http"), true) }
     }
     let indexes = Vec.new<u64>()
     for i in 0..routes.len() {
         let route = routes[i]
-        if route.scheme == "https" && http_keys.lookup(route_match_key(route, "http")).is_none() { indexes.push(i) }
+        if scheme_is_https(route.scheme) && http_keys.lookup(route_match_key(route, "http")).is_none() { indexes.push(i) }
     }
     indexes
 }
 
-fn filter_middleware(move filter: Filter) -> Yaml {
-    if filter.kind == "stripPrefix" {
-        let prefix = match filter.prefix { .Some(v) => v, .None => "" }
-        return .Map([("stripPrefix", .Map([("prefixes", .List([.Str(prefix)]))]))])
+fn filter_middleware(filter: plan.RouteFilter) -> Yaml {
+    match filter {
+        .StripPrefix { value } => .Map([("stripPrefix", .Map([("prefixes", .List([.Str(value.prefix.clone())]))]))]),
+        .AddPrefix { value } => .Map([("addPrefix", .Map([("prefix", .Str(value.prefix.clone()))]))]),
+        .RequestHeader { value } => .Map([("headers", .Map([("customRequestHeaders", .Map([(value.header.clone(), .Str(value.value.clone()))]))]))]),
+        .ResponseHeader { value } => .Map([("headers", .Map([("customResponseHeaders", .Map([(value.header.clone(), .Str(value.value.clone()))]))]))]),
+        .Redirect { value } => {
+            let entries = Vec.new<(str, Yaml)>()
+            entries.push(("regex", .Str("^.*$")))
+            entries.push(("replacement", .Str(value.to.clone())))
+            if value.permanent is .Some(permanent) { entries.push(("permanent", .Bool(permanent))) }
+            .Map([("redirectRegex", .Map(entries))])
+        },
     }
-    if filter.kind == "addPrefix" {
-        let prefix = match filter.prefix { .Some(v) => v, .None => "" }
-        return .Map([("addPrefix", .Map([("prefix", .Str(prefix))]))])
-    }
-    if filter.kind == "requestHeader" {
-        let header = match filter.header { .Some(v) => v, .None => "" }
-        let value = match filter.value { .Some(v) => v, .None => "" }
-        return .Map([("headers", .Map([("customRequestHeaders", .Map([(header, .Str(value))]))]))])
-    }
-    if filter.kind == "responseHeader" {
-        let header = match filter.header { .Some(v) => v, .None => "" }
-        let value = match filter.value { .Some(v) => v, .None => "" }
-        return .Map([("headers", .Map([("customResponseHeaders", .Map([(header, .Str(value))]))]))])
-    }
-    let to = match filter.to { .Some(v) => v, .None => "" }
-    let entries = Vec.new<(str, Yaml)>()
-    entries.push(("regex", .Str("^.*$")))
-    entries.push(("replacement", .Str(to)))
-    if filter.permanent is .Some(permanent) { entries.push(("permanent", .Bool(permanent))) }
-    .Map([("redirectRegex", .Map(entries))])
 }
 
-pub fn route_backend_url(route: Route, app: str) -> str {
+pub fn route_backend_url(route: plan.RoutePlan, app: str) -> str {
     let host = if route.backend.host is .Some(h) {
         h.clone()
     } else {
@@ -206,7 +196,7 @@ pub fn route_backend_url(route: Route, app: str) -> str {
     let authority = if host.contains(":") && !host.starts_with("[") {
         "[$host]"
     } else { host.clone() }
-    "${route.backend.protocol}://${authority}:${route.backend.port}"
+    "${backend_protocol_text(route.backend.protocol)}://${authority}:${route.backend.port.number().to_u64()}"
 }
 
 fn backend_transport_name(ns: str, ca_id: str, server_name: str, root: str) -> str {
@@ -236,7 +226,7 @@ pub fn root_pem_is_usable(pem: str) -> bool {
     count >= 4
 }
 
-pub fn plan_backend_transports(routes: Vec<Route>, owner: Owner, root: Option<str>) -> BackendTransportPlan {
+pub fn plan_backend_transports(routes: Vec<plan.RoutePlan>, owner: Owner, root: Option<str>) -> BackendTransportPlan {
     let ns = route_namespace(owner)
     let transports = Vec.new<BackendTransport>()
     let references = Vec.new<Option<str>>()
@@ -247,15 +237,17 @@ pub fn plan_backend_transports(routes: Vec<Route>, owner: Owner, root: Option<st
     }
     let root_pem = root ?? ""
     for route in routes {
-        let tls = route.backend.tls
-        if tls is .None { references.push(.None); continue }
-        let t = tls ?? BackendTls { caId: "", serverName: "" }
-        let name = backend_transport_name(ns, t.caId, t.serverName, root_pem)
-        if names.lookup(name).is_none() {
-            names.insert(name.clone(), true)
-            transports.push(BackendTransport { name: name.clone(), caId: t.caId.clone(), serverName: t.serverName.clone(), root: root_pem.clone() })
+        match route.backend.tls {
+            .Some(t) => {
+                let name = backend_transport_name(ns, t.ca_id, t.server_name, root_pem)
+                if names.lookup(name.clone()).is_none() {
+                    names.insert(name.clone(), true)
+                    transports.push(BackendTransport { name: name.clone(), caId: t.ca_id.clone(), serverName: t.server_name.clone(), root: root_pem.clone() })
+                }
+                references.push(.Some(name))
+            },
+            .None => references.push(.None),
         }
-        references.push(.Some(name))
     }
     BackendTransportPlan {
         transports: transports,
@@ -264,7 +256,7 @@ pub fn plan_backend_transports(routes: Vec<Route>, owner: Owner, root: Option<st
     }
 }
 
-pub fn render_traefik_dynamic_config(routes: Vec<Route>, owner: Owner, tls: Option<TlsFiles>, backend: Option<BackendTransportPlan>) -> str {
+pub fn render_traefik_dynamic_config(routes: Vec<plan.RoutePlan>, owner: Owner, tls: Option<TlsFiles>, backend: Option<BackendTransportPlan>) -> str {
     let ns = route_namespace(owner)
     let upgrades = https_upgrade_indexes(routes)
     let router_entries = Vec.new<(str, Yaml)>()
@@ -273,11 +265,16 @@ pub fn render_traefik_dynamic_config(routes: Vec<Route>, owner: Owner, tls: Opti
     for i in 0..routes.len() {
         let route = routes[i]
         let filter_names = Vec.new<str>()
-        for f in 0..route.filters.len() {
-            let filter = route.filters[f]
-            let name = "${ns}${i}-f${f}-${filter.kind}"
-            filter_names.push(name.clone())
-            middleware_entries.push((name, filter_middleware(route.filters[f].clone())))
+        match route.filters {
+            .Some(filters) => {
+                for f in 0..filters.len() {
+                    let kind = filter_kind_text(filters[f])
+                    let name = "${ns}${i}-f${f}-${kind}"
+                    filter_names.push(name.clone())
+                    middleware_entries.push((name, filter_middleware(filters[f])))
+                }
+            },
+            .None => {},
         }
         let schemes = route_schemes(route)
         for scheme in schemes {
@@ -285,7 +282,7 @@ pub fn render_traefik_dynamic_config(routes: Vec<Route>, owner: Owner, tls: Opti
             let fields = Vec.new<(str, Yaml)>()
             fields.push(("rule", .Str(route_rule(route))))
             fields.push(("entryPoints", .List(map_strings(entrypoints_for(scheme)))))
-            fields.push(("priority", .Num(route.priority)))
+            fields.push(("priority", .Num(route_priority_value(route))))
             fields.push(("service", .Str("${ns}${i}")))
             if scheme == "https" { fields.push(("tls", .Map([]))) }
             if !filter_names.is_empty() { fields.push(("middlewares", .List(map_strings(filter_names)))) }

@@ -286,11 +286,11 @@ pub fn publish_routes(
 
 pub struct AppliedRoutes {
     pub app: str
-    pub applied_routes: Vec<Route>,
+    pub applied_routes: Vec<plan.RoutePlan>,
     pub authorities: Vec<(str, str, u64)>,
 }
 
-pub fn authorities_for(routes: Vec<Route>, ports: AuthorityPorts) -> Vec<(str, str, u64)> {
+pub fn authorities_for(routes: Vec<plan.RoutePlan>, ports: AuthorityPorts) -> Vec<(str, str, u64)> {
     let out = Vec.new<(str, str, u64)>()
     for route in routes {
         let schemes = route_schemes(route)
@@ -316,7 +316,7 @@ fn acquire_route_lock(paths: RoutePaths) -> Result<std.sys.Fs.Lock, RouteError> 
 pub fn apply_routes(
     paths: RoutePaths,
     caroot: Option<str>,
-    routes: Vec<Route>,
+    routes: Vec<plan.RoutePlan>,
     owner: Owner,
 ) -> Result<AppliedRoutes, RouteError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
     let lock = acquire_route_lock(paths.clone())?
@@ -339,7 +339,7 @@ pub fn apply_routes(
         }
         let mut_uncoverable = Vec.new<str>()
         for route in routes {
-            if route.scheme != "http" && certificate_name_for_hostname(route.hostname) is .None {
+            if !(route.scheme is .Http) && certificate_name_for_hostname(route.hostname) is .None {
                 let mut_add = true
                 for existing in mut_uncoverable {
                     if existing == route.hostname { mut_add = false }

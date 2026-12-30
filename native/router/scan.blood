@@ -57,32 +57,32 @@ pub struct RouteAddress {
     pub url: str
 }
 
-pub fn route_host(route: Route, protocol: str) -> (str, str, str) {
-    let path = match route.pathPrefix { .Some(p) => p.clone(), .None => "" }
+pub fn route_host(route: plan.RoutePlan, protocol: str) -> (str, str, str) {
+    let path = match route.path_prefix { .Some(p) => p.clone(), .None => "" }
     let match_kind = if is_wildcard_hostname(route.hostname) { "pattern" } else { "exact" }
     (lower_ascii(route.hostname), path, match_kind)
 }
 
-pub fn route_address(route: Route, protocol: str, port: u64) -> RouteAddress {
+pub fn route_address(route: plan.RoutePlan, protocol: str, port: u64) -> RouteAddress {
     let info = route_host(route, protocol)
     let url = if info.2 == "exact" { connection_url(info.0.clone(), port, protocol.clone(), info.1.clone()) } else { "" }
     RouteAddress { host: info.0, protocol: protocol.clone(), port: port, path_prefix: info.1, host_match: info.2, url: url }
 }
 
 /// The route a public service URL names: first concrete HTTPS/both route, else first concrete HTTP route.
-pub fn primary_concrete_route(routes: Vec<Route>, service: str) -> Option<Route> {
-    let http_first: Option<Route> = Option.None
-    let https_first: Option<Route> = Option.None
+pub fn primary_concrete_route(routes: Vec<plan.RoutePlan>, service: str) -> Option<plan.RoutePlan> {
+    let http_first: Option<plan.RoutePlan> = Option.None
+    let https_first: Option<plan.RoutePlan> = Option.None
     for route in routes {
         if route.service != service || is_wildcard_hostname(route.hostname) { continue }
-        if route.scheme != "http" && https_first is .None { https_first = Option.Some(route.clone()) }
+        if !(route.scheme is .Http) && https_first is .None { https_first = Option.Some(route.clone()) }
         if http_first is .None { http_first = Option.Some(route.clone()) }
     }
     match https_first { .Some(r) => Option.Some(r), .None => http_first }
 }
 
-pub fn route_url_scheme(route: Route) -> str {
-    if route.scheme == "http" { "http" } else { "https" }
+pub fn route_url_scheme(route: plan.RoutePlan) -> str {
+    if route.scheme is .Http { "http" } else { "https" }
 }
 
 pub struct RouteFacts {
@@ -93,7 +93,7 @@ pub struct RouteFacts {
     pub scheme: str
 }
 
-pub fn route_facts(route: Route, port: u64) -> RouteFacts {
+pub fn route_facts(route: plan.RoutePlan, port: u64) -> RouteFacts {
     let scheme = route_url_scheme(route.clone())
     let address = route_address(route, scheme.clone(), port)
     RouteFacts {

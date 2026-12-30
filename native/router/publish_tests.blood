@@ -1,9 +1,10 @@
 namespace router
 
-fn simple_route(host: str) -> Route {
-    Route {
-        priority: 65540, hostname: host.clone(), scheme: "https", service: "web",
-        backend: Backend { service: "web", protocol: "http", port: 8080 },
+fn simple_route(host: str) -> plan.RoutePlan fails { plan.PortError } {
+    plan.RoutePlan {
+        priority: Option.Some(65540), hostname: host.clone(), scheme: .Https, service: "web", endpoint: Option.None,
+        path_prefix: Option.None, filters: Option.None,
+        backend: plan.RouteBackend { service: "web", protocol: .Http, port: plan.Port.checked(8080)?, host: Option.None, tls: Option.None },
     }
 }
 
@@ -24,7 +25,7 @@ test "apply writes route file, certificates and TLS config, reuses current mater
         let p = proxy_paths(paths.clone())
         let owner_a = Owner { id: "alpha", ownerKey: "aa".repeat(32) }
         let owner_b = Owner { id: "beta", ownerKey: "bb".repeat(32) }
-        let applied = apply_routes(paths.clone(), Option.Some(ca.clone()), [simple_route("app.alpha.lndo.site")], owner_a.clone())?
+        let applied = apply_routes(paths.clone(), Option.Some(ca.clone()), [simple_route("app.alpha.lndo.site")?], owner_a.clone())?
         let now = std.sys.Clock.wall().ns / 1000000
         assert applied.app == "alpha" && applied.applied_routes.len() == 1
         let file_a = route_file(p, owner_a.clone())
@@ -50,13 +51,13 @@ test "apply writes route file, certificates and TLS config, reuses current mater
         let before_cert = std.sys.Fs.stat(certs.0.clone())?
         let before_key = std.sys.Fs.stat(certs.1.clone())?
         let before_route = std.sys.Fs.stat(file_a.clone())?
-        let second = apply_routes(paths.clone(), Option.Some(ca.clone()), [simple_route("app.alpha.lndo.site")], owner_a.clone())?
+        let second = apply_routes(paths.clone(), Option.Some(ca.clone()), [simple_route("app.alpha.lndo.site")?], owner_a.clone())?
         assert second.applied_routes.len() == 1
         assert std.sys.Fs.stat(certs.0.clone())?.inode == before_cert.inode
         assert std.sys.Fs.stat(certs.1.clone())?.inode == before_key.inode
         assert std.sys.Fs.stat(file_a.clone())?.inode == before_route.inode
         // A second owner gets its own files and does not disturb the first.
-        let _ = apply_routes(paths.clone(), Option.Some(ca.clone()), [simple_route("app.beta.lndo.site")], owner_b.clone())?
+        let _ = apply_routes(paths.clone(), Option.Some(ca.clone()), [simple_route("app.beta.lndo.site")?], owner_b.clone())?
         let file_b = route_file(p.clone(), owner_b.clone())
         let certs_b = app_certificate_files(p.clone(), owner_b.clone())
         assert std.sys.Fs.exists(file_b.clone())? && std.sys.Fs.exists(certs_b.0.clone())?
@@ -80,13 +81,13 @@ test "wrong-name certificate pair is reissued on apply" {
         let paths = route_paths("${dir.path}/data/global")
         let p = proxy_paths(paths.clone())
         let owner = Owner { id: "alpha", ownerKey: "cc".repeat(32) }
-        let _ = apply_routes(paths.clone(), Option.Some(ca.clone()), [simple_route("app.alpha.lndo.site")], owner.clone())?
+        let _ = apply_routes(paths.clone(), Option.Some(ca.clone()), [simple_route("app.alpha.lndo.site")?], owner.clone())?
         let certs = app_certificate_files(p.clone(), owner.clone())
         let now = std.sys.Clock.wall().ns / 1000000
         let other = issue_leaf(ca.clone(), CertificateSpec { cn: "wrong.example.test", sans: ["wrong.example.test"] }, now)?
         let _ = write_state(certs.0.clone(), other.0.certificate.clone(), certs.1.clone())?
         let _ = write_atomic(certs.1.clone(), other.0.private_key.clone(), 384)?
-        let _ = apply_routes(paths.clone(), Option.Some(ca), [simple_route("app.alpha.lndo.site")], owner.clone())?
+        let _ = apply_routes(paths.clone(), Option.Some(ca), [simple_route("app.alpha.lndo.site")?], owner.clone())?
         let replaced = std.sys.Fs.read_text(certs.0.clone())?
         let replaced_key = std.sys.Fs.read_text(certs.1.clone())?
         assert certificate_pair_is_current2(replaced.clone(), replaced_key, ["app.alpha.lndo.site"], now)
@@ -115,16 +116,17 @@ test "uncoverable HTTPS hostname and unattributable route file fail before writi
         let paths = route_paths("${dir.path}/data/global")
         let p = proxy_paths(paths.clone())
         let owner = Owner { id: "alpha", ownerKey: "dd".repeat(32) }
-        let bad = Route {
-            priority: 65540, hostname: "*.localhost", scheme: "https", service: "web",
-            backend: Backend { service: "web", protocol: "http", port: 80 },
+        let bad = plan.RoutePlan {
+            priority: Option.Some(65540), hostname: "*.localhost", scheme: .Https, service: "web", endpoint: Option.None,
+            path_prefix: Option.None, filters: Option.None,
+            backend: plan.RouteBackend { service: "web", protocol: .Http, port: plan.Port.checked(80)?, host: Option.None, tls: Option.None },
         }
         let refused = apply_routes(paths.clone(), Option.Some(ca.clone()), [bad], owner.clone())
         assert refused is .Err(_)
         assert !std.sys.Fs.exists(route_file(p.clone(), owner.clone()))?
         // An existing route file without our metadata refuses replacement.
         let _ = write_atomic(route_file(p.clone(), owner.clone()), "http:\n  routers: {}\n", 420)?
-        let refused2 = apply_routes(paths.clone(), Option.Some(ca), [simple_route("app.alpha.lndo.site")], owner)
+        let refused2 = apply_routes(paths.clone(), Option.Some(ca), [simple_route("app.alpha.lndo.site")?], owner)
         assert refused2 is .Err(_)
     }
 }

@@ -250,10 +250,10 @@ test "scan classification and info URL facts follow reference behavior" {
     assert routed.verdict == .Ready
     let bad_redirect = classify_scan(ScanObservation { kind: "response", status: 302, location: Option.Some("https://other.test/x") }, [], "http://app.lndo.site", Option.None, [])
     assert bad_redirect.verdict == .AppError
-    let route = Route { priority: 65540, hostname: "web.app.lndo.site", scheme: "both", service: "web", backend: Backend { service: "web", protocol: "http", port: 80 } }
+    let route = plan.RoutePlan { priority: Option.Some(65540), hostname: "web.app.lndo.site", scheme: .Both, service: "web", endpoint: Option.None, path_prefix: Option.None, filters: Option.None, backend: plan.RouteBackend { service: "web", protocol: .Http, port: plan.Port.checked(80)?, host: Option.None, tls: Option.None } }
     let facts = route_facts(route.clone(), 443)
     assert facts.url == "https://web.app.lndo.site" && facts.hostname == "web.app.lndo.site" && facts.public_port == "443"
-    let routes: Vec<Route> = [Route { priority: 2, hostname: "*.app.lndo.site", scheme: "https", service: "web", backend: Backend { service: "web", protocol: "http", port: 80 } }, route]
+    let routes: Vec<plan.RoutePlan> = [plan.RoutePlan { priority: Option.Some(2), hostname: "*.app.lndo.site", scheme: .Https, service: "web", endpoint: Option.None, path_prefix: Option.None, filters: Option.None, backend: plan.RouteBackend { service: "web", protocol: .Http, port: plan.Port.checked(80)?, host: Option.None, tls: Option.None } }, route]
     match primary_concrete_route(routes, "web") {
         .Some(found) => { assert found.hostname == "web.app.lndo.site" },
         .None => assert false,

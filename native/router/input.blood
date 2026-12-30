@@ -3,7 +3,7 @@ namespace router
 pub struct PlanInput {
     pub id: str
     pub root: str
-    pub routes: Vec<Route>
+    pub routes: Vec<plan.RoutePlan>
     pub tls: Option<TlsFiles> = Option.None
     pub backend_root: Option<str> = Option.None
     pub generation: Option<str> = Option.None
@@ -63,61 +63,87 @@ fn list_item(list: std.json.Value, index: u64) -> Option<std.json.Value> {
     Option.Some(found)
 }
 
-fn decode_filter(value: std.json.Value) -> Option<Filter> {
+fn decode_filter(value: std.json.Value) -> Option<plan.RouteFilter> {
     let kind = str_at(value, "kind") ?? return Option.None
-    Option.Some(Filter {
-        kind: kind,
-        prefix: str_at(value, "prefix"),
-        header: str_at(value, "header"),
-        value: str_at(value, "value"),
-        to: str_at(value, "to"),
-        permanent: bool_at(value, "permanent"),
-    })
+    if kind == "stripPrefix" {
+        return Option.Some(.StripPrefix { value: plan.RouteFilterStripPrefix { name: str_at(value, "name"), prefix: str_at(value, "prefix") ?? return Option.None } })
+    }
+    if kind == "addPrefix" {
+        return Option.Some(.AddPrefix { value: plan.RouteFilterAddPrefix { name: str_at(value, "name"), prefix: str_at(value, "prefix") ?? return Option.None } })
+    }
+    if kind == "requestHeader" {
+        return Option.Some(.RequestHeader { value: plan.RouteFilterRequestHeader {
+            name: str_at(value, "name"), header: str_at(value, "header") ?? return Option.None,
+            value: str_at(value, "value") ?? return Option.None,
+        } })
+    }
+    if kind == "responseHeader" {
+        return Option.Some(.ResponseHeader { value: plan.RouteFilterResponseHeader {
+            name: str_at(value, "name"), header: str_at(value, "header") ?? return Option.None,
+            value: str_at(value, "value") ?? return Option.None,
+        } })
+    }
+    if kind == "redirect" {
+        return Option.Some(.Redirect { value: plan.RouteFilterRedirect {
+            name: str_at(value, "name"), to: str_at(value, "to") ?? return Option.None,
+            permanent: bool_at(value, "permanent"),
+        } })
+    }
+    Option.None
 }
 
-fn decode_backend(value: std.json.Value) -> Option<Backend> {
+fn decode_backend(value: std.json.Value) -> Option<plan.RouteBackend> {
     let service = str_at(value, "service") ?? return Option.None
-    let protocol = str_at(value, "protocol") ?? return Option.None
-    let port = u64_at(value, "port") ?? return Option.None
-    let tls: Option<BackendTls> = match obj_get(value, "tls") {
+    let protocol_text = str_at(value, "protocol") ?? return Option.None
+    let protocol: plan.RouteBackendProtocol = if protocol_text == "http" { .Http } else if protocol_text == "https" { .Https } else { return Option.None }
+    let port_number = u64_at(value, "port") ?? return Option.None
+    let port = match try plan.Port.checked(port_number.to_i64()) {
+        .Ok(p) => p,
+        .Err(_) => return Option.None,
+    }
+    let tls: Option<plan.RouteBackendTls> = match obj_get(value, "tls") {
         .Some(t) => match str_at(t, "caId") {
             .Some(ca_id) => match str_at(t, "serverName") {
-                .Some(server_name) => Option.Some(BackendTls { caId: ca_id, serverName: server_name }),
+                .Some(server_name) => Option.Some(plan.RouteBackendTls { ca_id: ca_id, server_name: server_name }),
                 .None => Option.None,
             },
             .None => Option.None,
         },
         .None => Option.None,
     }
-    Option.Some(Backend { service: service, protocol: protocol, port: port, host: str_at(value, "host"), tls: tls })
+    Option.Some(plan.RouteBackend { service: service, protocol: protocol, port: port, host: str_at(value, "host"), tls: tls })
 }
 
-fn decode_route(value: std.json.Value) -> Option<Route> {
+fn decode_route(value: std.json.Value) -> Option<plan.RoutePlan> {
     let hostname = str_at(value, "hostname") ?? return Option.None
-    let scheme = str_at(value, "scheme") ?? return Option.None
+    let scheme_text = str_at(value, "scheme") ?? return Option.None
+    let scheme: plan.RoutePlanScheme = if scheme_text == "http" { .Http } else if scheme_text == "https" { .Https } else if scheme_text == "both" { .Both } else { return Option.None }
     let service = str_at(value, "service") ?? return Option.None
     let backend_value = obj_get(value, "backend") ?? return Option.None
     let backend = decode_backend(backend_value) ?? return Option.None
-    let priority = u64_at(value, "priority") ?? 2
-    let filters = Vec.new<Filter>()
-    match list_at(value, "filters") {
+    let priority: Option<i64> = match u64_at(value, "priority") {
+        .Some(p) => Option.Some(p.to_i64()),
+        .None => Option.None,
+    }
+    let filters: Option<Vec<plan.RouteFilter>> = match list_at(value, "filters") {
         .Some(list) => {
+            let decoded = Vec.new<plan.RouteFilter>()
             for i in 0..list_len(list) {
                 match list_item(list, i) {
                     .Some(item) => match decode_filter(item) {
-                        .Some(filter) => filters.push(filter),
-                        .None => {},
+                        .Some(filter) => decoded.push(filter),
+                        .None => return Option.None,
                     },
-                    .None => {},
+                    .None => return Option.None,
                 }
             }
+            Option.Some(decoded)
         },
-        .None => {},
+        .None => Option.None,
     }
-    let endpoint = str_at(value, "endpoint")
-    Option.Some(Route {
-        priority: priority, hostname: hostname, scheme: scheme, service: service, endpoint: endpoint,
-        pathPrefix: str_at(value, "pathPrefix"), filters: filters, backend: backend,
+    Option.Some(plan.RoutePlan {
+        priority: priority, hostname: hostname, scheme: scheme, service: service,
+        endpoint: Option.None, path_prefix: str_at(value, "pathPrefix"), filters: filters, backend: backend,
     })
 }
 
@@ -127,7 +153,7 @@ pub fn decode_plan_input(text: str) -> Option<PlanInput> {
     let id = str_at(plan, "id") ?? return Option.None
     let root = str_at(plan, "root") ?? ""
     let routes_value = list_at(plan, "routes") ?? return Option.None
-    let routes = Vec.new<Route>()
+    let routes = Vec.new<plan.RoutePlan>()
     for i in 0..list_len(routes_value) {
         match list_item(routes_value, i) {
             .Some(item) => match decode_route(item) {
