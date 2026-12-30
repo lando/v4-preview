@@ -133,7 +133,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         let command = parse(args, ui.Host {}).command
         command == "app:worktree:create" || command == "app:worktree:list"
     } else { false }
-    let host = if worktree_route || !raw_selection_request(args).is_none() { ui.Host {} } else { ui.host() }
+    let host = if destroy_preview_args(args) || worktree_route || !raw_selection_request(args).is_none() { ui.Host {} } else { ui.host() }
     if cold(args, host) {
         host.settings.renderer = ""
         // Bare help in core/bin/lando.ts uses only the physical stdout width.
@@ -146,7 +146,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         }
     } else { .None }
     // An unavailable observation leaves ordinary help resolution in charge.
-    let response = if args.len() == 3 && args[0] == "plugin:inspect" && args[2] == "--format=json" {
+    let response = if destroy_preview_args(args) {
+        provide { CompletionSymbols } { destroy_preview() }
+    } else if args.len() == 3 && args[0] == "plugin:inspect" && args[2] == "--format=json" {
         provide { EnvironmentNames, InstalledRegistry } { inspect_installed_cli(args[1]) }
     } else {
         installed ?? provide { EnvironmentNames, RawObservation, WorktreeGit } { dispatch(args, host, .None) }
