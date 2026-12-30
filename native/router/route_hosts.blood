@@ -1,0 +1,191 @@
+namespace router
+
+// ---------------------------------------------------------------------------
+// Hostnames, certificates names and paths
+// ---------------------------------------------------------------------------
+
+fn is_dns_cert_label(c: u8) -> bool {
+    c >= 65 && c <= 90 || c >= 97 && c <= 122 || is_ascii_digit(c) || c == 95 || c == 45
+}
+
+fn is_ipv4_literal(value: str) -> bool {
+    let parts = value.split(".")
+    if parts.len() != 4 { return false }
+    for part in parts {
+        if part.is_empty() || part.len() > 3 { return false }
+        if part.len() > 1 && part.byte(0) == 48 { return false }
+        let n = 0u64
+        for i in 0..part.len() {
+            let c = part.byte(i)
+            if !is_ascii_digit(c) { return false }
+            n = n * 10 + (c - 48).to_u64()
+        }
+        if n > 255 { return false }
+    }
+    true
+}
+
+fn is_ipv6_literal(value: str) -> bool {
+    if !value.contains(":") { return false }
+    let colons = 0u64
+    for c in value.chars() {
+        if c == 58 { colons += 1; continue }
+        let ok = c >= 48 && c <= 57 || c >= 65 && c <= 70 || c >= 97 && c <= 102 || c == 46
+        if !ok { return false }
+    }
+    colons >= 2 || value == "::"
+}
+
+pub fn is_certificate_name(value: str) -> bool {
+    if value.len() > 253 { return false }
+    if is_ipv4_literal(value) || is_ipv6_literal(value) { return true }
+    let rest = if value.starts_with("*.") { value[2..].clone() } else { value.clone() }
+    if rest.is_empty() || rest.starts_with(".") || rest.ends_with(".") || rest.contains("..") { return false }
+    let labels = rest.split(".")
+    if value.starts_with("*.") && labels.len() < 3 { return false }
+    for label in labels {
+        if label.is_empty() || label.len() > 63 { return false }
+        if !is_dns_cert_label(label.byte(0)) || !is_dns_cert_label(label.byte(label.len() - 1)) { return false }
+        for i in 0..label.len() {
+            if !is_dns_cert_label(label.byte(i)) { return false }
+        }
+    }
+    true
+}
+
+fn is_x509_certificate_name(value: str) -> bool {
+    if !is_certificate_name(value) { return false }
+    if value.starts_with("*.") { return value[2..].contains(".") }
+    true
+}
+
+pub fn certificate_name_for_hostname(hostname: str) -> Option<str> {
+    if is_x509_certificate_name(hostname) { return .Some(hostname.clone()) }
+    // Wildcards are valid only in the leftmost label; map them to the covering leftmost wildcard.
+    let labels = hostname.split(".")
+    if labels.len() < 2 { return Option.None }
+    let tail = Vec.new<str>()
+    for i in 1..labels.len() {
+        if labels[i].contains("*") { return Option.None }
+        tail.push(labels[i].clone())
+    }
+    let rest = std.text.join(tail, ".")
+    let candidate = "*.$rest"
+    if is_x509_certificate_name(candidate) { return Option.Some(candidate) }
+    Option.None
+}
+
+pub fn https_hostnames(routes: Vec<plan.RoutePlan>) -> Vec<str> {
+    let by_lower = Map.new<str, str>()
+    for route in routes {
+        if route.scheme is .Http { continue }
+        if certificate_name_for_hostname(route.hostname) is .Some(name) {
+            let key = lower_ascii(name)
+            if by_lower.lookup(key).is_none() { by_lower.insert(key, name) }
+        }
+    }
+    let names = Vec.new<str>()
+    for k in by_lower.keys_view() { names.push(by_lower.get(k) ?? "") }
+    names.sort_by { a, b => compare_https_names(a, b) }
+    names
+}
+
+fn compare_https_names(a: str, b: str) -> std.Ordering {
+    let aw: u64 = if a.starts_with("*.") { 1 } else { 0 }
+    let bw: u64 = if b.starts_with("*.") { 1 } else { 0 }
+    let c: std.Ordering = aw.cmp(bw)
+    if c is .Equal {
+        return std.text.cmp(lower_ascii(a), lower_ascii(b))
+    }
+    c
+}
+
+pub fn default_domain_supports_wildcard(domain: str) -> bool { domain.contains(".") }
+
+pub fn default_certificate_common_name(domain: str) -> str {
+    if default_domain_supports_wildcard(domain) { return "*.${domain}" }
+    domain.clone()
+}
+
+pub fn default_certificate_hostnames(domain: str) -> Vec<str> {
+    if default_domain_supports_wildcard(domain) { return ["*.${domain}", domain.clone(), "traefik.${domain}"] }
+    [domain.clone(), "traefik.${domain}"]
+}
+
+pub fn default_proof_hostnames(domain: str) -> Vec<str> {
+    if default_domain_supports_wildcard(domain) { return [domain.clone(), "traefik.${domain}", "x.${domain}"] }
+    [domain.clone(), "traefik.${domain}"]
+}
+
+pub fn default_certificate_names(domain: str) -> (str, str) {
+    let encoded = encode_uri_component(domain)
+    ("default-${encoded}.crt", "default-${encoded}.key")
+}
+
+// ---------------------------------------------------------------------------
+// Traefik dynamic directory paths
+// ---------------------------------------------------------------------------
+
+pub struct ProxyPaths { pub global_app_root: str }
+
+pub fn dynamic_config_dir(paths: ProxyPaths) -> str { "${paths.global_app_root}/proxy-traefik/dynamic" }
+pub fn watcher_diagnostic_file(paths: ProxyPaths) -> str { "${paths.global_app_root}/proxy-traefik/watcher-diagnostic.json" }
+pub fn fallback_config_file(paths: ProxyPaths) -> str { "${dynamic_config_dir(paths)}/fallback.yml" }
+pub fn dashboard_config_file(paths: ProxyPaths) -> str { "${dynamic_config_dir(paths)}/dashboard.yml" }
+pub fn route_file(paths: ProxyPaths, owner: Owner) -> str { "${dynamic_config_dir(paths)}/${ROUTE_FILE_PREFIX}${owner.owner_key}${ROUTE_FILE_SUFFIX}" }
+pub fn routing_state_file(paths: ProxyPaths) -> str { "${dynamic_config_dir(paths)}/.lando-routing-state" }
+pub fn acquisition_state_file(paths: ProxyPaths) -> str { "${dynamic_config_dir(paths)}/.lando-port-acquisition.json" }
+pub fn default_domain_file(paths: ProxyPaths) -> str { "${dynamic_config_dir(paths)}/.lando-default-domain" }
+pub fn default_tls_file(paths: ProxyPaths) -> str { "${dynamic_config_dir(paths)}/tls-default.yml" }
+pub fn certificate_dir(paths: ProxyPaths) -> str { "${dynamic_config_dir(paths)}/certs" }
+
+pub fn default_certificate_files(paths: ProxyPaths, domain: str) -> (str, str) {
+    let names = default_certificate_names(domain)
+    ("${certificate_dir(paths)}/${names.0}", "${certificate_dir(paths)}/${names.1}")
+}
+
+pub fn default_issuer_file(paths: ProxyPaths, domain: str) -> str {
+    "${certificate_dir(paths)}/default-${encode_uri_component(domain)}.ca.crt"
+}
+
+pub fn app_certificate_files(paths: ProxyPaths, owner: Owner) -> (str, str) {
+    ("${certificate_dir(paths)}/${owner.owner_key}.crt", "${certificate_dir(paths)}/${owner.owner_key}.key")
+}
+
+pub struct PreparedTls {
+    pub app_cert_file: str
+    pub app_key_file: str
+    pub default_cert_file: str
+    pub default_key_file: str
+    pub issuer_file: str
+    pub issuer_content: str
+    pub config_file: str
+    pub config_content: str
+    pub generation: str
+    pub app_source: PairSource
+    pub app_certificate: str
+    pub app_private_key: str
+    pub default_source: PairSource
+    pub default_certificate: str
+    pub default_private_key: str
+    pub default_root: str
+}
+
+/// Render the route file plus its certificate generation marker for an owner's HTTPS routes.
+pub fn route_config_with_tls(
+    routes: Vec<plan.RoutePlan>,
+    owner: Owner,
+    backend: Option<BackendTransportPlan>,
+    tls: Option<PreparedTls>,
+) -> str {
+    let tls_files: Option<TlsFiles> = if tls is .Some(t) {
+        Option.Some(TlsFiles { cert_file: "${TRAEFIK_CONTAINER_CERTIFICATE_DIR}/${owner.owner_key}.crt", key_file: "${TRAEFIK_CONTAINER_CERTIFICATE_DIR}/${owner.owner_key}.key" })
+    } else { Option.None }
+    let base = render_traefik_dynamic_config(routes, owner, tls_files, backend)
+    if tls is .Some(t) { return "${base}# lando-certificate-generation: ${t.generation}\n" }
+    base
+}
+
+pub fn certificate_generation(app_cert: str, default_cert: str) -> str {
+    route_reload_digest([Option.Some(app_cert.clone()), Option.Some(default_cert.clone())])
+}

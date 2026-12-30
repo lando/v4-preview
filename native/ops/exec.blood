@@ -1,0 +1,238 @@
+namespace ops
+
+const STDIN: i32 = 0
+const CHUNK: u64 = 65536
+
+// `exec-run` in the container helper starts the command and owns its process
+// tree. It reads frames on stdin (type, big-endian length, payload) and stops
+// the whole tree when that stream ends, so no command outlives this one.
+const SUPERVISOR: str = "/run/lando/helper/engines/lando-container-helper"
+const HELPER_MOUNT: str = "/run/lando/helper"
+const FRAME_DATA: u8 = 0
+const FRAME_EOF: u8 = 1
+
+pub struct ExecRequest {
+    pub service: Option<str> = .None,
+    /// The words after the flags, without the `--` that separates them.
+    pub words: Vec<str>,
+    /// How many words came before `--`; `None` when there was no `--`.
+    pub separator_at: Option<u64> = .None,
+    pub user: Option<str> = .None,
+    pub cwd: Option<str> = .None,
+    /// Pass the caller's stdin on to the command.
+    pub forward_stdin: bool = true,
+}
+
+/// Run a command in a service that is already up. Output goes to `emit` as it
+/// arrives. Once `emit` returns false nobody reads it, and the command is
+/// stopped and reported as cancelled.
+pub fn exec(request: Request, asked: ExecRequest, emit: (str, [u8]) -> bool) -> ExecResult
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, state.StateHost }
+    fails { Failure } {
+    let session = open_session(request, "app:exec", false)?
+    let (name, command) = split_words(session.desired, asked)?
+    let record = session.record()
+    let engine = session.engine(.None)?
+    let runs = observe_app(engine, record.id, record_root(record), session.cancel)?
+    let run = runs.lookup(name)
+    let running = run is .Some(found) && found.running
+    let applied = record.services.lookup(name)
+    if !running || applied is .None {
+        fail .ServiceNotRunning {
+            service: name,
+            state: match run { .Some(found) => .Some(found.status.clone()), .None => .None },
+            exit_code: match run { .Some(found) => if found.status == "exited" { found.exit_code } else { Option.None }, .None => Option.None },
+        }
+    }
+    let service = applied ?? fail .ServiceNotRunning { service: name, state: .None, exit_code: .None }
+    if run is .Some(found) && !has_helper(found) { fail .HelperNotMounted { service: name } }
+    let container = match try provider_runtime.own_container(engine, record, name, session.cancel) {
+        .Ok(value) => value,
+        .Err(error) => fail provider_failure(error, "exec"),
+    }
+    let (user, env) = match asked.user {
+        .Some(chosen) => (Option.Some(chosen.clone()), Vec.new<(str, str)>()),
+        .None => project_identity(service),
+    }
+    let spec = provider_runtime.ExecSpec {
+        argv: supervised(command)?, user, env, cwd: container_cwd(service, asked.cwd, request.cwd), attach_stdin: true,
+    }
+    let stream = match try provider_runtime.open_exec(engine, container, spec, session.cancel) {
+        .Ok(value) => value,
+        .Err(error) => fail provider_failure(error, "exec"),
+    }
+    match try pump(mut stream, asked.forward_stdin, emit) {
+        .Ok(_) => {},
+        .Err(error) => {
+            stream.close()
+            fail error
+        },
+    }
+    let exit_code = match try stream.finish() {
+        .Ok(ended) => ended.exit_code,
+        .Err(error) => fail provider_failure(error, "exec"),
+    }
+    // Only 0 to 255 is an exit code. Anything else means the engine never saw one.
+    if exit_code < 0 || exit_code > 255 {
+        fail .Provider {
+            message: "The command in service $name ended, but its exit code was not reported.",
+            remediation: "Check the service with `lando info`, then retry.", operation: "exec",
+        }
+    }
+    ExecResult { app: record.name.clone(), service: name, command, exit_code }
+}
+
+fn pump(mut stream: provider_runtime.ExecStream, forward_stdin: bool, emit: (str, [u8]) -> bool)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Stdio } fails { Failure } {
+    let open = forward_stdin
+    let pending = if open { Vec.new<u8>() } else { frame(FRAME_EOF, []) }
+    loop {
+        if open && pending.is_empty() && stdin_ready() {
+            let input = std.bytes.Bytes.new()
+            let count = std.sys.Stdio.read_in_max(mut input, CHUNK) catch { _ => fail .Provider {
+                message: "Lando could not read its standard input.", operation: "exec",
+                remediation: "Check the command that feeds Lando, then retry.",
+            } }
+            open = count > 0
+            pending = if open { frame(FRAME_DATA, input.view_of()) } else { frame(FRAME_EOF, []) }
+        }
+        if !pending.is_empty() {
+            match try stream.write(pending) {
+                .Ok(count) => pending = pending.slice(count, pending.len()),
+                .Err(error) => fail provider_failure(error, "exec"),
+            }
+        }
+        match try stream.read(CHUNK) {
+            .Ok(.Data(chunk)) => if !emit(chunk.channel, chunk.bytes.view_of()) { fail .Cancelled },
+            .Ok(.Idle) => {},
+            .Ok(.Eof) => return,
+            .Err(error) => fail provider_failure(error, "exec"),
+        }
+    }
+}
+
+fn supervised(command: Vec<str>) -> Vec<str> needs { std.sys.Random } fails { Failure } {
+    let nonce = std.sys.Random.bytes(16) ?? fail .Provider {
+        message: "Lando could not read random bytes from this host.", operation: "exec",
+        remediation: "Check that /dev/urandom is readable, then retry.",
+    }
+    let argv = [SUPERVISOR, "exec-run", "--nonce", std.enc.hex_str(nonce), "--umask-if-zero", "0022", "--"]
+    let out = Vec.new<str>()
+    for word in argv { out.push(word.clone()) }
+    for word in command { out.push(word.clone()) }
+    out
+}
+
+fn has_helper(run: provider_runtime.ServiceObservation) -> bool {
+    for mount in run.mounts { if mount.target == HELPER_MOUNT { return true } }
+    false
+}
+
+/// One frame for the supervisor. A payload is at most `CHUNK` bytes.
+fn frame(kind: u8, payload: [u8]) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    out.push(kind)
+    for shift in [24u64, 16, 8, 0] { out.push((payload.len() >> shift & 255).to_u8()) }
+    for byte in payload { out.push(byte) }
+    out
+}
+
+/// Whether reading stdin would return at once. A regular file cannot be
+/// polled and never blocks.
+fn stdin_ready() -> bool needs { std.sys.Poll } {
+    let poller = std.sys.Poll.open() ?? return true
+    let watched = try std.sys.Poll.register(mut poller, STDIN, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))
+    let ready = true
+    if watched.is_ok() {
+        let events = Vec.new<std.sys.PollEvent>()
+        ready = (std.sys.Poll.wait(mut poller, mut events, .Some(0)) ?? 0) > 0
+    }
+    std.sys.Poll.close(mut poller) ?? ()
+    ready
+}
+
+fn sorted_names(desired: plan.AppPlan) -> Vec<str> {
+    let names = Vec.new<str>()
+    for name in desired.services.keys_view() { names.push(name.clone()) }
+    names.sort_by { a, b => std.text.cmp(a, b) }
+    names
+}
+
+fn split_words(desired: plan.AppPlan, asked: ExecRequest) -> (str, Vec<str>) fails { Failure } {
+    let names = sorted_names(desired)
+    let list = std.text.join(names, ", ")
+    let example = if names.is_empty() { "" } else { names[0].clone() }
+    let service = asked.service.clone()
+    let command = asked.words.clone()
+    if service.is_none() && asked.separator_at != .Some(0) && command.len() > 1 && names.contains(command[0]) {
+        service = .Some(command[0].clone())
+        command = command.slice(1, command.len())
+        if asked.separator_at.is_none() && command[0].starts_with("-") {
+            fail .Tooling {
+                message: "Lando can't tell where the command starts: ${command[0]} follows service ${asked.words[0]} without --.",
+                remediation: "Put the command after --, for example: lando exec -s ${asked.words[0]} -- <command>",
+            }
+        }
+    }
+    if command.is_empty() {
+        let first = service ?? example
+        fail .Tooling {
+            message: "exec requires a command to run.",
+            remediation: if first.is_empty() { "Pass a command after --, e.g. lando exec -- ls." } else { "Example: lando exec $first -- <command>" },
+        }
+    }
+    let chosen = service ?? desired.primary_service.clone() ?? fail .Tooling {
+        message: if names.is_empty() { "exec needs a service, but this app has none." } else { "exec needs a service (available: $list)." },
+        remediation: if names.is_empty() { "Add a service to the Landofile before running lando exec." } else { "Example: lando exec $example -- <command>" },
+    }
+    if !names.contains(chosen) {
+        fail .Tooling {
+            message: if names.is_empty() { "exec: service $chosen is not in the app plan." }
+                else { "exec: service $chosen is not in the app plan (available: $list)." },
+            remediation: if names.is_empty() { "Add service $chosen to the Landofile, or pick an existing service name." }
+                else { "Example: lando exec $example -- <command>" },
+        }
+    }
+    (chosen, command)
+}
+
+/// The project user and what it needs in its environment.
+fn project_identity(service: plan.ServicePlan) -> (Option<str>, Vec<(str, str)>) {
+    let env = Vec.new<(str, str)>()
+    let project = service.project_user ?? return (Option.None, env)
+    match service.home {
+        .Some(.Persisted(home)) => env.push(("HOME", home.target.clone())),
+        .Some(.Authored(home)) => env.push(("HOME", home.target.clone())),
+        _ => {},
+    }
+    env.push(("LANDO_USER", project.name.clone()))
+    env.push(("LANDO_UID", "${project.uid}"))
+    env.push(("LANDO_GID", "${project.gid}"))
+    let number: Option<u64> = try std.num.parse_u64(project.name)
+    let numeric = number.is_some()
+    (.Some(if numeric { "${project.uid}:${project.gid}" } else { project.name.clone() }), env)
+}
+
+/// Start where the user stands when that folder is mounted, else in the app.
+fn container_cwd(service: plan.ServicePlan, asked: Option<str>, host_cwd: str) -> Option<str> {
+    if asked is .Some(path) { return .Some(mapped_path(service, path) ?? path.clone()) }
+    if mapped_path(service, host_cwd) is .Some(path) { return .Some(path) }
+    for mount in service.mounts {
+        if mount is .Bind(bind) && bind.role.is_some() { return .Some(bind.target.clone()) }
+    }
+    service.working_directory.clone()
+}
+
+fn mapped_path(service: plan.ServicePlan, host: str) -> Option<str> {
+    if !host.starts_with("/") { return .None }
+    let longest = 0u64
+    let mapped: Option<str> = .None
+    for mount in service.mounts {
+        let .Bind(bind) = mount else { continue }
+        if (host == bind.source || host.starts_with("${bind.source}/")) && bind.source.len() > longest {
+            longest = bind.source.len()
+            mapped = .Some("${bind.target}${host[longest..]}")
+        }
+    }
+    mapped
+}
