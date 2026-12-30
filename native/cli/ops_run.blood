@@ -43,7 +43,7 @@ layer AppImageProgress: provider_runtime.ImageProgress needs { std.sys.Stdio } {
 
 fn ops_command(id: str, inv: Invocation) -> support.Response
     needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio,
-        std.sys.Unix, engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
+        std.sys.Unix, engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, fetch.Native } {
     let spec = load_spec(id) ?? return unsupported(inv)
     if refused_output(id, spec, inv) is .Some(refusal) { return refusal }
     let input = parse_command(spec, inv.rest)
@@ -96,6 +96,8 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
         },
         "app:exec" => executed(id, request, input, inv),
         "db:export" => exported_database(request, input, inv),
+        "db:snapshot" => snapshot_database(request, input, inv),
+        "db:snapshots" => listed_database_snapshots(request, input, inv),
         _ => match try ops.list(request, ops.ListFilter {
             path: first_value(input, "path") ?? "", statuses: input.values("status"),
             scratch: is_set(input, "all") || is_set(input, "include-scratch"),

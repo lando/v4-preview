@@ -1,0 +1,264 @@
+namespace ops
+
+@derive(std.Json)
+struct SnapshotOwner { appRoot: str, ownerKey: str }
+
+@derive(std.Json)
+struct SnapshotStore { app: str, store: str, scope: str }
+
+@derive(std.Json)
+struct DatabaseSnapshotMetadata {
+    service: str,
+    volumeInstanceId: str,
+    family: str,
+    imageIdentity: str,
+    version: Option<str> = .None,
+    recoveryReason: str,
+}
+
+@derive(std.Json)
+pub struct DatabaseSnapshot {
+    owner: SnapshotOwner,
+    id: str,
+    store: SnapshotStore,
+    digest: str,
+    sizeBytes: u64,
+    createdAt: str,
+    format: str,
+    label: Option<str> = .None,
+    metadata: DatabaseSnapshotMetadata,
+    sourceVolumeGeneration: str,
+}
+
+@derive(std.Json)
+struct SnapshotSidecar { version: u64, writtenBy: str, data: DatabaseSnapshot }
+
+struct DatabaseTarget { service: str, family: str }
+
+pub struct DbSnapshotRequest {
+    pub service: Option<str> = .None,
+    pub compression: sql.Compression = .Zstd,
+    pub label: Option<str> = .None,
+}
+
+priv fn archive_suffix(codec: sql.Compression) -> str {
+    match codec { .Plain => "tar", .Gzip => "tar.gz", .Zstd => "tar.zst" }
+}
+
+fn database_target(record: plan.AppliedAppPlan, service: Option<str>, command: str) -> DatabaseTarget fails { Failure } {
+    let .Ok(.Server { service: name, family, .. }) = sql.select(record.topology(), service) else {
+        fail .NotPorted { command: command.clone(), feature: "A unique supported database service" }
+    }
+    DatabaseTarget { service: name, family: match family {
+        .Mariadb => "mariadb", .Postgres => "postgres", .Mongodb => "mongodb",
+        .Mysql | .Mssql => fail .NotPorted { command: command.clone(), feature: "Physical recovery for this database family" },
+    } }
+}
+
+priv fn snapshot_error(message: str) -> Failure {
+    .Provider { operation: "db:snapshot", message: message.clone(),
+        remediation: "Check free space and permissions on Lando's snapshot directory and retry." }
+}
+
+priv fn snapshot_child(parent: str, child: str) -> str
+    needs { std.sys.Fs, state.StateHost } fails { Failure } {
+    if child.is_empty() || child is "." | ".." || child.contains("/") || child.contains("\\") {
+        fail snapshot_error("The database snapshot path is invalid.")
+    }
+    let path = std.path.join(parent, child)
+    if (try std.sys.Fs.lstat(path)) is .Err(error) && error.kind == .NotFound {
+        state.ensure_owned_dir(path, 0o700) catch { _ => fail snapshot_error("Could not create the database snapshot directory.") }
+    }
+    if (std.sys.Fs.resolve(path) ?? "") != path {
+        fail snapshot_error("The database snapshot directory is linked outside its catalog path.")
+    }
+    state.own_dir(path) catch { _ => fail snapshot_error("The database snapshot directory is not safely owned.") }
+    path
+}
+
+priv fn write_physical_archive(path: str, volume: provider_runtime.DatabaseVolume, codec: sql.Compression) -> (str, u64)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Process, fetch.Native }
+    fails { Failure } {
+    let digest = fetch.sha256_start() ?? fail snapshot_error("Could not initialize archive integrity verification.")
+    defer fetch.sha256_close(move digest)
+    let size = 0u64
+    let tar_size = 0u64
+    let problem: Option<Failure> = .None
+    let destination = sql.inspect_export(path) ?? fail snapshot_error("Could not prepare the recovery archive path.")
+    if destination.overwrites() { fail snapshot_error("The recovery archive identity already exists.") }
+    let written = sql.publish_export(destination, false, { fd =>
+        match try provider_runtime.stream_database_archive(volume, { bytes =>
+            tar_size += bytes.len
+            let stored = match codec {
+                .Plain => write_archive_chunk(fd, mut digest, bytes),
+                .Gzip => write_archive_chunk(fd, mut digest, std.compress.gzip.compress_level(bytes, 6)),
+                .Zstd => write_archive_chunk(fd, mut digest, std.compress.zstd.compress(bytes)),
+            }
+            size += stored ?? return false
+            true
+        }) {
+            .Ok(_) => if tar_size >= 1024 && tar_size % 512 == 0 { .Some(size) } else { .None },
+            .Err(error) => { problem = .Some(provider_failure(error, "db:snapshot")); .None },
+        }
+    }) ?? fail problem ?? snapshot_error("Could not publish a complete recovery archive.")
+    let sha = fetch.sha256_finish(mut digest) ?? fail snapshot_error("Could not finish archive integrity verification.")
+    (sha, written)
+}
+
+priv fn write_archive_chunk(fd: std.os.Fd, mut hash: fetch.Sha256, bytes: [u8]) -> Option<u64>
+    needs { std.sys.Fs, fetch.Native } {
+    if (try std.sys.Fs.write_all(fd, bytes)).is_err() || (try fetch.sha256_update(mut hash, bytes)).is_err() { return .None }
+    .Some(bytes.len)
+}
+
+fn capture_database_snapshot(session: AppSession, record: plan.AppliedAppPlan, target: DatabaseTarget,
+    volume: provider_runtime.DatabaseVolume, reason: str, version: Option<str>, asked: DbSnapshotRequest) -> DatabaseSnapshot
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
+        std.sys.Process, std.sys.Clock, state.StateHost, fetch.Native } fails { Failure } {
+    let identity = record.identity ?? fail snapshot_error("The applied plan has no snapshot owner identity.")
+    let store = volume.store()
+    let lock_subject: Vec<str> = ["snapshot-capture", identity.owner_key.clone(), store.name.clone()]
+    let key = state.sha256_hex(std.bytes.of_str(std.json.encode(lock_subject)))
+    let lock = state.join_for(session.paths.host, [session.paths.roots.user_data_root.clone(), "operation-locks", "$key.lck"])
+    let owner = state.LockOwner { token: "snapshot-${std.sys.Process.pid()}", resource: "snapshots of ${store.name}" }
+    let handle = state.lock_acquire_simple(.Sentinel { path: lock }, owner, state.LockOptions { wait: .Operation }) catch {
+        error => fail lock_failure(error),
+    }
+    defer handle.release()
+    state.ensure_owned_dir(session.paths.snapshots_dir, 0o700) catch { _ => fail snapshot_error("Could not open the snapshot catalog.") }
+    let root = std.sys.Fs.resolve(session.paths.snapshots_dir) ?? fail snapshot_error("Could not resolve the snapshot catalog.")
+    let by_owner = snapshot_child(root, identity.owner_key)?
+    let dir = snapshot_child(by_owner, store.name)?
+    let owned = state.own_dir(dir) catch { _ => fail snapshot_error("Could not open the snapshot catalog directory.") }
+    let id = (std.Uuid.v4() ?? fail snapshot_error("Could not allocate a snapshot identity.")).text()
+    let generation = volume.generation()
+    let format = archive_suffix(asked.compression)
+    let (digest, size) = write_physical_archive(std.path.join(dir, "$id.$format"), volume, asked.compression)?
+    let point = DatabaseSnapshot {
+        owner: SnapshotOwner { appRoot: identity.app_root.clone(), ownerKey: identity.owner_key.clone() },
+        id: id.clone(),
+        store: SnapshotStore { app: provider_runtime.data_id(record.topology()), store: store.name.clone(), scope: "service" },
+        digest, sizeBytes: size, createdAt: snapshot_time(), format, label: asked.label.clone(),
+        metadata: DatabaseSnapshotMetadata { service: target.service.clone(), family: target.family.clone(),
+            volumeInstanceId: generation.clone(), imageIdentity: volume.image_identity.clone(), recoveryReason: reason.clone(),
+            version: version.clone() },
+        sourceVolumeGeneration: generation,
+    }
+    let sidecar = SnapshotSidecar { version: 7, writtenBy: session.version.clone(), data: point.clone() }
+    let wire = state.parse_json(std.json.encode(sidecar)) ?? fail snapshot_error("Could not encode the snapshot sidecar.")
+    if point.label.is_none() { wire = wire.remove_path(["data", "label"]) }
+    if point.metadata.version.is_none() { wire = wire.remove_path(["data", "metadata", "version"]) }
+    state.publish_file(owned, "$id.json", std.bytes.of_str(state.encode_json(wire)), .Some(0o600)) catch {
+        _ => fail snapshot_error("Could not commit the recovery archive's snapshot sidecar."),
+    }
+    point
+}
+
+priv fn snapshot_time() -> str needs { std.sys.Clock } {
+    let ms = std.sys.Clock.wall().ns / 1_000_000
+    let remainder = (ms % 1000 + 1000) % 1000
+    let whole = std.time.format_rfc3339(std.time.Timestamp { ns: (ms - remainder) * 1_000_000 })
+    let fraction = "${1000 + remainder}"
+    "${whole[..19]}.${fraction[1..]}Z"
+}
+
+@derive(std.Json)
+pub struct DbSnapshotResult { pub service: str, pub family: str, pub snapshotId: str }
+
+@derive(std.Json)
+pub struct DbSnapshotsResult { pub service: str, pub family: str, pub snapshots: Vec<DatabaseSnapshot> }
+
+pub fn db_snapshots(request: Request, service: Option<str>) -> DbSnapshotsResult
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let session = open_session(request, "db:snapshots", false)?
+    let record = session.record()
+    let target = database_target(record, service, "db:snapshots")?
+    let snapshots: Vec<DatabaseSnapshot> = []
+    let identity = record.identity ?? fail snapshot_error("The app plan has no snapshot owner identity.")
+    if identity.owner_key.len() != 64 || !(std.bytes.of_str(identity.owner_key).all { byte =>
+        (byte >= 48 && byte <= 57) || (byte >= 97 && byte <= 102)
+    }) { fail snapshot_error("The app plan's snapshot owner key is invalid.") }
+    let root = std.sys.Fs.resolve(session.paths.snapshots_dir) ?? session.paths.snapshots_dir.clone()
+    let owner_dir = std.path.join(root, identity.owner_key)
+    for catalog in snapshot_entries(owner_dir)? {
+        if catalog.kind != .Dir { continue }
+        let dir = std.path.join(owner_dir, catalog.name)
+        for entry in snapshot_entries(dir)? {
+            if entry.kind != .File || !entry.name.ends_with(".json") { continue }
+            let file = std.path.join(dir, entry.name)
+            let bytes = std.sys.Fs.read_regular_bounded_nofollow(file, 65536) ?? continue
+            let raw = std.bytes.to_str(bytes.view_of()) ?? continue
+            let sidecar = std.json.decode<SnapshotSidecar>(raw) ?? continue
+            let point = sidecar.data
+            if sidecar.version != 7 || point.owner.ownerKey != identity.owner_key || point.owner.appRoot != identity.app_root ||
+                point.metadata.service != target.service || point.metadata.family != target.family ||
+                point.store.store != catalog.name || point.store.scope != "service" || entry.name != "${point.id}.json" { continue }
+            let suffix = match point.format { "tar" => "tar", "tar.gz" => "tar.gz", "tar.zst" => "tar.zst", _ => continue }
+            let archive = std.sys.Fs.lstat(std.path.join(dir, "${point.id}.$suffix")) ?? continue
+            if archive.kind == .File && archive.len == point.sizeBytes { snapshots.push(point.clone()) }
+        }
+    }
+    snapshots.sort_by { a, b =>
+        if a.createdAt == b.createdAt { std.text.cmp(a.id, b.id) } else { std.text.cmp(a.createdAt, b.createdAt) }
+    }
+    DbSnapshotsResult { service: target.service, family: target.family, snapshots }
+}
+
+priv fn snapshot_entries(path: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { Failure } {
+    match try std.sys.Fs.lstat(path) {
+        .Err(error) => if error.kind == .NotFound { return [] } else { fail snapshot_error("Could not inspect the database snapshot catalog.") },
+        .Ok(info) => if info.kind != .Dir || (std.sys.Fs.resolve(path) ?? "") != path {
+            fail snapshot_error("The database snapshot catalog directory is linked or unsafe.")
+        },
+    }
+    std.sys.Fs.list(path) ?? fail snapshot_error("Could not read the database snapshot catalog.")
+}
+
+pub fn db_snapshot(request: Request, asked: DbSnapshotRequest) -> DbSnapshotResult
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Env,
+        std.sys.Process, std.sys.Clock, state.StateHost, fetch.Native } fails { Failure } {
+    let command = "db:snapshot"
+    let session = open_session(request, command, false)?
+    let id: Option<str> = .None
+    let chosen: Option<DatabaseTarget> = .None
+    let captured: Result<(), Failure> = .Err(.Cancelled)
+    session.mutate { locked =>
+        captured = try {
+            let record = applied_at(command, session.paths, session.desired)? ?? fail .Provider {
+                message: "This app has no applied database plan.", operation: command.clone(), remediation: "Run `lando start` first.",
+            }
+            let target = database_target(record, asked.service, command)?
+            let engine = session.engine(.None)?
+            let capture: Option<Failure> = .None
+            let observation: Option<Failure> = .None
+            provider_runtime.with_quiet_database(engine, locked, record, target.service, session.cancel, { owned, running =>
+                let observed = try {
+                    if !running { fail .ServiceNotRunning { service: target.service.clone(), state: .None, exit_code: .None } }
+                    let spec = database_client(record, target.service, .Version, command)?
+                    database_query(engine, owned, session.cancel, spec, command)?
+                }
+                match observed {
+                    .Ok(value) => if value.is_empty() {
+                        .Err(provider_runtime.Failure.Refused { message: "The database returned no version." })
+                    } else { .Ok(value) },
+                    .Err(error) => {
+                        observation = .Some(error)
+                        .Err(provider_runtime.Failure.Refused { message: "Could not verify the database version." })
+                    },
+                }
+            }, { volume, version =>
+                match try capture_database_snapshot(session, record, target, volume, "manual", .Some(version.clone()), asked) {
+                    .Ok(point) => { id = .Some(point.id.clone()); chosen = .Some(target.clone()); .Ok(()) },
+                    .Err(error) => {
+                        capture = .Some(error)
+                        .Err(provider_runtime.Failure.Refused { message: "Could not commit the recovery point." })
+                    },
+                }
+            }) catch { error => fail observation ?? capture ?? provider_failure(error, command) }
+        }
+    }?
+    captured?
+    let target = chosen ?? fail snapshot_error("The recovery point did not identify its service.")
+    DbSnapshotResult { service: target.service, family: target.family,
+        snapshotId: id ?? fail snapshot_error("The recovery point did not commit.") }
+}

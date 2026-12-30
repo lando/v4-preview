@@ -18,6 +18,7 @@ struct RetainedStore {
     contract: Option<plan.ServiceDataVersion>,
     lock_key: str,
     nested_targets: Vec<str>,
+    applied_mount: bool,
 }
 
 pub struct RetainedActivation {
@@ -52,12 +53,13 @@ fn retained_stores(activation: RetainedActivation, socket: str) -> Vec<RetainedS
                 message: "The database volume for $name is not in the app plan.",
             }
             if contract.is_none() && store.kind == .Some(.Cache) { continue }
-            if activation.applied is .Some(applied) && applied.services.lookup(name) is .Some(old) &&
+            let applied_mount = activation.applied is .Some(applied) && applied.services.lookup(name) is .Some(old) &&
                 applied.stores.any({ entry => entry.name == store.name && entry.scope == store.scope }) &&
                 old.mounts.any({ previous_mount => previous_mount is .Volume(previous) && previous.store == value.store &&
-                    previous.target == value.target && previous.subpath == value.subpath }) { continue }
-            if value.subpath.is_some() { fail unproved_mount(name) }
+                    previous.target == value.target && previous.subpath == value.subpath })
+            if value.subpath.is_some() && !applied_mount { fail unproved_mount(name) }
             if store.scope == .Global || (contract.is_some() && store.kind != .Some(.Data)) {
+                if applied_mount { continue }
                 fail Failure.Refused { message: "The database volume for $name is not app data." }
             }
             let key = volume_coordination_key(socket, store.name)
@@ -66,7 +68,8 @@ fn retained_stores(activation: RetainedActivation, socket: str) -> Vec<RetainedS
                 let path = mount_target(other)
                 if path.starts_with("${value.target}/") { nested_targets.push(path) }
             }
-            stores.push(RetainedStore { service: name.clone(), store: store.clone(), contract: contract.clone(), lock_key: key, nested_targets })
+            stores.push(RetainedStore { service: name.clone(), store: store.clone(), contract: contract.clone(),
+                lock_key: key, nested_targets, applied_mount })
         }
     }
     stores
@@ -159,14 +162,13 @@ fn awake_on_volume(check: RetainedCheck, volume: OwnedVolume) -> bool
 
 priv fn probe_retained_volume(check: RetainedCheck, topology: plan.AppPlanBase, target: RetainedStore)
     -> RetainedDataEvidence needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
-    let publication = state.join_for(.Linux, [
-        check.paths.roots.user_data_root.clone(), "volume-publication", "${sha256_hex(target.lock_key)}.json",
-    ])
+    let publication = volume_publication_path(check.paths, target.lock_key)
     // Native admission does not settle a reference transaction. Refuse even a corrupt record.
     match try std.sys.Fs.lstat(publication) {
         .Ok(_) => return .Unknown("an interrupted restore, import, or upgrade has not been settled"),
         .Err(error) => if !(error.kind is .NotFound) { return .Unknown("its volume publication state could not be read") },
     }
+    if target.applied_mount { return .Empty }
     let volume = locate_retained_volume(check, topology, target.store)? ?? return .Empty
     if awake_on_volume(check, volume)? { return .Unknown("the database volume is in use") }
     let files: Vec<str> = if target.contract is .Some(contract) {
