@@ -1,25 +1,29 @@
 namespace lando
 
+// The reference's DownloadFetchError, which its command errors carry as their cause.
+fn download_cause(download: setup.BundleDownload) -> Option<std.json.Value> {
+    let observed = setup.observe_download_failure(download.reason)
+    let cause = std.json.Writer.new()
+    cause.begin_object()
+    cause.field_str("urlOrigin", download.origin)
+    cause.field_opt("transportCode", observed.code)
+    if download.reason is .Status(status) { cause.field("status", status) }
+    cause.field_opt("trustCause", observed.trust)
+    cause.field("attempts", download.retries.len() + 1)
+    cause.field_str("reason", observed.reason)
+    cause.field_str("_tag", "DownloadFetchError")
+    cause.field_str("message", download.message())
+    cause.field_str("remediation", download.remediation())
+    cause.end_object()
+    (try std.json.decode<std.json.Value>(cause.finish())).ok()
+}
+
 fn setup_bundle_failure(inv: Invocation, paths: state.Paths, download: setup.BundleDownload,
     warnings: Vec<ui.CommandWarning>, smoke: bool) -> support.Response needs { std.sys.Fs } {
-    let observed = setup.observe_download_failure(download.reason)
-    let attempts = download.retries.len() + 1
     let message = download.message()
-    let remedy = download.remediation()
-    let remediation = "$remedy Then run `lando setup` to finish installing the Lando runtime."
+    let remediation = "${download.remediation()} Then run `lando setup` to finish installing the Lando runtime."
+    let value = download_cause(download) ?? return unsupported(inv)
     if inv.format != "text" {
-        let cause = std.json.Writer.new()
-        cause.begin_object()
-        cause.field_str("urlOrigin", download.origin)
-        cause.field_opt("transportCode", observed.code)
-        if download.reason is .Status(status) { cause.field("status", status) }
-        cause.field("attempts", attempts)
-        cause.field_str("reason", observed.reason)
-        cause.field_str("_tag", "DownloadFetchError")
-        cause.field_str("message", message)
-        cause.field_str("remediation", remedy)
-        cause.end_object()
-        let value = std.json.decode<std.json.Value>(cause.finish()) ?? return unsupported(inv)
         let doc = ui.Envelope { command: "meta:setup", warnings: warnings.clone(), outcome: .Failure(ui.CommandFailure {
             error: ui.TaggedError { tag: "ProviderUnavailableError", message, remediation,
                 extra: [("providerId", .Str("lando")), ("operation", .Str("setup")), ("cause", value)] },
@@ -28,14 +32,8 @@ fn setup_bundle_failure(inv: Invocation, paths: state.Paths, download: setup.Bun
         return support.Response { text, status: 1 }
     }
     let progress = setup_bundle_progress(download, message, remediation, smoke)
-    let extra: Vec<ui.Detail> = [
-        ui.Detail { key: "cause", value: "DownloadFetchError" },
-        ui.Detail { key: "urlOrigin", value: download.origin.clone() },
-        ui.Detail { key: "transportCode", value: observed.code ?? "" },
-        ui.Detail { key: "attempts", value: "$attempts" },
-        ui.Detail { key: "reason", value: observed.reason },
-        ui.Detail { key: "operation", value: "setup" },
-    ]
+    let extra = cause_details(value)
+    extra.push(ui.Detail { key: "operation", value: "setup" })
     let response = text_failure(inv, ui.Report { command_id: "meta:setup", provider_id: "lando",
         cache_dir: paths.roots.user_cache_root.clone(), logs_dir: paths.logs_dir.clone(),
         primary: ui.Failure { code: "ProviderUnavailableError", body: message, remediation, extra },

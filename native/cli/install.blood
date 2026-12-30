@@ -9,14 +9,32 @@ struct InstallResult {
     @std.Json(omit_empty) fromVersion: Option<str>
 }
 
+// One replacement at a time. The record's directory is created only here,
+// once a command is about to change the installation.
+fn replacement_lock(paths: state.Paths) -> state.LockHandle
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, state.StateHost } fails { ReplacementFailure } {
+    let file = paths.install_record_file
+    install_directory(std.path.parent(file) ?? fail .Permission, true, 0o755)?
+    match state.lock_acquire_simple(.Target { path: file.clone() },
+        state.LockOwner { token: "replace-${std.sys.Process.pid()}", resource: "Lando install record" },
+        state.LockOptions { wait: .Operation }) {
+        .Ok(lock) => lock,
+        .Err(_) => fail .Permission,
+    }
+}
+
 fn install_running(paths: state.Paths, input: CommandInput) -> InstallResult
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.os.Libc, fetch.Native, fetch.Downloader, state.StateHost }
-    fails { ReplacementFailure } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.os.Libc, fetch.Native, fetch.Downloader,
+        state.StateHost } fails { ReplacementFailure } {
+    let lock = replacement_lock(paths)?
+    defer lock.release()
     let target = install_target(paths, input.values("dir").get_cloned(0), true)?
     let current = release_version(version()) ?? fail .InvalidRelease
     if target.live is .Some(old) {
         let installed = release_version(old.build.version) ?? fail .Record(.Schema)
-        if installed.order(current) is .Greater && input.values("allow-downgrade") != ["true"] { fail .Downgrade }
+        if installed.order(current) is .Greater && input.values("allow-downgrade") != ["true"] {
+            fail .Downgrade { current: old.build.version.clone(), offered: version(), channel: false }
+        }
     }
     let build = replace_build(target, .Running)?
     let changed = if target.live is .Some(old) { old.build.sha256 != build.sha256 } else { true }
@@ -47,7 +65,7 @@ priv fn executable_error(paths: state.Paths, inv: Invocation, error: Replacement
         .Unverified(channel) => maintenance_error(inv, ui.TaggedError {
             tag: "NativeUnsupportedError",
             message: "Native core update for channel $channel requires signed release manifests (#4388) and offline Sigstore verification.",
-            remediation: "Install a verified release manually. The executable was not changed.",
+            remediation: "Install a verified release manually, or run `lando update --only=plugins` to update plugins alone. The executable was not changed.",
             extra: [("channel", .Str(channel.clone())), ("manifestUrl", .Str("https://update.lando.dev/v4/$channel.json")),
                 ("signatureUrl", .Str("https://update.lando.dev/v4/$channel.json.sigstore.json"))],
         }),
@@ -63,10 +81,16 @@ priv fn executable_error(paths: state.Paths, inv: Invocation, error: Replacement
             "Try installing a known-good Lando release."),
         .Restore => maintenance_failure(inv, "UpdateLaunchProbeError", "The installation changed or could not be restored.",
             "Inspect the executable and its .lando-install backups before retrying."),
-        .Downgrade => maintenance_failure(inv, "UpdateDowngradeError", "Refusing to replace a newer Lando release.",
-            "Use a newer release or explicitly pass --allow-downgrade to meta:install."),
-        .Minimum => maintenance_failure(inv, "UpdateMinimumVersionError", "This Lando is too old to update itself.",
-            "Install a current Lando release manually."),
+        .Downgrade { current, offered, channel } => maintenance_error(inv, ui.TaggedError { tag: "UpdateDowngradeError",
+            message: if channel { "Update manifest latest version ($offered) is older than this Lando binary ($current). Refusing to downgrade automatically." }
+                else { "Refusing to install Lando $offered over $current." },
+            remediation: if channel { "The signed update manifest points to $offered, which is older than this binary. Use an explicit installer or GitHub Releases if you need to downgrade manually." }
+                else { "Use a newer installer, or pass --allow-downgrade if you intend to replace the newer build." },
+            extra: [("currentVersion", .Str(current.clone())), ("manifestVersion", .Str(offered.clone()))] }),
+        .Minimum { current, minimum } => maintenance_error(inv, ui.TaggedError { tag: "UpdateMinimumVersionError",
+            message: "This Lando binary ($current) is older than the update protocol minimum ($minimum). Manual update is required.",
+            remediation: "Install a current Lando v4 binary with the official installer, or download v$minimum or newer from GitHub Releases, then rerun lando update.",
+            extra: [("currentVersion", .Str(current.clone())), ("minimumVersion", .Str(minimum.clone()))] }),
         .InvalidRelease => maintenance_failure(inv, "UpdateManifestError", "Invalid release version, platform or channel.",
             "Choose a channel with a release for this platform."),
         .Replay { channel, cached, manifest } => maintenance_error(inv, ui.TaggedError {
@@ -76,6 +100,7 @@ priv fn executable_error(paths: state.Paths, inv: Invocation, error: Replacement
             extra: [("channel", .Str(channel.clone())), ("cachedVersion", .Str(cached.clone())), ("manifestVersion", .Str(manifest.clone()))],
         }),
         .Freshness(problem) => maintenance_error(inv, freshness_error(problem)),
+        .Network { url, download } => update_network_error(inv, url, download),
         .Download(cause) => maintenance_failure(inv, fetch.download_tag(cause), "Cannot download the verified Lando release.",
             fetch.remediation(cause)),
     }
@@ -86,24 +111,6 @@ fn executable_command(paths: state.Paths, input: CommandInput, inv: Invocation) 
         state.StateHost, ReleaseChannel } {
     let id = canonical(inv.command)
     if !(std.os.target() is .Linux) { return not_implemented(id, inv) }
-    let preview = input.values("dry-run") == ["true"] || input.values("check") == ["true"]
-    if preview && input.values("rollback") != ["true"] {
-        return update_result(paths, inv, try update_core(paths, input))
-    }
-    let file = paths.install_record_file
-    let parent = std.path.parent(file) ?? return executable_error(paths, inv, .Permission)
-    if (try install_directory(parent, false, 0o700)) is .Err(error) { return executable_error(paths, inv, error) }
-    let .Ok(guard) = state.acquire_in_use(paths, if preview { .Shared } else { .Exclusive }) else {
-        return maintenance_failure(inv, "LandoInUseError", "Cannot lock this installation.", "Wait for other Lando commands to finish and retry.")
-    }
-    defer guard.release()
-    if preview { return update_result(paths, inv, try update_core(paths, input)) }
-    if id == "meta:update" && (try install_stat(file)) is .Ok(.None) { return executable_error(paths, inv, .Ownership(.Missing)) }
-    if (try install_directory(parent, true, 0o700)) is .Err(error) { return executable_error(paths, inv, error) }
-    let .Ok(lock) = state.lock_acquire_simple(.Target { path: file.clone() },
-        state.LockOwner { token: "replace-${std.sys.Process.pid()}", resource: "Lando install record" },
-        state.LockOptions { wait: .Operation }) else { return executable_error(paths, inv, .Permission) }
-    defer lock.release()
     if id == "meta:update" { return update_result(paths, inv, try update_core(paths, input)) }
     match try install_running(paths, input) {
         .Err(error) => executable_error(paths, inv, error),
@@ -119,6 +126,24 @@ fn executable_command(paths: state.Paths, input: CommandInput, inv: Invocation) 
             completed(id, std.json.encode(result), text, [], inv)
         },
     }
+}
+
+// UpdateNetworkError: the reference's fetch failure, the URL it gave up on, and in text its retry notices.
+priv fn update_network_error(inv: Invocation, url: str, download: setup.BundleDownload) -> support.Response
+    needs { std.sys.Env, std.sys.Fs } {
+    let cause = download_cause(download) ?? return unsupported(inv)
+    let response = maintenance_error(inv, ui.TaggedError { tag: "UpdateNetworkError", message: download.message(),
+        remediation: "${download.remediation()} Then run `lando update` again.",
+        extra: [("url", .Str(url.clone())), ("cause", cause)] })
+    if inv.format != "text" { return response }
+    let notices = Vec.new<str>()
+    for error in download.retries {
+        let observed = setup.observe_download_failure(error)
+        notices.push(ui.plain_message(.Info {
+            body: "Retrying ${download.filename} from ${download.origin} (attempt ${notices.len() + 2} of 3): ${observed.description}." }))
+    }
+    response.notice = std.text.join(notices, "\n")
+    response
 }
 
 priv fn update_result(paths: state.Paths, inv: Invocation, result: Result<CoreUpdate, ReplacementFailure>) -> support.Response

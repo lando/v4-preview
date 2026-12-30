@@ -79,7 +79,6 @@ pub fn load_spec(id: str) -> Option<CommandSpec> {
     match try std.json.decode<CommandSpec>(data) {
         .Ok(spec) => {
             if id == "meta:update" {
-                spec.flags.push(FlagSpec { name: "check", kind: "boolean", description: "Check for an update without installing it." })
                 spec.result_keys = ["fromVersion", "toVersion", "coreFailure", "updatedCore", "updatedPlugins",
                     "pluginResults", "hasFailures", "coreBlocked", "coreUpdateAvailable"]
             }

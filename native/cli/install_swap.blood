@@ -76,7 +76,7 @@ priv fn publish_record(target: InstallTarget, build: InstalledBuild) -> std.sys.
     } }
     let .Ok(dir) = state.own_dir(std.path.parent(target.record_file) ?? fail .Permission) else { fail .Permission }
     if !record_unchanged(target) { fail .Permission }
-    if state.publish_file(dir, "record.json", std.bytes.of_str("${std.json.encode(record)}\n"), .Some(0o600)) is .Err(_) {
+    if state.publish_file(dir, "record.json", record_bytes(record), .Some(0o600)) is .Err(_) {
         fail .Permission
     }
     std.sys.Fs.lstat(target.record_file) ?? fail .Permission
@@ -90,7 +90,7 @@ priv fn restore_record(target: InstallTarget, written: std.sys.Stat)
     if target.record is .Some(old) {
         let .Ok(dir) = state.own_dir(parent) else { fail .Restore }
         let record = InstallRecord { version: 1, data: old.data.clone() }
-        if state.publish_file(dir, "record.json", std.bytes.of_str("${std.json.encode(record)}\n"), .Some(0o600)) is .Err(_) {
+        if state.publish_file(dir, "record.json", record_bytes(record), .Some(0o600)) is .Err(_) {
             fail .Restore
         }
     } else {
@@ -154,7 +154,11 @@ fn replace_build(target: InstallTarget, source: BuildCandidate) -> InstalledBuil
     defer { let _ = try std.sys.Fs.remove(stage) }
     let staged = std.sys.Fs.lstat(stage) ?? fail .Permission
     probe_build(stage, build)?
-    let backup = if target.live is .Some(old) { std.path.join(target.workspace, "${old.build.sha256}-$nonce") } else { "" }
+    // Named by its digest alone, like the reference, unless something already has that name.
+    let backup = if target.live is .Some(old) {
+        let plain = std.path.join(target.workspace, old.build.sha256)
+        if (install_stat(plain) ?? fail .Permission).is_none() { plain } else { "$plain-$nonce" }
+    } else { "" }
     // Both digests are durable before rename, so a killed writer leaves
     // ownership evidence whichever inode is live on the next invocation.
     let written = publish_record(target, build)?
@@ -175,6 +179,7 @@ fn replace_build(target: InstallTarget, source: BuildCandidate) -> InstalledBuil
         for item in old.data.executable.builds {
             if target.live is .Some(live) && live.build.sha256 != item.sha256 { stale.push(item.clone()) }
         }
+        // The replacement is live. An old build that can't be removed only costs disk space.
         if !stale.is_empty() { let _ = try prune_workspace(target.workspace, stale) }
     }
     build

@@ -2,8 +2,11 @@ namespace lando
 
 enum ReplacementFailure {
     Ownership(OwnershipFailure), Record(InstallProblem), Permission, Protected(str), UnsafePath(str),
-    NoPrevious(str), Probe, Restore, Downgrade, Minimum,
+    NoPrevious(str), Probe, Restore,
+    Downgrade { current: str, offered: str, channel: bool }
+    Minimum { current: str, minimum: str }
     Unverified(str), Download(fetch.Failure), InvalidRelease, LegacyPlugins,
+    Network { url: str, download: setup.BundleDownload }
     Replay { channel: str, cached: str, manifest: str }
     Freshness(state.StoreError)
 }
@@ -33,9 +36,8 @@ priv fn require_native_plugins(paths: state.Paths) needs { std.sys.Fs } fails { 
 // Check the deepest existing prefix before mkdir: resolving afterwards
 // would already have created directories through an untrusted symlink.
 fn install_directory(path: str, create: bool, mode: u32)
-    needs { std.sys.Fs, std.sys.Process, std.os.Libc, state.StateHost } fails { ReplacementFailure } {
-    if !std.path.is_abs(path) || std.path.normalize(path) != path || path == "/" ||
-        path.contains("\0") || path.contains("\n") || path.contains("\r") || path.contains(":") { fail .Permission }
+    needs { std.sys.Fs, std.os.Libc, state.StateHost } fails { ReplacementFailure } {
+    if !std.path.is_abs(path) || std.path.normalize(path) != path || path == "/" || path.contains("\0") { fail .Permission }
     let parent = path.clone()
     while (install_stat(parent) ?? fail .Permission).is_none() {
         parent = std.path.parent(parent) ?? fail .Permission
@@ -50,7 +52,7 @@ fn install_directory(path: str, create: bool, mode: u32)
 }
 
 fn install_workspace(dir: str, create: bool)
-    needs { std.sys.Fs, std.sys.Process, std.os.Libc, state.StateHost } fails { ReplacementFailure } {
+    needs { std.sys.Fs, std.os.Libc, state.StateHost } fails { ReplacementFailure } {
     install_directory(dir, create, 0o700)?
     if (install_stat(dir) ?? fail .Permission) is .Some(info) && info.mode & 0o7777 != 0o700 { fail .Permission }
 }

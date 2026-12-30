@@ -11,6 +11,7 @@ pub struct BundleDownload {
 pub struct DownloadObservation {
     pub reason: str,
     pub code: Option<str> = .None,
+    pub trust: Option<str> = .None,
     pub description: str,
 }
 
@@ -24,9 +25,10 @@ pub fn observe_download_failure(error: fetch.Failure) -> DownloadObservation {
         .Timeout => DownloadObservation { reason: "timeout", description: "the download timed out" },
         .Status(code) => DownloadObservation { reason: "http-status", description: "the origin returned HTTP $code" },
         .TlsHandshake => DownloadObservation { reason: "tls-handshake", description: "TLS negotiation failed" },
-        .MissingCustomCa | .CertificateInvalid => DownloadObservation { reason: "trust", description: "TLS trust verification failed" },
-        .ProxyAuthentication => DownloadObservation { reason: "trust", description: "the proxy requires authentication" },
-        .ProxyTunnelRefused => DownloadObservation { reason: "trust", description: "the proxy refused the connection" },
+        .MissingCustomCa => DownloadObservation { reason: "trust", trust: .Some("missing-custom-ca"), description: "TLS trust verification failed" },
+        .CertificateInvalid => DownloadObservation { reason: "trust", trust: .Some("certificate-invalid"), description: "TLS trust verification failed" },
+        .ProxyAuthentication => DownloadObservation { reason: "trust", trust: .Some("proxy-authentication"), description: "the proxy requires authentication" },
+        .ProxyTunnelRefused => DownloadObservation { reason: "trust", trust: .Some("proxy-tunnel-refused"), description: "the proxy refused the connection" },
         .RedirectForbidden | .RedirectLoop | .Downgrade => DownloadObservation { reason: "redirect", description: "the redirect was refused" },
         _ => DownloadObservation { reason: "transport", description: "the transport failed" },
     }
@@ -47,6 +49,46 @@ pub fn BundleDownload.remediation(value: BundleDownload) -> str {
             "Couldn't reach ${value.origin} or the proxy; check DNS, VPN, and proxy settings (HTTPS_PROXY or outboundProxy).",
         .TlsHandshake =>
             "A proxy or firewall may be intercepting HTTPS; set HTTPS_PROXY or outboundProxy if your network requires a proxy.",
+        .MissingCustomCa => "Supply the issuer CA through tls.ca.certs or LANDO_TLS_CA_CERTS.",
+        .CertificateInvalid =>
+            "The server certificate failed verification (expired, not yet valid, wrong host, or revoked); adding a CA does not fix it. Check the host clock, whether a captive portal or proxy is rewriting TLS, or the server's certificate.",
+        .ProxyAuthentication =>
+            "Proxy answered 407. The outbound proxy requires authentication. Update outboundProxy or HTTP_PROXY/HTTPS_PROXY with valid credentials.",
+        .ProxyTunnelRefused =>
+            "The outbound proxy refused the connection. Check proxy credentials, or add the host to outboundProxy.noProxy / NO_PROXY.",
+        .Status(407) => "The proxy requires authentication; check HTTPS_PROXY or outboundProxy credentials.",
+        .Status(511) =>
+            "The network requires authentication (HTTP 511); sign in through your network's captive portal or check proxy settings.",
+        .Status(404) | .Status(410) =>
+            "The file isn't at that URL; check the source URL, update Lando, or report the missing file.",
+        .Status(401) | .Status(403) => "The origin refused the download; check proxy or registry credentials.",
+        .Status(status) => if fetch.transient(value.reason) { "The origin is having trouble; wait a moment." }
+            else { "Inspect HTTP status $status from ${value.origin}; fix the origin response or request." },
         _ => "Inspect the transport failure for ${value.origin} (DNS, TLS, proxy, or connectivity).",
     }
+}
+
+priv fn failed(reason: fetch.Failure, retries: Vec<fetch.Failure>) -> BundleDownload {
+    BundleDownload { filename: "artifact", origin: "https://update.lando.dev", reason, retries: retries.clone(), duration_ms: 0 }
+}
+
+test "a failed download names what happened and what fixes it, as the reference does" {
+    let gone = failed(.Status(404), [])
+    assert gone.message() == "Couldn't download artifact from https://update.lando.dev: the origin returned HTTP 404."
+    assert gone.remediation() == "The file isn't at that URL; check the source URL, update Lando, or report the missing file."
+    let busy = failed(.Status(503), [.Status(503), .Status(503)])
+    assert busy.message().ends_with("the origin returned HTTP 503. Gave up after 3 attempts.")
+    assert busy.remediation() == "The origin is having trouble; wait a moment."
+    assert failed(.Status(501), []).remediation() ==
+        "Inspect HTTP status 501 from https://update.lando.dev; fix the origin response or request."
+    assert failed(.Status(403), []).remediation() == "The origin refused the download; check proxy or registry credentials."
+    assert failed(.Status(407), []).remediation().starts_with("The proxy requires authentication;")
+    assert failed(.Status(511), []).remediation().starts_with("The network requires authentication (HTTP 511);")
+    for pair in [(fetch.Failure.MissingCustomCa, "missing-custom-ca"), (fetch.Failure.CertificateInvalid, "certificate-invalid"),
+        (fetch.Failure.ProxyAuthentication, "proxy-authentication"), (fetch.Failure.ProxyTunnelRefused, "proxy-tunnel-refused")] {
+        let seen = observe_download_failure(pair.0)
+        assert seen.reason == "trust" && seen.trust == .Some(pair.1.clone()) && seen.code.is_none()
+    }
+    assert failed(.ProxyAuthentication, []).remediation().starts_with("Proxy answered 407. ")
+    assert observe_download_failure(.DnsTemporary).code == .Some("EAI_AGAIN")
 }
