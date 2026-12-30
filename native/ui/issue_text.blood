@@ -1,0 +1,88 @@
+namespace ui
+
+priv fn issue_path(value: std.json.Value) -> Option<str> {
+    let .List(parts) = value else { return .None }
+    let text = ""
+    for i in 0..parts.len() {
+        match parts[i] {
+            .Number(number) => text.push("[${number.text}]"),
+            .Str(key) => {
+                let plain = !key.is_empty()
+                for at in 0..key.len() {
+                    let c = key.byte(at)
+                    if !(std.text.is_ascii_alpha(c) || c == '_' || at > 0 && (std.text.is_ascii_digit(c) || c == '-')) {
+                        plain = false
+                        break
+                    }
+                }
+                if plain {
+                    if !text.is_empty() { text.push(".") }
+                    text.push(key)
+                } else { text.push("[${std.json.encode(key)}]") }
+            },
+            _ => return .None,
+        }
+    }
+    .Some(text)
+}
+
+priv fn issue_string(value: std.json.Value, key: str) -> Option<str> {
+    (value.get(key) ?? .Null).as_str()
+}
+
+priv fn issue_source_name(source: std.json.Value) -> Option<str> {
+    if issue_string(source, "file") is .Some(file) { return .Some(file) }
+    if issue_string(source, "layer") == .Some("env") {
+        issue_string(source, "variable")
+    } else { .None }
+}
+
+priv fn issue_line(value: std.json.Value) -> Option<str> {
+    let where = issue_path(value.get("path") ?? .Null) ?? return .None
+    let message = issue_string(value, "message") ?? return .None
+    let source = value.get("source") ?? .Null
+    let text = ""
+    if issue_source_name(source) is .Some(file) {
+        text.push(escape_diagnostic(file))
+        if value.get_view("line") is .Some(.Number(line)) {
+            text.push(":${line.text}")
+            if value.get_view("column") is .Some(.Number(column)) { text.push(":${column.text}") }
+        }
+        text.push(": ")
+    }
+    let indexed = issue_path(source.get("path") ?? .Null) ?? ""
+    let authored = issue_string(value, "displayPath") ?? indexed.clone()
+    let path = if !indexed.is_empty() && indexed == where { authored.clone() } else { where.clone() }
+    if !path.is_empty() { text.push("${escape_diagnostic(path)}: ") }
+    text.push(escape_diagnostic(message))
+    if issue_string(value, "suggestion") is .Some(hint) {
+        if !message.ends_with(".") && !message.ends_with("?") && !message.ends_with("!") && !message.ends_with(":") {
+            text.push(".")
+        }
+        text.push(" ${escape_diagnostic(hint)}")
+    }
+    if !indexed.is_empty() && indexed != where { text.push(" (authored ${escape_diagnostic(authored)})") }
+    if issue_string(source, "layer") == .Some("recipe") && issue_string(source, "recipe") is .Some(recipe) {
+        text.push(" (recipe ${escape_diagnostic(recipe)})")
+    }
+    if value.get_view("related") is .Some(.List(items)) {
+        for i in 0..items.len() {
+            let item = items[i]
+            let .Some(path) = issue_path(item.get("path") ?? .Null) else { continue }
+            text.push(" (related ${escape_diagnostic(path)}")
+            if issue_source_name(item.get("source") ?? .Null) is .Some(name) { text.push(" at ${escape_diagnostic(name)}") }
+            text.push(")")
+        }
+    }
+    .Some(text)
+}
+
+fn issue_block(details: StructuredDetails) -> Option<str> {
+    let rows = details.issues ?? return .None
+    let lines: Vec<str> = []
+    for row in rows {
+        if issue_line(row) is .Some(line) { lines.push(line) }
+    }
+    if lines.is_empty() { return .None }
+    .Some(std.text.join(lines, "\n"))
+}
