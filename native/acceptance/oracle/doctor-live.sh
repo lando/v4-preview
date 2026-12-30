@@ -177,7 +177,7 @@ second="$out/second-installation"
 mkdir -p "$second/app"
 mkdir -p "$second/conf"
 printf 'defaultProvider: docker\n' > "$second/conf/config.yml"
-printf 'name: %s\nservices:\n  web:\n    type: nginx\n    routes: []\n' "$app" > "$second/app/.lando.yml"
+printf 'name: %s\nservices:\n  web:\n    type: nginx\n    routes: []\n' "$app-peer" > "$second/app/.lando.yml"
 extra_env=("DOCKER_HOST=unix://$socket" "LANDO_USER_DATA_ROOT=$second/data"
     "LANDO_USER_CACHE_ROOT=$second/cache" "LANDO_USER_CONF_ROOT=$second/conf"
     "LANDO_SYSTEM_PLUGIN_ROOT=$second/plugins")
