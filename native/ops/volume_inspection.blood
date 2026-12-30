@@ -8,7 +8,7 @@ pub enum VolumeInspection {
 
 pub fn inspect_app_volumes(paths: state.Paths, cwd: str, version: str) -> VolumeInspection
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, engineapi.UnixConnector, state.StateHost } {
-    let .Ok(.Some(root)) = try landofile.discover(cwd) else { return .Unverified("No project Landofile could be read.") }
+    let .Ok(.Found(root)) = try find_project(cwd, paths) else { return .Unverified("No project Landofile could be read.") }
     let .Ok(record) = try provider_runtime.resolve_applied_plan(paths, root, .None, .Exact) else {
         return .Unverified("The applied plan could not be verified.")
     }
