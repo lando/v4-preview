@@ -395,9 +395,18 @@ fn failure_with_cleanup(id: str, error: ops.Failure, cleanup: Option<ops.Failure
     let issues: Option<Vec<std.json.Value>> = if error is .Landofile { validation, .. } && !validation.is_empty() {
         .Some(validation.map { issue => issue.validation_json() })
     } else { .None }
-    let wanted: Vec<trust.ApprovalItem> = match error { .HostApproval { refusal, .. } => refusal.items.clone(), _ => [] }
+    let (refused, declined): (Option<trust.HostApprovalRequired>, bool) = match error {
+        .HostApproval { refusal, declined } => (.Some(refusal.clone()), declined),
+        .Scratch { approval, declined, .. } => (approval.clone(), declined),
+        _ => (.None, false),
+    }
+    let wanted: Vec<trust.ApprovalItem> = match refused { .Some(refusal) => refusal.items.clone(), .None => [] }
     if is_machine(inv) {
-        if !wanted.is_empty() { fields.push(("items", approval_items(wanted))) }
+        if !wanted.is_empty() {
+            if error is .Scratch { .. } {
+                fields = fields.map { field => if field.0 == "cause" { ("cause", with_items(field.1, approval_items(wanted))) } else { field.clone() } }
+            } else { fields.push(("items", approval_items(wanted))) }
+        }
         let tagged = ui.TaggedError { tag: error.tag(), message, remediation: error.remediation(), issues, extra: fields }
         return machine_output(ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error: tagged,
             additional: if cleanup is .Some(problem) { [ui.Secondary { role: .Cleanup, error: ui.TaggedError {
@@ -420,6 +429,7 @@ fn failure_with_cleanup(id: str, error: ops.Failure, cleanup: Option<ops.Failure
             .Object { .. } => if field.0 == "cause" {
                 extra.push(ui.Detail { key: "cause", value: json_text(.Some(field.1.clone()), "_tag") })
                 extra.push(ui.Detail { key: "kind", value: json_text(.Some(field.1.clone()), "kind") })
+                if refused is .Some(refusal) { extra.push(ui.Detail { key: "appRoot", value: refusal.app_root.clone() }) }
             },
             .List(items) => {
                 let names = Vec.new<str>()
@@ -432,7 +442,7 @@ fn failure_with_cleanup(id: str, error: ops.Failure, cleanup: Option<ops.Failure
         }
     }
     extra = in_report_order(extra)
-    if error is .HostApproval { refusal, declined } && !declined {
+    if refused is .Some(refusal) && !declined {
         let blocks = wanted.map { item => human_item(item, refusal.app_root) }
         extra.push(ui.Detail { key: "items", value: "\n${std.text.join(blocks, "\n\n")}\n" })
     }
@@ -471,13 +481,24 @@ fn incomplete_notice(label: str, rerun: str, failure: ops.StartFailure) -> str {
     "$label did not complete. Resources were left in place. Running: ${listed(left.running)}; created/stopped: ${listed(left.stopped)}; unverified: ${listed(left.unverified)}. Inspect `lando info` and `lando logs`$next Run `lando stop` to shut down or `lando destroy --keep-data` to tear down the app without deleting named data volumes."
 }
 
+/// The cause of a failure with the listed items after the folder they are about.
+fn with_items(cause: std.json.Value, items: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = cause else { return cause.clone() }
+    let out = std.json.object()
+    for at in 0..keys.view_of().len() {
+        out.push(keys.view_of()[at].clone(), values.view_of()[at].clone())
+        if keys.view_of()[at] == "appRoot" { out.push("items", items.clone()) }
+    }
+    out.finish()
+}
+
 fn approval_items(items: Vec<trust.ApprovalItem>) -> std.json.Value {
     ui.redactor([]).value(json_value(state.encode_json(item_list(items)))) ?? std.json.Value.Str("[redacted]")
 }
 
 /// The reference's report names these first, in this order.
 fn in_report_order(details: Vec<ui.Detail>) -> Vec<ui.Detail> {
-    let first = ["providerId", "cause", "kind", "operation", "service", "flag", "exitCode", "storeId"].to_vec()
+    let first = ["providerId", "cause", "kind", "appRoot", "operation", "service", "flag", "exitCode", "storeId"].to_vec()
     let out = Vec.new<ui.Detail>()
     for key in first { for detail in details { if detail.key == key { out.push(detail.clone()) } } }
     for detail in details { if !first.contains(detail.key) { out.push(detail.clone()) } }
