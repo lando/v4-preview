@@ -1180,7 +1180,7 @@ fn image_inputs(topology: plan.AppPlanBase, names: Vec<str>, secrets: Option<tru
 pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan, selection: Vec<str>, token: CancelToken,
     move secrets: Option<trust.BuildSecretAccess>, route_urls: Map<str, RouteBindings> = Map.new<str, RouteBindings>())
     -> PreparedApply needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock,
-        std.sys.Env, std.sys.Process, state.StateHost, ImageProgress } fails { Failure } {
+        std.sys.Env, std.sys.Process, state.StateHost, events.Sink } fails { Failure } {
     let client = engine_client(engine, token)?
     let current = desired.desired().to_owned()
     let topology = desired.desired().topology()
@@ -1222,7 +1222,6 @@ pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.E
             },
         }
         images.insert(name.clone(), image)
-        ImageProgress.image(name, .Ready)
     }
     PreparedApply { engine: engine.clone(), plan: topology, record: plan.applied_record(current, identity), selection: selection.clone(), images,
         secrets: SecretEnvironment {} }

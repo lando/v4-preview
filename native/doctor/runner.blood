@@ -37,7 +37,7 @@ pub fn inspect(move version: str, options: DoctorOptions) -> Inspection needs {
     fetch.Native, ProviderChecks,
     std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.os.Libc, std.sys.Random,
     engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost,
-    provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto } {
+    events.Sink, helper_payload.HelperPayload, router.CertificateCrypto } {
     let started = std.sys.Clock.now()
     let host = state.current_host()
     let env = state.Env.from_process()

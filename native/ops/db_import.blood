@@ -84,7 +84,7 @@ priv fn import_client(record: plan.AppliedAppPlan, target: DatabaseTarget, actio
 }
 
 pub fn db_import(request: Request, asked: DbImportRequest, confirm: (str) -> Answer, leftover: (Failure) -> ()) -> DbImportResult
-    needs { provider_runtime.ImageProgress, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Env,
+    needs { events.Sink, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Env,
         std.sys.Process, std.sys.Clock, state.StateHost, fetch.Native } fails { Failure } {
     let session = open_session(request, DB_IMPORT, false)?
     let path = std.path.normalize(if std.path.is_abs(asked.file) { asked.file.clone() } else { std.path.join(request.cwd, asked.file) })
@@ -94,7 +94,7 @@ pub fn db_import(request: Request, asked: DbImportRequest, confirm: (str) -> Ans
 }
 
 priv fn import_locked(session: AppSession, locked: state.AppMutation, asked: DbImportRequest, path: str, confirm: (str) -> Answer,
-    leftover: (Failure) -> ()) -> DbImportResult needs { provider_runtime.ImageProgress, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
+    leftover: (Failure) -> ()) -> DbImportResult needs { events.Sink, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
         std.sys.Env, std.sys.Process, std.sys.Clock, state.StateHost, fetch.Native } fails { Failure } {
     let record = applied_at(DB_IMPORT, session.paths, session.desired)? ??
         fail .NoAppliedDatabasePlan { app: session.desired.name.clone() }

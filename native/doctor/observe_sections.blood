@@ -152,7 +152,7 @@ fn host_agent_socket(env: state.Env, config_tree: state.Json) -> (str, Option<st
 pub fn observe_subsystems(config_tree: state.Json, paths: state.Paths, host: state.Host, env: state.Env,
     options: DoctorOptions, version: str, mut repairs: Vec<Repair>) -> SectionResult needs { std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Net, std.sys.Dns,
     std.sys.Poll, engineapi.UnixConnector, std.sys.Clock, std.sys.Process, state.StateHost, std.sys.Random,
-    provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto } {
+    events.Sink, helper_payload.HelperPayload, router.CertificateCrypto } {
     let findings: Vec<Finding> = []
     let skipped = Vec.new<Skip>()
     let idle = setup.prove_managed_idle(paths)

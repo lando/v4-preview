@@ -1,7 +1,7 @@
 namespace lando
 
 fn imported_database(request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
-    needs { provider_runtime.ImageProgress, HostSignals, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
+    needs { events.Sink, HostSignals, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
         std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, state.StateHost, fetch.Native } {
     let id = "db:import"
     if input.positionals.len() != 1 { return not_ported(id, "Import without exactly one dump path", inv) }

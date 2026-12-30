@@ -40,14 +40,14 @@ pub fn reclaim_destroyed_app(engine: CheckedEngine, lock: state.AppMutation, tar
 
 /// Says so when something abandoned stays. It never fails the command.
 fn tidy_helpers(client: Client, paths: state.Paths, token: CancelToken)
-    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, ImageProgress } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, events.Sink } {
     let left = reclaim_helpers(client, paths, .None, token)
-    if !left.is_empty() { ImageProgress.note(abandoned_message(left)) }
+    if !left.is_empty() { events.info(abandoned_message(left)) }
 }
 
 /// The same for a command that only reads the database.
 pub fn tidy_abandoned_helpers(engine: CheckedEngine, paths: state.Paths, token: CancelToken)
-    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, ImageProgress } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process, events.Sink } {
     tidy_helpers(engine_client(engine, token) ?? return, paths, token)
 }
 

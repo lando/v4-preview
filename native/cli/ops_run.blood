@@ -31,15 +31,13 @@ fn not_ported(id: str, feature: str, inv: Invocation) -> support.Response needs 
     ops_failure(id, .NotPorted { command: id.clone(), feature: feature.clone() }, "", inv)
 }
 
-layer AppImageProgress: provider_runtime.ImageProgress needs { std.sys.Stdio } {
-    fn image(service: str, stage: provider_runtime.ImageStage) -> () {
-        match stage {
-            .Pulling => std.sys.Stdio.eprintln("Pulling image for $service"),
-            .Building => std.sys.Stdio.eprintln("Building image for $service"),
-            .Ready => {},
+/// Narrates a command's events on stderr, one line each.
+layer LineEvents: events.Sink needs { std.sys.Stdio } {
+    fn emit(event: events.Event) -> () {
+        if event.line() is .Some(text) {
+            for line in text.split("\n") { std.sys.Stdio.eprintln(ui.escape_diagnostic(line)) }
         }
     }
-    fn note(text: str) -> () { std.sys.Stdio.eprintln(ui.plain_message(.Info { body: ui.escape_diagnostic(text) })) }
 }
 
 /// Collects what a lifecycle command resolved from secret stores, so that nothing it prints can repeat it.
@@ -166,7 +164,7 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
     if activating || id is "app:stop" | "app:destroy" {
         let failure: Option<str> = .None
         let hidden = std.sync.Shared.new_mutex(Vec.new<str>())
-        let answered = provide { AppImageProgress, HiddenSecrets(hidden) } {
+        let answered = provide { LineEvents, HiddenSecrets(hidden) } {
             run_lifecycle(id, request, input, inv) catch {
                 ops.StartFailure { error, left } => {
                     failure = .Some(error.tag())
@@ -203,9 +201,9 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
             completed(id, std.json.encode(result), info_text(result), [], inv)
         },
         "app:exec" => executed(id, request, input, inv),
-        "db:export" => provide { AppImageProgress } { exported_database(request, input, inv) },
-        "db:import" => provide { AppImageProgress } { imported_database(request, input, inv) },
-        "db:snapshot" => provide { AppImageProgress } { snapshot_database(request, input, inv) },
+        "db:export" => provide { LineEvents } { exported_database(request, input, inv) },
+        "db:import" => provide { LineEvents } { imported_database(request, input, inv) },
+        "db:snapshot" => provide { LineEvents } { snapshot_database(request, input, inv) },
         "db:snapshots" => listed_database_snapshots(request, input, inv),
         _ => match try ops.list(request, ops.ListFilter {
             path: first_value(input, "path") ?? "", statuses: input.values("status"),
