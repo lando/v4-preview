@@ -84,6 +84,26 @@ def notify(cli: Shell) -> None:
     assert event["payload"]["urgency"] == "failure"
     assert "HostApprovalRequiredError" in event["payload"]["body"]
     assert result["_tag"] == "result" and result["envelope"]["error"]["_tag"] == "HostApprovalRequiredError"
+    assert cli.run("start", "--format=json", "--jq=.ok", status=1) == "false\n"
+    assert json.loads(cli.run("start", "--json=app", status=1)) == result["envelope"]
+    yaml = cli.run("start", "--format=yaml", status=1)
+    assert yaml.startswith("apiVersion: v4\n") and "notify.desktop" not in yaml
+    notice, rebuilt = [json.loads(line) for line in cli.run("rebuild", "--yes", "--format=json", status=1).splitlines()]
+    assert notice["event"] == "notify.desktop" and "app:rebuild" in notice["payload"]["title"]
+    assert rebuilt["envelope"]["error"]["_tag"] == "HostApprovalRequiredError"
+    for args, tag in (
+        (("restart", "--format=json"), "HostApprovalRequiredError"),
+        (("destroy", "--format=json"), "CommandConfirmationError"),
+        (("start", "--format=json", "--jq=.ok"), "HostApprovalRequiredError"),
+        (("start", "--format=yaml"), "HostApprovalRequiredError"),
+    ):
+        run = subprocess.run([cli.binary, *args, "--renderer=json"], cwd=cli.cwd, env=cli.env,
+                             stdin=subprocess.DEVNULL, timeout=5, capture_output=True, text=True)
+        assert run.returncode == 1 and "notify.desktop" not in run.stdout, run
+        notification = json.loads(run.stderr)
+        assert notification["_tag"] == "notify.desktop" and tag in notification["body"], run
+        if len(args) == 2 and args[1] == "--format=json":
+            assert json.loads(run.stdout)["error"]["_tag"] == tag
     for enabled, threshold in (("false", "0"), ("true", "3600000")):
         cli.env["LANDO_NOTIFY_ENABLED"] = enabled
         cli.env["LANDO_NOTIFY_THRESHOLD_MS"] = threshold

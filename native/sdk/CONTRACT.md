@@ -133,12 +133,17 @@ result, error details or broker inputs. A response is `{}` or
 accepts printable titles up to 256 bytes, bodies up to 4096 bytes and
 `info`, `success` or `failure` urgency. It redacts before framing.
 
-The CLI dispatches after a selected app's `ops.start` returns, before the
-JSON or NDJSON result. It checks the original activation and rechecks each
-worker's owner. Disabled notifications skip dispatch. Invalid replies and
-worker failures cannot change the operation outcome or request an effect.
-Observers share the invocation budget. They don't run for previews,
-pre-dispatch failures, text output or single-envelope commands.
+The CLI delivers the terminal outcome of start, restart, rebuild, stop
+and destroy, including a refused confirmation. Streamed JSON and NDJSON
+carry event frames before the result. With the JSON renderer, other
+routes send raw notification JSON to stderr. A projection, YAML document
+or `--jq` result stays alone on stdout. Without either route the host
+skips dispatch. This is not desktop delivery.
+
+The host checks the original activation and rechecks each worker's owner.
+Disabled notifications, previews and failures before dispatch skip the
+observer. Invalid replies and worker failures cannot change the operation
+outcome or request an effect. Observers share the invocation budget.
 
 ### Service execution
 
@@ -271,7 +276,7 @@ Coverage below is vocabulary, not a claim of implementation parity.
 | github-actions | Command, declared workflow reads | Arbitrary workflow enumeration |
 | schedule | App defaults and commands | Scheduler lowering and daemon operation |
 | sql | Commands, service argv | Snapshot participants, database movement |
-| notify-lando | Terminal observer and validated notification event on streamed start | Other commands and desktop delivery |
+| notify-lando | Validated terminal events on app lifecycle commands | Installation commands and desktop delivery |
 | lando3 | No translator | Translation and doctor checks |
 | lando4 | No translator | Translation |
 | template-mustache | Whole-file render command with explicit context | Engine selection before YAML loading |

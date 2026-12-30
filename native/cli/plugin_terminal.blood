@@ -1,6 +1,20 @@
 namespace lando
 
-priv fn terminal_frames(activation: str, event: sdk.CommandTerminal) -> Vec<str>
+priv fn render_terminal(activation: str, event: sdk.CommandTerminal, inv: Invocation, mut result: support.Response)
+    needs { ProjectReader, InstalledRegistry, sdk.PluginStore, sdk.PluginWorker, std.sys.Fs, std.sys.Env, state.StateHost } {
+    let framed = framed_output(event.commandId, inv)
+    if !framed && inv.policy.renderer != "json" { return }
+    // Observation cannot change a lifecycle outcome, even if activation has changed.
+    let lines = terminal_lines(activation, event, framed) ?? return
+    if lines.is_empty() { return }
+    if framed { result.text = "${std.text.join(lines, "\n")}\n${result.text}" }
+    else {
+        if !result.notice.is_empty() { lines.push(result.notice.clone()) }
+        result.notice = std.text.join(lines, "\n")
+    }
+}
+
+priv fn terminal_lines(activation: str, event: sdk.CommandTerminal, framed: bool) -> Vec<str>
     needs { ProjectReader, InstalledRegistry, sdk.PluginStore, sdk.PluginWorker, std.sys.Fs, std.sys.Env, state.StateHost }
     fails { sdk.PluginError } {
     let (_, plugins) = current_selection()?
@@ -13,7 +27,7 @@ priv fn terminal_frames(activation: str, event: sdk.CommandTerminal) -> Vec<str>
     let frames = Vec.new<str>()
     for item in plugins.terminal(event, config)? {
         let safe = ui.redactor([]).value(item) ?? fail .Execution
-        frames.push(ui.event_frame("notify.desktop", safe))
+        frames.push(if framed { ui.event_frame("notify.desktop", safe) } else { safe.encode() })
     }
     frames
 }
