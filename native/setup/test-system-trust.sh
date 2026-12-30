@@ -10,7 +10,10 @@ cat >"$home/fakes/sudo" <<'SH'
 #!/bin/sh
 set -eu
 printf '%s\n' "$*" >>"$HOME/sudo.log"
-if [ "$*" = '-n -v' ]; then exit 0; fi
+if [ "$*" = '-n -v' ]; then
+    if [ -f "$HOME/expire-ticket" ] && [ "$(grep -c '^-n -v$' "$HOME/sudo.log")" -ge 4 ]; then exit 1; fi
+    exit 0
+fi
 if [ "$1 $2 $3" = '-n -- /usr/bin/tee' ]; then cat >"$HOME/anchor.pem"; fi
 exit 0
 SH
@@ -35,6 +38,7 @@ cmp "$home/.local/share/mkcert/rootCA.pem" "$home/anchor.pem"
 openssl x509 -in "$home/anchor.pem" -noout >/dev/null
 python3 - "$home" <<'PY'
 import json
+from hashlib import sha256
 from pathlib import Path
 import sys
 
@@ -50,8 +54,31 @@ assert entry["approval"] == "approved"
 change = entry["change"]
 assert change["id"] == "ca-mkcert:trust-system-store"
 assert (home / "sudo.log").read_text().splitlines() == [
-    "-n -v", *("-n -- " + " ".join(step["argv"]) for step in change["steps"])
+    "-n -v", "-n -v", *(arg for step in change["steps"] for arg in
+                       ("-n -v", "-n -- " + " ".join(step["argv"])))
 ]
-assert applied["hostChanges"] == [{"id": change["id"], "outcome": "applied"}]
+digest = sha256((home / ".local/share/mkcert/rootCA.pem").read_bytes()).hexdigest()
+assert applied["hostChanges"] == [{"id": change["id"], "outcome": "applied", "inputs": {"write-anchor": digest}}]
+assert [(row["state"], row["changed"]) for row in applied["trustStores"] if row["id"] == "system"] == [("untrusted", False)]
+ready = json.loads((home / ".local/share/lando/setup/readiness.json").read_text())
+assert ready["status"] == "ready"
+assert [row["status"] for row in ready["steps"] if row["id"] == "ca"] == ["satisfied"]
 print("System trust text, JSON, exact fake sudo argv, and certificate-only stdin matched.")
+PY
+
+: >"$home/sudo.log"
+touch "$home/expire-ticket"
+status=0
+run "$native" "${flags[@]}" --format=json >"$home/expired.json" || status=$?
+[[ $status == 1 ]]
+python3 - "$home" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+home = Path(sys.argv[1])
+assert json.loads((home / "expired.json").read_text())["error"]["_tag"] == "HostChangeFailedError"
+steps = [line for line in (home / "sudo.log").read_text().splitlines() if line.startswith("-n -- ")]
+assert len(steps) == 1 and steps[0].startswith("-n -- /usr/bin/tee ")
+print("Expired credentials stopped trust setup before chmod or refresh reached sudo.")
 PY

@@ -1,0 +1,619 @@
+namespace doctor
+
+pub struct HostStat {
+    pub kind: str
+    pub uid: u64
+    pub gid: u64
+    pub mode: u32
+    pub nlink: u64
+}
+
+pub fn lstat_host(path: str) -> Option<HostStat> needs { std.os.Libc } {
+    let raw = match try std.os.lstat(path.clone()) {
+        .Ok(stat) => stat,
+        .Err(_) => return .None,
+    }
+    let mode = std.sys.stat_mode(raw).to_u32()
+    let file_type = mode & 0o170000
+    let kind = if file_type == 0o120000 { "symlink" }
+        else if file_type == 0o100000 { "file" }
+        else if file_type == 0o040000 { "dir" }
+        else if file_type == 0o140000 { "socket" }
+        else { "other" }
+    .Some(HostStat {
+        kind,
+        uid: std.sys.stat_uid(raw).to_u64(),
+        gid: std.sys.stat_gid(raw).to_u64(),
+        mode,
+        nlink: std.sys.stat_nlink(raw),
+    })
+}
+
+pub fn read_text_optional(path: str) -> Option<str> needs { std.sys.Fs } {
+    let value: Option<str> = try {
+        .Some(std.sys.Fs.read_text(path.clone())?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+    value
+}
+
+pub fn read_bytes_optional(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let value: Option<Vec<u8>> = try {
+        .Some(std.sys.Fs.read(path.clone())?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    value
+}
+
+pub fn exists_path(path: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.exists(path.clone()) {
+        .Ok(value) => value,
+        .Err(_) => false,
+    }
+}
+
+pub fn is_dir(path: str) -> bool needs { std.os.Libc } {
+    if lstat_host(path) is .Some(stat) { stat.kind == "dir" } else { false }
+}
+
+pub fn is_file(path: str) -> bool needs { std.os.Libc } {
+    if lstat_host(path) is .Some(stat) { stat.kind == "file" } else { false }
+}
+
+pub fn is_executable(path: str) -> bool needs { std.sys.Fs, std.os.Libc } {
+    let resolved = match try std.sys.Fs.resolve(path.clone()) {
+        .Ok(value) => value,
+        .Err(_) => return false,
+    }
+    match lstat_host(resolved) {
+        .Some(stat) => stat.kind == "file" && (stat.mode & 0o111) != 0,
+        .None => false,
+    }
+}
+
+pub fn read_uid_gid() -> (u64, u64) needs { std.sys.Fs } {
+    let .Some(status) = read_text_optional("/proc/self/status") else { return (0, 0) }
+    let uid = 0u64
+    let gid = 0u64
+    for line in status.lines() {
+        if line.starts_with("Uid:") {
+            uid = first_number(line.clone(), 4) ?? 0
+        } else if line.starts_with("Gid:") {
+            gid = first_number(line.clone(), 4) ?? 0
+        }
+    }
+    (uid, gid)
+}
+
+fn first_number(text: str, start: u64) -> Option<u64> {
+    let at = start
+    while at < text.len() && (text.byte(at) == 32 || text.byte(at) == 9) { at += 1 }
+    let begin = at
+    while at < text.len() && text.byte(at) >= 48 && text.byte(at) <= 57 { at += 1 }
+    if at == begin { return .None }
+    let parsed: Option<u64> = try { .Some(std.num.parse_u64(text[begin..at].clone())?) } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+    parsed
+}
+
+pub struct CommandOutput {
+    pub code: i64
+    pub stdout: str
+    pub stderr: str
+}
+
+pub fn run_capture(program: str, args: Vec<str>) -> Option<CommandOutput> needs { std.sys.Process } {
+    let cmd = std.sys.command(program.clone())
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    let output = match try std.sys.run_bytes(cmd, 65536) {
+        .Ok(value) => value,
+        .Err(_) => return .None,
+    }
+    let code: i64 = match output.status {
+        .Code { code: value } => value.to_i64(),
+        .Signal { .. } => -2,
+        .Unknown => -1,
+    }
+    .Some(CommandOutput {
+        code,
+        stdout: std.sys.decode_utf8_lossy(output.stdout),
+        stderr: std.sys.decode_utf8_lossy(output.stderr),
+    })
+}
+
+pub fn selection_from_inputs(flag: Option<str>, env: state.Env, tree: state.Json) -> Selection {
+    let flag_input: selection.Input = if flag is .Some(value) { .Value(value.clone()) } else { .Absent }
+    let config_value = config_str(tree.clone(), ["defaultProvider"].to_vec())
+    let config_input: selection.Input = if config_value is .Some(value) {
+        if value.is_empty() { .Absent } else { .Value(value.clone()) }
+    } else { .Absent }
+    let env_value = env.get("LANDO_PROVIDER")
+    let env_input: selection.Input = if env_value is .Some(value) {
+        .Value(value.clone())
+    } else { .Absent }
+    let doctor_input = selection.Doctor {
+        flag: flag_input,
+        landofile: .Absent,
+        config: config_input,
+        invocation: .Absent,
+        environment: .Captured(env_input),
+    }
+    let record = match try selection.resolve(doctor_input) {
+        .Ok(value) => value,
+        .Err(_) => selection.Record {
+            providerId: "lando", source: .Default, inputs: Map.new<str, str>(),
+        },
+    }
+    let inputs: Vec<(str, str)> = []
+    for key in record.inputs.keys_view() {
+        if record.inputs.get_view(key) is .Some(value) {
+            inputs.push((key.clone(), value.to_owned()))
+        }
+    }
+    Selection {
+        provider_id: record.providerId.clone(),
+        source: selection.name(record.source),
+        inputs,
+    }
+}
+
+fn config_failure_details(message: str, path: str, remediation: str, issues: Option<std.json.Value>,
+    line: Option<u64>, column: Option<u64>, cause: Option<std.json.Value>) -> std.json.Value {
+    let obj = std.json.object()
+    obj.push("_tag", .Str("ConfigError"))
+    obj.push("message", .Str(message.clone()))
+    obj.push("path", .Str(path.clone()))
+    if line is .Some(value) { obj.push("line", std.json.Value.from_u64(value)) }
+    if column is .Some(value) { obj.push("column", std.json.Value.from_u64(value)) }
+    obj.push("remediation", .Str(remediation.clone()))
+    if issues is .Some(value) { obj.push("issues", value) }
+    if cause is .Some(value) { obj.push("cause", value) }
+    obj.finish()
+}
+
+fn yaml_error_location(error: str) -> (Option<u64>, Option<u64>) {
+    let marker = error.find("line ") ?? return (.None, .None)
+    let rest = error[marker + 5..error.len()].clone()
+    let comma = rest.find(",") ?? rest.len()
+    let line_text = rest[..comma].trim()
+    let line: Option<u64> = try { .Some(std.num.parse_u64(line_text.clone())?) } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+    let column_marker = rest.find("column ") ?? rest.len()
+    let column: Option<u64> = if column_marker < rest.len() {
+        let tail = rest[column_marker + 7..rest.len()].trim()
+        try { .Some(std.num.parse_u64(tail.clone())?) } catch {
+            std.Malformed { .. } => .None,
+            std.Overflow { .. } => .None,
+        }
+    } else { .None }
+    (line, column)
+}
+
+fn first_invalid_config(tree: state.Json) -> Option<(str, Vec<str>, str, str)> {
+    // Returns dotted path, path parts, issue message, suggestion.
+    if tree.get("router") is .Some(value) {
+        if !(value is state.Json.Obj(_)) {
+            return .Some(("router", ["router"].to_vec(), "Expected a mapping",
+                "Run `lando config unset router` or `lando config set router <value>`."))
+        }
+        for key in ["httpPort", "httpsPort"] {
+            let key = key.clone()
+            if value.get(key.clone()) is .Some(port) {
+                let valid = match port {
+                    .Num(_) => port.as_u64() is .Some(n) && n >= 1 && n <= 65535,
+                    _ => false,
+                }
+                if !valid {
+                    let path = ["router", key.clone()].to_vec()
+                    let dotted = "router.$key"
+                    let suggestion = "Run `lando config unset $dotted` or `lando config set $dotted <value>`."
+                    return .Some((dotted, path, "Expected a value between 1 and 65535", suggestion))
+                }
+            }
+        }
+        for key in ["bindAddress", "defaultDomain"] {
+            let key = key.clone()
+            if value.get(key.clone()) is .Some(field) && !(field is state.Json.Str(_)) {
+                let path = ["router", key.clone()].to_vec()
+                let dotted = "router.$key"
+                let suggestion = "Run `lando config unset $dotted` or `lando config set $dotted <value>`."
+                return .Some((dotted, path, "Expected a string", suggestion))
+            }
+        }
+        for key in ["httpFallbacks", "httpsFallbacks"] {
+            let key = key.clone()
+            if value.get(key.clone()) is .Some(field) && !(field is state.Json.List(_)) {
+                let path = ["router", key.clone()].to_vec()
+                let dotted = "router.$key"
+                let suggestion = "Run `lando config unset $dotted` or `lando config set $dotted <value>`."
+                return .Some((dotted, path, "Expected a list", suggestion))
+            }
+        }
+    }
+    if tree.get("defaultProvider") is .Some(value) {
+        let valid = match value {
+            state.Json.Null => true,
+            state.Json.Str(_) => true,
+            _ => false,
+        }
+        if !valid {
+            let path = ["defaultProvider"].to_vec()
+            let suggestion = "Run `lando config unset defaultProvider` or `lando config set defaultProvider <value>`."
+            return .Some(("defaultProvider", path, "Expected a string or null", suggestion))
+        }
+    }
+    if tree.get("telemetry") is .Some(value) {
+        if value is state.Json.Obj(_) {
+            if value.get("enabled") is .Some(field) && !(field is .Bool(_)) {
+                let path = ["telemetry", "enabled"].to_vec()
+                let suggestion = "Run `lando config unset telemetry.enabled` or `lando config set telemetry.enabled <value>`."
+                return .Some(("telemetry.enabled", path, "Expected a boolean", suggestion))
+            }
+        } else {
+            let path = ["telemetry"].to_vec()
+            return .Some(("telemetry", path, "Expected a mapping",
+                "Run `lando config unset telemetry` or `lando config set telemetry <value>`."))
+        }
+    }
+    if tree.get("logLevel") is .Some(value) && !(value is .Str(_)) {
+        let path = ["logLevel"].to_vec()
+        return .Some(("logLevel", path, "Expected a string",
+            "Run `lando config unset logLevel` or `lando config set logLevel <value>`."))
+    }
+    if tree.get("disablePlugins") is .Some(value) && !(value is .List(_)) {
+        let path = ["disablePlugins"].to_vec()
+        return .Some(("disablePlugins", path, "Expected a list",
+            "Run `lando config unset disablePlugins` or `lando config set disablePlugins <value>`."))
+    }
+    .None
+}
+
+fn json_quote(text: str) -> str { std.json.encode(text) }
+
+fn config_error_details_with_issues(message: str, file: str, remediation: str,
+    dotted: str, parts: Vec<str>, issue_message: str, suggestion: str) -> std.json.Value {
+    let parts_json = ""
+    for i in 0..parts.len() {
+        if i > 0 { parts_json.push(",") }
+        parts_json.push(std.json.encode(parts[i].clone()))
+    }
+    let raw = "{\"_tag\":\"ConfigError\",\"message\":${std.json.encode(message.clone())},\"path\":${std.json.encode(file.clone())},\"remediation\":${std.json.encode(remediation.clone())},\"issues\":[{\"path\":[$parts_json],\"kind\":\"value\",\"message\":${std.json.encode(issue_message.clone())},\"suggestion\":${std.json.encode(suggestion.clone())},\"source\":{\"layer\":\"config-file\",\"file\":${std.json.encode(file.clone())},\"path\":[$parts_json]}}]}"
+    match try std.json.Value.parse(raw) {
+        .Ok(value) => value,
+        .Err(_) => .Null,
+    }
+}
+
+
+struct InlineYamlIssue {
+    message: str,
+    line: u64,
+    column: u64,
+    remediation: str,
+}
+
+fn minimal_yaml_issue(text: str) -> Option<InlineYamlIssue> {
+    let line_no = 0u64
+    for line in text.split("\n") {
+        line_no += 1
+        let in_quote = 0u8
+        for i in 0..line.len() {
+            let c = line.byte(i)
+            if in_quote != 0 {
+                if c == in_quote { in_quote = 0 }
+                continue
+            }
+            if c == 34 || c == 39 { in_quote = c; continue }
+            if c == 35 { break }
+            if c == 91 {
+                let mut_closed = false
+                for j in i+1..line.len() {
+                    let d = line.byte(j)
+                    if d == 93 { mut_closed = true; break }
+                }
+                if !mut_closed {
+                    return .Some(InlineYamlIssue {
+                        message: "Unclosed inline list", line: line_no, column: i + 1,
+                        remediation: "Close the list on the line it starts on and quote any value that contains #, or write it as an indented block.",
+                    })
+                }
+            }
+            if c == 123 {
+                let mut_closed = false
+                for j in i+1..line.len() {
+                    let d = line.byte(j)
+                    if d == 125 { mut_closed = true; break }
+                }
+                if !mut_closed {
+                    return .Some(InlineYamlIssue {
+                        message: "Unclosed inline mapping", line: line_no, column: i + 1,
+                        remediation: "Close the mapping on the line it starts on and quote any value that contains #, or write it as an indented block.",
+                    })
+                }
+            }
+        }
+    }
+    .None
+}
+
+fn json_string_array(values: Vec<str>) -> str {
+    let out = "["
+    for i in 0..values.len() {
+        if i > 0 { out.push(",") }
+        out.push(std.json.encode(values[i].clone()))
+    }
+    out.push("]")
+    out
+}
+
+fn env_conflict_details(message: str, file: str, issue: state.RejectedSetting) -> std.json.Value {
+    let path_json = json_string_array(issue.path.clone())
+    let mut_related = "["
+    for i in 0..issue.related.len() {
+        if i > 0 { mut_related.push(",") }
+        let related = issue.related[i].clone()
+        let rel_path = json_string_array(related.1.clone())
+        mut_related.push("{\"path\":$rel_path,\"source\":{\"layer\":\"env\",\"variable\":${std.json.encode(related.0.clone())},\"path\":$rel_path}}")
+    }
+    mut_related.push("]")
+    let raw = "{\"_tag\":\"ConfigError\",\"message\":${std.json.encode(message.clone())},\"path\":${std.json.encode(file.clone())},\"remediation\":\"Resolve the reported configuration issues and retry.\",\"issues\":[{\"reason\":\"env-conflict\",\"path\":$path_json,\"message\":${std.json.encode(issue.message.clone())},\"suggestion\":${std.json.encode(issue.suggestion.clone())},\"source\":{\"layer\":\"env\",\"variable\":${std.json.encode(issue.variable.clone())},\"path\":$path_json},\"related\":$mut_related}]}"
+    match try std.json.Value.parse(raw) {
+        .Ok(value) => value,
+        .Err(_) => .Null,
+    }
+}
+
+pub fn observe_config(host: state.Host, env: state.Env) -> (Option<ConfigFailure>, state.Sources) needs { std.sys.Fs } {
+    let sources = state.read_sources(host, env.clone(), state.RootOverrides {}, true, true)
+    let failure: Option<ConfigFailure> = observe_config_failure(sources.clone())
+    (failure, sources)
+}
+
+fn observe_config_failure(sources: state.Sources) -> Option<ConfigFailure> needs { std.sys.Fs } {
+    for layer in sources.layers {
+        if !layer.error.is_empty() {
+            let file = layer.file.clone()
+            let error = layer.error.clone()
+            let raw_text = read_text_optional(file.clone()) ?? ""
+            let minimal = minimal_yaml_issue(raw_text)
+            let mut_line: Option<u64> = .None
+            let mut_column: Option<u64> = .None
+            let mut_remediation = ""
+            let mut_message = ""
+            if minimal is .Some(issue) {
+                mut_message = "${issue.message} at line ${issue.line}, column ${issue.column}"
+                mut_line = .Some(issue.line)
+                mut_column = .Some(issue.column)
+                mut_remediation = issue.remediation
+            } else {
+                mut_message = if error.starts_with("Malformed YAML") || error.starts_with("config.yml") {
+                    "Invalid YAML in config file $file: $error".clone()
+                } else {
+                    "Invalid config file $file: $error".clone()
+                }
+                let line_col = yaml_error_location(error.clone())
+                mut_line = line_col.0
+                mut_column = line_col.1
+                mut_remediation = "Fix the YAML syntax and retry `lando config validate`."
+            }
+            let message = "Invalid YAML in config file $file: $mut_message"
+            let remediation = "Edit $file. $mut_remediation"
+            let cause = std.json.object()
+            if mut_line is .Some(value) { cause.push("line", std.json.Value.from_u64(value)) }
+            if mut_column is .Some(value) { cause.push("column", std.json.Value.from_u64(value)) }
+            if !mut_remediation.is_empty() { cause.push("remediation", .Str(mut_remediation.clone())) }
+            cause.push("name", .Str("MinimalYamlError"))
+            let details = config_failure_details(message.clone(), file.clone(), remediation.clone(),
+                .None, mut_line, mut_column, .Some(cause.finish()))
+            return .Some(ConfigFailure {
+                message,
+                path: .Some(file),
+                remediation,
+                command: .Some("lando config validate"),
+                details: .Some(details),
+            })
+        }
+        if layer.discovery_error {
+            let file = if layer.file.is_empty() { "config.yml" } else { layer.file.clone() }
+            let message = "Invalid global configuration: the configuration could not be read."
+            let remediation = "Fix the configuration file and retry `lando config validate`."
+            let details = config_failure_details(message.clone(), file.clone(), remediation.clone(),
+                .None, .None, .None, .None)
+            return .Some(ConfigFailure {
+                message, path: .Some(file), remediation,
+                command: .Some("lando config validate"), details: .Some(details),
+            })
+        }
+        if layer.kind is .Env && !layer.rejected.is_empty() {
+            let issue = layer.rejected[0].clone()
+            let mut_file = "config.yml"
+            for candidate in sources.layers.clone() {
+                if candidate.kind is .ConfigFile { mut_file = candidate.file.clone(); break }
+            }
+            let file = mut_file.clone()
+            let message = "Invalid global configuration (environment override ${issue.variable}): 1 validation issue."
+            let remediation = "Resolve the reported configuration issues and retry."
+            let details = env_conflict_details(message.clone(), file.clone(), issue.clone())
+            return .Some(ConfigFailure {
+                message, path: .Some(file), remediation,
+                command: .Some("lando config validate"), details: .Some(details),
+            })
+        }
+    }
+    if !sources.valid_installation() {
+        let mut_file = "config.yml"
+        for layer in sources.layers {
+            if layer.kind is .ConfigFile { mut_file = layer.file.clone(); break }
+        }
+        let file = mut_file.clone()
+        let message = "Invalid config file $file: 1 validation issue."
+        let invalid = first_invalid_config(sources.tree.clone())
+        if invalid is .Some(issue) {
+            let dotted = issue.0
+            let parts = issue.1
+            let issue_message = issue.2
+            let suggestion = issue.3
+            let remediation = "$suggestion Run `lando config validate`. Use `lando config edit` for anchors or merges; for ordinary settings use `lando config set <key> <value>` or `lando config unset <key>`."
+            let details = config_error_details_with_issues(message.clone(), file.clone(),
+                remediation.clone(), dotted, parts, issue_message, suggestion)
+            return .Some(ConfigFailure {
+                message, path: .Some(file), remediation,
+                command: .Some("lando config validate"), details: .Some(details),
+            })
+        }
+        let remediation = "Run `lando config validate`. Use `lando config edit` for anchors or merges; for ordinary settings use `lando config set <key> <value>` or `lando config unset <key>`."
+        let details = config_failure_details(message.clone(), file.clone(), remediation.clone(),
+            .None, .None, .None, .None)
+        return .Some(ConfigFailure {
+            message, path: .Some(file), remediation,
+            command: .Some("lando config validate"), details: .Some(details),
+        })
+    }
+    .None
+}
+
+pub fn observe_network_trust(tree: state.Json, env: state.Env) -> NetworkTrustFacts needs { std.sys.Fs } {
+    let ca_paths = config_list_strings(tree.clone(), ["tls", "ca", "certs"].to_vec())
+    let trust_host = config_bool(tree.clone(), ["tls", "ca", "trustHost"].to_vec()) ?? true
+    let ca_inherit = config_bool(tree.clone(), ["serviceDefaults", "tls", "ca", "inherit"].to_vec()) ?? true
+    let proxy_inherit = config_bool(tree.clone(), ["serviceDefaults", "outboundProxy", "inherit"].to_vec()) ?? false
+    let failure: Option<NetworkTrustFailure> = .None
+    let loaded = 0u64
+    if env.get_non_empty("LANDO_TLS_CA_CERTS") is .Some(raw) {
+        if raw.trim().is_empty() {
+            // Ignored as empty.
+        } else {
+            let parsed: Option<std.json.Value> = match try std.json.Value.parse(raw.clone()) {
+                .Ok(value) => .Some(value),
+                .Err(_) => .None,
+            }
+            if parsed is .None {
+                failure = .Some(NetworkTrustFailure {
+                    kind: "missing-custom-ca",
+                    message: "LANDO_TLS_CA_CERTS is not valid JSON; expected a JSON array of certificate paths.",
+                    remediation: "Set LANDO_TLS_CA_CERTS to a JSON array such as `[\"/path/to/corp-root.pem\"]`, or set tls.ca.certs in the global config instead.",
+                })
+            } else if parsed is .Some(value) {
+                if value is .List { items } {
+                    let all_strings = true
+                    for i in 0..items.len() { if !(items[i] is .Str { .. }) { all_strings = false } }
+                    if !all_strings {
+                        failure = .Some(NetworkTrustFailure {
+                            kind: "missing-custom-ca",
+                            message: "LANDO_TLS_CA_CERTS must be a JSON array of certificate paths.",
+                            remediation: "Set LANDO_TLS_CA_CERTS to a JSON array such as `[\"/path/to/corp-root.pem\"]`, or set tls.ca.certs in the global config instead.",
+                        })
+                    } else {
+                        for i in 0..items.len() {
+                            let item = items[i]
+                            if item is .Str { value: path } { ca_paths.push(path.clone()) }
+                        }
+                    }
+                } else {
+                    failure = .Some(NetworkTrustFailure {
+                        kind: "missing-custom-ca",
+                        message: "LANDO_TLS_CA_CERTS must be a JSON array of certificate paths.",
+                        remediation: "Set LANDO_TLS_CA_CERTS to a JSON array such as `[\"/path/to/corp-root.pem\"]`, or set tls.ca.certs in the global config instead.",
+                    })
+                }
+            }
+        }
+    }
+    if failure is .None {
+        for path in ca_paths.clone() {
+            if failure is .Some(_) { break }
+            let content = read_text_optional(path.clone())
+            if content is .None {
+                failure = .Some(NetworkTrustFailure {
+                    kind: "missing-custom-ca",
+                    message: "CA certificate could not be read: $path".clone(),
+                    remediation: "Point tls.ca.certs or LANDO_TLS_CA_CERTS at readable host CA files, or fix the services.<name>.tls.ca.certs path in the Landofile. Then rerun `lando setup`.",
+                })
+            } else if content is .Some(pem) {
+                if !valid_pem(pem) {
+                    failure = .Some(NetworkTrustFailure {
+                        kind: "missing-custom-ca",
+                        message: "CA certificate file does not contain a valid PEM certificate: $path".clone(),
+                        remediation: "Point tls.ca.certs or LANDO_TLS_CA_CERTS at PEM files with at least one -----BEGIN CERTIFICATE----- block (convert DER with `openssl x509 -inform der -in <file> -out <file>.pem`), or fix the services.<name>.tls.ca.certs path in the Landofile. Then rerun `lando setup`.",
+                    })
+                } else { loaded += 1 }
+            }
+        }
+    }
+    let proxy_http = config_proxy_value(tree.clone(), "http")
+    let proxy_https = config_proxy_value(tree.clone(), "https")
+    let proxy_null_http = config_is_null(tree.clone(), ["outboundProxy", "http"].to_vec())
+    let proxy_null_https = config_is_null(tree.clone(), ["outboundProxy", "https"].to_vec())
+    let proxy_no_proxy = config_list_strings(tree.clone(), ["outboundProxy", "noProxy"].to_vec())
+    let has_config_proxy = proxy_null_http || proxy_null_https ||
+        (proxy_http is .Some(value) && !value.is_empty()) ||
+        (proxy_https is .Some(value) && !value.is_empty()) ||
+        !proxy_no_proxy.is_empty()
+    let mut_http: Option<str> = .None
+    let mut_https: Option<str> = .None
+    let mut_no_proxy: Vec<str> = []
+    if has_config_proxy {
+        if !proxy_null_http { mut_http = proxy_http }
+        if !proxy_null_https { mut_https = proxy_https }
+        mut_no_proxy = proxy_no_proxy
+    } else {
+        let http_names = ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
+        let https_names = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+        for name in http_names {
+            if env.get_non_empty(name) is .Some(value) { mut_http = .Some(value); break }
+        }
+        for name in https_names {
+            if env.get_non_empty(name) is .Some(value) { mut_https = .Some(value); break }
+        }
+        let raw_no_proxy = env.get_non_empty("NO_PROXY") ?? env.get_non_empty("no_proxy") ?? ""
+        if !raw_no_proxy.is_empty() {
+            for item in raw_no_proxy.split(",") {
+                let trimmed = item.trim()
+                if !trimmed.is_empty() { mut_no_proxy.push(trimmed.clone()) }
+            }
+        }
+    }
+    let proxy_configured = (mut_http is .Some(_)) || (mut_https is .Some(_))
+    NetworkTrustFacts {
+        ca_configured: !ca_paths.is_empty(),
+        ca_count: ca_paths.len(),
+        ca_loaded: loaded,
+        ca_trust_host: trust_host,
+        ca_inherit,
+        proxy_configured,
+        proxy_inherit,
+        no_proxy_count: mut_no_proxy.len(),
+        failure,
+    }
+}
+
+fn config_proxy_value(tree: state.Json, key: str) -> Option<str> {
+    config_str(tree, ["outboundProxy", key.clone()].to_vec())
+}
+
+fn valid_pem(pem: str) -> bool {
+    let begin = pem.find("-----BEGIN CERTIFICATE-----") ?? return false
+    let rest = pem[begin + 27..pem.len()].clone()
+    let end = rest.find("-----END CERTIFICATE-----") ?? return false
+    if end <= 0 { return false }
+    let body = rest[..end].clone()
+    let compact = ""
+    for c in body.chars() {
+        if c != 32 && c != 9 && c != 10 && c != 13 { compact.push_scalar(c) }
+    }
+    if compact.len() < 64 { return false }
+    let decoded: Option<Vec<u8>> = try {
+        .Some(std.enc.base64_decode_vec(std.bytes.of_str(compact.clone()), .Standard)?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+    let .Some(der) = decoded else { return false }
+    der.len() > 64 && der[0] == 48u8
+}
