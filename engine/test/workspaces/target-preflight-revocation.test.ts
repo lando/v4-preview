@@ -107,7 +107,7 @@ test.each([
       const actions = refusal.context?.receipt.next.map(({ kind, id }) => `${kind}:${id}`).sort();
       expect(actions).toEqual([
         "inspect:apps:workspace:status",
-        ...(offerState === "active" ? ["resume:apps:workspace:start"] : []),
+        ...(offerState === "active" ? ["resume:apps:workspace:start", "supersede:apps:workspace:start"] : []),
         ...(held ? ["supersede:apps:workspace:stop"] : []),
       ]);
     }).pipe(Effect.scoped, Effect.runPromise),

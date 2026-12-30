@@ -1,0 +1,94 @@
+namespace lando
+
+@derive(std.Json)
+priv struct SnapshotOrphan { id: str, provider: str, sizeBytes: u64, createdAt: str, app: str }
+@derive(std.Json)
+priv struct SnapshotProvider {
+    provider: str
+    status: str
+    @std.Json(omit_empty) error: Option<str> = .None
+    orphans: Vec<SnapshotOrphan> = []
+}
+@derive(std.Json)
+priv struct SnapshotReport {
+    providers: Vec<SnapshotProvider> = []
+    totalCount: u64 = 0
+    totalBytes: u64 = 0
+    removedCount: u64 = 0
+    prune: bool
+}
+
+priv fn snapshot_failure(inv: Invocation, report: SnapshotReport, provider: str, why: str) -> support.Response
+    needs { std.sys.Env, std.sys.Fs } {
+    let action = if report.prune { "clean" } else { "check" }
+    let suffix = if report.prune { " Removed ${report.removedCount} before the failure." } else { "" }
+    maintenance_error(inv, ui.TaggedError { tag: "DataTransferError", operation: .Some("snapshotGc"),
+        message: "Could not $action snapshot images on $provider: $why.$suffix",
+        remediation: "Fix the provider error, check it with lando doctor, then rerun lando snapshots:gc." })
+}
+
+priv fn unreferenced(catalog: SnapshotCatalog, image: provider_runtime.SnapshotImage) -> bool {
+    !catalog.protected.contains((image.provider.clone(), image.id.clone())) && !catalog.digests.contains(image.digest)
+}
+
+fn snapshots_gc(paths: state.Paths, input: CommandInput, inv: Invocation) -> support.Response
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio,
+        state.StateHost, engineapi.UnixConnector, HostSignals } {
+    let report = SnapshotReport { prune: input.values("prune") == ["true"] }
+    let token = provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd(), deadline_ms: 5000 }
+    let scans = Vec.new<(provider_runtime.CheckedEngine, Vec<provider_runtime.SnapshotImage>)>()
+    let unavailable = Vec.new<str>()
+    let steps = Vec.new<str>()
+    for provider in ["lando", "podman"] {
+        let engine = gc_engine(paths, provider, token) catch {
+            GcUnavailable { message } => {
+                unavailable.push(provider.clone())
+                report.providers.push(SnapshotProvider { provider: provider.clone(), status: "unavailable", error: .Some(message) })
+                continue
+            },
+        }
+        let catalog = snapshot_catalog(paths) ?? return snapshot_failure(inv, report, provider, "Cannot verify the snapshot catalog")
+        let listed = provider_runtime.snapshot_images(engine, catalog.identity, token) ??
+            return snapshot_failure(inv, report, provider, "Cannot verify the engine inventory")
+        let row = SnapshotProvider { provider: provider.clone(), status: "checked" }
+        let approved = Vec.new<provider_runtime.SnapshotImage>()
+        let bytes = 0u64
+        for image in listed {
+            if !unreferenced(catalog, image) { continue }
+            let date = std.time.format_rfc3339(std.time.Timestamp { ns: image.created * 1_000_000_000 })
+            row.orphans.push(SnapshotOrphan { id: image.id.clone(), provider: provider.clone(), sizeBytes: image.size,
+                createdAt: "${date[..19]}.000Z", app: image.app.clone() })
+            approved.push(image.clone())
+            bytes += image.size
+        }
+        let n = approved.len()
+        if n > 0 {
+            let unit = if n == 1 { "image" } else { "images" }
+            steps.push("Delete $n orphaned snapshot $unit (${size_text(bytes)}) on $provider.")
+            scans.push((engine, approved))
+        }
+        report.totalCount += n
+        report.totalBytes += bytes
+        report.providers.push(row)
+    }
+    if report.prune && report.totalCount > 0 {
+        if input.values("yes") != ["true"] && gc_confirm(inv, steps, "Delete these orphaned snapshots? This cannot be undone.") is .Some(response) {
+            return response
+        }
+        for (engine, images) in scans {
+            for image in images {
+                let current = snapshot_catalog(paths) ?? return snapshot_failure(inv, report, image.provider, "Cannot verify the snapshot catalog")
+                if !unreferenced(current, image) || (try provider_runtime.remove_snapshot_image(engine, image, token)).is_err() {
+                    return snapshot_failure(inv, report, image.provider, "Snapshot ${image.id} is no longer eligible for orphan removal")
+                }
+                report.removedCount += 1
+            }
+        }
+    }
+    let size = size_text(report.totalBytes)
+    let text = if report.totalCount == 0 { "No orphaned snapshots found." }
+        else if report.prune { "Removed ${report.removedCount} orphaned snapshots ($size)." }
+        else { "${report.totalCount} orphaned snapshots ($size). Run lando snapshots:gc --prune to remove them." }
+    if !unavailable.is_empty() { text.push(" Skipped unavailable providers: ${std.text.join(unavailable, ", ")}.") }
+    gc_response(inv, std.json.encode(report), text, true)
+}

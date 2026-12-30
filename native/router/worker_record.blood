@@ -56,6 +56,8 @@ fn WorkerRecord.identity_fields(record: WorkerRecord) -> str {
     "$common,\"protocolVersion\":2,\"kind\":${json_quote(w.kind)}"
 }
 
+fn WorkerRecord.identity(record: WorkerRecord) -> str { "{${record.identity_fields()}}" }
+
 fn WorkerRecord.encode(record: WorkerRecord, site: WorkerSite) -> str needs { std.sys.Clock } {
     let w = record.input
     let body = "{${record.identity_fields()},\"controlToken\":${json_quote(w.control)}"
@@ -150,8 +152,18 @@ fn WorkerRecord.relay_identity(record: WorkerRecord) -> str
 
 fn WorkerRecord.proxy_request(record: WorkerRecord, site: WorkerSite, shutdown: bool) -> str
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc } fails { WorkerError } {
-    let w = record.input
     let path = site.endpoint()
+    if std.os.linux() && path.len() >= 108 {
+        let dir = std.os.DirFd.open_dir_nofollow(site.bound()) ?? fail .UnsafeState
+        defer std.os.DirFd.close_quiet(move dir)
+        return record.proxy_request_at("/proc/self/fd/${dir.raw_fd()}/${site.socket_name()}", shutdown)?
+    }
+    record.proxy_request_at(path, shutdown)?
+}
+
+fn WorkerRecord.proxy_request_at(record: WorkerRecord, path: str, shutdown: bool) -> str
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc } fails { WorkerError } {
+    let w = record.input
     if owned_mode(path) != .Some(0xc000 | 0o666) { fail .UnsafeState }
     let request = engineapi.Request {
         method: if shutdown { .Post } else { .Get },
@@ -164,7 +176,7 @@ fn WorkerRecord.proxy_request(record: WorkerRecord, site: WorkerSite, shutdown: 
         ],
         control: .{ deadline_ms: 2000 },
     }
-    let reply = engineapi.request(.Unix { path }, request) ?? fail .Identity
+    let reply = engineapi.request(.Unix { path: path.clone() }, request) ?? fail .Identity
     if shutdown {
         if reply.status != 202 { fail .Shutdown }
         return ""
@@ -177,7 +189,7 @@ fn WorkerRecord.verify(record: WorkerRecord, site: WorkerSite)
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc } fails { WorkerError } {
     let text = if site.feature == .Proxy { record.proxy_request(site, false)? } else { record.relay_identity()? }
     let obj = std.json.Value.parse(text) ?? fail .Identity
-    let expected = std.json.Value.parse("{${record.identity_fields()}}") ?? fail .Identity
+    let expected = std.json.Value.parse(record.identity()) ?? fail .Identity
     for field in ["appId", "appRoot", "sessionId", "configDigest", "pid", "protocolVersion"] {
         if obj.get_view(field) != expected.get_view(field) { fail .Identity }
     }
@@ -185,6 +197,16 @@ fn WorkerRecord.verify(record: WorkerRecord, site: WorkerSite)
         if json_string(obj, "providerId") != .Some(record.input.provider.clone()) ||
             json_string(obj, "transport") != .Some("unix-socket") { fail .Identity }
     } else if json_string(obj, "kind") != .Some(site.kind()) { fail .Identity }
+}
+
+fn WorkerRecord.probe_proxy(record: WorkerRecord, site: WorkerSite) -> bool
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc } {
+    let text = record.proxy_request(site, false) ?? return false
+    let actual = std.json.Value.parse(text) ?? return false
+    let expected = std.json.Value.parse(record.identity()) ?? return false
+    let bridge = json_string(actual, "bridge") ?? "none"
+    (bridge is "none" | "alive") && json_string(actual, "transport") == .Some("unix-socket") &&
+        (["appId", "pid", "protocolVersion"].to_vec().all { key => actual.get_view(key) == expected.get_view(key) })
 }
 
 fn WorkerRecord.alive(record: WorkerRecord) -> bool needs { std.sys.Process } {

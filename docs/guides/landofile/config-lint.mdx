@@ -376,7 +376,7 @@ Like a wrong name, refused input doesn't stop Lando from planning the app. `land
 
 ## Read reserved tooling names
 
-`run`, `scratch`, and every `scratch:*` name belong to scratch apps, `global:*` names belong to the global app, and `init` and `create` belong to Lando's commands that start new apps. A tooling task with one of those names is a `landofile.tooling` error at `["tooling", "<name>"]`, whether it comes from your Landofile, a tooling include namespaced `scratch` or `global`, or a service type. The same rule covers a task whose brackets would land on a reserved event: a task named `start` would bind `pre-start`, and one named `pull` would bind the `post-pull` sync hook. `lando start` rejects the same tasks, and `commandAliases.custom` can't hand those names to a task. A task you wrote points `source` at your `tooling:` entry; rename it. A service type's task points `source` at that service's `type`; drop it by setting `tooling.<name>: false`.
+`run`, `scratch`, and every `scratch:*` name belong to scratch apps, `global:*` names belong to the global app, and `init` and `create` belong to Lando's commands that start new apps. Lando reserves `workspace` and `workspace:*` for a coming feature. A tooling task with one of those names is a `landofile.tooling` error at `["tooling", "<name>"]`, whether it comes from your Landofile, a tooling include namespaced `scratch`, `global`, or `workspace`, or a service type. The same rule covers a task whose brackets would land on a reserved event: a task named `start` would bind `pre-start`, and one named `pull` would bind the `post-pull` sync hook. `lando start` rejects the same tasks, and `commandAliases.custom` can't hand those names to a task. A task you wrote points `source` at your `tooling:` entry; rename it. A service type's task points `source` at that service's `type`; drop it by setting `tooling.<name>: false`.
 
 ```yaml
 tooling:
@@ -1112,6 +1112,13 @@ expect(JSON.parse(run.stdout).error.issues).toContainEqual(expect.objectContaini
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\",\\s*\"severity\":\\s*\"error\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"create\"\\],\\s*\"message\":\\s*\"[^\"]*apps:create" } }} />
     </Step>
     <Step name="cleanup-reserved-builtins"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="reserved-workspace-names" render={false} reason="Tooling cannot claim workspace names before any workspace command ships">
+    <Step name="lint-reserved-workspace">
+      <UseFixture name="config-lint-reserved-workspace" />
+      <Verify command={`lando app:config:lint --format=json --jq '[.result.violations[] | select(.rule == "landofile.tooling" and .severity == "error") | .path] | sort'`} expectExit={1} expect={{ stdout: "[[\"tooling\",\"workspace\"],[\"tooling\",\"workspace:create\"]]\n" }} />
+    </Step>
+    <Step name="cleanup-reserved-workspace"><Cleanup /></Step>
   </Scenario>
   <Scenario id="script-name-lando-keeps" render={false} reason="Lint reports the script name an index rebuild refuses">
     <Step name="lint-script-name">

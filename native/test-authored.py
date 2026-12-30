@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from acceptance.cases import APP
-from fixtures import environment
+from fixtures import environment, snapshot
 from smoke import ROOT, run
 
 CANONICAL = APP[".lando.yml"].decode()
@@ -109,15 +109,6 @@ def cases():
         yield label, {".lando.yml": content}, ["app:config:validate", "--format=json"], 1
 
 
-def snapshot(root):
-    state = {}
-    for path in [root, *root.rglob("*")]:
-        info = path.lstat()
-        content = path.read_bytes() if not path.is_symlink() and path.is_file() else None
-        state[path.relative_to(root)] = (info.st_ino, info.st_mode, info.st_ctime_ns, info.st_mtime_ns, content)
-    return state
-
-
 @contextmanager
 def fixture_root():
     # A random alphabetic suffix can accidentally trigger secret-name checks.
@@ -168,10 +159,39 @@ def acceptance_cases():
                         (VALID, ["get", "variants"]), (VALID, ["--trust-project"])]):
         yield f"invocation {index}", files, ["app:config", "-j", *args]
     yield "invalid schedule", schedule("99 6 1 1 5"), ["app:config:validate", "--format=json"]
+    for label, value in (("invalid range", '"banana"'), ("empty range", '""'), ("unquoted range", "4")):
+        for fmt in ("json", "text"):
+            yield label, {".lando.yml": f"name: demo\nlando: {value}\n"}, ["app:config:validate", "--format", fmt]
     for index, (files, args) in enumerate(numeric_refusals()):
         yield f"numeric selector {index}", files, args
     for label, files, args, _ in cases():
         yield label, files, args
+    yield "missing set value", VALID, ["app:config", "set", "name", "--local", "--format=json"]
+    yield "missing unset key", VALID, ["app:config:unset", "--format=json"]
+    yield "missing editor", VALID, ["app:config:edit", "--format=json"]
+    yield "trust outside a project", {}, ["app:trust"]
+    yield from explain_cases()
+
+
+def explain_cases():
+    rows = json.loads((ROOT / "recipe_init_manifest.json").read_text())
+    source = next(row["source"] for row in rows if row["id"] == "astro")
+    base = source.replace("name: lando-native-name-marker", "name: astro-explain").replace(
+        "  options: {}", '  options:\n    node: "lts"\n    database: "none"'
+    )
+    renamed = base.replace('    database: "none"', '    database: "none"\n  services:\n    web: frontend')
+    renamed = renamed.replace("\n  web:", "\n  frontend:").replace("services.web.hostname", "services.frontend.hostname")
+    for label, text in (
+        ("recipe-managed", base.replace("{{ recipe.node }}", "{{recipe.node}}")),
+        ("recipe-takeover", base.replace("node:{{ recipe.node }}", "node:lts")),
+        ("recipe-service-rename", renamed),
+        ("recipe-includes-blocked", base + "includes: [unreadable.yml]\n"),
+        ("recipe-identity-mismatch", base.replace("sha256:b296", "sha256:b297")),
+        ("recipe-programmatic", None),
+    ):
+        files = {".lando.yml": text} if text is not None else {".lando.ts": f"throw Error({MARKER!r})"}
+        for fmt in ("json", "text"):
+            yield label, files, ["app:config:explain", "--format", fmt]
 
 
 def expected_view(label, row):

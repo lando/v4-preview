@@ -1,0 +1,126 @@
+namespace ops
+
+/// Two folders ask for the same app name. The name decides what containers and
+/// volumes are called, so only the app that has it already may use it.
+pub struct NameTaken {
+    app_id: str,
+    root: str,
+    /// The folder of the app that has the name.
+    owner: str,
+    /// Where that folder's path leads now. `None` when nothing is there.
+    owner_now: Option<str>,
+    /// A free name to offer.
+    suggested: str,
+    /// Whether `lando app:config set` can write that name for this app.
+    settable: bool,
+}
+
+fn desired_root(desired: plan.AppPlan) -> str {
+    match desired.identity { .Some(identity) => identity.app_root.clone(), .None => desired.root.clone() }
+}
+
+/// The folder of another app that was started under this app's name.
+fn name_owner(paths: state.Paths, desired: plan.AppPlan) -> Option<str>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let root = desired_root(desired)
+    for record in all_records(paths)? {
+        if record.id == desired.id && record_root(record) != root { return .Some(record_root(record)) }
+    }
+    .None
+}
+
+fn AppSession.require_own_name(session: AppSession)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let owner = name_owner(session.paths, session.desired)? ?? return
+    let root = desired_root(session.desired)
+    let used = Set.new<str>()
+    for record in all_records(session.paths)? { used.insert(record.id.clone()) }
+    fail .NameTaken { taken: NameTaken {
+        app_id: session.desired.id.clone(), root: root.clone(),
+        owner_now: if std.sys.Fs.exists(owner) ?? true { .Some(std.sys.Fs.resolve(owner) ?? owner.clone()) } else { .None },
+        owner, suggested: free_name(root, used), settable: name_is_settable(root),
+    } }
+}
+
+fn free_name(root: str, used: Set<str>) -> str {
+    let folder = std.path.file_name(root) ?? ""
+    let above = std.path.file_name(std.path.parent(root) ?? "") ?? ""
+    let name = planner.normalize_app_slug(folder, root)
+    if !used.contains(name) && name != "global" { return name }
+    name = planner.normalize_app_slug("$above-$folder", root)
+    if !used.contains(name) && name != "global" { return name }
+    let mark = planner.app_identity_key("owner", root)[0..8]
+    let short = if name.len() > 48 { name[..48].clone() } else { name }
+    while short.ends_with("-") { short = short[..short.len() - 1].clone() }
+    "$short-$mark"
+}
+
+/// `app:config set --local` writes `.lando.local.yml`, unless the project keeps
+/// its local layer in TypeScript or behind a link.
+fn name_is_settable(root: str) -> bool needs { std.sys.Fs } {
+    if std.sys.Fs.exists("$root/.lando.local.ts") ?? true { return false }
+    let entry = std.sys.Fs.lstat("$root/.lando.local.yml") ?? return true
+    entry.kind is .File
+}
+
+fn NameTaken.message(taken: NameTaken) -> str {
+    "The app name \"${taken.app_id}\" is already used by the app in ${taken.owner}."
+}
+
+fn NameTaken.rename_steps(taken: NameTaken) -> str {
+    if taken.settable { "run `lando app:config set name ${taken.suggested} --local` in this app's root, then run `lando start` again." }
+    else { "set `name:` in its local Landofile to `${taken.suggested}`, then run `lando start` again." }
+}
+
+fn NameTaken.moved(taken: NameTaken) -> bool { taken.owner_now != .Some(taken.owner.clone()) }
+
+fn NameTaken.cleanup_command(taken: NameTaken) -> str { "lando destroy --root ${shell_word(taken.owner)} --volumes" }
+
+fn NameTaken.remediation(taken: NameTaken) -> str {
+    if !taken.moved() { return "Give this app its own name: ${taken.rename_steps()}" }
+    let gone = match taken.owner_now {
+        .None => "That folder no longer exists. If you moved or renamed this app's folder, or its drive is not mounted, put it back to keep its data.",
+        .Some(now) => "That path now leads to $now. If you moved or renamed this app's folder, put it back, in place of any link you left there, to keep its data.",
+    }
+    let link = if taken.owner_now is .Some(_) { "remove that link and " } else { "" }
+    "$gone\nIf this is a different app, give it its own name: ${taken.rename_steps()}\nTo delete what the app in that folder left behind, including its data, ${link}run `${taken.cleanup_command()}`. Then run `lando start` again."
+}
+
+fn NameTaken.rename_edit(taken: NameTaken) -> std.json.Value {
+    let edit = std.json.object()
+    edit.push("kind", text_value("command"))
+    edit.push("cwd", text_value(taken.root))
+    edit.push("argv", list_value(["lando", "app:config", "set", "name", taken.suggested.clone(), "--local"]))
+    edit.finish()
+}
+
+fn NameTaken.fields(taken: NameTaken, mut out: Vec<(str, std.json.Value)>) {
+    out.push(("appId", text_value(taken.app_id)))
+    out.push(("appRoot", text_value(taken.root)))
+    out.push(("ownerRoot", text_value(taken.owner)))
+    out.push(("resource", text_value("container")))
+    let recovery = std.json.object()
+    if taken.moved() {
+        recovery.push("kind", text_value("restore-folder"))
+        recovery.push("requiresChoice", std.json.Value.Bool(true))
+        if taken.owner_now is .Some(now) { recovery.push("resolvesTo", text_value(now)) }
+        if taken.settable { recovery.push("renameIfDifferentApp", taken.rename_edit()) }
+        let cleanup = std.json.object()
+        cleanup.push("kind", text_value("destroy-missing-app"))
+        cleanup.push("root", text_value(taken.owner))
+        cleanup.push("dataLoss", std.json.Value.Bool(true))
+        recovery.push("cleanup", cleanup.finish())
+    } else {
+        out.push(("suggested", text_value(taken.suggested)))
+        recovery.push("kind", text_value("rename"))
+        if taken.settable { recovery.push("rename", taken.rename_edit()) }
+    }
+    out.push(("recovery", recovery.finish()))
+}
+
+fn shell_word(text: str) -> str {
+    let plain = for b in std.bytes.of_str(text) {
+        if !(b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || std.bytes.of_str("_./:=@%+,-").contains(b)) { break false }
+    } else { true }
+    if plain && !text.is_empty() { text.clone() } else { "'${text.replace("'", r#"'\''"#)}'" }
+}

@@ -107,6 +107,7 @@ test("loss of a recorded create refusal fails closed instead of replaying succes
     Effect.scoped(
       Effect.gen(function* () {
         const h = yield* fixture();
+        yield* h.target.setBudget({ cpus: 4, memoryBytes: 16 * 1024 ** 3 });
         const intent = { ...h.create("one"), cpus: 8 };
         const refusal = yield* Effect.result(h.run(intent));
         expect(refusal).toMatchObject({ _tag: "Failure", failure: { reason: "over-budget" } });

@@ -66,6 +66,10 @@ fn AppSession.require_approval(session: AppSession, command: str, consent: Conse
     }
     // Read again under the store's lock: the question can take any time.
     let saved = trust.approve_project(session.paths, intent, { =>
+        if landofile.object_get(session.project.document.document, "x-lando-plugins").is_some() {
+            let current = session.project.refresh() ?? return .None
+            return (try approval_request(session.pin, current, mode)).ok()
+        }
         match try load_project(command, session.root, session.paths) {
             .Ok(current) => (try approval_request(session.pin, current, mode)).ok(),
             .Err(_) => .None,
@@ -74,14 +78,25 @@ fn AppSession.require_approval(session: AppSession, command: str, consent: Conse
     if saved is .Err(refusal) { fail trust_failure(refusal) }
 }
 
+/// Refuse a preview of a project the user has not allowed yet. A preview never asks.
+pub fn check_preview(request: Request, command: str)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let session = open_session(request, command, true)?
+    match try approval_request(session.pin, session.project, .Preview) {
+        .Err(refusal) => fail trust_failure(refusal),
+        .Ok(asked) => match trust.check_project(session.paths, asked) {
+            .Allowed => { let _ = chosen_services(session.desired.name, session.wanted, service_names(session.desired.services))? },
+            .Refused(refusal) => fail trust_failure(refusal),
+            .Needs(_) => fail trust_failure(.WrongRecordKind),
+        },
+    }
+}
+
 /// Refuse to go on if the project or its approval changed since the command
 /// began. Call it immediately before each step that uses what was allowed.
 fn AppSession.recheck_approval(session: AppSession)
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
-    let current: Result<plan.AgentIntent, planner.Issue> = match agent_defaults() {
-        .Ok(defaults) => planner.agent_settings(session.project.document.document, defaults),
-        .Err(issue) => .Err(issue),
-    }
+    let current = project_agents(session.project.document)
     if !(current is .Ok(agents) && agents == session.project.agents) {
         fail .HostApproval { refusal: trust.HostApprovalRequired {
             app_root: session.root.clone(), items: [trust.ApprovalItem { kind: "agent-forwarding", file: session.project.document.entry_file.clone() }],

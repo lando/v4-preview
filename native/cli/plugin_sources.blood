@@ -1,0 +1,123 @@
+namespace lando
+
+@derive(Copy)
+priv struct PluginSourceError { reason: acquire.Failure }
+
+priv enum PluginSource {
+    Npm(acquire.ExactNpm),
+    Git(acquire.Git),
+    Archive(acquire.Input),
+}
+
+priv fn plugin_source(spec: str, opts: PluginOptions, store: acquire.Store) -> PluginSource
+    needs { std.sys.Fs, std.sys.Env } fails { acquire.Failure } {
+    let pin = opts.sha256.clone()
+    if pin is .Some(hex) {
+        if hex.len() != 64 { fail .InvalidLocator }
+        for i in 0..64 { if !std.text.is_ascii_hexdigit(hex.byte(i)) { fail .InvalidLocator } }
+    }
+    if spec.starts_with("npm:") {
+        let at = std.text.rfind(spec, "@") ?? fail .InvalidLocator
+        if at <= 4 { fail .InvalidLocator }
+        let name = spec[4..at].clone()
+        let registry = plugin_registry(name, opts)?
+        return .Npm(acquire.ExactNpm {
+            store: store.clone(), name, version: spec[at+1..].clone(), registry: registry.url,
+            bearer: registry.bearer, offline: opts.offline,
+            integrity: pin.map { move hex => acquire.Integrity { algorithm: .Sha256, hex } },
+        })
+    }
+    if opts.registry.is_some() { fail .InvalidLocator }
+    if pin is .Some(sha256) {
+        return .Archive(acquire.Input { store: store.clone(), url: spec.clone(), sha256: sha256.clone(), offline: opts.offline })
+    }
+    let at = std.text.rfind(spec, "@") ?? fail .InvalidLocator
+    let reference = spec[at+1..].clone()
+    if !acquire.full_sha(reference) { fail .InvalidLocator }
+    .Git(acquire.Git { store: store.clone(), url: spec[..at].clone(), reference, offline: opts.offline })
+}
+
+// The source cache allows contained links. Plugin archives forbid them even
+// in ignored members, including when another consumer populated the cache.
+priv fn archive_package_root(root: str) -> str needs { std.sys.Fs } fails { sdk.PluginError } {
+    let package = root.clone()
+    let pending: Vec<str> = [root.clone()]
+    let remaining = sdk.PLUGIN_EXPANDED_BYTES
+    let paths = sdk.PLUGIN_ARCHIVE_PATHS
+    while !pending.is_empty() {
+        let dir = pending.pop() ?? fail .Storage
+        let entries = std.sys.Fs.list(dir) ?? fail .Storage
+        if entries.len() > paths { fail .Archive }
+        paths -= entries.len()
+        for entry in entries {
+            let path = std.path.join(dir, entry.name)
+            match entry.kind {
+                .Dir => {
+                    if dir == root && entries.len() == 1 { package = path.clone() }
+                    pending.push(path)
+                },
+                .File => {
+                    let info = std.sys.Fs.lstat(path) ?? fail .Storage
+                    if info.kind != .File || info.len > remaining { fail .Archive }
+                    remaining -= info.len
+                },
+                .Symlink | .Other => fail .Archive,
+            }
+        }
+    }
+    package
+}
+
+priv fn capture_plugin(source: PluginSource, roots: sdk.PluginRoots, move request: sdk.Install) -> sdk.PluginIdentity
+    needs { acquire.Sources, std.sys.Fs, sdk.PluginStore } fails { PluginSourceError, sdk.PluginError } {
+    let snapshot = try {
+        match source {
+            .Npm(input) => acquire.Sources.exact_npm(input)?,
+            .Git(input) => acquire.Sources.git(input)?,
+            .Archive(input) => acquire.Sources.archive(input)?,
+        }
+    } catch { reason => fail PluginSourceError { reason } }
+    defer acquire.Sources.release(move snapshot)
+    let integrity = snapshot.id.clone()
+    request.acquired = .Some(match source {
+        .Npm(input) => sdk.AcquiredPlugin { source: .Npm, integrity,
+            name: .Some(input.name.clone()), version: .Some(input.version.clone()) },
+        .Git(_) => sdk.AcquiredPlugin { source: .Git, integrity },
+        .Archive(_) => sdk.AcquiredPlugin { source: .Archive, integrity },
+    })
+    request.path = match source {
+        .Git(_) => snapshot.root.clone(),
+        .Npm(_) | .Archive(_) => archive_package_root(snapshot.root)?,
+    }
+    sdk.install_plugin(roots, request)?
+}
+
+priv fn install_package(roots: sdk.PluginRoots, opts: PluginOptions) -> sdk.PluginIdentity
+    needs { acquire.Sources, sdk.PluginStore, std.sys.Fs, std.sys.Env } fails { sdk.PluginError, PluginSourceError } {
+    let spec = opts.words[opts.words.len()-1].clone()
+    let request = sdk.Install { path: "", scope: opts.scope, stage: opts.stage }
+    if opts.words.len() == 2 {
+        // Inventory hides shadowed copies; only the requested scope may be replaced.
+        let current = sdk.observe_registration(roots, opts.scope, opts.words[0])?
+        if !current.link.is_empty() { fail sdk.PluginError.WrongKind }
+        request.replace = .Some(current.identity())
+    }
+    if spec.starts_with("git+https://") {
+        if opts.sha256.is_some() { fail sdk.PluginError.Arguments }
+        spec = spec[4..].clone()
+    } else if !spec.contains(":") && !spec.starts_with(".") && !std.path.is_abs(spec) {
+        if (try std.text.rfind(spec, "@")) is .Ok(at) && at > 0 && sdk.valid_plugin_name(spec[..at]) {
+            spec = "npm:$spec"
+        }
+    }
+    if !spec.starts_with("npm:") && !spec.starts_with("https://") {
+        if opts.registry.is_some() || opts.sha256.is_some() || opts.offline { fail sdk.PluginError.Arguments }
+        request.path = local_package(spec)?
+        return sdk.install_plugin(roots, request)?
+    }
+    let paths = consent_paths()?
+    let source = plugin_source(spec, opts, acquire.Store {
+        user_cache_root: paths.roots.user_cache_root, user_data_root: paths.roots.user_data_root,
+    }) catch { reason => fail PluginSourceError { reason } }
+    capture_plugin(source, roots, move request)?
+}

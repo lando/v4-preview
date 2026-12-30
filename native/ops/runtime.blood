@@ -1,0 +1,77 @@
+namespace ops
+
+const UNREACHABLE_REMEDIATION: str = "Run `lando doctor` to check the container runtime, then retry the command. Run `lando setup` if the runtime is not installed or healthy."
+const PROVIDER_PLUGIN: str = "@lando/provider-lando"
+
+/// The app's engine, or why it cannot be asked right now.
+enum Reached {
+    Engine(provider_runtime.CheckedEngine),
+    Down(setup.RuntimeState),
+}
+
+pub fn connect_engine(input: provider_runtime.EngineSelection, cancel: provider_runtime.CancelToken) -> provider_runtime.CheckedEngine
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
+    match try provider_runtime.select_engine(input, state.Env.from_process(), cancel) {
+        .Ok(engine) => engine,
+        .Err(error) => fail provider_failure(error, "connect"),
+    }
+}
+
+/// Recover only Lando's installed runtime, never an external engine.
+fn ensure_engine(input: provider_runtime.EngineSelection, cancel: provider_runtime.CancelToken) -> provider_runtime.CheckedEngine
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
+        state.StateHost } fails { Failure } {
+    if input.placement.provider() != "lando" { return connect_engine(input, cancel)? }
+    let paths = input.paths.clone()
+    let failure = match setup.ensure_ready(setup.ManagedTarget.for_host(paths, state.current_host(), false)) {
+        .Ok(_) => return connect_engine(input, cancel)?,
+        .Err(error) => error,
+    }
+    let details: Option<std.json.Value> = .None
+    if setup.observe_runtime(paths) is .Missing {
+        let found = std.json.object()
+        found.push("podmanBin", text_value("${paths.runtime_bin_dir}/podman"))
+        found.push("runtimeBinDir", text_value(paths.runtime_bin_dir))
+        details = .Some(found.finish())
+    }
+    fail .ProviderUnavailable { message: failure.message(), remediation: failure.remediation(), operation: "setup", details }
+}
+
+/// Connect to a running engine. It never starts one.
+fn reach_engine(input: provider_runtime.EngineSelection, cancel: provider_runtime.CancelToken) -> Reached
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } fails { Failure } {
+    let first = match try connect_engine(input, cancel) {
+        .Ok(engine) => return .Engine(engine),
+        .Err(error) => error,
+    }
+    if first is .Cancelled || input.placement.provider() != "lando" { fail first }
+    let observed = setup.observe_runtime(input.paths)
+    if observed != .Running { return .Down(observed) }
+    // Another command may have started it just now.
+    .Engine(connect_engine(input, cancel)?)
+}
+
+fn AppSession.reach(session: AppSession) -> Reached
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } fails { Failure } {
+    reach_engine(session.engine_selection(.Engine), session.cancel)?
+}
+
+/// The failure of a command that needs to know whether the engine runs.
+fn runtime_failure(observed: setup.RuntimeState) -> Failure {
+    let details: Option<std.json.Value> = .None
+    if observed is .Denied { return .EngineUnreachable { message: observed.message(), path: "/info" } }
+    if observed is .Silent { pids } {
+        let numbers = Vec.new<std.json.Value>()
+        for pid in pids { numbers.push(std.json.Value.from_i64(pid.to_i64())) }
+        let found = std.json.object()
+        found.push("pids", std.json.Value.List(numbers.items))
+        details = .Some(found.finish())
+    }
+    .ProviderUnavailable { message: observed.message(), remediation: observed.remediation(), operation: "getStatus", details }
+}
+
+/// The failure of a command that asked the engine about one container.
+fn unreachable_container(observed: setup.RuntimeState, container: str) -> Failure {
+    let message = if observed is .Denied { observed.message() } else { "Failed to connect to the container runtime socket." }
+    .EngineUnreachable { message, path: "/containers/$container/json" }
+}

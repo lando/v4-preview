@@ -1,5 +1,17 @@
 namespace landofile
 
+fn validation_issue(doc: config.Document, root: u64, diagnostic: config.Diagnostic) -> Issue {
+    let issue = Issue.from_error(Error.from_config(diagnostic))
+    if diagnostic.path != "name" || diagnostic.message != "Expected string" { return issue }
+    issue.suggestion = "Set a name, or remove `name:` to use the name of the app's folder."
+    if doc.get(root, "name") is .Some(id) && doc.nodes[id].written is .Some(written) &&
+        doc.direct_key(written) is .Some(mark) {
+        issue.line = mark.line
+        issue.column = mark.column
+    }
+    issue
+}
+
 pub struct AuthoredLayer {
     pub file: str,
     pub layer: str,
@@ -16,6 +28,19 @@ pub fn read_canonical_yaml(root: str) -> std.json.Value needs { std.sys.Fs, std.
             fail Error { tag, file, layer, line, column, path, message, remediation },
     }
     from_config(doc, parsed)
+}
+
+pub fn recipe_source_view(file: str, source: str, options: std.json.Value, retain_variants: bool)
+    -> std.json.Value fails { Error } {
+    let doc = config.document()
+    let scope = Scope { recipe: options.clone(), has_recipe: true }
+    let root = parsed_root(mut doc, file, "canonical", source, scope)?
+    if !retain_variants && doc.get(root, "variants") is .Some(variants) {
+        let body = drop_key(mut doc, root, "variants")
+        let selected = apply_variants(mut doc, body, variants, scope, file)?
+        return from_config(doc, selected)
+    }
+    from_config(doc, root)
 }
 
 pub fn inspect_recipe_yaml(root: str) -> std.json.Value
@@ -53,10 +78,10 @@ pub fn authored_namespace(root: str, fold: bool) -> Vec<AuthoredLayer>
             let overlay = compose_source(mut doc, parsed, file, layer, Scope { root: root.clone() }, 0, mut composition)?
             if composition.issues.len() > 0 { fail composition.issues[0].clone() }
             if !composition.includes.is_empty() { includes = true }
-            let pending: Vec<Site> = []
+            let sites = Sites {}
             let problems: Vec<Error> = []
             let files = FileEvaluation { root: .Some(root.clone()) }
-            let _ = eval_sites(mut doc, overlay, Scope { root: root.clone() }, [], Map.new<u64, Written>(), mut pending, mut problems, mut files)?
+            let _ = eval_sites(mut doc, overlay, Scope { root: root.clone() }, [], Map.new<u64, Written>(), mut sites, mut problems, mut files)?
             for error in problems {
                 if error.remediation.starts_with("Write {{ env.") { fail error.clone() }
             }

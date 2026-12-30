@@ -25,6 +25,7 @@ pub struct ExactNpm {
     pub name: str
     pub version: str
     pub registry: str = "https://registry.npmjs.org/"
+    pub bearer: Option<str> = .None
     pub integrity: Option<Integrity> = .None
     pub trust: fetch.Trust = fetch.Trust {}
     pub control: fetch.Control = fetch.Control { headers_ms: 60_000 }

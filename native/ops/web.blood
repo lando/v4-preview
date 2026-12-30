@@ -40,30 +40,31 @@ fn web_view(request: Request, command: str) -> WebView
     let discovered = landofile.discover(request.cwd) ?? fail no_landofile(request.cwd)
     let root = discovered ?? request.cwd.clone()
     let mode: provider_runtime.AppliedResolution = if discovered.is_some() { .Exact } else { .Ancestor }
-    let record = match try provider_runtime.resolve_applied_plan(paths, root, .None, mode) {
+    let (record, placement) = match try provider_runtime.resolve_applied_plan(paths, root, .None, mode) {
         .Err(error) => fail provider_failure(error, "list"),
         .Ok(.Some(applied)) => {
-            if applied.provider != PROVIDER_ID { fail .NotPorted { command: command.clone(), feature: "A provider other than lando" } }
             if !(applied.identity is .Some(identity) && identity.owner_key == planner.app_identity_key("owner", applied.root)) {
                 fail .State { message: "The applied app state does not match the selected app ownership.",
                     path: applied.root.clone(), remediation: "Restore the matching app root or remove the conflicting provider state before retrying." }
             }
-            applied
+            (applied.clone(), provider_runtime.Placement.Recorded { plan: applied })
         },
         .Ok(.None) => {
             if discovered.is_none() { fail no_landofile(request.cwd) }
             let project = load_project(command, root, paths)?
             if command == "app:check" { fail not_running(project.plan.name, "not-started") }
-            require_selected_provider(command, project)?
-            plan.applied_record(project.plan, .None)
+            let placement = provider_runtime.Placement.Desired { provider: project.plan.provider.clone() }
+            (plan.applied_record(project.plan, .None), placement)
         },
     }
-    let engine = open_engine(paths, request.version, .None, expected_engine(record), request.cancel)?
+    let engine = connect_engine(provider_runtime.EngineSelection {
+        paths: paths.clone(), core_version: request.version.clone(), placement,
+    }, request.cancel)?
     let runs = observe_app(engine, record.id, record_root(record), request.cancel)?
     let enabled = !(record.router is .Some(policy) && !policy.enabled)
-    let serving = enabled && !record.routes.is_empty() && running_global_services(engine, paths, request.cancel)?.contains(TRAEFIK)
-    let view = if serving { view_router(paths, record_owner(record), true)? } else { RouterView {} }
-    let web = WebView { record: record.clone(), serving: view.serving && view.ports.is_some() }
+    let serving = enabled && !record.routes.is_empty() && global_services_up(paths, request.version, request.cancel)?.contains(TRAEFIK)
+    let view = if serving { view_router(paths, record_owner(record), true)? } else { RouterView.Files { ports: .None, serving: false } }
+    let web = WebView { record: record.clone(), serving: view is .Files { serving: true, ports: .Some(_) } }
     let up = false
     for service in record.services.values_view() {
         let run = runs.lookup(service.name)

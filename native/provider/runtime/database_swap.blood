@@ -1,0 +1,129 @@
+namespace provider_runtime
+
+@derive(std.Json)
+struct ImportPublication {
+    state: str,
+    coordinationKey: str,
+    nativeName: str,
+    generation: str,
+    ownerRoot: str,
+    engine: EngineIdentity,
+    providerId: str,
+    transactionId: str,
+    operation: str,
+    snapshotId: str,
+    startedAt: str,
+}
+
+@derive(std.Json)
+struct ImportPublicationEnvelope { version: u64, writtenBy: str, data: ImportPublication }
+
+const PREPARE_DATABASE_SWAP: str = r####"set -eu
+set -o pipefail
+cd /lando-data
+for entry in .lando-import-* .lando-replaced-* .lando-installing-*; do
+    if test -e "$entry" || test -L "$entry"; then exit 86; fi
+done
+stage=".lando-import-$1"
+mkdir -m 700 -- "$stage"
+tar -cf - -C /lando-copy --numeric-owner . | tar -xpf - --numeric-owner -C "$stage"
+sync
+"####
+
+// The replaced directory is the reference commit point. Once it exists,
+// there must be no attempt to resume the database before reconciliation.
+const PUBLISH_DATABASE_SWAP: str = r####"set -eu
+cd /lando-data
+stage=".lando-import-$1"
+replaced=".lando-replaced-$1"
+installing=".lando-installing-$1"
+test -d "$stage" && test ! -L "$stage"
+owner=$(stat -c '%u:%g' "$stage")
+mode=$(stat -c '%a' "$stage")
+mkdir -- "$replaced"
+for entry in ./* ./.[!.]* ./..?*; do
+    test -e "$entry" || test -L "$entry" || continue
+    case "${entry#./}" in
+        .lando-volume-witness.json|.lando-witness-stage-*|.lando-import-*|.lando-replaced-*|.lando-installing-*) continue ;;
+    esac
+    mv -- "$entry" "$replaced/"
+done
+: >"$installing"
+sync
+for entry in "$stage"/* "$stage"/.[!.]* "$stage"/..?*; do
+    test -e "$entry" || test -L "$entry" || continue
+    case "${entry##*/}" in
+        .lando-volume-witness.json|.lando-witness-stage-*|.lando-import-*|.lando-replaced-*|.lando-installing-*) continue ;;
+    esac
+    mv -- "$entry" ./
+done
+chown "$owner" .
+chmod "$mode" .
+rm -rf -- "$stage"
+rm -f -- "$installing"
+rm -rf -- "$replaced"
+sync
+"####
+
+const DISCARD_DATABASE_STAGE: str = r####"set -eu
+cd /lando-data
+test ! -e ".lando-replaced-$1" && test ! -L ".lando-replaced-$1"
+test ! -e ".lando-installing-$1" && test ! -L ".lando-installing-$1"
+rm -rf -- ".lando-import-$1"
+sync
+"####
+
+fn publish_database_stage(stage: DatabaseStage, snapshot: str)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock,
+        std.sys.Process, state.StateHost } fails { Failure } {
+    let database = stage.database
+    let live = database_volume_mount(owned_volume_name(database.volume), "/lando-data", false)
+    let source = database_volume_mount(stage.name, "/lando-copy", true)
+    let marker = volume_publication_path(database.check.paths, database.target.lock_key)
+    let directory = std.path.parent(marker) ?? fail stage_refused("The volume publication location is invalid.")
+    let filename = std.path.file_name(marker) ?? fail stage_refused("The volume publication location is invalid.")
+    let catalog = state.ensure_owned_dir(directory, 0o700) catch {
+        error => fail database_journal_error(error),
+    }
+    if (std.sys.Fs.resolve(directory) ?? "") != directory {
+        fail stage_refused("The volume publication directory is linked.")
+    }
+    match try std.sys.Fs.lstat(marker) {
+        .Err(error) => if !(error.kind is .NotFound) { fail stage_refused("Could not check the volume publication record.") },
+        .Ok(_) => fail stage_refused("A previous volume publication has not been settled."),
+    }
+    let journal = ImportPublicationEnvelope { version: 3, writtenBy: database.check.client.runtime.core_version.clone(),
+        data: ImportPublication { state: "publishing", coordinationKey: database.target.lock_key.clone(),
+            nativeName: owned_volume_name(database.volume), generation: database.generation(),
+            ownerRoot: app_root(database.topology), engine: database.engine.clone(), providerId: database.topology.provider.clone(),
+            transactionId: stage.id.clone(), operation: "import", snapshotId: snapshot.clone(),
+            startedAt: std.time.format_rfc3339(std.sys.Clock.wall()) },
+    }
+    reprove_database_volume(database)?
+    state.publish_file(catalog, filename, std.bytes.of_str(std.json.encode(journal)), .Some(0o600)) catch {
+        error => fail database_journal_error(error),
+    }
+    let control = control_of(database.check.cancel)
+    let prepared = try stage_helper(stage, [live.clone(), source], [PREPARE_DATABASE_SWAP.clone(), stage.id.clone()], control)
+    if prepared is .Err(error) {
+        reprove_database_volume(database)?
+        stage_helper(stage, [live.clone()], [DISCARD_DATABASE_STAGE.clone(), stage.id.clone()],
+            engineapi.Control { deadline_ms: 30000 })?
+        clear_database_publication(catalog, directory, filename)?
+        fail error
+    }
+    reprove_database_volume(database)?
+    stage_helper(stage, [live], [PUBLISH_DATABASE_SWAP.clone(), stage.id.clone()], control)?
+    clear_database_publication(catalog, directory, filename)?
+}
+
+priv fn clear_database_publication(catalog: state.OwnedDir, directory: str, filename: str)
+    needs { std.sys.Fs } fails { Failure } {
+    state.remove_file(catalog, filename) catch { error => fail database_journal_error(error) }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(directory)) ??
+        fail stage_refused("Could not durably settle the database publication.")
+}
+
+priv fn database_journal_error(error: state.StoreError) -> Failure {
+    .State { operation: "db.publication", message: error.message.clone(), remediation: error.remediation.clone() }
+}

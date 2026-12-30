@@ -63,7 +63,7 @@ pub fn provider_from_facts(facts: ProviderFacts) -> Provider {
     } else {
         .None
     }
-    if facts.failure_kind == "selection" {
+    if facts.failure_kind is "selection" | "silent" {
         return Provider {
             id: facts.id.clone(),
             kind: facts.kind.clone(),
@@ -104,7 +104,7 @@ pub fn selected_provider_check(facts: ProviderFacts) -> ProviderResult {
     let id = facts.id.clone()
     let platform = facts.platform.clone()
     let failure = facts.failure.clone()
-    if facts.failure_kind == "selection" {
+    if facts.failure_kind is "selection" | "silent" {
         let .Some(failure) = failure else {
             return ProviderResult { finding: pass_check("selected-provider", []), provider: provider_from_facts(facts) }
         }
@@ -114,10 +114,10 @@ pub fn selected_provider_check(facts: ProviderFacts) -> ProviderResult {
             kv("message", failure.message.clone()),
             kv("failure", failure.tag.clone()),
         ]
-        let finding = fail_check("selected-provider", fields, [
-            manual(failure.remediation.clone()),
-            setup_solution_for(id),
-        ])
+        let solutions = Vec.new<Solution>()
+        solutions.push(manual(failure.remediation))
+        if facts.failure_kind != "silent" { solutions.push(setup_solution_for(id)) }
+        let finding = fail_check("selected-provider", fields, solutions)
         return ProviderResult { finding, provider: provider_from_facts(facts) }
     }
     if facts.failure_kind == "status" || facts.state == "failed" {
@@ -454,7 +454,7 @@ pub fn managed_runtime_current_check(facts: ManagedRuntimeCurrentFacts) -> Optio
         let health = if facts.native_health_scheduling == "scheduled" {
             ""
         } else {
-            " Native healthchecks are not scheduled until it runs 0.1.8 or newer, so their health reads `unknown`."
+            " Native healthchecks are not scheduled until it runs 0.1.9 or newer, so their health reads `unknown`."
         }
         let description = "Run `lando setup` to update the Lando runtime."
         let finding = warn_check("managed-runtime-current", context, [manual(description)])
@@ -464,7 +464,7 @@ pub fn managed_runtime_current_check(facts: ManagedRuntimeCurrentFacts) -> Optio
             "managed-runtime-current",
         ))
     }
-    if facts.native_health_scheduling == "scheduled" {
+    if facts.native_health_scheduling is "scheduled" | "next-launch" {
         let status = if facts.scheduling_by_service {
             "The Lando runtime $installed is current, and its service schedules native healthchecks."
         } else {
@@ -479,7 +479,7 @@ pub fn managed_runtime_current_check(facts: ManagedRuntimeCurrentFacts) -> Optio
         return .Some(with_contributor(with_runtime_status(finding, status), "managed-runtime-current"))
     }
     let finding = pass_check("managed-runtime-current", context)
-    let status = "The Lando runtime $installed is current for this Lando build. Native healthchecks need runtime 0.1.8 or newer, which this build does not install, so their health reads `unknown`."
+    let status = "The Lando runtime $installed is current for this Lando build. Native healthchecks need runtime 0.1.9 or newer, which this build does not install, so their health reads `unknown`."
     .Some(with_contributor(with_runtime_status(finding, status), "managed-runtime-current"))
 }
 
@@ -884,7 +884,8 @@ pub fn socket_proxy_helper_check(facts: SocketProxyFacts) -> Option<Finding> {
 pub struct Lando3LeftoversFacts {
     pub app_context: bool = false
     pub provider_id: str = ""
-    pub resources_available: bool = false
+    pub project: str = ""
+    pub resources: Option<provider_runtime.LegacyInventory> = .None
 }
 
 pub fn lando3_leftovers_check(facts: Lando3LeftoversFacts) -> Finding {
@@ -903,11 +904,23 @@ pub fn lando3_leftovers_check(facts: Lando3LeftoversFacts) -> Finding {
         let finding = pass_check("lando3-leftovers", [kv("reason", "unsupported-provider")])
         return with_contributor(with_runtime_status(finding, "skipped"), "lando3-leftovers")
     }
-    if !facts.resources_available {
+    let .Some(resources) = facts.resources else {
         let finding = pass_check("lando3-leftovers", [kv("reason", "no-inspector")])
         return with_contributor(with_runtime_status(finding, "skipped"), "lando3-leftovers")
     }
-    let finding = pass_check("lando3-leftovers", [kv("reason", "none-found")])
+    let safe = ui.redactor([])
+    let context: Vec<(str, ContextValue)> = [kv("project", safe.text(facts.project)), kv("providerId", facts.provider_id),
+        kvs("volumes", resources.volumes.names.map { name => safe.text(name) }),
+        kvs("containers", resources.containers.names.map { name => safe.text(name) })]
+    if resources.volumes.truncated { context.push(kv("volumesTruncated", "true")) }
+    if resources.containers.truncated { context.push(kv("containersTruncated", "true")) }
+    if !resources.volumes.names.is_empty() || !resources.containers.names.is_empty() {
+        let finding = warn_check("lando3-leftovers", context, [manual(
+            "These look like Lando 3 resources for this app. Lando 4 did not change or remove them. Back up or confirm any data you need, then invoke the saved Lando 3 executable with `destroy` in this app.",
+        )])
+        return with_contributor(with_runtime_status(finding, "lando3-resources-found"), "lando3-leftovers")
+    }
+    let finding = pass_check("lando3-leftovers", context)
     with_contributor(with_runtime_status(finding, "none-found"), "lando3-leftovers")
 }
 

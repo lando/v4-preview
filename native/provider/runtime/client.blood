@@ -5,9 +5,16 @@ pub enum Dialect { Podman, Docker }
 
 @derive(Show)
 pub enum Failure {
+    NotInstalled { provider: str },
+    ConnectUnavailable { path: str, dialect: Dialect },
+    ManagedNotInstalled { bin_dir: str, operation: str },
+    DockerEndpoint,
     Transport { operation: str, reason: engineapi.Failure },
-    Http { operation: str, status: u64 },
+    /// `body` is the engine's answer as sent. It can hold secrets, so mask it before anyone sees it.
+    Http { operation: str, status: u64, body: std.Redacted<str> },
+    ImagePull { operation: str, image: str, status: u64, cause: str },
     ImageTransfer { operation: str },
+    MongoVersion { app: str, service: str, image: str, version: Option<str> },
     Refused { message: str },
     MissingService { service: str },
     Io { operation: str, path: str },
@@ -25,6 +32,9 @@ pub struct Runtime {
     pub helper_root: Option<str> = .None
     pub acquisition_root: Option<str> = .None
     pub core_version: str = "4.0.0-dev+native"
+    pub docker_api_version: str = ""
+    /// Ignore what earlier runs built: get images again, build again and replace every container.
+    pub refresh: bool = false
 }
 
 pub fn Runtime.new(dialect: Dialect, socket: str, data_root: str, cache_root: str,
@@ -39,6 +49,11 @@ pub fn Runtime.new(dialect: Dialect, socket: str, data_root: str, cache_root: st
 pub struct Client {
     pub runtime: Runtime
     priv managed: Option<ManagedEngine> = .None
+    priv docker_api: provider.DockerApi = .Auto
+    priv shared_peer: Option<engineapi.Peer> = .None
+    priv purge_scope: Option<Vec<ScopedResource>> = .None
+    priv purge_volumes: Option<Map<str, str>> = .None
+    priv docker_gateway_priority: bool = false
 }
 
 // Cancellation: cancel_fd is the read end of a pipe, socketpair or signalfd;
@@ -64,6 +79,7 @@ fn transport(operation: str, reason: engineapi.Failure) -> Failure {
 
 fn endpoint(client: Client) -> engineapi.Endpoint {
     let path = client.runtime.socket.clone()
+    if client.shared_peer is .Some(peer) { return .VerifiedUnix { path, peer } }
     match client.managed {
         .Some(proof) => .VerifiedUnix { path, peer: proof.peer },
         .None => .Unix { path },
@@ -75,19 +91,22 @@ fn mutation_endpoint(client: Client) -> engineapi.Endpoint needs { std.sys.Fs } 
     endpoint(client)
 }
 
-fn prefix(runtime: Runtime) -> str {
-    match runtime.dialect {
+fn prefix(client: Client) -> str {
+    match client.runtime.dialect {
         .Podman => "/v6.0.0",
-        .Docker => "/v1.44",
+        .Docker => if client.docker_api is .V144 { "/v1.44" } else { "/v1.43" },
     }
 }
 
 fn send(client: Client, endpoint: engineapi.Endpoint, method: engineapi.Method, path: str, body: str,
     content_type: str, control: engineapi.Control, operation: str)
     -> engineapi.Response needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let version = if client.docker_gateway_priority && method is .Post && path.starts_with("/containers/create?") {
+        "/v1.48"
+    } else { prefix(client) }
     let req = engineapi.Request {
         method,
-        path: "${prefix(client.runtime)}$path",
+        path: "$version$path",
         body: std.bytes.of_str(body),
         content_type: content_type.clone(), control: control,
     }

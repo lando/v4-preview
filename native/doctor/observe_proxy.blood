@@ -1345,7 +1345,8 @@ fn resolve_runtime_bin_dir(paths: state.Paths) -> str needs { std.sys.Fs } {
     }
 }
 
-fn observe_loopback_snapshot(port: u64, role: str, runtime_bin_dir: Option<str>, platform: str) -> LoopbackPortSnapshot needs {
+fn observe_loopback_snapshot(port: u64, role: str, runtime_bin_dir: Option<str>, platform: str,
+    probe_protocol: bool = true) -> LoopbackPortSnapshot needs {
     std.sys.Fs, std.sys.Net, std.sys.Poll } {
     if platform != "linux" && platform != "wsl" { return LoopbackPortSnapshot { port } }
     let tcp = tcp_probe("127.0.0.1", port, 200u64)
@@ -1359,6 +1360,9 @@ fn observe_loopback_snapshot(port: u64, role: str, runtime_bin_dir: Option<str>,
         .None => "unknown",
     }
     let other_root = origin == "other-data-root"
+    if !other_root && !probe_protocol {
+        return LoopbackPortSnapshot { port, listening: true, kind: "unknown" }
+    }
     if !other_root && probe_http("127.0.0.1", port, role) {
         return LoopbackPortSnapshot { port, listening: true, kind: "healthy-proxy" }
     }
@@ -1445,13 +1449,16 @@ fn observe_advertised_snapshot(host: str, port: u64, role: str) -> AdvertisedPor
     AdvertisedPortSnapshot { port, listening: true, http_ok: probe_http(host, port, role) }
 }
 
+fn advertised_probe_host(bind: str) -> str {
+    if bind == "0.0.0.0" { "127.0.0.1" }
+        else if bind == "::" { "::1" }
+        else { bind.clone() }
+}
+
 pub fn observe_advertised_proxy_ports(paths: state.Paths) -> (str, Vec<AdvertisedPortSnapshot>) needs {
     std.sys.Fs, std.sys.Net, std.sys.Poll } {
     let pair = advertised_pair(paths)
-    let bind = pair.2
-    let host = if bind == "0.0.0.0" { "127.0.0.1" }
-        else if bind == "::" { "::1" }
-        else { bind.clone() }
+    let host = advertised_probe_host(pair.2)
     (host.clone(), [
         observe_advertised_snapshot(host.clone(), pair.0, "http"),
         observe_advertised_snapshot(host, pair.1, "https"),

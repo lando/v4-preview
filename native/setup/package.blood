@@ -11,5 +11,7 @@ Package {
         Dep { name: "fetch", caps: [], allow_ffi: true }
         Dep { name: "acquire", caps: [], allow_ffi: true }
         Dep { name: "support", caps: [] }
+        Dep { name: "tar", source: .Git { url: "https://github.com/anomalyco/blood.git", rev: "5e39bf1df33b6f948a10ad29dc8060682bf0233d", path: "pkg/tar" } }
+        Dep { name: "xz", source: .Blood }
     ]
 }

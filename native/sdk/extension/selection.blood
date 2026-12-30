@@ -1,0 +1,180 @@
+namespace sdk
+
+@derive(std.Json)
+pub struct PluginInfo {
+    pub name: str
+    pub version: str
+    @std.Json(omit_empty) pub releases: Vec<ReleaseInfo> = []
+    @std.Json(omit_empty) pub acquired: Option<AcquiredPlugin> = .None
+    pub scope: str
+    pub digest: str
+    pub linked: bool
+    pub trusted: bool
+    pub active: bool
+    pub requested: bool
+    pub effects: Vec<PluginEffect>
+    pub commands: Vec<str>
+    pub commandTerminal: bool = false
+    pub services: Vec<str>
+    pub features: Vec<str> = []
+    pub postStart: Vec<str> = []
+    pub conflicts: Vec<str>
+}
+
+priv struct Selected {
+    info: PluginInfo
+    package: PackageSnapshot
+}
+
+pub struct Plugins { priv selected: Vec<Selected>, priv tasks: Vec<str> = [] }
+
+// An execution grant is for this app definition and installation, not any
+// future service that happens to reuse the same name.
+pub fn PluginRoots.execution_target(roots: PluginRoots) -> str {
+    let doc = match roots.document { .Some(value) => value.encode(), .None => "" }
+    let fields: Vec<str> = [roots.project.clone(), roots.user.clone(),
+        std.json.encode(roots.selected), std.json.encode(roots.tasks), doc]
+    if !roots.pins.is_empty() { fields.push(std.json.encode(roots.pins)) }
+    std.enc.hex_str(std.crypto.sha256(std.json.encode(fields)))
+}
+
+pub fn Plugins.activation_key(plugins: Plugins) -> str fails { PluginError } {
+    let identities = Vec.new<str>()
+    for row in plugins.selected {
+        if !row.info.active { fail .Untrusted }
+        let key = row.package.registration.clone() ?? fail .Untrusted
+        let fields: Vec<str> = [key.name, key.digest, key.root, key.link, row.package.target.clone()]
+        identities.push(std.json.encode(fields))
+    }
+    std.enc.hex_str(std.crypto.sha256(std.json.encode(identities)))
+}
+
+pub fn Plugins.list(plugins: Plugins) -> Vec<PluginInfo> {
+    [row.info.clone() for row in plugins.selected]
+}
+
+priv struct Candidate { scope: PluginScope, root: str, row: Record }
+
+@derive(Copy)
+pub enum PluginDiscovery { Inventory, Project }
+
+priv fn winners(roots: PluginRoots, mode: PluginDiscovery) -> Map<str, Candidate> needs { PluginStore } fails { PluginError } {
+    let candidates = Map.new<str, Candidate>()
+    for scope in [PluginScope.System, .User, .App] {
+        if scope == .App && roots.app.is_none() { continue }
+        let revision = load_store(roots, scope)?
+        for row in move revision.store.packages {
+            if roots.disabled.contains(row.name) || mode is .Project && !roots.selected.contains(row.name) { continue }
+            candidates.insert(row.name.clone(), Candidate { scope, root: revision.root.clone(), row })
+        }
+    }
+    candidates
+}
+
+// Grant publication already holds the consent lock. Select the same winner
+// as discovery without recursively querying its consent.
+pub fn observe_selected(roots: PluginRoots, name: str) -> PluginRegistration needs { PluginStore } fails { PluginError } {
+    let candidate = winners(roots, .Project)?.lookup(name) ?? fail .ConcurrentChange
+    let release = release_for(candidate.row, roots.pins.lookup(name))?
+    registration(candidate.root, candidate.scope, candidate.row, release.package.digest)
+}
+
+pub fn discover_plugins(roots: PluginRoots, occupied: Vec<str>, mode: PluginDiscovery) -> Plugins needs { PluginStore } fails { PluginError } {
+    if mode is .Project && roots.selected.is_empty() {
+        if !roots.tasks.is_empty() { fail .Document }
+        return Plugins { selected: [] }
+    }
+    let candidates = winners(roots, mode)?
+    let commands = Set.new<str>()
+    let services = Set.new<str>()
+    let features = Set.new<str>()
+    for id in occupied { let _ = commands.insert(id.clone()) }
+    for owner in builtins() {
+        if candidates.contains(owner.name) { fail .Collision }
+        for cmd in owner.commands { let _ = commands.insert(cmd.id.clone()) }
+        for group in owner.groups {
+            if group.kind == "serviceTypes" {
+                for id in group.ids { let _ = services.insert(id.clone()) }
+            }
+            if group.kind == "serviceFeatures" || group.kind == "appFeatures" {
+                for id in group.ids { let _ = features.insert(id.clone()) }
+            }
+        }
+    }
+    let selected: Vec<Selected> = []
+    let target = roots.execution_target()
+    for name in candidates.keys_view() {
+        let .Some(candidate) = candidates.get_view(name) else { fail .Storage }
+        let release = release_for(candidate.row, roots.pins.lookup(name))?
+        let package = release.package
+        let key = registration(candidate.root, candidate.scope, candidate.row, package.digest)
+        let trusted = PluginStore.approved(key, .Review)?
+        let requested = !roots.project.is_empty() && roots.selected.contains(name)
+        let active = trusted && requested &&
+            PluginStore.approved(key, .Activation(roots.project.clone()))?
+        package.registration = .Some(key.clone())
+        package.project = roots.project.clone()
+        package.target = target.clone()
+        let info = PluginInfo { name: name.clone(), version: package.manifest.version.clone(),
+            acquired: release.acquired, releases: release.releases,
+            scope: scope_name(key.scope), digest: key.digest, linked: !key.link.is_empty(), trusted, active, requested,
+            effects: package_effects(package, roots), commandTerminal: package.manifest.commandTerminal,
+            commands: [], services: [], conflicts: [] }
+        for command in package.manifest.commands {
+            if !active || commands.insert(command.id.clone()) { info.commands.push(command.id.clone()) }
+            else { info.conflicts.push(command.id.clone()) }
+        }
+        for service in package.manifest.serviceTypes {
+            if active && !services.insert(service.id.clone()) { info.conflicts.push(service.id.clone()) }
+            info.services.push(service.id.clone())
+        }
+        for feature in package.manifest.serviceFeatures { info.features.push(feature.id.clone()) }
+        for feature in package.manifest.appFeatures { info.features.push(feature.id.clone()) }
+        for id in info.features { if active && !features.insert(id.clone()) { info.conflicts.push(id.clone()) } }
+        for task in package.manifest.postStart { info.postStart.push(task.id.clone()) }
+        selected.push(Selected { info, package })
+    }
+    Plugins { selected, tasks: roots.tasks.clone() }
+}
+
+pub fn Plugins.families(plugins: Plugins) -> Vec<TypeDef> fails { PluginError } {
+    let output: Vec<TypeDef> = []
+    for row in plugins.selected {
+        if !row.info.active { continue }
+        for id in row.info.features { if row.info.conflicts.contains(id) { fail .Collision } }
+        for service in row.package.manifest.serviceTypes {
+            if row.info.conflicts.contains(service.id) { fail .Collision }
+            output.push(service.clone())
+        }
+    }
+    output
+}
+
+pub service PluginWorker {
+    fn preflight(owner: RequestOwner, reserved: u64) fails { PluginError };
+    fn execute(owner: RequestOwner, source: str, input: str) -> str fails { PluginError };
+}
+
+pub fn Plugins.recheck(plugins: Plugins, owner: RequestOwner) fails { PluginError } {
+    let .Some(expected) = owner.registration else { fail .Untrusted }
+    for row in plugins.selected {
+        if !row.info.active || row.package.project != owner.project { continue }
+        let actual = row.package.registration ?? fail .Untrusted
+        if actual == expected && row.package.target == owner.target { return }
+    }
+    fail .Untrusted
+}
+
+pub fn Plugins.command(plugins: Plugins, id: str) -> Option<PluginCommand> fails { PluginError } {
+    for row in plugins.selected {
+        if !row.info.active || !row.info.commands.contains(id) { continue }
+        for command in row.package.manifest.commands {
+            if command.id == id { return .Some(command.clone()) }
+        }
+    }
+    // An inactive descriptor can explain a missing command, never reserve it.
+    for row in plugins.selected {
+        if row.info.requested && !row.info.active && row.info.commands.contains(id) { fail .Untrusted }
+    }
+    .None
+}

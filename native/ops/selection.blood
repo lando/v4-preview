@@ -1,0 +1,87 @@
+namespace ops
+
+/// The services named with `--service`, without repeats. Empty means the whole app.
+fn chosen_services(app: str, wanted: Vec<str>, known: Vec<str>) -> Vec<str> fails { Failure } {
+    let out = Vec.new<str>()
+    for name in wanted {
+        if !known.contains(name) {
+            fail .ServiceNotFound { app: app.clone(), service: name.clone(), available: known.clone(), requested: wanted.clone() }
+        }
+        if !out.contains(name) { out.push(name.clone()) }
+    }
+    out
+}
+
+/// These services and all they depend on, because a service cannot start before those.
+fn with_dependencies(services: Map<str, plan.ServicePlan>, chosen: Vec<str>) -> Vec<str> {
+    let out = chosen.clone()
+    let at = 0u64
+    while at < out.len() {
+        if services.lookup(out[at]) is .Some(service) {
+            for needed in service.depends_on {
+                if services.contains(needed.service) && !out.contains(needed.service) { out.push(needed.service.clone()) }
+            }
+        }
+        at += 1
+    }
+    out
+}
+
+fn service_names(services: Map<str, plan.ServicePlan>) -> Vec<str> {
+    let out = Vec.new<str>()
+    for name in services.keys_view() { out.push(name.clone()) }
+    out
+}
+
+/// The record as if the app had only these services, to act on them alone.
+fn only_services(record: plan.AppliedAppPlan, chosen: Vec<str>) -> plan.AppliedAppPlan {
+    let out = record.clone()
+    out.services = Map.new<str, plan.ServicePlan>()
+    for name in record.services.keys_view() {
+        if chosen.contains(name) && record.services.lookup(name) is .Some(service) { out.services.insert(name.clone(), service) }
+    }
+    out
+}
+
+/// The record with the routes of these services only.
+fn only_routes(record: plan.AppliedAppPlan, services: Vec<str>) -> plan.AppliedAppPlan {
+    let out = record.clone()
+    out.routes = record.routes.filter { route => services.contains(route.service) }
+    out
+}
+
+fn is_up(run: provider_runtime.ServiceObservation) -> bool { service_state(.Some(run.clone()), false) != "stopped" }
+
+/// Names of the app's services with a container that runs now, in name order.
+fn services_up(record: plan.AppliedAppPlan, runs: Map<str, provider_runtime.ServiceObservation>) -> Vec<str> {
+    let out = Vec.new<str>()
+    for name in record.services.keys_view() {
+        if runs.lookup(name) is .Some(run) && is_up(run) { out.push(name.clone()) }
+    }
+    out.sort_by { a, b => std.text.cmp(a, b) }
+    out
+}
+
+/// Services that still run although something they need was stopped.
+fn dependency_warnings(record: plan.AppliedAppPlan, stopped: Vec<str>, up: Vec<str>) -> Vec<Warning> {
+    let out = Vec.new<Warning>()
+    for name in record.services.keys_view() {
+        if !up.contains(name) { continue }
+        let service = record.services.lookup(name) ?? continue
+        let lost = Vec.new<str>()
+        for needed in service.depends_on { if stopped.contains(needed.service) { lost.push(needed.service.clone()) } }
+        if lost.is_empty() { continue }
+        out.push(Warning {
+            code: "LANDO_DEPENDENCY_STOPPED",
+            message: "$name is still running and depends on ${and_list(lost)}, which ${if lost.len() == 1 { "was" } else { "were" }} stopped.",
+            remediation: "Stop it too, or start the services it depends on.",
+            context: [("service", name.clone()), ("dependencies", std.text.join(lost, ","))],
+        })
+    }
+    out
+}
+
+fn and_list(names: Vec<str>) -> str {
+    if names.len() < 3 { return std.text.join(names, " and ") }
+    "${std.text.join(names.slice(0, names.len() - 1), ", ")}, and ${names[names.len() - 1]}"
+}

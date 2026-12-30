@@ -3,9 +3,25 @@ namespace ops
 fn global_app_root(paths: state.Paths) -> str { "${paths.roots.user_data_root}/global" }
 
 /// Global services of this installation that run now.
-fn running_global_services(engine: provider_runtime.CheckedEngine, paths: state.Paths, cancel: provider_runtime.CancelToken) -> Vec<str>
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
-    let runs = observe_app(engine, "global", global_app_root(paths), cancel)?
+fn AppSession.running_global_services(session: AppSession) -> Vec<str>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, state.StateHost, engineapi.UnixConnector }
+    fails { Failure } {
+    global_services_up(session.paths, session.version, session.cancel)?
+}
+
+fn global_services_up(paths: state.Paths, version: str, cancel: provider_runtime.CancelToken) -> Vec<str>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, state.StateHost, engineapi.UnixConnector }
+    fails { Failure } {
+    let root = global_app_root(paths)
+    let record = match try provider_runtime.resolve_applied_plan(paths, root, .None, .Exact) {
+        .Ok(value) => value,
+        .Err(error) => fail provider_failure(error, "global-placement"),
+    }
+    let engine = connect_engine(provider_runtime.EngineSelection {
+        paths: paths.clone(), core_version: version.clone(),
+        placement: if record is .Some(value) { .Recorded { plan: value } } else { .Desired { provider: host_provider() } },
+    }, cancel)?
+    let runs = observe_app(engine, "global", root, cancel)?
     let names = Vec.new<str>()
     for name in runs.keys_view() {
         if runs.lookup(name) is .Some(run) && run.running { names.push(name.clone()) }
@@ -21,37 +37,32 @@ fn view_router(paths: state.Paths, owner: router.RouteOwner, traefik_runs: bool)
         .Ok(value) => .Some(value),
         .Err(_) => .None,
     }
-    RouterView { ports, serving: traefik_runs && route_files(paths, owner)?.route_config.is_some() }
-}
-
-fn route_files(paths: state.Paths, owner: router.RouteOwner) -> router.RouteReloadSnapshot needs { std.sys.Fs } fails { Failure } {
-    match router.read_route_snapshot(router.route_paths(global_app_root(paths)), router.RouteOwner.owner(owner), "lndo.site") {
-        .Ok(snapshot) => snapshot,
-        .Err(error) => fail route_failure(router.RouteOwner.id(owner), error),
+    let snapshot = router.read_route_snapshot(route_paths, router.RouteOwner.owner(owner), "lndo.site") catch {
+        error => fail route_failure(router.RouteOwner.id(owner), error),
     }
+    .Files { ports, serving: traefik_runs && snapshot.route_config.is_some() }
 }
 
 /// Publish the app's routes and wait until Traefik serves them.
-fn publish_routes(record: plan.AppliedAppPlan, paths: state.Paths)
+fn publish_routes(record: plan.AppliedAppPlan, paths: state.Paths) -> router.ServedRoutes
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost }
     fails { Failure } {
     let secure = false
     for route in record.routes { if !(route.scheme is .Http) { secure = true } }
     let caroot: Option<str> = if secure { .Some(mkcert_root()?) } else { .None }
     match router.apply_routes(router.route_paths(global_app_root(paths)), caroot, record.routes, record_owner(record)) {
-        .Ok(_) => {},
+        .Ok(served) => served,
         .Err(error) => fail route_failure(record.id, error),
     }
 }
 
-/// Take the app's routes and their certificate out of the router, if it has any.
+/// Take the app's routes and their certificate out of the router. False when
+/// the router held nothing of the app.
 fn withdraw_routes(record: plan.AppliedAppPlan, paths: state.Paths) -> bool
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, state.StateHost } fails { Failure } {
-    let owner = record_owner(record)
-    let files = route_files(paths, owner)?
-    if files.route_config.is_none() && files.certificate.is_none() && files.private_key.is_none() { return false }
-    match router.withdraw_routes(router.route_paths(global_app_root(paths)), owner) {
+    match router.withdraw_routes(router.route_paths(global_app_root(paths)), record_owner(record)) {
         .Ok(.Withdrawn) => true,
+        .Ok(.Absent) => false,
         .Ok(.Skipped { reason }) => fail .Routes {
             app: record.id.clone(), message: "Traefik routes for ${record.id} could not be withdrawn: $reason.",
             remediation: "Run `lando global:status` to check Traefik, then retry.",

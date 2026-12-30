@@ -6,13 +6,13 @@ namespace lando
 /// Flags the reference has and the native command does not do yet.
 fn unported_flags(id: str) -> Vec<str> {
     match id {
-        "app:start" => ["dry-run", "service", "park", "web", "no-snapshot", "restore-point"],
-        "app:restart" => ["dry-run", "service", "no-snapshot", "restore-point"],
-        "app:stop" => ["service"],
+        "app:start" => ["dry-run", "park", "web", "no-snapshot", "restore-point"],
+        "app:restart" => ["dry-run", "no-snapshot", "restore-point"],
+        "app:rebuild" => ["dry-run", "no-snapshot", "restore-point"],
         "app:destroy" => ["dry-run", "provider", "root", "purge", "purge-caches"],
         "app:info" => ["deep", "create-config", "web"],
         "app:exec" => ["interactive"],
-        "apps:list" => ["path", "status", "prune", "include-scratch", "all"],
+        "apps:list" => ["prune"],
         _ => [],
     }
 }
@@ -42,64 +42,133 @@ layer AppImageProgress: provider_runtime.ImageProgress needs { std.sys.Stdio } {
 }
 
 fn ops_command(id: str, inv: Invocation) -> support.Response
-    needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio,
-        engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
-    let streams = id == "app:start" || id == "app:exec"
-    let served = inv.format == "text" || inv.format == "json" || inv.format == "ndjson" && streams || inv.format == "table" && id == "apps:list"
-    if !served { return not_ported(id, "--format=${inv.format}", inv) }
-    if inv.has_jq { return not_ported(id, "--jq", inv) }
-    if inv.json_list || !inv.fields.is_empty() { return not_ported(id, "Choosing fields with --json", inv) }
+    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, ops.ActivationHooks,
+        HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio,
+        std.sys.Unix, engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, fetch.Native } {
+    let began = std.sys.Clock.now()
     let spec = load_spec(id) ?? return unsupported(inv)
+    if refused_output(id, spec, inv) is .Some(refusal) { return refusal }
     let input = parse_command(spec, inv.rest)
+    let previews = id is "app:start" | "app:restart" | "app:rebuild" && is_set(input, "dry-run")
+    if previews && inv.trust_project { return preview_conflict(id, inv) }
     for name in unported_flags(id) {
-        if is_set(input, name) { return not_ported(id, "--$name", inv) }
+        if is_set(input, name) && !(previews && name == "dry-run") { return not_ported(id, "--$name", inv) }
     }
     if (id == "app:info" || id == "apps:list") && !input.positionals.is_empty() {
         return argument_error(id, if id == "app:info" { "info" } else { "list" }, input.positionals[0], inv)
     }
-    if id != "app:exec" && !input.positionals.is_empty() { return not_ported(id, "An argument", inv) }
+    if !(id is "app:exec" | "db:export" | "db:import") && !input.positionals.is_empty() { return not_ported(id, "An argument", inv) }
     let request = ops.Request {
         version: version(), consent: approval_consent(inv),
+        services: if id == "app:info" { [] } else { input.values("service") },
         cwd: std.sys.Fs.resolve(".") ?? return ops_failure(id, .State {
             message: "Lando could not read the current directory.", path: ".", remediation: "Change to a directory that exists, then retry.",
         }, "", inv),
         cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() },
     }
-    match id {
-        "app:start" => provide { AppImageProgress } { started(id, "ready", "Start", "start", try ops.start(request, { root, items => ask_approval(root, items) }), inv) },
-        "app:restart" => provide { AppImageProgress } { started(id, "restarted", "Restart", "restart", try ops.restart(request, { root, items => ask_approval(root, items) }), inv) },
-        "app:stop" => match try ops.stop(request) {
-            .Ok(done) => completed(id, std.json.encode(done.value), stop_line(done.value), done.warnings, inv),
+    let observer: Option<str> = .None
+    let activating = !previews && id is "app:start" | "app:restart" | "app:rebuild"
+    if activating || previews {
+        if (try ops.recover_activation(request, id)) is .Err(error) {
+            let label = match id { "app:start" => "Start", "app:restart" => "Restart", _ => "Rebuild" }
+            let notice = if previews { "" } else {
+                incomplete_notice(label, rerun_command(id[4..], input), ops.StartFailure { error: error.clone() })
+            }
+            return ops_failure(id, error, notice, inv)
+        }
+    }
+    if id != "apps:list" && selected_source() is .Some((pin, roots, document)) {
+        match try desired_project(roots, document, []) {
+            .Ok(project) => {
+                if activating {
+                    for task in project.tasks { if !task.approved { return plugin_failure(id, inv, .Capability) } }
+                    project.desired.extensions.insert("@lando/sdk/activation", .Str(project.activation.clone()))
+                }
+                if project.observes_terminal && (activating || id is "app:stop" | "app:destroy") {
+                    observer = .Some(project.activation.clone())
+                }
+                if activating || observer.is_some() {
+                    PluginBudget.pause_for_lifecycle()
+                }
+                match try plugin_trust_input(document, project) {
+                    .Ok(planned) => { request.planned = .Some((pin.clone(), planned.clone())) },
+                    .Err(_) if id is "app:stop" | "app:destroy" => {},
+                    .Err(error) => return plugin_failure(id, inv, error),
+                }
+            },
+            // A revoked or broken plugin must not keep an app from being stopped.
+            .Err(_) if id is "app:stop" | "app:destroy" => {},
+            .Err(error) => return plugin_failure(id, inv, error),
+        }
+    }
+    if previews {
+        return match try ops.check_preview(request, id) {
+            .Ok(_) => not_ported(id, "--dry-run", inv),
             .Err(error) => ops_failure(id, error, "", inv),
-        },
-        "app:destroy" => destroyed(id, request, input, inv),
+        }
+    }
+    if activating || id is "app:stop" | "app:destroy" {
+        let failure: Option<str> = .None
+        let result = provide { AppImageProgress } {
+            run_lifecycle(id, request, input, inv) catch {
+                ops.StartFailure { error, left } => {
+                    failure = .Some(error.tag())
+                    let label = match id { "app:start" => "Start", "app:restart" => "Restart", _ => "Rebuild" }
+                    let notice = incomplete_notice(label, rerun_command(id[4..], input), ops.StartFailure { error: error.clone(), left })
+                    ops_failure(id, error, notice, inv)
+                },
+                error => {
+                    failure = .Some(error.tag())
+                    ops_failure(id, error, "", inv)
+                },
+            }
+        }
+        if observer is .Some(activation) {
+            PluginBudget.resume()
+            let event = sdk.CommandTerminal { commandId: id.clone(), durationMs: (std.sys.Clock.now() - began) / 1000000,
+                failureTag: failure }
+            render_terminal(activation, event, inv, mut result)
+        }
+        return result
+    }
+    match id {
         "app:info" => match try ops.info(request, input.values("service")) {
             .Ok(result) => completed(id, std.json.encode(result), info_text(result), [], inv),
             .Err(error) => ops_failure(id, error, "", inv),
         },
         "app:exec" => executed(id, request, input, inv),
-        _ => match try ops.list(request) {
-            .Ok(result) => completed(id, std.json.encode(result), list_table(result), [], inv),
+        "db:export" => exported_database(request, input, inv),
+        "db:import" => imported_database(request, input, inv),
+        "db:snapshot" => snapshot_database(request, input, inv),
+        "db:snapshots" => listed_database_snapshots(request, input, inv),
+        _ => match try ops.list(request, ops.ListFilter {
+            path: first_value(input, "path") ?? "", statuses: input.values("status"),
+            scratch: is_set(input, "all") || is_set(input, "include-scratch"),
+        }) {
+            .Ok(done) => completed(id, std.json.encode(done.value), list_table(done.value, is_set(input, "path") || is_set(input, "status")), done.warnings, inv),
             .Err(error) => ops_failure(id, error, "", inv),
         },
     }
 }
 
-fn started(id: str, verb: str, label: str, rerun: str, outcome: Result<ops.Completed<ops.StartResult>, ops.StartFailure>, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
-    match outcome {
-        .Ok(done) => completed(id, std.json.encode(done.value), start_line(verb, done.value), done.warnings, inv),
-        .Err(failure) => ops_failure(id, failure.error, incomplete_notice(label, "lando $rerun", failure), inv),
+fn preview_conflict(id: str, inv: Invocation) -> support.Response {
+    let message = "lando ${id[4..]}: --trust-project cannot be combined with --dry-run, which saves no approval."
+    let remediation = "Remove --trust-project. If the project is not approved yet, review it with `lando app:trust` first."
+    if is_machine(inv) {
+        let extra = Vec.new<(str, std.json.Value)>()
+        for pair in [("reason", "conflict"), ("target", id.clone()), ("field", "trust-project"), ("kind", "flag")] {
+            extra.push((pair.0.clone(), std.json.Value.Str(pair.1.clone())))
+        }
+        let document = ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure {
+            error: ui.TaggedError { tag: "CommandInputValidationError", message, remediation, extra },
+        }) }
+        let yaml: Option<str> = if inv.format == "yaml" { (try ui.yaml_envelope(document)).ok() } else { .None }
+        return support.Response { text: yaml ?? ui.json_envelope(document), status: 2 }
     }
-}
-
-fn destroyed(id: str, request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost } {
-    let keep_data = is_set(input, "keep-data")
-    if keep_data && is_set(input, "volumes") { return not_ported(id, "Combining --keep-data with --volumes", inv) }
-    match try ops.destroy(request, ops.DestroyOptions { confirmed: is_set(input, "yes"), keep_data }) {
-        .Ok(done) => completed(id, std.json.encode(done.value), destroy_line(done.value), done.warnings, inv),
-        .Err(error) => ops_failure(id, error, "", inv),
-    }
+    let report = ui.Report { command_id: id.clone(), usage: true, primary: ui.Failure { code: "CommandInputValidationError", body: message, remediation,
+        extra: [ui.Detail { key: "target", value: id.clone() }, ui.Detail { key: "field", value: "trust-project" },
+            ui.Detail { key: "kind", value: "flag" }, ui.Detail { key: "reason", value: "conflict" }] } }
+    text_failure(inv, report, 2)
 }
 
 /// Run a command in a service and leave with its exit code.
@@ -149,7 +218,7 @@ fn executed(id: str, request: ops.Request, input: CommandInput, inv: Invocation)
     match outcome {
         .Ok(result) => {
             let status = result.exit_code.to_u8()
-            if machine { support.Response { text: ops_document(id, .Success(json_value(std.json.encode(result))), []), status } }
+            if machine { support.Response { text: ui.result_frame(ui.Envelope { command: id.clone(), outcome: .Success(json_value(std.json.encode(result))) }), status } }
             else { support.Response { text: "", silent: true, status } }
         },
         .Err(error) => ops_failure(id, error, "", inv),
@@ -164,14 +233,72 @@ fn joined(left: Vec<str>, right: Vec<str>) -> Vec<str> {
 
 fn json_value(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
 
-/// start and exec stream, so their JSON is one frame per line.
-fn ops_document(id: str, move outcome: ui.Outcome, move warnings: Vec<ui.CommandWarning>) -> str {
-    let document = ui.Envelope { command: id.clone(), outcome, warnings }
-    if id == "app:start" || id == "app:exec" { ui.result_frame(document) } else { ui.json_envelope(document) }
+/// These report progress, so their plain JSON is one frame per line.
+fn framed_output(id: str, inv: Invocation) -> bool {
+    let stream = id is "app:start" | "app:rebuild" | "app:exec"
+    !inv.has_jq && (inv.format == "ndjson" || inv.format == "json" && stream && inv.fields.is_empty())
+}
+
+/// What is wrong with the requested output, or a request that only lists the
+/// result's fields. Asked before the command does anything.
+fn refused_output(id: str, spec: CommandSpec, inv: Invocation) -> Option<support.Response> {
+    if inv.json_list && inv.has_jq { return .Some(version_conflict(inv)) }
+    let keys = schema_keys(id)
+    if !inv.fields.is_empty() || inv.json_list || inv.has_jq {
+        if inv.format != "json" && inv.format != "yaml" { return .Some(command_projection_error(id, inv, [], "format_conflict")) }
+    } else if !format_allowed(spec, inv.format) { return .Some(unsupported_format(id, inv)) }
+    if inv.json_list { return .Some(support.line(std.json.encode(keys))) }
+    let seen = Set.new<str>()
+    for field in inv.fields {
+        if !keys.contains(field.split(".")[0]) { return .Some(command_projection_error(id, inv, keys, "unknown_key")) }
+        if seen.contains(field) { return .Some(command_projection_error(id, inv, keys, "duplicate_key")) }
+        seen.insert(field.clone())
+    }
+    if inv.has_jq && (try eval_pipe(inv.jq, std.json.Value.Null)) is .Err(_) { return .Some(apply_jq("null", inv)) }
+    .None
+}
+
+/// The finished command in the requested machine format.
+fn machine_output(id: str, document: ui.Envelope, status: u8, inv: Invocation) -> support.Response {
+    if inv.has_jq {
+        let picked = apply_jq(ui.json_envelope(document), inv)
+        if picked.status == 0 { picked.status = status }
+        return picked
+    }
+    if inv.format == "yaml" {
+        let yaml: Option<str> = (try ui.yaml_envelope(document)).ok()
+        return support.Response { text: yaml ?? ui.json_envelope(document), status }
+    }
+    support.Response { text: if framed_output(id, inv) { ui.result_frame(document) } else { ui.json_envelope(document) }, status }
+}
+
+fn is_machine(inv: Invocation) -> bool { inv.format is "json" | "ndjson" | "yaml" }
+
+const REBUILD_QUESTION: str = "Rebuild this app? This recreates containers and discards anything not in the Landofile or a volume. (y/N): "
+
+fn destroy_question(keep_data: bool) -> str {
+    let volumes = if keep_data { "" } else { "; app and service data volumes (including databases)" }
+    let kept = if keep_data { "; app and service data volumes (including databases)" } else { "" }
+    let lost = if keep_data { "" } else { "\nDatabases stored in these volumes will be lost. To keep named data volumes, rerun with --keep-data and without --volumes or --purge." }
+    "Delete: containers, networks and routes, including container writable layers and unused anonymous volumes$volumes.\nKeep: host project files$kept; saved snapshots and checkpoints; shared cache volumes and reusable built images.$lost\nDestroy this app? (y/N): "
+}
+
+/// Why the command may not go on: the user said no, or nobody could be asked.
+fn confirm_lifecycle(id: str, move steps: Vec<str>, question: str, input: CommandInput, inv: Invocation)
+    needs { HostSignals, std.sys.Poll, std.sys.Stdio } fails { ops.Failure } {
+    if is_set(input, "yes") { return }
+    if inv.format != "text" || !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(2) {
+        fail .Confirmation { command: id.clone(), steps }
+    }
+    match ask_yes_no(question) {
+        .Yes => {},
+        .No => fail .Confirmation { command: id.clone(), steps, declined: true },
+        .Interrupted => fail .Cancelled,
+    }
 }
 
 fn completed(id: str, payload: str, text: str, warnings: Vec<ops.Warning>, inv: Invocation) -> support.Response {
-    if inv.format == "json" || inv.format == "ndjson" {
+    if is_machine(inv) {
         let items = Vec.new<ui.CommandWarning>()
         for warning in warnings {
             let context = Map.new<str, str>()
@@ -180,7 +307,9 @@ fn completed(id: str, payload: str, text: str, warnings: Vec<ops.Warning>, inv: 
                 code: warning.code.clone(), message: warning.message.clone(), remediation: .Some(warning.remediation.clone()), context: .Some(context),
             })
         }
-        return support.line(ops_document(id, .Success(json_value(payload)), items))
+        let result = json_value(payload)
+        if !inv.fields.is_empty() { result = select_object(result, inv.fields, schema_keys(id)) ?? result }
+        return machine_output(id, ui.Envelope { command: id.clone(), outcome: .Success(result), warnings: items }, 0, inv)
     }
     let notices = Vec.new<str>()
     for warning in warnings { notices.push("⚠ ${ui.escape_diagnostic(warning.message)} ${ui.escape_diagnostic(warning.remediation)}") }
@@ -189,39 +318,58 @@ fn completed(id: str, payload: str, text: str, warnings: Vec<ops.Warning>, inv: 
 
 fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
     let status: u8 = match error { .Cancelled => 130, .NotPorted { .. } => 2, _ => 1 }
+    let message = match error { .Provider { .. } | .ProviderUnavailable { .. } => engine_text(error.message()), _ => error.message() }
     let fields = error.fields()
     let wanted: Vec<trust.ApprovalItem> = match error { .HostApproval { refusal, .. } => refusal.items.clone(), _ => [] }
-    if inv.format == "json" || inv.format == "ndjson" {
+    if is_machine(inv) {
         if !wanted.is_empty() { fields.push(("items", approval_items(wanted))) }
-        let tagged = ui.TaggedError { tag: error.tag(), message: error.message(), remediation: error.remediation(), extra: fields }
-        return support.Response { text: ops_document(id, .Failure(ui.CommandFailure { error: tagged }), []), status }
+        let tagged = ui.TaggedError { tag: error.tag(), message, remediation: error.remediation(), extra: fields }
+        return machine_output(id, ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error: tagged }) }, status, inv)
     }
     let extra = Vec.new<ui.Detail>()
     let steps = Vec.new<str>()
     for field in fields {
+        if error is .ConnectUnavailable { .. } && field.0 == "operation" {
+            extra.push(ui.Detail { key: "cause", value: "ContainerTransportError" })
+            extra.push(ui.Detail { key: "kind", value: "connect" })
+        }
         match field.1 {
             .Str(value) => if field.0 != "commandId" { extra.push(ui.Detail { key: field.0.clone(), value: value.clone() }) },
+            .Object { .. } => if field.0 == "cause" {
+                extra.push(ui.Detail { key: "cause", value: json_text(.Some(field.1.clone()), "_tag") })
+                extra.push(ui.Detail { key: "kind", value: json_text(.Some(field.1.clone()), "kind") })
+            },
             .List(items) => for i in 0..items.len() { if field.0 == "steps" && items[i] is .Str(step) { steps.push(step.clone()) } },
             _ => {},
         }
     }
+    extra = in_report_order(extra)
     if error is .HostApproval { refusal, declined } && !declined {
         let blocks = wanted.map { item => human_item(item, refusal.app_root) }
         extra.push(ui.Detail { key: "items", value: "\n${std.text.join(blocks, "\n\n")}\n" })
     }
     let cache = match try ops.installation() { .Ok(paths) => paths.roots.user_cache_root, .Err(_) => "" }
-    let report = ui.plain_report(ui.Report {
-        primary: ui.Failure { code: error.tag(), body: error.message(), remediation: error.remediation(), extra },
+    let reply = text_failure(inv, ui.Report {
+        primary: ui.Failure { code: error.tag(), body: message.clone(), remediation: error.remediation(), extra },
         command_id: id.clone(), steps,
         logs_dir: if cache.is_empty() { "Unavailable" } else { "$cache/logs" }, cache_dir: if cache.is_empty() { "Unavailable" } else { cache },
-    })
-    support.Response { text: if notice.is_empty() { report } else { "$report\n⚠ $notice" }, stderr: true, status }
+    }, status)
+    if !notice.is_empty() { reply.text.push("\n⚠ $notice") }
+    reply
 }
 
 /// What a failed start left behind and what to do next.
+/// The same command again. Only a known service gets this far, so its name needs no quoting.
+fn rerun_command(verb: str, input: CommandInput) -> str {
+    let out = "lando $verb"
+    for service in input.values("service") { out.push(" -s $service") }
+    if verb == "rebuild" && is_set(input, "yes") { out.push(" --yes") }
+    out
+}
+
 fn incomplete_notice(label: str, rerun: str, failure: ops.StartFailure) -> str {
     let retry = "fix the reported error, then run `$rerun`."
-    let names_other = false
+    let names_other = failure.error is .ServiceNotFound { .. }
     let parts = failure.error.remediation().split("`")
     for i in 0..parts.len() { if i % 2 == 1 && parts[i].starts_with("lando ") && parts[i] != rerun { names_other = true } }
     let left = failure.left ?? {
@@ -234,6 +382,15 @@ fn incomplete_notice(label: str, rerun: str, failure: ops.StartFailure) -> str {
 
 fn approval_items(items: Vec<trust.ApprovalItem>) -> std.json.Value {
     ui.redactor([]).value(json_value(state.encode_json(item_list(items)))) ?? std.json.Value.Str("[redacted]")
+}
+
+/// The reference's report names these first, in this order.
+fn in_report_order(details: Vec<ui.Detail>) -> Vec<ui.Detail> {
+    let first = ["providerId", "cause", "kind", "operation", "service", "flag"].to_vec()
+    let out = Vec.new<ui.Detail>()
+    for key in first { for detail in details { if detail.key == key { out.push(detail.clone()) } } }
+    for detail in details { if !first.contains(detail.key) { out.push(detail.clone()) } }
+    out
 }
 
 fn listed(names: Vec<str>) -> str { if names.is_empty() { "none" } else { std.text.join(names, ", ") } }

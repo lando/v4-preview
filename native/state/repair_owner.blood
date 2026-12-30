@@ -1,0 +1,47 @@
+namespace state
+
+@derive(std.Json)
+pub struct OwnershipTarget {
+    priv root: str,
+    pub path: str,
+    priv storage: str,
+    priv uid: u32,
+    priv gid: u32,
+    priv device: u64,
+    priv inode: u64,
+}
+
+fn under(path: str, root: str) -> bool { path == root || path.starts_with("$root/") }
+
+pub fn plan_ownership_target(paths: Paths, path: str, uid: u32, gid: u32) -> Option<OwnershipTarget>
+    needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    if !std.os.linux() || uid == 0 || under(path, paths.runtime_storage_dir) { return .None }
+    let .Ok(stat) = try std.os.lstat_bytes(path) else { return .None }
+    let kind = std.sys.stat_mode(stat) & 0o170000
+    if std.sys.stat_uid(stat) != 0 || !(kind == 0o040000 || (kind == 0o100000 && std.sys.stat_nlink(stat) == 1)) { return .None }
+    let root = ""
+    for candidate in [paths.roots.user_data_root.clone(), paths.roots.user_conf_root.clone(), paths.roots.user_cache_root.clone()] {
+        if under(path, candidate) && (root.is_empty() || candidate.len() < root.len()) { root = candidate.clone() }
+    }
+    if root.is_empty() || root == "/" || root == resolve_host_home(Env.from_process()) ||
+        (try std.sys.Fs.resolve(path)) != .Ok(path.clone()) { return .None }
+    let parent = std.path.parent(root) ?? return .None
+    let .Ok(owner) = try std.os.lstat_bytes(parent) else { return .None }
+    if std.sys.stat_uid(owner) != uid { return .None }
+    .Some(OwnershipTarget { root, path: path.clone(), storage: paths.runtime_storage_dir.clone(),
+        uid, gid, device: std.sys.stat_dev(stat), inode: std.sys.stat_ino(stat) })
+}
+
+pub fn apply_privileged_ownership(encoded: str) -> bool needs { state.StateHost, std.sys.Env, std.os.Libc } {
+    if std.os.current_euid() != .Some(0) { return false }
+    let .Ok(target) = try std.json.decode<OwnershipTarget>(encoded) else { return false }
+    let uid = std.sys.Env.var("SUDO_UID") ?? return false
+    let gid = std.sys.Env.var("SUDO_GID") ?? return false
+    if uid != "${target.uid}" || gid != "${target.gid}" || target.uid == 0 { return false }
+    provide { std.mem.Arena } {
+        let root = std.ffi.CStr.from_str(target.root) ?? return false
+        let path = std.ffi.CStr.from_str(target.path) ?? return false
+        let storage = std.ffi.CStr.from_str(target.storage) ?? return false
+        StateHost.repair_owner(root, path, storage, target.uid, target.gid, target.device, target.inode) == 0
+    }
+}

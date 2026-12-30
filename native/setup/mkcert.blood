@@ -9,26 +9,36 @@ fn mkcert_failure(message: str) -> Failure {
     }
 }
 
-fn ensure_mkcert(paths: state.Paths, arch: str) -> Result<(), Failure>
-    needs { std.sys.Fs, state.StateHost, acquire.Sources } {
+fn mkcert_pin(arch: str) -> Option<(str, str, u64)> {
     // Linux assets from the reference CA plugin's mkcert-versions.json.
-    let (asset, hash, size) = match arch {
-        "x64" => ("amd64", "6d31c65b03972c6dc4a14ab429f2928300518b26503f58723e532d1b0a3bbb52", 4788866u64),
-        "arm64" => ("arm64", "b98f2cc69fd9147fe4d405d859c57504571adec0d3611c3eefd04107c7ac00d0", 4633188u64),
-        _ => return .Err(mkcert_failure("No pinned mkcert binary for Linux $arch.")),
+    match arch {
+        "x64" => .Some(("amd64", "6d31c65b03972c6dc4a14ab429f2928300518b26503f58723e532d1b0a3bbb52", 4788866u64)),
+        "arm64" => .Some(("arm64", "b98f2cc69fd9147fe4d405d859c57504571adec0d3611c3eefd04107c7ac00d0", 4633188u64)),
+        _ => .None,
     }
+}
+
+pub fn managed_mkcert_matches(paths: state.Paths, arch: str) -> bool needs { std.sys.Fs } {
+    let .Some((_, hash, size)) = mkcert_pin(arch) else { return false }
     let bin = paths.bin_dir.clone()
     let binary = std.path.join(bin, "mkcert")
-    let version = "${MKCERT_VERSION}\n"
-    let fingerprint = "$hash\n"
-    if read_owned_text(bin, ".mkcert.version", 128) == .Some(version.clone()) &&
-        read_owned_text(bin, "mkcert.sha256", 128) == .Some(fingerprint.clone()) &&
+    read_owned_text(bin, ".mkcert.version", 128) == .Some("${MKCERT_VERSION}\n") &&
+        read_owned_text(bin, "mkcert.sha256", 128) == .Some("$hash\n") &&
         (try std.sys.Fs.lstat(binary)) is .Ok(info) && info.kind is .File &&
         (info.mode & 64u16) != 0 &&
         (try std.sys.Fs.read_regular_bounded_nofollow(binary, size)) is .Ok(bytes) &&
-        bytes.len() == size && std.enc.hex_32(std.crypto.sha256(bytes.view_of())) == hash {
-        return .Ok(())
+        bytes.len() == size && std.enc.hex_32(std.crypto.sha256(bytes.view_of())) == hash
+}
+
+fn ensure_mkcert(paths: state.Paths, arch: str) -> Result<(), Failure>
+    needs { std.sys.Fs, state.StateHost, acquire.Sources } {
+    let .Some((asset, hash, size)) = mkcert_pin(arch) else {
+        return .Err(mkcert_failure("No pinned mkcert binary for Linux $arch."))
     }
+    if managed_mkcert_matches(paths, arch) { return .Ok(()) }
+    let bin = paths.bin_dir.clone()
+    let version = "${MKCERT_VERSION}\n"
+    let fingerprint = "$hash\n"
 
     let input = acquire.Input {
         store: acquire.Store {

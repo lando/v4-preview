@@ -1,0 +1,125 @@
+namespace sql
+
+@derive(std.Json)
+priv struct TargetServiceFixture {
+    name: str,
+    r#type: str,
+    provenance: Option<std.json.Value> = .None,
+    connection: Option<std.json.Value> = .None,
+    sqlite: Option<std.json.Value> = .None,
+}
+
+@derive(std.Json)
+priv struct TargetFixture {
+    label: str,
+    services: Vec<TargetServiceFixture>,
+    requested: Option<str> = .None,
+    answer: std.json.Value,
+}
+
+@derive(std.Json)
+priv struct SystemFixture { family: str, database: str, refused: bool }
+
+@derive(std.Json)
+priv struct TargetFixtures { targets: Vec<TargetFixture>, systems: Vec<SystemFixture> }
+
+priv fn target_fixtures() -> TargetFixtures needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.json.decode<TargetFixtures>(std.sys.Fs.read_text("sql/fixtures/targets.json")?)?
+}
+
+priv fn fixture_connection(backend: plan.DatabaseConnectionFamily, name: str) -> plan.DatabaseConnection
+    fails { plan.PortError } {
+    plan.DatabaseConnection {
+        family: backend, port: plan.Port.checked(6000)?,
+        creds: plan.ServiceCreds { user: "user", database: name.clone(), password: .String { value: "test-password" } },
+    }
+}
+
+test "service selection matches the reference including cloned sidecars and file targets" {
+    provide { std.sys.SystemFs } {
+        let app = plan.decode(std.sys.Fs.read_text("plan/fixtures/compose.json")?)?
+        let template = app.services.get_cloned(app.services.keys_view()[0]) ?? { assert false; return }
+        let fixtures = target_fixtures()?
+        for row in fixtures.targets {
+            let topology = app.topology()
+            for key in app.services.keys_view() { topology.services.shift_remove(key) }
+            for input in row.services {
+                let service = template.clone()
+                service.name = input.name.clone()
+                service.r#type = input.r#type.clone()
+                service.database = .None
+                service.provenance = .None
+                if input.provenance is .Some(value) {
+                    let provenance = std.Map.new<str, std.json.Value>()
+                    provenance.insert("clonedBy", value.get("clonedBy")?)
+                    service.provenance = .Some(provenance)
+                }
+                if input.connection is .Some(value) {
+                    let .Str(name) = value.get("family")? else { assert false; return }
+                    service.database = .Some(.Connection { value: fixture_connection(family(name) ?? { assert false; return }, "app")? })
+                }
+                if input.sqlite is .Some(value) {
+                    let .Str(path) = value.get("path")? else { assert false; return }
+                    service.database = .Some(.Sqlite { value: plan.SqliteTargetConfig { path } })
+                }
+                topology.services.insert(input.name.clone(), move service)
+            }
+            match select(topology, row.requested) {
+                .Ok(.Server { service, reference, family: backend }) => {
+                    assert row.answer.get("kind")? == .Str("server")
+                    assert row.answer.get("name")? == .Str(service)
+                    assert row.answer.get("type")? == .Str(reference)
+                    let .Str(name) = row.answer.get("family")? else { assert false; return }
+                    assert family(name) == .Some(backend)
+                },
+                .Ok(.Sqlite { service, reference, path }) => {
+                    assert row.answer.get("kind")? == .Str("file")
+                    assert row.answer.get("name")? == .Str(service)
+                    assert row.answer.get("type")? == .Str(reference)
+                    assert row.answer.get("path")? == .Str(path)
+                },
+                .Err(.SqlServiceNotFound { available, .. }) => {
+                    assert row.answer.get("_tag")? == .Str("SqlServiceNotFoundError")
+                    std.r#test.assert_eq(row.label, available, std.json.decode<Vec<str>>(row.answer.get("available")?.encode())?)
+                },
+                .Err(.SqlServiceAmbiguous { available }) => {
+                    assert row.answer.get("_tag")? == .Str("SqlServiceAmbiguousError")
+                    std.r#test.assert_eq(row.label, available, std.json.decode<Vec<str>>(row.answer.get("available")?.encode())?)
+                },
+            }
+        }
+    }
+}
+
+test "write protection compares the applied database name against reference system names" {
+    provide { std.sys.SystemFs } {
+        let fixtures = target_fixtures()?
+        for row in fixtures.systems {
+            let backend = family(row.family) ?? { assert false; return }
+            let db = fixture_connection(backend, row.database)?
+            let refused = writable("db", db) is .Err(.SqlCredentialTarget { service: "db", family: _ })
+            std.r#test.assert_eq(row.database, refused, row.refused)
+        }
+    }
+}
+
+test "a planned database login stays deferred and an absent applied connection requests replan" {
+    provide { std.sys.SystemFs } {
+        let app = plan.decode(std.sys.Fs.read_text("plan/fixtures/compose.json")?)?
+        let service = app.services.get_cloned(app.services.keys_view()[0]) ?? { assert false; return }
+        service.database = .None
+        assert connection(service) is .Err(.PlanReplanRequired { .. })
+        let db = fixture_connection(.Mongodb, "application")?
+        db.creds.password = .SecretRef { value: plan.SecretRef { _tag: .SecretRef, reference: "fixture" } }
+        service.database = .Some(.Connection { value: db })
+        let .Ok(current) = connection(service) else { assert false; return }
+        let .Ok(env) = client_environment(current) else { assert false; return }
+        let (key, value) = env[0]
+        assert key == "MONGO_URI"
+        let .BoundText { value: uri } = value else { assert false; return }
+        let .BoundTextReference { value: binding } = uri.parts[1] else { assert false; return }
+        assert binding.reference == "fixture"
+        assert binding.encoding == .UriComponent
+        assert current.port.number() == 6000
+    }
+}

@@ -238,12 +238,13 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
       continue;
     }
     const { seed } = resolved;
-    const checked = yield* validateServiceSeed(
+    const checked = yield* validateServiceSeed({
       seed,
-      { appRoot, appSlug, serviceName: name, configs: landofile.configs },
-      input.landofilePath,
-      landofile.secrets,
-    );
+      context: { appRoot, appSlug, serviceName: name, configs: landofile.configs },
+      landofilePath: input.landofilePath,
+      secrets: landofile.secrets,
+      includeHostProxy: input.includeHostProxy,
+    });
     for (const error of checked.errors) record(error);
     documents[key] = seed.authoredService;
     pendingSites = pendingSites.filter(({ path }) => path[0] !== "services" || path[1] !== name);

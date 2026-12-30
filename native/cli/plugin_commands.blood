@@ -1,0 +1,206 @@
+namespace lando
+
+priv fn local_package(raw: str) -> str needs { std.sys.Fs } fails { sdk.PluginError } {
+    if std.path.is_abs(raw) { return std.path.normalize(raw) }
+    if raw.contains(":") || raw.starts_with("@") || raw.ends_with(".git") { fail .Remote }
+    let cwd = std.sys.Fs.resolve(".") ?? fail .Storage
+    std.path.normalize(std.path.join(cwd, raw))
+}
+
+priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> str
+    needs { sdk.PluginStore, sdk.PluginWorker, PluginBudget, std.sys.Fs, std.sys.Env, ProjectReader, InstalledRegistry, std.sys.Clock, state.StateHost } fails { sdk.PluginError } {
+    let words = opts.words
+    if opts.effects.is_some() && opts.app.is_none() || opts.app.is_some() && opts.digest.is_none() { fail .Arguments }
+    if opts.digest.is_some() && (words.len() != 1 || words == ["list"]) { fail .Arguments }
+    if id == "plugin:list" && words.is_empty() || id == "plugin:trust" && words == ["list"] {
+        let rows = selected_plugins(roots, .Inventory)?.list()
+        if id == "plugin:trust" { rows.retain { row => row.trusted } }
+        return std.json.encode(rows)
+    }
+    if id == "plugin:link" && words.len() <= 1 {
+        let path = local_package(words.get(0) ?? ".")?
+        return std.json.encode(sdk.install_plugin(roots, sdk.Install {
+            path, scope: opts.scope, link: true,
+        })?)
+    }
+    let action: sdk.PluginEdit = if id == "plugin:trust" && words.len() == 2 && words[0] == "revoke" {
+        .Revoke
+    } else if words.len() == 1 {
+        match id {
+            "plugin:unlink" => .Unlink,
+            "plugin:trust" => {
+                let approval: sdk.Approval = match opts.app {
+                    .None => .Review,
+                    .Some(app) => match opts.effects {
+                        .None => .Activation(app.clone()),
+                        .Some(digest) => .Effects { app: app.clone(), digest: digest.clone(), target: roots.execution_target() },
+                    },
+                }
+                .Grant { digest: opts.digest.clone() ?? fail .Arguments, approval }
+            },
+            _ => fail .Arguments,
+        }
+    } else { fail .Arguments }
+    let name = words[words.len()-1].clone()
+    let edit = sdk.Edit { name: name.clone(), scope: opts.scope, action }
+    match try sdk.edit_plugin(roots, edit) {
+        .Ok(.Some(effect)) => return std.json.encode(effect),
+        .Ok(.None) => {},
+        .Err(.Capability) => {
+            let digest = opts.effects ?? fail .Capability
+            let (current, loaded) = project_source(plugin_roots()?)?
+            if current.execution_target() != roots.execution_target() { fail .ConcurrentChange }
+            desired_project(current, loaded, [])?.approve_tool(edit, digest)?
+        },
+        .Err(error) => fail error,
+    }
+    std.json.encode(name)
+}
+
+priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option<support.Response>
+    needs { acquire.Sources, sdk.PluginStore, sdk.PluginWorker, PluginBudget, sdk.ServiceExec, std.sys.Env, std.sys.Fs, ProjectReader, InstalledRegistry, std.sys.Clock, state.StateHost } fails { sdk.PluginError } {
+    if target.starts_with("plugin:") && !page_data(target).is_empty() {
+        let opts = match try plugin_options(target, inv.rest) {
+            .Ok(options) => options,
+            .Err(error) => {
+                // Options for the TypeScript test runner aren't native worker options.
+                if inv.command == "meta:plugin:test" && error is .Arguments { return .None }
+                fail error
+            },
+        }
+        if target == "plugin:new" || target == "plugin:build" {
+            if opts.words.len() > 1 { fail .Arguments }
+            let result = if target == "plugin:new" { new_plugin(opts.words.get(0) ?? fail .Arguments)? }
+                else { build_plugin(local_package(opts.words.get(0) ?? ".")?)? }
+            return .Some(support.line(if inv.format == "json" { support.envelope(inv.command, true, result) } else { result }))
+        }
+        if target == "plugin:schema" {
+            if !inv.rest.is_empty() { fail .Arguments }
+            let schema = sdk.manifest_schema().encode()
+            return .Some(support.line(if inv.format == "json" { support.envelope(target, true, schema) } else { schema }))
+        }
+        if target == "plugin:test" {
+            if opts.words.len() > 1 { fail .Arguments }
+            if opts.command == .Some("") { fail .Arguments }
+            let command = if inv.command == "meta:plugin:test" { opts.command ?? "" }
+                else { opts.command ?? fail .Arguments }
+            let call = sdk.CommandInput { command: command.clone(), args: opts.argv, format: "json" }
+            let path = local_package(opts.words.get(0) ?? ".")?
+            let outcome = sdk.test_plugin(path, call, opts.inputs ?? "{}")?
+            let result = match outcome {
+                .Success(value) => std.json.encode(value),
+                .Failure(error) => std.json.encode(error),
+            }
+            let ok = outcome is .Success(_)
+            let text = if inv.format == "json" { support.envelope(inv.command, ok, result) } else { result }
+            return .Some(support.Response { text, status: if ok { 0 } else { 1 } })
+        }
+        if target is "plugin:add" | "plugin:update" | "plugin:remove" {
+            return .Some(package_request(target, inv, opts)?)
+        }
+        let roots = plugin_roots()?
+        if target == "plugin:plan" {
+            if !opts.words.is_empty() { fail .Arguments }
+            let (project, loaded) = project_source(move roots)?
+            let result = plugin_plan(desired_project(project, loaded, opts.files)?, opts)?
+            return .Some(support.line(if inv.format == "json" { support.envelope(target, true, result) } else { result }))
+        }
+        if opts.app.is_some() { roots = project_roots(roots)? }
+        if target == "plugin:list" && (try project_roots(roots.clone())) is .Ok(project) { roots = project }
+        let result = manage_plugin(target, roots, opts)?
+        return .Some(support.line(if inv.format == "json" { support.envelope(inv.command, true, result) } else { result }))
+    }
+    let base = plugin_roots()?
+    if base.app.is_none() { return .None }
+    let (roots, loaded) = project_source(move base)?
+    let plugins = selected_plugins(roots, .Project)?
+    if target == "--all" { return .Some(observed_catalog_page(plugins, inv, host)) }
+    let .Some(command) = plugins.command(target)? else {
+        if plugins.list().is_empty() || inv.help || inv.command == "help" || inv.json_list { return .None }
+        let project = desired_project(roots, loaded, [])?
+        let .Some(tool) = project.tools.get_view(target) else { return .None }
+        if !inv.rest.is_empty() { fail .Arguments }
+        let result = match try sdk.ServiceExec.run(tool) {
+            .Ok(output) => output,
+            .Err(error) => return .Some(plugin_failure(target, inv, error, .Some(PluginBudget.effects_started()))),
+        }
+        let text = if inv.format == "json" { support.envelope(target, result.exitCode == 0, std.json.encode(result)) }
+            else { result.stdout.clone() }
+        return .Some(support.Response { text, silent: text.is_empty(), status: result.exitCode.to_u8(),
+            notice: if inv.format == "text" { result.stderr.clone() } else { "" } })
+    }
+    if inv.command == "help" || inv.help || inv.json_list {
+        if inv.format == "json" {
+            return .Some(support.line(support.envelope("cli:help", true, std.json.encode(command))))
+        }
+        let usage = "lando $target"
+        for name in command.flags { usage.push(" [--$name=VALUE]") }
+        for id in command.requests { usage.push(" --allow-request=$id") }
+        usage.push(" [--] [ARGS...]")
+        let page = ui.HelpPage { usage, summary: command.summary }
+        return .Some(support.line(ui.help(page, inv.policy, host, 0)))
+    }
+    let call = sdk.CommandInput { command: target.clone(), args: inv.rest.clone(), format: inv.format.clone() }
+    let attempt = provide { ProjectBroker(roots) } { try plugins.run(call) }
+    let count = PluginBudget.effects_started()
+    let outcome = match attempt {
+        .Ok(result) => result,
+        .Err(error) => return .Some(plugin_failure(target, inv, error, .Some(count))),
+    }
+    let ok = outcome is .Success(_)
+    let text = ""
+    let result: ui.Outcome = match outcome {
+        .Success(output) => {
+            text = output.text
+            .Success(output.result)
+        },
+        .Failure(error) => {
+            let message = "${broker_status(count)} ${error.message}"
+            text = "${error.code}: $message ${error.remediation}"
+            .Failure(ui.CommandFailure { error: ui.TaggedError { tag: "PluginCommandError",
+                reason: .Some(error.code), message, remediation: error.remediation,
+                extra: [("effectsStarted", std.json.Value.from_u64(count))] } })
+        },
+    }
+    if inv.format == "json" {
+        text = ui.json_envelope(ui.Envelope { command: target.clone(), outcome: result })
+    } else {
+        if !ok { return .Some(support.failure(text, 1)) }
+        return .Some(support.line(text))
+    }
+    .Some(support.Response { text, status: if ok { 0 } else { 1 } })
+}
+
+fn plugin_request(inv: Invocation, host: ui.Host) -> Option<support.Response>
+    needs { acquire.Sources, sdk.PluginStore, sdk.PluginWorker, PluginBudget, sdk.ServiceExec, std.sys.Env, std.sys.Fs, ProjectReader, InstalledRegistry, std.sys.Clock, state.StateHost } {
+    if inv.version || !inv.fields.is_empty() || inv.format != "text" && inv.format != "json" { return .None }
+    let indirect = inv.command == "help" || inv.help && inv.command.is_empty()
+    if indirect && inv.rest.len() != 1 { return .None }
+    let token = if indirect { inv.rest[0].clone() } else { inv.command.clone() }
+    if token.is_empty() || token.starts_with("-") && !(indirect && token == "--all" && inv.format == "text") { return .None }
+    let id = canonical(token)
+    let author = id == "meta:plugin:build" || id == "meta:plugin:link" || id == "meta:plugin:test"
+    let target = if author {
+        if indirect || inv.help { return .None }
+        if id != "meta:plugin:test" && load_spec(id) is .Some(spec) &&
+            command_flags(id, parse_command(spec, inv.rest), inv) is .Some(error) { return .Some(error) }
+        id[5..].clone()
+    } else if id.starts_with("plugin:") && !page_data(id).is_empty() {
+        if indirect || inv.help { return .None }
+        if inv.json_list { return .Some(unsupported(inv)) }
+        id
+    } else {
+        if !id.is_empty() || token != "--all" && occupied_commands().split(" ").contains(token) { return .None }
+        token
+    }
+    match try installed_request(target, inv, host) {
+        .Ok(reply) => reply,
+        .Err(error) => {
+            if target == "--all" { return .None }
+            if error is .AbsentManifest(root) && target is "plugin:build" | "plugin:link" | "plugin:test" {
+                return .Some(absent_manifest(id, inv, root))
+            }
+            .Some(plugin_failure(diagnostic_token(if author { id } else { target }), inv, error))
+        },
+    }
+}

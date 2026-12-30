@@ -222,3 +222,135 @@ test "agent approval binds both socket selections and revocation invalidates a r
         assert (try session.recheck_approval()) is .Err(.HostApproval { .. })
     }
 }
+
+const THREE_SERVICES: str = "name: shop
+services:
+  web:
+    type: compose
+    image: nginx:1
+    depends_on: [cache, api]
+  api:
+    type: compose
+    image: node:1
+    depends_on: [cache]
+  cache:
+    type: compose
+    image: redis:7
+"
+
+test "named services start with what they need, and only those" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, state.StateHost } {
+        let (paths, desired) = planned("selection", THREE_SERVICES)?
+        let session = session_of(paths, desired.root)?
+        assert session.selection(.Start)?.is_empty()
+        session.wanted = ["api", "api"]
+        assert session.selection(.Start)? == ["api", "cache"]
+        assert session.selection(.Restart)? == ["api"]
+        session.wanted = ["web", "nope"]
+        assert (try session.selection(.Start)) is .Err(.ServiceNotFound { service, available, .. }) && service == "nope" && available.len() == 3
+    }
+}
+
+test "stopping what a running service needs is worth a warning" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, state.StateHost } {
+        let (_, desired) = planned("stopped-needs", THREE_SERVICES)?
+        let record = plan.applied_record(desired, .None)
+        assert dependency_warnings(record, ["web"], ["api", "cache"]).is_empty()
+        let warned = dependency_warnings(record, ["cache", "api"], ["web"])
+        assert warned.len() == 1
+        assert warned[0].message == "web is still running and depends on cache and api, which were stopped."
+    }
+}
+
+test "a second folder may not take a name in use, and is offered a free one" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, state.StateHost } {
+        let (paths, first) = planned("names", DATABASE_APP)?
+        let record = plan.applied_record(first.clone(), .None)
+        let bucket = state.applied_plan_bucket(paths, "@lando/provider-lando", record.id)
+        let stored = state.parse_json(plan.encode_applied(record)) ?? state.Json.Null
+        assert state.Bucket.mutate(bucket, { _ => state.Change.Set(stored.clone()) }).is_ok()
+        session_of(paths, first.root)?.require_own_name()?
+
+        let twin = "${std.path.parent(first.root) ?? ""}/twin"
+        std.sys.Fs.make_dir_all(twin)?
+        std.sys.write_text("$twin/.lando.yml", DATABASE_APP)?
+        let second = session_of(paths, twin)?
+        assert (try second.require_own_name()) is .Err(.NameTaken { taken }) && taken.suggested == "twin" && taken.settable && !taken.moved()
+
+        std.sys.Fs.rename(first.root, "${first.root}-moved")?
+        assert (try second.require_own_name()) is .Err(.NameTaken { taken: gone }) && gone.moved() && gone.owner_now.is_none()
+    }
+}
+
+test "list takes a folder, a relative folder, or part of a path" {
+    provide { std.sys.SystemFs, std.sys.Env.Test } {
+        let top = "/tmp/opencode/platform/ops-list"
+        std.sys.Fs.make_dir_all("$top/shop/web")?
+        std.sys.Fs.make_dir_all("$top/shopping")?
+        assert path_matches("", "$top/shop", top)
+        assert path_matches("./shop", "$top/shop/web", top) && path_matches("..", "$top/shopping", "$top/shop")
+        // A neighbour with the same beginning is not below the folder.
+        assert !path_matches("$top/shop", "$top/shopping", top)
+        assert path_matches("shop", "$top/shopping", top) && !path_matches("blog", "$top/shopping", top)
+        assert path_matches("/gone/apps", "/gone/apps/shop", top)
+    }
+}
+
+test "without a runtime, destroy needs one only for what Lando noted" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, std.sys.Random.Live, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, std.os.Libc, state.StateHost } {
+        let (paths, desired) = planned("no-runtime", DATABASE_APP)?
+        let site = Site { command: "app:destroy", root: desired.root.clone(), landofile: true, paths: paths.clone(), version: "test",
+            cancel: provider_runtime.CancelToken.none(), wanted: [] }
+        let agreed = DestroyOptions { confirmed: true, yes: true }
+        let done = site.destroy_found(agreed)?.value
+        assert done.outcome == "unchanged" && done.app == desired.name
+        // A Landofile nobody can read names no app, so the folder does.
+        std.sys.write_text("${desired.root}/.lando.yml", "name: [\n")?
+        assert site.destroy_found(agreed)?.value.app == "app"
+        assert (try Site { landofile: false, ..site.clone() }.destroy_found(agreed)) is .Err(.LandofileNotFound { .. })
+        // Notes that cannot be read could still list volumes, so they are not nothing.
+        let owner = planner.app_identity_key("owner", desired.root)
+        assert state.Bucket.mutate(state.resource_ownership_bucket(paths, PROVIDER_PLUGIN, owner), { _ => state.Change.Set(state.Json.Str("volumes")) }).is_ok()
+        assert (try site.destroy_found(agreed)).is_err()
+    }
+}
+
+test "event steps are skipped aloud when the Landofile no longer describes the applied app" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, state.StateHost } {
+        let (paths, desired) = planned("skipped-steps", DATABASE_APP)?
+        let record = plan.applied_record(desired.clone(), .None)
+        let site = Site { command: "app:stop", root: desired.root.clone(), landofile: true, paths: paths.clone(), version: "test",
+            cancel: provider_runtime.CancelToken.none(), wanted: [] }
+        assert site.hooks(record)?.receipt.status == "ran"
+        let file = "${desired.root}/.lando.yml"
+        std.sys.write_text(file, DATABASE_APP.replace("name: ", "name: other-"))?
+        let renamed = site.hooks(record)?
+        assert renamed.receipt.status == "skipped" && renamed.warning.is_some()
+        assert renamed.receipt.reason == .Some("the Landofile in ${desired.root} describes app other-${desired.id} but ${desired.id} is applied")
+        assert Site { landofile: false, ..site.clone() }.hooks(record)?.warning.is_none()
+        // Steps this command could not run are refused, never passed over.
+        std.sys.write_text(file, "${DATABASE_APP}events:\n  pre-stop:\n    - echo saved\n")?
+        assert (try site.hooks(record)) is .Err(.NotPorted { .. })
+    }
+}
+
+test "only a database's own data volume needs a known version" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, state.StateHost } {
+        let (_, desired) = planned("stored-data", DATABASE_APP)?
+        let (Option.Some(web), Option.Some(db)) = (desired.services.lookup("web"), desired.services.lookup("db")) else { assert false; return }
+        assert database_stores(desired.stores, web).is_empty()
+        let stores = database_stores(desired.stores, db)
+        assert stores.len() == 1 && mounts_store(db, stores[0]) && !mounts_store(web, stores[0])
+        let left = provider_runtime.ServiceObservation { service: "db", container_id: "1", container_name: "db", status: "exited", running: false }
+        left.image = "docker.io/library/${image_of(db)}"
+        assert wrote_with(left, db)
+        let record = plan.applied_record(desired.clone(), .None)
+        assert !serves_its_data(record, .Some(left.clone()), "db")
+        left.running = true
+        assert !serves_its_data(record, .Some(left.clone()), "db")
+        left.mounts = [provider_runtime.ObservedMount { kind: "volume", target: "/var/lib/mysql", source: .Some(stores[0].clone()), read_only: .Some(false) }]
+        assert serves_its_data(record, .Some(left.clone()), "db")
+        left.image = "docker.io/library/postgres:16"
+        assert !wrote_with(left, db) && !serves_its_data(record, .Some(left.clone()), "db")
+    }
+}

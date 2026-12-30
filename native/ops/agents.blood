@@ -39,6 +39,7 @@ ln -sf "$LANDO_GPG_AGENT_SOCKET" "$GNUPGHOME/S.gpg-agent""#
 fn seed_gpg_home(change: Change, cancel: provider_runtime.CancelToken)
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
     for service in change.record.services.values_view() {
+        if !change.selection.is_empty() && !change.selection.contains(service.name) { continue }
         if !overlays.eligible(service, .Gpg) { continue }
         let failure = Failure.GpgHome { service: service.name.clone() }
         let result = provider_runtime.exec_command(change.engine, change.record, service.name,

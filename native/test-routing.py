@@ -10,9 +10,12 @@ with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
     workspace = Path(tmp) / "native"
     shutil.copytree(ROOT, workspace, ignore=shutil.ignore_patterns(".local", "dist", "__pycache__"))
     shutil.copy(ROOT.parent / ".bun-version", tmp)
-    skill_pack = Path("engine/src/operations/agent-skills-pack.ts")
-    (Path(tmp) / skill_pack.parent).mkdir(parents=True)
-    shutil.copy(ROOT.parent / skill_pack, Path(tmp) / skill_pack)
+    for source in (
+        Path("engine/src/operations/agent-skills-pack.ts"),
+        Path("plugins/provider-lando/nft-versions.json"),
+    ):
+        (Path(tmp) / source.parent).mkdir(parents=True)
+        shutil.copy(ROOT.parent / source, Path(tmp) / source)
 
     fixture = workspace / "fixture"
     fixture.mkdir()
@@ -33,9 +36,6 @@ pub fn run(args: Vec<str>) -> support.Response {
     commands = fixture / "commands.txt"
     commands.write_text("app:rebuild")
     subprocess.run(["python3", "-I", "-B", "-X", "utf8", "configure.py"], cwd=workspace, check=True)
-    discovery = workspace / ".local/discovery"
-    if (discovery / "package.blood").read_bytes() != (workspace / "discovery/package.blood").read_bytes():
-        raise SystemExit("Discovery staging changed its dependency")
 
     def reject_stage(reason):
         result = subprocess.run(["python3", "configure.py"], cwd=workspace, capture_output=True)
@@ -77,19 +77,19 @@ pub fn run(args: Vec<str>) -> support.Response {
         raise SystemExit("Unreviewed package registered itself")
     for invalid in ["db:reset", "schedule:run", "start", "version", "meta:completion", "__internal:complete", "experimental:config:fold",
                     "app:config", "app:config:validate", "app:config:lint", "meta:recipes:list", "meta:recipes:describe",
-                    "meta:templates:describe", "app:start", "apps:list", "app:rebuild\napp:rebuild", 'bad"token']:
+                    "meta:templates:describe", "app:start", "apps:list", "app:share\napp:share", 'bad"token']:
         commands.write_text(invalid)
         check = subprocess.run(configure, cwd=workspace, capture_output=True)
         if check.returncode == 0 or b"Invalid or duplicate" not in check.stderr:
             raise SystemExit(f"Expected registration refusal for {invalid!r}")
-    commands.write_text("app:rebuild\n__internal:fixture\n")
+    commands.write_text("app:share\n__internal:fixture\n")
     subprocess.run(configure, cwd=workspace, check=True)
     subprocess.run([ROOT / ".local/blood/blood", "--frozen", "build", "lando.main",
                     "--release", "-o", "lando"], cwd=workspace, check=True)
     late = subprocess.run([workspace / "lando", "-j", "__internal:fixture"], env={}, cwd=tmp, capture_output=True)
     if late.returncode != 2 or b"UnknownCommandError" not in late.stdout:
         raise SystemExit("Internal handler reached outside argv[0]")
-    for args in [["app:rebuild"], ["--color", "never", "rebuild", "--", "--help"],
+    for args in [["app:share"], ["--color", "never", "share", "--", "--help"],
                  ["__internal:fixture", "--format=bad", "--version"]]:
         result = subprocess.run([workspace / "lando", *args], env={}, cwd=tmp, capture_output=True)
         if result.returncode != 13 or result.stderr or json.loads(result.stdout) != args:

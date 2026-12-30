@@ -1,0 +1,101 @@
+namespace lando
+
+priv fn review_process(command: Option<plan.CommandSpec>) -> str {
+    match command {
+        .None => "image default",
+        .Some(.Argv(argv)) => std.json.encode(argv),
+        .Some(.Shell(shell)) => std.json.encode(shell),
+    }
+}
+
+priv fn review_mount(mount: plan.MountPlan) -> str {
+    let (source, readonly) = match mount {
+        .Bind(bind) => ("bind ${std.json.encode(bind.source)}", bind.read_only),
+        .Volume(volume) => ("volume ${std.json.encode(volume.store)}", volume.read_only),
+        .Tmpfs(tmpfs) => ("tmpfs", tmpfs.read_only),
+        .Inline(_) => ("inline file", true),
+    }
+    let access = if readonly { "read-only" } else { "writable" }
+    "$source -> ${std.json.encode(plan.mount_target(mount))} ($access)"
+}
+
+priv fn service_review(service: plan.ServicePlan, contributors: Vec<sdk.ServiceContributor>, mask: ui.Redactor) -> trust.PluginService fails { sdk.PluginError } {
+    let image = match service.artifact {
+        .Some(.Ref(ref)) => ref.r#ref.clone(),
+        .Some(.Build(build)) => "build from ${build.context}",
+        .Some(.InlineBuild(build)) => "inline build from ${build.context}",
+        .None => "none",
+    }
+    let user = match service.process_user {
+        .Image(_) => "image default",
+        .User(account) => account.user.clone(),
+        .ProjectUser(account) => account.user.clone(),
+    }
+    let lines = Vec.new<str>()
+    lines.push("Image: $image")
+    lines.push("Process: entrypoint ${review_process(service.entrypoint)}, command ${review_process(service.command)}, user $user")
+    if service.working_directory is .Some(dir) { lines.push("Working directory: $dir") }
+    if service.mounts.is_empty() { lines.push("Mounts: none") }
+    for mount in service.mounts { lines.push("Mount: ${review_mount(mount)}") }
+    let credentials = Vec.new<str>()
+    for key in service.environment.keys_view() {
+        if !ui.secret_field(key) { continue }
+        credentials.push(key.clone())
+    }
+    if service.database is .Some(database) {
+        let creds: Option<plan.ServiceCreds> = match database {
+            .Connection(db) => .Some(db.creds.clone()),
+            .NonSqlCreds(value) => .Some(value.clone()),
+            .Sqlite(_) => .None,
+        }
+        if creds is .Some(value) {
+            credentials.push("database password")
+            if value.password is .String(text) {
+                for key in service.environment.keys_view() {
+                    if service.environment.get_view(key) is .Some(.String(bound)) && bound == text {
+                        credentials.push("database password in $key")
+                    }
+                }
+            }
+            if value.root_password.is_some() { credentials.push("database root password") }
+        }
+    }
+    if service.secret_files is .Some(files) {
+        for file in files { credentials.push("${file.name} at ${file.target}") }
+    }
+    if service.build_secrets is .Some(files) {
+        for file in files { credentials.push("build secret ${file.name}") }
+    }
+    if service.dotenv is .Some(dotenv) { credentials.push("dotenv ${dotenv.file}") }
+    let result: Vec<str> = ["Apply plugin settings to service ${service.name}"]
+    let owners = Vec.new<trust.PluginIdentity>()
+    for owner in contributors {
+        let key = owner.registration
+        let scope = match key.scope { .System => "system", .User => "user", .App => "app" }
+        result.push("${key.name}@${owner.version} ($scope, sha256:${key.digest}): ${std.text.join(owner.ids, ", ")}")
+        if !key.link.is_empty() { result.push("Linked from ${std.json.encode(key.link)}") }
+        owners.push(consent_identity(key)?)
+    }
+    for line in lines { result.push(mask.text(line)) }
+    result.push("Environment names: ${std.json.encode(service.environment.keys_view().to_vec())}")
+    result.push("Credentials (values hidden): ${std.json.encode(credentials)}")
+    trust.PluginService { owners, detail: result }
+}
+
+priv fn plugin_trust_input(document: landofile.LoadScoped, project: sdk_planning.Project) -> trust.ProjectInput fails { sdk.PluginError } {
+    let changes = Map.new<str, trust.PluginService>()
+    let mask = plan_redactor(project.desired.services)
+    for name in project.desired.services.keys_view() {
+        let service = project.desired.services.get_view(name) ?? fail .Document
+        let source = name.clone()
+        if service.provenance is .Some(origin) {
+            if origin.lookup("derivedFrom") is .Some(.Str(parent)) { source = parent.clone() }
+            if origin.lookup("clonedBy") is .Some(clone) && clone.get_view("from") is .Some(.Str(parent)) {
+                source = parent.clone()
+            }
+        }
+        let owners = project.owners.get_view(source) ?? continue
+        changes.insert(name.clone(), service_review(service, owners, mask)?)
+    }
+    trust.ProjectInput { document: document.clone(), plan: project.desired.clone(), agents: project.agents.clone(), plugin_services: changes }
+}

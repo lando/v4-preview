@@ -149,7 +149,7 @@ fn minio_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
         .Some(value) => value.trim(),
         .None => "",
     }
-    if image.is_empty() {
+    if image.is_empty() && !has_build_context(draft.config) {
         let path = Vec.new<str>()
         path.push("services"); path.push(name.clone()); path.push("image")
         return .Err(validation_issue(path,

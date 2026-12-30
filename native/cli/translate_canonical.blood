@@ -1,0 +1,37 @@
+namespace lando
+
+// The generic YAML emitter does not retain authored comments, directives or
+// sequence layout. Admit only the subset for which preview preserves the tree
+// and every authored layout decision.
+fn plan_canonical_preview(root: str, sources: Vec<landofile.TranslationSource>) -> Option<TranslatePlan>
+    needs { std.sys.Fs, std.sys.Env } {
+    let files: Vec<str> = []
+    let layers: Vec<str> = []
+    let bodies: Vec<str> = []
+    let targets: Vec<TranslateTarget> = []
+    for source in sources {
+        if !landofile.is_translation_layer(source.name, false) { continue }
+        if !source.valid_utf8 || !literal_layer(source.text) || source.text.contains("{{") { return .None }
+        let text = std.text.strip_prefix(source.text, "$TRANSLATE_HEADER\n") ?? source.text.clone()
+        if text.contains("#") { return .None }
+        let .Some(raw) = edit_authored(text) else { return .None }
+        let safe = ui.redactor([]).value(raw) ?? return .None
+        let body = (try ui.yaml_document(safe)).ok() ?? return .None
+        // Refuse unsupported layout instead of silently canonicalizing it
+        // differently, including the encoding of command lists and block text.
+        let .Some(normalized) = edit_authored(body) else { return .None }
+        if normalized != safe || text.lines().any({ line => line.trim_start().starts_with("- ") ||
+            line.trim_end().ends_with("|") || line.trim_end().ends_with(">") }) { return .None }
+        let layer = if source.name == ".lando.yml" { "canonical" }
+            else { source.name.split(".").get_cloned(2) ?? return .None }
+        let path = std.path.join(root, source.name)
+        files.push(path.clone())
+        layers.push(layer.clone())
+        bodies.push(source.text.clone())
+        targets.push(TranslateTarget { layer, path, content: "$TRANSLATE_HEADER\n$body\n" })
+    }
+    if targets.is_empty() { return .None }
+    let .Ok(doc) = try landofile.compile_contents(files, layers, bodies, std.path.file_name(root) ?? root.clone()) else { return .None }
+    if !doc.issues.is_empty() { return .None }
+    .Some(TranslatePlan { targets })
+}

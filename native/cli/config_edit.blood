@@ -5,125 +5,176 @@ extern service ConfigEditFiles {
     fn commit(root: [u8], frame: [u8], body: [u8], publish: u64) -> u64 = "lando_edit_commit_v1"
 }
 
-priv fn edit_name(name: str) -> bool {
-    static_slug(name) && std.text.is_ascii_alpha(name.byte(0)) && lint_app_name(name) && view_atom(name)
-}
-
-priv fn edit_environment() -> bool needs { std.sys.Env, EnvironmentNames } {
+fn edit_environment() -> bool needs { EnvironmentNames } {
     let bytes = [0u8; 65536]
     let size = EnvironmentNames.collect(mut bytes)
     let .Some(frame) = support.environment_names(bytes, size) else { return false }
-    let allowed: Vec<str> = ["LANDO_CONFIG__TELEMETRY__ENABLED", "LANDO_USER_CONF_ROOT", "LANDO_USER_DATA_ROOT",
-        "LANDO_USER_CACHE_ROOT", "LANDO_SYSTEM_PLUGIN_ROOT", "LANDO_SHELL_PROFILE"]
+    let allowed: Vec<str> = ["LANDO_CONFIG__TELEMETRY__ENABLED", "LANDO_TELEMETRY", "LANDO_USER_CONF_ROOT",
+        "LANDO_USER_DATA_ROOT", "LANDO_USER_CACHE_ROOT", "LANDO_SYSTEM_PLUGIN_ROOT", "LANDO_SHELL_PROFILE"]
     for name in support.ordered_environment_names(frame) {
-        if !std.text.ascii_lower_str(name).starts_with("lando") { continue }
-        if !allowed.contains(name) { return false }
+        if std.text.ascii_lower_str(name).starts_with("lando") && !allowed.contains(name) { return false }
     }
-    let .Ok(telemetry) = try std.sys.Env.var_strict("LANDO_CONFIG__TELEMETRY__ENABLED") else { return false }
-    support.telemetry_opt_out(frame, telemetry) is .Explicit
+    true
 }
 
-priv struct EditDocument { name: str }
+struct EditSource { frame: str, canonical: str, local: str }
 
-// YAML parsing owns quoting and duplicate detection. Only the name-only
-// model and the pinned empty bundled recipe can enter this edit route.
-priv fn edit_document(text: str) -> Option<EditDocument> {
-    if !literal_layer(text) { return .None }
-    let doc = config.document()
-    let .Ok(root) = try config.parse(mut doc, "", "canonical", text) else { return .None }
-    if doc.nodes[root].kind != .Object { return .None }
-    let name = lint_field(doc, root, "name")
-    if !edit_name(name) { return .None }
-    if doc.nodes[root].keys == ["name"] { return .Some(EditDocument { name }) }
-    if doc.nodes[root].keys.len() != 3 || lint_field(doc, root, "lando") != "^4" { return .None }
-    let .Some(recipe) = doc.get(root, "recipe") else { return .None }
-    let .Some(options) = doc.get(recipe, "options") else { return .None }
-    let .Some(producer) = doc.get(recipe, "producer") else { return .None }
-    if doc.nodes[recipe].kind != .Object || doc.nodes[recipe].keys.len() != 4 ||
-        lint_field(doc, recipe, "id") != "empty" || lint_field(doc, recipe, "version") != "0.1.0" ||
-        doc.nodes[options].kind != .Object || !doc.nodes[options].keys.is_empty() ||
-        doc.nodes[producer].kind != .Object || doc.nodes[producer].keys.len() != 5 ||
-        lint_field(doc, producer, "sourceKind") != "bundled" ||
-        lint_field(doc, producer, "packageName") != "@lando/recipe-empty" ||
-        lint_field(doc, producer, "recipeId") != "empty" ||
-        lint_field(doc, producer, "manifestVersion") != "0.1.0" { return .None }
-    let digest = lint_field(doc, producer, "contentDigest")
-    if digest != "sha256:b30a73d2e3c5b6c1c8923aac91cc172b2af40c08056c5da70915314c3be70639" { return .None }
-    .Some(EditDocument { name })
-}
-
-priv struct EditSource { root: str, frame: str, canonical: EditDocument, local: str }
-
-priv fn edit_source() -> Option<EditSource> needs { std.sys.Fs, ConfigEditFiles } {
-    let .Ok(root) = try std.sys.Fs.resolve(".") else { return .None }
-    if !view_path(root) || ui.redactor([]).text(root) != root { return .None }
-    let bytes = [0u8; 9216]
+fn edit_source(root: str) -> Option<EditSource> needs { ConfigEditFiles } {
+    let bytes = [0u8; 132096]
     let size = ConfigEditFiles.observe(root, mut bytes)
     if size == 0 || size > bytes.len() { return .None }
     let .Ok(frame) = try std.bytes.to_str(bytes[..size]) else { return .None }
-    let parts = frame.split("|")
+    let parts = frame.split("\0")
     if parts.len() != 3 { return .None }
-    let .Some(canonical) = edit_document(parts[0]) else { return .None }
-    let local = ""
-    if !parts[1].is_empty() {
-        let .Some(document) = edit_document(parts[1]) else { return .None }
-        local = document.name
-        if parts[1] != "name: $local\n" { return .None }
-    }
-    .Some(EditSource { root, frame, canonical, local })
+    .Some(EditSource { frame, canonical: parts[0].clone(), local: parts[1].clone() })
 }
 
-fn scoped_config(inv: Invocation) -> Option<support.Response> needs { std.sys.Fs, std.sys.Env, EnvironmentNames, ConfigEditFiles } {
-    let json_inv = Invocation { format: "json" }
-    if inv.format != "json" || inv.help || inv.version { return .None }
-    let id = if !inv.owner.is_empty() { inv.owner.clone() } else { inv.command.clone() }
-    let owned = canonical(inv.command)
-    let set = owned == "app:config:set"
-    if !set && owned != "app:config:unset" { return .None }
-    let flags_at = if set { 2u64 } else { 1u64 }
-    if inv.rest.len() <= flags_at || inv.rest[0] != "name" { return .None }
-    let name = if set { inv.rest[1].clone() } else { "" }
-    let flags = inv.rest[flags_at..]
-    let dry = flags == ["--local", "--dry-run"]
-    let typo = flags == ["--locla"]
-    if !dry && !typo && flags != ["--local"] { return .None }
-    if set && !edit_name(name) { return .Some(unsupported(json_inv)) }
-    if typo { return .Some(flag_error(id, "--locla", json_inv)) }
-    if !edit_environment() { return .Some(unsupported(json_inv)) }
-    let .Some(source) = edit_source() else { return .Some(unsupported(json_inv)) }
-    let changed = name != source.local
-    let body = if set { "name: $name\n" } else { "" }
-    let settlement = ConfigEditFiles.commit(source.root, source.frame, body, if changed && !dry { 1 } else { 0 })
-    if settlement == 2 {
-        let out = std.json.Writer.new()
-        out.begin_object()
-        out.field_str("_tag", "LocalConfigPublicationUncertainError")
-        out.field_str("message", "The local edit was published but settlement could not be verified.")
-        out.field_str("remediation", "Inspect the local configuration before retrying.")
-        out.end_object()
-        return .Some(support.Response { text: support.envelope(id, false, out.finish()), status: 1 })
-    }
-    if settlement != 1 { return .Some(unsupported(inv)) }
+priv struct EditLine { start: u64, end: u64, next: u64 }
 
-    let out = std.json.Writer.new()
-    out.begin_object()
-    out.field_str("filePath", "${source.root}/.lando.local.yml")
-    out.field("dryRun", dry)
-    out.field_str("subcommand", if set { "set" } else { "unset" })
-    let affected: Vec<str> = []
-    if changed { affected.push("name") }
-    out.field("affectedPaths", affected)
-    out.field_str("key", "name")
-    if set { out.field_str("value", name) }
-    out.field("changed", changed)
-    if !set {
-        out.key("effective")
-        out.begin_object()
-        out.field_str("kind", "inherited")
-        out.field_str("layer", "canonical")
-        out.field_str("file", "${source.root}/.lando.yml")
-        out.end_object()
+priv fn edit_line(text: str, offset: u64) -> EditLine {
+    let start = offset
+    while start > 0 && text.byte(start - 1) != '\n' { start -= 1 }
+    let next = offset
+    while next < text.len() && text.byte(next) != '\n' { next += 1 }
+    let end = if next > start && text.byte(next - 1) == '\r' { next - 1 } else { next }
+    EditLine { start, end, next: if next == text.len() { next } else { next + 1 } }
+}
+
+priv fn edit_region(text: str, member: config.EditMember) -> EditLine {
+    let last = edit_line(text, if member.value_end > member.start { member.value_end - 1 } else { member.start })
+    let next = last.next
+    let cursor = next
+    while cursor < text.len() {
+        let line = edit_line(text, cursor)
+        let line_text = text[line.start..line.end]
+        let body = std.text.trim_start(line_text)
+        if !body.is_empty() {
+            if !body.starts_with("#") || line_text.len() - body.len() <= member.column { break }
+            next = line.next
+        }
+        cursor = line.next
     }
-    out.end_object()
-    .Some(support.line(support.envelope(id, true, out.finish())))
+    EditLine { start: last.start, end: last.end, next }
+}
+
+priv fn edit_value_header(text: str, member: config.EditMember, line: EditLine) -> u64 {
+    let pos = member.header
+    while pos < line.end && (text.byte(pos) == ' ' || text.byte(pos) == '\t') { pos += 1 }
+    pos
+}
+
+priv fn edit_indent(text: str, count: u64, eol: str) -> str {
+    let pad = std.text.repeat(" ", count)
+    std.text.join(["$pad$row" for row in text.split("\n")], eol)
+}
+
+priv fn edit_fragment(key: Option<str>, value: std.json.Value) -> Option<str> {
+    if key is .Some(name) {
+        let out = std.json.object()
+        out.push(name.clone(), value.clone())
+        return (try ui.yaml_document(out.finish())).ok()
+    }
+    let items = std.buf.new<std.json.Value>()
+    items.push(value.clone())
+    (try ui.yaml_document(.List(items))).ok()
+}
+
+priv fn edit_splice(text: str, start: u64, end: u64, replacement: str) -> str {
+    let out = "${text[..start]}$replacement${text[end..text.len()]}"
+    if end == text.len() && !text.is_empty() && !text.ends_with("\n") && out.ends_with("\n") {
+        let tail = if out.ends_with("\r\n") { 2u64 } else { 1u64 }
+        return out[..out.len() - tail].clone()
+    }
+    out
+}
+
+priv fn replace_config_value(text: str, member: config.EditMember, value: std.json.Value, eol: str) -> Option<str> {
+    let line = edit_line(text, member.start)
+    let value_start = edit_value_header(text, member, line)
+    let header_end = if member.block || member.value_end < value_start { value_start }
+        else { std.num.min(member.value_end, line.end) }
+    let multiline = member.block || member.value_end > line.next
+    let block = (value.is_object() || value.is_array()) && value.len() > 0
+    let body = ui.yaml_document(value) ?? return .None
+    let colon = member.header > 0 && text.byte(member.header - 1) == ':'
+    let suffix = text[header_end..line.end]
+    if !multiline && !block {
+        let gap = if value_start == member.header && colon { " " } else { "" }
+        let comment_gap = if suffix.starts_with("#") { " " } else { "" }
+        return .Some(edit_splice(text, value_start, header_end, "$gap$body$comment_gap"))
+    }
+    let end = edit_region(text, member).next
+    let ending = if end > 0 && text.byte(end - 1) == '\n' { eol.clone() } else { "" }
+    if block && colon {
+        let comment = if suffix.starts_with("#") { " $suffix" } else { suffix.clone() }
+        let nested = edit_indent(body, member.column + 2, eol)
+        return .Some(edit_splice(text, member.header, end, "$comment$eol$nested$ending"))
+    }
+    if !block {
+        let gap = if colon { " " } else { "" }
+        let comment = if suffix.starts_with("#") { " $suffix" } else { suffix.clone() }
+        return .Some(edit_splice(text, member.header, end, "$gap$body$comment$ending"))
+    }
+    .None
+}
+
+fn splice_config(text: str, site: config.EditSite, change: config.ConfigChange) -> Option<str> {
+    let newline = text.find("\n") ?? 0
+    let eol = if newline > 0 && text.byte(newline - 1) == '\r' { "\r\n" } else { "\n" }
+    let value: std.json.Value = if change is .Set(data) { data.clone() } else { .Null }
+    match site {
+        .Unchanged => .Some(text.clone()),
+        .Replace(member) => replace_config_value(text, member, value, eol),
+        .AnchorScalar { member, .. } => {
+            let emitted = ui.yaml_document(value) ?? return .None
+            if emitted.contains("\n") { return .None }
+            .Some(edit_splice(text, member.value_start, member.value_end, emitted))
+        },
+        .ReplaceCollection { holder, value: data } => replace_config_value(text, holder, data, eol),
+        .FlowItem { start, end, append, quote } => {
+            if change is .Unset { return .Some(edit_splice(text, start, end, "")) }
+            let emitted = if value is .Str(data) && quote == "'" && !data.contains("\n") && !data.contains("\r") {
+                "'${data.replace("'", "''")}'"
+            } else if value is .Str(data) && (quote == "\"" || data.contains(",") || data.contains("[") ||
+                data.contains("]") || data.contains("{") || data.contains("}")) {
+                value.encode()
+            } else { ui.yaml_document(value) ?? return .None }
+            let lead = if append { ", " } else { "" }
+            .Some(edit_splice(text, start, end, "$lead$emitted"))
+        },
+        .Expand { holder, children } => {
+            let line = edit_line(text, holder.start)
+            if holder.block || holder.header == holder.value_start || holder.value_end > line.end ||
+                text.byte(holder.header - 1) != ':' { return .None }
+            let suffix = text[holder.value_end..line.end]
+            let body = edit_indent(std.text.join(children, "\n"), holder.column + 2, eol)
+            .Some(edit_splice(text, holder.header, line.end, "$suffix$eol$body"))
+        },
+        .Insert { offset, indent, key, value: data } => {
+            let insert = if offset == text.len() || offset > 0 && text.byte(offset - 1) == '\n' { offset }
+                else { edit_line(text, offset).next }
+            let lead = if insert > 0 && text.byte(insert - 1) != '\n' { eol.clone() } else { "" }
+            let tail = if insert < text.len() || text.is_empty() || text.ends_with("\n") { eol.clone() } else { "" }
+            let fragment = edit_fragment(key, data) ?? return .None
+            let body = edit_indent(fragment, indent, eol)
+            .Some(edit_splice(text, insert, insert, "$lead$body$tail"))
+        },
+        .Remove { member, only_child_of, kind } => {
+            let line = edit_line(text, member.start)
+            let prefix = text[line.start..member.start].trim()
+            if prefix != "" && prefix != "-" { return .None }
+            let end = edit_region(text, member).next
+            if only_child_of is .Some(parent) {
+                let empty = if kind == .Array { landofile.json_list() } else { std.json.object().finish() }
+                return replace_config_value(text, parent, empty, eol)
+            }
+            .Some(edit_splice(text, line.start, end, ""))
+        },
+    }
+}
+
+fn edit_authored(text: str) -> Option<std.json.Value> {
+    let doc = config.document()
+    let root = config.parse(mut doc, "", "canonical", text) ?? return .None
+    (try std.json.Value.parse(config.json(doc, root, false))).ok()
 }

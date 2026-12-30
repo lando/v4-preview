@@ -51,6 +51,65 @@ while True:
     threading.Thread(target=serve, args=(c,), daemon=True).start()
 '''
 
+ENGINE_CHILD = r'''
+import contextlib, os, socket, sys, threading
+
+path, fault = sys.argv[1:]
+
+def listen():
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(path)
+    server.listen(16)
+    return server
+
+def send(conn, payload):
+    conn.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: "
+                 + str(len(payload)).encode() + b"\r\n\r\n" + payload)
+
+def serve(conn):
+    with conn:
+        conn.settimeout(15)
+        try:
+            request = b""
+            while b"\r\n\r\n" not in request:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return
+                request += chunk
+            if fault == "silent":
+                while conn.recv(4096):
+                    continue
+            else:
+                body = b'{"ID":"doctor-fixture"}'
+                if b"/containers/json" in request.split(b"\r\n", 1)[0]:
+                    body = b"[]"
+                send(conn, b"not JSON" if fault == "invalid" else body)
+        except (TimeoutError, BrokenPipeError, ConnectionResetError):
+            return
+
+with contextlib.ExitStack() as stack:
+    server = stack.enter_context(listen())
+    print("ready", flush=True)
+    while True:
+        conn, _ = server.accept()
+        if fault == "replaced" and not getattr(serve, "replaced", False):
+            with conn:
+                request = b""
+                while b"\r\n\r\n" not in request:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    request += chunk
+                if not request:
+                    continue
+                os.unlink(path)
+                server = stack.enter_context(listen())
+                serve.replaced = True
+                send(conn, b'{"ID":"doctor-fixture"}')
+        else:
+            threading.Thread(target=serve, args=(conn,), daemon=True).start()
+'''
+
 
 def conf(text):
     def setup(base, home, env):
@@ -90,6 +149,10 @@ def config_bad_yaml(base, home, env):
 
 def landofile_bad_yaml(base: Path, _home: Path, _env: dict[str, str]) -> None:
     (base / ".lando.yml").write_text("services: [\n")
+
+
+def landofile_bad_name(base: Path, _home: Path, _env: dict[str, str]) -> None:
+    (base / ".lando.yml").write_text("name: [bad]\n")
 
 
 def failed_setup(_base: Path, home: Path, _env: dict[str, str]) -> None:
@@ -269,7 +332,16 @@ def acquisition_fallback(base, home, env):
 
 SCENARIOS = {
     "fresh": {"setup": None, "listeners": []},
+    **{
+        f"engine-{fault}": {
+            "args": ["--provider=docker", "--section=provider"],
+            "engine": fault, "setup": None, "listeners": [],
+        }
+        for fault in ("silent", "invalid", "replaced")
+    },
+    "tmpfs-full": {"args": ["--section=filesystem-watch"], "tmpfs": True, "setup": None, "listeners": []},
     "landofile-bad-yaml": {"args": ["--section=app-config"], "setup": landofile_bad_yaml, "listeners": []},
+    "landofile-bad-name": {"args": ["--section=app-config"], "setup": landofile_bad_name, "listeners": []},
     "landofile-missing": {"args": ["--section=app-config"], "setup": None, "listeners": []},
     "ca-missing-fix": {"args": ["--section=certificate-authority", "--fix"], "setup": None, "listeners": []},
     "setup-failed": {"args": ["--section=provider"], "setup": failed_setup, "listeners": []},
@@ -383,9 +455,9 @@ def normalize(text: str, root: Path) -> str:
     return text
 
 
-def start_listener(spec):
+def start_fixture(program: str, arguments: list[str]) -> subprocess.Popen[str]:
     proc = subprocess.Popen(
-        [sys.executable, "-c", CHILD, spec["comm"], str(spec["port"]), "1" if spec["http"] else "0"],
+        [sys.executable, "-c", program, *arguments],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )
     line = proc.stdout.readline().strip()
@@ -432,12 +504,27 @@ def invoke(binary: Path, name: str, spec: dict, fmt: str):
         listeners = []
         try:
             for listener in spec.get("listeners", []):
-                listeners.append(start_listener(listener))
-            if listeners:
+                listeners.append(start_fixture(CHILD, [listener["comm"], str(listener["port"]), "1" if listener["http"] else "0"]))
+            if spec.get("listeners"):
                 time.sleep(0.2)
+            if spec.get("engine"):
+                endpoint = root / "engine.sock"
+                env["DOCKER_HOST"] = f"unix://{endpoint}"
+                listeners.append(start_fixture(ENGINE_CHILD, [str(endpoint), spec["engine"]]))
             argv = ["doctor", *spec.get("args", []), *([] if fmt == "text" else [f"--format={fmt}"])]
+            command = [str(binary), *argv]
+            if spec.get("tmpfs"):
+                target = root / "tmpfs"
+                target.mkdir()
+                env["TMPDIR"] = str(target)
+                command = [
+                    "unshare", "-Urm", "sh", "-eu", "-c",
+                    'mount -t tmpfs -o size=64k,nr_inodes=8 tmpfs "$TMPDIR"; '
+                    'for i in 1 2 3 4 5 6 7; do touch "$TMPDIR/$i"; done; exec "$@"',
+                    "doctor-tmpfs", *command,
+                ]
             proc = subprocess.run(
-                [str(binary), *argv], cwd=root, env=env, stdin=subprocess.DEVNULL,
+                command, cwd=root, env=env, stdin=subprocess.DEVNULL,
                 capture_output=True, text=True, timeout=30,
             )
             if fmt != "text" and proc.stderr:

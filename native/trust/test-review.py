@@ -48,7 +48,7 @@ CASES: Final = (
     Review("privileged", BASE + "    privileged: true\n", native_refusal=True),
     Review("capability", BASE + "    cap_add: [SYS_ADMIN]\n", native_refusal=True),
     Review("outside-env-file", BASE + '    env_file: ["../../outside/settings.env"]\n', native_refusal=True),
-    Review("build-context", BASE + '    build: {context: ../../outside}\n', native_refusal=True),
+    Review("build-context", BASE + '    build: {context: ../../outside}\n'),
     Review("secret-file", BASE + "    secrets: [demo]\nsecrets:\n  demo: {file: ../../outside/settings.env}\n",
            native_refusal=True),
     Review("secret-reference", BASE + "    environment: {TOKEN: '${secret:reference-proof}'}\n", native_refusal=True),

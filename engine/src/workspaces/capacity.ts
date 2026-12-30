@@ -18,7 +18,7 @@ export const budgetFor = (state: TargetState | null, sample: Headroom): Workspac
   )
     return undefined;
   return {
-    cpus: Math.max(1, Math.floor(detectedCpus / 2)),
+    cpus: detectedCpus,
     memoryBytes: Math.floor(detectedMemoryBytes / 2),
   };
 };

@@ -166,6 +166,9 @@ test("inert native commands and leading flag failures never evaluate project Typ
       [["meta:config", "--help"], 0],
       [["create", "--help", "--format=json"], 0],
       [["help", "create", "--format=json"], 0],
+      [["help", "scratch:nope", "--format=json"], 2],
+      [["help", "workspace:nope", "--format=json"], 2],
+      [["help", "workspace", "--format=json"], 2],
       [["start", "--format=json"], 1],
       [["help", "meta:version"], 0],
       [["--format=invalid", "ver"], 2],
@@ -181,6 +184,11 @@ test("inert native commands and leading flag failures never evaluate project Typ
       expect({ argv, status: statuses.at(-1) ?? 0 }).toEqual({ argv, status: expected });
       expect(await Bun.file(marker).exists()).toBe(false);
       if (expected === 1) expect(io.stdout() + io.stderr()).toContain("HostApprovalRequiredError");
+      if (expected === 2 && argv[0] === "help")
+        expect(JSON.parse(io.stdout())).toMatchObject({
+          ok: false,
+          error: { _tag: "UnknownCommandError", commandToken: argv[1] },
+        });
     }
   } finally {
     await rm(root, { recursive: true, force: true });

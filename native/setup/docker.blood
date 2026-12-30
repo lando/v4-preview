@@ -20,18 +20,6 @@ fn ExternalProvider.label(provider: ExternalProvider) -> str {
     match provider { .Docker => "Docker", .Podman => "Podman" }
 }
 
-@derive(std.Json)
-struct DockerConfig { @std.Json(omit_empty) currentContext: Option<str> = .None }
-
-@derive(std.Json)
-struct DockerContextEndpoint { Host: str }
-
-@derive(std.Json)
-struct DockerContextEndpoints { docker: DockerContextEndpoint }
-
-@derive(std.Json)
-struct DockerContext { Name: str, Endpoints: DockerContextEndpoints }
-
 fn docker_missing() -> Failure {
     unavailable("`lando setup --provider=docker` requires an existing Docker installation, but Docker was not detected on this host.",
         "Install Docker and make sure it is running, then rerun `lando setup --provider=docker`. To use the bundled Lando-managed runtime instead, run `lando setup --provider=lando`.")
@@ -40,46 +28,6 @@ fn docker_missing() -> Failure {
 fn docker_endpoint_failure() -> Failure {
     config_failure("Native Docker setup requires a local Unix engine socket.",
         "Set DOCKER_HOST to a local Unix socket or select a Docker context with a local socket, then retry.")
-}
-
-fn docker_socket(host: str) -> Result<str, Failure> {
-    let path = std.text.strip_prefix(host, "unix://") ?? host.clone()
-    if !path.starts_with("/") || path.contains("\0") { return .Err(docker_endpoint_failure()) }
-    .Ok(std.path.normalize(path))
-}
-
-fn selected_docker_socket(env: state.Env) -> Result<str, Failure> needs { std.sys.Fs } {
-    if env.get_non_empty("LANDO_TEST_DOCKER_SOCKET") is .Some(socket) { return docker_socket(socket) }
-    if env.get_non_empty("DOCKER_HOST") is .Some(socket) { return docker_socket(socket) }
-    let home = env.get_non_empty("HOME")
-    if env.get("LANDO_DOCKER_DESKTOP") == .Some("1") && home is .Some(value) {
-        return docker_socket(std.path.join(value, ".docker/desktop/docker.sock"))
-    }
-    let base = env.get_non_empty("DOCKER_CONFIG") ??
-        (if home is .Some(value) { std.path.join(value, ".docker") } else { "" })
-    let name = env.get_non_empty("DOCKER_CONTEXT") ?? docker_current_context(base)?
-    if name == "default" { return .Ok("/var/run/docker.sock") }
-    if base.is_empty() || !base.starts_with("/") { return .Err(docker_endpoint_failure()) }
-    let digest = sha256_hex(std.bytes.of_str(name))
-    let meta = std.path.join(base, "contexts/meta/$digest/meta.json")
-    let .Ok(raw) = try std.sys.Fs.read_regular_bounded_nofollow(meta, 65_536) else { return .Err(docker_endpoint_failure()) }
-    let .Ok(context) = try std.json.decode_bytes<DockerContext>(raw.view_of()) else { return .Err(docker_endpoint_failure()) }
-    if context.Name != name { return .Err(docker_endpoint_failure()) }
-    docker_socket(context.Endpoints.docker.Host)
-}
-
-fn docker_current_context(base: str) -> Result<str, Failure> needs { std.sys.Fs } {
-    if base.is_empty() { return .Ok("default") }
-    let path = std.path.join(base, "config.json")
-    match try std.sys.Fs.read_regular_bounded_nofollow(path, 2_097_152) {
-        .Err(error) if error.kind is .NotFound => .Ok("default"),
-        .Err(_) => .Err(docker_endpoint_failure()),
-        .Ok(raw) => {
-            let .Ok(config) = try std.json.decode_bytes<DockerConfig>(raw.view_of()) else { return .Err(docker_endpoint_failure()) }
-            let name = config.currentContext ?? ""
-            .Ok(if name.is_empty() { "default" } else { name.clone() })
-        },
-    }
 }
 
 fn external_identity(provider: ExternalProvider, socket: str) -> Result<provider_runtime.EngineIdentity, Failure>
@@ -132,7 +80,12 @@ fn external_switch_failure() -> Failure {
 fn selected_external_socket(provider: ExternalProvider, paths: state.Paths) -> Result<str, Failure>
     needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
     let env = state.Env.from_process()
-    if provider is .Docker { return selected_docker_socket(env) }
+    if provider is .Docker {
+        return match try provider_runtime.selected_docker_socket(env) {
+            .Ok(socket) => .Ok(socket),
+            .Err(_) => .Err(docker_endpoint_failure()),
+        }
+    }
     let base = env.get_non_empty("XDG_RUNTIME_DIR") ?? "/run/user/${current_uid()?}"
     let host = env.get("LANDO_TEST_PODMAN_SOCKET") ?? env.get("DOCKER_HOST") ?? std.path.join(base, "podman/podman.sock")
     let socket = std.text.strip_prefix(host, "unix://") ?? host.clone()

@@ -1,0 +1,25 @@
+namespace doctor
+
+fn volumes_section(observation: ops.VolumeInspection) -> SectionResult {
+    match observation {
+        .Idle => SectionResult { skipped: [Skip {
+            section: "unused-volumes", reason: "No complete volume inventory was read, so unused volumes are unknown: The container runtime is idle.",
+        }] },
+        .Unverified(reason) => SectionResult { skipped: [Skip {
+            section: "unused-volumes", check: .Some("unused-volumes"), reason: "Not checked: $reason",
+        }] },
+        .Observed { app, volumes } => {
+            let safe = ui.redactor([])
+            let name = safe.text(app)
+            let context: Vec<(str, ContextValue)> = [kv("app", name)]
+            let finding = if volumes.is_empty() { pass_check("unused-volumes", context) } else {
+                context.push(kvs("volumes", volumes.map { volume => safe.text(volume) }))
+                with_recovery(warn_check("unused-volumes", context, [manual_cmd(
+                    "No service in the Landofile mounts these volumes. Review them with `lando storage:list`, then delete them with `lando storage:prune`. Prune asks before deleting anything, also removes leftover containers of services the Landofile no longer defines, and keeps any volume another container still holds.",
+                    "lando storage:prune",
+                )]), "manual")
+            }
+            SectionResult { findings: [at("unused-volumes", with_subject(finding, name))] }
+        },
+    }
+}

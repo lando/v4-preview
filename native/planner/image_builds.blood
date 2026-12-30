@@ -1,0 +1,276 @@
+namespace planner
+
+// Images a Landofile builds itself: the Compose build that replaces a type's
+// image, when an image is pulled, and the job that runs `build.prepare`.
+
+fn has_build_context(config: ServiceConfig) -> bool { object_field(config.build ?? json_null(), "context") is .Some(_) }
+
+struct BuildScript { run: str, user: Option<str>, sources: Vec<std.json.Value> = [] }
+
+// The scripts under `build.artifact`, `build.prepare` or `build.app`.
+fn build_scripts(config: ServiceConfig, kind: str) -> Vec<BuildScript> {
+    let scripts: Vec<BuildScript> = []
+    let .Some(raw) = object_field(config.build ?? json_null(), kind) else { return scripts }
+    let entries: Vec<std.json.Value> = []
+    if raw is .List { items } { for item in items.view_of() { entries.push(item.clone()) } } else { entries.push(raw) }
+    for entry in entries {
+        if entry is .Str { value: run } { scripts.push(BuildScript { run: run.clone(), user: .None }) }
+        else if object_str(entry, "run") is .Some(run) {
+            let script = BuildScript { run, user: object_str(entry, "user") }
+            if object_field(entry, "sources") is .Some(.List { items }) { script.sources = items.view_of().to_vec() }
+            scripts.push(script)
+        }
+    }
+    scripts
+}
+
+pub fn authored_build_steps(config: ServiceConfig, planned_user: Option<str>) -> Vec<BuildStepSpec> {
+    let steps: Vec<BuildStepSpec> = []
+    for (kind, phase) in [("artifact", "build"), ("app", "app")] {
+        let scripts = build_scripts(config, kind)
+        for i in 0..scripts.len() {
+            steps.push(BuildStepSpec {
+                id: "authored-${kind}:${i + 1}", phase: phase.clone(), command: .Argv { value: ["sh", "-c", scripts[i].run.clone()] },
+                user: if scripts[i].user is .Some(user) { .Some(user.clone()) } else if kind == "artifact" { planned_user.clone() } else { .None },
+                nested_command: kind == "app", acquisitions: git_acquisitions(scripts[i].sources, i + 1),
+            })
+        }
+    }
+    steps
+}
+
+// Lando clones each repository on the host and copies it into the image.
+fn git_acquisitions(sources: Vec<std.json.Value>, step: u64) -> Option<Vec<plan.ServiceBuildAcquisition>> {
+    if sources.is_empty() { return .None }
+    let out: Vec<plan.ServiceBuildAcquisition> = []
+    for i in 0..sources.len() {
+        out.push(.Git { value: plan.ServiceBuildAcquisitionGit {
+            url: object_str(sources[i], "git") ?? "", r#ref: object_str(sources[i], "ref"),
+            context_name: "authored-git-${step}-${i + 1}", destination: object_str(sources[i], "path") ?? "",
+        } })
+    }
+    .Some(out)
+}
+
+// One repository nested in another would be copied over.
+fn check_git_sources(service: str, config: ServiceConfig) -> std.Result<(), Issue> {
+    let claimed: Vec<str> = []
+    let scripts = build_scripts(config, "artifact")
+    for i in 0..scripts.len() {
+        for j in 0..scripts[i].sources.len() {
+            let target = object_str(scripts[i].sources[j], "path") ?? ""
+            let .Some(other) = claimed.find({ path => covers(path, target) || covers(target, path) }) else { claimed.push(target); continue }
+            let path: Vec<str> = ["services", service.clone(), "build", "artifact"]
+            if object_field(config.build ?? json_null(), "artifact") is .Some(.List { .. }) { path.push("${i}") }
+            for part in ["sources", "${j}", "path"] { path.push(part.clone()) }
+            return .Err(validation_issue(path, "Git source path ${target} overlaps ${other}, which another source already fills.",
+                "Give each git source its own image directory, not one inside another."))
+        }
+    }
+    .Ok(())
+}
+
+// Whether inline Dockerfile text has a FROM. None when only a parser could tell.
+fn has_from(source: str) -> Option<bool> {
+    let continued = false
+    let directives = false
+    for raw in source.split("\n") {
+        let line = std.text.ascii_lower_str(raw.trim())
+        if line.is_empty() { continue }
+        if line.starts_with("#") {
+            directives = directives || line.contains("syntax") || line.contains("escape")
+            continue
+        }
+        if !continued && (line.starts_with("from ") || line.starts_with("from\t")) { return .Some(true) }
+        continued = line.ends_with("\\")
+    }
+    if directives || source.contains("<<") { .None } else { .Some(false) }
+}
+
+// A Compose build stands in for the image the service's type or author names.
+fn apply_compose_build(ctx: PlannerContext, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    if !has_build_context(draft.config) { return .Ok(()) }
+    let path: Vec<str> = ["services", draft.name.clone(), "build"]
+    let build = draft.config.build ?? json_null()
+    if draft.config.image is .Some(_) {
+        return .Err(validation_issue(path, "Service ${draft.name} must declare exactly one of image or a Compose build, not both.",
+            "Remove image or replace build with a Lando build-script block."))
+    }
+    let context = host_source(ctx, object_str(build, "context") ?? ".")
+    let target = object_str(build, "target")
+    let args: Option<Map<str, str>> = .None
+    if object_field(build, "args") is .Some(.Object { keys, values }) {
+        let entries = Map.new<str, str>()
+        let names = keys.view_of()
+        let texts = values.view_of()
+        for i in 0..names.len() {
+            let .Str { value } = texts[i] else { return .Err(unsupported_setting(append_str_path(path, "args"))) }
+            entries.insert(names[i].clone(), value.clone())
+        }
+        args = .Some(entries)
+    }
+    let .Some(inline) = object_str(build, "dockerfileInline") else {
+        draft.artifact = .Some(.Build { value: plan.ArtifactBuildSpec { context, args, target, spec: object_str(build, "dockerfile") } })
+        return .Ok(())
+    }
+    if !(has_from(inline) ?? true) {
+        return .Err(validation_issue(append_str_path(path, "dockerfile_inline"), "The inline Dockerfile has no FROM instruction.",
+            "Add a base image to build.dockerfile_inline, for example FROM alpine:3.22 before the first build step."))
+    }
+    if has_from(inline) is .None { return .Err(unsupported_setting(append_str_path(path, "dockerfile_inline"))) }
+    draft.artifact = .Some(.InlineBuild { value: plan.InlineArtifactBuildSpec { context, args, target, spec_inline: inline } })
+    .Ok(())
+}
+
+// Omitted means pull only a missing image.
+fn pull_policy(draft: ServiceDraft) -> std.Result<Option<plan.ServicePullPolicy>, Issue> {
+    let .Some(policy) = draft.config.pull_policy else { return .Ok(.None) }
+    if pull_policy_issue(draft.name, policy, has_build_context(draft.config)) is .Some(issue) { return .Err(issue) }
+    .Ok(match policy {
+        "always" => .Some(.Always),
+        "never" => .Some(.Never),
+        "build" => .Some(.Build),
+        _ => .None,
+    })
+}
+
+pub fn pull_policy_issue(name: str, policy: str, builds: bool) -> Option<Issue> {
+    let problem = match policy {
+        "always" | "never" if !builds => return .None,
+        "build" if builds => return .None,
+        "missing" | "if_not_present" => return .None,
+        "always" | "never" => ("Service ${name} sets pull_policy: ${policy} together with build:, but the build replaces the service image.",
+            "Set pull_policy: build on service ${name} to build on every start, remove pull_policy, or remove build: to use a pulled image."),
+        "build" => ("Service ${name} sets pull_policy: build but has no Compose build: section.",
+            "Add a build: section with a context to service ${name}, or use pull_policy: always or never for its image."),
+        _ => ("Service ${name} sets pull_policy: ${policy}, but Lando does not refresh images on a timer.",
+            "Set pull_policy: always on service ${name} to check the registry on every start, or remove it and run lando rebuild to refresh the image."),
+    }
+    .Some(validation_issue(["services", name.clone(), "pull_policy"], problem.0, problem.1))
+}
+
+fn project_user_principal(user: plan.ServiceProjectUser) -> str {
+    if is_numeric(user.name) { "${user.uid}:${user.gid}" } else { user.name.clone() }
+}
+
+// What a command run as the project user sees beyond the service's environment.
+fn project_user_environment(service: plan.ServicePlan) -> Map<str, str> {
+    let out = Map.new<str, str>()
+    let .Some(user) = service.project_user else { return out }
+    if service.home is .Some(.Persisted { value }) { out.insert("HOME", value.target.clone()) }
+    if service.home is .Some(.Authored { value }) { out.insert("HOME", value.target.clone()) }
+    out.insert("LANDO_USER", user.name.clone())
+    out.insert("LANDO_UID", "${user.uid}")
+    out.insert("LANDO_GID", "${user.gid}")
+    out
+}
+
+// The service's own container setup, running its prepare scripts once. The
+// service waits for it, and it waits only for the jobs that fill dependency trees.
+fn prepare_job(consumer: plan.ServicePlan, services: Map<str, plan.ServicePlan>, scripts: Vec<BuildScript>) -> std.Result<(plan.ServicePlan, str), Issue> {
+    let project: Option<str> = if consumer.project_user is .Some(user) { .Some(project_user_principal(user)) } else { .None }
+    let planned = consumer.user ?? ""
+    let users: Vec<str> = []
+    let chosen = false
+    for script in scripts {
+        let own = script.user ?? ""
+        chosen = chosen || !own.is_empty()
+        let user = if own.is_empty() { project ?? planned } else { own }
+        if !users.contains(user) { users.push(user.clone()) }
+    }
+    if users.len() > 1 {
+        return .Err(validation_issue(["services", consumer.name.clone(), "build", "prepare"],
+            "Service ${consumer.name} runs build.prepare steps as different users, but they run in one job container.",
+            "Give every services.${consumer.name}.build.prepare step the same user, or move root setup to services.${consumer.name}.build.artifact."))
+    }
+    let user: Option<str> = if users[0].is_empty() { .None } else { .Some(users[0].clone()) }
+    let as_project = !chosen && project is .Some(_)
+    let identity = if as_project { project_user_environment(consumer) } else { Map.new<str, str>() }
+    let command: Vec<str> = ["sh", "-c", "for step do sh -c \"$$step\" || exit; done", "lando-prepare"]
+    for script in scripts { command.push(script.run.clone()) }
+    let values: Vec<(str, std.json.Value)> = []
+    let job = consumer.clone()
+    for (key, value) in identity.entries() {
+        values.push((key.clone(), json_str(value)))
+        job.environment.insert(key.clone(), .String { value: value.clone() })
+    }
+    let digest = sha256_hex(canonical_json(json_object([
+        ("command", json_str_array(command)), ("user", if user is .Some(name) { json_str(name) } else { json_null() }), ("environment", json_object(values)),
+    ])))
+    job.name = "${consumer.name}-prepare"
+    job.service_type_id = .None
+    job.command = .Some(argv_command(command))
+    job.entrypoint = .Some(argv_command([]))
+    job.init = .Some(true)
+    job.user = user.clone()
+    job.process_user = if as_project { .ProjectUser { value: plan.ServiceProcessUserProjectUser { user: project ?? "" } } }
+        else if user is .Some(name) { .User { value: plan.ServiceProcessUserUser { user: name.clone() } } }
+        else { .Image { value: plan.ServiceProcessUserImage {} } }
+    if job.working_directory is .None && dep_service_app_bind(consumer) is .Some(app) { job.working_directory = .Some(app.target.clone()) }
+    job.home = .None
+    job.project_user_explanation = .None
+    job.document_root = .None
+    job.endpoints = []
+    job.planned_port = .None
+    job.routes = []
+    job.depends_on = consumer.depends_on.filter { edge => services.lookup(edge.service) is .Some(other) && other.extensions.contains("@lando/core/dependency-environment") }
+    job.healthcheck = .Some(plan.HealthcheckPlan { kind: .None {}, interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5 })
+    job.readiness = .None
+    job.readiness_source = .None
+    job.listener_authority = .None
+    job.data_version = .None
+    job.key_value_endpoint = .None
+    job.scanner = .Some(scan_plan(.None))
+    let provenance = Map.new<str, std.json.Value>()
+    provenance.insert("clonedBy", json_object([("feature", json_str("@lando/core/build-prepare-job")), ("from", json_str(consumer.name))]))
+    job.provenance = .Some(provenance)
+    job.database = .None
+    job.certs = .None
+    job.log_sources = .None
+    job.extensions = prepare_extensions(consumer.extensions)
+    job.extensions.insert("@lando/core/build-prepare-job", json_object([("consumer", json_str(consumer.name)), ("digest", json_str(digest))]))
+    .Ok((job, digest))
+}
+
+// A job runs once, on the platform of the service it works for.
+fn job_compose(consumer: Map<str, std.json.Value>) -> std.json.Value {
+    let compose: Vec<(str, std.json.Value)> = [("restart", json_str("no"))]
+    if object_field(consumer.lookup("compose") ?? json_null(), "platform") is .Some(platform) { compose.push(("platform", platform)) }
+    json_object(compose)
+}
+
+fn prepare_extensions(consumer: Map<str, std.json.Value>) -> Map<str, std.json.Value> {
+    let out = Map.new<str, std.json.Value>()
+    out.insert("compose", job_compose(consumer))
+    let features = consumer.lookup("@lando/core/service-features") ?? json_null()
+    let steps: Vec<std.json.Value> = []
+    if object_field(features, "buildSteps") is .Some(.List { items }) {
+        for step in items.view_of() { if object_str(step, "phase") != .Some("app") { steps.push(step.clone()) } }
+    }
+    out.insert("@lando/core/service-features", json_object([
+        ("featureIds", object_field(features, "featureIds") ?? json_array([])), ("buildSteps", json_array(steps)),
+    ]))
+    if consumer.lookup("@lando/core/environment-settings") is .Some(settings) { out.insert("@lando/core/environment-settings", settings) }
+    out
+}
+
+// Adds a job for each service with prepare scripts, and returns a draft of each job.
+fn add_prepare_jobs(ctx: PlannerContext, drafts: Vec<ServiceDraft>, mut services: Map<str, plan.ServicePlan>) -> std.Result<Vec<ServiceDraft>, Issue> {
+    let jobs: Vec<ServiceDraft> = []
+    for draft in drafts {
+        let scripts = build_scripts(draft.config, "prepare")
+        if scripts.is_empty() || draft.clone_of is .Some(_) { continue }
+        let .Some(consumer) = services.lookup(draft.name) else { continue }
+        let (job, digest) = prepare_job(consumer, services, scripts)?
+        check_job_name(ctx, drafts, job.name)?
+        consumer.depends_on.push(plan.DependencyPlan { service: job.name.clone(), condition: .ServiceCompletedSuccessfully, required: true })
+        consumer.extensions.insert("@lando/core/build-prepare", json_object([("job", json_str(job.name)), ("digest", json_str(digest))]))
+        jobs.push(ServiceDraft {
+            name: job.name.clone(), config: ServiceConfig { app_mount: draft.config.app_mount.clone() }, plan_type: job.r#type.clone(),
+            service_type_id: "", base: draft.base.clone(), features: [],
+        })
+        services.insert(draft.name.clone(), consumer)
+        services.insert(job.name.clone(), job)
+    }
+    .Ok(jobs)
+}

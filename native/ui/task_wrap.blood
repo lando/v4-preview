@@ -14,6 +14,15 @@ priv fn task_cut(text: str, start: u64, budget: u64) -> u64 {
     i
 }
 
+fn field_value_cut(text: str, start: u64, width: u64) -> u64 {
+    let end = task_cut(text, start, width)
+    if end == start { return std.text.next_grapheme(text, start) }
+    if end == text.len() { return end }
+    let gap = end
+    while gap > start && text.byte(gap - 1) != 32 { gap -= 1 }
+    if gap > start && !text[start..gap].trim().is_empty() { gap } else { end }
+}
+
 priv fn task_clip(text: str, width: u64) -> str {
     text[0..task_cut(text, 0, width)].clone()
 }

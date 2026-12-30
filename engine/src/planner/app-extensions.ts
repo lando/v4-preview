@@ -4,6 +4,7 @@ import { GPG_AGENT_PLAN_EXTENSION_KEY } from "../subsystems/gpg-agent/intent.ts"
 import {
   HOST_PROXY_PLAN_EXTENSION_KEY,
   hostProxyExtensionForCapabilities,
+  hostProxyWorkspaceReason,
 } from "../subsystems/host-proxy/plan-extension.ts";
 import { SSH_AGENT_PLAN_EXTENSION_KEY, type SshAgentPlanExtension } from "../subsystems/ssh/intent.ts";
 import { FOLDER_NAMED_PLAN_EXTENSION_KEY } from "./naming.ts";
@@ -27,7 +28,10 @@ export const appPlanExtensions = (input: {
   readonly worktreeIsolation?: WorktreeIsolation | undefined;
 }) => {
   const { landofile } = input;
-  const hostProxy = hostProxyExtensionForCapabilities(input.capabilities);
+  const hostProxy =
+    input.worktreeIsolation?.workspace === undefined
+      ? hostProxyExtensionForCapabilities(input.capabilities)
+      : { runLando: { availability: "unavailable" as const, reason: hostProxyWorkspaceReason } };
   const compose = {
     ...(landofile.configs === undefined ? {} : { configs: withoutContent(landofile.configs) }),
     ...Object.fromEntries(

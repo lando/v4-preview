@@ -29,12 +29,10 @@ fn root_failure_from_error(error: state.RootError, config_file: str) -> ConfigFa
     }
 }
 
-/// Checks about running global services and containers. Without an inventory of
-/// them their facts are guesses, so a running runtime reports them unchecked.
-const NEEDS_RUNNING_CONTAINERS: [str; 5] = ["router", "ssh", "exec-umask", "proxy-loopback-ports", "proxy-advertised-ports"]
-
 pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
-    std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost } {
+    std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc,
+    engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost } {
+    let started = std.sys.Clock.now()
     let host = state.current_host()
     let env = state.Env.from_process()
     let (initial_failure, sources) = observe_config(host, env.clone())
@@ -55,10 +53,13 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
     let findings: Vec<Finding> = [config_finding]
     let skipped: Vec<Skip> = []
     let provider_result: Option<Provider> = .None
+    let section_times: Vec<(str, u64)> = [("global-config", (std.sys.Clock.now() - started) / 1_000_000)]
     for section_value in section_ids() {
         let section = section_value.clone()
         if section == "global-config" { continue }
         if !section_enabled(section, options) { continue }
+        let section_start = std.sys.Clock.now()
+        defer section_times.push((section.clone(), (std.sys.Clock.now() - section_start) / 1_000_000))
         if mut_failure is .Some(_) {
             if independent_section(section.clone()) {
                 if section == "mcp" {
@@ -78,7 +79,7 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
         }
         let .Some(paths_value) = paths else { continue }
         if section == "provider" {
-            let result = observe_provider_section(sources.tree, paths_value, host, env, options)
+            let result = observe_provider_section(sources.tree, paths_value, host, env, options, version)
             for finding in result.findings { findings.push(finding.clone()) }
             for skip in result.skipped { skipped.push(skip.clone()) }
             provider_result = result.provider
@@ -89,7 +90,7 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
             let facts = observe_network_trust(sources.tree, env)
             findings.push(at("network-trust", network_trust_check(facts)))
         } else if section == "subsystems" {
-            let result = observe_subsystems(sources.tree, paths_value, host, env, options)
+            let result = observe_subsystems(sources.tree, paths_value, host, env, options, version)
             for finding in result.findings { findings.push(finding.clone()) }
             for skip in result.skipped { skipped.push(skip.clone()) }
         } else if section == "global-app" {
@@ -102,14 +103,15 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
             let checks = accelerated_start_checks(facts)
             for finding in checks { findings.push(at("accelerated-starts", finding.clone())) }
         } else if section == "lando-roots" {
-            let roots = root_ownership_checks(observe_root_ownership(paths_value, options))
+            let roots = root_ownership_checks(repair_ownership(paths_value, options))
             for finding in roots { findings.push(at("lando-roots", finding.clone())) }
             let git_facts = observe_git_ignore(env, paths_value)
             if git_global_ignore_check(git_facts.clone()) is .Some(finding) {
                 findings.push(at("lando-roots", finding))
             }
-            findings.push(at("lando-roots", database_admin_seed_root_check(observe_seed_root(paths_value, options))))
-            findings.push(at("lando-roots", web_report_storage_check(observe_web_report(paths_value, options))))
+            for finding in root_privacy_findings(paths_value, state.platform_defaults(host, env), options) {
+                findings.push(at("lando-roots", finding.clone()))
+            }
         } else if section == "state-compatibility" {
             let facts = observe_state_compatibility(paths_value.clone())
             let checks = state_compatibility_checks(facts, version)
@@ -121,22 +123,14 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
         } else if section == "template-consents" {
             findings.push(at("template-consents", template_consents_check(observe_template_consents(paths_value.clone()))))
         } else if section == "orphaned-volume-snapshots" {
-            if lstat_host(paths_value.provider_socket_path) is .Some(stat) && stat.kind == "socket" {
-                skipped.push(Skip {
-                    section: "orphaned-volume-snapshots",
-                    check: .Some("orphaned-volume-snapshots"),
-                    reason: "Not checked: native doctor has not inventoried snapshots on the managed runtime.",
-                })
-                continue
+            match snapshot_inventory(paths_value, env) {
+                .Observed(facts) => findings.push(at(section, orphaned_snapshots_check(facts))),
+                .Absent => findings.push(at(section, orphaned_snapshots_check(OrphanedSnapshotsFacts {
+                    count: 0, size: "0 B", note: .Some("Skipped unavailable providers: lando, podman. No stopped runtime was started."),
+                    failed: .None, error: .None,
+                }))),
+                .NotPorted(reason) => skipped.push(unchecked(section, section, reason)),
             }
-            let finding = orphaned_snapshots_check(OrphanedSnapshotsFacts {
-                count: 0,
-                size: "0 B",
-                note: .Some("Skipped unavailable providers: lando, podman. No stopped runtime was started."),
-                failed: .None,
-                error: .None,
-            })
-            findings.push(at("orphaned-volume-snapshots", finding))
         } else if section == "legacy-snapshot-catalogs" {
             let finding = legacy_snapshot_catalogs_check(observe_legacy_catalogs(paths_value.clone()))
             findings.push(at("legacy-snapshot-catalogs", finding))
@@ -147,24 +141,24 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
             let result = observe_debugger(sources.tree, host, options)
             for finding in result.findings { findings.push(finding.clone()) }
             for skip in result.skipped { skipped.push(skip.clone()) }
-        } else if section == "app-listeners" || section == "database-credentials" || section == "unused-volumes" {
-            // Runtime/app checks are not yet implemented in the native CLI.
-            let check = match section {
-                "app-listeners" => "app-listener",
-                "database-credentials" => "database-credentials",
-                _ => "unused-volumes",
-            }
-            skipped.push(Skip {
-                section: section.clone(),
-                check: .Some(check.clone()),
-                reason: "Not checked: this native doctor does not yet inspect runtime services.",
-            })
+        } else if section == "app-listeners" {
+            let result = observe_app_listeners(paths_value, version)
+            for finding in result.findings { findings.push(finding.clone()) }
+            for skip in result.skipped { skipped.push(skip.clone()) }
+        } else if section == "unused-volumes" {
+            let observation = if (try std.sys.Fs.resolve(".")) is .Ok(cwd) {
+                ops.inspect_app_volumes(paths_value, cwd, version)
+            } else { ops.VolumeInspection.Unverified("Could not resolve the working directory.") }
+            let result = volumes_section(observation)
+            for finding in result.findings { findings.push(finding.clone()) }
+            for skip in result.skipped { skipped.push(skip.clone()) }
+        } else if section == "database-credentials" {
+            let result = observe_database_credentials(paths_value, version)
+            for skip in result.skipped { skipped.push(skip.clone()) }
         } else if section == "app-version-constraints" {
-            skipped.push(Skip {
-                section: section.clone(),
-                check: .Some("app-version-constraint"),
-                reason: "Not checked: this native doctor does not yet evaluate Landofile version constraints.",
-            })
+            if !has_no_version_constraints(env) {
+                skipped.push(unchecked(section, "app-version-constraint", "Landofile version constraints could not be evaluated."))
+            }
         } else if section == "deprecations" {
             skipped.push(Skip {
                 section: section.clone(),
@@ -177,18 +171,8 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
             for skip in result.skipped { skipped.push(skip.clone()) }
         }
     }
-    if paths is .Some(found) && lstat_host(found.provider_socket_path) is .Some(stat) && stat.kind == "socket" {
-        let observed: Vec<Finding> = []
-        for finding in findings {
-            if NEEDS_RUNNING_CONTAINERS.to_vec().contains(finding.name) {
-                skipped.push(Skip {
-                    section: finding.section.clone(), check: .Some(finding.name.clone()),
-                    reason: "Not checked: native doctor does not yet inspect containers on the managed runtime.",
-                })
-            } else { observed.push(finding.clone()) }
-        }
-        findings = observed
-    }
-    let full = make_report(version, provider_result, findings, skipped)
-    select_view(full, ViewOptions { statuses: options.statuses.clone(), limit: options.limit, after: options.after.clone() })
+    let report = make_report(version, provider_result, findings, skipped)
+    report.section_times = section_times
+    report.elapsed_ms = (std.sys.Clock.now() - started) / 1_000_000
+    report
 }

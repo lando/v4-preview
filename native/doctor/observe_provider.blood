@@ -168,18 +168,46 @@ fn docker_provider_facts(selection: Selection, platform: str, env: state.Env) ->
         }
         return (facts, endpoint)
     }
-    if !endpoint.socket_path.is_empty() && lstat_host(endpoint.socket_path) is .Some(stat) && stat.kind == "socket" &&
-        (try provider_runtime.open_engine(provider_runtime.Runtime { dialect: .Docker, socket: endpoint.socket_path.clone() },
-            .None, provider_runtime.CancelToken { deadline_ms: 1500 })).is_ok() {
+    if !endpoint.socket_path.is_empty() && lstat_host(endpoint.socket_path) is .Some(stat) && stat.kind == "socket" {
         let facts = ProviderFacts {
             selection: selection.clone(), id: "docker", name: "Docker Runtime Provider",
             kind: "user-installed", version: "4.0.0-dev",
             capabilities_json: .Some(docker_capabilities()),
-            available: true, failure_kind: "", failure: .None,
-            state: "running", status_message: .Some("runtime socket reachable"),
-            status_probe: .None, platform: platform.clone(),
+            platform: platform.clone(),
         }
-        return (facts, endpoint)
+        match try provider_runtime.docker_info(endpoint.socket_path, .{ deadline_ms: 5000 }) {
+            .Ok(info) => {
+                facts.state = "running"
+                facts.status_message = .Some("ready")
+                facts.runtime_version = provider_runtime.jstr(info, "ServerVersion")
+                facts.capabilities_json = .Some(docker_capabilities().replace(
+                    "Lando declares `start_interval` only after it verifies live that Docker Engine speaks API 1.44 or newer (Docker Engine 25 and later); start Docker and rerun the command.",
+                    "Upgrade to Docker Engine 25 or newer (API 1.44), or unset DOCKER_API_VERSION when it pins an older API.",
+                ))
+                return (facts, endpoint)
+            },
+            .Err(.Transport { reason: .Timeout, .. }) => {
+                facts.name = "docker"
+                facts.version = "unknown"
+                facts.available = false
+                facts.failure_kind = "silent"
+                facts.failure = .Some(ProviderFailure { tag: "ProviderUnavailableError",
+                    message: "Docker did not answer within 5 seconds.",
+                    remediation: "Check that Docker is running, and restart it if it is stuck. Then run `lando doctor` and try again.",
+                })
+                return (facts, endpoint)
+            },
+            .Err(.InvalidJson { .. }) => {
+                facts.failure_kind = "status"
+                facts.status_probe = .Some("failure")
+                facts.failure = .Some(ProviderFailure { tag: "ProviderCapabilityError",
+                    message: "Docker API returned malformed info JSON.",
+                    remediation: "Choose a provider that supports `docker-info`, or remove that requirement from the app.",
+                })
+                return (facts, endpoint)
+            },
+            .Err(_) => {},
+        }
     }
     let message = "Failed to connect to the container runtime socket."
     let remediation = docker_unreachable_remediation(endpoint.endpoint.clone(), platform)
@@ -345,6 +373,10 @@ pub fn observe_managed_runtime_dir(provider_id: str, host: state.Host, paths: st
     for candidate in candidates {
         if base is .Some(_) { break }
         if candidate.is_empty() { continue }
+        if ancestry_refusal(candidate, uid, own_gid) is .Some(refusal) {
+            rejected.push(RuntimeBaseRejected { path: refusal.path, reason: refusal.reason, mode: refusal.mode })
+            continue
+        }
         let resolved = match try std.sys.Fs.resolve(candidate.clone()) {
             .Ok(value) => value,
             .Err(error) => {
@@ -398,7 +430,8 @@ fn split_words(text: str) -> Vec<str> {
     words
 }
 
-pub fn observe_managed_runtime_cgroups(provider_id: str, host: state.Host, paths: state.Paths) -> ManagedRuntimeCgroupFacts needs { std.sys.Fs, std.os.Libc } {
+pub fn observe_managed_runtime_cgroups(provider_id: str, host: state.Host, paths: state.Paths) -> ManagedRuntimeCgroupFacts
+    needs { std.sys.Fs, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let family = host_platform_family(host)
     let (uid, _) = read_uid_gid()
     let systemd_run: Option<str> = .None
@@ -469,6 +502,17 @@ pub fn observe_managed_runtime_cgroups(provider_id: str, host: state.Host, paths
         }
     } else { "shared" }
     let service_cgroup: Option<str> = if cgroup_path is .Some(path) && !path.is_empty() { .Some(path.clone()) } else { .None }
+    let missing = 0u64
+    let unreadable = placement == "delegated"
+    if placement == "delegated" && managed_runtime(paths) is .Observed(engine) {
+        if (try provider_runtime.running_container_pids(engine, .{ deadline_ms: 1500 })) is .Ok(pids) {
+            unreadable = false
+            for pid in pids {
+                if read_text_optional("/proc/$pid/cgroup") is .Some(text) &&
+                    (text.lines().any { line => line == "0::${service_cgroup ?? ""}" }) { missing += 1 }
+            }
+        }
+    }
     ManagedRuntimeCgroupFacts {
         provider_id: provider_id.clone(),
         platform_family: family,
@@ -476,15 +520,16 @@ pub fn observe_managed_runtime_cgroups(provider_id: str, host: state.Host, paths
         pid_present: true,
         service_cgroup,
         service_placement: placement.clone(),
-        containers_without_cgroup: 0,
-        containers_unreadable: placement == "delegated",
+        containers_without_cgroup: missing,
+        containers_unreadable: unreadable,
         systemd_eligible: eligible,
         systemd_run,
         eligibility_reason: reason,
     }
 }
 
-pub fn observe_managed_runtime_current(provider_id: str, host: state.Host, paths: state.Paths) -> ManagedRuntimeCurrentFacts needs { std.sys.Fs } {
+pub fn observe_managed_runtime_current(provider_id: str, host: state.Host, paths: state.Paths) -> ManagedRuntimeCurrentFacts
+    needs { std.sys.Fs, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let marker = join_path(paths.runtime_bin_dir.clone(), ".runtime-installed-version")
     let installed: Option<str> = match read_text_optional(marker) {
         .Some(text) => {
@@ -493,16 +538,30 @@ pub fn observe_managed_runtime_current(provider_id: str, host: state.Host, paths
         },
         .None => .None,
     }
-    ManagedRuntimeCurrentFacts {
+    let facts = ManagedRuntimeCurrentFacts {
         provider_id: provider_id.clone(),
         platform_family: host_platform_family(host),
         has_user_data_root: !paths.roots.user_data_root.is_empty(),
-        installed_version: installed,
+        installed_version: installed.clone(),
         pinned_version: "0.1.9",
         native_health_scheduling: "unavailable",
         scheduling_by_service: false,
         scheduling_reason: "unsupported-version",
     }
+    if installed is .Some(version) && !version_less(version, "0.1.9") {
+        facts.native_health_scheduling = "next-launch"
+        if managed_runtime(paths) is .Observed(engine) &&
+            (try provider_runtime.managed_scheduler(engine)) is .Ok((.Some(launch_version), ack)) &&
+            !version_less(launch_version, "0.1.9") {
+            facts.native_health_scheduling = if ack { "scheduled" } else { "unacknowledged" }
+            facts.scheduling_by_service = ack
+            if !ack {
+                facts.scheduling_reason = "unacknowledged"
+                facts.scheduling_remediation = "Run `lando poweroff`, then rerun the command: the runtime service relaunches with native healthcheck scheduling."
+            }
+        }
+    }
+    facts
 }
 
 pub fn observe_wsl_mountinfo() -> Option<str> needs { std.sys.Fs } {
@@ -637,16 +696,19 @@ pub fn observe_socket_proxy(paths: state.Paths, host: state.Host, config_tree: s
 }
 
 pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, host: state.Host,
-    env: state.Env, options: DoctorOptions) -> ProviderSectionResult needs {
-    std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Process, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    env: state.Env, options: DoctorOptions, version: str) -> ProviderSectionResult needs {
+    std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Process, std.sys.Clock, state.StateHost,
+    engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let platform = host_platform_name(host)
     let family = host_platform_family(host)
     let selection = selection_from_inputs(options.provider.clone(), env.clone(), config_tree.clone())
     let id = selection.provider_id.clone()
+    let docker: Option<(ProviderFacts, DockerEndpointObs)> =
+        if id == "docker" { .Some(docker_provider_facts(selection, platform, env)) } else { .None }
     let facts = if id == "lando" {
         lando_provider_facts(selection.clone(), platform.clone(), paths.clone())
-    } else if id == "docker" {
-        docker_provider_facts(selection.clone(), platform.clone(), env.clone()).0
+    } else if docker is .Some((facts, _)) {
+        facts.clone()
     } else if id == "podman" {
         podman_provider_facts(selection.clone(), platform.clone(), env.clone())
     } else {
@@ -655,6 +717,13 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
     let result = selected_provider_check(facts.clone())
     let findings: Vec<Finding> = [at("provider", result.finding)]
     let skipped: Vec<Skip> = []
+    if id == "lando" {
+        if artifact_refresh_finding(paths, paths.provider_socket_path) is .Some(finding) {
+            findings.push(at("provider", finding))
+        }
+    } else if docker is .Some((_, endpoint)) {
+        if artifact_refresh_finding(paths, endpoint.endpoint) is .Some(finding) { findings.push(at("provider", finding)) }
+    }
     // Provider contributions in bundled plugin order.
     if id == "lando" && family == "linux" {
         if host is .Wsl {
@@ -694,11 +763,30 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
     }
     // Proxy contributions in bundled plugin order.
     let platform_name = platform.clone()
+    let live_or_unverified = facts.state == "running" ||
+        (id == "lando" && lstat_host(paths.provider_socket_path) is .Some(stat) && stat.kind == "socket")
     if proxy_tls_check(observe_proxy_tls(paths.clone())) is .Some(finding) {
         findings.push(at("provider", finding))
     }
-    for finding in proxy_loopback_ports_checks(observe_proxy_loopback_ports(paths.clone(), host)) {
-        findings.push(at("provider", finding.clone()))
+    if live_or_unverified {
+        let pair = acquisition_publish_pair(paths)
+        let bin = resolve_runtime_bin_dir(paths)
+        let bin_opt: Option<str> = if bin.is_empty() { .None } else { .Some(bin) }
+        let http = observe_loopback_snapshot(pair.0, "http", bin_opt, platform)
+        let https = observe_loopback_snapshot(pair.1, "https", bin_opt, platform, false)
+        if http.kind == "leftover-rootlessport" {
+            skipped.push(unchecked("provider", "proxy-loopback-ports", "The HTTP forwarder could not be associated with a stopped router."))
+        }
+        if https.kind == "unknown" {
+            skipped.push(unchecked("provider", "proxy-loopback-ports", "The HTTPS forwarder's HTTP response was not verified."))
+        }
+        for finding in proxy_loopback_ports_checks(if http.kind == "leftover-rootlessport" { [https] } else { [http, https] }) {
+            findings.push(at("provider", finding.clone()))
+        }
+    } else {
+        for finding in proxy_loopback_ports_checks(observe_proxy_loopback_ports(paths.clone(), host)) {
+            findings.push(at("provider", finding.clone()))
+        }
     }
     let claim = preferred_claim(paths.clone())
     let bin = resolve_runtime_bin_dir(paths.clone())
@@ -708,9 +796,19 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         claim, bin_opt, current_root) {
         findings.push(at("provider", finding.clone()))
     }
-    let advertised = observe_advertised_proxy_ports(paths.clone())
-    if advertised_proxy_ports_check(advertised.0, advertised.1) is .Some(finding) {
-        findings.push(at("provider", finding))
+    if live_or_unverified {
+        let (http, https, bind) = advertised_pair(paths)
+        let host = advertised_probe_host(bind)
+        let snapshot = observe_advertised_snapshot(host, http, "http")
+        if advertised_proxy_ports_check(host, [snapshot]) is .Some(finding) { findings.push(at("provider", finding)) }
+        if tcp_probe(host, https, 200) != "refused" {
+            skipped.push(unchecked("provider", "proxy-advertised-ports", "The advertised HTTPS port's HTTP response was not verified."))
+        }
+    } else {
+        let advertised = observe_advertised_proxy_ports(paths.clone())
+        if advertised_proxy_ports_check(advertised.0, advertised.1) is .Some(finding) {
+            findings.push(at("provider", finding))
+        }
     }
     if router_file_watcher_check(observe_watcher_record(paths.clone()), platform_name.clone()) is .Some(finding) {
         findings.push(at("provider", finding))
@@ -737,12 +835,7 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         findings.push(at("provider", finding))
     }
     // Lando 3 plugin contributions.
-    let app_context = options.app
-    findings.push(at("provider", lando3_leftovers_check(Lando3LeftoversFacts {
-        app_context,
-        provider_id: id.clone(),
-        resources_available: false,
-    })))
+    findings.push(at("provider", lando3_leftovers_check(observe_legacy_resources(paths, options.app, id, version))))
     let shadow_facts = observe_executable_location(env.clone(), platform.clone())
     findings.push(at("provider", lando3_shadow_check(shadow_facts)))
     let readiness = observe_setup_readiness(paths)
@@ -754,22 +847,42 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         findings.push(at("provider", runtime_service_check(facts, recorded)))
     }
     if facts.available && facts.state != "idle" {
-        let umask = exec_umask_check(ExecUmaskFacts {
-            engine_version: facts.runtime_version.clone(),
-            exec_umask: "unprobed",
-            effective_exec_umask: "unprobed",
-            compensating: false,
-            probe_status: "unprobed",
-        })
-        findings.push(at("provider", umask))
+        let umask: Observation<ExecUmaskFacts> = if facts.state == "running" && docker is .Some((_, endpoint)) {
+            match try provider_runtime.docker_has_running_containers(endpoint.socket_path, .{ deadline_ms: 1500 }) {
+                .Ok(true) => observe_umask(paths, facts, version),
+                .Ok(false) => .Absent,
+                .Err(_) => .NotPorted("The Docker container inventory could not be read."),
+            }
+        } else { observe_umask(paths, facts, version) }
+        match umask {
+            .Observed(umask) => findings.push(at("provider", exec_umask_check(umask))),
+            .Absent => findings.push(at("provider", exec_umask_check(ExecUmaskFacts {
+                engine_version: facts.runtime_version.clone(), exec_umask: "unprobed", effective_exec_umask: "unprobed",
+                compensating: false, probe_status: "unprobed",
+            }))),
+            .NotPorted(reason) => skipped.push(unchecked("provider", "exec-umask", reason)),
+        }
     }
     if facts.state == "running" {
-        for check in ["provider-advisory", "artifact-refresh", "host-proxy-transport", "runtime-oom"] {
-            skipped.push(Skip {
-                section: "provider", check: .Some(check.clone()),
-                reason: "Not checked: this runtime diagnostic is not yet implemented in native doctor.",
-            })
+        if id == "lando" {
+            skipped.push(unchecked("provider", "provider-advisory", "The selected provider's advisory details are unavailable."))
+            match observe_oom(paths) {
+                .Observed(events) => for event in events { findings.push(oom_finding(event)) },
+                .Absent => {},
+                .NotPorted(reason) => skipped.push(unchecked("provider", "runtime-oom", reason)),
+            }
         }
+    }
+    if facts.available && facts.state == "idle" {
+        for check in ["exec-umask", "container-died-events", "runtime-oom"] {
+            skipped.push(Skip { section: "provider", check: .Some(check.clone()),
+                reason: "Provider $id is idle; no live runtime was inspected." })
+        }
+    }
+    if facts.state == "running" || facts.state == "idle" {
+        let host_proxy = observe_host_proxy(paths, id, facts.state == "idle")
+        for finding in host_proxy.findings { findings.push(finding.clone()) }
+        for skip in host_proxy.skipped { skipped.push(skip.clone()) }
     }
     ProviderSectionResult { provider: .Some(result.provider), findings, skipped }
 }

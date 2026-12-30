@@ -1,0 +1,151 @@
+namespace lando
+
+struct RecipeComparison {
+    result: ExplainComparison,
+    services: Vec<RecipeService> = [],
+    defaults: Option<std.json.Value> = .None,
+    taken: Map<str, Vec<RecipeTakeover>> = Map.new<str, Vec<RecipeTakeover>>(),
+}
+
+fn blocked_recipe(reason: ExplainReason, detail: str) -> RecipeComparison {
+    RecipeComparison { result: .Blocked { reason, detail: detail.clone() } }
+}
+
+priv fn generated_services(doc: std.json.Value) -> Vec<str> {
+    let names = landofile.object_keys(doc.get("services") ?? .Null)
+    for variant in init_list(doc.get("variants") ?? .Null) {
+        let layer = variant.get("config") ?? .Null
+        for name in landofile.object_keys(layer.get("services") ?? .Null) {
+            if !names.contains(name) { names.push(name.clone()) }
+        }
+    }
+    names
+}
+
+priv fn variant_matches(generated: std.json.Value, authored: std.json.Value) -> Vec<Option<u64>> {
+    let to = init_list(authored.get("variants") ?? .Null)
+    let from = init_list(generated.get("variants") ?? .Null)
+    let matched: Vec<Option<u64>> = []
+    let used = Set.new<u64>()
+    for entry in from {
+        let found: Option<u64> = .None
+        for i in 0..to.len() {
+            if !used.contains(i) && (entry.get("when") ?? .Null) == (to[i].get("when") ?? .Null) {
+                let _ = used.insert(i)
+                found = .Some(i)
+                break
+            }
+        }
+        matched.push(found)
+    }
+    matched
+}
+
+priv fn at_path(document: std.json.Value, path: Vec<landofile.PathPart>) -> Option<std.json.Value> {
+    let value = document.clone()
+    for part in path {
+        match part {
+            .Key(key) => {
+                let .Ok(child) = try value.get(key) else { return .None }
+                value = child
+            },
+            .Index(i) => {
+                let .List(items) = value else { return .None }
+                if i >= items.len() { return .None }
+                value = items[i].clone()
+            },
+        }
+    }
+    .Some(value)
+}
+
+priv fn remap_site(path: Vec<landofile.PathPart>, variants: Vec<Option<u64>>, services: Map<str, str>)
+    -> Option<Vec<landofile.PathPart>> {
+    let updated = path.clone()
+    let offset = 0u64
+    if path.len() >= 2 && path[0] is .Key("variants") {
+        let .Index(i) = path[1] else { return .None }
+        if i >= variants.len() { return .None }
+        let .Some(next) = variants[i] else { return .None }
+        updated[1] = .Index(next)
+        offset = 3
+    }
+    if path.len() > offset + 1 && path[offset] is .Key("services") && path[offset + 1] is .Key(name) {
+        updated[offset + 1] = .Key(services.get(name) ?? name.clone())
+    }
+    .Some(updated)
+}
+
+priv fn taken_sites(generated: std.json.Value, authored: std.json.Value, shown: std.json.Value,
+    services: Map<str, str>) -> Map<str, Vec<RecipeTakeover>> {
+    let variants = variant_matches(generated, authored)
+    let taken = Map.new<str, Vec<RecipeTakeover>>()
+    for site in landofile.recipe_sites(generated) {
+        let target = remap_site(site.path, variants, services)
+        let value: std.json.Value = if target is .Some(path) { at_path(authored, path) ?? .Null } else { .Null }
+        if landofile.remains_managed(value, site.template, services) { continue }
+        let path = landofile.format_path(target ?? site.path.clone())
+        let current: Option<std.json.Value> = if target is .Some(parts) { at_path(shown, parts) } else { .None }
+        for option in site.options {
+            let rows = taken.get(option) ?? []
+            rows.push(RecipeTakeover { path: path.clone(), generatedExpression: site.source.clone(), currentValue: current.clone() })
+            taken.insert(option.clone(), rows)
+        }
+    }
+    taken
+}
+
+fn compare_recipe(file: str, recipe: RecipeProvenance, authored: std.json.Value, shown: std.json.Value) -> RecipeComparison {
+    let .Ok(manifests) = try std.json.decode<Vec<InitManifest>>(recipe_init_manifest()) else {
+        return blocked_recipe(.RenderFailed, "The bundled recipe snapshot is unreadable.")
+    }
+    for row in manifests {
+        if row.id != recipe.id { continue }
+        let .Ok(snapshot) = try landofile.recipe_source_view(file, row.source, row.defaults, true) else {
+            return blocked_recipe(.RenderFailed, "The bundled recipe snapshot is unreadable.")
+        }
+        let .Ok(identity) = try std.json.decode<RecipeProducer>(field_value(snapshot, "recipe", "producer").encode()) else {
+            return blocked_recipe(.RenderFailed, "The bundled recipe snapshot is missing its producer identity.")
+        }
+        if recipe.producer != identity {
+            return blocked_recipe(.IdentityMismatch,
+                "The Landofile records ${recipe.producer.manifestVersion}, but the installed recipe publishes ${identity.manifestVersion}.")
+        }
+        let merged = row.defaults.clone()
+        for name in landofile.object_keys(recipe.options) {
+            merged = landofile.object_put(merged, name, recipe.options.get(name) ?? .Null)
+        }
+        let retain_variants = authored.get_view("variants").is_some()
+        let rendered = try { landofile.recipe_source_view(file, row.source, merged, retain_variants)? } catch {
+            landofile.Error { message, .. } => return blocked_recipe(.RenderFailed, message),
+        }
+        let generated = generated_services(rendered)
+        let mappings = recipe.services ?? Map.new<str, str>()
+        let unknown: Vec<str> = []
+        let mapped: Vec<RecipeService> = []
+        for pair in mappings.entries() {
+            if !generated.contains(pair.0) { unknown.push(pair.0.clone()) }
+            mapped.push(RecipeService { generated: pair.0.clone(), current: pair.1.clone() })
+        }
+        if !unknown.is_empty() {
+            return blocked_recipe(.InvalidServiceMap,
+                "`recipe.services` names ${std.text.join(unknown, ", ")}, which this recipe never generated.")
+        }
+        let destinations = Map.new<str, str>()
+        for name in generated {
+            let current = mappings.get(name) ?? name.clone()
+            if destinations.lookup(current.clone()) is .Some(previous) {
+                return blocked_recipe(.InvalidServiceMap,
+                    "`recipe.services` maps both $previous and $name onto ${std.json.encode(current)}.")
+            }
+            destinations.insert(current, name.clone())
+        }
+        return RecipeComparison { result: .Matched(identity.manifestVersion.clone()), services: mapped,
+            defaults: .Some(row.defaults.clone()), taken: taken_sites(rendered, authored, shown, mappings) }
+    }
+    blocked_recipe(.UnknownRecipe, "No installed recipe publishes a snapshot for ${std.json.encode(recipe.id)}.")
+}
+
+priv fn field_value(value: std.json.Value, key: str, child: str) -> std.json.Value {
+    (value.get(key) ?? .Null).get(child) ?? .Null
+}

@@ -31,11 +31,6 @@ fn require_supported_host(command: str, mutates: bool) needs { std.sys.Env, std.
             }
         }
     }
-    if sources.tree.get("defaultProvider") is .Some(value) {
-        if !(value is .Str(name) && name == PROVIDER_ID) {
-            fail .NotPorted { command: command.clone(), feature: "A provider other than lando" }
-        }
-    }
     if !mutates { return }
     let state.Json.Obj(fields) = sources.tree else { return }
     for field in fields {
@@ -66,7 +61,7 @@ fn proxy_schemes(value: state.Json) -> Option<Vec<str>> {
     .Some(schemes)
 }
 
-pub fn agent_defaults() -> Result<plan.AgentIntent, planner.Issue> needs { std.sys.Env, std.sys.Fs } {
+pub fn project_agents(document: landofile.LoadScoped) -> Result<plan.AgentIntent, planner.Issue> needs { std.sys.Env, std.sys.Fs } {
     let sources = state.read_sources(state.current_host(), state.Env.from_process(), state.RootOverrides {}, true, true)
     if sources.has_errors() { return .Err(planner.unsupported_setting(["config.yml"])) }
     let settings = std.json.object()
@@ -76,7 +71,16 @@ pub fn agent_defaults() -> Result<plan.AgentIntent, planner.Issue> needs { std.s
             settings.push(field, raw)
         }
     }
-    planner.agent_settings(settings.finish(), plan.AgentIntent {})
+    match planner.agent_settings(settings.finish(), plan.AgentIntent {}) {
+        .Ok(defaults) => planner.agent_settings(document.document, defaults),
+        .Err(issue) => .Err(issue),
+    }
+}
+
+pub fn host_provider() -> str needs { std.sys.Env, std.sys.Fs } {
+    let env = state.Env.from_process()
+    let sources = state.read_sources(state.current_host(), env, state.RootOverrides {}, true, true)
+    provider_runtime.host_provider(sources, env, .None).provider
 }
 
 // Global activation owns port acquisition. User apps use the router's actual

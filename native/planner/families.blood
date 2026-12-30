@@ -4,7 +4,7 @@ namespace planner
 // and callers; the planner core only consumes the Family interface.
 
 pub fn builtin_families() -> Vec<Family> {
-    [lando_family(), node_family(), static_family(), compose_family(), php_family(), nginx_family(),
+    [lando_family(), node_family(), apache_family(), static_family(), compose_family(), php_family(), nginx_family(),
      python_family(), ruby_family(), go_family(), dotnet_family(), tomcat_family(), desktop_family(),
      postgres_family(), mongodb_family(), mariadb_family(), mysql_family(), redis_family(), valkey_family(),
      memcached_family(), mssql_family(), elasticsearch_family(), opensearch_family(), meilisearch_family(),
@@ -21,17 +21,17 @@ pub fn family_for(reference: str) -> Option<Family> {
     .None
 }
 
-pub fn resolve_family(ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
-    let reference = service_reference(config.clone())
-    let .Some(family) = family_for(reference) else {
-        return .Err(Issue {
-            tag: "Unsupported", path: ["services", draft.name.clone(), "type"],
-            message: "Unsupported service type ${reference}.",
-            remediation: "Install the plugin that provides ${reference}.",
-        })
-    }
+// The catalog is load-scoped. No registration can replace a bundled family.
+pub fn selected_family(reference: str, installed: Map<str, Family>) -> Option<Family> {
+    if family_for(reference) is .Some(family) { return .Some(family) }
+    installed.lookup(reference)
+}
+
+pub fn resolve_family(ctx: PlannerContext, family: Family, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let reference = service_reference(draft.config)
     settle_image_identity(mut draft, reference)
     let resolve = family.resolve
+    let config = draft.config.clone()
     if resolve(ctx, config, mut draft) is .Err(issue) { return .Err(issue.clone()) }
     let claims = family.claims
     for field in claims() { use_field(mut draft, field) }

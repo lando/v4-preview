@@ -86,7 +86,7 @@ priv fn identify_relay(listener: std.os.Fd, record: WorkerRecord)
     defer std.sys.Net.close_quiet(move client)
     let supplied = control_line(client, record.input.control.len() + 1) ?? return
     if constant_time_equal(supplied, record.input.control) {
-        std.sys.Net.send(client, "{${record.identity_fields()}}\n") ?? ()
+        std.sys.Net.send(client, "${record.identity()}\n") ?? ()
     }
 }
 

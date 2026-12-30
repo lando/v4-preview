@@ -1,10 +1,5 @@
 namespace planner
 
-pub struct ResolvedProject {
-    pub executable: plan.ExecutablePlan
-    pub agents: plan.AgentIntent
-}
-
 pub fn agent_settings(source: std.json.Value, move defaults: plan.AgentIntent) -> Result<plan.AgentIntent, Issue> {
     for field in ["sshAgent", "gpgAgent"] {
         let .Some(value) = source.get_view(field) else { continue }
@@ -29,16 +24,4 @@ pub fn agent_settings(source: std.json.Value, move defaults: plan.AgentIntent) -
         }
     }
     .Ok(defaults)
-}
-
-fn ssh_extension(agents: plan.AgentIntent) -> std.json.Value {
-    json_object([("mode", json_str(if agents.ssh == .Host { "host" } else { "sidecar" }))])
-}
-
-fn gpg_extension(agents: plan.AgentIntent) -> std.json.Value {
-    json_object([("forward", json_bool(agents.gpg))])
-}
-
-fn feature_gpg_agent(ctx: PlannerContext, mut draft: ServiceDraft) {
-    extension_set(mut draft, "@lando/core/gpg-agent", gpg_extension(ctx.agents))
 }
